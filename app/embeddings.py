@@ -3091,6 +3091,8 @@ def search(query: str, k: int = 20, langs: list[str] | None = None, collection=N
     if kept is not None:
         kept["vector"] = vector
     ask = lambda part: _search_table(part, vector, k, langs, book_ids, validity)  # noqa: E731
+    # (a measurement may stand another table in for each part's: TABLE_FOR,
+    # tools/legal_pilot.py `--dense-dims`; None — the node's own, always)
     if not split:
         rows = ask(targets[0])
     else:
@@ -3120,18 +3122,33 @@ def search(query: str, k: int = 20, langs: list[str] | None = None, collection=N
 SEARCH_THREADS = 16
 
 
+#: A MEASUREMENT'S STAND-IN (tools/legal_pilot.py `--dense-dims N`, operator
+#: 2026-11-28: "repeat it halfening the nemo vectors for comparison"): a
+#: function (collection) -> (table, vector -> vector) | None, consulted by
+#: `_search_table` before it opens the collection's own. None on the node,
+#: always: the app never sets it
+TABLE_FOR = None
+
+
 def _search_table(collection, vector, k: int, langs, book_ids, validity) -> list[dict]:
     """One table's top k for an embedded query, its rows as Lance returns
     them (`_distance` included): the single table, or one part."""
-    db = _conn(collection)
-    if TABLE not in db.table_names():
-        return []
-    tbl = db.open_table(TABLE)
+    stand_in = TABLE_FOR(collection) if TABLE_FOR is not None else None
+    if stand_in is not None:
+        tbl, cut = stand_in
+        vector = cut(vector)
+    else:
+        db = _conn(collection)
+        if TABLE not in db.table_names():
+            return []
+        tbl = db.open_table(TABLE)
     qvec = np.asarray(vector, dtype=_np_dtype_of_table(tbl))
     from . import vector_index
     # probe the local IVF index when the collection has one (nprobes /
     # refine), else the flat scan it always was — vector_index.query decides
-    q = vector_index.query(tbl.search(qvec), collection).limit(k)
+    # a stand-in table is searched flat and exact: the node's index
+    # parameters are its own table's
+    q = (tbl.search(qvec) if stand_in is not None else vector_index.query(tbl.search(qvec), collection)).limit(k)
     if langs:
         # Lance filters are strings, so a lang containing a quote would break
         # out of the literal. Language codes come from the local manifest today,
