@@ -242,3 +242,77 @@ def test_the_csv_is_fetched_from_the_lfs_host(tmp_path):
     units = acquire_met.MetUnits(transport=t)
     units.fetch(ACQUIRE_REGISTRY["met"].endpoints[0], RemoteFile(rel_path="MetObjects.csv"), tmp_path / "MetObjects.csv")
     assert t.calls == [f"{acquire_met.CSV_URL}/{acquire_met.CSV_REMOTE}"]
+
+
+# THE MET'S EDITS (operator, 2026-11-28, "Option 1"): the CSV's rows, compared
+# pass to pass, say which held objects the Met changed
+
+_HEADER = "Object Number,Object ID,Title,Metadata Date\n"
+
+
+class _Collection:
+    def __init__(self, corpus_dir):
+        self.corpus_dir = corpus_dir
+
+
+def _csv_transport(rows: str):
+    t = _Transport()
+    inner = t.fetch_one
+
+    def fetch_one(endpoint, remote, dest, resume_from):
+        if remote.remote == acquire_met.CSV_REMOTE:
+            t.calls.append(f"{endpoint.url}/{remote.remote}")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(_HEADER + rows, encoding="utf-8")
+            return len(_HEADER + rows)
+        return inner(endpoint, remote, dest, resume_from)
+    t.fetch_one = fetch_one
+    return t
+
+
+def _held(tmp_path, oid):
+    rel = acquire_met.unit_path(oid)
+    (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / rel).write_bytes((CORPUS / rel).read_bytes())
+    return RemoteFile(rel_path=rel, remote=f"public/collection/v1/objects/{oid}")
+
+
+def test_prepare_answers_the_held_objects_whose_csv_row_changed(tmp_path):
+    ep = ACQUIRE_REGISTRY["met"].endpoints[0]
+    a, b = _held(tmp_path, 436535), _held(tmp_path, 45734)
+    (tmp_path / "MetObjects.csv").write_text(
+        _HEADER + "1,436535,Wheat Field,8/14/2024 4:52:51 AM\n2,45734,Quail,8/14/2024 4:52:51 AM\n",
+        encoding="utf-8")
+    csv_file = RemoteFile(rel_path="MetObjects.csv")
+    units = acquire_met.MetUnits(transport=_csv_transport(
+        "1,436535,Wheat Field,11/20/2025 9:51:44 AM\n2,45734,Quail,8/14/2024 4:52:51 AM\n"))
+    revised = units.prepare([csv_file, a, b], [csv_file], _Collection(tmp_path), ep)
+    assert revised == [a.rel_path]                       # only the edited one
+    assert "11/20/2025" in (tmp_path / "MetObjects.csv").read_text()   # the current CSV is held
+    assert not (tmp_path / "MetObjects.csv.next").exists()
+    # the engine's own CSV fetch in this pass moves nothing more
+    assert units.fetch(ep, csv_file, tmp_path / "MetObjects.csv") == 0
+
+
+def test_prepare_on_the_first_pass_answers_nothing(tmp_path):
+    ep = ACQUIRE_REGISTRY["met"].endpoints[0]
+    csv_file = RemoteFile(rel_path="MetObjects.csv")
+    units = acquire_met.MetUnits(transport=_csv_transport("1,436535,Wheat Field,x\n"))
+    assert units.prepare([csv_file], [csv_file], _Collection(tmp_path), ep) == []
+    assert (tmp_path / "MetObjects.csv").is_file()
+
+
+def test_a_revised_object_replaces_its_images_in_place(tmp_path):
+    ep = ACQUIRE_REGISTRY["met"].endpoints[0]
+    remote = RemoteFile(rel_path=acquire_met.unit_path(436535), remote="public/collection/v1/objects/436535")
+    dest = tmp_path / remote.rel_path
+    acquire_met.MetUnits(transport=_Transport()).fetch(ep, remote, dest)
+    image = next(p for p in dest.parent.iterdir() if p.name != "object.json")
+    image.write_bytes(b"an older photograph")
+    (dest.parent / "dropped-by-the-met.jpg").write_bytes(b"x")
+    t = _Transport()
+    acquire_met.MetUnits(transport=t).fetch(ep, remote, dest)          # its mark held: a revision
+    unit = CORPUS / "objects/0436/436535"
+    assert image.read_bytes() == (unit / image.name).read_bytes()      # fetched again, replaced
+    assert sorted(p.name for p in dest.parent.iterdir()) == sorted(p.name for p in unit.iterdir())
+    assert not any(p.name.endswith(".staged") for p in dest.parent.iterdir())

@@ -22,12 +22,33 @@ draws per chunk. The Met asks for at most 80 requests a second; this spec
 keeps to 4 connections and 0.05 s between request starts per endpoint
 (`MET_SPEC.etiquette`, specs.py), at most 20 a second.
 
+THE MET'S EDITS (operator, 2026-11-28, "Option 1"). The listing gives no size
+or date per object, so the engine's delta gate alone would never fetch a held
+object again. `MetUnits.prepare` runs before each pass:
+- it lands the CURRENT CSV (the bulk, so first);
+- it compares each object's row with the row in the CSV held before;
+- it answers the held objects whose row changed, for the engine to re-fetch
+  in this pass.
+
+The row is compared whole (BLAKE2b-128 of its bytes), "Metadata Date"
+included, so any edit the CSV shows is caught. An edit the CSV cannot show
+(a new photograph under an unchanged record) is caught only where the Met
+also moves the row's "Metadata Date".
+
+A re-fetched object replaces its images in place, since the Met replaces in
+place (invariant 11, "dropped where it replaces in place"):
+- every image is fetched again, staged beside it, and replaces it;
+- a file the new JSON no longer names is removed;
+- the JSON lands last, as always.
+
 A 5xx or a transport fault is a `TransportError` (the engine's deferral);
 an object the API no longer serves (404) is a `TransportError` too, never a
 document error: the listing that named it is older than the answer.
 """
 from __future__ import annotations
 
+import csv
+import hashlib
 import json
 import os
 import re
@@ -111,6 +132,25 @@ def _endpoint_for(url: str) -> tuple[Endpoint, str]:
     return Endpoint(transport=Transport.HTTPS, url=f"https://{parts.netloc}"), path
 
 
+def row_digests(path: Path) -> dict[int, bytes]:
+    """Each object's CSV row, as BLAKE2b-128 of its fields, keyed by "Object
+    ID". A row whose id is not an integer is skipped; it names no unit."""
+    out: dict[int, bytes] = {}
+    with open(path, newline="", encoding="utf-8-sig") as fh:
+        rows = csv.reader(fh)
+        header = next(rows, None)
+        if not header or "Object ID" not in header:
+            raise TransportError(f"met: {path.name}: no \"Object ID\" column")
+        at = header.index("Object ID")
+        for row in rows:
+            try:
+                oid = int(row[at])
+            except (ValueError, IndexError):
+                continue
+            out[oid] = hashlib.blake2b("\x1f".join(row).encode(), digest_size=16).digest()
+    return out
+
+
 class MetListing:
     """Every object id the API lists, in one answer, after the CSV — the
     whole listing or a raise, never truncated (the listing contract)."""
@@ -172,10 +212,41 @@ class MetUnits:
     def handles(self, remote: RemoteFile) -> bool:
         return remote.rel_path == CSV_PATH or object_id_of(remote.rel_path) is not None
 
+    def prepare(self, files: list[RemoteFile], pending: list[RemoteFile], collection,
+                endpoint: Endpoint) -> list[str]:
+        """The bulk first, then the Met's edits (module docstring): the
+        current CSV is landed, and each held object whose CSV row changed is
+        answered for the engine to re-fetch in this pass."""
+        corpus = Path(collection.corpus_dir)
+        held = corpus / CSV_PATH
+        nxt = corpus / (CSV_PATH + ".next")
+        self._csv_landed = None
+        self._land_csv(nxt)
+        before = row_digests(held) if held.is_file() else {}
+        after = row_digests(nxt)
+        os.replace(nxt, held)
+        self._csv_landed = held        # this pass's CSV fetch moves nothing more
+        waiting = {f.rel_path for f in pending}
+        listed = {f.rel_path for f in files}
+        revised = []
+        for oid, digest in after.items():
+            rel = unit_path(oid)
+            if (oid in before and before[oid] != digest and rel in listed and rel not in waiting
+                    and (corpus / rel).is_file()):
+                revised.append(rel)
+        return revised
+
+    def _land_csv(self, dest: Path) -> int:
+        csv_ep = Endpoint(transport=Transport.HTTPS, url=CSV_URL)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        return self._t().fetch_one(csv_ep, RemoteFile(rel_path=CSV_PATH, remote=CSV_REMOTE), dest, 0)
+
     def fetch(self, endpoint: Endpoint, remote: RemoteFile, dest: Path) -> int:
         if remote.rel_path == CSV_PATH:
-            csv_ep = Endpoint(transport=Transport.HTTPS, url=CSV_URL)
-            return self._t().fetch_one(csv_ep, RemoteFile(rel_path=CSV_PATH, remote=CSV_REMOTE), dest, 0)
+            if getattr(self, "_csv_landed", None) is not None and Path(dest) == self._csv_landed \
+                    and Path(dest).is_file():
+                return 0                # landed by prepare in this pass
+            return self._land_csv(dest)
         oid = object_id_of(remote.rel_path)
         if oid is None:
             raise TransportError(f"met: {remote.rel_path}: not an object unit")
@@ -194,12 +265,24 @@ class MetUnits:
         if not isinstance(obj, dict) or int(obj.get("objectID") or -1) != oid:
             staged.unlink(missing_ok=True)
             raise TransportError(f"met: object {oid}: the API answered another object or a message")
-        for url, name in image_names(obj):
+        # a held object (its mark there) is a REVISION: its images are fetched
+        # again and replace the held ones; otherwise a stopped pass resumes
+        revision = dest.is_file()
+        names = image_names(obj)
+        for url, name in names:
             target = dest.parent / name
-            if target.is_file():          # landed by an earlier, stopped pass: not fetched again
+            if target.is_file() and not revision:   # landed by an earlier, stopped pass
                 continue
             ep, path = _endpoint_for(url)
-            moved += self._t().fetch_one(ep, RemoteFile(rel_path=name, remote=path), target, 0)
+            into = target.with_name(target.name + ".staged") if revision else target
+            moved += self._t().fetch_one(ep, RemoteFile(rel_path=name, remote=path), into, 0)
+        if revision:
+            for _, name in names:
+                os.replace(dest.parent / (name + ".staged"), dest.parent / name)
+            keep = {name for _, name in names} | {MARK, staged.name}
+            for p in dest.parent.iterdir():
+                if p.is_file() and p.name not in keep:
+                    p.unlink()            # an image the Met no longer names: replaced in place
         os.replace(staged, dest)          # the completion mark, last
         return moved
 
