@@ -1254,3 +1254,9 @@ tests/test_staged_lightning_chat.py):
 available as chat models, I try them and I decide how to proceed"). The four arms are
 installed beside the 35B, each a chat model the System page can name. The operator tries
 them and decides; `CHAT_MODEL` stays the 35B until then.
+
+**Installed (München, 2026-11-28 20:57Z, the operator's "Yes"):** the four files from the
+install body, sha256 checked by the gallery (Q4_0 18,898,091,616 B, mtp 2,175,713,248,
+dflash 1,185,033,472, dspark 1,357,001,280), the three arm files placed, the models
+reloaded. `/v1/models` lists `louise-chat-nemotron-lightning-q4` and its `-mtp`, `-dflash`
+and `-dspark` arms. None loaded; `CHAT_MODEL` the 35B.
