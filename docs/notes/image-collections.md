@@ -284,3 +284,13 @@ Qwen3.6-35B-A3B (München, a separate model entry). No other model is
 downloaded. The 100-image test (image-describer-survey.md) runs on the 35B
 alone, under SYCL and Vulkan, and measures seconds per image and whether a
 rerun is byte-identical, with one slot and at the planned concurrency.
+
+## 15. The Met's edits: the CSV only (operator, 2026-11-28)
+
+"Option 1", then "Csv only". Each pass compares each object's CSV row with
+the row in the CSV held before, and re-fetches the objects whose row changed,
+their images included (app/acquire/met.py `prepare`, 5a55080).
+
+What it misses, known and accepted: a photograph the Met changes while the
+object's CSV row stays the same. No image HEAD sweep and no full re-fetch of
+the JSON is run. To be measured once two passes a few weeks apart exist.
