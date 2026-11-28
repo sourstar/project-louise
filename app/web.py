@@ -5234,7 +5234,10 @@ async def system_models_set(request: Request):
     try:
         models: dict[str, str | None] = {}
         default = {m["field"]: (m["default"], m["default_from"]) for m in _node_models()}
-        for f in ("chat_large", "chat_small", "translate"):
+        # `chat` too (custom mode's, and the others' where theirs is empty): the
+        # page showed it and the save ignored it (found 2026-11-28, with the
+        # drop-down)
+        for f in ("chat_large", "chat_small", "chat", "translate"):
             if f in got and got[f] != now[f]:
                 back, whose = default[f]
                 models[f] = None if got[f] in ("", back) else got[f]
