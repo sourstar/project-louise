@@ -155,7 +155,9 @@ def test_the_record_is_on_by_default_for_every_mixture_of_experts_model_and_says
     files = [f for d in sorted((root / "deploy").glob("*/models")) + [root / "deploy" / "vega" / "stage" / "models"]
              for f in sorted(d.glob("*.yaml"))]
     moe = [f for f in files if re.search(r"-A\d+B\b|-a\d+b\b", f.read_text(encoding="utf-8"))]
-    assert [f.name for f in moe] == ["louise-chat-qwen3.6-35b-a3b.yaml"], "a new MoE model: give it the line and add it here"
+    assert [f.name for f in moe] == ["louise-chat-nemotron-lightning-q4-dflash.yaml", "louise-chat-nemotron-lightning-q4-dspark.yaml",
+                                     "louise-chat-nemotron-lightning-q4-mtp.yaml", "louise-chat-nemotron-lightning-q4.yaml",
+                                     "louise-chat-qwen3.6-35b-a3b.yaml"], "a new MoE model: give it the line and add it here"
     for f in moe:
         text = f.read_text(encoding="utf-8")
         assert '"LLAMA_MOE_RECORD_DIR": "/data/louise-cache/moe-record"' in text, f.name

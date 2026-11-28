@@ -1221,3 +1221,42 @@ The contract stays `parallel:1`; no operator question. Live, wikidata embeds at
 34 chunks/s, 86 % of this unloaded rate: card-bound. Files:
 /mnt/ssd4/apps/louise-rag/data/bakeoff/nemo-par/ (rows.jsonl, busy.txt, the 16
 .npy passes), /root/measure/nemo-par.log.
+
+### Lightning Q4_0 against the 35B, with its drafters (the operator, 2026-11-28)
+
+"Test Lightning Q4_0 against the 35B with the prediction branch and all that jazz."
+
+**The arms**, each the 35B's own file but for what the arm is
+(`deploy/vega/stage/models/louise-chat-nemotron-lightning-q4*.yaml`,
+tests/test_staged_lightning_chat.py):
+
+| arm | draft | `spec_type` |
+|---|---|---|
+| `louise-chat-nemotron-lightning-q4` | none: the reference for every speed-up | — |
+| `…-q4-mtp` | the model's own MTP head, `mtp-…-Q8_0.gguf` (2.2 GB) | `draft-mtp` |
+| `…-q4-dflash` | NVIDIA's DFlash, `dflash-…-NVFP4.gguf` (1.2 GB) | `draft-dflash` |
+| `…-q4-dspark` | NVIDIA's DSpark, `dspark-…-NVFP4.gguf` (1.4 GB) | `draft-dspark` |
+
+- **The weights:** ggml-org's Q4_0 (18.9 GB), every file pinned to the Hub commit
+  `ba87dd8a` with its sha256 (`deploy/vega/stage/gallery/louise-chat-nemotron-lightning-q4.json`,
+  23.6 GB in all).
+- **Why not the gallery:** LocalAI's gallery entry `nemotron-3.5-lightning-30b-a3b-q4`
+  names a `Q4_K_M` that the repository does not hold (stat, 2026-11-28: missing), so it
+  cannot install.
+- **Supported, not yet run here:** the live engine knows all three draft types
+  (llama.cpp's `draft-mtp`, `draft-dflash` and `draft-dspark`, the draft on the card
+  through `draft_gpu_layers:999`). NVFP4 on SYCL is dequantized and has never been
+  measured here.
+- **Settings:** thinking off through the template's `enable_thinking`. The card's
+  sampling (1.0 / 0.95); Ask sends its own temperature.
+
+**The run.** `chat_eval`, the operator's five (`--langs en,it,de,fr,es --per-lang 10`):
+1. The searches recorded once.
+2. The 35B and the four arms on them, each after its pilot of 3.
+3. Then `score --works`.
+4. Per arm beside it: the warm tokens/s, the drafts' acceptance (the backend's log) and
+   the card's memory.
+
+The drafting arms change the speed, not the model. With sampling on, their answers
+differ by chance, so quality is read on the plain arm against the 35B, and the drafting
+arms are read for speed with answers no worse.

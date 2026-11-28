@@ -1371,6 +1371,10 @@ measured (published figures disagree).
   after 0029 (tree `ab5de7ad…`): one reading — MemAvailable, each cgroup's limit, working set and room, the ZFS ARC where present —
   the park decided on it as before, a refusal logged with every figure and its answer ending with them. The ARC is said, NOT
   counted: that is for München's quiet-node reading and the next refusal's numbers.
+- **LIGHTNING Q4_0 AGAINST THE 35B, FOUR ARMS STAGED (2026-11-28; the operator: "Test Lightning Q4_0 against the 35B with
+  the prediction branch and all that jazz"; nemotron-embed.md):** no drafting, the MTP head, DFlash, DSpark; ggml-org's files
+  pinned to one Hub commit (the gallery's q4 entry names a file the repository lacks). München runs `chat_eval` on the
+  operator's five, at night.
 - **SERVER 0032 LIVE AGAIN since 2026-11-28 13:46Z** (München, the operator's "Now"; wrongly rolled back by a script at
   11-27 21:51Z, the acceptance having passed, parking-step-2.md §15.1). Next: `zfs_arc_sys_free` 14 → 4 GiB on the operator's
   word, R1 again, the 0036 card test.
