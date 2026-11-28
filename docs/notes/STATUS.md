@@ -1374,7 +1374,8 @@ measured (published figures disagree).
 - **LIGHTNING Q4_0 AGAINST THE 35B, FOUR ARMS STAGED (2026-11-28; the operator: "Test Lightning Q4_0 against the 35B with
   the prediction branch and all that jazz"; nemotron-embed.md):** no drafting, the MTP head, DFlash, DSpark; ggml-org's files
   pinned to one Hub commit (the gallery's q4 entry names a file the repository lacks). München runs `chat_eval` on the
-  operator's five, at night.
+  operator's five, at night. Then, the operator: "make them just available as chat models, I try them and I decide
+  how to proceed": installed, no bench.
 - **SERVER 0032 LIVE AGAIN since 2026-11-28 13:46Z** (München, the operator's "Now"; wrongly rolled back by a script at
   11-27 21:51Z, the acceptance having passed, parking-step-2.md §15.1). Next: `zfs_arc_sys_free` 14 → 4 GiB on the operator's
   word, R1 again, the 0036 card test.

@@ -1250,13 +1250,7 @@ tests/test_staged_lightning_chat.py):
 - **Settings:** thinking off through the template's `enable_thinking`. The card's
   sampling (1.0 / 0.95); Ask sends its own temperature.
 
-**The run.** `chat_eval`, the operator's five (`--langs en,it,de,fr,es --per-lang 10`):
-1. The searches recorded once.
-2. The 35B and the four arms on them, each after its pilot of 3.
-3. Then `score --works`.
-4. Per arm beside it: the warm tokens/s, the drafts' acceptance (the backend's log) and
-   the card's memory.
-
-The drafting arms change the speed, not the model. With sampling on, their answers
-differ by chance, so quality is read on the plain arm against the 35B, and the drafting
-arms are read for speed with answers no worse.
+**No bench: installed for the operator to try** (the operator, the same day: "make them just
+available as chat models, I try them and I decide how to proceed"). The four arms are
+installed beside the 35B, each a chat model the System page can name. The operator tries
+them and decides; `CHAT_MODEL` stays the 35B until then.
