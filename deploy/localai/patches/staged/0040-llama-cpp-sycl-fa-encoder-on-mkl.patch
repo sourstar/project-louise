@@ -1,0 +1,104 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 29 Nov 2026 11:18:32 +0000
+Subject: [PATCH] fix(llama-cpp): a vision tower's attention on XMX - an
+ encoder's flash attention takes the MKL pipeline
+
+Carried as a llama.cpp patch beside the others
+(patches/0030-sycl-fa-encoder-on-mkl.patch), after 0029.
+
+On SYCL a vision tower's flash attention went to the TILE kernel, which
+has no XMX path: no mask, one query head per KV head, D=72 (Qwen3-VL,
+ggml-org/llama.cpp#19543), thousands of patches on both sides. The MKL
+pipeline (oneMKL GEMMs) already runs that shape; only the dispatch
+refused it. It now takes that one shape: no mask, no sinks, GQA ratio 1,
+F16 K and V, D == DV, D % 8 == 0, at least 1024 rows on both sides.
+Nothing with a mask changes kernel.
+
+Checked: test-backend-ops on SYCL (the OpenCL CPU device): five new eval
+cases against the CPU backend, each dispatched to MKL; masked GQA cases
+still MKL. Not run on a card.
+
+Assisted-by: Claude Code
+---
+ .../patches/0030-sycl-fa-encoder-on-mkl.patch | 71 +++++++++++++++++++
+ 1 file changed, 71 insertions(+)
+ create mode 100644 backend/cpp/llama-cpp/patches/0030-sycl-fa-encoder-on-mkl.patch
+
+diff --git a/backend/cpp/llama-cpp/patches/0030-sycl-fa-encoder-on-mkl.patch b/backend/cpp/llama-cpp/patches/0030-sycl-fa-encoder-on-mkl.patch
+new file mode 100644
+index 0000000..c36a879
+--- /dev/null
++++ b/backend/cpp/llama-cpp/patches/0030-sycl-fa-encoder-on-mkl.patch
+@@ -0,0 +1,71 @@
++ggml-sycl: an encoder's attention takes the MKL pipeline - a vision tower's flash attention on XMX
++
++A vision tower attends every patch to every patch: no mask, one query
++head per KV head, thousands of rows on both sides (Qwen3-VL's D=72, 16
++heads; ggml-org/llama.cpp#19543, the shape of the perf case for #17012).
++The MKL flash-attention pipeline already runs it: a null mask is read as
++none, a GQA ratio of 1 is one group, its GEMMs take any D. But the
++dispatch sent it to TILE, which has no XMX path, so on Arc an image near
++the token cap spent seconds in attention.
++
++That one shape now takes the MKL pipeline: no mask, no sinks, a GQA
++ratio of 1, F16 K and V, D == DV with D % 8 == 0 and D <= 512, at least
++1024 rows on both sides, no ALiBi, no softcap. GGML_SYCL_ENABLE_MKL_FA=0
++still forces TILE. Nothing with a mask changes kernel: every causal or
++embedding model has one.
++
++Checked: test-backend-ops on the SYCL backend (built for spir64, run on
++the OpenCL CPU device, deployed env: GGML_SYCL_ENABLE_DNN=0,
++GGML_SYCL_FA_ONEDNN=0): the five new eval cases (D 40/72/80/128 at
++1030 x 1100 rows, D=72 at 1024 x 8300 across the KV chunk) each
++dispatched to MKL ([FA-DISP]) and within the test's NMSE of the CPU
++backend; two masked GQA cases still MKL, as before. Not run on a card.
++---
++diff --git a/ggml/src/ggml-sycl/fattn.cpp b/ggml/src/ggml-sycl/fattn.cpp
++index 06413da..d7b4d90 100644
++--- a/ggml/src/ggml-sycl/fattn.cpp
+++++ b/ggml/src/ggml-sycl/fattn.cpp
++@@ -159,9 +159,23 @@ static best_fattn_kernel ggml_sycl_get_best_fattn_kernel(const int device, const
++         V->ne[0] == 512 && gqa_ratio == 20 &&
++         K->type == GGML_TYPE_F16 && V->type == GGML_TYPE_F16;
++ 
++-    if (g_ggml_sycl_enable_mkl_fa == 1 && mask && !sinks && gqa_ratio >= 2 &&
++-        (standard_shape || glm_mla_shape) &&
++-        Q->ne[1] >= 32 && K->ne[1] >= 1024 &&
+++    // An ENCODER's attention: a vision tower's (Qwen3-VL's: D=72, 16 heads,
+++    // every patch against every patch, ggml-org/llama.cpp#19543). No mask, one
+++    // query head per KV head, thousands of rows on both sides. The pipeline
+++    // already runs it -- a null mask is read as none, a GQA ratio of 1 is one
+++    // group, its GEMMs take any D -- but the dispatch sent it to TILE, which
+++    // has no XMX path: seconds an image where the GEMMs take a fraction.
+++    // Both sides prefill-sized and F16, so no decode, and no model with a mask
+++    // (every causal or embedding model has one), changes kernel.
+++    const bool encoder_shape = !mask && gqa_ratio == 1 &&
+++        Q->ne[0] == V->ne[0] && Q->ne[0] % 8 == 0 && Q->ne[0] <= 512 &&
+++        Q->ne[1] >= 1024 && K->ne[1] >= 1024 &&
+++        K->type == GGML_TYPE_F16 && V->type == GGML_TYPE_F16;
+++
+++    if (g_ggml_sycl_enable_mkl_fa == 1 && !sinks &&
+++        ((mask && gqa_ratio >= 2 && (standard_shape || glm_mla_shape) && Q->ne[1] >= 32) ||
+++         encoder_shape) &&
+++        K->ne[1] >= 1024 &&
++         max_bias == 0.0f && logit_softcap == 0.0f &&
++         (Q->ne[3] == K->ne[3] || K->ne[3] == 1)) {
++         // F16 K/V strides must be a multiple of ne[0]*2 (the natural row size
++diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
++index e6c2f93..2a6cb98 100644
++--- a/tests/test-backend-ops.cpp
+++++ b/tests/test-backend-ops.cpp
++@@ -14868,6 +14868,12 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
++     test_cases.emplace_back(new test_flash_attn_ext(65, 67, 4, {1, 1}, 113, 75, true, true, 8.0f, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16));
++     test_cases.emplace_back(new test_flash_attn_ext(65, 67, 4, {1, 1}, 17, 75, false, false, 0, 1.0f, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16));
++     test_cases.emplace_back(new test_flash_attn_ext(65, 67, 4, {1, 1}, 113, 75, false, false, 0, 1.0f, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16));
+++    // an encoder's attention, a vision tower's (#19543: Qwen3-VL's D=72): no mask, no GQA, both sides
+++    // prefill-sized, the KV length not a multiple of any chunk; and one across the 8192-row KV chunk
+++    for (int64_t hs : { 40, 72, 80, 128 }) {
+++        test_cases.emplace_back(new test_flash_attn_ext(hs, hs, 4, {1, 1}, 1100, 1030, false, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16));
+++    }
+++    test_cases.emplace_back(new test_flash_attn_ext(72, 72, 2, {1, 1}, 8300, 1024, false, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16));
++ 
++     // mixed quant and Q1_0 test cases
++     test_cases.emplace_back(new test_flash_attn_ext(64, 64, 4, {1, 1}, 128, 2, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_Q8_0, GGML_TYPE_Q4_0));
