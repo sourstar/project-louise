@@ -1098,7 +1098,8 @@ def test_every_load_in_force_is_told_and_names_its_run_pid_and_moment(make_node,
     t0 = int(time.time() * 1000)
     stub = node.stubs.rpc.BackendStub(node.channel())
     assert stub.LoadModel(node.stubs.pb.ModelOptions(**node.options), timeout=60).success
-    assert _wait_for(lambda: _load_of(node).status_code == 200)
+    # told BEFORE the load answered: a request that woke the model finds it at once
+    assert _load_of(node).status_code == 200
     got = _load_of(node).json()
     state = node.running.gate.loaded
     assert got == {"model": "vega-fake", "run_id": state.run_id, "pid": node.running.child.pid,
@@ -1174,3 +1175,18 @@ def test_a_server_that_gives_no_model_name_has_no_load_told(make_node, capfd):
     time.sleep(0.6)
     assert _load_of(node).status_code == 404 and _load_of(node, "fake.bin").status_code == 404
     assert "LocalAI gave this backend no model name (LOCALAI_MODEL_NAME)" in capfd.readouterr().err
+
+
+def test_a_parked_model_is_still_its_load(make_node):
+    """A park takes the weights off the card and leaves the process and its run:
+    the load stays told throughout, and its return is the same load."""
+    node = make_node(repeat_noop=True, load_every_s=0.2)
+    node.healthy()
+    stub = node.stubs.rpc.BackendStub(node.channel())
+    opts = node.stubs.pb.ModelOptions(**node.options)
+    assert stub.LoadModel(opts, timeout=60).success
+    first = _load_of(node).json()
+    time.sleep(1.0)                                     # parked or idle: several beats, no request
+    assert _load_of(node).json() == first
+    assert stub.LoadModel(opts, timeout=60).success     # the return: "Model already loaded"
+    assert _load_of(node).json() == first

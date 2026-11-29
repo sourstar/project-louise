@@ -934,7 +934,9 @@ after a swap would carry the old `engine` while another engine wrote them, every
 
 **What.** The wrapper tells VeGa each load in force, `{model, run_id, pid, since}`. VeGa serves it at
 `GET /vega/loads?model=<name>`, ONLY while it was told within the last 15 s (docs/09 §9.12, *the loads*). The wrapper tells
-it at the load and again every 5 s.
+it before the load answers, so a request that woke the model finds it at once. It tells it again every 5 s while the load
+is in force, idle or parked alike: a park leaves the process and its run. Only a model NOT loaded (its process stopped)
+is a 404, and so is a server without 0043.
 - **The key is the model's NAME**, its configuration's `name:`. LocalAI's server gives it to every backend in
   `LOCALAI_MODEL_NAME` (staged server patch 0043), after the model's own env, so that no model's file names it otherwise.
 - **Not the `.gguf`**: louise-chat-qwen3.6-35b-a3b and louise-describe-qwen3.6-35b-a3b load one file with other options.
@@ -959,7 +961,8 @@ is a deferral; a different `run_id` means another load came between the two read
 The end-to-end cases cover:
 - the load told with its run, pid and moment;
 - told again to a service that lost it;
-- "already loaded" is the same load;
+- "already loaded" is the same load, and a parked one stays told;
+- told before the load answers;
 - another load shows;
 - an older service is not told again;
 - no name, no load.
