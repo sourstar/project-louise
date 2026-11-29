@@ -3,7 +3,7 @@
 The operator, through the "Project documentation collection" session: one collection that documents a
 software project read from GitHub — tags on every function, the comments of the source, the dependency
 graph — so that Louise can be asked about Louise itself. No spec covers code today. This note answers
-that session's questions a–g, as architecture's proposal; nothing here is built or amended yet.
+that session's questions a–g, as architecture's proposal. *Decided 2026-11-29* (operator: "I agree with all the points"): see the end.
 
 **In one line:** a plain text collection whose plugin is `git`. Its records are the files and the symbols
 of one repository at one commit. The graph is its relations. LLM-made tags are an annotations collection,
@@ -111,3 +111,21 @@ The class is read from the repository's own LICENSE at the commit, kept byte-exa
 1. Which repository first: Louise's own (private, `never-share`) or a public one.
 2. The snapshot cadence: a day, or each tag.
 3. Whether the forge's issues and pull requests become their own collection later.
+
+## Decided, and amended (2026-11-29)
+
+The operator agreed with every point and chose: Louise's own repository first, never-share; a daily
+snapshot taken only when `main` moved; the forge's issues and pull requests a collection of their own
+LATER. The spec amendment is 06 §6.8, 09 §9.5 ("A git collection's record"), §9.14, §9.17
+(`git-commits`), 02 §2.3, 07 §7.3/§7.8. Two points differ from a. above, on review:
+
+| | pros | cons |
+|---|---|---|
+| **`origin` = `<path>#<qualname>`, resolved in the snapshot's `origin_run`** *(amended)* | the 2026-11-17 "origin's own key" form: an unchanged file writes byte-identical lines, so a commit re-issues only the parts whose files changed (RULE 1) | a verifier needs the run, which the snapshot states, and `ast` to find the symbol |
+| `<url>@<commit>:<path>#La-Lb` *(proposed)* | self-contained | the commit is in EVERY line, so every part is re-issued at every snapshot; an edit above a symbol moves its lines |
+
+- Line numbers are kept, in `extra.lines`: they move only when the file's bytes do, so they cost no
+  part that the shared `origin_hash` would not already re-issue.
+- `extra` holds every key on every record (09 §9.5's rule), null where it does not apply.
+- Each line of a Python file is in exactly ONE record (module, class, function, method), so nothing is
+  embedded twice and nothing is left out.
