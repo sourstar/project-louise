@@ -1,11 +1,4 @@
-# The "describes" annotations amendment — SUPERSEDED 2026-11-29
-
-*Superseded by the DERIVED COLLECTION, the third element the operator named
-("there is a third element beyond collections and annotations that has never
-been implemented"). It is designed in docs/notes/wikidata-plugins.md (open
-issues, item 6) and confirmed by Architecture. The draft is
-[derived-reading-amendment.md](derived-reading-amendment.md). This file is
-kept as the record of the annotation route; nothing here is applied.*
+# The "describes" annotations amendment — DRAFT for Architecture's review
 
 *Drafted 2026-11-28 by the image-collection session. It applies the
 operator's decision of the same day: "1. The collection carry only the
