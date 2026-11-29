@@ -100,6 +100,22 @@ manifest, the text index and the Lance table.
    `tier`), so `--to hot` of it COPIES across two filesystems, where before
    it was judged already hot and the adoption refused it, naming itself as
    the way.
-3. A whole-collection move to and from the archive root on tank1 (Shelved).
-   `forget` and `rename` learn that root.
-4. Boxed: prune, rebuild on return, and import straight into it.
+3. **Built (2026-11-29).** A whole-collection move to and from the archive
+   root (`LOUISE_ARCHIVE_ROOT`, app/shelf.py): the vector table first taken
+   into the folder, then the folder copied, verified (tree digest, the
+   table's rows), switched by one `renameat2` exchange so `<root>/<name>`
+   becomes a link to `<archive>/<name>`, the source removed; back the same
+   way. The record and journal are in the node's state, outside the folder.
+   An OFFLINE pass: it moves a manifest, so it takes the node-wide worker
+   lock (RULE 1: the node is stopped for it). `forget` removes the archive
+   folder; `rename` renames it and relinks. Paths the manifest stores keep
+   resolving through the link.
+4. **Built (2026-11-29), but the import.** Boxed: every derived index pruned
+   before the folder is shelved, so it is never copied (app/shelf.py
+   `prune`) — the collection's own text index emptied (language groups,
+   catalogue, facets) with its index marks reset, and every Lance index
+   dropped by Lance's own `drop_index` and `cleanup_old_versions`; a reader
+   of a sister's index keeps her groups and its marks. Rebuilt by the worker
+   once online: the marks make the text stage index it again, the catalogue
+   backfill and the facets find no index, and `vector_index.ensure` builds
+   what a table lacks. OPEN: importing a peer's copy straight into Boxed.

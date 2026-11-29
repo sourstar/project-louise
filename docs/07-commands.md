@@ -230,7 +230,12 @@ louise hold
                                                                        added 2026-11-29). ready / lazy: its vector table in the Lance root / the
                                                                        directory beside it; without --apply the move is printed (`vectors move`'s
                                                                        dry run), with it the table moves (the collection paused, exit 2 otherwise).
-                                                                       The offline states move no bytes yet (docs/notes/collection-states.md §5)
+                                                                       shelved / boxed: with --apply its whole folder goes to the archive root
+                                                                       (LOUISE_ARCHIVE_ROOT) behind a link, and comes back when it is online
+                                                                       again — an offline pass: the node-wide worker lock, exit 3 while the
+                                                                       worker runs (`node stop` first). boxed first prunes every derived index
+                                                                       (the text index, its catalogue and facets, every Lance index; never the
+                                                                       records, the vectors or the corpus), rebuilt by the worker once online
               migrate <collection> [--apply]                           the 09 §9.3 fields a Codex predates added, each as null — collection_id moves; printed unless --apply
               update <collection> [--dry-run] [--retry]                (*amended 2026-11-17*, docs/notes/collection-updates.md) the update by cadence of a collection
                                                                        whose origin publishes dated runs and whose plugin declares how the origin says a run is
@@ -2384,7 +2389,7 @@ one home.
 
 | tier | carries | changes by |
 |---|---|---|
-| **environment** — identity | `LOUISE_ROOT` (the one directory), `LOUISE_BUILD_DIR` (the build area, *amended 2026-11-07*), `LOUISE_LANCE_ROOT` (the searched vector tables' root, *amended 2026-11-23*), `NODE_KEY_PATH`, `NODE_PUBLIC_KEY_PATH`, `ADMIN_TOKEN_FILE`, `DEPOSIT_TOKEN_FILE`, `GIT_PRIVATE_KEY_FILE`, `CHAT_URL`, `TRANSLATE_URL`, `TRANSLATE_MODEL` (the model TRANSLATE_URL's server is asked for, as `CHAT_MODEL` is for chat; amended 2026-10-09), `RERANK_URL`, `GPU_PROBE_URL`, `VEGA_URL` | restart |
+| **environment** — identity | `LOUISE_ROOT` (the one directory), `LOUISE_BUILD_DIR` (the build area, *amended 2026-11-07*), `LOUISE_LANCE_ROOT` (the searched vector tables' root, *amended 2026-11-23*), `LOUISE_ARCHIVE_ROOT` (where a shelved collection's folder lives, *added 2026-11-29*, app/shelf.py), `NODE_KEY_PATH`, `NODE_PUBLIC_KEY_PATH`, `ADMIN_TOKEN_FILE`, `DEPOSIT_TOKEN_FILE`, `GIT_PRIVATE_KEY_FILE`, `CHAT_URL`, `TRANSLATE_URL`, `TRANSLATE_MODEL` (the model TRANSLATE_URL's server is asked for, as `CHAT_MODEL` is for chat; amended 2026-10-09), `RERANK_URL`, `GPU_PROBE_URL`, `VEGA_URL` | restart |
 | **files** — desired state | `platform.toml` and `collections/<name>.toml` under `LOUISE_ROOT` | editing the file; `hold config apply` |
 | **files** — desired state | `users.toml` beside `platform.toml` (*amended 2026-10-22*): the users of §7.4, each token as its SHA-256 only; when each was last seen is `state/users-seen.json`, not desired state | `louise user …`, the admin API — never by hand |
 | **files** — desired state | `recipes/<plugin>.toml` beside `collections/` (*amended 2026-10-25, RULE 2*): this node's recipe for a plugin (06 §6.6) — what the Library's *new collection*, which names a plugin and a local name only, creates from | editing the file |
@@ -2700,8 +2705,11 @@ state = "ready"                                # optional (2026-11-29, operator;
                                                # its text index, a folder it fetches for another); coming online asks the unlock's.
                                                # ready / lazy place the vector table: the Lance root / the directory beside
                                                # the collection (`hold collection state <c> <state> --apply`, the collection
-                                               # paused; app/vector_place.py `LAZY`, 2026-11-29). The offline states move no
-                                               # bytes yet: steps 3–4 of the note's §5.
+                                               # paused; app/vector_place.py `LAZY`, 2026-11-29). shelved / boxed place the
+                                               # whole folder on the archive root (LOUISE_ARCHIVE_ROOT) behind a link that
+                                               # takes its name, copied, verified, switched, resumable — `--apply` with the
+                                               # node stopped (app/shelf.py); boxed first prunes every derived index
+                                               # (`shelf.prune`), which the worker builds again once it is online.
                                                # `hold collection state`, `--set state=…` (app/collection_lock.py `set_state`)
 share_slices = ["year=1980-1984"]              # optional: serving narrowed to these slices (`share --slices`); absent = all held
 share_kinds  = ["records"]                     # optional: and these member kinds (`share --kinds`); terms, validation,

@@ -1048,10 +1048,13 @@ def _copy(src: Path, stage: Path, jpath: Path, *, name: str, stop, say, threads)
     return out
 
 
-def _verify(src: Path, stage: Path, jpath: Path, *, stop, threads) -> dict[str, Any]:
+def _verify(src: Path, stage: Path, jpath: Path, *, stop, threads, table: str | None = "") -> dict[str, Any]:
     """Every staged file read back and hashed against the source's hash the
     journal holds (the tree digest of both sides), and the rows Lance counts
-    on both. A file that differs leaves the journal and is copied again."""
+    on both. A file that differs leaves the journal and is copied again.
+    `table`: where the Lance table is under each side — "" the side itself
+    (a table's move), a relative path for a folder holding one (a
+    collection's, app/shelf.py), None when a folder holds none."""
     from . import spaces
     files, links, _d = _listing(src)
     have, have_links, _hd = _listing(stage)
@@ -1078,7 +1081,11 @@ def _verify(src: Path, stage: Path, jpath: Path, *, stop, threads) -> dict[str, 
         raise MoveMismatch(f"the links under {stage} are not the source's: nothing was switched")
     a = digest({r: (journal[r][0], journal[r][2]) for r in files}, links)
     b = digest({r: (have[r][0], sums[r]) for r in have}, have_links)
-    rows = {"source": spaces.known_lance_rows(src), "copy": spaces.known_lance_rows(stage)}
+    if table is None:
+        rows = {"source": 0, "copy": 0}
+    else:
+        rows = {"source": spaces.known_lance_rows(src / table if table else src),
+                "copy": spaces.known_lance_rows(stage / table if table else stage)}
     if a != b or rows["source"] != rows["copy"] or rows["source"] is None:
         raise MoveMismatch(f"the copy at {stage} is not the source's ({a['sha256']} {rows['source']} rows "
                            f"against {b['sha256']} {rows['copy']} rows): nothing was switched; the table "
