@@ -1,184 +1,185 @@
-# The derived-reading amendment — DRAFT for Architecture's review
+# The step-sister amendment — DRAFT for Architecture's review
 
-*Drafted 2026-11-28 by the image-collection session, at Architecture's
-request (relayed by München). It applies the operator's decision of the same
-day, "a new kind for descriptions" ([image-collections.md](image-collections.md)
-§9). NOTHING IS APPLIED to docs/01–09 until Architecture has reviewed it.
-Each section below names the document and section it lands in, and what it
-adds there.*
+*Drafted 2026-11-28 as the "derived reading"; revived 2026-11-29 as the
+STEP-SISTER, from the operator's words to Architecture: "Then we need to
+define a collection derived from another collection, like a sister but
+actually processing the data. The use case is a collection with paintings,
+and another one adding the text description of what's in a painting. A
+step-sister?" It is the derived collection that docs/notes/wikidata-plugins.md
+(open issues, item 6) left unspecified. It SUPERSEDES the `describes`
+annotation route ([describes-annotations-amendment.md](describes-annotations-amendment.md)),
+so invariant 4 needs NO exception. NOTHING IS APPLIED to docs/01–09 until
+Architecture has reviewed it.*
 
 ## 0. What it is
 
-A **derived-reading collection** is a FOURTH kind of collection, beside a
-plugin's (02 §2.1), a deposit (§2.9) and annotations (§2.10). Its records are
-the TEXT a frozen model wrote when reading another collection's figures, one
-record per figure. Unlike annotations, it is cut, embedded and ranked like any
-text collection. Unlike a plugin's collection, its origin is not a public
-source: it is a read run over a named snapshot of another collection.
+A **step-sister** is a collection whose corpus is a METHOD's output over
+another collection's records: for the Met, the text a frozen model writes on
+reading each figure. Its relatives in 02 §2.7:
 
-Why a kind of its own:
-- A model's reading is not the image collection's own data. The model brings
-  what it knows, which the fundamental rule forbids.
-- Annotations are never ranked (invariant 4), so an image could never be
-  found by its description.
+| relation | inherits | changes |
+|---|---|---|
+| daughter | the mother's space | the toolchain |
+| sister | her sister's records, whole | the space and/or the schedule |
+| **step-sister** | nothing of the records: it PROCESSES them | its corpus is the method's output, one record per unit read |
 
-The first case is the Met's images described by `qwen3.6-35b-a3b`. The kind
-also fits a translation run later. That is not claimed here, and is not
-decided.
+She has a space and is searched and ranked as any collection, so invariant 4
+is untouched. She is shown labelled with her method, never as a fact of her
+source's records, so the fundamental rule holds: her corpus is her method's
+output, as an annotations collection's corpus is its claims.
 
-## 1. 02 — a new §2.11 "Derived-reading collections"
+## 1. 02 §2.7 — the relation
 
-Its text, in 02's register:
+Text for 02 §2.7, after the corrective sister:
 
-- **Its origin is a read run.** It names the collection it reads, the snapshot
-  it read, and the run that read it. No public origin reproduces it, so two
-  runs are two collections, as two annotators are (§2.10).
-- **It has a space.** Its text is cut by a declared chunker and embedded in an
-  ordinary text space. `space_id` is computed exactly as any text
-  collection's (§2.4, 09 §9.3). The read run is NOT in `space_id`: the space
-  is how text becomes vectors, and the reading is upstream of it. The run IS
-  in `collection_id`, so another run is another collection.
-- **One record per figure.** Each figure the read snapshot holds gets exactly
-  one record, keyed to the figure's own record and figure (§3 below).
-- **It is shown as what it is.** Every hit says "described by <model>"
-  (05, 08). It is never shown as a fact of the read collection's records, and
-  never merged into them. The two meet at ask time by key, as annotations do.
-- **Its licence** is the stricter of the read collection's licence and the
-  describer's weights licence (invariant 9, `app/licensing.py`).
-- **It is a root.** It has no lineage, derivation or certifier. Its snapshots
-  follow the read collection's (§5 below).
+> A **step-sister** is derived from a SOURCE collection by a method that
+> processes its records: a model reading each figure, for instance. Her
+> Codex names the source (its `collection_id` and the snapshot read) and the
+> method. Her records are the method's output, one per unit it read, each
+> naming its source record. Her vectors are her own; nothing of the source
+> is inherited, so she is a root of her own lineage, kin by `step_of` alone.
+> She is never presented as her source: a hit from her says "described by
+> <method>" and shows the source record by key, from the source's own
+> collection.
+
+01's vocabulary gains the row "step-sister".
 
 ## 2. 09 §9.3 — the Codex, version 13
 
-Version 13 is the version-11 object with `derives_from` and `read`, written
-for a derived-reading Codex and for no other. So no Codex, space or
-`collection_id` already written moves. Both keys are inside `collection_id`.
+Version 13 is the version-11 object with `step_of`, written for a
+step-sister Codex and for no other, so no Codex, space or `collection_id`
+already written moves. By the `>=` rule, `space.exactness` (since 10) and
+`space.document` (since 11) are required as at 11. `step_of` is inside
+`collection_id`. `space_id` is computed as any text space's: the method is
+NOT in it, since the space is how text becomes vectors and the method is
+upstream of that.
 
 | key | type | meaning |
 |---|---|---|
-| `derives_from` | `{collection_id, snapshot}` | the collection read and the snapshot read. Required at 13, ABSENT below it |
-| `read.mode` | `"describe"` (a closed enum; `"ocr"` joins only with ocr-in-rage.md's own decision and amendment) | what the run does to a figure |
-| `read.encoder` | `{weights: "sha256:…", projector: "sha256:…", precision: "F16"…, label}` | the model's weights digest, its vision projector's digest, and the projector's precision, stated and never defaulted (operator, 2026-11-27) |
-| `read.engine` | the engine block, as `space.encoder.engine` (build, image, args, env, device, slots) | frozen. The ONE engine that writes the collection's records. Other engines verify (`records-vs-origin`) and never contribute: another card decodes other text, so two writers would make the collection's bytes depend on who read what. Distributed contribution stays an embedding thing (Architecture, 2026-11-28) |
-| `read.prompt` | `{sha256, text}` | the prompt, byte-exact, and its hash |
-| `read.set` | the read set's id | the 16 fixed figures of the read gate (§4) |
-| `read.decoding` | `{temperature: 0, seed, max_tokens, top_k: 1}` | greedy decoding. Anything else is refused at create |
-| `read.input` | `{max_side, format}` | how a figure is resized before reading. It is derived and deterministic: the same figure bytes always give the same input bytes |
+| `step_of.collection_id` | id | the source collection |
+| `step_of.snapshot` | snapshot id | the source snapshot read; ABSENT below 13 |
+| `step_of.method.kind` | `"model"` | what processes the source |
+| `step_of.method.mode` | `"describe"` | a closed enum; `"ocr"` joins only with ocr-in-rage.md's own decision |
+| `step_of.method.model` | `{weights: "sha256:…", projector: "sha256:…", precision: "F16", label}` | the precision is stated, never defaulted |
+| `step_of.method.engine` | the engine block, as `space.encoder.engine` (build, image, args, env, device, slots) | the ONE engine that writes her records. Others verify; they never contribute |
+| `step_of.method.prompt` | `{sha256, text}` | byte-exact |
+| `step_of.method.decoding` | `{temperature: 0, seed, max_tokens, top_k: 1}` | greedy; anything else is refused at create |
+| `step_of.method.input` | `{max_side, format}` | the figure's deterministic resize |
+| `step_of.method.set` | the read set's id | the gate's 16 figures (§4) |
 
-Fixed, as for annotations:
-- `plugin` is `"reading"`. A uid is content-derived, `reading:<read uid>:<figure sha256, first 16 hex>`, so a re-creation never renumbers, and idempotence keys on it (invariant 2);
-- `origin.spec` is `{source_id: "reading", nonce}`, `unit` `"figure"` and
-  `cutoff_rule` `"record-date"`;
+Fixed:
+- `plugin` is `"step"`, with uids `step:<n>` and an INTEGER `n` (the text
+  index, the vector table and `_CHUNK_ID` key on an integer). The identity is
+  (source uid, figure sha256), so a re-run keeps each record's uid.
+- `origin.spec` is `{source_id: "step", nonce}`, `unit` `"figure"` and
+  `cutoff_rule` `"record-date"`.
 - `record_line` is 1, and `modality` is `"text"`.
+- `license` is the stricter of the source's and the weights' licences, which
+  needs a precedence function in `app/licensing.py`.
+
+§9.18: `louise-codex` 13.
 
 ## 3. 09 §9.5 — the record
 
-A derived-reading record is a §9.5 record line 1 with these fields:
+- `title` is `""`. The hit names the source record at ask time, by key.
+- `sections` is `[["", <the method's text>]]`.
+- `origin` is the string locator `<source uid>#figure=<sha256>`.
+- `origin_hash` is BLAKE2b-128, as everywhere, over the figure's bytes.
+- `extra.source` is `{uid, content_hash, snapshot}`: the source record and
+  its `content_hash` in the snapshot read.
+- `extra.receipt` is `{input_sha256, output_sha256}`: the figure's input
+  after `method.input`, and the text's sha256.
 
-- `sections` is `[["", <the model's text>]]`.
-- `title` is ABSENT. Every fact a result shows comes from the collection's
-  own corpus, never from another collection, so the hit names the read
-  record at ask time, by key, as annotations are named (Architecture,
-  2026-11-28).
-- `origin_hash` is the sha256 of the FIGURE's bytes, as `figures-<slice>`
-  carries them.
-- `origin` is `{collection_id, snapshot, uid, figure_sha256}`: the read
-  record, and its figure by hash. A position would be renumbered by a figure
-  added before it.
-- `extra.read_receipt` is `{input_sha256, output_sha256, run}`: the input
-  bytes after `read.input`, and the text's hash.
+**Stale, as an annotation is** (02 §2.10). A record read against a later
+source snapshot is `current` while its source record's `content_hash` is
+unchanged, and `stale` once it differs. A stale record is still shown,
+labelled, and never silently dropped.
 
-A figure that the model cannot read (a refusal, an empty answer, a crash) is
-DEFERRED, never errored (CLAUDE.md "Deferral is not failure"). It is named in
-the snapshot's `delta` as `unread`, and a later snapshot reads it.
+A figure the model cannot read (a refusal, an empty answer, a crash) is
+DEFERRED, never errored. It is named in the snapshot as unread, and a later
+run reads it.
 
-## 4. 03 §3.3 — the read gate and `records-vs-origin`
+## 4. 03 — the read gate and the checks
 
-**The gate, before any record is written.** It is invariant 12 applied to a
-generative reading:
-- the read set's 16 figures are read one at a time, again in reverse
-  order, over three fresh loads, and as the producer runs: its batch and
-  concurrency (the server's slots), since a slot count can change greedy
-  bytes on llama.cpp. The read set is 16 fixed CC0 figures from the Met's
-  own public-domain set (a painting, a photograph, an object, text in an
-  image, a drawing, …), shipped in the platform image with their sha256 like
-  `calibration/<set>.jsonl`, and named in `read.set`;
-- on the producer's own card and build, every reading reproduces its own
-  BYTES. A run that does not FAILS.
+**The read gate, before any record is written** (invariant 12 applied to a
+generative method). The read set is 16 fixed CC0 figures from the Met's
+public-domain set, shipped with their sha256 like `calibration/<set>.jsonl`.
+They are read:
+- one at a time, again in reverse order, over three fresh loads;
+- as the producer runs, with its batch and slots.
 
-**The description is data** (operator, 2026-11-28: "We keep the description
-and the verification is: 1. check that the embedding of the description is
-reproducible (quantitative verification) 2. the peer can verify that the
-description matches the picture (qualitative). Our automatic check is only
-about 1."; Architecture accepted it). No cross-card bound is measured and no
-re-reading is automatic: a cosine bound would accept a different text that
-lands nearby.
+On the producer's own card and build, every reading reproduces its own
+BYTES. A run that does not FAILS.
 
-**`records-vs-origin`, automatic**, checks three things:
-- the receipt: its input is the held figure's sha256, its output is the
-  record's text sha256;
-- the publisher's signature over it;
+**The automatic checks** (operator, 2026-11-28: "Our automatic check is only
+about 1", the embedding; accepted by Architecture):
+- the receipt: its input is the held figure's, and its output is the
+  record's text;
+- the publisher's signature;
 - the vectors, within the space's tolerance (invariant 12, 03 §3.1).
 
-It reports "description not compared with the picture", and never
-"verified".
+They report "description not compared with the picture", never "verified".
+There is no `model-agreement`: 03 §3.2's row says so by name, "step-sister
+records: not model-agreement; the qualitative check instead, reported as
+such". The qualitative check is a person looking, or an optional re-read
+(`hold check <c> --re-read N`). It is recorded as "looked at by <who>, <n>
+figures".
 
-**The qualitative check** is a person looking, or an optional re-read
-(`hold check <c> --re-read N`, best on the same card class, where even the
-bytes may match). It is recorded and reported as what it is: "looked at by
-<who>, <n> figures".
+## 5. Updates — the cascade (collection-updates.md §4)
 
-## 4a. 08 — the named exception
+- `step_of` is a declared source, beside `annotates` and a method's inputs.
+- A new source snapshot wakes her. The method re-runs on exactly the delta's
+  added and changed figures, tombstones what the source tombstoned, and
+  carries the rest by hash (RULE 1).
+- The source's old run is kept until she has started reading the new
+  snapshot (§3 of that note: "every collection that declares this one").
+- She is never a partial reading presented as whole: a snapshot is
+  published only when every figure of the pinned source snapshot is read or
+  named unread.
 
-"No defence may rely on trusting the publisher" gets a written exception for
-derived readings. A description's FIDELITY to its picture is ATTRIBUTABLE,
-not detected: the signed receipt binds figure sha256 → text sha256 to its
-publisher, and no automatic check claims more. Invariant 11's "everything
-held is verifiable" names the same exception (CLAUDE.md: the operator's own
-text, changed on the operator's own word).
+## 6. 05 / 08 — how she is searched and shown
 
-## 5. Updates — collection-updates.md §4, the cascade
+- She ranks as her own list in the cross-collection merge (05 §5.6):
+  calibrated relevance, else RRF. She is never a weight on the source's list.
+- A hit shows the SOURCE record by `extra.source.uid`, from the source's own
+  collection (its title, its fields, its figure preview), with her text
+  beside it, labelled "described by <model.label>". A record found by both
+  lists is shown once, saying both.
+- Her text never fills a field the source's record lacks.
 
-- `derives_from` is a declared source, like `annotates`. A new snapshot of the
-  read collection wakes it.
-- The next snapshot reads exactly the `delta`'s added and changed figures.
-  Tombstoned figures are tombstoned. The rest are carried by hash
-  (RULE 1: bytes provably identical).
-- **Never a partial reading presented as whole.** A snapshot is published only
-  when every figure of the new read snapshot is read or named `unread`. Until
-  then the previous snapshot is served, and it says which read snapshot it is
-  pinned to.
+## 7. The build (one PR, each item with tests)
 
-## 6. 05 / 08 — how a hit shows
+From the sweep ([derived-reading-sweep.md](derived-reading-sweep.md)), in the
+step-sister's terms:
 
-- A hit reads "described by <read.encoder.label>". It adds nothing else
-  unless a qualitative check was recorded for that collection. The read record's figure
-  preview stands beside it (app/ask/preview.py).
-- A description never appears among the read collection's own facts, and
-  never fills a field the read collection's record lacks.
-- Across collections, the description's ranked list merges like any other
-  collection's (05 §5.6). It is a different collection, so there is no
-  in-collection fusion.
+- `app/hold/codex.py`: `CODEX_VERSIONS` adds 13; `step_of` in the dataclass,
+  in `to_dict` and in `_TOP_V13`; `_validate_step` (plugin, spec, unit,
+  greedy decoding, method keys); `written_version` returns 13; `"figure"`
+  added to `origin.unit`.
+- `app/collections.py`: a `step` platform plugin; `app/louise.py`
+  `cmd_create` gains `step`; `app/hold/template.py`'s `deposit` /
+  `annotations` short-circuits gain `step`.
+- `app/hold/refit.py` `_others`: re-keys `step_of`.
+- `app/hold/cascade.py` and `cascade_keeper.py`: a `step_of` edge, and the
+  read run.
+- `app/hold/snapshot.py`: `unread` in the delta, and the pinned source
+  snapshot.
+- `app/hold/check.py` and `app/copy_state.py`: the three automatic checks
+  and the "not compared with the picture" wording.
+- Ask: the hit shows the source record by key, with her text labelled.
+- `app/licensing.py`: the stricter of two licences.
+- `app/hold/workflow.py` and new-collection.md: case K "a step-sister" (steps
+  1, 2, 5, 7, 8, plus the read gate).
+- The tests asserting "unsupported Codex version 13" move to 14. The deploy
+  grep in `deploy/16f/deploy-louise-madlad-t5.sh:223` is named to München.
+- Tests for Codex 13: round-trip; `step_of` refused below 13; greedy
+  decoding enforced at create.
 
-## 7. Closed lists this touches (to be swept before applying)
+## 8. Open, for Architecture
 
-- 02 §2.1, the list of kinds;
-- 06 §6.1, `plugin` values;
-- 07 §7.3, `hold collection create <kind>`;
-- 09 §9.18, the format-version table;
-- new-collection.md, a case K "A derived reading" (steps 1, 2, 5, 7, 8, plus
-  the read gate).
-
-The figures amendment found thirteen closed lists where three were expected
-(figures-amendment-plan.md). The sweep for the rest is a PRECONDITION:
-nothing is applied before it.
-
-## 8. Reviewed by Architecture, 2026-11-28
-
-Five corrections, applied above: one writing engine; the figure keyed by
-sha256; content-derived uids; the gate run as the producer runs; and the
-closed-list sweep made a precondition (§7). The three answers: the read set
-is Met CC0 figures named in `read.set`; `title` is absent; `ocr` waits for
-its own decision. Next: the sweep, then ONE PR applying 02, 03, 05, 06, 07,
-08, 09 and new-collection.md, with tests for Codex 13 (round-trip, the keys
-refused below 13, greedy decoding enforced at create).
+1. `step_of` or `stepsister_of` as the key? `step_of` is proposed.
+2. One record per figure, or one per source record with all its figures'
+   texts? One per figure is proposed: the figure is what is read, and its
+   hash keys idempotence.
+3. Is the read set at `describe/<set>.jsonl` in the platform image, beside
+   `calibration/`?
