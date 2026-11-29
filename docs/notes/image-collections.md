@@ -294,3 +294,11 @@ their images included (app/acquire/met.py `prepare`, 5a55080).
 What it misses, known and accepted: a photograph the Met changes while the
 object's CSV row stays the same. No image HEAD sweep and no full re-fetch of
 the JSON is run. To be measured once two passes a few weeks apart exist.
+
+## 16. Every field kept (operator, 2026-11-29)
+
+"All the four metadata fields are important and in any case YOU ARE NOT
+ALLOWED TO DROP ANY INFORMATION PROVIDED BY THE SOURCE". `metadataDate`,
+`primaryImageSmall`, `objectURL` / `linkResource` and `GalleryNumber` are kept,
+as every key the API states is (app/plugins/met/source.py). The question
+should not have been asked: invariant 11 already decides it.
