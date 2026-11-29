@@ -3175,22 +3175,106 @@ def cmd_collection_state(a) -> int:
     (operator, 2026-11-29; 07 §7.8 `state`; docs/notes/collection-states.md):
     online (ready, lazy) or offline (shelved, boxed) — offline, nobody
     searches it, nothing is fetched or processed for it, its models are not
-    loaded for it, and it still seeds. `ready` is its vector table in the
-    Lance root, `lazy` the directory beside the collection on the data pool:
-    without `--apply` the file says the state and the move it needs is
-    printed (a dry run, as `vectors move`); with `--apply` the table moves
-    there (the collection paused first, exit 2 otherwise: `vectors move
-    --apply`'s own rule). The offline states move no bytes yet (the note's
-    §5, steps 3–4). Exit 2 refused, nothing written."""
-    from app import collection_lock, node_state, vector_place
-    from app.hold import records as rec
+    loaded for it, and it still seeds.
+
+    Where its bytes go, with `--apply` (without it the file says the state
+    and the moves it needs are printed, as `vectors move`'s dry run):
+    - `ready` / `lazy`: its vector table in the Lance root / the directory
+      beside the collection — the collection paused first (exit 2
+      otherwise), `vectors move --apply`'s own rule;
+    - `shelved`, `boxed`: its whole folder on the archive root
+      (LOUISE_ARCHIVE_ROOT, app/shelf.py), and back to the data pool when it
+      comes online again — an OFFLINE pass: it moves a manifest, so it takes
+      the node-wide worker lock and refuses while the worker runs (exit 3,
+      `louise node stop` first). `boxed` first prunes every derived index —
+      the text index, the catalogue, the facets, every Lance index — never
+      the records, the vectors or the corpus (app/shelf.py `prune`); the
+      worker rebuilds each once the collection is online.
+    Exit 2 refused, nothing written."""
+    from app import collection_lock, collections as collections_mod, node_state, shelf, vector_place
+    from app.hold import lock as lock_mod, records as rec
     root = Path(a.root) if a.root else _default_root()
     name = col.name_of(a.root, a.collection)
+    apply = bool(getattr(a, "apply", False))
+    offline = a.state in collections_mod.OFFLINE_STATES
+    on_archive = shelf.where(root, name) == shelf.ARCHIVE
+    folder_to = (shelf.ARCHIVE if offline and not on_archive and shelf.archive_root() is not None
+                 else shelf.DATA if not offline and (on_archive or shelf.begun(root, name)) else None)
     to = {"ready": vector_place.HOT, "lazy": vector_place.LAZY}.get(a.state)
     link = vector_place.table_dir(root, name)
+    stop = threading.Event()
+
+    def _signals() -> None:
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(sig, lambda *_: stop.set())
+
+    boxing = a.state == "boxed"
+    if apply and (folder_to is not None or boxing):
+        # AN OFFLINE PASS (app/shelf.py): the node-wide worker lock, or exit 3 naming its holder
+        try:
+            _cli_locks.append(lock_mod.take_worker(root, f"hold collection state {a.state} --apply"))
+        except lock_mod.Held as e:
+            print(f"louise: {e}. Shelving moves the collection's folder, its manifest with it, so the node "
+                  f"is stopped first: `louise node stop`, then run this again; nothing was written",
+                  file=sys.stderr)
+            return 3
+        if folder_to is not None:
+            try:
+                plan = shelf.plan(root, name, folder_to)
+            except vector_place.PlaceError as e:
+                print(f"louise: {e}", file=sys.stderr)
+                return 2
+            if plan.get("refusal") and not boxing:
+                print(f"louise: {plan['refusal']}", file=sys.stderr)
+                return 2
+        _signals()
+        if folder_to in (shelf.ARCHIVE, None):
+            try:
+                out = collection_lock.set_state(name, a.state)
+            except collection_lock.LockRefused as e:
+                print(f"louise hold collection state: {e}", file=sys.stderr)
+                return 2
+            if boxing:
+                # pruned FIRST, where the folder is: what is pruned is never copied (RULE 1)
+                out["indexes"] = shelf.prune(root, name, log=lambda m: print(m, file=sys.stderr))
+            if folder_to == shelf.ARCHIVE:
+                plan = shelf.plan(root, name, folder_to)
+                if plan.get("refusal"):
+                    print(f"louise: {plan['refusal']}", file=sys.stderr)
+                    _print(out)
+                    return 2
+                moved = shelf.move(root, name, shelf.ARCHIVE, stop=stop,
+                                   log=lambda m: print(m, file=sys.stderr))
+                out["folder"] = moved
+                _print(out)
+                return 130 if moved.get("interrupted") else 0
+            _print(out)
+            return 0
+        moved = shelf.move(root, name, shelf.DATA, stop=stop, log=lambda m: print(m, file=sys.stderr))
+        if moved.get("interrupted"):
+            _print({"collection": name, "folder": moved})
+            return 130
+        try:
+            out = collection_lock.set_state(name, a.state)
+        except collection_lock.LockRefused as e:
+            print(f"louise hold collection state: {e} (its folder is back on the data pool)", file=sys.stderr)
+            return 2
+        out["folder"] = moved
+        now = vector_place.tier(link) if (link.exists() or link.is_symlink()) else None
+        if to is not None and now is not None and vector_place.hot_applies(root) and now != to:
+            _, codex = col.resolve(root, a.collection)
+            got = vector_place.move(root, name, to, stop=stop, collection=rec._local_collection(root, name, codex),
+                                    log=lambda m: print(m, file=sys.stderr))
+            out["table"] = got
+            _print(out)
+            return 130 if got.get("interrupted") else 0
+        _print(out)
+        return 0
+
     now = vector_place.tier(link) if (link.exists() or link.is_symlink()) else None
-    move = to is not None and now is not None and vector_place.hot_applies(root) and now != to
-    if move and getattr(a, "apply", False):
+    move = to is not None and now is not None and vector_place.hot_applies(root) and now != to \
+        and folder_to is None
+    if move and apply:
         paused = name in node_state.paused_collections() or node_state.worker_state() == "paused"
         if not paused:
             print(f"louise: {name} is not paused: `hold collection state {a.state} --apply` moves its "
@@ -3207,10 +3291,23 @@ def cmd_collection_state(a) -> int:
     except collection_lock.LockRefused as e:
         print(f"louise hold collection state: {e}", file=sys.stderr)
         return 2
+    if folder_to is not None:
+        # without --apply: the folder's move, said
+        try:
+            plan = shelf.plan(root, name, folder_to)
+            if plan.get("say"):
+                print(plan["say"], file=sys.stderr)
+            out["folder"] = {"where": shelf.where(root, name), "to": folder_to, "plan": plan,
+                             "next": f"louise node stop; louise hold collection state {name} {a.state} --apply"}
+        except vector_place.PlaceError as e:
+            out["folder"] = {"where": shelf.where(root, name), "to": folder_to, "refusal": str(e)}
+    elif offline and shelf.archive_root() is None:
+        out["folder"] = {"where": shelf.DATA, "says": "this node names no archive root (LOUISE_ARCHIVE_ROOT): "
+                                                      "an offline collection stays where it is"}
     if to is not None and not vector_place.hot_applies(root):
         out["table"] = {"tier": now, "says": "this node names no Lance root (LOUISE_LANCE_ROOT): every "
                                             "table is beside its collection, so ready and lazy are one place"}
-    elif move and not getattr(a, "apply", False):
+    elif move and not apply:
         plan = vector_place.plan(root, name, to)
         if plan.get("say"):
             print(plan["say"], file=sys.stderr)
@@ -3219,9 +3316,7 @@ def cmd_collection_state(a) -> int:
     elif move:
         _, codex = col.resolve(root, a.collection)
         _take_write_lock(root, name, "hold collection state", exit_code=2)
-        stop = threading.Event()
-        for sig in (signal.SIGTERM, signal.SIGINT):
-            signal.signal(sig, lambda *_: stop.set())
+        _signals()
         moved = vector_place.move(root, name, to, stop=stop, collection=rec._local_collection(root, name, codex),
                                   log=lambda m: print(m, file=sys.stderr))
         out["table"] = moved
@@ -8786,8 +8881,9 @@ def build_parser() -> argparse.ArgumentParser:
     from app import collections as _collections_mod
     p.add_argument("state", choices=_collections_mod.STATES)
     p.add_argument("--apply", action="store_true",
-                   help="ready or lazy: move the vector table there (the collection paused); without "
-                        "it, the move it needs is printed")
+                   help="move the bytes where the state says: ready / lazy, the vector table (the "
+                        "collection paused); shelved / boxed and back, the whole folder to the archive "
+                        "root (the node stopped); without it, the moves it needs are printed")
     p.set_defaults(fn=cmd_collection_state)
 
     p = verbs.add_parser("ack",

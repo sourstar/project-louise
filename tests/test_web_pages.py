@@ -445,7 +445,7 @@ def test_system_page_shows_the_node_models(models_page):
     assert 'id="sys-models"' in html and 'action="/admin/system/models"' in html
     # the two chat settings (operator, 2026-11-25), each the environment's until set
     assert _model_inputs(html) == {"chat_large": "chat-env", "chat_small": "chat-env", "chat": "chat-env",
-                                   "translate": "madlad-env", "reading": "",
+                                   "translate": "madlad-env", "image_to_text": "", "reading": "",
                                    "stt_model": "stt-x", "vad_model": "vad-x", "tts_model": "", "tts_voice": "",
                                    "synthetic_voices": "", "tts_steps": ""}, \
         "the readers' synthetic voices too (2026-11-16), and the steps of a synthesis (2026-11-25)"
@@ -485,6 +485,42 @@ def test_the_models_are_edited_from_the_page(models_page):
     assert "models" not in tomllib.loads(path.read_text(encoding="utf-8")) or \
         "chat_small" not in tomllib.loads(path.read_text(encoding="utf-8"))["models"]
     assert config.CHAT_MODEL == "chat-env"
+
+
+def test_the_image_to_text_model_is_set_from_the_page(models_page):
+    """Operator, 2026-11-29: "Add in the configuration parameters a model for
+    image to text". `[models] image_to_text`, a drop-down of the model
+    server's models; unset, none — no chat model stands in for it."""
+    import tomllib
+    from app import config
+    client, path = models_page
+    html = client.get("/admin/system", headers={"X-Admin-Token": "sekrit"}).text
+    assert "image to text" in html and '<select name="image_to_text"' in html
+    assert "none — no picture is described here" in html
+    assert config.image_to_text_model() is None
+    r = client.post("/admin/system/models", data={"image_to_text": "chat-b"},
+                    headers={"X-Admin-Token": "sekrit"}, follow_redirects=False)
+    assert r.status_code == 303 and "models_saved=1" in r.headers["location"]
+    assert tomllib.loads(path.read_text(encoding="utf-8"))["models"] == {"image_to_text": "chat-b"}
+    assert config.image_to_text_model() == "chat-b", "in force at once"
+    assert _model_inputs(client.get("/admin/system", headers={"X-Admin-Token": "sekrit"}).text)[
+        "image_to_text"] == "chat-b"
+    client.post("/admin/system/models", data={"image_to_text": ""}, headers={"X-Admin-Token": "sekrit"},
+                follow_redirects=False)
+    assert "image_to_text" not in tomllib.loads(path.read_text(encoding="utf-8")).get("models", {})
+    assert config.image_to_text_model() is None
+
+
+def test_image_to_text_is_a_model_name(tmp_path):
+    import pytest
+    from app import platform_config as pc
+    from app.transfer import schedule as schedule_mod
+    p = tmp_path / "platform.toml"
+    p.write_text('[models]\nimage_to_text = "qwen-vl"\n', encoding="utf-8")
+    assert pc._load_one(p).models.image_to_text == "qwen-vl"
+    p.write_text('[models]\nimage_to_text = 3\n', encoding="utf-8")
+    with pytest.raises(schedule_mod.ScheduleError, match="models.image_to_text is a model name"):
+        pc._load_one(p)
 
 
 def test_a_model_field_that_does_not_read_changes_nothing(models_page):
