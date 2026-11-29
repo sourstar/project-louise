@@ -172,10 +172,12 @@ def load_in_force(server: str, model: str, vega_url: str, *, get=None, post=None
     NAME>`, never the weights file — the chat 35B and the describer share one
     .gguf, so a file key could name the other's load — whose answer names the
     load's `run_id`; `/vega/runs/<run_id>` then says what it
-    stands for, hashed to the id). VeGa answers 404 for a model no load has
-    told it of in the last 15 s (Tensor, #1048): an idle describer, or a node
-    without the route. So a 404 wakes the describer once (`warm`) and asks
-    again; a second 404 is refused in plain words, and no step-sister record
+    stands for, hashed to the id). VeGa answers 404 only for a model NOT
+    LOADED (Tensor, #1048): a loaded one, idle, busy or parked, tells its load
+    every 5 s, and a cold load is told before LoadModel answers. A 404 is
+    therefore a describer LocalAI stopped (the watchdog, a swap) or a node
+    without the route (patch 0043): it wakes the describer once (`warm`, whose
+    answer comes after the load is told) and asks again; a second 404 is refused in plain words, and no step-sister record
     is written until VeGa answers."""
     from . import runs as runs_mod
     if get is None:
