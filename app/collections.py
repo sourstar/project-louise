@@ -17,7 +17,7 @@ from typing import Any
 
 from . import config, vector_place
 from .plugins import (deposit, embedded, eurlex, gutenberg, legi, met, neuris, normattiva, pubmed,
-                      wikidata, wikipedia, wikisource)
+                      step, wikidata, wikipedia, wikisource)
 from .plugins.base import CorpusSource
 
 # `genome` and `packed` were boxed on 2026-09-14 and removed on 2026-11-01
@@ -34,6 +34,9 @@ PLUGIN_REGISTRY: dict[str, CorpusSource] = {
     "neuris": neuris.SOURCE,
     "normattiva": normattiva.SOURCE,
     "pubmed": pubmed.SOURCE,
+    # a step-sister: her method's output over another collection's records
+    # (02 §2.7 as amended; Codex version 13, app/plugins/step)
+    "step": step.SOURCE,
     "wikidata": wikidata.SOURCE,
     "wikipedia": wikipedia.SOURCE,
     # Wikisource's works, every language a slice (docs/notes/wikisource-design.md)

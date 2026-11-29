@@ -322,3 +322,48 @@ def make_ref_ack(base: Path, now: str | None = None) -> dict:
     ack = {"at": now or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "terms_sha256": f"sha256:{digest}"}
     (Path(base) / REF_ACK).write_text(json.dumps(ack, sort_keys=True) + "\n", encoding="utf-8")
     return ack
+
+
+# --------------------------------------------------------------------------
+# a step-sister's licence (02 §2.7 as amended; docs/notes/derived-reading-amendment.md)
+
+#: the classes, from the most open: "the stricter" is the later
+_CLASS_ORDER = ("green", "yellow", "red")
+
+
+def stricter(a: str, b: str) -> str:
+    """The stricter of two licence classes (green < yellow < red): a
+    step-sister's class is the stricter of her source's and her model's."""
+    for c in (a, b):
+        if c not in _CLASS_ORDER:
+            raise ValueError(f"a licence class is one of {', '.join(_CLASS_ORDER)}, got {c!r}")
+    return _CLASS_ORDER[max(_CLASS_ORDER.index(a), _CLASS_ORDER.index(b))]
+
+
+def combined_terms_sha256(digests) -> str:
+    """ONE acknowledgement over SEVERAL terms texts (operator, 2026-11-29,
+    "Option A": a step-sister's SHARD carries both her source's terms and her
+    model's, and one ack covers both sha256s). The pinned value is the bare
+    sha256 of the canonical JSON list of the texts' own `sha256:<hex>`, in the
+    order given (source first, then model), so the Codex's
+    `license.terms_sha256`, the ack record and `state_for` keep their one-hash
+    shape. Every ack already written is of one text and keeps its bytes."""
+    import json
+    items = []
+    for d in digests:
+        bare = str(d or "").replace("sha256:", "")
+        if len(bare) != 64 or any(ch not in "0123456789abcdef" for ch in bare):
+            raise ValueError(f"a terms text's sha256 is 64 lowercase hex, got {d!r}")
+        items.append(f"sha256:{bare}")
+    if len(items) < 2:
+        raise ValueError("a combined acknowledgement covers two or more terms texts")
+    return hashlib.sha256(json.dumps(items, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def combined_terms_of(paths) -> str | None:
+    """`combined_terms_sha256` of terms texts on disk, byte-exact; None when
+    one is missing (the ack is then owed and cannot be made)."""
+    digests = [terms_sha256(Path(p)) for p in paths]
+    if any(d is None for d in digests):
+        return None
+    return combined_terms_sha256(digests)
