@@ -28,8 +28,16 @@ Louise frees the room itself, so the reclaimer never has to choose:
   pinned (a gate's, a pass's, an embed batch's: never touched), not busy
   (cpu over BUSY_CPU_PERCENT), not on another card (unloading them frees
   nothing here), not a gate's twin, not the model being loaded, not in
-  `protect`. A model Louise does not know (the operator's 35B loaded by
-  hand) is never touched: it is left to the reclaimer, as before.
+  `protect`. A model LOADED BY HAND (LocalAI's page, a script: neither in
+  the set nor with a use row of Louise's) is ADOPTED (operator, 2026-11-29,
+  "B": "Louise adopts what it finds"; 11:05Z, a Lightning arm loaded by hand
+  beside the 35B left no room for an encoder's pool, and nothing could
+  unload it — Louise did not touch it, and LocalAI's reclaimer is off where
+  the card pages). It is a candidate like the others, its last use being the
+  later of when Louise first saw it loaded and when it last saw its backend
+  working (`hand_use`, kept in `state/hand-loads.json`, apart from the use
+  record, so that no warm of Louise's ever counts as a use). LocalAI's own
+  pin still keeps it (`model_pins.read_pinned`, below).
 - They go OLDEST REAL USE FIRST — never used counts as the oldest; between
   equals the larger first, so fewer go — until the load fits under the
   line. Only those whose last real use is OLDER THAN THE HORIZON may go:
@@ -451,7 +459,7 @@ def need_of(server: str, model: str) -> int | None:
 
 def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
               protect: Iterable[tuple[str, str]] = (), exclude: Iterable[str] = (),
-              page: bool = False,
+              page: bool = False, unload: bool = False,
               sleep: Callable[[float], None] = time.sleep,
               clock: Callable[[], float] = time.monotonic) -> Outcome:
     """Room for `need` bytes on `server`'s card under the reclaimer's line,
@@ -461,7 +469,9 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
     models). `exclude`: model ids of this server never considered (the model
     being loaded). `page`: the caller is a load work is waiting on, and may
     be let over the line where the node's rule is "page" (the docstring).
-    Never raises."""
+    `unload`: the card has already REFUSED the memory (`room_for_refused`):
+    the driver could not page it, so room is made by unloading whatever the
+    rule says. Never raises."""
     from app import gate_twin, model_load, model_pins, model_use, resident
     server = model_load.server_of(server)
     try:
@@ -474,7 +484,7 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
         if need <= free:
             return Outcome(True, need, free)
         # in query mode every load pages, the keeper's own too (`rule`)
-        if page or query_mode():
+        if (page or query_mode()) and not unload:
             paged = _page(server, need=need, free=free, total=total, used=used, t=t, for_what=for_what,
                           loading=tuple(exclude))
             if paged is not None:
@@ -489,6 +499,10 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
             return Outcome(None, need, free, why="the pin record cannot be read")
         use = model_use.last_used()
         known = {r.key for r in resident.current()} | set(use)
+        # LOADED BY HAND: adopted, at the use `hand_use` says (the docstring)
+        hand = hand_use(server, [m for m in held if (server, m) not in known and not gate_twin.is_twin(m)], cpu)
+        use = {**use, **hand}
+        known |= set(hand)
         mem = resident._memory_now()
         keep = {tuple(k) for k in protect} | {(server, m) for m in exclude}
         pinned = sorted(m for m in held if (server, m) in pins and (server, m) in known and (server, m) not in keep)
@@ -871,6 +885,101 @@ RING_ROWS = 240
 def ring_path():
     from app import config
     return config.louise_root() / "state" / "memory-ring.jsonl"
+
+
+def hand_path():
+    from app import config
+    return config.louise_root() / "state" / "hand-loads.json"
+
+
+def hand_use(server: str, models: Iterable[str], cpu: dict[str, float] | None = None,
+             *, now: float | None = None) -> dict[tuple[str, str], float]:
+    """THE MODELS LOADED BY HAND on `server` (the module's docstring), each
+    with its last use: the later of when Louise first saw it loaded and when
+    it last saw its backend working (cpu over BUSY_CPU_PERCENT, `cpu` as the
+    same `/system` answer gives it). `models` are those loaded now that
+    Louise does not know; the record keeps them and forgets every other
+    model of `server` (unloaded, or one Louise came to know). Written whole
+    and renamed into place; two processes may race, and the loser's reading
+    is lost — a recency, never a correctness. Never raises: unread, each is
+    first seen now (nothing is unloaded at first sight)."""
+    import json
+    now = time.time() if now is None else now
+    cpu = cpu or {}
+    models = sorted(set(models))
+    path = hand_path()
+    try:
+        rec = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        if not isinstance(rec, dict):
+            rec = {}
+    except Exception:   # noqa: BLE001 — unread: every one first seen now
+        rec = {}
+    out: dict[tuple[str, str], float] = {}
+    mine = {f"{server}|{m}" for m in models}
+    kept = {k: v for k, v in rec.items() if not k.startswith(f"{server}|") or k in mine}
+    for m in models:
+        k = f"{server}|{m}"
+        seen = kept.get(k) if isinstance(kept.get(k), dict) else {}
+        first = float(seen.get("first", now))
+        last = float(seen.get("working", first))
+        if cpu.get(m, 0.0) > BUSY_CPU_PERCENT:
+            last = now
+        kept[k] = {"first": first, "working": last}
+        out[(server, m)] = max(first, last)
+    if kept != rec:
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(kept, sort_keys=True), encoding="utf-8")
+            tmp.replace(path)
+        except Exception:   # noqa: BLE001 — a recency, never a load's failure
+            pass
+    return out
+
+
+def note_hand_use(servers: Iterable[str]) -> None:
+    """At each beat of the keeper: the models loaded by hand on each server,
+    and whether each works now, into `hand_use`'s record — so that the one
+    the operator is using is seen used between two loads. One cached
+    `/system` read per server. Never raises."""
+    from app import gate_twin, model_load, model_use, resident
+    try:
+        use = model_use.last_used()
+        known = {r.key for r in resident.current()} | set(use)
+        for s in sorted({model_load.server_of(x) for x in servers}):
+            held = model_load.held_sizes(s)
+            if held is None:
+                continue
+            hand_use(s, [m for m in held if (s, m) not in known and not gate_twin.is_twin(m)],
+                     model_load.held_cpu(s))
+    except Exception:   # noqa: BLE001 — a recency, never the beat's failure
+        pass
+
+
+def room_for_refused(server: str, model: str, *, protect: Iterable[tuple[str, str]] = ()) -> Outcome:
+    """THE CARD REFUSED `model` MEMORY FOR A QUESTION (503 `no_room_on_device`;
+    operator, 2026-11-29, "B": "Louise unloads its own least recently used
+    idle model, then asks once more"). The driver could not page it, so the
+    room is made by UNLOADING, in query mode too — a context's worth
+    (`resident.CONTEXT_RESERVE`), oldest real use first, as for work (the
+    horizon is now), the question's own models (`protect`) and `model` kept.
+    A hand load is a candidate as any (`hand_use`). Never raises."""
+    from app import model_load, resident
+    try:
+        server = model_load.server_of(server)
+        # read the card as it is now: the refusal changed what it holds
+        model_load.loaded_models(server, 0.0)
+    except Exception:   # noqa: BLE001 — the decision reads what it can
+        pass
+    out = make_room(server, need=resident.CONTEXT_RESERVE, horizon=time.time(),
+                    for_what=f"{model}'s working memory (the card refused it)",
+                    protect=protect, exclude=(model,), unload=True)
+    _say("info", f"card: the card refused {model} memory for a question — "
+                 + (f"unloaded {', '.join(out.unloaded)}" if out.unloaded else
+                    f"parked {', '.join(out.parked)}" if out.parked else
+                    f"no room made: {out.why or 'nothing could give way'}")
+                 + (", asked once more" if out.fits else ""))
+    return out
 
 
 def note_memory(servers: Iterable[str]) -> None:
