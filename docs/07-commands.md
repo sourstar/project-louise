@@ -184,6 +184,11 @@ louise hold
                                                                        exit 3. A Codex whose records name a keyed unit and which names no run is refused by every create
               create deposit --name N [--encoder URL [--api A] [--embed-model M] [--query-model M]] [--space-from CODEX | --space FILE]
                                                                        a deposit collection (02 §2.9): no recipe; the node's deposit encoder unless one is named
+              create step --step-of C --recipe FILE --name N [--from-snapshot S] [--title T] [--dry-run]
+                                                                       a step-sister (02 §2.7; amended 2026-11-29): a collection whose corpus is a method's
+                                                                       output over C's records; the recipe gives her space and `step_of.method` (09 §9.3, version
+                                                                       13); greedy decoding is refused otherwise; no record is written before the read gate
+                                                                       (03 §3.2) passes. Made through `hold collection new`, case K (docs/notes/new-collection.md)
               create annotations --claims FILE --name N [--annotates C [--from-snapshot S] [--annotates C2 --from-snapshot S2 …]] [--title T] [--summary S] [--annotator A] [--snapshot ID] [--container jsonl|parquet] [--repin] [--select FILE|- …] [--dry-run]
                                                                        an annotations collection (02 §2.10; amended 2026-10-09): no recipe, no encoder; each claim's
                                                                        target hashes read from C's snapshot S; writes the parts, the relations, the first snapshot
@@ -2186,7 +2191,7 @@ unknown command. The table says where each went.
 |---|---|
 | `corpus add` / `grow` (`--profile P`) | `hold records fetch --profile P` — both fetched; neither created |
 | `corpus add --ack-terms FILE` | `hold collection ack` |
-| the web interface's *new collection* | `hold collection create --recipe FILE`; the annotations type, `hold collection create annotations` (*amended 2026-10-19*). It asks the source and a local name — and the claims file — only; the recipe is `recipes/<plugin>.toml`, the encoder, the targets and the rest are the node's (§7.4, *amended 2026-10-25*) |
+| the web interface's *new collection* | `hold collection create --recipe FILE`; the annotations type, `hold collection create annotations` (*amended 2026-10-19*). The step-sister type, `hold collection create step` (*amended 2026-11-29*). It asks the source and a local name — and the claims file — only; the recipe is `recipes/<plugin>.toml`, the encoder, the targets and the rest are the node's (§7.4, *amended 2026-10-25*) |
 | `corpus status` | `hold collection show` |
 | `pack build`, `tools/pack_convert` (removed 2026-10-25) | `hold records build` |
 | `pack verify` | `hold check` |
@@ -2666,6 +2671,9 @@ embed_select = "smart"                         # optional (2026-11-02): which do
                                                # longest article in another language when the English one is missing or shorter;
                                                # the rest marked "not embedded here" as above (app/embed_select.py,
                                                # docs/notes/wikipedia-smart-embedding.md); `louise dev embed-select` previews it
+# A STEP-SISTER (02 §2.7, amended 2026-11-29) names no `method` here: her method is in her Codex
+# (`step_of.method`, inside collection_id). Her state (`state`, as it is merged) is her own: when her source is offline she
+# keeps it, and the cascade waits for the source, as for a locked one.
 method = "wikipedia-versions"                  # an ANNOTATIONS collection only (2026-11-12): the method its claims are made by,
                                                # re-run by the worker once the collection annotated holds a newer snapshot,
                                                # then `annotations update` with its output (app/hold/annotation_methods.py,
