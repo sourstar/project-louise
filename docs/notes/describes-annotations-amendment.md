@@ -1,5 +1,7 @@
 # The "describes" annotations amendment — DRAFT for Architecture's review
 
+*SUPERSEDED 2026-11-29 by the step-sister ([derived-reading-amendment.md](derived-reading-amendment.md)), from the operator's words to Architecture. Kept as the record of the annotation route.*
+
 *Drafted 2026-11-28 by the image-collection session. It applies the
 operator's decision of the same day: "1. The collection carry only the
 metadata and the images, no change of specs. 2. We make an annotation with
