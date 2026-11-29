@@ -22,12 +22,14 @@ def test_the_set_has_30_to_50_questions_each_with_a_kind():
 
 def test_every_judged_record_exists_in_this_tree():
     """A rename that moves a judged symbol fails here, not on the node."""
+    fix = f"update {ab.QUESTIONS.relative_to(ROOT)} to the code's new name"
     for q in ab.load_questions():
         for path, qualname in q["relevant"]:
             p = ROOT / path
-            assert p.is_file(), (q["id"], path)
+            assert p.is_file(), f"question {q['id']} names {path}, which is gone: {fix}"
             if qualname:
-                assert qualname in {u.qualname for u in pysplit.split(p.read_text())}, (q["id"], path, qualname)
+                names = {u.qualname for u in pysplit.split(p.read_text())}
+                assert qualname in names, f"question {q['id']} names {path}#{qualname}, which is gone: {fix}"
 
 
 def test_qrels_refuses_a_record_the_tree_lacks():
