@@ -965,6 +965,7 @@ text a frozen model writes on reading each figure of the Met's collection
 | what she is | a collection made by processing another: one record per unit the method read (one per figure) |
 | the corpus | the method's output; nothing of the source's records is inherited |
 | the vectors | her own vectors, in a text space her Codex declares: her own, or a text space copied with `space_from` (*amended 2026-11-29*) |
+| her plates | a THUMBNAIL of the figure read, where her source holds no small image of it (the source's own first): made in the same read, by `step_of.method.thumbnail`, pinned like the description, never at view time (*amended 2026-11-29*, the operator: "Add the thumbnail images to met-described") |
 | Codex field | `step_of: {collection_id, snapshot, method}` (09 §9.3, version 13) |
 
 - **Her origin is the method run**, as an annotations collection's is its
