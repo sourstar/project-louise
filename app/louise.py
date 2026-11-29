@@ -3186,8 +3186,10 @@ def cmd_collection_state(a) -> int:
       (LOUISE_ARCHIVE_ROOT, app/shelf.py), and back to the data pool when it
       comes online again — an OFFLINE pass: it moves a manifest, so it takes
       the node-wide worker lock and refuses while the worker runs (exit 3,
-      `louise node stop` first). `boxed` prunes no index yet (the note's §5,
-      step 4).
+      `louise node stop` first). `boxed` first prunes every derived index —
+      the text index, the catalogue, the facets, every Lance index — never
+      the records, the vectors or the corpus (app/shelf.py `prune`); the
+      worker rebuilds each once the collection is online.
     Exit 2 refused, nothing written."""
     from app import collection_lock, collections as collections_mod, node_state, shelf, vector_place
     from app.hold import lock as lock_mod, records as rec
@@ -3206,7 +3208,8 @@ def cmd_collection_state(a) -> int:
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, lambda *_: stop.set())
 
-    if folder_to is not None and apply:
+    boxing = a.state == "boxed"
+    if apply and (folder_to is not None or boxing):
         # AN OFFLINE PASS (app/shelf.py): the node-wide worker lock, or exit 3 naming its holder
         try:
             _cli_locks.append(lock_mod.take_worker(root, f"hold collection state {a.state} --apply"))
@@ -3215,27 +3218,38 @@ def cmd_collection_state(a) -> int:
                   f"is stopped first: `louise node stop`, then run this again; nothing was written",
                   file=sys.stderr)
             return 3
-        try:
-            plan = shelf.plan(root, name, folder_to)
-        except vector_place.PlaceError as e:
-            print(f"louise: {e}", file=sys.stderr)
-            return 2
-        if plan.get("refusal"):
-            print(f"louise: {plan['refusal']}", file=sys.stderr)
-            return 2
+        if folder_to is not None:
+            try:
+                plan = shelf.plan(root, name, folder_to)
+            except vector_place.PlaceError as e:
+                print(f"louise: {e}", file=sys.stderr)
+                return 2
+            if plan.get("refusal") and not boxing:
+                print(f"louise: {plan['refusal']}", file=sys.stderr)
+                return 2
         _signals()
-        if folder_to == shelf.ARCHIVE:
+        if folder_to in (shelf.ARCHIVE, None):
             try:
                 out = collection_lock.set_state(name, a.state)
             except collection_lock.LockRefused as e:
                 print(f"louise hold collection state: {e}", file=sys.stderr)
                 return 2
-            moved = shelf.move(root, name, shelf.ARCHIVE, stop=stop, log=lambda m: print(m, file=sys.stderr))
-            out["folder"] = moved
-            if a.state == "boxed":
-                out["indexes"] = "not pruned yet: docs/notes/collection-states.md §5, step 4"
+            if boxing:
+                # pruned FIRST, where the folder is: what is pruned is never copied (RULE 1)
+                out["indexes"] = shelf.prune(root, name, log=lambda m: print(m, file=sys.stderr))
+            if folder_to == shelf.ARCHIVE:
+                plan = shelf.plan(root, name, folder_to)
+                if plan.get("refusal"):
+                    print(f"louise: {plan['refusal']}", file=sys.stderr)
+                    _print(out)
+                    return 2
+                moved = shelf.move(root, name, shelf.ARCHIVE, stop=stop,
+                                   log=lambda m: print(m, file=sys.stderr))
+                out["folder"] = moved
+                _print(out)
+                return 130 if moved.get("interrupted") else 0
             _print(out)
-            return 130 if moved.get("interrupted") else 0
+            return 0
         moved = shelf.move(root, name, shelf.DATA, stop=stop, log=lambda m: print(m, file=sys.stderr))
         if moved.get("interrupted"):
             _print({"collection": name, "folder": moved})

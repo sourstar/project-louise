@@ -110,4 +110,12 @@ manifest, the text index and the Lance table.
    lock (RULE 1: the node is stopped for it). `forget` removes the archive
    folder; `rename` renames it and relinks. Paths the manifest stores keep
    resolving through the link.
-4. Boxed: prune, rebuild on return, and import straight into it.
+4. **Built (2026-11-29), but the import.** Boxed: every derived index pruned
+   before the folder is shelved, so it is never copied (app/shelf.py
+   `prune`) — the collection's own text index emptied (language groups,
+   catalogue, facets) with its index marks reset, and every Lance index
+   dropped by Lance's own `drop_index` and `cleanup_old_versions`; a reader
+   of a sister's index keeps her groups and its marks. Rebuilt by the worker
+   once online: the marks make the text stage index it again, the catalogue
+   backfill and the facets find no index, and `vector_index.ensure` builds
+   what a table lacks. OPEN: importing a peer's copy straight into Boxed.
