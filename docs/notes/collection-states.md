@@ -1,0 +1,92 @@
+# Collection states: online and offline (operator's proposal, 2026-11-29)
+
+Status: **proposal under discussion**. Nothing is built yet, because it is an
+architectural change. The defaults below apply where the operator has not
+answered.
+
+## 1. The proposal, verbatim
+
+> 1. Online: accessible for queries, hidden flag hides it only for non admin.
+> 1A. Ready: vectors on fastest persistent memory (ssd4 for us)
+> 1B. Lazy: vectors on slower (but ideally bigger) persistent memory (ssd3)
+> 2. Offline: not accessible for queries by anyone
+> 2A. Parked: vectors, indexes and corpus moved to the archive persistent storage; easy to roll back
+> 2B. Retired: as parked but indexes are pruned.
+>
+> A collection or annotation can be either saved/imported in the equivalent of a parked or retired one (as long as the indexing is available for the backup).
+
+Amended the same day: "1B slower persistent memory also for indexes".
+
+## 2. Where each part lives on this node
+
+| state | Lance table (vectors and their index) | text index | manifest and state | corpus | searched | stages run | seeds |
+|---|---|---|---|---|---|---|---|
+| Ready (1A) | ssd4, `LOUISE_LANCE_ROOT` | ssd3 | ssd3 | where it is now | yes | yes | yes |
+| Lazy (1B) | ssd3, beside its collection | ssd3 | ssd3 | where it is now | yes | yes | yes |
+| Shelved (2A) | archive root (tank1) | archive root | archive root | archive root | no | no | yes (Q3) |
+| Boxed (2B) | archive root | pruned (Q2) | archive root | archive root | no | no | yes (Q3) |
+
+1B's amendment holds with no extra mechanism:
+- the vector index is inside the Lance table, so it moves with the vectors;
+- `/data` has been on ssd3 since 2026-11-23, with only `data/lance` on ssd4
+  (storage-tiering.md §12: "ssd4 is for LanceDB only"), so the text index is
+  on ssd3 in both online states.
+
+Lazy is therefore the whole collection on ssd3. Every table was in that place
+before `vectors move --to hot` adopted it. The move back, `--to lazy`, is
+what is missing. The largest corpora (pubmed, wikipedia, wikivec) are on tank already
+(storage-tiering.md §5, STATUS 5i). For those, going offline moves only the
+manifest, the text index and the Lance table.
+
+## 3. Rules
+
+- **The state is desired state** in the collection's file (07 §7.8), as
+  `state = "ready" | "lazy" | "shelved" | "boxed"`, beside `locked` and
+  `hidden`. The worker converges to it (invariant 10). With no `state`, a
+  collection stays where its table is now, and that is what it shows.
+- **`hidden` and `locked` stay separate flags** and apply while online.
+  Offline also means paused and locked.
+- **Offline means nobody searches it, the admin included.**
+  - Boot does not read it.
+  - The space check (invariant 1) runs on its way back online, before its
+    first search.
+  - An offline annotations collection's claims are not shown.
+- **Moves reuse `vectors move`.** It already has a journal, an atomic
+  exchange and resumes after a stop (invariant 2). Moving a manifest needs
+  the collection's writers stopped, and RULE 1 lets the node stop for that.
+- **The archive root goes on tank1.** `forget` and `rename` must know every
+  archive root first (STATUS, "tank1, tank's successor").
+- **Importing straight into Shelved or Boxed** passes the licence gate like
+  any other import (invariant 9).
+  - Boxed is the form a collection travels in: records and vectors, with no
+    text index and no Lance index (storage-tiering.md §4). A peer's copy
+    therefore lands there.
+  - Shelved is our own whole copy.
+
+## 4. Open questions, with their defaults
+
+- **Q1. Names.** Default: Shelved (2A) and Boxed (2B).
+
+  | name | why not |
+  |---|---|
+  | "Parked" | already means a model held in host memory (the keeper, `/backend/park`) |
+  | "Retired" | `retire-superseded`'s word |
+  | "Archived" | the corpus archive on tank and the worker's archive passes |
+
+- **Q2. What Boxed prunes.** Default B: every derived index (text, vector,
+  catalogue), rebuilt on the way back. It never prunes the records, the
+  vectors or the corpus. Note that PubMed's text index takes days to rebuild.
+- **Q3. Seeding while offline.** Default: an offline collection still seeds,
+  from the archive root, so peers do not see it go dormant (08 §8.6).
+- **To measure before the Library calls Lazy slower:** vector search with the
+  table on ssd3 against ssd4 (measuring.md §6). ssd3 was no slower for the
+  text leg (storage-tiering.md §12).
+
+## 5. Build, one PR per step
+
+1. The state in the file. Search, the worker, boot and the Library honour
+   offline. No bytes move yet.
+2. `vectors move --to lazy`.
+3. A whole-collection move to and from the archive root on tank1 (Shelved).
+   `forget` and `rename` learn that root.
+4. Boxed: prune, rebuild on return, and import straight into it.

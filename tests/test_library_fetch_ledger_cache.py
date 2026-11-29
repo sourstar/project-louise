@@ -47,6 +47,51 @@ def test_a_slow_first_count_is_said_and_lands_later(monkeypatch, tmp_path):
     assert web._fetch_ledger(c, _spec())["fc_total"] == 7
 
 
+def test_an_action_that_changes_the_counts_drops_the_ledger(monkeypatch, tmp_path):
+    """`invalidate_counts` (a reset, a rescan) drops the fetch ledger with the
+    document counts: the deploy of main 544000030 stopped on two tests that
+    read the counts from before their own rows changed (München, 2026-11-29)."""
+    monkeypatch.setattr(web, "_fetch_cache", {})
+    monkeypatch.setattr(web, "_fetch_refreshing", {})
+    rows = {"fc_done": 3}
+    monkeypatch.setattr(web, "_fetch_ledger_query",
+                        lambda c, s: {"fc_total": 5, "fc_done": rows["fc_done"], "xc_total": 0, "xc_done": 0})
+    c = SimpleNamespace(name="a", manifest_path=tmp_path / "a.sqlite")
+    other = SimpleNamespace(name="b", manifest_path=tmp_path / "b.sqlite")
+    assert web._fetch_ledger(c, _spec())["fc_done"] == 3
+    assert web._fetch_ledger(other, _spec())["fc_done"] == 3
+    rows["fc_done"] = 5
+    web.invalidate_counts(c)
+    assert web._fetch_ledger(c, _spec())["fc_done"] == 5, "its own ledger counted again"
+    assert web._fetch_ledger(other, _spec())["fc_done"] == 3, "another collection's kept"
+    rows["fc_done"] = 4
+    web.invalidate_counts()
+    assert web._fetch_ledger(other, _spec())["fc_done"] == 4, "no argument: every ledger"
+
+
+def test_a_count_begun_before_an_action_is_not_kept(monkeypatch, tmp_path):
+    monkeypatch.setattr(web, "_fetch_cache", {})
+    monkeypatch.setattr(web, "_fetch_refreshing", {})
+    monkeypatch.setattr(web, "_COUNTS_COLD_WAIT_S", 0.05)
+    began, release = threading.Event(), threading.Event()
+
+    def slow(c, s):
+        began.set()
+        release.wait(5)
+        return {"fc_total": 1, "fc_done": 0, "xc_total": 0, "xc_done": 0}
+    monkeypatch.setattr(web, "_fetch_ledger_query", slow)
+    c = SimpleNamespace(name="a", manifest_path=tmp_path / "a.sqlite")
+    assert web._fetch_ledger(c, _spec()) is None
+    began.wait(5)
+    web.invalidate_counts(c)               # the rows changed while it counted
+    release.set()
+    for _ in range(50):
+        if not web._fetch_refreshing:
+            break
+        time.sleep(0.02)
+    assert web._fetch_cache == {}, "counted before the action: discarded when it lands"
+
+
 def test_api_stats_languages_are_counted_once_and_refreshed_behind(monkeypatch, tmp_path):
     """München's py-spy: /api/stats's GROUP BY over every document was
     ~6.5 s of the route, on every request."""
