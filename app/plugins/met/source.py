@@ -206,16 +206,36 @@ class MetSource:
                 if d.name.isdigit() and mark.is_file() and int(d.name) // 1000 == int(bucket.name):
                     found[int(d.name)] = mark
         for oid in sorted(found):
-            st = found[oid].stat()
+            # THE UNIT'S signature, its images included: parse reads them for
+            # the figures, so a replaced image must move the document's
+            # signature (tests/origin_coverage.py), not only a new JSON
+            files = [f for f in found[oid].parent.iterdir()
+                     if f.is_file() and not f.name.endswith(".staged")]
+            stats = [f.stat() for f in files]
             yield DocRef(source_id=self.source_id, native_id=str(oid), locator=str(found[oid]),
-                         mtime=int(st.st_mtime), size=st.st_size)
+                         mtime=int(max(st.st_mtime for st in stats)),
+                         size=sum(st.st_size for st in stats))
 
     def fetch(self, ref: DocRef) -> RawDoc:
+        """The unit: its JSON, hashed as `origin_hash`, and every image the
+        JSON names, read so that parse reads nothing fetch did not (each
+        image is verified by the sha256 its figure names, 09 §9.5)."""
         path = Path(ref.locator)
         try:
             data = path.read_bytes()
         except OSError as e:
             raise UnindexableDocument(f"{path.name}: {type(e).__name__}: {e}") from e
+        try:
+            obj = json.loads(data)
+        except ValueError:
+            obj = None                      # parse says what is wrong with it
+        if isinstance(obj, dict):
+            for _url, name in acquire_met.image_names(obj):
+                try:
+                    (path.parent / name).read_bytes()
+                except OSError as e:
+                    raise UnindexableDocument(f"object {ref.native_id}: image {name} not held "
+                                              f"({type(e).__name__})") from e
         return RawDoc(ref=ref, raw_hash=origin_hash(data), path=path, data=data)
 
     def parse(self, raw: RawDoc) -> CanonicalDoc:
