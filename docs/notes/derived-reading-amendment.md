@@ -106,8 +106,7 @@ Fixed:
   its own signed receipt for a generative backend. It does not (Tensor,
   2026-11-29: Predict is forwarded as opaque bytes, with no per-answer
   digest), so the field is `consistency`.
-- `extra.run` is the `run_id` of the LocalAI load that answered, from VeGa's
-  published run (weights hashed while loaded, engine files, options, device).
+- A record names no run: its method is the Codex's (option B, below).
 
 **Stale, as an annotation is** (02 §2.10). A record read against a later
 source snapshot is `current` while its source record's `content_hash` is
@@ -230,23 +229,29 @@ figures' sha256 in `step_of.method.set`.
 Settled since:
 - the licence, by "Option A";
 - the receipt: VeGa issues none for a generative answer (Tensor), so the
-  check is `consistency`, the provenance is the signature, and each record
-  names its `run`.
+  check is `consistency` and the provenance is the signature.
 - The names, Architecture's proposal, not changed by the operator: `met`
   ("The Met — Open Access") and `met-described` ("The Met — described by
   <model label>").
 
 DECIDED (operator, 2026-11-29, first "1. A", then "I now coose B Louise
 knows what's the fucking model"): a description is bound to its gated run
-by option B, built app-side in stage (c):
-- before and after each answer, Louise reads the describer's published run;
-- the answer is kept only if both readings are the run the read gate
-  passed; otherwise it DEFERS, never as an error;
-- the record names that `run_id` (`extra.run`);
+by option B. Architecture's reading: LOUISE'S OWN CONFIG NAMES THE MODEL,
+and neither a VeGa loads route nor a per-answer trailer is built. Stage (c)
+builds it app-side:
+- `step_of.method.config` pins the describer's model file (its YAML) by
+  sha256;
+- the read run hashes that YAML before each batch and after it, and writes
+  the batch only if both equal the pin the read gate passed; otherwise the
+  batch DEFERS, never as an error;
+- a record names no run: its method is the Codex's;
 - the check stays "consistency", and the provenance is the signature.
 
-Where Louise reads the current load's run, and whether every reload shows
-there, is asked of Tensor.
+The node's describer entry is `louise-describe-qwen3.6-35b-a3b` (München,
+2026-11-29). Its YAML sha256 as written is
+`56e0d6c1cabf4ce4feff0df87570c2d0f77168d34b3c9287c1f2fce3105f8ac8`, and
+its projector is `mmproj-F16.gguf`, sha256 `8971ee4f…887f`, verified on
+disk.
 - A (recommended, the default): the VeGa wrapper digests a Predict's input
   and output for greedy, seeded runs, as it does for an Embedding.
 - B: Louise compares the published run before and after each answer.

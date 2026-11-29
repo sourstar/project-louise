@@ -132,7 +132,7 @@ def _codex_toml_text(path: Path, *, codex: str, profile: str | None,
                      reranker=None, source: str = "origin",
                      share_slices=None, share_kinds=None, embed_slices=None,
                      embed_select=None, method=None, locked: bool = False,
-                     hidden: bool = False) -> str:
+                     hidden: bool = False, state: str | None = None) -> str:
     """07 §7.8's file: `codex`, `title`, `slices`, `kinds`, `embed`,
     `share`, `[encoder]` naming where this node reaches the encoder, and
     `[reranker]` where it reaches the collection's reranker (05 §5.6).
@@ -218,6 +218,11 @@ def _codex_toml_text(path: Path, *, codex: str, profile: str | None,
     # every rewrite — a rewrite that dropped it would show it to every reader
     if hidden:
         lines.append("hidden = true")
+    # 07 §7.8 `state` (2026-11-29): written only when the file names one,
+    # carried through every rewrite — a rewrite that dropped it would bring an
+    # offline collection back online, searched and processed
+    if state is not None:
+        lines.append(f"state = {_toml_scalar(state)}")
     # 07 §7.8 `share_slices` / `share_kinds` (2026-10-07): what serving is
     # narrowed to, carried through every rewrite like `source`
     if share_slices is not None:
@@ -343,7 +348,7 @@ def _write_collection_toml(path: Path, *, codex: str | None,
                             reranker=None, source: str = "origin",
                             share_slices=None, share_kinds=None, embed_slices=None,
                             embed_select=None, method=None, locked: bool = False,
-                            hidden: bool = False) -> None:
+                            hidden: bool = False, state: str | None = None) -> None:
     """Rewrite a collection's Tier-2 file. `codex` has NO DEFAULT on
     purpose: a call site that forgets it must fail loudly here, because
     the failure it would otherwise cause is silent and unrepairable.
@@ -369,7 +374,8 @@ def _write_collection_toml(path: Path, *, codex: str | None,
             title=title, slices=slices, kinds=kinds, share=share,
             reranker=reranker, source=source,
             share_slices=share_slices, share_kinds=share_kinds, embed_slices=embed_slices,
-            embed_select=embed_select, method=method, locked=locked, hidden=hidden)
+            embed_select=embed_select, method=method, locked=locked, hidden=hidden,
+            state=state)
         return
     lines = [f'plugin = "{plugin}"']
     if peer_source:
@@ -515,7 +521,8 @@ def _fields(c, raw: dict[str, Any]) -> dict[str, Any]:
         embed_select=getattr(c, "embed_select", None),
         method=getattr(c, "method", None),
         locked=bool(getattr(c, "locked", False)),
-        hidden=bool(getattr(c, "hidden", False)))
+        hidden=bool(getattr(c, "hidden", False)),
+        state=getattr(c, "state", None))
 
 
 def rewrite(collection, **changes) -> Path:
@@ -552,6 +559,9 @@ SETTABLE: dict[str, str] = {
               "models not loaded for it; only renamed, exported or removed (07 §7.8)",
     "hidden": "true | false: shown to admins only — run as any other, and to a reader who is not an "
               "admin as if it did not exist: not listed, searched or read, its claims not attached (07 §7.8)",
+    "state": "ready | lazy: online, searched; shelved | boxed: offline — searched by nobody, nothing "
+             "fetched or processed for it, its models not loaded, still seeding (07 §7.8; "
+             "docs/notes/collection-states.md)",
     "title": "this peer's own name for it; empty removes it",
     "slices": '"all", or slice names, comma-separated',
     "kinds": "member kinds, comma-separated (02 §2.6)",
@@ -574,9 +584,10 @@ SETTABLE: dict[str, str] = {
     "acquire_enabled": "true | false: whether the node fetches from the origin; default: as the "
                        "collection's kind does",
 }
-#: what a LOCKED file still takes (operator, 2026-11-27: "It can only be
-#: renamed, exported or removed"): its lock, and the name pages show
-LOCKED_SETTABLE = frozenset({"locked", "title"})
+#: what a KEPT file — locked, or offline — still takes (operator, 2026-11-27:
+#: "It can only be renamed, exported or removed"): its lock, its state, and
+#: the name pages show
+LOCKED_SETTABLE = frozenset({"locked", "state", "title"})
 #: `hold config show` prints the mode as `embed_mode`
 ALIASES = {"embed_mode": "embed"}
 _ENCODER_APIS = ("openai", "ollama", "vega")
@@ -638,6 +649,11 @@ def _parse(key: str, text: str, where: str) -> Any:
             return mode
         if key in ("share", "locked", "hidden"):
             return _bool(key, text)
+        if key == "state":
+            if text not in collections_mod.STATES:
+                raise ValueError(f"state is one of {', '.join(collections_mod.STATES)} "
+                                 f"(07 §7.8), got {text!r}")
+            return text
         if key == "title":
             return text or None
         if key == "slices":
@@ -725,20 +741,24 @@ def set_values(name: str, values: dict[str, str]) -> dict[str, Any]:
     nothing written and `SetRefused`. Returns what the file says now."""
     c, raw, path = load(name)
     where = str(path)
-    if getattr(c, "locked", False) and set(values) - LOCKED_SETTABLE:
-        # KEPT AS IT IS (07 §7.8 `locked`): its file changes only by its lock
-        # box and its shown name (the Library's rename…) until it is
-        # unlocked — the same call may unlock it and set more
-        if values.get("locked", "").strip().lower() != "false":
-            from . import collection_lock
-            raise SetRefused(collection_lock.refusal(c.name, "changed")
-                             or f"{c.name} is locked")
     parsed = {k: _parse(k, v, where) for k, v in values.items()}
-    if "locked" in parsed and parsed["locked"] != bool(getattr(c, "locked", False)):
-        # THE LOCK'S OWN REFUSALS, whoever writes it: the lock box, `hold
-        # collection lock|unlock` and `--set locked=…` alike
+    after = dataclasses.replace(c, locked=parsed.get("locked", c.locked),
+                                state=parsed.get("state", getattr(c, "state", None)))
+    was, will = collections_mod.kept(c), collections_mod.kept(after)
+    if was and set(values) - LOCKED_SETTABLE and will:
+        # KEPT AS IT IS (07 §7.8 `locked`, `state`): its file changes only by
+        # its lock box, its state and its shown name (the Library's rename…)
+        # until it is served again — the same call may serve it and set more
         from . import collection_lock
-        why = (collection_lock.why_not_lock if parsed["locked"] else collection_lock.why_not_unlock)(c.name)
+        raise SetRefused(collection_lock.refusal(c.name, "changed")
+                         or f"{c.name} is locked")
+    if was != will:
+        # THE LOCK'S OWN REFUSALS, whoever keeps or serves it again: the lock
+        # box, `hold collection lock|unlock|state` and `--set locked=…|state=…`
+        # alike. Going offline changes for a served sister what a lock does
+        from . import collection_lock
+        why = (collection_lock.why_not_lock(c.name, act=collection_lock.act_of(after)) if will
+               else collection_lock.why_not_unlock(c.name, after=after))
         if why:
             raise SetRefused(why)
     return _apply(c, raw, path, parsed)
@@ -787,6 +807,8 @@ def _apply(c, raw: dict[str, Any], path: Path, parsed: dict[str, Any], *,
         kw["locked"] = parsed["locked"]
     if "hidden" in parsed:
         kw["hidden"] = parsed["hidden"]
+    if "state" in parsed:
+        kw["state"] = parsed["state"]
     if "acquire_enabled" in parsed:
         kw["acquire_enabled"] = parsed["acquire_enabled"]      # None: the derivation
     if "embed" in parsed:
@@ -826,6 +848,7 @@ def _apply(c, raw: dict[str, Any], path: Path, parsed: dict[str, Any], *,
             "embed": None if annotations else _file_embed(written),
             "share": bool(written.get("share", False)),
             "hidden": bool(written.get("hidden", False)),
+            "state": written.get("state"),
             "acquire_enabled": _effective_acquire(back), "profile": back.profile}
 
 
@@ -857,7 +880,7 @@ def _read_back(back, kw: dict[str, Any], parsed: dict[str, Any]) -> None:
            "share_slices": back.share_slices, "share_kinds": back.share_kinds,
            "embed_slices": back.embed_slices, "embed_select": back.embed_select,
            "share": back.share, "method": back.method, "locked": back.locked,
-           "hidden": back.hidden}
+           "hidden": back.hidden, "state": back.state}
     if parsed.get("acquire_enabled") is not None:
         got["acquire_enabled"] = back.acquire_enabled
     enc, rr = back.embed, back.reranker

@@ -3956,8 +3956,11 @@ def library_page(request: Request):
     # plain words, where the operator looks, not only on the System page
     # LOCKED (07 §7.8 `locked`): on their own cards, with the three acts a
     # locked collection allows — not among the collections waiting for a cause
+    # OFFLINE (07 §7.8 `state`, 2026-11-29) is kept the same way, and says so
     locked = [{"name": c.name, "source": c.source, "reason": collections_mod.locked_says(c.name),
-               "annotations": collections_mod.is_annotations(c)}
+               "annotations": collections_mod.is_annotations(c),
+               "lock": bool(getattr(c, "locked", False)),
+               "offline": getattr(c, "state", None) if collections_mod.is_offline_collection(c) else None}
               for c in collections_mod.load_locked()]
     locked_names = {x["name"] for x in locked}
     refused = [{"name": r.name, "reason": r.reason} for r in [*collections_mod.refusals(), *left_out]

@@ -32,8 +32,9 @@ from typing import Any
 from . import collections as collections_mod
 
 #: what a locked collection still allows, by what it is (operator: "It can
-#: only be renamed, exported or removed"), and the lock's own two writes
-ALLOWED = ("rename", "export", "remove", "lock", "unlock", "read")
+#: only be renamed, exported or removed"), the lock's own two writes, and its
+#: state (07 §7.8 `state`: an offline collection is kept the same way)
+ALLOWED = ("rename", "export", "remove", "lock", "unlock", "state", "read")
 
 
 class LockRefused(ValueError):
@@ -46,9 +47,22 @@ def refusal(name: str, what: str) -> str | None:
     now, or None: it is not locked."""
     if not collections_mod.is_locked(name):
         return None
+    state = collections_mod.state_in_file(name)
+    if state in collections_mod.OFFLINE_STATES and not collections_mod.has_lock(name):
+        return (f"{name} is offline ({state}), so it is not {what}: an offline collection is kept as "
+                f"it is and can only be renamed, exported or removed. Run `louise hold collection "
+                f"state {name} ready` (or lazy) first")
     return (f"{name} is locked, so it is not {what}: a locked collection is kept as it is and "
             f"can only be renamed, exported or removed. Untick its lock box in the Library, or "
             f"run `louise hold collection unlock {name}`, first")
+
+
+def act_of(c) -> tuple[str, str]:
+    """How a refusal names keeping `c`: ("Locked", "lock X as well"), or
+    ("Offline", "take X offline as well")."""
+    if collections_mod.is_offline_collection(c) and not getattr(c, "locked", False):
+        return "Offline", "take {who} offline as well"
+    return "Locked", "lock {who} as well"
 
 
 def _held_root() -> Path:
@@ -84,43 +98,54 @@ def sisters_fetched_for(name: str) -> list[str]:
             and collections_mod._same_folder(c.corpus_dir, me.corpus_dir)]
 
 
-def why_not_lock(name: str, root: Path | None = None) -> str | None:
-    """Why `name` may not be locked now — a lock must change nothing for a
-    collection still served — or None."""
+def why_not_lock(name: str, root: Path | None = None, *,
+                 act: tuple[str, str] = ("Locked", "lock {who} as well")) -> str | None:
+    """Why `name` may not be KEPT now — locked, or taken offline (`act`
+    names which, `act_of`) — for keeping it must change nothing for a
+    collection still served; or None."""
+    kept_as, also = act
     readers = sisters_reading(name, root)
     if readers:
         who = ", ".join(readers)
         return (f"{name}'s text index is read by {who} (one index for sisters with the same "
-                f"documents, docs/notes/sister-shared-index.md). Locked, {name} would stop indexing "
+                f"documents, docs/notes/sister-shared-index.md). {kept_as}, {name} would stop indexing "
                 f"for {'them' if len(readers) > 1 else 'her'} too, and the text leg would miss every "
-                f"document taken in after the lock. `louise hold collection unshare {readers[0]}` first "
-                f"(an index of her own, built again by the worker), or lock {who} as well")
+                f"document taken in {'after the lock' if kept_as == 'Locked' else 'while it is offline'}. "
+                f"`louise hold collection unshare {readers[0]}` first "
+                f"(an index of her own, built again by the worker), or {also.format(who=who)}")
     fetched = sisters_fetched_for(name)
     if fetched:
         who = ", ".join(fetched)
         return (f"{name} fetches the origin folder {who} {'read' if len(fetched) > 1 else 'reads'} "
-                f"(one acquirer a folder, 02 §2.7). Locked, {name} would stop fetching for "
-                f"{'them' if len(fetched) > 1 else 'her'} too. Lock {who} as well")
+                f"(one acquirer a folder, 02 §2.7). {kept_as}, {name} would stop fetching for "
+                f"{'them' if len(fetched) > 1 else 'her'} too. {_first_up(also.format(who=who))}")
     return None
 
 
-def why_not_unlock(name: str, root: Path | None = None) -> str | None:
-    """Why `name` may not be unlocked now — served, it would read an index
-    or an origin folder a locked collection keeps — or None."""
+def _first_up(text: str) -> str:
+    return text[:1].upper() + text[1:]
+
+
+def why_not_unlock(name: str, root: Path | None = None, *, after=None) -> str | None:
+    """Why `name` may not be served again now — unlocked, or brought online
+    (`after`: the collection as it would be) — since served it would read an
+    index or an origin folder a kept collection keeps; or None."""
     writer = index_writer(name, root)
     if writer is not None and collections_mod.is_locked(writer):
         # served, she would search an index nobody writes: the worker's settle
         # withholds her text leg (text_index.settle), and the reason stays in
         # her placement until the next boot
-        return (f"{name} reads {writer}'s text index, and {writer} is locked: unlock {writer} "
+        how = _serve_again(writer)
+        return (f"{name} reads {writer}'s text index, and {writer} is kept as it is: {how} "
                 f"first, then {name}")
     me = collections_mod.locked_by_name(name)
     if me is not None:
         import dataclasses
         try:
+            served_me = after if after is not None else dataclasses.replace(me, locked=False)
             held = [*collections_mod.load_all(skip_unreadable=True)[0],
                     *(c for c in collections_mod.load_locked() if c.name != name),
-                    dataclasses.replace(me, locked=False)]
+                    served_me]
             judged = collections_mod._one_acquirer(held)
             after = next(c for c in judged if c.name == name)
         except Exception:                               # noqa: BLE001 — unsure: the file says it
@@ -130,13 +155,21 @@ def why_not_unlock(name: str, root: Path | None = None) -> str | None:
             # ONE-ACQUIRER RULE JUDGES IT (never a file's raw value — a sister
             # stating nothing reads true there), is one that is locked
             by = next((c.name for c in judged
-                       if c.name != name and getattr(c, "locked", False)
+                       if c.name != name and collections_mod.kept(c)
                        and getattr(c, "acquire_enabled", False)
                        and collections_mod._same_folder(c.corpus_dir, after.corpus_dir)), None)
             if by:
-                return (f"{name} reads {by}'s origin folder, which {by} fetches, and {by} is locked: "
-                        f"unlock {by} first, then {name}")
+                return (f"{name} reads {by}'s origin folder, which {by} fetches, and {by} is kept as "
+                        f"it is: {_serve_again(by)} first, then {name}")
     return None
+
+
+def _serve_again(name: str) -> str:
+    """The act that serves kept collection `name` again, in a command's words."""
+    if collections_mod.state_in_file(name) in collections_mod.OFFLINE_STATES \
+            and not collections_mod.has_lock(name):
+        return f"bring {name} online (`louise hold collection state {name} ready`)"
+    return f"unlock {name}"
 
 
 def lock(name: str) -> dict[str, Any]:
@@ -147,7 +180,7 @@ def lock(name: str) -> dict[str, Any]:
     would change something for a collection still served (`why_not_lock`,
     asked by the file's writer, so `--set locked=true` asks it too)."""
     from . import collection_file
-    if collections_mod.is_locked(name):
+    if collections_mod.has_lock(name):
         return {"collection": name, "locked": True, "says": f"{name} was already locked"}
     try:
         written = collection_file.set_values(name, {"locked": "true"})
@@ -179,12 +212,44 @@ def unlock(name: str) -> dict[str, Any]:
     if not collections_mod.config_toml_path(name).is_file():
         raise LockRefused(f"{name}: no such collection on this node "
                           f"({collections_mod.config_toml_path(name)} does not exist)")
-    if not collections_mod.is_locked(name):
+    if not collections_mod.has_lock(name):
         return {"collection": name, "locked": False, "says": f"{name} was not locked"}
     try:
         written = collection_file.set_values(name, {"locked": "false"})
     except collection_file.SetRefused as e:
         raise LockRefused(str(e)) from None
+    if collections_mod.is_locked(name):
+        return {"collection": name, "locked": False, "file": written["file"],
+                "says": f"{name} is unlocked, and still offline: {collections_mod.locked_says(name)}"}
     return {"collection": name, "locked": False, "file": written["file"],
             "says": f"{name} is served again from the worker's next round: searched, shared as "
                     f"its file says, fetched for and processed, its models loaded when it needs them"}
+
+
+def set_state(name: str, state: str) -> dict[str, Any]:
+    """Collection `name`'s 07 §7.8 `state` (operator, 2026-11-29;
+    docs/notes/collection-states.md): `ready` or `lazy`, online; `shelved`
+    or `boxed`, offline — the worker lets it go at its next round as for a
+    lock (its unit committed first, invariant 2), a search leaves it out at
+    once, the keeper unloads what only it used, and it still seeds. The
+    bytes do not move yet (the note's §5, steps 2–4). LockRefused, nothing
+    written, where it would change something for a collection still served
+    (`why_not_lock`, `why_not_unlock`: the file's writer asks them)."""
+    from . import collection_file
+    if not collections_mod.config_toml_path(name).is_file():
+        raise LockRefused(f"{name}: no such collection on this node "
+                          f"({collections_mod.config_toml_path(name)} does not exist)")
+    if state not in collections_mod.STATES:
+        raise LockRefused(f"state is one of {', '.join(collections_mod.STATES)} (07 §7.8), got {state!r}")
+    if collections_mod.state_in_file(name) == state:
+        return {"collection": name, "state": state, "says": f"{name} was already {state}"}
+    try:
+        written = collection_file.set_values(name, {"state": state})
+    except collection_file.SetRefused as e:
+        raise LockRefused(str(e)) from None
+    if collections_mod.is_locked(name):
+        says = collections_mod.locked_says(name)
+    else:
+        says = (f"{name} is {state}, online: searched, shared as its file says, fetched for and "
+                f"processed from the worker's next round")
+    return {"collection": name, "state": state, "file": written["file"], "says": says}

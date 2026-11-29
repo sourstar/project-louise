@@ -3170,6 +3170,23 @@ def cmd_collection_unlock(a) -> int:
     return 0
 
 
+def cmd_collection_state(a) -> int:
+    """`hold collection state <collection> ready|lazy|shelved|boxed`
+    (operator, 2026-11-29; 07 §7.8 `state`; docs/notes/collection-states.md):
+    online (ready, lazy) or offline (shelved, boxed) — offline, nobody
+    searches it, nothing is fetched or processed for it, its models are not
+    loaded for it, and it still seeds. The bytes do not move yet. Exit 2
+    refused, nothing written."""
+    from app import collection_lock
+    name = col.name_of(a.root, a.collection)
+    try:
+        _print(collection_lock.set_state(name, a.state))
+    except collection_lock.LockRefused as e:
+        print(f"louise hold collection state: {e}", file=sys.stderr)
+        return 2
+    return 0
+
+
 #: what a LOCKED collection still allows from the command line (operator,
 #: 2026-11-27: "It can only be renamed, exported or removed"), and what
 #: only reads it. Every other command naming a locked collection is
@@ -3180,6 +3197,7 @@ _LOCK_ALLOWS = frozenset({
     "cmd_annotations_claims",                            # an export: its claims to a file
     "cmd_deposit_erase",                                 # a removal, and a privacy duty (02 §2.9)
     "cmd_collection_lock", "cmd_collection_unlock",
+    "cmd_collection_state",                              # online again, or the other offline state
     # read only
     "cmd_source_list", "cmd_deposit_list", "cmd_deposit_show",
     "cmd_records_show", "cmd_issues_list", "cmd_config_show", "cmd_rage_settings_show",
@@ -8714,6 +8732,14 @@ def build_parser() -> argparse.ArgumentParser:
     p = verbs.add_parser("unlock", help="served again from the worker's next round")
     root_arg(p); p.add_argument("collection")
     p.set_defaults(fn=cmd_collection_unlock)
+    p = verbs.add_parser("state",
+                         help="online (ready, lazy: searched) or offline (shelved, boxed: searched "
+                              "by nobody, nothing fetched or processed, still seeding) — 07 §7.8 "
+                              "`state`; the bytes do not move yet")
+    root_arg(p); p.add_argument("collection")
+    from app import collections as _collections_mod
+    p.add_argument("state", choices=_collections_mod.STATES)
+    p.set_defaults(fn=cmd_collection_state)
 
     p = verbs.add_parser("ack",
                          help="record the licence acknowledgement a yellow- "

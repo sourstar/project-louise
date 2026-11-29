@@ -476,15 +476,17 @@
   {# LOCKED (07 §7.8 `locked`): held, kept as it is, and allowed three acts —
      rename… (the name pages show), export bundle, remove… — and its lock box #}
   {% if locked|default([], true) %}
-  <h2>Locked <span class="badge">{{ locked|length }}</span></h2>
+  <h2>Locked or offline <span class="badge">{{ locked|length }}</span></h2>
   {% for l in locked|default([], true) %}
-  <div class="panel" data-collection="{{ l.name }}" data-kind="locked">
-    <h2><span data-label title="local name {{ l.name }}">{{ label(l.name) }}</span> <span class="badge brass">locked</span>{% if l.annotations %} <span class="badge">annotations</span>{% endif %}</h2>
+  {# OFFLINE (07 §7.8 `state`, 2026-11-29): kept the same way, still seeding;
+     brought online by `louise hold collection state <name> ready` #}
+  <div class="panel" data-collection="{{ l.name }}" data-kind="locked"{% if l.offline %} data-offline="{{ l.offline }}"{% endif %}>
+    <h2><span data-label title="local name {{ l.name }}">{{ label(l.name) }}</span>{% if l.lock|default(true) %} <span class="badge brass">locked</span>{% endif %}{% if l.offline %} <span class="badge">offline · {{ l.offline }}</span>{% endif %}{% if l.annotations %} <span class="badge">annotations</span>{% endif %}</h2>
     <div class="note">{{ l.reason }}</div>
     <div class="row">
       <div>
-        <label class="check" title="untick to serve it again: searched, shared as its file says, fetched for and processed from the worker's next round">
-          <input type="checkbox" data-lock checked onchange="setLocked('{{ l.name }}', this.checked, this)">lock</label>
+        <label class="check" title="{% if l.offline %}locked as well, it is not shared either; offline, it still seeds{% else %}untick to serve it again: searched, shared as its file says, fetched for and processed from the worker's next round{% endif %}">
+          <input type="checkbox" data-lock{% if l.lock|default(true) %} checked{% endif %} onchange="setLocked('{{ l.name }}', this.checked, this)">lock</label>
       </div>
     </div>
     <div class="actions">
