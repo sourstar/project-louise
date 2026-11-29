@@ -61,21 +61,27 @@ upstream of that.
 | `step_of.method.kind` | `"model"` | what processes the source |
 | `step_of.method.mode` | `"describe"` | a closed enum; `"ocr"` joins only with ocr-in-rage.md's own decision |
 | `step_of.method.model` | `{weights: "sha256:…", projector: "sha256:…", precision: "F16", label}` | the precision is stated, never defaulted |
-| `step_of.method.engine` | the engine block, as `space.encoder.engine` (build, image, args, env, device, slots) | the ONE engine that writes her records. Others verify; they never contribute |
+| `step_of.method.engine` | the engine block, as `space.encoder.engine` (build, image, args, env, device, slots) | the ONE engine that writes her records. Nobody re-runs it: an optional re-read is qualitative and is reported as such. Invariant 12 applies: its vendor mode is in the model's YAML `env` (`GGML_SYCL_ENABLE_DNN=0` on the B70) |
 | `step_of.method.prompt` | `{sha256, text}` | byte-exact |
 | `step_of.method.decoding` | `{temperature: 0, seed, max_tokens, top_k: 1}` | greedy; anything else is refused at create |
 | `step_of.method.input` | `{max_side, format}` | the figure's deterministic resize |
 | `step_of.method.set` | the read set's id | the gate's 16 figures (§4) |
 
 Fixed:
-- `plugin` is `"step"`, with uids `step:<n>` and an INTEGER `n` (the text
-  index, the vector table and `_CHUNK_ID` key on an integer). The identity is
-  (source uid, figure sha256), so a re-run keeps each record's uid.
+- `plugin` is `"step"`, with uids `step:<n>`. `n` is a FUNCTION of the
+  record's identity, never a counter: the first 63 bits of
+  BLAKE2b-64(source uid ‖ figure sha256), an integer as the text index, the
+  vector table and `_CHUNK_ID` require. A collision is refused at build. A
+  counter would renumber on a re-run, a recovered build or a second
+  producer, and `records_root` would move with it.
 - `origin.spec` is `{source_id: "step", nonce}`, `unit` `"figure"` and
   `cutoff_rule` `"record-date"`.
 - `record_line` is 1, and `modality` is `"text"`.
-- `license` is the stricter of the source's and the weights' licences, which
-  needs a precedence function in `app/licensing.py`.
+- `license` is the stricter CLASS of the source's and the weights' licences,
+  which needs a precedence function in `app/licensing.py`. She has two terms
+  texts while 09 §9.13 carries one `LICENSE-TERMS` and the ack records one
+  sha256: which texts travel and how they are acked is THE OPERATOR'S CALL,
+  open.
 
 §9.18: `louise-codex` 13.
 
@@ -87,17 +93,22 @@ Fixed:
 - `origin_hash` is BLAKE2b-128, as everywhere, over the figure's bytes.
 - `extra.source` is `{uid, content_hash, snapshot}`: the source record and
   its `content_hash` in the snapshot read.
-- `extra.receipt` is `{input_sha256, output_sha256}`: the figure's input
-  after `method.input`, and the text's sha256.
+- `extra.consistency` is `{input_sha256, output_sha256}`: the figure's input
+  after `method.input`, and the text's sha256. These are two hashes the
+  producer writes, so they prove consistency, not provenance. The provenance
+  is the publisher's signature. It is called a RECEIPT only if VeGa issues
+  its own signed receipt for a generative backend (asked of Tensor; open).
 
 **Stale, as an annotation is** (02 §2.10). A record read against a later
 source snapshot is `current` while its source record's `content_hash` is
 unchanged, and `stale` once it differs. A stale record is still shown,
 labelled, and never silently dropped.
 
-A figure the model cannot read (a refusal, an empty answer, a crash) is
-DEFERRED, never errored. It is named in the snapshot as unread, and a later
-run reads it.
+**A refusal is a result, not a deferral.** Under greedy decoding, a refusal
+or an empty answer comes back the same on every re-run. It is recorded as
+`unread: refused` or `unread: empty`, with its output's sha256, and is not
+retried until the method changes ("did work" is not progress). Only an
+unreachable or crashed engine DEFERS.
 
 ## 4. 03 — the read gate and the checks
 
@@ -113,15 +124,17 @@ BYTES. A run that does not FAILS.
 
 **The automatic checks** (operator, 2026-11-28: "Our automatic check is only
 about 1", the embedding; accepted by Architecture):
-- the receipt: its input is the held figure's, and its output is the
-  record's text;
+- consistency: `extra.consistency`'s input is the held figure's, and its
+  output is the record's text;
 - the publisher's signature;
 - the vectors, within the space's tolerance (invariant 12, 03 §3.1).
 
 They report "description not compared with the picture", never "verified".
 There is no `model-agreement`: 03 §3.2's row says so by name, "step-sister
 records: not model-agreement; the qualitative check instead, reported as
-such". The qualitative check is a person looking, or an optional re-read
+such". The origin check is `not-planned` for a step-sister, as for
+annotations, since reproducing it would mean re-running the model. The plan
+row says so beside the model-agreement exclusion. The qualitative check is a person looking, or an optional re-read
 (`hold check <c> --re-read N`). It is recorded as "looked at by <who>, <n>
 figures".
 
@@ -141,13 +154,24 @@ figures".
 
 - She ranks as her own list in the cross-collection merge (05 §5.6):
   calibrated relevance, else RRF. She is never a weight on the source's list.
-- A hit shows the SOURCE record by `extra.source.uid`, from the source's own
-  collection (its title, its fields, its figure preview), with her text
-  beside it, labelled "described by <model.label>". A record found by both
-  lists is shown once, saying both.
+- ONE HIT PER SOURCE RECORD: a record's figures are grouped, like 05 §5.3's
+  one hit per work. The hit shows the SOURCE record by `extra.source.uid`,
+  from the source's own collection (its title, its fields, its figure
+  previews), with her texts beside it, labelled "described by
+  <model.label>". A record found by both lists is shown once, saying both.
+- Where the source is not held here, is offline, or is hidden from the
+  viewer, her hit says "source not available here" and shows none of its
+  fields.
+- Her state (07 §7.8 `state`) is her own. When her source goes offline she
+  keeps it, and the cascade waits, as it does for a locked source.
 - Her text never fills a field the source's record lacks.
 
-## 7. The build (one PR, each item with tests)
+## 7. The build: staged PRs, each with its tests
+
+The operator's rule for this work, in order: (a) the docs amendment;
+(b) Codex 13, create and licensing; (c) the read gate and the read run;
+(d) the cascade; (e) the Ask display. The items below fall into those
+stages.
 
 From the sweep ([derived-reading-sweep.md](derived-reading-sweep.md)), in the
 step-sister's terms:
@@ -175,11 +199,24 @@ step-sister's terms:
 - Tests for Codex 13: round-trip; `step_of` refused below 13; greedy
   decoding enforced at create.
 
-## 8. Open, for Architecture
+## 8. Reviewed by Architecture, 2026-11-29
 
-1. `step_of` or `stepsister_of` as the key? `step_of` is proposed.
-2. One record per figure, or one per source record with all its figures'
-   texts? One per figure is proposed: the figure is what is read, and its
-   hash keys idempotence.
-3. Is the read set at `describe/<set>.jsonl` in the platform image, beside
-   `calibration/`?
+Ten corrections, applied above:
+1. the uid is a function of identity;
+2. a refusal is a result;
+3. "consistency", not "receipt", unless VeGa signs one;
+4. nobody re-runs the method;
+5. the origin check is `not-planned`;
+6. invariant 12's vendor mode;
+7. one hit per source record, and "source not available here";
+8. her own state;
+9. staged PRs;
+10. the licence texts, the operator's call.
+
+The three answers: the key is `step_of`; one record per figure, grouped at
+ask time; the read set is `describe/<set>.jsonl` beside `calibration/`, its
+figures' sha256 in `step_of.method.set`.
+
+Open:
+- the licence texts (the operator);
+- whether VeGa issues a signed receipt for a generative backend (Tensor).
