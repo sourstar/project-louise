@@ -1,0 +1,192 @@
+"""PICTURES ON A HIT: the Met's records and their step-sister's (stage (e);
+05 §5.3, 05 §5.6 as amended for the step-sister; docs/notes/image-collections.md
+§17–§18; docs/notes/derived-reading-amendment.md §6).
+
+The operator, 2026-11-29: "I want to see in the results the preview in low
+resolution, and a download link for the full resolution"; "Keep the link
+since it's part of the metadata, the peer can use it as a result"; "Add the
+thumbnail images to met-described".
+
+A hit of a collection whose plugin says which figure is a smaller size of
+another (`renditions`, the Met's `primaryImageSmall`) gains `pictures`:
+- `preview`: the source's OWN small image where it holds one; else, for a
+  figure a step-sister described, HER thumbnail (her plate), labelled hers;
+- `downloads`: every full image, each the node's held file by its hash
+  (`/api/ask/figure?…&download=1`: the bytes the record names, verifiable);
+- `link`: the record's own `objectURL`, the Met's page (a field of the
+  record, so from the corpus — never fetched).
+
+A STEP-SISTER'S hit shows the SOURCE record by `extra.source.uid`, from the
+source's own collection (its title, its pictures), her text beside it
+labelled "described by <model label>". Where the source is not held here or
+is hidden from the reader, it says "source not available here" and shows
+none of its fields. ONE HIT PER SOURCE RECORD: her hits for figures of the
+same record collapse into the first, and a source record found by both
+lists is shown once, saying both (`found_by`). Her text never fills a field
+the source's record lacks.
+
+Nothing here reorders: the collapse keeps the first (best-ranked) hit's
+place and drops the later repeats of the same record, which is the 05 §5.3
+"one hit per work" rule, not a weight.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlencode
+
+FIGURE_ROUTE = "/api/ask/figure"
+NOT_HERE = "source not available here"
+
+
+def figure_url(collection: str, uid: str, hash_: str, *, download: bool = False) -> str:
+    q = {"collection": collection, "uid": uid, "hash": hash_}
+    if download:
+        q["download"] = "1"
+    return f"{FIGURE_ROUTE}?{urlencode(q)}"
+
+
+def _entry(collection: str, uid: str, f: dict[str, Any], *, download: bool) -> dict[str, Any]:
+    return {"hash": f["hash"], "media_type": f.get("media_type"), "bytes": f.get("bytes"),
+            "url": figure_url(collection, uid, f["hash"], download=download)}
+
+
+def of_record(collection: str, plugin: Any, record: dict[str, Any]) -> dict[str, Any] | None:
+    """`pictures` of one source record: its own small image as the preview,
+    its full images as downloads, its `objectURL` as the link."""
+    figs = [f for f in (record.get("figures") or []) if f.get("carried", True)]
+    extra = record.get("extra") or {}
+    link = extra.get("objectURL") or None
+    renditions = getattr(plugin, "renditions", None)
+    small = renditions(record) if callable(renditions) else set()
+    if not figs and not link:
+        return None
+    uid = record["uid"]
+    preview = next((f for f in figs if f.get("seq") in small), None)
+    return {"preview": _entry(collection, uid, preview, download=False) | {"by": "source"}
+            if preview else None,
+            "downloads": [_entry(collection, uid, f, download=True) for f in figs if f.get("seq") not in small],
+            "link": link}
+
+
+def of_step(name: str, label: str, her: dict[str, Any], source_name: str | None,
+            source_plugin: Any, source: dict[str, Any] | None) -> dict[str, Any]:
+    """`described` on one of her hits: the source record she read, its
+    pictures, and HER thumbnail as the preview where her source holds no
+    small image of the figure — or "source not available here"."""
+    src = (her.get("extra") or {}).get("source") or {}
+    out: dict[str, Any] = {"by": label, "source_uid": src.get("uid")}
+    if source is None or source_name is None:
+        out["says"] = NOT_HERE
+        return out
+    pics = of_record(source_name, source_plugin, source) or {"preview": None, "downloads": [], "link": None}
+    plate = next(iter(her.get("figures") or []), None)
+    if plate is not None:
+        pics["preview"] = _entry(name, her["uid"], plate, download=False) | {"by": label}
+    out.update(source_collection=source_name, title=source.get("title") or "", pictures=pics,
+               # 02 §2.7: read against an earlier content of the record, shown and labelled
+               stale=bool(src.get("content_hash")) and src.get("content_hash") != source.get("content_hash"))
+    return out
+
+
+def collapse(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One hit per source record (05 §5.3): a step-sister's hits for the same
+    source record after the first are dropped, and a source record's own hit
+    and her hit for it become one, at the first one's place, `found_by` both."""
+    out: list[dict[str, Any]] = []
+    at: dict[tuple[str, str], dict[str, Any]] = {}
+    for h in hits:
+        d = h.get("described")
+        key = ((d.get("source_collection") or "", d.get("source_uid") or "") if d and d.get("source_uid")
+               else (h.get("source_collection") or "", h.get("uid") or "") if h.get("pictures") is not None
+               else None)
+        if key is None or not key[1]:
+            out.append(h)
+            continue
+        first = at.get(key)
+        if first is None:
+            h["found_by"] = ["description"] if d else ["record"]
+            at[key] = h
+            out.append(h)
+            continue
+        how = "description" if d else "record"
+        if how not in first["found_by"]:
+            first["found_by"].append(how)
+        if d and "described" not in first:
+            first["described"] = d
+        if not d and h.get("pictures") is not None and first.get("pictures") is None:
+            first["pictures"] = h["pictures"]
+    return out
+
+
+def attach(result: dict[str, Any], *, root: Path | None = None, visible: set[str] | None = None) -> None:
+    """`pictures` and `described` on the hits that have them, then the
+    collapse. A failure is said under `withheld`, never fatal."""
+    hits = result.get("hits") or []
+    if not hits:
+        return
+    try:
+        _attach(hits, root=root, visible=visible)
+        result["hits"] = collapse(hits)
+    except Exception as e:   # noqa: BLE001 — pictures that cannot be placed are said, never fatal
+        result["withheld"] = list(result.get("withheld") or []) + [
+            {"collection": None, "collection_id": None, "shards": "all",
+             "reason": f"pictures not attached: {type(e).__name__}: {e}"[:300]}]
+
+
+def _record(root: Path, name: str, codex: Any, uid: str) -> dict[str, Any] | None:
+    from app.ask import figures as figures_mod
+    from app.hold import collection as col
+    from app.share import seeder
+    tree = col.shard_dir_of(root, name)
+    try:
+        snap = seeder.cached_snapshot(tree)
+    except Exception:   # noqa: BLE001 — no snapshot: nothing to read
+        return None
+    got = figures_mod.record_of(tree, snap, uid, figures_mod._order(codex))
+    return got[0] if got else None
+
+
+def _attach(hits: list[dict[str, Any]], *, root: Path | None, visible: set[str] | None) -> None:
+    from app import collections as collections_mod, retrieval
+    from app.ask import results as ask_results
+    from app.hold import codex as cx, collection as col
+    root = Path(root) if root is not None else ask_results._root()
+    by_name = {c.name: c for c in collections_mod.load_all()}
+    if visible is None:
+        visible = {c.name for c in collections_mod.load_public()}
+    for h in hits:
+        c = by_name.get(h.get("source_collection") or "")
+        codex = getattr(c, "codex", None)
+        if codex is None or not h.get("chunk_id") or codex.license.cls == "red":
+            continue
+        uid = h.get("uid") or retrieval.record_of(h)
+        h["uid"] = uid
+        if cx.is_step(codex):
+            her = _record(root, c.name, codex, uid)
+            if her is None:
+                continue
+            src_id = codex.step_of["collection_id"]
+            try:
+                src_name = col.name_of(root, src_id)
+            except Exception:   # noqa: BLE001 — not held here
+                src_name = None
+            src_c = by_name.get(src_name or "")
+            shown = src_c is not None and src_name in visible and src_c.codex.license.cls != "red"
+            src_uid = ((her.get("extra") or {}).get("source") or {}).get("uid")
+            source = _record(root, src_name, src_c.codex, src_uid) if shown and src_uid else None
+            label = codex.step_of["method"]["model"]["label"]
+            h["described"] = of_step(c.name, label, her, src_name if shown else None,
+                                     _plugin(src_c), source)
+            continue
+        plugin = _plugin(c)
+        if getattr(plugin, "renditions", None) is None:
+            continue
+        rec = _record(root, c.name, codex, uid)
+        if rec is not None:
+            h["pictures"] = of_record(c.name, plugin, rec)
+
+
+def _plugin(c: Any) -> Any:
+    from app.collections import PLUGIN_REGISTRY
+    return PLUGIN_REGISTRY.get(getattr(c, "plugin", None) or "") if c is not None else None

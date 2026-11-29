@@ -1,0 +1,121 @@
+"""Pictures on a hit (app/ask/pictures.py; stage (e)): the Met's own small
+image as the preview, the full images as downloads of the held files, the
+object's page as a link; a step-sister's hit showing her source record, her
+thumbnail where the source has no small image, "described by", "source not
+available here", stale; one hit per source record."""
+from __future__ import annotations
+
+from urllib.parse import parse_qs, urlsplit
+
+from app.ask import pictures as pc
+from app.plugins.met import SOURCE as MET
+
+FULL, EXTRA, SMALL, THUMB = "sha256:" + "1" * 64, "sha256:" + "2" * 64, "sha256:" + "3" * 64, "sha256:" + "4" * 64
+
+
+def _met(uid="met:9", small=True, content_hash="c" * 32):
+    extra = {"primaryImage": "https://images.metmuseum.org/CRDImages/x/original/a.jpg",
+             "additionalImages": ["https://images.metmuseum.org/CRDImages/x/original/b.jpg"],
+             "primaryImageSmall": "https://images.metmuseum.org/CRDImages/x/web-large/a.jpg" if small else "",
+             "objectURL": "https://www.metmuseum.org/art/collection/search/9"}
+    figs = [{"hash": FULL, "seq": 0, "bytes": 9, "media_type": "image/jpeg", "carried": True},
+            {"hash": EXTRA, "seq": 1, "bytes": 8, "media_type": "image/jpeg", "carried": True}]
+    if small:
+        figs.append({"hash": SMALL, "seq": 2, "bytes": 1, "media_type": "image/jpeg", "carried": True})
+    return {"uid": uid, "title": "Wheat Field", "content_hash": content_hash, "extra": extra, "figures": figs}
+
+
+def _q(url):
+    return {k: v[0] for k, v in parse_qs(urlsplit(url).query).items()}
+
+
+def test_a_met_hit_previews_the_mets_small_image_and_downloads_the_full_ones():
+    p = pc.of_record("met", MET, _met())
+    assert p["preview"]["hash"] == SMALL and "download" not in _q(p["preview"]["url"])
+    assert [d["hash"] for d in p["downloads"]] == [FULL, EXTRA]
+    assert all(_q(d["url"]) == {"collection": "met", "uid": "met:9", "hash": d["hash"], "download": "1"}
+               for d in p["downloads"])
+    assert p["link"] == "https://www.metmuseum.org/art/collection/search/9"
+    assert pc.of_record("met", MET, _met(small=False))["preview"] is None
+
+
+def _her(fig=EXTRA, plate=True, content_hash="c" * 32):
+    return {"uid": "step:5", "extra": {"source": {"uid": "met:9", "content_hash": content_hash,
+                                                  "snapshot": "2026-11"}},
+            "figures": [{"hash": THUMB, "seq": 0, "bytes": 3, "media_type": "image/png"}] if plate else []}
+
+
+def test_her_hit_shows_the_source_record_with_her_thumbnail_where_the_met_gives_no_small_one():
+    d = pc.of_step("met-described", "Qwen3.6-35B-A3B", _her(), "met", MET, _met())
+    assert d["by"] == "Qwen3.6-35B-A3B" and d["title"] == "Wheat Field" and not d["stale"]
+    assert d["pictures"]["preview"]["hash"] == THUMB and d["pictures"]["preview"]["by"] == "Qwen3.6-35B-A3B"
+    assert _q(d["pictures"]["preview"]["url"])["collection"] == "met-described"
+    own = pc.of_step("met-described", "Q", _her(fig=FULL, plate=False), "met", MET, _met())
+    assert own["pictures"]["preview"]["hash"] == SMALL, "the Met's own small image first"
+
+
+def test_a_source_not_held_or_hidden_shows_none_of_its_fields_and_a_moved_one_is_stale():
+    d = pc.of_step("met-described", "Q", _her(), None, None, None)
+    assert d == {"by": "Q", "source_uid": "met:9", "says": pc.NOT_HERE}
+    stale = pc.of_step("met-described", "Q", _her(content_hash="0" * 32), "met", MET, _met())
+    assert stale["stale"]
+
+
+def test_one_hit_per_source_record_found_by_both_shown_once_at_the_first_place():
+    met_hit = {"source_collection": "met", "uid": "met:9", "pictures": pc.of_record("met", MET, _met())}
+    her_a = {"source_collection": "met-described", "uid": "step:5",
+             "described": pc.of_step("met-described", "Q", _her(), "met", MET, _met())}
+    her_b = {"source_collection": "met-described", "uid": "step:6",
+             "described": pc.of_step("met-described", "Q", _her(fig=FULL, plate=False), "met", MET, _met())}
+    other = {"source_collection": "gutenberg", "uid": "gutenberg:1"}
+    got = pc.collapse([her_a, other, met_hit, her_b])
+    assert [h["uid"] for h in got] == ["step:5", "gutenberg:1"], "the best-ranked keeps its place"
+    assert got[0]["found_by"] == ["description", "record"] and got[0]["pictures"] is met_hit["pictures"]
+
+
+def test_the_ask_page_draws_the_preview_the_downloads_the_link_and_her_label():
+    from app import web
+    pics = pc.of_record("met", MET, _met())
+    d = pc.of_step("met-described", "Qwen3.6-35B-A3B", _her(), "met", MET, _met(content_hash="0" * 32))
+    hits = [{"chunk_id": "step:5:0:1", "book_id": 5, "uid": "step:5", "title": "", "lang": "en",
+             "text": "A wheat field under a swirling sky.", "source_collection": "met-described",
+             "described": d, "found_by": ["description", "record"]},
+            {"chunk_id": "met:9:0:1", "book_id": 9, "uid": "met:9", "title": "Wheat Field", "lang": "en",
+             "text": "Title: Wheat Field", "source_collection": "met", "pictures": pics},
+            {"chunk_id": "step:6:0:1", "book_id": 6, "uid": "step:6", "title": "", "lang": "en",
+             "text": "x", "source_collection": "met-described",
+             "described": pc.of_step("met-described", "Q", _her(), None, None, None)}]
+    html = web.TEMPLATES.env.get_template("_ask_results.html").render(
+        result={"hits": hits, "catalog": [], "facts": [], "timings": {}})
+    assert "described by Qwen3.6-35B-A3B" in html and "Wheat Field" in html and "stale" in html
+    assert "found by both" in html and "thumbnail by Qwen3.6-35B-A3B" in html
+    assert "full resolution 1 ↓" in html and "download=1" in html
+    assert 'href="https://www.metmuseum.org/art/collection/search/9"' in html and "at the Met" in html
+    assert pc.NOT_HERE in html
+
+
+def test_attach_wires_both_collections_and_hides_a_hidden_source(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from app import collections as collections_mod
+    from app.hold import collection as col
+    green = SimpleNamespace(cls="green")
+    met_codex = SimpleNamespace(collection_id="sha256:" + "a" * 64, license=green, step_of=None, plugin="met")
+    her_codex = SimpleNamespace(collection_id="sha256:" + "b" * 64, license=green, plugin="step",
+                                step_of={"collection_id": met_codex.collection_id, "snapshot": "2026-11",
+                                         "method": {"model": {"label": "Qwen3.6-35B-A3B"}}})
+    cols = [SimpleNamespace(name="met", plugin="met", codex=met_codex),
+            SimpleNamespace(name="met-described", plugin="step", codex=her_codex)]
+    monkeypatch.setattr(collections_mod, "load_all", lambda **k: cols)
+    monkeypatch.setattr(col, "name_of", lambda root, cid: "met")
+    recs = {("met", "met:9"): _met(), ("met-described", "step:5"): _her()}
+    monkeypatch.setattr(pc, "_record", lambda root, name, codex, uid: recs.get((name, uid)))
+    result = {"hits": [{"chunk_id": "step:5:0:1", "uid": "step:5", "source_collection": "met-described"},
+                       {"chunk_id": "met:9:0:1", "uid": "met:9", "source_collection": "met"}]}
+    pc.attach(result, root=tmp_path, visible={"met", "met-described"})
+    [one] = result["hits"]
+    assert one["described"]["title"] == "Wheat Field" and one["found_by"] == ["description", "record"]
+    assert one["pictures"]["link"].endswith("/search/9")
+    hidden = {"hits": [{"chunk_id": "step:5:0:1", "uid": "step:5", "source_collection": "met-described"}]}
+    pc.attach(hidden, root=tmp_path, visible={"met-described"})
+    assert hidden["hits"][0]["described"]["says"] == pc.NOT_HERE
+    assert "pictures" not in hidden["hits"][0]["described"]
