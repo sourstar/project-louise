@@ -48,6 +48,7 @@ forge's tarball, taken whole first.
   - *Recommended:* the node's Qwen3-Embedding-4B, already on the card and trained on code retrieval.
     The questions are prose about code.
   - It is chosen by a judged query set of 30–50 questions about Louise, against Nemotron, before creation.
+    *Superseded 2026-11-29:* the operator chose Nemotron (below).
 
 ## c. Tags per function
 
@@ -162,3 +163,10 @@ of the followed ref's history a record). Built that way: 06 §6.8, 09 §9.5, §9
   followed ref and is a record, the commits it reaches too; a Git LFS pointer is read as its object,
   fetched through the LFS Batch API and checked by sha256; an object the LFS server lacks is said in the
   record (`extra.lfs.held` false, the pointer as text), never guessed.
+
+## The encoder: Nemotron (operator, 2026-11-29)
+
+The operator, verbatim: "The embedder to use is nemotron". It replaces the rule above (Qwen3-Embedding-4B
+unless the judged set showed Nemotron better with p < 0.05): the git collection's space is Nemotron's,
+with its recipe as the legal collections run it (Normattiva's), its document prefix included. The judged
+set (tools/measure/code_encoder_ab.py) no longer decides; it stays as a measurement of the space.
