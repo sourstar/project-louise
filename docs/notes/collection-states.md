@@ -1,8 +1,10 @@
 # Collection states: online and offline (operator's proposal, 2026-11-29)
 
-Status: **proposal under discussion**. Nothing is built yet, because it is an
-architectural change. The defaults below apply where the operator has not
-answered.
+Status: **decided (operator, 2026-11-29: "I agree with all Q1, 2 and 3
+proposal")**. Step 1 of §5 is built: the `state` key (07 §7.8), `hold
+collection state`, offline honoured by search, the worker, boot, sharing and
+the Library (app/collection_lock.py `set_state`, app/collections.py `kept`,
+tests/test_collection_states.py). No bytes move yet: steps 2–4.
 
 ## 1. The proposal, verbatim
 
@@ -63,7 +65,7 @@ manifest, the text index and the Lance table.
     therefore lands there.
   - Shelved is our own whole copy.
 
-## 4. Open questions, with their defaults
+## 4. The questions, decided (operator, 2026-11-29: all three as proposed)
 
 - **Q1. Names.** Default: Shelved (2A) and Boxed (2B).
 
@@ -84,8 +86,13 @@ manifest, the text index and the Lance table.
 
 ## 5. Build, one PR per step
 
-1. The state in the file. Search, the worker, boot and the Library honour
-   offline. No bytes move yet.
+1. **Built (2026-11-29).** The state in the file. Search, the worker, boot and
+   the Library honour offline. No bytes move yet. How: offline is a cause of
+   KEPT beside the lock (`collections.kept`), so every reader of `load_all`
+   leaves it out by the lock's one rule (docs/notes/collection-lock.md §1),
+   and the lock's refusals guard the way in and out; the one difference, it
+   still seeds, is the seeder's listing (`share.seeder.with_annotations`,
+   `share.gossip`), which takes offline collections that are not also locked.
 2. `vectors move --to lazy`.
 3. A whole-collection move to and from the archive root on tank1 (Shelved).
    `forget` and `rename` learn that root.
