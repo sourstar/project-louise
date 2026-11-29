@@ -58,8 +58,11 @@ class CorpusSource(Protocol):
     # optional: the ids this unit was HELD UNDER before, where its id derives
     # from something that can change (a form, a day). Discovery retires a
     # row held under one of them at the same locator — out of every index,
-    # its validity forgotten, tombstoned with the reason (one unit, one
-    # document; app/discovery.py, `louise dev retire-superseded`)
+    # its validity forgotten, KEPT AND DEGRADED, never an error (one unit,
+    # one document; *amended 2026-11-29*, operator: "Keep the newer and mark
+    # it as degraded": `in_scope` 3, its reason in the manifest's `degraded`
+    # table, `by` the document in use; app/discovery.py, `louise dev
+    # retire-superseded`)
     def superseded_ids(self, ref: DocRef) -> list[str]: ...
 
     # optional: the bytes a parse of this row reads, where the row's `size`

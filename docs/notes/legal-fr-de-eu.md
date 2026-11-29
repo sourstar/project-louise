@@ -782,3 +782,25 @@ bulk download (06 §6.2, bulk first), its licence (04 §4.4). N-Lex links a
 search portal, which is not always the open-data one: France's is
 Légifrance, its bulk DILA's (legi); Germany's is gesetze-im-internet,
 the collection's NeuRIS.
+
+## EUR-Lex: which copy of one act prevails (2026-11-29)
+
+The operator, on a unit held under two ids: "Keep the newer and mark it as
+degraded, unless there is an eurlex directive in that sense". The directive
+checked is Council Regulation (EU) No 216/2013 (OJ L 69, 13.3.2013; read
+from our own corpus, `lang=en/2013/32013R0216`):
+- Art. 1(2): "only the Official Journal published in electronic form …
+  shall be authentic and shall produce legal effects" (from 1 July 2013,
+  Art. 5); Art. 3(2): the printed edition during a disruption of the
+  Publications Office's system, its electronic version then "for
+  information purposes only".
+- Recital (3): before it, "the printed edition … is at present the only
+  legally binding publication".
+It settles which EDITION is authentic, not which FORMAT or manifestation of
+one act (Formex, XHTML, PDF) prevails, nor which of two ids a node files one
+unit under. The two documents degraded here are one unit, the same files at
+one locator, filed under the id the unit had before and the id it has now
+(a re-form gave it a Formex wrapper whose OJ day names it). Nothing in the
+Regulation settles it, so the operator's rule applies: the NEWER id is the
+record in use, the other is kept and degraded (`db.SCOPE_DEGRADED`, the
+manifest's `degraded` table; app/discovery.py, app/hold/identity.py).

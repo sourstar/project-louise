@@ -558,7 +558,9 @@ louise dev                                                             operator 
                                                                        refused (another set, unreadable, not a CPU run's); read-only; exit 1 on unproven or differs
                                                                        (added 2026-11-22; the deploy prints it)
   retire-superseded <collection> [--yes]                               a unit held under two ids keeps the one it has now; the other rows are retired from every index
-                                                                       and tombstoned (app/hold/identity.py; one unit, one document, 2026-11-21); a dry run without
+                                                                       and kept DEGRADED (in_scope 3, the reason in the manifest's `degraded` table; never an error),
+                                                                       and rows an earlier platform tombstoned as errors made degraded (app/hold/identity.py; one
+                                                                       unit, one document, 2026-11-21; degraded 2026-11-29); a dry run without
                                                                        --yes; with it, the collection's write lock (exit 2 when held)
   rederive <collection> [--yes] [--again] [--verify [--every N] [--limit N]] [--ids FILE [--retry-errors] [--first]] [--release [--ids FILE]]
                                                                        every document's derived marks reset, so the worker parses each again at the collection's parser
@@ -2908,7 +2910,7 @@ collection is another name.
 │   ├── pubmed.toml
 │   └── pubmed/
 │       ├── shard/           the copy, the SHARD (`drag/` until 2026-10-11): exactly the tree of 02 §2.6 — what `share` serves, and nothing else; the bytes may live on other storage, mounted here
-│       ├── state/           manifest.sqlite (with the origin's flagged issues, 06 §6.1), cursor, ack.json, attestations/, bundles/, lock — this peer's alone; frozen/: while the collection is frozen, the newer snapshot its alignment is read against, never in the copy (04 §4.3, added 2026-11-07)
+│       ├── state/           manifest.sqlite (with the origin's flagged issues, 06 §6.1, and its `degraded` rows: a document kept and held out of every stage, `documents.in_scope` 3 — 1 in scope, 0 scoped out, 2 held by rederive — never an error, amended 2026-11-29), cursor, ack.json, attestations/, bundles/, lock — this peer's alone; frozen/: while the collection is frozen, the newer snapshot its alignment is read against, never in the copy (04 §4.3, added 2026-11-07)
 │       ├── index/           the text index of the parts held, and the facet values (05 §5.7); a sister reading her sister's text index keeps only her catalogue and facets here (state/text-index.json names `<sister>/index`)
 │       ├── lance/           the vector table search reads; while it is built, a link into the build area (`LOUISE_BUILD_DIR`, below); with a Lance root, a link into it (`LOUISE_LANCE_ROOT`, below)
 │       └── origin/          the origin files the records are parsed from — 06 §6.2's corpus directory, kept for records-vs-origin; the bytes may live on other storage, mounted here

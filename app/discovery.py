@@ -527,7 +527,7 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
         if ref.scope == "container" or ref.error:
             continue
         uid = f"{ref.source_id}:{ref.native_id}"
-        row = con.execute("SELECT path,mtime,size,txt_hash,lang,fts_done,fts_version,native_id,error "
+        row = con.execute("SELECT path,mtime,size,txt_hash,lang,fts_done,fts_version,native_id,error,in_scope "
                           "FROM documents WHERE uid=?", (uid,)).fetchone()
         rows_of[uid] = row
         if row is None or adopt or _superseded(order, ref, row):
@@ -598,20 +598,21 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
         # one that could not.
         lang = ref.extra.get("lang")
         row = rows_of[uid] if uid in rows_of else con.execute(
-            "SELECT path,mtime,size,txt_hash,lang,fts_done,fts_version,native_id,error FROM documents "
+            "SELECT path,mtime,size,txt_hash,lang,fts_done,fts_version,native_id,error,in_scope FROM documents "
             "WHERE uid=?",
             (uid,)).fetchone()
         if _superseded(order, ref, row):
             local["superseded"] += 1
             continue
-        revived = row is not None and str(row["error"] or "").startswith("superseded")
+        revived = row is not None and db.is_degraded(row)
         if revived:
             # a unit whose form came back to an id it had: that row is the
             # document again, derived afresh; its sibling is retired below
             writes.append((
                 "UPDATE documents SET path=?,txt_name=?,mtime=?,size=?,txt_hash=NULL,error=NULL,retries=0,"
-                "rdf_done=0,fts_done=0,embed_done=0,summary_done=0,updated_at=? WHERE uid=?",
+                "rdf_done=0,fts_done=0,embed_done=0,summary_done=0,in_scope=1,updated_at=? WHERE uid=?",
                 (ref.locator, txt_name, ref.mtime, ref.size, now, uid)))
+            writes.append(("DELETE FROM degraded WHERE uid=?", (uid,)))
             local["changed"] += 1
         if row is None:
             writes.append((
@@ -638,19 +639,22 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
                 uid_alt = f"{ref.source_id}:{alt}"
                 if uid_alt == uid:
                     continue
-                held = con.execute("SELECT path,error,rdf_done,fts_done,embed_done FROM documents "
+                held = con.execute("SELECT path,error,rdf_done,fts_done,embed_done,in_scope FROM documents "
                                    "WHERE uid=?", (uid_alt,)).fetchone()
-                if held is None or held["path"] != ref.locator or str(held["error"] or "").startswith(
-                        "superseded"):
+                if held is None or held["path"] != ref.locator or db.is_degraded(held):
                     continue
                 if held["rdf_done"] or held["fts_done"] or held["embed_done"]:
                     to_withdraw.append(uid_alt)
                 forgotten.append(uid_alt)
+                # KEPT AND DEGRADED, NOT AN ERROR (operator, 2026-11-29: "Keep
+                # the newer and mark it as degraded"): out of every selection,
+                # its reason in `degraded` (db.degrade's two writes)
                 writes.append((
-                    "UPDATE documents SET error=?,rdf_done=0,fts_done=0,embed_done=0,summary_done=0,"
-                    "updated_at=? WHERE uid=?",
-                    (f"superseded by {uid}: the same unit under another id (one unit, one document)",
-                     now, uid_alt)))
+                    "UPDATE documents SET in_scope=?,error=NULL,rdf_done=0,fts_done=0,embed_done=0,"
+                    "summary_done=0,updated_at=? WHERE uid=?", (db.SCOPE_DEGRADED, now, uid_alt)))
+                writes.append((
+                    "INSERT INTO degraded(uid,by,why,at) VALUES(?,?,?,?) ON CONFLICT(uid) DO UPDATE SET "
+                    "by=excluded.by,why=excluded.why,at=excluded.at", (uid_alt, uid, db.SUPERSEDED_WHY, now)))
                 local["retired"] += 1
         elif adopt and (row["mtime"] != ref.mtime or row["size"] != ref.size
                         or row["path"] != ref.locator):

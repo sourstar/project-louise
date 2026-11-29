@@ -60,8 +60,13 @@ def test_a_unit_that_gains_its_formex_keeps_one_document(tmp_path, isolated_conf
         assert new.native_id != old.native_id, "the wrapper's OJ day is not the tree's work day here"
         assert old.native_id in SOURCE.superseded_ids(new)
         assert counts["retired"] == 1 and counts["added"] == 1, counts
-        rows = {r["uid"]: r for r in con.execute("SELECT uid, error, rdf_done, fts_done FROM documents")}
-        assert str(rows[uid_old]["error"]).startswith(f"superseded by eurlex:{new.native_id}")
+        rows = {r["uid"]: r for r in con.execute("SELECT uid, error, rdf_done, fts_done, in_scope FROM documents")}
+        # KEPT AND DEGRADED, NOT AN ERROR (operator, 2026-11-29: "Keep the newer and mark it as degraded")
+        assert rows[uid_old]["error"] is None and rows[uid_old]["in_scope"] == db.SCOPE_DEGRADED
+        assert tuple(con.execute("SELECT by, why FROM degraded WHERE uid=?", (uid_old,)).fetchone()) == (
+            f"eurlex:{new.native_id}", db.SUPERSEDED_WHY)
+        uid_new = f"eurlex:{new.native_id}"
+        assert rows[uid_new]["error"] is None and rows[uid_new]["in_scope"] == 1, "the newer is the record in use"
         assert (rows[uid_old]["rdf_done"], rows[uid_old]["fts_done"]) == (0, 0)
         assert fts.books_held("it", [int(old.native_id)], coll) == 0, "out of the text index"
         # a scan again changes nothing: one document, one tombstone
@@ -88,8 +93,10 @@ def test_the_units_held_twice_already_are_repaired(tmp_path, isolated_config):
         assert (counts["shared_units"], counts["retire"], counts["unresolved"]) == (1, 1, 0)
         assert retire == [(f"eurlex:{stale}", f"eurlex:{now.native_id}")]
         assert identity.apply(con, coll, retire) == 1
-        err = con.execute("SELECT error FROM documents WHERE uid=?", (f"eurlex:{stale}",)).fetchone()[0]
-        assert err.startswith(f"superseded by eurlex:{now.native_id}")
+        err, scope = con.execute("SELECT error, in_scope FROM documents WHERE uid=?", (f"eurlex:{stale}",)).fetchone()
+        assert err is None and scope == db.SCOPE_DEGRADED
+        assert con.execute("SELECT by FROM degraded WHERE uid=?", (f"eurlex:{stale}",)).fetchone()[0] == \
+            f"eurlex:{now.native_id}"
         assert identity.plan(con, SOURCE, log=lambda m: None)[0]["shared_units"] == 0, "repaired once"
     finally:
         con.close()
@@ -179,5 +186,68 @@ def test_a_row_the_worker_indexes_between_the_withdrawal_and_the_tombstone_is_wi
         assert discovery._apply_batch(con, SOURCE, refs, counts, None, wait=True, withdraw=racing, collection=coll)
         assert counts["retired"] == 1 and len(calls) == 2
         assert fts.books_held("it", [int(old.native_id)], coll) == 0, "nothing of the retired row is left"
+    finally:
+        con.close()
+
+
+# ---- DEGRADED, NOT ERRORED (operator, 2026-11-29: "Keep the newer and mark it as degraded") -----
+
+def test_a_degraded_duplicate_is_in_no_selection_and_no_error_count(tmp_path, isolated_config):
+    coll = _coll(tmp_path)
+    con = db.connect(coll)
+    try:
+        con.execute("INSERT INTO documents(uid, source, native_id, path) VALUES('eurlex:1','eurlex','1','/u')")
+        con.execute("INSERT INTO documents(uid, source, native_id, path) VALUES('eurlex:2','eurlex','2','/u')")
+        db.degrade(con, "eurlex:1", "eurlex:2")
+        con.commit()
+        assert con.execute("SELECT COUNT(*) FROM documents WHERE error IS NOT NULL").fetchone()[0] == 0
+        assert [r[0] for r in con.execute("SELECT uid FROM documents WHERE in_scope=1")] == ["eurlex:2"]
+        from app import discovery
+        discovery.apply_scope(con)
+        assert con.execute("SELECT in_scope FROM documents WHERE uid='eurlex:1'").fetchone()[0] == \
+            db.SCOPE_DEGRADED, "apply_scope widens 0 only: a degraded row stays out"
+    finally:
+        con.close()
+
+
+def test_a_degraded_row_revives_when_its_unit_gives_its_id_again(tmp_path, isolated_config):
+    """The unit's form comes back to an id it had: that row is the document
+    again — in scope, its `degraded` row gone."""
+    coll = _coll(tmp_path)
+    unit = coll.corpus_dir / src.unit_rel("it", CELEX)
+    shutil.copytree(FORMEX[2], unit, ignore=shutil.ignore_patterns("notice.xml", "LEG_MTD*"))
+    con = db.connect(coll)
+    try:
+        (now,), _ = _scan(con, coll)
+        uid = f"eurlex:{now.native_id}"
+        db.degrade(con, uid, "eurlex:999")
+        con.commit()
+        con.execute("UPDATE documents SET mtime=0 WHERE uid=?", (uid,))   # the unit seen as changed
+        con.commit()
+        _scan(con, coll)
+        assert tuple(con.execute("SELECT in_scope, error FROM documents WHERE uid=?", (uid,)).fetchone()) == (1, None)
+        assert con.execute("SELECT COUNT(*) FROM degraded WHERE uid=?", (uid,)).fetchone()[0] == 0
+    finally:
+        con.close()
+
+
+def test_the_migration_degrades_old_superseded_errors_once(tmp_path, isolated_config):
+    coll = _coll(tmp_path)
+    con = db.connect(coll)
+    try:
+        con.execute("INSERT INTO documents(uid, source, native_id, path, error) VALUES('eurlex:1','eurlex','1','/u',"
+                    "'superseded by eurlex:2: the same unit under another id (one unit, one document)')")
+        con.execute("INSERT INTO documents(uid, source, native_id, path, error) VALUES('eurlex:3','eurlex','3','/v',"
+                    "'a file is not the one its name says')")
+        con.commit()
+        assert db.migrate_superseded(con, window=1, apply=False)["degraded"] == 1
+        assert con.execute("SELECT error FROM documents WHERE uid='eurlex:1'").fetchone()[0], "a count writes nothing"
+        assert db.migrate_superseded(con, window=1)["degraded"] == 1
+        assert tuple(con.execute("SELECT in_scope, error FROM documents WHERE uid='eurlex:1'").fetchone()) == (
+            db.SCOPE_DEGRADED, None)
+        assert tuple(con.execute("SELECT by, why FROM degraded WHERE uid='eurlex:1'").fetchone()) == (
+            "eurlex:2", db.SUPERSEDED_WHY)
+        assert con.execute("SELECT error FROM documents WHERE uid='eurlex:3'").fetchone()[0], "a fault stays one"
+        assert db.migrate_superseded(con)["degraded"] == 0, "idempotent"
     finally:
         con.close()
