@@ -189,7 +189,7 @@ louise hold
                                                                        output over C's records. Everything but her name is the node's (RULE 2; review
                                                                        2026-11-29): C's latest snapshot and space (copied, so her calibration member is C's
                                                                        bytes), the describer `[models] image_to_text` names and its load in force as VeGa states
-                                                                       it (`/vega/loads`, then `/vega/runs/<id>`: the engine and the load's weights digest),
+                                                                       it (`/vega/loads?model=<its LocalAI name>`, then `/vega/runs/<id>`: the engine and the load's weights digest),
                                                                        its model file as served (`/api/models/edit`, `step_of.method.config`), the platform's
                                                                        `describe/method.json` and read set. Refused before anything is made where the stated
                                                                        run lacks `parallel:1`, `cache_ram:0` or its vendor's mode (app/hold/step_create.py)

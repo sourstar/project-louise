@@ -70,8 +70,6 @@ def test_the_load_in_force_is_asked_of_vega_and_verified_and_refused_until_vega_
 
     def get(url, timeout=None, params=None):
         seen.setdefault("urls", []).append((url, params))
-        if url.endswith("/api/models/config-json/describer"):
-            return _R(200, {"parameters": {"model": "Qwen.gguf"}})
         if url.endswith("/vega/loads"):
             return _R(200, {"run_id": rid})
         if url.endswith(f"/vega/runs/{rid}"):
@@ -79,9 +77,10 @@ def test_the_load_in_force_is_asked_of_vega_and_verified_and_refused_until_vega_
         return _R(404)
     got = sc.load_in_force("http://m", "describer", "http://v", get=get)
     assert got.run_id == rid and got.weights == run["weights"]
-    assert ("http://v/vega/loads", {"model": "Qwen.gguf"}) in seen["urls"]
+    # keyed by the LocalAI model NAME, never the .gguf the chat model shares
+    assert seen["urls"][0] == ("http://v/vega/loads", {"model": "describer"})
 
     def no_route(url, timeout=None, params=None):
-        return get(url, timeout, params) if "config-json" in url else _R(404)
+        return _R(404)
     with pytest.raises(CodexError, match="not on this node"):
         sc.load_in_force("http://m", "describer", "http://v", get=no_route)

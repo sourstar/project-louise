@@ -10,7 +10,7 @@ What the node determines:
   member is the source's bytes (RULE 1: copied by `complete_members`, never
   re-embedded);
 - her METHOD: the describer `[models] image_to_text` names, from its LOAD IN
-  FORCE as VeGa states it (`GET /vega/loads?model=<Model>`, then
+  FORCE as VeGa states it (`GET /vega/loads?model=<its LocalAI name>`, then
   `/vega/runs/<run_id>` verified against the id; Architecture, 2026-11-29):
   its engine block and its load's weights digest, the projector a member; its model file's sha256 as the node
   serves it (`/api/models/edit`, option B); the platform's default prompt,
@@ -150,33 +150,21 @@ def codex_dict(source: Codex, snapshot: str, method_: dict[str, Any], *, label: 
 # --------------------------------------------------------------------------
 # what the node is asked
 
-def load_model_name(server: str, model: str, *, get) -> str:
-    """LocalAI's `ModelOptions.Model` for `model`: the weights file its config
-    names (`parameters.model` in `/api/models/config-json/<model>`), the key
-    VeGa's `/vega/loads` answers by."""
-    r = get(f"{server.rstrip('/')}/api/models/config-json/{model}", timeout=30.0)
-    if r.status_code != 200:
-        raise CodexError(f"the model server holds no config for {model} (HTTP {r.status_code})")
-    name = ((r.json() or {}).get("parameters") or {}).get("model")
-    if not isinstance(name, str) or not name:
-        raise CodexError(f"{model}'s config names no weights file (parameters.model)")
-    return name
-
-
 def load_in_force(server: str, model: str, vega_url: str, *, get=None):
     """The run of the describer's LOAD IN FORCE, verified against its id
-    (Architecture, 2026-11-29: Tensor's `GET /vega/loads?model=<Model>`, whose
-    answer names the load's `run_id`; `/vega/runs/<run_id>` then says what it
+    (Architecture, 2026-11-29: Tensor's `GET /vega/loads?model=<LocalAI model
+    NAME>`, never the weights file — the chat 35B and the describer share one
+    .gguf, so a file key could name the other's load — whose answer names the
+    load's `run_id`; `/vega/runs/<run_id>` then says what it
     stands for, hashed to the id). Refused in plain words while VeGa does not
     answer it: no step-sister record is written until it does."""
     from . import runs as runs_mod
     if get is None:
         from app import httpc
         get = httpc.get
-    weights_file = load_model_name(server, model, get=get)
     base = vega_url.rstrip("/")
     try:
-        r = get(f"{base}/vega/loads", params={"model": weights_file}, timeout=30.0)
+        r = get(f"{base}/vega/loads", params={"model": model}, timeout=30.0)
     except Exception as e:                               # noqa: BLE001 — VeGa away: said so
         raise CodexError(f"VeGa could not be asked which load serves {model}: "
                          f"{type(e).__name__}: {e}") from e
