@@ -274,6 +274,10 @@ class AcquisitionSpec:
     # own listing and fetch, as for every spec before them.
     inventory: "Inventory | None" = None
     unit_fetcher: "UnitFetcher | None" = None
+    #: a `git` collection's repository (docs/06 §6.8), from its Codex's
+    #: `origin.spec.url` (the git Inventory's `for_collection`); None for
+    #: every other source
+    repo_url: str | None = None
     license_class: LicenseClass = LicenseClass.GREEN
     terms_text_path: Path | None = None    # required when license_class != GREEN
 

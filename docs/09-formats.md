@@ -884,14 +884,18 @@ line at `record_line` 1, one per figure read:
   and a deferred figure has no record yet; the snapshot names it unread.
 
 **A git collection's record** (*amended 2026-11-29*, 06 §6.8). A §9.5
-record line at `record_line` 1, one per file and one per Python symbol
-of the tree at the snapshot's run (§9.4 `origin_run`, a 40-hex commit):
+record line at `record_line` 1, one per entry and one per Python symbol
+of the tree at the snapshot's run (§9.4 `origin_run`, a 40-hex commit),
+and one per commit of the history that commit reaches (*amended
+2026-11-29*, operator: "2A"):
 
 - `native_id` is a FUNCTION of the record's identity, never a counter:
   the first 63 bits of BLAKE2b-64 over the canonical JSON of `[<path>,
   <qualname>]`, read as the step-sister's is (above, byte for byte),
-  `<qualname>` `""` for a file's own record. `<path>` is the file's path
-  in the tree, `/`-separated, without the tarball's top directory.
+  `<qualname>` `""` for a file's own record. `<path>` is the entry's path
+  in the tree, `/`-separated (a path that is not UTF-8 is refused).
+  A commit's is the same function over `["", <commit id>]`: no entry's
+  path is empty.
   `<qualname>` is the symbol's dotted qualified name within its module
   (`ManifestConnection.execute`); a name defined twice in one file
   (`@overload`, a conditional definition) takes `~<n>` from its second
@@ -901,27 +905,33 @@ of the tree at the snapshot's run (§9.4 `origin_run`, a 40-hex commit):
 - `lang` is `"und"`: the tree states no language. `title` is
   `<path>` for a file's record, `<dotted module>.<qualname>` for a
   symbol (`app.db.ManifestConnection.execute`). `creators` and
-  `subjects` are `[]`, `date` null — a tree states neither; the commit's
-  own date is the run's, never a record's.
+  `subjects` are `[]`, `date` null — a tree states neither. A COMMIT's
+  `title` is its message's first line, `creators` `[<author ident>]`,
+  `date` the author's day in the author's own zone, `keys`
+  `["git-commit:<id>"]`, `sections` `[["", <the message>]]`.
 - `keys` is `["py:<dotted module>"]` for a Python module's record,
   `["py:<dotted module>.<qualname>"]` for a symbol, `[]` otherwise; a
   `py:` id is what an unresolved edge names (§9.14).
 - `sections` is `[["", <the record's source text>]]` — the lines 06 §6.8
   assigns it, byte-exact after §9.5's cleaning, in file order; a
-  Markdown file's sections are cut at its headings; `[]` for a binary
-  file.
+  Markdown file's sections are cut at its headings; a symbolic link's
+  text is its target; `[]` for a binary file and a submodule.
 - `origin` is `<path>` for a file's record and `<path>#<qualname>` for a
   symbol, RESOLVED IN THE SNAPSHOT'S RUN (the origin's own key, below):
   no commit, no line number, so an unchanged file writes the same lines
   in every snapshot. `origin_hash` is BLAKE2b-128 of the FILE's bytes at
-  that commit — every record of one file shares it, the file being the
-  unit the parser consumed (Codex `unit` `"container-member"`).
+  that commit, as git stores them (the blob) — every record of one file
+  shares it, the file being the unit the parser consumed (Codex `unit`
+  `"container-member"`). A commit's `origin` is `commit/<id>`, and its
+  `origin_hash` BLAKE2b-128 of the commit object's own bytes (what `git
+  cat-file commit <id>` prints).
 - `extra` holds exactly these keys, every one on every record, null
   where it does not apply: `path`; `kind` (`"module"` · `"class"` ·
   `"function"` · `"method"` · `"file"` · `"binary"`); `qualname`;
   `lines` (`[first, last]`, 1-based, inclusive, of the record's own
-  lines; for a module the file's span); `git_blob` (git's object id of
-  the file: SHA-1 over the ASCII bytes `blob `, the file's length in
+  lines; for a module the file's span); `mode` (git's tree mode, six
+  octal digits: `100644`, `100755`, `120000`, `160000`); `git_blob`
+  (git's object id of the entry — a submodule's is the commit it pins: SHA-1 over the ASCII bytes `blob `, the file's length in
   decimal, one NUL byte, then the file's bytes — git's own object
   format, NOT §9.1's concatenation; 40 lowercase hex. A repository in
   git's SHA-256 object format is refused at create until amended);
@@ -935,7 +945,16 @@ of the tree at the snapshot's run (§9.4 `origin_run`, a 40-hex commit):
   callees its body names, `[[<as written>, <to>], …]` in order of first
   appearance, once each, a call that makes no edge not listed) — `<to>`
   as 06 §6.8 resolves it against the tree at the run (*amended
-  2026-11-29*, stage b).
+  2026-11-29*, stage b). A commit's (*amended 2026-11-29*, "2A"):
+  `commit` (its id), `tree`, `parents` (in order), `author` and
+  `committer` (`{ident, time, tz}`: the identity as written, seconds
+  since the epoch, the zone as git writes it, `-0000` kept), `encoding`
+  (as the object names it, else null), `headers` (EVERY header of the
+  object in stored order, `[[<name>, <value>], …]`, a value's
+  continuation lines joined by LF — `gpgsig` and `mergetag` among them),
+  `changes` (`[[<A · D · M>, <path>], …]` against the first parent, all
+  added for a root commit, a rename a deletion and an addition, sorted by
+  path bytes).
 
 **An origin named by the origin's own key** (*amended 2026-11-17*,
 operator: "Choice B"; docs/notes/collection-updates.md §6). An origin of
@@ -2363,7 +2382,7 @@ record's uid, `to` = the stage's canonical id, `type`
 `code:imports` (a module's record → what its import names),
 `code:calls` (a function or method → the callee as written) and
 `code:member-of` (a method → its class; a top-level function or class →
-its module). `to` is a uid of this collection where the tree at the
+its module) and `code:parent` (a commit → each of its parents). `to` is a uid of this collection where the tree at the
 run makes it deterministic, else `py:<dotted name>`, unresolved.
 
 Edges are sorted by (`from` bytes, `type` bytes, `to` bytes); the
@@ -2532,7 +2551,7 @@ half never leaves the plugin and the peer.
 | `files` | list of `{rel_path, size or null, checksum or null}` or null | yes | the declared list when `listing` is `"static"`; for a dated-dump origin the FIRST run the collection was built from. *Amended 2026-11-17* (operator: B): the collection follows its origin's later runs and keeps its identity, and each snapshot names its own run (`origin_run`, §9.4), never the Codex |
 | `filters` | list of strings | yes | the base include patterns |
 | `checksums` | `{kind: "sidecar" · "manifest" · "none", suffix, algo}` | yes | |
-| `delta` | `{mode: "updatefiles-dir" · "dated-dumps" · "full-resync" · "zip-directory" · "git-commits", subdir: string or null}` | yes | `git-commits` (*amended 2026-11-29*, 06 §6.8): a run is a commit of the repository `url` names; `filters` is exactly one entry, the ref the collection follows (`refs/heads/main`); `files` is the first run, `[{rel_path: <40-hex commit>, size: null, checksum: null}]`, with `layout` `"single-file"` and `listing` `"snapshot-index"`; the tree is taken as the forge's tarball of that commit, whose own bytes no checksum declares, every file in it being verified by its `origin_hash` and git's blob id. `subdir` is null — `zip-directory` (*amended 2026-10-12*, docs/notes/normattiva-multivigenza-review.md §3.10): a zip the origin rebuilds in place is brought up to date by its own central directory — read by Range, compared member by member on CRC-32 and size — and one Range request per changed member; the local copy is rebuilt from the members it holds and the ones fetched, raw bytes copied, never recompressed. The members decompress to the origin's bytes, which is what `origin_hash` covers; the file itself is not byte-identical to the origin's, which no checksum declares. An origin that will not serve ranges, a member that does not check out, or a delta that would move more than half the file falls back to the whole fetch — `updatefiles-dir` (*amended 2026-11-07*, docs/notes/pubmed-updatefiles.md): the origin publishes its update files in the directory `subdir` names, a relative reference resolved against `url` by RFC 3986 §5.2 (`ftp.ncbi.nlm.nih.gov/pubmed/baseline` and `updatefiles` name `…/pubmed/updatefiles`). Every pass lists it whole with the base; its files land under `<subdir>/` in the corpus, so a record parsed from one has `origin` `<subdir>/<file>#<member>`, and a verifier resolves an origin under `<subdir>/` against that directory and every other against `url`. The origin's numbering orders the files: one is applied only after its predecessor and its own checksum, and a later file's document supersedes an earlier one's |
+| `delta` | `{mode: "updatefiles-dir" · "dated-dumps" · "full-resync" · "zip-directory" · "git-commits", subdir: string or null}` | yes | `git-commits` (*amended 2026-11-29*, 06 §6.8): a run is a commit of the repository `url` names; `filters` is exactly one entry, the ref the collection follows (`refs/heads/main`); `files` is the first run, `[{rel_path: <40-hex commit>, size: null, checksum: null}]`, with `layout` `"single-file"` and `listing` `"snapshot-index"`; the commit and its whole history are fetched as git's own objects over git's smart HTTP protocol into a bare repository (*amended 2026-11-29*, operator: "1A", replacing the forge's tarball), every object verified by its own id. `subdir` is null — `zip-directory` (*amended 2026-10-12*, docs/notes/normattiva-multivigenza-review.md §3.10): a zip the origin rebuilds in place is brought up to date by its own central directory — read by Range, compared member by member on CRC-32 and size — and one Range request per changed member; the local copy is rebuilt from the members it holds and the ones fetched, raw bytes copied, never recompressed. The members decompress to the origin's bytes, which is what `origin_hash` covers; the file itself is not byte-identical to the origin's, which no checksum declares. An origin that will not serve ranges, a member that does not check out, or a delta that would move more than half the file falls back to the whole fetch — `updatefiles-dir` (*amended 2026-11-07*, docs/notes/pubmed-updatefiles.md): the origin publishes its update files in the directory `subdir` names, a relative reference resolved against `url` by RFC 3986 §5.2 (`ftp.ncbi.nlm.nih.gov/pubmed/baseline` and `updatefiles` name `…/pubmed/updatefiles`). Every pass lists it whole with the base; its files land under `<subdir>/` in the corpus, so a record parsed from one has `origin` `<subdir>/<file>#<member>`, and a verifier resolves an origin under `<subdir>/` against that directory and every other against `url`. The origin's numbering orders the files: one is applied only after its predecessor and its own checksum, and a later file's document supersedes an earlier one's |
 | `endpoints` (mirrors) | | no | additional endpoints, regions, connection limits |
 | `etiquette` | | no | `{max_conns, bandwidth_cap_bps, windows}` |
 | `profiles`, `profile_mode`, `profile_labels`, `estimated_bytes` | | no | named selections of slices and their sizes |

@@ -146,3 +146,17 @@ LATER. The spec amendment is 06 §6.8, 09 §9.5 ("A git collection's record"), �
   declaration telling the two apart.
 - **Open for stage d**: the terms are landed by `app.acquire.git.land_terms` and named by the recipe
   (`license.terms_path`); `create` does not yet fetch them itself.
+
+## The operator's rule applied: the form and the commits (2026-11-29)
+
+Checked against "we get all the source provides" (operator, the same day), the tarball fell short: it
+is `git archive`'s rendition (no `export-ignore` files, `export-subst`/eol/filter attributes applied, no
+submodules), and the commits — their messages, authors, dates, parents, signatures — were kept nowhere.
+The operator chose "1A" (git's own objects over the smart HTTP protocol, dulwich) and "2A" (every commit
+of the followed ref's history a record). Built that way: 06 §6.8, 09 §9.5, §9.14 `code:parent`, §9.17.
+
+- A symbolic link is a record with its target as text; a submodule a record of the commit it pins
+  (its contents are another repository, another origin); every entry carries git's `mode`.
+- A commit's `headers` keep every header as stored, `gpgsig` and `mergetag` included.
+- Open, for the operator: TAGS (annotated tag objects are other refs, not on the followed branch), and
+  LFS (a pointer file is what git stores and is a record; the LFS object is on the forge's LFS server).

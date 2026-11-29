@@ -9,31 +9,38 @@ with no text, verifiable through its blob id. The relations are the
 dependency graph: `code:imports`, `code:calls`, `code:member-of`.
 
 THE ORIGIN FORM, and why — invariant 11 wants it recorded beside the
-plugin. The repository's tree at a commit, taken as the FORGE'S TARBALL OF
-THAT COMMIT through the platform's HTTPS client (app/acquire/git.py), not a
-`git clone` and not the forge's per-file API:
-  * a clone is a subprocess outside the transfer budget (invariant 5) and
-    carries the whole history, which no record reads;
-  * the API is one request per file;
-  * the tarball is one request, drawn from the budget, holding every file
-    of the commit byte-exact.
-The tarball's own bytes are not stable (the forge recompresses it), so
-nothing hashes it: `origin_hash` is over each FILE's bytes, and
-`extra.git_blob` is git's own id of the file, so a verifier checks a record
-with `git cat-file` in any clone, without the forge. Issues and pull
-requests are not in a tree: another origin, a collection of its own later
-(operator, 2026-11-29).
+plugin. GIT'S OWN OBJECTS, fetched over git's smart HTTP protocol by dulwich
+into a bare repository in the corpus (app/acquire/git.py; operator,
+2026-11-29: "1A"): every blob, tree and commit exactly as git stores them,
+and the whole history the followed ref reaches. Not the alternatives:
+  * the forge's tarball is `git archive`'s rendition — it drops
+    `export-ignore` files, applies `export-subst`, eol and filter attributes
+    and leaves submodules out — so it holds less than the source;
+  * a `git clone` subprocess moves bytes outside the transfer budget
+    (invariant 5);
+  * the forge's per-file API is a request per file and the forge's alone.
+`origin_hash` is BLAKE2b-128 of the unit's bytes as git stores them (a
+file's blob, a commit object), and `extra.git_blob` / `extra.commit` are
+git's own ids of them, so a verifier checks a record with `git cat-file` in
+any clone. Issues and pull requests are not in a repository: another
+origin, a collection of its own later (operator, 2026-11-29).
 
-WHAT IS KEPT: every file of the tree. The tree states no author, date,
-subject or language for a file, so those are empty (`creators`, `subjects`
-`[]`, `date` null, `lang` "und"); what the source states about a symbol —
-its decorators, bases, signature, `__all__`, the names it imports and calls
-— is in `extra`. Comments and docstrings stay in the code they belong to.
+WHAT IS KEPT (operator, 2026-11-29: "we get all the source provides"):
+every entry of the run's tree — a file, an executable, a symbolic link (its
+target), a submodule (the commit it pins; its contents are another
+repository), a binary — with git's mode; and EVERY COMMIT of the history
+("2A"): its message, its author and committer, every header as stored
+(signatures and merge tags included) and what it changed. The tree states
+no author, date, subject or language for a file, so those are empty; what
+the source states about a symbol — decorators, bases, signature, `__all__`,
+the names it imports and calls — is in `extra`. Comments and docstrings stay
+in the code they belong to.
 """
 from __future__ import annotations
 
 import ast
 import hashlib
+import json
 import threading
 import unicodedata
 from pathlib import Path
@@ -47,15 +54,19 @@ from ..base import (PROTOCOL_VERSION, CanonicalDoc, DiscoverState, DocRef, Edge,
                     UnindexableDocument)
 from . import pysplit, tree
 
-KIND_FILE, KIND_BINARY = "file", "binary"
+KIND_FILE, KIND_BINARY, KIND_LINK, KIND_SUBMODULE, KIND_COMMIT = (
+    "file", "binary", "link", "submodule", "commit")
 #: 09 §9.5: `extra`'s keys, every one on every record, null where it does
-#: not apply; fixed for the collection's life
-EXTRA_KEYS = ("path", "kind", "qualname", "lines", "git_blob", "size", "decorators", "bases",
-              "signature", "all", "imports", "calls")
+#: not apply; fixed for the collection's life. The file's and symbol's,
+#: then the commit's (operator, 2026-11-29: "2A", every commit a record)
+EXTRA_KEYS = ("path", "kind", "qualname", "lines", "git_blob", "mode", "size", "decorators",
+              "bases", "signature", "all", "imports", "calls",
+              "commit", "tree", "parents", "author", "committer", "encoding", "headers", "changes")
 #: the relation types (09 §9.14, amended 2026-11-29)
-IMPORTS, CALLS, MEMBER_OF = "code:imports", "code:calls", "code:member-of"
-#: a locator is the file's absolute path, LOCATOR_SEP, the qualified name
-LOCATOR_SEP = "#"
+IMPORTS, CALLS, MEMBER_OF, PARENT = "code:imports", "code:calls", "code:member-of", "code:parent"
+#: a locator is the run's mark path, LOCATOR_SEP, the unit as compact JSON:
+#: `["f", <path>, <qualname>]` for a file or symbol, `["c", <commit>]`
+LOCATOR_SEP = ".json#"
 MARKDOWN = (".md", ".markdown")
 #: a file's records, computed once for all of them (`_py_doc`): keyed on
 #: (commit, path, the file's hash), bounded by the text held
@@ -67,6 +78,7 @@ _files_lock = threading.Lock()
 
 ISSUES = {
     "py-syntax": "a .py file Python's ast refuses; kept as one record, the whole file",
+    "commit-encoding": "a commit's text is not in the encoding it names; read as Latin-1, byte for byte",
 }
 
 
@@ -86,11 +98,13 @@ def clean(text: str) -> str:
     return "\n".join(lines)
 
 
-def _extra(path: str, kind: str, qualname: str | None, lines: list[int] | None,
+def _extra(path: str | None, kind: str, qualname: str | None, lines: list[int] | None,
            entry: dict, **more) -> dict:
     out = dict.fromkeys(EXTRA_KEYS)
+    mode = entry.get("mode")
     out.update(path=path, kind=kind, qualname=qualname, lines=lines,
-               git_blob=entry.get("git_blob"), size=entry.get("size"))
+               git_blob=entry.get("git_blob"), mode=f"{mode:06o}" if isinstance(mode, int) else None,
+               size=entry.get("size"))
     out.update(more)
     return out
 
@@ -141,81 +155,103 @@ class GitSource:
 
     @staticmethod
     def commit_of(root: Path, snapshot: str | None) -> str | None:
-        """The tree a scan reads: the run the snapshot pins, else the newest
-        tree landed whole (its mark there)."""
-        trees = Path(root) / tree.TREES
+        """The run a scan reads: the one the snapshot pins, else the newest
+        run landed whole (its mark there)."""
+        runs = Path(root) / tree.RUNS
         if snapshot and tree.is_commit(snapshot):
-            return snapshot if (trees / snapshot / tree.MARK).is_file() else None
-        if not trees.is_dir():
+            return snapshot if (Path(root) / tree.mark_path(snapshot)).is_file() else None
+        if not runs.is_dir():
             return None
-        marks = [(m.stat().st_mtime_ns, d.name) for d in trees.iterdir()
-                 if tree.is_commit(d.name) and (m := d / tree.MARK).is_file()]
+        marks = [(m.stat().st_mtime_ns, m.stem) for m in runs.glob("*.json") if tree.is_commit(m.stem)]
         return max(marks)[1] if marks else None
 
+    @staticmethod
+    def _loc(root: Path, commit: str, unit: list) -> str:
+        return str(Path(root) / tree.mark_path(commit))[:-len(".json")] + LOCATOR_SEP + \
+            json.dumps(unit, ensure_ascii=False, separators=(",", ":"))
+
     def discover(self, state: DiscoverState):
-        """Every record of the tree, in native-id order: one per file, and
-        for a parsed `.py` one per symbol beside its module's. A collision
-        of two identities on one id is refused (09 §9.5)."""
+        """Every record of the run, in native-id order: one per file of the
+        commit's tree, and for a parsed `.py` one per symbol beside its
+        module's; and one per COMMIT of the history the run reaches. A
+        collision of two identities on one id is refused (09 §9.5)."""
         root = Path(state.corpus_root)
         commit = self.commit_of(root, state.snapshot)
         if commit is None:
             return
         ti = tree.index(root, commit)
-        refs: dict[int, tuple[str, str]] = {}
+        refs: dict[int, list] = {}
+
+        def put(n: int, unit: list):
+            if n in refs and refs[n] != unit:
+                raise tree.GitIdCollision(f"git:{n} is the id of both {refs[n]} and {unit}; "
+                                          f"refused (09 §9.5)")
+            refs[n] = unit
         for path in ti.files:
             for qualname in ti.qualnames.get(path, [""]):
-                n = tree.native_id(path, qualname)
-                if n in refs and refs[n] != (path, qualname):
-                    raise tree.GitIdCollision(f"git:{n} is the id of both {refs[n]} and "
-                                              f"{(path, qualname)}; refused (09 §9.5)")
-                refs[n] = (path, qualname)
+                put(tree.native_id(path, qualname), ["f", path, qualname])
+        for sha in tree.history(tree.open_repo(root), commit):
+            put(tree.commit_native_id(sha), ["c", sha])
         for n in sorted(refs):
-            path, qualname = refs[n]
-            entry = ti.files[path]
-            loc = str(root / tree.file_path(commit, path)) + LOCATOR_SEP + qualname
-            yield DocRef(source_id=self.source_id, native_id=str(n), locator=loc,
-                         size=entry.get("size"))
+            unit = refs[n]
+            size = ti.files[unit[1]].get("size") if unit[0] == "f" else None
+            yield DocRef(source_id=self.source_id, native_id=str(n),
+                         locator=self._loc(root, commit, unit), size=size)
+
+    def _where(self, locator: str) -> tuple[Path, str, list]:
+        """(corpus root, the run's commit, the unit) of a locator."""
+        mark, sep, unit = str(locator).partition(LOCATOR_SEP)
+        p = Path(mark + ".json")
+        if not sep or p.parent.name != tree.RUNS or not tree.is_commit(p.stem):
+            raise UnindexableDocument(f"{locator}: not a unit of a git run in the corpus")
+        return p.parent.parent, p.stem, json.loads(unit)
 
     def origin_of(self, locator: str, native_id, base) -> str:
-        """09 §9.5's `origin`: `<path>` or `<path>#<qualname>`, the path in
-        the tree — no commit, no line: resolved in the snapshot's run."""
-        file_part, _, qualname = str(locator).partition(LOCATOR_SEP)
-        rel = Path(file_part).resolve().relative_to(Path(base).resolve()).as_posix()
-        _trees, _commit, _files, path = rel.split("/", 3)
-        return f"{path}{LOCATOR_SEP}{qualname}" if qualname else path
+        """09 §9.5's `origin`: `<path>` or `<path>#<qualname>` for a file or
+        symbol — the path in the tree, no commit, no line: resolved in the
+        snapshot's run — and `commit/<id>` for a commit, which git names
+        by its own id in any clone."""
+        _root, _commit, unit = self._where(locator)
+        if unit[0] == "c":
+            return f"commit/{unit[1]}"
+        _, path, qualname = unit
+        return f"{path}#{qualname}" if qualname else path
 
     def fetch(self, ref: DocRef) -> RawDoc:
-        """The FILE's bytes: the unit the parser consumes and `origin_hash`
-        covers, shared by every record of the file (09 §9.5)."""
-        file_part = ref.locator.partition(LOCATOR_SEP)[0]
-        p = Path(file_part)
+        """The unit's bytes as git stores them: the FILE's blob (shared by
+        every record of the file, 09 §9.5), or the commit object's own
+        bytes. `origin_hash` covers them."""
+        root, commit, unit = self._where(ref.locator)
+        repo = tree.open_repo(root)
         try:
-            data = p.read_bytes()
-        except OSError as e:
-            raise UnindexableDocument(f"{p.name}: {type(e).__name__}: {e}") from e
-        return RawDoc(ref=ref, raw_hash=origin_hash(data), path=p, data=data)
-
-    def _where(self, locator: str) -> tuple[Path, str, str, str]:
-        """(corpus root, commit, path in the tree, qualname) of a locator."""
-        file_part, _, qualname = locator.partition(LOCATOR_SEP)
-        p = Path(file_part)
-        parts = p.parts
-        for i in range(len(parts) - 2, 0, -1):
-            if parts[i] == tree.FILES and tree.is_commit(parts[i - 1]) \
-                    and i >= 2 and parts[i - 2] == tree.TREES:
-                root = Path(*parts[:i - 2])
-                return root, parts[i - 1], "/".join(parts[i + 1:]), qualname
-        raise UnindexableDocument(f"{locator}: not a file of a git tree in the corpus")
+            if unit[0] == "c":
+                data = repo[unit[1].encode("ascii")].as_raw_string()
+            else:
+                ti = tree.index(root, commit)
+                entry = ti.files[unit[1]]
+                data = b"" if entry["mode"] == tree.MODE_GITLINK else ti.text(root, unit[1])
+        except (KeyError, ValueError) as e:
+            raise UnindexableDocument(f"{unit}: not held in the repository ({type(e).__name__})") from e
+        return RawDoc(ref=ref, raw_hash=origin_hash(data), data=data)
 
     def parse(self, raw: RawDoc) -> CanonicalDoc:
-        root, commit, path, qualname = self._where(raw.ref.locator)
-        data = raw.data if raw.data is not None else Path(raw.path).read_bytes()
+        root, commit, unit = self._where(raw.ref.locator)
+        uid = f"{self.source_id}:{raw.ref.native_id}"
+        if unit[0] == "c":
+            return self._commit_doc(uid, tree.open_repo(root), unit[1], raw)
+        _, path, qualname = unit
+        data = raw.data if raw.data is not None else b""
         ti = tree.index(root, commit)
         entry = ti.files.get(path) or {}
-        uid = f"{self.source_id}:{raw.ref.native_id}"
+        if entry.get("mode") == tree.MODE_GITLINK:
+            return self._doc(uid, path, [], [], _extra(path, KIND_SUBMODULE, None, None, entry), raw)
+        if entry.get("mode") == tree.MODE_LINK:
+            target = data.decode("utf-8", "replace")
+            return self._doc(uid, path, [("", target)] if target else [], [],
+                             _extra(path, KIND_LINK, None, None, entry), raw)
         if tree.is_binary(data):
             return self._doc(uid, path, [], [], _extra(path, KIND_BINARY, None, None, entry), raw)
-        text = data.decode("utf-8").removeprefix("﻿")
+        text = data.decode("utf-8").removeprefix("\ufeff")
         if path.endswith(".py"):
             records = self._file_records(path, text, ti, entry, raw)
             if records is not None:
@@ -235,6 +271,38 @@ class GitSource:
         n_lines = text.count("\n") + (0 if text.endswith("\n") or not text else 1)
         return self._doc(uid, path, sections, [],
                          _extra(path, KIND_FILE, None, [1, max(n_lines, 1)], entry), raw, issues)
+
+    def _commit_doc(self, uid, repo, sha: str, raw: RawDoc) -> CanonicalDoc:
+        """A commit's record (09 §9.5 "A git collection's record"): what the
+        commit object states, every header, and the paths it changed
+        against its first parent (all of its tree for a root commit)."""
+        c = repo[sha.encode("ascii")]
+        enc = (c.encoding or b"utf-8").decode("ascii", "replace")
+        issues: list[Issue] = []
+
+        def text(b: bytes) -> str:
+            try:
+                return b.decode(enc)
+            except (UnicodeDecodeError, LookupError):
+                issues.append(Issue("commit-encoding", f"{sha}: not {enc}; read as Latin-1"))
+                return b.decode("latin-1")
+
+        def who(ident: bytes, t: int, tz: int, neg: bool) -> dict:
+            return {"ident": text(ident), "time": int(t), "tz": "-0000" if neg and tz == 0 else _tz(tz)}
+        message = text(c.message)
+        author = who(c.author, c.author_time, c.author_timezone, c._author_timezone_neg_utc)
+        committer = who(c.committer, c.commit_time, c.commit_timezone, c._commit_timezone_neg_utc)
+        extra = _extra(None, KIND_COMMIT, None, None, {},
+                       commit=sha, tree=c.tree.decode("ascii"),
+                       parents=[p.decode("ascii") for p in c.parents],
+                       author=author, committer=committer,
+                       encoding=c.encoding.decode("ascii", "replace") if c.encoding else None,
+                       headers=[[text(k), text(v)] for k, v in headers_of(raw.data)],
+                       changes=_changes(repo, c))
+        title = clean(message.split("\n", 1)[0])
+        body = clean(message)
+        return self._doc(uid, title, [("", body)] if body else [], [f"git-commit:{sha}"], extra, raw,
+                         issues, creators=[author["ident"]], date=_day(c.author_time, c.author_timezone))
 
     def _file_records(self, path, text, ti, entry, raw) -> dict | None:
         """Every record of a Python file, {qualname: fields}, computed once
@@ -312,8 +380,9 @@ class GitSource:
                 out.append([written, to])
         return out
 
-    def _doc(self, uid, title, sections, keys, extra, raw, issues=()) -> CanonicalDoc:
-        return CanonicalDoc(uid=uid, title=title, creators=[], language="und", date=None,
+    def _doc(self, uid, title, sections, keys, extra, raw, issues=(), *, creators=(),
+             date=None) -> CanonicalDoc:
+        return CanonicalDoc(uid=uid, title=title, creators=list(creators), language="und", date=date,
                             subjects=[], keys=list(keys), extra=extra,
                             sections=[tuple(s) for s in sections], raw_hash=raw.raw_hash,
                             issues=list(issues))
@@ -339,6 +408,9 @@ class GitSource:
         for _written, to in x.get("calls") or []:
             if (e := edge(to, CALLS)):
                 yield e
+        for parent in x.get("parents") or []:
+            if (e := edge(tree.commit_uid(parent), PARENT)):
+                yield e
         path, qualname, kind = x.get("path"), x.get("qualname"), x.get("kind")
         if path and qualname and kind in (pysplit.KIND_FUNCTION, pysplit.KIND_CLASS):
             if (e := edge(tree.uid(path, ""), MEMBER_OF)):
@@ -346,3 +418,47 @@ class GitSource:
         elif path and qualname and kind == pysplit.KIND_METHOD:
             if (e := edge(tree.uid(path, qualname.split(".")[0]), MEMBER_OF)):
                 yield e
+
+
+def _tz(offset: int) -> str:
+    """git's own `+HHMM`/`-HHMM` of an offset in seconds."""
+    sign = "-" if offset < 0 else "+"
+    m = abs(int(offset)) // 60
+    return f"{sign}{m // 60:02d}{m % 60:02d}"
+
+
+def _day(t: int, tz: int) -> str:
+    """The author's day, in the author's own time zone (09 §9.5 `date`)."""
+    import datetime as dt
+    return dt.datetime.fromtimestamp(int(t), dt.timezone(dt.timedelta(seconds=int(tz)))).strftime("%Y-%m-%d")
+
+
+def _changes(repo, c) -> list[list[str]]:
+    """`[[<status>, <path>], …]` — what the commit changed against its first
+    parent, git's own letters (A added, D deleted, M modified), a rename as
+    a deletion and an addition (no similarity guessed), sorted by path."""
+    from dulwich.diff_tree import tree_changes
+    base = repo[c.parents[0]].tree if c.parents else None
+    out = []
+    for ch in tree_changes(repo.object_store, base, c.tree):
+        kind = {"add": "A", "delete": "D", "modify": "M"}.get(ch.type, "M")
+        path = (ch.new.path if ch.new and ch.new.path else ch.old.path).decode("utf-8", "replace")
+        out.append([kind, path])
+    return sorted(out, key=lambda e: (e[1].encode(), e[0]))
+
+
+def headers_of(raw: bytes) -> list[tuple[bytes, bytes]]:
+    """EVERY header of a commit object, in the order git stored them —
+    tree, parent, author, committer, encoding, mergetag, gpgsig and any
+    other — each value with its continuation lines joined by LF (git's own
+    format: a continuation line starts with one space)."""
+    head = raw.split(b"\n\n", 1)[0]
+    out: list[tuple[bytes, bytes]] = []
+    for line in head.split(b"\n"):
+        if line.startswith(b" ") and out:
+            k, v = out[-1]
+            out[-1] = (k, v + b"\n" + line[1:])
+        elif line:
+            k, _, v = line.partition(b" ")
+            out.append((k, v))
+    return out
