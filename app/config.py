@@ -152,6 +152,14 @@ def _file_models():
     return _MODELS_SEEN[1]
 
 
+def image_to_text_model() -> str | None:
+    """`[models] image_to_text` (added 2026-11-29): the model that says in
+    words what a picture shows, or None — no picture is described here, and
+    no chat model stands in for it. Read on every call, no restart."""
+    m = _file_models()
+    return (getattr(m, "image_to_text", None) or None) if m is not None else None
+
+
 def chat_model_for(mode: str) -> str:
     """The chat model of one of the node's two modes (app/node_mode.py;
     operator, 2026-11-25: "The current chat model setting becomes 2 chat

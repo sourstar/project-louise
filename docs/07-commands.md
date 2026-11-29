@@ -2583,6 +2583,12 @@ variable, a file, a log line or a message.
              # (app/model_evict.py, app/model_load.py, docs/notes/parking-keeper.md)
              chat_large = "louise-chat-qwen3.6-35b-a3b"   chat_small = "louise-chat-qwen3.5-9b-q4-p0"
              translate = "louise-translate-madlad"
+             image_to_text = "<a vision model>"
+             # IMAGE TO TEXT (added 2026-11-29, operator: "Add in the configuration parameters a model for image to
+             # text"): the model that says in words what a picture shows, on CHAT_URL's model server — a step-sister's
+             # describer reads it (02 §2.7). Unset: no picture is described here, and no chat model stands in for it.
+             # The System page's Models panel writes it with the others; read on every request (app/config.py
+             # `image_to_text_model`).
              # the chat and translation models OVER the environment's CHAT_MODEL and TRANSLATE_MODEL, which stay
              # the defaults; unset, the environment's. Read on every request, no restart (app/config.py). The
              # System page's Models panel writes them, with [translate] reading and [speech] (amended 2026-11-15,

@@ -197,6 +197,13 @@ class ModelsConfig:
     #: environment's CHAT_MODEL.
     chat_large: str | None = None
     chat_small: str | None = None
+    #: `image_to_text` (added 2026-11-29, operator: "Add in the configuration
+    #: parameters a model for image to text"): the model that says in words
+    #: what a picture shows — a step-sister's describer reads it (02 §2.7,
+    #: docs/notes/derived-reading-amendment.md), on CHAT_URL's model server.
+    #: Unset: no picture is described here, and nothing falls back to a chat
+    #: model, which may not read images at all.
+    image_to_text: str | None = None
     #: HOW A LOAD THAT DOES NOT FIT THE CARD GETS ITS ROOM (added 2026-11-24,
     #: operator: "Extend page instead of unload to the dense models").
     #: "unload", the rule since 2026-11-16: the model with the oldest real use
@@ -830,7 +837,7 @@ def _load_one(path: Path) -> PlatformConfig:
         if not isinstance(models_raw.get(key, True), bool):
             raise schedule_mod.ScheduleError(
                 f"models.{key} is true or false, got {models_raw[key]!r} (07 §7.8)")
-    for key in ("chat", "translate", "chat_large", "chat_small"):
+    for key in ("chat", "translate", "chat_large", "chat_small", "image_to_text"):
         if models_raw.get(key) is not None and not isinstance(models_raw[key], str):
             raise schedule_mod.ScheduleError(
                 f"models.{key} is a model name, got {models_raw[key]!r} (07 §7.8)")
@@ -848,7 +855,8 @@ def _load_one(path: Path) -> PlatformConfig:
         page_floor_gib=_positive_int(models_raw, "page_floor_gib", ModelsConfig().page_floor_gib),
         page_over_gib=_positive_int(models_raw, "page_over_gib", ModelsConfig().page_over_gib),
         chat_large=(models_raw.get("chat_large") or "").strip() or None,
-        chat_small=(models_raw.get("chat_small") or "").strip() or None)
+        chat_small=(models_raw.get("chat_small") or "").strip() or None,
+        image_to_text=(models_raw.get("image_to_text") or "").strip() or None)
     modes = _modes(raw.get("modes", {}) or {})
 
     speech = _speech(raw.get("speech", {}) or {})
