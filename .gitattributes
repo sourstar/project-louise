@@ -6,6 +6,7 @@
 * text=auto eol=lf
 tests/fixtures/** -text
 calibration/** -text
+describe/** -text
 app/static/vendor/** -text
 *.png binary
 *.npy binary
