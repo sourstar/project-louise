@@ -305,3 +305,71 @@ def held_in_archive(root, name: str) -> list[Path]:
     if (h.exists() or h.is_symlink()) and h not in out:
         out.append(h)
     return out
+
+
+# ---- boxed: every derived index pruned (07 §7.8 `state = "boxed"`) ----------------
+
+def prune(root, name: str, *, log: Callable[[str], None] | None = None) -> dict[str, Any]:
+    """BOXED (operator, 2026-11-29, Q2 "B": "every derived index, rebuilt on
+    the way back"): the collection's DERIVED indexes removed — never its
+    records, its vectors or its corpus:
+
+    - its text index: the collection's own `index/` emptied — its language
+      groups, its catalogue (`_catalog`), its facets — and its index marks
+      reset (`fts_done = 0`, app/text_index.py `_reset_all`), so the worker
+      indexes it again; a collection that reads a sister's index
+      (docs/notes/sister-shared-index.md) keeps her groups and its marks,
+      and loses only what is its own;
+    - every Lance index on its vector table — the vector index, book_id's
+      BTREE, lang's BITMAP — by Lance's own `drop_index`, the bytes freed by
+      Lance's own `cleanup_old_versions` (safe here: an offline pass, so no
+      reader holds an old version). The worker builds what a table lacks
+      once it is online (app/vector_index.py `ensure`).
+
+    An offline pass: the caller holds the node-wide worker lock. Idempotent:
+    a run again finds nothing to remove."""
+    from datetime import timedelta
+
+    from . import spaces, text_index
+    say = log or (lambda _m: None)
+    root = Path(root)
+    base = root / name
+    out: dict[str, Any] = {"collection": name, "text": {}, "lance": []}
+    idx = base / "index"
+    reads_other = text_index.placement(root, name) is not None
+    freed = 0
+    if idx.is_dir():
+        for p in list(idx.iterdir()):
+            if p.is_dir() and not p.is_symlink():
+                freed += sum(f.stat().st_size for f in p.rglob("*") if f.is_file())
+                shutil.rmtree(p)
+            else:
+                freed += p.stat().st_size if p.is_file() else 0
+                p.unlink()
+    reset = 0
+    manifest = base / "state" / "manifest.sqlite"
+    if not reads_other and manifest.is_file():
+        reset = text_index._reset_all(manifest)
+    text_index.invalidate()
+    out["text"] = {"freed": freed, "reset": reset, "reads_a_sister": reads_other}
+    lance = base / vp.TABLE_DIR
+    if lance.is_dir():
+        import lancedb
+        for d in spaces._table_dirs(lance):
+            conn = lancedb.connect(str(d))
+            if "chunks" not in conn.table_names():
+                continue
+            tbl = conn.open_table("chunks")
+            names = [ix.name for ix in tbl.list_indices()]
+            for n in names:
+                tbl.drop_index(n)
+            if names:
+                tbl.cleanup_old_versions(older_than=timedelta(0), delete_unverified=True)
+            out["lance"].append({"table": str(d), "dropped": names})
+    dropped = sum(len(t["dropped"]) for t in out["lance"])
+    out["says"] = (f"{name}: boxed — its text index emptied ({vp._human(freed)}"
+                   + (f", {reset} document(s) to index again" if reset else "")
+                   + f") and {dropped} Lance index(es) dropped; the records, the vectors and the corpus "
+                     f"kept. Each index is rebuilt by the worker once it is online")
+    say(f"[shelf] {out['says']}")
+    return out

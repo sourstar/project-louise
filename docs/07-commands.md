@@ -233,7 +233,9 @@ louise hold
                                                                        shelved / boxed: with --apply its whole folder goes to the archive root
                                                                        (LOUISE_ARCHIVE_ROOT) behind a link, and comes back when it is online
                                                                        again — an offline pass: the node-wide worker lock, exit 3 while the
-                                                                       worker runs (`node stop` first). boxed prunes no index yet (§5, step 4)
+                                                                       worker runs (`node stop` first). boxed first prunes every derived index
+                                                                       (the text index, its catalogue and facets, every Lance index; never the
+                                                                       records, the vectors or the corpus), rebuilt by the worker once online
               migrate <collection> [--apply]                           the 09 §9.3 fields a Codex predates added, each as null — collection_id moves; printed unless --apply
               update <collection> [--dry-run] [--retry]                (*amended 2026-11-17*, docs/notes/collection-updates.md) the update by cadence of a collection
                                                                        whose origin publishes dated runs and whose plugin declares how the origin says a run is
@@ -2700,7 +2702,8 @@ state = "ready"                                # optional (2026-11-29, operator;
                                                # paused; app/vector_place.py `LAZY`, 2026-11-29). shelved / boxed place the
                                                # whole folder on the archive root (LOUISE_ARCHIVE_ROOT) behind a link that
                                                # takes its name, copied, verified, switched, resumable — `--apply` with the
-                                               # node stopped (app/shelf.py); boxed prunes no index yet (step 4).
+                                               # node stopped (app/shelf.py); boxed first prunes every derived index
+                                               # (`shelf.prune`), which the worker builds again once it is online.
                                                # `hold collection state`, `--set state=…` (app/collection_lock.py `set_state`)
 share_slices = ["year=1980-1984"]              # optional: serving narrowed to these slices (`share --slices`); absent = all held
 share_kinds  = ["records"]                     # optional: and these member kinds (`share --kinds`); terms, validation,

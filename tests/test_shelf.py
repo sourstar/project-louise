@@ -181,3 +181,70 @@ def test_a_shelved_collection_renamed_keeps_its_folder_reachable(shelvable):
         assert con.execute("SELECT path FROM documents").fetchone()[0] == str(new_base / "origin" / "a.txt")
     finally:
         con.close()
+
+
+# ---- boxed: every derived index pruned (step 4) ---------------------------------
+
+def _indexed(n):
+    """`n`'s collection with a text index, a catalogue, index marks and a
+    Lance index on its table."""
+    idx = n.base / "index"
+    (idx / "en").mkdir(parents=True)
+    (idx / "en" / "meta.json").write_text("{}", encoding="utf-8")
+    (idx / "_catalog").mkdir()
+    (idx / "_catalog" / "louise-catalog.json").write_text("{}", encoding="utf-8")
+    con = sqlite3.connect(n.base / "state" / "manifest.sqlite")
+    con.execute("ALTER TABLE documents ADD COLUMN fts_done INTEGER DEFAULT 1")
+    con.execute("UPDATE documents SET fts_done=1")
+    con.commit()
+    con.close()
+    import lancedb
+    tbl = lancedb.connect(str(n.link)).open_table("chunks")
+    tbl.create_scalar_index("book_id", index_type="BTREE", replace=True)
+    assert [ix.name for ix in tbl.list_indices()]
+
+
+def test_boxed_prunes_every_derived_index_and_keeps_the_rest(shelvable):
+    import lancedb
+    n = shelvable
+    _indexed(n)
+    out = shelf.prune(n.root, "c")
+    assert out["text"]["reset"] == 1 and out["text"]["freed"] > 0
+    assert list((n.base / "index").iterdir()) == [], "its groups, catalogue and facets"
+    assert sum(len(t["dropped"]) for t in out["lance"]) == 1
+    assert list(lancedb.connect(str(n.link)).open_table("chunks").list_indices()) == []
+    con = sqlite3.connect(n.base / "state" / "manifest.sqlite")
+    try:
+        assert con.execute("SELECT fts_done FROM documents").fetchone()[0] == 0, "indexed again online"
+    finally:
+        con.close()
+    _same_folder(n)          # the rows, the nearest neighbours, the manifest's rows, the links
+    again = shelf.prune(n.root, "c")
+    assert again["text"]["freed"] == 0 and sum(len(t["dropped"]) for t in again["lance"]) == 0
+
+
+def test_a_reader_of_a_sister_s_index_keeps_her_marks(shelvable, monkeypatch):
+    from app import text_index
+    n = shelvable
+    _indexed(n)
+    monkeypatch.setattr(text_index, "placement", lambda root, name: {"dir": "sister/index", "writer": "sister"})
+    out = shelf.prune(n.root, "c")
+    assert out["text"]["reads_a_sister"] and out["text"]["reset"] == 0
+
+
+def test_boxed_apply_prunes_before_it_shelves(monkeypatch, capsys, isolated_config, tmp_path):
+    from app import collection_lock, louise
+    from app.hold import lock as lock_mod
+    tank = tmp_path / "tank1"
+    tank.mkdir()
+    monkeypatch.setattr(config, "ARCHIVE_ROOT", tank)
+    (config.louise_root() / "collections" / "c").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(louise.col, "name_of", lambda root, ref: ref)
+    monkeypatch.setattr(lock_mod, "take_worker", lambda root, what: type("L", (), {"release": lambda s: None})())
+    monkeypatch.setattr(collection_lock, "set_state", lambda name, s: {"collection": name, "state": s})
+    order = []
+    monkeypatch.setattr(shelf, "plan", lambda root, name, to: {"room": {"enough": True}})
+    monkeypatch.setattr(shelf, "prune", lambda root, name, **kw: order.append("prune") or {"says": "pruned"})
+    monkeypatch.setattr(shelf, "move", lambda root, name, to, **kw: order.append(("move", to)) or {"moved": True})
+    assert louise.main(["hold", "collection", "state", "c", "boxed", "--apply"]) == 0
+    assert order == ["prune", ("move", shelf.ARCHIVE)], "what is pruned is never copied"
