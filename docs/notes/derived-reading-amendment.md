@@ -236,13 +236,22 @@ Settled since:
   ("The Met — Open Access") and `met-described` ("The Met — described by
   <model label>").
 
-DECIDED (operator, 2026-11-29, "1. A"): how a description is bound to a
-gated run (no per-answer receipt) is option A.
+DECIDED (operator, 2026-11-29, first "1. A", then "I now coose B Louise
+knows what's the fucking model"): a description is bound to its gated run
+by option B, built app-side in stage (c):
+- before and after each answer, Louise reads the describer's published run;
+- the answer is kept only if both readings are the run the read gate
+  passed; otherwise it DEFERS, never as an error;
+- the record names that `run_id` (`extra.run`);
+- the check stays "consistency", and the provenance is the signature.
+
+Where Louise reads the current load's run, and whether every reload shows
+there, is asked of Tensor.
 - A (recommended, the default): the VeGa wrapper digests a Predict's input
   and output for greedy, seeded runs, as it does for an Embedding.
 - B: Louise compares the published run before and after each answer.
 - C: no binding.
-Stage (c) uses A's receipt once Tensor's branch is merged.
+
 
 ## 9. The describer's settings, binding whatever the binding choice (Architecture, 2026-11-29)
 
@@ -255,7 +264,5 @@ describer's YAML and in `step_of.method.engine`:
 - `GGML_SYCL_ENABLE_DNN=0` in its env (invariant 12, the B70).
 
 The read gate is built app-side, beside the embedding gate
-(`app/hold/embedder.py`, `app/hold/runs.py` `passing`), and reads Tensor's
-generation receipts. Tensor reviews it. Option A's receipt
-(`metadata.vega_id`, kind `generation`) is on Tensor's branch, and merges
-only if the operator picks neither B nor C.
+(`app/hold/embedder.py`, `app/hold/runs.py` `passing`), and reads the describer's
+published run before and after each answer (option B). Tensor reviews it.
