@@ -360,9 +360,10 @@ def test_an_unknown_version_is_refused(codex):
     # exactness amendment's since 2026-11-01 (tests/hold/test_codex_exactness.py),
     # 11 the document instruction's since 2026-11-02
     # (tests/hold/test_codex_document_instruction.py), 12 the selection's
-    # since 2026-11-18 (tests/hold/test_codex_select.py); 13 is unknown
-    d = dict(codex.to_dict(), version=13)
-    with pytest.raises(CodexError, match="unsupported Codex version 13"):
+    # since 2026-11-18 (tests/hold/test_codex_select.py), 13 the step-sister's
+    # since 2026-11-29 (tests/hold/test_codex_step.py); 14 is unknown
+    d = dict(codex.to_dict(), version=14)
+    with pytest.raises(CodexError, match="unsupported Codex version 14"):
         cx.from_dict(d)
 
 

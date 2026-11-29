@@ -322,3 +322,59 @@ def make_ref_ack(base: Path, now: str | None = None) -> dict:
     ack = {"at": now or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "terms_sha256": f"sha256:{digest}"}
     (Path(base) / REF_ACK).write_text(json.dumps(ack, sort_keys=True) + "\n", encoding="utf-8")
     return ack
+
+
+# --------------------------------------------------------------------------
+# a step-sister's licence (02 §2.7 as amended; docs/notes/derived-reading-amendment.md)
+
+#: the classes, from the most open: "the stricter" is the later
+_CLASS_ORDER = ("green", "yellow", "red")
+
+
+def stricter(a: str, b: str) -> str:
+    """The stricter of two licence classes (green < yellow < red): a
+    step-sister's class is the stricter of her source's and her model's."""
+    for c in (a, b):
+        if c not in _CLASS_ORDER:
+            raise ValueError(f"a licence class is one of {', '.join(_CLASS_ORDER)}, got {c!r}")
+    return _CLASS_ORDER[max(_CLASS_ORDER.index(a), _CLASS_ORDER.index(b))]
+
+
+def combined_terms_sha256(source, method) -> str | None:
+    """ONE acknowledgement over a step-sister's TWO terms texts (operator,
+    2026-11-29, "Option A"; 09 §9.3, §9.13): `H` over the canonical JSON
+    (§9.1) of the Codex's `license.terms` list,
+    `[{"of": "source", "sha256": …}, {"of": "method", "sha256": …}]`, each
+    sha256 `sha256:<hex>` or null where that text's class is green. Defined
+    with any mix of nulls; None only where both are null (no ack is owed).
+    The Codex's `license.terms_sha256`, the ack record and `state_for` keep
+    their one-hash shape, and every ack already written keeps its bytes."""
+    from .hold.codex import canonical_json
+    terms = []
+    for of, d in (("source", source), ("method", method)):
+        if d is None:
+            terms.append({"of": of, "sha256": None})
+            continue
+        bare = str(d).replace("sha256:", "")
+        if len(bare) != 64 or any(ch not in "0123456789abcdef" for ch in bare):
+            raise ValueError(f"a terms text's sha256 is 64 lowercase hex, got {d!r}")
+        terms.append({"of": of, "sha256": f"sha256:{bare}"})
+    if all(t["sha256"] is None for t in terms):
+        return None
+    return hashlib.sha256(canonical_json(terms)).hexdigest()
+
+
+def combined_terms_of(source: Path | None, method: Path | None) -> str | None:
+    """`combined_terms_sha256` of the two terms texts on disk, byte-exact; a
+    None path is a green text (null). Raises FileNotFoundError when a named
+    text is missing: the ack is then owed and cannot be made."""
+    digests = []
+    for p in (source, method):
+        if p is None:
+            digests.append(None)
+            continue
+        d = terms_sha256(Path(p))
+        if d is None:
+            raise FileNotFoundError(f"{p}: the terms text is missing")
+        digests.append(d)
+    return combined_terms_sha256(*digests)
