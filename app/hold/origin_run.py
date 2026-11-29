@@ -526,6 +526,8 @@ def run_of(codex, snapshot) -> str | None:
     run = getattr(snapshot, "origin_run", None) if snapshot is not None else None
     if run:
         return str(run)
+    if is_git(codex):
+        return git_codex_run(codex)
     try:
         return codex_run(codex)
     except Exception:   # noqa: BLE001 — a Codex whose origin names no run: none
@@ -612,6 +614,8 @@ def current_run(root, name: str, codex, *, spec=None) -> str | None:
     """The run of its dated-dump origin `name` holds now (the module's
     docstring); None for any other origin, or a dated one that names no run
     at all (a collection on the origin's moving `latest`)."""
+    if is_git(codex):
+        return git_current_run(root, name, codex)
     spec = spec if spec is not None else spec_of(codex)
     if not is_dated(codex, spec):
         return None
@@ -634,3 +638,74 @@ def current_run(root, name: str, codex, *, spec=None) -> str | None:
         runs.append(str(mk["run"]))
     held = [r for r in runs if r]
     return max(held) if held else None
+
+
+# --------------------------------------------------------------------------
+# A GIT ORIGIN'S RUN (09 §9.17 `git-commits`, 06 §6.8; 2026-11-29)
+#
+# A run is a COMMIT (40 lowercase hex). The Codex's `origin.spec.files` names
+# the first, `[{rel_path: <commit>, size: null, checksum: null}]`; each
+# snapshot names its own in `origin_run`, as a dated-dump snapshot does. What
+# differs is "the latest": commits are not ordered by their ids, so the run
+# the collection holds now is the newest run LANDED in the corpus
+# (`origin/runs/<commit>.json`, app/acquire/git.py) that DESCENDS from the
+# newest snapshot's run (or the Codex's first): git's own ancestry, never a
+# comparison of ids. A landed run that does not descend — a branch rewritten
+# by a force-push — is not a later run of the same history: refused in plain
+# words, never guessed past. Kept apart from `is_dated`, whose callers
+# (block_origin, range_origin, update, pin_run) read Wikimedia's dated runs.
+
+GIT_RUN_RE = re.compile(r"^[0-9a-f]{40}$")
+
+
+def is_git(codex) -> bool:
+    origin = getattr(codex, "origin", None)
+    delta = ((getattr(origin, "spec", None) or {}).get("delta") or {})
+    return delta.get("mode") == "git-commits"
+
+
+def git_codex_run(codex) -> str | None:
+    """The first commit the Codex names (`origin.spec.files[0].rel_path`)."""
+    files = ((getattr(codex.origin, "spec", None) or {}).get("files") or [])
+    run = str((files[0] or {}).get("rel_path") or "") if len(files) == 1 else ""
+    return run if GIT_RUN_RE.match(run) else None
+
+
+_GIT_RUNS: dict[tuple, str | None] = {}
+
+
+def git_current_run(root, name: str, codex, *, corpus: Path | None = None) -> str | None:
+    """The commit `name` holds now (the block above)."""
+    base = git_codex_run(codex)
+    if base is None:
+        return None
+    newest = newest_snapshot(Path(root) / name / "shard")
+    if newest is not None:
+        base = snapshot_run(newest) or base
+    corpus = Path(corpus) if corpus is not None else Path(root) / name / "origin"
+    marks = sorted(((m.stat().st_mtime_ns, m.stem) for m in (corpus / "runs").glob("*.json")
+                    if GIT_RUN_RE.match(m.stem)), reverse=True) if (corpus / "runs").is_dir() else []
+    if not marks:
+        return base
+    key = (str(corpus), base, tuple(marks))
+    with _lock:
+        if key in _GIT_RUNS:
+            return _GIT_RUNS[key]
+    from app.plugins.git import tree
+    repo = tree.open_repo(corpus)
+    newest_run = marks[0][1]
+    if newest_run != base:
+        try:
+            reaches = base in set(tree.history(repo, newest_run))
+        except KeyError:
+            reaches = False
+        if not reaches:
+            from .codex import CodexError
+            raise CodexError(
+                f"{name}: the newest run landed, commit {newest_run[:12]}, does not descend from "
+                f"{base[:12]}, the run its records were last built from — the branch was rewritten "
+                f"(a force-push). A rewritten history is not a later run of the same collection "
+                f"(09 §9.17); nothing is built from it until the operator decides")
+    with _lock:
+        _GIT_RUNS[key] = newest_run
+    return newest_run

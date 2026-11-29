@@ -170,3 +170,22 @@ The operator, verbatim: "The embedder to use is nemotron". It replaces the rule 
 unless the judged set showed Nemotron better with p < 0.05): the git collection's space is Nemotron's,
 with its recipe as the legal collections run it (Normattiva's), its document prefix included. The judged
 set (tools/measure/code_encoder_ab.py) no longer decides; it stays as a measurement of the space.
+
+## A git origin's run, and the creation (2026-11-29)
+
+**Fixed before creation** (a defect, "fix it after" is never an option): `app/hold/origin_run.py` knew
+only Wikimedia's dated runs, so a `git-commits` Codex had no current run and its snapshots would have
+named no `origin_run` — records naming `<path>#<qualname>` in no run, unverifiable (the wikidata
+parser-3 defect again). Now a git run is a commit: the Codex's `files` names the first, each snapshot
+its own, and the run held now is the newest landed run DESCENDING from the last snapshot's (git's
+ancestry); one that does not (a force-push) is refused until the operator decides.
+
+**Creation** (the operator: "Yes, create it after the scrub"), from the node's app container, with
+`GITHUB_TOKEN_FILE` set to the token's path:
+
+1. `python -c "from app.acquire import git; print(git.remote_head('https://github.com/sourstar/project-louise', 'main'))"` — the first commit.
+2. `python -c "from pathlib import Path; from app.acquire import git; git.land_terms('https://github.com/sourstar/project-louise', '<commit>', Path('<root>/terms/project-louise-LICENSE'))"`, then `sha256sum` of it.
+3. Copy `docs/notes/louise-git-recipe.toml.txt` to the recipe path, its `<FIRST_COMMIT>`, `<TERMS_SHA256>` and `terms_path` filled.
+4. `louise hold collection new git --recipe <recipe> --name louise-code --encoder <Nemotron's URL> --api vega --embed-model vega-nemotron-3-embed-1b` — the default space (no `[space]` in the recipe).
+5. `louise hold collection ack louise-code` (the operator's acknowledgement, given 2026-11-29).
+6. `louise hold records fetch louise-code`, then `louise hold records build louise-code`; the parse stage measured with `docker top` (the parse pool, never one process).
