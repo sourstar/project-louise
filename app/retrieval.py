@@ -1158,6 +1158,66 @@ def _search_one_collection(con, collection, query: str, k: int, mode: str, trans
         catalog_hits = [h for h in catalog_hits if int(h.get("book_id", -1)) in allowed]
     timings["catalog"] = round((time.time() - t0) * 1000, 1)
 
+    # THE VECTOR LEG BESIDE THE TEXT LEG (operator, 2026-11-28: "fts and
+    # dense are run in parallel"; wikipedia's 20,074 ms of text then 13,344 ms
+    # of vectors, ask-card-workflow.md). It reads only the query as typed and
+    # the collection, never this thread's manifest connection (SQLite is
+    # thread-affine: what it would log is logged here once it is joined), and
+    # its list is placed after the text leg's as before — the fusion sees what
+    # the serial order gave it (invariant 3).
+    dense_box: dict = {}
+    dense_thread = None
+    if mode in ("hybrid", "dense"):
+        def _dense_leg() -> None:
+            t0d = time.time()
+            # F1-D6: this leg used to be gated on scope["embed_mode"] != "off",
+            # which conflated "don't SPEND on embedding" with "don't USE
+            # embeddings": a consumer-role node searches the vectors it imported.
+            # With no table, embeddings.search returns [].
+            try:
+                # 03 §3.3: a run that FAILED the gate withholds this leg, and the
+                # text leg goes on — known before the encoder is even asked
+                dense_box["why"] = copy_state.vector_leg_withheld(collection)
+                # A5 (docs/notes/scheduling.md §12): the claim stands corpus
+                # embedding aside on the whole device while this query embeds
+                with dispatch.interactive(dispatch.Level.QUERY):
+                    # the restriction is a PREFILTER (measured 2026-09-18)
+                    if dense_box["why"] is None:
+                        # the leg and its vector are this search's only once the
+                        # ask ANSWERED (architecture's read of f21e98e3, 1)
+                        asked: dict = {}
+                        got = embeddings.search_records(core, limit, collection=collection,
+                                                        langs=list(limited_langs(collection, plan.only)) or None,
+                                                        **({"kept": asked} if thins else {}),
+                                                        **restrict)
+                        dense_box["got"], dense_box["kept"] = got, asked
+            except (hold_runs.RunUnvalidated, hold_runs.RunRefused) as e:
+                # a run not yet tested or failed, or a receipt that did not fit:
+                # its vector is discarded, and the response says so (05 §5.3)
+                dense_box["why"] = str(e)
+            except model_load.LoadTimeout as e:
+                # a cold query encoder outlasted the bound: the leg is missing
+                dense_box["why"] = str(e)
+            except embeddings.EndpointTimedOut as e:
+                dense_box["why"] = f"the query encoder did not answer in time: {e}"
+                dense_box["warn"] = f"dense search withheld: {e}"
+            except embeddings.EndpointMisconfigured as e:
+                dense_box["why"] = f"the query encoder's endpoint refused the query: {e}"
+                dense_box["warn"] = f"dense search withheld: {e}"
+            except embeddings.ValidityColumnsMissing as e:
+                dense_box["why"] = str(e)
+                dense_box["warn"] = f"dense search withheld: {e}"
+            except cancel.Cancelled:
+                pass                         # the caller has gone: the joining thread says so
+            except Exception as e:   # noqa: BLE001 — the text leg goes on
+                dense_box["warn"] = f"dense search failed: {e}"
+            finally:
+                dense_box["ms"] = round((time.time() - t0d) * 1000, 1)
+        cancel.checkpoint()
+        dense_thread = threading.Thread(target=cancel.carry(_dense_leg), name=f"dense:{collection.name}",
+                                        daemon=True)
+        dense_thread.start()
+
     lists: list[list[dict]] = []
     own: set[int] = set()              # the lists run with the query as typed
     if mode in ("hybrid", "fts"):
@@ -1247,74 +1307,19 @@ def _search_one_collection(con, collection, query: str, k: int, mode: str, trans
                         + ("; the others answered" if len(text_failed) < searched else "")
                         + ": " + "; ".join(text_failed[g] for g in sorted(text_failed)))[:600]
 
-    if mode in ("hybrid", "dense"):
-        # F1-D6: this leg used to be gated on scope["embed_mode"] != "off",
-        # which conflated "don't SPEND on embedding" with "don't USE
-        # embeddings". A consumer-role node (§14: import-only) runs with
-        # embed_mode=off precisely because its vectors arrive from the
-        # network — and the old gate then refused to search the very vectors
-        # it had imported. embed_mode governs the worker's spending (lazy
-        # enqueue, backfill) and stays respected there; retrieval uses
-        # whatever vectors exist. With no table, embeddings.search returns []
-        # and an unreachable endpoint degrades via the except below.
-        cancel.checkpoint()
-        t0 = time.time()
-        try:
-            # 03 §3.3: a run that FAILED the gate withholds this leg, and the
-            # text leg goes on — known before the encoder is even asked
-            vector_leg = copy_state.vector_leg_withheld(collection)
-            # A5, now at the level of a request (docs/notes/scheduling.md
-            # §12): the claim stands corpus embedding aside on the whole
-            # device for as long as this query embeds, and the worker
-            # yields between CHUNKS — no longer between documents, which on
-            # gutenberg measured up to 145 s.
-            with dispatch.interactive(dispatch.Level.QUERY):
-                # the restriction is a PREFILTER (measured 2026-09-18: +0.8
-                # s at most, on wikipedia); a post-filter would return an
-                # empty leg whenever the top k were in other languages
-                if vector_leg is None:
-                    # the leg and its vector are this search's only once the
-                    # ask ANSWERED: an ask that kept the vector and then failed
-                    # leaves neither (architecture's read of f21e98e3, 1)
-                    asked: dict = {}
-                    got = embeddings.search_records(core, limit, collection=collection,
-                                                    langs=list(limited_langs(collection, plan.only)) or None,
-                                                    **({"kept": asked} if thins else {}),
-                                                    **restrict)
-                    dense_at = len(lists)
-                    lists.append(got)
-                    dense_kept.update(asked)
-        except (hold_runs.RunUnvalidated, hold_runs.RunRefused) as e:
-            # the answer named a run not yet tested, or one that failed — or
-            # VeGa's receipt did not fit it (embeddings.ReceiptRefused): its
-            # vector is discarded, and the response says so (05 §5.3: never
-            # a silent drop)
-            vector_leg = str(e)
-        except model_load.LoadTimeout as e:
-            # the query encoder was cold and its load outlasted the bound
-            # (app/model_load.py): the leg is missing, and the response
-            # says why (05 §5.3) — the next search finds it loaded
-            vector_leg = str(e)
-        except embeddings.EndpointTimedOut as e:
-            # the query encoder took the query and did not answer in time —
-            # a hung backend (2026-10-09): the leg is missing, the text leg
-            # goes on, and the response says why (05 §5.3: never a silent drop)
-            vector_leg = f"the query encoder did not answer in time: {e}"
-            db.log_event(con, "warn", "dense", f"dense search withheld: {e}")
-        except embeddings.EndpointMisconfigured as e:
-            # the query encoder's endpoint is the wrong one or refuses us
-            # (404, 401, …): waiting will not bring the leg back, so the
-            # response says why it is missing (05 §5.3: never a silent drop)
-            vector_leg = f"the query encoder's endpoint refused the query: {e}"
-            db.log_event(con, "warn", "dense", f"dense search withheld: {e}")
-        except embeddings.ValidityColumnsMissing as e:
-            # the table predates the collection's validity columns: the
-            # text leg answers by validity, this one says why it cannot
-            vector_leg = str(e)
-            db.log_event(con, "warn", "dense", f"dense search withheld: {e}")
-        except Exception as e:
-            db.log_event(con, "warn", "dense", f"dense search failed: {e}")
-        timings["dense"] = round((time.time() - t0) * 1000, 1)
+    if dense_thread is not None:
+        # the vector leg, run BESIDE the text leg (below at its start): its
+        # list goes to the fusion after the text leg's, as it always did
+        dense_thread.join()
+        cancel.checkpoint()                  # a caller gone meanwhile stops the search here
+        if dense_box.get("warn"):
+            db.log_event(con, "warn", "dense", dense_box["warn"])
+        vector_leg = dense_box.get("why")
+        if dense_box.get("got") is not None:
+            dense_at = len(lists)
+            lists.append(dense_box["got"])
+            dense_kept.update(dense_box.get("kept") or {})
+        timings["dense"] = dense_box.get("ms", 0.0)
 
     # the search's kind, leg by leg, before the fusion (architecture's read of
     # 2643e7d8, 2): every leg cut back to its normal depth
