@@ -526,6 +526,8 @@ def run_of(codex, snapshot) -> str | None:
     run = getattr(snapshot, "origin_run", None) if snapshot is not None else None
     if run:
         return str(run)
+    if is_git(codex):
+        return git_codex_run(codex)
     try:
         return codex_run(codex)
     except Exception:   # noqa: BLE001 — a Codex whose origin names no run: none
@@ -612,6 +614,8 @@ def current_run(root, name: str, codex, *, spec=None) -> str | None:
     """The run of its dated-dump origin `name` holds now (the module's
     docstring); None for any other origin, or a dated one that names no run
     at all (a collection on the origin's moving `latest`)."""
+    if is_git(codex):
+        return git_current_run(root, name, codex)
     spec = spec if spec is not None else spec_of(codex)
     if not is_dated(codex, spec):
         return None
@@ -634,3 +638,109 @@ def current_run(root, name: str, codex, *, spec=None) -> str | None:
         runs.append(str(mk["run"]))
     held = [r for r in runs if r]
     return max(held) if held else None
+
+
+# --------------------------------------------------------------------------
+# A GIT ORIGIN'S RUN (09 §9.17 `git-commits`, 06 §6.8; 2026-11-29)
+#
+# A run is a COMMIT (40 lowercase hex). The Codex's `origin.spec.files` names
+# the first, `[{rel_path: <commit>, size: null, checksum: null}]`; each
+# snapshot names its own in `origin_run`, as a dated-dump snapshot does. What
+# differs is "the latest": commits are not ordered by their ids, so the run
+# the collection holds now is the newest run LANDED in the corpus
+# (`origin/runs/<commit>.json`, app/acquire/git.py) that DESCENDS from the
+# newest snapshot's run (or the Codex's first): git's own ancestry, never a
+# comparison of ids. A landed run that does not descend — a branch rewritten
+# by a force-push — is not a later run of the same history: refused in plain
+# words, never guessed past. Kept apart from `is_dated`, whose callers
+# (block_origin, range_origin, update, pin_run) read Wikimedia's dated runs.
+
+GIT_RUN_RE = re.compile(r"^[0-9a-f]{40}$")
+
+
+def is_git(codex) -> bool:
+    origin = getattr(codex, "origin", None)
+    delta = ((getattr(origin, "spec", None) or {}).get("delta") or {})
+    return delta.get("mode") == "git-commits"
+
+
+def git_codex_run(codex) -> str | None:
+    """The first commit the Codex names (`origin.spec.files[0].rel_path`)."""
+    files = ((getattr(codex.origin, "spec", None) or {}).get("files") or [])
+    run = str((files[0] or {}).get("rel_path") or "") if len(files) == 1 else ""
+    return run if GIT_RUN_RE.match(run) else None
+
+
+_GIT_RUNS: dict[tuple, str | None] = {}
+
+
+def git_current_run(root, name: str, codex, *, corpus: Path | None = None) -> str | None:
+    """The commit `name` holds now (the block above): among the runs landed
+    in the corpus, the TIP by git's ancestry — the one whose history holds
+    the base (the newest snapshot's run, else the Codex's first) and every
+    other landed run that descends from it. File times are no order (a copy
+    that keeps none resets them all; review of #1064). Refused, in plain
+    words, where the ancestry gives no single tip: a landed run off the
+    base's history (a rewrite), two descendants on separate lines, or a
+    run whose objects the corpus lacks (an incomplete or damaged fetch)."""
+    base = git_codex_run(codex)
+    if base is None:
+        return None
+    newest = newest_snapshot(Path(root) / name / "shard")
+    if newest is not None:
+        base = snapshot_run(newest) or base
+    corpus = Path(corpus) if corpus is not None else Path(root) / name / "origin"
+    runs_dir = corpus / "runs"
+    landed = sorted({m.stem for m in runs_dir.glob("*.json") if GIT_RUN_RE.match(m.stem)}) \
+        if runs_dir.is_dir() else []
+    if not landed:
+        return base
+    key = (str(corpus), base, tuple((r, (runs_dir / f"{r}.json").stat().st_mtime_ns) for r in landed))
+    with _lock:
+        if key in _GIT_RUNS:
+            return _GIT_RUNS[key]
+    from app.plugins.git import tree
+
+    from dulwich.errors import MissingCommitError
+
+    from .codex import CodexError
+    missing = (KeyError, MissingCommitError)
+    repo = tree.open_repo(corpus)
+    # ONE WALK OF THE BASE, then only the runs outside it (review of #1064:
+    # a walk per landed run grows by one a day): every landed run in the
+    # base's history is an EARLIER run and needs no walk of its own; after
+    # each snapshot the base advances, so 0 to 2 runs are walked a miss
+    try:
+        base_history = set(tree.history(repo, base))
+    except missing:
+        raise CodexError(f"{name}: the run its records were built from, {base[:12]}, is not held in the "
+                         f"corpus") from None
+    later = [r for r in landed if r not in base_history]
+    histories: dict[str, set[str]] = {base: base_history}
+    for run in later:
+        try:
+            histories[run] = set(tree.history(repo, run))
+        except missing:
+            raise CodexError(
+                f"{name}: the landed run {run[:12]} names objects the corpus does not hold — an "
+                f"incomplete or damaged fetch, not a later run; nothing is built from it until it is "
+                f"fetched again") from None
+    off = [r for r in later if base not in histories[r]]
+    if off:
+        raise CodexError(
+            f"{name}: the landed run {off[0][:12]} is neither before nor after {base[:12]}, the run its "
+            f"records were last built from — the branch was rewritten (a force-push). A rewritten "
+            f"history is not a later run of the same collection (09 §9.17); nothing is built from it "
+            f"until the operator decides")
+    descendants = later or [base]
+    tips = [r for r in descendants if all(d in histories[r] for d in descendants)]
+    if len(tips) != 1:
+        lines = [r[:12] for r in descendants if not any(r in histories[o] for o in descendants if o != r)]
+        raise CodexError(
+            f"{name}: the landed runs {', '.join(lines)} descend from {base[:12]} on separate lines, "
+            f"neither holding the other — no one run is the latest; nothing is built until the "
+            f"operator decides which line the collection follows")
+    tip = tips[0]
+    with _lock:
+        _GIT_RUNS[key] = tip
+    return tip

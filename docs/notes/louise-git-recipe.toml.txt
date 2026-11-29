@@ -1,0 +1,60 @@
+# The recipe of Louise's own code collection (docs/06 §6.8; docs/notes/code-collections.md).
+# Operator, 2026-11-29: "Yes, create it after the scrub" — Nemotron (the default encoder: no
+# [space] here, `hold collection new` gives it), never-share, its LICENSE acknowledged.
+#
+# Two values are filled at creation, and only these (the commands are in
+# docs/notes/code-collections.md, "Creation"):
+#   <FIRST_COMMIT>   the commit refs/heads/main points at, the collection's first run (09 §9.17)
+#   <TERMS_SHA256>   sha256 of the LICENSE at that commit, landed byte-exact by git.land_terms
+
+[descriptive]
+title = "Louise — the project's own code, docs and history"
+summary = "Every file of sourstar/project-louise at the followed commit — each Python module, class, function and method its own record with its docstring and comments, every Markdown and configuration file — and every commit and tag of its history, with the dependency graph (imports, calls, membership, parents) as relations. Asked about Louise itself: its interfaces, its configuration, how things work."
+
+[work]
+tokens = 60000000
+per = "P1M"
+
+[origin]
+form = "git's own objects over git's smart HTTP protocol (dulwich) into a bare repository: every blob, tree, commit and tag of the followed ref's history and every Git LFS object its pointers name; not the forge's tarball (git archive's rendition: no export-ignore files, attributes applied, no submodules), not a git clone subprocess (outside the transfer budget), not the per-file API"
+unit = "container-member"
+clock = "UTC"
+cutoff_rule = "dated-dumps"
+
+[origin.spec]
+source_id = "git"
+transport = "https"
+url = "https://github.com/sourstar/project-louise"
+layout = "single-file"
+listing = "snapshot-index"
+filters = ["refs/heads/main"]
+files = [{ rel_path = "<FIRST_COMMIT>" }]
+
+[origin.spec.checksums]
+kind = "none"
+suffix = ""
+algo = ""
+
+[origin.spec.delta]
+mode = "git-commits"
+
+[license]
+class = "yellow"
+terms_sha256 = "sha256:<TERMS_SHA256>"
+terms_path = "<the path git.land_terms wrote>"
+
+[validation]
+checks = ["roots", "records", "chunks", "records-vs-origin", "license", "signature", "calibration", "vectors-sample"]
+required = []
+
+[validation.sample.records]
+shards = "0.05"
+
+[validation.sample.chunks]
+shards = "0.05"
+
+[validation.sample."vectors-sample"]
+shards = "0.05"
+
+[validation.sample."records-vs-origin"]
+shards = "0.05"

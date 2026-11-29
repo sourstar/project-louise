@@ -391,9 +391,10 @@ def _lfs_download(http, href: str, headers: dict, oid: str, size: int, dest: Pat
 
 def _closure(repo, commit: str):
     """Each commit of the history, None for one the store lacks."""
+    from dulwich.errors import MissingCommitError
     try:
         return tree.history(repo, commit)
-    except KeyError:
+    except (KeyError, MissingCommitError):
         return [None]
 
 
