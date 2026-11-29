@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.parse import quote, urlencode
 
 from ..plugins.base import LicenseClass
-from . import cellar, met
+from . import cellar, git, met
 from .spec import (AcquisitionSpec, ChecksumSource, DeltaSpec, Endpoint, Filter, RateLimit,
                    RemoteFile, Transport)
 
@@ -779,10 +779,33 @@ MET_SPEC = AcquisitionSpec(
     license_class=LicenseClass.GREEN,
 )
 
+#: a repository's tree at a commit (docs/06 §6.8). The plugin names no
+#: repository: each collection's Codex does (`origin.spec.url`, `filters` the
+#: ref it follows), and `git.LISTING.for_collection` puts them in the spec
+GIT_SPEC = AcquisitionSpec(
+    source_id="git",
+    transport=Transport.HTTPS,
+    endpoints=(Endpoint(transport=Transport.HTTPS, url=git.API, max_conns=1),),
+    inventory=git.LISTING,
+    unit_fetcher=git.UNITS,
+    layout="single-file",
+    filters=("refs/heads/main",),
+    checksums=ChecksumSource(kind="none"),      # every file is checked by its git blob id
+    delta=DeltaSpec(mode="git-commits"),
+    etiquette=RateLimit(max_conns=1),
+    profiles={"full": Filter()},
+    profile_labels={"full": "the repository's tree at the followed ref's commit"},
+    # yellow whatever the licence (06 §6.8); the terms are each repository's
+    # own LICENSE, which the recipe names (`license.terms_path`, landed by
+    # `git.land_terms`), so the plugin ships none
+    license_class=LicenseClass.YELLOW,
+)
+
 
 ACQUIRE_REGISTRY: dict[str, AcquisitionSpec] = {
     "embedded": EMBEDDED_SPEC,
     "eurlex": EURLEX_SPEC,
+    "git": GIT_SPEC,
     "gutenberg": GUTENBERG_SPEC,
     "legi": LEGI_SPEC,
     "met": MET_SPEC,

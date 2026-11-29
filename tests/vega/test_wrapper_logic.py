@@ -1431,6 +1431,9 @@ def test_the_whole_stop_is_over_before_localais_kill():
         def close(self):
             pass
 
+        def stop_telling(self):                     # the load in force, no longer told
+            pass
+
     class Kid:
         got = None
 

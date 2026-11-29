@@ -123,6 +123,6 @@ def test_the_candidate_is_the_upstream_engine_plus_0038_and_its_name_is_held():
 
 def test_the_note_says_the_conditions_and_what_is_not_covered():
     for said in ("07:56Z", "ONE FLOOR (condition a)", "THE REFUSAL (condition b)",
-                 "Before it goes live (condition c), on the B70", "NOT COVERED", "285 of 285 under `-race`",
+                 "Before it goes live (condition c), on the B70", "NOT COVERED", "282 of 282 under `-race`",
                  NAME):
         assert said in NOTE, said
