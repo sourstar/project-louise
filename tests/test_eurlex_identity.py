@@ -7,6 +7,8 @@ of every index, the validity row forgotten, tombstoned; and a repair pass
 for what is held twice already (app/hold/identity.py)."""
 from __future__ import annotations
 
+import pytest
+
 import shutil
 from pathlib import Path
 
@@ -206,6 +208,29 @@ def test_a_degraded_duplicate_is_in_no_selection_and_no_error_count(tmp_path, is
         discovery.apply_scope(con)
         assert con.execute("SELECT in_scope FROM documents WHERE uid='eurlex:1'").fetchone()[0] == \
             db.SCOPE_DEGRADED, "apply_scope widens 0 only: a degraded row stays out"
+    finally:
+        con.close()
+
+
+@pytest.mark.parametrize("kept", [db.SCOPE_DEGRADED, db.SCOPE_HELD])
+def test_a_narrowing_scope_never_sends_a_degraded_or_held_row_back_through_zero(tmp_path, isolated_config, kept):
+    """Review, 2026-11-29: apply_scope's language and id narrowings set ANY
+    row to 0, and the next pass widens 0 to 1 — a degraded duplicate (or a
+    row held for rederive) back in every selection. They narrow in_scope=1
+    alone now."""
+    from app import discovery
+    coll = _coll(tmp_path)
+    con = db.connect(coll)
+    try:
+        con.execute("INSERT INTO documents(uid, source, native_id, path, lang, in_scope) "
+                    "VALUES('eurlex:1','eurlex','1','/u','hr',?)", (kept,))
+        con.execute("INSERT INTO documents(uid, source, native_id, path, lang) VALUES('eurlex:2','eurlex','2','/u','it')")
+        con.execute("INSERT INTO documents(uid, source, native_id, path, lang) VALUES('eurlex:3','eurlex','3','/u','hr')")
+        db.set_scope(con, {**db.get_scope(con), "languages": ["it"], "book_ids": [1, 2]})
+        for _ in range(2):                                # twice: the widening that followed a 0
+            discovery.apply_scope(con)
+        scope = dict(con.execute("SELECT uid, in_scope FROM documents").fetchall())
+        assert scope == {"eurlex:1": kept, "eurlex:2": 1, "eurlex:3": 0}
     finally:
         con.close()
 

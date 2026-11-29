@@ -835,15 +835,18 @@ def apply_scope(con):
     # scoped out (the common case) this touches zero rows via the
     # idx_documents_scope prefix. Semantics identical: widen, then narrow.
     con.execute("UPDATE documents SET in_scope=1 WHERE in_scope=0")
+    # EVERY NARROWING IS OF in_scope=1 ALONE (review, 2026-11-29): a HELD row
+    # (2, rederive) or a DEGRADED one (3, a superseded duplicate) set to 0 here
+    # would be widened to 1 by the next pass, back in every selection
     if scope["languages"]:
         marks = ",".join("?" for _ in scope["languages"])
         con.execute(
-            f"UPDATE documents SET in_scope=0 WHERE lang IS NOT NULL "
+            f"UPDATE documents SET in_scope=0 WHERE in_scope=1 AND lang IS NOT NULL "
             f"AND lang NOT IN ({marks})", scope["languages"])
     if scope["book_ids"]:
         marks = ",".join("?" for _ in scope["book_ids"])
         con.execute(
-            f"UPDATE documents SET in_scope=0 WHERE CAST(native_id AS INTEGER) "
+            f"UPDATE documents SET in_scope=0 WHERE in_scope=1 AND CAST(native_id AS INTEGER) "
             f"NOT IN ({marks})", scope["book_ids"])
     if scope["sample_per_lang"]:
         n = int(scope["sample_per_lang"])
