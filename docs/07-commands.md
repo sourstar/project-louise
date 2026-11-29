@@ -718,6 +718,12 @@ reader needs at the command line:
   is filled (02 §2.8). Re-running with the same recipe prints the same
   id and exits 0: the hash is the identity, and writing it twice is
   nothing.
+  A `git` collection (06 §6.8, *amended 2026-11-29*) names its
+  repository and the ref it follows in the recipe (`origin.url`,
+  `origin.ref`), nothing else of the origin: `create` resolves the ref
+  to its commit — the first run — fetches the repository's `LICENSE`
+  at it as the terms text, and stops for the acknowledgement before the
+  tarball moves.
 - **`derive`, `continue`, `replace`.** The flags are the fields the
   relation may change and nothing else (02 §2.7); `derive` refuses a
   change outside the sister's set. `--space-from` copies the named
@@ -2394,7 +2400,7 @@ one home.
 
 | tier | carries | changes by |
 |---|---|---|
-| **environment** — identity | `LOUISE_ROOT` (the one directory), `LOUISE_BUILD_DIR` (the build area, *amended 2026-11-07*), `LOUISE_LANCE_ROOT` (the searched vector tables' root, *amended 2026-11-23*), `LOUISE_ARCHIVE_ROOT` (where a shelved collection's folder lives, *added 2026-11-29*, app/shelf.py), `NODE_KEY_PATH`, `NODE_PUBLIC_KEY_PATH`, `ADMIN_TOKEN_FILE`, `DEPOSIT_TOKEN_FILE`, `GIT_PRIVATE_KEY_FILE`, `CHAT_URL`, `TRANSLATE_URL`, `TRANSLATE_MODEL` (the model TRANSLATE_URL's server is asked for, as `CHAT_MODEL` is for chat; amended 2026-10-09), `RERANK_URL`, `GPU_PROBE_URL`, `VEGA_URL` | restart |
+| **environment** — identity | `LOUISE_ROOT` (the one directory), `LOUISE_BUILD_DIR` (the build area, *amended 2026-11-07*), `LOUISE_LANCE_ROOT` (the searched vector tables' root, *amended 2026-11-23*), `LOUISE_ARCHIVE_ROOT` (where a shelved collection's folder lives, *added 2026-11-29*, app/shelf.py), `NODE_KEY_PATH`, `NODE_PUBLIC_KEY_PATH`, `ADMIN_TOKEN_FILE`, `DEPOSIT_TOKEN_FILE`, `GIT_PRIVATE_KEY_FILE`, `GITHUB_TOKEN_FILE` (the bearer token a `git` collection of a private repository is read with, a path; sent to the forge only, *added 2026-11-29*, 06 §6.8), `CHAT_URL`, `TRANSLATE_URL`, `TRANSLATE_MODEL` (the model TRANSLATE_URL's server is asked for, as `CHAT_MODEL` is for chat; amended 2026-10-09), `RERANK_URL`, `GPU_PROBE_URL`, `VEGA_URL` | restart |
 | **files** — desired state | `platform.toml` and `collections/<name>.toml` under `LOUISE_ROOT` | editing the file; `hold config apply` |
 | **files** — desired state | `users.toml` beside `platform.toml` (*amended 2026-10-22*): the users of §7.4, each token as its SHA-256 only; when each was last seen is `state/users-seen.json`, not desired state | `louise user …`, the admin API — never by hand |
 | **files** — desired state | `recipes/<plugin>.toml` beside `collections/` (*amended 2026-10-25, RULE 2*): this node's recipe for a plugin (06 §6.6) — what the Library's *new collection*, which names a plugin and a local name only, creates from | editing the file |
