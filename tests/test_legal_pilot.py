@@ -531,3 +531,49 @@ def test_a_record_with_two_hits_at_the_cut_is_reranked(built):
         return {"lists": [{"hits": [_hit(f"normattiva:{u}", j) for j, u in enumerate(uids[:limit])]}]}
     got = lp.pool(built, QUESTIONS, gold, depth=2, search_fn=text)
     assert got["reranked_questions"] == len(got["questions"]) > 0, "3 hits at depth 2: the search cut"
+
+
+def test_dense_dims_searches_the_cut_vectors_and_only_reads_the_node_s_table(tmp_path):
+    """`run --dense-dims N` (operator, 2026-11-28: "repeat it halfening the
+    nemo vectors for comparison" — "exactly half length"): the stored vectors
+    and the query cut to their first N dimensions and renormalised, over a
+    derived table under --out; the node's table is read, never written."""
+    from types import SimpleNamespace
+
+    import lancedb
+    import numpy as np
+    import pyarrow as pa
+
+    from app import embeddings
+    from tools import legal_pilot as lp
+    lance_dir = tmp_path / "lance"
+    db = lancedb.connect(str(lance_dir))
+    # two records whose order flips with the cut: on all 4 dims b is nearer the
+    # query, on the first 2 a is
+    vecs = {1: [1.0, 0.0, 0.0, 1.0], 2: [0.6, 0.8, 0.0, 0.0]}
+    rows = [{"id": f"c{i}", "book_id": i, "chapter": "", "lang": "it", "text": f"t{i}",
+             "vector": (np.asarray(v, dtype=np.float32) / np.linalg.norm(v)).tolist()} for i, v in vecs.items()]
+    schema = pa.schema([pa.field("id", pa.string()), pa.field("book_id", pa.int64()), pa.field("chapter", pa.string()),
+                        pa.field("lang", pa.string()), pa.field("text", pa.string()),
+                        pa.field("vector", pa.list_(pa.float32(), 4))])
+    src = db.create_table(embeddings.TABLE, data=rows, schema=schema)
+    version = src.version
+    col = SimpleNamespace(name="normattiva", lance_dir=lance_dir)
+    query = [1.0, 0.2, 0.0, 0.0]
+    out = tmp_path / "out"
+    with lp.dense_dims(2, out):
+        got = embeddings._search_table(col, query, 2, None, None, None)
+        again = embeddings._search_table(col, query, 2, None, None, None)
+    assert [r["book_id"] for r in got] == [1, 2] == [r["book_id"] for r in again]
+    assert embeddings.TABLE_FOR is None, "the node's own table again once the run ends"
+    assert db.open_table(embeddings.TABLE).version == version, "the node's table only read"
+    cut = lancedb.connect(str(out / "dense-dims" / "normattiva-2")).open_table("chunks")
+    v = np.asarray(cut.to_arrow().column("vector").to_pylist())
+    assert v.shape == (2, 2) and np.allclose(np.linalg.norm(v, axis=1), 1.0), "cut and renormalised"
+
+
+def test_dense_dims_has_its_own_pilot_tag_and_none_keeps_the_old_one():
+    from tools import legal_pilot as lp
+    base = dict(reranker="configured", k=20, pool_name=None, as_of=None)
+    assert "-dims-1024" in lp.pilot_tag(**base, dense_dims=1024)
+    assert lp.pilot_tag(**base) == lp.pilot_tag(**base, dense_dims=None)

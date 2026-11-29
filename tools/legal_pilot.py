@@ -120,6 +120,7 @@ if str(ROOT) not in sys.path:
 from tools import encoder_bakeoff as bakeoff  # noqa: E402 — fetch, metrics_for, LICENCE
 from tools import code_pin  # noqa: E402 — the code a run executes (§13)
 from tools.measure import chat_eval  # noqa: E402 — settle, withheld_legs, pilot_ok (§12, §13)
+from tools.measure import jsonl  # noqa: E402
 
 KS = (1, 3, 5, 10, 20)
 DEFAULT_K = 20
@@ -402,6 +403,92 @@ def leg_search(mode: str) -> Callable:
     return search
 
 
+#: the columns a derived table keeps beside its cut vector: what a hit reads
+#: and what a search filters on (embeddings._search_table)
+_DERIVED_KEEP = ("id", "book_id", "chapter", "lang", "text", "valid_from", "valid_to", "shown")
+
+
+def _cut(vector, n: int):
+    """A Matryoshka cut: the first `n` dimensions, renormalised (L2)."""
+    import numpy as np
+    v = np.asarray(vector, dtype=np.float32)[:n]
+    norm = float(np.linalg.norm(v))
+    return v / norm if norm > 0 else v
+
+
+def derived_cut_table(collection, n: int, out: Path):
+    """The collection's vectors cut to `n` dimensions and renormalised, as a
+    LanceDB table under `out` — written once per source table and version,
+    then reused (its `source.json` says which). The node's table is only
+    read. No index: the search over it is a flat, exact scan."""
+    import json as _json
+    import lancedb
+    import numpy as np
+    import pyarrow as pa
+    from app import embeddings
+    src_db = lancedb.connect(str(collection.lance_dir))
+    if embeddings.TABLE not in src_db.table_names():
+        return None
+    src = src_db.open_table(embeddings.TABLE)
+    source = {"lance_dir": str(Path(collection.lance_dir).resolve()), "version": src.version, "dims": n}
+    home = out / "dense-dims" / f"{collection.name}-{n}"
+    marker = home / "source.json"
+    db = lancedb.connect(str(home))
+    if marker.is_file() and _json.loads(marker.read_text()) == source and "chunks" in db.table_names():
+        return db.open_table("chunks")
+    keep = [c for c in _DERIVED_KEEP if c in src.schema.names]
+    dims = src.schema.field("vector").type.list_size
+    if n >= dims:
+        raise SystemExit(f"--dense-dims {n}: {collection.name}'s vectors have {dims} dimensions")
+    schema = pa.schema([src.schema.field(c) for c in keep] + [pa.field("vector", pa.list_(pa.float32(), n))])
+    rows = src.count_rows()
+    print(f"[dense-dims] {collection.name}: {rows:,} vectors cut {dims} -> {n}, written to {home} "
+          f"(~{rows * n * 4 / 2**30:.1f} GiB of vectors)", flush=True)
+
+    def batches():
+        for b in src.to_lance().to_batches(columns=keep + ["vector"], batch_size=50_000):
+            vec = np.asarray(b.column("vector").to_numpy(zero_copy_only=False).tolist(), dtype=np.float32)[:, :n]
+            norms = np.linalg.norm(vec, axis=1, keepdims=True)
+            vec = vec / np.where(norms > 0, norms, 1.0)
+            cols = [b.column(c) for c in keep]
+            yield pa.RecordBatch.from_arrays(
+                cols + [pa.FixedSizeListArray.from_arrays(pa.array(vec.reshape(-1), pa.float32()), n)],
+                schema=schema)
+    if "chunks" in db.table_names():
+        db.drop_table("chunks")
+    tbl = db.create_table("chunks", data=pa.RecordBatchReader.from_batches(schema, batches()), schema=schema)
+    marker.write_text(_json.dumps(source))
+    return tbl
+
+
+@contextlib.contextmanager
+def dense_dims(n: int | None, out: Path):
+    """`--dense-dims N` (operator, 2026-11-28: "repeat it halfening the nemo
+    vectors for comparison"): the dense leg searches each collection's
+    vectors CUT to their first N dimensions and renormalised — a Matryoshka
+    truncation of the stored vectors and of the query alike — over a derived
+    table under `--out` (`derived_cut_table`), the node's own only read. The
+    scan is exact (no index), so compare with a full run made `--exact`.
+    None: the run as ever."""
+    if not n:
+        yield
+        return
+    from app import embeddings
+    tables: dict[str, object] = {}
+
+    def stand_in(collection):
+        key = str(collection.lance_dir)
+        if key not in tables:
+            tables[key] = derived_cut_table(collection, n, out)
+        tbl = tables[key]
+        return None if tbl is None else (tbl, lambda v: _cut(v, n))
+    embeddings.TABLE_FOR = stand_in
+    try:
+        yield
+    finally:
+        embeddings.TABLE_FOR = None
+
+
 @contextlib.contextmanager
 def exact_vectors(on: bool):
     """`--exact`: every vector query a FLAT scan, the index bypassed
@@ -634,13 +721,15 @@ def pilot_questions(questions: list[dict[str, Any]], gold: dict[int, Gold], n: i
 
 
 def pilot_tag(*, reranker: str, k: int, pool_name: str | None, as_of: str | None,
-              legs: str = "hybrid", exact: bool = False, split: str = "validation") -> str:
+              legs: str = "hybrid", exact: bool = False, split: str = "validation",
+              dense_dims: int | None = None) -> str:
     """The settings a reading is valid for, the code and the questions
     included (§13: a whole run runs its pilot's code; München, 2026-11-13: a
     validation pilot-ok authorised a train run)."""
     # the legs, the flat scan and another split only when asked: the default
     # runs keep the tags their readings were recorded under
     extra = (("" if legs == "hybrid" else f"-legs-{legs}") + ("-exact" if exact else "")
+             + (f"-dims-{dense_dims}" if dense_dims else "")
              + ("" if split == "validation" else f"-q-{split}"))
     # the code: every module of this repository the run imports (tools/code_pin.py;
     # 2026-11-16, not Ask's code, which a retrieval run does not execute)
@@ -1198,6 +1287,10 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--exact", action="store_true",
                            help="every vector query a flat scan (no ANN index): two collections of "
                                 "different sizes searched the same way")
+            p.add_argument("--dense-dims", type=int, default=None, dest="dense_dims",
+                           help="the dense leg over the vectors CUT to their first N dimensions, "
+                                "query and stored, renormalised (a derived table under --out, the "
+                                "node's only read; a flat scan: compare with a full run --exact)")
             p.add_argument("--reranker", default="configured",
                            help="configured (default), off, or from:<collection> (lent)")
             p.add_argument("--pool", default=None, help="a pool's name (runs/pool-<name>.json): every leg "
@@ -1351,7 +1444,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{c.name}: the vector leg is not settled here ({settled}); nothing is run", file=sys.stderr)
             return 3
         tag = pilot_tag(reranker=a.reranker, k=a.k, pool_name=a.pool, as_of=a.as_of,
-                        legs=a.legs, exact=a.exact, split=a.split)
+                        legs=a.legs, exact=a.exact, split=a.split, dense_dims=getattr(a, "dense_dims", None))
         only = pilot_questions(questions, gold, a.pilot) if a.pilot else None
         if only is None and not chat_eval._pilot_ok_path(a.out, c.name, tag).is_file():
             print(f"{c.name}: no pilot read for these settings (tag {tag}): `run --pilot 3` with the same "
@@ -1359,7 +1452,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         try:
             with reranker_override(a.reranker, c) as lent, pool_prefilter(set(ids) if ids is not None else None), \
-                    exact_vectors(a.exact):
+                    exact_vectors(a.exact), dense_dims(getattr(a, "dense_dims", None), a.out):
                 got = run(held, questions, gold, k=a.k, as_of=a.as_of, only=only,
                           search_fn=leg_search(a.legs), traverse_fn=None if a.no_reach else _DEFAULT)
         except chat_eval.SearchWithheld as e:
@@ -1368,6 +1461,7 @@ def main(argv: list[str] | None = None) -> int:
         rr = {"choice": a.reranker, "url": getattr(lent, "url", None),
               "model": getattr(lent, "model", None) or getattr(lent, "rerank_model", None)}
         settings = {"k": a.k, "as_of": a.as_of, "reranker": rr, "pool": a.pool, "tag": tag,
+                    "dense_dims": getattr(a, "dense_dims", None),
                     "legs": a.legs, "exact": a.exact, "code": code_pin.digest(Path(__file__)), "split": a.split,
                     **({"pool_chunks": pool_chunks(held.con, ids, c.plugin)} if ids is not None else {})}
         if only is not None:
@@ -1396,7 +1490,7 @@ def main(argv: list[str] | None = None) -> int:
         a.out.write_text("".join(json.dumps(it, ensure_ascii=False) + "\n" for it in items), encoding="utf-8")
         print(f"{len(items)} stubs written to {a.out} — review them before they count")
         return 0
-    items = [json.loads(line) for line in a.questions.read_text(encoding="utf-8").splitlines() if line.strip()]
+    items = [json.loads(line) for line in jsonl.lines(a.questions.read_text(encoding="utf-8")) if line.strip()]
     got = temporal_run(held, items, k=a.k)
     path = _write(a.out, "temporal", {**_stamp(held), "k": a.k, **got})
     print(json.dumps(got["summary"]))

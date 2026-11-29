@@ -1,0 +1,46 @@
+# A CANDIDATE: PAGING BOUNDED BY THE HOST'S FLOOR (2026-11-29, after the 07:56Z global OOM: the
+# B70 spilling into host RAM while chat models were swapped; the architecture session: "stage it").
+# engine-upstream.series line for line, then:
+#   0038  on SYCL a buffer that would page goes ahead only while the host keeps its floor -
+#         the keeper's one number, read from the file GGML_SYCL_HOST_FLOOR_FILE names, which
+#         LocalAI's server mirrors from park_host_floor_bytes (server patch 0039, no engine
+#         series). Otherwise it is refused, "no_room_on_device: ...", and LoadModel answers
+#         RESOURCE_EXHAUSTED with that head: LocalAI's 0027 says 503 + Retry-After, the keeper
+#         makes room and retries. No floor (no file, 0): paging unbounded, as before. A buffer
+#         that fits the card is never refused; nothing computed changes.
+#   SERIES_FILE=deploy/localai/patches/staged/engine-bounded.series \
+#     sh deploy/localai/llama-cpp/build.sh sycl_f16 <out dir>      # the live INTEL_STACK
+# ANOTHER ENGINE: every gate again, and before it goes live, MEASURED on the B70 with 0039's
+# server: a load that would page with the host above the floor goes ahead, one under it is
+# refused 503, the loaded models keep answering (docs/notes/paging-bounded.md).
+base dd5780aa904d132c784867d37fc713df8d984c8a
+0001-system-list-load-options.patch
+0002-llama-cpp-embed-token-ids.patch
+0003-llama-cpp-encoder-decoder.patch
+0004-llama-cpp-encoder-decoder-waves.patch
+0005-llama-cpp-sycl-batched-mul-mat-src1.patch
+0006-llama-cpp-chat-cohere-command3.patch
+0007-llama-cpp-nemotron-rerank.patch
+0008-llama-cpp-context-on-demand.patch
+staged/0009-llama-cpp-omnivoice.patch
+staged/0010-llama-cpp-tts-voice-modes.patch
+staged/0012-llama-cpp-sycl-reorder-experts-switch.patch
+staged/0013-llama-cpp-sycl-pool-refusal.patch
+staged/0014-llama-cpp-second-signal-exit.patch
+staged/0015-llama-cpp-park-weights.patch
+staged/0016-llama-cpp-sycl-pool-refuse-switch.patch
+staged/0017-llama-cpp-moe-record.patch
+staged/0018-llama-cpp-sycl-pool-refusal-reaches-the-graph.patch
+staged/0020-llama-cpp-omnivoice-nothing-kept-between-requests.patch
+staged/0021-llama-cpp-sycl-paging-is-the-default.patch
+staged/0022-llama-cpp-omnivoice-language-tag.patch
+staged/0025-llama-cpp-stream-fails-after-its-first-chunk.patch
+staged/0026-llama-cpp-sycl-graph-refuse-switch.patch
+staged/0023-llama-cpp-park-when-told.patch
+staged/0030-llama-cpp-omnivoice-fade-out-ends-with-the-kept-silence.patch
+staged/0033-llama-cpp-sycl-park-paced-by-the-host-reserve.patch
+staged/0034-llama-cpp-bert-text-pairs.patch
+staged/0035-llama-cpp-speech-refusal-says-why.patch
+staged/0036-llama-cpp-sycl-op-refusal-fails-the-request.patch
+staged/0037-llama-cpp-upstream-8e23278c.patch
+staged/0038-llama-cpp-sycl-paging-bounded-by-the-host.patch

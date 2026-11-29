@@ -409,9 +409,14 @@ def test_system_page_renders_effective_config_and_boot_report(client):
 
 
 def _model_inputs(html: str) -> dict[str, str]:
-    # the Models panel's own inputs (the Mode panel above it has its budgets')
+    # the Models panel's own inputs (the Mode panel above it has its budgets'),
+    # and its drop-downs' selected options (the chat fields, 2026-11-28)
     models = html[html.index('id="sys-models"'):]
-    return dict(re.findall(r'<input name="([a-z_]+)" value="([^"]*)"', models))
+    out = dict(re.findall(r'<input name="([a-z_]+)" value="([^"]*)"', models))
+    for name, body in re.findall(r'<select name="([a-z_]+)"[^>]*>(.*?)</select>', models, re.S):
+        chosen = re.search(r'<option value="([^"]*)" selected', body)
+        out[name] = chosen.group(1) if chosen else ""
+    return out
 
 
 @pytest.fixture
@@ -1789,3 +1794,34 @@ def test_one_unreadable_manifest_never_takes_the_library_down(client, monkeypatc
     assert 'data-collection="EUR-Lex5.next" data-kind="refused"' in r.text
     assert "its manifest cannot be read (DatabaseError: file is not a database)" in r.text
     assert client.get("/library").status_code in (200, 303, 307, 401), "the users' Library renders too"
+
+
+def test_the_chat_models_are_a_drop_down_of_the_servers_models(models_page):
+    """Operator, 2026-11-28: "There is no drop down menu to select the other
+    available models" (the four Lightning chat models to try). Each chat
+    field is a select of the model server's models, the one in force
+    selected and the default named first; the custom mode's `chat` is
+    written too (the save ignored it)."""
+    import tomllib
+    client, path = models_page
+    html = client.get("/admin/system", headers={"X-Admin-Token": "sekrit"}).text
+    for field in ("chat_large", "chat_small", "chat"):
+        sel = re.search(rf'<select name="{field}"[^>]*>(.*?)</select>', html, re.S)
+        assert sel, field
+        assert '<option value="chat-env" selected>chat-env — the default' in sel.group(1)
+        assert '<option value="chat-a">chat-a</option>' in sel.group(1) and '<option value="chat-b">' in sel.group(1)
+    assert '<input name="translate"' in html, "the other fields stay as they were"
+    r = client.post("/admin/system/models", headers={"X-Admin-Token": "sekrit"}, follow_redirects=False,
+                    data={"chat_large": "chat-env", "chat_small": "chat-env", "chat": "chat-a"})
+    assert r.status_code == 303
+    assert tomllib.loads(path.read_text(encoding="utf-8"))["models"] == {"chat": "chat-a"}
+    html = client.get("/admin/system", headers={"X-Admin-Token": "sekrit"}).text
+    assert _model_inputs(html)["chat"] == "chat-a"
+
+
+def test_without_the_server_s_list_the_chat_fields_stay_typed(models_page, monkeypatch):
+    from app import api
+    client, _ = models_page
+    monkeypatch.setattr(api, "_models_at", lambda url, timeout=3.0: [])
+    html = client.get("/admin/system", headers={"X-Admin-Token": "sekrit"}).text
+    assert '<input name="chat_large"' in html and '<select name="chat_large"' not in html

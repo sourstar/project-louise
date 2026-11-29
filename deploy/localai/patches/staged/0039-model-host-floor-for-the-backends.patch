@@ -1,0 +1,349 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 29 Nov 2026 08:43:57 +0000
+Subject: [PATCH] feat(model): every backend can read the host's floor, the one
+ number that bounds its paging
+
+A backend that pages a model's buffers into host memory (llama.cpp on an
+Intel card, where paging is the default) now bounds that paging by the
+host's floor: a buffer that would page past it is refused as
+no_room_on_device. The floor is the runtime setting park_host_floor_bytes
+that the node's keeper writes and parking already reads; never a second
+number in a backend's environment, so the two cannot disagree.
+
+The loader mirrors that setting into a file (decimal bytes, written whole
+and renamed into place) and gives every backend it starts the path in
+GGML_SYCL_HOST_FLOOR_FILE, before the model's own env, which can still set
+it. The mirror follows the setting within a second and is written again
+before each start. A floor of 0 is written as 0: no floor, paging is not
+bounded.
+
+process_exit_test.go's log buffer is now behind a mutex. The spec read it
+while the backend's exit watcher wrote it, and the race detector saw the two
+meet once the start does a little more work.
+
+Tests: three specs for the mirror (the path, the floor followed, 0 for none,
+nothing left beside the file); pkg/model 285 of 285 under -race; go vet clean.
+
+Assisted-by: Claude Code
+---
+ pkg/model/host_floor_file.go      | 140 ++++++++++++++++++++++++++++++
+ pkg/model/host_floor_file_test.go |  60 +++++++++++++
+ pkg/model/loader.go               |   5 +-
+ pkg/model/park.go                 |   4 +-
+ pkg/model/process.go              |   4 +
+ pkg/model/process_exit_test.go    |  23 ++++-
+ 6 files changed, 233 insertions(+), 3 deletions(-)
+ create mode 100644 pkg/model/host_floor_file.go
+ create mode 100644 pkg/model/host_floor_file_test.go
+
+diff --git a/pkg/model/host_floor_file.go b/pkg/model/host_floor_file.go
+new file mode 100644
+index 0000000..35d61e8
+--- /dev/null
++++ b/pkg/model/host_floor_file.go
+@@ -0,0 +1,140 @@
++package model
++
++import (
++	"fmt"
++	"os"
++	"path/filepath"
++	"strconv"
++	"sync"
++	"time"
++
++	"github.com/mudler/xlog"
++)
++
++// The host's floor, as every backend can read it.
++//
++// A backend that pages a model's buffers into host memory (llama.cpp on an
++// Intel card, where paging is the default) bounds that paging by the host's
++// floor: a buffer that would page past it is refused as no_room_on_device
++// (ggml-sycl's page-guard.hpp). The floor is ONE number, the runtime setting
++// park_host_floor_bytes that the node's keeper writes and parking already
++// reads (SetParkHostFloorSource), never a second one in a backend's
++// environment. So the loader mirrors it into a file, decimal bytes, and gives
++// every backend it starts the file's path in HostFloorFileEnv. The backend
++// reads the file at each buffer it weighs; the mirror follows the setting
++// within HostFloorMirrorEvery, and is written again before each start.
++//
++// A floor of 0 is written as 0: no floor, the backend does not bound its
++// paging. A model's own env may set HostFloorFileEnv (to "" for none): it is
++// added after this one, and the last value of a key is the one a process
++// gets.
++
++// HostFloorFileEnv names the file a backend reads the host's floor from.
++const HostFloorFileEnv = "GGML_SYCL_HOST_FLOOR_FILE"
++
++// HostFloorMirrorEvery is how often the mirror looks at the setting.
++const HostFloorMirrorEvery = time.Second
++
++type hostFloorMirror struct {
++	once    sync.Once
++	path    string
++	err     error
++	mu      sync.Mutex
++	written bool
++	last    uint64
++}
++
++// hostFloorFile returns the mirror's path, creating its directory the first
++// time it is asked, and writes the floor in force now.
++func (ml *ModelLoader) hostFloorFile() (string, error) {
++	m := &ml.hostFloor
++	m.once.Do(func() {
++		dir, err := os.MkdirTemp("", "localai-host-floor-")
++		if err != nil {
++			m.err = err
++			return
++		}
++		m.mu.Lock()
++		m.path = filepath.Join(dir, "host_floor_bytes")
++		m.mu.Unlock()
++	})
++	if m.err != nil {
++		return "", m.err
++	}
++	if err := ml.mirrorHostFloor(); err != nil {
++		return "", err
++	}
++	m.mu.Lock()
++	defer m.mu.Unlock()
++	return m.path, nil
++}
++
++// mirrorHostFloor writes the floor in force when it differs from the last one
++// written: a whole file renamed into place, so a reader never sees half of it.
++func (ml *ModelLoader) mirrorHostFloor() error {
++	ml.mu.Lock()
++	floorOf := ml.parkHostFloor
++	ml.mu.Unlock()
++	var floor uint64
++	if floorOf != nil {
++		floor = floorOf()
++	}
++	m := &ml.hostFloor
++	m.mu.Lock()
++	defer m.mu.Unlock()
++	if m.path == "" || (m.written && m.last == floor) {
++		return nil
++	}
++	tmp, err := os.CreateTemp(filepath.Dir(m.path), "host_floor_bytes.*")
++	if err != nil {
++		return err
++	}
++	if _, err := fmt.Fprintf(tmp, "%s\n", strconv.FormatUint(floor, 10)); err != nil {
++		tmp.Close()
++		os.Remove(tmp.Name())
++		return err
++	}
++	if err := tmp.Close(); err != nil {
++		os.Remove(tmp.Name())
++		return err
++	}
++	if err := os.Chmod(tmp.Name(), 0o644); err != nil {
++		os.Remove(tmp.Name())
++		return err
++	}
++	if err := os.Rename(tmp.Name(), m.path); err != nil {
++		os.Remove(tmp.Name())
++		return err
++	}
++	m.written, m.last = true, floor
++	return nil
++}
++
++// startHostFloorMirror keeps the file following the setting while the server
++// runs. Started once, with the floor's source.
++func (ml *ModelLoader) startHostFloorMirror() {
++	ml.hostFloorTicker.Do(func() {
++		go func() {
++			t := time.NewTicker(HostFloorMirrorEvery)
++			defer t.Stop()
++			for range t.C {
++				// before the first backend asked for it there is no file: mirrorHostFloor writes nothing
++				if err := ml.mirrorHostFloor(); err != nil {
++					xlog.Warn("the host's floor could not be mirrored for the backends", "error", err)
++				}
++			}
++		}()
++	})
++}
++
++// hostFloorEnv is the entry a backend's environment gets, or nothing when the
++// mirror cannot be written (said once in the log; the backend then pages
++// unbounded, as it did before the floor reached it).
++func (ml *ModelLoader) hostFloorEnv() []string {
++	path, err := ml.hostFloorFile()
++	if err != nil {
++		xlog.Warn("the host's floor is not given to this backend", "error", err)
++		return nil
++	}
++	return []string{HostFloorFileEnv + "=" + path}
++}
+diff --git a/pkg/model/host_floor_file_test.go b/pkg/model/host_floor_file_test.go
+new file mode 100644
+index 0000000..9f6b161
+--- /dev/null
++++ b/pkg/model/host_floor_file_test.go
+@@ -0,0 +1,60 @@
++package model
++
++import (
++	"os"
++	"strings"
++
++	"github.com/mudler/LocalAI/pkg/system"
++	. "github.com/onsi/ginkgo/v2"
++	. "github.com/onsi/gomega"
++)
++
++var _ = Describe("the host's floor, mirrored for the backends", func() {
++	read := func(path string) string {
++		b, err := os.ReadFile(path)
++		Expect(err).ToNot(HaveOccurred())
++		return string(b)
++	}
++
++	It("gives a backend the path of a file that holds the floor in force, in decimal bytes", func() {
++		ml := NewModelLoader(&system.SystemState{})
++		floor := uint64(12 << 30)
++		ml.mu.Lock()
++		ml.parkHostFloor = func() uint64 { return floor }
++		ml.mu.Unlock()
++		env := ml.hostFloorEnv()
++		Expect(env).To(HaveLen(1))
++		key, path, ok := strings.Cut(env[0], "=")
++		Expect(ok).To(BeTrue())
++		Expect(key).To(Equal(HostFloorFileEnv))
++		Expect(read(path)).To(Equal("12884901888\n"))
++
++		By("following the setting when the keeper moves it")
++		floor = 4 << 30
++		Expect(ml.mirrorHostFloor()).To(Succeed())
++		Expect(read(path)).To(Equal("4294967296\n"))
++
++		By("and the same path for every backend")
++		Expect(ml.hostFloorEnv()).To(Equal(env))
++	})
++
++	It("writes 0 where no floor is set: the backend does not bound its paging", func() {
++		ml := NewModelLoader(&system.SystemState{})
++		env := ml.hostFloorEnv()
++		Expect(env).To(HaveLen(1))
++		_, path, _ := strings.Cut(env[0], "=")
++		Expect(read(path)).To(Equal("0\n"))
++	})
++
++	It("is written whole: no temporary file is left beside it", func() {
++		ml := NewModelLoader(&system.SystemState{})
++		ml.mu.Lock()
++		ml.parkHostFloor = func() uint64 { return 1 << 30 }
++		ml.mu.Unlock()
++		_, path, _ := strings.Cut(ml.hostFloorEnv()[0], "=")
++		entries, err := os.ReadDir(strings.TrimSuffix(path, "/host_floor_bytes"))
++		Expect(err).ToNot(HaveOccurred())
++		Expect(entries).To(HaveLen(1))
++		Expect(entries[0].Name()).To(Equal("host_floor_bytes"))
++	})
++})
+diff --git a/pkg/model/loader.go b/pkg/model/loader.go
+index 64d2ee9..c47c7ee 100644
+--- a/pkg/model/loader.go
++++ b/pkg/model/loader.go
+@@ -92,7 +92,10 @@ type ModelLoader struct {
+ 	// parking (park.go): where the host's floor is read at each park, and
+ 	// how the host's available memory is read
+ 	parkHostFloor func() uint64
+-	hostAvailable func() (uint64, error)
++	// the floor mirrored for the backends (host_floor_file.go)
++	hostFloor       hostFloorMirror
++	hostFloorTicker sync.Once
++	hostAvailable   func() (uint64, error)
+ 	// parkReserved is what the parks in flight are about to copy into host
+ 	// memory: two parks must not both count the same free bytes. Under mu.
+ 	parkReserved             uint64
+diff --git a/pkg/model/park.go b/pkg/model/park.go
+index 30bc00c..a974394 100644
+--- a/pkg/model/park.go
++++ b/pkg/model/park.go
+@@ -141,8 +141,10 @@ func NoRoomOnDevice(err error) (message string, ok bool) {
+ // that returns 0, and no source, mean nothing is parked.
+ func (ml *ModelLoader) SetParkHostFloorSource(floor func() uint64) {
+ 	ml.mu.Lock()
+-	defer ml.mu.Unlock()
+ 	ml.parkHostFloor = floor
++	ml.mu.Unlock()
++	// the same floor bounds a backend's paging: mirrored for it (host_floor_file.go)
++	ml.startHostFloorMirror()
+ }
+ 
+ // SetHostAvailableMemorySource replaces how the host's available memory is
+diff --git a/pkg/model/process.go b/pkg/model/process.go
+index 01fcff4..268c89a 100644
+--- a/pkg/model/process.go
++++ b/pkg/model/process.go
+@@ -324,6 +324,10 @@ func (ml *ModelLoader) startProcess(grpcProcess, id string, serverAddress string
+ 	// exit cannot strand request files directly in the host's shared /tmp.
+ 	stateDir := runtime.dir
+ 
++	// The host's floor, which bounds a backend's paging (host_floor_file.go): before the model's own variables,
++	// so a model's file can still set it
++	env = append(env, ml.hostFloorEnv()...)
++
+ 	// Add model-specific environment variables
+ 	if envVars != nil {
+ 		for key, value := range envVars {
+diff --git a/pkg/model/process_exit_test.go b/pkg/model/process_exit_test.go
+index 8a44879..3061713 100644
+--- a/pkg/model/process_exit_test.go
++++ b/pkg/model/process_exit_test.go
+@@ -6,6 +6,7 @@ import (
+ 	"os"
+ 	"path/filepath"
+ 	"runtime"
++	"sync"
+ 
+ 	"github.com/mudler/LocalAI/pkg/system"
+ 	"github.com/mudler/xlog"
+@@ -13,6 +14,26 @@ import (
+ 	. "github.com/onsi/gomega"
+ )
+ 
++// lockedBuffer is the log a spec reads while the backend's exit watcher writes
++// it from its own goroutine: a bytes.Buffer behind a mutex, or the race
++// detector sees the two meet.
++type lockedBuffer struct {
++	mu  sync.Mutex
++	buf bytes.Buffer
++}
++
++func (b *lockedBuffer) Write(p []byte) (int, error) {
++	b.mu.Lock()
++	defer b.mu.Unlock()
++	return b.buf.Write(p)
++}
++
++func (b *lockedBuffer) String() string {
++	b.mu.Lock()
++	defer b.mu.Unlock()
++	return b.buf.String()
++}
++
+ var _ = Describe("backend process exit diagnostics", func() {
+ 	It("includes the exit code and final stderr line for an unexpected exit", func() {
+ 		if runtime.GOOS == "windows" {
+@@ -24,7 +45,7 @@ var _ = Describe("backend process exit diagnostics", func() {
+ 		backendPath := filepath.Join(tmpDir, "failing-backend")
+ 		Expect(os.WriteFile(backendPath, []byte("#!/bin/sh\nprintf '%s' \"$TMPDIR\" > \"$0.tmpdir\"\necho 'first diagnostic' >&2\necho 'fatal metal pipeline error' >&2\nexit 42\n"), 0o700)).To(Succeed())
+ 
+-		captured := &bytes.Buffer{}
++		captured := &lockedBuffer{}
+ 		handler := slog.NewTextHandler(captured, &slog.HandlerOptions{Level: slog.LevelWarn})
+ 		xlog.SetLogger(xlog.NewLoggerWithHandler(handler, xlog.LogLevelWarn))
+ 		DeferCleanup(func() {
+-- 
+2.43.0
+

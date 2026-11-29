@@ -938,10 +938,10 @@ def _log_translation(lang: str, items: int, got: int, cached: int, missed: int, 
     """One log line per stream request, so what the page did with a
     translation can be read back from the web log (2026-10-28: the answer
     stayed untranslated and nothing recorded whether it was asked for,
-    translated or missed). Through the default collection's manifest, as
-    the query log is; never fatal."""
+    translated or missed). Through the node's own log (state/node.sqlite,
+    `db.control`), as the query log is; never fatal."""
     try:
-        con = db.connect()
+        con = db.control()
         try:
             db.log_event(con, "warn" if cut else "info", "translate",
                          f"stream into {lang}: {items} items — {got} translated ({cached} cached), "
@@ -1919,7 +1919,7 @@ def _ask_result(body: AskQueryBody) -> dict:
     _attach_figures(result)
     _attach_plates(result)
     _attach_history(result, body)
-    con = db.control()   # query_log lives in the default collection's manifest regardless
+    con = db.control()   # the query log is the node's (state/node.sqlite)
     # .get, not [...]: when every collection is withheld `run_search`
     # returns {hits, withheld} with no `timings` at all, and a KeyError
     # here answered the whole query with a 500 — the licence gate's own
@@ -2697,6 +2697,99 @@ def _archive_spans(collection) -> list[tuple[int, int]]:
     return declared_spans(ARCHIVES.get(collection.genesis_archive))
 
 
+#: THE FETCH LEDGER'S COUNTS, served from here and refreshed behind, as the
+#: document counts are (München's py-spy, 2026-11-29: /admin/library 16.5 s,
+#: ~5.7 s of it these scans of fetch_files — EUR-Lex5.next's million rows,
+#: on every view). Keyed on the manifest's path and the source.
+_FETCH_TTL_S = 60.0
+_fetch_cache: dict[str, tuple[float, dict]] = {}
+_fetch_refreshing: dict[str, float] = {}
+_fetch_lock = threading.Lock()
+#: bumped by `invalidate_counts`: a refresh counted before it is discarded
+#: when it lands, as the document counts' generation does
+_fetch_epoch = 0
+
+
+def _drop_fetch_ledger(collection=None) -> None:
+    """`invalidate_counts`'s half for the fetch ledger: the view straight
+    after an action counts again (a reset, a rescan — and a test's rows)."""
+    global _fetch_epoch
+    with _fetch_lock:
+        if collection is None:
+            _fetch_cache.clear()
+            _fetch_refreshing.clear()
+        else:
+            prefix = f"{collection.manifest_path}|"
+            for k in [k for k in _fetch_cache if k.startswith(prefix)]:
+                _fetch_cache.pop(k, None)
+            for k in [k for k in _fetch_refreshing if k.startswith(prefix)]:
+                _fetch_refreshing.pop(k, None)
+        _fetch_epoch += 1
+
+
+def _fetch_ledger_query(collection, spec) -> dict:
+    """The ledger's counts the card reads, on a connection of its own (a
+    refresh runs on its thread)."""
+    con = db.connect(collection)
+    try:
+        q = "SELECT COUNT(*) total, SUM(fetch_done) done FROM fetch_files WHERE source_id=? AND extra=?"
+        fc = con.execute(q, (spec.source_id, 0)).fetchone()
+        xc = con.execute(q, (spec.source_id, 1)).fetchone()
+        out = {"fc_total": fc["total"] or 0, "fc_done": fc["done"] or 0,
+               "xc_total": xc["total"] or 0, "xc_done": xc["done"] or 0}
+        if spec.layout == "one-dir-per-doc":
+            out["dir_docs_done"] = con.execute(
+                "SELECT COUNT(DISTINCT substr(rel_path, 1, instr(rel_path, '/') - 1)) "
+                "FROM fetch_files WHERE source_id=? AND fetch_done=1 AND extra=0 "
+                "AND instr(rel_path, '/') > 0", (spec.source_id,)).fetchone()[0]
+        elif spec.docs_by_leaf_dir:
+            leaf = "rtrim(rel_path, replace(rel_path, '/', ''))"
+            row = con.execute(
+                f"SELECT COUNT(DISTINCT {leaf}) total, "
+                f"COUNT(DISTINCT CASE WHEN fetch_done=1 THEN {leaf} END) done "
+                "FROM fetch_files WHERE source_id=? AND extra=0 "
+                "AND instr(rel_path, '/') > 0", (spec.source_id,)).fetchone()
+            out["leaf_total"], out["leaf_done"] = row["total"] or 0, row["done"] or 0
+        return out
+    finally:
+        con.close()
+
+
+def _fetch_ledger(collection, spec) -> dict | None:
+    """The ledger's counts, or None while a first count is still running
+    (waited for at most `_COUNTS_COLD_WAIT_S`; the card says "counting…")."""
+    key = f"{collection.manifest_path}|{spec.source_id}"
+    hit = _fetch_cache.get(key)
+    if hit is not None and time.time() - hit[0] < _FETCH_TTL_S:
+        return hit[1]
+    done = threading.Event()
+    with _fetch_lock:
+        started = _fetch_refreshing.get(key)
+        run = started is None or time.time() - started >= _COUNTS_REFRESH_ABANDON_S
+        if run:
+            _fetch_refreshing[key] = time.time()
+        epoch = _fetch_epoch
+    if run:
+        def _refresh() -> None:
+            try:
+                counted = _fetch_ledger_query(collection, spec)
+                with _fetch_lock:
+                    if _fetch_epoch == epoch:     # not counted before an invalidation
+                        _fetch_cache[key] = (time.time(), counted)
+            except Exception as e:   # noqa: BLE001 — the card keeps its last figures, and says why here
+                print(f"{time.strftime('%H:%M:%S')} [{collection.name} warn:library] the fetch ledger "
+                      f"was not counted ({type(e).__name__}: {e})", flush=True)
+            finally:
+                with _fetch_lock:
+                    _fetch_refreshing.pop(key, None)
+                done.set()
+        threading.Thread(target=_refresh, name=f"fetch-ledger:{collection.name}", daemon=True).start()
+        if hit is None:
+            done.wait(_COUNTS_COLD_WAIT_S)
+    hit = _fetch_cache.get(key)
+    return hit[1] if hit is not None else None
+
+
 def _document_counts_query(collection) -> dict:
     """THE scan. One pass for every count either page needs."""
     con = db.connect(collection)
@@ -2957,6 +3050,7 @@ def invalidate_counts(collection=None) -> None:
     before the action — is discarded when it lands instead of standing in
     for the fresh count the view straight after the action starts."""
     global _counts_epoch, _counts_all_invalidated_at
+    _drop_fetch_ledger(collection)
     with _counts_lock:
         if collection is None:
             _counts_cache.clear()
@@ -2973,7 +3067,7 @@ def _worker_stats() -> dict:
     """The worker's published per-collection snapshot, or {} when it is
     silent or stale. Read once per page: it is one control-table row."""
     try:
-        con = db.read_only_connect()
+        con = db.read_only_control()          # published by the worker into state/node.sqlite
         if con is None:
             return {}
         try:
@@ -3141,14 +3235,11 @@ def _collection_shelf(collection: collections_mod.Collection,
     if collection.acquire_enabled and spec is not None:
         # extra=0: opted-in EXTRA formats (spec.extras — local-only, never
         # p2p) are counted apart, never inflating the Louise numbers.
-        fc = con.execute(
-            "SELECT COUNT(*) total, SUM(fetch_done) done FROM fetch_files "
-            "WHERE source_id=? AND extra=0",
-            (spec.source_id,)).fetchone()
-        xc = con.execute(
-            "SELECT COUNT(*) total, SUM(fetch_done) done FROM fetch_files "
-            "WHERE source_id=? AND extra=1",
-            (spec.source_id,)).fetchone()
+        ledger = _fetch_ledger(collection, spec)
+        counting = ledger is None
+        ledger = ledger or {}
+        fc = {"total": ledger.get("fc_total", 0), "done": ledger.get("fc_done", 0)}
+        xc = {"total": ledger.get("xc_total", 0), "done": ledger.get("xc_done", 0)}
         # A fetch pass streams the remote listing lazily — claim a file,
         # download it, move on — so fetch_files GROWS while the pass runs
         # and done==total mid-pass, which read as "complete" while a third
@@ -3178,10 +3269,7 @@ def _collection_shelf(collection: collections_mod.Collection,
         # documents on disk. Container sources instead say so on the card.
         docs_done = None
         if spec.layout == "one-dir-per-doc":
-            docs_done = con.execute(
-                "SELECT COUNT(DISTINCT substr(rel_path, 1, instr(rel_path, '/') - 1)) "
-                "FROM fetch_files WHERE source_id=? AND fetch_done=1 AND extra=0 "
-                "AND instr(rel_path, '/') > 0", (spec.source_id,)).fetchone()[0]
+            docs_done = ledger.get("dir_docs_done", 0)
             # SEEDED from discovery: what is already on disk IS fetched in
             # the operator's sense, and discovery counted it at startup —
             # the fetch ledger only catches up as the first full pass
@@ -3200,15 +3288,9 @@ def _collection_shelf(collection: collections_mod.Collection,
             # the JSON of one expression). rtrim(p, replace(p, '/', '')) is p up
             # to its last '/', SQLite having no dirname. The total falls back to
             # the ledger until a pass records it in the listing.
-            leaf = "rtrim(rel_path, replace(rel_path, '/', ''))"
-            row = con.execute(
-                f"SELECT COUNT(DISTINCT {leaf}) total, "
-                f"COUNT(DISTINCT CASE WHEN fetch_done=1 THEN {leaf} END) done "
-                "FROM fetch_files WHERE source_id=? AND extra=0 "
-                "AND instr(rel_path, '/') > 0", (spec.source_id,)).fetchone()
-            docs_done = row["done"] or 0
+            docs_done = ledger.get("leaf_done", 0)
             if docs_total is None:
-                docs_total = row["total"] or 0
+                docs_total = ledger.get("leaf_total", 0)
         # extras (spec.extras): "+ e/E" beside the Louise counter, shown
         # only when the collection opted in or extra rows exist. Format
         # explained in Help, never inline — the GUI stays clean.
@@ -3228,7 +3310,7 @@ def _collection_shelf(collection: collections_mod.Collection,
         # judged against the honest denominators — the origin's recorded
         # listing — never against the streaming ledger alone, and never
         # while a pass is running (mid-pass done==total at every instant).
-        complete = (not active and louise_total > 0
+        complete = (not counting and not active and louise_total > 0
                     and (fc["done"] or 0) >= louise_total
                     and (xc["done"] or 0) >= extra_total)
         fetched = {"done": fc["done"] or 0, "total": fc["total"] or 0,
@@ -3239,7 +3321,9 @@ def _collection_shelf(collection: collections_mod.Collection,
                    "active": active, "complete": complete,
                    "has_extras": has_extras,
                    "extra_done": xc["done"] or 0,
-                   "extra_total": extra_total}
+                   "extra_total": extra_total,
+                   # the first count after a start still running: said, not shown as 0
+                   "counting": counting}
 
     if last_discover:
         freshness = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(last_discover["ts"]))
@@ -4826,7 +4910,7 @@ def _bandwidth_payload() -> dict:
         # per subscriber, and connect() re-runs the schema script and the
         # ALTER TABLE migrations each call — write-path work on a manifest
         # the pipeline threads are already contending for.
-        con = db.read_only_connect()
+        con = db.read_only_control()          # the worker's samples: state/node.sqlite
         if con is not None:
             worker_rates, age = db.read_worker_rates(con)
             # the seeding table rides the SAME cheap reader (one read-only
@@ -5103,6 +5187,19 @@ def _recent_events_all(limit: int = 60) -> list[dict]:
     counts are small and the alternative (a UNION over attached databases)
     would couple the page to every manifest being attachable at once."""
     rows: list[dict] = []
+    # THE NODE'S OWN LINES (state/node.sqlite, `db.control`): the worker's,
+    # the scheduler's, the seeder's, the control events — since 2026-11-28;
+    # older node lines stay in the manifests they were written to, read below
+    try:
+        con = db.read_only_control()
+        if con is not None:
+            try:
+                for r in con.execute("SELECT * FROM events ORDER BY id DESC LIMIT ?", (limit,)):
+                    rows.append({**dict(r), "collection": "node"})
+            finally:
+                con.close()
+    except Exception:   # noqa: BLE001 — the node's log missing must not blank the rest
+        pass
     for collection in collections_mod.load_all():
         try:
             con = db.connect(collection)
@@ -5221,7 +5318,10 @@ async def system_models_set(request: Request):
     try:
         models: dict[str, str | None] = {}
         default = {m["field"]: (m["default"], m["default_from"]) for m in _node_models()}
-        for f in ("chat_large", "chat_small", "translate"):
+        # `chat` too (custom mode's, and the others' where theirs is empty): the
+        # page showed it and the save ignored it (found 2026-11-28, with the
+        # drop-down)
+        for f in ("chat_large", "chat_small", "chat", "translate"):
             if f in got and got[f] != now[f]:
                 back, whose = default[f]
                 models[f] = None if got[f] in ("", back) else got[f]
