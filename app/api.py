@@ -84,10 +84,13 @@ async def lifespan(app: FastAPI):
     from . import warmup
     warmup.start()
     # the pages' counts, counted once at the start (app/web.py `prewarm_counts`):
-    # the first Library view and /api/stats after a restart paid them, one
-    # collection after another (21.9 s and 32.6 s on 9201abe)
+    # the first Library view after a restart paid them, one collection after
+    # another (21.9 s on 9201abe). The document counts serve their stored
+    # row and recount only past its own interval; the languages have no
+    # stored row, so they are NOT counted at every boot — a GROUP BY over
+    # every document of every manifest — but at /api/stats' first view
     from . import web as _web
-    _web.start_prewarm(langs=_langs_of)
+    _web.start_prewarm()
     # the phrases that cover a spoken question's wait, made AHEAD for every
     # language at idle (app/fillers.py `ahead`; operator, 2026-11-27)
     from . import fillers
@@ -317,6 +320,7 @@ def _safe_vectors():
 _STATS_LANGS_TTL_S = 300.0
 _stats_langs: dict[str, tuple[float, list]] = {}
 _stats_langs_running: set[str] = set()
+_stats_langs_took: dict[str, float] = {}
 _stats_langs_lock = threading.Lock()
 _LANGS_SQL = """
         SELECT COALESCE(lang,'?') lang, COUNT(*) books,
@@ -337,11 +341,13 @@ def _langs_of(collection) -> list:
     key = str(collection.manifest_path)
 
     def count() -> list:
+        t0 = time.time()
         con = db.connect(collection)
         try:
             rows = [dict(r) for r in con.execute(_LANGS_SQL)]
         finally:
             con.close()
+        _stats_langs_took[key] = time.time() - t0
         _stats_langs[key] = (time.time(), rows)
         return rows
     hit = _stats_langs.get(key)
@@ -352,7 +358,9 @@ def _langs_of(collection) -> list:
         with _langs_cold_lock(key):
             hit = _stats_langs.get(key)
             return hit[1] if hit is not None else count()
-    if time.time() - hit[0] >= _STATS_LANGS_TTL_S:
+    # a GROUP BY over every document: counted at most a tenth of the time,
+    # as the Library's counts are (web._COUNTS_MAX_DUTY)
+    if time.time() - hit[0] >= max(_STATS_LANGS_TTL_S, (_stats_langs_took.get(key) or 0.0) / 0.1):
         with _stats_langs_lock:
             run = key not in _stats_langs_running
             _stats_langs_running.add(key)
