@@ -250,6 +250,10 @@ def shared_folders(root: Path, name: str) -> tuple[list[Path], list[Path]]:
     removed += [t for t in vector_place.held_in_area(root, name) if t not in removed]
     # and its searched table's folder in the Lance root (LOUISE_LANCE_ROOT)
     removed += [t for t in vector_place.held_in_hot_root(root, name) if t not in removed]
+    # and, SHELVED, its whole folder on the archive root (LOUISE_ARCHIVE_ROOT,
+    # app/shelf.py): `<root>/<name>` is a link to it
+    from app import shelf
+    removed += [t for t in shelf.held_in_archive(root, name) if t not in removed]
     return removed, kept
 
 
@@ -638,10 +642,23 @@ def _forget(root: Path, name: str, *, kinds=None, dry_run: bool = False,
         elif target.is_dir():
             shutil.rmtree(target)
         removed.append(str(target))
-    # 5. the directory, whole
-    if base.exists():
+    # 5. the directory, whole — a shelved one is a link (its folder on the
+    #    archive root went with step 4): the link itself, and a begun
+    #    shelving's link or copy beside it
+    from app import shelf
+    side = base.with_name(name + shelf.SIDE)
+    if side.is_symlink():
+        side.unlink()
+    elif side.is_dir():
+        shutil.rmtree(side)
+    if base.is_symlink():
+        base.unlink()
+        removed.append(str(base))
+    elif base.exists():
         shutil.rmtree(base)
         removed.append(str(base))
+    for f in (shelf._record(root, name), shelf._journal(root, name)):
+        f.unlink(missing_ok=True)
     text_index.invalidate()
     # 6. what the node keeps BY THE NAME — a per-collection pause, a freeze —
     #    goes with the collection (2026-11-28: the old EUR-Lex5's pause of
