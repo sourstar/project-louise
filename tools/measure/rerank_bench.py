@@ -162,6 +162,7 @@ if str(ROOT) not in sys.path:
 from tools.measure import chat_eval  # noqa: E402 — settle, withheld_legs, read_queries, load_works
 from tools.measure.fusion_calibration import RELEVANT as UMBRELA_RELEVANT  # noqa: E402
 from tools.measure.fusion_calibration import append_jsonl, read_jsonl  # noqa: E402
+from tools.measure import jsonl  # noqa: E402
 
 TOP = 10
 #: the results a search returns (05 §5.4); the candidates are max(4k, depth)
@@ -289,7 +290,8 @@ def _data_rows(path: Path) -> list[dict[str, Any]]:
             return list(json.loads(body))
         except json.JSONDecodeError:
             return list(ast.literal_eval(body.strip()))
-    return [json.loads(line) for line in text.splitlines() if line.strip()]
+    # "\n" alone ends a JSON line: str.splitlines() also breaks at U+2028/U+2029, which a JSON string holds unescaped
+    return [json.loads(line) for line in jsonl.lines(text) if line.strip()]
 
 
 def load_gutenberg(sources: Sequence[Path], *, works: Path | None = None,
@@ -333,6 +335,18 @@ def load_known_item(path: Path, *, collection: str) -> JudgedSet:
                           kind=str(q.get("family") or ""), lang=q.get("lang"),
                           records={native_of(uid): (uid, 1)}, targets={uid: 1}))
     return JudgedSet(name=collection, format="known-item", source=str(path), items=items)
+
+
+def load_queries(path: Path, *, collection: str) -> JudgedSet:
+    """Questions with NO judgement - `{"query": ..., "lang"?: ...}` per line - for what needs only the lists the
+    live search sends the reranker: one reranker against another (tools/measure/rerank_parity.py), its latency.
+    `score` has nothing to score in it."""
+    items = []
+    for q in read_jsonl(path):
+        query = str(q["query"])
+        key = hashlib.sha256(f"{query}\0{collection}".encode()).hexdigest()[:16]
+        items.append(Item(key=key, query=query, collection=collection, lang=q.get("lang")))
+    return JudgedSet(name=collection, format="queries", source=str(path), items=items, exhaustive=False)
 
 
 def load_umbrela(path: Path, *, collections: Iterable[str] | None = None) -> JudgedSet:
@@ -398,7 +412,9 @@ def load_set(fmt: str, sources: Sequence[Path], *, collection: str | None = None
         return load_known_item(sources[0], collection=collection)
     if fmt == "jurifindit":
         return load_jurifindit(sources[0], collection=collection)
-    raise Refused(f"no set format {fmt!r} (gutenberg, known-item, umbrela, jurifindit)")
+    if fmt == "queries":
+        return load_queries(sources[0], collection=collection)
+    raise Refused(f"no set format {fmt!r} (gutenberg, known-item, umbrela, jurifindit, queries)")
 
 
 # ---------------------------------------------------------------- files
@@ -1092,7 +1108,7 @@ def main(argv: list[str] | None = None) -> int:
                          "harness holds none (app/rage/dispatch.py `as_harness`)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("capture")
-    c.add_argument("format", choices=("gutenberg", "known-item", "umbrela", "jurifindit"))
+    c.add_argument("format", choices=("gutenberg", "known-item", "umbrela", "jurifindit", "queries"))
     c.add_argument("sources", nargs="+", type=Path)
     c.add_argument("--out", type=Path, required=True)
     c.add_argument("--name", help="the set's name in the tables (default: the format's)")

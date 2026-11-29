@@ -1,0 +1,72 @@
+{
+  "url": "github:mudler/LocalAI/gallery/virtual.yaml@master",
+  "name": "louise-chat-nemotron-lightning-q4",
+  "files": [
+    {
+      "filename": "llama-cpp/models/nemotron-3.5-lightning-30b-a3b/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-Q4_0.gguf",
+      "uri": "https://huggingface.co/ggml-org/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF/resolve/ba87dd8ac28f400a9be28f6ab7f9a51e984180b8/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-Q4_0.gguf",
+      "sha256": "b09a3de2c7459c63590e23f4ddc52670d12dc7c28fd834e71cb6c917423b133b"
+    },
+    {
+      "filename": "llama-cpp/models/nemotron-3.5-lightning-30b-a3b/mtp-NVIDIA-Nemotron-3.5-Lightning-30B-A3B-Q8_0.gguf",
+      "uri": "https://huggingface.co/ggml-org/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF/resolve/ba87dd8ac28f400a9be28f6ab7f9a51e984180b8/mtp-NVIDIA-Nemotron-3.5-Lightning-30B-A3B-Q8_0.gguf",
+      "sha256": "8e17ea2a31a805ee969a3b276b759cefa303f03af48cb2114bcc839af7c1aa34"
+    },
+    {
+      "filename": "llama-cpp/models/nemotron-3.5-lightning-30b-a3b/dflash-NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4.gguf",
+      "uri": "https://huggingface.co/ggml-org/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF/resolve/ba87dd8ac28f400a9be28f6ab7f9a51e984180b8/dflash-NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4.gguf",
+      "sha256": "9cde9b722a1439fcfd76f11b4120110ff481342f8913d85a92cc0c77340c68d7"
+    },
+    {
+      "filename": "llama-cpp/models/nemotron-3.5-lightning-30b-a3b/dspark-NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4.gguf",
+      "uri": "https://huggingface.co/ggml-org/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF/resolve/ba87dd8ac28f400a9be28f6ab7f9a51e984180b8/dspark-NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4.gguf",
+      "sha256": "f5e096c3189ea9d2dd501156f075a9a5e367439ffc0ee262c5ac0bcca6ba033b"
+    }
+  ],
+  "overrides": {
+    "backend": "vega-louise-llama-cpp",
+    "context_size": 16384,
+    "env": {
+      "GGML_SYCL_ENABLE_DNN": "0",
+      "GGML_SYCL_FA_ONEDNN": "0",
+      "LLAMA_MOE_RECORD_DIR": "/data/louise-cache/moe-record",
+      "NEO_CACHE_DIR": "/data/louise-cache/neo-cache"
+    },
+    "flash_attention": "on",
+    "draft_model": "",
+    "function": {
+      "automatic_tool_parsing_fallback": true,
+      "grammar": {
+        "disable": true
+      }
+    },
+    "gpu_layers": 999,
+    "known_usecases": [
+      "chat"
+    ],
+    "mmap": true,
+    "mmproj": "",
+    "options": [
+      "use_jinja:true",
+      "parallel:1",
+      "cache_ram:0",
+      "ubatch:512"
+    ],
+    "parameters": {
+      "seed": 0,
+      "batch": 2048,
+      "temperature": 1.0,
+      "top_p": 0.95,
+      "repeat_penalty": 1,
+      "model": "llama-cpp/models/nemotron-3.5-lightning-30b-a3b/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-Q4_0.gguf"
+    },
+    "reasoning_effort": "none",
+    "chat_template_kwargs": {
+      "enable_thinking": false
+    },
+    "template": {
+      "use_tokenizer_template": true
+    },
+    "threads": 6
+  }
+}
