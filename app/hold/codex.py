@@ -1866,12 +1866,34 @@ def _validate_space(codex: Codex) -> None:
 _RESIZER_RE = re.compile(r"^pillow-[0-9]+\.[0-9]+\.[0-9]+/lanczos$")
 
 
+def combined_terms_sha256(source, method) -> str | None:
+    """ONE acknowledgement over a step-sister's TWO terms texts (operator,
+    2026-11-29, "Option A"; 09 §9.3, §9.13): `H` over the canonical JSON
+    (§9.1) of the Codex's `license.terms` list,
+    `[{"of": "source", "sha256": …}, {"of": "method", "sha256": …}]`, each
+    sha256 `sha256:<hex>` or null where that text's class is green. Defined
+    with any mix of nulls; None only where both are null (no ack is owed).
+    The Codex's `license.terms_sha256`, the ack record and `state_for` keep
+    their one-hash shape, and every ack already written keeps its bytes."""
+    terms = []
+    for of, d in (("source", source), ("method", method)):
+        if d is None:
+            terms.append({"of": of, "sha256": None})
+            continue
+        bare = str(d).replace("sha256:", "")
+        if len(bare) != 64 or any(ch not in "0123456789abcdef" for ch in bare):
+            raise ValueError(f"a terms text's sha256 is 64 lowercase hex, got {d!r}")
+        terms.append({"of": of, "sha256": f"sha256:{bare}"})
+    if all(t["sha256"] is None for t in terms):
+        return None
+    return hashlib.sha256(canonical_json(terms)).hexdigest()
+
+
 def _validate_step_terms(lic: License) -> None:
     """A step-sister's `license.terms` (09 §9.3, "Option A"): her source's
     terms, then her method's, each `sha256:<hex>` or null, and
-    `terms_sha256` the hash over that list (app/licensing.py, the one
+    `terms_sha256` the hash over that list (`combined_terms_sha256` above, the one
     resolution), null only where both are."""
-    from app.licensing import combined_terms_sha256
     t = lic.terms
     if not isinstance(t, tuple) or [x.get("of") if isinstance(x, dict) else None for x in t] != [
             "source", "method"]:
