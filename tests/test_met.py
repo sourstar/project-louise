@@ -351,6 +351,8 @@ def test_every_image_the_met_names_is_taken_and_the_small_one_is_a_rendition():
     assert SOURCE.renditions({"extra": _parse(1).extra}) == set(), "no image, no rendition"
     same = dict(obj, primaryImageSmall=obj["primaryImage"])
     assert acquire_met.small_rendition_index(same) is None, "named twice is one file, not a rendition"
+    alone = dict(obj, primaryImage="")
+    assert acquire_met.small_rendition_index(alone) is None, "with no full primary, the small one is read"
 
 
 def test_every_url_the_json_names_is_an_image_taken_or_a_link_kept():

@@ -128,11 +128,13 @@ def image_name(url: str, taken: set[str]) -> str:
 def small_rendition_index(obj: dict) -> int | None:
     """The position, among `image_urls(obj)`, of the primary image's small
     rendition (`primaryImageSmall`) — another size of a picture the object
-    also gives whole — or None where the object names none, or names it as
-    its primary image too."""
+    also gives whole — or None where the object names none, names it as its
+    primary image too, or names NO primary image: then the small one is the
+    only form of that picture, and is read like any other."""
     small = str(obj.get("primaryImageSmall") or "").strip()
+    primary = str(obj.get("primaryImage") or "").strip()
     urls = image_urls(obj)
-    if not small or small == str(obj.get("primaryImage") or "").strip() or small not in urls:
+    if not small or not primary or small == primary or small not in urls:
         return None
     return urls.index(small)
 
