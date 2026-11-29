@@ -761,12 +761,14 @@ def plate_unit(unit_dir: Path):
 
 
 def held_plates(view: dict, form: str | None, note) -> list[str] | None:
-    """The images that are plates or orphans (architecture, 2026-11-28, as
-    `_orphan_images` reads them): every image the view holds, unless another
-    manifestation of the expression offers them or they are a PDF's page
-    scans — then none is, and an unreferenced one is no gap."""
+    """The images that are plates or orphans: every image the view holds,
+    unless they are a PDF's page scans (operator, 2026-11-28: "no page
+    scans") — then none is, and an unreferenced one is no gap. An image
+    another manifestation of the expression offers is NOT excepted
+    (operator, 2026-11-29, "B": an image no marker stands for is "unplaced",
+    whatever other form holds it; the 42,243 of EUR-Lex5.next's corpus)."""
     images = [n for n, b in view.items() if _image_kind(n, b)]
-    if not images or any(items and f != form for f, items in (note.items or {}).items()):
+    if not images:
         return None
     if form is not None and form.startswith("pdf") and any(
             it.name in view and _is_pdf(view[it.name]) for it in note.items.get(form, []) if it.name):

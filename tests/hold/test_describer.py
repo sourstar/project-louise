@@ -1,0 +1,278 @@
+"""The describer, stage (c): the resize 09 §9.3 fixes, one reading, the read
+gate (03 §3.2 `read-gate`) and the read run's batch under option B (the
+model file hashed before and after; a moved file DEFERS)."""
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from PIL import Image
+
+from app.hold import describer as d
+from app.plugins import step
+
+PROMPT = "Describe what is visible in this image."
+ENGINE = {"name": "localai/x", "device": "Intel(R) Arc(TM) Pro B70 Graphics"}
+WEIGHTS = "sha256:" + "4" * 64
+METHOD = {"model": {"weights": WEIGHTS, "precision": "F16", "label": "x"}, "engine": ENGINE,
+          "prompt": {"text": PROMPT, "sha256": hashlib.sha256(PROMPT.encode()).hexdigest()},
+          "decoding": {"temperature": 0, "seed": 0, "max_tokens": 256, "top_k": 1},
+          "input": {"max_side": 64, "format": "png", "resizer": d.resizer_name()},
+          "thumbnail": {"max_side": 24, "format": "png", "resizer": d.resizer_name()}}
+PIN = "sha256:" + hashlib.sha256(b"model yaml").hexdigest()
+
+
+def _jpeg(w=200, h=100, colour=(200, 30, 30)) -> bytes:
+    b = io.BytesIO()
+    Image.new("RGB", (w, h), colour).save(b, format="JPEG", quality=90)
+    return b.getvalue()
+
+
+# --- the input ----------------------------------------------------------------
+
+@pytest.mark.parametrize("w,h,side,want", [
+    (200, 100, 64, (64, 32)), (100, 200, 64, (32, 64)), (50, 40, 64, (50, 40)),
+    (1000, 1, 64, (64, 1)),                       # max(1, …)
+    (129, 3, 86, (86, 2)),                        # 3·86/129 = 2.0 exactly
+    (128, 5, 64, (64, 2)),                        # 2.5 → 2: half to EVEN
+    (128, 7, 64, (64, 4)),                        # 3.5 → 4: half to even
+])
+def test_the_size_rule_rounds_half_to_even_and_never_enlarges(w, h, side, want):
+    assert d.scaled(w, h, side) == want
+
+
+def test_prepare_hashes_the_pixels_not_the_file_and_is_deterministic():
+    a = d.prepare(_jpeg(), max_side=64)
+    b = d.prepare(_jpeg(), max_side=64)
+    assert a == b and a.size == (64, 32)
+    with Image.open(io.BytesIO(a.encoded)) as im:
+        assert im.format == "PNG" and im.size == (64, 32)
+        assert hashlib.sha256(im.convert("RGB").tobytes()).hexdigest() == a.input_sha256
+
+
+def test_alpha_is_composited_over_white_and_exif_orientation_applied():
+    b = io.BytesIO()
+    Image.new("RGBA", (10, 10), (0, 0, 0, 0)).save(b, format="PNG")
+    p = d.prepare(b.getvalue(), max_side=64)
+    assert p.input_sha256 == hashlib.sha256(b"\xff" * 300).hexdigest()
+    im = Image.new("RGB", (20, 10), (1, 2, 3))
+    exif = im.getexif()
+    exif[0x0112] = 6                              # rotate 90° on display
+    b = io.BytesIO()
+    im.save(b, format="JPEG", exif=exif)
+    assert d.prepare(b.getvalue(), max_side=64).size == (10, 20)
+
+
+# --- one reading --------------------------------------------------------------
+
+def _answer(content=None, refusal=None):
+    return {"choices": [{"message": {"content": content, "refusal": refusal}}]}
+
+
+def test_a_reading_is_the_text_or_unread_refused_or_empty():
+    assert d.reading_of(_answer("A red field.")) == d.Reading("A red field.", None)
+    assert d.reading_of(_answer(None, "I can't help with that.")) == d.Reading("", "refused")
+    assert d.reading_of(_answer("   ")) == d.Reading("", "empty")
+    with pytest.raises(d.DescribeError):
+        d.reading_of({"error": "x"})
+
+
+def test_the_call_is_greedy_seeded_with_the_prompt_cache_off_and_the_image_inline():
+    seen = {}
+
+    def post(url, json, timeout):
+        seen.update(url=url, body=json)
+        return SimpleNamespace(status_code=200, json=lambda: _answer("A red field."))
+    r = d.Describer("http://m:8080/", "describer", METHOD, post=post).read(d.prepare(_jpeg(), max_side=64))
+    assert r.text == "A red field." and seen["url"] == "http://m:8080/v1/chat/completions"
+    b = seen["body"]
+    assert (b["temperature"], b["top_k"], b["seed"], b["cache_prompt"]) == (0, 1, 0, False)
+    text, image = b["messages"][0]["content"]
+    assert text["text"] == PROMPT and image["image_url"]["url"].startswith("data:image/png;base64,")
+
+
+def test_an_unreachable_describer_is_a_deferral():
+    def post(*a, **k):
+        raise ConnectionError("down")
+    with pytest.raises(d.DescribeError):
+        d.Describer("http://m", "x", METHOD, post=post).read(d.prepare(_jpeg(), max_side=64))
+
+
+# --- the read gate -------------------------------------------------------------
+
+def _set(n=4):
+    return [(f"{i:064x}", d.prepare(_jpeg(colour=(i * 40, 0, 0)), max_side=64)) for i in range(n)]
+
+
+def test_the_gate_reads_in_order_reversed_over_three_loads_and_at_the_slots():
+    loads, order = [], []
+    figs = _set()
+
+    def read(p):
+        order.append(p.input_sha256)
+        return d.Reading("same " + p.input_sha256[:4], None)
+    v = d.read_gate(figs, read, lambda: loads.append(1), slots=2)
+    assert v.passed and len(loads) == 3 and v.readings == 4 * 2 * 3 + 4
+    hashes = [p.input_sha256 for _, p in figs]
+    assert order[:8] == hashes + hashes[::-1]
+
+
+def test_one_drifting_reading_fails_the_gate():
+    figs = _set()
+    calls = {"n": 0}
+
+    def read(p):
+        calls["n"] += 1
+        return d.Reading("drift" if calls["n"] == 13 else "stable", None)
+    v = d.read_gate(figs, read, lambda: None)
+    assert not v.passed and len(v.mismatches) == 1 and "load 2" in v.mismatches[0]["how"]
+
+
+# --- the read run's batch (option B) -----------------------------------------
+
+def _load(run_id="sha256:" + "5" * 64, weights=WEIGHTS, engine=ENGINE):
+    return SimpleNamespace(run_id=run_id, weights=weights, engine=engine, driver="d")
+
+
+def _fig(uid="met:1", data=None, content_hash="e" * 32):
+    data = data or _jpeg()
+    return d.Figure(uid, content_hash, "sha256:" + "f" * 64, hashlib.sha256(data).hexdigest(),
+                    lambda: data), data
+
+
+def _describer(text="A red field."):
+    return d.Describer("http://m", "x", METHOD,
+                       post=lambda *a, **k: SimpleNamespace(status_code=200, json=lambda: _answer(text)))
+
+
+def test_a_batch_is_written_when_the_file_is_the_pin_before_and_after(tmp_path):
+    f, data = _fig()
+    r = d.read_batch(tmp_path, [f], _describer(), pin=PIN, config_digest=lambda: PIN, load_of=_load)
+    assert (r.written, r.deferred) == (1, 0)
+    # and the plugin reads it as 09 §9.5's record
+    [ref] = list(step.SOURCE.discover(SimpleNamespace(corpus_root=str(tmp_path))))
+    raw = step.SOURCE.fetch(ref)
+    doc = step.SOURCE.parse(raw)
+    assert doc.sections == [("", "A red field.")]
+    assert raw.raw_hash == hashlib.blake2b(data, digest_size=16).hexdigest()
+    assert doc.extra["consistency"]["input_sha256"] == d.prepare(data, max_side=64).input_sha256
+    # carried, not read again
+    again = d.read_batch(tmp_path, [f], _describer("other"), pin=PIN, config_digest=lambda: PIN, load_of=_load)
+    assert (again.written, again.carried) == (0, 1)
+
+
+def test_a_file_moved_before_or_during_the_batch_defers_and_writes_nothing(tmp_path):
+    f, _ = _fig()
+    moved = "sha256:" + "0" * 64
+    r = d.read_batch(tmp_path, [f], _describer(), pin=PIN, config_digest=lambda: moved, load_of=_load)
+    assert (r.written, r.deferred) == (0, 1) and "not the pin" in r.why
+    seq = iter([PIN, moved])
+    r = d.read_batch(tmp_path, [f], _describer(), pin=PIN, config_digest=lambda: next(seq), load_of=_load)
+    assert (r.written, r.deferred) == (0, 1) and "moved during the batch" in r.why
+    assert not list(tmp_path.rglob("*.json"))
+
+
+def test_one_missing_and_one_corrupt_figure_never_stall_the_others(tmp_path):
+    good, _ = _fig("met:1")
+    other, _ = _fig("met:2", data=_jpeg(colour=(1, 200, 3)))
+    missing = d.Figure("met:3", "e" * 32, good.snapshot, "a" * 64, lambda: (_ for _ in ()).throw(
+        FileNotFoundError("not held yet")))
+    corrupt = d.Figure("met:4", "e" * 32, good.snapshot, good.figure_sha256, lambda: b"other bytes")
+    errors = tmp_path / "state" / "read-errors.json"
+    corpus = tmp_path / "corpus"
+    r = d.read_batch(corpus, [good, missing, corrupt, other], _describer(), pin=PIN,
+                     config_digest=lambda: PIN, load_of=_load, errors_path=errors, now=lambda: "T")
+    assert (r.written, r.waiting, r.errors, r.deferred) == (2, 1, 1, 0)
+    recorded = d.read_errors(errors)
+    assert list(recorded) == [f"met:4#figure={good.figure_sha256}"]
+    assert "not the sha256 its record names" in recorded[f"met:4#figure={good.figure_sha256}"]["error"]
+    # the next pass never picks the corrupt figure again; the missing one waits
+    calls = []
+    desc = d.Describer("http://m", "x", METHOD, post=lambda *a, **k: calls.append(1) or SimpleNamespace(
+        status_code=200, json=lambda: _answer("A red field.")))
+    again = d.read_batch(corpus, [good, missing, corrupt, other], desc, pin=PIN,
+                         config_digest=lambda: PIN, load_of=_load, errors_path=errors)
+    assert (again.written, again.carried, again.waiting, again.errors) == (0, 2, 1, 0) and not calls
+
+
+def test_undecodable_bytes_are_a_fault_too(tmp_path):
+    data = b"not an image at all"
+    f = d.Figure("met:5", "e" * 32, "sha256:" + "f" * 64, hashlib.sha256(data).hexdigest(), lambda: data)
+    errors = tmp_path / "errors.json"
+    r = d.read_batch(tmp_path / "c", [f], _describer(), pin=PIN, config_digest=lambda: PIN,
+                     load_of=_load, errors_path=errors)
+    assert r.errors == 1 and "does not decode" in next(iter(d.read_errors(errors).values()))["error"]
+
+
+def test_a_refusal_is_written_as_a_result(tmp_path):
+    f, _ = _fig()
+    desc = d.Describer("http://m", "x", METHOD, post=lambda *a, **k: SimpleNamespace(
+        status_code=200, json=lambda: _answer(None, "no")))
+    assert d.read_batch(tmp_path, [f], desc, pin=PIN, config_digest=lambda: PIN, load_of=_load).written == 1
+    [p] = list(tmp_path.rglob("*.json"))
+    assert json.loads(p.read_bytes())["unread"] == "refused"
+
+
+# --- the served file (München, 2026-11-29: /api/models/edit) -----------------
+
+def test_the_served_yaml_is_hashed_and_an_answer_without_config_is_refused():
+    yaml = "name: describer\nparameters:\n  model: q.gguf\n"
+    ok = lambda url, timeout: SimpleNamespace(status_code=200,           # noqa: E731
+                                              json=lambda: {"name": "describer", "config": yaml})
+    assert d.served_digest("http://m", "describer", get=ok)() == \
+        "sha256:" + hashlib.sha256(yaml.encode()).hexdigest()
+    changed = lambda url, timeout: SimpleNamespace(status_code=200,      # noqa: E731
+                                                   json=lambda: {"name": "describer"})
+    with pytest.raises(d.DescribeError, match="no `config`"):
+        d.served_digest("http://m", "describer", get=changed)()
+
+
+def test_another_load_or_a_reload_during_the_batch_defers(tmp_path):
+    f, _ = _fig()
+    other = lambda: _load(weights="sha256:" + "6" * 64)          # noqa: E731
+    r = d.read_batch(tmp_path, [f], _describer(), pin=PIN, config_digest=lambda: PIN, load_of=other)
+    assert r.deferred == 1 and "weights" in r.why
+    r = d.read_batch(tmp_path, [f], _describer(), pin=PIN, config_digest=lambda: PIN,
+                     load_of=lambda: _load(engine={"name": "localai/y"}))
+    assert r.deferred == 1 and "engine" in r.why
+    loads = iter([_load(), _load(run_id="sha256:" + "7" * 64)])
+    r = d.read_batch(tmp_path, [f], _describer(), pin=PIN, config_digest=lambda: PIN,
+                     load_of=lambda: next(loads))
+    assert r.deferred == 1 and "reloaded" in r.why
+    def away():
+        raise ConnectionError("vega down")
+    r = d.read_batch(tmp_path, [f], _describer(), pin=PIN, config_digest=lambda: PIN, load_of=away)
+    assert r.deferred == 1 and not list(tmp_path.rglob("*.json"))
+
+
+def test_a_figure_without_a_small_image_gets_a_thumbnail_reproduced_in_pixels(tmp_path):
+    f, data = _fig()
+    f = d.Figure(f.source_uid, f.content_hash, f.snapshot, f.figure_sha256, f.load, thumbnail=True)
+    assert d.read_batch(tmp_path, [f], _describer(), pin=PIN, config_digest=lambda: PIN,
+                        load_of=_load).written == 1
+    [ref] = list(step.SOURCE.discover(SimpleNamespace(corpus_root=str(tmp_path))))
+    doc = step.SOURCE.parse(step.SOURCE.fetch(ref))
+    [plate] = doc.figures
+    png = (tmp_path / step.source.thumbnail_path(int(ref.native_id))).read_bytes()
+    assert plate.sha256 == hashlib.sha256(png).hexdigest() and plate.media_type == "image/png"
+    # a peer holding the figure reproduces the PIXELS byte for byte (09 §9.3's rule)
+    again = d.prepare(data, max_side=24)
+    assert doc.extra["consistency"]["thumbnail_sha256"] == again.input_sha256
+    with Image.open(io.BytesIO(png)) as im:
+        assert im.size == (24, 12)
+        assert hashlib.sha256(im.convert("RGB").tobytes()).hexdigest() == again.input_sha256
+    assert step.SOURCE.read_figures(Path(ref.locator), int(ref.native_id), {plate.sha256: plate.href}) \
+        == {plate.sha256: png}
+
+
+def test_a_figure_with_the_sources_small_image_gets_no_thumbnail(tmp_path):
+    f, _ = _fig()
+    d.read_batch(tmp_path, [f], _describer(), pin=PIN, config_digest=lambda: PIN, load_of=_load)
+    [ref] = list(step.SOURCE.discover(SimpleNamespace(corpus_root=str(tmp_path))))
+    doc = step.SOURCE.parse(step.SOURCE.fetch(ref))
+    assert doc.figures == [] and doc.extra["consistency"]["thumbnail_sha256"] is None
+    assert not list(tmp_path.rglob("*.png"))

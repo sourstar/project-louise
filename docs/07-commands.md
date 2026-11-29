@@ -184,11 +184,25 @@ louise hold
                                                                        exit 3. A Codex whose records name a keyed unit and which names no run is refused by every create
               create deposit --name N [--encoder URL [--api A] [--embed-model M] [--query-model M]] [--space-from CODEX | --space FILE]
                                                                        a deposit collection (02 §2.9): no recipe; the node's deposit encoder unless one is named
-              create step --step-of C --recipe FILE --name N [--from-snapshot S] [--title T] [--dry-run]
+              create step --of C --name N
                                                                        a step-sister (02 §2.7; amended 2026-11-29): a collection whose corpus is a method's
-                                                                       output over C's records; the recipe gives her space and `step_of.method` (09 §9.3, version
-                                                                       13); greedy decoding is refused otherwise; no record is written before the read gate
-                                                                       (03 §3.2) passes. Made through `hold collection new`, case K (docs/notes/new-collection.md)
+                                                                       output over C's records. Everything but her name is the node's (RULE 2; review
+                                                                       2026-11-29): C's latest snapshot and space (copied, so her calibration member is C's
+                                                                       bytes), the describer `[models] image_to_text` names and its load in force as VeGa states
+                                                                       it (`/vega/loads?model=<its LocalAI name>`, then `/vega/runs/<id>`: the engine and the load's weights digest),
+                                                                       its model file as served (`/api/models/edit`, `step_of.method.config`), the platform's
+                                                                       `describe/method.json` and read set. Refused before anything is made where the stated
+                                                                       run lacks `parallel:1`, `cache_ram:0` or its vendor's mode (app/hold/step_create.py)
+              read N [--gate] [--batch K] [--limit L]
+                                                                       a step-sister's method run (03 §3.2): `--gate` reads the read set one at a time, in
+                                                                       reverse, over three fresh loads and at the slots, and records the verdict with the run
+                                                                       and the file; without it, C's snapshot figures in batches, each written only if the
+                                                                       served file and the load in force are the Codex's and the same before and after —
+                                                                       otherwise the batch defers. One figure never stalls the others: one the source does not
+                                                                       hold yet waits; one whose held bytes are not its sha256, or do not decode, is recorded as
+                                                                       that figure's error (`hold collection show` names it, `read` skips it until cleared).
+                                                                       Refused without a passing gate on the load in force. Exit 3 on a failed gate or a
+                                                                       deferral (app/hold/read_run.py)
               create annotations --claims FILE --name N [--annotates C [--from-snapshot S] [--annotates C2 --from-snapshot S2 …]] [--title T] [--summary S] [--annotator A] [--snapshot ID] [--container jsonl|parquet] [--repin] [--select FILE|- …] [--dry-run]
                                                                        an annotations collection (02 §2.10; amended 2026-10-09): no recipe, no encoder; each claim's
                                                                        target hashes read from C's snapshot S; writes the parts, the relations, the first snapshot
@@ -558,7 +572,9 @@ louise dev                                                             operator 
                                                                        refused (another set, unreadable, not a CPU run's); read-only; exit 1 on unproven or differs
                                                                        (added 2026-11-22; the deploy prints it)
   retire-superseded <collection> [--yes]                               a unit held under two ids keeps the one it has now; the other rows are retired from every index
-                                                                       and tombstoned (app/hold/identity.py; one unit, one document, 2026-11-21); a dry run without
+                                                                       and kept DEGRADED (in_scope 3, the reason in the manifest's `degraded` table; never an error),
+                                                                       and rows an earlier platform tombstoned as errors made degraded (app/hold/identity.py; one
+                                                                       unit, one document, 2026-11-21; degraded 2026-11-29); a dry run without
                                                                        --yes; with it, the collection's write lock (exit 2 when held)
   rederive <collection> [--yes] [--again] [--verify [--every N] [--limit N]] [--ids FILE [--retry-errors] [--first]] [--release [--ids FILE]]
                                                                        every document's derived marks reset, so the worker parses each again at the collection's parser
@@ -2908,7 +2924,7 @@ collection is another name.
 │   ├── pubmed.toml
 │   └── pubmed/
 │       ├── shard/           the copy, the SHARD (`drag/` until 2026-10-11): exactly the tree of 02 §2.6 — what `share` serves, and nothing else; the bytes may live on other storage, mounted here
-│       ├── state/           manifest.sqlite (with the origin's flagged issues, 06 §6.1), cursor, ack.json, attestations/, bundles/, lock — this peer's alone; frozen/: while the collection is frozen, the newer snapshot its alignment is read against, never in the copy (04 §4.3, added 2026-11-07)
+│       ├── state/           manifest.sqlite (with the origin's flagged issues, 06 §6.1, and its `degraded` rows: a document kept and held out of every stage, `documents.in_scope` 3 — 1 in scope, 0 scoped out, 2 held by rederive — never an error, amended 2026-11-29), cursor, ack.json, attestations/, bundles/, lock — this peer's alone; frozen/: while the collection is frozen, the newer snapshot its alignment is read against, never in the copy (04 §4.3, added 2026-11-07)
 │       ├── index/           the text index of the parts held, and the facet values (05 §5.7); a sister reading her sister's text index keeps only her catalogue and facets here (state/text-index.json names `<sister>/index`)
 │       ├── lance/           the vector table search reads; while it is built, a link into the build area (`LOUISE_BUILD_DIR`, below); with a Lance root, a link into it (`LOUISE_LANCE_ROOT`, below)
 │       └── origin/          the origin files the records are parsed from — 06 §6.2's corpus directory, kept for records-vs-origin; the bytes may live on other storage, mounted here

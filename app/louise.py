@@ -280,29 +280,71 @@ def _space_of_served_model(root, encoder: str, api: str, model: str):
 
 
 def cmd_create_step(a) -> int:
-    """`hold collection create step --recipe codex.json`: a STEP-SISTER's Codex
-    (STEP_VERSION; 02 §2.7 as amended, docs/notes/derived-reading-amendment.md),
-    given whole as JSON, read and validated by the one Codex reader, and its ids
-    printed. Stage (b) of the build: NOTHING IS CREATED YET. Her records are
-    written by the read run (stage (c), not built), so no collection, manifest or
-    snapshot is made here, and the command says so."""
-    if not a.recipe:
-        raise CodexError("create step takes --recipe: her whole Codex as JSON (09 §9.3, version "
-                         f"{cx.STEP_VERSION}, with `step_of`)")
-    spec = _json(a.recipe)
-    spec.setdefault("kind", cx.CODEX_KIND)
-    spec.setdefault("version", cx.STEP_VERSION)
-    if spec.get("version") != cx.STEP_VERSION:
-        raise CodexError(f"a step-sister's Codex is version {cx.STEP_VERSION}; this one says "
-                         f"{spec.get('version')!r}")
-    codex = cx.from_dict(spec)
-    cx.validate(codex)
-    print(f"collection_id {codex.collection_id}")
-    print(f"space_id      {codex.space_id}")
-    print(f"step_of       {codex.step_of['collection_id']} @ {codex.step_of['snapshot']}")
-    print("not created: a step-sister's records come from the read run, which is stage (c) "
-          "and not built yet; her Codex is valid")
+    """`hold collection create step --of <source> --name <name>`: a STEP-SISTER
+    (02 §2.7, 09 §9.3 version 13), every field but her name determined by the
+    node (RULE 2; app/hold/step_create.py): her source's latest snapshot and
+    space, the describer `[models] image_to_text` names and the run its load
+    stated, its model file as served, the platform's default method and read
+    set. Her space is her source's, so its calibration member is the source's
+    bytes, copied (RULE 1). Prints her collection_id."""
+    from app import collections as collections_mod, config
+    from app.hold import step_create
+    if a.recipe:
+        raise CodexError("create step takes no --recipe: her Codex is determined by the node "
+                         "from --of (her source) and the describer the configuration names")
+    missing = [f for f, v in (("--of", getattr(a, "step_of", None)), ("--name", a.name)) if not v]
+    if missing:
+        raise CodexError(f"create step takes {' and '.join(missing)}: the collection she reads, "
+                         f"and her local name")
+    model = config.image_to_text_model()
+    if not model:
+        raise CodexError("no describer is configured: platform.toml [models] image_to_text names "
+                         "the model that says what a picture shows (the System page sets it)")
+    if not config.VEGA_URL:
+        raise CodexError("VEGA_URL is unset: the describer's run is read from VeGa, and without "
+                         "it nothing pins what wrote her records")
+    server = config.CHAT_URL.removesuffix("/v1")
+    root = a.root or _default_root()
+    codex = step_create.build(Path(root), a.step_of, server=server, model=model,
+                              vega_url=config.VEGA_URL)
+    created = col.create(root, codex, name=a.name)
+    for member, src in col.complete_members(root, created):
+        print(f"member: {member} — from {src}", file=sys.stderr)
+    # her encoder is her source's: the same space, the same [encoder]
+    source = collections_mod.by_name(a.step_of)
+    emb = collections_mod.recipe_for(source) if source is not None else None
+    held = _write_held_file(root, created, emb.url if emb else None, None,
+                            api=emb.api if emb else "openai",
+                            embed_model=emb.model if emb else None,
+                            query_model=getattr(emb, "query_model", None) if emb else None)
+    print(f"held: {held}", file=sys.stderr)
+    print(created.collection_id)
     return 0
+
+
+def cmd_collection_read(a) -> int:
+    """`hold collection read <name> [--gate]` (app/hold/read_run.py): exit 0
+    when the gate passed or the pass ended with nothing deferred; 3 when the
+    gate failed or a batch deferred (said why)."""
+    from app import collections as collections_mod, config
+    from app.hold import read_run
+    model = config.image_to_text_model()
+    if not model or not config.VEGA_URL:
+        raise CodexError("the describer is named by platform.toml [models] image_to_text, and its "
+                         "load read from VeGa (VEGA_URL): both are needed")
+    root = Path(a.root or _default_root())
+    server = config.CHAT_URL.removesuffix("/v1")
+    if a.gate:
+        body = read_run.gate(root, a.name, server=server, model=model, vega_url=config.VEGA_URL)
+        _print({k: body[k] for k in ("passed", "readings", "figures", "slots", "run_id", "mismatches")})
+        return 0 if body["passed"] else 3
+    c = collections_mod.by_name(a.name)
+    if c is None:
+        raise CodexError(f"no collection named {a.name} is held here")
+    out = read_run.read(root, a.name, corpus_root=Path(c.corpus_dir), server=server, model=model,
+                        vega_url=config.VEGA_URL, batch=a.batch, limit=a.limit)
+    _print(out)
+    return 3 if out["deferred"] else 0
 
 
 def cmd_create_annotations(a) -> int:
@@ -5501,6 +5543,11 @@ def cmd_show(a) -> int:
     # "woke 2 annotations (snapshot 2026-11)"; as an annotations collection,
     # "woken by wikipedia 2026-11 — running, started 03:12"
     out["cascade"] = _cascade_state(a.root, name, codex)
+    # a step-sister's method run (app/hold/read_run.py; 2026-11-29): the last
+    # read gate, and each figure recorded as a fault, named
+    if cx.is_step(codex):
+        from app.hold import read_run
+        out["read"] = read_run.status(Path(a.root or _default_root()), name)
     # the historical reader (app/reading.py; RULE 2): its tables, or that none
     # is synced and what supplies them — for a collection whose plugin dates
     # its records (gutenberg), absent otherwise
@@ -8735,6 +8782,10 @@ def build_parser() -> argparse.ArgumentParser:
                         "FIRST run the collection's records are built from, written into "
                         "origin.spec.files with delta.mode dated-dumps (09 §9.17) where the recipe "
                         "names none; a re-creation <name>.next takes the run <name> holds")
+    # `create step` (02 §2.7, version 13): a step-sister over a held collection
+    p.add_argument("--of", default=None, dest="step_of", metavar="COLLECTION",
+                   help="create step: the held collection her method reads (its latest snapshot); "
+                        "everything else is the node's (RULE 2)")
     # `create annotations` (02 §2.10): claims about another collection's records
     p.add_argument("--annotates", default=None, metavar="COLLECTION", action="append",
                    help="create annotations: the collection the claims are about (id, prefix or name); "
@@ -8770,6 +8821,16 @@ def build_parser() -> argparse.ArgumentParser:
                    help="create annotations: check the claims against the target snapshot and print the "
                         "counts; write nothing")
     p.set_defaults(fn=cmd_create)
+
+    p = verbs.add_parser("read", help="a step-sister: run her read gate (--gate), or read her source's "
+                                       "figures with the describer her Codex names (03 §3.2)")
+    root_arg(p); p.add_argument("name", help="the step-sister's local name")
+    p.add_argument("--gate", action="store_true",
+                   help="run the read gate over the read set and record its verdict; nothing is written "
+                        "to her corpus")
+    p.add_argument("--batch", type=int, default=16, help="figures per batch (each checked before and after)")
+    p.add_argument("--limit", type=int, default=None, help="read at most this many figures in this pass")
+    p.set_defaults(fn=cmd_collection_read)
 
     p = verbs.add_parser("derive", help="a sister: her sister's corpus, with a new space, layers, "
                                          "schedule or work")
@@ -9696,8 +9757,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="an earlier eurlex corpus: its units the dump did not give, linked in")
     p.set_defaults(fn=cmd_dev_eurlex_dump)
     p = dverbs.add_parser("retire-superseded", help="a unit held under two ids keeps the one it has now; "
-                                                    "the others leave every index, tombstoned (one unit, "
-                                                    "one document); writes only with --yes")
+                                                    "the others leave every index, kept and DEGRADED (one "
+                                                    "unit, one document; never an error), and the rows an "
+                                                    "earlier platform tombstoned as errors made degraded; "
+                                                    "writes only with --yes")
     root_arg(p)
     p.add_argument("collection")
     p.add_argument("--yes", action="store_true")

@@ -311,7 +311,7 @@ number written as a decimal string is marked *decimal*.
 | `profile` | object or null | yes | plugin-defined descriptor, opaque and hashed (an ELI profile: `{eli: {jurisdiction, work_pattern, …}}`). One key the platform reads (*amended 2026-10-12*): `validity: {kind: "versions-per-work", from: "<record field>", work: "<record field>"}` declares a VERSIONED collection — every version of a Work is a record, `from` names the field holding the start of its validity (`extra.vigenza_from`), `work` the field naming the Work (`extra.eli_work`); a search then answers a date by validity and shows one version per Work by default (05 §5.1, 07 §7.3). The end of a version's validity is derived by the peer and is in no record |
 | `annotates` | object (version 7) · list (version 9) | annotations Codex only | `{collection_id: id, from_snapshot: snapshot id}` — the TARGET collection an annotations collection makes claims about, and the target snapshot the claims were checked against and hold from. *Amended 2026-11-18* (version 12): a target may carry `select` `{id: string, version: integer ≥ 1, sha256: <64 hex>}`, the rule choosing which of the target's records the claims are about — its name, its version and the sha256 of its bytes exactly as written (for wiki-gutenberg, docs/notes/wiki-gutenberg-selection.toml). A SELECTION, not a pruning: every record of the target stays, and the claims are made about the selected ones (invariant 11: a rule is written in the Codex before it applies). ABSENT, never null, on a target taken whole; an unknown key below version 12; inside `collection_id`, so another rule names another collection. Where the rule's bytes travel with the SHARD is open (to be built before the first publication) (02 §2.10; *amended 2026-10-09*). At version 9 (*amended 2026-10-20*) a LIST of such objects in a fixed order, one per target — wiki-gutenberg annotates gutenberg (the text) and wikidata (the entities); a claim's end names its target by the uid's plugin prefix, so no index is carried in the claim. Required and non-null at version 7; ABSENT, never null, below it — like an engine's `options`, so that every Codex already written keeps its bytes. An annotations Codex is also fixed in the rest: `plugin` `"annotations"`; `origin.spec` `{source_id: "annotations", nonce: <32 hex digits>}`, `unit` `"file"`, `cutoff_rule` `"record-date"`; `record_line` 1; `modality` `"text"`; `erasure` `append-only` or `retractable`; `privacy` `public` or `restricted`; `publication` and `embedding` `"open"`; `facets` `[]`; `credits` exactly one `corpus` entry, the annotator; every lineage field, `derivation`, `certifier`, `content` and `profile` null; and `validation.checks` drawn from `roots`, `records`, `license`, `signature`. Anything else is refused |
 | `step_of` | object | step-sister Codex only (version 13) | *amended 2026-11-29* (02 §2.7): `{collection_id, snapshot, method}` — the SOURCE collection, the source snapshot read, and the method that processes its records; ABSENT, never null, on every other Codex. Inside `collection_id`; NOT inside `space_id`, which is computed as any text space's (the method is upstream of the space) |
-| `step_of.method` | object | with `step_of` | `{kind: "model", mode: "describe", model: {weights: "sha256:…", projector: "sha256:…", precision, label}, engine, prompt: {sha256, text}, decoding: {temperature: 0, seed, max_tokens, top_k: 1}, input: {max_side, format, resizer}, set, config: "sha256:…"}`. `mode` is a closed enum (`"ocr"` joins only with its own amendment, docs/notes/ocr-in-rage.md). `precision` is stated, never defaulted (`"F16"`, …). `engine` is an engine block as `space.encoder.engine` (below), with the server's slots: the ONE engine that writes her records, its vendor's reproducibility mode in the model's env (invariant 12); nobody re-runs it, an optional re-read being qualitative (03 §3.2). `prompt.text` is byte-exact and `prompt.sha256` its hash. Decoding other than greedy is refused at create. `input` is the figure's deterministic resize, fixed byte for byte (*amended 2026-11-29*, review): the figure is decoded, its EXIF orientation applied, an alpha channel composited over white, then converted to 8-bit RGB (no colour profile applied); if its longer side L exceeds `max_side`, it is scaled so that side is `max_side` and the other S is `max(1, round(S × max_side / L))` (round half to even), with the resampler `resizer` names (`"pillow-<version>/lanczos"`: Pillow's `Image.resize` with `Resampling.LANCZOS` at that exact version, the one the platform image pins); it is never enlarged. The engine receives those pixels encoded as `format` (`"png"`). `extra.consistency.input_sha256` (§9.5) is SHA-256 over the PIXELS, not the encoded file: the RGB8 buffer, rows top to bottom, three bytes per pixel, the width and height being fixed by the rule above — so an encoder's version cannot move it, and a peer holding the figure and the resizer reproduces it. `set` is the read set's id: `describe/<set>.jsonl` in the platform image, its figures' sha256 listed (03 §3.2 `read-gate`). `config` is the sha256 of the describer's model file as the node serves it (its YAML: weights, projector, precision, engine options, seed, temperature 0, `parallel:1`, the prompt cache off) — Louise's own configuration names the model (operator, 2026-11-29, option B) |
+| `step_of.method` | object | with `step_of` | `{kind: "model", mode: "describe", model: {weights: "sha256:…", precision, label}, engine, prompt: {sha256, text}, decoding: {temperature: 0, seed, max_tokens, top_k: 1}, input: {max_side, format, resizer}, thumbnail: {max_side, format, resizer}, set, config: "sha256:…"}`. `mode` is a closed enum (`"ocr"` joins only with its own amendment, docs/notes/ocr-in-rage.md). `model.weights` is the LOAD's weights digest as the run the read gate passed states it — `H` over the canonical `{"${WEIGHTS}": …, "${WEIGHTS:MMProj}": …}` (below, `weights`; the same definition as `space.encoder.weights` for a loaded encoder), so the projector is covered by construction and has no key of its own; read from the run, never typed (*amended 2026-11-29*, review: Architecture's "A"). `config` stays beside it: the config pins which files the load names, the load digest pins their bytes. `precision` is stated, never defaulted (`"F16"`, …). `engine` is an engine block as `space.encoder.engine` (below), with the server's slots: the ONE engine that writes her records, its vendor's reproducibility mode in the model's env (invariant 12); nobody re-runs it, an optional re-read being qualitative (03 §3.2). `prompt.text` is byte-exact and `prompt.sha256` its hash. Decoding other than greedy is refused at create. `input` is the figure's deterministic resize, fixed byte for byte (*amended 2026-11-29*, review): the figure is decoded, its EXIF orientation applied, an alpha channel composited over white, then converted to 8-bit RGB (no colour profile applied); if its longer side L exceeds `max_side`, it is scaled so that side is `max_side` and the other S is `max(1, round(S × max_side / L))` (round half to even), with the resampler `resizer` names (`"pillow-<version>/lanczos"`: Pillow's `Image.resize` with `Resampling.LANCZOS` at that exact version, the one the platform image pins); it is never enlarged. The engine receives those pixels encoded as `format` (`"png"`). `extra.consistency.input_sha256` (§9.5) is SHA-256 over the PIXELS, not the encoded file: the RGB8 buffer, rows top to bottom, three bytes per pixel, the width and height being fixed by the rule above — so an encoder's version cannot move it, and a peer holding the figure and the resizer reproduces it. `thumbnail` is `{max_side, format, resizer}`, the SAME rule as `input` with its own side: her plate, where her source holds no small image of the figure (§9.5, *amended 2026-11-29*, the operator: "Add the thumbnail images to met-described"); its side is inside `collection_id`. `set` is the read set's id: `describe/<set>.jsonl` in the platform image, its figures' sha256 listed (03 §3.2 `read-gate`). `config` is the sha256 of the describer's model file as the node serves it (its YAML: weights, projector, precision, engine options, seed, temperature 0, `parallel:1`, the prompt cache off) — Louise's own configuration names the model (operator, 2026-11-29, option B) |
 
 The relations are exclusive in this way: a daughter has `continues` and
 `continues_through`; a sister has `derived_from` and, when it was made with
@@ -851,7 +851,8 @@ fetchable before an acknowledgement (04 §4.4).
 | `origin_hash` | BLAKE2b-128 | yes | BLAKE2b-128 of this document's own origin bytes, the ones `origin` locates — one record, one hash, whatever the origin ships them in (02 §2.3); a record without one is refused at build |
 
 **A step-sister's record** (*amended 2026-11-29*, 02 §2.7). A §9.5 record
-line at `record_line` 1, one per figure read:
+line at `record_line` 2, one per figure read (*amended the same day*, the
+operator: "Add the thumbnail images to met-described"):
 
 - `native_id` is a FUNCTION of the record's identity, never a counter: the
   first 63 bits of BLAKE2b-64(source uid ‖ figure sha256), as a decimal
@@ -877,6 +878,15 @@ line at `record_line` 1, one per figure read:
   consistency, not provenance: the provenance is the publisher's signature,
   since VeGa issues no receipt for a generative answer). A record names no
   run: its method is the Codex's (`step_of.method.config`).
+  `consistency` also holds `thumbnail_sha256`: the sha256 of her plate's
+  PIXELS (RGB8, as `input_sha256`), null where she makes none.
+- `figures` holds her PLATE where her source holds no small image of the
+  figure read (a plugin says which, `previewed`: the Met's
+  `primaryImageSmall` for the primary image): ONE figure, the thumbnail made
+  from the figure by `step_of.method.thumbnail`'s rule in the same read as
+  the description, as PNG, named by the PNG's sha256 like any plate; `[]`
+  where the source's own small image is the preview. A figure that is a
+  smaller size of another of the same record (`renditions`) is not read.
 - **A refusal is a result.** A figure the method refused or answered empty
   is a record with `sections` `[]` and `extra.unread` `"refused"` or
   `"empty"`, its output's sha256 in `extra.consistency`; it is not retried
@@ -2072,6 +2082,7 @@ this node's VeGa, by this node's writer.
 |---|---|
 | `GET /vega/receipts?ids=<id>,<id>,…` | `200 {"receipts": [<receipt>, …]}` — one per id VeGa holds; an id it does not hold is simply absent. 1 to 1,024 ids, comma-separated; any other request, or an id of another form, is `400` |
 | `GET /vega/runs/<run_id>` | `200` the run object above, `{"driver", "engine", "weights"}`; `404` for a run VeGa was never told |
+| `GET /vega/loads?model=<name>` | `200 {"model", "run_id", "pid", "since"}`, the model's load in force (*the loads*, below); `404` when no load of it was told in the last 15 s; `400` without a name |
 
 VeGa keeps a receipt a bounded time — ten minutes, at most 100,000 —
 since it is read seconds after its answer; one gone when Louise asks is
@@ -2094,6 +2105,46 @@ acknowledged once, before the batch's vector goes back (*amended
 one line each. The answer is
 `{"ok": true}` or `{"ok": false, "code": "unknown-run" · "conflict" ·
 "invalid", "error": "<why>"}`. A line is at most 1 MiB.
+
+*The loads* (*amended 2026-11-29*, architecture, docs/notes/vega.md: what
+answers a model NOW, so that a record built from a model's answers names
+the engine that gave them). A Codex or a step's method names a model by
+its configuration, which an engine swap leaves unchanged: batches written
+after it would carry the old engine while another wrote them, every check
+passing. So the wrapper tells VeGa each load in force:
+
+```
+{"kind": "load", "model": "<name>", "run_id": "sha256:…", "pid": <n>, "since": <ms>}
+```
+
+- `model` is the model's NAME, its configuration's `name:`: unique on the
+  node, and the name requests are routed by. LocalAI's server gives it to
+  every backend it starts, in `LOCALAI_MODEL_NAME`, after the model's own
+  environment, so that no model's file names it otherwise. It is not the
+  model's file: two models with other options can share one `.gguf`.
+- `run_id` is the run the load was stated under; it must be a run VeGa was
+  told (`unknown-run` otherwise).
+- `pid` is the backend's process; `since` is when the load was stated, in
+  milliseconds since the epoch, by the wrapper's clock.
+
+It is told before the load answers, where VeGa is reachable, so a request that
+woke the model finds its load at once. It is told again every 5 seconds while
+the load is in force, idle or parked alike: a park leaves the process and its
+run.
+A load in force asked again, one the backend answers "already loaded" (a
+parked model coming back), is the same load: the same `since`. A load whose
+run cannot be stated tells nothing. A backend not given its name tells
+nothing either.
+
+VeGa serves a load ONLY WHILE FRESH: told within the last 15 seconds. So a
+wrapper gone, or one that cannot reach VeGa, leaves no load standing, and a
+restarted VeGa knows every load again within 5 seconds. It holds loads in
+memory only.
+
+A reader that finds the same `run_id` before and after a batch knows the batch
+ran under that run. A `404` at either read is a deferral. A `run_id` that
+differs means a load came between the two reads, and the batch is not that
+run's.
 
 *Reading the answer.* A base64 vector is its float32 bytes, a whole
 number of four-byte components, as they are. A vector the runner writes

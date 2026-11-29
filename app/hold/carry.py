@@ -1771,7 +1771,8 @@ def rederive_listed(root, name: str, lines: list[str], *, apply: bool = False, s
             # slice): a LISTED document's error cleared, so the reader the
             # review corrected reads its unit again (C9: units refused for
             # another act's wrapper were the act's own). A tombstone — a row
-            # discovery or retire-superseded retired — keeps its error
+            # discovery or retire-superseded retired — keeps its error (a
+            # manifest not yet migrated; a migrated one is degraded, error NULL)
             marks += (", error=CASE WHEN error LIKE 'superseded%' THEN error ELSE NULL END, "
                       "retries=CASE WHEN error LIKE 'superseded%' THEN retries ELSE 0 END")
         out = {"collection": name, "listed": len(wanted), "documents": len(hit), "unmatched": unmatched,

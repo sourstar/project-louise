@@ -18,7 +18,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.vega.store import RunStore
-from app.vega.service import Intake, Keeps, Passes, ReceiptStore, Runs
+from app.vega.service import Intake, Keeps, Loads, Passes, ReceiptStore, Runs
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "tests" / "fixtures" / "vega"
@@ -39,9 +39,9 @@ class IntakeThread:
     """VeGa's intake on an event loop of its own, as louise-vega runs it."""
 
     def __init__(self, path: Path, receipts: ReceiptStore, runs: Runs, passes=None,
-                 keeps=None) -> None:
+                 keeps=None, loads=None) -> None:
         self.intake = Intake(path, receipts, runs, log=lambda _m: None, passes=passes,
-                             keeps=keeps)
+                             keeps=keeps, loads=loads)
         self.loop = asyncio.new_event_loop()
         self.thread = threading.Thread(target=self.loop.run_forever, daemon=True)
 
@@ -61,10 +61,10 @@ def vega(tmp_path):
     """A receipts service: its stores, its intake on `tmp_path/r.sock`."""
     receipts = ReceiptStore()
     runs = Runs(RunStore(tmp_path / "vega-runs.sqlite"))
-    passes, keeps = Passes(), Keeps()
-    intake = IntakeThread(tmp_path / "r.sock", receipts, runs, passes, keeps).start()
+    passes, keeps, loads = Passes(), Keeps(), Loads()
+    intake = IntakeThread(tmp_path / "r.sock", receipts, runs, passes, keeps, loads).start()
     yield SimpleNamespace(receipts=receipts, runs=runs, intake=intake, passes=passes,
-                          keeps=keeps, socket=tmp_path / "r.sock")
+                          keeps=keeps, loads=loads, socket=tmp_path / "r.sock")
     intake.stop()
 
 

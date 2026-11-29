@@ -137,6 +137,13 @@ CASES: tuple[Case, ...] = (
          ("resolve", "check", "make", "carry", "cpu-reference", "gate"),
          "louise hold collection new normattiva --name normattiva-nemo --sister-of normattiva "
          "--space-from legi --cpu-model vega-nemotron-3-embed-1b-cpu", built=True, phase=4),
+    # built 2026-11-29 (stage (c) of the step-sister, 02 §2.7): her source's
+    # space copied as E's is (its reference carried, never re-embedded), her
+    # method determined by the node; the READ GATE (03 §3.2) follows `make`,
+    # before any record is written (`hold collection read <name> --gate`)
+    Case("K", "A step-sister", "a method's output over a held collection's records (02 §2.7)",
+         ("the source collection", "name"), _COPY,
+         "louise hold collection create step --of met --name met-described", built=True, phase=3),
 )
 
 

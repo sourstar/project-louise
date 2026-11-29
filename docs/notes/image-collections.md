@@ -302,3 +302,27 @@ ALLOWED TO DROP ANY INFORMATION PROVIDED BY THE SOURCE". `metadataDate`,
 `primaryImageSmall`, `objectURL` / `linkResource` and `GalleryNumber` are kept,
 as every key the API states is (app/plugins/met/source.py). The question
 should not have been asked: invariant 11 already decides it.
+
+## 17. Every file taken, the small image too (operator, 2026-11-29)
+
+"We get all the source provides, it is NOT a matter of choice; we can only
+choose the form that suits us better when there are equivalent
+alternatives, that all." The fetch takes EVERY image file the object JSON
+names: `primaryImage`, `additionalImages` and `primaryImageSmall`, the Met's
+~600 px rendition of the primary image (~262k files, ~21 GB; ~0.86 TB in
+all). The decision of 11-28 to leave the small one out was against the
+rule: a smaller size is not an equivalent form, it is more of what the
+source gives.
+
+- It is a figure of the object, LAST (the primary, the additional ones,
+  then the small one), so the originals keep their positions; on disk
+  `2-<name>`, since it shares its original's name (acquire/met.py
+  `IMAGE_KEYS`, `image_name`).
+- The plugin says which figure is a smaller size of another
+  (`renditions`), so the step-sister's describer reads each picture once,
+  whole (app/hold/read_run.py `source_figures`).
+- Ask (stage (e)) shows the Met's own small image as the preview where it
+  exists, with a download link to the held full image.
+- The unit's signature became the SUM of its files' mtimes: the latest
+  alone missed an older image touched beside a newer one (found by the
+  origin-coverage test when the small files joined).

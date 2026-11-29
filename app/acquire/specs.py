@@ -770,9 +770,13 @@ MET_SPEC = AcquisitionSpec(
     },
     profile_labels={
         "demo": "the Open Access CSV and the objects numbered below 1,000, with their images",
-        "full": "every object the Met's API lists, with its images (~0.84 TB, counted 2026-11-28)",
+        "full": "every object the Met's API lists, with every image it names, the small ones too "
+                "(~0.86 TB: 0.84 TB of originals counted 2026-11-28, ~21 GB of primaryImageSmall)",
     },
-    estimated_bytes={"full": 843_000_000_000},
+    # 843 GB of originals (counted 2026-11-28) + the small renditions: 79,416 B
+    # on average over the read set's 16 (their bytes ARE primaryImageSmall),
+    # × ~261,810 objects with a primary image (52 % of 503,480) ≈ 20.8 GB
+    estimated_bytes={"full": 864_000_000_000},
     # CC0: the data (the CSV's LICENSE) and the public-domain images
     # (metmuseum.org's Open Access policy); each object's own
     # `isPublicDomain` and `rightsAndReproduction` are kept in its record

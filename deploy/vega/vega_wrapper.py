@@ -16,6 +16,12 @@ as its child, and proxies gRPC to it. Two methods are intercepted:
   within RECEIPT_TIMEOUT_S fails the call UNAVAILABLE: never a vector without
   its receipt.
 
+AND EVERY LOAD IN FORCE IS TOLD to VeGa (docs/09 §9.12, the loads, amended
+2026-11-29): {model, run_id, pid, since}, the model being its NAME as LocalAI's
+server gives it (MODEL_NAME_ENV), at the load and every LOAD_EVERY_S while it
+is in force, so that `GET /vega/loads?model=<name>` names what answers that
+model now - a batch that finds the same load before and after ran under it.
+
 EVERY OTHER METHOD IS FORWARDED AS OPAQUE BYTES, as a bidirectional stream —
 on the wire every gRPC call is one, whatever the proto calls it — so a LocalAI
 release that adds methods passes through unchanged. A release that adds LOAD
@@ -199,6 +205,19 @@ CREATED_TRAILER = "llama-context-created-us"
 #: run's stated options: a run says whether its contexts were checked.
 CANARY_TRAILER = "llama-context-canary"
 KEEPS_EVERY_S = 60.0
+
+#: The variable LocalAI's server gives every backend its model's NAME in (staged
+#: server patch 0043, pkg/model/model_name_env.go): the configuration's `name:`,
+#: unique on the node, which `GET /vega/loads?model=` is keyed by. Not the
+#: model's FILE (ModelOptions.Model): two models with other options share one
+#: .gguf (a chat model and a describer). A server that gives none: no load told.
+MODEL_NAME_ENV = "LOCALAI_MODEL_NAME"
+
+#: How often the load in force is told again (app/vega/service.py LOAD_EVERY_S,
+#: a test holds the two equal): VeGa serves a load only while told within
+#: LOAD_FRESH_S, three times this, so a wrapper gone or cut off leaves none
+#: standing, and a restarted service knows the load again within this.
+LOAD_EVERY_S = 5.0
 GAP_BOUNDS = tuple(2 ** k for k in range(17))        # under 1 ms … under 65,536 ms
 GAP_BUCKETS = tuple(str(b) for b in GAP_BOUNDS) + ("more",)
 #: As LocalAI's own Python backends.
@@ -1438,6 +1457,12 @@ class ReceiptClient:
         with self._lock:
             self._send(msg, run_id, run)
 
+    def publish_load(self, msg: Mapping[str, Any], run_id: str, run: Mapping[str, Any]) -> None:
+        """The load in force (`Gate._loads_tell`), its run told first where the
+        service does not know it, as for a receipt."""
+        with self._lock:
+            self._send(msg, run_id, run)
+
     def publish_keeps(self, msg: Mapping[str, Any], run_id: str, run: Mapping[str, Any]) -> None:
         """A load's count of calls against its keep (`KeepCount.message`), as
         `publish_passes`."""
@@ -1544,6 +1569,11 @@ class Loaded:
     #: the backend embeds `EmbeddingTokens` as the text they are the tokens of,
     #: checked at load (`Gate._probe`): a cut is then sent as its tokens
     token_ids: bool = False
+    #: the model's NAME as LocalAI's server gave it (MODEL_NAME_ENV) and when
+    #: the load was stated, ms since the epoch: the load VeGa is told
+    #: (`Gate._loads_tell`)
+    model: str = ""
+    since_ms: int = 0
 
 
 class PassCount:
@@ -1670,7 +1700,8 @@ class Gate:
                  procfs: ProcFS | None = None, proc_root: Path = Path("/proc"),
                  sys_root: Path = Path("/sys"), dpkg_status: Path = Path("/var/lib/dpkg/status"),
                  files: FileDigests | None = None, amd_smi: dxg.AmdSmi | None = None,
-                 nvidia_smi: nvidia.NvidiaSmi | None = None) -> None:
+                 nvidia_smi: nvidia.NvidiaSmi | None = None,
+                 load_every_s: float = LOAD_EVERY_S) -> None:
         self.cfg, self.backend, self.child, self.receipts, self.pb = cfg, backend, child, receipts, pb
         self.environ = os.environ if environ is None else environ
         self.files = files if files is not None else FileDigests(
@@ -1699,6 +1730,13 @@ class Gate:
         self._keeps_lock = threading.Lock()           # one count told at a time, in order
         self._keeps_thread: threading.Thread | None = None
         self._keeps_off = False
+        # the load in force, told to VeGa (`LOAD_EVERY_S`)
+        self.load_every_s = load_every_s
+        self._loads_wake = threading.Event()
+        self._loads_thread: threading.Thread | None = None
+        self._loads_off = False
+        self._loads_unreached = False
+        self._loads_unnamed = False
 
     def _refuse_load(self, why: BaseException) -> bytes:
         log(f"{self.backend.name}: no run can be stated: {why}")
@@ -1927,7 +1965,8 @@ class Gate:
             specials, token_ids = (self._probe(call, on_demand=on_demand)
                                    if self.cfg.cuts == TOKENIZER and embedder else (None, False))
             self.loaded = Loaded(run_id, run, declares_pairs(canon.options.get("Options")),
-                                 self.child.pid, context_size, specials, token_ids)
+                                 self.child.pid, context_size, specials, token_ids,
+                                 self.environ.get(MODEL_NAME_ENV, ""), int(time.time() * 1000))
             self._load_canon = canon                 # what a repeated LoadModel is compared with
             ubatch = load_ubatch(canon, nbatch) if embedder else 0
             self.passes = PassCount(run_id, run, ubatch) if ubatch else None
@@ -1948,12 +1987,76 @@ class Gate:
                 # tree rides behind the run, so it waits for the next load too
                 log(f"{self.backend.name}: the run is not published yet: {e}")
             else:
+                # THE LOAD IN FORCE, TOLD BEFORE THE LOAD ANSWERS: a caller that
+                # loaded the model (a request that woke it) finds it told at once
+                self._loads_tell()
                 # IN THE BACKGROUND, after the answer (2026-10-21): the list is
                 # informational — the run stands on its own — and a load that
                 # waited for it waited 30 s whenever the service dropped it
                 threading.Thread(target=self._tell_tree, args=(hashed["tree"], hashed["manifest"]),
                                  name="vega-tree-publish", daemon=True).start()
+            self._loads_start()                      # then every LOAD_EVERY_S
             return answer
+
+    # ---- the load in force (`LOAD_EVERY_S`) ------------------------------------------
+
+    def _loads_start(self) -> None:
+        if self._loads_off:
+            return
+        if self._loads_thread is None:
+            self._loads_thread = threading.Thread(target=self._loads_loop, name="vega-loads",
+                                                  daemon=True)
+            self._loads_thread.start()
+        self._loads_wake.set()
+
+    def _loads_tell(self) -> None:
+        """The load in force told, whole, every time: VeGa serves it only while
+        told within LOAD_FRESH_S. No load stated (none yet, or a new one being
+        stated) tells nothing, and the last one VeGa had goes stale."""
+        state = self.loaded
+        if state is None:
+            return
+        if not state.model:
+            if not self._loads_unnamed:              # said once: the server is one before 0043
+                log(f"{self.backend.name}: LocalAI gave this backend no model name "
+                    f"({MODEL_NAME_ENV}): no load in force is told, and VeGa names none")
+                self._loads_unnamed = True
+            return
+        msg = {"kind": "load", "model": state.model, "run_id": state.run_id, "pid": state.pid,
+               "since": state.since_ms}
+        try:
+            self.receipts.publish_load(msg, state.run_id, state.run)
+        except ReceiptRefused as e:
+            if "kind is run, receipt" in str(e):  # a service before the loads
+                log(f"{self.backend.name}: the receipts service does not take the load in force "
+                    f"(an older one): not sent again ({e})")
+                self._loads_off = True
+                return
+            log(f"{self.backend.name}: the load in force was refused: {e}")
+        except Unavailable as e:
+            if not self._loads_unreached:            # said once an outage, not every tick
+                log(f"{self.backend.name}: the load in force could not be told: {e}; VeGa "
+                    f"serves none for {state.model} until it is")
+                self._loads_unreached = True
+        else:
+            self._loads_unreached = False
+
+    def stop_telling(self) -> None:
+        """No load told after this (the wrapper is stopping): VeGa lets it go
+        stale, as for a wrapper gone."""
+        self._loads_off = True
+        self._loads_wake.set()
+        if self._loads_thread is not None:
+            # bounded, inside the stop's grace: a tell in progress is cut by the client's close
+            self._loads_thread.join(0.5)
+
+    def _loads_loop(self) -> None:
+        while not self._loads_off:
+            self._loads_tell()
+            self._loads_wake.wait(self.load_every_s)
+            self._loads_wake.clear()
+            if self._loads_off:
+                return
 
     # ---- the input lengths, against the ubatch (`PASSES_EVERY_S`) ----------------
 
@@ -2511,6 +2614,7 @@ class Running:
         is not given again to the backend."""
         end = time.monotonic() + grace
         self.server.stop(grace).wait()
+        self.gate.stop_telling()                     # before the client closes: no load told after it
         self.channel.close()
         self.gate.receipts.close()
         self.child.stop(max(0.0, end - time.monotonic()), own_exit_s)

@@ -80,9 +80,11 @@ def test_figures_in_the_jsons_order_named_by_sha256():
     doc = _parse(436535)
     obj = json.loads((CORPUS / "objects/0436/436535/object.json").read_bytes())
     names = [n for _u, n in acquire_met.image_names(obj)]
-    assert len(names) == 1 + len(obj["additionalImages"]) == 5
+    # every image the Met names: the primary, the additional ones, the small one LAST
+    assert len(names) == 1 + len(obj["additionalImages"]) + 1 == 6
+    assert names[-1] == "2-" + names[0] and "web-large" in acquire_met.image_urls(obj)[-1]
     assert [f.href for f in doc.figures] == names
-    assert [f.seq for f in doc.figures] == list(range(5))
+    assert [f.seq for f in doc.figures] == list(range(6))
     for f in doc.figures:
         data = (CORPUS / "objects/0436/436535" / f.href).read_bytes()
         assert f.sha256 == hashlib.sha256(data).hexdigest() and f.bytes == len(data)
@@ -207,7 +209,11 @@ class _Transport:
             oid = int(url.rsplit("/", 1)[1])
             data = (CORPUS / acquire_met.unit_path(oid)).read_bytes()
         else:
-            data = next(CORPUS.glob(f"objects/*/*/{Path(remote.remote).name}")).read_bytes()
+            # the small rendition shares its original's name; it lands as `2-<name>`
+            name = Path(remote.remote).name
+            if "/web-large/" in remote.remote:
+                name = f"2-{name}"
+            data = next(CORPUS.glob(f"objects/*/*/{name}")).read_bytes()
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(data)
         return len(data)
@@ -238,7 +244,9 @@ def test_a_stopped_unit_resumes_without_its_json_and_without_refetching(tmp_path
     t = _Transport()
     acquire_met.MetUnits(transport=t).fetch(ep, remote, dest)
     assert dest.is_file()
-    assert not any("DP251139" in c or "DP251138" in c for c in t.calls)   # landed before the stop
+    # landed before the stop: the two originals are not asked again
+    assert not any("original/DP251139" in c or "original/DP251138" in c for c in t.calls)
+    assert any("web-large/DP251139" in c for c in t.calls), "the small one, after the stop, is taken"
 
 
 def test_the_csv_is_fetched_from_the_lfs_host(tmp_path):
@@ -326,3 +334,42 @@ def test_a_revised_object_replaces_its_images_in_place(tmp_path):
     assert image.read_bytes() == (unit / image.name).read_bytes()      # fetched again, replaced
     assert sorted(p.name for p in dest.parent.iterdir()) == sorted(p.name for p in unit.iterdir())
     assert not any(p.name.endswith(".staged") for p in dest.parent.iterdir())
+
+
+def test_every_image_the_met_names_is_taken_and_the_small_one_is_a_rendition():
+    """The operator, 2026-11-29: "We get all the source provides, it is NOT a
+    matter of choice". primaryImageSmall is held as a figure; `renditions`
+    names it, so a describer reads the whole picture once."""
+    obj = json.loads((CORPUS / "objects/0436/436535/object.json").read_bytes())
+    urls = acquire_met.image_urls(obj)
+    for key in acquire_met.IMAGE_KEYS:
+        named = obj[key] if isinstance(obj[key], list) else [obj[key]]
+        assert all(u in urls for u in named if u), key
+    assert acquire_met.small_rendition_index(obj) == len(urls) - 1
+    record = {"extra": _parse(436535).extra}
+    assert SOURCE.renditions(record) == {len(urls) - 1}
+    assert SOURCE.renditions({"extra": _parse(1).extra}) == set(), "no image, no rendition"
+    same = dict(obj, primaryImageSmall=obj["primaryImage"])
+    assert acquire_met.small_rendition_index(same) is None, "named twice is one file, not a rendition"
+    alone = dict(obj, primaryImage="")
+    assert acquire_met.small_rendition_index(alone) is None, "with no full primary, the small one is read"
+
+
+def test_every_url_the_json_names_is_an_image_taken_or_a_link_kept():
+    """Every value of the object JSON that is a URL: an image file the fetch
+    takes, or a link to another site's page kept as a field (invariant 11)."""
+    obj = json.loads((CORPUS / "objects/0436/436535/object.json").read_bytes())
+    taken = set(acquire_met.image_urls(obj))
+
+    def urls(v):
+        if isinstance(v, str) and v.startswith("http"):
+            yield v
+        elif isinstance(v, dict):
+            for x in v.values():
+                yield from urls(x)
+        elif isinstance(v, list):
+            for x in v:
+                yield from urls(x)
+    for u in urls(obj):
+        if "images.metmuseum.org" in u:
+            assert u in taken, u
