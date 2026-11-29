@@ -100,7 +100,22 @@ def test_the_read_needs_a_passing_gate_and_writes_each_figure_once(node, monkeyp
         read_run.read(node["root"], "met-described", **kw)
     _gate(node)
     assert read_run.read(node["root"], "met-described", **kw) == {
-        "written": 5, "carried": 0, "deferred": 0, "why": None}
+        "written": 5, "carried": 0, "deferred": 0, "waiting": 0, "errors": 0, "why": None}
+    shown = read_run.status(node["root"], "met-described")
+    assert shown["read_gate"]["passed"] and shown["figure_errors"] == []
     assert len(list(corpus.rglob("*.json"))) == 5
     again = read_run.read(node["root"], "met-described", **kw)
     assert (again["written"], again["carried"]) == (0, 5)
+
+
+def test_a_corrupt_figure_is_named_by_show_and_the_rest_are_read(node, monkeypatch, tmp_path):
+    good = _jpeg(10)
+    figs = [dsc.Figure("met:1", "e" * 32, "2026-11", hashlib.sha256(good).hexdigest(), lambda: good),
+            dsc.Figure("met:2", "e" * 32, "2026-11", "b" * 64, lambda: b"corrupt")]
+    monkeypatch.setattr(read_run, "source_figures", lambda root, src, snap: iter(figs))
+    _gate(node)
+    out = read_run.read(node["root"], "met-described", corpus_root=tmp_path / "c", server="http://m",
+                        model="describer", vega_url="http://v", get=node["get"], post=node["post"])
+    assert (out["written"], out["errors"], out["deferred"]) == (1, 1, 0)
+    [err] = read_run.status(node["root"], "met-described")["figure_errors"]
+    assert err["figure"] == "met:2#figure=" + "b" * 64 and err["source"] == "met:2"

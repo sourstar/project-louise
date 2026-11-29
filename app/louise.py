@@ -5543,6 +5543,11 @@ def cmd_show(a) -> int:
     # "woke 2 annotations (snapshot 2026-11)"; as an annotations collection,
     # "woken by wikipedia 2026-11 — running, started 03:12"
     out["cascade"] = _cascade_state(a.root, name, codex)
+    # a step-sister's method run (app/hold/read_run.py; 2026-11-29): the last
+    # read gate, and each figure recorded as a fault, named
+    if cx.is_step(codex):
+        from app.hold import read_run
+        out["read"] = read_run.status(Path(a.root or _default_root()), name)
     # the historical reader (app/reading.py; RULE 2): its tables, or that none
     # is synced and what supplies them — for a collection whose plugin dates
     # its records (gutenberg), absent otherwise

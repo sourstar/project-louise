@@ -25,11 +25,29 @@ from . import collection as col, describer as dsc, read_set, step_create
 from .codex import Codex, CodexError
 
 GATE_FILE = "read-gate.json"
+#: the figures recorded as faults (describer.read_batch): state, never corpus
+ERRORS_FILE = "read-errors.json"
 BATCH = 16
 
 
 def _gate_path(root: Path, name: str) -> Path:
     return Path(root) / name / "state" / GATE_FILE
+
+
+def errors_path(root: Path, name: str) -> Path:
+    return Path(root) / name / "state" / ERRORS_FILE
+
+
+def status(root: Path, name: str) -> dict[str, Any]:
+    """What `hold collection show` says of a step-sister's method run: the
+    last read gate, and every figure recorded as a fault, named."""
+    try:
+        g = json.loads(_gate_path(root, name).read_text(encoding="utf-8"))
+        gate_ = {k: g.get(k) for k in ("passed", "run_id", "config", "at", "readings")}
+    except (OSError, ValueError):
+        gate_ = None
+    errs = dsc.read_errors(errors_path(root, name))
+    return {"read_gate": gate_, "figure_errors": [dict(v, figure=k) for k, v in sorted(errs.items())]}
 
 
 def _method(codex: Codex) -> dict[str, Any]:
@@ -127,10 +145,13 @@ def read(root: Path, name: str, *, corpus_root: Path, server: str, model: str, v
 
     def flush() -> bool:
         r = dsc.read_batch(corpus_root, pending, describer, pin=m["config"], config_digest=digest,
-                           load_of=lambda: step_create.load_in_force(server, model, vega_url, get=get))
+                           load_of=lambda: step_create.load_in_force(server, model, vega_url, get=get),
+                           errors_path=errors_path(root, name))
         total.written += r.written
         total.carried += r.carried
         total.deferred += r.deferred
+        total.waiting += r.waiting
+        total.errors += r.errors
         total.why = r.why or total.why
         pending.clear()
         return r.deferred == 0
@@ -146,4 +167,4 @@ def read(root: Path, name: str, *, corpus_root: Path, server: str, model: str, v
     if pending:
         flush()
     return {"written": total.written, "carried": total.carried, "deferred": total.deferred,
-            "why": total.why}
+            "waiting": total.waiting, "errors": total.errors, "why": total.why}

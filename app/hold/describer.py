@@ -43,6 +43,7 @@ import hashlib
 import io
 import json
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from fractions import Fraction
@@ -314,6 +315,38 @@ class BatchResult:
     carried: int = 0
     deferred: int = 0
     why: str | None = None
+    #: figures the source does not hold yet: skipped, read by a later pass
+    waiting: int = 0
+    #: figures whose held bytes are not their sha256 (or do not decode): a
+    #: FAULT recorded as that figure's error, kept out of later batches
+    errors: int = 0
+
+
+def figure_key(fig: "Figure") -> str:
+    """A figure's key in the errors file: its record's origin (09 §9.5)."""
+    return step_source.origin(fig.source_uid, fig.figure_sha256)
+
+
+def read_errors(path: Path | None) -> dict[str, dict[str, Any]]:
+    """The figures recorded as faults (`record_error`), by `figure_key`."""
+    if path is None:
+        return {}
+    try:
+        got = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+def record_errors(path: Path | None, new: dict[str, dict[str, Any]]) -> None:
+    if path is None or not new:
+        return
+    held_ = read_errors(path) | new
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(f".{p.name}.tmp")
+    tmp.write_text(json.dumps(held_, sort_keys=True, indent=1), encoding="utf-8")
+    os.replace(tmp, p)
 
 
 def _load_matches(load: Any, method: dict[str, Any]) -> str | None:
@@ -328,17 +361,25 @@ def _load_matches(load: Any, method: dict[str, Any]) -> str | None:
 
 def read_batch(corpus_root: Path, figures: Iterable[Figure], describer: Describer, *,
                pin: str, config_digest: Callable[[], str],
-               load_of: Callable[[], Any]) -> BatchResult:
+               load_of: Callable[[], Any], errors_path: Path | None = None,
+               now: Callable[[], str] | None = None) -> BatchResult:
     """Read one batch of figures and write their readings — only if, BEFORE
     the batch and AFTER it, the describer's model file hashes to `pin`
     (option B) AND the load in force (`load_of`: VeGa's `/vega/loads`, a
     StatedRun) is the same run both times, with the Codex's weights and engine
     (Architecture, 2026-11-29: the engine can change behind an unchanged
-    YAML). A moved file or load, an unreachable describer or VeGa, or a
-    figure that cannot be loaded DEFERS the batch: nothing of it is written,
-    nothing errors."""
+    YAML). A moved file or load, or an unreachable describer or VeGa, DEFERS
+    the WHOLE batch: nothing of it is written, nothing errors.
+
+    ONE FIGURE NEVER STALLS THE OTHERS (Architecture, 2026-11-29): a figure
+    the source does not hold yet is skipped and counted `waiting`; one whose
+    held bytes are not its sha256, or do not decode, is a FAULT, recorded in
+    `errors_path` by `figure_key` (`hold collection show` names it) and kept
+    out of every later batch until a human clears it — the rest are read."""
     out = BatchResult()
     todo = [f for f in figures]
+    faulted = read_errors(errors_path)
+    todo = [f for f in todo if figure_key(f) not in faulted]
     pending = [f for f in todo if not held(corpus_root, f)]
     out.carried = len(todo) - len(pending)
     if not pending:
@@ -362,12 +403,28 @@ def read_batch(corpus_root: Path, figures: Iterable[Figure], describer: Describe
         return BatchResult(carried=out.carried, deferred=len(pending), why=differs)
     m = describer.method
     staged: list[tuple[Path, bytes]] = []
+    new_errors: dict[str, dict[str, Any]] = {}
+    stamp = now or (lambda: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
     try:
         for f in pending:
-            data = f.load()
-            if hashlib.sha256(data).hexdigest() != f.figure_sha256:
-                raise DescribeError(f"{f.source_uid}: the held figure is not {f.figure_sha256}")
-            p = prepare(data, max_side=int(m["input"]["max_side"]), format=m["input"]["format"])
+            try:
+                data = f.load()
+            except Exception:                            # noqa: BLE001 — not held yet: waiting
+                out.waiting += 1
+                continue
+            got = hashlib.sha256(data).hexdigest()
+            fault = None
+            if got != f.figure_sha256:
+                fault = f"the held figure's bytes are sha256:{got}, not the sha256 its record names"
+            else:
+                try:
+                    p = prepare(data, max_side=int(m["input"]["max_side"]), format=m["input"]["format"])
+                except Exception as e:                   # noqa: BLE001 — undecodable bytes: a fault
+                    fault = f"the figure does not decode: {type(e).__name__}: {e}"
+            if fault:
+                new_errors[figure_key(f)] = {"source": f.source_uid, "figure_sha256": f.figure_sha256,
+                                             "snapshot": f.snapshot, "error": fault, "at": stamp()}
+                continue
             r = describer.read(p)
             n = step_source.native_id(f.source_uid, f.figure_sha256)
             staged.append((Path(corpus_root) / step_source.reading_path(n),
@@ -375,13 +432,20 @@ def read_batch(corpus_root: Path, figures: Iterable[Figure], describer: Describe
         after = config_digest().removeprefix("sha256:")
         load_after = load_of()
     except Exception as e:                               # noqa: BLE001 — a deferral, whatever failed
-        return BatchResult(carried=out.carried, deferred=len(pending), why=str(e))
+        record_errors(errors_path, new_errors)           # a fault is a fact about bytes: kept
+        return BatchResult(carried=out.carried, deferred=len(pending) - out.waiting - len(new_errors),
+                           why=str(e), waiting=out.waiting, errors=len(new_errors))
+    record_errors(errors_path, new_errors)
+    out.errors = len(new_errors)
+    deferred_here = len(staged)
     if after != want:
-        return BatchResult(carried=out.carried, deferred=len(pending),
+        return BatchResult(carried=out.carried, deferred=deferred_here, waiting=out.waiting,
+                           errors=out.errors,
                            why=f"the describer's model file moved during the batch "
                                f"(sha256:{after}, the pin {pin})")
     if load_after.run_id != load_before.run_id:
-        return BatchResult(carried=out.carried, deferred=len(pending),
+        return BatchResult(carried=out.carried, deferred=deferred_here, waiting=out.waiting,
+                           errors=out.errors,
                            why=f"the describer was reloaded during the batch "
                                f"({load_before.run_id[:23]}… then {load_after.run_id[:23]}…)")
     for path, data in staged:

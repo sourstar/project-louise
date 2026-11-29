@@ -174,11 +174,36 @@ def test_a_file_moved_before_or_during_the_batch_defers_and_writes_nothing(tmp_p
     assert not list(tmp_path.rglob("*.json"))
 
 
-def test_a_figure_that_is_not_its_sha256_defers(tmp_path):
-    f, _ = _fig()
-    bad = d.Figure(f.source_uid, f.content_hash, f.snapshot, f.figure_sha256, lambda: b"other")
-    r = d.read_batch(tmp_path, [bad], _describer(), pin=PIN, config_digest=lambda: PIN, load_of=_load)
-    assert r.deferred == 1 and r.written == 0
+def test_one_missing_and_one_corrupt_figure_never_stall_the_others(tmp_path):
+    good, _ = _fig("met:1")
+    other, _ = _fig("met:2", data=_jpeg(colour=(1, 200, 3)))
+    missing = d.Figure("met:3", "e" * 32, good.snapshot, "a" * 64, lambda: (_ for _ in ()).throw(
+        FileNotFoundError("not held yet")))
+    corrupt = d.Figure("met:4", "e" * 32, good.snapshot, good.figure_sha256, lambda: b"other bytes")
+    errors = tmp_path / "state" / "read-errors.json"
+    corpus = tmp_path / "corpus"
+    r = d.read_batch(corpus, [good, missing, corrupt, other], _describer(), pin=PIN,
+                     config_digest=lambda: PIN, load_of=_load, errors_path=errors, now=lambda: "T")
+    assert (r.written, r.waiting, r.errors, r.deferred) == (2, 1, 1, 0)
+    recorded = d.read_errors(errors)
+    assert list(recorded) == [f"met:4#figure={good.figure_sha256}"]
+    assert "not the sha256 its record names" in recorded[f"met:4#figure={good.figure_sha256}"]["error"]
+    # the next pass never picks the corrupt figure again; the missing one waits
+    calls = []
+    desc = d.Describer("http://m", "x", METHOD, post=lambda *a, **k: calls.append(1) or SimpleNamespace(
+        status_code=200, json=lambda: _answer("A red field.")))
+    again = d.read_batch(corpus, [good, missing, corrupt, other], desc, pin=PIN,
+                         config_digest=lambda: PIN, load_of=_load, errors_path=errors)
+    assert (again.written, again.carried, again.waiting, again.errors) == (0, 2, 1, 0) and not calls
+
+
+def test_undecodable_bytes_are_a_fault_too(tmp_path):
+    data = b"not an image at all"
+    f = d.Figure("met:5", "e" * 32, "sha256:" + "f" * 64, hashlib.sha256(data).hexdigest(), lambda: data)
+    errors = tmp_path / "errors.json"
+    r = d.read_batch(tmp_path / "c", [f], _describer(), pin=PIN, config_digest=lambda: PIN,
+                     load_of=_load, errors_path=errors)
+    assert r.errors == 1 and "does not decode" in next(iter(d.read_errors(errors).values()))["error"]
 
 
 def test_a_refusal_is_written_as_a_result(tmp_path):
