@@ -5228,6 +5228,8 @@ MODEL_FIELDS = (
     ("chat_small", "chat, small: embed mode's", "platform.toml [models] chat_small"),
     ("chat", "chat: custom mode's, and the others' where theirs is empty", "platform.toml [models] chat"),
     ("translate", "translation", "platform.toml [models] translate"),
+    ("image_to_text", "image to text: what a picture shows, in words (a step-sister's describer)",
+     "platform.toml [models] image_to_text"),
     ("reading", "translation, by source language", "platform.toml [translate] reading"),
     ("stt_model", "speech to text", "platform.toml [speech]"),
     ("vad_model", "voice activity", "platform.toml [speech]"),
@@ -5281,6 +5283,7 @@ def _node_models() -> list[dict]:
         # ...and custom mode's: `[models] chat`, the one setting there was
         "chat": config.chat_model_for(node_mode.CUSTOM),
         "translate": config.TRANSLATE_MODEL,
+        "image_to_text": config.image_to_text_model() or "",
         "reading": _reading_text(_reading_models()),
         **{k: getattr(speech, k) or "" for k in platform_config.SPEECH_KEYS},
     }
@@ -5324,11 +5327,11 @@ async def system_models_set(request: Request):
         # `chat` too (custom mode's, and the others' where theirs is empty): the
         # page showed it and the save ignored it (found 2026-11-28, with the
         # drop-down)
-        for f in ("chat_large", "chat_small", "chat", "translate"):
+        for f in ("chat_large", "chat_small", "chat", "translate", "image_to_text"):
             if f in got and got[f] != now[f]:
                 back, whose = default[f]
                 models[f] = None if got[f] in ("", back) else got[f]
-                said.append(f"{f} → " + (got[f] or f"{back} ({whose}'s)"))
+                said.append(f"{f} → " + (got[f] or (f"{back} ({whose}'s)" if back else "none")))
         if "reading" in got and got["reading"] != now["reading"]:
             reading = _parse_reading(got["reading"])
             platform_config.set_keys(path, "translate", {"reading": reading or None})

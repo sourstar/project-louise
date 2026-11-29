@@ -1486,6 +1486,10 @@ measured (published figures disagree).
   after 0029 (tree `ab5de7ad…`): one reading — MemAvailable, each cgroup's limit, working set and room, the ZFS ARC where present —
   the park decided on it as before, a refusal logged with every figure and its answer ending with them. The ARC is said, NOT
   counted: that is for München's quiet-node reading and the next refusal's numbers.
+- **A PR PER STAGED ENGINE STEP AGAINST MAIN (the operator, 2026-11-29: "Yes", to architecture's request after #1021, which
+  merged this session's 100 commits so main's staged files match the node):** each staged step (a patch, its series, its
+  tests and notes) goes to main as its own pull request, so main never lags the node. And per-collection reranking (each
+  collection's list reranked as soon as its legs are done) folded into the parallel-search change with architecture.
 - **PAGING BOUNDED BY THE HOST'S FLOOR — STAGED (2026-11-29, after the 07:56Z global OOM; paging-bounded.md):** our 0021 makes
   paging the default, so a model the card cannot hold spilled into host RAM unbounded; the keeper (#1019) watches at 60 s. Engine
   0038 (`engine-bounded.series`, `f938ab6af776`): a buffer that would page past the keeper's floor is refused `no_room_on_device`,

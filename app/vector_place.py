@@ -44,6 +44,12 @@ and `hold vectors move --to hot` land in the Lance root; a table that is
 still the directory beside its collection is ADOPTED by the same command, a
 rename on its own filesystem, never a copy (`adopt_into_root`).
 
+LAZY (operator, 2026-11-29; 07 §7.8 `state`): with a Lance root, the table
+that is the directory beside its collection is on the data pool — slower
+(×3.8 cold, §8), bigger — and `tier` says `lazy`; `--to lazy` copies a table
+out of the Lance root into that directory, as any move. Without a Lance root
+the directory is `hot`, as before.
+
 A CACHE KEYED ON THE PATH, ACROSS A MOVE: its key is the same before and
 after, and what it holds — a connection, a table at a version, whether an
 index exists — describes bytes that are the same before and after (the copy
@@ -91,7 +97,12 @@ TABLE_DIR = "lance"
 #: the build area's kind folder: `<LOUISE_BUILD_DIR>/lance/<name>`
 KIND = "lance"
 HOT, BUILD = "hot", "build"
-TIERS = (HOT, BUILD)
+#: with a Lance root (LOUISE_LANCE_ROOT): a table that is the DIRECTORY beside
+#: its collection, on the data pool, slower than the Lance root and bigger —
+#: 07 §7.8 `state = "lazy"` (operator, 2026-11-29; docs/notes/collection-states.md).
+#: Without a Lance root the directory is `hot`, as it always was
+LAZY = "lazy"
+TIERS = (HOT, BUILD, LAZY)
 #: beside `lance`: a move's staging copy into the data pool, its new link
 #: into the build area, and, after the switch, what the switch let go of
 MOVING = "lance.moving"
@@ -118,6 +129,9 @@ RATES: dict[str, dict[str, float]] = {
     HOT: {"read": 1400.0, "write": 187.0},
     BUILD: {"read": 465.0, "write": 158.0, "cache_write": 287.0, "cache_gib": 18.0},
 }
+# the data pool beside the collections is ssd3 since 2026-11-23 (storage-tiering.md §12), the
+# build area's pool: the same measured rates
+RATES[LAZY] = dict(RATES[BUILD])
 MIB = 1 << 20
 GIB = 1 << 30
 
@@ -208,11 +222,13 @@ def physical(path) -> Path:
 
 def tier(path) -> str:
     """`build` when the table is behind a link into the build area; `hot`
-    for a link into the Lance root and for the directory itself. A link to
+    for a link into the Lance root; the directory itself is `lazy` where a
+    Lance root applies to its collection (it is on the data pool, not where
+    searched tables live) and `hot` where none does, as before. A link to
     anywhere else stays `build`, as every link was before the Lance root."""
     p = Path(path)
     if not p.is_symlink():
-        return HOT
+        return LAZY if hot_applies(p.parent.parent) else HOT
     return HOT if in_hot_root(physical(p)) else BUILD
 
 
@@ -769,11 +785,27 @@ def _where(root, name: str, to: str) -> tuple[Path, Path, Path]:
         if not applies(root):
             raise PlaceError(f"{root} is not this node's root ({config.louise_root() / 'collections'}): "
                              f"the build area holds the node's own collections, a folder per name")
-    elif hot_applies(root):
+    elif to == HOT and hot_applies(root):
         stage = hot_mounted() / name            # the Lance root: the staging IS its folder
     else:
+        # beside the name it takes: the data pool's directory (`lazy`, or
+        # `hot` where no Lance root applies)
         stage = link.with_name(MOVING)
     return link, src, stage
+
+
+def _adoptable(root, name: str, to: str) -> bool:
+    """`--to hot` of a table that is the directory beside its collection, on
+    the Lance root's own filesystem: a rename, nothing copied (RULE 1). On
+    another filesystem the move copies it."""
+    link = table_dir(root, name)
+    if to != HOT or not hot_applies(root) or link.is_symlink() or not link.is_dir():
+        return False
+    r = lance_root()
+    try:
+        return r is not None and r.is_dir() and _same_fs(link, r)
+    except OSError:
+        return False
 
 
 def _linked(root, to: str) -> bool:
@@ -796,15 +828,15 @@ def plan(root, name: str, to: str) -> dict[str, Any]:
     if state and state.get("to") != to:
         raise PlaceError(f"{name}: a move to {state.get('to')} is begun: finish it "
                          f"(`louise hold vectors move {name} --to {state.get('to')} --apply`) first")
+    if not state and _adoptable(root, name, to):
+        files, _l, _d = _listing(link)
+        out.update(adopt=True, tier=now, path=str(link), to={"tier": HOT, "path": str(hot_home(name))},
+                   bytes=sum(sz for sz, _ in files.values()),
+                   say=(f"{name}: its vector table, the directory beside it, goes into the Lance root "
+                        f"({hot_home(name)}) by a rename on its own filesystem: nothing is copied"),
+                   next=f"louise node pause {name}; louise hold vectors move {name} --to hot --apply")
+        return out
     if now == to and not state:
-        if to == HOT and hot_applies(root) and not link.is_symlink() and link.is_dir():
-            files, _l, _d = _listing(link)
-            out.update(adopt=True, tier=now, path=str(link), to={"tier": HOT, "path": str(hot_home(name))},
-                       bytes=sum(sz for sz, _ in files.values()),
-                       say=(f"{name}: its vector table, the directory beside it, goes into the Lance root "
-                            f"({hot_home(name)}) by a rename on its own filesystem: nothing is copied"),
-                       next=f"louise node pause {name}; louise hold vectors move {name} --to hot --apply")
-            return out
         out.update(nothing="the table is already there", tier=now, path=str(physical(link)))
         return out
     if now == to:
@@ -877,10 +909,10 @@ def move(root, name: str, to: str, *, collection=None, stop: threading.Event | N
     if state and state.get("to") != to:
         raise PlaceError(f"{name}: a move to {state.get('to')} is begun: finish it "
                          f"(`louise hold vectors move {name} --to {state.get('to')} --apply`) first")
+    if not state and _adoptable(root, name, to):
+        return adopt_into_root(root, name, log=say)
     if tier(link) == to:
         if not state:
-            if to == HOT and hot_applies(root) and not link.is_symlink() and link.is_dir():
-                return adopt_into_root(root, name, log=say)
             return {"collection": name, "nothing": "the table is already there", "tier": to,
                     "path": str(physical(link))}
         return _finish(root, name, to, state, say, t0)
@@ -1016,10 +1048,13 @@ def _copy(src: Path, stage: Path, jpath: Path, *, name: str, stop, say, threads)
     return out
 
 
-def _verify(src: Path, stage: Path, jpath: Path, *, stop, threads) -> dict[str, Any]:
+def _verify(src: Path, stage: Path, jpath: Path, *, stop, threads, table: str | None = "") -> dict[str, Any]:
     """Every staged file read back and hashed against the source's hash the
     journal holds (the tree digest of both sides), and the rows Lance counts
-    on both. A file that differs leaves the journal and is copied again."""
+    on both. A file that differs leaves the journal and is copied again.
+    `table`: where the Lance table is under each side — "" the side itself
+    (a table's move), a relative path for a folder holding one (a
+    collection's, app/shelf.py), None when a folder holds none."""
     from . import spaces
     files, links, _d = _listing(src)
     have, have_links, _hd = _listing(stage)
@@ -1046,7 +1081,11 @@ def _verify(src: Path, stage: Path, jpath: Path, *, stop, threads) -> dict[str, 
         raise MoveMismatch(f"the links under {stage} are not the source's: nothing was switched")
     a = digest({r: (journal[r][0], journal[r][2]) for r in files}, links)
     b = digest({r: (have[r][0], sums[r]) for r in have}, have_links)
-    rows = {"source": spaces.known_lance_rows(src), "copy": spaces.known_lance_rows(stage)}
+    if table is None:
+        rows = {"source": 0, "copy": 0}
+    else:
+        rows = {"source": spaces.known_lance_rows(src / table if table else src),
+                "copy": spaces.known_lance_rows(stage / table if table else stage)}
     if a != b or rows["source"] != rows["copy"] or rows["source"] is None:
         raise MoveMismatch(f"the copy at {stage} is not the source's ({a['sha256']} {rows['source']} rows "
                            f"against {b['sha256']} {rows['copy']} rows): nothing was switched; the table "
