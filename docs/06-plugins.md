@@ -1069,7 +1069,7 @@ text collection is asked (05). The first is Louise's own repository.
 | `native_id_order` | numeric (09 §9.5, "A git collection's record") |
 | `origin_versions` | `"history"` — git keeps every commit, so a superseded part stays verifiable and is kept (§6.2) |
 | `corpus_provider`, `corpus_attribution` | the repository's owner, and the credit line its `LICENSE` asks for, byte-exact |
-| `default_layers` | two, by a rule on `extra.path` fixed at creation: `code` for `*.py` (one record is one symbol; the layer's chunker windows a long one), `prose` (the Markdown chunker of §6.3) for everything else |
+| `default_layers` | one `fixed` layer, its window sized to the encoder's context, as the deposit's (§6.7) — *amended 2026-11-29* (stage b): a record is already one symbol or one file, and Markdown is already cut at its headings into sections, so the two layers first written here would differ in nothing a chunker of §6.3 does (§6.3 has no Markdown chunker) |
 
 **The origin form, and why.** The forge's TARBALL OF THE TREE AT A
 COMMIT, fetched through the platform's HTTPS client, not a `git clone`
@@ -1149,8 +1149,15 @@ An edge's `to` is the target's uid where the source makes it
 deterministic — an import of a module of the same tree at the same
 commit, a call to a name that module's imports or definitions bind —
 and the canonical id `py:<dotted name>` otherwise, left unresolved
-(§9.14 allows it). A dynamic call (`getattr`, a callback) makes no
-edge. The prefix is the plugin's own: CodeOntology is the standard
+(§9.14 allows it). A dynamic call (`getattr`, a callback) or a call on
+a local value or an argument makes no edge; a builtin is
+`py:builtins.<name>`. *Amended 2026-11-29* (stage b): the edges are
+read from the record's own `extra.imports` and `extra.calls` (09 §9.5),
+the pairs of the name as written and its `to`, because `relations()`
+reads the record line alone (09 §9.14) and the `to` of a call needs the
+file's imports and the tree's modules, which the line does not hold.
+A module's `to` changes when the tree gains or loses the module it
+names: the record states the tree at its run, as `extra.lines` does. The prefix is the plugin's own: CodeOntology is the standard
 alternative, written down, and is Java-centred; adopting it is a parser
 version.
 

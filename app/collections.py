@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from . import config, vector_place
-from .plugins import (deposit, embedded, eurlex, gutenberg, legi, met, neuris, normattiva, pubmed,
+from .plugins import (deposit, embedded, eurlex, git, gutenberg, legi, met, neuris, normattiva, pubmed,
                       step, wikidata, wikipedia, wikisource)
 from .plugins.base import CorpusSource
 
@@ -27,6 +27,8 @@ PLUGIN_REGISTRY: dict[str, CorpusSource] = {
     "embedded": embedded.SOURCE,
     # the EU's law, every language a slice (app/plugins/eurlex; operator 2026-11-08)
     "eurlex": eurlex.SOURCE,
+    # a software project: one repository at a commit (docs/06 §6.8)
+    "git": git.SOURCE,
     "gutenberg": gutenberg.SOURCE,
     "legi": legi.SOURCE,
     # The Met's Open Access: metadata and images (docs/notes/image-collections.md)
