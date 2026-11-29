@@ -150,28 +150,54 @@ def codex_dict(source: Codex, snapshot: str, method_: dict[str, Any], *, label: 
 # --------------------------------------------------------------------------
 # what the node is asked
 
-def load_in_force(server: str, model: str, vega_url: str, *, get=None):
+def warm(server: str, model: str, *, post=None) -> None:
+    """Have the model server load `model`: one text-only request for one
+    token, its answer discarded (nothing of it is a reading). Never raises:
+    the load check that follows says what is wrong."""
+    if post is None:
+        from app import httpc
+        post = httpc.post
+    try:
+        post(f"{server.rstrip('/')}/v1/chat/completions", timeout=600.0,
+             json={"model": model, "max_tokens": 1, "temperature": 0, "stream": False,
+                   "messages": [{"role": "user", "content": "ok"}]})
+    except Exception:                                    # noqa: BLE001 — said by the check after
+        pass
+
+
+def load_in_force(server: str, model: str, vega_url: str, *, get=None, post=None,
+                  warm_up: bool = True):
     """The run of the describer's LOAD IN FORCE, verified against its id
     (Architecture, 2026-11-29: Tensor's `GET /vega/loads?model=<LocalAI model
     NAME>`, never the weights file — the chat 35B and the describer share one
     .gguf, so a file key could name the other's load — whose answer names the
     load's `run_id`; `/vega/runs/<run_id>` then says what it
-    stands for, hashed to the id). Refused in plain words while VeGa does not
-    answer it: no step-sister record is written until it does."""
+    stands for, hashed to the id). VeGa answers 404 for a model no load has
+    told it of in the last 15 s (Tensor, #1048): an idle describer, or a node
+    without the route. So a 404 wakes the describer once (`warm`) and asks
+    again; a second 404 is refused in plain words, and no step-sister record
+    is written until VeGa answers."""
     from . import runs as runs_mod
     if get is None:
         from app import httpc
         get = httpc.get
     base = vega_url.rstrip("/")
-    try:
-        r = get(f"{base}/vega/loads", params={"model": model}, timeout=30.0)
-    except Exception as e:                               # noqa: BLE001 — VeGa away: said so
-        raise CodexError(f"VeGa could not be asked which load serves {model}: "
-                         f"{type(e).__name__}: {e}") from e
+
+    def ask():
+        try:
+            return get(f"{base}/vega/loads", params={"model": model}, timeout=30.0)
+        except Exception as e:                           # noqa: BLE001 — VeGa away: said so
+            raise CodexError(f"VeGa could not be asked which load serves {model}: "
+                             f"{type(e).__name__}: {e}") from e
+    r = ask()
+    if r.status_code == 404 and warm_up:
+        warm(server, model, post=post)
+        r = ask()
     if r.status_code == 404:
-        raise CodexError(f"VeGa does not say which load serves {model} yet (GET /vega/loads is "
-                         f"not on this node): the describer cannot be pinned, and no description "
-                         f"is written until it is")
+        raise CodexError(f"VeGa names no load of {model}, even after asking the model server to "
+                         f"load it: either the describer cannot load, or this node's VeGa has no "
+                         f"/vega/loads yet (Tensor's #1048 and LocalAI patch 0043). No description "
+                         f"is written until it names one")
     if r.status_code != 200:
         raise CodexError(f"VeGa answered HTTP {r.status_code} for the load of {model}")
     body = r.json()

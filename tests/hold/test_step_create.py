@@ -75,12 +75,30 @@ def test_the_load_in_force_is_asked_of_vega_and_verified_and_refused_until_vega_
         if url.endswith(f"/vega/runs/{rid}"):
             return _R(200, run)
         return _R(404)
-    got = sc.load_in_force("http://m", "describer", "http://v", get=get)
+    got = sc.load_in_force("http://m", "describer", "http://v", get=get, warm_up=False)
     assert got.run_id == rid and got.weights == run["weights"]
     # keyed by the LocalAI model NAME, never the .gguf the chat model shares
     assert seen["urls"][0] == ("http://v/vega/loads", {"model": "describer"})
 
     def no_route(url, timeout=None, params=None):
         return _R(404)
-    with pytest.raises(CodexError, match="not on this node"):
-        sc.load_in_force("http://m", "describer", "http://v", get=no_route)
+    warmed = []
+    with pytest.raises(CodexError, match="no load of describer"):
+        sc.load_in_force("http://m", "describer", "http://v", get=no_route,
+                         post=lambda url, **k: warmed.append((url, k["json"]["max_tokens"])))
+    assert warmed == [("http://m/v1/chat/completions", 1)], "a 404 wakes the describer once"
+
+
+def test_an_idle_describer_is_woken_and_then_named():
+    run = {"driver": "d", "engine": GOOD_ENGINE, "weights": "sha256:" + "4" * 64}
+    rid = "sha256:" + hashlib.sha256(canonical_json(run)).hexdigest()
+    state = {"loaded": False}
+
+    def get(url, timeout=None, params=None):
+        if url.endswith("/vega/loads"):
+            return _R(200, {"model": "describer", "run_id": rid, "pid": 1, "since": "x"}) \
+                if state["loaded"] else _R(404)
+        return _R(200, run)
+    got = sc.load_in_force("http://m", "describer", "http://v", get=get,
+                           post=lambda url, **k: state.update(loaded=True))
+    assert got.run_id == rid
