@@ -3171,19 +3171,65 @@ def cmd_collection_unlock(a) -> int:
 
 
 def cmd_collection_state(a) -> int:
-    """`hold collection state <collection> ready|lazy|shelved|boxed`
+    """`hold collection state <collection> ready|lazy|shelved|boxed [--apply]`
     (operator, 2026-11-29; 07 §7.8 `state`; docs/notes/collection-states.md):
     online (ready, lazy) or offline (shelved, boxed) — offline, nobody
     searches it, nothing is fetched or processed for it, its models are not
-    loaded for it, and it still seeds. The bytes do not move yet. Exit 2
-    refused, nothing written."""
-    from app import collection_lock
+    loaded for it, and it still seeds. `ready` is its vector table in the
+    Lance root, `lazy` the directory beside the collection on the data pool:
+    without `--apply` the file says the state and the move it needs is
+    printed (a dry run, as `vectors move`); with `--apply` the table moves
+    there (the collection paused first, exit 2 otherwise: `vectors move
+    --apply`'s own rule). The offline states move no bytes yet (the note's
+    §5, steps 3–4). Exit 2 refused, nothing written."""
+    from app import collection_lock, node_state, vector_place
+    from app.hold import records as rec
+    root = Path(a.root) if a.root else _default_root()
     name = col.name_of(a.root, a.collection)
+    to = {"ready": vector_place.HOT, "lazy": vector_place.LAZY}.get(a.state)
+    link = vector_place.table_dir(root, name)
+    now = vector_place.tier(link) if (link.exists() or link.is_symlink()) else None
+    move = to is not None and now is not None and vector_place.hot_applies(root) and now != to
+    if move and getattr(a, "apply", False):
+        paused = name in node_state.paused_collections() or node_state.worker_state() == "paused"
+        if not paused:
+            print(f"louise: {name} is not paused: `hold collection state {a.state} --apply` moves its "
+                  f"vector table. `louise node pause {name}` first (it releases the collection's lock "
+                  f"at the end of the current unit), then run this again; nothing was written",
+                  file=sys.stderr)
+            return 2
+        plan = vector_place.plan(root, name, to)
+        if plan.get("refusal"):
+            print(f"louise: {plan['refusal']}", file=sys.stderr)
+            return 2
     try:
-        _print(collection_lock.set_state(name, a.state))
+        out = collection_lock.set_state(name, a.state)
     except collection_lock.LockRefused as e:
         print(f"louise hold collection state: {e}", file=sys.stderr)
         return 2
+    if to is not None and not vector_place.hot_applies(root):
+        out["table"] = {"tier": now, "says": "this node names no Lance root (LOUISE_LANCE_ROOT): every "
+                                            "table is beside its collection, so ready and lazy are one place"}
+    elif move and not getattr(a, "apply", False):
+        plan = vector_place.plan(root, name, to)
+        if plan.get("say"):
+            print(plan["say"], file=sys.stderr)
+        out["table"] = {"tier": now, "to": to, "plan": plan,
+                        "next": f"louise node pause {name}; louise hold collection state {name} {a.state} --apply"}
+    elif move:
+        _, codex = col.resolve(root, a.collection)
+        _take_write_lock(root, name, "hold collection state", exit_code=2)
+        stop = threading.Event()
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(sig, lambda *_: stop.set())
+        moved = vector_place.move(root, name, to, stop=stop, collection=rec._local_collection(root, name, codex),
+                                  log=lambda m: print(m, file=sys.stderr))
+        out["table"] = moved
+        _print(out)
+        return 130 if moved.get("interrupted") else 0
+    elif now is not None and to is not None:
+        out["table"] = {"tier": now}
+    _print(out)
     return 0
 
 
@@ -8739,6 +8785,9 @@ def build_parser() -> argparse.ArgumentParser:
     root_arg(p); p.add_argument("collection")
     from app import collections as _collections_mod
     p.add_argument("state", choices=_collections_mod.STATES)
+    p.add_argument("--apply", action="store_true",
+                   help="ready or lazy: move the vector table there (the collection paused); without "
+                        "it, the move it needs is printed")
     p.set_defaults(fn=cmd_collection_state)
 
     p = verbs.add_parser("ack",
@@ -9285,10 +9334,12 @@ def build_parser() -> argparse.ArgumentParser:
                                "the build area (LOUISE_BUILD_DIR): copied, verified, switched, the "
                                "source removed; a dry run unless --apply (the collection paused)")
     root_arg(p); p.add_argument("collection")
-    p.add_argument("--to", required=True, choices=("hot", "build"),
+    p.add_argument("--to", required=True, choices=("hot", "build", "lazy"),
                    help="hot: where searches read it, beside the collection or in the Lance root "
-                        "(LOUISE_LANCE_ROOT: a table beside its collection is adopted by a rename); "
-                        "build: the build area")
+                        "(LOUISE_LANCE_ROOT: a table beside its collection is adopted by a rename on "
+                        "its own filesystem, copied across two); build: the build area; lazy: with a "
+                        "Lance root, the directory beside the collection on the data pool (07 §7.8 "
+                        "`state = \"lazy\"`)")
     p.add_argument("--apply", action="store_true",
                    help="move it (the collection must be paused); without it, what it would move, "
                         "the room, the time and the bytes freed")

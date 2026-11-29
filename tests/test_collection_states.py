@@ -167,3 +167,61 @@ def test_a_search_naming_an_offline_collection_says_it_is_offline(node):  # noqa
     with pytest.raises(HTTPException) as e:
         query_service.resolve_collections(["gutenberg"])
     assert e.value.status_code == 409 and "offline" in e.value.detail
+
+
+# ---- step 2: ready and lazy move the vector table (2026-11-29) -------------------
+
+def _table_on(monkeypatch, root_tier: str):
+    from app import vector_place
+    monkeypatch.setattr(vector_place, "hot_applies", lambda root: True)
+    monkeypatch.setattr(vector_place, "tier", lambda path: root_tier)
+    monkeypatch.setattr(vector_place, "plan", lambda root, name, to: {
+        "say": f"{name}: 1 GiB from {root_tier} to {to}", "room": {"enough": True}})
+
+
+def test_lazy_without_apply_says_the_move_it_needs(node, monkeypatch, capsys):  # noqa: F811
+    root, path, write = node
+    write()
+    (root / "collections" / "gutenberg" / "lance").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(louise.col, "name_of", lambda root, ref: ref)
+    _table_on(monkeypatch, "hot")
+    assert louise.main(["hold", "collection", "state", "gutenberg", "lazy"]) == 0
+    assert collections_mod._load_one(path).state == "lazy"
+    out = capsys.readouterr()
+    assert "louise hold collection state gutenberg lazy --apply" in out.out
+    assert "1 GiB from hot to lazy" in out.err
+
+
+def test_apply_is_refused_unless_the_collection_is_paused(node, monkeypatch, capsys):  # noqa: F811
+    from app import node_state
+    root, path, write = node
+    write()
+    (root / "collections" / "gutenberg" / "lance").mkdir(parents=True, exist_ok=True)
+    before = path.read_text(encoding="utf-8")
+    monkeypatch.setattr(louise.col, "name_of", lambda root, ref: ref)
+    _table_on(monkeypatch, "hot")
+    monkeypatch.setattr(node_state, "paused_collections", lambda *a, **k: set())
+    monkeypatch.setattr(node_state, "worker_state", lambda *a, **k: "running")
+    assert louise.main(["hold", "collection", "state", "gutenberg", "lazy", "--apply"]) == 2
+    assert "louise node pause gutenberg" in capsys.readouterr().err
+    assert path.read_text(encoding="utf-8") == before, "nothing written"
+
+
+def test_apply_moves_the_table_where_the_state_says(node, monkeypatch, capsys):  # noqa: F811
+    from app import node_state, vector_place
+    from app.hold import records as rec
+    root, path, write = node
+    write()
+    (root / "collections" / "gutenberg" / "lance").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(louise.col, "name_of", lambda root, ref: ref)
+    monkeypatch.setattr(louise.col, "resolve", lambda root, ref: (ref, None))
+    monkeypatch.setattr(louise, "_take_write_lock", lambda *a, **k: None)
+    monkeypatch.setattr(rec, "_local_collection", lambda root, name, codex: None)
+    _table_on(monkeypatch, "lazy")
+    monkeypatch.setattr(node_state, "paused_collections", lambda *a, **k: {"gutenberg"})
+    moved = []
+    monkeypatch.setattr(vector_place, "move", lambda root, name, to, **kw: moved.append((name, to)) or
+                        {"collection": name, "moved": True, "tier": to})
+    assert louise.main(["hold", "collection", "state", "gutenberg", "ready", "--apply"]) == 0
+    assert moved == [("gutenberg", "hot")], "ready is the Lance root"
+    assert collections_mod._load_one(path).state == "ready"

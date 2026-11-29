@@ -231,8 +231,11 @@ louise hold
               unshare <collection>                                read no sister's text index any more: an empty index of its own, its fts marks reset, indexed again (its lock: `node pause` it first; 2026-11-27)
               rename <collection> <new-name> [--dry-run]               the same collection under another local name; nothing recomputed
               lock <collection> | unlock <collection>                 kept as it is / served again: the file's `locked` (§7.8; added 2026-11-27)
-              state <collection> ready|lazy|shelved|boxed             online (ready, lazy) or offline (shelved, boxed): the file's `state` (§7.8;
-                                                                       added 2026-11-29); the bytes do not move yet (docs/notes/collection-states.md §5)
+              state <collection> ready|lazy|shelved|boxed [--apply]   online (ready, lazy) or offline (shelved, boxed): the file's `state` (§7.8;
+                                                                       added 2026-11-29). ready / lazy: its vector table in the Lance root / the
+                                                                       directory beside it; without --apply the move is printed (`vectors move`'s
+                                                                       dry run), with it the table moves (the collection paused, exit 2 otherwise).
+                                                                       The offline states move no bytes yet (docs/notes/collection-states.md §5)
               migrate <collection> [--apply]                           the 09 §9.3 fields a Codex predates added, each as null — collection_id moves; printed unless --apply
               update <collection> [--dry-run] [--retry]                (*amended 2026-11-17*, docs/notes/collection-updates.md) the update by cadence of a collection
                                                                        whose origin publishes dated runs and whose plugin declares how the origin says a run is
@@ -946,8 +949,14 @@ reader needs at the command line:
   writer left in `data/` are removed first. A table that has the column is
   left as it is; the work files go at the end. Run it before a collection's records change —
   a document re-opened since the last build has no provable source.
-- **`vectors move <collection> --to hot|build [--apply]`** (*added
-  2026-11-07*, operator: B, docs/notes/storage-tiering.md §8). The
+- **`vectors move <collection> --to hot|build|lazy [--apply]`** (*added
+  2026-11-07*, operator: B, docs/notes/storage-tiering.md §8; `lazy`
+  *added 2026-11-29*: with a Lance root, the directory beside the collection
+  on the data pool, §7.8 `state = "lazy"` — a cold dense search there is
+  ×3.8 slower, storage-tiering.md §8 — copied out of the Lance root like any
+  move; and a table that is that directory goes `--to hot` by a COPY where
+  the root is another filesystem, by the adoption's rename where it is the
+  same). The
   collection's vector table moved between the data pool (`hot`, beside the
   collection, where searches read it) and the build area (`build`,
   `LOUISE_BUILD_DIR`, §7.8). A dry run by default: the files and bytes, what
@@ -2691,7 +2700,10 @@ state = "ready"                                # optional (2026-11-29, operator;
                                                # as `share` says (operator's Q3: peers do not see it go dormant, 08 §8.6). Absent:
                                                # online, where its table is. Going offline asks the lock's refusals (a sister reading
                                                # its text index, a folder it fetches for another); coming online asks the unlock's.
-                                               # The bytes do not move yet: placement is steps 2–4 of the note's §5.
+                                               # ready / lazy place the vector table: the Lance root / the directory beside
+                                               # the collection (`hold collection state <c> <state> --apply`, the collection
+                                               # paused; app/vector_place.py `LAZY`, 2026-11-29). The offline states move no
+                                               # bytes yet: steps 3–4 of the note's §5.
                                                # `hold collection state`, `--set state=…` (app/collection_lock.py `set_state`)
 share_slices = ["year=1980-1984"]              # optional: serving narrowed to these slices (`share --slices`); absent = all held
 share_kinds  = ["records"]                     # optional: and these member kinds (`share --kinds`); terms, validation,

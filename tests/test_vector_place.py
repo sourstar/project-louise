@@ -19,7 +19,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from app import collections as collections_mod, config, embeddings, spaces, vector_place
+from app import collections as collections_mod
+from app import config, embeddings, spaces, vector_place
 from app.hold import recreate
 
 DIM = 16
@@ -115,7 +116,8 @@ def _to_build(n):
 # ---- unset: today's paths, byte for byte -------------------------------------
 
 def test_unset_every_path_is_todays(isolated_config, tmp_path, monkeypatch):
-    from app.hold import carry, records as rec
+    from app.hold import carry
+    from app.hold import records as rec
     root = config.louise_root() / "collections"
     assert config.BUILD_DIR is None and vector_place.area() is None
     assert vector_place.table_dir(root, "x") == root / "x" / "lance"
@@ -619,7 +621,9 @@ def _inodes(top: Path) -> dict[str, int]:
 
 
 def test_a_link_into_the_lance_root_is_hot_and_one_into_the_build_area_is_build(rooted, tmp_path):
-    assert vector_place.tier(rooted.link) == vector_place.HOT, "the directory beside it: hot, as before"
+    # with a Lance root the directory beside its collection is on the data pool, not where searched
+    # tables live: `lazy` (07 §7.8 `state`, operator 2026-11-29); without one it is `hot`, as before
+    assert vector_place.tier(rooted.link) == vector_place.LAZY
     hot = tmp_path / "x" / "lance"
     hot.parent.mkdir()
     hot.symlink_to(rooted.lance_root / "x", target_is_directory=True)
@@ -701,7 +705,8 @@ def test_a_take_over_from_the_build_area_lands_in_the_lance_root(rooted):
 
 
 def test_forget_removes_the_lance_roots_folder_and_rename_carries_it(rooted):
-    from app.hold import forget as forget_mod, rename as rename_mod
+    from app.hold import forget as forget_mod
+    from app.hold import rename as rename_mod
     vector_place.move(rooted.root, "c", vector_place.HOT, collection=rooted.coll)
     (rooted.root / "c" / "shard").mkdir()
     moves = rename_mod.plan(rooted.root, "c", "d")
@@ -762,3 +767,67 @@ def test_a_lost_lance_root_setting_is_not_moved_by_a_swap_either(rooted, monkeyp
     out = louise._recreate_take_over(rooted.root, "c", None, said.append)
     assert "nothing" in out and said == [], out
     assert vector_place.physical(rooted.link) == rooted.lance_root / "c"
+
+
+# ---- lazy: the directory beside its collection, under a Lance root (2026-11-29) -------
+
+def test_without_a_lance_root_the_directory_beside_it_is_hot(node):
+    assert vector_place.tier(node.link) == vector_place.HOT
+
+
+def _to_lazy(n):
+    return vector_place.move(n.root, "c", vector_place.LAZY, collection=n.coll)
+
+
+def test_ready_to_lazy_and_back_keeps_one_table_and_its_answers(rooted):
+    """07 §7.8 `state`: `ready` is the table in the Lance root, `lazy` the
+    directory beside the collection. Both ways: copied, verified, switched,
+    the source removed; the rows and the nearest neighbours the same."""
+    vector_place.move(rooted.root, "c", vector_place.HOT, collection=rooted.coll)   # adopted: ready
+    assert vector_place.tier(rooted.link) == vector_place.HOT
+    plan = vector_place.plan(rooted.root, "c", vector_place.LAZY)
+    assert plan["from"]["tier"] == "hot" and plan["to"]["tier"] == "lazy" and plan["room"]["enough"]
+    out = _to_lazy(rooted)
+    assert out["moved"] and out["tier"] == vector_place.LAZY and out["rows"] == rooted.rows
+    assert not rooted.link.is_symlink() and rooted.link.is_dir()
+    assert not (rooted.lance_root / "c").exists(), "the Lance root's copy removed: the move frees it"
+    assert not (rooted.base / vector_place.MOVING).exists() and not (rooted.base / vector_place.MOVING).is_symlink()
+    _one_valid_table(rooted)
+    assert _to_lazy(rooted)["nothing"], "there already"
+    back = vector_place.move(rooted.root, "c", vector_place.HOT, collection=rooted.coll)
+    assert back.get("adopted") or back.get("moved")
+    assert vector_place.tier(rooted.link) == vector_place.HOT
+    _one_valid_table(rooted)
+
+
+LAZY_STEPS = [("copying", 3), ("copied", 2), ("verified", 1), ("exchanged", 1), ("recorded", 1), ("removed", 1)]
+
+
+@pytest.mark.parametrize("step,nth", LAZY_STEPS)
+def test_a_kill_at_each_step_to_lazy_leaves_one_table_and_resumes(rooted, monkeypatch, step, nth):
+    vector_place.move(rooted.root, "c", vector_place.HOT, collection=rooted.coll)
+    _kill_at(monkeypatch, step, nth)
+    with pytest.raises(Killed):
+        _to_lazy(rooted)
+    monkeypatch.setattr(vector_place, "_hook", None)
+    _one_valid_table(rooted)
+    out = _to_lazy(rooted)
+    assert out.get("moved"), out
+    assert vector_place.tier(rooted.link) == vector_place.LAZY
+    assert not (rooted.lance_root / "c").exists()
+    _one_valid_table(rooted)
+
+
+def test_lazy_to_hot_on_two_filesystems_is_copied_not_refused(rooted, monkeypatch):
+    """The data pool (ssd3) and the Lance root (ssd4) are two filesystems on
+    the node: `--to hot` of the directory beside its collection COPIES it.
+    Before the lazy tier it was judged already hot, so the adoption refused
+    it and named itself as the way."""
+    monkeypatch.setattr(vector_place, "_same_fs", lambda a, b: False)
+    assert vector_place.tier(rooted.link) == vector_place.LAZY
+    plan = vector_place.plan(rooted.root, "c", vector_place.HOT)
+    assert not plan.get("adopt") and plan["to"]["tier"] == "hot"
+    out = vector_place.move(rooted.root, "c", vector_place.HOT, collection=rooted.coll)
+    assert out["moved"] and not out.get("adopted")
+    assert rooted.link.is_symlink() and vector_place.physical(rooted.link) == rooted.lance_root / "c"
+    _one_valid_table(rooted)
