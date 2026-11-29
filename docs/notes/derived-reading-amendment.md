@@ -249,7 +249,11 @@ builds it app-side:
 
 The node's describer entry is `louise-describe-qwen3.6-35b-a3b` (München,
 2026-11-29). Its YAML sha256 as written is
-`56e0d6c1cabf4ce4feff0df87570c2d0f77168d34b3c9287c1f2fce3105f8ac8`, and
+`56e0d6c1cabf4ce4feff0df87570c2d0f77168d34b3c9287c1f2fce3105f8ac8` — NOT
+the one to pin: München's #1036 adds `concurrency_groups:
+[louise-large-chat]` to it (operator, 2026-11-29, "Yes to all three"), and
+the new sha256 replaces this one when München sends it. Its pin is read at
+create (stage (c)) from the served file, never typed. And
 its projector is `mmproj-F16.gguf`, sha256 `8971ee4f…887f`, verified on
 disk.
 - A (recommended, the default): the VeGa wrapper digests a Predict's input
