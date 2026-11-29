@@ -35,7 +35,7 @@ cap that is 16,384 patches, and one image is about 47 TFLOP: ~33 in attention (N
 - VEC, which needs D % 64 == 0;
 - TILE, the only one left. It has no XMX path.
 
-**The fix, staged 0040 (inner 0030, `engine-vision.series`, `bb9adfb681e0`, = `engine-bounded` + 0040).** The MKL
+**The fix, staged 0040 (inner 0030, `engine-vision.series`, `54eb61d89066`, = `engine-bounded` + 0040 + 0042; 0042 is the live engine's out-of-memory fix carried onto this chain, out-of-memory-refusal.md).** The MKL
 pipeline already runs the shape:
 - a null mask is read as none;
 - a GQA ratio of 1 is one group;
