@@ -790,11 +790,13 @@ GIT_SPEC = AcquisitionSpec(
     unit_fetcher=git.UNITS,
     layout="single-file",
     filters=("refs/heads/main",),
-    checksums=ChecksumSource(kind="none"),      # every file is checked by its git blob id
+    # git's own objects verify themselves: every object's id is its hash
+    checksums=ChecksumSource(kind="none"),
     delta=DeltaSpec(mode="git-commits"),
     etiquette=RateLimit(max_conns=1),
     profiles={"full": Filter()},
-    profile_labels={"full": "the repository's tree at the followed ref's commit"},
+    profile_labels={"full": "the repository's objects: the followed ref's commit, its tree and its "
+                            "whole history"},
     # yellow whatever the licence (06 §6.8); the terms are each repository's
     # own LICENSE, which the recipe names (`license.terms_path`, landed by
     # `git.land_terms`), so the plugin ships none

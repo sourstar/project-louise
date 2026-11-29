@@ -17,6 +17,13 @@ python-multipart==0.0.32
 # one voice reads them (it read every digit in Italian). LGPL-2.1, pure Python;
 # its one dependency, docopt, is its command line's.
 num2words==0.5.14
+# THE GIT PLUGIN'S ORIGIN FORM (operator, 2026-11-29: "1A"; docs/06 §6.8):
+# git's own objects over git's smart HTTP protocol, every commit of the
+# followed ref's history, through the transfer budget (app/acquire/git.py
+# wraps its one HTTP request method). dulwich is the pure-Python git
+# implementation (Apache-2.0 / GPL-2.0+, dual); no git binary, no subprocess
+# outside the budget. Its one dependency, urllib3, is pinned already.
+dulwich==1.2.22
 # THE ASK PAGE'S "SAVE PDF" (operator, 2026-11-11, choice A: the server makes
 # the file; app/ask_pdf.py). WeasyPrint lays out HTML by CSS Paged Media (W3C)
 # and writes PDF links; BSD-3, pure Python over Pango and HarfBuzz (installed

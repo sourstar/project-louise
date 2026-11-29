@@ -723,7 +723,7 @@ reader needs at the command line:
   `origin.ref`), nothing else of the origin: `create` resolves the ref
   to its commit — the first run — fetches the repository's `LICENSE`
   at it as the terms text, and stops for the acknowledgement before the
-  tarball moves.
+  repository's objects move.
 - **`derive`, `continue`, `replace`.** The flags are the fields the
   relation may change and nothing else (02 §2.7); `derive` refuses a
   change outside the sister's set. `--space-from` copies the named

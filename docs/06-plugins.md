@@ -1055,7 +1055,7 @@ additions.
 collection" session: "I agree with all the points" of
 docs/notes/code-collections.md). The plugin of a collection that
 documents a software project: its records are the files and the Python
-symbols of ONE repository at ONE commit, its relations are the
+symbols of ONE repository at ONE commit and every commit of its history, its relations are the
 project's dependency graph, and it is asked about the project as any
 text collection is asked (05). The first is Louise's own repository.
 
@@ -1071,28 +1071,33 @@ text collection is asked (05). The first is Louise's own repository.
 | `corpus_provider`, `corpus_attribution` | the repository's owner, and the credit line its `LICENSE` asks for, byte-exact |
 | `default_layers` | one `fixed` layer, its window sized to the encoder's context, as the deposit's (§6.7) — *amended 2026-11-29* (stage b): a record is already one symbol or one file, and Markdown is already cut at its headings into sections, so the two layers first written here would differ in nothing a chunker of §6.3 does (§6.3 has no Markdown chunker) |
 
-**The origin form, and why.** The forge's TARBALL OF THE TREE AT A
-COMMIT, fetched through the platform's HTTPS client, not a `git clone`
-and not the forge's per-file API. A clone is a subprocess outside the
-transfer budget (invariant 5) and carries the whole history, which no
-record reads; the API is one request per file, against the bulk-first
-rule's spirit. The tarball is one request, drawn from the budget, and
-holds every file of the commit byte-exact. Its own bytes are not stable
-(the forge recompresses it), so nothing hashes the tarball: every
-record's `origin_hash` is over a FILE's bytes, and `extra.git_blob` is
-git's own id of that file (SHA-1 over `blob `, the length in decimal,
-a NUL byte and the file's bytes — git's object format, 09 §9.5), computed
-locally — so a verifier checks a record with `git cat-file` in any
-clone, without the forge. Issues, pull requests and reviews are not in
-a tree: they are another origin (the forge's API) and, on the
+**The origin form, and why** (*amended 2026-11-29*, operator: "1A",
+replacing the tarball). GIT'S OWN OBJECTS, fetched over git's smart HTTP
+protocol by dulwich — the pure-Python git implementation, a standard
+library for it — into a bare repository in the corpus: every blob, tree
+and commit exactly as git stores them, the whole history the followed ref
+reaches. Every byte dulwich reads from the forge is drawn from the transfer
+budget (invariant 5: its one HTTP request method is wrapped), and a later
+run fetches only the objects the repository lacks. The forge's tarball is
+NOT the form: it is `git archive`'s rendition, which drops `export-ignore`
+files, applies `export-subst`, eol and filter attributes and leaves
+submodules out — less than the source gives (invariant 11: "we get all the
+source provides"). A `git clone` subprocess moves bytes outside the budget;
+the forge's per-file API is a request per file and the forge's alone.
+`origin_hash` is over each unit's bytes as git stores them, and
+`extra.git_blob` (`extra.commit` for a commit) is git's own id of them —
+SHA-1 over the object's type, a space, its length in decimal, a NUL byte
+and its bytes, git's object format — so a verifier checks a record with
+`git cat-file` in any clone. Issues, pull requests and reviews are not in a
+repository: they are another origin (the forge's API) and, on the
 operator's word, a collection of their own later.
 
 **Runs and snapshots.** A run is a commit (09 §9.17's `git-commits`
 delta, `cutoff_rule` `dated-dumps`), and each snapshot names its own in
 `origin_run` (09 §9.4). Once a day the node asks the forge where the
 followed ref points — one small request; when it has not moved, nothing
-else is fetched and no snapshot is cut. When it has, the tarball of the
-new commit is taken. A record locates its unit by the repository's own
+else is fetched and no snapshot is cut. When it has, the objects of the
+new commit's history the repository lacks are fetched. A record locates its unit by the repository's own
 key — the path and, for a symbol, its qualified name — resolved in the
 snapshot's run (§6.4), so an unchanged file writes byte-identical
 lines and a new commit re-issues only the parts whose files changed;
@@ -1121,6 +1126,19 @@ not re-embedded.
   record with `sections` `[]` and its size and blob id in `extra`. It
   is not embedded, and nothing the origin gave is dropped: its bytes
   are verifiable through `extra.git_blob`.
+- **a symbolic link**: one record, its target as its text (what git
+  stores for it); **a submodule**: one record with `sections` `[]`, the
+  commit it pins in `extra.git_blob` — its contents are another
+  repository, another origin. Every record of a tree entry carries git's
+  `mode`.
+- **a commit** — EVERY commit the run's commit reaches, merges' parents
+  included (*amended 2026-11-29*, operator: "2A"): one record, its
+  message as its text, its author as `creators`, the author's day as
+  `date`, and in `extra` the commit id, tree and parents, the author and
+  committer (identity, time, zone as git writes them), its encoding,
+  EVERY header of the object as stored (signatures and merge tags
+  included), and what it changed against its first parent — git's own
+  letters, a rename a deletion and an addition, no similarity guessed.
 
 Comments and docstrings are not extracted apart from their code: they
 are fetched WITH the code they belong to, in the record that holds it.
@@ -1143,7 +1161,8 @@ so "who calls X" is X's inbound edges:
 - `code:calls` — from a function's or method's record to the callee AS
   WRITTEN at the call site;
 - `code:member-of` — from a method to its class, from a top-level
-  function or class to its module.
+  function or class to its module;
+- `code:parent` — from a commit to each of its parents.
 
 An edge's `to` is the target's uid where the source makes it
 deterministic — an import of a module of the same tree at the same
