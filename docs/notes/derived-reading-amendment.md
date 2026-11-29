@@ -236,13 +236,13 @@ Settled since:
   ("The Met — Open Access") and `met-described` ("The Met — described by
   <model label>").
 
-Open, the operator's: how a description is bound to a gated run (no
-per-answer receipt).
+DECIDED (operator, 2026-11-29, "1. A"): how a description is bound to a
+gated run (no per-answer receipt) is option A.
 - A (recommended, the default): the VeGa wrapper digests a Predict's input
   and output for greedy, seeded runs, as it does for an Embedding.
 - B: Louise compares the published run before and after each answer.
 - C: no binding.
-Stage (c) waits for the answer; stages (a) and (b) go ahead.
+Stage (c) uses A's receipt once Tensor's branch is merged.
 
 ## 9. The describer's settings, binding whatever the binding choice (Architecture, 2026-11-29)
 
