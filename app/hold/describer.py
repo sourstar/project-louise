@@ -271,6 +271,23 @@ class Figure:
     #: small image of it (the operator, 2026-11-29: "Add the thumbnail images
     #: to met-described"; the source's own first, RULE 1)
     thumbnail: bool = False
+    #: the record fields the method's prompt reads, `(name, value)` pairs:
+    #: part of what a reading is a function of, so of the carry key
+    #: (Architecture, 2026-11-29). EMPTY today: the prompt quotes no field
+    fields: tuple = ()
+
+
+def carry_key(fig: "Figure", method: dict[str, Any]) -> str:
+    """EVERYTHING A READ TAKES, hashed (Architecture, 2026-11-29): the figure's
+    bytes (by its sha256), the whole method (weights, engine, prompt,
+    decoding, input and thumbnail rules) and exactly the record fields the
+    prompt reads. A reading is carried only under the same key."""
+    from .codex import canonical_json
+    return hashlib.sha256(canonical_json([
+        fig.figure_sha256,
+        hashlib.sha256(canonical_json(method)).hexdigest(),
+        hashlib.sha256(canonical_json(sorted([list(kv) for kv in fig.fields]))).hexdigest(),
+    ])).hexdigest()
 
 
 def figure_origin_hash(data: bytes) -> str:
@@ -289,7 +306,7 @@ def _write(path: Path, data: bytes) -> None:
 
 
 def reading_file(fig: Figure, data: bytes, prepared: Prepared, r: Reading,
-                 thumb: Prepared | None = None) -> bytes:
+                 thumb: Prepared | None = None, method: dict[str, Any] | None = None) -> bytes:
     """A reading file's bytes (app/plugins/step/source.py): canonical, so an
     unchanged reading re-written is the same bytes. `thumb`: her plate, its
     PNG named by sha256 (the plate's id, 09 §9.5) and its PIXELS' sha256 in
@@ -302,13 +319,16 @@ def reading_file(fig: Figure, data: bytes, prepared: Prepared, r: Reading,
                             "thumbnail_sha256": thumb.input_sha256 if thumb else None},
             "thumbnail": ({"sha256": hashlib.sha256(thumb.encoded).hexdigest(),
                            "bytes": len(thumb.encoded)} if thumb else None),
-            "unread": r.unread}
+            "unread": r.unread,
+            "carry_key": carry_key(fig, method) if method is not None else None}
     return json.dumps(body, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
-def held(corpus_root: Path, fig: Figure) -> bool:
-    """A reading already written for this figure of this record CONTENT:
-    carried, not read again (RULE 1, invariant 2)."""
+def held(corpus_root: Path, fig: Figure, method: dict[str, Any] | None = None) -> bool:
+    """A reading already written for this figure of this record CONTENT,
+    under the same carry key where `method` is given (`content_hash` covers
+    the title and text, not a field in `extra` the prompt may read): not
+    read again (RULE 1, invariant 2)."""
     p = Path(corpus_root) / step_source.reading_path(step_source.native_id(fig.source_uid,
                                                                            fig.figure_sha256))
     try:
@@ -317,7 +337,36 @@ def held(corpus_root: Path, fig: Figure) -> bool:
         return False
     return (r.get("figure_sha256") == fig.figure_sha256
             and (r.get("source") or {}).get("content_hash") == fig.content_hash
-            and bool(r.get("thumbnail")) == fig.thumbnail)
+            and bool(r.get("thumbnail")) == fig.thumbnail
+            and (method is None or r.get("carry_key") == carry_key(fig, method)))
+
+
+def carry(corpus_root: Path, fig: Figure, method: dict[str, Any]) -> bool:
+    """THE READING CARRIED (RULE 1; the cascade, stage (d)): a reading of the
+    SAME figure bytes (its native id is a function of the record's uid and the
+    figure's sha256) whose record's metadata moved since — another
+    `content_hash`, another source snapshot. Its text, input and plate are a
+    function of the figure and the method alone, so they are provably the
+    same: only `source` is rewritten, and the model is not asked. False where
+    there is nothing to carry: no reading, one made with or without a plate
+    where this figure now wants the other, or one under another CARRY KEY
+    (`carry_key`: another method, or another value of a field the prompt
+    reads — then the figure is read again, Architecture, 2026-11-29)."""
+    p = Path(corpus_root) / step_source.reading_path(step_source.native_id(fig.source_uid,
+                                                                           fig.figure_sha256))
+    try:
+        r = json.loads(p.read_bytes())
+    except (OSError, ValueError):
+        return False
+    if (r.get("figure_sha256") != fig.figure_sha256 or bool(r.get("thumbnail")) != fig.thumbnail
+            or r.get("carry_key") != carry_key(fig, method)):
+        return False
+    src = {"uid": fig.source_uid, "content_hash": fig.content_hash, "snapshot": fig.snapshot}
+    if r.get("source") == src:
+        return True
+    r["source"] = src
+    _write(p, json.dumps(r, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    return True
 
 
 @dataclass
@@ -391,7 +440,9 @@ def read_batch(corpus_root: Path, figures: Iterable[Figure], describer: Describe
     todo = [f for f in figures]
     faulted = read_errors(errors_path)
     todo = [f for f in todo if figure_key(f) not in faulted]
-    pending = [f for f in todo if not held(corpus_root, f)]
+    pending = [f for f in todo
+               if not held(corpus_root, f, describer.method)
+               and not carry(corpus_root, f, describer.method)]
     out.carried = len(todo) - len(pending)
     if not pending:
         return out
@@ -445,7 +496,7 @@ def read_batch(corpus_root: Path, figures: Iterable[Figure], describer: Describe
             r = describer.read(p)
             n = step_source.native_id(f.source_uid, f.figure_sha256)
             staged.append((Path(corpus_root) / step_source.reading_path(n),
-                           reading_file(f, data, p, r, thumb),
+                           reading_file(f, data, p, r, thumb, m),
                            Path(corpus_root) / step_source.thumbnail_path(n) if thumb else None,
                            thumb.encoded if thumb else None))
         after = config_digest().removeprefix("sha256:")
