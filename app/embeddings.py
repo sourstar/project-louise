@@ -296,6 +296,12 @@ class EndpointRunRefused(EndpointBusy):
     next load the runner attempts, and is recognised then."""
 
 
+class EndpointNoRoom(EndpointBusy):
+    """The card has no room now (503 `no_room_on_device`, `httpc.no_room`):
+    a deferral like any busy answer for a document; a QUESTION's query
+    vector makes room once and asks again (`embed_query`)."""
+
+
 class EndpointTimedOut(EndpointBusy):
     """The encoder took the request and did not answer within its bound (a
     read or write timeout). The ENDPOINT's state by default — seen on the node
@@ -435,6 +441,10 @@ def _endpoint_error(recipe: "collections_mod.EmbedRecipe", response) -> Endpoint
             f"{recipe.url} discarded a context that did not reproduce its canary; the batch "
             f"is deferred, its documents untouched, and the run is gated again before "
             f"anything more is written by it", status)
+    if httpc.no_room(response) is not None:
+        return EndpointNoRoom(
+            f"embed server HTTP {status}: {detail} — the card behind {recipe.url} has no room "
+            f"now; the batch is deferred, its documents untouched", status)
     if status in BUSY_STATUS or status >= 500:
         return EndpointBusy(
             f"embed server HTTP {status}: {detail} — the endpoint {recipe.url} is "
@@ -648,6 +658,8 @@ def _request_vouched(batch: list[Item], timeout: float,
             batched = False
             continue
         break
+    if httpc.no_room(r) is not None:
+        raise _endpoint_error(recipe, r)          # the card's, before VeGa's: EndpointNoRoom
     if r.status_code >= 500 and vclient.is_deferral(r.status_code, r.text):
         raise ReceiptDeferred(
             f"{recipe.url}: VeGa's wrapper could not deliver a receipt (HTTP "
@@ -1477,7 +1489,32 @@ def embed_query(collection, text: str, *,
     if recipe is None:
         recipe = collections_mod.recipe_for(collection)
     kw = _kw(timeout, runs, False)
-    return _embed_texts([text], recipe=recipe, query=True, **kw)[0]
+    try:
+        return _embed_texts([text], recipe=recipe, query=True, **kw)[0]
+    except EndpointNoRoom:
+        # THE CARD REFUSED THE QUESTION'S ENCODER MEMORY (operator, 2026-11-29,
+        # "B"): room made by unloading the least recently used idle model —
+        # never this question's own — and the query asked ONCE more
+        if not _room_made_for(collection, recipe):
+            raise
+        return _embed_texts([text], recipe=recipe, query=True, **kw)[0]
+
+
+def _room_made_for(collection, recipe: "collections_mod.EmbedRecipe") -> bool:
+    """Room on the query encoder's card after a refusal (model_evict
+    `room_for_refused`), the question's other models kept: the mode's chat
+    model, the translator, the collection's reranker. Never raises."""
+    from . import model_evict
+    try:
+        side = _side(recipe, True)
+        keep = [(model_load.server_of(u), m) for u, m in (
+            (config.CHAT_URL, config.CHAT_MODEL), (config.TRANSLATE_URL, config.TRANSLATE_MODEL)) if u and m]
+        rr = collections_mod.reranker_for(collection)
+        if rr is not None and rr.url and rr.model:
+            keep.append((model_load.server_of(rr.url), rr.model))
+        return bool(model_evict.room_for_refused(side.url, side.model, protect=keep).fits)
+    except Exception:   # noqa: BLE001 — no room made: the refusal stands
+        return False
 
 
 def embed_calibration(recipe: "collections_mod.EmbedRecipe", texts: list[Item], *,

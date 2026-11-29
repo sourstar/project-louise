@@ -2561,6 +2561,16 @@ variable, a file, a log line or a message.
              # of an unloaded card, a query encoder wholly in host memory back in 0.2–0.3 s against 5–24 s for
              # a cold start; and since engine 619655e5833b a context the card cannot hold is refused and asked
              # again, no longer a dead backend. In embed and custom mode this key and `page_over_gib` stand.
+             # A REFUSAL IS ANSWERED BY UNLOADING, IN EVERY MODE (amended 2026-11-29, operator: "B"): where the
+             # card refuses a question's query encoder memory (503 `no_room_on_device`), the driver could not
+             # page it, so a context's worth is made by unloading the oldest real use — never the question's
+             # own chat model, translator or reranker — and the query is asked once more (app/embeddings.py
+             # `embed_query`, app/model_evict.py `room_for_refused`). A MODEL LOADED BY HAND (LocalAI's page,
+             # a script) IS ADOPTED (the same day, "B": "Louise adopts what it finds"): a candidate like the
+             # others, its last use the later of when Louise first saw it and when it last saw it working
+             # (`state/hand-loads.json`, apart from the use record); LocalAI's own pin still keeps it.
+             # ONE LARGE CHAT MODEL AT A TIME: the 30B-class chat models share LocalAI's `concurrency_groups`
+             # "louise-large-chat" in their files, so LocalAI unloads the other first, whoever asks.
              # LEAVING A PAGING RULE GIVES THE HOST ITS MEMORY BACK (added 2026-11-25, after the first switch from
              # query to embed mode left 15.9 GiB of idle models in host memory beside the parse pool): where
              # the rule in force is not "page", a model known to Louise that the driver holds in host memory
