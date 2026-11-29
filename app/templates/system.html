@@ -84,7 +84,7 @@
    removed (a voice not offered) #}
 {% set models_unset = node_models|selectattr('value', 'equalto', '')|list %}
 <div class="panel"><details class="sect" id="sys-models"{% if models_error or models_saved %} open{% endif %}>
-  <summary><h2>Models</h2> <span class="note">chat, translation, speech{% if models_unset %} · {{ models_unset|length }} not set{% endif %}</span></summary>
+  <summary><h2>Models</h2> <span class="note">chat, translation, image to text, speech{% if models_unset %} · {{ models_unset|length }} not set{% endif %}</span></summary>
   {% if models_error %}<div class="note"><span class="badge err">not saved</span> {{ models_error }}</div>{% endif %}
   {% if models_saved %}<div class="note"><span class="badge">saved</span> in force from the next request</div>{% endif %}
   <form method="post" action="/admin/system/models">
@@ -94,8 +94,8 @@
     <tr data-model-use="{{ m.use }}"><td>{{ m.use }}</td>
       <td>{% if m.field == 'tts_steps' %}{# a number, not a model's name: the admin picks it, 4 to 64 (platform_config.TTS_STEPS) #}<input name="{{ m.field }}" value="{{ m.value }}" type="number" min="{{ tts_steps_range[0] }}" max="{{ tts_steps_range[1] }}" step="1" inputmode="numeric" style="width:8em"
         placeholder="32"> <span class="note">steps a sentence, {{ tts_steps_range[0] }} to {{ tts_steps_range[1] }}: fewer are faster and coarser; empty, the model's own (32)</span>
-        {% elif m.field in ('chat_large', 'chat_small', 'chat') and server_models %}{# A REAL DROP-DOWN (operator, 2026-11-28: "There is no drop down menu to select the other available models"): the model server's models, the one in force selected, the default named first #}<select name="{{ m.field }}" data-model-select style="width:100%;min-width:16em">
-          <option value="{{ m.default }}"{% if m.value == m.default %} selected{% endif %}>{{ m.default }} — the default ({{ m.default_from }}'s)</option>
+        {% elif m.field in ('chat_large', 'chat_small', 'chat', 'image_to_text') and server_models %}{# A REAL DROP-DOWN (operator, 2026-11-28: "There is no drop down menu to select the other available models"): the model server's models, the one in force selected, the default named first #}<select name="{{ m.field }}" data-model-select style="width:100%;min-width:16em">
+          {% if m.default %}<option value="{{ m.default }}"{% if m.value == m.default %} selected{% endif %}>{{ m.default }} — the default ({{ m.default_from }}'s)</option>{% else %}<option value=""{% if not m.value %} selected{% endif %}>none — no picture is described here</option>{% endif %}
           {% for n in server_models if n != m.default %}<option value="{{ n }}"{% if n == m.value %} selected{% endif %}>{{ n }}</option>{% endfor %}
           {% if m.value and m.value != m.default and m.value not in server_models %}<option value="{{ m.value }}" selected>{{ m.value }} (not listed by the model server)</option>{% endif %}
         </select>
