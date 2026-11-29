@@ -723,56 +723,19 @@ def host_leftovers(servers: Iterable[str], in_set: Iterable[tuple[str, str]]) ->
     of mode became frequent.
 
     Returns the (server, model) stopped. Never raises."""
-    from app import gate_twin, model_load, model_pins, model_use, resident
     try:
+        servers, in_set = list(servers), [tuple(k) for k in in_set]
         if rule()[0] == "page":
             # back under a paging rule the hour's limit ends: what is paged out
             # there and found again at the next switch is stopped again
             _left_at.clear()
             return []
-        in_set = {tuple(k) for k in in_set}
-        pins = model_pins.recorded()
-        if pins is None:
+        found = _in_host_memory(servers, in_set, again=True)
+        if found is None:
             return []                            # the pin record cannot be read: nothing is stopped on a guess
-        use = model_use.last_used()
-        mem = resident._memory_now()
-        now = time.time()
-        gone: list[tuple[tuple[str, str], int]] = []
-        for s in sorted({model_load.server_of(x) for x in servers}):
-            held = model_load.held_sizes(s)       # the beat's own reading
-            if held is None:
-                continue
-            cpu, away = model_load.held_cpu(s), model_load.parked(s)
-            for m, (_pid, size) in sorted(held.items()):
-                key = (s, m)
-                if (key in pins or (key not in use and key not in in_set) or key in mem.elsewhere or m in away
-                        or gate_twin.is_twin(m) or cpu.get(m, 0.0) > BUSY_CPU_PERCENT
-                        or now - use.get(key, float("-inf")) < HOST_IDLE_S):
-                    continue
-                if time.monotonic() - _left_at.get(key, float("-inf")) < LEFTOVER_AGAIN_S:
-                    continue                     # stopped by this within the hour: the budget's to say now
-                largest = max(mem.sizes.get(key) or 0, model_load.size_vram(s, m) or 0)
-                if not largest:
-                    continue                     # holds no VRAM, or never seen holding any
-                here = int(size or 0)
-                rest = resident.rest_known(s, m, mem)
-                # NOTHING on the card is next to nothing, not zero: the node's
-                # paged-out models read 0.4-1.1 MiB (app/resident.py
-                # `_overcommitted`); the lowest share a whole model was seen
-                # at is 0.21 (an on-demand one at rest)
-                nothing = here < NOTHING_SHARE * largest
-                if not nothing and (not rest or here >= HOST_SHARE * rest):
-                    continue                     # on the card, or nobody knows what it rests at
-                try:
-                    if model_pins.read_pinned(s, m):
-                        continue                 # a pin Louise's record does not hold: the operator's
-                    if model_load.unload(s, m):
-                        _left_at[key] = time.monotonic()
-                        gone.append((key, (rest or largest) - here))
-                except Exception:   # noqa: BLE001 — left where it is; the next beat asks again
-                    continue
+        gone = _stop(found)
         if gone:
-            back = [k[1] for k, _ in gone if k in in_set]
+            back = [k[1] for k, _ in gone if k in {tuple(x) for x in in_set}]
             _say("info", f"card: unloaded {', '.join(f'{k[1]} (about {out // MIB:,} MiB in host memory)' for k, out in gone)} "
                          f"— idle, and held by the driver in host memory since the rule was \"page\" (query "
                          f"mode): under the rule in force the host's memory is the parse pool's, and the "
@@ -783,6 +746,163 @@ def host_leftovers(servers: Iterable[str], in_set: Iterable[tuple[str, str]]) ->
         return [k for k, _ in gone]
     except Exception:   # noqa: BLE001 — nothing stopped: the next beat asks again
         return []
+
+
+def _in_host_memory(servers: Iterable[str], in_set: Iterable[tuple[str, str]], *,
+                    again: bool) -> list[tuple[tuple[str, str], int]] | None:
+    """The idle models Louise knows that the driver holds in host memory, as
+    `host_leftovers` reads them: ((server, model), about how many bytes of it
+    are in host memory). `again`: leave out what `host_leftovers` stopped
+    within LEFTOVER_AGAIN_S. None where the pin record cannot be read."""
+    from app import gate_twin, model_load, model_pins, model_use, resident
+    in_set = {tuple(k) for k in in_set}
+    pins = model_pins.recorded()
+    if pins is None:
+        return None
+    use = model_use.last_used()
+    mem = resident._memory_now()
+    now = time.time()
+    out: list[tuple[tuple[str, str], int]] = []
+    for s in sorted({model_load.server_of(x) for x in servers}):
+        held = model_load.held_sizes(s)       # the beat's own reading
+        if held is None:
+            continue
+        cpu, away = model_load.held_cpu(s), model_load.parked(s)
+        for m, (_pid, size) in sorted(held.items()):
+            key = (s, m)
+            if (key in pins or (key not in use and key not in in_set) or key in mem.elsewhere or m in away
+                    or gate_twin.is_twin(m) or cpu.get(m, 0.0) > BUSY_CPU_PERCENT
+                    or now - use.get(key, float("-inf")) < HOST_IDLE_S):
+                continue
+            if again and time.monotonic() - _left_at.get(key, float("-inf")) < LEFTOVER_AGAIN_S:
+                continue                     # stopped by this within the hour: the budget's to say now
+            largest = max(mem.sizes.get(key) or 0, model_load.size_vram(s, m) or 0)
+            if not largest:
+                continue                     # holds no VRAM, or never seen holding any
+            here = int(size or 0)
+            rest = resident.rest_known(s, m, mem)
+            # NOTHING on the card is next to nothing, not zero: the node's
+            # paged-out models read 0.4-1.1 MiB (app/resident.py
+            # `_overcommitted`); the lowest share a whole model was seen
+            # at is 0.21 (an on-demand one at rest)
+            nothing = here < NOTHING_SHARE * largest
+            if not nothing and (not rest or here >= HOST_SHARE * rest):
+                continue                     # on the card, or nobody knows what it rests at
+            out.append((key, max(0, (rest or largest) - here)))
+    return out
+
+
+def _stop(found: list[tuple[tuple[str, str], int]], *,
+          enough: int | None = None) -> list[tuple[tuple[str, str], int]]:
+    """Stop `found` in its order — all of them, or until about `enough`
+    bytes of host memory are given back — skipping a model LocalAI holds a
+    pin for that Louise's record does not (the operator's). Never raises."""
+    from app import model_load, model_pins
+    gone: list[tuple[tuple[str, str], int]] = []
+    freed = 0
+    for key, out in found:
+        if enough is not None and freed >= enough:
+            break
+        s, m = key
+        try:
+            if model_pins.read_pinned(s, m):
+                continue                 # a pin Louise's record does not hold: the operator's
+            if model_load.unload(s, m):
+                _left_at[key] = time.monotonic()
+                gone.append((key, out))
+                freed += out
+        except Exception:   # noqa: BLE001 — left where it is; the next beat asks again
+            continue
+    return gone
+
+
+def host_pages(servers: Iterable[str], in_set: Iterable[tuple[str, str]] = ()) -> list[tuple[str, str]]:
+    """UNDER A PAGING RULE, THE HOST'S FLOOR IS KEPT AT EVERY BEAT, not only
+    at a load (2026-11-29 07:56:09Z: the worker killed by a GLOBAL OOM, the
+    processes' RSS 18.3 of 61 GiB and ~40 GiB held by the driver in host
+    memory — query mode's paging, a 35B loaded by hand in LocalAI beside
+    Louise's own, the embedders reloaded and the speech model last). The
+    floor was checked only when THE KEEPER loaded (`_page`); what loads
+    without it — by hand, a context made on demand — moved more of the card
+    to the host, and nothing answered until the kernel did.
+
+    Query mode keeps its rule — "nothing is unloaded while the host has
+    memory" (operator, 2026-11-25) — and this is its other half: when the
+    host's available memory is UNDER its floor plus a context's reserve, the
+    idle models Louise knows that the driver holds in host memory are
+    stopped, the largest first, until about the shortfall is given back.
+    Never a model loaded by hand, nor in use, busy, pinned by a gate, a pass
+    or the operator. Their next request pays a load. Returns the models
+    stopped. Never raises."""
+    from app import resident
+    try:
+        mode, floor, _over = rule()
+        if mode != "page":
+            return []
+        avail = host_available()
+        if avail is None:
+            return []                            # unread: nothing is stopped on a guess
+        short = floor + resident.CONTEXT_RESERVE - avail
+        if short <= 0:
+            return []
+        found = _in_host_memory(servers, in_set, again=False)
+        if not found:
+            return []
+        gone = _stop(sorted(found, key=lambda f: (-f[1], f[0])), enough=short)
+        if gone:
+            _say("warn", f"card: the host has {avail // MIB:,} MiB available, under its floor of "
+                         f"{floor // MIB:,} MiB plus a context's {resident.CONTEXT_RESERVE // MIB:,}: unloaded "
+                         + ", ".join(f"{k[1]} (about {out // MIB:,} MiB in host memory)" for k, out in gone)
+                         + " — idle, and paged to the host by the driver under the paging rule (query mode "
+                           "pages while the host has memory, operator 2026-11-25); each loads again at its "
+                           "next request")
+        return [k for k, _ in gone]
+    except Exception:   # noqa: BLE001 — nothing stopped: the next beat asks again
+        return []
+
+
+#: THE MEMORY RING (the OOM rule, CLAUDE.md: a memory kill is released with
+#: its cause or a diagnostic that names it the next time; 2026-11-29's global
+#: OOM had neither the host's nor the card's numbers behind it): one row a
+#: keeper beat in state/memory-ring.jsonl, the last RING_ROWS kept
+RING_ROWS = 240
+
+
+def ring_path():
+    from app import config
+    return config.louise_root() / "state" / "memory-ring.jsonl"
+
+
+def note_memory(servers: Iterable[str]) -> None:
+    """One row: when, the host's available memory and its floor, the rule,
+    and per server each model LocalAI holds with what it reads on the card
+    now and the largest it was seen holding — so the model in host memory
+    shows as the gap. Never raises."""
+    import json
+    from app import model_load, resident
+    try:
+        mode, floor, over = rule()
+        mem = resident._memory_now()
+        row = {"t": round(time.time(), 1), "avail": host_available(), "floor": floor, "rule": mode,
+               "servers": {}}
+        for s in sorted({model_load.server_of(x) for x in servers}):
+            held = model_load.held_sizes(s)
+            if held is None:
+                continue
+            row["servers"][s] = {m: [int(size or 0),
+                                     max(mem.sizes.get((s, m)) or 0, model_load.size_vram(s, m) or 0)]
+                                 for m, (_pid, size) in sorted(held.items())}
+        path = ring_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(row, separators=(",", ":")) + "\n")
+        lines = path.read_text(encoding="utf-8").splitlines()
+        if len(lines) > 2 * RING_ROWS:
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text("\n".join(lines[-RING_ROWS:]) + "\n", encoding="utf-8")
+            tmp.replace(path)
+    except Exception:   # noqa: BLE001 — a diagnostic never fails the beat
+        pass
 
 
 def host_claims(servers: Iterable[str]) -> list[str]:

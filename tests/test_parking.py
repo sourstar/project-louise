@@ -671,6 +671,40 @@ def test_idle_and_in_host_memory_is_unloaded_where_the_rule_does_not_page(node, 
     assert model_evict.host_leftovers([S], in_set) == [], "said and done once"
 
 
+def test_under_a_paging_rule_the_host_floor_is_kept_at_every_beat(node, monkeypatch):
+    """2026-11-29 07:56:09Z, the global OOM: query mode's paging, a 35B
+    loaded by hand beside Louise's own, ~40 GiB held by the driver in host
+    memory, and the worker killed as the largest process. The floor was
+    checked only when the keeper loaded. Now, under "page", the host under
+    its floor plus a context's reserve gives back from the idle models Louise
+    knows that sit in host memory, the largest first, only as much as short;
+    never one loaded by hand, nor one in use."""
+    r = node({"louise-translate-madlad": 6_000, "louise-rerank-medcpt": 800, "louise-tts-omnivoice": 1_700,
+              "vega-qwen3-4b": 2_700, "by-hand": 20_000})
+    _used(louise_translate_madlad=1, louise_rerank_medcpt=1, louise_tts_omnivoice=2, vega_qwen3_4b=0.001)
+    _known(louise_translate_madlad=6_000, louise_rerank_medcpt=800, louise_tts_omnivoice=1_700,
+           vega_qwen3_4b=2_700, by_hand=20_000)
+    _paged_out(r, "louise-translate-madlad", "louise-rerank-medcpt", "louise-tts-omnivoice", "vega-qwen3-4b",
+               "by-hand")
+    floor = 12 * GIB
+    monkeypatch.setattr(model_evict, "rule", lambda: ("page", floor, None))
+    model_load.loaded_models(S, 0.0)
+    monkeypatch.setattr(model_evict, "host_available", lambda: floor + resident.CONTEXT_RESERVE + GIB)
+    assert model_evict.host_pages([S]) == [] and r.asked == [], "above the floor: query mode keeps them paged"
+    # 1 GiB short: madlad alone (the largest Louise knows, ~6 GiB in host memory) gives it back
+    monkeypatch.setattr(model_evict, "host_available", lambda: floor + resident.CONTEXT_RESERVE - GIB)
+    assert model_evict.host_pages([S]) == [(S, "louise-translate-madlad")]
+    assert "by-hand" in r.models, "a model Louise does not know is never touched, however large"
+    assert "vega-qwen3-4b" in r.models, "in use: its own requests bring it back"
+    said = [t for t in node.said if t.startswith("card: the host has")]
+    assert said and "louise-translate-madlad (about 6,000 MiB in host memory)" in said[-1]
+    monkeypatch.setattr(model_evict, "rule", lambda: ("unload", floor, 3 * GIB))
+    assert model_evict.host_pages([S]) == [], "another rule: host_leftovers' to answer"
+    monkeypatch.setattr(model_evict, "rule", lambda: ("page", floor, None))
+    monkeypatch.setattr(model_evict, "host_available", lambda: None)
+    assert model_evict.host_pages([S]) == [], "unread: nothing is stopped on a guess"
+
+
 def test_a_model_whole_on_the_card_is_never_taken_for_one_in_host_memory(node, monkeypatch):
     """The review of 2026-11-25, reproduced: "under its floor of the LARGEST
     it was seen holding" stopped vega-dar-legal-it — about 1.8 GiB at rest,
@@ -896,3 +930,24 @@ def test_for_a_question_the_chat_and_the_translator_say_why_and_can_tell_it_from
     with pytest.raises(httpx.HTTPStatusError) as e:
         translate._completion({"a": 1}, timeout=1)
     assert getattr(e.value, "retry_after_s", None) == 2.0
+
+
+def test_each_beat_writes_one_row_of_the_memory_ring_and_keeps_it_bounded(node, monkeypatch, tmp_path):
+    """The diagnostic the OOM rule asks for (2026-11-29): the host's and the
+    card's numbers behind a memory kill, one row a keeper beat."""
+    import json
+    r = node({"louise-chat-35b": 20_000, "by-hand": 20_000})
+    _known(louise_chat_35b=20_000, by_hand=20_000)
+    _paged_out(r, "by-hand")
+    model_load.loaded_models(S, 0.0)
+    monkeypatch.setattr(model_evict, "ring_path", lambda: tmp_path / "state" / "memory-ring.jsonl")
+    monkeypatch.setattr(model_evict, "host_available", lambda: 3 * GIB)
+    monkeypatch.setattr(model_evict, "RING_ROWS", 2)
+    for _ in range(5):
+        model_evict.note_memory([S])
+    rows = [json.loads(x) for x in (tmp_path / "state" / "memory-ring.jsonl").read_text().splitlines()]
+    assert 2 <= len(rows) <= 4, "bounded"
+    last = rows[-1]
+    assert last["avail"] == 3 * GIB and last["rule"] in ("page", "unload")
+    held = last["servers"][S]
+    assert held["by-hand"][0] == 0 and held["by-hand"][1] >= 20_000 * 2**20, "the gap: in host memory"
