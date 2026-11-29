@@ -124,5 +124,8 @@ shards = "0.05"
 [validation.sample."records-vs-origin"]
 shards = "0.05"
 
+[validation.sample.figures]
+shards = "0.05"
+
 # Layers (`abstract`), slicing, the profile and the facets are the plugin's
 # defaults (app/plugins/met/source.py); the origin's form, unit and clock too.
