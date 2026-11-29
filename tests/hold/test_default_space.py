@@ -1,0 +1,86 @@
+"""THE DEFAULT ENCODER (02 §2.4, 06 §6.6, 07 §7.8; amended 2026-11-29).
+
+The operator: "Nemotron is the default embedder now", choice A: every new
+collection that names no encoder gets Nemotron, with the recipe as
+Normattiva runs it, its document prefix included. A creation default only:
+a collection file naming no `[encoder]` is still refused at load
+(tests/test_no_default_encoder.py)."""
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+import tomllib
+
+from app.hold import default_space
+from app.hold.codex import CodexError
+
+ROOT = Path(__file__).resolve().parents[2]
+ENGINE = {"name": "llama.cpp", "build": "b1", "variant": "sycl", "image": "sha256:" + "11" * 32,
+          "args": ["llama-server"], "env": {"GGML_SYCL_ENABLE_DNN": "0"}, "device": "B70"}
+
+
+@pytest.mark.parametrize("recipe", ["legi-recipe.toml", "met-recipe.toml", "eurlex5-recipe.toml",
+                                    "neuris-recipe.toml"])
+def test_the_default_is_the_space_the_legal_collections_run(recipe):
+    """Normattiva was made into legi_F's space (`--space-from legi`, case J),
+    as NeuRIS and EUR-Lex5 were; met took the same block. The default is that
+    block byte for byte, the tolerance aside (measured by `new`, never typed)."""
+    with open(ROOT / "docs" / "notes" / recipe, "rb") as f:
+        space = tomllib.load(f)["space"]
+    assert default_space.is_default(space), recipe
+    assert default_space.SPACE["document"] == {"instruction": "passage: "}, "its document prefix included"
+    assert default_space.SPACE["query"] == {"instruction": "query: "}
+
+
+def test_a_recipe_stating_no_space_takes_it_and_says_so():
+    recipe: dict = {"descriptive": {"title": "t"}}
+    note = default_space.apply(recipe)
+    assert note and "Nemotron" in note and "2026-11-29" in note and "'passage: '" in note
+    assert default_space.is_default(recipe["space"])
+    recipe["space"]["encoder"]["engine"] = ENGINE
+    recipe["space"]["ctx"] = 1
+    assert default_space.SPACE["ctx"] == 8191 and "engine" not in default_space.SPACE["encoder"], \
+        "a copy: one collection's engine never reaches the next one's default"
+
+
+def test_a_recipe_space_or_a_copied_space_is_never_replaced_or_merged():
+    own = {"space": {"dim": 768}}
+    assert default_space.apply(own) is None and own == {"space": {"dim": 768}}, \
+        "half a space under another encoder's weights would be neither"
+    copied: dict = {}
+    assert default_space.apply(copied, space_from="legi_F") is None and "space" not in copied
+
+
+def test_the_engine_is_the_one_the_nodes_run_of_those_weights_states():
+    space = default_space.space()
+    stated = SimpleNamespace(weights=space["encoder"]["weights"], engine=ENGINE)
+    assert default_space.engine_from_run(space, stated, endpoint="http://enc") is True
+    assert space["encoder"]["engine"] == ENGINE
+    assert default_space.engine_from_run(space, SimpleNamespace(weights="x", engine={}), endpoint="e") is False, \
+        "an engine already there is not replaced"
+
+
+def test_a_run_of_other_weights_is_refused():
+    space = default_space.space()
+    stated = SimpleNamespace(weights="sha256:" + "4b" * 32, engine=ENGINE)
+    with pytest.raises(CodexError, match="runs weights sha256:4b.*Nemotron"):
+        default_space.engine_from_run(space, stated, endpoint="http://enc (vega-bge-m3)")
+    assert "engine" not in space["encoder"]
+
+
+def test_plain_create_refuses_the_default_naming_the_workflow_that_measures_it():
+    with pytest.raises(CodexError, match="default encoder, Nemotron.*louise hold collection new"):
+        default_space.refuse_create({"descriptive": {}})
+    default_space.refuse_create({"space": {"dim": 768}})          # the recipe's own: create's to judge
+    default_space.refuse_create({}, space_from="legi_F")           # a copy: case E's
+
+
+def test_the_command_refuses_it_before_anything_is_asked_or_written(tmp_path, monkeypatch):
+    from app import louise
+    monkeypatch.setenv("LOUISE_PLATFORM_IMAGE", "sha256:" + "9a" * 32)
+    monkeypatch.setattr(louise, "_embed_for_recipe", lambda *a, **k: pytest.fail("nothing is embedded"))
+    with pytest.raises(CodexError, match="default encoder, Nemotron"):
+        louise.create_from(tmp_path, "gutenberg", {"descriptive": {}}, encoder="http://enc:1/upstream/m")
+    assert not any(tmp_path.iterdir()), "nothing written"

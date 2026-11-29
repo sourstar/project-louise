@@ -62,7 +62,7 @@ import threading
 import tomllib
 from pathlib import Path
 
-from app.hold import codex as cx, collection as col, template as tpl
+from app.hold import codex as cx, collection as col, default_space, template as tpl
 from app.hold.codex import CodexError, Defect, Origin, Update, Work
 
 def _default_root() -> Path:
@@ -668,6 +668,30 @@ def preflight_create(recipe: dict, platform_image: str | None) -> str:
     return platform_image
 
 
+def _default_space(recipe: dict, *, say) -> bool:
+    """THE DEFAULT ENCODER (02 §2.4, 06 §6.6, amended 2026-11-29;
+    app/hold/default_space.py): give a case A recipe that states no space
+    Nemotron's — and say so. A creation default only: the Codex and the
+    file name it from then on, and a file naming no `[encoder]` is still
+    refused at load (07 §7.8)."""
+    note = default_space.apply(recipe)
+    if note is not None:
+        say(note)
+    return note is not None
+
+
+def _default_engine(space: dict, encoder: str, api: str, model: str) -> None:
+    """The engine a default space freezes (09 §9.3): the one the card's run
+    of its weights states at `encoder` — determined, never typed (RULE 2),
+    and refused where that run loads other weights."""
+    from app import collections as collections_mod, run_check
+    stated = run_check.stated_run(collections_mod.EmbedRecipe(
+        url=encoder, api=api, model=model, dtype="f32", ctx=int(space["ctx"]),
+        document_instruction=(space.get("document") or {}).get("instruction"),
+        cut=space.get("cut") or "characters"), probe_item=run_check.PROBE)
+    default_space.engine_from_run(space, stated, endpoint=f"{encoder} ({model})")
+
+
 def create_from(root, plugin: str, recipe: dict, *, platform_image: str | None = None,
                 space_from: str | None = None, encoder: str | None = None,
                 query_encoder: str | None = None, name: str | None = None,
@@ -708,6 +732,10 @@ def create_from(root, plugin: str, recipe: dict, *, platform_image: str | None =
     source_of = tpl.source_for(plugin)
     if callable(getattr(source_of, "creation_slicing", None)) and "slicing" not in recipe:
         recipe["slicing"], slicing_member = source_of.creation_slicing(name or plugin)
+    # THE DEFAULT ENCODER (02 §2.4, amended 2026-11-29; operator: "Nemotron is
+    # the default embedder now", choice A) is case A's: `new` measures its
+    # tolerance, which `create` never does — refused here in plain words
+    default_space.refuse_create(recipe, space_from=space_from)
     if space_from:
         source = col.read(root, space_from)
         want = recipe.get("cleaning_version", 1)
@@ -888,9 +916,12 @@ def cmd_collection_new(a) -> int:
         raise CodexError("--recipe FILE: the space and what the plugin does not default (only a "
                          "sister, `--sister-of`, is derived from her sister's Codex and takes none)")
     recipe = _recipe(a.recipe)
-    given = copy.deepcopy(recipe)
     re_create = bool(getattr(a, "re_create", False))
     space_from = getattr(a, "space_from", None)
+    # THE DEFAULT ENCODER, case A only (02 §2.4, amended 2026-11-29): a
+    # re-creation keeps its predecessor's space, a copy takes the held one's
+    defaulted = not re_create and not space_from and _default_space(recipe, say=say)
+    given = copy.deepcopy(recipe)
     source = None
     if space_from and re_create:
         raise CodexError("--space-from (case E) and --re-create (case F) are two cases: a "
@@ -906,7 +937,8 @@ def cmd_collection_new(a) -> int:
     instruction = (space.get("document") or {}).get("instruction")
     set_id = (space.get("calibration") or {}).get("set")
     enc = space.get("encoder") or {}
-    if ctx <= 0 or not set_id or not enc.get("weights") or not isinstance(enc.get("engine"), dict):
+    if ctx <= 0 or not set_id or not enc.get("weights") or not (isinstance(enc.get("engine"), dict)
+                                                                 or defaulted):
         raise CodexError(f"{a.recipe}: the space states ctx, calibration.set, encoder.weights and "
                          f"encoder.engine; `new` measures with those and nothing else")
     if (space.get("query") or {}).get("encoder"):
@@ -921,6 +953,9 @@ def cmd_collection_new(a) -> int:
         raise CodexError("--encoder URL names the endpoint of the recipe's encoder")
     api = check_api(a.api)
     model = model_keys(a.encoder, embed_model=a.embed_model)[0]
+    if defaulted:
+        # the default's engine: the one the card's run of its weights states
+        _default_engine(space, a.encoder, api, model)
     # THE CPU TWIN IS DETERMINED (RULE 2; operator, 2026-11-22): the encoder's
     # name with -cpu where none is given, held below to a CPU run of the
     # recipe's own weights

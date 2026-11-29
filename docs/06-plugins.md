@@ -855,7 +855,10 @@ the reranker (05 §5.6) and the chat model read, by the record's own year.
 2. `hold collection create <plugin> --recipe FILE` writes the Codex and
    prints its id. The recipe is a TOML file carrying every Codex field
    the plugin does not default — the encoder and the rest of the `space`
-   block, the descriptive block, the work parameter, the validation
+   block (none, for a collection in the default encoder's space: a
+   recipe that states no `space` block, and copies none with
+   `--space-from`, takes Nemotron's, which `hold collection new`
+   measures — 02 §2.4, *amended 2026-11-29*), the descriptive block, the work parameter, the validation
    plan, the publication kind, and the archives this collection will
    draw vectors from, by id, which `create` expands into `credits` from
    the platform's registry (02 §2.7) — and any default it tightens; the

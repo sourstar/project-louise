@@ -125,7 +125,10 @@ GPU_PROBE_URL = os.getenv("GPU_PROBE_URL", "").rstrip("/")
 # compliant collection." A collection names its own in its file's
 # [encoder]; one that does not is refused (app/collections.py). EMBED_URL,
 # EMBED_MODEL, EMBED_API, EMBED_DTYPE, EMBED_CTX and platform.toml's
-# [encoder_defaults.<plugin>] are gone with it.
+# [encoder_defaults.<plugin>] are gone with it. Still none at RUN time: the
+# default encoder (operator, 2026-11-29: "Nemotron is the default embedder
+# now") is a creation default, written into the Codex and the file by
+# `hold collection new` (app/hold/default_space.py, 02 §2.4).
 ENV_CHAT_MODEL = os.getenv("CHAT_MODEL", "qwen3.6-35b-a3b:latest")
 _MODELS_SEEN: tuple = (None, None)     # ((path, mtime_ns, size), ModelsConfig)
 
