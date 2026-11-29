@@ -133,3 +133,24 @@ def test_the_louise_recipe_gives_a_git_codex_naming_its_first_commit():
     assert origin_run.is_git(c) and origin_run.git_codex_run(c) == "c" * 40
     assert origin.spec["url"] == "https://github.com/sourstar/project-louise"
     assert recipe["license"]["class"] == "yellow" and "space" not in recipe
+
+
+def test_earlier_runs_cost_no_walk(tmp_path, monkeypatch):
+    """Review of #1064: 50 earlier runs and one later one, at most 2 walks of
+    the history (the base and the later run), whatever the number of runs."""
+    root, commits = _layout(tmp_path)
+    work = tmp_path / "origin"
+    earlier = [commits[-1]]
+    for i in range(50):
+        earlier.append(_commit(work, {f"n{i}.md": f"{i}\n"}, f"n{i}\n", 1_700_200_000 + i))
+    _land(tmp_path, root, earlier[-1])
+    for sha in earlier[:-1]:
+        _mark(root, sha)
+    later = _commit(work, {"late.md": "late\n"}, "late\n", 1_700_300_000)
+    _land(tmp_path, root, later)
+    calls = []
+    real = tree.history
+    monkeypatch.setattr(tree, "history", lambda repo, c: calls.append(c) or real(repo, c))
+    origin_run._GIT_RUNS.clear()
+    assert origin_run.current_run(root, "c", _codex(earlier[-1])) == later
+    assert len(calls) <= 2

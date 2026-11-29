@@ -706,8 +706,18 @@ def git_current_run(root, name: str, codex, *, corpus: Path | None = None) -> st
     from .codex import CodexError
     missing = (KeyError, MissingCommitError)
     repo = tree.open_repo(corpus)
-    histories: dict[str, set[str]] = {}
-    for run in landed:
+    # ONE WALK OF THE BASE, then only the runs outside it (review of #1064:
+    # a walk per landed run grows by one a day): every landed run in the
+    # base's history is an EARLIER run and needs no walk of its own; after
+    # each snapshot the base advances, so 0 to 2 runs are walked a miss
+    try:
+        base_history = set(tree.history(repo, base))
+    except missing:
+        raise CodexError(f"{name}: the run its records were built from, {base[:12]}, is not held in the "
+                         f"corpus") from None
+    later = [r for r in landed if r not in base_history]
+    histories: dict[str, set[str]] = {base: base_history}
+    for run in later:
         try:
             histories[run] = set(tree.history(repo, run))
         except missing:
@@ -715,22 +725,14 @@ def git_current_run(root, name: str, codex, *, corpus: Path | None = None) -> st
                 f"{name}: the landed run {run[:12]} names objects the corpus does not hold — an "
                 f"incomplete or damaged fetch, not a later run; nothing is built from it until it is "
                 f"fetched again") from None
-    try:
-        base_history = histories[base] if base in histories else set(tree.history(repo, base))
-    except missing:
-        raise CodexError(f"{name}: the run its records were built from, {base[:12]}, is not held in the "
-                         f"corpus") from None
-    descendants = [r for r in landed if base in histories[r]]
-    if not descendants:
-        descendants = [base]                 # only earlier runs landed: the base is the latest
-    off = [r for r in landed if r not in descendants and r not in base_history]
+    off = [r for r in later if base not in histories[r]]
     if off:
         raise CodexError(
             f"{name}: the landed run {off[0][:12]} is neither before nor after {base[:12]}, the run its "
             f"records were last built from — the branch was rewritten (a force-push). A rewritten "
             f"history is not a later run of the same collection (09 §9.17); nothing is built from it "
             f"until the operator decides")
-    histories.setdefault(base, base_history)
+    descendants = later or [base]
     tips = [r for r in descendants if all(d in histories[r] for d in descendants)]
     if len(tips) != 1:
         lines = [r[:12] for r in descendants if not any(r in histories[o] for o in descendants if o != r)]
