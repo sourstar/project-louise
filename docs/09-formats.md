@@ -964,7 +964,19 @@ and one per commit of the history that commit reaches (*amended
   continuation lines joined by LF — `gpgsig` and `mergetag` among them),
   `changes` (`[[<A · D · M>, <path>], …]` against the first parent, all
   added for a root commit, a rename a deletion and an addition, sorted by
-  path bytes).
+  path bytes). A TAG's (*amended 2026-11-29*, operator: "Both recommend
+  options"): native id over `["", "refs/tags/<name>"]`; `title` the
+  name, `keys` `["git-tag:<name>"]`, `origin` `refs/tags/<name>`;
+  `origin_hash` over the tag object's own bytes for an annotated tag,
+  over the ASCII object id the ref names for a lightweight one; `extra`
+  `tag` (the tag object's id, null when lightweight), `target` and
+  `target_type` (what it names), `tagger` (`{ident, time, tz}`, null
+  when lightweight or when the tag states none), `headers` (every header
+  as stored). `lfs` (every record: `{oid, size, held}` for a Git LFS
+  pointer, null otherwise) — the file's text, `size` and `origin_hash`
+  are then the LFS OBJECT's, its sha256 checked against `oid` before it
+  landed; `held` false where the LFS server says it does not hold it,
+  and the record is the pointer.
 
 **An origin named by the origin's own key** (*amended 2026-11-17*,
 operator: "Choice B"; docs/notes/collection-updates.md §6). An origin of
@@ -2392,7 +2404,8 @@ record's uid, `to` = the stage's canonical id, `type`
 `code:imports` (a module's record → what its import names),
 `code:calls` (a function or method → the callee as written) and
 `code:member-of` (a method → its class; a top-level function or class →
-its module) and `code:parent` (a commit → each of its parents). `to` is a uid of this collection where the tree at the
+its module), `code:parent` (a commit → each of its parents) and `code:tags`
+(a tag → the commit it names). `to` is a uid of this collection where the tree at the
 run makes it deterministic, else `py:<dotted name>`, unresolved.
 
 Edges are sorted by (`from` bytes, `type` bytes, `to` bytes); the

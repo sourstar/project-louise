@@ -141,7 +141,9 @@ def _landed(tmp_path, files=FILES):
 
 def _key(locator: str) -> str:
     unit = json.loads(locator.partition(git_source.LOCATOR_SEP)[2])
-    return f"commit:{unit[1]}" if unit[0] == "c" else f"{unit[1]}#{unit[2]}"
+    if unit[0] in ("c", "t"):
+        return f"{'commit' if unit[0] == 'c' else 'tag'}:{unit[1]}"
+    return f"{unit[1]}#{unit[2]}"
 
 
 def _refs(root):
@@ -230,7 +232,7 @@ def test_module_name_and_all():
 def test_a_run_lands_gits_own_objects_its_whole_history_and_its_mark_last(tmp_path):
     root, commits = _landed(tmp_path)
     mark = json.loads((root / tree.mark_path(commits[-1])).read_bytes())
-    assert mark == {"commit": commits[-1], "ref": "main"}
+    assert mark == {"commit": commits[-1], "ref": "main", "tags": {}, "lfs_missing": []}
     repo = tree.open_repo(root)
     assert tree.history(repo, commits[-1]) == commits[::-1]           # both commits held
     ti = tree.index(root, commits[-1])
@@ -482,3 +484,148 @@ def test_file_records_carry_gits_mode_and_a_link_its_target(tmp_path):
     assert link.extra["kind"] == "link" and link.extra["mode"] == "120000"
     assert link.sections == [("", "README.md")]
     assert _doc(root, "app/db.py#").extra["mode"] == "100644"
+
+
+
+# --------------------------------------------------------------------------
+# tags and LFS (operator, 2026-11-29: "Both recommend options")
+
+def _tag(work: Path, name: str, target: str, message: str | None):
+    from dulwich.objects import Tag
+    from dulwich.repo import Repo
+    r = Repo(str(work))
+    if message is None:
+        r.refs[f"refs/tags/{name}".encode()] = target.encode()
+        return target
+    t = Tag()
+    t.name, t.message = name.encode(), message.encode()
+    t.tagger, t.tag_time, t.tag_timezone = b"Tess <t@example.org>", 1_700_100_000, 0
+    t.object = (type(r[target.encode()]), target.encode())
+    r.object_store.add_object(t)
+    r.refs[f"refs/tags/{name}".encode()] = t.id
+    return t.id.decode()
+
+
+def test_every_tag_is_fetched_and_a_record_and_its_commits_too(tmp_path):
+    from dulwich.repo import Repo
+    work, commits = _origin_repo(tmp_path)
+    # a commit on no branch, reached by a tag alone
+    r = Repo(str(work))
+    side = _commit(work, {"SIDE.md": "side\n"}, "Side work\n", 1_700_090_000)
+    r.refs[b"HEAD"] = commits[-1].encode()
+    r.refs[b"refs/heads/master"] = commits[-1].encode()
+    annotated = _tag(work, "v1.0", commits[-1], "Release 1.0\n")
+    _tag(work, "side", side, None)
+    server = _Server(work)
+    root = tmp_path / "corpus"
+    acquire_git.GitUnits(client_factory=server.factory).fetch(
+        None, RemoteFile(rel_path=tree.mark_path(commits[-1]), remote="https://github.com/owner/repo#master"),
+        root / tree.mark_path(commits[-1]))
+    server.httpd.shutdown()
+    mark = json.loads((root / tree.mark_path(commits[-1])).read_bytes())
+    assert mark["tags"] == {"side": side, "v1.0": annotated}
+    keys = set(_refs(root))
+    assert f"commit:{side}" in keys                       # reached by the tag alone
+    v1 = SOURCE.parse(SOURCE.fetch(_refs_tags(root)["v1.0"]))
+    assert v1.uid == tree.tag_uid("v1.0") and v1.title == "v1.0"
+    assert v1.sections == [("", "Release 1.0")] and v1.creators == ["Tess <t@example.org>"]
+    assert v1.extra["kind"] == "tag" and v1.extra["tag"] == annotated
+    assert v1.extra["target"] == commits[-1] and v1.extra["target_type"] == "commit"
+    assert [h[0] for h in v1.extra["headers"]] == ["object", "type", "tag", "tagger"]
+    assert ("code:tags", tree.commit_uid(commits[-1])) in _edges(v1)
+    light = SOURCE.parse(SOURCE.fetch(_refs_tags(root)["side"]))
+    assert light.extra["tag"] is None and light.extra["target"] == side and light.raw_hash == \
+        hashlib.blake2b(side.encode(), digest_size=16).hexdigest()
+    assert SOURCE.origin_of(_refs_tags(root)["side"].locator, 0, root) == "refs/tags/side"
+
+
+def _refs_tags(root):
+    out = {}
+    for r in SOURCE.discover(DiscoverState(corpus_root=root)):
+        unit = json.loads(r.locator.partition(git_source.LOCATOR_SEP)[2])
+        if unit[0] == "t":
+            out[unit[1]] = r
+    return out
+
+
+class _LfsServer:
+    """git-lfs's Batch API and its downloads, for objects held here."""
+
+    def __init__(self, objects: dict[str, bytes], wrong: bool = False):
+        import threading
+        from wsgiref.simple_server import WSGIRequestHandler, make_server
+        self.objects, self.wrong = objects, wrong
+
+        class Quiet(WSGIRequestHandler):
+            def log_message(self, *a):
+                pass
+
+        def app(env, start):
+            path = env["PATH_INFO"]
+            if path == "/batch":
+                body = json.loads(env["wsgi.input"].read(int(env.get("CONTENT_LENGTH") or 0)))
+                out = []
+                for o in body["objects"]:
+                    if o["oid"] in self.objects:
+                        out.append({**o, "actions": {"download": {"href": f"{self.base}/obj/{o['oid']}"}}})
+                    else:
+                        out.append({**o, "error": {"code": 404, "message": "Object does not exist"}})
+                start("200 OK", [("Content-Type", "application/vnd.git-lfs+json")])
+                return [json.dumps({"transfer": "basic", "objects": out}).encode()]
+            data = self.objects[path.rsplit("/", 1)[1]]
+            start("200 OK", [("Content-Type", "application/octet-stream")])
+            return [data[:-1] + b"X" if self.wrong else data]
+        self.httpd = make_server("127.0.0.1", 0, app, handler_class=Quiet)
+        self.base = f"http://127.0.0.1:{self.httpd.server_port}"
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def factory(self, url):
+        return f"{self.base}/batch", {}
+
+
+def _pointer(data: bytes) -> bytes:
+    oid = hashlib.sha256(data).hexdigest()
+    return f"version https://git-lfs.github.com/spec/v1\noid sha256:{oid}\nsize {len(data)}\n".encode()
+
+
+def _lfs_run(tmp_path, held: dict, wrong=False):
+    work, commits = _origin_repo(tmp_path)
+    big, gone = b"# Big\n\nThe real content.\n", b"never uploaded\n"
+    head = _commit(work, {"BIG.md": _pointer(big), "GONE.md": _pointer(gone)}, "LFS\n", 1_700_200_000)
+    server, lfs = _Server(work), _LfsServer({hashlib.sha256(big).hexdigest(): big} if held else {}, wrong)
+    root = tmp_path / "corpus"
+    try:
+        acquire_git.GitUnits(client_factory=server.factory, lfs_factory=lfs.factory).fetch(
+            None, RemoteFile(rel_path=tree.mark_path(head), remote="https://github.com/owner/repo#master"),
+            root / tree.mark_path(head))
+    finally:
+        server.httpd.shutdown()
+        lfs.httpd.shutdown()
+    return root, head, big, gone
+
+
+def test_an_lfs_pointer_is_resolved_to_its_object_checked_by_sha256(tmp_path):
+    root, head, big, gone = _lfs_run(tmp_path, held=True)
+    assert (root / tree.lfs_path(hashlib.sha256(big).hexdigest())).read_bytes() == big
+    assert json.loads((root / tree.mark_path(head)).read_bytes())["lfs_missing"] == [
+        hashlib.sha256(gone).hexdigest()]
+    doc = _doc(root, "BIG.md#")
+    assert [h for h, _ in doc.sections] == ["Big"] and doc.raw_hash == hashlib.blake2b(
+        big, digest_size=16).hexdigest()
+    assert doc.extra["lfs"] == {"oid": hashlib.sha256(big).hexdigest(), "size": len(big), "held": True}
+    assert doc.extra["size"] == len(big)
+    missing = _doc(root, "GONE.md#")
+    assert missing.extra["lfs"]["held"] is False and [i.code for i in missing.issues] == ["lfs-missing"]
+    assert "version https://git-lfs" in missing.sections[0][1]       # the pointer is the record
+
+
+def test_an_lfs_object_whose_bytes_are_not_the_pointers_is_refused(tmp_path):
+    with pytest.raises(TransportError, match="not the pointer's"):
+        _lfs_run(tmp_path, held=True, wrong=True)
+
+
+def test_lfs_pointer_follows_git_lfs_spec():
+    data = _pointer(b"x")
+    assert tree.lfs_pointer(data) == {"oid": hashlib.sha256(b"x").hexdigest(), "size": 1}
+    assert tree.lfs_pointer(b"version https://git-lfs.github.com/spec/v1\nsize 1\n") is None
+    assert tree.lfs_pointer(b"plain text\n") is None

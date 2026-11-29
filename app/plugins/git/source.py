@@ -28,8 +28,9 @@ origin, a collection of its own later (operator, 2026-11-29).
 WHAT IS KEPT (operator, 2026-11-29: "we get all the source provides"):
 every entry of the run's tree — a file, an executable, a symbolic link (its
 target), a submodule (the commit it pins; its contents are another
-repository), a binary — with git's mode; and EVERY COMMIT of the history
-("2A"): its message, its author and committer, every header as stored
+repository), a binary, a Git LFS pointer read as its LFS object — with
+git's mode; EVERY TAG and the commits it reaches; and EVERY COMMIT of the
+history ("2A"): its message, its author and committer, every header as stored
 (signatures and merge tags included) and what it changed. The tree states
 no author, date, subject or language for a file, so those are empty; what
 the source states about a symbol — decorators, bases, signature, `__all__`,
@@ -54,18 +55,21 @@ from ..base import (PROTOCOL_VERSION, CanonicalDoc, DiscoverState, DocRef, Edge,
                     UnindexableDocument)
 from . import pysplit, tree
 
-KIND_FILE, KIND_BINARY, KIND_LINK, KIND_SUBMODULE, KIND_COMMIT = (
-    "file", "binary", "link", "submodule", "commit")
+KIND_FILE, KIND_BINARY, KIND_LINK, KIND_SUBMODULE, KIND_COMMIT, KIND_TAG = (
+    "file", "binary", "link", "submodule", "commit", "tag")
 #: 09 §9.5: `extra`'s keys, every one on every record, null where it does
 #: not apply; fixed for the collection's life. The file's and symbol's,
 #: then the commit's (operator, 2026-11-29: "2A", every commit a record)
 EXTRA_KEYS = ("path", "kind", "qualname", "lines", "git_blob", "mode", "size", "decorators",
               "bases", "signature", "all", "imports", "calls",
-              "commit", "tree", "parents", "author", "committer", "encoding", "headers", "changes")
+              "lfs", "commit", "tree", "parents", "author", "committer", "encoding", "headers", "changes",
+              "tag", "target", "target_type", "tagger")
 #: the relation types (09 §9.14, amended 2026-11-29)
-IMPORTS, CALLS, MEMBER_OF, PARENT = "code:imports", "code:calls", "code:member-of", "code:parent"
+IMPORTS, CALLS, MEMBER_OF, PARENT, TAGS = ("code:imports", "code:calls", "code:member-of",
+                                          "code:parent", "code:tags")
 #: a locator is the run's mark path, LOCATOR_SEP, the unit as compact JSON:
-#: `["f", <path>, <qualname>]` for a file or symbol, `["c", <commit>]`
+#: `["f", <path>, <qualname>]` for a file or symbol, `["c", <commit>]`,
+#: `["t", <tag name>]`
 LOCATOR_SEP = ".json#"
 MARKDOWN = (".md", ".markdown")
 #: a file's records, computed once for all of them (`_py_doc`): keyed on
@@ -79,6 +83,7 @@ _files_lock = threading.Lock()
 ISSUES = {
     "py-syntax": "a .py file Python's ast refuses; kept as one record, the whole file",
     "commit-encoding": "a commit's text is not in the encoding it names; read as Latin-1, byte for byte",
+    "lfs-missing": "the LFS server says it does not hold the object this pointer names; the pointer is the record",
 }
 
 
@@ -102,9 +107,11 @@ def _extra(path: str | None, kind: str, qualname: str | None, lines: list[int] |
            entry: dict, **more) -> dict:
     out = dict.fromkeys(EXTRA_KEYS)
     mode = entry.get("mode")
+    lfs = entry.get("lfs")
     out.update(path=path, kind=kind, qualname=qualname, lines=lines,
                git_blob=entry.get("git_blob"), mode=f"{mode:06o}" if isinstance(mode, int) else None,
-               size=entry.get("size"))
+               size=entry.get("size"),
+               lfs={"oid": lfs["oid"], "size": lfs["size"], "held": not lfs.get("missing")} if lfs else None)
     out.update(more)
     return out
 
@@ -190,8 +197,17 @@ class GitSource:
         for path in ti.files:
             for qualname in ti.qualnames.get(path, [""]):
                 put(tree.native_id(path, qualname), ["f", path, qualname])
-        for sha in tree.history(tree.open_repo(root), commit):
-            put(tree.commit_native_id(sha), ["c", sha])
+        repo = tree.open_repo(root)
+        tags = tree.read_mark(Path(root) / tree.mark_path(commit)).get("tags") or {}
+        heads = [commit] + [t for t in (tree.peel(repo, sha) for sha in tags.values()) if t]
+        seen: set[str] = set()
+        for head in heads:                      # the followed ref's history, and every tag's
+            for sha in tree.history(repo, head):
+                if sha not in seen:
+                    seen.add(sha)
+                    put(tree.commit_native_id(sha), ["c", sha])
+        for name in tags:
+            put(tree.tag_native_id(name), ["t", name])
         for n in sorted(refs):
             unit = refs[n]
             size = ti.files[unit[1]].get("size") if unit[0] == "f" else None
@@ -214,6 +230,8 @@ class GitSource:
         _root, _commit, unit = self._where(locator)
         if unit[0] == "c":
             return f"commit/{unit[1]}"
+        if unit[0] == "t":
+            return f"refs/tags/{unit[1]}"
         _, path, qualname = unit
         return f"{path}#{qualname}" if qualname else path
 
@@ -226,6 +244,8 @@ class GitSource:
         try:
             if unit[0] == "c":
                 data = repo[unit[1].encode("ascii")].as_raw_string()
+            elif unit[0] == "t":
+                data = self._tag_bytes(root, commit, unit[1])
             else:
                 ti = tree.index(root, commit)
                 entry = ti.files[unit[1]]
@@ -239,6 +259,8 @@ class GitSource:
         uid = f"{self.source_id}:{raw.ref.native_id}"
         if unit[0] == "c":
             return self._commit_doc(uid, tree.open_repo(root), unit[1], raw)
+        if unit[0] == "t":
+            return self._tag_doc(uid, root, commit, unit[1], raw)
         _, path, qualname = unit
         data = raw.data if raw.data is not None else b""
         ti = tree.index(root, commit)
@@ -249,6 +271,7 @@ class GitSource:
             target = data.decode("utf-8", "replace")
             return self._doc(uid, path, [("", target)] if target else [], [],
                              _extra(path, KIND_LINK, None, None, entry), raw)
+        lfs_issue = [Issue("lfs-missing", path)] if (entry.get("lfs") or {}).get("missing") else []
         if tree.is_binary(data):
             return self._doc(uid, path, [], [], _extra(path, KIND_BINARY, None, None, entry), raw)
         text = data.decode("utf-8").removeprefix("\ufeff")
@@ -270,7 +293,45 @@ class GitSource:
         sections = [(h, clean(b)) for h, b in sections]
         n_lines = text.count("\n") + (0 if text.endswith("\n") or not text else 1)
         return self._doc(uid, path, sections, [],
-                         _extra(path, KIND_FILE, None, [1, max(n_lines, 1)], entry), raw, issues)
+                         _extra(path, KIND_FILE, None, [1, max(n_lines, 1)], entry), raw,
+                         issues + lfs_issue)
+
+    @staticmethod
+    def _tag_bytes(root: Path, commit: str, name: str) -> bytes:
+        """An annotated tag's object as git stores it; a lightweight tag's
+        is what its ref states, the object id it names (ASCII, no LF)."""
+        tags = tree.read_mark(Path(root) / tree.mark_path(commit)).get("tags") or {}
+        sha = tags[name]
+        from dulwich.objects import Tag
+        obj = tree.open_repo(root)[sha.encode("ascii")]
+        return obj.as_raw_string() if isinstance(obj, Tag) else sha.encode("ascii")
+
+    def _tag_doc(self, uid, root: Path, commit: str, name: str, raw: RawDoc) -> CanonicalDoc:
+        """A tag's record (09 §9.5): the name, what it names, and for an
+        annotated tag its tagger, message and every header as stored."""
+        from dulwich.objects import Tag
+        repo = tree.open_repo(root)
+        sha = (tree.read_mark(Path(root) / tree.mark_path(commit)).get("tags") or {})[name]
+        obj = repo[sha.encode("ascii")]
+        if isinstance(obj, Tag):
+            message = clean(obj.message.decode("utf-8", "replace"))
+            tagger = None
+            if obj.tagger:
+                tagger = {"ident": obj.tagger.decode("utf-8", "replace"), "time": int(obj.tag_time),
+                          "tz": "-0000" if obj._tag_timezone_neg_utc and obj.tag_timezone == 0
+                          else _tz(obj.tag_timezone)}
+            target, ttype = obj.object[1].decode("ascii"), obj.object[0].type_name.decode("ascii")
+            extra = _extra(None, KIND_TAG, None, None, {}, tag=sha, target=target, target_type=ttype,
+                           tagger=tagger, headers=[[k.decode("utf-8", "replace"), v.decode("utf-8", "replace")]
+                                                   for k, v in headers_of(raw.data)])
+            date = _day(obj.tag_time, obj.tag_timezone) if obj.tagger else None
+            creators = [tagger["ident"]] if tagger else []
+        else:
+            message, date, creators = "", None, []
+            extra = _extra(None, KIND_TAG, None, None, {}, tag=None, target=sha,
+                           target_type=obj.type_name.decode("ascii"))
+        return self._doc(uid, name, [("", message)] if message else [], [f"git-tag:{name}"], extra, raw,
+                         creators=creators, date=date)
 
     def _commit_doc(self, uid, repo, sha: str, raw: RawDoc) -> CanonicalDoc:
         """A commit's record (09 §9.5 "A git collection's record"): what the
@@ -410,6 +471,9 @@ class GitSource:
                 yield e
         for parent in x.get("parents") or []:
             if (e := edge(tree.commit_uid(parent), PARENT)):
+                yield e
+        if x.get("kind") == KIND_TAG and x.get("target_type") == "commit":
+            if (e := edge(tree.commit_uid(x["target"]), TAGS)):
                 yield e
         path, qualname, kind = x.get("path"), x.get("qualname"), x.get("kind")
         if path and qualname and kind in (pysplit.KIND_FUNCTION, pysplit.KIND_CLASS):
