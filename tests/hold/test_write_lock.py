@@ -245,6 +245,75 @@ def test_a_writer_after_the_pause_waits_for_the_workers_release_and_runs(node, m
     assert capsys.readouterr().err.count(WAITING) == 1
 
 
+@pytest.mark.parametrize("first", [True, False], ids=["at-the-first-take", "after-the-worker-let-go"])
+def test_a_holder_with_no_name_is_a_hand_over_waited_for_never_another_writer(tmp_path, first):
+    """`Lock.release` clears its words, then unlocks; `take` flocks, then
+    writes them. Between the two, the lock is held with NO name, and the
+    bounded wait read that as another writer: `forget` refused with exit 2,
+    "held by another writer (pid ? on ?, since ?)", in the instant the worker
+    let a paused collection go (staging of 3217a3cb, 2026-11-29, under load)."""
+    import fcntl
+    state = tmp_path / "state"
+    state.mkdir()
+    worker_lock = None if first else lock_mod.take(state, "alice", lock_mod.WORKER)
+    nameless = open(state / lock_mod.LOCK, "a+b")
+
+    def hand_over():
+        nonlocal nameless
+        if worker_lock is not None:
+            time.sleep(0.2)
+            worker_lock._f.seek(0)
+            worker_lock._f.truncate(0)          # the release's words cleared ...
+            worker_lock._f.flush()
+            time.sleep(0.3)                     # ... its unlock a moment later
+            worker_lock.release()
+        else:
+            fcntl.flock(nameless, fcntl.LOCK_EX)
+            time.sleep(0.3)
+            fcntl.flock(nameless, fcntl.LOCK_UN)
+    if first:
+        fcntl.flock(nameless, fcntl.LOCK_EX)     # held, no words, when the writer comes
+        fcntl.flock(nameless, fcntl.LOCK_UN)
+    t = threading.Thread(target=hand_over)
+    t.start()
+    if first:
+        time.sleep(0.05)
+    got = lock_mod.take_waiting(state, "alice", "hold collection forget", wait_s=5,
+                                still=lambda: True, poll_s=0.05)
+    t.join()
+    nameless.close()
+    assert got.held and lock_mod.holder(state)["what"] == "hold collection forget"
+    got.release()
+
+
+def test_a_named_other_writer_is_still_refused_at_once(tmp_path):
+    state = tmp_path / "state"
+    with lock_mod.take(state, "alice", "hold records build"):
+        t0 = time.monotonic()
+        with pytest.raises(lock_mod.Held):
+            lock_mod.take_waiting(state, "alice", "hold collection forget", wait_s=5, still=lambda: True)
+        assert time.monotonic() - t0 < 1
+
+
+def test_the_worker_never_makes_again_a_collection_forgotten_since_its_list_was_read(node, monkeypatch):  # noqa: F811
+    """`forget` erases the folder and ends the pause last. A round that read
+    its list before the forget and the pauses after it took the lock, and
+    `lock.take` made <root>/alice/state/ again: a stray folder after a forget
+    (staging of 3217a3cb, 2026-11-29, under the embed mode's load)."""
+    import shutil
+    make(node, "alice")
+    c = collections_mod.by_name("alice")
+    monkeypatch.setattr(worker, "_locks", {})
+    monkeypatch.setattr(worker, "_lock_nagged", {})
+    monkeypatch.setattr(worker, "retire_collection", lambda n, timeout=60.0: None)
+    assert worker._hold_locks([c], set()) == [c], "held while it is there"
+    worker._hold_locks([], set())                       # let go, as a pause or a forget does
+    shutil.rmtree(node / "alice")
+    assert worker._hold_locks([c], set()) == [], "the stale list's collection is not run"
+    assert not (node / "alice").exists(), "and its folder is not made again"
+    worker._release_locks()
+
+
 def test_a_writer_waits_only_for_the_worker_of_a_paused_collection(node, monkeypatch, capsys):  # noqa: F811
     make(node, "alice")
     state = lock_mod.state_dir(node, "alice")

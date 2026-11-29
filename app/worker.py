@@ -8568,6 +8568,13 @@ def _hold_locks(collections, paused: set[str], cons=None) -> list:
     for name, c in live.items():
         if name in paused or name in _locks:
             continue
+        # A COLLECTION FORGOTTEN SINCE THIS ROUND'S LIST WAS READ: its folder is
+        # gone, and taking its lock would make it again (`lock.take` creates the
+        # state folder) — a stray <root>/<name>/state/ after `forget`, which
+        # ends the pause LAST, so a round that read the list before the forget
+        # and the pauses after it took the lock (staging of 3217a3cb, 2026-11-29)
+        if not Path(c.manifest_path).parent.parent.is_dir():
+            continue
         try:
             _locks[name] = lock_mod.take(Path(c.manifest_path).parent, name,
                                          "the node (worker)")
