@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -20,7 +21,8 @@ WEIGHTS = "sha256:" + "4" * 64
 METHOD = {"model": {"weights": WEIGHTS, "precision": "F16", "label": "x"}, "engine": ENGINE,
           "prompt": {"text": PROMPT, "sha256": hashlib.sha256(PROMPT.encode()).hexdigest()},
           "decoding": {"temperature": 0, "seed": 0, "max_tokens": 256, "top_k": 1},
-          "input": {"max_side": 64, "format": "png", "resizer": d.resizer_name()}}
+          "input": {"max_side": 64, "format": "png", "resizer": d.resizer_name()},
+          "thumbnail": {"max_side": 24, "format": "png", "resizer": d.resizer_name()}}
 PIN = "sha256:" + hashlib.sha256(b"model yaml").hexdigest()
 
 
@@ -245,3 +247,32 @@ def test_another_load_or_a_reload_during_the_batch_defers(tmp_path):
         raise ConnectionError("vega down")
     r = d.read_batch(tmp_path, [f], _describer(), pin=PIN, config_digest=lambda: PIN, load_of=away)
     assert r.deferred == 1 and not list(tmp_path.rglob("*.json"))
+
+
+def test_a_figure_without_a_small_image_gets_a_thumbnail_reproduced_in_pixels(tmp_path):
+    f, data = _fig()
+    f = d.Figure(f.source_uid, f.content_hash, f.snapshot, f.figure_sha256, f.load, thumbnail=True)
+    assert d.read_batch(tmp_path, [f], _describer(), pin=PIN, config_digest=lambda: PIN,
+                        load_of=_load).written == 1
+    [ref] = list(step.SOURCE.discover(SimpleNamespace(corpus_root=str(tmp_path))))
+    doc = step.SOURCE.parse(step.SOURCE.fetch(ref))
+    [plate] = doc.figures
+    png = (tmp_path / step.source.thumbnail_path(int(ref.native_id))).read_bytes()
+    assert plate.sha256 == hashlib.sha256(png).hexdigest() and plate.media_type == "image/png"
+    # a peer holding the figure reproduces the PIXELS byte for byte (09 §9.3's rule)
+    again = d.prepare(data, max_side=24)
+    assert doc.extra["consistency"]["thumbnail_sha256"] == again.input_sha256
+    with Image.open(io.BytesIO(png)) as im:
+        assert im.size == (24, 12)
+        assert hashlib.sha256(im.convert("RGB").tobytes()).hexdigest() == again.input_sha256
+    assert step.SOURCE.read_figures(Path(ref.locator), int(ref.native_id), {plate.sha256: plate.href}) \
+        == {plate.sha256: png}
+
+
+def test_a_figure_with_the_sources_small_image_gets_no_thumbnail(tmp_path):
+    f, _ = _fig()
+    d.read_batch(tmp_path, [f], _describer(), pin=PIN, config_digest=lambda: PIN, load_of=_load)
+    [ref] = list(step.SOURCE.discover(SimpleNamespace(corpus_root=str(tmp_path))))
+    doc = step.SOURCE.parse(step.SOURCE.fetch(ref))
+    assert doc.figures == [] and doc.extra["consistency"]["thumbnail_sha256"] is None
+    assert not list(tmp_path.rglob("*.png"))

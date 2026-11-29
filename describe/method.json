@@ -2,6 +2,7 @@
  "prompt": "Describe what is visible in this image, plainly and completely: the object or scene, its materials, colours, shapes, figures and their actions, any text that is legible in it (quoted exactly), and its condition. Do not name the work, the artist, a person, a place or a date unless it is written in the image itself.",
  "decoding": {"seed": 0, "max_tokens": 512},
  "input": {"max_side": 1024, "format": "png"},
+ "thumbnail": {"max_side": 600, "format": "png"},
  "precision": "F16",
  "label": "Qwen3.6-35B-A3B"
 }

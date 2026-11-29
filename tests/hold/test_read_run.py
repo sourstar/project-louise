@@ -138,5 +138,8 @@ def test_the_read_run_reads_each_picture_once_skipping_a_smaller_rendition(monke
                        for i, h in enumerate((full, extra, small))]}
     monkeypatch.setattr(records, "iter_records", lambda path: iter([rec]))
     assert "met" in PLUGIN_REGISTRY
-    got = [f.figure_sha256 for f in read_run.source_figures(tmp_path, "met", "2026-11")]
-    assert got == [full, extra], "the small rendition of the primary image is not read again"
+    got = list(read_run.source_figures(tmp_path, "met", "2026-11"))
+    assert [f.figure_sha256 for f in got] == [full, extra], "the small rendition is not read again"
+    # the Met's own small image is the primary's preview: no thumbnail for it;
+    # the additional image has none from the Met, so she makes one
+    assert [f.thumbnail for f in got] == [False, True]

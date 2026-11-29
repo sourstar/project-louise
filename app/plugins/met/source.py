@@ -309,6 +309,14 @@ class MetSource:
         i = acquire_met.small_rendition_index(record.get("extra") or {})
         return set() if i is None else {i}
 
+    def previewed(self, record: dict) -> set[int]:
+        """The `seq` of each figure of a record line whose small rendition the
+        record HOLDS (the primary image, where the Met gives its
+        primaryImageSmall): that is its preview, so a step-sister makes no
+        thumbnail of it (the source's own first, RULE 1; Architecture,
+        2026-11-29)."""
+        return {0} if acquire_met.small_rendition_index(record.get("extra") or {}) is not None else set()
+
     def read_figures(self, path: Path, native_id: int, hrefs: dict[str, str]) -> dict[str, bytes]:
         """`{sha256: href}` -> `{sha256: bytes}` for one object (plugin_io)."""
         unit = Path(path).parent if Path(path).name == acquire_met.MARK else Path(path)
