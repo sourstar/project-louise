@@ -97,6 +97,11 @@ markers rule; never a log grep).
 - an annotations collection's `annotates` targets (Codex);
 - a method's declared inputs (e.g. the gutenberg-editions method reads
   gutenberg, wikipedia and wikidata).
+- a step-sister's `step_of` source (Codex; *amended 2026-11-29*, 02 §2.7):
+  she re-reads exactly the delta's added and changed figures, tombstones
+  what the source tombstoned and carries the rest by hash, and publishes
+  only when every figure of the new source snapshot is read or named
+  unread. A source that is offline makes her wait, as a locked one does.
 
 Nothing else is touched.
 
@@ -278,7 +283,10 @@ operator's word.
 - **The old run's gate** (`app/hold/cascade.py`): published = the snapshot and its `.sig.json`; started = every
   annotations collection that declares this one has `state/woken.json` naming the snapshot at `running`, `done` or
   `failed`. Until the cascade (§4) writes `woken.json`, an annotated collection's old run stays. Since the
-  keeper (§4 "As built: the keeper"), "declares" is the cascade's graph: `annotates` and a method's `inputs`.
+  keeper (§4 "As built: the keeper"), "declares" is the cascade's graph: `annotates` and a method's `inputs` —
+  and, *amended 2026-11-29*, a step-sister's `step_of` (02 §2.7): a source's old run is kept until every
+  step-sister declaring it has started reading the new snapshot. *(The code's edge is stage (d) of the step-sister
+  build, docs/notes/derived-reading-amendment.md §7.)*
 - **DECIDED (operator, 2026-11-17): "Choice B", the origin by page.** The choices were: A keep the
   `origin` naming the dated file and byte range, so every part is re-issued each run; B a page-id
   `origin` located in the run through Wikimedia's multistream index; C an origin-only patch of the parts.

@@ -1829,6 +1829,13 @@ def beat(served: Iterable[Any], *, embed_mode: Callable[[Any], str], state: str 
         _say_budget(p)
         _reclaimer_follows(r.server for r in want)
         _parked_follow(r.server for r in want)
+        # UNDER A PAGING RULE THE HOST'S FLOOR AT EVERY BEAT, not only at a
+        # load the keeper makes (2026-11-29, the global OOM: `model_evict.
+        # host_pages`)
+        from app import model_evict
+        model_evict.note_memory([r.server for r in want])
+        model_evict.note_hand_use([r.server for r in want])
+        model_evict.host_pages([r.server for r in want], by_key)
         with _lock:
             loading = _warm_thread is not None and _warm_thread.is_alive()
         if not _question_now() and not loading and not _settling():

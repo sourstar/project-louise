@@ -150,13 +150,21 @@ def entries(root: Path, collections) -> list[dict[str, Any]]:
     out = []
     resolve = col.resolver(root)
     frozen = frozen_mod.frozen_names()
-    # the annotations collections held are listed like any (02 §2.10)
+    # the annotations collections held are listed like any (02 §2.10), and
+    # an OFFLINE one, which still seeds (07 §7.8 `state`; operator,
+    # 2026-11-29: peers keep a source) — never a locked one, which is not shared
     names = {c.name for c in collections}
     try:
         collections = list(collections) + [a for a in collections_mod.load_annotations()
                                            if a.name not in names]
     except Exception:   # noqa: BLE001 — a listing that fails: the rest is still said
         collections = list(collections)
+    try:
+        names = {c.name for c in collections}
+        collections += [c for c in collections_mod.load_offline()
+                        if c.name not in names and not getattr(c, "locked", False)]
+    except Exception:   # noqa: BLE001, S110 — a listing that fails: the rest is still said
+        pass
     for c in collections:
         codex = getattr(c, "codex", None)
         if codex is None or codex.privacy != "public":

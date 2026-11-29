@@ -16,8 +16,8 @@ from pathlib import Path
 from typing import Any
 
 from . import config, vector_place
-from .plugins import (deposit, embedded, eurlex, gutenberg, legi, neuris, normattiva, pubmed,
-                      wikidata, wikipedia, wikisource)
+from .plugins import (deposit, embedded, eurlex, git, gutenberg, legi, met, neuris, normattiva, pubmed,
+                      step, wikidata, wikipedia, wikisource)
 from .plugins.base import CorpusSource
 
 # `genome` and `packed` were boxed on 2026-09-14 and removed on 2026-11-01
@@ -27,11 +27,18 @@ PLUGIN_REGISTRY: dict[str, CorpusSource] = {
     "embedded": embedded.SOURCE,
     # the EU's law, every language a slice (app/plugins/eurlex; operator 2026-11-08)
     "eurlex": eurlex.SOURCE,
+    # a software project: one repository at a commit (docs/06 §6.8)
+    "git": git.SOURCE,
     "gutenberg": gutenberg.SOURCE,
     "legi": legi.SOURCE,
+    # The Met's Open Access: metadata and images (docs/notes/image-collections.md)
+    "met": met.SOURCE,
     "neuris": neuris.SOURCE,
     "normattiva": normattiva.SOURCE,
     "pubmed": pubmed.SOURCE,
+    # a step-sister: her method's output over another collection's records
+    # (02 §2.7 as amended; Codex version 13, app/plugins/step)
+    "step": step.SOURCE,
     "wikidata": wikidata.SOURCE,
     "wikipedia": wikipedia.SOURCE,
     # Wikisource's works, every language a slice (docs/notes/wikisource-design.md)
@@ -516,6 +523,14 @@ class Collection:
     # viewer who is not an admin as if it did not exist: not listed, searched,
     # read, nor its claims attached (`hidden_from`; docs/notes/collection-hide.md)
     hidden: bool = False
+    # 07 §7.8 `state` (operator, 2026-11-29; docs/notes/collection-states.md):
+    # ONLINE — `ready` (its vector table on the fastest disk) or `lazy` (on a
+    # slower, bigger one, its indexes too) — or OFFLINE — `shelved` (a whole
+    # copy on the archive root) or `boxed` (the same, its derived indexes
+    # pruned): searched by nobody, nothing fetched or processed for it, its
+    # models not loaded, kept as it is — and still SEEDING what it published
+    # (operator's Q3). None: the file names no state; online, where it is
+    state: str | None = None
     #: why `embed_mode_default` is not what the file says: `embed = "p2p"`
     #: with `share = false` runs as `all` — p2p publishes what it embeds, and
     #: a node that does not share can publish nothing (07 §7.8, 2026-10-19)
@@ -700,6 +715,7 @@ def _codex_collection(path: Path, raw: dict[str, Any], name: str) -> Collection:
         raise ValueError(f"{where}: share is true or false (07 §7.8), got {share!r}")
     locked = _parse_locked(raw, where)
     hidden = _parse_hidden(raw, where)
+    state = _parse_state(raw, where)
     share_slices = _parse_share_list(raw.get("share_slices"), "share_slices", where)
     share_kinds = _parse_share_list(raw.get("share_kinds"), "share_kinds", where)
     embed_slices = _parse_share_list(raw.get("embed_slices"), "embed_slices", where)
@@ -819,6 +835,7 @@ def _codex_collection(path: Path, raw: dict[str, Any], name: str) -> Collection:
         source=source,
         locked=locked,
         hidden=hidden,
+        state=state,
     )
 
 
@@ -848,6 +865,7 @@ def _annotations_collection(path: Path, raw: dict[str, Any], name: str, codex,
     method = _parse_method(raw.get("method"), where)
     locked = _parse_locked(raw, where)
     hidden = _parse_hidden(raw, where)
+    state = _parse_state(raw, where)
     return Collection(
         name=name, plugin=codex.plugin, profile=None, embed_mode_default="off",
         corpus_dir=d / "shard", manifest_path=d / "state" / "manifest.sqlite",
@@ -855,7 +873,7 @@ def _annotations_collection(path: Path, raw: dict[str, Any], name: str, codex,
         license_ack=_codex_ack(codex, d / "state"), embed=None, codex=codex,
         title=title, slices=slices, kinds=kinds, share=share,
         share_slices=share_slices, share_kinds=share_kinds,
-        source="shard", method=method, locked=locked, hidden=hidden)
+        source="shard", method=method, locked=locked, hidden=hidden, state=state)
 
 
 def _parse_locked(raw: dict[str, Any], where) -> bool:
@@ -864,6 +882,32 @@ def _parse_locked(raw: dict[str, Any], where) -> bool:
     if not isinstance(locked, bool):
         raise ValueError(f"{where}: locked is true or false (07 §7.8), got {locked!r}")
     return locked
+
+
+#: 07 §7.8 `state` (operator, 2026-11-29): the two online states, then the two offline
+STATES = ("ready", "lazy", "shelved", "boxed")
+OFFLINE_STATES = ("shelved", "boxed")
+
+
+def _parse_state(raw: dict[str, Any], where) -> str | None:
+    """07 §7.8 `state` (2026-11-29): one of STATES, or absent."""
+    state = raw.get("state")
+    if state is not None and state not in STATES:
+        raise ValueError(f"{where}: state is one of {', '.join(STATES)} (07 §7.8), got {state!r}")
+    return state
+
+
+def is_offline_collection(collection) -> bool:
+    """Is `collection` OFFLINE (07 §7.8 `state` shelved or boxed)?"""
+    return getattr(collection, "state", None) in OFFLINE_STATES
+
+
+def kept(collection) -> bool:
+    """KEPT AS IT IS: locked (07 §7.8 `locked`), or offline (`state`). Both
+    are the one policy refusal of `load_all` and `load_annotations` — not
+    searched, nothing fetched or processed for it, its models not loaded —
+    and an offline collection still seeds (`share.seeder.with_annotations`)."""
+    return bool(getattr(collection, "locked", False)) or is_offline_collection(collection)
 
 
 def _parse_hidden(raw: dict[str, Any], where) -> bool:
@@ -1008,9 +1052,17 @@ def listed_seen(root: Path) -> list:
 
 
 def locked_says(name: str) -> str:
-    """Why a locked collection is not served, in plain words with the way
-    back (RULE 2): what `refusals()`, the Library and `hold collection show`
-    say."""
+    """Why a KEPT collection is not served — locked, or offline — in plain
+    words with the way back (RULE 2): what `refusals()`, the Library and
+    `hold collection show` say."""
+    state = state_in_file(name)
+    if state in OFFLINE_STATES:
+        seeds = ("It is locked as well, so it is not shared either." if has_lock(name)
+                 else "It still seeds, as its file's share says.")
+        return (f"{name} is offline ({state}): nobody searches it, nothing is fetched or processed "
+                f"for it, and its models are not loaded for it. {seeds} "
+                f"It can be renamed, exported or removed; run `louise hold collection state {name} ready` "
+                f"(or lazy) to bring it online")
     return (f"{name} is locked: kept as it is. It is not searched or shared, nothing is fetched "
             f"or processed for it, and its models are not loaded for it. It can be renamed, "
             f"exported or removed; untick its lock box in the Library, or run "
@@ -1078,9 +1130,10 @@ def _list_annotations(out: list, left: list, held: list) -> None:
             continue
         if not is_annotations(c):
             continue
-        if c.locked:
-            # LOCKED (07 §7.8 `locked`): not read at a question, not shared,
-            # no method re-run — held all the same (`share.offer.held_ids`)
+        if kept(c):
+            # LOCKED (07 §7.8 `locked`) or OFFLINE (`state`): not read at a
+            # question, no method re-run — held all the same
+            # (`share.offer.held_ids`); an offline one still seeds
             left.append(Refusal(c.name, p, locked_says(c.name)))
             held.append(c)
             continue
@@ -1542,9 +1595,9 @@ def refusals() -> tuple[Refusal, ...]:
 
 
 def load_locked() -> list:
-    """The collections held here and LOCKED (07 §7.8 `locked`), annotations
-    collections included: what `load_all` and `load_annotations` leave out
-    for it. For the few readers that must still see them — the Library's
+    """The collections held here and KEPT — LOCKED (07 §7.8 `locked`) or
+    OFFLINE (`state`) — annotations collections included: what `load_all`
+    and `load_annotations` leave out for it. For the few readers that must still see them — the Library's
     card with its three actions (rename, export, remove) and its lock box,
     and "does this node hold X?" (`share.offer.held_ids`). A file that does
     not load is left out here: `load_all` names it. Never raises."""
@@ -1555,38 +1608,68 @@ def load_locked() -> list:
     for p in sorted(cfg_dir.glob("*.toml")):
         try:
             with open(p, "rb") as f:
-                if not tomllib.load(f).get("locked") is True:
-                    continue                    # the file read once, cheaply, for the many unlocked
+                if not _kept_in(tomllib.load(f)):
+                    continue                    # the file read once, cheaply, for the many served
             c = _load_one(p)
         except Exception:                               # noqa: BLE001
             continue
-        if c.locked:
+        if kept(c):
             out.append(c)
     return out
 
 
+def load_offline() -> list:
+    """The collections held here and OFFLINE (07 §7.8 `state`), annotations
+    collections included: what still SEEDS while nobody searches it
+    (operator, 2026-11-29, Q3; `share.seeder.with_annotations`)."""
+    return [c for c in load_locked() if is_offline_collection(c)]
+
+
 def locked_by_name(name: str) -> Collection | None:
-    """Collection `name` when it is held and LOCKED, else None — for the
-    three acts a locked collection allows (rename, export, remove) and its
-    lock box."""
+    """Collection `name` when it is held and KEPT (locked or offline), else
+    None — for the three acts a kept collection allows (rename, export,
+    remove), its lock box and its state."""
     if not is_locked(name):
         return None
     try:
         c = _load_one(config_toml_path(name))
     except Exception:                                   # noqa: BLE001 — load_all names it
         return None
-    return c if c.locked else None
+    return c if kept(c) else None
+
+
+def _kept_in(raw: dict) -> bool:
+    return raw.get("locked") is True or raw.get("state") in OFFLINE_STATES
+
+
+def _file_of(name: str) -> dict | None:
+    try:
+        with open(config_toml_path(name), "rb") as f:
+            return tomllib.load(f)
+    except (OSError, ValueError):
+        return None
 
 
 def is_locked(name: str) -> bool:
-    """Does collection `name`'s file say `locked = true`? Read from the file
-    alone (a command's guard, before it acts); False where there is no file
-    or it does not parse — the command then says that itself."""
-    try:
-        with open(config_toml_path(name), "rb") as f:
-            return tomllib.load(f).get("locked") is True
-    except (OSError, ValueError):
-        return False
+    """Is collection `name` KEPT AS IT IS — its file says `locked = true`, or
+    an offline `state`? Read from the file alone (a command's guard, before
+    it acts); False where there is no file or it does not parse — the command
+    then says that itself. The lock's own flag alone is `has_lock`."""
+    raw = _file_of(name)
+    return raw is not None and _kept_in(raw)
+
+
+def has_lock(name: str) -> bool:
+    """Does collection `name`'s file say `locked = true` (the lock box)?"""
+    raw = _file_of(name)
+    return raw is not None and raw.get("locked") is True
+
+
+def state_in_file(name: str) -> str | None:
+    """Collection `name`'s 07 §7.8 `state` as its file says it, or None."""
+    raw = _file_of(name)
+    state = raw.get("state") if raw is not None else None
+    return state if state in STATES else None
 
 
 def load_all(*, skip_unreadable: bool = False):
@@ -1637,8 +1720,9 @@ def load_all(*, skip_unreadable: bool = False):
             # 02 §2.10: held, and nothing for the worker or a ranked list —
             # `load_annotations` is where it is listed
             continue
-        if c.locked:
-            # LOCKED (07 §7.8 `locked`, operator 2026-11-27): a POLICY
+        if kept(c):
+            # LOCKED (07 §7.8 `locked`, operator 2026-11-27) or OFFLINE
+            # (`state`, operator 2026-11-29): a POLICY
             # refusal like NO_ENCODER — every reader of this listing (the
             # worker, a search, sharing, the model keeper) leaves it out by
             # the one rule; `load_locked` is the listing of what is held so
@@ -1656,7 +1740,7 @@ def load_all(*, skip_unreadable: bool = False):
     # A LOCKED ANCESTOR STILL HOLDS HER FOLDER: kept as it is, its origin
     # folder too, so a sister reading it does not take over its fetch
     # (docs/notes/collection-lock.md §4); she fetches again once it is unlocked
-    served = [c for c in _one_acquirer(served + locked) if not c.locked]
+    served = [c for c in _one_acquirer(served + locked) if not kept(c)]
     _REFUSALS = tuple(refused)
     return (served, unreadable) if skip_unreadable else served
 

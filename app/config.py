@@ -47,6 +47,12 @@ BUILD_DIR = Path(os.getenv("LOUISE_BUILD_DIR")) if os.getenv("LOUISE_BUILD_DIR")
 # Unset: a searched table is the directory beside its collection, as before.
 # Identity tier: this node's path.
 LANCE_ROOT = Path(os.getenv("LOUISE_LANCE_ROOT")) if os.getenv("LOUISE_LANCE_ROOT") else None
+# THE ARCHIVE ROOT (operator, 2026-11-29; docs/notes/collection-states.md): where
+# a SHELVED collection's whole folder lives — its manifest, text index, state
+# and vector table — `<LOUISE_ARCHIVE_ROOT>/<name>`, behind a link that takes
+# its name (app/shelf.py). The node's archive pool (tank1). Unset: nothing is
+# shelved; an offline collection stays where it is. Identity tier: this node's path.
+ARCHIVE_ROOT = Path(os.getenv("LOUISE_ARCHIVE_ROOT")) if os.getenv("LOUISE_ARCHIVE_ROOT") else None
 #: the tokenizer files a token-cutting chunker names by sha256 (wikidata-text,
 #: 06 §6.3): `<dir>/<hex>.json`, fetched by the platform image at build from
 #: the Hub at a pinned revision and checked against the layer's sha256
@@ -144,6 +150,14 @@ def _file_models():
             models = None
         _MODELS_SEEN = (key, models)
     return _MODELS_SEEN[1]
+
+
+def image_to_text_model() -> str | None:
+    """`[models] image_to_text` (added 2026-11-29): the model that says in
+    words what a picture shows, or None — no picture is described here, and
+    no chat model stands in for it. Read on every call, no restart."""
+    m = _file_models()
+    return (getattr(m, "image_to_text", None) or None) if m is not None else None
 
 
 def chat_model_for(mode: str) -> str:

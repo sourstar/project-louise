@@ -944,6 +944,30 @@ The operator, 2026-11-25: "it-C, Philippe 27s clip, steps to be determined
 but not 16, likely something between 20 and 32". The port at rest holds
 2,266 MiB of the card after these rows.
 
+**DECIDED (the operator, 2026-11-25, his ear on the takes above): "Philippe
+voice 32 steps / Original clip (the longer one)".** The 27.75 s clip at 32
+steps: 2.53 s a sentence on the card (the row above), the model's own step
+count, so `[speech] tts_steps` unset says the same as
+`louise node speech set --steps 32`. Two things it means:
+- the steps are the NODE's, one number for every voice (07 §7.8): the
+  synthetic voices are read at 32 as well. A step count per voice does not
+  exist; it would be Louise-side code (the architecture session's) and is
+  built only if he asks for it;
+- on the node it is München's, on his word: the setting, and the profile
+  under Philippe's id holding the original clip (replaced in place twice
+  already, the encoding re-made by the voice ping, §13).
+
+**On the node (München, 2026-11-25): DONE, on his own word to München
+between 07:10 and 07:20Z.** `tts_steps` was unset (the key exists since
+deploy 3fe58f9, 07:00Z) and is "32", set explicitly
+(`louise node speech set --steps 32`) so that the node's number does not
+move if a model's default ever does; the node was never lower, so no voice
+got slower. The profile under Philippe's id lists 27,748 ms, 24 kHz mono,
+1,331,940 bytes, updated 06:33:12Z: the original clip. Under d531d5d804f1
+its first sentence said "rows encoded" (06:33Z, 2.81 s) and every one since
+"read from its kept encoding"; the port's line through the web, as admin,
+says "32 steps". The keeper's own ping record comes with #880's deploy.
+
 **The speech model on the engine** (for München's test copy; the one engine,
 no package of its own):
 
@@ -1005,10 +1029,105 @@ after the fields it had.
 |---|---|
 | 19 cases, standalone (`tools/mtmd/tests/test-gen-lang.cpp`) | MEASURED: 19 of 19 |
 | one sentence, 4 steps, seed 7, on a CPU build, llama.cpp's own route | MEASURED: `it-IT`, `IT` and `italian` give the bytes of `it`; `en_GB` those of `en`; `xx-YY` those of `none`, with the line in the log. Before the fix `it-IT` gave the bytes of `none` |
-| on the card, through LocalAI, in a recorded voice | NOT measured: München's row, and the operator's ear on an English sentence in an Italian voice with the profile's tag as the only language |
+| on the card, through LocalAI, in a recorded voice (München, 2026-11-25, the live engine `619655e5833b`; the profile's `language` is `it-IT`; one English sentence, `params: {"seed": "7", "flow_steps": "32"}`, six requests, each 200 in 2.54–2.58 s, the clip's rows read from its kept encoding) | MEASURED: IT HOLDS. `en` → `ee74f805da39` (371,564 bytes), `en-GB` → `ee74f805da39`, twice: a tag with a region gives the bytes of its language. No language → `7cf56dcd126e` (368,684 bytes), twice, and `it` → `7cf56dcd126e`: a request that names none speaks the profile's own `it-IT`, read as `it`. The port's line ends "; language en" and "; language it" accordingly. They are the morning's shas: on `d531d5d804f1` `en-GB` gave `2092a8d3e98a`, the bytes of NO language. A FIRST TAKE OF THIS ROW SHOWED NOTHING OF THE BYTES: its requests carried `"seed": 7` at the top of the body, which LocalAI's speech route does not pass on (a seed reaches the port through `params` only, §10), so each drew its own. NOT measured: the encoded-then-kept case in this row (every request read the kept encoding), and the operator's ear on an English sentence in this voice |
 
 **The engine.** `engine-lang.series` = `engine-page.series` line for line,
 then 0022: `aa88ab5c356a`. Another engine, a build and every gate; it touches
 the speech port's request path only. If `d658549772ca` is not gated yet it
 can be gated in its place — one gating for both — or it rides the park
 engine, whose series starts from these lines.
+
+## 15. A clip's last word is kept: the fade-out lasts as long as the silence it fades (2026-11-26)
+
+The operator hears the last word cut at full stops when reading aloud.
+München measured the 40 newest kept clips on the node: every clip ends in
+100 ms of pad; the gap between its last chunk above -50 dBFS and the end of
+the fade is 0 ms in 11, 10–30 ms in 13, 40–90 ms in 6, 100 ms or more in
+10; in the worst speech at -20…-35 dBFS runs right into the pad, and
+`f2ff332553` loses a syllable. The architecture session, from the WAVs:
+30 of 40 clips fade speech, 24 of them with under 40 ms of their own silence.
+
+**The defect, the reference's, ported 1:1.** `finish()` trims the trailing
+silence to at most 100 ms (`remove_silence`, as `omnivoice/utils/audio.py`),
+then fades the last 100 ms linearly to zero WHATEVER THEY HOLD
+(`fade_and_pad`, as `fade_and_pad_audio`). A clip with 100 ms of its own
+silence loses nothing; one whose audio ends at its last word, or keeps
+10–40 ms after it, has the word faded away.
+
+**The fix (staged 0030, inner `0024-mtmd-omnivoice-fade-out-ends-with-the-kept-silence.patch`;
+the architecture session's design).** `remove_silence` says how much
+trailing silence it kept; `fade_and_pad` takes the fade-out apart from the
+fade-in; the fade-out lasts as long as that kept silence, at most 100 ms
+(the fade-in's very sample count) and never under 5 ms, so that a cut at a
+sample is never a click (`fade_out_for_kept_trail`). The trim, the level,
+the fade-in and the pad are unchanged. It DEPARTS FROM upstream's
+`fade_and_pad_audio` and says so where it does. And with
+`MTMD_DEBUG_OMNIVOICE=<dir>` the joined audio is dumped before any trim or
+fade, `audio-joined.bin` (int32 n_dims, int32 shape, float32 samples).
+
+| | |
+|---|---|
+| the patch's own test, standalone (`tools/mtmd/tests/test-trailing-fade.cpp`, 14 cases), compiled by the repository's test on the header the staged patches build | MEASURED: 14 of 14. A tone that runs to 20 ms before the clip's end: none of it attenuated, where upstream attenuated 1,919 samples (80 ms). A tone that runs to the end: only its last 5 ms, the last sample at zero. 150 ms of silence: the clip is upstream's to the byte, the fade-in too |
+| three sentences end to end on a CPU build (the live engine's tree + 0030, `llama-tts`, seed 7, four threads), each WAV against its dumped audio post-processed by hand | MEASURED: each WAV is the fixed post-processing of its joined audio, sample for sample. Two end in their own 100 ms of silence: fade and bytes as before. The third (`Il poema racconta un viaggio.`) has its audio END IN SPEECH, -27.6 dBFS over its last 100 ms: upstream's fade took those 100 ms and 81 % of their energy, the fixed one 5 ms (99 % kept) |
+| the live clips on the card (München, after the swap of 2026-11-26 23:32Z; three sentences through the web, `tools/measure/speech_tail.py`) | MEASURED: every clip ends in sound with NO FADE ON SPEECH — the cut sentence, "Il poema racconta un viaggio.": the last 5 ms -36.5, 20 ms -22.7, 100 ms -27.3 dBFS; S2 -39.2 / -26.8 / -24.3; S3 -45.1 / -34.8 / -20.3. Files: node `/root/measure/post-fade/` |
+| the operator's ear on the same sentences, and the phone (c) | NOT measured: the numbers say no fade runs over speech any more, not that nothing sounds cut — 2 of 3 end where the model ended them (b) |
+
+**The engine.** `engine-fade.series` = `engine-park.series` (then the live
+`ed93e3c1b2e2`) line for line, then 0030: **`aea955022a8f`**. Another engine, a
+build and every gate; only the speech pipeline's last 100 ms change, so no
+other model's answer can move. **LIVE since 2026-11-26 23:32Z**, on
+the operator's word (his yes, relayed by München): the byte check identical,
+five gates exact with every fingerprint unchanged, twenty unloads clean.
+
+**The kept clips (app/speech.py).** They were keyed on the request alone
+(model, voice, language, words, steps), so a fixed engine would have been
+answered with the old one's clips for every sentence already read. They are
+keyed now on the request AND the engine LocalAI names for the model
+(`model_load.backend_of`, the package name carries the engine's id): a swap
+makes every sentence again, without a tag to bump at each engine and
+whatever the order of the app's deploy and the swap. Where the engine is not
+known (the model not loaded) nothing is served from the drive; what is made
+is kept under the engine that answered. A test holds it
+(tests/test_speech.py).
+
+**Upstream knows it** (searched 2026-11-26): k2-fsa/OmniVoice #116 (closed)
+and #245 (open). Its maintainer names this fade as one cause ("this last 0.1
+seconds may also contain meaningful verbal segments") and the training data
+as the root ("some samples in the training data that are truncated at the
+end … no real solution"); the workaround offered is `fade_duration=0.0`,
+which he says makes a clip end "with a sudden stop". No fix there, and
+nobody proposes ending the fade with the kept silence: written as a comment
+for #245, ready to post (upstream-reports/k2-fsa-omnivoice.md); posting it
+is the operator's.
+
+**(b), still open: does the model's own predicted length cut words?** The
+third sentence above says it can END IN SPEECH: its audio as the model gave
+it, before any trim, has -27.6 dBFS in its last 100 ms. Whether that is a
+word cut or a word's natural tail is for the ear. Upstream's maintainer says the model
+does learn cut endings from its training data (#116), so (b) is expected to
+be real for some sentences; this fix does not reach it.
+
+**(b) ON THE CARD (München, the same three sentences, a debug copy with
+`MTMD_DEBUG_OMNIVOICE`): THE MODEL'S OWN LENGTH ENDS INSIDE THE LAST WORD IN
+2 OF 3.** S1's raw audio ends in sound, its last 100 ms -26.0 dBFS = the
+clip's -26.0; S2's ends in sound, -28.5 against the clip's -28.7; S3's ends in
+silence, 40 ms under -50 dBFS, as its clip does. So the clip now keeps
+whatever the model gives, and where a word still sounds cut it was cut by
+the model. The fix for that is not post-processing: upstream's maintainer
+names the training data. What could still be tried on our side, each a
+decision of its own (the operator's): a longer duration asked of the model
+for the last sentence of a reading, or the reference's `speed` lowered —
+both change every sentence's timing, and neither is measured. The probe on the card,
+after the fix and on the same sentences: `MTMD_DEBUG_OMNIVOICE=<dir>` in a
+COPY's env, then `audio-joined.bin` is the audio with `finish()` bypassed.
+
+**The readings after the swap, in one form:** `tools/measure/speech_tail.py`
+reads a clip (its pad, then its last 300 ms in 10 ms chunks counted back from
+the pad, as the trim counts them, and how much is under -50 dBFS) and a raw
+`audio-joined.bin` the same way. On the CPU sentence above: the clip "0 ms
+under -50 dBFS, ENDS IN SOUND; the last 5 ms -33.3 dBFS", its raw audio
+"ENDS IN SOUND; the last 100 ms -22.0 dBFS".
+
+**(c)**, the phone flushing its buffer at `ended`, can still be heard on top:
+it is the voice rework's, measured on the phone after this fix.
+

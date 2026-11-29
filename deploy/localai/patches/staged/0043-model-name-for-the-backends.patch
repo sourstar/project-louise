@@ -1,0 +1,123 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 29 Nov 2026 14:22:06 +0000
+Subject: [PATCH] feat(model): every backend knows its model's name, the one
+ LocalAI routes it by
+
+LoadModel tells a backend the model's FILE (ModelOptions.Model), which two
+models with other options can share: a chat model and a describer on one
+.gguf. The name the server knows a model by - its configuration's `name:`,
+the id requests are routed with - is unique on the node. The loader now
+gives it to every backend it starts, in LOCALAI_MODEL_NAME, added after the
+model's own environment so that no model's file can name it otherwise.
+
+A backend in front of another (VeGa's wrapper) tells it with the load in
+force, so that the node can say which engine answers a model now.
+
+Checked: a spec that starts a backend and reads its environment (the name
+once, the server's, over a model file's own), and pkg/model's 283 specs
+under -race; go vet clean.
+
+Assisted-by: Claude Code
+---
+ pkg/model/model_name_env.go      | 19 +++++++++++++
+ pkg/model/model_name_env_test.go | 48 ++++++++++++++++++++++++++++++++
+ pkg/model/process.go             |  4 +++
+ 3 files changed, 71 insertions(+)
+ create mode 100644 pkg/model/model_name_env.go
+ create mode 100644 pkg/model/model_name_env_test.go
+
+diff --git a/pkg/model/model_name_env.go b/pkg/model/model_name_env.go
+new file mode 100644
+index 0000000..8f9d72e
+--- /dev/null
++++ b/pkg/model/model_name_env.go
+@@ -0,0 +1,19 @@
++package model
++
++// The model's name, as every backend can read it.
++//
++// A backend serves one model, and LoadModel tells it what to load: its
++// ModelOptions name the model's FILE (Model), which two models with other
++// options can share - a chat model and a describer on one .gguf. The name this
++// server knows a model by - its configuration's `name:`, the id requests are
++// routed with - is unique on the node, so the loader gives it to every backend
++// it starts, in ModelNameEnv. VeGa's wrapper tells it with the load in force,
++// so that GET /vega/loads?model=<name> names what answers that model.
++//
++// It is added AFTER the model's own environment: the last value of a key is
++// the one a process gets, so no model's file can name it otherwise.
++
++// ModelNameEnv names the variable a backend reads its model's name from.
++const ModelNameEnv = "LOCALAI_MODEL_NAME"
++
++func modelNameEnv(id string) string { return ModelNameEnv + "=" + id }
+diff --git a/pkg/model/model_name_env_test.go b/pkg/model/model_name_env_test.go
+new file mode 100644
+index 0000000..bbcc4af
+--- /dev/null
++++ b/pkg/model/model_name_env_test.go
+@@ -0,0 +1,48 @@
++package model
++
++import (
++	"os"
++	"path/filepath"
++	"runtime"
++	"strings"
++	"time"
++
++	"github.com/mudler/LocalAI/pkg/system"
++	. "github.com/onsi/ginkgo/v2"
++	. "github.com/onsi/gomega"
++)
++
++var _ = Describe("The model's name, given to every backend", func() {
++	It("is in the environment of the process the loader starts, and no model's file can name it otherwise", func() {
++		if runtime.GOOS == "windows" {
++			Skip("the fixture backend is a shell script, which Windows cannot execute")
++		}
++		tmpDir := GinkgoT().TempDir()
++		GinkgoT().Setenv(backendTempDirEnv, filepath.Join(tmpDir, "backend-runtime"))
++		out := filepath.Join(tmpDir, "env")
++		script := filepath.Join(tmpDir, "a-backend")
++		Expect(os.WriteFile(script, []byte("#!/bin/sh\nenv > \"$ENV_OUT.tmp\" && mv \"$ENV_OUT.tmp\" \"$ENV_OUT\"\nsleep 300\n"), 0o700)).To(Succeed())
++		ml := NewModelLoader(&system.SystemState{Model: system.Model{ModelsPath: tmpDir}})
++		proc, err := ml.startProcess(script, "louise-describe-qwen3.6-35b-a3b", "127.0.0.1:65532",
++			map[string]string{"ENV_OUT": out, ModelNameEnv: "a-model-s-file-says-otherwise"})
++		Expect(err).NotTo(HaveOccurred())
++		DeferCleanup(func() { _ = proc.Stop() })
++
++		var lines []string
++		Eventually(func() bool {
++			got, err := os.ReadFile(out)
++			if err != nil {
++				return false
++			}
++			lines = strings.Split(string(got), "\n")
++			return true
++		}, 10*time.Second, 50*time.Millisecond).Should(BeTrue())
++		var names []string
++		for _, l := range lines {
++			if strings.HasPrefix(l, ModelNameEnv+"=") {
++				names = append(names, strings.TrimPrefix(l, ModelNameEnv+"="))
++			}
++		}
++		Expect(names).To(Equal([]string{"louise-describe-qwen3.6-35b-a3b"}))
++	})
++})
+diff --git a/pkg/model/process.go b/pkg/model/process.go
+index 268c89a..8bce41a 100644
+--- a/pkg/model/process.go
++++ b/pkg/model/process.go
+@@ -335,6 +335,10 @@ func (ml *ModelLoader) startProcess(grpcProcess, id string, serverAddress string
+ 		}
+ 	}
+ 
++	// The model's name, as this server knows it (model_name_env.go): after the
++	// model's own variables, so that no model's file can name it otherwise
++	env = append(env, modelNameEnv(id))
++
+ 	env = vulkanICDEnv(workDir, env)
+ 	// Platform hook: on Windows this puts the backend's lib directory on PATH.
+ 	env = prepareBackendEnv(workDir, env)

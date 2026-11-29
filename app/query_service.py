@@ -114,6 +114,10 @@ def resolve_collections(names: list[str] | None, *,
         # a LOCKED one is held and said so, where it may be seen (07 §7.8 `locked`)
         locked = [n for n in missing if isinstance(n, str)
                   and (lc := collections_mod.locked_by_name(n)) is not None and visible(lc)]
+        offline = [n for n in locked if collections_mod.state_in_file(n) in collections_mod.OFFLINE_STATES]
+        if offline:
+            raise HTTPException(409, f"{', '.join(offline)}: offline — searched by nobody; bring it "
+                                     f"online to search it (07 §7.8 `state`)")
         if locked:
             raise HTTPException(409, f"{', '.join(locked)}: locked — kept as it is and not searched; "
                                      f"unlock it to search it (07 §7.8 `locked`)")

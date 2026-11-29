@@ -461,9 +461,10 @@ def _origin_from_recipe(block: dict[str, Any]) -> Origin:
     if b.get("jurisdiction") == "":
         b["jurisdiction"] = None
     spec = dict(b.get("spec") or {})
-    if spec.get("source_id") == "deposit":
+    if spec.get("source_id") in ("deposit", "step"):
         # 09 §9.17: a deposit collection's spec is exactly {source_id,
-        # nonce} — it has no acquisition spec, so no `files` either
+        # nonce} — it has no acquisition spec, so no `files` either; a
+        # step-sister's the same (her origin is her method)
         b["spec"] = spec
         return Origin(**b)
     spec.setdefault("files", None)
@@ -492,7 +493,7 @@ def pin_dated_spec(plugin: str, origin_spec: dict[str, Any] | None, run: str | N
 
     from . import origin_run
     spec = ACQUIRE_REGISTRY.get(plugin)
-    if (origin_spec or {}).get("source_id") in ("deposit", "annotations"):
+    if (origin_spec or {}).get("source_id") in ("deposit", "annotations", "step"):
         return origin_spec
     if not origin_run.spec_dated(spec):
         if run:

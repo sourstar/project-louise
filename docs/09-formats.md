@@ -272,7 +272,7 @@ number written as a decimal string is marked *decimal*.
 | field | type | required | meaning |
 |---|---|---|---|
 | `kind` | `"louise-codex"` | yes | |
-| `version` | `6` · `7` · `8` · `9` · `10` · `11` · `12` | yes | the Codex format version (§9.18). Version 12 (*amended 2026-11-18*, operator's option A: docs/notes/wiki-gutenberg-claude-plan.md §12) is the version-9 ANNOTATIONS object with `select` on at least one target of `annotates` (below), written for such a Codex and for no other, so no Codex, space or `collection_id` already written moves; it has no space. Each rule it pins travels in its SHARD as the member `select/<sha256 hex>.toml` (§9.4, §9.16; *amended 2026-11-23*). Version 11 (*amended 2026-11-02*, operator: Nemotron-3-Embed for wikidata, gutenberg and wikipedia; docs/notes/nemotron-embed.md) is the version-10 object with `space.document` (below), written for a space that prefixes its documents and for no other, so no Codex, space or `collection_id` already written moves; `space.exactness` is required as at 10. Version 10 (*amended 2026-11-01*, operator: "if it useful add a parameter in the codex specifying if the collection requires bit exactness or near bit exactness"; CLAUDE.md invariant 12) is the version-9 object with `space.exactness` (below), written for a space that requires bit-exact runs and for no other, so no Codex, space or `collection_id` already written moves; its `slicing.container` is required as at 9. Version 9 (*amended 2026-10-20*, docs/notes/wiki-gutenberg-amendments.md, operator's decisions A-K1–A-K4) is this object with `slicing.container` (below) and, for an annotations Codex, `annotates` as a LIST of targets; it is written for a Codex that declares `container: "parquet"`, for an annotations Codex with more than one target, and for one whose claims use the `mention`, `relation`, `community` or `language-stage` type (*amended 2026-11-16*) — and for no other, so no Codex, space or `collection_id` already written moves (the two annotations collections of 2026-10-09 keep version 7 and their bytes). A version-9 annotations Codex writes `annotates` as a list even of one target, and a version-9 Codex carries `annotates` exactly when it is an annotations Codex (its `space` null); its `space.cut` is present where the token cut is declared and absent otherwise, since a Parquet collection need not cut by tokens. Version 8 is written for a space that declares the token cut (`cut`, below) alone (*amended 2026-10-18*, docs/notes/char-cut-truncation.md): it is the version-6 object with `space.cut`, its engines backend engines, and no other Codex is ever written at 8, so no Codex, space or `collection_id` already written moves; it is not an annotations Codex and carries no `annotates`. Version 7 is written for an ANNOTATIONS Codex alone (02 §2.10; *amended 2026-10-09*, docs/notes/annotation-collections.md): it is this object with `annotates`, `space` and `work` null and `layers` `[]`, and no other Codex is ever written at 7, so no Codex, space or `collection_id` already written moves. Version 5 is this object with no backend engine (below, *the engine*), and a Codex none of whose engines is a backend engine is written at 5, so no Codex, space, engine or `collection_id` already written moves and an argv engine or one stated before VeGa keeps its bytes (*amended 2026-10-08*, docs/notes/vega.md); `space_from` copies a version-5 `space` into a version-5 Codex unchanged. Version 4 is this object with no layer carrying `input` — a layer of a version-4 Codex reads as `{"form": "text"}`, but writing the key into it would change its bytes and so its `collection_id` and `space_id`, so a version-4 Codex keeps both; `space_from` copying from a Codex below version 5 writes version 4, so that the copy's `space_id` is the source's (*amended 2026-10-08*, docs/notes/input-forms.md). Version 3 is this object with no engine carrying `options` — so a version-3 `space` is a valid version-4 one, and `space_from` copies it into a version-4 Codex unchanged (operator, 2026-10-03). Version 2 is this object with `space.encoder`, and a non-null `space.query.encoder`, as `{image, weights, label}` — the engine's image digest alone in place of the engine — that `image` inside `space_id`, and no `space.calibration.query_vectors`; version 1 is version 2 without `record_line`. A Codex already written stays at its version and cannot be moved, because `version` is inside the canonical bytes and so inside `collection_id` — changing it does not upgrade a collection, it names a different one. Version 2 is WRITTEN in one case only: a Codex whose `space` is copied with `space_from` (02 §2.7) from a version-2 Codex keeps that shape and that version, so its `space_id` is the source's — in the shape of version 3 and later the image leaves `space_id` and the copy would be another space, every vector of the source inadmissible to it. A version-2 space is never stated anew (operator, 2026-09-21) |
+| `version` | `6` · `7` · `8` · `9` · `10` · `11` · `12` · `13` | yes | the Codex format version (§9.18). Version 13 (*amended 2026-11-29*, the operator: "Step sister it is"; 02 §2.7; docs/notes/derived-reading-amendment.md) is the version-11 object with `step_of` (below), written for a STEP-SISTER Codex and for no other, so no Codex, space or `collection_id` already written moves; by the version rule `space.exactness` (since 10) and `space.document` (since 11, where the space prefixes documents) are required as at 11; below 13 `step_of` is an unknown key. Version 12 (*amended 2026-11-18*, operator's option A: docs/notes/wiki-gutenberg-claude-plan.md §12) is the version-9 ANNOTATIONS object with `select` on at least one target of `annotates` (below), written for such a Codex and for no other, so no Codex, space or `collection_id` already written moves; it has no space. Each rule it pins travels in its SHARD as the member `select/<sha256 hex>.toml` (§9.4, §9.16; *amended 2026-11-23*). Version 11 (*amended 2026-11-02*, operator: Nemotron-3-Embed for wikidata, gutenberg and wikipedia; docs/notes/nemotron-embed.md) is the version-10 object with `space.document` (below), written for a space that prefixes its documents and for no other, so no Codex, space or `collection_id` already written moves; `space.exactness` is required as at 10. Version 10 (*amended 2026-11-01*, operator: "if it useful add a parameter in the codex specifying if the collection requires bit exactness or near bit exactness"; CLAUDE.md invariant 12) is the version-9 object with `space.exactness` (below), written for a space that requires bit-exact runs and for no other, so no Codex, space or `collection_id` already written moves; its `slicing.container` is required as at 9. Version 9 (*amended 2026-10-20*, docs/notes/wiki-gutenberg-amendments.md, operator's decisions A-K1–A-K4) is this object with `slicing.container` (below) and, for an annotations Codex, `annotates` as a LIST of targets; it is written for a Codex that declares `container: "parquet"`, for an annotations Codex with more than one target, and for one whose claims use the `mention`, `relation`, `community` or `language-stage` type (*amended 2026-11-16*) — and for no other, so no Codex, space or `collection_id` already written moves (the two annotations collections of 2026-10-09 keep version 7 and their bytes). A version-9 annotations Codex writes `annotates` as a list even of one target, and a version-9 Codex carries `annotates` exactly when it is an annotations Codex (its `space` null); its `space.cut` is present where the token cut is declared and absent otherwise, since a Parquet collection need not cut by tokens. Version 8 is written for a space that declares the token cut (`cut`, below) alone (*amended 2026-10-18*, docs/notes/char-cut-truncation.md): it is the version-6 object with `space.cut`, its engines backend engines, and no other Codex is ever written at 8, so no Codex, space or `collection_id` already written moves; it is not an annotations Codex and carries no `annotates`. Version 7 is written for an ANNOTATIONS Codex alone (02 §2.10; *amended 2026-10-09*, docs/notes/annotation-collections.md): it is this object with `annotates`, `space` and `work` null and `layers` `[]`, and no other Codex is ever written at 7, so no Codex, space or `collection_id` already written moves. Version 5 is this object with no backend engine (below, *the engine*), and a Codex none of whose engines is a backend engine is written at 5, so no Codex, space, engine or `collection_id` already written moves and an argv engine or one stated before VeGa keeps its bytes (*amended 2026-10-08*, docs/notes/vega.md); `space_from` copies a version-5 `space` into a version-5 Codex unchanged. Version 4 is this object with no layer carrying `input` — a layer of a version-4 Codex reads as `{"form": "text"}`, but writing the key into it would change its bytes and so its `collection_id` and `space_id`, so a version-4 Codex keeps both; `space_from` copying from a Codex below version 5 writes version 4, so that the copy's `space_id` is the source's (*amended 2026-10-08*, docs/notes/input-forms.md). Version 3 is this object with no engine carrying `options` — so a version-3 `space` is a valid version-4 one, and `space_from` copies it into a version-4 Codex unchanged (operator, 2026-10-03). Version 2 is this object with `space.encoder`, and a non-null `space.query.encoder`, as `{image, weights, label}` — the engine's image digest alone in place of the engine — that `image` inside `space_id`, and no `space.calibration.query_vectors`; version 1 is version 2 without `record_line`. A Codex already written stays at its version and cannot be moved, because `version` is inside the canonical bytes and so inside `collection_id` — changing it does not upgrade a collection, it names a different one. Version 2 is WRITTEN in one case only: a Codex whose `space` is copied with `space_from` (02 §2.7) from a version-2 Codex keeps that shape and that version, so its `space_id` is the source's — in the shape of version 3 and later the image leaves `space_id` and the copy would be another space, every vector of the source inadmissible to it. A version-2 space is never stated anew (operator, 2026-09-21) |
 | `descriptive` | object | yes | `{title: string, summary: string}` — for people. The one key outside `collection_id`; covered by `codex_hash`; displayed, never used to sort, merge or resolve (08 §8.2). `title` is one line; `summary` is one short paragraph. Neither may be empty |
 | `plugin` | string | yes | the plugin's `source_id` (06 §6.1); the uid prefix |
 | `origin` | object | yes | the origin block, below |
@@ -288,7 +288,7 @@ number written as a decimal string is marked *decimal*.
 | `modality` | `"text"` · `"dna"` | yes | what the bytes are; decides encoder and reranker eligibility (06 §6.1) |
 | `erasure` | `"append-only"` · `"retractable"` · `"erasable"` | yes | how content may leave (04 §4.4) |
 | `validation` | object | yes | the plan (03 §3.2), below |
-| `license` | object | yes | `{class: "green" · "yellow" · "red", terms_sha256: "sha256:…" or null}`; `null` on green and only on green |
+| `license` | object | yes | `{class: "green" · "yellow" · "red", terms_sha256: "sha256:…" or null}`; `null` on green and only on green. *Amended 2026-11-29*: a step-sister's `class` is the stricter of her source's and her method's weights' classes, and she carries `terms: [{of: "source" · "method", sha256: "sha256:…" or null}]` beside it, both texts traveling (§9.13; operator, "Option A"); `terms_sha256` is then `H` over the canonical JSON (§9.1) of the `terms` list, so well defined with any mix of nulls, and null only where both entries are null |
 | `privacy` | `"public"` · `"restricted"` · `"never-share"` | yes | 04 §4.4; `erasure: "erasable"` requires `"never-share"` |
 | `update` | object | yes | `{cadence: "monthly" · "weekly", day: integer, grace_days: integer ≥ 0}`. `day` is read by the cadence: 1–28 as a day of the month when monthly, 1–7 as an ISO weekday when weekly. Any other value is refused. The cadence fixes the snapshot-id form (§9.4) and so is fixed for a chain: a daughter continues her mother's chain and keeps it, and only a sister, who begins her own, may change it (02 §2.7) |
 | `publication` | `"open"` · `"certified"` | yes | 02 §2.8 |
@@ -310,6 +310,8 @@ number written as a decimal string is marked *decimal*.
 | ↳ `kind: "community"` | | | the peers who embed for this collection, as ONE collective and never as a roster. At most one entry, present exactly when `embedding` is `"open"` or `"endorsed"` and absent when it is `"certifier-only"` — so it is derived from a field already in the Codex rather than declared, and a collection that accepts no community vectors credits none. `archive` and `license` are null, `coverage` is `"all"` |
 | `profile` | object or null | yes | plugin-defined descriptor, opaque and hashed (an ELI profile: `{eli: {jurisdiction, work_pattern, …}}`). One key the platform reads (*amended 2026-10-12*): `validity: {kind: "versions-per-work", from: "<record field>", work: "<record field>"}` declares a VERSIONED collection — every version of a Work is a record, `from` names the field holding the start of its validity (`extra.vigenza_from`), `work` the field naming the Work (`extra.eli_work`); a search then answers a date by validity and shows one version per Work by default (05 §5.1, 07 §7.3). The end of a version's validity is derived by the peer and is in no record |
 | `annotates` | object (version 7) · list (version 9) | annotations Codex only | `{collection_id: id, from_snapshot: snapshot id}` — the TARGET collection an annotations collection makes claims about, and the target snapshot the claims were checked against and hold from. *Amended 2026-11-18* (version 12): a target may carry `select` `{id: string, version: integer ≥ 1, sha256: <64 hex>}`, the rule choosing which of the target's records the claims are about — its name, its version and the sha256 of its bytes exactly as written (for wiki-gutenberg, docs/notes/wiki-gutenberg-selection.toml). A SELECTION, not a pruning: every record of the target stays, and the claims are made about the selected ones (invariant 11: a rule is written in the Codex before it applies). ABSENT, never null, on a target taken whole; an unknown key below version 12; inside `collection_id`, so another rule names another collection. Where the rule's bytes travel with the SHARD is open (to be built before the first publication) (02 §2.10; *amended 2026-10-09*). At version 9 (*amended 2026-10-20*) a LIST of such objects in a fixed order, one per target — wiki-gutenberg annotates gutenberg (the text) and wikidata (the entities); a claim's end names its target by the uid's plugin prefix, so no index is carried in the claim. Required and non-null at version 7; ABSENT, never null, below it — like an engine's `options`, so that every Codex already written keeps its bytes. An annotations Codex is also fixed in the rest: `plugin` `"annotations"`; `origin.spec` `{source_id: "annotations", nonce: <32 hex digits>}`, `unit` `"file"`, `cutoff_rule` `"record-date"`; `record_line` 1; `modality` `"text"`; `erasure` `append-only` or `retractable`; `privacy` `public` or `restricted`; `publication` and `embedding` `"open"`; `facets` `[]`; `credits` exactly one `corpus` entry, the annotator; every lineage field, `derivation`, `certifier`, `content` and `profile` null; and `validation.checks` drawn from `roots`, `records`, `license`, `signature`. Anything else is refused |
+| `step_of` | object | step-sister Codex only (version 13) | *amended 2026-11-29* (02 §2.7): `{collection_id, snapshot, method}` — the SOURCE collection, the source snapshot read, and the method that processes its records; ABSENT, never null, on every other Codex. Inside `collection_id`; NOT inside `space_id`, which is computed as any text space's (the method is upstream of the space) |
+| `step_of.method` | object | with `step_of` | `{kind: "model", mode: "describe", model: {weights: "sha256:…", projector: "sha256:…", precision, label}, engine, prompt: {sha256, text}, decoding: {temperature: 0, seed, max_tokens, top_k: 1}, input: {max_side, format, resizer}, set, config: "sha256:…"}`. `mode` is a closed enum (`"ocr"` joins only with its own amendment, docs/notes/ocr-in-rage.md). `precision` is stated, never defaulted (`"F16"`, …). `engine` is an engine block as `space.encoder.engine` (below), with the server's slots: the ONE engine that writes her records, its vendor's reproducibility mode in the model's env (invariant 12); nobody re-runs it, an optional re-read being qualitative (03 §3.2). `prompt.text` is byte-exact and `prompt.sha256` its hash. Decoding other than greedy is refused at create. `input` is the figure's deterministic resize, fixed byte for byte (*amended 2026-11-29*, review): the figure is decoded, its EXIF orientation applied, an alpha channel composited over white, then converted to 8-bit RGB (no colour profile applied); if its longer side L exceeds `max_side`, it is scaled so that side is `max_side` and the other S is `max(1, round(S × max_side / L))` (round half to even), with the resampler `resizer` names (`"pillow-<version>/lanczos"`: Pillow's `Image.resize` with `Resampling.LANCZOS` at that exact version, the one the platform image pins); it is never enlarged. The engine receives those pixels encoded as `format` (`"png"`). `extra.consistency.input_sha256` (§9.5) is SHA-256 over the PIXELS, not the encoded file: the RGB8 buffer, rows top to bottom, three bytes per pixel, the width and height being fixed by the rule above — so an encoder's version cannot move it, and a peer holding the figure and the resizer reproduces it. `set` is the read set's id: `describe/<set>.jsonl` in the platform image, its figures' sha256 listed (03 §3.2 `read-gate`). `config` is the sha256 of the describer's model file as the node serves it (its YAML: weights, projector, precision, engine options, seed, temperature 0, `parallel:1`, the prompt cache off) — Louise's own configuration names the model (operator, 2026-11-29, option B) |
 
 The relations are exclusive in this way: a daughter has `continues` and
 `continues_through`; a sister has `derived_from` and, when it was made with
@@ -335,7 +337,7 @@ vectors it did not compute.
 |---|---|---|---|
 | `spec` | object | yes | the identifying half of the acquisition spec, serialised as §9.17 fixes; a document whose text a credited archive supplies is located in that archive instead (06 §6.4), and the spec's shape does not change for it |
 | `form` | string | yes | which origin form was taken and why, one sentence (06 §6.4) |
-| `unit` | string | yes | how a record's origin bytes are reached, which is the cost of verifying one: `"file"` the origin publishes the document alone, `"container-member"` a container must be fetched to reach it, `"index-page"` an index makes the container seekable (06 §6.4). It never changes what `origin_hash` covers — that is always the one document (02 §2.3) |
+| `unit` | string | yes | how a record's origin bytes are reached, which is the cost of verifying one: `"file"` the origin publishes the document alone, `"container-member"` a container must be fetched to reach it, `"index-page"` an index makes the container seekable (06 §6.4), `"figure"` a step-sister's record is the reading of ONE figure of her source (*amended 2026-11-29*, 02 §2.7). It never changes what `origin_hash` covers — that is always the one document (02 §2.3) |
 | `clock` | string | yes | IANA zone of the origin's clock: `"America/New_York"`, `"UTC"`, `"Europe/Rome"` |
 | `cutoff_rule` | `"dated-dumps"` · `"update-files"` · `"record-date"` | yes | how the origin's state at the cutoff instant is enumerated (06 §6.2) |
 | `jurisdiction` | string or null | yes | ISO 3166-1 alpha-2, for a legal corpus; `null` otherwise |
@@ -691,7 +693,7 @@ the chain, and never ahead of the period open now.
 | `shards` | list of part | yes | every record part the snapshot consists of, sorted by (`slice` bytes, `n`); the key keeps the old word |
 | `relations` | list of relation part | yes | the relations parts (§9.14), same order; `[]` when the collection has none |
 | `figures` | list of figures part | yes | the figures containers (§9.5), same order; `[]` when the collection carries no plates — which is every collection whose Codex has `record_line` 1 |
-| `files` | object | yes | every whole-collection member with its transport root: `{"validation.json": {root, bytes}, "LICENSE-TERMS": {root, bytes} or null, "calibration/<set>.safetensors": {root, bytes}, "calibration/<set>.sig.json": {root, bytes}, "seals/<snapshot_id>.json": {root, bytes} or null}`, and `"slicing/<sha256 hex>.json": {root, bytes}` where the Codex's slicing block names a family map (§9.3; required then, absent otherwise — *amended 2026-10-24*). And `"select/<sha256 hex>.toml": {root, bytes}` for each selection rule an annotations Codex's targets pin (`annotates[].select`, §9.3): the rule's bytes as `--select` gave them, hashing to the pin; required then, absent otherwise (*amended 2026-11-23*, operator: "A" — a peer reads which records the claims are about from what it downloaded, as it reads `LICENSE-TERMS`; `hold check`'s `roots` fails a copy whose rule is missing or another). A SHARD file that is neither here, nor a part that a `shards`, `relations` or `figures` entry names, nor a file of the `rage-settings` member (§9.19) is not a member and is not served (07 §7.8). An annotations collection (02 §2.10) has no space, so its `files` carries no calibration entries: `validation.json`, `LICENSE-TERMS` and the seals file, the last two null when it is green and open (*amended 2026-10-09*), and the members of the selection rules its targets pin, where they pin any (*amended 2026-11-23*) |
+| `files` | object | yes | every whole-collection member with its transport root: `{"validation.json": {root, bytes}, "LICENSE-TERMS": {root, bytes} or null, "LICENSE-TERMS-METHOD": {root, bytes} or null (a step-sister only, the method's weights' terms, §9.13; absent on every other collection — *amended 2026-11-29*), "calibration/<set>.safetensors": {root, bytes}, "calibration/<set>.sig.json": {root, bytes}, "seals/<snapshot_id>.json": {root, bytes} or null}`, and `"slicing/<sha256 hex>.json": {root, bytes}` where the Codex's slicing block names a family map (§9.3; required then, absent otherwise — *amended 2026-10-24*). And `"select/<sha256 hex>.toml": {root, bytes}` for each selection rule an annotations Codex's targets pin (`annotates[].select`, §9.3): the rule's bytes as `--select` gave them, hashing to the pin; required then, absent otherwise (*amended 2026-11-23*, operator: "A" — a peer reads which records the claims are about from what it downloaded, as it reads `LICENSE-TERMS`; `hold check`'s `roots` fails a copy whose rule is missing or another). A SHARD file that is neither here, nor a part that a `shards`, `relations` or `figures` entry names, nor a file of the `rage-settings` member (§9.19) is not a member and is not served (07 §7.8). An annotations collection (02 §2.10) has no space, so its `files` carries no calibration entries: `validation.json`, `LICENSE-TERMS` and the seals file, the last two null when it is green and open (*amended 2026-10-09*), and the members of the selection rules its targets pin, where they pin any (*amended 2026-11-23*) |
 | `delta` | object | yes | `{added: [uid…], changed: [uid…], tombstoned: [{uid, reason}…]}`, each list sorted by uid bytes; `reason` is `"retracted"` (the origin says the record should not have existed) or `"withdrawn"` (the origin no longer supplies it) |
 
 A part entry:
@@ -847,6 +849,93 @@ fetchable before an acknowledgement (04 §4.4).
 | `origin` | string | yes | the locator of this record's own origin bytes: their path relative to the origin base or their URL — a URL into a credited archive where that archive supplies the document's text (06 §6.4) — and where the document is a member of a container the path or URL followed by `#` and the plugin's member index (06 §6.4); or, for an origin of dated dumps, the unit named by the ORIGIN'S OWN STABLE KEY and resolved in the snapshot's run through the origin's own index (below, *amended 2026-11-17*, operator: "Choice B"); never an absolute local path |
 | `content_hash` | BLAKE2b-128 | yes | below |
 | `origin_hash` | BLAKE2b-128 | yes | BLAKE2b-128 of this document's own origin bytes, the ones `origin` locates — one record, one hash, whatever the origin ships them in (02 §2.3); a record without one is refused at build |
+
+**A step-sister's record** (*amended 2026-11-29*, 02 §2.7). A §9.5 record
+line at `record_line` 1, one per figure read:
+
+- `native_id` is a FUNCTION of the record's identity, never a counter: the
+  first 63 bits of BLAKE2b-64(source uid ‖ figure sha256), as a decimal
+  string — byte for byte (*amended 2026-11-29*, review): BLAKE2b with
+  `digest_size = 8`, no key, no salt, over the bytes §9.1's one
+  concatenation hashes, the canonical JSON of `[<source uid>,
+  "sha256:<figure hex>"]`; the 8 digest bytes read as an unsigned
+  big-endian integer and shifted right by one bit; written with no
+  leading zeros, a 0 refused as a collision is — so the uid `step:<n>` is an integer as the text index and the
+  vector table require; a collision is refused at build. A counter would
+  renumber on a re-run, a recovered build or a second producer, and
+  `records_root` with it.
+- `title` is `""`; the hit names the source record at ask time, by key
+  (05 §5.3).
+- `sections` is `[["", <the method's text>]]`, byte-exact as the method
+  answered after §9.5's cleaning.
+- `origin` is the locator `<source uid>#figure=<sha256>`; `origin_hash` is
+  BLAKE2b-128 of the figure's bytes, as everywhere.
+- `extra` holds `source: {uid, content_hash, snapshot}` (the source record,
+  its `content_hash` in the snapshot read), `consistency: {input_sha256,
+  output_sha256}` (the figure's input after `step_of.method.input`, and the
+  sha256 of the text — two hashes the producer writes, which prove
+  consistency, not provenance: the provenance is the publisher's signature,
+  since VeGa issues no receipt for a generative answer). A record names no
+  run: its method is the Codex's (`step_of.method.config`).
+- **A refusal is a result.** A figure the method refused or answered empty
+  is a record with `sections` `[]` and `extra.unread` `"refused"` or
+  `"empty"`, its output's sha256 in `extra.consistency`; it is not retried
+  until the method changes. Only an unreachable or crashed engine defers,
+  and a deferred figure has no record yet; the snapshot names it unread.
+
+**A git collection's record** (*amended 2026-11-29*, 06 §6.8). A §9.5
+record line at `record_line` 1, one per file and one per Python symbol
+of the tree at the snapshot's run (§9.4 `origin_run`, a 40-hex commit):
+
+- `native_id` is a FUNCTION of the record's identity, never a counter:
+  the first 63 bits of BLAKE2b-64 over the canonical JSON of `[<path>,
+  <qualname>]`, read as the step-sister's is (above, byte for byte),
+  `<qualname>` `""` for a file's own record. `<path>` is the file's path
+  in the tree, `/`-separated, without the tarball's top directory.
+  `<qualname>` is the symbol's dotted qualified name within its module
+  (`ManifestConnection.execute`); a name defined twice in one file
+  (`@overload`, a conditional definition) takes `~<n>` from its second
+  definition on, in file order (`f~2`). A collision is refused at build.
+  The uid keeps across commits while the symbol's body changes, so
+  supersession works.
+- `lang` is `"und"`: the tree states no language. `title` is
+  `<path>` for a file's record, `<dotted module>.<qualname>` for a
+  symbol (`app.db.ManifestConnection.execute`). `creators` and
+  `subjects` are `[]`, `date` null — a tree states neither; the commit's
+  own date is the run's, never a record's.
+- `keys` is `["py:<dotted module>"]` for a Python module's record,
+  `["py:<dotted module>.<qualname>"]` for a symbol, `[]` otherwise; a
+  `py:` id is what an unresolved edge names (§9.14).
+- `sections` is `[["", <the record's source text>]]` — the lines 06 §6.8
+  assigns it, byte-exact after §9.5's cleaning, in file order; a
+  Markdown file's sections are cut at its headings; `[]` for a binary
+  file.
+- `origin` is `<path>` for a file's record and `<path>#<qualname>` for a
+  symbol, RESOLVED IN THE SNAPSHOT'S RUN (the origin's own key, below):
+  no commit, no line number, so an unchanged file writes the same lines
+  in every snapshot. `origin_hash` is BLAKE2b-128 of the FILE's bytes at
+  that commit — every record of one file shares it, the file being the
+  unit the parser consumed (Codex `unit` `"container-member"`).
+- `extra` holds exactly these keys, every one on every record, null
+  where it does not apply: `path`; `kind` (`"module"` · `"class"` ·
+  `"function"` · `"method"` · `"file"` · `"binary"`); `qualname`;
+  `lines` (`[first, last]`, 1-based, inclusive, of the record's own
+  lines; for a module the file's span); `git_blob` (git's object id of
+  the file: SHA-1 over the ASCII bytes `blob `, the file's length in
+  decimal, one NUL byte, then the file's bytes — git's own object
+  format, NOT §9.1's concatenation; 40 lowercase hex. A repository in
+  git's SHA-256 object format is refused at create until amended);
+  `size` (the file's bytes); `decorators` and `bases` (as written,
+  in order); `signature` (the `def` line through its colon, as
+  written); `all` (a module's `__all__` where it is a literal list of
+  strings); `imports` (a module's record: its module-level imports,
+  `[[<as written>, <to>], …]` in file order, once each — `<as written>`
+  the module, or `<module>.<name>` for `from … import`, relative imports
+  made absolute) and `calls` (a function's or method's record: the
+  callees its body names, `[[<as written>, <to>], …]` in order of first
+  appearance, once each, a call that makes no edge not listed) — `<to>`
+  as 06 §6.8 resolves it against the tree at the run (*amended
+  2026-11-29*, stage b).
 
 **An origin named by the origin's own key** (*amended 2026-11-17*,
 operator: "Choice B"; docs/notes/collection-updates.md §6). An origin of
@@ -1952,6 +2041,7 @@ this node's VeGa, by this node's writer.
 |---|---|
 | `GET /vega/receipts?ids=<id>,<id>,…` | `200 {"receipts": [<receipt>, …]}` — one per id VeGa holds; an id it does not hold is simply absent. 1 to 1,024 ids, comma-separated; any other request, or an id of another form, is `400` |
 | `GET /vega/runs/<run_id>` | `200` the run object above, `{"driver", "engine", "weights"}`; `404` for a run VeGa was never told |
+| `GET /vega/loads?model=<name>` | `200 {"model", "run_id", "pid", "since"}`, the model's load in force (*the loads*, below); `404` when no load of it was told in the last 15 s; `400` without a name |
 
 VeGa keeps a receipt a bounded time — ten minutes, at most 100,000 —
 since it is read seconds after its answer; one gone when Louise asks is
@@ -1974,6 +2064,46 @@ acknowledged once, before the batch's vector goes back (*amended
 one line each. The answer is
 `{"ok": true}` or `{"ok": false, "code": "unknown-run" · "conflict" ·
 "invalid", "error": "<why>"}`. A line is at most 1 MiB.
+
+*The loads* (*amended 2026-11-29*, architecture, docs/notes/vega.md: what
+answers a model NOW, so that a record built from a model's answers names
+the engine that gave them). A Codex or a step's method names a model by
+its configuration, which an engine swap leaves unchanged: batches written
+after it would carry the old engine while another wrote them, every check
+passing. So the wrapper tells VeGa each load in force:
+
+```
+{"kind": "load", "model": "<name>", "run_id": "sha256:…", "pid": <n>, "since": <ms>}
+```
+
+- `model` is the model's NAME, its configuration's `name:`: unique on the
+  node, and the name requests are routed by. LocalAI's server gives it to
+  every backend it starts, in `LOCALAI_MODEL_NAME`, after the model's own
+  environment, so that no model's file names it otherwise. It is not the
+  model's file: two models with other options can share one `.gguf`.
+- `run_id` is the run the load was stated under; it must be a run VeGa was
+  told (`unknown-run` otherwise).
+- `pid` is the backend's process; `since` is when the load was stated, in
+  milliseconds since the epoch, by the wrapper's clock.
+
+It is told before the load answers, where VeGa is reachable, so a request that
+woke the model finds its load at once. It is told again every 5 seconds while
+the load is in force, idle or parked alike: a park leaves the process and its
+run.
+A load in force asked again, one the backend answers "already loaded" (a
+parked model coming back), is the same load: the same `since`. A load whose
+run cannot be stated tells nothing. A backend not given its name tells
+nothing either.
+
+VeGa serves a load ONLY WHILE FRESH: told within the last 15 seconds. So a
+wrapper gone, or one that cannot reach VeGa, leaves no load standing, and a
+restarted VeGa knows every load again within 5 seconds. It holds loads in
+memory only.
+
+A reader that finds the same `run_id` before and after a batch knows the batch
+ran under that run. A `404` at either read is a deferral. A `run_id` that
+differs means a load came between the two reads, and the batch is not that
+run's.
 
 *Reading the answer.* A base64 vector is its float32 bytes, a whole
 number of four-byte components, as they are. A vector the runner writes
@@ -2136,6 +2266,17 @@ green collection has `terms_sha256: null` and no member. Before an
 acknowledgement a peer may fetch exactly `codex.json`, `snapshots/*` and
 `LICENSE-TERMS` (04 §4.4).
 
+*Amended 2026-11-29* (operator, "Option A"): a step-sister (02 §2.7) has two
+terms texts, her source's and her method's weights', and BOTH travel:
+`LICENSE-TERMS` (the source's) and `LICENSE-TERMS-METHOD` (the weights'),
+each byte-exact, each hashed in the Codex's `license.terms` (§9.3); a text
+whose class is green is absent with its null. ONE acknowledgement covers
+both: its `terms_sha256` is the Codex's `license.terms_sha256`, `H` over the
+canonical JSON (§9.1) of the `terms` list, and the gate compares it with
+that `H` recomputed from the members present now. It is null only where both
+entries are null. A green source with a green model needs no
+acknowledgement, and the Codex still states both texts' nulls.
+
 **The acknowledgement.** `state/ack.json` in the collection's state
 directory (07 §7.8), local, never a member:
 
@@ -2217,6 +2358,13 @@ member's record uid `to` the community claim's own uid
 record's uid, `to` = the stage's canonical id, `type`
 `annotations:language-stage`; a claim whose `object` is null (a person's
 "not an older stage") makes no edge.
+
+*Amended 2026-11-29* (06 §6.8): the git plugin's edges are
+`code:imports` (a module's record → what its import names),
+`code:calls` (a function or method → the callee as written) and
+`code:member-of` (a method → its class; a top-level function or class →
+its module). `to` is a uid of this collection where the tree at the
+run makes it deterministic, else `py:<dotted name>`, unresolved.
 
 Edges are sorted by (`from` bytes, `type` bytes, `to` bytes); the
 direction is from → to as the source states it.
@@ -2309,6 +2457,7 @@ that `file_hash`: `{"file_hash":"4e1a…","format":"cades","signer":
 | `calibration-<set>` | `calibration/<set>.safetensors` and `.sig.json` | in the snapshot's `files` |
 | `validation` | `validation.json` | in the snapshot's `files` |
 | `terms` | `LICENSE-TERMS` | in the snapshot's `files` |
+| `terms-method` | `LICENSE-TERMS-METHOD` | in the snapshot's `files`; a step-sister only (*amended 2026-11-29*, §9.13) |
 | `slicing` | `slicing/<sha256 hex>.json`: the family map a slicing block names (§9.3; *amended 2026-10-24*) | in the snapshot's `files` |
 | `select` | `select/<sha256 hex>.toml`, one per rule: the selection rules an annotations Codex's targets pin (`annotates[].select`, §9.3; *amended 2026-11-23*, operator: "A"), each the rule's bytes as given | in the snapshot's `files` |
 | `seals-<snapshot_id>` | `seals/<snapshot_id>.json`, and `seals/lists/<sha256>.xml` for each trusted list its entries name (*amended 2026-10-08*) | in the snapshot's `files` |
@@ -2383,7 +2532,7 @@ half never leaves the plugin and the peer.
 | `files` | list of `{rel_path, size or null, checksum or null}` or null | yes | the declared list when `listing` is `"static"`; for a dated-dump origin the FIRST run the collection was built from. *Amended 2026-11-17* (operator: B): the collection follows its origin's later runs and keeps its identity, and each snapshot names its own run (`origin_run`, §9.4), never the Codex |
 | `filters` | list of strings | yes | the base include patterns |
 | `checksums` | `{kind: "sidecar" · "manifest" · "none", suffix, algo}` | yes | |
-| `delta` | `{mode: "updatefiles-dir" · "dated-dumps" · "full-resync" · "zip-directory", subdir: string or null}` | yes | `zip-directory` (*amended 2026-10-12*, docs/notes/normattiva-multivigenza-review.md §3.10): a zip the origin rebuilds in place is brought up to date by its own central directory — read by Range, compared member by member on CRC-32 and size — and one Range request per changed member; the local copy is rebuilt from the members it holds and the ones fetched, raw bytes copied, never recompressed. The members decompress to the origin's bytes, which is what `origin_hash` covers; the file itself is not byte-identical to the origin's, which no checksum declares. An origin that will not serve ranges, a member that does not check out, or a delta that would move more than half the file falls back to the whole fetch — `updatefiles-dir` (*amended 2026-11-07*, docs/notes/pubmed-updatefiles.md): the origin publishes its update files in the directory `subdir` names, a relative reference resolved against `url` by RFC 3986 §5.2 (`ftp.ncbi.nlm.nih.gov/pubmed/baseline` and `updatefiles` name `…/pubmed/updatefiles`). Every pass lists it whole with the base; its files land under `<subdir>/` in the corpus, so a record parsed from one has `origin` `<subdir>/<file>#<member>`, and a verifier resolves an origin under `<subdir>/` against that directory and every other against `url`. The origin's numbering orders the files: one is applied only after its predecessor and its own checksum, and a later file's document supersedes an earlier one's |
+| `delta` | `{mode: "updatefiles-dir" · "dated-dumps" · "full-resync" · "zip-directory" · "git-commits", subdir: string or null}` | yes | `git-commits` (*amended 2026-11-29*, 06 §6.8): a run is a commit of the repository `url` names; `filters` is exactly one entry, the ref the collection follows (`refs/heads/main`); `files` is the first run, `[{rel_path: <40-hex commit>, size: null, checksum: null}]`, with `layout` `"single-file"` and `listing` `"snapshot-index"`; the tree is taken as the forge's tarball of that commit, whose own bytes no checksum declares, every file in it being verified by its `origin_hash` and git's blob id. `subdir` is null — `zip-directory` (*amended 2026-10-12*, docs/notes/normattiva-multivigenza-review.md §3.10): a zip the origin rebuilds in place is brought up to date by its own central directory — read by Range, compared member by member on CRC-32 and size — and one Range request per changed member; the local copy is rebuilt from the members it holds and the ones fetched, raw bytes copied, never recompressed. The members decompress to the origin's bytes, which is what `origin_hash` covers; the file itself is not byte-identical to the origin's, which no checksum declares. An origin that will not serve ranges, a member that does not check out, or a delta that would move more than half the file falls back to the whole fetch — `updatefiles-dir` (*amended 2026-11-07*, docs/notes/pubmed-updatefiles.md): the origin publishes its update files in the directory `subdir` names, a relative reference resolved against `url` by RFC 3986 §5.2 (`ftp.ncbi.nlm.nih.gov/pubmed/baseline` and `updatefiles` name `…/pubmed/updatefiles`). Every pass lists it whole with the base; its files land under `<subdir>/` in the corpus, so a record parsed from one has `origin` `<subdir>/<file>#<member>`, and a verifier resolves an origin under `<subdir>/` against that directory and every other against `url`. The origin's numbering orders the files: one is applied only after its predecessor and its own checksum, and a later file's document supersedes an earlier one's |
 | `endpoints` (mirrors) | | no | additional endpoints, regions, connection limits |
 | `etiquette` | | no | `{max_conns, bandwidth_cap_bps, windows}` |
 | `profiles`, `profile_mode`, `profile_labels`, `estimated_bytes` | | no | named selections of slices and their sizes |
@@ -2506,7 +2655,7 @@ names one schema, the one its section fixes:
 
 | kind | version | section |
 |---|---|---|
-| `louise-codex` | 12 | §9.3 (12 since 2026-11-18: `annotates[].select`, written for an annotations Codex with a selected target alone; 11 since 2026-11-02: `space.document`; 10 since 2026-11-01: `space.exactness`, written for a space that requires bit-exact runs alone; 5 since 2026-10-08: a layer's `input`; 6 since 2026-10-08: a backend engine, and written for a Codex that carries one alone — every other is written at 5; 7 since 2026-10-09: `annotates`, written for an annotations Codex alone, 02 §2.10; 8 since 2026-10-18: `space.cut`, written for a space that declares the token cut alone; 9 since 2026-10-20: `slicing.container`, `annotates` as a list, the claim types `mention`, `relation`, `community` and, since 2026-11-16, `language-stage` — written for a Codex that declares one of them alone) |
+| `louise-codex` | 13 | §9.3 (13 since 2026-11-29: `step_of`, written for a step-sister Codex alone, 02 §2.7; 12 since 2026-11-18: `annotates[].select`, written for an annotations Codex with a selected target alone; 11 since 2026-11-02: `space.document`; 10 since 2026-11-01: `space.exactness`, written for a space that requires bit-exact runs alone; 5 since 2026-10-08: a layer's `input`; 6 since 2026-10-08: a backend engine, and written for a Codex that carries one alone — every other is written at 5; 7 since 2026-10-09: `annotates`, written for an annotations Codex alone, 02 §2.10; 8 since 2026-10-18: `space.cut`, written for a space that declares the token cut alone; 9 since 2026-10-20: `slicing.container`, `annotates` as a list, the claim types `mention`, `relation`, `community` and, since 2026-11-16, `language-stage` — written for a Codex that declares one of them alone) |
 | `louise-snapshot` | 2 | §9.4 |
 | `louise-snapshot-sig` | 1 | §9.4 |
 | record line | 3 | §9.5 (`3` adds `origin_gaps`, *amended 2026-11-28*; a Codex's `record_line` names which a collection writes, §9.3) |

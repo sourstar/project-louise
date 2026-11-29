@@ -1,0 +1,260 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 29 Nov 2026 11:37:52 +0000
+Subject: [PATCH] fix(llama-cpp): out of device memory is a refusal however
+ SYCL wraps it, not a fault that ends the backend
+
+Carried as a llama.cpp patch beside the others
+(patches/0031-sycl-out-of-memory-is-a-refusal.patch), after 0025.
+
+On SYCL the pool's commit and a parkable buffer's commit (a load's, and so
+an unpark's) told a refusal of memory from a fault by the errc alone. The
+runtime raises the device's own refusal as errc::runtime with the cause in
+the message, "level_zero backend failed with error: 39
+(UR_RESULT_ERROR_OUT_OF_DEVICE_MEMORY)": a B70 with two models resident,
+a 216 MiB pool commit read as "the device FAILED", and the backend exited
+five times in nine minutes. Both now read the device's answer too:
+OUT_OF_DEVICE_MEMORY or OUT_OF_HOST_MEMORY under any errc is a refusal,
+so the graph fails (the request is answered "try again") or the buffer
+stays parked, and the backend lives. A lost device still ends it. The
+test switches GGML_SYCL_POOL_REFUSE and GGML_SYCL_PARK_REFUSE raise the
+refusal as the device raised it.
+
+Checked: the inner patch's standalone test (7 cases with the standard
+library, 3 more with SYCL's headers throwing the node's exception);
+ggml-sycl.cpp compiles with icpx. Not run on a card.
+
+Assisted-by: Claude Code
+---
+ ...0031-sycl-out-of-memory-is-a-refusal.patch | 222 ++++++++++++++++++
+ 1 file changed, 222 insertions(+)
+ create mode 100644 backend/cpp/llama-cpp/patches/0031-sycl-out-of-memory-is-a-refusal.patch
+
+diff --git a/backend/cpp/llama-cpp/patches/0031-sycl-out-of-memory-is-a-refusal.patch b/backend/cpp/llama-cpp/patches/0031-sycl-out-of-memory-is-a-refusal.patch
+new file mode 100644
+index 0000000..26bd1bf
+--- /dev/null
++++ b/backend/cpp/llama-cpp/patches/0031-sycl-out-of-memory-is-a-refusal.patch
+@@ -0,0 +1,222 @@
++ggml-sycl: out of memory is a refusal however SYCL wraps it - the pool and a parkable buffer read the device's own words
++
++The pool's commit and a parkable buffer's commit (a load's, and so an
++unpark's) answer a refusal of memory as one: the graph fails, or the
++buffer stays parked, and the backend goes on. A real fault of the device
++ends the process. They told the two apart by the errc alone,
++errc::memory_allocation. But the runtime raises the device's own refusal
++as errc::runtime with the cause in the message: a B70, 2026-11-29, two
++models resident, a 216 MiB pool commit answered
++
++  level_zero backend failed with error: 39 (UR_RESULT_ERROR_OUT_OF_DEVICE_MEMORY) (sycl, 1)
++
++and was logged "the device FAILED ..., it did not refuse"; the backend
++exited, five times in nine minutes.
++
++Both now read the device's answer as well as the errc
++(memory-refusal.hpp): errc::memory_allocation, or the runtime's
++OUT_OF_DEVICE_MEMORY or OUT_OF_HOST_MEMORY under any errc, is a refusal.
++Anything else, a lost device or out of RESOURCES, still ends the process.
++The test switches GGML_SYCL_POOL_REFUSE and GGML_SYCL_PARK_REFUSE raise
++the refusal as the device raised it, errc::runtime and its words, so a
++card test walks the path the node met.
++
++Checked: tests/test-sycl-memory-refusal.cpp, 7 cases with the standard
++library and 3 more with SYCL's headers, which throw the node's
++exception itself and catch it as the pool's commit does; ggml-sycl.cpp
++compiles with icpx.
++---
++diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
++index 016603a..fd10ab3 100644
++--- a/ggml/src/ggml-sycl/ggml-sycl.cpp
+++++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
++@@ -94,6 +94,7 @@
++ #include "ggml-sycl/solve_tri.hpp"
++ #include "ggml-sycl/gated_delta_net.hpp"
++ #include "ggml-sycl/pool.hpp"
+++#include "ggml-sycl/memory-refusal.hpp"
++ #include "ggml-sycl/cross_entropy_loss.hpp"
++ 
++ #define MEM_SIZE_2M	0x00200000
++@@ -823,8 +824,9 @@ struct ggml_sycl_parkable_mem {
++     bool committed() const { return !mappings.empty(); }
++ 
++     // physical memory behind the whole range. When it does not succeed nothing is committed, and the status says
++-    // why: NO_MEMORY when the device could not allocate it - the extension's own word for it, an exception with
++-    // errc::memory_allocation - and FAILED for any other exception, which is the device failing, not a full one
+++    // why: NO_MEMORY when the device could not allocate it - errc::memory_allocation, or the runtime's words for
+++    // running out of memory under any errc (memory-refusal.hpp) - and FAILED for any other exception, which is the
+++    // device failing, not a full one
++     ggml_backend_park_status commit() {
++         GGML_ASSERT(!committed());
++         try {
++@@ -833,18 +835,20 @@ struct ggml_sycl_parkable_mem {
++                 const size_t n = std::min(PIECE, size - off);
++                 // the test's refusal: only where a PARKED buffer comes back (its contents are on the host; a load's own
++                 // commit is left alone), at the LAST piece, so that what was committed before it is released as after a
++-                // refusal of the device, and raised as the device raises its own
+++                // refusal of the device, and raised as the device raises its own: errc::runtime and Level Zero's
+++                // words (a B70, 2026-11-29: "level_zero backend failed with error: 39 (UR_RESULT_ERROR_OUT_OF_DEVICE_MEMORY)")
++                 if (host != nullptr && off + n >= size && g_ggml_sycl_park_refuse > 0 &&
++                     g_ggml_sycl_park_refuse.fetch_sub(1) > 0) {
++-                    throw sycl::exception(sycl::make_error_code(sycl::errc::memory_allocation),
++-                                          "GGML_SYCL_PARK_REFUSE: refused for the test, the device was not asked");
+++                    throw sycl::exception(sycl::make_error_code(sycl::errc::runtime),
+++                                          "GGML_SYCL_PARK_REFUSE, refused for the test as the device refuses: "
+++                                          "level_zero backend failed with error: 39 (UR_RESULT_ERROR_OUT_OF_DEVICE_MEMORY)");
++                 }
++                 sycl::ext::oneapi::experimental::physical_mem phys(dev, ctx, n);
++                 void * ptr = phys.map(addr + off, n, sycl::ext::oneapi::experimental::address_access_mode::read_write);
++                 mappings.push_back({ std::move(phys), ptr });
++             }
++         } catch (const sycl::exception & e) {
++-            const bool no_memory = e.code() == sycl::errc::memory_allocation;
+++            const bool no_memory = ggml_sycl_memory_refused(e.code() == sycl::errc::memory_allocation, e.what());
++             GGML_LOG_ERROR("%s: %s for a parkable buffer (%zu of %zu MiB committed): %s (%s, %d)\n", __func__,
++                            no_memory ? "the device refused memory" : "the device FAILED, it did not refuse",
++                            mappings.size() * PIECE / (1024 * 1024), size / (1024 * 1024), e.what(),
++@@ -2569,14 +2573,18 @@ struct ggml_sycl_pool_vmm : public ggml_sycl_pool {
++             std::optional<sycl::ext::oneapi::experimental::physical_mem> phys;
++             try {
++                 // the test's refusal: only where a pool GROWS (a load's first commit is left alone, so the model loads),
++-                // and raised as the device raises its own, so that everything after this line is the path under test
+++                // and raised as the device raises its own - errc::runtime and Level Zero's words, as a B70 raised them
+++                // on 2026-11-29 - so that everything after this line is the path under test
++                 if (pool_size > 0 && g_ggml_sycl_pool_refuse > 0 && g_ggml_sycl_pool_refuse.fetch_sub(1) > 0) {
++-                    throw sycl::exception(sycl::make_error_code(sycl::errc::memory_allocation),
++-                                          "GGML_SYCL_POOL_REFUSE: refused for the test, the device was not asked");
+++                    throw sycl::exception(sycl::make_error_code(sycl::errc::runtime),
+++                                          "GGML_SYCL_POOL_REFUSE, refused for the test as the device refuses: "
+++                                          "level_zero backend failed with error: 39 (UR_RESULT_ERROR_OUT_OF_DEVICE_MEMORY)");
++                 }
++                 phys.emplace(dev, ctx, reserve_size);
++             } catch (const sycl::exception & e) {
++-                if (e.code() != sycl::errc::memory_allocation) {
+++                // a refusal by the errc or by the device's own words (memory-refusal.hpp): the runtime raised
+++                // UR_RESULT_ERROR_OUT_OF_DEVICE_MEMORY under another errc, and this read it as a failure
+++                if (!ggml_sycl_memory_refused(e.code() == sycl::errc::memory_allocation, e.what())) {
++                     // not a refusal: the device failed. It is no graph's to survive and no request's to send again -
++                     // it leaves as every other exception of the device leaves this backend
++                     GGML_LOG_ERROR("%s: the device FAILED committing %zu MiB for the pool, it did not refuse: %s (%s, %d)\n",
++diff --git a/ggml/src/ggml-sycl/memory-refusal.hpp b/ggml/src/ggml-sycl/memory-refusal.hpp
++new file mode 100644
++index 0000000..1eea074
++--- /dev/null
+++++ b/ggml/src/ggml-sycl/memory-refusal.hpp
++@@ -0,0 +1,30 @@
+++#pragma once
+++// A DEVICE'S REFUSAL OF MEMORY, told from its failure, by what the device answered as well as by the errc.
+++//
+++// The pool's commit and a parkable buffer's commit (and so an unpark) answer a refusal as one: the graph fails, or the
+++// buffer stays parked, and the backend goes on; a real fault of the device ends the process. They told the two apart
+++// by the errc alone, errc::memory_allocation being the extension's word for a refusal. But the runtime raises the
+++// device's own refusal with another errc and the cause in the message alone: a node, 2026-11-29 11:05-11:14Z, two
+++// models resident on a B70, a 216 MiB pool commit answered UR_RESULT_ERROR_OUT_OF_DEVICE_MEMORY, read as "the device
+++// FAILED", and the backend exited five times.
+++//
+++// The rule: errc::memory_allocation, or the runtime's words for running out of memory - the device's
+++// (UR_RESULT_ERROR_OUT_OF_DEVICE_MEMORY, Level Zero's 39) or the host's (UR_RESULT_ERROR_OUT_OF_HOST_MEMORY, 38; a
+++// device that pages needs host memory to make room) - however SYCL wraps them, is a REFUSAL of the moment. Anything
+++// else (a lost device, an invalid argument, out of RESOURCES) is the device failing.
+++//
+++// Standard library only (tests/test-sycl-memory-refusal.cpp).
+++
+++#include <cstring>
+++
+++// the runtime's words for running out of memory, as they reach a sycl::exception's what()
+++static inline bool ggml_sycl_says_out_of_memory(const char * what) {
+++    return what != nullptr &&
+++           (strstr(what, "OUT_OF_DEVICE_MEMORY") != nullptr || strstr(what, "OUT_OF_HOST_MEMORY") != nullptr);
+++}
+++
+++// whether an exception met committing memory is a refusal (true: fail this graph or keep the buffer parked) or the
+++// device failing (false: as every other exception of the device, the backend leaves)
+++static inline bool ggml_sycl_memory_refused(bool memory_allocation, const char * what) {
+++    return memory_allocation || ggml_sycl_says_out_of_memory(what);
+++}
++diff --git a/tests/test-sycl-memory-refusal.cpp b/tests/test-sycl-memory-refusal.cpp
++new file mode 100644
++index 0000000..051c60e
++--- /dev/null
+++++ b/tests/test-sycl-memory-refusal.cpp
++@@ -0,0 +1,80 @@
+++// A device's refusal of memory told from its failure (ggml/src/ggml-sycl/memory-refusal.hpp).
+++// Standard library only:
+++//   c++ -std=c++17 -I ggml/src/ggml-sycl tests/test-sycl-memory-refusal.cpp -o t && ./t
+++// With SYCL's headers, the node's exception itself is thrown and caught as the pool's commit catches it:
+++//   icpx -fsycl -std=c++17 -I ggml/src/ggml-sycl tests/test-sycl-memory-refusal.cpp -o t && ./t
+++
+++#include <cstdio>
+++#include <string>
+++
+++#include "memory-refusal.hpp"
+++
+++#if defined(SYCL_LANGUAGE_VERSION) && __has_include(<sycl/sycl.hpp>)
+++#    include <sycl/sycl.hpp>
+++#    define WITH_SYCL 1
+++#endif
+++
+++static int failed = 0;
+++
+++static void expect(bool ok, const char * what) {
+++    if (!ok) {
+++        failed++;
+++    }
+++    printf("%s %s\n", ok ? "ok:  " : "FAIL:", what);
+++}
+++
+++// the node's words, verbatim (vega-nemotron-3-embed-1b, a B70, 2026-11-29 11:05-11:14Z; the live engine logged it
+++// "the device FAILED committing 216 MiB for the pool, it did not refuse: <this> (sycl, 1)" and exited)
+++static const char * NODE = "level_zero backend failed with error: 39 (UR_RESULT_ERROR_OUT_OF_DEVICE_MEMORY)";
+++
+++int main() {
+++    expect(ggml_sycl_memory_refused(false, NODE), "the node's out-of-device-memory under another errc is a refusal");
+++    expect(ggml_sycl_memory_refused(true, "anything"), "errc::memory_allocation is a refusal, whatever it says");
+++    expect(ggml_sycl_memory_refused(false, "level_zero backend failed with error: 38 (UR_RESULT_ERROR_OUT_OF_HOST_MEMORY)"),
+++           "the host out of memory is a refusal (a device that pages needs host memory to make room)");
+++    expect(!ggml_sycl_memory_refused(false, "level_zero backend failed with error: 20 (UR_RESULT_ERROR_DEVICE_LOST)"),
+++           "a lost device is a failure");
+++    expect(!ggml_sycl_memory_refused(false, "level_zero backend failed with error: 40 (UR_RESULT_ERROR_OUT_OF_RESOURCES)"),
+++           "out of RESOURCES is a failure: it is not the memory's");
+++    expect(!ggml_sycl_memory_refused(false, "") && !ggml_sycl_memory_refused(false, nullptr),
+++           "nothing said, no refusal");
+++    expect(ggml_sycl_says_out_of_memory((std::string(NODE) + "Exception caught at file:ggml-sycl.cpp, line:6912").c_str()),
+++           "the words are found wherever they are in the message");
+++
+++#ifdef WITH_SYCL
+++    {   // THE NODE'S EXCEPTION, thrown and caught as the pool's commit catches it (no device is asked)
+++        bool refused = false, reached = false;
+++        int value = -1;
+++        std::string category;
+++        try {
+++            throw sycl::exception(sycl::make_error_code(sycl::errc::runtime), NODE);
+++        } catch (const sycl::exception & e) {
+++            reached  = true;
+++            value    = e.code().value();
+++            category = e.code().category().name();
+++            refused  = ggml_sycl_memory_refused(e.code() == sycl::errc::memory_allocation, e.what());
+++        }
+++        expect(reached && category == "sycl" && value == 1, "the exception is the node's: (sycl, 1), errc::runtime");
+++        expect(refused, "...and the pool's commit takes it as a refusal: the graph fails, the backend lives");
+++    }
+++    {   // the errc the old rule read, and a fault, as SYCL raises them
+++        bool alloc = false, lost = true;
+++        try {
+++            throw sycl::exception(sycl::make_error_code(sycl::errc::memory_allocation), "refused");
+++        } catch (const sycl::exception & e) {
+++            alloc = ggml_sycl_memory_refused(e.code() == sycl::errc::memory_allocation, e.what());
+++        }
+++        try {
+++            throw sycl::exception(sycl::make_error_code(sycl::errc::runtime),
+++                                  "level_zero backend failed with error: 20 (UR_RESULT_ERROR_DEVICE_LOST)");
+++        } catch (const sycl::exception & e) {
+++            lost = ggml_sycl_memory_refused(e.code() == sycl::errc::memory_allocation, e.what());
+++        }
+++        expect(alloc && !lost, "errc::memory_allocation is still a refusal, a lost device still leaves");
+++    }
+++    printf("with SYCL: the exceptions thrown\n");
+++#endif
+++
+++    printf("%s\n", failed == 0 ? "all passed" : "FAILED");
+++    return failed == 0 ? 0 : 1;
+++}

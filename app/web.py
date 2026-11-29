@@ -2675,6 +2675,21 @@ _counts_refreshing_gen: dict[str, tuple[int, int]] = {}
 _counts_gen: dict[str, int] = {}
 _counts_epoch = 0
 _COUNTS_REFRESH_ABANDON_S = 600.0
+#: A SCAN THAT IS STILL STEPPING IS NOT HUNG (München, 2026-11-29: the web at
+#: 96.5 % CPU, three full scans of wikipedia, wikidata and pubmed in flight
+#: on ssd3, none landed in 80 min). Since the manifests moved to ssd3
+#: (2026-11-23) a big scan outlasts the abandon above, and every view after
+#: it started ANOTHER scan of the same manifest beside it. SQLite's own
+#: progress handler renews the guard every so many VM steps, so only a scan
+#: that stops stepping for the abandon is given up on
+_COUNTS_PROGRESS_STEPS = 200_000
+#: a scan that last took longer than this is BIG: big scans run one at a time
+#: (they read the same pool), a small one never waits behind them
+_BIG_SCAN_S = 60.0
+_BIG_SCANS = threading.Semaphore(1)
+#: how long a big scan waits for its turn, its guard renewed meanwhile;
+#: then it runs anyway (never an unbounded wait)
+_BIG_SCAN_WAIT_S = 7200.0
 # a cache entry that cannot be refreshed (every attempt failing) is dropped
 # once it is this stale, so the next viewer pays the cold scan and sees the
 # truth instead of a frozen number of unbounded age
@@ -2697,9 +2712,119 @@ def _archive_spans(collection) -> list[tuple[int, int]]:
     return declared_spans(ARCHIVES.get(collection.genesis_archive))
 
 
-def _document_counts_query(collection) -> dict:
-    """THE scan. One pass for every count either page needs."""
+#: THE FETCH LEDGER'S COUNTS, served from here and refreshed behind, as the
+#: document counts are (München's py-spy, 2026-11-29: /admin/library 16.5 s,
+#: ~5.7 s of it these scans of fetch_files — EUR-Lex5.next's million rows,
+#: on every view). Keyed on the manifest's path and the source.
+_FETCH_TTL_S = 60.0
+_fetch_cache: dict[str, tuple[float, dict]] = {}
+#: key -> the seconds its last count took: the TTL follows it as the document
+#: counts' does (`_COUNTS_MAX_DUTY`), so a ledger that is slow to count is
+#: counted less often, never more than a tenth of the time
+_fetch_took: dict[str, float] = {}
+_fetch_refreshing: dict[str, float] = {}
+_fetch_lock = threading.Lock()
+#: bumped by `invalidate_counts`: a refresh counted before it is discarded
+#: when it lands, as the document counts' generation does
+_fetch_epoch = 0
+
+
+def _drop_fetch_ledger(collection=None) -> None:
+    """`invalidate_counts`'s half for the fetch ledger: the view straight
+    after an action counts again (a reset, a rescan — and a test's rows)."""
+    global _fetch_epoch
+    with _fetch_lock:
+        if collection is None:
+            _fetch_cache.clear()
+            _fetch_refreshing.clear()
+        else:
+            prefix = f"{collection.manifest_path}|"
+            for k in [k for k in _fetch_cache if k.startswith(prefix)]:
+                _fetch_cache.pop(k, None)
+            for k in [k for k in _fetch_refreshing if k.startswith(prefix)]:
+                _fetch_refreshing.pop(k, None)
+        _fetch_epoch += 1
+
+
+def _fetch_ledger_query(collection, spec) -> dict:
+    """The ledger's counts the card reads, on a connection of its own (a
+    refresh runs on its thread)."""
     con = db.connect(collection)
+    try:
+        q = "SELECT COUNT(*) total, SUM(fetch_done) done FROM fetch_files WHERE source_id=? AND extra=?"
+        fc = con.execute(q, (spec.source_id, 0)).fetchone()
+        xc = con.execute(q, (spec.source_id, 1)).fetchone()
+        out = {"fc_total": fc["total"] or 0, "fc_done": fc["done"] or 0,
+               "xc_total": xc["total"] or 0, "xc_done": xc["done"] or 0}
+        if spec.layout == "one-dir-per-doc":
+            out["dir_docs_done"] = con.execute(
+                "SELECT COUNT(DISTINCT substr(rel_path, 1, instr(rel_path, '/') - 1)) "
+                "FROM fetch_files WHERE source_id=? AND fetch_done=1 AND extra=0 "
+                "AND instr(rel_path, '/') > 0", (spec.source_id,)).fetchone()[0]
+        elif spec.docs_by_leaf_dir:
+            leaf = "rtrim(rel_path, replace(rel_path, '/', ''))"
+            row = con.execute(
+                f"SELECT COUNT(DISTINCT {leaf}) total, "
+                f"COUNT(DISTINCT CASE WHEN fetch_done=1 THEN {leaf} END) done "
+                "FROM fetch_files WHERE source_id=? AND extra=0 "
+                "AND instr(rel_path, '/') > 0", (spec.source_id,)).fetchone()
+            out["leaf_total"], out["leaf_done"] = row["total"] or 0, row["done"] or 0
+        return out
+    finally:
+        con.close()
+
+
+def _fetch_ledger(collection, spec) -> dict | None:
+    """The ledger's counts, or None while a first count is still running
+    (waited for at most `_COUNTS_COLD_WAIT_S`; the card says "counting…")."""
+    key = f"{collection.manifest_path}|{spec.source_id}"
+    hit = _fetch_cache.get(key)
+    ttl = max(_FETCH_TTL_S, (_fetch_took.get(key) or 0.0) / _COUNTS_MAX_DUTY)
+    if hit is not None and time.time() - hit[0] < ttl:
+        return hit[1]
+    done = threading.Event()
+    with _fetch_lock:
+        started = _fetch_refreshing.get(key)
+        run = started is None or time.time() - started >= _COUNTS_REFRESH_ABANDON_S
+        if run:
+            _fetch_refreshing[key] = time.time()
+        epoch = _fetch_epoch
+    if run:
+        def _refresh() -> None:
+            try:
+                t_count = time.time()
+                counted = _fetch_ledger_query(collection, spec)
+                _fetch_took[key] = time.time() - t_count
+                with _fetch_lock:
+                    if _fetch_epoch == epoch:     # not counted before an invalidation
+                        _fetch_cache[key] = (time.time(), counted)
+            except Exception as e:   # noqa: BLE001 — the card keeps its last figures, and says why here
+                print(f"{time.strftime('%H:%M:%S')} [{collection.name} warn:library] the fetch ledger "
+                      f"was not counted ({type(e).__name__}: {e})", flush=True)
+            finally:
+                with _fetch_lock:
+                    _fetch_refreshing.pop(key, None)
+                done.set()
+        threading.Thread(target=_refresh, name=f"fetch-ledger:{collection.name}", daemon=True).start()
+        if hit is None:
+            done.wait(_COUNTS_COLD_WAIT_S)
+    hit = _fetch_cache.get(key)
+    return hit[1] if hit is not None else None
+
+
+#: manifest path -> the running scan's progress callback (`_refresh_counts_async`)
+_counts_progress: dict[str, object] = {}
+
+
+def _document_counts_query(collection) -> dict:
+    """THE scan. One pass for every count either page needs. While the
+    refresh that runs it waits, SQLite's progress handler
+    (`set_progress_handler`) calls its callback every
+    `_COUNTS_PROGRESS_STEPS` VM steps (`_counts_progress`)."""
+    con = db.connect(collection)
+    progress = _counts_progress.get(_counts_key(collection))
+    if progress is not None:
+        con.set_progress_handler(lambda: (progress(), 0)[1], _COUNTS_PROGRESS_STEPS)
     spans = _archive_spans(collection)
     sql, params = _document_counts_sql(spans)
     row = con.execute(sql, params).fetchone()
@@ -2776,9 +2901,18 @@ def _document_counts(collection) -> tuple[dict | None, float]:
     # Read BEFORE the refresh starts, so a refresh that lands at once is
     # the synchronous answer, never mistaken for a stored one.
     stored = _stored_counts(collection)
-    _refresh_counts_async(collection)
-    if stored is not None and stored[1] > max(_counts_invalidated_at.get(name, 0.0),
-                                              _counts_all_invalidated_at):
+    usable = stored is not None and stored[1] > max(_counts_invalidated_at.get(name, 0.0),
+                                                    _counts_all_invalidated_at)
+    # STORED COUNTS STILL FRESH BY THEIR OWN INTERVAL ARE NOT COUNTED AGAIN
+    # (2026-11-29): a restart re-scanned every manifest, however recent its
+    # stored counts — wikipedia's ~54 M rows, wikidata's and pubmed's at
+    # once on ssd3 — and the start's prewarm (`prewarm_counts`) would have
+    # done it at every boot. The interval is the scan's own
+    # (`_counts_ttl_for`, which `_stored_counts` taught the scan's time)
+    if not (usable and time.time() - stored[1] < _counts_ttl_for(name)
+            and not _counted_over_another_range(collection, stored[0])):
+        _refresh_counts_async(collection)
+    if usable:
         counts, at = stored
         return counts, max(0.0, time.time() - at)
     deadline = time.time() + _COUNTS_COLD_WAIT_S
@@ -2804,6 +2938,52 @@ def _document_counts(collection) -> tuple[dict | None, float]:
         counts, at = stored
         return counts, max(0.0, time.time() - at)
     return None, 0.0
+
+
+def prewarm_counts(collections=None, *, langs=None) -> dict[str, list[str]]:
+    """THE PAGES' COUNTS, COUNTED ONCE AT THE WEB'S START, so the first view
+    finds them (München, 2026-11-29, the deploy of 9201abe: /admin/library
+    21.9 s on its first call after the start and 3.0 s after; /api/stats
+    32.6 s and 0.5 s — the first view paid every collection's count, one
+    after another). The same functions the pages call, in their order, on
+    one background thread: each collection's document counts, its fetch
+    ledger where it acquires, and its languages (`api._langs_of`, passed as
+    `langs`). Nothing here is shown or decided: a view meanwhile reads what
+    is there, as before. Returns what was warmed, by collection."""
+    done: dict[str, list[str]] = {}
+    if collections is None:
+        try:
+            collections = collections_mod.load_all()
+        except Exception:   # noqa: BLE001 — the pages say what does not load
+            return done
+    for c in collections:
+        got: list[str] = []
+        try:
+            _document_counts(c)
+            got.append("counts")
+            spec = ACQUIRE_REGISTRY.get(c.plugin)
+            if c.acquire_enabled and spec is not None:
+                _fetch_ledger(c, spec)
+                got.append("fetch")
+            if langs is not None:
+                langs(c)
+                got.append("langs")
+        except Exception as e:   # noqa: BLE001 — a count that fails is counted again at the view
+            print(f"{time.strftime('%H:%M:%S')} [{c.name} warn:library] not counted at the start "
+                  f"({type(e).__name__}: {e})", flush=True)
+        done[c.name] = got
+    return done
+
+
+def start_prewarm(*, langs=None) -> threading.Thread | None:
+    """`prewarm_counts` on a thread of its own; None where the warm is
+    switched off (`LOUISE_WARMUP=0`, the test suite's, as app/warmup.py)."""
+    import os
+    if os.getenv("LOUISE_WARMUP", "1") == "0":
+        return None
+    th = threading.Thread(target=prewarm_counts, kwargs={"langs": langs}, name="prewarm-counts", daemon=True)
+    th.start()
+    return th
 
 
 def document_counts_now(collection) -> tuple[dict, float]:
@@ -2903,10 +3083,29 @@ def _refresh_counts_async(collection) -> None:
         _counts_refreshing[name] = now
         _counts_refreshing_gen[name] = gen
 
+    def _renew() -> None:
+        # the scan steps: its guard is renewed, so no view starts a second one
+        with _counts_lock:
+            if _counts_refreshing_gen.get(name, gen) == gen and name in _counts_refreshing:
+                _counts_refreshing[name] = time.time()
+
     def _run():
+        big = (_counts_scan_secs.get(name) or 0.0) > _BIG_SCAN_S
+        turn = False
         try:
+            if big:
+                # ONE BIG SCAN AT A TIME: they read the same pool (ssd3)
+                waited_until = time.time() + _BIG_SCAN_WAIT_S
+                while not turn and time.time() < waited_until:
+                    turn = _BIG_SCANS.acquire(timeout=30)
+                    _renew()
             t0 = time.time()
-            counts = _document_counts_query(collection)
+            _counts_progress[name] = _renew
+            try:
+                counts = _document_counts_query(collection)
+            finally:
+                if _counts_progress.get(name) is _renew:
+                    _counts_progress.pop(name, None)
             took = time.time() - t0
             with _counts_lock:
                 # counted under an older generation: an action changed the
@@ -2939,6 +3138,8 @@ def _refresh_counts_async(collection) -> None:
                 if entry is not None and time.time() - entry[0] > _COUNTS_MAX_AGE_S:
                     del _counts_cache[name]
         finally:
+            if turn:
+                _BIG_SCANS.release()
             with _counts_lock:
                 # a stale refresh must not clear the guard a newer one holds
                 if _counts_refreshing_gen.get(name, gen) == gen:
@@ -2957,6 +3158,7 @@ def invalidate_counts(collection=None) -> None:
     before the action — is discarded when it lands instead of standing in
     for the fresh count the view straight after the action starts."""
     global _counts_epoch, _counts_all_invalidated_at
+    _drop_fetch_ledger(collection)
     with _counts_lock:
         if collection is None:
             _counts_cache.clear()
@@ -3141,14 +3343,11 @@ def _collection_shelf(collection: collections_mod.Collection,
     if collection.acquire_enabled and spec is not None:
         # extra=0: opted-in EXTRA formats (spec.extras — local-only, never
         # p2p) are counted apart, never inflating the Louise numbers.
-        fc = con.execute(
-            "SELECT COUNT(*) total, SUM(fetch_done) done FROM fetch_files "
-            "WHERE source_id=? AND extra=0",
-            (spec.source_id,)).fetchone()
-        xc = con.execute(
-            "SELECT COUNT(*) total, SUM(fetch_done) done FROM fetch_files "
-            "WHERE source_id=? AND extra=1",
-            (spec.source_id,)).fetchone()
+        ledger = _fetch_ledger(collection, spec)
+        counting = ledger is None
+        ledger = ledger or {}
+        fc = {"total": ledger.get("fc_total", 0), "done": ledger.get("fc_done", 0)}
+        xc = {"total": ledger.get("xc_total", 0), "done": ledger.get("xc_done", 0)}
         # A fetch pass streams the remote listing lazily — claim a file,
         # download it, move on — so fetch_files GROWS while the pass runs
         # and done==total mid-pass, which read as "complete" while a third
@@ -3178,10 +3377,7 @@ def _collection_shelf(collection: collections_mod.Collection,
         # documents on disk. Container sources instead say so on the card.
         docs_done = None
         if spec.layout == "one-dir-per-doc":
-            docs_done = con.execute(
-                "SELECT COUNT(DISTINCT substr(rel_path, 1, instr(rel_path, '/') - 1)) "
-                "FROM fetch_files WHERE source_id=? AND fetch_done=1 AND extra=0 "
-                "AND instr(rel_path, '/') > 0", (spec.source_id,)).fetchone()[0]
+            docs_done = ledger.get("dir_docs_done", 0)
             # SEEDED from discovery: what is already on disk IS fetched in
             # the operator's sense, and discovery counted it at startup —
             # the fetch ledger only catches up as the first full pass
@@ -3200,15 +3396,9 @@ def _collection_shelf(collection: collections_mod.Collection,
             # the JSON of one expression). rtrim(p, replace(p, '/', '')) is p up
             # to its last '/', SQLite having no dirname. The total falls back to
             # the ledger until a pass records it in the listing.
-            leaf = "rtrim(rel_path, replace(rel_path, '/', ''))"
-            row = con.execute(
-                f"SELECT COUNT(DISTINCT {leaf}) total, "
-                f"COUNT(DISTINCT CASE WHEN fetch_done=1 THEN {leaf} END) done "
-                "FROM fetch_files WHERE source_id=? AND extra=0 "
-                "AND instr(rel_path, '/') > 0", (spec.source_id,)).fetchone()
-            docs_done = row["done"] or 0
+            docs_done = ledger.get("leaf_done", 0)
             if docs_total is None:
-                docs_total = row["total"] or 0
+                docs_total = ledger.get("leaf_total", 0)
         # extras (spec.extras): "+ e/E" beside the Louise counter, shown
         # only when the collection opted in or extra rows exist. Format
         # explained in Help, never inline — the GUI stays clean.
@@ -3228,7 +3418,7 @@ def _collection_shelf(collection: collections_mod.Collection,
         # judged against the honest denominators — the origin's recorded
         # listing — never against the streaming ledger alone, and never
         # while a pass is running (mid-pass done==total at every instant).
-        complete = (not active and louise_total > 0
+        complete = (not counting and not active and louise_total > 0
                     and (fc["done"] or 0) >= louise_total
                     and (xc["done"] or 0) >= extra_total)
         fetched = {"done": fc["done"] or 0, "total": fc["total"] or 0,
@@ -3239,7 +3429,9 @@ def _collection_shelf(collection: collections_mod.Collection,
                    "active": active, "complete": complete,
                    "has_extras": has_extras,
                    "extra_done": xc["done"] or 0,
-                   "extra_total": extra_total}
+                   "extra_total": extra_total,
+                   # the first count after a start still running: said, not shown as 0
+                   "counting": counting}
 
     if last_discover:
         freshness = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(last_discover["ts"]))
@@ -3872,8 +4064,11 @@ def library_page(request: Request):
     # plain words, where the operator looks, not only on the System page
     # LOCKED (07 §7.8 `locked`): on their own cards, with the three acts a
     # locked collection allows — not among the collections waiting for a cause
+    # OFFLINE (07 §7.8 `state`, 2026-11-29) is kept the same way, and says so
     locked = [{"name": c.name, "source": c.source, "reason": collections_mod.locked_says(c.name),
-               "annotations": collections_mod.is_annotations(c)}
+               "annotations": collections_mod.is_annotations(c),
+               "lock": bool(getattr(c, "locked", False)),
+               "offline": getattr(c, "state", None) if collections_mod.is_offline_collection(c) else None}
               for c in collections_mod.load_locked()]
     locked_names = {x["name"] for x in locked}
     refused = [{"name": r.name, "reason": r.reason} for r in [*collections_mod.refusals(), *left_out]
@@ -5141,6 +5336,8 @@ MODEL_FIELDS = (
     ("chat_small", "chat, small: embed mode's", "platform.toml [models] chat_small"),
     ("chat", "chat: custom mode's, and the others' where theirs is empty", "platform.toml [models] chat"),
     ("translate", "translation", "platform.toml [models] translate"),
+    ("image_to_text", "image to text: what a picture shows, in words (a step-sister's describer)",
+     "platform.toml [models] image_to_text"),
     ("reading", "translation, by source language", "platform.toml [translate] reading"),
     ("stt_model", "speech to text", "platform.toml [speech]"),
     ("vad_model", "voice activity", "platform.toml [speech]"),
@@ -5194,6 +5391,7 @@ def _node_models() -> list[dict]:
         # ...and custom mode's: `[models] chat`, the one setting there was
         "chat": config.chat_model_for(node_mode.CUSTOM),
         "translate": config.TRANSLATE_MODEL,
+        "image_to_text": config.image_to_text_model() or "",
         "reading": _reading_text(_reading_models()),
         **{k: getattr(speech, k) or "" for k in platform_config.SPEECH_KEYS},
     }
@@ -5237,11 +5435,11 @@ async def system_models_set(request: Request):
         # `chat` too (custom mode's, and the others' where theirs is empty): the
         # page showed it and the save ignored it (found 2026-11-28, with the
         # drop-down)
-        for f in ("chat_large", "chat_small", "chat", "translate"):
+        for f in ("chat_large", "chat_small", "chat", "translate", "image_to_text"):
             if f in got and got[f] != now[f]:
                 back, whose = default[f]
                 models[f] = None if got[f] in ("", back) else got[f]
-                said.append(f"{f} → " + (got[f] or f"{back} ({whose}'s)"))
+                said.append(f"{f} → " + (got[f] or (f"{back} ({whose}'s)" if back else "none")))
         if "reading" in got and got["reading"] != now["reading"]:
             reading = _parse_reading(got["reading"])
             platform_config.set_keys(path, "translate", {"reading": reading or None})

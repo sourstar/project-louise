@@ -1048,3 +1048,132 @@ serves (07 §7.4), reproduced so that they cannot tell the difference;
 the budget, the disclaimer and the key held by path are the only
 additions.
 
+
+## 6.8 The git plugin
+
+*Amended 2026-11-29* (operator, through the "Project documentation
+collection" session: "I agree with all the points" of
+docs/notes/code-collections.md). The plugin of a collection that
+documents a software project: its records are the files and the Python
+symbols of ONE repository at ONE commit, its relations are the
+project's dependency graph, and it is asked about the project as any
+text collection is asked (05). The first is Louise's own repository.
+
+| declaration | value |
+|---|---|
+| `source_id` | `git` |
+| `license_class` | yellow — any licence the repository states, OSI ones included: green is public domain and CC0 alone (§4.4). A repository with no `LICENSE` file at the commit is red |
+| `privacy_class` | public for a public repository; never-share for a private one, whatever its licence (a recipe tightens it, §6.1). Louise's own is never-share |
+| `erasure`, `mutability` | append-only, immutable — a commit never changes |
+| `modality` | text — code is text to the encoder and the reranker; a `code` modality waits for a measurement showing text encoders fail on it |
+| `native_id_order` | numeric (09 §9.5, "A git collection's record") |
+| `origin_versions` | `"history"` — git keeps every commit, so a superseded part stays verifiable and is kept (§6.2) |
+| `corpus_provider`, `corpus_attribution` | the repository's owner, and the credit line its `LICENSE` asks for, byte-exact |
+| `default_layers` | one `fixed` layer, its window sized to the encoder's context, as the deposit's (§6.7) — *amended 2026-11-29* (stage b): a record is already one symbol or one file, and Markdown is already cut at its headings into sections, so the two layers first written here would differ in nothing a chunker of §6.3 does (§6.3 has no Markdown chunker) |
+
+**The origin form, and why.** The forge's TARBALL OF THE TREE AT A
+COMMIT, fetched through the platform's HTTPS client, not a `git clone`
+and not the forge's per-file API. A clone is a subprocess outside the
+transfer budget (invariant 5) and carries the whole history, which no
+record reads; the API is one request per file, against the bulk-first
+rule's spirit. The tarball is one request, drawn from the budget, and
+holds every file of the commit byte-exact. Its own bytes are not stable
+(the forge recompresses it), so nothing hashes the tarball: every
+record's `origin_hash` is over a FILE's bytes, and `extra.git_blob` is
+git's own id of that file (SHA-1 over `blob `, the length in decimal,
+a NUL byte and the file's bytes — git's object format, 09 §9.5), computed
+locally — so a verifier checks a record with `git cat-file` in any
+clone, without the forge. Issues, pull requests and reviews are not in
+a tree: they are another origin (the forge's API) and, on the
+operator's word, a collection of their own later.
+
+**Runs and snapshots.** A run is a commit (09 §9.17's `git-commits`
+delta, `cutoff_rule` `dated-dumps`), and each snapshot names its own in
+`origin_run` (09 §9.4). Once a day the node asks the forge where the
+followed ref points — one small request; when it has not moved, nothing
+else is fetched and no snapshot is cut. When it has, the tarball of the
+new commit is taken. A record locates its unit by the repository's own
+key — the path and, for a symbol, its qualified name — resolved in the
+snapshot's run (§6.4), so an unchanged file writes byte-identical
+lines and a new commit re-issues only the parts whose files changed;
+an unchanged symbol in a changed file keeps its `content_hash` and is
+not re-embedded.
+
+**What a record is** (09 §9.5 fixes the bytes):
+
+- **a Python file** (`*.py` that `ast` parses) gives one record per
+  top-level function and class, one per method, and one for the module
+  itself. Each line of the file is in exactly ONE of them: a function's
+  or method's record holds its decorators, signature, docstring, body
+  and the comments inside it (a nested function stays in its parent); a
+  class's record holds its header, docstring and class-level statements
+  but not its methods; the module's record holds everything else — its
+  docstring, imports, constants, module-level code and the comments
+  between symbols. The parser is Python's own `ast` (stdlib, exact, the
+  interpreter's grammar). *Standard alternative, written down:*
+  tree-sitter, one grammar per language, when a second language matters
+  (the shell scripts, the templates' JavaScript); adopting it is a new
+  parser version, a daughter.
+- **a Python file `ast` refuses**, and **every other text file**
+  (Markdown, TOML, YAML, shell, HTML): one record, the whole file;
+  Markdown is cut into sections at its headings, as a deposit is (§6.7).
+- **a binary file** (not valid UTF-8, or holding a NUL byte): one
+  record with `sections` `[]` and its size and blob id in `extra`. It
+  is not embedded, and nothing the origin gave is dropped: its bytes
+  are verifiable through `extra.git_blob`.
+
+Comments and docstrings are not extracted apart from their code: they
+are fetched WITH the code they belong to, in the record that holds it.
+
+**Tags the source states** are record fields (`extra`): the module
+path, decorators and base classes as written, the signature with its
+type hints, `__all__`. Tags a model assigns are NOT: they are claims,
+an annotations collection over this one with a `model` method, shown
+"by <model>" (02 §2.10) — a collection holds only what its corpus
+contains. That collection, and a step-sister of per-module summaries,
+come later and only on the operator's word; summaries are made at ask
+time first (05).
+
+**Relations** (09 §9.14) are the dependency graph, one edge per
+statement the source makes; the peer indexes them both ways (05 §5.5),
+so "who calls X" is X's inbound edges:
+
+- `code:imports` — from a module's record to what an `import` or `from
+  … import` names;
+- `code:calls` — from a function's or method's record to the callee AS
+  WRITTEN at the call site;
+- `code:member-of` — from a method to its class, from a top-level
+  function or class to its module.
+
+An edge's `to` is the target's uid where the source makes it
+deterministic — an import of a module of the same tree at the same
+commit, a call to a name that module's imports or definitions bind —
+and the canonical id `py:<dotted name>` otherwise, left unresolved
+(§9.14 allows it). A dynamic call (`getattr`, a callback) or a call on
+a local value or an argument makes no edge; a builtin is
+`py:builtins.<name>`. *Amended 2026-11-29* (stage b): the edges are
+read from the record's own `extra.imports` and `extra.calls` (09 §9.5),
+the pairs of the name as written and its `to`, because `relations()`
+reads the record line alone (09 §9.14) and the `to` of a call needs the
+file's imports and the tree's modules, which the line does not hold.
+A module's `to` changes when the tree gains or loses the module it
+names: the record states the tree at its run, as `extra.lines` does. The prefix is the plugin's own: CodeOntology is the standard
+alternative, written down, and is Java-centred; adopting it is a parser
+version.
+
+**The terms.** The repository's `LICENSE` at the first commit is the
+terms text, byte-exact (§6.1, "The terms text"): `hold collection
+create` fetches that one file before anything else and the
+acknowledgement of §4.4 precedes the first byte of the corpus. A later
+commit whose `LICENSE` bytes differ from the Codex's `terms_sha256` is
+not built: the node says so, and the changed terms make a daughter
+(02 §2.7).
+
+**A private repository** is read with a token held BY PATH
+(`GITHUB_TOKEN_FILE`, 07 §7.8; invariant 8), sent only to the forge and
+never logged.
+
+This plugin is not the deposit's `.git` URL source (§6.7): that one is
+a single deposit of a repository's concatenated text, never shared;
+this one is a collection with records per symbol, relations and
+snapshots.

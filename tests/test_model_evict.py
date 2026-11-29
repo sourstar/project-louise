@@ -187,8 +187,10 @@ def test_nothing_is_unloaded_when_even_all_would_not_make_the_room(card, monkeyp
     assert out.fits is False and r.unloaded == [], "their reloads would be paid for nothing"
 
 
-def test_a_model_louise_does_not_know_is_never_touched(card, monkeypatch):
-    """The operator's 35B, loaded by hand: no use row, not in the set."""
+def test_a_hand_load_is_not_unloaded_at_first_sight(card, monkeypatch):
+    """The operator's 35B, loaded by hand: no use row, not in the set. Since
+    2026-11-29 ("B") it is adopted (tests/test_keeper_adopts_hand_loads.py),
+    its last use being when Louise first saw it: now, so not at once."""
     r = card({"qwen3.6-35b": 20_000}, extra_mib=10_000)
     _known(louise_chat=7_300)
     assert model_evict.make_room_for(S, "louise-chat", horizon=NOW).fits is False and r.unloaded == []

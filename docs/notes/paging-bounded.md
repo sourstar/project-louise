@@ -1,0 +1,58 @@
+# Paging bounded by the host's floor (2026-11-29)
+
+**What happened.** 07:56Z: the kernel's global OOM killer on the node. The B70 was
+spilling into host RAM while chat models were swapped.
+
+**Why it could.** Our engine's 0021 ("paging is the default": the operator's
+page-instead-of-unload) sets `GGML_SYCL_BMG_VRAM_CHECK=0` for every model. A model the
+card cannot hold is not refused: the xe driver moves memory to host RAM, without a bound.
+LocalAI's 0027 maps a backend's refusal of the moment to 503, but no backend refused. The
+keeper (#1019, main `71aaca99`) watches the host every 60 s and unloads idle models. A spike
+faster than that beat it.
+
+**The guard, at allocation time, in every engine process** (staged 0038 = inner 0029;
+`engine-bounded.series`, `f938ab6af776`). It was the architecture session's to approve,
+and approved on three conditions (2026-11-29), each met as below.
+
+- **A buffer that would PAGE goes ahead only while the host keeps its floor.** The part of
+  it beyond the card's usable free memory must leave MemAvailable at or above the floor.
+  Otherwise it is refused, as upstream's VRAM check refuses, with a reason that begins
+  `no_room_on_device: `.
+- A buffer that fits the card is never refused. With the VRAM check on, this does not run.
+  An unread MemAvailable refuses nothing. Nothing computed changes (invariant 12 untouched:
+  it admits, it never computes).
+- **ONE FLOOR (condition a).** The floor is the keeper's `park_host_floor_bytes`, the same
+  setting parking reads. LocalAI's server (staged 0039, no engine series) mirrors it into a
+  file, decimal bytes, written whole and renamed into place. It gives every backend the
+  file's path in `GGML_SYCL_HOST_FLOOR_FILE`, before the model's own env. The engine reads
+  it at each buffer it weighs, so a moved floor holds for the next buffer. No number of the
+  engine's own: no file, a malformed one, or 0 is no floor, and paging is unbounded as
+  before.
+- **THE REFUSAL (condition b).** LoadModel answers a load refused that way as a request's
+  refusal of the moment: gRPC RESOURCE_EXHAUSTED and `no_room_on_device: <why>`. LocalAI's
+  0027 then says 503 with Retry-After, without the load-failure cooldown, and the keeper's
+  make_room makes room and retries.
+- **NOT COVERED:** memory another process puts on the card (torch, OpenVINO) pushes our
+  idle buffers to the host with no allocation of ours to weigh. Only the keeper's beat
+  sees that.
+
+**Checked here.**
+
+| check | result |
+|---|---|
+| the engine's decision, standalone (`tests/test-sycl-page-guard.cpp`) | 14 cases |
+| `common.cpp` | compiles with icpx |
+| the gRPC server's mapping (`park_reply_test.cpp`) | 4 cases more |
+| the gRPC server | builds against the rebased llama.cpp |
+| LocalAI's `pkg/model` (3 specs for the mirror) | 282 of 282 under `-race` at 0039's commit (recounted 2026-11-29 by Tensor: the 285 first written here was not reproduced); `go vet` clean |
+
+One existing spec's log buffer is now behind a mutex: it raced with the exit watcher once
+the backend's start does a little more work.
+
+**Before it goes live (condition c), on the B70, with 0039's server:**
+1. A load that would page, with the host above the floor: it goes ahead.
+2. The same load with the host held under the floor: refused 503 with Retry-After, while
+   the loaded models keep answering.
+3. The floor moved by the keeper: the next load follows it.
+
+Then every gate of the engine, as for any engine.
