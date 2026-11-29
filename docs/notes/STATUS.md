@@ -1490,6 +1490,12 @@ measured (published figures disagree).
   merged this session's 100 commits so main's staged files match the node):** each staged step (a patch, its series, its
   tests and notes) goes to main as its own pull request, so main never lags the node. And per-collection reranking (each
   collection's list reranked as soon as its legs are done) folded into the parallel-search change with architecture.
+- **A VISION TOWER'S ATTENTION ON XMX — STAGED (2026-11-29, the operator on llama.cpp #19543: "FIX THE FUCKING ISSUE";
+  vision-encoder-sycl.md):** #19543's op fallbacks were fixed upstream in March, and our engines take every op of qwen3vl's
+  graph. The describer spent 23.8 s processing one image's prompt at the 4,096-token cap. Its attention (16,384 patches,
+  D=72, no mask, no GQA) ran on TILE, which has no XMX path. Engine 0040 (`engine-vision.series`, `bb9adfb681e0`, =
+  bounded + 0040) sends that shape to the MKL pipeline; nothing with a mask changes kernel. München is splitting the time
+  per graph (`GGML_SCHED_DEBUG=1`, twins): the last 8 s ran on several CPU threads, a second cause, likely the LLM's prefill.
 - **PAGING BOUNDED BY THE HOST'S FLOOR — STAGED (2026-11-29, after the 07:56Z global OOM; paging-bounded.md):** our 0021 makes
   paging the default, so a model the card cannot hold spilled into host RAM unbounded; the keeper (#1019) watches at 60 s. Engine
   0038 (`engine-bounded.series`, `f938ab6af776`): a buffer that would page past the keeper's floor is refused `no_room_on_device`,
