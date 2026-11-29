@@ -1409,7 +1409,7 @@ def _validate_step(codex: Codex) -> None:
     m = so["method"]
     if not isinstance(m, dict):
         raise CodexError("step_of.method is an object")
-    _only(m, ("kind", "mode", "model", "engine", "prompt", "decoding", "input", "set"),
+    _only(m, ("kind", "mode", "model", "engine", "prompt", "decoding", "input", "set", "config"),
           "step_of.method")
     if m["kind"] != "model":
         raise CodexError(f'step_of.method.kind is "model"; got {m["kind"]!r}')
@@ -1459,6 +1459,12 @@ def _validate_step(codex: Codex) -> None:
         raise CodexError("step_of.method.input.format names the input's image format")
     if not isinstance(m["set"], str) or not _DIGEST_RE.match(m["set"]):
         raise CodexError("step_of.method.set is the read set's id, sha256:<64 hex>")
+    # option B (operator, 2026-11-29: "Louise knows what's the fucking model"):
+    # Louise's own config names the model — the describer's model file pinned
+    # by sha256, hashed by the read run before and after each batch (03 §3.2)
+    if not isinstance(m["config"], str) or not _DIGEST_RE.match(m["config"]):
+        raise CodexError("step_of.method.config is the describer's model file (its YAML) "
+                         "pinned by sha256:<64 hex>")
 
 
 def _validate_container(codex: Codex) -> None:

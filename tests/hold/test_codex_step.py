@@ -43,7 +43,7 @@ def _step(**method) -> dict:
          "prompt": {"sha256": hashlib.sha256(PROMPT.encode()).hexdigest(), "text": PROMPT},
          "decoding": {"temperature": 0, "seed": 0, "max_tokens": 512, "top_k": 1},
          "input": {"max_side": 1024, "format": "jpeg"},
-         "set": SET_ID}
+         "set": SET_ID, "config": "sha256:" + "3" * 64}
     m.update(method)
     d["step_of"] = {"collection_id": SOURCE_ID, "snapshot": "2026-11", "method": m}
     return d
@@ -178,26 +178,33 @@ def test_the_stricter_class_wins():
 
 
 def test_one_ack_covers_both_terms_texts(tmp_path):
+    from app.hold.codex import canonical_json
     src, mod = tmp_path / "source.txt", tmp_path / "model.txt"
     src.write_bytes(b"the source's terms\r\n")          # byte-exact, never converted
     mod.write_bytes(b"the model's licence\n")
     a, b = (hashlib.sha256(p.read_bytes()).hexdigest() for p in (src, mod))
-    combined = licensing.combined_terms_of([src, mod])
-    assert combined == licensing.combined_terms_sha256([a, f"sha256:{b}"])
-    assert combined == hashlib.sha256(json.dumps([f"sha256:{a}", f"sha256:{b}"],
-                                                 separators=(",", ":")).encode()).hexdigest()
-    assert licensing.combined_terms_of([mod, src]) != combined, "the order is source, then model"
+    combined = licensing.combined_terms_of(src, mod)
+    assert combined == licensing.combined_terms_sha256(a, f"sha256:{b}")
+    # 09 §9.3: H over the canonical JSON of the terms list
+    assert combined == hashlib.sha256(canonical_json(
+        [{"of": "source", "sha256": f"sha256:{a}"}, {"of": "method", "sha256": f"sha256:{b}"}])).hexdigest()
+    assert licensing.combined_terms_of(mod, src) != combined, "the order is source, then method"
     mod.write_bytes(b"the model's licence, changed\n")
-    assert licensing.combined_terms_of([src, mod]) != combined, "a changed text asks again"
-    assert licensing.combined_terms_of([src, tmp_path / "missing.txt"]) is None
-    with pytest.raises(ValueError):
-        licensing.combined_terms_sha256([a])
+    assert licensing.combined_terms_of(src, mod) != combined, "a changed text asks again"
+    with pytest.raises(FileNotFoundError):
+        licensing.combined_terms_of(src, tmp_path / "missing.txt")
+
+
+def test_the_combined_hash_is_defined_with_one_null_and_null_with_two():
+    one = licensing.combined_terms_sha256(None, "2" * 64)          # a green source, a yellow model
+    assert one is not None and one != licensing.combined_terms_sha256("2" * 64, None)
+    assert licensing.combined_terms_sha256(None, None) is None    # nothing to acknowledge
 
 
 def test_the_combined_pin_is_acknowledged_by_the_one_hash_rule():
     """The Codex pins the combined hash as `license.terms_sha256`, and an ack of
     it is recorded as any ack is: `state_for` reads one hash, as before."""
-    combined = licensing.combined_terms_sha256(["1" * 64, "2" * 64])
+    combined = licensing.combined_terms_sha256("1" * 64, "2" * 64)
 
     class _Lic:
         cls, terms_sha256 = "yellow", f"sha256:{combined}"
@@ -273,3 +280,14 @@ def test_a_reading_parses_to_a_record_and_an_unread_one_yields_none(tmp_path):
     from app.plugins.base import UnindexableDocument
     with pytest.raises(UnindexableDocument, match="consistency"):
         src.parse(src.fetch(refs[0]))
+
+
+def test_the_describers_model_file_is_pinned_by_sha256():
+    """Option B (operator, 2026-11-29): Louise's own config names the model."""
+    for bad in (None, "", "3" * 64, "sha256:short"):
+        with pytest.raises(cx.CodexError, match="config"):
+            cx.validate(cx.from_dict(_step(config=bad)))
+    d = _step()
+    del d["step_of"]["method"]["config"]
+    with pytest.raises(cx.CodexError, match="config"):
+        cx.validate(cx.from_dict(d))

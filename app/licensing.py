@@ -340,30 +340,41 @@ def stricter(a: str, b: str) -> str:
     return _CLASS_ORDER[max(_CLASS_ORDER.index(a), _CLASS_ORDER.index(b))]
 
 
-def combined_terms_sha256(digests) -> str:
-    """ONE acknowledgement over SEVERAL terms texts (operator, 2026-11-29,
-    "Option A": a step-sister's SHARD carries both her source's terms and her
-    model's, and one ack covers both sha256s). The pinned value is the bare
-    sha256 of the canonical JSON list of the texts' own `sha256:<hex>`, in the
-    order given (source first, then model), so the Codex's
-    `license.terms_sha256`, the ack record and `state_for` keep their one-hash
-    shape. Every ack already written is of one text and keeps its bytes."""
-    import json
-    items = []
-    for d in digests:
-        bare = str(d or "").replace("sha256:", "")
+def combined_terms_sha256(source, method) -> str | None:
+    """ONE acknowledgement over a step-sister's TWO terms texts (operator,
+    2026-11-29, "Option A"; 09 §9.3, §9.13): `H` over the canonical JSON
+    (§9.1) of the Codex's `license.terms` list,
+    `[{"of": "source", "sha256": …}, {"of": "method", "sha256": …}]`, each
+    sha256 `sha256:<hex>` or null where that text's class is green. Defined
+    with any mix of nulls; None only where both are null (no ack is owed).
+    The Codex's `license.terms_sha256`, the ack record and `state_for` keep
+    their one-hash shape, and every ack already written keeps its bytes."""
+    from .hold.codex import canonical_json
+    terms = []
+    for of, d in (("source", source), ("method", method)):
+        if d is None:
+            terms.append({"of": of, "sha256": None})
+            continue
+        bare = str(d).replace("sha256:", "")
         if len(bare) != 64 or any(ch not in "0123456789abcdef" for ch in bare):
             raise ValueError(f"a terms text's sha256 is 64 lowercase hex, got {d!r}")
-        items.append(f"sha256:{bare}")
-    if len(items) < 2:
-        raise ValueError("a combined acknowledgement covers two or more terms texts")
-    return hashlib.sha256(json.dumps(items, separators=(",", ":")).encode("utf-8")).hexdigest()
-
-
-def combined_terms_of(paths) -> str | None:
-    """`combined_terms_sha256` of terms texts on disk, byte-exact; None when
-    one is missing (the ack is then owed and cannot be made)."""
-    digests = [terms_sha256(Path(p)) for p in paths]
-    if any(d is None for d in digests):
+        terms.append({"of": of, "sha256": f"sha256:{bare}"})
+    if all(t["sha256"] is None for t in terms):
         return None
-    return combined_terms_sha256(digests)
+    return hashlib.sha256(canonical_json(terms)).hexdigest()
+
+
+def combined_terms_of(source: Path | None, method: Path | None) -> str | None:
+    """`combined_terms_sha256` of the two terms texts on disk, byte-exact; a
+    None path is a green text (null). Raises FileNotFoundError when a named
+    text is missing: the ack is then owed and cannot be made."""
+    digests = []
+    for p in (source, method):
+        if p is None:
+            digests.append(None)
+            continue
+        d = terms_sha256(Path(p))
+        if d is None:
+            raise FileNotFoundError(f"{p}: the terms text is missing")
+        digests.append(d)
+    return combined_terms_sha256(*digests)
