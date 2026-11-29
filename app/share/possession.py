@@ -490,7 +490,15 @@ def covered(root: Path, name: str, codex, con, snapshot=None) -> dict[str, int]:
             n += con.execute(f"SELECT COALESCE(SUM(chunks), 0) FROM documents WHERE uid IN "
                              f"({','.join('?' * len(part))})", part).fetchone()[0]
         out[cov.shard_id(codex, f"{s.slice}/{s.n:05d}")] = min(int(s.chunks), int(n))
-    _covered_memo.clear()
+    # ONE ENTRY PER COLLECTION, the newest (München's py-spy of the web,
+    # 2026-11-29: the p2p:<collection> threads busy all the time, the web at
+    # 44-109 % CPU idle). A `clear()` here kept one entry for the whole
+    # process, so the collections whose cards count by possession (two
+    # re-minted ones, each refreshed every 120 s) evicted each other and
+    # every refresh re-read every part's records. A collection's stale entry
+    # goes; another collection's stays.
+    for k in [k for k in _covered_memo if k[0] == memo_key[0]]:
+        del _covered_memo[k]
     _covered_memo[memo_key] = out
     return out
 

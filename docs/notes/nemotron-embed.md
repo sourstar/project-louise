@@ -1232,3 +1232,42 @@ The contract stays `parallel:1`; no operator question. Live, wikidata embeds at
 34 chunks/s, 86 % of this unloaded rate: card-bound. Files:
 /mnt/ssd4/apps/louise-rag/data/bakeoff/nemo-par/ (rows.jsonl, busy.txt, the 16
 .npy passes), /root/measure/nemo-par.log.
+
+### Lightning Q4_0 against the 35B, with its drafters (the operator, 2026-11-28)
+
+"Test Lightning Q4_0 against the 35B with the prediction branch and all that jazz."
+
+**The arms**, each the 35B's own file but for what the arm is
+(`deploy/vega/stage/models/louise-chat-nemotron-lightning-q4*.yaml`,
+tests/test_staged_lightning_chat.py):
+
+| arm | draft | `spec_type` |
+|---|---|---|
+| `louise-chat-nemotron-lightning-q4` | none: the reference for every speed-up | — |
+| `…-q4-mtp` | the model's own MTP head, `mtp-…-Q8_0.gguf` (2.2 GB) | `draft-mtp` |
+| `…-q4-dflash` | NVIDIA's DFlash, `dflash-…-NVFP4.gguf` (1.2 GB) | `draft-dflash` |
+| `…-q4-dspark` | NVIDIA's DSpark, `dspark-…-NVFP4.gguf` (1.4 GB) | `draft-dspark` |
+
+- **The weights:** ggml-org's Q4_0 (18.9 GB), every file pinned to the Hub commit
+  `ba87dd8a` with its sha256 (`deploy/vega/stage/gallery/louise-chat-nemotron-lightning-q4.json`,
+  23.6 GB in all).
+- **Why not the gallery:** LocalAI's gallery entry `nemotron-3.5-lightning-30b-a3b-q4`
+  names a `Q4_K_M` that the repository does not hold (stat, 2026-11-28: missing), so it
+  cannot install.
+- **Supported, not yet run here:** the live engine knows all three draft types
+  (llama.cpp's `draft-mtp`, `draft-dflash` and `draft-dspark`, the draft on the card
+  through `draft_gpu_layers:999`). NVFP4 on SYCL is dequantized and has never been
+  measured here.
+- **Settings:** thinking off through the template's `enable_thinking`. The card's
+  sampling (1.0 / 0.95); Ask sends its own temperature.
+
+**No bench: installed for the operator to try** (the operator, the same day: "make them just
+available as chat models, I try them and I decide how to proceed"). The four arms are
+installed beside the 35B, each a chat model the System page can name. The operator tries
+them and decides; `CHAT_MODEL` stays the 35B until then.
+
+**Installed (München, 2026-11-28 20:57Z, the operator's "Yes"):** the four files from the
+install body, sha256 checked by the gallery (Q4_0 18,898,091,616 B, mtp 2,175,713,248,
+dflash 1,185,033,472, dspark 1,357,001,280), the three arm files placed, the models
+reloaded. `/v1/models` lists `louise-chat-nemotron-lightning-q4` and its `-mtp`, `-dflash`
+and `-dspark` arms. None loaded; `CHAT_MODEL` the 35B.

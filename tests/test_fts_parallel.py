@@ -48,3 +48,53 @@ def test_the_groups_and_variants_run_at_once_and_fuse_as_the_serial_loop_did(iso
     assert peak_serial == 1 and peak_parallel == 8, "four groups x two variants at once"
     assert parallel == serial, "the same lists in the same order: the same fusion"
     assert t_parallel < t_serial / 3, (t_parallel, t_serial)
+
+
+def test_the_vector_leg_runs_beside_the_text_leg_and_fuses_after_it(isolated_config, monkeypatch):
+    """Operator, 2026-11-28: "fts and dense are run in parallel" (wikipedia's
+    20,074 ms of text THEN 13,344 ms of vectors, ask-card-workflow.md). The
+    vector leg starts with the text leg; its list still reaches the fusion
+    after the text leg's, so the merged list is the serial one."""
+    from app import copy_state, embeddings
+    c = collections_mod.default_collection()
+    monkeypatch.setattr(retrieval, "FTS_THREADS", 8)
+    monkeypatch.setattr(fts, "existing_groups", lambda collection=None: ["en"])
+    monkeypatch.setattr(fts, "names_capable", lambda collection: False)
+    monkeypatch.setattr(fts, "group_languages", lambda group, collection=None: [group])
+    monkeypatch.setattr(language_plan.LanguagePlan, "searches", lambda self, g: True)
+    monkeypatch.setattr(language_plan.LanguagePlan, "variants", lambda self, g, held, main=None: [self.core])
+    monkeypatch.setattr(language_plan.LanguagePlan, "lang_filter", lambda self, g: None)
+    monkeypatch.setattr(llm, "language_restriction", lambda q: ([], q))
+    monkeypatch.setattr(copy_state, "vector_leg_withheld", lambda collection: None)
+    spans, lock = {}, threading.Lock()
+
+    def hit(n, src):
+        return {"score": 1.0 / (1 + n), "book_id": n, "chunk_id": f"x:{n}:0:1", "chapter": "", "lang": "en",
+                "text": "t", "source": src}
+
+    def text(group, q, limit, collection=None, langs=None, **kw):
+        t0 = time.monotonic()
+        time.sleep(0.3)
+        with lock:
+            spans["fts"] = (t0, time.monotonic())
+        return [hit(i, "fts:en") for i in (1, 2, 3)]
+
+    def vectors(query, limit, collection=None, langs=None, **kw):
+        t0 = time.monotonic()
+        time.sleep(0.3)
+        with lock:
+            spans["dense"] = (t0, time.monotonic())
+        return [hit(i, "dense") for i in (3, 4, 5)]
+    monkeypatch.setattr(fts, "search_records", text)
+    monkeypatch.setattr(embeddings, "search_records", vectors)
+    t0 = time.monotonic()
+    out = retrieval._search_one_collection(db.connect(c), c, "Cesare", 5, "hybrid", False, set(),
+                                           language_plan.plan("Cesare", [c], False))
+    wall = time.monotonic() - t0
+    assert spans["dense"][0] < spans["fts"][1] and spans["fts"][0] < spans["dense"][1], "they overlapped"
+    assert wall < 0.55, f"side by side, not one after the other ({wall:.2f} s)"
+    merged = [retrieval.record_of(m) for m in out["merged"]]
+    expected = retrieval._merge_rrf([[hit(i, "fts:en") for i in (1, 2, 3)], [hit(i, "dense") for i in (3, 4, 5)]],
+                                    max(5, 0, 20), own={0}, query_lang=None)
+    assert merged == [retrieval.record_of(m) for m in expected], "the text leg's list first, as before"
+    assert "dense" in out["timings"] and "fts" in out["timings"]

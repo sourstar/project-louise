@@ -207,3 +207,25 @@ def test_a_part_asked_again_is_not_built_again_until_its_rows_change(world):
                uids=["c:150"], chunks=1, tiers={}, source=cov.FETCHED, accepted_at="2026-11-08T00:00:00Z")
     two = possession.part_possession(w.root, w.name, CODEX, w.con, s.slice, bounds)
     assert two is not one and "h150-revised" in two.get("c:150"), "an accepted bundle is a new view"
+
+
+def test_the_covered_memo_keeps_one_entry_per_collection(monkeypatch, tmp_path):
+    """München's py-spy of the web (2026-11-29): the p2p:<collection>
+    threads busy all the time, the web at 44-109 % CPU idle. The memo held
+    ONE entry for the process, so two collections counted by possession
+    evicted each other and every refresh re-read every part."""
+    from types import SimpleNamespace as NS
+    reads = []
+    monkeypatch.setattr(possession, "_covered_memo", {})
+    monkeypatch.setattr(possession, "_fingerprint_of", lambda root, name, codex, con: "fp")
+    monkeypatch.setattr(possession, "part_records", lambda root, name, snap, s: reads.append(name) or [])
+    monkeypatch.setattr(possession, "part_possession", lambda *a, **k: {})
+    monkeypatch.setattr(possession, "_key_bounds", lambda a, b: (a, b))
+    monkeypatch.setattr(cov, "shard_id", lambda codex, sid: sid)
+    snap = NS(snapshot_id="s1", shards=[NS(slice="lang=it", n=1, first_id="1", last_id="9", chunks=3, root="r:x")])
+    for name in ("Normattiva", "gutenberg-nemo", "Normattiva", "gutenberg-nemo"):
+        possession.covered(tmp_path, name, CODEX, None, snap)
+    assert reads == ["Normattiva", "gutenberg-nemo"], "each counted once while nothing changed"
+    snap2 = NS(snapshot_id="s2", shards=snap.shards)
+    possession.covered(tmp_path, "Normattiva", CODEX, None, snap2)
+    assert reads[-1] == "Normattiva" and len(possession._covered_memo) == 2, "its stale entry replaced, the other kept"
