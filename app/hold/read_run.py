@@ -111,17 +111,28 @@ def source_figures(root: Path, source_name: str, snapshot_id: str) -> Iterator[d
     from . import figures as figs_mod, seed, shard as shard_mod
     snap = seed.latest_snapshot(root, source_name, snapshot_id)
     d = col.shard_dir_of(Path(root), source_name)
+    # a figure that is a smaller size of another (the Met's primaryImageSmall)
+    # is read once, whole: the plugin says which (its `renditions`)
+    from app.collections import PLUGIN_REGISTRY
+    plugin = PLUGIN_REGISTRY.get(getattr(col.read(root, source_name), "plugin", None))
+    renditions = getattr(plugin, "renditions", None)
+    previewed = getattr(plugin, "previewed", None)
     for s in snap.shards:
         container = d / shard_mod.figures_path(s.slice, s.n)
         for rec in records.iter_records(d / s.path):
             seen: set[str] = set()
+            smaller = renditions(rec) if callable(renditions) else set()
+            # her plate, a thumbnail, for every figure her source holds no
+            # small image of (the operator: "Add the thumbnail images")
+            has_own = previewed(rec) if callable(previewed) else set()
             for f in rec.get("figures") or []:
                 sha = figs_mod.bare(f["hash"])
-                if not f.get("carried") or sha in seen:
+                if not f.get("carried") or sha in seen or f.get("seq") in smaller:
                     continue
                 seen.add(sha)
                 yield dsc.Figure(rec["uid"], rec["content_hash"], snapshot_id, sha,
-                                 (lambda c=container, h=f["hash"]: figs_mod.read_figure(c, h)))
+                                 (lambda c=container, h=f["hash"]: figs_mod.read_figure(c, h)),
+                                 thumbnail=f.get("seq") not in has_own)
 
 
 def read(root: Path, name: str, *, corpus_root: Path, server: str, model: str, vega_url: str,

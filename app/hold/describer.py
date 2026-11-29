@@ -267,6 +267,10 @@ class Figure:
     snapshot: str           # the source snapshot read (step_of.snapshot)
     figure_sha256: str      # as the source record's figure names it
     load: Callable[[], bytes]
+    #: make her plate, a thumbnail of the figure: where her source holds no
+    #: small image of it (the operator, 2026-11-29: "Add the thumbnail images
+    #: to met-described"; the source's own first, RULE 1)
+    thumbnail: bool = False
 
 
 def figure_origin_hash(data: bytes) -> str:
@@ -284,14 +288,20 @@ def _write(path: Path, data: bytes) -> None:
     os.replace(tmp, path)
 
 
-def reading_file(fig: Figure, data: bytes, prepared: Prepared, r: Reading) -> bytes:
+def reading_file(fig: Figure, data: bytes, prepared: Prepared, r: Reading,
+                 thumb: Prepared | None = None) -> bytes:
     """A reading file's bytes (app/plugins/step/source.py): canonical, so an
-    unchanged reading re-written is the same bytes."""
+    unchanged reading re-written is the same bytes. `thumb`: her plate, its
+    PNG named by sha256 (the plate's id, 09 §9.5) and its PIXELS' sha256 in
+    `consistency`, as `input_sha256` is (a peer reproduces the pixels)."""
     body = {"source": {"uid": fig.source_uid, "content_hash": fig.content_hash,
                        "snapshot": fig.snapshot},
             "figure_sha256": fig.figure_sha256, "figure_origin_hash": figure_origin_hash(data),
             "text": r.text,
-            "consistency": {"input_sha256": prepared.input_sha256, "output_sha256": r.output_sha256},
+            "consistency": {"input_sha256": prepared.input_sha256, "output_sha256": r.output_sha256,
+                            "thumbnail_sha256": thumb.input_sha256 if thumb else None},
+            "thumbnail": ({"sha256": hashlib.sha256(thumb.encoded).hexdigest(),
+                           "bytes": len(thumb.encoded)} if thumb else None),
             "unread": r.unread}
     return json.dumps(body, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
@@ -306,7 +316,8 @@ def held(corpus_root: Path, fig: Figure) -> bool:
     except (OSError, ValueError):
         return False
     return (r.get("figure_sha256") == fig.figure_sha256
-            and (r.get("source") or {}).get("content_hash") == fig.content_hash)
+            and (r.get("source") or {}).get("content_hash") == fig.content_hash
+            and bool(r.get("thumbnail")) == fig.thumbnail)
 
 
 @dataclass
@@ -425,10 +436,18 @@ def read_batch(corpus_root: Path, figures: Iterable[Figure], describer: Describe
                 new_errors[figure_key(f)] = {"source": f.source_uid, "figure_sha256": f.figure_sha256,
                                              "snapshot": f.snapshot, "error": fault, "at": stamp()}
                 continue
+            # ONE read of the figure for both (Architecture, 2026-11-29): the
+            # describer's input and her plate, by the same resize rule
+            thumb = None
+            if f.thumbnail:
+                t = m["thumbnail"]
+                thumb = prepare(data, max_side=int(t["max_side"]), format=t["format"])
             r = describer.read(p)
             n = step_source.native_id(f.source_uid, f.figure_sha256)
             staged.append((Path(corpus_root) / step_source.reading_path(n),
-                           reading_file(f, data, p, r)))
+                           reading_file(f, data, p, r, thumb),
+                           Path(corpus_root) / step_source.thumbnail_path(n) if thumb else None,
+                           thumb.encoded if thumb else None))
         after = config_digest().removeprefix("sha256:")
         load_after = load_of()
     except Exception as e:                               # noqa: BLE001 — a deferral, whatever failed
@@ -448,7 +467,11 @@ def read_batch(corpus_root: Path, figures: Iterable[Figure], describer: Describe
                            errors=out.errors,
                            why=f"the describer was reloaded during the batch "
                                f"({load_before.run_id[:23]}… then {load_after.run_id[:23]}…)")
-    for path, data in staged:
+    # her plate first, the reading last: the reading is the record's mark,
+    # so a record is written whole or not at all (invariant 2)
+    for path, data, thumb_path, thumb_bytes in staged:
+        if thumb_path is not None:
+            _write(thumb_path, thumb_bytes)
         _write(path, data)
     out.written = len(staged)
     return out

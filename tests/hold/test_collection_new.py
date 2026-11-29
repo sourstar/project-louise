@@ -52,7 +52,7 @@ def steps(monkeypatch, tmp_path):
             return SimpleNamespace(driver=seen.get("driver", "cpu"), weights=seen.get("twin_weights", WEIGHTS),
                                    engine=dict(ENGINE), run_id="sha256:run-twin")
         seen["card"] = recipe
-        return SimpleNamespace(driver="sycl", weights=WEIGHTS, engine=dict(ENGINE),
+        return SimpleNamespace(driver="sycl", weights=seen.get("card_weights", WEIGHTS), engine=dict(ENGINE),
                                run_id=seen.get("card_run", "sha256:run-card"))
     monkeypatch.setattr(run_check, "stated_run", stated_run)
 
@@ -429,3 +429,32 @@ def test_the_worker_holding_her_writer_is_waited_for_a_bounded_time(tmp_path, mo
         assert time.monotonic() - t0 < 5, "only the worker is waited for: another writer is the gate's refusal"
     finally:
         other.release()
+
+
+# ---- the default encoder (02 §2.4, amended 2026-11-29) ------------------------
+
+def test_a_recipe_stating_no_space_is_made_in_the_default_one(tmp_path, steps):
+    """The operator: "Nemotron is the default embedder now" (choice A). Case A
+    measures at its window, cut and document prefix, and its engine is the one
+    the card's run of its weights states — determined, never typed."""
+    from app.hold import default_space
+    nemo = default_space.SPACE["encoder"]["weights"]
+    steps.update(card_weights=nemo, twin_weights=nemo)
+    p = tmp_path / "bare.json"
+    p.write_text("{}", encoding="utf-8")
+    assert _new(tmp_path, str(p)) == 0
+    assert steps["calibrate"] == {"ctx": 8191, "instruction": "passage: ", "set": default_space.SPACE[
+        "calibration"]["set"], "cut": "tokens"}
+    made = steps["created"][1]["space"]
+    assert made["encoder"]["weights"] == nemo and made["encoder"]["engine"] == ENGINE, "the card's run's engine"
+    assert made["tolerance"] == "0.999995", "measured, as any case A"
+    assert default_space.is_default(made)
+
+
+def test_a_default_space_on_a_card_running_other_weights_is_refused(tmp_path, steps):
+    from app.hold import default_space
+    steps["twin_weights"] = default_space.SPACE["encoder"]["weights"]      # the card is the one that differs
+    p = tmp_path / "bare.json"
+    p.write_text("{}", encoding="utf-8")
+    assert _new(tmp_path, str(p)) == 2
+    assert steps["order"] == [], "refused before anything is measured or made"

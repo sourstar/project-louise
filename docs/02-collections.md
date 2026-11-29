@@ -606,6 +606,34 @@ share one reference. The query side is
 in the space the same way: its weights and its instruction, never its
 engine.
 
+**The default encoder** (*amended 2026-11-29*, operator: "Nemotron is
+the default embedder now", choice A; it replaces 2026-09-18's "A
+default embedder is wrong" for creation). A new collection whose recipe
+states no `space` block, and copies none with `space_from` (§2.7), is
+created in Nemotron's space as the legal collections run it — the space
+legi_F was created in and Normattiva, NeuRIS and EUR-Lex5 copied:
+nvidia/Nemotron-3-Embed-1B's weights, 2048 dimensions in f16, a window
+of 8,191 tokens cut by tokens, mean pooling, normalised, bit-exact, the
+document instruction `passage: ` and the query instruction `query: `,
+the platform's text calibration set with a quorum of 12 of 16. Its
+layers are its plugin's own, so its `space_id` is its own. The block is
+the platform's and ships with each release (`app/hold/default_space.py`,
+held by a test to the legal recipe byte for byte). What is not a
+recipe's to type is determined where the collection is made (RULE 2):
+the engine is the one the node's run of those weights states (09 §9.3),
+the tolerance the one `hold collection new` measures — which is why the
+default is that workflow's (06 §6.6, case A of docs/notes/new-collection.md)
+and a plain `create`, which measures none, refuses it in plain words.
+It is a CREATION default and nothing else: the Codex freezes the space
+and the collection's file names its endpoint (07 §7.8), so the
+collection names its encoder from then on like any other, and a later
+change of the default re-pins nothing. There is still no default at run
+time: a collection file that names no `[encoder]` is refused (07 §7.8).
+A held collection keeps its encoder; a re-creation keeps its
+predecessor's space, a sister and a step-sister their source's; an
+annotations collection has none; a deposit collection's is the
+platform's `[deposit]` (§2.9).
+
 **The encoder must be obtainable, and stay so.** A space is a function,
 and a function nobody can run is a function nobody can check: every gate
 that keeps the collection honest — calibration (§3.3), T3, `vectors-sample`,
@@ -965,6 +993,7 @@ text a frozen model writes on reading each figure of the Met's collection
 | what she is | a collection made by processing another: one record per unit the method read (one per figure) |
 | the corpus | the method's output; nothing of the source's records is inherited |
 | the vectors | her own vectors, in a text space her Codex declares: her own, or a text space copied with `space_from` (*amended 2026-11-29*) |
+| her plates | a THUMBNAIL of the figure read, where her source holds no small image of it (the source's own first): made in the same read, by `step_of.method.thumbnail`, pinned like the description, never at view time (*amended 2026-11-29*, the operator: "Add the thumbnail images to met-described") |
 | Codex field | `step_of: {collection_id, snapshot, method}` (09 §9.3, version 13) |
 
 - **Her origin is the method run**, as an annotations collection's is its

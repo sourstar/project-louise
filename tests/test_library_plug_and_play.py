@@ -284,3 +284,24 @@ def test_the_command_takes_a_claims_file_and_a_name_alone_and_keeps_its_flags(tm
     # a target named without its snapshot: its newest
     assert louise.main(base + ["--name", "again", "--annotates", "pubmed", "--dry-run"]) == 0
     assert json.loads(capsys.readouterr().out)["from_snapshot"] == TARGET_SNAPSHOT
+
+
+
+def test_a_node_recipe_stating_no_space_is_refused_at_once_naming_new(client, server):
+    """THE DEFAULT ENCODER (02 §2.4, amended 2026-11-29) is case A's: its
+    tolerance is measured, never typed, and `create` measures none. The route
+    answers at once, in plain words, with the workflow that measures it —
+    never a job that fails on a missing key (`KeyError: 'tolerance'`, before)."""
+    bare = recipe()
+    del bare["space"]
+    path = collections_mod.recipe_path("gutenberg")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(_toml(bare), encoding="utf-8")
+    with closing(jobs.connect()) as con:
+        r = client.post(ROUTE, json={"plugin": "gutenberg", "name": "books"})
+        assert r.status_code == 409, r.text
+        detail = r.json()["detail"]
+        assert "default encoder, Nemotron" in detail and "louise hold collection new" in detail
+        assert "Nothing was created" in detail
+        assert jobs.run_next(con, "running") is None, "nothing queued"
+    assert not collections_mod.config_toml_path("books").exists()

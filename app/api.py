@@ -498,6 +498,10 @@ def hold_collection_create(body: HoldCreateBody):
     decided = ""
     try:
         louise.preflight_create(recipe, body.platform_image)
+        # THE DEFAULT ENCODER (02 §2.4, amended 2026-11-29) is `new`'s, which
+        # measures its tolerance: refused at once, naming it, nothing queued
+        from .hold import default_space
+        default_space.refuse_create(recipe, space_from=body.space_from)
         if not encoder:
             # the node decides the encoder from the recipe's weights — the
             # space of `space_from` where one is named — and refuses, in

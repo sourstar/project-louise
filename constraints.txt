@@ -21,6 +21,7 @@ cryptography==50.0.2
 cssselect2==0.10.1
 deprecation==2.1.0
 docopt==0.6.2
+dulwich==1.2.22
 fastapi==0.156.1
 filelock==4.2.4
 fonttools==4.68.0

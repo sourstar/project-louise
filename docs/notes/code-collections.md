@@ -48,6 +48,7 @@ forge's tarball, taken whole first.
   - *Recommended:* the node's Qwen3-Embedding-4B, already on the card and trained on code retrieval.
     The questions are prose about code.
   - It is chosen by a judged query set of 30–50 questions about Louise, against Nemotron, before creation.
+    *Superseded 2026-11-29:* the operator chose Nemotron (below).
 
 ## c. Tags per function
 
@@ -146,3 +147,26 @@ LATER. The spec amendment is 06 §6.8, 09 §9.5 ("A git collection's record"), �
   declaration telling the two apart.
 - **Open for stage d**: the terms are landed by `app.acquire.git.land_terms` and named by the recipe
   (`license.terms_path`); `create` does not yet fetch them itself.
+
+## The operator's rule applied: the form and the commits (2026-11-29)
+
+Checked against "we get all the source provides" (operator, the same day), the tarball fell short: it
+is `git archive`'s rendition (no `export-ignore` files, `export-subst`/eol/filter attributes applied, no
+submodules), and the commits — their messages, authors, dates, parents, signatures — were kept nowhere.
+The operator chose "1A" (git's own objects over the smart HTTP protocol, dulwich) and "2A" (every commit
+of the followed ref's history a record). Built that way: 06 §6.8, 09 §9.5, §9.14 `code:parent`, §9.17.
+
+- A symbolic link is a record with its target as text; a submodule a record of the commit it pins
+  (its contents are another repository, another origin); every entry carries git's `mode`.
+- A commit's `headers` keep every header as stored, `gpgsig` and `mergetag` included.
+- TAGS and LFS (operator, the same day: "Both recommend options"): every tag is fetched with the
+  followed ref and is a record, the commits it reaches too; a Git LFS pointer is read as its object,
+  fetched through the LFS Batch API and checked by sha256; an object the LFS server lacks is said in the
+  record (`extra.lfs.held` false, the pointer as text), never guessed.
+
+## The encoder: Nemotron (operator, 2026-11-29)
+
+The operator, verbatim: "The embedder to use is nemotron". It replaces the rule above (Qwen3-Embedding-4B
+unless the judged set showed Nemotron better with p < 0.05): the git collection's space is Nemotron's,
+with its recipe as the legal collections run it (Normattiva's), its document prefix included. The judged
+set (tools/measure/code_encoder_ab.py) no longer decides; it stays as a measurement of the space.

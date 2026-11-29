@@ -572,7 +572,9 @@ louise dev                                                             operator 
                                                                        refused (another set, unreadable, not a CPU run's); read-only; exit 1 on unproven or differs
                                                                        (added 2026-11-22; the deploy prints it)
   retire-superseded <collection> [--yes]                               a unit held under two ids keeps the one it has now; the other rows are retired from every index
-                                                                       and tombstoned (app/hold/identity.py; one unit, one document, 2026-11-21); a dry run without
+                                                                       and kept DEGRADED (in_scope 3, the reason in the manifest's `degraded` table; never an error),
+                                                                       and rows an earlier platform tombstoned as errors made degraded (app/hold/identity.py; one
+                                                                       unit, one document, 2026-11-21; degraded 2026-11-29); a dry run without
                                                                        --yes; with it, the collection's write lock (exit 2 when held)
   rederive <collection> [--yes] [--again] [--verify [--every N] [--limit N]] [--ids FILE [--retry-errors] [--first]] [--release [--ids FILE]]
                                                                        every document's derived marks reset, so the worker parses each again at the collection's parser
@@ -737,7 +739,7 @@ reader needs at the command line:
   `origin.ref`), nothing else of the origin: `create` resolves the ref
   to its commit — the first run — fetches the repository's `LICENSE`
   at it as the terms text, and stops for the acknowledgement before the
-  tarball moves.
+  repository's objects move.
 - **`derive`, `continue`, `replace`.** The flags are the fields the
   relation may change and nothing else (02 §2.7); `derive` refuses a
   change outside the sister's set. `--space-from` copies the named
@@ -2458,11 +2460,14 @@ answer 401 (§7.4); `DEPOSIT_TOKEN_FILE` unset means the LocalAGI routes
 do. `GIT_PRIVATE_KEY_FILE` names the SSH key a deposit collection's
 `.git` sources are cloned with (06 §6.7); unset, such a source is
 cloned without one and needs the web-sources disclaimer like any
-URL. There is no default encoder: a collection names
+URL. There is no default encoder at run time: a collection names
 its own in its file's `[encoder]`, and a file that names none is a
 non-compliant collection — refused, not served, shared or searched, the
 reason named by `hold collection show` — and everything that would need
-its encoder (`vectors build`, T3, T4) defers (exit 3). `TRANSLATE_URL`
+its encoder (`vectors build`, T3, T4) defers (exit 3). The default
+encoder is a CREATION default (02 §2.4, *amended 2026-11-29*): `hold
+collection new` gives a recipe that states no `space` block Nemotron's,
+and writes the endpoint into the file it makes like any other. `TRANSLATE_URL`
 unset means the chat model translates (05 §5.2); `CHAT_URL`
 unset refuses `ask chat` (exit 2); `RERANK_URL` unset returns
 `reranked: false` (05 §5.6) for every collection whose file names no
@@ -2756,7 +2761,8 @@ source = "origin"                              # origin | shard: where the docum
                                                # the record parts held (the value was "drag" until 2026-10-11); `share fetch` writes "shard", and such a collection
                                                # is never `records build`-able here (amended 2026-10-07: the key did not exist)
 
-[encoder]                                      # required: a collection names its own encoder, there is no default
+[encoder]                                      # required: a collection names its own encoder, there is no default at run time
+                                               # (the default encoder is a creation default, 02 §2.4, amended 2026-11-29)
                                                # the endpoint that serves the Codex's encoder: a MODEL on the node's model
                                                # server (LocalAI, behind VeGa), never a device — VeGa states the run,
                                                # device included, with a receipt for every answer (03 §3.3)
@@ -2810,8 +2816,11 @@ interval = 60                                  # minutes
 ```
 
 The encoder endpoint is the collection's `[encoder]` and nothing else: a
-node has no default encoder, and a file that names none is refused
-(operator, 2026-09-18). `hold collection create` writes the endpoint it
+node has no default encoder at run time, and a file that names none is
+refused (operator, 2026-09-18). The default encoder (02 §2.4, *amended
+2026-11-29*) is chosen once, when a collection whose recipe states no
+`space` is made by `hold collection new`, and written here like any
+other; a plain `create` of such a recipe is refused, naming `new`. `hold collection create` writes the endpoint it
 was given (`--encoder`, `--query-encoder`) into the file it creates, with
 `api` (`--api`, openai unless given) and `embed_model` and `query_model`:
 the model each side is given (`--embed-model`, `--query-model`), else the
@@ -2922,7 +2931,7 @@ collection is another name.
 │   ├── pubmed.toml
 │   └── pubmed/
 │       ├── shard/           the copy, the SHARD (`drag/` until 2026-10-11): exactly the tree of 02 §2.6 — what `share` serves, and nothing else; the bytes may live on other storage, mounted here
-│       ├── state/           manifest.sqlite (with the origin's flagged issues, 06 §6.1), cursor, ack.json, attestations/, bundles/, lock — this peer's alone; frozen/: while the collection is frozen, the newer snapshot its alignment is read against, never in the copy (04 §4.3, added 2026-11-07)
+│       ├── state/           manifest.sqlite (with the origin's flagged issues, 06 §6.1, and its `degraded` rows: a document kept and held out of every stage, `documents.in_scope` 3 — 1 in scope, 0 scoped out, 2 held by rederive — never an error, amended 2026-11-29), cursor, ack.json, attestations/, bundles/, lock — this peer's alone; frozen/: while the collection is frozen, the newer snapshot its alignment is read against, never in the copy (04 §4.3, added 2026-11-07)
 │       ├── index/           the text index of the parts held, and the facet values (05 §5.7); a sister reading her sister's text index keeps only her catalogue and facets here (state/text-index.json names `<sister>/index`)
 │       ├── lance/           the vector table search reads; while it is built, a link into the build area (`LOUISE_BUILD_DIR`, below); with a Lance root, a link into it (`LOUISE_LANCE_ROOT`, below)
 │       └── origin/          the origin files the records are parsed from — 06 §6.2's corpus directory, kept for records-vs-origin; the bytes may live on other storage, mounted here

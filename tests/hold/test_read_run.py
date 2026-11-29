@@ -119,3 +119,27 @@ def test_a_corrupt_figure_is_named_by_show_and_the_rest_are_read(node, monkeypat
     assert (out["written"], out["errors"], out["deferred"]) == (1, 1, 0)
     [err] = read_run.status(node["root"], "met-described")["figure_errors"]
     assert err["figure"] == "met:2#figure=" + "b" * 64 and err["source"] == "met:2"
+
+
+def test_the_read_run_reads_each_picture_once_skipping_a_smaller_rendition(monkeypatch, tmp_path):
+    from app.hold import seed
+    from app.pack import records
+    from app.collections import PLUGIN_REGISTRY
+    shard = SimpleNamespace(slice="all", n=1, path="shards/all/00001.jsonl.zst")
+    monkeypatch.setattr(seed, "latest_snapshot", lambda root, name, snap: SimpleNamespace(shards=[shard]))
+    monkeypatch.setattr(read_run.col, "shard_dir_of", lambda root, name: tmp_path)
+    monkeypatch.setattr(read_run.col, "read", lambda root, name: SimpleNamespace(plugin="met"))
+    full, extra, small = "1" * 64, "2" * 64, "3" * 64
+    rec = {"uid": "met:9", "content_hash": "e" * 32,
+           "extra": {"primaryImage": "https://images.metmuseum.org/CRDImages/x/original/a.jpg",
+                     "additionalImages": ["https://images.metmuseum.org/CRDImages/x/original/b.jpg"],
+                     "primaryImageSmall": "https://images.metmuseum.org/CRDImages/x/web-large/a.jpg"},
+           "figures": [{"hash": f"sha256:{h}", "seq": i, "carried": True}
+                       for i, h in enumerate((full, extra, small))]}
+    monkeypatch.setattr(records, "iter_records", lambda path: iter([rec]))
+    assert "met" in PLUGIN_REGISTRY
+    got = list(read_run.source_figures(tmp_path, "met", "2026-11"))
+    assert [f.figure_sha256 for f in got] == [full, extra], "the small rendition is not read again"
+    # the Met's own small image is the primary's preview: no thumbnail for it;
+    # the additional image has none from the Met, so she makes one
+    assert [f.thumbnail for f in got] == [False, True]

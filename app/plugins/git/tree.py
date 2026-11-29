@@ -1,19 +1,23 @@
-"""A repository's tree at one commit, as the corpus holds it, and what the
-git plugin derives from it: record ids, the module map, and the
+"""A repository as the corpus holds it — git's own objects — and what the
+git plugin derives from it: record ids, the tree's module map, and the
 resolution of imports and calls to uids (docs/06 §6.8, docs/09 §9.5).
 
 Corpus layout, relative to the corpus root (app/acquire/git.py writes it):
 
-    trees/<commit>/files/<path>     every file of the commit, byte-exact
-                                    (a symlink: its target's bytes, as git
-                                    stores it)
-    trees/<commit>/tree.json        THE MARK, landed last: {"commit",
-                                    "files": [{"path", "size", "git_blob",
-                                    "mode"}]} sorted by path bytes
+    repo.git/                   a bare repository: git's objects exactly as
+                                the forge serves them over its own protocol,
+                                every commit reachable from the followed ref
+    runs/<commit>.json          THE MARK of a run, landed last, once every
+                                object of the commit's history, every tag
+                                and every LFS object is held: {"commit",
+                                "ref", "tags": {name: object id},
+                                "lfs_missing": [oid, …]}
+    lfs/objects/<oid[0:2]>/<oid[2:4]>/<oid>
+                                a Git LFS object, git-lfs's own layout
 
-No network. The index of a tree is built once per process (every `.py` file
-parsed by `ast`), cached on the mark's path and mtime — physical identity,
-never a name.
+No network. A tree's index is built once per process (every `.py` file
+parsed by `ast`, in the parse pool), cached on the mark's path and mtime —
+physical identity, never a name.
 """
 from __future__ import annotations
 
@@ -30,11 +34,14 @@ from app.hold.codex import canonical_json
 from . import pysplit
 
 SOURCE_ID = "git"
-TREES = "trees"
-FILES = "files"
-MARK = "tree.json"
+REPO = "repo.git"
+RUNS = "runs"
 _ID_BITS = 63
 _COMMIT = re.compile(r"^[0-9a-f]{40}$")
+#: git's tree entry modes (git's own, octal): a file, an executable, a
+#: symbolic link (its target is the blob), a submodule (a commit of ANOTHER
+#: repository, the gitlink), a tree
+MODE_FILE, MODE_EXEC, MODE_LINK, MODE_GITLINK, MODE_TREE = 0o100644, 0o100755, 0o120000, 0o160000, 0o040000
 
 
 class GitIdCollision(ValueError):
@@ -59,6 +66,67 @@ def uid(path: str, qualname: str) -> str:
     return f"{SOURCE_ID}:{native_id(path, qualname)}"
 
 
+def commit_native_id(sha: str) -> int:
+    """A commit's record (09 §9.5): the same function over `["", <commit
+    id>]` — no file's path is empty, so it never meets a file's id."""
+    if not is_commit(sha):
+        raise ValueError(f"a commit id is 40 lowercase hex, got {sha!r}")
+    h = hashlib.blake2b(canonical_json(["", sha]), digest_size=8).digest()
+    n = int.from_bytes(h, "big") >> (64 - _ID_BITS)
+    if n == 0:
+        raise GitIdCollision(f"commit {sha} gives git:0; refused at build")
+    return n
+
+
+def commit_uid(sha: str) -> str:
+    return f"{SOURCE_ID}:{commit_native_id(sha)}"
+
+
+def tag_native_id(name: str) -> int:
+    """A tag's record (09 §9.5): the same function over `["", "refs/tags/<name>"]`
+    — a ref name is never a commit id, and no entry's path is empty."""
+    if not name or "\x00" in name:
+        raise ValueError(f"a tag name is a non-empty string without NUL, got {name!r}")
+    h = hashlib.blake2b(canonical_json(["", f"refs/tags/{name}"]), digest_size=8).digest()
+    n = int.from_bytes(h, "big") >> (64 - _ID_BITS)
+    if n == 0:
+        raise GitIdCollision(f"tag {name} gives git:0; refused at build")
+    return n
+
+
+def tag_uid(name: str) -> str:
+    return f"{SOURCE_ID}:{tag_native_id(name)}"
+
+
+# ---------------------------------------------------------------------------
+# Git LFS (git-lfs's own pointer format and object layout, docs/06 §6.8)
+
+LFS = "lfs/objects"
+LFS_VERSION = b"version https://git-lfs.github.com/spec/v1\n"
+_LFS_OID = re.compile(rb"^oid sha256:([0-9a-f]{64})$")
+_LFS_SIZE = re.compile(rb"^size (\d+)$")
+
+
+def lfs_pointer(data: bytes) -> dict | None:
+    """`{oid, size}` where the blob is a Git LFS pointer file (git-lfs's spec:
+    under 1024 bytes, `version` first, then sorted `key value` lines, `oid
+    sha256:<hex>` and `size <n>` among them), else None."""
+    if len(data) >= 1024 or not data.startswith(LFS_VERSION) or not data.endswith(b"\n"):
+        return None
+    oid = size = None
+    for line in data[len(LFS_VERSION):-1].split(b"\n"):
+        if m := _LFS_OID.match(line):
+            oid = m.group(1).decode()
+        elif m := _LFS_SIZE.match(line):
+            size = int(m.group(1))
+    return {"oid": oid, "size": size} if oid and size is not None else None
+
+
+def lfs_path(oid: str) -> str:
+    """git-lfs's own layout: `lfs/objects/<oid[0:2]>/<oid[2:4]>/<oid>`."""
+    return f"{LFS}/{oid[0:2]}/{oid[2:4]}/{oid}"
+
+
 def git_blob(data: bytes) -> str:
     """git's object id of a file (06 §6.8, 09 §9.5): SHA-1 over the ASCII
     "blob ", the length in decimal, one NUL byte, then the bytes."""
@@ -69,16 +137,26 @@ def is_commit(s: str) -> bool:
     return bool(_COMMIT.match(s or ""))
 
 
-def tree_dir(commit: str) -> str:
-    return f"{TREES}/{commit}"
+def repo_dir(root: Path) -> Path:
+    return Path(root) / REPO
 
 
 def mark_path(commit: str) -> str:
-    return f"{tree_dir(commit)}/{MARK}"
+    return f"{RUNS}/{commit}.json"
 
 
-def file_path(commit: str, path: str) -> str:
-    return f"{tree_dir(commit)}/{FILES}/{path}"
+_repos: dict[str, object] = {}
+
+
+def open_repo(root: Path):
+    """The corpus's bare repository (dulwich), one per process per path."""
+    from dulwich.repo import Repo
+    key = str(repo_dir(root).resolve())
+    with _lock:
+        got = _repos.get(key)
+        if got is None:
+            got = _repos[key] = Repo(key)
+    return got
 
 
 def is_binary(data: bytes) -> bool:
@@ -94,10 +172,57 @@ def is_binary(data: bytes) -> bool:
 
 def read_mark(mark: Path) -> dict:
     got = json.loads(Path(mark).read_bytes())
-    if not isinstance(got, dict) or not is_commit(str(got.get("commit"))) \
-            or not isinstance(got.get("files"), list):
-        raise ValueError(f"{mark}: not a git tree mark")
+    if not isinstance(got, dict) or not is_commit(str(got.get("commit"))):
+        raise ValueError(f"{mark}: not a git run mark")
     return got
+
+
+def walk_tree(repo, tree_sha: bytes, prefix: str = ""):
+    """`(path, mode, sha hex)` of every entry of a tree, recursively; a
+    submodule is an entry (its commit), never entered. A name that is not
+    UTF-8 is refused: a path is a record's identity (09 §9.5)."""
+    tree = repo[tree_sha]
+    for entry in tree.items():
+        try:
+            name = entry.path.decode("utf-8")
+        except UnicodeDecodeError as e:
+            raise ValueError(f"{prefix}{entry.path!r}: a path that is not UTF-8") from e
+        path = f"{prefix}{name}"
+        if entry.mode == MODE_TREE:
+            yield from walk_tree(repo, entry.sha, path + "/")
+        else:
+            yield path, entry.mode, entry.sha.decode("ascii")
+
+
+def tree_files(repo, commit: str) -> dict[str, dict]:
+    """path -> {mode, git_blob, size, lfs} for every entry of the commit's
+    tree; `lfs` is the pointer's `{oid, size}` for a Git LFS pointer."""
+    c = repo[commit.encode("ascii")]
+    files: dict[str, dict] = {}
+    for path, mode, sha in walk_tree(repo, c.tree):
+        if mode == MODE_GITLINK:
+            files[path] = {"mode": mode, "git_blob": sha, "size": None, "lfs": None}
+            continue
+        data = repo.object_store.get_raw(sha.encode("ascii"))[1]
+        files[path] = {"mode": mode, "git_blob": sha, "size": len(data),
+                       "lfs": lfs_pointer(data) if mode != MODE_LINK else None}
+    return files
+
+
+def peel(repo, sha: str) -> str | None:
+    """The commit a tag's object finally names, or None (a tag of a tree or
+    a blob)."""
+    from dulwich.objects import Commit, Tag
+    obj = repo[sha.encode("ascii")]
+    while isinstance(obj, Tag):
+        obj = repo[obj.object[1]]
+    return obj.id.decode("ascii") if isinstance(obj, Commit) else None
+
+
+def history(repo, commit: str) -> list[str]:
+    """Every commit reachable from `commit` (all parents, merges' too), each
+    once, in git's own walk order (newest first by commit time)."""
+    return [e.commit.id.decode("ascii") for e in repo.get_walker(include=[commit.encode("ascii")])]
 
 
 # ---------------------------------------------------------------------------
@@ -119,14 +244,22 @@ class FileIndex:
 @dataclass
 class TreeIndex:
     commit: str
-    files: dict[str, dict]                         # path -> its mark entry
+    files: dict[str, dict]                         # path -> {mode, git_blob, size}
     modules: dict[str, str] = field(default_factory=dict)   # dotted module -> path
     py: dict[str, FileIndex] = field(default_factory=dict)  # path -> FileIndex
     #: path -> the qualified names of its records ([""] for a file that is one)
     qualnames: dict[str, list[str]] = field(default_factory=dict)
 
     def text(self, root: Path, path: str) -> bytes:
-        return (Path(root) / file_path(self.commit, path)).read_bytes()
+        """The file's bytes: the blob as git stores it, or for a Git LFS
+        pointer the LFS object it names (its sha256 checked when landed)."""
+        entry = self.files[path]
+        if entry["mode"] == MODE_GITLINK:
+            raise ValueError(f"{path}: a submodule, a commit of another repository, has no bytes here")
+        lfs = entry.get("lfs")
+        if lfs is not None and not lfs.get("missing"):
+            return (Path(root) / lfs_path(lfs["oid"])).read_bytes()
+        return open_repo(root)[entry["git_blob"].encode("ascii")].as_raw_string()
 
 
 def _package_of(path: str, module: str | None) -> str | None:
@@ -171,15 +304,16 @@ def _qualnames(path: str, data: bytes) -> list[str]:
         return [""]
 
 
-def index_batch(root: str, commit: str, paths: list[str]) -> list[tuple[str, FileIndex | None, list[str]]]:
+def index_batch(root: str, paths: list[tuple[str, str]]) -> list[tuple[str, FileIndex | None, list[str]]]:
     """One task of the parse pool (module level, its arguments and result
     pickle): each file's index where it is a module, and its records'
-    qualified names."""
+    qualified names. `paths` are (path, blob id)."""
+    repo = open_repo(Path(root))
     out = []
-    for path in paths:
+    for path, blob in paths:
         try:
-            data = (Path(root) / file_path(commit, path)).read_bytes()
-        except OSError:
+            data = repo[blob.encode("ascii")].as_raw_string()
+        except KeyError:
             out.append((path, None, [""]))
             continue
         fi = index_file(path, data) if pysplit.module_name(path) is not None else None
@@ -198,17 +332,26 @@ def index(root: Path, commit: str) -> TreeIndex:
     if got is not None:
         return got
     meta = read_mark(mark)
-    ti = TreeIndex(commit=commit, files={f["path"]: f for f in meta["files"]})
+    missing = set(meta.get("lfs_missing") or [])
+    repo = open_repo(root)
+    files = tree_files(repo, commit)
+    for entry in files.values():
+        if entry.get("lfs") is not None:
+            entry["size"] = entry["lfs"]["size"]
+            if entry["lfs"]["oid"] in missing:
+                entry["lfs"] = {**entry["lfs"], "missing": True}
+    ti = TreeIndex(commit=commit, files=files)
     for path in sorted(ti.files):
         mod = pysplit.module_name(path)
-        if mod is not None:
+        if mod is not None and files[path]["mode"] != MODE_GITLINK:
             ti.modules.setdefault(mod, path)
-    py = sorted(p for p in ti.files if p.endswith(".py"))
+    py = sorted(p for p, e in files.items() if p.endswith(".py") and e["mode"] != MODE_GITLINK)
     for path in ti.files:
-        if not path.endswith(".py"):
+        if path not in py:
             ti.qualnames[path] = [""]
     from app import parallel
-    tasks = [(str(root), commit, py[i:i + BATCH]) for i in range(0, len(py), BATCH)]
+    tasks = [(str(root), [(p, files[p]["git_blob"]) for p in py[i:i + BATCH]])
+             for i in range(0, len(py), BATCH)]
     for batch in parallel.each_part(index_batch, tasks):
         for path, fi, names in batch:
             ti.qualnames[path] = names
