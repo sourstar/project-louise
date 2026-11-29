@@ -277,6 +277,81 @@ the chat model — not before.** Then the 35B's file gets
 `LLAMA_MOE_RECORD_FILL` line. München's, when the architecture session says
 the load ahead is live.
 
+**DECIDED AGAIN (the operator, 2026-11-25, 21:27Z, relayed by München): "Which experts of the 35B stay on the
+card: switch it on by default".** Done as the model's own setting, no engine
+change and no gate (a chat model is in no run): `LLAMA_MOE_RECORD_DIR:
+/data/louise-cache/moe-record` in the env of every mixture-of-experts
+model's file — the staged 35B here, the node's file München's — and no
+`LLAMA_MOE_RECORD_FILL` line. A test holds every such staged file to it.
+
+**THE LINE ALONE CHANGES NOTHING for the 35B as it runs.** The node's 35B is
+WHOLE on the card (about 20 GB, 98.8 / 97.2 tok/s in query mode with 45 GiB
+of models on the 32 GiB card): there is no cache of experts, so nothing is
+recorded and nothing is filled. What chooses experts exists only in the
+other arm — `cpu_moe:true`, `moe_cache_mib:8192`: experts in host memory,
+the most-used on the card — and that arm measured 57–70 tok/s on 11.3 GB
+(backend-qualification-2026-11-21.md §3). Moving the 35B there is a choice
+of its own, put to the operator and NOT made here:
+
+| | pros | cons |
+|---|---|---|
+| the 35B whole on the card, the record's line in place (in force) | 98.8 tok/s; nothing moves | when the card is over its line, what is paged is the driver's choice — it paged the idle models, not the busy 35B, on the day it was measured; a first answer after the 35B itself was pushed out is not measured |
+| experts in host memory, an 8 GiB cache, the record on | the engine decides what is on the card: the hottest experts by recent use, 8 GiB placed in 0.17 s before the first token; about 9 GB of card back; experts are host memory, never the driver's to page | 57–70 tok/s instead of 98.8; about 12 GB more host memory held, and embed mode's floor is already short; a file per model and engine build |
+| decide after row E | both arms in query mode over the line, and after a spell of other models | one more row in a pass |
+
+If he says nothing: the first row. **Row E** (München, on copies, no gate):
+arm W the file as it is, arm C with the cache options and a record built
+from three long prompts (§7); card MiB at rest, p128 and p2048 tok/s and
+time to first token, then — after the other large models were loaded and
+used until the copy was pushed out — the first and the second answer of
+each arm. That last pair is what nobody has.
+
+**ROW E, MEASURED (München, 2026-11-25 21:30–21:38Z, query mode, the live
+engine `619655e5833b`, the card over its line: 30,718 MiB of vram at the
+start).** W is the LIVE 35B, whole; C a copy with `cpu_moe:true`,
+`moe_cache_mib:8192` and the record's line. p0chat's two prompts each time.
+The record was built from those same two prompts, three times, and tested
+on them: ITS BEST CASE. The "spell" is the other arm's own use.
+
+| | p128: first token, decode | p2048: first token, decode | on the card |
+|---|---|---|---|
+| W, whole | 0.279 s, 100.8 tok/s | 2.48 s, 98.3 tok/s | 21,205 MiB |
+| C, first load, no record | 0.805 s, 72.7 | 4.271 s, 75.1 | 11,553 MiB (W fell to 17,257, the other models to 3,052; MemAvailable 31,960 → 19,246 MiB) |
+| C, its second and third use | 0.69 and 0.671 s, 80.3 and 81.0 | 4.081 and 4.051 s, 76.1 and 76.3 | |
+| C, loaded again WITH its record | 0.761 s, 71.1 | 4.487 s, 72.0 | as above |
+| **W after the spell, 3.9 GiB of it pushed to host memory: FIRST answer** | **0.28 s, 100.6** | **2.477 s, 97.9** | 17,257 → 21,182 |
+| W, the second answer | 0.278 s, 100.5 | 2.476 s, 97.9 | |
+| C after a spell of W's use: first, second | 0.706 and 0.651 s, 76.1 and 80.8 | 4.003 and 3.992 s, 76.4 and 76.5 | |
+
+- **The whole 35B wins on every figure:** 25–35 % faster to decode (98–101
+  against 71–81 tok/s), a short prompt started 2.4–2.9 times sooner, a long
+  one 1.6–1.8 times.
+- **The number nobody had:** its first answer after 3.9 GiB of it had been
+  pushed out by the driver is its second answer to the hundredth of a
+  second. The driver's paging cost the 35B nothing that can be measured.
+- **The cache arm buys card and pays for it twice:** about 9.7 GiB of card
+  back, about 12 GiB more host memory held, and the speed above.
+- **The record did not show, in its best case:** 0.761 s against 0.805 s on
+  the short prompt, and worse on the long one (4.487 against 4.271 s) — one
+  load each, within what two loads differ by. Whether the fill RAN in that
+  load is not shown either: the copy's file had no `verbosity:4`, and the
+  fill's two lines are the library's info lines ("llama_moe_cache: the
+  record of N tokens of this model is read from …", "llama_moe_cache: N
+  experts put in the cache from the record of N tokens, X MiB uploaded in Y
+  ms"). The record's file WAS written (41,051 bytes), so the cache existed
+  and was recorded. §7's 0.07–0.12 s stands as the only measured gain.
+
+**So the first row of the table stands: the 35B stays whole on the card**,
+the record's line in place and inert. München put it to the operator so.
+The cache arm remains what it was built for — a mixture-of-experts model
+that does NOT fit the card whole.
+
+**With parking** (parking-step-2.md): a parked model's context is gone, and
+with it its cache; in the cache arm a return is the trunk copied back and a
+context whose cache is filled from the record, hot experts first. But
+parking is built for models on context on demand; a chat model keeps its
+context between questions and does not park as configured.
+
 What would change the picture: a model whose cache turns over harder, or a
 link where an upload is dear. The replay tool answers the first from traces;
 the fill's own log line answers the second.

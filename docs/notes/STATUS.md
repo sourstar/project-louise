@@ -1370,16 +1370,231 @@ measured (published figures disagree).
 - **Live since 02:10Z: web 9a4cec4f** — the article list too long to be one (#872), Wikisource's origin
   check by Range (#871, nothing calls it yet). EUR-Lex5.next paused for Legal; its Polish document never got
   an error, and parses now.
+- **PHILIPPE'S VOICE, DECIDED (the operator, 2026-11-25: "Philippe voice 32 steps / Original clip (the longer
+  one)"):** the 27.75 s clip at 32 steps, 2.53 s a sentence on the card. 32 is the model's own, and the steps are
+  the node's — one number for every voice, so the synthetic voices are at 32 too; no step count per voice exists
+  ([omnivoice-on-our-backend.md](omnivoice-on-our-backend.md) §13). ON THE NODE since 07:10–07:20Z (München, on
+  his word there): `tts_steps = "32"`, set explicitly (unset before, never lower); the profile holds the
+  27,748 ms clip, its encoding read from its file under d531d5d804f1.
 - **The port on the card:** 2.24 s a sentence with the 11 s clip, 2.70 s with Philippe's original 27.75 s
   clip; today's backend 3.60 and 8.65 s. The longer clip is nearly free on the port.
 
 ### 2026-11-24
 
+- **Live 2026-11-25 23:45:20Z to 2026-11-26 23:32Z, and the rollback engine until 2026-11-27 14:45:24Z: engine `ed93e3c1b2e2`** (`engine-park.series`: `792f050e318e`'s series + 0023, parking when told;
+  the operator: "Do parking."), on LocalAI's server `v5.0.1-6-gffb10fdf3` (the node's tree + staged 0024, 0027, 0029), swapped first
+  in the same pass (started 22:46Z, the node paused). München: the server's settings check clean, `/system` unchanged for every model,
+  the seven run ids the same; the readiness poll's row, three cold loads of one model: 4.84 / 4.48 / 4.45 s before, 2.98 / 2.83 /
+  2.67 s after; ONE vega package rebuilt (`vega-louise-llama-cpp`, with the wrapper's part for a return through it, #882), the byte
+  check identical; five gates passed, each "exact, 3 fresh load(s)", every fingerprint identical to before — wikipedia (bge-m3) 98 s,
+  gutenberg (qwen3-embedding-4b) 1,983 s, pubmed query (medcpt-query) 70 s, NeuRIS (nemotron) 509 s, wikidata (nemotron) 508 s, worst 1.000000 each;
+  twenty unloads through the rebuilt wrapper, 20 × exit 0, none of a second or more. LocalAI's two Postgres suites had run whole on
+  the new server's builder first (the architecture session's condition, met). PARKING IS OFF: no model's file says `park: true`, the
+  floor is 0. THE PASS ENDED 2026-11-26 00:19:39Z, the node paused 5,620 s and back in embed mode. ACCEPTANCE (München): MADLAD T4
+  379/379 identical to the rebuilt-engine run of 11-22, its byte record the same sha256 as on `619655e5833b` (6ae3e651d9f9a51c…);
+  the reranker's 20 lists equal to phase 0's, max |delta| 0.0, 2,438 ms a list; the 9B p128 ttft 0.113 s, 78.1 tok/s, p2048 0.61 s,
+  75.9 tok/s; an OCR smoke answered; no xe or OOM line. THE TWO ROWS WHOSE ANSWERS MOVE, as seen here on the CPU server, to the byte:
+  a canary refused for memory is HTTP 503 `no_room_on_device` with `Retry-After: 2` (it was 500), the requests before and after
+  served with the same vector; a stream that fails ends with an error object typed `no_room_on_device` (it was `server_error`), no
+  `finish_reason`, then `[DONE]`.
+- **PARKING ON THE CARD, for the first time through the server (München, the same pass; parking-step-2.md §9):** a copy of bge-m3
+  with `park: true`, the floor at 12 GiB for the rows and back to 0. 20 of 20 cycles the same bytes by a request and 20 of 20 by
+  `/backend/load`, the card's bytes read back at every return; a park 142 ms, a return with its sixteen sentences 228 ms, flat over
+  forty cycles (a stopped model: 4.17 s). A PARK GIVES THE CARD BACK 996 OF 1,315 MiB for 577 MiB of host memory; the process keeps
+  319 MiB. A model at work is never parked: 1,084 parks asked during one request of 2,048 sentences, 1,084 × 409 `model_busy`, the
+  request whole. A refused return (the switch at 2): 503 `no_room_on_device`, `Retry-After: 2`, twice, still parked, then served
+  with the same vectors. A parked model shut down: 200 in 202 ms. Parkable buffers under the paging default (0021) together on a
+  card for the first time: nothing odd. NOT MEASURED: the card's counter while parked, a card refusing for its own reasons, the
+  gate's clause with the fingerprint texts (the cycles compared the tool's own sixteen sentences), a quantized model, buffers above
+  1 GiB, the 35B. NO REAL MODEL PARKS: both copies are removed; which models park is the keeper's half and the operator's, a gated
+  run each.
+- **A PARK CYCLE IS COUNTED BY THE ENGINE, NEVER ASSUMED (2026-11-26; parking-step-2.md §10):** for the gate's clause the
+  architecture session builds. A return that FAILS is paid by LocalAI as a load and answered HTTP 200 with the same vectors — seen
+  on the real server with the CPU stand-in — so the same bytes are not a cycle. The engine counts weights that left and came back
+  (`Status`, since `ed93e3c1b2e2`) and LocalAI's own `GET /backend/monitor?model=` serves the counts: read without bringing a
+  parked model back, 7 and 7 after seven cycles, started again at 0 after a failed return. `tools/measure/park_http.py cycles` took
+  a failed return for a cycle until today and now counts each one. Tonight's forty cycles on the card were not counted; they stand
+  on their times (226–246 ms a return, 4.17 s a load). ON THE CARD since (München, 00:55Z): three cycles counted, 1 and 1, 2 and
+  2, 3 and 3; a read leaves a parked copy parked.
+- **PARKING BEHIND THE VEGA WRAPPER, THE THREE PARTS TOGETHER (2026-11-26; parking-step-2.md §11):** LocalAI's real server, the
+  wrapper started by it as on the node, the park engine's CPU build with the stand-in device — `tools/measure/park_behind_vega.py`,
+  25 of 25. A park passes the wrapper; the return's `LoadModel` is "the load in force", ONE load stated over 41 returns, the receipts
+  naming one run; the wrapper's `created` goes up by one a return, no canary failure; a refused return keeps the run; a FAILED
+  return is answered by a new wrapper process with THE SAME run id and valid receipts — only the engine's and the wrapper's counts
+  starting again tell it from a cycle. ON THE CARD, BEHIND THE LIVE WRAPPER (München, 01:22–01:25Z, a copy of vega-bge-m3, the node
+  at work beside it; `park_http.py --receipts`): the wrapper stated the copy's run on the card with weights that can park ("loaded
+  on Intel(R) Arc(TM) Pro B70 Graphics", one line); 43 cycles the same bytes, each counted by the engine, ONE run id, the wrapper's
+  `created` 1 → 44, one a return, no canary failure; a park 135–138 ms, a return with sixteen sentences 377–392 ms; 2,716 parks
+  during one request all 409; a refused return 503 twice, then served; a parked model shut down in 1.3 s, its load afresh 10.6 s
+  with the same run id. NOT shown: a failed return on a card, any model but bge-m3 F16, the gate's fingerprint texts.
+- **THE GATE'S MODEL IS PINNED, AND PARKS (2026-11-26; parking-step-2.md §12):** `POST /backend/park` parks a pinned model (200;
+  the pin is the watchdog's, which never parks or stops one by itself), and a twin imported from the main model's configuration
+  keeps `park: true` and its env — on the real server here, then on the card behind the live wrapper (München, 06:44Z: a pinned copy
+  two cycles, its twin one, counted, one run; each then refused 412 `host_memory_floor`, the host short of its floor at that
+  moment). A file that says `park: true` on an engine without its switch: 412 `cannot_park`, and no counts (the route answers 500,
+  LocalAI's own defect B26). THE FLOOR IS THE KEEPER'S NOW: while a loaded model says it parks the worker holds LocalAI's floor to
+  `[models] page_floor_gib` (main a2b5935b) — a floor set by hand lasts seconds, and parking is on for such a model without anyone
+  setting it. No real model says it parks.
+- **THE FIRST REAL MODEL PARKS: vega-bge-m3, since 2026-11-26 08:18Z (the operator's word to München; staged on main, #926;
+  parking-step-2.md §13):** `park: true` with the engine's switch and its byte check. The same run id as the night's copies; THE
+  GATE ADMITTED IT with 64 park cycles, each counted by the engine, closest 1.0000000, a park 0.14 s and a return 0.25 s at the
+  median, exact over 3 fresh loads and 300 fresh contexts. No park by the keeper yet. A ROLLBACK HAS ONE STEP MORE: `619655e5833b`
+  does not park, and with the three lines left in a model's file the gate refuses its run ("the runner will not park it") — take
+  them out first.
+- **OUR LLAMA.CPP ON UPSTREAM'S LATEST — A STANDING RULE, THE FIRST CANDIDATE STAGED (2026-11-27; the operator: "1.B always";
+  llama-cpp-upstream.md):** every new engine starts from upstream master of the day, our patches carried onto it; LocalAI's base
+  stays. `engine-upstream.series` = engine-guard + 0037 (`1f6cedc4307a`): llama.cpp `78e0529` → `8e23278c` (299 commits), nine
+  inner patches carried (OmniVoice without the scale arguments upstream removed, #28898; 0026 without its pooler hunk, upstream's
+  #33122), LocalAI's own grpc-server fix for #32578. On the CPU the old and new builds give THE SAME BYTES for MedCPT (both models)
+  and OmniVoice; MedCPT's article GGUF converts to the same bytes, the cross-encoder's gains one key (`classifier.activation`,
+  scores unchanged). SYCL compiles with icpx; not on a card. Every gate again (#32726 moves the bytes of Q6_K/Q4_K_M models).
+- **MEDCPT'S RERANKER PASSES ON LLAMA.CPP, THE SPEED IS THE OPERATOR'S CHOICE (München, 2026-11-27; medcpt-on-llama-cpp.md §6):**
+  48 × 50, the same order; nearer the model than OpenVINO (largest score difference 0.0039 FA off, 0.0070 FA ON, OpenVINO
+  0.0088); 312 / 224 / 111 ms per 50 documents. Recommended FA ON; OpenVINO stays until the operator says.
+  **THE MEDCPT BACKEND SWITCH IS ON HOLD INDEFINITELY; THE CURRENT BACKENDS STAY** (the operator, 2026-11-27: "MedCpt
+  backend switch stays on hold indefinitely, keep the current one"): the reranker and the article encoder stay on OpenVINO,
+  the query encoder where it is; no new pubmed space. **Legal benchmarking is postponed to next weekend** (the operator, the
+  same day, to this session) — then, as München reports, the operator told München directly, both relays before them:
+  "Architecture is in charge"; architecture's order runs the benchmark tonight after the refit, and München proceeds on it.
+  **ALL MEDCPT WORK HELD until Gutenberg's Nemotron run is done** (the operator, 2026-11-27, through München: "Don't touch
+  medcpt until Gutenberg nemo is done"): the reranker swap, the OpenVINO precision arms, the `GGML_SYCL_DYNAMIC_PRECISION=F32`
+  twin, the article and query encoders' port and new space. `engine-upstream.series` may be BUILT; its gates (which include
+  `vega-medcpt-query`) and its swap wait too. The gate results stay in München's /root/measure/medcpt-rerank/.
+- **TWO DEFECTS FROM THE NODE, STAGED WITH MEDCPT (2026-11-27; `engine-guard.series` = engine-pair + 0035 + 0036, `4b0da8dfcd96`; München
+  holds `b77c50dd0fbb` and gates once):** (P34) a speech request on a card at 30.7 of 32 GB ended the backend - "level_zero backend
+  failed with error: 39 (UR_RESULT_ERROR_OUT_OF_DEVICE_MEMORY)" caught by a matrix product's handler, exit 1: within a graph a
+  refusal met inside an op now fails the request as the pool's does, the process stays; (P33) an invalid voice design was answered
+  "speed, loudness, cfg_scale or flow_steps": now the pipeline's own reason. And measured by München the same day: the port DOES
+  read `instructions` (the pitch of the designs: 240/232 Hz female, 98 Hz "very low", 108 Hz undesigned).
+- **MEDCPT ON OUR LLAMA.CPP — STAGED, NOT BUILT (2026-11-27; the operator's "Move both"; medcpt-on-llama-cpp.md):** staged 0034,
+  `engine-pair.series` = engine-pace + 0034 (`b77c50dd0fbb`): `pairs:true` builds HF's `[CLS] a [SEP] b [SEP]` (longest-first cut) for an
+  embedding and a rerank, the second segment on token-type row 1; `rerank_score:sigmoid`; the converter keeps a BERT classifier's
+  pooler (dropped, MedCPT's cross-encoder scored noise) and writes the GELU the model declares (erf for BERT's "gelu"). CPU through
+  the gRPC server against torch, f16: article 0.9999999 at worst (0.9999882 tanh, 0.9736 without the segments), cross sigmoid
+  within 0.00063. THE ARTICLE ENCODER IS A NEW PUBMED SPACE (a GGUF is other weights than the OV IR): its own CPU reference,
+  calibration and golden vectors, then a measured carry — the operator's word first. The reranker (not a space) goes to its
+  gate; batching it is faster but makes scores depend on batch-mates (CPU: 174 of 192 moved), not admitted.
+- **THE ZFS ARC COUNTED, THE COPY PACED — THE ENGINE LIVE (95d9f59679df, 2026-11-27 14:45:24Z), THE SERVER'S 0032 NEXT (2026-11-26; the operator's "C" and "Both go tonight"; parking-step-2.md
+  §15):** A is München's (`zfs_arc_sys_free` 15,032,385,536 B, live). B: staged 0032, the SERVER after 0031 (tree `1222e361…`) —
+  a park counts MemAvailable plus the ARC's evictable part less 1 GiB; and staged 0033, the ENGINE (`engine-pace.series` =
+  the live series + 0033, `95d9f59679df`) — EVERY park's copy to host memory goes in 256 MiB pieces and waits, bounded, while
+  MemAvailable is under the reserve (`GGML_SYCL_PARK_HOST_RESERVE`, 2 GiB unset; architecture's catch: 0032 counts the ARC for every
+  park). THE ENGINE GOES LIVE BEFORE 0032. THE RESERVE MUST NOT BE ABOVE `zfs_arc_sys_free`, or the wait waits for
+  nothing. Measured here: `pkg/model` 279 of 279, the engine's wait 12 of 12, the SYCL object compiles; not on a card.
+- **A PARK REFUSED FOR THE HOST'S FLOOR SAYS WHAT IT READ — STAGED, NOT BUILT (2026-11-26; parking-step-2.md §14):** a 412 in the
+  fade engine's gate reached no log, and could not say whether MemAvailable or the cgroup's room refused it. Staged 0031, the SERVER
+  after 0029 (tree `ab5de7ad…`): one reading — MemAvailable, each cgroup's limit, working set and room, the ZFS ARC where present —
+  the park decided on it as before, a refusal logged with every figure and its answer ending with them. The ARC is said, NOT
+  counted: that is for München's quiet-node reading and the next refusal's numbers.
+- **PAGING BOUNDED BY THE HOST'S FLOOR — STAGED (2026-11-29, after the 07:56Z global OOM; paging-bounded.md):** our 0021 makes
+  paging the default, so a model the card cannot hold spilled into host RAM unbounded; the keeper (#1019) watches at 60 s. Engine
+  0038 (`engine-bounded.series`, `f938ab6af776`): a buffer that would page past the keeper's floor is refused `no_room_on_device`,
+  answered 503 by LocalAI's 0027; server 0039 mirrors the one floor (`park_host_floor_bytes`) for every backend. Architecture's
+  three conditions met; measured on the B70 before it goes live. Not covered: torch and OpenVINO allocations.
+- **LIGHTNING Q4_0 AGAINST THE 35B, FOUR ARMS STAGED (2026-11-28; the operator: "Test Lightning Q4_0 against the 35B with
+  the prediction branch and all that jazz"; nemotron-embed.md):** no drafting, the MTP head, DFlash, DSpark; ggml-org's files
+  pinned to one Hub commit (the gallery's q4 entry names a file the repository lacks). München runs `chat_eval` on the
+  operator's five, at night. Then, the operator: "make them just available as chat models, I try them and I decide
+  how to proceed": installed, no bench.
+- **SERVER 0032 LIVE AGAIN since 2026-11-28 13:46Z** (München, the operator's "Now"; wrongly rolled back by a script at
+  11-27 21:51Z, the acceptance having passed, parking-step-2.md §15.1). Next: `zfs_arc_sys_free` 14 → 4 GiB on the operator's
+  word, R1 again, the 0036 card test.
+- **LIVE since 2026-11-27 14:45:24Z: engine `95d9f59679df` (`engine-pace.series`: the fade series + 0033), EVERY PARK PACED BY THE HOST.**
+  München: the byte check VEGA/1 against VEGA/2 identical (bge-m3, nemotron, qwen3-4b); five gates exact, fingerprints identical to
+  before (wikipedia worst 0.999939, pubmed query 0.999994, NeuRIS 1.000000); twenty unloads clean; step 5 as before (MADLAD T4 375/379,
+  the known FAIL; nemotron-1b rerank 20/20 equal; chat 9B 78.1 tok/s); the node paused 5,755 s. The 20 OOM lines step 5 counted were
+  München's own token-count container in its 8 GB memcg, no LocalAI or worker process. The rollback engine is `aea955022a8f`: it parks
+  and paces nothing, so ONCE THE SERVER'S 0032 IS LIVE A ROLLBACK TAKES 0032 OUT FIRST. Next: main's deploy, then 0032 with the
+  paced-park gate (bge-m3 with the reserve, and a `park: true` twin without it, under a 10 GiB allocation).
+- **Live 2026-11-26 23:32Z to 2026-11-27 14:45:24Z, and the engine a rollback puts back: engine `aea955022a8f` (`engine-fade.series`: the live park series + 0030), A CLIP'S LAST WORD IS KEPT.**
+  München: the byte check identical, five gates exact with every fingerprint unchanged, twenty unloads clean, step 5 as before; the
+  rollback engine is `ed93e3c1b2e2` (it parks, so a rollback keeps parking). ON THE CARD: three sentences through the web all end
+  in sound with NO FADE ON SPEECH (the cut one: the last 5 ms -36.5 dBFS). And (b): the model's OWN length ends inside the last word
+  in 2 of 3 (its raw audio ends in sound, the clip the same) — what still sounds cut is the model's, which no post-processing fixes.
+  The ZFS ARC: under a 10 GiB allocation MemAvailable fell 10.7 GiB while the ARC (16.4 GiB) held 24 s, then gave back 2.3 GiB — it
+  is not in MemAvailable and returns slowly, so the park's floor keeps not counting it (parking-step-2.md §14).
+- **A CLIP'S LAST WORD IS KEPT — STAGED (2026-11-26; omnivoice-on-our-backend.md §15):** the operator hears the last
+  word cut at full stops; München measured 30 of 40 clips fading speech, one losing a syllable. The speech port's fade-out (the
+  reference's, ported 1:1) took the last 100 ms whatever they held. Staged 0030: it lasts as long as the trailing silence the trim
+  kept, at most 100 ms, never under 5 ms; a clip with 100 ms of its own silence is the same bytes. MEASURED on a CPU build: the
+  patch's test 14 of 14; three sentences, each WAV the fixed post-processing of its raw audio sample for sample, the one ending in
+  speech faded over 5 ms instead of 100. Candidate `engine-fade.series` = the live series + 0030, `aea955022a8f`: its build and gates are
+  the operator's word. The kept clips are now keyed on the engine too (app/speech.py), so the swap serves no old clip. Open: (b)
+  whether the model's own length cuts words — the probe is the raw audio dumped with `MTMD_DEBUG_OMNIVOICE` on a copy.
+- **THE UPSTREAM DEFECTS SINCE B14 ARE WRITTEN OUT TO BE FILED (2026-11-26; the operator: "Write the defects for filing"):**
+  [upstream-reports/mudler-localai.md](upstream-reports/mudler-localai.md) — B21 (a stream that fails after its first chunk ends
+  as a complete answer), B24 (a settings write that never answers), B26 (`/backend/monitor` 500), B20 (a voice lease outliving its
+  process), B19 (`exit()` in the signal handler), B25 (a lost log line, a flaky spec), B22 (a repeated load answered by name
+  alone), B17 as a feature request — and B18 in `upstream-reports/ggml-llama-cpp-sycl.md` (llama.cpp's). Each read in v5.0.1's own
+  source, the trackers searched (README there), nothing of the project in an issue's text. NOTHING IS FILED: the operator files.
+- **Live 2026-11-25 15:18:30Z to 23:45:20Z, and the rollback engine until 2026-11-26 23:32Z: engine `619655e5833b`** (`engine-canary.series`: `792f050e318e`'s series + 0028; the operator:
+  "Deploy and engine swap"). München: byte check VEGA/1 against VEGA/2 all identical (bge-m3, nemotron, qwen3-4b); five gates passed,
+  each "exact, 3 fresh load(s)", every fingerprint identical to before — wikipedia (bge-m3) 109 s, gutenberg (qwen3-embedding-4b)
+  2,046 s, worst 0.999226, pubmed query (medcpt-query) 92 s, NeuRIS (nemotron) 530 s, worst 1.000000, 0 of 512 below 0.995, wikidata (nemotron) 534 s,
+  worst 1.000000 (both nemotron fingerprints sha256:9863c1d7…, as before); twenty
+  unloads of qwen3-embedding-4b through the wrapper, 20 × exit 0, none of a second or more. ONE swap carried the paging default
+  (0021), the language tag (0022), the stream fix (0025), its test switch (0026) and the canary fix (0028). `792f050e318e` and
+  `d658549772ca` were built and never gated. THE KEEPER'S RULE IS NOT A NODE-WIDE DEFAULT: the operator decided the same evening
+  that paging is QUERY MODE'S ONLY (above: "A"; main 13e3e4b, e4b04b7), so the node-wide `make_room = "page"` default this branch
+  had re-applied when the engine went live (5cb53eb) was not taken and is reverted on the branch. THE PASS ENDED 15:52:00Z, the node paused 5,573 s. ACCEPTANCE (München): MADLAD T4 379/379 identical to the rebuilt-engine
+  run of 11-22; the reranker's 20 lists equal to phase 0's, max |delta| 0.0, 2,447 ms a list (2,441); the 9B p128 ttft 0.114 s,
+  77.7 tok/s, p2048 0.612 s, 75.7 tok/s (phase 0: 0.121 / 77.5, 0.624 / 75.5); an OCR smoke answered; no xe or OOM line in the kernel
+  log. THE ROWS ON COPIES: **0028 holds** (a copy of bge-m3, two graphs refused at a context's creation: HTTP 500 "the context cannot
+  be created now", no context discarded, no canary failure counted, the same vector before and after — parking-step-2.md §6b);
+  **0025 holds** through LocalAI's SSE (155 chunks whole; 7 chunks, no `finish_reason`, an error object, `[DONE]`; 155 again — §6a);
+  **0022 holds** (Philippe, whose profile says `it-IT`; seed and steps in `params`): `en-GB` gives the bytes of `en`
+  (`ee74f805da39`, twice), no language those of `it` (`7cf56dcd126e`) — on `d531d5d804f1` `en-GB` gave the bytes of no language. A
+  first take compared nothing: its seed was at the top of the body, which LocalAI's speech route does not pass on. The voice ping at
+  the resume: five voices, each with its encoding under the new engine.
+- **A FALSE CANARY FAILURE ON THE LIVE ENGINE, AND THE ENGINE THAT ENDS IT: `619655e5833b` (2026-11-25):** 09:40:55Z, a worker's
+  start filling the card: one context of `vega-qwen3-embedding-4b` discarded as "context canary failed"; gutenberg's statements
+  set aside, forty minutes of re-gating. From the code and MEASURED on a CPU build with a stand-in device: a canary whose graph is
+  REFUSED FOR MEMORY was answered as a canary that failed, and at the load left the model served unchecked (localai-bugs.md B23;
+  the event itself is not proven to be this — the engine's lines were gone). The fix existed inside the parking patch only; it is
+  cut out as staged 0028, `engine-canary.series` = `792f050e318e` + it. Recommended: build it beside and swap IT when
+  EUR-Lex5.next is drained, in `792f050e318e`'s place ([parking-step-2.md](parking-step-2.md) §6b, with the words that tell a
+  refusal from a real mismatch in a backend's log). Not measured on a card.
+  **DECIDED (the operator, to München): "Build 619655e5833b now, swap it after the drain, if it still applies"** — built
+  beside, nothing live moves; `792f050e318e` will not be swapped.
+- **`792f050e318e` IS BUILT, NOT LIVE (München, 2026-11-25 09:58:24Z):** installed beside `d531d5d804f1`, which stays live. Its swap
+  and every gate wait for the operator's own yes to München, after EUR-Lex5.next is drained (repaired, indexing since 10:05Z).
+- **THE NEXT ENGINE TO BUILD IS `792f050e318e` (`engine-stream.series`, 2026-11-25):** the paging default (0021), the language tag (0022) and A STREAM THAT FAILS AFTER ITS FIRST CHUNK FAILS (0025; localai-bugs.md B21 — a chat answer cut short was delivered as complete, on every engine so far; measured on a CPU build: OK after 4 of 50 chunks before, INTERNAL after 3 of 50 after), with the test switch that lets a card show it (0026). The operator has not yet said which candidate is built; this one stands in the two before it. parking-step-2.md §6a.
+- **PARKING, STEP 2 — THE ENGINE PART IS STAGED (2026-11-25):** `engine-park.series` → `ed93e3c1b2e2`, staged 0023, its second cut accepted by the architecture session after an independent reading of the first found real defects (a failed return answered as "no room", a refused request re-parking, "already loaded" by name only — §6, finding by finding). MEASURED on CPU builds with a stand-in device only: 49/49 over gRPC, 56/56 and 19/19 over llama.cpp's server. NOT measured: anything on a card; no device has been SEEN to refuse a commit. The readiness poll (staged 0024, server) is accepted and goes on the node with the server part.
+- **"DO PARKING." (the operator, 2026-11-25 evening) — THE TWO HALVES MET ON A REAL SERVER, AND THE PASS IS WRITTEN:** LocalAI's
+  real server (staged 0024 + 0027 + 0029) drove a real llama.cpp backend built from the park engine's source on a CPU stand-in
+  device, through HTTP alone (`tools/measure/park_http.py`, new: München has no gRPC reach to a backend). 20 of 20 park-and-return
+  cycles the same bytes by a request, 20 of 20 by `/backend/load`; a refused return 503 `no_room_on_device` with `Retry-After`,
+  still parked, then served; a failed return paid as a fresh load, not an error; a parked model shut down and loaded afresh;
+  LocalAI's own limit of loaded models parking instead of stopping. IT FOUND WHAT NO SPEC HAD: a park landing BETWEEN two backend
+  calls of one HTTP request (46 times in one request of 2,048 sentences) — fixed in 0027: a model used under a second ago is busy
+  (13,812 of 13,812 refused 409 on the re-run); and LocalAI'S OWN defect B24 — a settings write that never answers under a
+  watchdog made for the limit of loaded models alone — fixed as staged 0029; the node is NOT in that combination (busy check on,
+  no limit). `ed93e3c1b2e2` was built on the node at 21:28:13Z. The pass, its order and its exact lines:
+  [parking-step-2.md](parking-step-2.md) §8. NOT measured: anything of parking on a card; parkable buffers under the paging
+  default have never run together.
+- **THE EXPERTS' RECORD IS ON BY DEFAULT (the operator, 21:27Z: "Which experts of the 35B stay on the card: switch it on by
+  default")** — one env line in every MoE model's file, here and on the node; no engine change, no gate. THE LINE ALONE CHANGES
+  NOTHING for the 35B as it runs, whole on the card at 98.8 tok/s: the mechanism that chooses experts exists only with the experts
+  in host memory and a cache on the card, which measured 57–70 tok/s. That move is put to him with its pros and cons and a row
+  that would decide it (E); it is not made ([moe-expert-record.md](moe-expert-record.md)). **ROW E, MEASURED (München, 21:30–21:38Z,
+  query mode, the card over its line): the whole 35B wins on every figure** — 98–101 tok/s against 71–81 with the experts in host
+  memory, a short prompt started 2.4–2.9 times sooner — and ITS FIRST ANSWER AFTER 3.9 GiB OF IT HAD BEEN PUSHED OUT BY THE DRIVER
+  IS ITS SECOND to the hundredth of a second: paging costs the 35B nothing measurable. The record did not show even in its best
+  case (0.761 s against 0.805 s, one load each). The 35B stays whole.
+- **PARKING, STEP 2 — THE SERVER PART IS STAGED (2026-11-25, its third cut ACCEPTED):** `staged/0027-model-park.patch`. The architecture
+  session accepted the first cut with two changes (a return that FAILS stops the process, the request goes on to an ordinary load;
+  `/backend/park` tries the lifecycle lock, 409 at once). An independent reading then found sixteen things, fourteen real: a returning
+  model was not counted by the limits until its `LoadModel` answered, a park whose caller left kept the old record, `/backend/load`
+  answered a refusal 500, an idle timeout parked, the host read ignored a container's memory limit, the park route's 404 was that of a
+  server without the route. All fixed in this cut ([parking-step-2.md](parking-step-2.md) §7, finding by finding). Measured against
+  scripted backends and a real watchdog only; a real backend and a card need the park engine. LocalAI's two Postgres suites must be
+  green on the node's server tree before that build is used (the architecture session's condition; München's).
+- **THE SPEECH PORT'S LANGUAGE TAGS (2026-11-25):** staged 0022, `engine-lang.series` → `aa88ab5c356a`: `it-IT` is `it`, where it was read as no language (omnivoice-on-our-backend.md §14). The operator decides whether it is gated in `d658549772ca`'s place.
 - **THE OPERATOR'S DECISIONS OF 2026-11-25** ("I accept your recommendations for all the decisions above", to the table put to him): (1) the paging-default engine `d658549772ca` (staged 0021; building, his "yes to the build now") is SWAPPED IN after EUR-Lex5.next is repaired and drained — every gate again; the keeper's own default (956d9a7, reverted on the branch tip by c2dc747 so that the branch is always safe to merge) comes back as one commit once that engine is live; the host's floor and the 30-minute soak stay conditions after it. (2) Philippe: the original 27.75 s clip, his number of steps to come (20–32, not 16). (3) the experts' record ON, the whole cache, ONCE THE LOAD AHEAD IS LIVE for the chat model. (4) PARKING STEP 2 IS BUILT, designed with the architecture session first ([parking-step-2.md](parking-step-2.md)). Also his: a voice is pinged — one short synthesis in it — only when it has no encoding the engine can read (a new profile, or another engine build), to take that encoding off a reader's first sentence; the architecture session's to build.
 - **ITS ROWS ON THE CARD PASSED (München, 2026-11-25 06:25Z).** The refusal: with the test switch, two requests answered HTTP 500 "Compute error." by ONE process, the third and fourth served with the control's scores — a refused pool commit now fails its request and nothing else; page mode's step 0 is met ([room-on-the-card.md](room-on-the-card.md) §4). The port: 0 lines "rows kept" over every log, one digest four ways for a seeded sentence, and after a test profile's delete nothing of it on disk, under `.leases` or in the engine ([omnivoice-on-our-backend.md](omnivoice-on-our-backend.md) §13). The load ahead's no-voice warm pays the pipeline's first use: nothing to build. A count over the node's 101 GGUF files: no live model has a tensor above 2 GiB, one installed candidate does.
-- **LIVE since 2026-11-25 05:52:18Z: engine `d531d5d804f1`** (`engine-refusal.series`: `b190673dbdbf` + 0018, the pool's refusal reaching the graph, + 0020, the port keeping nothing of a saved voice between requests). München: byte check identical, five gates exact with every fingerprint identical, twenty unloads at exit 0. LocalAI's SERVER swapped first, with 0019 (v5.0.1-3-g3ee38c799): the seven run ids unchanged; its first start removed the stale voice-lease directories, the October link among them. Its own rows — the refusal's two errors from one process, the port's "read from its kept encoding" — in the same pause. Mirrors of every live engine's tree on the operator's word: github.com/sourstar/LocalAI and /llama.cpp, `louise/engine-<name>`; the patch files here stay the source. Philippe's voice: the ORIGINAL 27.75 s clip (the operator), the steps a node setting.
+- **Live 2026-11-25 05:52:18Z to 15:18:30Z: engine `d531d5d804f1`** (the rollback engine until 23:45:20Z; `engine-refusal.series`: `b190673dbdbf` + 0018, the pool's refusal reaching the graph, + 0020, the port keeping nothing of a saved voice between requests). München: byte check identical, five gates exact with every fingerprint identical, twenty unloads at exit 0. LocalAI's SERVER swapped first, with 0019 (v5.0.1-3-g3ee38c799): the seven run ids unchanged; its first start removed the stale voice-lease directories, the October link among them. Its own rows — the refusal's two errors from one process, the port's "read from its kept encoding" — in the same pause. Mirrors of every live engine's tree on the operator's word: github.com/sourstar/LocalAI and /llama.cpp, `louise/engine-<name>`; the patch files here stay the source. Philippe's voice: the ORIGINAL 27.75 s clip (the operator), the steps a node setting.
 - **THE CARD ROWS OF `b190673dbdbf` (München, 2026-11-25 00:55–01:40Z), and what they led to.** **Parking** ([parking-prototype.md](parking-prototype.md) §4a): the same bytes at every cycle, a parked bge-m3 back in 15.5 ms (the design derived 0.3–0.9 s), 575 MiB given back — step 2 recommended, the operator's choice. **The experts' record** ([moe-expert-record.md](moe-expert-record.md) §7): right (the same text seven ways, 47 % fewer MiB uploaded under the tokens) and worth about 0.1 s, because an upload costs 8,186 MiB in 173 ms on this card — off until chosen. **The port** ([omnivoice-on-our-backend.md](omnivoice-on-our-backend.md) §13): 2.24 s a sentence with Philippe's 11 s clip, 2.70 s with his ORIGINAL 27.75 s clip (my estimate of 5–8 s was wrong), 3.60 / 8.65 s on today's backend; the kept encoding read in 0.01 s — his ear chooses the clip. **THREE DEFECTS, each fixed before anything else:** (1) the pool's refusal KILLS the process — staged 0013, live since 11-24, never did what it says (the op's own error macro takes the exception); staged 0018, checked against the backend's real macros and a CPU stand-in above it; PAGE MODE WAITS FOR ITS ROW. (2) LocalAI leaves a killed process's voice leases for ever, so a deleted profile's recording can stay on disk (B20); staged 0019, a patch of LocalAI's SERVER. (3) our own port kept the last clip's SAMPLES in the backend's memory between requests; staged 0020. **Candidate engine `d531d5d804f1`** (`engine-refusal.series`: the live engine + 0018 + 0020), not built yet; THE PORT BECOMES THE LIVE VOICE ONLY ON IT (the architecture session), with the server rebuilt for 0019 in the same pass.
-- **Live 2026-11-25 00:55:18Z to 05:52:18Z, and the engine a rollback puts back: engine `b190673dbdbf`** (München: byte check identical, the five llama.cpp gates exact with every fingerprint identical to `9ea95e93a83c`'s, twenty unloads at exit 0, none slow; every new switch unset). Its rows — the experts' record, parking, the pool's refusal, the port — are measured on copies in the same pause. **The next live engine, ONE candidate build** (`deploy/localai/patches/staged/engine-next.series`; operator, relayed by München: "I want it, and it is inside my \"everything\""; agreed with the architecture session: a build costs every run its gate, so one for everything due). The live series, then: the OmniVoice port and LocalAI's speech call (0009, 0010), the three fixes live since tonight (0012–0014), parking and its test switch (0015, 0016, off), the MoE record (0017, off). No prototype engine of its own is built.
+- **Live 2026-11-25 00:55:18Z to 05:52:18Z: engine `b190673dbdbf`** (the rollback engine until 15:18:30Z; München: byte check identical, the five llama.cpp gates exact with every fingerprint identical to `9ea95e93a83c`'s, twenty unloads at exit 0, none slow; every new switch unset). Its rows — the experts' record, parking, the pool's refusal, the port — are measured on copies in the same pause. **The next live engine, ONE candidate build** (`deploy/localai/patches/staged/engine-next.series`; operator, relayed by München: "I want it, and it is inside my \"everything\""; agreed with the architecture session: a build costs every run its gate, so one for everything due). The live series, then: the OmniVoice port and LocalAI's speech call (0009, 0010), the three fixes live since tonight (0012–0014), parking and its test switch (0015, 0016, off), the MoE record (0017, off). No prototype engine of its own is built.
 - **The first sentence in a voice: the clip's encoding is kept WITH THE PROFILE** ([omnivoice-on-our-backend.md](omnivoice-on-our-backend.md) §13; operator: "Why first sentence takes more time, didn't we optimize it?"). One file beside the profile's own clip, found by the lease's inode, gone with LocalAI's delete; the rows and the clip's SHA-256, never the samples. CPU: a new process reads it in 0.01 s where it encoded in 2 s, the audio the same bytes. The longer clip of Philippe is NOT made free by it: the reference is computed again at each of the 32 steps (the model reads in both directions) — 2–3.5× a sentence; the choices are in the note, the rows München's.
 - **The MoE cache filled from a record of the experts used — BUILT, THE FILL NOT YET RUN** ([moe-expert-record.md](moe-expert-record.md); operator: "the MoE preloading in VRAM based on the recent experts used"). The engine's cache forgot everything with its context; the record keeps the uses per layer and expert across contexts and loads, fills a new cache inside the load and seeds its eviction. Its own logic is tested (35 checks) and its choices replayed against the engine's own cache class without a device (`tools/measure/moe_record_replay.py`). **The node's four traced answers of the 35B, replayed (2026-11-24): the fill removes 40–53 % of the uploads under the first 64 tokens, the other-language answer included (a wrong record does not cost here) — but a whole fill uploads the whole 8.2 GiB cache inside every load to remove 3.0–4.1 GiB, so `LLAMA_MOE_RECORD_FILL` (the share filled, best-ranked first) was added before the candidate's gates were spent: engine `b190673dbdbf`, replacing `5f926f4efa04`, built and never gated.** The fill itself needs a card beside the host and is München's to measure, with the token ids equal, whole, at a half and at a quarter.
 - **The worker held for 21 minutes by one document, and what was built against it.** 15:50–16:11Z: a pool
