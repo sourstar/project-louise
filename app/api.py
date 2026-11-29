@@ -305,15 +305,57 @@ def _safe_vectors():
     except Exception:
         return 0
 
+#: /api/stats's languages, by manifest path: (when, rows). München's py-spy,
+#: 2026-11-29: the GROUP BY over every document was ~6.5 s of the route's
+#: 8.1 s (22.8 s under load), on every request. Served from here, refreshed
+#: behind once older than this; counted inline only the first time
+_STATS_LANGS_TTL_S = 300.0
+_stats_langs: dict[str, tuple[float, list]] = {}
+_stats_langs_running: set[str] = set()
+_stats_langs_lock = threading.Lock()
+_LANGS_SQL = """
+        SELECT COALESCE(lang,'?') lang, COUNT(*) books,
+          SUM(fts_done) fts_done, SUM(embed_done=1) embed_done,
+          SUM(tokens) tokens
+        FROM documents WHERE in_scope=1 GROUP BY lang ORDER BY books DESC LIMIT 30"""
+
+
+def _langs_of(collection) -> list:
+    key = str(collection.manifest_path)
+
+    def count() -> list:
+        con = db.connect(collection)
+        try:
+            rows = [dict(r) for r in con.execute(_LANGS_SQL)]
+        finally:
+            con.close()
+        _stats_langs[key] = (time.time(), rows)
+        return rows
+    hit = _stats_langs.get(key)
+    if hit is None:
+        return count()
+    if time.time() - hit[0] >= _STATS_LANGS_TTL_S:
+        with _stats_langs_lock:
+            run = key not in _stats_langs_running
+            _stats_langs_running.add(key)
+        if run:
+            def behind() -> None:
+                try:
+                    count()
+                except Exception:   # noqa: BLE001 — the last figures stay; the next request tries again
+                    pass
+                finally:
+                    with _stats_langs_lock:
+                        _stats_langs_running.discard(key)
+            threading.Thread(target=behind, name=f"stats-langs:{collection.name}", daemon=True).start()
+    return hit[1]
+
+
 @app.get("/api/stats")
 def stats():
     con = _con()
     collection = _collection()
-    langs = [dict(r) for r in con.execute("""
-        SELECT COALESCE(lang,'?') lang, COUNT(*) books,
-          SUM(fts_done) fts_done, SUM(embed_done=1) embed_done,
-          SUM(tokens) tokens
-        FROM documents WHERE in_scope=1 GROUP BY lang ORDER BY books DESC LIMIT 30""")]
+    langs = _langs_of(collection)
     log = _log_con()                    # the query log is the node's (state/node.sqlite)
     usage = log.execute("""
         SELECT COUNT(*) queries, AVG(total_ms) avg_ms,
