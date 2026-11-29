@@ -55,14 +55,57 @@ def test_the_run_held_is_the_newest_landed_descendant(tmp_path):
     assert origin_run.current_run(root, "c", _codex(commits[-1])) == third
 
 
-def test_a_landed_run_off_the_history_is_refused(tmp_path, monkeypatch):
+def _mark(root, sha, newest=False):
+    m = root / "c" / "origin" / tree.mark_path(sha)
+    m.write_text('{"commit":"%s","ref":"master","tags":{},"lfs_missing":[]}' % sha)
+    if newest:
+        os.utime(m, ns=(2**62, 2**62))
+    return m
+
+
+def _branch_from(work, parent: str, name: str, files: dict, when: int) -> str:
+    """A commit whose parent is `parent`, on its own branch `name`."""
+    from dulwich.repo import Repo
+    r = Repo(str(work))
+    r.refs[b"HEAD"] = parent.encode()
+    sha = _commit(work, files, f"{name}\n", when)
+    r.refs[f"refs/heads/{name}".encode()] = sha.encode()
+    return sha
+
+
+def test_an_ancestors_run_file_with_the_newest_time_does_not_move_the_run_back(tmp_path):
+    """Review of #1064: a copy that keeps no times may give an ANCESTOR's
+    run file the newest mtime; the tip is still the one returned."""
     root, commits = _layout(tmp_path)
-    # the snapshot's run is the second commit; the newest landed is the first
-    # (an older commit: not a descendant), as after a force-push
-    mark = root / "c" / "origin" / tree.mark_path(commits[0])
-    mark.write_text('{"commit":"%s","ref":"master","tags":{},"lfs_missing":[]}' % commits[0])
-    os.utime(mark, ns=(2**62, 2**62))
-    with pytest.raises(CodexError, match="does not descend"):
+    third = _commit(tmp_path / "origin", {"NEWS.md": "# News\n"}, "News\n", 1_700_172_800)
+    _land(tmp_path, root, third)
+    _mark(root, commits[0], newest=True)                      # an ancestor, the newest time
+    assert origin_run.current_run(root, "c", _codex(commits[-1])) == third
+
+
+def test_a_rewritten_branch_is_refused(tmp_path):
+    root, commits = _layout(tmp_path)
+    # a sibling of the base: its parent is the base's parent (a force-push)
+    sib = _branch_from(tmp_path / "origin", commits[0], "rewrite", {"X.md": "x\n"}, 1_700_172_800)
+    _land(tmp_path, root, sib)
+    with pytest.raises(CodexError, match="rewritten"):
+        origin_run.current_run(root, "c", _codex(commits[-1]))
+
+
+def test_two_descendants_on_separate_lines_are_refused(tmp_path):
+    root, commits = _layout(tmp_path)
+    a = _branch_from(tmp_path / "origin", commits[-1], "a", {"A.md": "a\n"}, 1_700_172_800)
+    b = _branch_from(tmp_path / "origin", commits[-1], "b", {"B.md": "b\n"}, 1_700_172_900)
+    _land(tmp_path, root, a)
+    _land(tmp_path, root, b)
+    with pytest.raises(CodexError, match="separate lines"):
+        origin_run.current_run(root, "c", _codex(commits[-1]))
+
+
+def test_a_run_whose_objects_are_missing_is_a_damaged_fetch(tmp_path):
+    root, commits = _layout(tmp_path)
+    _mark(root, "d" * 40)
+    with pytest.raises(CodexError, match="incomplete or damaged fetch"):
         origin_run.current_run(root, "c", _codex(commits[-1]))
 
 

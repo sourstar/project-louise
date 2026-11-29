@@ -675,7 +675,14 @@ _GIT_RUNS: dict[tuple, str | None] = {}
 
 
 def git_current_run(root, name: str, codex, *, corpus: Path | None = None) -> str | None:
-    """The commit `name` holds now (the block above)."""
+    """The commit `name` holds now (the block above): among the runs landed
+    in the corpus, the TIP by git's ancestry — the one whose history holds
+    the base (the newest snapshot's run, else the Codex's first) and every
+    other landed run that descends from it. File times are no order (a copy
+    that keeps none resets them all; review of #1064). Refused, in plain
+    words, where the ancestry gives no single tip: a landed run off the
+    base's history (a rewrite), two descendants on separate lines, or a
+    run whose objects the corpus lacks (an incomplete or damaged fetch)."""
     base = git_codex_run(codex)
     if base is None:
         return None
@@ -683,29 +690,55 @@ def git_current_run(root, name: str, codex, *, corpus: Path | None = None) -> st
     if newest is not None:
         base = snapshot_run(newest) or base
     corpus = Path(corpus) if corpus is not None else Path(root) / name / "origin"
-    marks = sorted(((m.stat().st_mtime_ns, m.stem) for m in (corpus / "runs").glob("*.json")
-                    if GIT_RUN_RE.match(m.stem)), reverse=True) if (corpus / "runs").is_dir() else []
-    if not marks:
+    runs_dir = corpus / "runs"
+    landed = sorted({m.stem for m in runs_dir.glob("*.json") if GIT_RUN_RE.match(m.stem)}) \
+        if runs_dir.is_dir() else []
+    if not landed:
         return base
-    key = (str(corpus), base, tuple(marks))
+    key = (str(corpus), base, tuple((r, (runs_dir / f"{r}.json").stat().st_mtime_ns) for r in landed))
     with _lock:
         if key in _GIT_RUNS:
             return _GIT_RUNS[key]
     from app.plugins.git import tree
+
+    from dulwich.errors import MissingCommitError
+
+    from .codex import CodexError
+    missing = (KeyError, MissingCommitError)
     repo = tree.open_repo(corpus)
-    newest_run = marks[0][1]
-    if newest_run != base:
+    histories: dict[str, set[str]] = {}
+    for run in landed:
         try:
-            reaches = base in set(tree.history(repo, newest_run))
-        except KeyError:
-            reaches = False
-        if not reaches:
-            from .codex import CodexError
+            histories[run] = set(tree.history(repo, run))
+        except missing:
             raise CodexError(
-                f"{name}: the newest run landed, commit {newest_run[:12]}, does not descend from "
-                f"{base[:12]}, the run its records were last built from — the branch was rewritten "
-                f"(a force-push). A rewritten history is not a later run of the same collection "
-                f"(09 §9.17); nothing is built from it until the operator decides")
+                f"{name}: the landed run {run[:12]} names objects the corpus does not hold — an "
+                f"incomplete or damaged fetch, not a later run; nothing is built from it until it is "
+                f"fetched again") from None
+    try:
+        base_history = histories[base] if base in histories else set(tree.history(repo, base))
+    except missing:
+        raise CodexError(f"{name}: the run its records were built from, {base[:12]}, is not held in the "
+                         f"corpus") from None
+    descendants = [r for r in landed if base in histories[r]]
+    if not descendants:
+        descendants = [base]                 # only earlier runs landed: the base is the latest
+    off = [r for r in landed if r not in descendants and r not in base_history]
+    if off:
+        raise CodexError(
+            f"{name}: the landed run {off[0][:12]} is neither before nor after {base[:12]}, the run its "
+            f"records were last built from — the branch was rewritten (a force-push). A rewritten "
+            f"history is not a later run of the same collection (09 §9.17); nothing is built from it "
+            f"until the operator decides")
+    histories.setdefault(base, base_history)
+    tips = [r for r in descendants if all(d in histories[r] for d in descendants)]
+    if len(tips) != 1:
+        lines = [r[:12] for r in descendants if not any(r in histories[o] for o in descendants if o != r)]
+        raise CodexError(
+            f"{name}: the landed runs {', '.join(lines)} descend from {base[:12]} on separate lines, "
+            f"neither holding the other — no one run is the latest; nothing is built until the "
+            f"operator decides which line the collection follows")
+    tip = tips[0]
     with _lock:
-        _GIT_RUNS[key] = newest_run
-    return newest_run
+        _GIT_RUNS[key] = tip
+    return tip
