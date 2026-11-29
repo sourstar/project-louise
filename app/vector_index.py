@@ -459,6 +459,28 @@ def _table(collection):
     return conn.open_table(embeddings.TABLE)
 
 
+def drop_every_index(table_dir: Path) -> list[str] | None:
+    """Every index of the vector table in `table_dir` dropped, and the
+    versions that held them removed: the names dropped, or None where the
+    directory holds no table. For BOXING a collection (app/shelf.py
+    `prune`, docs/notes/collection-states.md): an OFFLINE pass under the
+    node-wide worker lock, so no reader holds an old version and
+    `cleanup_old_versions(older_than=0)` is safe. Lance's own calls
+    (`drop_index`, `cleanup_old_versions`); the worker builds what a table
+    lacks once it is online (`ensure`)."""
+    import lancedb
+    conn = lancedb.connect(str(table_dir))
+    if embeddings.TABLE not in conn.table_names():
+        return None
+    tbl = conn.open_table(embeddings.TABLE)
+    names = [ix.name for ix in tbl.list_indices()]
+    for n in names:
+        tbl.drop_index(n)
+    if names:
+        tbl.cleanup_old_versions(older_than=timedelta(0), delete_unverified=True)
+    return names
+
+
 def _dataset(tbl):
     """The Lance dataset behind a lancedb table, or None where the Lance
     package is absent.

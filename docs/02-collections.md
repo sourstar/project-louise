@@ -455,6 +455,11 @@ returns an article, so "is this article faithful to its origin?" must
 have an answer about that article — not about the sixteen megabytes it
 happened to be shipped in. One record, one `origin_hash`, one thing to
 check, whatever shape the origin ships.
+A `git` collection (06 §6.8, *amended 2026-11-29*) is a case where
+records share a hash: a Python file gives a record per symbol, and the
+unit the parser consumed — and a verifier re-reads — is the file, so
+every record of it carries the file's `origin_hash` and locates itself
+within it by qualified name (09 §9.5).
 
 Every record carries `origin`, the locator of its own bytes — a URL, or
 a path relative to the origin base followed by the member the plugin

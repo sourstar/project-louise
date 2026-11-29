@@ -111,3 +111,67 @@ def test_api_stats_languages_are_counted_once_and_refreshed_behind(monkeypatch, 
     assert api._langs_of(c)[0]["books"] == 3
     assert api._langs_of(c)[0]["books"] == 3
     assert len(calls) == 1, "counted once within the TTL"
+
+
+def test_the_pages_counts_are_counted_once_at_the_start(monkeypatch, tmp_path):
+    """München, 2026-11-29 (9201abe): /admin/library 21.9 s and /api/stats
+    32.6 s on the first view after the start, 3.0 s and 0.5 s after — the
+    first view paid every collection's count. The web counts them once in
+    the background when it starts, with the pages' own functions."""
+    calls = []
+    monkeypatch.setattr(web, "_document_counts", lambda c: calls.append(("counts", c.name)) or ({}, 0.0))
+    monkeypatch.setattr(web, "_fetch_ledger", lambda c, s: calls.append(("fetch", c.name)) or {})
+    monkeypatch.setitem(web.ACQUIRE_REGISTRY, "plugin-x", SimpleNamespace(source_id="s"))
+
+    def langs(c):
+        calls.append(("langs", c.name))
+        if c.name == "broken":
+            raise RuntimeError("a manifest that does not read")
+        return []
+    cols = [SimpleNamespace(name="a", plugin="plugin-x", acquire_enabled=True, manifest_path=tmp_path / "a"),
+            SimpleNamespace(name="broken", plugin="other", acquire_enabled=False, manifest_path=tmp_path / "b"),
+            SimpleNamespace(name="c", plugin="other", acquire_enabled=False, manifest_path=tmp_path / "c")]
+    done = web.prewarm_counts(cols, langs=langs)
+    assert done == {"a": ["counts", "fetch", "langs"], "broken": ["counts"], "c": ["counts", "langs"]}
+    assert ("counts", "c") in calls, "one collection that fails stops none of the others"
+
+
+def test_a_cold_language_count_waits_for_the_one_running(monkeypatch, tmp_path):
+    from app import api
+    monkeypatch.setattr(api, "_stats_langs", {})
+    started, release, counted = threading.Event(), threading.Event(), []
+
+    class Con:
+        def execute(self, sql):
+            counted.append(1)
+            started.set()
+            release.wait(5)
+            return [{"lang": "it", "books": 1, "fts_done": 1, "embed_done": 1, "tokens": 1}]
+
+        def close(self):
+            pass
+    monkeypatch.setattr(api.db, "connect", lambda c: Con())
+    c = SimpleNamespace(name="x", manifest_path=tmp_path / "m.sqlite")
+    first = threading.Thread(target=api._langs_of, args=(c,))
+    first.start()
+    started.wait(5)
+    second: list = []
+    t2 = threading.Thread(target=lambda: second.append(api._langs_of(c)))
+    t2.start()
+    time.sleep(0.1)
+    release.set()
+    first.join(5)
+    t2.join(5)
+    assert counted == [1], "the second request read the first count, never a second GROUP BY"
+    assert second and second[0][0]["lang"] == "it"
+
+
+def test_the_start_s_prewarm_follows_the_warmup_switch(monkeypatch):
+    monkeypatch.setenv("LOUISE_WARMUP", "0")
+    assert web.start_prewarm() is None, "the test suite's setting: nothing counts behind a test"
+    ran = []
+    monkeypatch.setenv("LOUISE_WARMUP", "1")
+    monkeypatch.setattr(web, "prewarm_counts", lambda collections=None, langs=None: ran.append(1))
+    th = web.start_prewarm()
+    th.join(5)
+    assert ran == [1]
