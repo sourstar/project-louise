@@ -1371,6 +1371,11 @@ measured (published figures disagree).
   after 0029 (tree `ab5de7ad…`): one reading — MemAvailable, each cgroup's limit, working set and room, the ZFS ARC where present —
   the park decided on it as before, a refusal logged with every figure and its answer ending with them. The ARC is said, NOT
   counted: that is for München's quiet-node reading and the next refusal's numbers.
+- **PAGING BOUNDED BY THE HOST'S FLOOR — STAGED (2026-11-29, after the 07:56Z global OOM; paging-bounded.md):** our 0021 makes
+  paging the default, so a model the card cannot hold spilled into host RAM unbounded; the keeper (#1019) watches at 60 s. Engine
+  0038 (`engine-bounded.series`, `f938ab6af776`): a buffer that would page past the keeper's floor is refused `no_room_on_device`,
+  answered 503 by LocalAI's 0027; server 0039 mirrors the one floor (`park_host_floor_bytes`) for every backend. Architecture's
+  three conditions met; measured on the B70 before it goes live. Not covered: torch and OpenVINO allocations.
 - **LIGHTNING Q4_0 AGAINST THE 35B, FOUR ARMS STAGED (2026-11-28; the operator: "Test Lightning Q4_0 against the 35B with
   the prediction branch and all that jazz"; nemotron-embed.md):** no drafting, the MTP head, DFlash, DSpark; ggml-org's files
   pinned to one Hub commit (the gallery's q4 entry names a file the repository lacks). München runs `chat_eval` on the

@@ -1,0 +1,365 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 29 Nov 2026 08:44:14 +0000
+Subject: [PATCH] fix(llama-cpp): paging bounded by the host's floor, and a
+ load refused for room answers no_room_on_device
+
+Carried as a llama.cpp patch beside the others
+(patches/0029-sycl-paging-bounded-by-the-host.patch), after 0028.
+
+A node, 2026-11-29 07:56Z: the kernel's global OOM killer, the B70
+spilling into host RAM while chat models were swapped. With paging the
+default (0020), a model the card cannot hold is not refused: the driver
+moves memory to host RAM, unbounded. On SYCL a buffer that would page
+now goes ahead only while the host keeps its floor, the keeper's one
+number, read from the file GGML_SYCL_HOST_FLOOR_FILE names (LocalAI's
+server mirrors its park_host_floor_bytes there). Otherwise the
+allocation is refused with a reason that begins "no_room_on_device: ".
+
+LoadModel answers a load refused that way as a request's refusal of the
+moment: RESOURCE_EXHAUSTED and "no_room_on_device: <why>", so LocalAI
+says 503 with Retry-After and does not lock the model out as a failed
+load. Any other failed load is the INTERNAL it was.
+
+Checked: the inner patch's standalone test (14 cases) and common.cpp
+under icpx; park_reply_test.cpp (4 cases more); the gRPC server built
+against the rebased llama.cpp. Not run on a card.
+
+Assisted-by: Claude Code
+---
+ backend/cpp/llama-cpp/grpc-server.cpp         |  11 +
+ backend/cpp/llama-cpp/park_reply.h            |  17 ++
+ backend/cpp/llama-cpp/park_reply_test.cpp     |  16 ++
+ ...0029-sycl-paging-bounded-by-the-host.patch | 243 ++++++++++++++++++
+ 4 files changed, 287 insertions(+)
+ create mode 100644 backend/cpp/llama-cpp/patches/0029-sycl-paging-bounded-by-the-host.patch
+
+diff --git a/backend/cpp/llama-cpp/grpc-server.cpp b/backend/cpp/llama-cpp/grpc-server.cpp
+index bc5ed45..395573f 100644
+--- a/backend/cpp/llama-cpp/grpc-server.cpp
++++ b/backend/cpp/llama-cpp/grpc-server.cpp
+@@ -3021,6 +3021,17 @@ public:
+             
+             result->set_message(error_msg);
+             result->set_success(false);
++            // REFUSED FOR ROOM (the engine's paging bounded by the host): a refusal of the moment, answered as a
++            // request's is - RESOURCE_EXHAUSTED and "no_room_on_device: <why>" - so LocalAI says 503 with
++            // Retry-After and does not lock the model out as a failed load
++            std::string no_room;
++            {
++                std::lock_guard<std::mutex> lock(error_capture_data.error_mutex);
++                no_room = llama_grpc::no_room_reason_of_load(error_capture_data.captured_error);
++            }
++            if (!no_room.empty()) {
++                return grpc::Status(grpc::StatusCode::RESOURCE_EXHAUSTED, llama_grpc::no_room_message(no_room));
++            }
+             return grpc::Status(grpc::StatusCode::INTERNAL, error_msg);
+         }
+ 
+diff --git a/backend/cpp/llama-cpp/park_reply.h b/backend/cpp/llama-cpp/park_reply.h
+index 99fb6b6..895bd76 100644
+--- a/backend/cpp/llama-cpp/park_reply.h
++++ b/backend/cpp/llama-cpp/park_reply.h
+@@ -75,6 +75,23 @@ inline bool is_no_room_message(const std::string & message) {
+     return message.compare(0, head.size(), head) == 0;
+ }
+ 
++// A LOAD the engine refused for room: the backend's error lines, as LoadModel
++// captured them ("; " between lines), hold one whose reason begins
++// "no_room_on_device: " (ggml-sycl's paging bounded by the host, page-guard.hpp:
++// the part of a buffer that would page past the host's reserve). That reason,
++// up to the end of its line, or "" where no line says so - a load that failed
++// for anything else stays the fault it was.
++inline std::string no_room_reason_of_load(const std::string & captured) {
++    const std::string head = std::string(ERROR_TYPE_NO_ROOM) + ": ";
++    const std::string::size_type at = captured.find(head);
++    if (at == std::string::npos) {
++        return "";
++    }
++    const std::string::size_type from = at + head.size();
++    const std::string::size_type end = captured.find("; ", from);
++    return captured.substr(from, end == std::string::npos ? std::string::npos : end - from);
++}
++
+ // LoadModel for the model the process holds, under OTHER options than the
+ // ones it was loaded with. It names the fields that differ and never their
+ // values: load options can carry credentials.
+diff --git a/backend/cpp/llama-cpp/park_reply_test.cpp b/backend/cpp/llama-cpp/park_reply_test.cpp
+index 8f37b0d..37d927f 100644
+--- a/backend/cpp/llama-cpp/park_reply_test.cpp
++++ b/backend/cpp/llama-cpp/park_reply_test.cpp
+@@ -60,6 +60,22 @@ int main() {
+           !llama_grpc::is_no_room_message("it said no_room_on_device: somewhere inside"),
+           "a busy stream, an empty message, the words elsewhere in a message: not the refusal");
+ 
++    // a load refused for room: the engine's line found among the load's captured errors, its reason alone
++    const std::string sycl_line = "ggml_sycl_free_mem_enough: SYCL0: no_room_on_device: 19456 MiB of a 20480 MiB buffer "
++                                  "would page to the host, which has 9216 MiB available and keeps 2048 MiB";
++    check(llama_grpc::no_room_reason_of_load(sycl_line) ==
++              "19456 MiB of a 20480 MiB buffer would page to the host, which has 9216 MiB available and keeps 2048 MiB",
++          "a load refused for room: the engine's reason, from its line");
++    check(llama_grpc::no_room_reason_of_load("llama_model_load: error loading model: x; " + sycl_line +
++                                             "; alloc_tensor_range: failed to allocate SYCL0 buffer") ==
++              "19456 MiB of a 20480 MiB buffer would page to the host, which has 9216 MiB available and keeps 2048 MiB",
++          "among other captured lines: that reason alone, up to the end of its line");
++    check(llama_grpc::no_room_reason_of_load("llama_model_load: error loading model: wrong number of tensors").empty() &&
++          llama_grpc::no_room_reason_of_load("").empty(),
++          "a load that failed for anything else: no reason of room, it stays the fault it was");
++    check(llama_grpc::is_no_room_message(llama_grpc::no_room_message(llama_grpc::no_room_reason_of_load(sycl_line))),
++          "and the load's answer carries the refusal's head, as a request's does");
++
+     // the same name under other options: the fields are named, in a fixed order, and nothing else of them
+     check(llama_grpc::join_names({ "Options", "ContextSize", "NGPULayers" }) == "ContextSize, NGPULayers, Options",
+           "the fields that differ are named in a fixed order");
+diff --git a/backend/cpp/llama-cpp/patches/0029-sycl-paging-bounded-by-the-host.patch b/backend/cpp/llama-cpp/patches/0029-sycl-paging-bounded-by-the-host.patch
+new file mode 100644
+index 0000000..eddb027
+--- /dev/null
++++ b/backend/cpp/llama-cpp/patches/0029-sycl-paging-bounded-by-the-host.patch
+@@ -0,0 +1,243 @@
++ggml-sycl: paging bounded by the host - a buffer that would page past the host's floor is refused, no_room_on_device
++
++With paging on (GGML_SYCL_BMG_VRAM_CHECK=0, this backend's default) a
++buffer the card's free memory cannot hold is not refused: the xe driver
++moves memory to host RAM to make room, without a bound. A model loaded
++onto a full card while the host was short took a node into the kernel's
++global OOM killer (2026-11-29 07:56Z, chat models swapped on a B70).
++
++A buffer that would PAGE now goes ahead only while the host keeps its
++floor: the part of it beyond the card's usable free memory must leave
++MemAvailable at or above the floor. Otherwise the allocation is refused
++as the VRAM check refuses, with an error line whose reason begins
++"no_room_on_device: ", which the load's caller answers as a refusal of
++the moment. The floor is ONE number, the keeper's: the file named by
++GGML_SYCL_HOST_FLOOR_FILE (decimal bytes, which LocalAI's server mirrors
++from its park_host_floor_bytes), read at each buffer it weighs; no file,
++a malformed one or 0 is no floor, and paging is unbounded as before. A
++buffer that fits the card is never refused here; with the VRAM check on
++this does not run; an unread MemAvailable refuses nothing.
++
++Not covered: memory another process puts on the card (torch, OpenVINO)
++pushes this one's idle buffers to the host with no allocation of ours to
++weigh.
++
++Checked: tests/test-sycl-page-guard.cpp, standard library only, 14 cases;
++common.cpp compiles with icpx.
++---
++diff --git a/ggml/src/ggml-sycl/common.cpp b/ggml/src/ggml-sycl/common.cpp
++index 44cfede..6695999 100644
++--- a/ggml/src/ggml-sycl/common.cpp
+++++ b/ggml/src/ggml-sycl/common.cpp
++@@ -11,6 +11,8 @@
++ //
++ 
++ #include "common.hpp"
+++#include "page-guard.hpp"
+++#include "park-pace.hpp"        // ggml_sycl_host_mem_available, the host's MemAvailable
++ #include <mutex>
++ #include <unordered_map>
++ #include <sycl/backend.hpp>
++@@ -158,15 +160,18 @@ static bool ggml_sycl_free_mem_enough(int device, size_t size, ggml_sycl_mem_typ
++     const gpu_arch arch = ggml_sycl_info().devices[device].hw_info.arch;
++     const bool is_bmg   = arch == gpu_arch::intel_gpu_bmg_g21 || arch == gpu_arch::intel_gpu_bmg_g31;
++     const bool check    = g_ggml_sycl_bmg_vram_check && is_bmg && type == GGML_SYCL_MEM_BUFFER;
+++    // paging on (the check off): a buffer that would page is bounded by the host's reserve (page-guard.hpp)
+++    const bool guard    = !g_ggml_sycl_bmg_vram_check && type == GGML_SYCL_MEM_BUFFER;
++     const bool trace    = type == GGML_SYCL_MEM_BUFFER && ggml_sycl_memtrace_enabled();
++     size_t free_mem = 0, total_mem = 0;
++-    if (check || trace) {
+++    if (check || guard || trace) {
++         sycl_get_mem_info(device, &free_mem, &total_mem);
++     }
++     if (trace) {
++         ggml_sycl_memtrace_report_device("before buffer alloc", device, free_mem, total_mem);
++     }
++-    if (check) {
+++    size_t usable = 0;
+++    if (check || guard) {
++         size_t & baseline = g_ggml_sycl_dev_free_baseline[device];
++         if (allocated == 0) {
++             baseline = free_mem;
++@@ -174,7 +179,22 @@ static bool ggml_sycl_free_mem_enough(int device, size_t size, ggml_sycl_mem_typ
++         // the drop in free memory since the baseline is ours once written, the rest of ours is not counted yet
++         const size_t written   = baseline > free_mem ? baseline - free_mem : 0;
++         const size_t unwritten = baseline && allocated > written ? allocated - written : 0;
++-        const size_t usable    = free_mem > unwritten ? free_mem - unwritten : 0;
+++        usable                 = free_mem > unwritten ? free_mem - unwritten : 0;
+++    }
+++    if (guard) {
+++        const size_t reserve   = ggml_sycl_host_floor();                 // the keeper's floor, read now
+++        const size_t available = reserve ? ggml_sycl_host_mem_available() : 0;
+++        const ggml_sycl_page_room room = ggml_sycl_page_room_for(size, usable, available, reserve);
+++        if (!room.ok) {
+++            // "no_room_on_device: " heads the reason: the load's caller answers it as a refusal of the moment
+++            GGML_LOG_ERROR("%s: SYCL%d: no_room_on_device: %zu MiB of a %zu MiB buffer would page to the host, which "
+++                           "has %zu MiB available and keeps %zu MiB (the host's floor); the card has %zu "
+++                           "MiB usable\n",
+++                           __func__, device, room.pages >> 20, size >> 20, available >> 20, reserve >> 20, usable >> 20);
+++            return false;
+++        }
+++    }
+++    if (check) {
++         if (allocated + size > total_mem || size > usable) {
++             GGML_LOG_ERROR("%s: SYCL%d: cannot allocate %zu MiB: %zu MiB already allocated, %zu MiB usable "
++                            "(%zu MiB free of %zu MiB), set GGML_SYCL_BMG_VRAM_CHECK=0 to disable this check\n",
++diff --git a/ggml/src/ggml-sycl/page-guard.hpp b/ggml/src/ggml-sycl/page-guard.hpp
++new file mode 100644
++index 0000000..f6167e9
++--- /dev/null
+++++ b/ggml/src/ggml-sycl/page-guard.hpp
++@@ -0,0 +1,82 @@
+++#pragma once
+++// Paging bounded by the host (ggml_sycl_free_mem_enough).
+++//
+++// With paging on (GGML_SYCL_BMG_VRAM_CHECK=0, the default of this backend), a buffer the card's free memory cannot
+++// hold is not refused: the xe driver moves memory to host RAM to make room. That is how several models share one card,
+++// and it is unbounded: a model loaded onto a full card while the host is short of memory took a node into the
+++// kernel's global OOM killer (2026-11-29 07:56Z, the B70 spilling into host RAM while chat models were swapped).
+++//
+++// So a buffer that would PAGE goes ahead only while the host keeps its reserve: the part of it that does not fit the
+++// card's usable free memory - what the driver will have to find in host RAM - must leave MemAvailable at or above the
+++// reserve. Otherwise the allocation is refused, as the VRAM check refuses, and says "no_room_on_device": a refusal of
+++// the moment, which LocalAI answers 503 with Retry-After (its 0027) while its keeper makes room. A buffer that fits
+++// the card is never refused here, and with the VRAM check on this never runs (that check refuses first).
+++//
+++// THE FLOOR IS THE KEEPER'S, ONE NUMBER (the architecture session, 2026-11-29): the bytes the host keeps free are
+++// LocalAI's runtime setting park_host_floor_bytes, which the node's keeper writes and LocalAI mirrors into the file
+++// GGML_SYCL_HOST_FLOOR_FILE names (decimal bytes). It is read at each buffer the guard weighs, so a floor the keeper
+++// moves holds for the next one; never a number of the engine's own. No file, an unreadable or empty one, or 0: no
+++// floor, and paging is not bounded here (as before this patch). MemAvailable that cannot be read refuses nothing:
+++// no refusal on a guess.
+++//
+++// NOT COVERED: memory another process puts on the card (torch, OpenVINO) pushes this one's idle buffers to the host
+++// with no allocation of ours to weigh; only the keeper's beat sees that.
+++
+++#include <cstddef>
+++#include <cstdio>
+++#include <cstdlib>
+++#include <limits>
+++
+++struct ggml_sycl_page_room {
+++    bool   ok    = true;  // the buffer may be allocated
+++    size_t pages = 0;     // bytes of it the host would have to hold: 0 where it fits the card
+++};
+++
+++// `size` the buffer's bytes; `usable` the card's free memory not already promised to this process; `available` the
+++// host's MemAvailable (SIZE_MAX: unread); `reserve` the floor the host keeps (0: no floor, no bound)
+++static inline ggml_sycl_page_room ggml_sycl_page_room_for(size_t size, size_t usable, size_t available, size_t reserve) {
+++    ggml_sycl_page_room r;
+++    r.pages = size > usable ? size - usable : 0;
+++    if (r.pages == 0 || reserve == 0 || available == std::numeric_limits<size_t>::max()) {
+++        return r;
+++    }
+++    r.ok = available >= reserve && available - reserve >= r.pages;
+++    return r;
+++}
+++
+++// The floor as its file states it: decimal bytes, surrounding blanks and a final newline allowed; anything else
+++// (empty, a sign, a fraction, trailing text) is no floor - a malformed file must not turn into a refusal
+++static inline size_t ggml_sycl_host_floor_parse(const char * text) {
+++    if (text == nullptr) {
+++        return 0;
+++    }
+++    while (*text == ' ' || *text == '\t') {
+++        text++;
+++    }
+++    if (*text < '0' || *text > '9') {
+++        return 0;
+++    }
+++    char * end = nullptr;
+++    const unsigned long long v = strtoull(text, &end, 10);
+++    while (end && (*end == ' ' || *end == '\t' || *end == '\n' || *end == '\r')) {
+++        end++;
+++    }
+++    return end && *end == '\0' ? (size_t) v : 0;
+++}
+++
+++// The keeper's floor now: the file GGML_SYCL_HOST_FLOOR_FILE names, read each time (0: no file, no floor)
+++static inline size_t ggml_sycl_host_floor() {
+++    const char * path = std::getenv("GGML_SYCL_HOST_FLOOR_FILE");
+++    if (path == nullptr || path[0] == '\0') {
+++        return 0;
+++    }
+++    FILE * f = fopen(path, "r");
+++    if (!f) {
+++        return 0;
+++    }
+++    char buf[64] = {};
+++    const size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+++    fclose(f);
+++    buf[n] = '\0';
+++    return ggml_sycl_host_floor_parse(buf);
+++}
++diff --git a/tests/test-sycl-page-guard.cpp b/tests/test-sycl-page-guard.cpp
++new file mode 100644
++index 0000000..469b649
++--- /dev/null
+++++ b/tests/test-sycl-page-guard.cpp
++@@ -0,0 +1,64 @@
+++// Paging bounded by the host (ggml/src/ggml-sycl/page-guard.hpp). Standard library only:
+++//   c++ -std=c++17 -I ggml/src/ggml-sycl tests/test-sycl-page-guard.cpp -o test-sycl-page-guard && ./test-sycl-page-guard
+++
+++#include <cstdio>
+++#include <limits>
+++
+++#include "page-guard.hpp"
+++
+++static int failed = 0;
+++
+++static void expect(bool ok, const char * what) {
+++    if (!ok) {
+++        failed++;
+++    }
+++    printf("%s %s\n", ok ? "ok:  " : "FAIL:", what);
+++}
+++
+++int main() {
+++    const size_t mib = 1ull << 20, gib = 1ull << 30, unread = std::numeric_limits<size_t>::max();
+++
+++    {   // a buffer the card holds: nothing pages, whatever the host has
+++        const auto r = ggml_sycl_page_room_for(2 * gib, 3 * gib, 0, 2 * gib);
+++        expect(r.ok && r.pages == 0, "a buffer that fits the card's usable memory goes ahead, the host not counted");
+++    }
+++    {   // the part that does not fit pages; the host holds it and keeps its reserve
+++        const auto r = ggml_sycl_page_room_for(2 * gib, 512 * mib, 10 * gib, 2 * gib);
+++        expect(r.ok && r.pages == 2 * gib - 512 * mib, "the part beyond the card pages, and goes ahead while the host keeps its reserve");
+++    }
+++    {   // exactly at the reserve: allowed
+++        const auto r = ggml_sycl_page_room_for(2 * gib, 0, 4 * gib, 2 * gib);
+++        expect(r.ok && r.pages == 2 * gib, "a buffer that leaves the host exactly its reserve goes ahead");
+++    }
+++    {   // one byte under: refused
+++        const auto r = ggml_sycl_page_room_for(2 * gib + 1, 0, 4 * gib, 2 * gib);
+++        expect(!r.ok && r.pages == 2 * gib + 1, "one byte past the reserve is refused");
+++    }
+++    {   // the host already under its reserve: any paging is refused, a fitting buffer is not
+++        expect(!ggml_sycl_page_room_for(1 * mib, 0, 1 * gib, 2 * gib).ok, "a host already under its reserve refuses any paging");
+++        expect(ggml_sycl_page_room_for(1 * mib, 1 * gib, 1 * gib, 2 * gib).ok, "...but not a buffer the card holds");
+++    }
+++    {   // the node's 07:56Z case, its order of size: a 20 GiB model onto a full card, the host with 9 GiB
+++        const auto r = ggml_sycl_page_room_for(20 * gib, 1 * gib, 9 * gib, 2 * gib);
+++        expect(!r.ok && r.pages == 19 * gib, "a model that would page 19 GiB into a host with 9 GiB is refused");
+++    }
+++    {   // MemAvailable unread: no refusal on a guess
+++        expect(ggml_sycl_page_room_for(20 * gib, 0, unread, 2 * gib).ok, "an unread host refuses nothing");
+++    }
+++    {   // a reserve of 0 (a test's alone: the env never gives one): no bound
+++        expect(ggml_sycl_page_room_for(20 * gib, 0, 0, 0).ok, "no reserve, no bound");
+++    }
+++
+++    {   // the floor's file, as LocalAI writes it, and what is no floor
+++        expect(ggml_sycl_host_floor_parse("12884901888\n") == 12884901888ull, "the floor's file: decimal bytes and a newline");
+++        expect(ggml_sycl_host_floor_parse("  4294967296  ") == 4294967296ull, "blanks around it are read past");
+++        expect(ggml_sycl_host_floor_parse("") == 0 && ggml_sycl_host_floor_parse(nullptr) == 0, "an empty file is no floor");
+++        expect(ggml_sycl_host_floor_parse("-1") == 0 && ggml_sycl_host_floor_parse("12 GiB") == 0 &&
+++               ggml_sycl_host_floor_parse("1.5e9") == 0 && ggml_sycl_host_floor_parse("abc") == 0,
+++               "a sign, a unit, a fraction, words: no floor, never a refusal from a malformed file");
+++        expect(ggml_sycl_host_floor_parse("0\n") == 0, "a floor of 0 is no floor: paging unbounded, as before");
+++    }
+++
+++    printf("%s\n", failed == 0 ? "all passed" : "FAILED");
+++    return failed == 0 ? 0 : 1;
+++}
+-- 
+2.43.0
+
