@@ -67,7 +67,7 @@ upstream of that.
 | `step_of.method.engine` | the engine block, as `space.encoder.engine` (build, image, args, env, device, slots) | the ONE engine that writes her records. Nobody re-runs it: an optional re-read is qualitative and is reported as such. Invariant 12 applies: its vendor mode is in the model's YAML `env` (`GGML_SYCL_ENABLE_DNN=0` on the B70) |
 | `step_of.method.prompt` | `{sha256, text}` | byte-exact |
 | `step_of.method.decoding` | `{temperature: 0, seed, max_tokens, top_k: 1}` | greedy; anything else is refused at create |
-| `step_of.method.input` | `{max_side, format}` | the figure's deterministic resize |
+| `step_of.method.input` | `{max_side, format, resizer}` | the figure's deterministic resize, fixed byte for byte in 09 §9.3 (`input_sha256` over the RGB8 pixels, not the encoded file) |
 | `step_of.method.set` | the read set's id | the gate's 16 figures (§4) |
 
 Fixed:
