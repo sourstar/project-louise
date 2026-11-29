@@ -190,7 +190,7 @@ SELECT_VERSION = 12
 #: METHOD's output over another collection's records — a frozen model's
 #: description of each figure. Its Codex carries `step_of`: the source
 #: (`collection_id`, the snapshot read) and the method (the model's weights,
-#: projector and precision; the ONE engine that writes; the prompt, byte-exact
+#: load (its projector a member of the weights digest) and precision; the ONE engine that writes; the prompt, byte-exact
 #: with its sha256; greedy decoding; the input's resize; the read set) — all
 #: inside `collection_id`. Its space is a text space like any other, and the
 #: method is NOT in `space_id`. Written for a step-sister Codex ALONE, so no
@@ -660,9 +660,15 @@ class Validation:
 class License:
     cls: str                 # "green" | "yellow" | "red"; `class` in the file
     terms_sha256: str | None = None
+    #: a step-sister's two terms texts, `[{of: "source"|"method", sha256}]`
+    #: (09 §9.3, amended 2026-11-29, "Option A"); ABSENT on every other Codex
+    terms: tuple | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {"class": self.cls, "terms_sha256": self.terms_sha256}
+        out = {"class": self.cls, "terms_sha256": self.terms_sha256}
+        if self.terms is not None:
+            out["terms"] = [dict(t) for t in self.terms]
+        return out
 
 
 @dataclass(frozen=True)
@@ -1375,6 +1381,7 @@ def _validate_step(codex: Codex) -> None:
         raise CodexError("a step-sister is not an annotations collection: it carries no `annotates`")
     if codex.plugin != STEP_PLUGIN:
         raise CodexError(f"a step-sister's plugin is {STEP_PLUGIN!r}: her uids are `step:<n>`")
+    _validate_step_terms(codex.license)
     spec = codex.origin.spec
     if not (isinstance(spec, dict) and set(spec) == {"source_id", "nonce"}
             and spec.get("source_id") == STEP_PLUGIN
@@ -1419,10 +1426,14 @@ def _validate_step(codex: Codex) -> None:
     mo = m["model"]
     if not isinstance(mo, dict):
         raise CodexError("step_of.method.model is an object")
-    _only(mo, ("weights", "projector", "precision", "label"), "step_of.method.model")
-    for k in ("weights", "projector"):
-        if not _DIGEST_RE.match(str(mo[k] or "")):
-            raise CodexError(f"step_of.method.model.{k} is a sha256:<64 hex> digest; got {mo[k]!r}")
+    # `weights` is the LOAD's digest as VeGa states it (09 §9.3, amended
+    # 2026-10-31): the projector is a `${WEIGHTS:MMProj}` member of it, so it
+    # is covered by construction and never named apart (Architecture,
+    # 2026-11-29, "A")
+    _only(mo, ("weights", "precision", "label"), "step_of.method.model")
+    if not _DIGEST_RE.match(str(mo["weights"] or "")):
+        raise CodexError(f"step_of.method.model.weights is the load's weights digest, "
+                         f"sha256:<64 hex>; got {mo['weights']!r}")
     if not isinstance(mo["precision"], str) or not mo["precision"].strip():
         raise CodexError("step_of.method.model.precision is stated, never defaulted "
                          "(operator, 2026-11-27): e.g. \"F16\"")
@@ -1451,12 +1462,15 @@ def _validate_step(codex: Codex) -> None:
             raise CodexError(f"step_of.method.decoding.{k} is an integer >= {low}; got {de[k]!r}")
     ip = m["input"]
     if not isinstance(ip, dict):
-        raise CodexError("step_of.method.input is {max_side, format}")
-    _only(ip, ("max_side", "format"), "step_of.method.input")
+        raise CodexError("step_of.method.input is {max_side, format, resizer}")
+    _only(ip, ("max_side", "format", "resizer"), "step_of.method.input")
     if not isinstance(ip["max_side"], int) or isinstance(ip["max_side"], bool) or ip["max_side"] < 1:
         raise CodexError("step_of.method.input.max_side is a positive integer (pixels)")
-    if not isinstance(ip["format"], str) or not ip["format"]:
-        raise CodexError("step_of.method.input.format names the input's image format")
+    if ip["format"] != "png":
+        raise CodexError(f"step_of.method.input.format is \"png\" (09 §9.3); got {ip['format']!r}")
+    if not isinstance(ip["resizer"], str) or not _RESIZER_RE.match(ip["resizer"]):
+        raise CodexError(f"step_of.method.input.resizer is \"pillow-<version>/lanczos\" (09 §9.3); "
+                         f"got {ip['resizer']!r}")
     if not isinstance(m["set"], str) or not _DIGEST_RE.match(m["set"]):
         raise CodexError("step_of.method.set is the read set's id, sha256:<64 hex>")
     # option B (operator, 2026-11-29: "Louise knows what's the fucking model"):
@@ -1846,6 +1860,30 @@ def _validate_space(codex: Codex) -> None:
         raise CodexError(f"space.tolerance must be a decimal string, got {sp.tolerance!r}")
     if not 0 < sp.calibration.min_pass <= sp.calibration.n:
         raise CodexError("space.calibration.quorum: 0 < min_pass <= n")
+
+
+#: 09 §9.3 `step_of.method.input.resizer`: Pillow's LANCZOS at an exact version
+_RESIZER_RE = re.compile(r"^pillow-[0-9]+\.[0-9]+\.[0-9]+/lanczos$")
+
+
+def _validate_step_terms(lic: License) -> None:
+    """A step-sister's `license.terms` (09 §9.3, "Option A"): her source's
+    terms, then her method's, each `sha256:<hex>` or null, and
+    `terms_sha256` the hash over that list (app/licensing.py, the one
+    resolution), null only where both are."""
+    from app.licensing import combined_terms_sha256
+    t = lic.terms
+    if not isinstance(t, tuple) or [x.get("of") if isinstance(x, dict) else None for x in t] != [
+            "source", "method"]:
+        raise CodexError("a step-sister's license.terms is [{of: \"source\", sha256}, "
+                         "{of: \"method\", sha256}], in that order (09 §9.3)")
+    for x in t:
+        if set(x) != {"of", "sha256"} or not (x["sha256"] is None or _DIGEST_RE.match(str(x["sha256"]))):
+            raise CodexError(f"license.terms entry {x!r}: {{of, sha256}}, sha256:<64 hex> or null")
+    want = combined_terms_sha256(t[0]["sha256"], t[1]["sha256"])
+    if (lic.terms_sha256 or None) != (f"sha256:{want}" if want else None):
+        raise CodexError("license.terms_sha256 is H over the canonical license.terms list "
+                         "(09 §9.3), null only where both texts are")
 
 
 def _validate_license(codex: Codex) -> None:
@@ -2324,7 +2362,8 @@ def from_dict(d: dict[str, Any]) -> Codex:
         an = [_only(t, tkeys, f"annotates[{i}]", optional=("select",) if version >= SELECT_VERSION else ())
               if isinstance(t, dict) else _bad_target(i, t) for i, t in enumerate(d["annotates"])]
     va = _only(d["validation"], ("checks", "sample", "required"), "validation")
-    li = _only(d["license"], ("class", "terms_sha256"), "license")
+    li = _only(d["license"], ("class", "terms_sha256") + (("terms",) if version == STEP_VERSION else ()),
+               "license", optional=("terms",) if version == STEP_VERSION else ())
     up = _only(d["update"], ("cadence", "day", "grace_days"), "update")
 
     return Codex(
@@ -2344,7 +2383,9 @@ def from_dict(d: dict[str, Any]) -> Codex:
         erasure=d["erasure"],
         validation=Validation(tuple(va["checks"]), va["sample"],
                               tuple(va["required"])),
-        license=License(li["class"], li["terms_sha256"]),
+        license=License(li["class"], li["terms_sha256"],
+                        tuple(dict(t) for t in li["terms"]) if isinstance(li.get("terms"), list)
+                        else li.get("terms")),
         privacy=d["privacy"],
         update=Update(up["cadence"], up["day"], up["grace_days"]),
         publication=d["publication"],

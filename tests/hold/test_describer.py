@@ -15,7 +15,10 @@ from app.hold import describer as d
 from app.plugins import step
 
 PROMPT = "Describe what is visible in this image."
-METHOD = {"prompt": {"text": PROMPT, "sha256": hashlib.sha256(PROMPT.encode()).hexdigest()},
+ENGINE = {"name": "localai/x", "device": "Intel(R) Arc(TM) Pro B70 Graphics"}
+WEIGHTS = "sha256:" + "4" * 64
+METHOD = {"model": {"weights": WEIGHTS, "precision": "F16", "label": "x"}, "engine": ENGINE,
+          "prompt": {"text": PROMPT, "sha256": hashlib.sha256(PROMPT.encode()).hexdigest()},
           "decoding": {"temperature": 0, "seed": 0, "max_tokens": 256, "top_k": 1},
           "input": {"max_side": 64, "format": "png", "resizer": d.resizer_name()}}
 PIN = "sha256:" + hashlib.sha256(b"model yaml").hexdigest()
@@ -129,6 +132,10 @@ def test_one_drifting_reading_fails_the_gate():
 
 # --- the read run's batch (option B) -----------------------------------------
 
+def _load(run_id="sha256:" + "5" * 64, weights=WEIGHTS, engine=ENGINE):
+    return SimpleNamespace(run_id=run_id, weights=weights, engine=engine, driver="d")
+
+
 def _fig(uid="met:1", data=None, content_hash="e" * 32):
     data = data or _jpeg()
     return d.Figure(uid, content_hash, "sha256:" + "f" * 64, hashlib.sha256(data).hexdigest(),
@@ -142,7 +149,7 @@ def _describer(text="A red field."):
 
 def test_a_batch_is_written_when_the_file_is_the_pin_before_and_after(tmp_path):
     f, data = _fig()
-    r = d.read_batch(tmp_path, [f], _describer(), pin=PIN, config_digest=lambda: PIN)
+    r = d.read_batch(tmp_path, [f], _describer(), pin=PIN, config_digest=lambda: PIN, load_of=_load)
     assert (r.written, r.deferred) == (1, 0)
     # and the plugin reads it as 09 §9.5's record
     [ref] = list(step.SOURCE.discover(SimpleNamespace(corpus_root=str(tmp_path))))
@@ -152,17 +159,17 @@ def test_a_batch_is_written_when_the_file_is_the_pin_before_and_after(tmp_path):
     assert raw.raw_hash == hashlib.blake2b(data, digest_size=16).hexdigest()
     assert doc.extra["consistency"]["input_sha256"] == d.prepare(data, max_side=64).input_sha256
     # carried, not read again
-    again = d.read_batch(tmp_path, [f], _describer("other"), pin=PIN, config_digest=lambda: PIN)
+    again = d.read_batch(tmp_path, [f], _describer("other"), pin=PIN, config_digest=lambda: PIN, load_of=_load)
     assert (again.written, again.carried) == (0, 1)
 
 
 def test_a_file_moved_before_or_during_the_batch_defers_and_writes_nothing(tmp_path):
     f, _ = _fig()
     moved = "sha256:" + "0" * 64
-    r = d.read_batch(tmp_path, [f], _describer(), pin=PIN, config_digest=lambda: moved)
+    r = d.read_batch(tmp_path, [f], _describer(), pin=PIN, config_digest=lambda: moved, load_of=_load)
     assert (r.written, r.deferred) == (0, 1) and "not the pin" in r.why
     seq = iter([PIN, moved])
-    r = d.read_batch(tmp_path, [f], _describer(), pin=PIN, config_digest=lambda: next(seq))
+    r = d.read_batch(tmp_path, [f], _describer(), pin=PIN, config_digest=lambda: next(seq), load_of=_load)
     assert (r.written, r.deferred) == (0, 1) and "moved during the batch" in r.why
     assert not list(tmp_path.rglob("*.json"))
 
@@ -170,7 +177,7 @@ def test_a_file_moved_before_or_during_the_batch_defers_and_writes_nothing(tmp_p
 def test_a_figure_that_is_not_its_sha256_defers(tmp_path):
     f, _ = _fig()
     bad = d.Figure(f.source_uid, f.content_hash, f.snapshot, f.figure_sha256, lambda: b"other")
-    r = d.read_batch(tmp_path, [bad], _describer(), pin=PIN, config_digest=lambda: PIN)
+    r = d.read_batch(tmp_path, [bad], _describer(), pin=PIN, config_digest=lambda: PIN, load_of=_load)
     assert r.deferred == 1 and r.written == 0
 
 
@@ -178,7 +185,7 @@ def test_a_refusal_is_written_as_a_result(tmp_path):
     f, _ = _fig()
     desc = d.Describer("http://m", "x", METHOD, post=lambda *a, **k: SimpleNamespace(
         status_code=200, json=lambda: _answer(None, "no")))
-    assert d.read_batch(tmp_path, [f], desc, pin=PIN, config_digest=lambda: PIN).written == 1
+    assert d.read_batch(tmp_path, [f], desc, pin=PIN, config_digest=lambda: PIN, load_of=_load).written == 1
     [p] = list(tmp_path.rglob("*.json"))
     assert json.loads(p.read_bytes())["unread"] == "refused"
 
@@ -195,3 +202,21 @@ def test_the_served_yaml_is_hashed_and_an_answer_without_config_is_refused():
                                                    json=lambda: {"name": "describer"})
     with pytest.raises(d.DescribeError, match="no `config`"):
         d.served_digest("http://m", "describer", get=changed)()
+
+
+def test_another_load_or_a_reload_during_the_batch_defers(tmp_path):
+    f, _ = _fig()
+    other = lambda: _load(weights="sha256:" + "6" * 64)          # noqa: E731
+    r = d.read_batch(tmp_path, [f], _describer(), pin=PIN, config_digest=lambda: PIN, load_of=other)
+    assert r.deferred == 1 and "weights" in r.why
+    r = d.read_batch(tmp_path, [f], _describer(), pin=PIN, config_digest=lambda: PIN,
+                     load_of=lambda: _load(engine={"name": "localai/y"}))
+    assert r.deferred == 1 and "engine" in r.why
+    loads = iter([_load(), _load(run_id="sha256:" + "7" * 64)])
+    r = d.read_batch(tmp_path, [f], _describer(), pin=PIN, config_digest=lambda: PIN,
+                     load_of=lambda: next(loads))
+    assert r.deferred == 1 and "reloaded" in r.why
+    def away():
+        raise ConnectionError("vega down")
+    r = d.read_batch(tmp_path, [f], _describer(), pin=PIN, config_digest=lambda: PIN, load_of=away)
+    assert r.deferred == 1 and not list(tmp_path.rglob("*.json"))

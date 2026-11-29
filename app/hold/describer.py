@@ -17,8 +17,11 @@ read run are tested without a card:
 - `read_batch`: the read run's unit. OPTION B (operator, 2026-11-29: "I now
   coose B Louise knows what's the fucking model"): the describer's model file
   is hashed before the batch and after it, and the batch is written only if
-  both equal the pin the gate passed (`step_of.method.config`); otherwise it
-  DEFERS, never as an error. A record names no run: its method is the Codex's.
+  both equal the pin the gate passed (`step_of.method.config`); and the load
+  in force (VeGa's `/vega/loads`, Architecture the same day) is read before
+  and after, the same run both times, with the Codex's weights and engine.
+  Otherwise it DEFERS, never as an error. A record names no run: its method
+  is the Codex's.
 
 Where the describer's model file is read from is injected (`config_digest`):
 the node fact is München's to give (docs/notes/derived-reading-amendment.md
@@ -313,12 +316,27 @@ class BatchResult:
     why: str | None = None
 
 
+def _load_matches(load: Any, method: dict[str, Any]) -> str | None:
+    """None where the load in force is the Codex's method's (its weights and
+    engine); else what differs, in words."""
+    if load.weights != method["model"]["weights"]:
+        return f"the load in force has weights {load.weights}, not the Codex's"
+    if load.engine != method["engine"]:
+        return "the load in force runs another engine than the Codex's"
+    return None
+
+
 def read_batch(corpus_root: Path, figures: Iterable[Figure], describer: Describer, *,
-               pin: str, config_digest: Callable[[], str]) -> BatchResult:
-    """Read one batch of figures and write their readings — only if the
-    describer's model file hashes to `pin` BEFORE the batch and AFTER it
-    (option B). A moved file, an unreachable describer or a figure that cannot
-    be loaded DEFERS the batch: nothing of it is written, nothing errors."""
+               pin: str, config_digest: Callable[[], str],
+               load_of: Callable[[], Any]) -> BatchResult:
+    """Read one batch of figures and write their readings — only if, BEFORE
+    the batch and AFTER it, the describer's model file hashes to `pin`
+    (option B) AND the load in force (`load_of`: VeGa's `/vega/loads`, a
+    StatedRun) is the same run both times, with the Codex's weights and engine
+    (Architecture, 2026-11-29: the engine can change behind an unchanged
+    YAML). A moved file or load, an unreachable describer or VeGa, or a
+    figure that cannot be loaded DEFERS the batch: nothing of it is written,
+    nothing errors."""
     out = BatchResult()
     todo = [f for f in figures]
     pending = [f for f in todo if not held(corpus_root, f)]
@@ -334,6 +352,14 @@ def read_batch(corpus_root: Path, figures: Iterable[Figure], describer: Describe
     if before != want:
         return BatchResult(carried=out.carried, deferred=len(pending),
                            why=f"the describer's model file is sha256:{before}, not the pin {pin}")
+    try:
+        load_before = load_of()
+    except Exception as e:                               # noqa: BLE001 — VeGa away: defer
+        return BatchResult(carried=out.carried, deferred=len(pending),
+                           why=f"the describer's load in force could not be read: {e}")
+    differs = _load_matches(load_before, describer.method)
+    if differs:
+        return BatchResult(carried=out.carried, deferred=len(pending), why=differs)
     m = describer.method
     staged: list[tuple[Path, bytes]] = []
     try:
@@ -347,12 +373,17 @@ def read_batch(corpus_root: Path, figures: Iterable[Figure], describer: Describe
             staged.append((Path(corpus_root) / step_source.reading_path(n),
                            reading_file(f, data, p, r)))
         after = config_digest().removeprefix("sha256:")
-    except (DescribeError, OSError) as e:
+        load_after = load_of()
+    except Exception as e:                               # noqa: BLE001 — a deferral, whatever failed
         return BatchResult(carried=out.carried, deferred=len(pending), why=str(e))
     if after != want:
         return BatchResult(carried=out.carried, deferred=len(pending),
                            why=f"the describer's model file moved during the batch "
                                f"(sha256:{after}, the pin {pin})")
+    if load_after.run_id != load_before.run_id:
+        return BatchResult(carried=out.carried, deferred=len(pending),
+                           why=f"the describer was reloaded during the batch "
+                               f"({load_before.run_id[:23]}… then {load_after.run_id[:23]}…)")
     for path, data in staged:
         _write(path, data)
     out.written = len(staged)

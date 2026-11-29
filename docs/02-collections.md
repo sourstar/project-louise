@@ -969,8 +969,8 @@ text a frozen model writes on reading each figure of the Met's collection
 
 - **Her origin is the method run**, as an annotations collection's is its
   annotator (§2.10): the source's `collection_id`, the snapshot read, and
-  the method — the model's weights, its projector and the projector's
-  precision by digest, the ONE engine that writes her records, the prompt
+  the method — the load's weights digest (the model and its projector
+  together, 09 §9.3) and the projector's precision, the ONE engine that writes her records, the prompt
   byte-exact, greedy decoding, the figure's resize and the read set. All of
   it is inside `collection_id`; `space_id` is computed as any text space's,
   since the method is upstream of the space.

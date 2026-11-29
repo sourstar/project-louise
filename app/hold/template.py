@@ -644,13 +644,32 @@ def from_recipe(plugin: str, recipe: dict[str, Any], *,
                 if "facets" in recipe else default_facets(source)),
         credits=build_credits(source, credits, _embedding),
         profile=recipe.get("profile", default_profile(source)),
-        version=_version_with_container(
-            codex_mod.written_version(space, _version_for(space_version, image_shaped)),
-            slicing),
+        version=(codex_mod.STEP_VERSION if _step_of(plugin, recipe) is not None
+                 else _version_with_container(
+                     codex_mod.written_version(space, _version_for(space_version, image_shaped)),
+                     slicing)),
         record_line=_record_line(recipe),
+        # a step-sister's source and method (09 §9.3, version 13): written at
+        # STEP_VERSION, whatever her space declares, and by her plugin alone
+        step_of=_step_of(plugin, recipe),
     )
     _refuse_a_loosened_class(source, codex)
     return codex
+
+
+def _step_of(plugin: str, recipe: dict[str, Any]) -> dict[str, Any] | None:
+    """`step_of` of a step-sister's recipe; refused on any other plugin's, and
+    required on hers (`codex._validate_step` checks its keys)."""
+    step_of = recipe.get("step_of")
+    if plugin == codex_mod.STEP_PLUGIN:
+        if not isinstance(step_of, dict):
+            raise CodexError("a step-sister's recipe names her source and method: `step_of` "
+                             "(09 §9.3, version 13)")
+        return json.loads(json.dumps(step_of))
+    if step_of is not None:
+        raise CodexError(f"`step_of` belongs to a step-sister's recipe (plugin "
+                         f"{codex_mod.STEP_PLUGIN!r}); this one is {plugin!r}")
+    return None
 
 
 def _version_for(space_version: int | None, image_shaped: bool) -> int:

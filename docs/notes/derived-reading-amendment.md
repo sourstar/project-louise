@@ -63,7 +63,7 @@ upstream of that.
 | `step_of.snapshot` | snapshot id | the source snapshot read; ABSENT below 13 |
 | `step_of.method.kind` | `"model"` | what processes the source |
 | `step_of.method.mode` | `"describe"` | a closed enum; `"ocr"` joins only with ocr-in-rage.md's own decision |
-| `step_of.method.model` | `{weights: "sha256:…", projector: "sha256:…", precision: "F16", label}` | the precision is stated, never defaulted |
+| `step_of.method.model` | `{weights: "sha256:…", precision: "F16", label}` | `weights` is the load's digest, the projector a `${WEIGHTS:MMProj}` member of it (Architecture, 2026-11-29, "A": no `projector` key); the precision is stated, never defaulted |
 | `step_of.method.engine` | the engine block, as `space.encoder.engine` (build, image, args, env, device, slots) | the ONE engine that writes her records. Nobody re-runs it: an optional re-read is qualitative and is reported as such. Invariant 12 applies: its vendor mode is in the model's YAML `env` (`GGML_SYCL_ENABLE_DNN=0` on the B70) |
 | `step_of.method.prompt` | `{sha256, text}` | byte-exact |
 | `step_of.method.decoding` | `{temperature: 0, seed, max_tokens, top_k: 1}` | greedy; anything else is refused at create |
