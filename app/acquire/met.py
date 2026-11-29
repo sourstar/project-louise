@@ -4,9 +4,10 @@
 THE BULK FIRST. The listing names the Open Access CSV (`MetObjects.csv`, the
 Met's bulk, CC0) before any object, so a pass lands it first. Then one unit
 per object the API lists (`/public/collection/v1/objects`, every id in one
-answer): the object's API JSON, kept as served, and the image files its
-`primaryImage` and `additionalImages` name, the Met's own bytes from
-images.metmuseum.org. The JSON is the unit's COMPLETION MARK and lands last,
+answer): the object's API JSON, kept as served, and EVERY image file it
+names — `primaryImage`, `additionalImages` and `primaryImageSmall` (the
+operator, 2026-11-29: "We get all the source provides, it is NOT a matter of
+choice") — the Met's own bytes from images.metmuseum.org. The JSON is the unit's COMPLETION MARK and lands last,
 so a unit is held whole or not at all (invariant 2): an image already landed
 is not fetched again, and a pass stopped between two images resumes there.
 
@@ -90,12 +91,19 @@ def object_id_of(rel_path: str) -> int | None:
     return int(m.group(2))
 
 
+#: the API's keys that name an image file, in the order the figures take
+#: them: the primary image, the additional ones, then the primary image's
+#: small rendition (the Met's web-large, ~600 px) LAST, so the full images
+#: keep their positions whether the Met gives a small one or not
+IMAGE_KEYS = ("primaryImage", "additionalImages", "primaryImageSmall")
+
+
 def image_urls(obj: dict) -> list[str]:
-    """The object's image files, in the order the API states them: the
-    primary image, then the additional ones; empty strings dropped, a URL
-    named twice taken once (one file on disk)."""
+    """Every image file the object names, in `IMAGE_KEYS`' order; empty
+    strings dropped, a URL named twice taken once (one file on disk)."""
     out: list[str] = []
-    for u in [obj.get("primaryImage") or ""] + list(obj.get("additionalImages") or []):
+    for u in ([obj.get("primaryImage") or ""] + list(obj.get("additionalImages") or [])
+              + [obj.get("primaryImageSmall") or ""]):
         u = str(u or "").strip()
         if u and u not in out:
             out.append(u)
@@ -115,6 +123,18 @@ def image_name(url: str, taken: set[str]) -> str:
         name = f"{n}-{base}"
     taken.add(name)
     return name
+
+
+def small_rendition_index(obj: dict) -> int | None:
+    """The position, among `image_urls(obj)`, of the primary image's small
+    rendition (`primaryImageSmall`) — another size of a picture the object
+    also gives whole — or None where the object names none, or names it as
+    its primary image too."""
+    small = str(obj.get("primaryImageSmall") or "").strip()
+    urls = image_urls(obj)
+    if not small or small == str(obj.get("primaryImage") or "").strip() or small not in urls:
+        return None
+    return urls.index(small)
 
 
 def image_names(obj: dict) -> list[tuple[str, str]]:

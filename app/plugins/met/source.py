@@ -29,11 +29,17 @@ two forms, both probed 2026-11-28:
     in the corpus beside the objects (app/acquire/met.py), and no record is
     parsed from it: one row per object, several artists joined by `|`, no
     image URLs, no structured measurements.
-  * THE IMAGES are the files `primaryImage` and `additionalImages` name, the
-    originals as images.metmuseum.org serves them (not `primaryImageSmall`,
-    the 600-pixel rendition: 30× smaller, measured 2026-11-28, so holding it
-    would hold less). Each lands under its own file name beside the JSON,
-    and is a figure in the order the JSON states.
+  * THE IMAGES are EVERY file the JSON names: `primaryImage` and
+    `additionalImages`, the originals, AND `primaryImageSmall`, the Met's
+    600-pixel rendition of the primary image (operator, 2026-11-29: "We get
+    all the source provides, it is NOT a matter of choice; we can only
+    choose the form that suits us better when there are equivalent
+    alternatives" — a smaller rendition is not equivalent, it is more of
+    what the Met gives). Each lands under its own file name beside the
+    JSON (the small one, sharing the original's name, as `2-<name>`) and is
+    a figure: the primary, the additional ones, then the small one LAST
+    (acquire/met.py `IMAGE_KEYS`). `renditions` says which figure is a
+    smaller size of another, so a method reads each picture once.
 
 WHAT `origin_hash` COVERS: the JSON's bytes as served. The images are not in
 it: each is named in the record by its own sha256 and verified by it (09
@@ -212,8 +218,13 @@ class MetSource:
             files = [f for f in found[oid].parent.iterdir()
                      if f.is_file() and not f.name.endswith(".staged")]
             stats = [f.stat() for f in files]
+            # the SUM of the files' mtimes, not the latest: a change to any one
+            # moves it, even beside a newer file (the latest alone missed an
+            # older image touched, found 2026-11-29 when the small renditions
+            # joined); discovery compares it for equality only, and seconds
+            # summed over a unit's files stay far inside SQLite's integer
             yield DocRef(source_id=self.source_id, native_id=str(oid), locator=str(found[oid]),
-                         mtime=int(max(st.st_mtime for st in stats)),
+                         mtime=int(sum(st.st_mtime for st in stats)),
                          size=sum(st.st_size for st in stats))
 
     def fetch(self, ref: DocRef) -> RawDoc:
@@ -287,6 +298,16 @@ class MetSource:
                               sha256=hashlib.sha256(data).hexdigest(), bytes=len(data),
                               caption="", seq=seq))
         return out
+
+    def renditions(self, record: dict) -> set[int]:
+        """The `seq` of each figure of a record line that is a SMALLER SIZE
+        of another figure of the same record (the primary image's
+        `primaryImageSmall`): held and shown like any figure, but a method
+        reading pictures (a step-sister's describer) reads the whole one only.
+        Read from the record's own `extra`, which keeps every key the API
+        gave."""
+        i = acquire_met.small_rendition_index(record.get("extra") or {})
+        return set() if i is None else {i}
 
     def read_figures(self, path: Path, native_id: int, hrefs: dict[str, str]) -> dict[str, bytes]:
         """`{sha256: href}` -> `{sha256: bytes}` for one object (plugin_io)."""
