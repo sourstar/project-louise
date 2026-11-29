@@ -32,7 +32,7 @@ import re
 import os
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass
 from typing import Any, Callable
 
@@ -1519,6 +1519,79 @@ def _turn_order(idx: list[int], per_collection: list) -> list[int]:
     return sorted(idx, key=lambda i: -after.get(getattr(per_collection[i][0], "name", ""), 0.0))
 
 
+class _RerankQueues:
+    """ONE QUEUE PER RERANKER, its one slot (`parallel:1`): lists that share
+    a reranker are judged one after the other, each with its whole budget
+    from its own start; different rerankers at once. A list is SUBMITTED the
+    moment it is ready — `federated_search` gives each collection's list as
+    its own search ends (operator, 2026-11-29: "rerank each collection's
+    list as soon as that collection's legs are done"), so the fast
+    collections are judged while the slowest still searches. When the slot
+    frees, of the lists WAITING for it the one with the longest after-work
+    goes first (`_turn_order`'s rule; ties in the order they came). The
+    results are each list's own: only when they are computed moves.
+
+    A list's after-work (`rerank_one` may return a function: its works'
+    grouping) runs on a thread of its own while the NEXT list of the same
+    reranker is judged. A search nobody waits for stops between two lists
+    (`cancel.checkpoint` before each)."""
+
+    def __init__(self, rerank_one, n: int) -> None:
+        self._rerank_one = rerank_one
+        self._queues: dict[tuple, ThreadPoolExecutor] = {}
+        self._waiting: dict[tuple, list] = {}       # slot -> [(seq, key, item, future)]
+        self._lock = threading.Lock()
+        self._after = ThreadPoolExecutor(max_workers=max(1, n), thread_name_prefix="works")
+        self._futures: dict = {}
+        self._seq = 0
+
+    def _take(self, slot: tuple):
+        """The waiting list of `slot` whose after-work is longest."""
+        with _AFTER_LOCK:
+            after = dict(_AFTER_MS)
+        with self._lock:
+            waiting = self._waiting[slot]
+            best = min(waiting, key=lambda w: (-after.get(getattr(w[2][0], "name", ""), 0.0), w[0]))
+            waiting.remove(best)
+        return best
+
+    def submit(self, key, item) -> None:
+        from concurrent.futures import Future
+        c = item[0]
+        r = collections_mod.reranker_for(c)
+        slot = (r.url, r.model) if r is not None else ("", getattr(c, "name", str(key)))
+        done: Future = Future()
+        with self._lock:
+            q = self._queues.get(slot)
+            if q is None:
+                q = self._queues[slot] = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rerank")
+            self._seq += 1
+            self._waiting.setdefault(slot, []).append((self._seq, key, item, done))
+            self._futures[key] = done
+
+        # named as the place a stalled search is said to be (cancel's `where`);
+        # one turn per list submitted, each taking the list that should go now
+        def rerank_in_turn():
+            _, _, mine, fut = self._take(slot)
+            try:
+                cancel.checkpoint()        # the caller has gone: the next list's call is not made
+                step = self._rerank_one(mine)
+                fut.set_result(self._after.submit(cancel.carry(step)) if callable(step) else step)
+            except BaseException as e:     # noqa: BLE001 — Cancelled too: the caller reads it
+                fut.set_exception(e)
+        q.submit(cancel.carry(rerank_in_turn))
+
+    def result(self, key):
+        from concurrent.futures import Future
+        got = self._futures[key].result()
+        return got.result() if isinstance(got, Future) else got
+
+    def close(self) -> None:
+        for q in self._queues.values():
+            q.shutdown(wait=True)
+        self._after.shutdown(wait=True)
+
+
 def _rerank_lists(per_collection: list, rerank_one) -> list:
     """`rerank_one` over each (collection, list), in their order. LISTS THAT
     SHARE A RERANKER GO ONE AFTER THE OTHER, each with its whole budget from
@@ -1543,27 +1616,13 @@ def _rerank_lists(per_collection: list, rerank_one) -> list:
     2026-11-26, a first question: six lists one after the other, 39.3 s of
     rerank, of which wikipedia's works alone 18.8 s with the reranker idle
     behind them and four lists waiting for it."""
-    from concurrent.futures import Future
-    groups: dict[tuple, list[int]] = {}
-    for i, (c, _hits) in enumerate(per_collection):
-        r = collections_mod.reranker_for(c)
-        key = (r.url, r.model) if r is not None else ("", getattr(c, "name", str(i)))
-        groups.setdefault(key, []).append(i)
-    out: list = [None] * len(per_collection)
-
-    with ThreadPoolExecutor(max_workers=max(1, len(groups))) as ex, \
-            ThreadPoolExecutor(max_workers=max(1, len(per_collection)), thread_name_prefix="works") as after:
-        def rerank_in_turn(idx: list[int]) -> list:
-            got = []
-            for i in _turn_order(idx, per_collection):
-                cancel.checkpoint()         # the caller has gone: the next list's call is not made
-                step = rerank_one(per_collection[i])
-                got.append((i, after.submit(cancel.carry(step)) if callable(step) else step))
-            return got
-        for part in ex.map(cancel.carry(rerank_in_turn), list(groups.values())):
-            for i, got in part:
-                out[i] = got.result() if isinstance(got, Future) else got
-    return out
+    qs = _RerankQueues(rerank_one, len(per_collection))
+    try:
+        for i in _turn_order(list(range(len(per_collection))), per_collection):
+            qs.submit(i, per_collection[i])
+        return [qs.result(i) for i in range(len(per_collection))]
+    finally:
+        qs.close()
 
 
 def _one_hit_per_work(hits: list[dict], collection, plan: LanguagePlan,
@@ -1995,45 +2054,6 @@ def federated_search(collections: list, query: str, k: int = 12, mode: str = "hy
                 pass
             return collection, None, e
 
-    # `carry`: a pool thread does not inherit the search's token, and without
-    # it every per-collection leg would run on after its caller had gone.
-    # Cancelled is a BaseException, so `_run_one`'s `except Exception` lets it
-    # through rather than logging a cancelled search as a failed collection.
-    with ThreadPoolExecutor(max_workers=max(1, len(collections))) as ex:
-        outcomes = list(ex.map(cancel.carry(_run_one), collections))
-    cancel.checkpoint()
-    # ex.map preserves input order already, but sort explicitly on
-    # collection.name for a deterministic tie-break in the federated fuse
-    # below regardless of executor internals (invariant 3).
-    outcomes.sort(key=lambda o: o[0].name)
-
-    per_collection: list[tuple] = []      # (collection, its merged list)
-    translations: dict[str, str] = {}
-    timings_per_collection: dict[str, dict] = {}
-    legs_withheld: list[dict] = []
-    catalog: list[dict] = []
-    filtered: dict[str, int] = {}         # 05 §5.2: records a filter admitted, per collection
-    left_out: dict = {"count": 0, "by_basis": {}}
-    for collection, partial, err in outcomes:
-        if partial is None:
-            continue
-        work_kind_mod.add_left(left_out, partial["left_out"])
-        if partial.get("filtered") is not None:
-            filtered[collection.name] = partial["filtered"]
-        merged = partial["merged"]
-        if len(collections) > 1:
-            # never below the depth the request asked the reranker for: a
-            # budget of 40 under a depth of 50 made "reranked from 50" a
-            # claim about 40
-            merged = merged[:max(config.FEDERATION_CANDIDATE_BUDGET, rerank_depth)]
-        per_collection.append((collection, merged))
-        translations.update(partial["translations"])
-        timings_per_collection[collection.name] = partial["timings"]
-        legs_withheld.extend(_legs_withheld(collection, partial))
-        catalog.extend(partial["catalog"])
-    collection_by_name = {c.name: c for c in collections}
-
-    t0 = time.time()
     # 05 §5.6: each collection's list is reranked ON ITS OWN, by that
     # collection's reranker — two spaces are never put on one score scale —
     # and only then fused, by rank. This used to fuse first and rerank the
@@ -2058,7 +2078,7 @@ def federated_search(collections: list, query: str, k: int = 12, mode: str = "hy
         def group_works():
             # each work once, per collection (work claims are about one
             # collection's records), before the fuse cuts to k — OFF the
-            # reranker's turn (`_rerank_lists`): the next list of the same
+            # reranker's turn (`_RerankQueues`): the next list of the same
             # reranker is judged meanwhile
             t_works, split = time.monotonic(), {}
             grouped = _one_hit_per_work(ranked, collection, plan, show_in, annotations, limit=k, timings=split)
@@ -2071,7 +2091,67 @@ def federated_search(collections: list, query: str, k: int = 12, mode: str = "hy
             return grouped, ok, why
         return group_works
 
-    ranked = _rerank_lists(per_collection, _rerank_one)
+    def _budgeted(merged: list) -> list:
+        if len(collections) > 1:
+            # never below the depth the request asked the reranker for: a
+            # budget of 40 under a depth of 50 made "reranked from 50" a
+            # claim about 40
+            return merged[:max(config.FEDERATION_CANDIDATE_BUDGET, rerank_depth)]
+        return merged
+
+    # EACH LIST IS RERANKED AS SOON AS ITS COLLECTION'S SEARCH ENDS (operator,
+    # 2026-11-29), not after the slowest collection's: its input is the same
+    # list (`_budgeted`, once), its reranker's scores the same (`parallel:1`),
+    # and the merge below still waits for every list, sorted by name — so the
+    # results are the same bytes, only sooner.
+    # `carry`: a pool thread does not inherit the search's token, and without
+    # it every per-collection leg would run on after its caller had gone.
+    # Cancelled is a BaseException, so `_run_one`'s `except Exception` lets it
+    # through rather than logging a cancelled search as a failed collection.
+    queues = _RerankQueues(_rerank_one, len(collections))
+    t_first = 0.0                          # the first list handed to its reranker
+    try:
+        lists: dict[str, list] = {}
+        outcomes = []
+        with ThreadPoolExecutor(max_workers=max(1, len(collections))) as ex:
+            for done in as_completed([ex.submit(cancel.carry(_run_one), c) for c in collections]):
+                collection, partial, err = done.result()
+                outcomes.append((collection, partial, err))
+                if partial is not None:
+                    lists[collection.name] = _budgeted(partial["merged"])
+                    t_first = t_first or time.time()
+                    queues.submit(collection.name, (collection, lists[collection.name]))
+        cancel.checkpoint()
+        t0 = time.time()
+        ranked_by = {name: queues.result(name) for name in sorted(lists)}
+    finally:
+        queues.close()
+    # sorted on collection.name for a deterministic tie-break in the
+    # federated fuse below, whatever order the searches ended in
+    # (invariant 3)
+    outcomes.sort(key=lambda o: o[0].name)
+
+    per_collection: list[tuple] = []      # (collection, its merged list)
+    translations: dict[str, str] = {}
+    timings_per_collection: dict[str, dict] = {}
+    legs_withheld: list[dict] = []
+    catalog: list[dict] = []
+    filtered: dict[str, int] = {}         # 05 §5.2: records a filter admitted, per collection
+    left_out: dict = {"count": 0, "by_basis": {}}
+    for collection, partial, err in outcomes:
+        if partial is None:
+            continue
+        work_kind_mod.add_left(left_out, partial["left_out"])
+        if partial.get("filtered") is not None:
+            filtered[collection.name] = partial["filtered"]
+        per_collection.append((collection, lists[collection.name]))
+        translations.update(partial["translations"])
+        timings_per_collection[collection.name] = partial["timings"]
+        legs_withheld.extend(_legs_withheld(collection, partial))
+        catalog.extend(partial["catalog"])
+    collection_by_name = {c.name: c for c in collections}
+
+    ranked = [ranked_by[c.name] for c, _ in per_collection]
     reranked = {c.name: ok for (c, _), (_, ok, _) in zip(per_collection, ranked)}
     rerank_withheld = [_rerank_withheld(c, why)
                        for (c, _), (_, _, why) in zip(per_collection, ranked) if why]
@@ -2115,11 +2195,15 @@ def federated_search(collections: list, query: str, k: int = 12, mode: str = "hy
         "catalog": max((t["catalog"] for t in timings_per_collection.values()), default=0.0),
         "fts": max((t.get("fts", 0.0) for t in timings_per_collection.values()), default=0.0),
         "dense": max((t.get("dense", 0.0) for t in timings_per_collection.values()), default=0.0),
+        # what reranking still cost the question once its searches had all
+        # ended (the lists judged meanwhile are not in it), and for how long
+        # it had already run beside them
         "rerank": rerank_ms,
+        "rerank_beside_search": round((t0 - t_first) * 1000, 1) if t_first else 0.0,
         **({"around": round(around_ms, 1)} if first else {}),
         "per_collection": timings_per_collection,
         # what each list's rerank was made of (`_rerank_parts`); lists that
-        # share a reranker ran one after the other (`_rerank_lists`)
+        # share a reranker ran one after the other (`_RerankQueues`)
         "rerank_parts": rerank_parts,
     }
     timings["total"] = round((time.time() - t_total) * 1000, 1)
