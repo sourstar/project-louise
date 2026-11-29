@@ -63,5 +63,20 @@ def test_a_collection_without_a_statement_for_its_new_run_fails_the_pass(node, t
                          ("pubmed", "3a43a720")):
         cal = data / name / "state" / "calibration"; cal.mkdir(parents=True)
         (cal / f"document-{prefix}000000000000.json").write_text("{}", encoding="utf-8")
-    assert gates.missing(cfg, data, gates.read_runs(after)) == ["Normattiva"]
+    # Normattiva: no statement for Nemotron's new run; pubmed: none for its moved query run
+    assert gates.missing(cfg, data, gates.read_runs(after)) == ["Normattiva", "pubmed:query"]
     assert gates.main(["missing", "--config", str(cfg), "--data", str(data), "--after", str(after)]) == 1
+
+
+def test_an_asymmetric_space_s_query_side_needs_its_own_statement(node, tmp_path):
+    """pubmed's query run moved (medcpt-query 5285dd37 -> 971e4509) while its document run did not: a document
+    statement alone does not pass it (03 §3.6 (3))."""
+    _, cfg, _, after = node
+    data = tmp_path / "data"
+    for name, prefix in (("wikidata", "f1710e58"), ("Normattiva", "f1710e58"), ("gutenberg", "a7fa9138"),
+                         ("pubmed", "3a43a720")):
+        cal = data / name / "state" / "calibration"; cal.mkdir(parents=True)
+        (cal / f"document-{prefix}000000000000.json").write_text("{}", encoding="utf-8")
+    assert gates.missing(cfg, data, gates.read_runs(after)) == ["pubmed:query"]
+    (data / "pubmed" / "state" / "calibration" / "query-971e4509aaaaaaaa.json").write_text("{}", encoding="utf-8")
+    assert gates.missing(cfg, data, gates.read_runs(after)) == []

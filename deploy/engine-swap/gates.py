@@ -19,8 +19,8 @@ Input: the config directory (the node's /config/collections), and the two run fi
 Usage, beside the pass:
     python3 gates.py list    --config /config/collections --before runs-before.txt --after runs-after.txt
     python3 gates.py missing --config /config/collections --data /data/collections --after runs-after.txt
-`list` prints "<collection> <doc|query> <model>" per gate; `missing` prints the collections lacking a statement for
-their new document run and exits 1 if there is any.
+`list` prints "<collection> <doc|query> <model>" per gate; `missing` prints the sides lacking a statement for
+their new run (`<collection>`, `<collection>:query` for an asymmetric space's query side) and exits 1 if there is any.
 
 Standard library only (tomllib): the pass runs it on the host, outside the app's image. The standardised
 alternative - an `engine swap` command inside the app, reading the same TOMLs through app.collections - is the
@@ -74,16 +74,24 @@ def gate_list(config_dir: Path, before: dict[str, str], after: dict[str, str]) -
 
 
 def missing(config_dir: Path, data_dir: Path, after: dict[str, str]) -> list[str]:
-    """Collections whose document model has a run after the swap but no statement for it in state/calibration/."""
+    """The sides whose run after the swap has no statement in state/calibration/ (app/hold/runs.py `path_for`:
+    `<role>-<run hex>.json`): "<collection>" for the document side, "<collection>:query" for the query side of an
+    ASYMMETRIC space (its query model not its document model; 03 §3.6 (3): the gate runs "against its query
+    encoder's in an asymmetric space" too — review, 2026-11-29: pubmed's query run moved today, its document run
+    did not)."""
     out = []
     for name, sides in collection_models(config_dir).items():
-        run = after.get(sides.get("doc", ""))
-        if not run:
-            continue
-        prefix = run.split(":", 1)[1]
         cal = Path(data_dir) / name / "state" / "calibration"
-        if not any(p.name.startswith(f"document-{prefix}") for p in cal.glob("document-*.json")):
-            out.append(name)
+        wanted = [("document", sides.get("doc"), name)]
+        if sides.get("query") and sides.get("query") != sides.get("doc"):
+            wanted.append(("query", sides["query"], f"{name}:query"))
+        for role, model, label in wanted:
+            run = after.get(model or "")
+            if not run:
+                continue
+            prefix = run.split(":", 1)[1]
+            if not any(p.name.startswith(f"{role}-{prefix}") for p in cal.glob(f"{role}-*.json")):
+                out.append(label)
     return out
 
 
