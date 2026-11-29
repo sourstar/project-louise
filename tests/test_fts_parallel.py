@@ -7,6 +7,8 @@ from __future__ import annotations
 import threading
 import time
 
+import pytest
+
 from app import collections as collections_mod, db, fts, language_plan, llm, retrieval
 
 GROUPS = ["de", "en", "fr", "it"]
@@ -50,11 +52,16 @@ def test_the_groups_and_variants_run_at_once_and_fuse_as_the_serial_loop_did(iso
     assert t_parallel < t_serial / 3, (t_parallel, t_serial)
 
 
-def test_the_vector_leg_runs_beside_the_text_leg_and_fuses_after_it(isolated_config, monkeypatch):
+@pytest.mark.parametrize("text_s,vector_s", [(0.3, 0.3), (0.3, 0.0), (0.0, 0.3)],
+                         ids=["together", "vectors-answer-first", "text-answers-first"])
+def test_the_vector_leg_runs_beside_the_text_leg_and_fuses_after_it(isolated_config, monkeypatch,
+                                                                     text_s, vector_s):
     """Operator, 2026-11-28: "fts and dense are run in parallel" (wikipedia's
     20,074 ms of text THEN 13,344 ms of vectors, ask-card-workflow.md). The
     vector leg starts with the text leg; its list still reaches the fusion
-    after the text leg's, so the merged list is the serial one."""
+    after the text leg's, so the merged list is the serial one — whichever
+    leg answers first (invariant 4 (5): the same query and data, the same
+    order; staging of f616b5e, 2026-11-29, saw the vector leg ask first)."""
     from app import copy_state, embeddings
     c = collections_mod.default_collection()
     monkeypatch.setattr(retrieval, "FTS_THREADS", 8)
@@ -74,14 +81,14 @@ def test_the_vector_leg_runs_beside_the_text_leg_and_fuses_after_it(isolated_con
 
     def text(group, q, limit, collection=None, langs=None, **kw):
         t0 = time.monotonic()
-        time.sleep(0.3)
+        time.sleep(text_s)
         with lock:
             spans["fts"] = (t0, time.monotonic())
         return [hit(i, "fts:en") for i in (1, 2, 3)]
 
     def vectors(query, limit, collection=None, langs=None, **kw):
         t0 = time.monotonic()
-        time.sleep(0.3)
+        time.sleep(vector_s)
         with lock:
             spans["dense"] = (t0, time.monotonic())
         return [hit(i, "dense") for i in (3, 4, 5)]
@@ -91,7 +98,8 @@ def test_the_vector_leg_runs_beside_the_text_leg_and_fuses_after_it(isolated_con
     out = retrieval._search_one_collection(db.connect(c), c, "Cesare", 5, "hybrid", False, set(),
                                            language_plan.plan("Cesare", [c], False))
     wall = time.monotonic() - t0
-    assert spans["dense"][0] < spans["fts"][1] and spans["fts"][0] < spans["dense"][1], "they overlapped"
+    if text_s and vector_s:
+        assert spans["dense"][0] < spans["fts"][1] and spans["fts"][0] < spans["dense"][1], "they overlapped"
     assert wall < 0.55, f"side by side, not one after the other ({wall:.2f} s)"
     merged = [retrieval.record_of(m) for m in out["merged"]]
     expected = retrieval._merge_rrf([[hit(i, "fts:en") for i in (1, 2, 3)], [hit(i, "dense") for i in (3, 4, 5)]],
