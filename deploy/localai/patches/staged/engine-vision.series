@@ -5,6 +5,9 @@
 #         >= 1024 rows on both sides (Qwen3-VL's D=72, 16 heads) - takes the MKL pipeline (oneMKL
 #         GEMMs, XMX) instead of TILE (no XMX path). Nothing with a mask changes kernel: every causal
 #         or embedding model keeps the kernel it had.
+#   0042  0041 carried onto llama.cpp 8e23278c (architecture, 2026-11-29): out of device or host memory is a
+#         refusal however SYCL wraps it, in the pool's commit, a parkable buffer's and an op's (0036 reads the
+#         same definition), so this engine does not lose the live fix (engine-memory.series).
 #   SERIES_FILE=deploy/localai/patches/staged/engine-vision.series \
 #     sh deploy/localai/llama-cpp/build.sh sycl_f16 <out dir>      # the live INTEL_STACK
 # ANOTHER ENGINE: every gate again, and before it goes live, MEASURED on the B70
@@ -42,3 +45,4 @@ staged/0036-llama-cpp-sycl-op-refusal-fails-the-request.patch
 staged/0037-llama-cpp-upstream-8e23278c.patch
 staged/0038-llama-cpp-sycl-paging-bounded-by-the-host.patch
 staged/0040-llama-cpp-sycl-fa-encoder-on-mkl.patch
+staged/0042-llama-cpp-sycl-out-of-memory-is-a-refusal-upstream.patch

@@ -19,8 +19,10 @@ SERIES = STAGED / "engine-vision.series"
 BASE = STAGED / "engine-bounded.series"
 BUILD = ROOT / "deploy" / "localai" / "llama-cpp" / "build.sh"
 NOTE = " ".join((ROOT / "docs" / "notes" / "vision-encoder-sycl.md").read_text(encoding="utf-8").split())
-NAME = "bb9adfb681e0"
+NAME = "54eb61d89066"
 INNER = "backend/cpp/llama-cpp/patches/0030-sycl-fa-encoder-on-mkl.patch"
+#: the live engine's out-of-memory fix carried onto this chain (test_localai_staged_memory_refusal.py)
+CARRIED = "0042-llama-cpp-sycl-out-of-memory-is-a-refusal-upstream.patch"
 
 
 def _sections(patch: str) -> dict[str, str]:
@@ -69,9 +71,9 @@ def test_the_shape_has_eval_cases_against_the_cpu():
     assert "test_flash_attn_ext(72, 72, 2, {1, 1}, 8300, 1024, false, false" in cases   # across the KV chunk
 
 
-def test_the_candidate_is_engine_bounded_plus_0040_and_its_name_is_held():
+def test_the_candidate_is_engine_bounded_plus_0040_and_0042_and_its_name_is_held():
     lines = lambda p: [l.strip() for l in p.read_text(encoding="utf-8").splitlines() if l.strip() and not l.startswith("#")]
-    assert lines(SERIES) == lines(BASE) + ["staged/" + OUTER.name]
+    assert lines(SERIES) == lines(BASE) + ["staged/" + OUTER.name, "staged/" + CARRIED]
     done = subprocess.run(["sh", str(BUILD), "sycl_f16", "/nonexistent"], capture_output=True, text=True,
                           env=dict(os.environ, SERIES_FILE=str(SERIES), NAME_ONLY="1"), cwd=ROOT)
     assert done.returncode == 0, done.stderr
