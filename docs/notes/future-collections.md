@@ -58,3 +58,33 @@ Wiktionary (CC0, linked to what we hold); Wiktionary where they fall short.
 | properties | P… | the statements' vocabulary (~12 k) | yes |
 | lexemes | L… (forms L…-F…, senses L…-S…) | words, with their forms and senses | to join, as the `lexeme` slice (above) |
 | entity schemas | E… | ShEx shapes describing how items should look; not data about the world | no |
+
+## A room-by-room audio tour of the Met, for blind visitors (idea, 2026-11-29)
+
+*Operator, 2026-11-29: "a collection like the MET holds the content of each
+room: it might be interesting for blind people to make a virtual tour of each
+room with the position and the description of the paintings."*
+
+What the corpus holds, and does not (the fundamental rule decides what a
+tour can say):
+- **The room: yes.** `GalleryNumber` is in each object's record. In a sample
+  of 80 random objects (2026-11-29), 7 had a gallery number, so about 9 % are
+  on view, roughly 45,000 objects, 6 of the 7 with an image. It is the
+  current room, and it changes when the Met rehangs, which the CSV check
+  picks up.
+- **The position in the room: no.** The Met's API and CSV state no wall,
+  order or coordinates. A tour cannot say "third on the left" unless the
+  corpus states it. Adding positions from elsewhere would break the rule.
+  The answer is to look deeper into the Met's own data first: its floor
+  plans, if it publishes them as part of the same origin.
+- **The description: from `met-described`**, labelled "described by <model>",
+  beside the Met's own fields (title, artist, date, medium).
+
+What it would take: a "tour" view grouping `met` by `GalleryNumber`, each
+object read aloud with the platform's existing read-aloud voice; its order
+within a room is accession order or the description's ranking, said as such.
+
+| | pros | cons |
+|---|---|---|
+| a room tour by gallery number | built from data already held; read-aloud exists | no position in the room; only the ~9 % on view |
+| plus positions | a real walk-through | the Met does not publish them in this origin; a new origin form to find first |
