@@ -2705,6 +2705,26 @@ _FETCH_TTL_S = 60.0
 _fetch_cache: dict[str, tuple[float, dict]] = {}
 _fetch_refreshing: dict[str, float] = {}
 _fetch_lock = threading.Lock()
+#: bumped by `invalidate_counts`: a refresh counted before it is discarded
+#: when it lands, as the document counts' generation does
+_fetch_epoch = 0
+
+
+def _drop_fetch_ledger(collection=None) -> None:
+    """`invalidate_counts`'s half for the fetch ledger: the view straight
+    after an action counts again (a reset, a rescan — and a test's rows)."""
+    global _fetch_epoch
+    with _fetch_lock:
+        if collection is None:
+            _fetch_cache.clear()
+            _fetch_refreshing.clear()
+        else:
+            prefix = f"{collection.manifest_path}|"
+            for k in [k for k in _fetch_cache if k.startswith(prefix)]:
+                _fetch_cache.pop(k, None)
+            for k in [k for k in _fetch_refreshing if k.startswith(prefix)]:
+                _fetch_refreshing.pop(k, None)
+        _fetch_epoch += 1
 
 
 def _fetch_ledger_query(collection, spec) -> dict:
@@ -2748,10 +2768,14 @@ def _fetch_ledger(collection, spec) -> dict | None:
         run = started is None or time.time() - started >= _COUNTS_REFRESH_ABANDON_S
         if run:
             _fetch_refreshing[key] = time.time()
+        epoch = _fetch_epoch
     if run:
         def _refresh() -> None:
             try:
-                _fetch_cache[key] = (time.time(), _fetch_ledger_query(collection, spec))
+                counted = _fetch_ledger_query(collection, spec)
+                with _fetch_lock:
+                    if _fetch_epoch == epoch:     # not counted before an invalidation
+                        _fetch_cache[key] = (time.time(), counted)
             except Exception as e:   # noqa: BLE001 — the card keeps its last figures, and says why here
                 print(f"{time.strftime('%H:%M:%S')} [{collection.name} warn:library] the fetch ledger "
                       f"was not counted ({type(e).__name__}: {e})", flush=True)
@@ -3026,6 +3050,7 @@ def invalidate_counts(collection=None) -> None:
     before the action — is discarded when it lands instead of standing in
     for the fresh count the view straight after the action starts."""
     global _counts_epoch, _counts_all_invalidated_at
+    _drop_fetch_ledger(collection)
     with _counts_lock:
         if collection is None:
             _counts_cache.clear()
