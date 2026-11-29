@@ -1,0 +1,122 @@
+# The Met — Open Access: every object the Metropolitan Museum of Art's
+# collection API lists, its metadata as one record and its images as the
+# record's figures (app/plugins/met; app/acquire/met.py;
+# docs/notes/image-collections.md). Written 2026-11-29; nothing is created
+# until it runs ON THE NODE.
+#
+# CASE A of docs/notes/new-collection.md: a new space. Nemotron-3-Embed-1B
+# (operator, 2026-11-28: "the met collection uses nemo as embedder"), the
+# [space] block byte-identical to the legal recipes' shared block, but the
+# LAYER is the plugin's own (`abstract`: one chunk per object, the record is
+# short), so it is a space of its own: `--space-from legi` would copy
+# `legal_article` and is not used. Dry run first:
+#
+#   louise hold collection new met --recipe /config/recipes/met-recipe.toml --name met \
+#       --encoder http://192.168.178.10:30286 --api vega --embed-model vega-nemotron-3-embed-1b \
+#       --cpu-model vega-nemotron-3-embed-1b-cpu --dry-run
+#
+# then the same line without `--dry-run`.
+#
+# The licence is GREEN (CC0: the data, by the CSV's LICENSE, and the
+# public-domain images, by the Met's Open Access policy): no acknowledgement
+# to record, no terms text. Each object's own `isPublicDomain` and
+# `rightsAndReproduction` are kept in its record (invariant 11), so a
+# non-public-domain object is held as metadata, its images as the API names
+# them (the API names none for most of them).
+#
+# THE FETCH, by the book (operator, 2026-11-28: "Everything by the books"):
+#   1. MetObjects.csv, the Open Access bulk (~300 MB), first;
+#   2. every object id the API lists (/public/collection/v1/objects, 503,480
+#      on 2026-11-28), each object's images FIRST and its API JSON LAST — the
+#      JSON is the object's completion mark;
+#   3. ~517k image files, ~0.84 TB ± 0.26 (counted 2026-11-28, 52 % of
+#      objects public domain).
+# Four connections, 0.05 s between starts (at most 20 requests a second; the
+# Met asks for at most 80), every byte drawn from the node's central budget
+# (invariant 5). The Met's edits are found by the CSV alone (operator,
+# 2026-11-28: "Csv only"): each pass lands the current CSV, compares each
+# row's BLAKE2b-128 with the CSV held before, and re-fetches only the objects
+# whose row changed, their images replaced in place.
+#
+#   hold fetch met --profile full          (or --profile demo: the CSV and the
+#                                           objects numbered below 1,000)
+#
+# Its folder is /corpora/met (one mount per kind; `new` links it): the bulk
+# pool, not the fast drive (invariant 6: the archive never goes under
+# LOUISE_CACHE_DIR).
+#
+# record_line 2: the records carry figures (09 §9.5). It is inside
+# collection_id and never changes, so it is stated here, not defaulted.
+record_line = 2
+
+[descriptive]
+title = "The Met — Open Access"
+summary = "Every object the Metropolitan Museum of Art's collection API lists, with all its metadata as the Met publishes it (title, artist and their identifiers, dates, medium, dimensions, classification, culture, gallery, tags, rights and the links to its pages) and its images as the Met serves them. CC0."
+
+[space]
+dim = 2048
+dtype = "f16"
+# 8191, not 8192: llama.cpp embeds at most context_size − 1 tokens, and the model runs
+# context_size 8192 (München's dry run, 2026-11-08); wikidata's space on the same model is 8191
+ctx = 8191
+cut = "tokens"
+pooling = "mean"
+normalise = true
+exactness = "exact"
+epoch = "0"
+evaluation = ""
+# tolerance: measured by `new`, never typed
+
+[space.calibration]
+set = "sha256:7d06a2f6a4a773da01a517cb30571cac421753df3e30b20fca4716e5441fbf0f"
+
+[space.calibration.quorum]
+n = 16
+min_pass = 12
+
+[space.document]
+instruction = "passage: "
+
+[space.query]
+instruction = "query: "
+
+[space.encoder]
+weights = "sha256:09596cedbdf2a0d164b37083794632be55dcb2aa2abcf02fb995dfdccbecbf2c"
+label = "nvidia/Nemotron-3-Embed-1B-BF16 (c0c9fea9; f16 GGUF, llama.cpp 3f8af15a; vega-nemotron-3-embed-1b)"
+# [space.encoder.engine]: read on the node with `louise hold embedder run --encoder http://192.168.178.10:30286 --api vega --model vega-nemotron-3-embed-1b`; `new` holds the endpoint to it.
+
+# The work per month, in chunks × ctx: the FIRST month embeds every record —
+# ~50 words each on the fixture objects (300–400 characters), so ~100
+# Nemotron tokens, × 503,480 ≈ 50 M tokens; later months only the objects
+# whose CSV row changed. TO MEASURE after the first month.
+[work]
+tokens = 60000000
+per = "P1M"
+
+[origin]
+form = "the Met's collection API JSON per object (/public/collection/v1/objects/<id>), kept whole as served — every CSV column and more (constituents with ULAN and Wikidata, structured measurements, tags with AAT and Wikidata, the image URLs) — and the images it names (primaryImage, additionalImages) as images.metmuseum.org serves them; the Open Access CSV (MetObjects.csv) taken first, as the bulk and as the detector of the Met's edits, never as the records' source (app/plugins/met/source.py, THE ORIGIN FORM)"
+unit = "file"
+clock = "America/New_York"
+cutoff_rule = "record-date"
+
+[license]
+class = "green"
+
+[validation]
+checks = ["roots", "records", "chunks", "records-vs-origin", "figures", "license", "signature", "calibration", "vectors-sample"]
+required = []
+
+[validation.sample.records]
+shards = "0.05"
+
+[validation.sample.chunks]
+shards = "0.05"
+
+[validation.sample."vectors-sample"]
+shards = "0.05"
+
+[validation.sample."records-vs-origin"]
+shards = "0.05"
+
+# Layers (`abstract`), slicing, the profile and the facets are the plugin's
+# defaults (app/plugins/met/source.py); the origin's form, unit and clock too.
