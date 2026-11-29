@@ -288,7 +288,7 @@ number written as a decimal string is marked *decimal*.
 | `modality` | `"text"` · `"dna"` | yes | what the bytes are; decides encoder and reranker eligibility (06 §6.1) |
 | `erasure` | `"append-only"` · `"retractable"` · `"erasable"` | yes | how content may leave (04 §4.4) |
 | `validation` | object | yes | the plan (03 §3.2), below |
-| `license` | object | yes | `{class: "green" · "yellow" · "red", terms_sha256: "sha256:…" or null}`; `null` on green and only on green. *Amended 2026-11-29*: a step-sister's `class` is the stricter of her source's and her method's weights' classes, and she carries `terms: [{of: "source" · "method", sha256: "sha256:…" or null}]` beside it, both texts traveling (§9.13; operator, "Option A"); `terms_sha256` is then `H` over the two sha256 joined in that order, or null where both are null |
+| `license` | object | yes | `{class: "green" · "yellow" · "red", terms_sha256: "sha256:…" or null}`; `null` on green and only on green. *Amended 2026-11-29*: a step-sister's `class` is the stricter of her source's and her method's weights' classes, and she carries `terms: [{of: "source" · "method", sha256: "sha256:…" or null}]` beside it, both texts traveling (§9.13; operator, "Option A"); `terms_sha256` is then `H` over the canonical JSON (§9.1) of the `terms` list, so well defined with any mix of nulls, and null only where both entries are null |
 | `privacy` | `"public"` · `"restricted"` · `"never-share"` | yes | 04 §4.4; `erasure: "erasable"` requires `"never-share"` |
 | `update` | object | yes | `{cadence: "monthly" · "weekly", day: integer, grace_days: integer ≥ 0}`. `day` is read by the cadence: 1–28 as a day of the month when monthly, 1–7 as an ISO weekday when weekly. Any other value is refused. The cadence fixes the snapshot-id form (§9.4) and so is fixed for a chain: a daughter continues her mother's chain and keeps it, and only a sister, who begins her own, may change it (02 §2.7) |
 | `publication` | `"open"` · `"certified"` | yes | 02 §2.8 |
@@ -2172,8 +2172,9 @@ terms texts, her source's and her method's weights', and BOTH travel:
 each byte-exact, each hashed in the Codex's `license.terms` (§9.3); a text
 whose class is green is absent with its null. ONE acknowledgement covers
 both: its `terms_sha256` is the Codex's `license.terms_sha256`, `H` over the
-two hashes in order, and the gate compares it with that `H` recomputed from
-the members present now. A green source with a green model needs no
+canonical JSON (§9.1) of the `terms` list, and the gate compares it with
+that `H` recomputed from the members present now. It is null only where both
+entries are null. A green source with a green model needs no
 acknowledgement, and the Codex still states both texts' nulls.
 
 **The acknowledgement.** `state/ack.json` in the collection's state

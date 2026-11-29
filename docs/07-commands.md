@@ -231,6 +231,8 @@ louise hold
               unshare <collection>                                read no sister's text index any more: an empty index of its own, its fts marks reset, indexed again (its lock: `node pause` it first; 2026-11-27)
               rename <collection> <new-name> [--dry-run]               the same collection under another local name; nothing recomputed
               lock <collection> | unlock <collection>                 kept as it is / served again: the file's `locked` (§7.8; added 2026-11-27)
+              state <collection> ready|lazy|shelved|boxed             online (ready, lazy) or offline (shelved, boxed): the file's `state` (§7.8;
+                                                                       added 2026-11-29); the bytes do not move yet (docs/notes/collection-states.md §5)
               migrate <collection> [--apply]                           the 09 §9.3 fields a Codex predates added, each as null — collection_id moves; printed unless --apply
               update <collection> [--dry-run] [--retry]                (*amended 2026-11-17*, docs/notes/collection-updates.md) the update by cadence of a collection
                                                                        whose origin publishes dated runs and whose plugin declares how the origin says a run is
@@ -1013,7 +1015,7 @@ reader needs at the command line:
   controls and `--set` leave the same bytes (app/collection_file.py) —
   then applies it. The keys are the file's editable values, as `config
   show` names them: `embed` (`embed_mode` too: `off`, `on-demand`, `all`,
-  `p2p`), `share`, `locked` (*added 2026-11-27*), `hidden` (*added 2026-11-28*), `title`, `slices`, `kinds`, `share_slices`,
+  `p2p`), `share`, `locked` (*added 2026-11-27*), `hidden` (*added 2026-11-28*), `state` (*added 2026-11-29*), `title`, `slices`, `kinds`, `share_slices`,
   `share_kinds` (comma-separated; `all` lifts a narrowing),
   `encoder.url`, `encoder.query_url`, `encoder.api`,
   `encoder.embed_model`, `encoder.query_model`, `reranker.url` (empty:
@@ -2679,6 +2681,18 @@ hidden = true                                  # optional (2026-11-28, operator:
                                                # annotations collection's) never attached, shown or walked; named, it is unknown.
                                                # Absent = false. The Library's hide box, `--set hidden=…`
                                                # (collections.hidden_from, docs/notes/collection-hide.md)
+state = "ready"                                # optional (2026-11-29, operator; docs/notes/collection-states.md): ONLINE — `ready`
+                                               # (its vector table on the fastest disk) or `lazy` (on a slower, bigger one, its
+                                               # indexes too) — or OFFLINE — `shelved` (a whole copy on the archive root) or
+                                               # `boxed` (the same, every derived index pruned: the form a collection travels in).
+                                               # Offline is kept as a lock keeps it — searched by nobody, admins included, nothing
+                                               # fetched or processed for it, its models not loaded for it, only renamed, exported,
+                                               # removed or given another state — and, unlike a lock, it STILL SEEDS what it holds
+                                               # as `share` says (operator's Q3: peers do not see it go dormant, 08 §8.6). Absent:
+                                               # online, where its table is. Going offline asks the lock's refusals (a sister reading
+                                               # its text index, a folder it fetches for another); coming online asks the unlock's.
+                                               # The bytes do not move yet: placement is steps 2–4 of the note's §5.
+                                               # `hold collection state`, `--set state=…` (app/collection_lock.py `set_state`)
 share_slices = ["year=1980-1984"]              # optional: serving narrowed to these slices (`share --slices`); absent = all held
 share_kinds  = ["records"]                     # optional: and these member kinds (`share --kinds`); terms, validation,
                                                # calibration and seals are served whatever it says (amended 2026-10-07)
