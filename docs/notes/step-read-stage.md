@@ -1,6 +1,7 @@
 # The read stage — a step-sister's read run as a worker stage (DESIGN, for Architecture)
 
-*2026-11-29. The operator, in Architecture's session: "A", the read of
+*2026-11-29. APPROVED by Architecture the same day WITH SIX CHANGES, applied
+below and marked (R1–R6). The operator, in Architecture's session: "A", the read of
 met-described runs as a WORKER STAGE. Architecture's conditions, the same day:
 a scheduling change, so docs/notes/scheduling.md §6 first. The 100-image test
 measures the cost per figure and the card time, and `louise dev
@@ -30,11 +31,16 @@ completeness gate (app/hold/read_run.py, app/hold/describer.py).
   `reserve()` first (scheduling.md §11, A5).
 - **The group.** The describer shares the 35B's weights and its
   `concurrency_groups: [louise-large-chat]` with the chat model (München,
-  #1036). LocalAI's group serialises the two on the card. The reader's
-  `reserve()` check is the app-side half: it does not START a figure while a
-  question is waiting or running on the large chat model.
+  #1036). LocalAI's group serialises the two on the card.
+- **A QUESTION PREEMPTS THE FIGURE IN FLIGHT (R1).** `reserve()` alone only
+  stops a figure from STARTING, and a 512-token reading on the 35B runs
+  ~10–20 s, which a question arriving mid-figure would wait out. So when a
+  question reserves the large chat model, the reader's request is CANCELLED
+  (its HTTP stream closed; llama.cpp stops the slot). The figure is not
+  marked and is read again later: a reading is idempotent (greedy, the
+  same carry key).
 
-## 2. The unit: ONE figure
+## 2. The unit: ONE figure, its mark atomic (R3), two checks a figure (R4)
 
 Architecture asks that SIGTERM be honoured between figures, and that each
 figure's reading be committed before it is marked. Today's `read_batch`
@@ -45,10 +51,18 @@ writes a batch at its end, after the checks that follow it (option B).
   2. the figure is read;
   3. both are checked again;
   4. the PNG is written, then the reading (its mark).
-- **What it costs.** Four small HTTP calls per figure: `/api/models/edit`
-  twice and `/vega/loads` twice, with `/vega/runs` cached by run id. A reading
-  takes seconds, so the overhead should be well under 1 %. That is TO
-  MEASURE with the 100-image test.
+- **TWO CHECK CALLS A FIGURE, NOT FOUR (R4).** The check after figure N is
+  the check before figure N+1: one `/api/models/edit` and one `/vega/loads`
+  per figure, with `/vega/runs` cached by run id. Only the first figure of a
+  turn pays a check before.
+- **THE MARK IS ATOMIC (R3).** The PNG, then the reading, are each written
+  to a temporary file, fsynced and renamed (`describer._write`: write,
+  `fsync`, `os.replace`, as built). The reading's rename IS the mark, so a
+  SIGKILL mid-write never leaves a half reading that `held` takes as done.
+- **CORES AND SLOTS (R5).** While the model reads figure N, a thread
+  PREPARES figure N+1: it loads it from its part's container, checks its
+  sha256, decodes, resizes and builds the thumbnail and PNG. That is CPU the
+  card does not wait for.
 - **SIGTERM.** It is checked between figures, and a figure in flight finishes
   (invariant 2). `louise node stop` waits for it.
 
@@ -65,6 +79,10 @@ chat model is resident.
   describer is not resident in embed mode)".
 - **Paused.** A node or collection pause (app/node_state.py) stops it like
   any stage.
+- **A DESCRIBER NO MODE KEEPS RESIDENT (R6).** If `[models] image_to_text`
+  names a model that no mode keeps resident, the reader says so ONCE (log
+  and `woken.json`: "the describer <name> is not the chat model of any
+  mode; no figure is read") and stays idle. It never stalls silently.
 
 ## 4. The cursor (scheduling.md rule 1)
 
@@ -85,6 +103,18 @@ with the corpus.
   - Otherwise the cursor goes back to the start for the deferred and
     waiting figures. Everything else is carried, cheaply.
 - **A new source snapshot** resets the cursor (its id is in it).
+- **NO REWALK FOR WHAT WAITS (R2).** The cursor does NOT go back to the start:
+  for the Met, figures not held yet can wait for days, and rewalking ~517k
+  carried figures would be carry-only turns that "did work" and won rounds.
+  Instead:
+  - a BOUNDED list of the deferred figures' keys (`read-progress.json`
+    `deferred`, at most a few thousand; past that the oldest are dropped,
+    and the next source snapshot's pass sees them again);
+  - on wrap-around, the reader retries only those;
+  - when only figures NOT HELD remain, it releases `idle` until the source
+    changes (a newer snapshot, or figures landed: the source part's own
+    stamp moves), and `woken.json` says so: "waits for N figures her source
+    does not hold yet".
 
 ## 5. Did work is not progress (rule 6)
 
@@ -111,8 +141,9 @@ with the corpus.
 | number | why |
 |---|---|
 | seconds per figure (median, p90), at `max_side` 1024 and `max_tokens` 512 | the sched floor and the quantum; the days a whole Met pass takes |
-| the four check calls' cost per figure | whether batch 1 is cheap enough (§2) |
-| the chat model's first-token latency with the reader running against idle | that a question still goes first in practice |
+| the two check calls' cost per figure | whether batch 1 is cheap enough (§2) |
+| the question's first-token latency three ways: idle, the reader running WITHOUT the cancel, and WITH it (R1) | that a question goes first in practice |
+| a concurrency sweep, 1 → the model's parallel slots: throughput and question latency for each (R5), and whether each slot count still passes the read gate's byte check | whether more than one slot is worth having, and whether it keeps the bytes |
 | the worker's peak RSS while reading | the memory cap |
 | the share of figures refused or empty | `unread` volume |
 | the read gate's time | how long a new load costs before reading resumes |
