@@ -1,8 +1,10 @@
 # Collection states: online and offline (operator's proposal, 2026-11-29)
 
-Status: **proposal under discussion**. Nothing is built yet, because it is an
-architectural change. The defaults below apply where the operator has not
-answered.
+Status: **decided (operator, 2026-11-29: "I agree with all Q1, 2 and 3
+proposal")**. Step 1 of §5 is built: the `state` key (07 §7.8), `hold
+collection state`, offline honoured by search, the worker, boot, sharing and
+the Library (app/collection_lock.py `set_state`, app/collections.py `kept`,
+tests/test_collection_states.py). No bytes move yet: steps 2–4.
 
 ## 1. The proposal, verbatim
 
@@ -63,7 +65,7 @@ manifest, the text index and the Lance table.
     therefore lands there.
   - Shelved is our own whole copy.
 
-## 4. Open questions, with their defaults
+## 4. The questions, decided (operator, 2026-11-29: all three as proposed)
 
 - **Q1. Names.** Default: Shelved (2A) and Boxed (2B).
 
@@ -78,15 +80,42 @@ manifest, the text index and the Lance table.
   vectors or the corpus. Note that PubMed's text index takes days to rebuild.
 - **Q3. Seeding while offline.** Default: an offline collection still seeds,
   from the archive root, so peers do not see it go dormant (08 §8.6).
-- **To measure before the Library calls Lazy slower:** vector search with the
-  table on ssd3 against ssd4 (measuring.md §6). ssd3 was no slower for the
-  text leg (storage-tiering.md §12).
+- **Lazy is slower, measured:** a cold dense search with the table on ssd3 is
+  ×3.8 slower than on ssd4 (p50 352–384 ms against 96–101; storage-tiering.md
+  §8, 2026-11-07). The text leg is not (§12).
 
 ## 5. Build, one PR per step
 
-1. The state in the file. Search, the worker, boot and the Library honour
-   offline. No bytes move yet.
-2. `vectors move --to lazy`.
-3. A whole-collection move to and from the archive root on tank1 (Shelved).
-   `forget` and `rename` learn that root.
-4. Boxed: prune, rebuild on return, and import straight into it.
+1. **Built (2026-11-29).** The state in the file. Search, the worker, boot and
+   the Library honour offline. No bytes move yet. How: offline is a cause of
+   KEPT beside the lock (`collections.kept`), so every reader of `load_all`
+   leaves it out by the lock's one rule (docs/notes/collection-lock.md §1),
+   and the lock's refusals guard the way in and out; the one difference, it
+   still seeds, is the seeder's listing (`share.seeder.with_annotations`,
+   `share.gossip`), which takes offline collections that are not also locked.
+2. **Built (2026-11-29).** `vectors move --to lazy`, and `hold collection
+   state <c> ready|lazy --apply` moving the table where the state says (the
+   collection paused, as for every move). With a Lance root the directory
+   beside a collection is now told apart as `lazy` (app/vector_place.py
+   `tier`), so `--to hot` of it COPIES across two filesystems, where before
+   it was judged already hot and the adoption refused it, naming itself as
+   the way.
+3. **Built (2026-11-29).** A whole-collection move to and from the archive
+   root (`LOUISE_ARCHIVE_ROOT`, app/shelf.py): the vector table first taken
+   into the folder, then the folder copied, verified (tree digest, the
+   table's rows), switched by one `renameat2` exchange so `<root>/<name>`
+   becomes a link to `<archive>/<name>`, the source removed; back the same
+   way. The record and journal are in the node's state, outside the folder.
+   An OFFLINE pass: it moves a manifest, so it takes the node-wide worker
+   lock (RULE 1: the node is stopped for it). `forget` removes the archive
+   folder; `rename` renames it and relinks. Paths the manifest stores keep
+   resolving through the link.
+4. **Built (2026-11-29), but the import.** Boxed: every derived index pruned
+   before the folder is shelved, so it is never copied (app/shelf.py
+   `prune`) — the collection's own text index emptied (language groups,
+   catalogue, facets) with its index marks reset, and every Lance index
+   dropped by Lance's own `drop_index` and `cleanup_old_versions`; a reader
+   of a sister's index keeps her groups and its marks. Rebuilt by the worker
+   once online: the marks make the text stage index it again, the catalogue
+   backfill and the facets find no index, and `vector_index.ensure` builds
+   what a table lacks. OPEN: importing a peer's copy straight into Boxed.

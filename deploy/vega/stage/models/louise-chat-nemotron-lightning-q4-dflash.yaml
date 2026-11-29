@@ -10,8 +10,13 @@
 # there is no cache and the line is inert.
 # ARM 3 of 4: NVIDIA's DFlash drafter (NVFP4, 1.2 GB), `spec_type:draft-dflash`. NVFP4 on SYCL is
 # dequantized, never measured here: its speed is part of what the arm shows.
+# ONE LARGE CHAT MODEL ON THE CARD AT A TIME (operator, 2026-11-29, "1 plus 2"): LocalAI's own
+# `concurrency_groups` — a model of the group is never loaded beside another of it; the other is
+# unloaded first, whoever asks (Louise, LocalAI's page, a script). 2026-11-29 11:05Z: the 35B and a
+# Lightning arm loaded by hand filled the card; the encoder's pool was refused five times.
 {
   "name": "louise-chat-nemotron-lightning-q4-dflash",
+  "concurrency_groups": ["louise-large-chat"],
   "backend": "vega-louise-llama-cpp",
   "context_size": 16384,
   "env": {

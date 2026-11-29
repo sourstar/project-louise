@@ -18,8 +18,13 @@
 # on the node in query mode - there is no cache and the line is inert: with the cache the card
 # holds 11.3 GB instead of ~20 and the decode measured 57-70 tok/s, and that move is the
 # operator's, not made here. No `LLAMA_MOE_RECORD_FILL` line: the whole cache.
+# ONE LARGE CHAT MODEL ON THE CARD AT A TIME (operator, 2026-11-29, "1 plus 2"): LocalAI's own
+# `concurrency_groups` — a model of the group is never loaded beside another of it; the other is
+# unloaded first, whoever asks (Louise, LocalAI's page, a script). 2026-11-29 11:05Z: the 35B and a
+# Lightning arm loaded by hand filled the card; the encoder's pool was refused five times.
 {
   "name": "louise-chat-qwen3.6-35b-a3b",
+  "concurrency_groups": ["louise-large-chat"],
   "backend": "vega-louise-llama-cpp",
   "context_size": 16384,
   "env": {

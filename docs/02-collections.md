@@ -935,7 +935,9 @@ vectors of the mother, until a certain cutoff time, thus also embedder,
 vector space and chunker. Two sisters share exactly the same corpus, the
 rest can be totally different."
 
-These three words, and no others, say how two collections are related.
+These three words, and no others, say how two collections are related —
+and, *amended 2026-11-29*, a fourth: the step-sister, below, who is not a
+change of a collection but a collection made by processing another.
 A daughter's predecessor is her **mother**: a daughter continues her
 mother. The collection a sister or a corrective sister is derived from is
 her **sister**: two collections in a sister relation are siblings
@@ -943,6 +945,60 @@ her **sister**: two collections in a sister relation are siblings
 daughter's word). A collection created from a source has neither,
 because a source is a corpus provider and not a relative — it stands at
 the root of its own lineage, which is where most collections stand.
+
+**A step-sister** (*amended 2026-11-29*; the operator: "Then we need to
+define a collection derived from another collection, like a sister but
+actually processing the data. The use case is a collection with paintings,
+and another one adding the text description of what's in a painting. A
+step-sister?"; "Step sister it is") is a collection whose corpus is a
+METHOD's output over a SOURCE collection's records — for the first, the
+text a frozen model writes on reading each figure of the Met's collection
+(docs/notes/derived-reading-amendment.md).
+
+| | **step-sister** |
+|---|---|
+| what she is | a collection made by processing another: one record per unit the method read (one per figure) |
+| the corpus | the method's output; nothing of the source's records is inherited |
+| the vectors | her own, in a text space of her own |
+| Codex field | `step_of: {collection_id, snapshot, method}` (09 §9.3, version 13) |
+
+- **Her origin is the method run**, as an annotations collection's is its
+  annotator (§2.10): the source's `collection_id`, the snapshot read, and
+  the method — the model's weights, its projector and the projector's
+  precision by digest, the ONE engine that writes her records, the prompt
+  byte-exact, greedy decoding, the figure's resize and the read set. All of
+  it is inside `collection_id`; `space_id` is computed as any text space's,
+  since the method is upstream of the space.
+- **She is a root of her own lineage**, kin to her source by `step_of`
+  alone; no `continues`, `derived_from` or `replaces`.
+- **Each record names its source record** by uid and `content_hash` in the
+  snapshot read (09 §9.5 `extra.source`), and is `current` while that hash
+  is unchanged and `stale` once it differs — shown, labelled, never
+  silently dropped, as an annotation is (§2.10).
+- **A refusal is a result**: under greedy decoding a refusal or an empty
+  answer comes back the same every time, so it is recorded (`unread:
+  refused` or `unread: empty`) and not retried until the method changes.
+  Only an unreachable or crashed engine defers.
+- **The method re-runs on what changed**: a new source snapshot wakes her
+  (docs/notes/collection-updates.md §4); she reads exactly the delta's added
+  and changed figures, tombstones what the source tombstoned and carries the
+  rest by hash. A snapshot of hers is published only when every figure of
+  the pinned source snapshot is read or named unread — never a partial
+  reading presented as whole.
+- **She is never presented as her source.** She is searched and ranked as
+  her own list (05 §5.6); a hit shows the source record by key, from the
+  source's own collection, with her text beside it, labelled "described by
+  <model>" (05 §5.3). Her text never fills a field the source's record
+  lacks, so the fundamental rule — a collection holds only the information
+  in its corpus — holds for both: her corpus is her method's output.
+- **Her state is her own** (07 §7.8): when her source goes offline she keeps
+  it, and the cascade waits, as for a locked source.
+- **Her licence** is the stricter class of the source's and the method's
+  weights', and BOTH terms texts travel in her SHARD, one acknowledgement
+  over both (operator, 2026-11-29, "Option A"; 09 §9.13).
+- **Her checks** are consistency, signature and vectors; the match of a
+  text to its picture is qualitative and reported as such (03 §3.2;
+  operator, 2026-11-28).
 
 The vocabulary is Louise's own and stops at its edge. A merkle tree has
 parent nodes and children (09 §9.5), a process pool has children, a
@@ -1610,6 +1666,9 @@ be a relation of the target, and nothing in the target may change to hold it
 
 An **annotations collection** holds such claims. It is a third kind, beside
 a collection built from a plugin's corpus and a deposit collection (§2.9).
+(*Amended 2026-11-29*: a fourth is the step-sister, §2.7, a collection made
+by a method processing another's records; unlike an annotations collection
+she has a space and is ranked.)
 Like either, it has its own Codex, snapshots, parts and checks. Like the
 first, and unlike a deposit collection, it is shared, fetched and adopted.
 

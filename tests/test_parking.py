@@ -906,7 +906,9 @@ def test_for_the_document_path_it_is_busy_never_an_inputs_own_refusal(message):
     r = _no_room(message)
     assert not embeddings._over_budget(r) and not embeddings._numeric_failure(r)
     e = embeddings._endpoint_error(recipe, r)
-    assert type(e) is embeddings.EndpointBusy and e.status == 503
+    # its own kind since 2026-11-29 (a question makes room and asks once more), still a busy answer
+    assert isinstance(e, embeddings.EndpointNoRoom) and isinstance(e, embeddings.EndpointBusy) and e.status == 503
+    assert not isinstance(e, (embeddings.EndpointRunRefused, embeddings.EndpointCanaryFailed))
     assert worker.transient_failure(e), "deferred: no error is written to a document"
 
 

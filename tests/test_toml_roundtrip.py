@@ -40,7 +40,7 @@ def write(path, c):
         reranker=c.reranker, source=c.source,
         share_slices=c.share_slices, share_kinds=c.share_kinds,
         embed_slices=c.embed_slices, embed_select=c.embed_select, locked=c.locked,
-        hidden=c.hidden)
+        hidden=c.hidden, state=c.state)
 
 
 # ---- the Codex half -------------------------------------------------------
@@ -96,6 +96,8 @@ def codex_loaded(tmp_path, isolated_config, monkeypatch):
         'locked = true\n'
         # 07 §7.8 hidden (2026-11-28): away from its default too
         'hidden = true\n'
+        # 07 §7.8 state (2026-11-29): away from its default too
+        'state = "shelved"\n'
         '\n[encoder]\n'
         # the space's own values (tests/hold/test_template.py's recipe):
         # still accepted where they agree with the Codex, never written back

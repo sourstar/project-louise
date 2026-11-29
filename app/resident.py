@@ -1834,6 +1834,7 @@ def beat(served: Iterable[Any], *, embed_mode: Callable[[Any], str], state: str 
         # host_pages`)
         from app import model_evict
         model_evict.note_memory([r.server for r in want])
+        model_evict.note_hand_use([r.server for r in want])
         model_evict.host_pages([r.server for r in want], by_key)
         with _lock:
             loading = _warm_thread is not None and _warm_thread.is_alive()

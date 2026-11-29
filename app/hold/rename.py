@@ -103,6 +103,15 @@ def plan(root: Path, old: str, new: str) -> dict[str, Any]:
     t = _link_target(src / vector_place.TABLE_DIR)
     if t is not None and (vector_place.in_area(t) or vector_place.in_hot_root(t)) and t.name == old:
         moves["lance"] = [str(t), str(t.with_name(new))]
+    # SHELVED (app/shelf.py): the folder is a link into the archive root, a
+    # folder per name there too; a begun shelving is finished first
+    from app import shelf
+    if shelf.begun(root, old):
+        raise CodexError(f"rename: a move of {old}'s folder (shelving) is begun: finish it first, then rename")
+    if base.is_symlink() and shelf.where(root, old) == shelf.ARCHIVE:
+        t = Path(os.path.normpath(vector_place.physical(base)))
+        if t.name == old:
+            moves["archive"] = [str(t), str(t.with_name(new))]
     origins = os.getenv("ORIGINS_ROOT", "").strip()
     t = _link_target(src / "origin")
     if origins and t is not None and t.name == old and Path(os.path.normpath(t.parent)) == \
@@ -236,6 +245,12 @@ def rename(root: Path, old: str, new: str, *, dry_run: bool = False) -> dict[str
     state.mkdir(parents=True, exist_ok=True)
     (state / MARKER).write_text(json.dumps(moves, sort_keys=True), encoding="utf-8")
     done: dict[str, Any] = {}
+    # 0b. a shelved folder, first: its archive folder renamed and the link
+    #     that is the collection's name relinked, so every path below resolves
+    if "archive" in moves:
+        a, b = Path(moves["archive"][0]), Path(moves["archive"][1])
+        done["archive"] = _move(a, b)
+        _relink(dest if dest.is_symlink() else base, b)
     # 1. the shared folders, then the links that name them
     for kind, link_name in (("shard", col.SHARD_DIR), ("origin", "origin"),
                             ("bundles", f"state/{col.BUNDLES_DIR}"), ("lance", "lance")):

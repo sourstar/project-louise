@@ -1486,6 +1486,24 @@ measured (published figures disagree).
   after 0029 (tree `ab5de7ad…`): one reading — MemAvailable, each cgroup's limit, working set and room, the ZFS ARC where present —
   the park decided on it as before, a refusal logged with every figure and its answer ending with them. The ARC is said, NOT
   counted: that is for München's quiet-node reading and the next refusal's numbers.
+- **A PR PER STAGED ENGINE STEP AGAINST MAIN (the operator, 2026-11-29: "Yes", to architecture's request after #1021, which
+  merged this session's 100 commits so main's staged files match the node):** each staged step (a patch, its series, its
+  tests and notes) goes to main as its own pull request, so main never lags the node. And per-collection reranking (each
+  collection's list reranked as soon as its legs are done) folded into the parallel-search change with architecture.
+- **OUT OF DEVICE MEMORY IS A REFUSAL — STAGED FOR THE LIVE ENGINE (2026-11-29, architecture; out-of-memory-refusal.md):**
+  vega-nemotron-3-embed-1b exited five times at 11:05–11:14Z. A 216 MiB pool commit answered "level_zero backend failed with
+  error: 39 (UR_RESULT_ERROR_OUT_OF_DEVICE_MEMORY) (sycl, 1)", and 0013/0018/0023 read only errc::memory_allocation as a
+  refusal. 0041 (`engine-memory.series`, `2730aa92d06d`) = the live `engine-pace` + the fix: the pool's commit and a
+  parkable buffer's read the device's words too (OUT_OF_DEVICE_MEMORY, OUT_OF_HOST_MEMORY); a lost device still ends the
+  backend. 0042 carries it onto the upstream chain, where an op's refusal (0036) reads the same definition:
+  `engine-vision.series` is now `54eb61d89066`. On the B70 before it goes live: a pool grow refused, the pid unchanged,
+  the next request served.
+- **A VISION TOWER'S ATTENTION ON XMX — STAGED (2026-11-29, the operator on llama.cpp #19543: "FIX THE FUCKING ISSUE";
+  vision-encoder-sycl.md):** #19543's op fallbacks were fixed upstream in March, and our engines take every op of qwen3vl's
+  graph. The describer spent 23.8 s processing one image's prompt at the 4,096-token cap. Its attention (16,384 patches,
+  D=72, no mask, no GQA) ran on TILE, which has no XMX path. Engine 0040 (`engine-vision.series`, now `54eb61d89066` with 0042, =
+  bounded + 0040 + 0042) sends that shape to the MKL pipeline; nothing with a mask changes kernel. München is splitting the time
+  per graph (`GGML_SCHED_DEBUG=1`, twins): the last 8 s ran on several CPU threads, a second cause, likely the LLM's prefill.
 - **PAGING BOUNDED BY THE HOST'S FLOOR — STAGED (2026-11-29, after the 07:56Z global OOM; paging-bounded.md):** our 0021 makes
   paging the default, so a model the card cannot hold spilled into host RAM unbounded; the keeper (#1019) watches at 60 s. Engine
   0038 (`engine-bounded.series`, `f938ab6af776`): a buffer that would page past the keeper's floor is refused `no_room_on_device`,

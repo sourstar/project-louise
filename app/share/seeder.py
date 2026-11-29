@@ -554,10 +554,14 @@ _annotation_cons: dict[tuple[int, str], Any] = {}
 
 
 def with_annotations(collections, cons: dict) -> tuple[list, dict]:
-    """The worker's collections plus the annotations collections this node
-    holds, and a connection map covering both: what is shared is every
-    collection the node holds, and an annotations collection is shared like
-    any (02 §2.10). The worker's own map is not changed."""
+    """The worker's collections plus the annotations collections and the
+    OFFLINE collections this node holds, and a connection map covering them
+    all: what is shared is every collection the node holds — an annotations
+    collection like any (02 §2.10), and an offline one, which nobody
+    searches and nothing processes, still seeds (07 §7.8 `state`; operator,
+    2026-11-29, Q3: peers keep a source and do not see it go dormant, 08
+    §8.6). A LOCKED one is not shared (operator, 2026-11-27). The worker's
+    own map is not changed."""
     import threading
     from app import collections as collections_mod, db
     names = {c.name for c in collections}
@@ -565,6 +569,12 @@ def with_annotations(collections, cons: dict) -> tuple[list, dict]:
         extra = [a for a in collections_mod.load_annotations() if a.name not in names]
     except Exception:   # noqa: BLE001 — a listing that fails shares what it can
         extra = []
+    try:
+        listed = names | {a.name for a in extra}
+        extra += [c for c in collections_mod.load_offline()
+                  if c.name not in listed and not getattr(c, "locked", False)]
+    except Exception:   # noqa: BLE001, S110 — a listing that fails shares what it can
+        pass
     tid = threading.get_ident()
     live, merged = set(), dict(cons)
     for a in extra:
