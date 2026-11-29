@@ -15,6 +15,8 @@ descriptions from the wrappers, and Louise reads them.
                   "keyed": n, "busy": n, "failed": n, "canary_failed": n,
                   "told": n, "created": n, "created_ms": n,
                   "gaps": {"1": n, …, "more": n}}
+               → {"kind": "load", "model": …, "run_id": …, "pid": n, "since": ms}
+                  the load in force, at the load and every LOAD_EVERY_S after
                ← {"ok": true}  or  {"ok": false, "code": …, "error": …}
              A receipt is acknowledged only once it is stored: the wrapper
              returns its vector only after that answer.
@@ -28,6 +30,10 @@ descriptions from the wrappers, and Louise reads them.
                                               its ubatch (below)
                GET /vega/keeps                each run's calls against its
                                               context's keep (below)
+               GET /vega/loads?model=<name>   the load in force of a model
+                                              (LocalAI's model name),
+                                              told within LOAD_FRESH_S; 404
+                                              when none is (below)
 
 A RUN IS ACCEPTED ONLY UNDER ITS OWN NAME: `run_id` must be `H` of the
 description's canonical JSON (app/vega/runs.py, the one definition), so a run
@@ -156,6 +162,22 @@ KEEPS_COUNTS = ("calls", "keyed", "busy", "failed", "canary_failed", "told", "cr
                 "created_ms")
 KEEPS_KEYS = ("run_id", "on_demand", *KEEPS_COUNTS, "gaps")
 RUN_KEYS = ("driver", "engine", "weights")
+#: A LOAD IN FORCE, as its wrapper tells it (docs/09 §9.12, the loads, amended
+#: 2026-11-29): the model's NAME, its configuration's `name:` as LocalAI's
+#: server gives it to the backend (unique on the node; not its file, which two
+#: models with other options can share),
+#: the run it was stated under, the backend's process, and when the load was
+#: stated (milliseconds since the epoch, the wrapper's clock). Told at the
+#: load and every LOAD_EVERY_S while it is in force; SERVED ONLY WHILE FRESH,
+#: told within LOAD_FRESH_S, so that a wrapper gone, or one that cannot reach
+#: VeGa, leaves no load standing: a reader that finds the same load before
+#: and after a batch knows the batch ran under it, and one that finds none
+#: defers. In memory: a restarted service knows a load again within
+#: LOAD_EVERY_S.
+LOAD_KEYS = ("model", "run_id", "pid", "since")
+LOAD_EVERY_S = 5.0
+LOAD_FRESH_S = 15.0
+MAX_LOADS = 1024
 UNKNOWN_RUN, CONFLICT, INVALID = "unknown-run", "conflict", "invalid"
 
 
@@ -432,6 +454,44 @@ class Keeps:
             return [dict(r) | {"gaps": dict(r["gaps"])} for r in reversed(self._runs.values())]
 
 
+# ---- the loads in force -------------------------------------------------------------
+
+class Loads:
+    """Each model's load in force, the last told, served while fresh."""
+
+    def __init__(self, fresh_s: float = LOAD_FRESH_S, max_loads: int = MAX_LOADS,
+                 clock: Callable[[], float] = time.monotonic) -> None:
+        self.fresh_s, self.max_loads, self.clock = fresh_s, max_loads, clock
+        self._loads: "OrderedDict[str, tuple[float, dict[str, Any]]]" = OrderedDict()
+        self._lock = threading.Lock()
+
+    def put(self, msg: Mapping[str, Any]) -> None:
+        if set(msg) != {"kind", *LOAD_KEYS}:
+            raise Refused(INVALID, f"a load message is exactly kind, {', '.join(LOAD_KEYS)}")
+        model = msg["model"]
+        if not isinstance(model, str) or not model or len(model) > 4096:
+            raise Refused(INVALID, "a load's model is the model's name in LocalAI, 1 to 4096 characters")
+        if not isinstance(msg["run_id"], str) or not DIGEST.fullmatch(msg["run_id"]):
+            raise Refused(INVALID, "a load's run_id is a digest, sha256:<64 hex>")
+        for k in ("pid", "since"):
+            v = msg[k]
+            if not isinstance(v, int) or isinstance(v, bool) or v < (1 if k == "pid" else 0):
+                raise Refused(INVALID, f"a load's {k} is a whole number{' above 0' if k == 'pid' else ''}")
+        row = {k: msg[k] for k in LOAD_KEYS}
+        with self._lock:
+            self._loads.pop(model, None)
+            self._loads[model] = (self.clock(), row)
+            while len(self._loads) > self.max_loads:
+                self._loads.popitem(last=False)
+
+    def get(self, model: str) -> dict[str, Any] | None:
+        with self._lock:
+            held = self._loads.get(model)
+            if held is None or self.clock() - held[0] > self.fresh_s:
+                return None
+            return dict(held[1])
+
+
 # ---- the intake -----------------------------------------------------------------
 
 def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -482,7 +542,8 @@ def _receipts(msg: dict[str, Any]) -> list[dict[str, str]]:
 
 
 def handle(line: bytes, receipts: ReceiptStore, runs: Runs, passes: Passes | None = None,
-           notes: list[str] | None = None, keeps: Keeps | None = None) -> dict[str, Any]:
+           notes: list[str] | None = None, keeps: Keeps | None = None,
+           loads: Loads | None = None) -> dict[str, Any]:
     """One intake message, one answer. The answer to a receipt is `ok` only
     once it is stored. `notes` collects what a message has the log say."""
     try:
@@ -532,10 +593,16 @@ def handle(line: bytes, receipts: ReceiptStore, runs: Runs, passes: Passes | Non
             note = keeps.put(msg)
             if note and notes is not None:
                 notes.append(note)
+        elif kind == "load" and loads is not None:
+            if not runs.known(str(msg.get("run_id"))):
+                raise Refused(UNKNOWN_RUN, "the load names a run this service was never told: "
+                                           "send the run first")
+            loads.put(msg)
         else:
             # the wrapper reads "kind is run, receipt" as a service that does
-            # not take a count, and stops sending it
-            raise Refused(INVALID, "a message's kind is run, receipt, receipts, tree, passes or keeps")
+            # not take a count (or a load), and stops sending it
+            raise Refused(INVALID, "a message's kind is run, receipt, receipts, tree, passes, keeps "
+                                   "or load")
     except Refused as e:
         return {"ok": False, "code": e.code, "error": str(e)}
     return {"ok": True}
@@ -561,9 +628,9 @@ class Intake:
 
     def __init__(self, path: Path, receipts: ReceiptStore, runs: Runs, *,
                  log: Callable[[str], None] = say, passes: Passes | None = None,
-                 keeps: Keeps | None = None) -> None:
+                 keeps: Keeps | None = None, loads: Loads | None = None) -> None:
         self.path, self.receipts, self.runs, self.log = Path(path), receipts, runs, log
-        self.passes, self.keeps = passes, keeps
+        self.passes, self.keeps, self.loads = passes, keeps, loads
         self._server: asyncio.AbstractServer | None = None
 
     async def start(self) -> None:
@@ -606,7 +673,8 @@ class Intake:
                 if not line:
                     return
                 notes: list[str] = []
-                reply = handle(line, self.receipts, self.runs, self.passes, notes, self.keeps)
+                reply = handle(line, self.receipts, self.runs, self.passes, notes, self.keeps,
+                               self.loads)
                 for note in notes:
                     self.log(note)
                 if not reply["ok"]:
@@ -623,8 +691,18 @@ class Intake:
 # ---- the read-only HTTP API ------------------------------------------------------
 
 def router(receipts: ReceiptStore, runs: Runs, passes: Passes | None = None,
-           keeps: Keeps | None = None) -> APIRouter:
+           keeps: Keeps | None = None, loads: Loads | None = None) -> APIRouter:
     api = APIRouter()
+
+    @api.get("/vega/loads")
+    def read_load(model: str = Query("")) -> dict[str, Any]:
+        if not model:
+            raise HTTPException(400, "model is the model's name in LocalAI (its configuration's name:)")
+        load = loads.get(model) if loads is not None else None
+        if load is None:
+            raise HTTPException(404, f"no load of this model was told in the last "
+                                     f"{LOAD_FRESH_S:g} s")
+        return load
 
     @api.get("/vega/keeps")
     def read_keeps() -> dict[str, Any]:
@@ -663,7 +741,8 @@ def router(receipts: ReceiptStore, runs: Runs, passes: Passes | None = None,
 
 
 def create_app(receipts: ReceiptStore, runs: Runs, intake: Intake | None,
-               passes: Passes | None = None, keeps: Keeps | None = None) -> FastAPI:
+               passes: Passes | None = None, keeps: Keeps | None = None,
+               loads: Loads | None = None) -> FastAPI:
     """The service on its own (`python -m app.vega`); louise-vega mounts
     `router` and starts an `Intake` in its own app instead."""
 
@@ -681,7 +760,9 @@ def create_app(receipts: ReceiptStore, runs: Runs, intake: Intake | None,
     app.include_router(router(receipts, runs, passes if passes is not None else
                               (intake.passes if intake is not None else None),
                               keeps if keeps is not None else
-                              (intake.keeps if intake is not None else None)))
+                              (intake.keeps if intake is not None else None),
+                              loads if loads is not None else
+                              (intake.loads if intake is not None else None)))
 
     @app.get("/health")
     def health() -> dict[str, Any]:

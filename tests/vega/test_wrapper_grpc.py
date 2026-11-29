@@ -90,7 +90,8 @@ def make_node(tmp_path, stubs, vega):
     def make(*, pairs=False, receipt_timeout_s=2.0, socket=None, tokenizer=False,
              cuts=None, token_ids=False, extra: dict[str, Any] | None = None,
              canary_fail: str = "", repeat_noop: bool | str = False,
-             repeat_refuse: Path | None = None) -> Node:
+             repeat_refuse: Path | None = None, load_every_s: float | None = None,
+             model_name: str | None = "vega-fake") -> Node:
         backends = tmp_path / "backends"
         real = backends / "fake-llama-cpp"
         real.mkdir(parents=True)
@@ -110,6 +111,7 @@ def make_node(tmp_path, stubs, vega):
         log = tmp_path / "backend.log"
         log.touch()
         env = dict(os.environ, FAKE_BACKEND_LOG=str(log), VEGA_TEST_ENV="on",
+                   **({vw.MODEL_NAME_ENV: model_name} if model_name else {}),
                    **({"FAKE_TOKENIZER": "1"} if tokenizer else {}),
                    **({"FAKE_TOKEN_IDS": "1"} if token_ids else {}),
                    **({"FAKE_CANARY_FAIL": canary_fail} if canary_fail else {}),
@@ -121,7 +123,8 @@ def make_node(tmp_path, stubs, vega):
                    PYTHONPATH=os.pathsep.join([str(stubs.dir), os.environ.get("PYTHONPATH", "")]))
         cfg = vw.load_config(pkg / "vega.json", backends)
         running = vw.serve(cfg, "127.0.0.1:0", pb=stubs.pb, environ=env,
-                           receipt_timeout_s=receipt_timeout_s)
+                           receipt_timeout_s=receipt_timeout_s,
+                           **({"load_every_s": load_every_s} if load_every_s else {}))
         options = {"Model": "fake.bin", "ModelFile": str(weights),
                    "ModelPath": str(weights.parent), "ContextSize": 512, "Embeddings": True,
                    "RopeFreqBase": 10000.5,
@@ -129,7 +132,8 @@ def make_node(tmp_path, stubs, vega):
                    "EnvVars": {"VEGA_TEST_ENV": "on"}, **(extra or {})}
         models = {"vega-fake": localai_fake.Model(f"127.0.0.1:{running.port}", options)}
         api = FastAPI()
-        api.include_router(service.router(vega.receipts, vega.runs, vega.passes, vega.keeps))
+        api.include_router(service.router(vega.receipts, vega.runs, vega.passes, vega.keeps,
+                                          vega.loads))
         node = Node(running, TestClient(localai_fake.create(models, stubs)), TestClient(api),
                     models, options, log, weights, run_sh.resolve(), stubs)
         made.append(node)
@@ -1069,3 +1073,104 @@ def test_a_malformed_batch_is_refused_before_the_backend_sees_it(make_node):
     r = node.localai.post("/v1/embeddings", json={"model": "vega-fake", "input": [bad]})
     assert r.status_code == 500 and "1 to 1024 items" in r.text
     assert len(node.calls("Embedding")) == before
+
+
+# ---- the load in force (docs/09 §9.12, the loads, amended 2026-11-29) ---------------------
+
+def _load_of(node, model="vega-fake"):
+    return node.vega_http.get("/vega/loads", params={"model": model})
+
+
+def _wait_for(predicate, timeout=10.0):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if predicate():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+@pytest.mark.parametrize("extra", [{}, {"Embeddings": False}], ids=["embedder", "generation"])
+def test_every_load_in_force_is_told_and_names_its_run_pid_and_moment(make_node, extra):
+    node = make_node(extra=extra)
+    node.healthy()
+    assert _load_of(node).status_code == 404, "nothing loaded, nothing told"
+    t0 = int(time.time() * 1000)
+    stub = node.stubs.rpc.BackendStub(node.channel())
+    assert stub.LoadModel(node.stubs.pb.ModelOptions(**node.options), timeout=60).success
+    assert _wait_for(lambda: _load_of(node).status_code == 200)
+    got = _load_of(node).json()
+    state = node.running.gate.loaded
+    assert got == {"model": "vega-fake", "run_id": state.run_id, "pid": node.running.child.pid,
+                   "since": state.since_ms}
+    assert t0 - 1000 <= got["since"] <= int(time.time() * 1000)
+    assert node.vega_http.get(f"/vega/runs/{got['run_id']}").status_code == 200, "under a run VeGa holds"
+
+
+def test_the_load_is_told_again_so_a_restarted_service_knows_it(make_node, vega):
+    node = make_node(load_every_s=0.2)
+    node.healthy()
+    stub = node.stubs.rpc.BackendStub(node.channel())
+    assert stub.LoadModel(node.stubs.pb.ModelOptions(**node.options), timeout=60).success
+    assert _wait_for(lambda: _load_of(node).status_code == 200)
+    before = _load_of(node).json()
+    with vega.loads._lock:
+        vega.loads._loads.clear()                    # as a restarted service holds none
+    assert _load_of(node).status_code == 404
+    assert _wait_for(lambda: _load_of(node).status_code == 200, timeout=5)
+    assert _load_of(node).json() == before, "the same load, told again: the same since and pid"
+
+
+def test_the_load_in_force_asked_again_is_the_same_load(make_node):
+    node = make_node(repeat_noop=True, load_every_s=0.2)
+    node.healthy()
+    stub = node.stubs.rpc.BackendStub(node.channel())
+    opts = node.stubs.pb.ModelOptions(**node.options)
+    assert stub.LoadModel(opts, timeout=60).success
+    assert _wait_for(lambda: _load_of(node).status_code == 200)
+    first = _load_of(node).json()
+    time.sleep(0.01)
+    assert stub.LoadModel(opts, timeout=60).success     # "Model already loaded": a return, not a load
+    time.sleep(0.5)
+    assert _load_of(node).json() == first
+
+
+def test_another_load_is_another_moment_and_a_batch_between_them_is_found_out(make_node):
+    """What the loads are for: a reader that finds the same load before and
+    after a batch knows the batch ran under it; a load between them shows."""
+    node = make_node(load_every_s=0.2)
+    node.healthy()
+    stub = node.stubs.rpc.BackendStub(node.channel())
+    assert stub.LoadModel(node.stubs.pb.ModelOptions(**node.options), timeout=60).success
+    assert _wait_for(lambda: _load_of(node).status_code == 200)
+    before = _load_of(node).json()
+    time.sleep(0.01)
+    other = dict(node.options, ContextSize=1024)          # other options: another load, another run
+    assert stub.LoadModel(node.stubs.pb.ModelOptions(**other), timeout=60).success
+    assert _wait_for(lambda: _load_of(node).json().get("since") != before["since"])
+    after = _load_of(node).json()
+    assert after["run_id"] != before["run_id"] and after["since"] > before["since"]
+
+
+def test_a_service_without_loads_is_not_told_them_again(make_node, vega):
+    vega.intake.intake.loads = None                      # an older service: the kind is not taken
+    node = make_node(load_every_s=0.2)
+    node.healthy()
+    stub = node.stubs.rpc.BackendStub(node.channel())
+    assert stub.LoadModel(node.stubs.pb.ModelOptions(**node.options), timeout=60).success
+    assert _wait_for(lambda: node.running.gate._loads_off, timeout=5)
+    assert node.stubs.pb.Reply is not None and stub.Predict(node.stubs.pb.PredictOptions(Prompt="hi"),
+                                                            timeout=10).message == b"echo:hi"
+
+
+def test_a_server_that_gives_no_model_name_has_no_load_told(make_node, capfd):
+    """Before server patch 0043 a backend is not told its model's name: the
+    wrapper tells no load, so VeGa names none (404) - never one keyed by the
+    model's file, which two models can share."""
+    node = make_node(model_name=None, load_every_s=0.2)
+    node.healthy()
+    stub = node.stubs.rpc.BackendStub(node.channel())
+    assert stub.LoadModel(node.stubs.pb.ModelOptions(**node.options), timeout=60).success
+    time.sleep(0.6)
+    assert _load_of(node).status_code == 404 and _load_of(node, "fake.bin").status_code == 404
+    assert "LocalAI gave this backend no model name (LOCALAI_MODEL_NAME)" in capfd.readouterr().err

@@ -2041,6 +2041,7 @@ this node's VeGa, by this node's writer.
 |---|---|
 | `GET /vega/receipts?ids=<id>,<id>,…` | `200 {"receipts": [<receipt>, …]}` — one per id VeGa holds; an id it does not hold is simply absent. 1 to 1,024 ids, comma-separated; any other request, or an id of another form, is `400` |
 | `GET /vega/runs/<run_id>` | `200` the run object above, `{"driver", "engine", "weights"}`; `404` for a run VeGa was never told |
+| `GET /vega/loads?model=<name>` | `200 {"model", "run_id", "pid", "since"}`, the model's load in force (*the loads*, below); `404` when no load of it was told in the last 15 s; `400` without a name |
 
 VeGa keeps a receipt a bounded time — ten minutes, at most 100,000 —
 since it is read seconds after its answer; one gone when Louise asks is
@@ -2063,6 +2064,43 @@ acknowledged once, before the batch's vector goes back (*amended
 one line each. The answer is
 `{"ok": true}` or `{"ok": false, "code": "unknown-run" · "conflict" ·
 "invalid", "error": "<why>"}`. A line is at most 1 MiB.
+
+*The loads* (*amended 2026-11-29*, architecture, docs/notes/vega.md: what
+answers a model NOW, so that a record built from a model's answers names
+the engine that gave them). A Codex or a step's method names a model by
+its configuration, which an engine swap leaves unchanged: batches written
+after it would carry the old engine while another wrote them, every check
+passing. So the wrapper tells VeGa each load in force:
+
+```
+{"kind": "load", "model": "<name>", "run_id": "sha256:…", "pid": <n>, "since": <ms>}
+```
+
+- `model` is the model's NAME, its configuration's `name:`: unique on the
+  node, and the name requests are routed by. LocalAI's server gives it to
+  every backend it starts, in `LOCALAI_MODEL_NAME`, after the model's own
+  environment, so that no model's file names it otherwise. It is not the
+  model's file: two models with other options can share one `.gguf`.
+- `run_id` is the run the load was stated under; it must be a run VeGa was
+  told (`unknown-run` otherwise).
+- `pid` is the backend's process; `since` is when the load was stated, in
+  milliseconds since the epoch, by the wrapper's clock.
+
+It is told at the load and again every 5 seconds while the load is in force.
+A load in force asked again, one the backend answers "already loaded" (a
+parked model coming back), is the same load: the same `since`. A load whose
+run cannot be stated tells nothing. A backend not given its name tells
+nothing either.
+
+VeGa serves a load ONLY WHILE FRESH: told within the last 15 seconds. So a
+wrapper gone, or one that cannot reach VeGa, leaves no load standing, and a
+restarted VeGa knows every load again within 5 seconds. It holds loads in
+memory only.
+
+A reader that finds the same `run_id` before and after a batch knows the batch
+ran under that run. A `404` at either read is a deferral. A `run_id` that
+differs means a load came between the two reads, and the batch is not that
+run's.
 
 *Reading the answer.* A base64 vector is its float32 bytes, a whole
 number of four-byte components, as they are. A vector the runner writes
