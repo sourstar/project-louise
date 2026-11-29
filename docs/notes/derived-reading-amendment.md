@@ -243,3 +243,19 @@ per-answer receipt).
 - B: Louise compares the published run before and after each answer.
 - C: no binding.
 Stage (c) waits for the answer; stages (a) and (b) go ahead.
+
+## 9. The describer's settings, binding whatever the binding choice (Architecture, 2026-11-29)
+
+The read gate needs these, so they bind under A, B or C alike. They go in the
+describer's YAML and in `step_of.method.engine`:
+- `seed` set;
+- temperature 0;
+- `parallel:1`, unless batch invariance is measured;
+- the prompt cache off (`cache_prompt` false, PromptCacheAll off);
+- `GGML_SYCL_ENABLE_DNN=0` in its env (invariant 12, the B70).
+
+The read gate is built app-side, beside the embedding gate
+(`app/hold/embedder.py`, `app/hold/runs.py` `passing`), and reads Tensor's
+generation receipts. Tensor reviews it. Option A's receipt
+(`metadata.vega_id`, kind `generation`) is on Tensor's branch, and merges
+only if the operator picks neither B nor C.
