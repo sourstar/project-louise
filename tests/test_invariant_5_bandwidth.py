@@ -37,6 +37,8 @@ EXEMPT: dict[str, str] = {
     "app/spaces.py": f"{MODEL_CALLS} — the encoder's weights digest at boot",
     "app/retrieval.py": f"{MODEL_CALLS} — the reranker and the encoder's tokenizer",
     "app/llm.py": f"{MODEL_CALLS} — the chat model",
+    "app/hold/describer.py": f"{MODEL_CALLS} — a step-sister's describer (a figure in, its text out) and "
+                             f"its served model file (/api/models/edit), hashed before and after a batch",
     "app/translate.py": f"{MODEL_CALLS} — the translation model",
     "app/model_load.py": f"{MODEL_CALLS} — the runner's /system, a model's config (/api/models/config-json, "
                          f"its backend read without a load) and its backend (/backend/shutdown, /backend/park, "
