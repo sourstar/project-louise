@@ -328,8 +328,6 @@ def prune(root, name: str, *, log: Callable[[str], None] | None = None) -> dict[
 
     An offline pass: the caller holds the node-wide worker lock. Idempotent:
     a run again finds nothing to remove."""
-    from datetime import timedelta
-
     from . import spaces, text_index
     say = log or (lambda _m: None)
     root = Path(root)
@@ -354,18 +352,12 @@ def prune(root, name: str, *, log: Callable[[str], None] | None = None) -> dict[
     out["text"] = {"freed": freed, "reset": reset, "reads_a_sister": reads_other}
     lance = base / vp.TABLE_DIR
     if lance.is_dir():
-        import lancedb
+        # Lance is opened by its one layer (tests/test_invariant_guards.py)
+        from . import vector_index
         for d in spaces._table_dirs(lance):
-            conn = lancedb.connect(str(d))
-            if "chunks" not in conn.table_names():
-                continue
-            tbl = conn.open_table("chunks")
-            names = [ix.name for ix in tbl.list_indices()]
-            for n in names:
-                tbl.drop_index(n)
-            if names:
-                tbl.cleanup_old_versions(older_than=timedelta(0), delete_unverified=True)
-            out["lance"].append({"table": str(d), "dropped": names})
+            names = vector_index.drop_every_index(d)
+            if names is not None:
+                out["lance"].append({"table": str(d), "dropped": names})
     dropped = sum(len(t["dropped"]) for t in out["lance"])
     out["says"] = (f"{name}: boxed — its text index emptied ({vp._human(freed)}"
                    + (f", {reset} document(s) to index again" if reset else "")
