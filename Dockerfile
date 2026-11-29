@@ -86,6 +86,8 @@ RUN python -m tools.measure.cdc_identity --generated 300 --long 20000 --jobs 1 >
 # run bind-mounts the repo over /srv, which shadows the image entirely —
 # the image's own contents are never exercised there.
 COPY calibration ./calibration
+# a step-sister's read set (03 §3.2 read-gate): its figures and their list
+COPY describe ./describe
 EXPOSE 8742
 # uvicorn's command line behind the web's log file (app/web_main.py: its lines
 # also to /data/logs/web.log, rotated; O1 of the 2026-11-21 review)

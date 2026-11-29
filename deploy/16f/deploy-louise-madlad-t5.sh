@@ -2,7 +2,7 @@
 # Deploy a gated commit to the node (the pattern of deploy-louise-bundles-root.sh@c572c3b,
 # without its one-off steps: the bundles are on tank already, contribute.sh is
 # retired). /tmp/louise-src.tgz = git archive <sha> app tests tools docs
-# calibration native deploy requirements.txt requirements-dev.txt requirements-build.txt
+# calibration describe native deploy requirements.txt requirements-dev.txt requirements-build.txt
 # constraints.txt Dockerfile .dockerignore .gitignore platform.toml.example (native/ and
 # requirements-build.txt since D + E: the image compiles louise_cdc and the textifier);
 # /tmp/louise-commit = <sha>.
@@ -41,7 +41,7 @@ set -euo pipefail
 # (München, 2026-11-07; tests/test_deploy_stage1_checks.py runs every check)
 trap 'rc=$?; echo "deploy: stopped at line $LINENO (exit $rc): $BASH_COMMAND" >&2' ERR
 ROOT=/mnt/ssd4/apps/louise-rag
-TREE="app tests tools docs calibration native"
+TREE="app tests tools docs calibration describe native"
 FILES="requirements.txt requirements-dev.txt requirements-build.txt constraints.txt Dockerfile .dockerignore .gitignore platform.toml.example"
 TGZ=/tmp/louise-src.tgz
 COMMIT=$(cat /tmp/louise-commit)
@@ -220,7 +220,7 @@ grep -q "^def settle_stopped(collection, state_dir: Path, con, log=None) -> bool
 grep -q "^def _profile_held(collection" "$ROOT/src.new/app/web.py"   # #156: held languages checked in grow
 grep -q "^def held(recipe, \*, holder: str" "$ROOT/src.new/app/encoder_use.py"   # #157 (103c22a): embedder commands hold the encoder lease for their whole run
 grep -q '^def _exactness(raw: dict, where: str) -> str:' "$ROOT/src.new/app/collections.py"   # #160 (55840ac): a collection's exactness; its default is "exact" again since #244 (marker below)
-grep -q "^CODEX_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)" "$ROOT/src.new/app/hold/codex.py"   # #161 (5b2698e): Codex 10, space.exactness; 11 since #252; 12 since 2026-11-18 (annotates[].select)
+grep -q "^CODEX_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13)" "$ROOT/src.new/app/hold/codex.py"   # #161 (5b2698e): Codex 10, space.exactness; 11 since #252; 12 since 2026-11-18 (annotates[].select); 13 since 2026-11-29 (step_of)
 grep -q "^def unchanged_books(table, rows, natives) -> set\[int\]:" "$ROOT/src.new/app/bundles/genesis.py"   # #162 (b50a3be): genesis skips byte-identical re-imports; own statements first
 grep -q "^def parse_counters(text: str) -> Counters | None:" "$ROOT/src.new/app/gpu_busy.py"   # #164: the card's busy time (I1-I3)
 grep -q '^CARRIED = ("GPU_PROBE_URL",)' "$ROOT/src.new/deploy/16f/set_platform_image.py"   # #165: the worker gets GPU_PROBE_URL in the image's app.update

@@ -311,7 +311,7 @@ number written as a decimal string is marked *decimal*.
 | `profile` | object or null | yes | plugin-defined descriptor, opaque and hashed (an ELI profile: `{eli: {jurisdiction, work_pattern, …}}`). One key the platform reads (*amended 2026-10-12*): `validity: {kind: "versions-per-work", from: "<record field>", work: "<record field>"}` declares a VERSIONED collection — every version of a Work is a record, `from` names the field holding the start of its validity (`extra.vigenza_from`), `work` the field naming the Work (`extra.eli_work`); a search then answers a date by validity and shows one version per Work by default (05 §5.1, 07 §7.3). The end of a version's validity is derived by the peer and is in no record |
 | `annotates` | object (version 7) · list (version 9) | annotations Codex only | `{collection_id: id, from_snapshot: snapshot id}` — the TARGET collection an annotations collection makes claims about, and the target snapshot the claims were checked against and hold from. *Amended 2026-11-18* (version 12): a target may carry `select` `{id: string, version: integer ≥ 1, sha256: <64 hex>}`, the rule choosing which of the target's records the claims are about — its name, its version and the sha256 of its bytes exactly as written (for wiki-gutenberg, docs/notes/wiki-gutenberg-selection.toml). A SELECTION, not a pruning: every record of the target stays, and the claims are made about the selected ones (invariant 11: a rule is written in the Codex before it applies). ABSENT, never null, on a target taken whole; an unknown key below version 12; inside `collection_id`, so another rule names another collection. Where the rule's bytes travel with the SHARD is open (to be built before the first publication) (02 §2.10; *amended 2026-10-09*). At version 9 (*amended 2026-10-20*) a LIST of such objects in a fixed order, one per target — wiki-gutenberg annotates gutenberg (the text) and wikidata (the entities); a claim's end names its target by the uid's plugin prefix, so no index is carried in the claim. Required and non-null at version 7; ABSENT, never null, below it — like an engine's `options`, so that every Codex already written keeps its bytes. An annotations Codex is also fixed in the rest: `plugin` `"annotations"`; `origin.spec` `{source_id: "annotations", nonce: <32 hex digits>}`, `unit` `"file"`, `cutoff_rule` `"record-date"`; `record_line` 1; `modality` `"text"`; `erasure` `append-only` or `retractable`; `privacy` `public` or `restricted`; `publication` and `embedding` `"open"`; `facets` `[]`; `credits` exactly one `corpus` entry, the annotator; every lineage field, `derivation`, `certifier`, `content` and `profile` null; and `validation.checks` drawn from `roots`, `records`, `license`, `signature`. Anything else is refused |
 | `step_of` | object | step-sister Codex only (version 13) | *amended 2026-11-29* (02 §2.7): `{collection_id, snapshot, method}` — the SOURCE collection, the source snapshot read, and the method that processes its records; ABSENT, never null, on every other Codex. Inside `collection_id`; NOT inside `space_id`, which is computed as any text space's (the method is upstream of the space) |
-| `step_of.method` | object | with `step_of` | `{kind: "model", mode: "describe", model: {weights: "sha256:…", projector: "sha256:…", precision, label}, engine, prompt: {sha256, text}, decoding: {temperature: 0, seed, max_tokens, top_k: 1}, input: {max_side, format, resizer}, set, config: "sha256:…"}`. `mode` is a closed enum (`"ocr"` joins only with its own amendment, docs/notes/ocr-in-rage.md). `precision` is stated, never defaulted (`"F16"`, …). `engine` is an engine block as `space.encoder.engine` (below), with the server's slots: the ONE engine that writes her records, its vendor's reproducibility mode in the model's env (invariant 12); nobody re-runs it, an optional re-read being qualitative (03 §3.2). `prompt.text` is byte-exact and `prompt.sha256` its hash. Decoding other than greedy is refused at create. `input` is the figure's deterministic resize, fixed byte for byte (*amended 2026-11-29*, review): the figure is decoded, its EXIF orientation applied, an alpha channel composited over white, then converted to 8-bit RGB (no colour profile applied); if its longer side L exceeds `max_side`, it is scaled so that side is `max_side` and the other S is `max(1, round(S × max_side / L))` (round half to even), with the resampler `resizer` names (`"pillow-<version>/lanczos"`: Pillow's `Image.resize` with `Resampling.LANCZOS` at that exact version, the one the platform image pins); it is never enlarged. The engine receives those pixels encoded as `format` (`"png"`). `extra.consistency.input_sha256` (§9.5) is SHA-256 over the PIXELS, not the encoded file: the RGB8 buffer, rows top to bottom, three bytes per pixel, the width and height being fixed by the rule above — so an encoder's version cannot move it, and a peer holding the figure and the resizer reproduces it. `set` is the read set's id: `describe/<set>.jsonl` in the platform image, its figures' sha256 listed (03 §3.2 `read-gate`). `config` is the sha256 of the describer's model file as the node serves it (its YAML: weights, projector, precision, engine options, seed, temperature 0, `parallel:1`, the prompt cache off) — Louise's own configuration names the model (operator, 2026-11-29, option B) |
+| `step_of.method` | object | with `step_of` | `{kind: "model", mode: "describe", model: {weights: "sha256:…", precision, label}, engine, prompt: {sha256, text}, decoding: {temperature: 0, seed, max_tokens, top_k: 1}, input: {max_side, format, resizer}, set, config: "sha256:…"}`. `mode` is a closed enum (`"ocr"` joins only with its own amendment, docs/notes/ocr-in-rage.md). `model.weights` is the LOAD's weights digest as the run the read gate passed states it — `H` over the canonical `{"${WEIGHTS}": …, "${WEIGHTS:MMProj}": …}` (below, `weights`; the same definition as `space.encoder.weights` for a loaded encoder), so the projector is covered by construction and has no key of its own; read from the run, never typed (*amended 2026-11-29*, review: Architecture's "A"). `config` stays beside it: the config pins which files the load names, the load digest pins their bytes. `precision` is stated, never defaulted (`"F16"`, …). `engine` is an engine block as `space.encoder.engine` (below), with the server's slots: the ONE engine that writes her records, its vendor's reproducibility mode in the model's env (invariant 12); nobody re-runs it, an optional re-read being qualitative (03 §3.2). `prompt.text` is byte-exact and `prompt.sha256` its hash. Decoding other than greedy is refused at create. `input` is the figure's deterministic resize, fixed byte for byte (*amended 2026-11-29*, review): the figure is decoded, its EXIF orientation applied, an alpha channel composited over white, then converted to 8-bit RGB (no colour profile applied); if its longer side L exceeds `max_side`, it is scaled so that side is `max_side` and the other S is `max(1, round(S × max_side / L))` (round half to even), with the resampler `resizer` names (`"pillow-<version>/lanczos"`: Pillow's `Image.resize` with `Resampling.LANCZOS` at that exact version, the one the platform image pins); it is never enlarged. The engine receives those pixels encoded as `format` (`"png"`). `extra.consistency.input_sha256` (§9.5) is SHA-256 over the PIXELS, not the encoded file: the RGB8 buffer, rows top to bottom, three bytes per pixel, the width and height being fixed by the rule above — so an encoder's version cannot move it, and a peer holding the figure and the resizer reproduces it. `set` is the read set's id: `describe/<set>.jsonl` in the platform image, its figures' sha256 listed (03 §3.2 `read-gate`). `config` is the sha256 of the describer's model file as the node serves it (its YAML: weights, projector, precision, engine options, seed, temperature 0, `parallel:1`, the prompt cache off) — Louise's own configuration names the model (operator, 2026-11-29, option B) |
 
 The relations are exclusive in this way: a daughter has `continues` and
 `continues_through`; a sister has `derived_from` and, when it was made with
@@ -882,6 +882,60 @@ line at `record_line` 1, one per figure read:
   `"empty"`, its output's sha256 in `extra.consistency`; it is not retried
   until the method changes. Only an unreachable or crashed engine defers,
   and a deferred figure has no record yet; the snapshot names it unread.
+
+**A git collection's record** (*amended 2026-11-29*, 06 §6.8). A §9.5
+record line at `record_line` 1, one per file and one per Python symbol
+of the tree at the snapshot's run (§9.4 `origin_run`, a 40-hex commit):
+
+- `native_id` is a FUNCTION of the record's identity, never a counter:
+  the first 63 bits of BLAKE2b-64 over the canonical JSON of `[<path>,
+  <qualname>]`, read as the step-sister's is (above, byte for byte),
+  `<qualname>` `""` for a file's own record. `<path>` is the file's path
+  in the tree, `/`-separated, without the tarball's top directory.
+  `<qualname>` is the symbol's dotted qualified name within its module
+  (`ManifestConnection.execute`); a name defined twice in one file
+  (`@overload`, a conditional definition) takes `~<n>` from its second
+  definition on, in file order (`f~2`). A collision is refused at build.
+  The uid keeps across commits while the symbol's body changes, so
+  supersession works.
+- `lang` is `"und"`: the tree states no language. `title` is
+  `<path>` for a file's record, `<dotted module>.<qualname>` for a
+  symbol (`app.db.ManifestConnection.execute`). `creators` and
+  `subjects` are `[]`, `date` null — a tree states neither; the commit's
+  own date is the run's, never a record's.
+- `keys` is `["py:<dotted module>"]` for a Python module's record,
+  `["py:<dotted module>.<qualname>"]` for a symbol, `[]` otherwise; a
+  `py:` id is what an unresolved edge names (§9.14).
+- `sections` is `[["", <the record's source text>]]` — the lines 06 §6.8
+  assigns it, byte-exact after §9.5's cleaning, in file order; a
+  Markdown file's sections are cut at its headings; `[]` for a binary
+  file.
+- `origin` is `<path>` for a file's record and `<path>#<qualname>` for a
+  symbol, RESOLVED IN THE SNAPSHOT'S RUN (the origin's own key, below):
+  no commit, no line number, so an unchanged file writes the same lines
+  in every snapshot. `origin_hash` is BLAKE2b-128 of the FILE's bytes at
+  that commit — every record of one file shares it, the file being the
+  unit the parser consumed (Codex `unit` `"container-member"`).
+- `extra` holds exactly these keys, every one on every record, null
+  where it does not apply: `path`; `kind` (`"module"` · `"class"` ·
+  `"function"` · `"method"` · `"file"` · `"binary"`); `qualname`;
+  `lines` (`[first, last]`, 1-based, inclusive, of the record's own
+  lines; for a module the file's span); `git_blob` (git's object id of
+  the file: SHA-1 over the ASCII bytes `blob `, the file's length in
+  decimal, one NUL byte, then the file's bytes — git's own object
+  format, NOT §9.1's concatenation; 40 lowercase hex. A repository in
+  git's SHA-256 object format is refused at create until amended);
+  `size` (the file's bytes); `decorators` and `bases` (as written,
+  in order); `signature` (the `def` line through its colon, as
+  written); `all` (a module's `__all__` where it is a literal list of
+  strings); `imports` (a module's record: its module-level imports,
+  `[[<as written>, <to>], …]` in file order, once each — `<as written>`
+  the module, or `<module>.<name>` for `from … import`, relative imports
+  made absolute) and `calls` (a function's or method's record: the
+  callees its body names, `[[<as written>, <to>], …]` in order of first
+  appearance, once each, a call that makes no edge not listed) — `<to>`
+  as 06 §6.8 resolves it against the tree at the run (*amended
+  2026-11-29*, stage b).
 
 **An origin named by the origin's own key** (*amended 2026-11-17*,
 operator: "Choice B"; docs/notes/collection-updates.md §6). An origin of
@@ -1987,6 +2041,7 @@ this node's VeGa, by this node's writer.
 |---|---|
 | `GET /vega/receipts?ids=<id>,<id>,…` | `200 {"receipts": [<receipt>, …]}` — one per id VeGa holds; an id it does not hold is simply absent. 1 to 1,024 ids, comma-separated; any other request, or an id of another form, is `400` |
 | `GET /vega/runs/<run_id>` | `200` the run object above, `{"driver", "engine", "weights"}`; `404` for a run VeGa was never told |
+| `GET /vega/loads?model=<name>` | `200 {"model", "run_id", "pid", "since"}`, the model's load in force (*the loads*, below); `404` when no load of it was told in the last 15 s; `400` without a name |
 
 VeGa keeps a receipt a bounded time — ten minutes, at most 100,000 —
 since it is read seconds after its answer; one gone when Louise asks is
@@ -2009,6 +2064,46 @@ acknowledged once, before the batch's vector goes back (*amended
 one line each. The answer is
 `{"ok": true}` or `{"ok": false, "code": "unknown-run" · "conflict" ·
 "invalid", "error": "<why>"}`. A line is at most 1 MiB.
+
+*The loads* (*amended 2026-11-29*, architecture, docs/notes/vega.md: what
+answers a model NOW, so that a record built from a model's answers names
+the engine that gave them). A Codex or a step's method names a model by
+its configuration, which an engine swap leaves unchanged: batches written
+after it would carry the old engine while another wrote them, every check
+passing. So the wrapper tells VeGa each load in force:
+
+```
+{"kind": "load", "model": "<name>", "run_id": "sha256:…", "pid": <n>, "since": <ms>}
+```
+
+- `model` is the model's NAME, its configuration's `name:`: unique on the
+  node, and the name requests are routed by. LocalAI's server gives it to
+  every backend it starts, in `LOCALAI_MODEL_NAME`, after the model's own
+  environment, so that no model's file names it otherwise. It is not the
+  model's file: two models with other options can share one `.gguf`.
+- `run_id` is the run the load was stated under; it must be a run VeGa was
+  told (`unknown-run` otherwise).
+- `pid` is the backend's process; `since` is when the load was stated, in
+  milliseconds since the epoch, by the wrapper's clock.
+
+It is told before the load answers, where VeGa is reachable, so a request that
+woke the model finds its load at once. It is told again every 5 seconds while
+the load is in force, idle or parked alike: a park leaves the process and its
+run.
+A load in force asked again, one the backend answers "already loaded" (a
+parked model coming back), is the same load: the same `since`. A load whose
+run cannot be stated tells nothing. A backend not given its name tells
+nothing either.
+
+VeGa serves a load ONLY WHILE FRESH: told within the last 15 seconds. So a
+wrapper gone, or one that cannot reach VeGa, leaves no load standing, and a
+restarted VeGa knows every load again within 5 seconds. It holds loads in
+memory only.
+
+A reader that finds the same `run_id` before and after a batch knows the batch
+ran under that run. A `404` at either read is a deferral. A `run_id` that
+differs means a load came between the two reads, and the batch is not that
+run's.
 
 *Reading the answer.* A base64 vector is its float32 bytes, a whole
 number of four-byte components, as they are. A vector the runner writes
@@ -2264,6 +2359,13 @@ record's uid, `to` = the stage's canonical id, `type`
 `annotations:language-stage`; a claim whose `object` is null (a person's
 "not an older stage") makes no edge.
 
+*Amended 2026-11-29* (06 §6.8): the git plugin's edges are
+`code:imports` (a module's record → what its import names),
+`code:calls` (a function or method → the callee as written) and
+`code:member-of` (a method → its class; a top-level function or class →
+its module). `to` is a uid of this collection where the tree at the
+run makes it deterministic, else `py:<dotted name>`, unresolved.
+
 Edges are sorted by (`from` bytes, `type` bytes, `to` bytes); the
 direction is from → to as the source states it.
 
@@ -2430,7 +2532,7 @@ half never leaves the plugin and the peer.
 | `files` | list of `{rel_path, size or null, checksum or null}` or null | yes | the declared list when `listing` is `"static"`; for a dated-dump origin the FIRST run the collection was built from. *Amended 2026-11-17* (operator: B): the collection follows its origin's later runs and keeps its identity, and each snapshot names its own run (`origin_run`, §9.4), never the Codex |
 | `filters` | list of strings | yes | the base include patterns |
 | `checksums` | `{kind: "sidecar" · "manifest" · "none", suffix, algo}` | yes | |
-| `delta` | `{mode: "updatefiles-dir" · "dated-dumps" · "full-resync" · "zip-directory", subdir: string or null}` | yes | `zip-directory` (*amended 2026-10-12*, docs/notes/normattiva-multivigenza-review.md §3.10): a zip the origin rebuilds in place is brought up to date by its own central directory — read by Range, compared member by member on CRC-32 and size — and one Range request per changed member; the local copy is rebuilt from the members it holds and the ones fetched, raw bytes copied, never recompressed. The members decompress to the origin's bytes, which is what `origin_hash` covers; the file itself is not byte-identical to the origin's, which no checksum declares. An origin that will not serve ranges, a member that does not check out, or a delta that would move more than half the file falls back to the whole fetch — `updatefiles-dir` (*amended 2026-11-07*, docs/notes/pubmed-updatefiles.md): the origin publishes its update files in the directory `subdir` names, a relative reference resolved against `url` by RFC 3986 §5.2 (`ftp.ncbi.nlm.nih.gov/pubmed/baseline` and `updatefiles` name `…/pubmed/updatefiles`). Every pass lists it whole with the base; its files land under `<subdir>/` in the corpus, so a record parsed from one has `origin` `<subdir>/<file>#<member>`, and a verifier resolves an origin under `<subdir>/` against that directory and every other against `url`. The origin's numbering orders the files: one is applied only after its predecessor and its own checksum, and a later file's document supersedes an earlier one's |
+| `delta` | `{mode: "updatefiles-dir" · "dated-dumps" · "full-resync" · "zip-directory" · "git-commits", subdir: string or null}` | yes | `git-commits` (*amended 2026-11-29*, 06 §6.8): a run is a commit of the repository `url` names; `filters` is exactly one entry, the ref the collection follows (`refs/heads/main`); `files` is the first run, `[{rel_path: <40-hex commit>, size: null, checksum: null}]`, with `layout` `"single-file"` and `listing` `"snapshot-index"`; the tree is taken as the forge's tarball of that commit, whose own bytes no checksum declares, every file in it being verified by its `origin_hash` and git's blob id. `subdir` is null — `zip-directory` (*amended 2026-10-12*, docs/notes/normattiva-multivigenza-review.md §3.10): a zip the origin rebuilds in place is brought up to date by its own central directory — read by Range, compared member by member on CRC-32 and size — and one Range request per changed member; the local copy is rebuilt from the members it holds and the ones fetched, raw bytes copied, never recompressed. The members decompress to the origin's bytes, which is what `origin_hash` covers; the file itself is not byte-identical to the origin's, which no checksum declares. An origin that will not serve ranges, a member that does not check out, or a delta that would move more than half the file falls back to the whole fetch — `updatefiles-dir` (*amended 2026-11-07*, docs/notes/pubmed-updatefiles.md): the origin publishes its update files in the directory `subdir` names, a relative reference resolved against `url` by RFC 3986 §5.2 (`ftp.ncbi.nlm.nih.gov/pubmed/baseline` and `updatefiles` name `…/pubmed/updatefiles`). Every pass lists it whole with the base; its files land under `<subdir>/` in the corpus, so a record parsed from one has `origin` `<subdir>/<file>#<member>`, and a verifier resolves an origin under `<subdir>/` against that directory and every other against `url`. The origin's numbering orders the files: one is applied only after its predecessor and its own checksum, and a later file's document supersedes an earlier one's |
 | `endpoints` (mirrors) | | no | additional endpoints, regions, connection limits |
 | `etiquette` | | no | `{max_conns, bandwidth_cap_bps, windows}` |
 | `profiles`, `profile_mode`, `profile_labels`, `estimated_bytes` | | no | named selections of slices and their sizes |

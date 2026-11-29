@@ -1490,6 +1490,12 @@ measured (published figures disagree).
   merged this session's 100 commits so main's staged files match the node):** each staged step (a patch, its series, its
   tests and notes) goes to main as its own pull request, so main never lags the node. And per-collection reranking (each
   collection's list reranked as soon as its legs are done) folded into the parallel-search change with architecture.
+- **THE LOAD IN FORCE, NAMED (2026-11-29, architecture; vega.md §14, docs/09 *the loads*):** an engine swap
+  (2730aa92d06d) changes what answers a model under an unchanged YAML, so a describer's batches could carry the old engine.
+  The wrapper tells VeGa each load in force, `{model, run_id, pid, since}`, at the load and every 5 s; VeGa serves
+  `GET /vega/loads?model=<name>` only while it was told within 15 s; a reader that finds the same run before and after a
+  batch knows what ran. Keyed by the model's NAME, which the server gives every backend in `LOCALAI_MODEL_NAME` (server
+  patch 0043, staged), never by the .gguf, which two models share. Until 0043 is on the node, no load is told: 404.
 - **OUT OF DEVICE MEMORY IS A REFUSAL — STAGED FOR THE LIVE ENGINE (2026-11-29, architecture; out-of-memory-refusal.md):**
   vega-nemotron-3-embed-1b exited five times at 11:05–11:14Z. A 216 MiB pool commit answered "level_zero backend failed with
   error: 39 (UR_RESULT_ERROR_OUT_OF_DEVICE_MEMORY) (sycl, 1)", and 0013/0018/0023 read only errc::memory_allocation as a
@@ -1517,6 +1523,19 @@ measured (published figures disagree).
 - **SERVER 0032 LIVE AGAIN since 2026-11-28 13:46Z** (München, the operator's "Now"; wrongly rolled back by a script at
   11-27 21:51Z, the acceptance having passed, parking-step-2.md §15.1). Next: `zfs_arc_sys_free` 14 → 4 GiB on the operator's
   word, R1 again, the 0036 card test.
+- **LIVE since 2026-11-29 13:59Z: engine `2730aa92d06d` (`engine-memory.series`: engine-pace + 0041), OUT OF DEVICE MEMORY IS
+  A REFUSAL** (docs/notes/out-of-memory-refusal.md; the operator: "Yes to all three"). München's swap pass ended 14:31:44Z:
+  "engine louise-sycl-f16-llama-cpp-2730aa92d06d-stack-7c301a7ba437 live with the vega-louise-llama-cpp package at 1ac1ecc;
+  gates passed; unloads 0 slow of 20"; the node was paused 5,419 s.
+  - The byte check, VEGA/1 against VEGA/2: identical. Five gates exact, fingerprints identical: wikipedia (bge-m3), gutenberg
+    (qwen3-4b), pubmed query (medcpt), NeuRIS and wikidata (nemotron).
+  - Step 5:
+    - MADLAD: T3 626/626, T4 375/379 (the known one);
+    - the nemotron reranker: parity true, rerank_bench 20/20 lists equal, max |delta| 0.0, median 2,437 ms a list;
+    - the chat 9B: ttft 0.114 s, 78.1 tok/s;
+    - the OCR smoke: ok;
+    - 0 xe or OOM lines in the kernel log.
+  - No rebuilt wrapper or server rode with it. The rollback is `95d9f59679df`.
 - **LIVE since 2026-11-27 14:45:24Z: engine `95d9f59679df` (`engine-pace.series`: the fade series + 0033), EVERY PARK PACED BY THE HOST.**
   München: the byte check VEGA/1 against VEGA/2 identical (bge-m3, nemotron, qwen3-4b); five gates exact, fingerprints identical to
   before (wikipedia worst 0.999939, pubmed query 0.999994, NeuRIS 1.000000); twenty unloads clean; step 5 as before (MADLAD T4 375/379,

@@ -16,8 +16,8 @@ from pathlib import Path
 from typing import Any
 
 from . import config, vector_place
-from .plugins import (deposit, embedded, eurlex, gutenberg, legi, neuris, normattiva, pubmed,
-                      wikidata, wikipedia, wikisource)
+from .plugins import (deposit, embedded, eurlex, git, gutenberg, legi, met, neuris, normattiva, pubmed,
+                      step, wikidata, wikipedia, wikisource)
 from .plugins.base import CorpusSource
 
 # `genome` and `packed` were boxed on 2026-09-14 and removed on 2026-11-01
@@ -27,11 +27,18 @@ PLUGIN_REGISTRY: dict[str, CorpusSource] = {
     "embedded": embedded.SOURCE,
     # the EU's law, every language a slice (app/plugins/eurlex; operator 2026-11-08)
     "eurlex": eurlex.SOURCE,
+    # a software project: one repository at a commit (docs/06 §6.8)
+    "git": git.SOURCE,
     "gutenberg": gutenberg.SOURCE,
     "legi": legi.SOURCE,
+    # The Met's Open Access: metadata and images (docs/notes/image-collections.md)
+    "met": met.SOURCE,
     "neuris": neuris.SOURCE,
     "normattiva": normattiva.SOURCE,
     "pubmed": pubmed.SOURCE,
+    # a step-sister: her method's output over another collection's records
+    # (02 §2.7 as amended; Codex version 13, app/plugins/step)
+    "step": step.SOURCE,
     "wikidata": wikidata.SOURCE,
     "wikipedia": wikipedia.SOURCE,
     # Wikisource's works, every language a slice (docs/notes/wikisource-design.md)

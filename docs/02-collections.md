@@ -455,6 +455,11 @@ returns an article, so "is this article faithful to its origin?" must
 have an answer about that article — not about the sixteen megabytes it
 happened to be shipped in. One record, one `origin_hash`, one thing to
 check, whatever shape the origin ships.
+A `git` collection (06 §6.8, *amended 2026-11-29*) is a case where
+records share a hash: a Python file gives a record per symbol, and the
+unit the parser consumed — and a verifier re-reads — is the file, so
+every record of it carries the file's `origin_hash` and locates itself
+within it by qualified name (09 §9.5).
 
 Every record carries `origin`, the locator of its own bytes — a URL, or
 a path relative to the origin base followed by the member the plugin
@@ -959,13 +964,13 @@ text a frozen model writes on reading each figure of the Met's collection
 |---|---|
 | what she is | a collection made by processing another: one record per unit the method read (one per figure) |
 | the corpus | the method's output; nothing of the source's records is inherited |
-| the vectors | her own, in a text space of her own |
+| the vectors | her own vectors, in a text space her Codex declares: her own, or a text space copied with `space_from` (*amended 2026-11-29*) |
 | Codex field | `step_of: {collection_id, snapshot, method}` (09 §9.3, version 13) |
 
 - **Her origin is the method run**, as an annotations collection's is its
   annotator (§2.10): the source's `collection_id`, the snapshot read, and
-  the method — the model's weights, its projector and the projector's
-  precision by digest, the ONE engine that writes her records, the prompt
+  the method — the load's weights digest (the projector included, 09 §9.3)
+  and the projector's precision, the ONE engine that writes her records, the prompt
   byte-exact, greedy decoding, the figure's resize and the read set. All of
   it is inside `collection_id`; `space_id` is computed as any text space's,
   since the method is upstream of the space.

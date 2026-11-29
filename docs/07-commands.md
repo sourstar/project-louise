@@ -184,11 +184,25 @@ louise hold
                                                                        exit 3. A Codex whose records name a keyed unit and which names no run is refused by every create
               create deposit --name N [--encoder URL [--api A] [--embed-model M] [--query-model M]] [--space-from CODEX | --space FILE]
                                                                        a deposit collection (02 §2.9): no recipe; the node's deposit encoder unless one is named
-              create step --step-of C --recipe FILE --name N [--from-snapshot S] [--title T] [--dry-run]
+              create step --of C --name N
                                                                        a step-sister (02 §2.7; amended 2026-11-29): a collection whose corpus is a method's
-                                                                       output over C's records; the recipe gives her space and `step_of.method` (09 §9.3, version
-                                                                       13); greedy decoding is refused otherwise; no record is written before the read gate
-                                                                       (03 §3.2) passes. Made through `hold collection new`, case K (docs/notes/new-collection.md)
+                                                                       output over C's records. Everything but her name is the node's (RULE 2; review
+                                                                       2026-11-29): C's latest snapshot and space (copied, so her calibration member is C's
+                                                                       bytes), the describer `[models] image_to_text` names and its load in force as VeGa states
+                                                                       it (`/vega/loads?model=<its LocalAI name>`, then `/vega/runs/<id>`: the engine and the load's weights digest),
+                                                                       its model file as served (`/api/models/edit`, `step_of.method.config`), the platform's
+                                                                       `describe/method.json` and read set. Refused before anything is made where the stated
+                                                                       run lacks `parallel:1`, `cache_ram:0` or its vendor's mode (app/hold/step_create.py)
+              read N [--gate] [--batch K] [--limit L]
+                                                                       a step-sister's method run (03 §3.2): `--gate` reads the read set one at a time, in
+                                                                       reverse, over three fresh loads and at the slots, and records the verdict with the run
+                                                                       and the file; without it, C's snapshot figures in batches, each written only if the
+                                                                       served file and the load in force are the Codex's and the same before and after —
+                                                                       otherwise the batch defers. One figure never stalls the others: one the source does not
+                                                                       hold yet waits; one whose held bytes are not its sha256, or do not decode, is recorded as
+                                                                       that figure's error (`hold collection show` names it, `read` skips it until cleared).
+                                                                       Refused without a passing gate on the load in force. Exit 3 on a failed gate or a
+                                                                       deferral (app/hold/read_run.py)
               create annotations --claims FILE --name N [--annotates C [--from-snapshot S] [--annotates C2 --from-snapshot S2 …]] [--title T] [--summary S] [--annotator A] [--snapshot ID] [--container jsonl|parquet] [--repin] [--select FILE|- …] [--dry-run]
                                                                        an annotations collection (02 §2.10; amended 2026-10-09): no recipe, no encoder; each claim's
                                                                        target hashes read from C's snapshot S; writes the parts, the relations, the first snapshot
@@ -718,6 +732,12 @@ reader needs at the command line:
   is filled (02 §2.8). Re-running with the same recipe prints the same
   id and exits 0: the hash is the identity, and writing it twice is
   nothing.
+  A `git` collection (06 §6.8, *amended 2026-11-29*) names its
+  repository and the ref it follows in the recipe (`origin.url`,
+  `origin.ref`), nothing else of the origin: `create` resolves the ref
+  to its commit — the first run — fetches the repository's `LICENSE`
+  at it as the terms text, and stops for the acknowledgement before the
+  tarball moves.
 - **`derive`, `continue`, `replace`.** The flags are the fields the
   relation may change and nothing else (02 §2.7); `derive` refuses a
   change outside the sister's set. `--space-from` copies the named
@@ -2394,7 +2414,7 @@ one home.
 
 | tier | carries | changes by |
 |---|---|---|
-| **environment** — identity | `LOUISE_ROOT` (the one directory), `LOUISE_BUILD_DIR` (the build area, *amended 2026-11-07*), `LOUISE_LANCE_ROOT` (the searched vector tables' root, *amended 2026-11-23*), `LOUISE_ARCHIVE_ROOT` (where a shelved collection's folder lives, *added 2026-11-29*, app/shelf.py), `NODE_KEY_PATH`, `NODE_PUBLIC_KEY_PATH`, `ADMIN_TOKEN_FILE`, `DEPOSIT_TOKEN_FILE`, `GIT_PRIVATE_KEY_FILE`, `CHAT_URL`, `TRANSLATE_URL`, `TRANSLATE_MODEL` (the model TRANSLATE_URL's server is asked for, as `CHAT_MODEL` is for chat; amended 2026-10-09), `RERANK_URL`, `GPU_PROBE_URL`, `VEGA_URL` | restart |
+| **environment** — identity | `LOUISE_ROOT` (the one directory), `LOUISE_BUILD_DIR` (the build area, *amended 2026-11-07*), `LOUISE_LANCE_ROOT` (the searched vector tables' root, *amended 2026-11-23*), `LOUISE_ARCHIVE_ROOT` (where a shelved collection's folder lives, *added 2026-11-29*, app/shelf.py), `NODE_KEY_PATH`, `NODE_PUBLIC_KEY_PATH`, `ADMIN_TOKEN_FILE`, `DEPOSIT_TOKEN_FILE`, `GIT_PRIVATE_KEY_FILE`, `GITHUB_TOKEN_FILE` (the bearer token a `git` collection of a private repository is read with, a path; sent to the forge only, *added 2026-11-29*, 06 §6.8), `CHAT_URL`, `TRANSLATE_URL`, `TRANSLATE_MODEL` (the model TRANSLATE_URL's server is asked for, as `CHAT_MODEL` is for chat; amended 2026-10-09), `RERANK_URL`, `GPU_PROBE_URL`, `VEGA_URL` | restart |
 | **files** — desired state | `platform.toml` and `collections/<name>.toml` under `LOUISE_ROOT` | editing the file; `hold config apply` |
 | **files** — desired state | `users.toml` beside `platform.toml` (*amended 2026-10-22*): the users of §7.4, each token as its SHA-256 only; when each was last seen is `state/users-seen.json`, not desired state | `louise user …`, the admin API — never by hand |
 | **files** — desired state | `recipes/<plugin>.toml` beside `collections/` (*amended 2026-10-25, RULE 2*): this node's recipe for a plugin (06 §6.6) — what the Library's *new collection*, which names a plugin and a local name only, creates from | editing the file |

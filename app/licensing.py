@@ -322,3 +322,40 @@ def make_ref_ack(base: Path, now: str | None = None) -> dict:
     ack = {"at": now or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "terms_sha256": f"sha256:{digest}"}
     (Path(base) / REF_ACK).write_text(json.dumps(ack, sort_keys=True) + "\n", encoding="utf-8")
     return ack
+
+
+# --------------------------------------------------------------------------
+# a step-sister's licence (02 §2.7 as amended; docs/notes/derived-reading-amendment.md)
+
+#: the classes, from the most open: "the stricter" is the later
+_CLASS_ORDER = ("green", "yellow", "red")
+
+
+def stricter(a: str, b: str) -> str:
+    """The stricter of two licence classes (green < yellow < red): a
+    step-sister's class is the stricter of her source's and her model's."""
+    for c in (a, b):
+        if c not in _CLASS_ORDER:
+            raise ValueError(f"a licence class is one of {', '.join(_CLASS_ORDER)}, got {c!r}")
+    return _CLASS_ORDER[max(_CLASS_ORDER.index(a), _CLASS_ORDER.index(b))]
+
+
+#: ONE definition, in app/hold/codex.py beside the Codex field it fills (the
+#: VeGa wrapper's staged package carries codex.py and not this module)
+from .hold.codex import combined_terms_sha256  # noqa: E402
+
+
+def combined_terms_of(source: Path | None, method: Path | None) -> str | None:
+    """`combined_terms_sha256` of the two terms texts on disk, byte-exact; a
+    None path is a green text (null). Raises FileNotFoundError when a named
+    text is missing: the ack is then owed and cannot be made."""
+    digests = []
+    for p in (source, method):
+        if p is None:
+            digests.append(None)
+            continue
+        d = terms_sha256(Path(p))
+        if d is None:
+            raise FileNotFoundError(f"{p}: the terms text is missing")
+        digests.append(d)
+    return combined_terms_sha256(*digests)

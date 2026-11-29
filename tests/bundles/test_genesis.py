@@ -909,14 +909,19 @@ def test_the_card_says_rejected_only_while_nothing_has_proven_the_archive(collec
     declared = replace(collection, genesis_archive="test-arc")
     now = 1000
     con.execute("INSERT INTO genesis_imports(archive,shard,state,docs,updated_at) VALUES('test-arc','1','rejected',0,?)", (now,))
+    web.invalidate_counts()
     state = web._genesis_state(con, declared)
     assert state["rejected"] is True and state["rejected_shards"] == 1
     # a proven shard (by its imports, an old row) beside it
     con.execute("INSERT INTO genesis_imports(archive,shard,state,docs,updated_at) VALUES('test-arc','0','applied',500,?)", (now,))
+    # the card's aggregate is served from the web's cache since 2026-11-29 (`_aggregate`): this
+    # test reads the card's rule, so each change of rows drops it, as an action does
+    web.invalidate_counts()
     state = web._genesis_state(con, declared)
     assert state["rejected"] is False and state["rejected_shards"] == 1
     # ...or by its recorded proof, nothing imported yet
     con.execute("UPDATE genesis_imports SET docs=0, proven_at=? WHERE shard='0'", (now,))
+    web.invalidate_counts()
     assert web._genesis_state(con, declared)["rejected"] is False
 
 

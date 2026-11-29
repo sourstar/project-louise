@@ -1,0 +1,239 @@
+"""`hold collection create step --of <source> --name <local name>`: a
+STEP-SISTER made by the node (RULE 2: the creator chooses her local name and
+nothing else; 02 §2.7, 09 §9.3 version 13, docs/notes/derived-reading-amendment.md).
+
+What the node determines:
+- her SOURCE: the held collection named, its `collection_id` and its latest
+  snapshot (`step_of.collection_id`, `step_of.snapshot`);
+- her SPACE: the source's, byte for byte — the same encoder, chunker and
+  calibration set, so her `space_id` is the source's and her calibration
+  member is the source's bytes (RULE 1: copied by `complete_members`, never
+  re-embedded);
+- her METHOD: the describer `[models] image_to_text` names, from its LOAD IN
+  FORCE as VeGa states it (`GET /vega/loads?model=<its LocalAI name>`, then
+  `/vega/runs/<run_id>` verified against the id; Architecture, 2026-11-29):
+  its engine block and its load's weights digest, the projector a member; its model file's sha256 as the node
+  serves it (`/api/models/edit`, option B); the platform's default prompt,
+  decoding and input (`describe/method.json`); the read set's id;
+- her LICENCE: the stricter of her source's and her method's (app/licensing.py).
+
+The describer's binding settings (derived-reading-amendment.md §9) are
+checked on the stated run BEFORE anything is made: `parallel:1` and the
+prompt cache off in its options, its vendor's reproducibility mode in its env
+(invariant 12). Seed, temperature 0 and `cache_prompt` false are sent with
+every reading (app/hold/describer.py).
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import secrets
+from pathlib import Path
+from typing import Any
+
+from . import codex as cx, read_set
+from .codex import Codex, CodexError
+
+#: the platform's default method, beside the read set (Dockerfile `COPY describe`)
+METHOD_DEFAULTS = read_set.SETS_DIR / "method.json"
+
+#: the vendor's reproducibility mode a describer's env must carry (CLAUDE.md
+#: invariant 12), by the device the run names
+VENDOR_MODES = (("Intel", "GGML_SYCL_ENABLE_DNN", "0"),
+                ("AMD", "ROCBLAS_DEFAULT_ATOMICS_MODE", "0"),
+                ("Radeon", "ROCBLAS_DEFAULT_ATOMICS_MODE", "0"))
+
+
+def defaults(path: Path | None = None) -> dict[str, Any]:
+    d = json.loads(Path(path or METHOD_DEFAULTS).read_text(encoding="utf-8"))
+    for k in ("prompt", "decoding", "input"):
+        if k not in d:
+            raise CodexError(f"describe/method.json names no {k!r}")
+    return d
+
+
+def _options(engine: dict[str, Any]) -> list[str]:
+    opts = (engine.get("options") or {}).get("Options") or []
+    return [str(o) for o in opts]
+
+
+def slots_of(engine: dict[str, Any]) -> int:
+    """The server's slots, from `parallel:<n>` in its load options (1 when
+    unstated, llama.cpp's default)."""
+    for o in _options(engine):
+        if o.startswith("parallel:"):
+            return int(o.split(":", 1)[1])
+    return 1
+
+
+def binding_settings_missing(engine: dict[str, Any]) -> list[str]:
+    """What the stated run lacks of the describer's binding settings (§9), in
+    plain words; [] when it has them all."""
+    missing = []
+    opts = _options(engine)
+    if slots_of(engine) != 1:
+        missing.append(f"one slot (`parallel:1` in the model's options; it runs {slots_of(engine)}, "
+                       f"and batch invariance is not measured)")
+    if "cache_ram:0" not in opts:
+        missing.append("the prompt cache off (`cache_ram:0` in the model's options)")
+    device = str(engine.get("device") or "")
+    env = engine.get("env") or {}
+    for vendor, var, value in VENDOR_MODES:
+        if vendor.lower() in device.lower() and str(env.get(var)) != value:
+            missing.append(f"{var}={value} in the model's env ({device}; invariant 12)")
+    return missing
+
+
+def method(run: Any, *, config: str, label: str, set_id: str,
+           precision: str, settings: dict[str, Any]) -> dict[str, Any]:
+    """`step_of.method` (09 §9.3) from the describer's stated run and the
+    platform's defaults."""
+    prompt = settings["prompt"]
+    dec = settings["decoding"]
+    inp = settings["input"]
+    return {"kind": "model", "mode": "describe",
+            "model": {"weights": run.weights, "precision": precision,
+                      "label": label},
+            "engine": run.engine,
+            "prompt": {"sha256": hashlib.sha256(prompt.encode("utf-8")).hexdigest(), "text": prompt},
+            "decoding": {"temperature": 0, "seed": int(dec["seed"]),
+                         "max_tokens": int(dec["max_tokens"]), "top_k": 1},
+            "input": {"max_side": int(inp["max_side"]), "format": inp["format"],
+                      "resizer": inp.get("resizer") or _resizer()},
+            "set": set_id, "config": config}
+
+
+def _resizer() -> str:
+    from .describer import resizer_name
+    return resizer_name()
+
+
+def codex_dict(source: Codex, snapshot: str, method_: dict[str, Any], *, label: str,
+               nonce: str | None = None) -> dict[str, Any]:
+    """Her Codex, from her source's: the same space and layers (so the same
+    `space_id`), her own plugin, origin, record line, checks and `step_of`."""
+    from app.licensing import combined_terms_sha256, stricter
+    from app.plugins.step import source as step_source
+    d = json.loads(source.canonical())
+    d.pop("collection_id", None)
+    d.pop("space_id", None)
+    d.update(version=cx.STEP_VERSION, plugin=cx.STEP_PLUGIN, record_line=1)
+    d["origin"] = dict(d["origin"], spec={"source_id": cx.STEP_PLUGIN,
+                                          "nonce": nonce or secrets.token_hex(16)},
+                       unit="figure", cutoff_rule="record-date",
+                       form="the read run's reading files: her method's text over each figure of "
+                            "her source (app/plugins/step/source.py)",
+                       jurisdiction=None)
+    d["parser"] = {"id": cx.STEP_PLUGIN, "version": step_source.StepSource.PARSER_VERSION}
+    d["descriptive"] = dict(d["descriptive"], title=f"{d['descriptive'].get('title') or source.plugin}"
+                                                    f" — described by {label}")
+    if isinstance(d.get("slicing"), dict):
+        d["slicing"] = {k: v for k, v in d["slicing"].items() if k in ("container",)} | {
+            "container": "jsonl"}
+    v = d["validation"]
+    d["validation"] = dict(v, checks=[c for c in v["checks"] if c in cx.STEP_CHECKS],
+                           required=[c for c in v["required"] if c in cx.STEP_CHECKS])
+    # her class is the stricter of her source's and her method's weights'
+    # (both green for the Met and an Apache-2.0 describer: no terms, no ack)
+    src_lic = d["license"]
+    method_class = "green"
+    terms = [{"of": "source", "sha256": src_lic.get("terms_sha256")},
+             {"of": "method", "sha256": None}]
+    d["license"] = {"class": stricter(src_lic["class"], method_class),
+                    "terms_sha256": (lambda h: f"sha256:{h}" if h else None)(
+                        combined_terms_sha256(terms[0]["sha256"], terms[1]["sha256"])),
+                    "terms": terms}
+    d["step_of"] = {"collection_id": source.collection_id, "snapshot": snapshot, "method": method_}
+    return d
+
+
+# --------------------------------------------------------------------------
+# what the node is asked
+
+def warm(server: str, model: str, *, post=None) -> None:
+    """Have the model server load `model`: one text-only request for one
+    token, its answer discarded (nothing of it is a reading). Never raises:
+    the load check that follows says what is wrong."""
+    if post is None:
+        from app import httpc
+        post = httpc.post
+    try:
+        post(f"{server.rstrip('/')}/v1/chat/completions", timeout=600.0,
+             json={"model": model, "max_tokens": 1, "temperature": 0, "stream": False,
+                   "messages": [{"role": "user", "content": "ok"}]})
+    except Exception:                                    # noqa: BLE001 — said by the check after
+        pass
+
+
+def load_in_force(server: str, model: str, vega_url: str, *, get=None, post=None,
+                  warm_up: bool = True):
+    """The run of the describer's LOAD IN FORCE, verified against its id
+    (Architecture, 2026-11-29: Tensor's `GET /vega/loads?model=<LocalAI model
+    NAME>`, never the weights file — the chat 35B and the describer share one
+    .gguf, so a file key could name the other's load — whose answer names the
+    load's `run_id`; `/vega/runs/<run_id>` then says what it
+    stands for, hashed to the id). VeGa answers 404 only for a model NOT
+    LOADED (Tensor, #1048): a loaded one, idle, busy or parked, tells its load
+    every 5 s, and a cold load is told before LoadModel answers. A 404 is
+    therefore a describer LocalAI stopped (the watchdog, a swap) or a node
+    without the route (patch 0043): it wakes the describer once (`warm`, whose
+    answer comes after the load is told) and asks again; a second 404 is refused in plain words, and no step-sister record
+    is written until VeGa answers."""
+    from . import runs as runs_mod
+    if get is None:
+        from app import httpc
+        get = httpc.get
+    base = vega_url.rstrip("/")
+
+    def ask():
+        try:
+            return get(f"{base}/vega/loads", params={"model": model}, timeout=30.0)
+        except Exception as e:                           # noqa: BLE001 — VeGa away: said so
+            raise CodexError(f"VeGa could not be asked which load serves {model}: "
+                             f"{type(e).__name__}: {e}") from e
+    r = ask()
+    if r.status_code == 404 and warm_up:
+        warm(server, model, post=post)
+        r = ask()
+    if r.status_code == 404:
+        raise CodexError(f"VeGa names no load of {model}, even after asking the model server to "
+                         f"load it: either the describer cannot load, or this node's VeGa has no "
+                         f"/vega/loads yet (Tensor's #1048 and LocalAI patch 0043). No description "
+                         f"is written until it names one")
+    if r.status_code != 200:
+        raise CodexError(f"VeGa answered HTTP {r.status_code} for the load of {model}")
+    body = r.json()
+    rid = body.get("run_id") if isinstance(body, dict) else None
+    if not isinstance(rid, str) or not rid.startswith("sha256:"):
+        raise CodexError(f"VeGa's /vega/loads names no run_id for {model}: {str(body)[:200]}")
+    return runs_mod.describe(server, rid, get=get, at=f"{base}/vega/runs/{rid}")
+
+
+def build(root: Path, source_name: str, *, server: str, model: str, vega_url: str,
+          get=None, nonce: str | None = None, settings_path: Path | None = None) -> Codex:
+    """Her Codex, every field determined by the node (module docstring):
+    nothing is written here. Refused before anything is made where the
+    describer's stated run lacks a binding setting."""
+    from . import collection as col, seed
+    from .describer import served_digest
+    if get is None:
+        from app import httpc
+        get = httpc.get
+    source = col.read(root, source_name)
+    if source.space is None:
+        raise CodexError(f"{source_name} has no space: a step-sister lands in her source's space")
+    ids = seed.snapshot_ids(root, col.name_of(root, source.collection_id))
+    if not ids:
+        raise CodexError(f"{source_name} holds no snapshot yet: her method reads a published "
+                         f"snapshot of it (step_of.snapshot), so build {source_name}'s first")
+    run = load_in_force(server, model, vega_url, get=get)
+    missing = binding_settings_missing(run.engine)
+    if missing:
+        raise CodexError(f"the describer {model} runs without " + "; ".join(missing)
+                         + ". Its model file supplies them (derived-reading-amendment.md §9)")
+    settings = defaults(settings_path)
+    m = method(run, config=served_digest(server, model, get=get)(), label=settings["label"],
+               set_id=read_set.set_id(), precision=settings["precision"], settings=settings)
+    codex = cx.from_dict(codex_dict(source, ids[-1], m, label=settings["label"], nonce=nonce))
+    cx.validate(codex)
+    return codex
