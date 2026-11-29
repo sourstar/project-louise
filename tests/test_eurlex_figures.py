@@ -87,7 +87,7 @@ def test_the_record_names_each_appearance_sections_then_notes_and_reads_them_bac
     assert doc.figures[0].sha256 == hashlib.sha256(TIFF).hexdigest() and doc.figures[0].bytes == len(TIFF)
     assert all(f.carried for f in doc.figures)
     assert "\ue000" not in repr(doc.extra) and "\ue000" not in doc.title
-    assert doc.origin_gaps == [], "the fixture's tree offers other forms: an unreferenced image is no gap"
+    assert doc.origin_gaps == [], "every image the unit holds is placed"
     got = SOURCE.read_figures(unit, int(ref.native_id), {f.sha256: f.href for f in doc.figures})
     assert got[hashlib.sha256(JPEG).hexdigest()] == JPEG
 
@@ -122,7 +122,8 @@ def test_held_plates_follow_the_orphan_rule():
     only = SimpleNamespace(items={"fmx4": [SimpleNamespace(name="w.doc.xml")]})
     assert src.held_plates(view, "fmx4", only) == ["a.tif", "b.tif"]
     other = SimpleNamespace(items={"fmx4": [SimpleNamespace(name="w")], "xhtml": [SimpleNamespace(name="x")]})
-    assert src.held_plates(view, "fmx4", other) is None, "offered in another form"
+    assert src.held_plates(view, "fmx4", other) == ["a.tif", "b.tif"], \
+        "offered in another form, still unplaced (operator, 2026-11-29: B)"
     pdf = SimpleNamespace(items={"pdfa1b": [SimpleNamespace(name="act.pdf")]})
     assert src.held_plates(view, "pdfa1b", pdf) is None, "a PDF's page scans are not plates"
 
@@ -133,3 +134,13 @@ def test_an_html_alt_is_the_caption():
     act = rendition.parse_html({"x.html": page}, ["x.html"], lang="it", root="ACT", note=note, figures=True)
     text = "\n".join(t for _l, t in act.rendered_sections)
     assert "\ue000f.png\x1eMappa\ue001" in text
+
+
+def test_an_image_no_marker_stands_for_is_unplaced_though_another_form_offers_it(tmp_path):
+    """Operator, 2026-11-29, "B": the fixture's tree lists other forms; an
+    image the unit holds and no text places is the record's "unplaced" gap."""
+    _unit(tmp_path, {**_items_with_plates(), P1: TIFF, P2: JPEG, P3: TIFF + b"3", "L_1972160IT.01000199.tif": TIFF,
+                     rdf.TREE_FILE: _scoped((FX / MTD).read_bytes())})
+    _ref, doc = _doc(tmp_path)
+    assert {"part": "L_1972160IT.01000199.tif", "why": "unplaced"} in doc.origin_gaps
+    assert "L_1972160IT.01000199.tif" not in [f.href for f in doc.figures]

@@ -9757,8 +9757,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="an earlier eurlex corpus: its units the dump did not give, linked in")
     p.set_defaults(fn=cmd_dev_eurlex_dump)
     p = dverbs.add_parser("retire-superseded", help="a unit held under two ids keeps the one it has now; "
-                                                    "the others leave every index, tombstoned (one unit, "
-                                                    "one document); writes only with --yes")
+                                                    "the others leave every index, kept and DEGRADED (one "
+                                                    "unit, one document; never an error), and the rows an "
+                                                    "earlier platform tombstoned as errors made degraded; "
+                                                    "writes only with --yes")
     root_arg(p)
     p.add_argument("collection")
     p.add_argument("--yes", action="store_true")
