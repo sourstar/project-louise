@@ -8,8 +8,12 @@ Corpus layout, relative to the corpus root (app/acquire/git.py writes it):
                                 the forge serves them over its own protocol,
                                 every commit reachable from the followed ref
     runs/<commit>.json          THE MARK of a run, landed last, once every
-                                object of the commit's history is held:
-                                {"commit", "ref"}
+                                object of the commit's history, every tag
+                                and every LFS object is held: {"commit",
+                                "ref", "tags": {name: object id},
+                                "lfs_missing": [oid, …]}
+    lfs/objects/<oid[0:2]>/<oid[2:4]>/<oid>
+                                a Git LFS object, git-lfs's own layout
 
 No network. A tree's index is built once per process (every `.py` file
 parsed by `ast`, in the parse pool), cached on the mark's path and mtime —
@@ -76,6 +80,51 @@ def commit_native_id(sha: str) -> int:
 
 def commit_uid(sha: str) -> str:
     return f"{SOURCE_ID}:{commit_native_id(sha)}"
+
+
+def tag_native_id(name: str) -> int:
+    """A tag's record (09 §9.5): the same function over `["", "refs/tags/<name>"]`
+    — a ref name is never a commit id, and no entry's path is empty."""
+    if not name or "\x00" in name:
+        raise ValueError(f"a tag name is a non-empty string without NUL, got {name!r}")
+    h = hashlib.blake2b(canonical_json(["", f"refs/tags/{name}"]), digest_size=8).digest()
+    n = int.from_bytes(h, "big") >> (64 - _ID_BITS)
+    if n == 0:
+        raise GitIdCollision(f"tag {name} gives git:0; refused at build")
+    return n
+
+
+def tag_uid(name: str) -> str:
+    return f"{SOURCE_ID}:{tag_native_id(name)}"
+
+
+# ---------------------------------------------------------------------------
+# Git LFS (git-lfs's own pointer format and object layout, docs/06 §6.8)
+
+LFS = "lfs/objects"
+LFS_VERSION = b"version https://git-lfs.github.com/spec/v1\n"
+_LFS_OID = re.compile(rb"^oid sha256:([0-9a-f]{64})$")
+_LFS_SIZE = re.compile(rb"^size (\d+)$")
+
+
+def lfs_pointer(data: bytes) -> dict | None:
+    """`{oid, size}` where the blob is a Git LFS pointer file (git-lfs's spec:
+    under 1024 bytes, `version` first, then sorted `key value` lines, `oid
+    sha256:<hex>` and `size <n>` among them), else None."""
+    if len(data) >= 1024 or not data.startswith(LFS_VERSION) or not data.endswith(b"\n"):
+        return None
+    oid = size = None
+    for line in data[len(LFS_VERSION):-1].split(b"\n"):
+        if m := _LFS_OID.match(line):
+            oid = m.group(1).decode()
+        elif m := _LFS_SIZE.match(line):
+            size = int(m.group(1))
+    return {"oid": oid, "size": size} if oid and size is not None else None
+
+
+def lfs_path(oid: str) -> str:
+    """git-lfs's own layout: `lfs/objects/<oid[0:2]>/<oid[2:4]>/<oid>`."""
+    return f"{LFS}/{oid[0:2]}/{oid[2:4]}/{oid}"
 
 
 def git_blob(data: bytes) -> str:
@@ -145,6 +194,31 @@ def walk_tree(repo, tree_sha: bytes, prefix: str = ""):
             yield path, entry.mode, entry.sha.decode("ascii")
 
 
+def tree_files(repo, commit: str) -> dict[str, dict]:
+    """path -> {mode, git_blob, size, lfs} for every entry of the commit's
+    tree; `lfs` is the pointer's `{oid, size}` for a Git LFS pointer."""
+    c = repo[commit.encode("ascii")]
+    files: dict[str, dict] = {}
+    for path, mode, sha in walk_tree(repo, c.tree):
+        if mode == MODE_GITLINK:
+            files[path] = {"mode": mode, "git_blob": sha, "size": None, "lfs": None}
+            continue
+        data = repo.object_store.get_raw(sha.encode("ascii"))[1]
+        files[path] = {"mode": mode, "git_blob": sha, "size": len(data),
+                       "lfs": lfs_pointer(data) if mode != MODE_LINK else None}
+    return files
+
+
+def peel(repo, sha: str) -> str | None:
+    """The commit a tag's object finally names, or None (a tag of a tree or
+    a blob)."""
+    from dulwich.objects import Commit, Tag
+    obj = repo[sha.encode("ascii")]
+    while isinstance(obj, Tag):
+        obj = repo[obj.object[1]]
+    return obj.id.decode("ascii") if isinstance(obj, Commit) else None
+
+
 def history(repo, commit: str) -> list[str]:
     """Every commit reachable from `commit` (all parents, merges' too), each
     once, in git's own walk order (newest first by commit time)."""
@@ -177,10 +251,14 @@ class TreeIndex:
     qualnames: dict[str, list[str]] = field(default_factory=dict)
 
     def text(self, root: Path, path: str) -> bytes:
-        """The blob's bytes, exactly as git stores them."""
+        """The file's bytes: the blob as git stores it, or for a Git LFS
+        pointer the LFS object it names (its sha256 checked when landed)."""
         entry = self.files[path]
         if entry["mode"] == MODE_GITLINK:
             raise ValueError(f"{path}: a submodule, a commit of another repository, has no bytes here")
+        lfs = entry.get("lfs")
+        if lfs is not None and not lfs.get("missing"):
+            return (Path(root) / lfs_path(lfs["oid"])).read_bytes()
         return open_repo(root)[entry["git_blob"].encode("ascii")].as_raw_string()
 
 
@@ -253,13 +331,15 @@ def index(root: Path, commit: str) -> TreeIndex:
         got = _cache.get(key)
     if got is not None:
         return got
-    read_mark(mark)
+    meta = read_mark(mark)
+    missing = set(meta.get("lfs_missing") or [])
     repo = open_repo(root)
-    c = repo[commit.encode("ascii")]
-    files: dict[str, dict] = {}
-    for path, mode, sha in walk_tree(repo, c.tree):
-        size = None if mode == MODE_GITLINK else len(repo.object_store.get_raw(sha.encode("ascii"))[1])
-        files[path] = {"mode": mode, "git_blob": sha, "size": size}
+    files = tree_files(repo, commit)
+    for entry in files.values():
+        if entry.get("lfs") is not None:
+            entry["size"] = entry["lfs"]["size"]
+            if entry["lfs"]["oid"] in missing:
+                entry["lfs"] = {**entry["lfs"], "missing": True}
     ti = TreeIndex(commit=commit, files=files)
     for path in sorted(ti.files):
         mod = pysplit.module_name(path)

@@ -233,9 +233,11 @@ class GitUnits:
     """One run: the objects of the commit's history the repository lacks,
     then its mark, last."""
 
-    def __init__(self, client_factory=None) -> None:
+    def __init__(self, client_factory=None, lfs_factory=None) -> None:
         #: url -> (client, path); tests hand a client for a local server
         self._client_factory = client_factory or budgeted_client
+        #: url -> (the LFS batch endpoint, its headers); tests hand a local one
+        self._lfs_factory = lfs_factory or lfs_endpoint
 
     def handles(self, remote: RemoteFile) -> bool:
         return commit_of(remote.rel_path) is not None
@@ -259,21 +261,80 @@ class GitUnits:
         client, path = self._client_factory(url)
         before = _size(repo_path)
         want = commit.encode("ascii")
+        tags: dict[str, str] = {}
+
+        def wants(refs, depth=None):
+            # the followed ref's commit and EVERY TAG (operator, 2026-11-29),
+            # only what the store lacks
+            for name, sha in refs.items():
+                if name.startswith(b"refs/tags/") and not name.endswith(b"^{}"):
+                    tags[name[len(b"refs/tags/"):].decode("utf-8")] = sha.decode("ascii")
+            return [w for w in [want] + [t.encode("ascii") for t in tags.values()]
+                    if w not in repo.object_store]
         try:
-            client.fetch(path, repo, determine_wants=lambda refs, depth=None: [want]
-                         if want not in repo.object_store else [])
+            client.fetch(path, repo, determine_wants=wants)
         except (GitProtocolError, HangupException, OSError) as e:
             raise TransportError(f"git: fetching {commit[:12]} from {url}: {type(e).__name__}: {e}") from e
-        missing = [c for c in _closure(repo, commit) if c is None]
-        if want not in repo.object_store or missing:
-            raise TransportError(f"git: commit {commit[:12]}: the history is not held whole after the fetch")
+        heads = [commit] + [t for t in (tree.peel(repo, sha) for sha in tags.values()
+                                         if sha.encode("ascii") in repo.object_store) if t]
+        missing = [c for h in heads for c in _closure(repo, h) if c is None]
+        absent = [n for n, sha in tags.items() if sha.encode("ascii") not in repo.object_store]
+        if want not in repo.object_store or missing or absent:
+            raise TransportError(f"git: commit {commit[:12]}: the history or the tags {absent[:3]} "
+                                 f"are not held whole after the fetch")
+        for name, sha in tags.items():
+            repo.refs[b"refs/tags/" + name.encode("utf-8")] = sha.encode("ascii")
         repo.refs[b"refs/louise/" + ref.encode()] = want      # what the run followed, held
+        moved_lfs, lfs_missing = self._lfs(url, repo, commit, root)
         mark.parent.mkdir(parents=True, exist_ok=True)
         staged = mark.with_name(mark.name + ".staged")
-        staged.write_bytes(json.dumps({"commit": commit, "ref": ref}, sort_keys=True,
-                                      separators=(",", ":")).encode())
+        staged.write_bytes(json.dumps({"commit": commit, "ref": ref, "tags": dict(sorted(tags.items())),
+                                       "lfs_missing": sorted(lfs_missing)},
+                                      sort_keys=True, separators=(",", ":")).encode())
         os.replace(staged, mark)                # the completion mark, last
-        return max(0, _size(repo_path) - before)
+        return max(0, _size(repo_path) - before) + moved_lfs
+
+    def _lfs(self, url: str, repo, commit: str, root: Path) -> tuple[int, list[str]]:
+        """Every Git LFS object the commit's tree points at and the corpus
+        lacks, through the LFS Batch API (git-lfs's own protocol, the
+        `basic` transfer), each checked against its sha256 before it lands.
+        An object the LFS server says it does not hold is answered as
+        missing — the origin's own word, said in the record — never
+        guessed."""
+        pointers = {e["lfs"]["oid"]: e["lfs"]["size"] for e in tree.tree_files(repo, commit).values()
+                    if e.get("lfs")}
+        need = {o: n for o, n in pointers.items() if not (root / tree.lfs_path(o)).is_file()}
+        if not need:
+            return 0, []
+        batch, headers = self._lfs_factory(url)
+        body = {"operation": "download", "transfers": ["basic"], "hash_algo": "sha256",
+                "objects": [{"oid": o, "size": n} for o, n in sorted(need.items())]}
+        with httpx.Client(timeout=HTTP_TIMEOUT_S, follow_redirects=True) as http:
+            r = http.post(batch, json=body, headers={**headers, "Accept": "application/vnd.git-lfs+json",
+                                                     "Content-Type": "application/vnd.git-lfs+json"})
+            budget.acquire_bytes(len(r.content))
+            if r.status_code != 200:
+                raise TransportError(f"git: the LFS batch endpoint answered {r.status_code}: {r.text[:200]}")
+            moved, missing = 0, []
+            for obj in r.json().get("objects") or []:
+                oid = obj.get("oid")
+                if oid not in need:
+                    continue
+                err = obj.get("error")
+                if err:
+                    if int(err.get("code") or 0) in (404, 410):
+                        missing.append(oid)
+                        continue
+                    raise TransportError(f"git: LFS object {oid[:12]}: {err.get('code')} {err.get('message')}")
+                dl = (obj.get("actions") or {}).get("download") or {}
+                if not dl.get("href"):
+                    raise TransportError(f"git: LFS object {oid[:12]}: no download action")
+                moved += _lfs_download(http, dl["href"], dl.get("header") or {}, oid, need[oid],
+                                       root / tree.lfs_path(oid))
+        unanswered = set(need) - {o for o in need if (root / tree.lfs_path(o)).is_file()} - set(missing)
+        if unanswered:
+            raise TransportError(f"git: the LFS server did not answer for {len(unanswered)} object(s)")
+        return moved, missing
 
     def refetch(self, spec: AcquisitionSpec, locator: str, base: Path, *,
                 parser: int | None = None) -> tuple[Path, int]:
@@ -290,6 +351,42 @@ class GitUnits:
         if not url:
             raise FileNotFoundError(f"{rel}: the spec names no repository")
         return out, self._run(url, ref_of(spec.filters), commit, out)
+
+
+def lfs_endpoint(url: str, token: Path | None = None) -> tuple[str, dict[str, str]]:
+    """GitHub's LFS Batch API for the repository, and the token as basic
+    authentication (git-lfs's own way), from its file (invariant 8)."""
+    import base64
+    owner, repo = repo_of(url)
+    tok = token if token is not None else token_path()
+    headers = {"User-Agent": _USER_AGENT}
+    if tok is not None:
+        cred = base64.b64encode(f"x-access-token:{Path(tok).read_text().strip()}".encode()).decode()
+        headers["Authorization"] = f"Basic {cred}"
+    return f"https://github.com/{owner}/{repo}.git/info/lfs/objects/batch", headers
+
+
+def _lfs_download(http, href: str, headers: dict, oid: str, size: int, dest: Path) -> int:
+    """One LFS object, streamed through the budget, landed only when its
+    sha256 and size are the pointer's."""
+    import hashlib
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    part = dest.with_name(dest.name + ".part")
+    h, n = hashlib.sha256(), 0
+    with http.stream("GET", href, headers={**headers, "User-Agent": _USER_AGENT}) as r:
+        if r.status_code != 200:
+            raise TransportError(f"git: LFS object {oid[:12]}: {r.status_code}")
+        with open(part, "wb") as f:
+            for chunk in r.iter_bytes(1 << 16):
+                budget.acquire_bytes(len(chunk))
+                h.update(chunk)
+                n += len(chunk)
+                f.write(chunk)
+    if h.hexdigest() != oid or n != size:
+        part.unlink(missing_ok=True)
+        raise TransportError(f"git: LFS object {oid[:12]}: the bytes are not the pointer's ({n} B)")
+    os.replace(part, dest)
+    return n
 
 
 def _closure(repo, commit: str):

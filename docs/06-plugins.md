@@ -1139,6 +1139,22 @@ not re-embedded.
   EVERY header of the object as stored (signatures and merge tags
   included), and what it changed against its first parent — git's own
   letters, a rename a deletion and an addition, no similarity guessed.
+- **a tag** — EVERY tag of the repository (*amended 2026-11-29*,
+  operator: "Both recommend options"), fetched with the followed ref:
+  one record, its name as `title`; an annotated tag's message as its
+  text, its tagger as `creators` and the tagger's day as `date`, every
+  header of the tag object as stored; a lightweight tag the object it
+  names. The commits a tag reaches are records too, as the followed
+  ref's are, whether or not a branch reaches them.
+- **a Git LFS pointer** (git-lfs's own pointer format) is its LFS
+  OBJECT (*amended the same day*): fetched with the run through the LFS
+  Batch API (git-lfs's protocol, the `basic` transfer), drawn from the
+  budget, landed only when its sha256 and size are the pointer's, kept
+  in git-lfs's own layout (`lfs/objects/<oid[0:2]>/<oid[2:4]>/<oid>`).
+  The record reads the object as any file is read, `origin_hash` covers
+  it and `extra.lfs` names it; `extra.git_blob` stays the pointer's id.
+  An object the LFS server says it does not hold is said, never guessed:
+  the record is the pointer, and `extra.lfs.held` is false.
 
 Comments and docstrings are not extracted apart from their code: they
 are fetched WITH the code they belong to, in the record that holds it.
@@ -1162,7 +1178,8 @@ so "who calls X" is X's inbound edges:
   WRITTEN at the call site;
 - `code:member-of` — from a method to its class, from a top-level
   function or class to its module;
-- `code:parent` — from a commit to each of its parents.
+- `code:parent` — from a commit to each of its parents;
+- `code:tags` — from a tag to the commit it names.
 
 An edge's `to` is the target's uid where the source makes it
 deterministic — an import of a module of the same tree at the same

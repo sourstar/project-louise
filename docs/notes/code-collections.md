@@ -158,5 +158,7 @@ of the followed ref's history a record). Built that way: 06 §6.8, 09 §9.5, §9
 - A symbolic link is a record with its target as text; a submodule a record of the commit it pins
   (its contents are another repository, another origin); every entry carries git's `mode`.
 - A commit's `headers` keep every header as stored, `gpgsig` and `mergetag` included.
-- Open, for the operator: TAGS (annotated tag objects are other refs, not on the followed branch), and
-  LFS (a pointer file is what git stores and is a record; the LFS object is on the forge's LFS server).
+- TAGS and LFS (operator, the same day: "Both recommend options"): every tag is fetched with the
+  followed ref and is a record, the commits it reaches too; a Git LFS pointer is read as its object,
+  fetched through the LFS Batch API and checked by sha256; an object the LFS server lacks is said in the
+  record (`extra.lfs.held` false, the pointer as text), never guessed.
