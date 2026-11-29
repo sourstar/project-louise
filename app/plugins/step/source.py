@@ -16,23 +16,31 @@ never renumbers and `records_root` stays put. A reading file is:
 
     {"source": {"uid", "content_hash", "snapshot"},
      "figure_sha256": <64 hex>,
+     "figure_origin_hash": <BLAKE2b-128 of the figure's bytes, 32 hex>,
      "text": <the method's output, byte-exact>,
      "consistency": {"input_sha256", "output_sha256"},
-     "run": <run_id of the load that answered>,
      "unread": null | "refused" | "empty"}
 
+The record (09 §9.5, "A step-sister's record") carries `extra` `{source,
+consistency, unread}` and NAMES NO RUN: her method is the Codex's
+(`step_of.method.config`, option B). Its `origin` is `<source uid>#figure=<hex>`
+(`origin_of`) and its `origin_hash` the figure's BLAKE2b-128, written by the
+read run, which holds the figure's bytes; `hold check`'s consistency compares
+both with the held figure.
+
 A refusal or an empty answer is a RESULT (Architecture, item 2): under greedy
-decoding it comes back the same on every re-run, so it is recorded as
-`unread` and is not retried until the method changes. It yields no record:
-discovery skips it, and the snapshot names it as unread.
+decoding it comes back the same on every re-run, so it is a record with
+`sections` `[]` and `extra.unread` saying which, its output's sha256 in
+`extra.consistency`, and is not retried until the method changes.
 
 THE ORIGIN FORM, and why — invariant 11 wants it recorded beside the plugin
 (06 §6.4). Her origin is her method's run, and the form is THE READING FILE
 AS THE READ RUN WROTE IT: the method's text byte-exact, with the source
 record and figure it was read from, the consistency hashes and the run. No
-public origin reproduces it, as for an annotations collection. Her
-`origin_hash` is the BLAKE2b-128 of the reading file's bytes. The figure
-itself stays the SOURCE's (its `figures-<slice>` member), never copied here.
+public origin reproduces it, as for an annotations collection. Her record's
+origin is the FIGURE it read (09 §9.5): `origin_hash` is the figure's
+BLAKE2b-128. The figure itself stays the SOURCE's (its `figures-<slice>`
+member), never copied here.
 """
 from __future__ import annotations
 
@@ -42,6 +50,7 @@ import re
 from pathlib import Path
 
 from app import chunking
+from app.hold.codex import canonical_json
 from app.backend import OriginForm, Template
 from ..base import (PROTOCOL_VERSION, CanonicalDoc, DiscoverState, DocRef, Erasure,
                     LicenseClass, Modality, Mutability, PrivacyClass, RawDoc,
@@ -50,13 +59,14 @@ from ..base import (PROTOCOL_VERSION, CanonicalDoc, DiscoverState, DocRef, Erasu
 #: the plugin and uid prefix (app/hold/codex.py STEP_PLUGIN)
 SOURCE_ID = "step"
 #: `extra`'s keys, fixed for the collection's life (09 §9.5)
-EXTRA_KEYS = ("source", "figure_sha256", "consistency", "run")
+EXTRA_KEYS = ("source", "consistency", "unread")
 #: the corpus directory the read run writes under
 READINGS = "readings"
 #: what a reading's `unread` may say (Architecture, item 2)
 UNREAD = ("refused", "empty")
 
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
+_HEX32 = re.compile(r"^[0-9a-f]{32}$")
 #: the native id is the first 63 bits of the identity's BLAKE2b-64: a positive
 #: integer, as the text index, the vector table and `_CHUNK_ID` require
 _ID_BITS = 63
@@ -68,16 +78,21 @@ class StepIdCollision(ValueError):
 
 
 def native_id(source_uid: str, figure_sha256: str) -> int:
-    """The step-sister record's native id: the first 63 bits of
-    BLAKE2b-64(source uid ‖ figure sha256). The separator is a NUL byte, which
-    neither a uid nor a hex digest contains, so two identities cannot meet by
-    concatenation."""
+    """The step-sister record's native id, byte for byte as 09 §9.5 fixes it:
+    BLAKE2b with digest_size 8, no key, no salt, over §9.1's one concatenation
+    (the canonical JSON of `[<source uid>, "sha256:<figure hex>"]`), the 8
+    bytes read as an unsigned big-endian integer and shifted right by one bit.
+    A 0 is refused as a collision is."""
     if not isinstance(source_uid, str) or not source_uid or "\x00" in source_uid:
         raise ValueError(f"a source uid is a non-empty string without NUL, got {source_uid!r}")
     if not isinstance(figure_sha256, str) or not _HEX64.match(figure_sha256):
         raise ValueError(f"a figure's sha256 is 64 lowercase hex digits, got {figure_sha256!r}")
-    h = hashlib.blake2b(f"{source_uid}\x00{figure_sha256}".encode("utf-8"), digest_size=8).digest()
-    return int.from_bytes(h, "big") >> (64 - _ID_BITS)
+    h = hashlib.blake2b(canonical_json([source_uid, f"sha256:{figure_sha256}"]),
+                        digest_size=8).digest()
+    n = int.from_bytes(h, "big") >> (64 - _ID_BITS)
+    if n == 0:
+        raise StepIdCollision(f"({source_uid}, {figure_sha256}) gives step:0; refused at build")
+    return n
 
 
 def uid(source_uid: str, figure_sha256: str) -> str:
@@ -105,9 +120,25 @@ def reading_path(n: int) -> str:
     return f"{READINGS}/{int(n) // 1000:04d}/{int(n)}.json"
 
 
-def origin_hash(data: bytes) -> str:
-    """09 §9.5's `origin_hash`: BLAKE2b-128 of the reading file's bytes."""
-    return hashlib.blake2b(data, digest_size=16).hexdigest()
+def origin_hash(figure: bytes) -> str:
+    """09 §9.5's `origin_hash`: BLAKE2b-128 of the FIGURE's bytes (what the
+    read run writes as the reading's `figure_origin_hash`)."""
+    return hashlib.blake2b(figure, digest_size=16).hexdigest()
+
+
+def origin(source_uid: str, figure_sha256: str) -> str:
+    """09 §9.5's `origin` of a step-sister's record."""
+    return f"{source_uid}#figure={figure_sha256}"
+
+
+def _reading(data: bytes, native: str) -> dict:
+    try:
+        r = json.loads(data)
+    except ValueError as e:
+        raise UnindexableDocument(f"reading {native}: not JSON ({e})") from e
+    if not isinstance(r, dict):
+        raise UnindexableDocument(f"reading {native}: not an object")
+    return r
 
 
 class StepSource:
@@ -138,8 +169,8 @@ class StepSource:
     default_facets: list = []
 
     def discover(self, state: DiscoverState):
-        """Every reading the read run wrote, in native-id order; an `unread`
-        one (refused, empty) yields no record."""
+        """Every reading the read run wrote, in native-id order — an `unread`
+        one (refused, empty) too: it is a record (09 §9.5)."""
         root = Path(state.corpus_root) / READINGS
         if not root.is_dir():
             return
@@ -153,11 +184,6 @@ class StepSource:
                     found[int(stem)] = f
         for n in sorted(found):
             path = found[n]
-            try:
-                if json.loads(path.read_bytes()).get("unread") is not None:
-                    continue
-            except (OSError, ValueError):
-                pass                       # parse says what is wrong with it
             st = path.stat()
             yield DocRef(source_id=self.source_id, native_id=str(n), locator=str(path),
                          mtime=int(st.st_mtime), size=st.st_size)
@@ -168,39 +194,48 @@ class StepSource:
             data = path.read_bytes()
         except OSError as e:
             raise UnindexableDocument(f"{path.name}: {type(e).__name__}: {e}") from e
-        return RawDoc(ref=ref, raw_hash=origin_hash(data), path=path, data=data)
+        oh = _reading(data, ref.native_id).get("figure_origin_hash")
+        if not (isinstance(oh, str) and _HEX32.match(oh)):
+            raise UnindexableDocument(f"reading {ref.native_id}: no figure_origin_hash (the "
+                                      f"figure's BLAKE2b-128, 32 hex); a record without its "
+                                      f"origin_hash is refused (invariant 11)")
+        return RawDoc(ref=ref, raw_hash=oh, path=path, data=data)
+
+    def origin_of(self, locator: str, native_id, base) -> str:
+        """The record's `origin` (app/plugin_io.record_origin): the figure it
+        read, `<source uid>#figure=<hex>`, never the reading file's path."""
+        r = _reading(Path(locator).read_bytes(), str(native_id))
+        return origin((r.get("source") or {}).get("uid"), r.get("figure_sha256"))
 
     def parse(self, raw: RawDoc) -> CanonicalDoc:
-        try:
-            r = json.loads(raw.data)
-        except ValueError as e:
-            raise UnindexableDocument(f"reading {raw.ref.native_id}: not JSON ({e})") from e
-        if not isinstance(r, dict):
-            raise UnindexableDocument(f"reading {raw.ref.native_id}: not an object")
+        r = _reading(raw.data, raw.ref.native_id)
         src, fig = r.get("source"), r.get("figure_sha256")
         if not (isinstance(src, dict) and isinstance(src.get("uid"), str)):
             raise UnindexableDocument(f"reading {raw.ref.native_id}: names no source record")
         try:
             n = native_id(src["uid"], fig)
-        except ValueError as e:
+        except (ValueError, StepIdCollision) as e:
             raise UnindexableDocument(f"reading {raw.ref.native_id}: {e}") from e
         if str(n) != str(raw.ref.native_id):
             raise UnindexableDocument(f"reading {raw.ref.native_id}: its identity gives step:{n}")
-        if r.get("unread") is not None:
-            raise UnindexableDocument(f"reading {raw.ref.native_id}: unread ({r['unread']}), no record")
+        unread = r.get("unread")
+        if unread is not None and unread not in UNREAD:
+            raise UnindexableDocument(f"reading {raw.ref.native_id}: unread is one of {UNREAD} "
+                                      f"or null, got {unread!r}")
         text = r.get("text")
-        if not isinstance(text, str) or not text.strip():
-            raise UnindexableDocument(f"reading {raw.ref.native_id}: no text")
+        if not isinstance(text, str):
+            text = ""
+        if unread is None and not text.strip():
+            raise UnindexableDocument(f"reading {raw.ref.native_id}: no text and not marked unread")
         cons = r.get("consistency") or {}
         if cons.get("output_sha256") != hashlib.sha256(text.encode("utf-8")).hexdigest():
             raise UnindexableDocument(f"reading {raw.ref.native_id}: its text is not the one its "
                                       f"consistency names")
         extra = {"source": {k: src.get(k) for k in ("uid", "content_hash", "snapshot")},
-                 "figure_sha256": fig, "consistency": {k: cons.get(k) for k in
-                                                       ("input_sha256", "output_sha256")},
-                 "run": r.get("run")}
+                 "consistency": {k: cons.get(k) for k in ("input_sha256", "output_sha256")},
+                 "unread": unread}
         # `title` "" — the hit names the source record at ask time, by key
         # (Architecture, Q2): a step-sister shows no fact of her source's
         return CanonicalDoc(uid=f"{self.source_id}:{n}", title="", creators=[], language="und",
                             date=None, subjects=[], keys=[], extra=extra,
-                            sections=[("", text)], raw_hash=raw.raw_hash)
+                            sections=[] if unread else [("", text)], raw_hash=raw.raw_hash)

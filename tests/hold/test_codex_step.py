@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -144,8 +145,9 @@ def test_the_uid_is_a_function_of_identity_and_an_integer_below_2_63():
     fig = "c" * 64
     a, b = step.native_id("met:436535", fig), step.native_id("met:436535", fig)
     assert a == b and isinstance(a, int) and 0 <= a < 2 ** 63
-    expect = int.from_bytes(hashlib.blake2b(f"met:436535\x00{fig}".encode(), digest_size=8).digest(),
-                            "big") >> 1
+    # 09 §9.5, byte for byte: BLAKE2b-64 over the canonical JSON of [uid, "sha256:<hex>"]
+    msg = ('["met:436535","sha256:' + fig + '"]').encode()
+    expect = int.from_bytes(hashlib.blake2b(msg, digest_size=8).digest(), "big") >> 1
     assert a == expect
     assert step.uid("met:436535", fig) == f"step:{a}"
     assert step.native_id("met:436535", "d" * 64) != a
@@ -165,6 +167,63 @@ def test_a_bad_identity_is_refused():
         step.native_id("met:1", "not hex")
     with pytest.raises(ValueError):
         step.native_id("", "c" * 64)
+
+
+# --- the record (09 §9.5, "A step-sister's record") -----------------------------
+
+def _write_reading(root, uid="met:436535", fig="c" * 64, text="A bronze horse.", unread=None,
+                   **over):
+    n = step.native_id(uid, fig)
+    r = {"source": {"uid": uid, "content_hash": "e" * 32, "snapshot": "sha256:" + "f" * 64},
+         "figure_sha256": fig, "figure_origin_hash": "1" * 32, "text": text,
+         "consistency": {"input_sha256": "2" * 64,
+                         "output_sha256": hashlib.sha256(text.encode()).hexdigest()},
+         "unread": unread} | over
+    path = root / step.source.reading_path(n)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(r), encoding="utf-8")
+    return n, path
+
+
+def _docs(root):
+    src = step.SOURCE
+    out = []
+    for ref in src.discover(SimpleNamespace(corpus_root=str(root))):
+        raw = src.fetch(ref)
+        out.append((ref, raw, src.parse(raw)))
+    return out
+
+
+def test_a_record_names_its_figure_and_no_run(tmp_path):
+    n, path = _write_reading(tmp_path)
+    [(ref, raw, doc)] = _docs(tmp_path)
+    assert doc.uid == f"step:{n}" and doc.title == "" and doc.sections == [("", "A bronze horse.")]
+    assert set(doc.extra) == set(step.source.EXTRA_KEYS) == {"source", "consistency", "unread"}
+    assert doc.extra["unread"] is None and "run" not in doc.extra
+    assert raw.raw_hash == "1" * 32           # origin_hash: the FIGURE's BLAKE2b-128
+    assert step.SOURCE.origin_of(str(path), n, None) == "met:436535#figure=" + "c" * 64
+
+
+def test_a_refusal_is_a_record_with_no_sections(tmp_path):
+    n, _ = _write_reading(tmp_path, text="", unread="refused")
+    [(_, _, doc)] = _docs(tmp_path)
+    assert doc.sections == [] and doc.extra["unread"] == "refused"
+    assert doc.extra["consistency"]["output_sha256"] == hashlib.sha256(b"").hexdigest()
+
+
+def test_a_reading_without_its_figures_origin_hash_is_refused(tmp_path):
+    _write_reading(tmp_path, figure_origin_hash=None)
+    with pytest.raises(step.source.UnindexableDocument, match="figure_origin_hash"):
+        _docs(tmp_path)
+
+
+def test_an_empty_text_not_marked_unread_and_a_wrong_hash_are_refused(tmp_path):
+    _write_reading(tmp_path, text="  ")
+    with pytest.raises(step.source.UnindexableDocument, match="not marked unread"):
+        _docs(tmp_path)
+    _write_reading(tmp_path, consistency={"input_sha256": "2" * 64, "output_sha256": "0" * 64})
+    with pytest.raises(step.source.UnindexableDocument, match="consistency"):
+        _docs(tmp_path)
 
 
 # --- the licence --------------------------------------------------------------
@@ -248,38 +307,21 @@ def test_the_step_plugin_is_registered_with_no_acquisition():
     assert "step" not in ACQUIRE_REGISTRY, "her origin is her method: nothing is acquired"
 
 
-def test_a_reading_parses_to_a_record_and_an_unread_one_yields_none(tmp_path):
-    from types import SimpleNamespace
-    from app.plugins.step import source as step_source
-    fig = "c" * 64
-    text = "A wheat field under a swirling sky."
-    n = step.native_id("met:436535", fig)
-    good = {"source": {"uid": "met:436535", "content_hash": "e" * 32, "snapshot": "2026-11"},
-            "figure_sha256": fig, "text": text,
-            "consistency": {"input_sha256": "f" * 64,
-                            "output_sha256": hashlib.sha256(text.encode()).hexdigest()},
-            "run": "run-1", "unread": None}
-    p = tmp_path / step_source.reading_path(n)
-    p.parent.mkdir(parents=True)
-    p.write_text(json.dumps(good), encoding="utf-8")
-    m = step.native_id("met:1", fig)
-    q = tmp_path / step_source.reading_path(m)
-    q.parent.mkdir(parents=True, exist_ok=True)
-    q.write_text(json.dumps(dict(good, source=dict(good["source"], uid="met:1"), text="",
-                                 unread="refused")), encoding="utf-8")
+def test_parse_reads_only_what_fetch_read_and_a_tampered_text_is_refused(tmp_path):
+    from app.plugins.base import UnindexableDocument
+    from tests.origin_coverage import assert_covered
+    _, path = _write_reading(tmp_path)
+    _write_reading(tmp_path, uid="met:1", text="", unread="refused")
     src = step.SOURCE
     refs = list(src.discover(SimpleNamespace(corpus_root=str(tmp_path))))
-    assert [r.native_id for r in refs] == [str(n)], "a refusal is a result, and yields no record"
-    doc = src.parse(src.fetch(refs[0]))
-    assert doc.uid == f"step:{n}" and doc.title == "" and doc.sections == [("", text)]
-    assert doc.extra["source"]["uid"] == "met:436535" and doc.extra["run"] == "run-1"
-    from tests.origin_coverage import assert_covered
-    assert assert_covered(src, refs[0], tmp_path), "parse reads only what fetch hashed"
-    tampered = dict(good, text="Something else.")
-    p.write_text(json.dumps(tampered), encoding="utf-8")
-    from app.plugins.base import UnindexableDocument
+    assert len(refs) == 2, "a refusal is a result, and a record (09 §9.5)"
+    for ref in refs:
+        assert assert_covered(src, ref, tmp_path), "parse reads only what fetch read"
+    ref = next(r for r in refs if r.locator == str(path))
+    r = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps(dict(r, text="Something else.")), encoding="utf-8")
     with pytest.raises(UnindexableDocument, match="consistency"):
-        src.parse(src.fetch(refs[0]))
+        src.parse(src.fetch(ref))
 
 
 def test_the_describers_model_file_is_pinned_by_sha256():
