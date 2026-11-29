@@ -1,4 +1,14 @@
-# The derived-reading amendment — DRAFT for Architecture's review
+# The derived-collection amendment — DRAFT for Architecture's review
+
+*REVIVED 2026-11-29: the operator named it, "a third element beyond
+collections and annotations that has never been implemented". It is the
+DERIVED COLLECTION of docs/notes/wikidata-plugins.md (open issues, item 6),
+confirmed by Architecture. Its kind needs a name other than "derived", which
+is lineage's word for a sister (lineage.md). The operator's rule on checks
+(§4) stands: the automatic check is the embedding only, and no
+`model-agreement`. The annotation route
+([describes-annotations-amendment.md](describes-annotations-amendment.md)) is
+superseded, along with its exception to invariant 4.*
 
 *Drafted 2026-11-28 by the image-collection session, at Architecture's
 request (relayed by München). It applies the operator's decision of the same
