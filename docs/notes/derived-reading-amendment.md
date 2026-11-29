@@ -252,8 +252,12 @@ The node's describer entry is `louise-describe-qwen3.6-35b-a3b` (München,
 `56e0d6c1cabf4ce4feff0df87570c2d0f77168d34b3c9287c1f2fce3105f8ac8` — NOT
 the one to pin: München's #1036 adds `concurrency_groups:
 [louise-large-chat]` to it (operator, 2026-11-29, "Yes to all three"), and
-the new sha256 replaces this one when München sends it. Its pin is read at
-create (stage (c)) from the served file, never typed. And
+since 15:34Z its sha256 is
+`39541d74493ea19dfc02624e79795acf9bc8fe7df7d2b46f9324342c134ea19c`, as
+`/api/models/edit` serves it and `sha256sum` reads the file (München). Its
+engine is 2730aa92d06d since 13:59Z, so its VeGa run is not this morning's
+45112dcc…. Both are read at create (stage (c)) from the node, never typed:
+the file from `/api/models/edit`, the run from `/vega/loads`. And
 its projector is `mmproj-F16.gguf`, sha256 `8971ee4f…887f`, verified on
 disk.
 - A (recommended, the default): the VeGa wrapper digests a Predict's input
