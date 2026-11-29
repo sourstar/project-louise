@@ -1987,12 +1987,15 @@ class Gate:
                 # tree rides behind the run, so it waits for the next load too
                 log(f"{self.backend.name}: the run is not published yet: {e}")
             else:
+                # THE LOAD IN FORCE, TOLD BEFORE THE LOAD ANSWERS: a caller that
+                # loaded the model (a request that woke it) finds it told at once
+                self._loads_tell()
                 # IN THE BACKGROUND, after the answer (2026-10-21): the list is
                 # informational — the run stands on its own — and a load that
                 # waited for it waited 30 s whenever the service dropped it
                 threading.Thread(target=self._tell_tree, args=(hashed["tree"], hashed["manifest"]),
                                  name="vega-tree-publish", daemon=True).start()
-            self._loads_start()                      # told now, then every LOAD_EVERY_S
+            self._loads_start()                      # then every LOAD_EVERY_S
             return answer
 
     # ---- the load in force (`LOAD_EVERY_S`) ------------------------------------------

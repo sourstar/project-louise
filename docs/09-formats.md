@@ -2086,7 +2086,10 @@ passing. So the wrapper tells VeGa each load in force:
 - `pid` is the backend's process; `since` is when the load was stated, in
   milliseconds since the epoch, by the wrapper's clock.
 
-It is told at the load and again every 5 seconds while the load is in force.
+It is told before the load answers, where VeGa is reachable, so a request that
+woke the model finds its load at once. It is told again every 5 seconds while
+the load is in force, idle or parked alike: a park leaves the process and its
+run.
 A load in force asked again, one the backend answers "already loaded" (a
 parked model coming back), is the same load: the same `since`. A load whose
 run cannot be stated tells nothing. A backend not given its name tells
