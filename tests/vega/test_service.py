@@ -439,3 +439,84 @@ def test_a_receipts_line_that_is_not_one_is_refused(tmp_path, msg):
 def test_the_batch_bounds_agree():
     from app.vega import tag as vtag
     assert service.MAX_BATCH_RECEIPTS == vtag.MAX_ITEMS == service.MAX_IDS
+
+
+# ---- the loads in force (docs/09 §9.12, amended 2026-11-29) ------------------------------
+
+def load(model: str = "describer.gguf", **kw) -> dict:
+    return {"kind": "load", "model": model, "run_id": RUN_ID, "pid": 4242, "since": 1_795_000_000_000} | kw
+
+
+def test_a_load_is_served_while_fresh_and_never_after():
+    clock = Clock()
+    loads = service.Loads(clock=clock)
+    loads.put(load())
+    assert loads.get("describer.gguf") == {k: v for k, v in load().items() if k != "kind"}
+    clock.t += service.LOAD_FRESH_S
+    assert loads.get("describer.gguf") is not None, "told within the window"
+    clock.t += 0.001
+    assert loads.get("describer.gguf") is None, "a wrapper gone, or cut off, leaves no load standing"
+    loads.put(load())
+    assert loads.get("describer.gguf") is not None, "told again, served again"
+
+
+def test_a_later_load_of_a_model_replaces_the_earlier_and_models_are_apart():
+    loads = service.Loads(clock=Clock())
+    loads.put(load(pid=1, since=10))
+    loads.put(load(pid=2, since=20))
+    loads.put(load("other.gguf", pid=3))
+    assert (loads.get("describer.gguf")["pid"], loads.get("describer.gguf")["since"]) == (2, 20)
+    assert loads.get("other.gguf")["pid"] == 3 and loads.get("nobody.gguf") is None
+
+
+def test_a_load_naming_a_run_never_told_is_refused_until_it_is(tmp_path):
+    receipts, runs = ReceiptStore(), Runs(RunStore(tmp_path / "r.sqlite"))
+    loads = service.Loads()
+    line = canonical_json(load())
+    assert service.handle(line, receipts, runs, loads=loads)["code"] == service.UNKNOWN_RUN
+    service.handle(canonical_json({"kind": "run", "run_id": RUN_ID, "run": RUN}), receipts, runs)
+    assert service.handle(line, receipts, runs, loads=loads) == {"ok": True}
+    assert loads.get("describer.gguf")["run_id"] == RUN_ID
+
+
+@pytest.mark.parametrize("msg", [
+    load(extra=1), {k: v for k, v in load().items() if k != "since"}, load(model=""), load(model=7),
+    load(pid=0), load(pid=True), load(since=-1), load(since="1"), load(run_id="sha256:short"),
+])
+def test_a_load_that_is_not_one_is_refused(tmp_path, msg):
+    receipts, runs = ReceiptStore(), Runs(RunStore(tmp_path / "r.sqlite"))
+    service.handle(canonical_json({"kind": "run", "run_id": RUN_ID, "run": RUN}), receipts, runs)
+    loads = service.Loads()
+    reply = service.handle(canonical_json(msg), receipts, runs, loads=loads)
+    assert reply["ok"] is False and reply["code"] in (service.INVALID, service.UNKNOWN_RUN)
+    assert loads.get("describer.gguf") is None
+
+
+def test_a_service_without_loads_refuses_them_as_a_kind_it_does_not_take(tmp_path):
+    receipts, runs = ReceiptStore(), Runs(RunStore(tmp_path / "r.sqlite"))
+    service.handle(canonical_json({"kind": "run", "run_id": RUN_ID, "run": RUN}), receipts, runs)
+    reply = service.handle(canonical_json(load()), receipts, runs)
+    assert reply["ok"] is False and "kind is run, receipt" in reply["error"] and "load" in reply["error"]
+
+
+def test_the_http_api_serves_a_model_s_load_and_404_when_none_is_fresh():
+    clock = Clock()
+    loads = service.Loads(clock=clock)
+    api = FastAPI()
+    api.include_router(service.router(ReceiptStore(), None, loads=loads))
+    http = TestClient(api)
+    assert http.get("/vega/loads").status_code == 400
+    assert http.get("/vega/loads", params={"model": "describer.gguf"}).status_code == 404
+    loads.put(load())
+    got = http.get("/vega/loads", params={"model": "describer.gguf"})
+    assert got.status_code == 200 and got.json() == {"model": "describer.gguf", "run_id": RUN_ID,
+                                                     "pid": 4242, "since": 1_795_000_000_000}
+    clock.t += service.LOAD_FRESH_S + 1
+    assert http.get("/vega/loads", params={"model": "describer.gguf"}).status_code == 404
+
+
+def test_the_window_is_three_beats_of_the_wrapper():
+    from .conftest import load_wrapper
+    vw = load_wrapper()
+    assert vw.LOAD_EVERY_S == service.LOAD_EVERY_S
+    assert service.LOAD_FRESH_S >= 3 * service.LOAD_EVERY_S

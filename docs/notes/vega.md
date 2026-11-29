@@ -925,3 +925,41 @@ Done by hand, step by step, after the operator's "Proceed with 1".
 4. New deposit collections and `hold collection create` named the model
    from the encoder LABEL when the URL named none; both now take explicit
    `api`/`embed_model`/`query_model` and refuse otherwise (3c27212, d7a4997).
+
+## 14. The loads in force (2026-11-29, architecture)
+
+**Why.** A Codex or a step-sister's method names a model by its configuration. An engine swap changes what answers the
+model and leaves the configuration as it was: 2730aa92d06d went live under an unchanged describer YAML. Batches written
+after a swap would carry the old `engine` while another engine wrote them, every check passing.
+
+**What.** The wrapper tells VeGa each load in force, `{model, run_id, pid, since}`. VeGa serves it at
+`GET /vega/loads?model=<name>`, ONLY while it was told within the last 15 s (docs/09 §9.12, *the loads*). The wrapper tells
+it at the load and again every 5 s.
+- **The key is the model's NAME**, its configuration's `name:`. LocalAI's server gives it to every backend in
+  `LOCALAI_MODEL_NAME` (staged server patch 0043), after the model's own env, so that no model's file names it otherwise.
+- **Not the `.gguf`**: louise-chat-qwen3.6-35b-a3b and louise-describe-qwen3.6-35b-a3b load one file with other options.
+- **A server without 0043** gives no name. Then no load is told and VeGa names none: never a load keyed by a file.
+- **Freshness, not persistence.** A wrapper gone or cut off from VeGa leaves no load standing. A restarted VeGa knows the
+  loads again within one beat.
+- **"Already loaded"** (a parked model coming back) is the same load, with the same `since`. A load whose run cannot be
+  stated tells nothing.
+
+**Reading it.** Read the same `run_id` before and after a batch, and the batch ran under that run. A `404` at either read
+is a deferral; a different `run_id` means another load came between the two reads. The run itself is
+`GET /vega/runs/<run_id>`.
+
+**Checked.**
+
+| check | result |
+|---|---|
+| the store, the intake and the route (`tests/vega/test_service.py`) | 7 cases |
+| end to end on real gRPC, an embedder and a generation model (`tests/vega/test_wrapper_grpc.py`) | 7 cases |
+| the server (`pkg/model`, `model_name_env_test.go`) | the name once, the server's over a model file's own; 283 specs under `-race` |
+
+The end-to-end cases cover:
+- the load told with its run, pid and moment;
+- told again to a service that lost it;
+- "already loaded" is the same load;
+- another load shows;
+- an older service is not told again;
+- no name, no load.

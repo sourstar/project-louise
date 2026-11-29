@@ -1490,6 +1490,12 @@ measured (published figures disagree).
   merged this session's 100 commits so main's staged files match the node):** each staged step (a patch, its series, its
   tests and notes) goes to main as its own pull request, so main never lags the node. And per-collection reranking (each
   collection's list reranked as soon as its legs are done) folded into the parallel-search change with architecture.
+- **THE LOAD IN FORCE, NAMED (2026-11-29, architecture; vega.md §14, docs/09 *the loads*):** an engine swap
+  (2730aa92d06d) changes what answers a model under an unchanged YAML, so a describer's batches could carry the old engine.
+  The wrapper tells VeGa each load in force, `{model, run_id, pid, since}`, at the load and every 5 s; VeGa serves
+  `GET /vega/loads?model=<name>` only while it was told within 15 s; a reader that finds the same run before and after a
+  batch knows what ran. Keyed by the model's NAME, which the server gives every backend in `LOCALAI_MODEL_NAME` (server
+  patch 0043, staged), never by the .gguf, which two models share. Until 0043 is on the node, no load is told: 404.
 - **OUT OF DEVICE MEMORY IS A REFUSAL — STAGED FOR THE LIVE ENGINE (2026-11-29, architecture; out-of-memory-refusal.md):**
   vega-nemotron-3-embed-1b exited five times at 11:05–11:14Z. A 216 MiB pool commit answered "level_zero backend failed with
   error: 39 (UR_RESULT_ERROR_OUT_OF_DEVICE_MEMORY) (sycl, 1)", and 0013/0018/0023 read only errc::memory_allocation as a
