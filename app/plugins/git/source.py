@@ -217,12 +217,13 @@ class GitSource:
             return self._doc(uid, path, [], [], _extra(path, KIND_BINARY, None, None, entry), raw)
         text = data.decode("utf-8").removeprefix("﻿")
         if path.endswith(".py"):
-            try:
-                units = pysplit.split(text)
-            except (SyntaxError, ValueError):
-                units = None
-            if units is not None:
-                return self._py_doc(uid, path, qualname, text, units, ti, entry, raw)
+            records = self._file_records(path, text, ti, entry, raw)
+            if records is not None:
+                fields = records.get(qualname)
+                if fields is None:
+                    raise UnindexableDocument(f"{path}#{qualname}: no such symbol in the file at this run")
+                title, sections, keys, extra = fields
+                return self._doc(uid, title, sections, keys, dict(extra), raw)
             issues = [Issue("py-syntax", path)]
         else:
             issues = []
@@ -235,26 +236,31 @@ class GitSource:
         return self._doc(uid, path, sections, [],
                          _extra(path, KIND_FILE, None, [1, max(n_lines, 1)], entry), raw, issues)
 
-    def _py_doc(self, uid, path, qualname, text, units, ti, entry, raw) -> CanonicalDoc:
+    def _file_records(self, path, text, ti, entry, raw) -> dict | None:
+        """Every record of a Python file, {qualname: fields}, computed once
+        for all of them and cached on (commit, path, the file's hash) — the
+        file is split once, never once per record. None where `ast` refuses
+        the file (it is then one record, the whole file)."""
+        global _files_bytes
         key = (ti.commit, path, raw.raw_hash)
         with _files_lock:
-            got = _files.get(key)
-        if got is None:
-            got = {u.qualname: self._py_fields(path, text, u, ti, entry) for u in units}
-            with _files_lock:
-                global _files_bytes
-                _files[key] = got
-                _files_bytes += len(text)
-                while _files_bytes > FILE_CACHE_BYTES and len(_files) > 1:
-                    old = next(iter(_files))
-                    _files_bytes -= _files_size.pop(old, 0)
-                    del _files[old]
-                _files_size[key] = len(text)
-        fields = got.get(qualname)
-        if fields is None:
-            raise UnindexableDocument(f"{path}#{qualname}: no such symbol in the file at this run")
-        title, sections, keys, extra = fields
-        return self._doc(uid, title, sections, keys, dict(extra), raw)
+            if key in _files:
+                return _files[key]
+        try:
+            units = pysplit.split(text)
+        except (SyntaxError, ValueError):
+            units = None
+        got = None if units is None else \
+            {u.qualname: self._py_fields(path, text, u, ti, entry) for u in units}
+        with _files_lock:
+            _files[key] = got
+            _files_size[key] = len(text)
+            _files_bytes += len(text)
+            while _files_bytes > FILE_CACHE_BYTES and len(_files) > 1:
+                old = next(iter(_files))
+                _files_bytes -= _files_size.pop(old, 0)
+                del _files[old]
+        return got
 
     def _py_fields(self, path, text, unit, ti, entry):
         """One unit's record fields, computed once per file (the file is

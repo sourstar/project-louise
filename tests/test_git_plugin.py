@@ -399,3 +399,15 @@ def test_a_call_on_a_local_value_makes_no_edge():
     fi = tree.index_file("m.py", text.encode())
     got = [tree.resolve_call(ti, fi, w, cls=None, local={}) for w in pysplit.calls_of(u.node)]
     assert got == [None, None, None]
+
+
+def test_a_file_is_split_once_for_all_its_records(tmp_path, monkeypatch):
+    root = _landed(tmp_path)
+    refs = [r for k, r in _refs(root).items() if k.startswith("app/db.py#")]
+    calls = []
+    real = pysplit.split
+    monkeypatch.setattr(pysplit, "split", lambda t: calls.append(1) or real(t))
+    git_source._files.clear()
+    for r in refs:
+        SOURCE.parse(SOURCE.fetch(r))
+    assert len(refs) == 6 and len(calls) == 1
