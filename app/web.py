@@ -2899,6 +2899,52 @@ def _document_counts(collection) -> tuple[dict | None, float]:
     return None, 0.0
 
 
+def prewarm_counts(collections=None, *, langs=None) -> dict[str, list[str]]:
+    """THE PAGES' COUNTS, COUNTED ONCE AT THE WEB'S START, so the first view
+    finds them (München, 2026-11-29, the deploy of 9201abe: /admin/library
+    21.9 s on its first call after the start and 3.0 s after; /api/stats
+    32.6 s and 0.5 s — the first view paid every collection's count, one
+    after another). The same functions the pages call, in their order, on
+    one background thread: each collection's document counts, its fetch
+    ledger where it acquires, and its languages (`api._langs_of`, passed as
+    `langs`). Nothing here is shown or decided: a view meanwhile reads what
+    is there, as before. Returns what was warmed, by collection."""
+    done: dict[str, list[str]] = {}
+    if collections is None:
+        try:
+            collections = collections_mod.load_all()
+        except Exception:   # noqa: BLE001 — the pages say what does not load
+            return done
+    for c in collections:
+        got: list[str] = []
+        try:
+            _document_counts(c)
+            got.append("counts")
+            spec = ACQUIRE_REGISTRY.get(c.plugin)
+            if c.acquire_enabled and spec is not None:
+                _fetch_ledger(c, spec)
+                got.append("fetch")
+            if langs is not None:
+                langs(c)
+                got.append("langs")
+        except Exception as e:   # noqa: BLE001 — a count that fails is counted again at the view
+            print(f"{time.strftime('%H:%M:%S')} [{c.name} warn:library] not counted at the start "
+                  f"({type(e).__name__}: {e})", flush=True)
+        done[c.name] = got
+    return done
+
+
+def start_prewarm(*, langs=None) -> threading.Thread | None:
+    """`prewarm_counts` on a thread of its own; None where the warm is
+    switched off (`LOUISE_WARMUP=0`, the test suite's, as app/warmup.py)."""
+    import os
+    if os.getenv("LOUISE_WARMUP", "1") == "0":
+        return None
+    th = threading.Thread(target=prewarm_counts, kwargs={"langs": langs}, name="prewarm-counts", daemon=True)
+    th.start()
+    return th
+
+
 def document_counts_now(collection) -> tuple[dict, float]:
     """(counts, age_seconds) for a caller that must answer with numbers —
     `/api/status`, which scanned on every request until 2026-11-07: the

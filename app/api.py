@@ -83,6 +83,11 @@ async def lifespan(app: FastAPI):
     # operator, 2026-10-27): the first question after a restart waited ~65 s
     from . import warmup
     warmup.start()
+    # the pages' counts, counted once at the start (app/web.py `prewarm_counts`):
+    # the first Library view and /api/stats after a restart paid them, one
+    # collection after another (21.9 s and 32.6 s on 9201abe)
+    from . import web as _web
+    _web.start_prewarm(langs=_langs_of)
     # the phrases that cover a spoken question's wait, made AHEAD for every
     # language at idle (app/fillers.py `ahead`; operator, 2026-11-27)
     from . import fillers
@@ -320,6 +325,14 @@ _LANGS_SQL = """
         FROM documents WHERE in_scope=1 GROUP BY lang ORDER BY books DESC LIMIT 30"""
 
 
+_langs_cold: dict[str, threading.Lock] = {}
+
+
+def _langs_cold_lock(key: str) -> threading.Lock:
+    with _stats_langs_lock:
+        return _langs_cold.setdefault(key, threading.Lock())
+
+
 def _langs_of(collection) -> list:
     key = str(collection.manifest_path)
 
@@ -333,7 +346,12 @@ def _langs_of(collection) -> list:
         return rows
     hit = _stats_langs.get(key)
     if hit is None:
-        return count()
+        # ONE COLD COUNT A COLLECTION: a request while the start's prewarm
+        # (app/web.py `prewarm_counts`) counts the same manifest waits for it
+        # and reads its rows, never a second GROUP BY beside the first
+        with _langs_cold_lock(key):
+            hit = _stats_langs.get(key)
+            return hit[1] if hit is not None else count()
     if time.time() - hit[0] >= _STATS_LANGS_TTL_S:
         with _stats_langs_lock:
             run = key not in _stats_langs_running
