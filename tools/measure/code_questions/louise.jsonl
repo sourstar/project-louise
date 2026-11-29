@@ -1,0 +1,40 @@
+{"id": 1, "kind": "how", "question": "How is the hash that identifies a record's own origin bytes computed for a deposited file?", "relevant": [["app/plugins/deposit/source.py", "origin_hash"]]}
+{"id": 2, "kind": "interface", "question": "Which function decides whether a collection's licence terms have been acknowledged, and what states can it answer?", "relevant": [["app/licensing.py", "state_for"]]}
+{"id": 3, "kind": "config", "question": "Where does the node read its admin token from, and why must it be a file path rather than an environment value?", "relevant": [["app/config.py", "_resolve_admin_token"]]}
+{"id": 4, "kind": "how", "question": "How is a step-sister record's numeric id derived from its source record and figure, and what happens on a collision?", "relevant": [["app/plugins/step/source.py", "native_id"], ["app/plugins/step/source.py", "check_unique"]]}
+{"id": 5, "kind": "interface", "question": "How is a Codex serialised deterministically before it is hashed, and why are floats refused?", "relevant": [["app/hold/codex.py", "canonical_json"]]}
+{"id": 6, "kind": "how", "question": "What happens to an operator pass when a child process of the parse pool is killed by the kernel?", "relevant": [["app/parallel.py", "each_part"]]}
+{"id": 7, "kind": "how", "question": "How does a collection decide which chunker layer a document belongs to?", "relevant": [["app/layers.py", "_rule_matches"], ["app/layers.py", "layer_index"]]}
+{"id": 8, "kind": "interface", "question": "Which layer rules can a collection declare, and what happens to a rule the platform does not recognise?", "relevant": [["app/layers.py", "check_rule"]]}
+{"id": 9, "kind": "how", "question": "When the Met's object is fetched again after an edit, how are its images replaced?", "relevant": [["app/acquire/met.py", "MetUnits._unit"]]}
+{"id": 10, "kind": "how", "question": "How does a download over HTTPS resume a partially fetched file, and what happens when the server ignores the Range header?", "relevant": [["app/acquire/transport_https.py", "HttpsTransport.fetch_one"]]}
+{"id": 11, "kind": "how", "question": "Which acquisition spec does a collection actually fetch by when it has a Codex or a peer source?", "relevant": [["app/acquire/engine.py", "effective_spec"]]}
+{"id": 12, "kind": "how", "question": "How are the edge lines of one relations part built from the records of a part?", "relevant": [["app/hold/relations.py", "part_lines"]]}
+{"id": 13, "kind": "how", "question": "How is a record's origin locator made relative so that it never names an absolute local path?", "relevant": [["app/plugin_io.py", "_origin_one"], ["app/plugin_io.py", "record_origin"]]}
+{"id": 14, "kind": "how", "question": "How is git's object id of a file computed without a git binary?", "relevant": [["app/plugins/git/tree.py", "git_blob"]]}
+{"id": 15, "kind": "how", "question": "How is a Markdown deposit cut into sections?", "relevant": [["app/plugins/deposit/source.py", "sections_of_text"]]}
+{"id": 16, "kind": "config", "question": "How large is the chunk window of a deposit collection and what is it derived from?", "relevant": [["app/plugins/deposit/source.py", "fixed_layer"]]}
+{"id": 17, "kind": "interface", "question": "What makes a deposit key invalid?", "relevant": [["app/plugins/deposit/source.py", "check_key"]]}
+{"id": 18, "kind": "how", "question": "How is the text of a PDF extracted for a deposit, and what library does it use?", "relevant": [["app/plugins/deposit/pdf.py", ""], ["app/plugins/deposit/source.py", "pdf_content"]]}
+{"id": 19, "kind": "how", "question": "How does Louise find which Wikipedia dump dates the origin still offers?", "relevant": [["app/acquire/specs.py", "wikipedia_snapshots"]]}
+{"id": 20, "kind": "interface", "question": "Which call must every code path that moves bytes over the network make so that the transfer stays within the bandwidth budget?", "relevant": [["app/acquire/budget.py", "acquire_bytes"]]}
+{"id": 21, "kind": "how", "question": "How does the dead man's switch arm and disarm?", "relevant": [["app/deadman.py", "arm"], ["app/deadman.py", "disarm"], ["app/deadman.py", ""]]}
+{"id": 22, "kind": "how", "question": "How does the node notice it is short of disk space and what does it do about it?", "relevant": [["app/disk_guard.py", "signal"], ["app/disk_guard.py", "floor_bytes"], ["app/disk_guard.py", ""]]}
+{"id": 23, "kind": "config", "question": "How do I switch the node between embed mode and query mode, for example from a cron job?", "relevant": [["app/node_mode.py", "switch"], ["app/node_mode.py", ""]]}
+{"id": 24, "kind": "interface", "question": "Which activities run in each of the node's run modes such as paused or acquire-only?", "relevant": [["app/node_state.py", "runs"], ["app/node_state.py", "mode_runs"]]}
+{"id": 25, "kind": "how", "question": "How is the full-text index's analyser chosen for a document's language?", "relevant": [["app/fts.py", "_analyzer_for"], ["app/fts.py", "group_for"]]}
+{"id": 26, "kind": "how", "question": "How does content-defined chunking keep an edit from moving every chunk boundary after it?", "relevant": [["app/chunking.py", "chunk_cdc"]]}
+{"id": 27, "kind": "how", "question": "How does the fixed chunker cut a text into windows with overlap?", "relevant": [["app/chunking.py", "chunk_fixed"], ["app/chunking.py", "_fixed_windows"]]}
+{"id": 28, "kind": "how", "question": "How is a record's content hash computed, and what does it cover?", "relevant": [["app/hold/records.py", "content_hash"]]}
+{"id": 29, "kind": "interface", "question": "What does a chunk id look like?", "relevant": [["app/hold/records.py", "chunk_id"]]}
+{"id": 30, "kind": "how", "question": "What happens when a record arrives with no origin hash at build time?", "relevant": [["app/hold/records.py", "refuse_without_origin_hash"]]}
+{"id": 31, "kind": "how", "question": "After a worker is killed for running out of memory, how is it held until the cause is known?", "relevant": [["app/oom_hold.py", "hold"], ["app/oom_hold.py", "release"], ["app/oom_hold.py", ""]]}
+{"id": 32, "kind": "config", "question": "How many processes does the parse pool use by default, and how are the available CPUs counted?", "relevant": [["app/config.py", "available_cpus"], ["app/parallel.py", "processes"]]}
+{"id": 33, "kind": "how", "question": "How does the Met plugin tell an image's type from its bytes?", "relevant": [["app/plugins/met/source.py", "media_type_of"]]}
+{"id": 34, "kind": "how", "question": "How does the Met acquisition decide which held objects changed since the last pass?", "relevant": [["app/acquire/met.py", "MetUnits.prepare"], ["app/acquire/met.py", "row_digests"]]}
+{"id": 35, "kind": "interface", "question": "What fields must every corpus source plugin declare, and which methods does it implement?", "relevant": [["app/plugins/base.py", "CorpusSource"], ["docs/06-plugins.md", ""]]}
+{"id": 36, "kind": "config", "question": "Which environment variables are the node's identity, and which settings take effect without a restart?", "relevant": [["docs/07-commands.md", ""]]}
+{"id": 37, "kind": "interface", "question": "What keys does a record line hold, in what order, and how is it compressed in a part?", "relevant": [["docs/09-formats.md", ""], ["docs/02-collections.md", ""]]}
+{"id": 38, "kind": "config", "question": "What must be set on an AMD or Intel card so that an encoder gives the same vectors run after run?", "relevant": [["docs/notes/approved-encoders.md", ""], ["CLAUDE.md", ""]]}
+{"id": 39, "kind": "how", "question": "For a legal collection, when may the origin's API be asked for single documents instead of the bulk download?", "relevant": [["CLAUDE.md", ""]]}
+{"id": 40, "kind": "how", "question": "How does the git plugin resolve a call written in a function to the symbol it names in the repository?", "relevant": [["app/plugins/git/tree.py", "resolve_call"], ["app/plugins/git/tree.py", "resolve_dotted"]]}
