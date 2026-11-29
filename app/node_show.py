@@ -182,9 +182,15 @@ def show() -> dict[str, Any]:
     for c in collections_mod.load_locked():
         kept_as = ("locked" if getattr(c, "locked", False) or not collections_mod.is_offline_collection(c)
                    else f"offline ({c.state})")
+        try:
+            from app import config as _config, shelf
+            kept_where = shelf.where(_config.louise_root() / "collections", c.name)
+        except Exception:   # noqa: BLE001 — a placement not read is not shown
+            kept_where = None
         rows.append({"name": c.name,
                      "collection_id": getattr(getattr(c, "codex", None), "collection_id", None),
                      "state": kept_as, "reasons": [collections_mod.locked_says(c.name)],
+                     **({"where": kept_where} if kept_where else {}),
                      "paused": False, "embed": None, "integrity_violated": [], "doing": None, "stages": []})
     from app import disk_guard
     from app import node_profile
