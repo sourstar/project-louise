@@ -1,5 +1,8 @@
 # The step-sister amendment — DRAFT for Architecture's review
 
+*The operator, 2026-11-29: "Step sister it is, inform the image session.
+Build both met and its step-sister, propose a name".*
+
 *Drafted 2026-11-28 as the "derived reading"; revived 2026-11-29 as the
 STEP-SISTER, from the operator's words to Architecture: "Then we need to
 define a collection derived from another collection, like a sister but
@@ -80,8 +83,11 @@ Fixed:
 - `license` is the stricter CLASS of the source's and the weights' licences,
   which needs a precedence function in `app/licensing.py`. She has two terms
   texts while 09 §9.13 carries one `LICENSE-TERMS` and the ack records one
-  sha256: which texts travel and how they are acked is THE OPERATOR'S CALL,
-  open.
+  sha256. DECIDED (operator, 2026-11-29, "Option A"): BOTH terms texts
+  travel in the SHARD, the source's and the weights', and one
+  acknowledgement covers both sha256s. That changes 09 §9.13 and the ack
+  record. A green source with an open-licence model needs no ack, but the
+  format still states both texts.
 
 §9.18: `louise-codex` 13.
 
@@ -97,7 +103,11 @@ Fixed:
   after `method.input`, and the text's sha256. These are two hashes the
   producer writes, so they prove consistency, not provenance. The provenance
   is the publisher's signature. It is called a RECEIPT only if VeGa issues
-  its own signed receipt for a generative backend (asked of Tensor; open).
+  its own signed receipt for a generative backend. It does not (Tensor,
+  2026-11-29: Predict is forwarded as opaque bytes, with no per-answer
+  digest), so the field is `consistency`.
+- `extra.run` is the `run_id` of the LocalAI load that answered, from VeGa's
+  published run (weights hashed while loaded, engine files, options, device).
 
 **Stale, as an annotation is** (02 §2.10). A record read against a later
 source snapshot is `current` while its source record's `content_hash` is
@@ -217,6 +227,19 @@ The three answers: the key is `step_of`; one record per figure, grouped at
 ask time; the read set is `describe/<set>.jsonl` beside `calibration/`, its
 figures' sha256 in `step_of.method.set`.
 
-Open:
-- the licence texts (the operator);
-- whether VeGa issues a signed receipt for a generative backend (Tensor).
+Settled since:
+- the licence, by "Option A";
+- the receipt: VeGa issues none for a generative answer (Tensor), so the
+  check is `consistency`, the provenance is the signature, and each record
+  names its `run`.
+- The names, Architecture's proposal, not changed by the operator: `met`
+  ("The Met — Open Access") and `met-described` ("The Met — described by
+  <model label>").
+
+Open, the operator's: how a description is bound to a gated run (no
+per-answer receipt).
+- A (recommended, the default): the VeGa wrapper digests a Predict's input
+  and output for greedy, seeded runs, as it does for an Embedding.
+- B: Louise compares the published run before and after each answer.
+- C: no binding.
+Stage (c) waits for the answer; stages (a) and (b) go ahead.
