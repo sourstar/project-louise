@@ -186,8 +186,11 @@ are the ones that have drifted; prefer to add a test when you touch them.
    LOUISE_CACHE_DIR, for named derived data) + review (SMB/NFS).*
 7. GPU BOUNDARY. The app never imports torch/CUDA/SYCL. All model access is
    HTTP (CHAT_URL / TRANSLATE_URL / RERANK_URL, and each collection's own
-   [encoder] — there is no default encoder). Embedding calls go through the
-   existing client. *Enforced: test (tests/test_invariant_guards.py).*
+   [encoder]). The default encoder is Nemotron (operator, 2026-11-29:
+   "Nemotron is the default embedder now", choice A; 02 §2.4), applied at
+   creation only, by `hold collection new` to a recipe with no [space]; a
+   collection file naming no [encoder] is still refused at load, and no held
+   collection changes. Embedding calls go through the existing client. *Enforced: test (tests/test_invariant_guards.py).*
 8. SECRETS. Secrets — key material AND tokens — are referenced by filesystem
    path (`NODE_KEY_PATH`, `ADMIN_TOKEN_FILE`); never in logs, config values
    or error messages, and never in an env VALUE where a path is possible.
