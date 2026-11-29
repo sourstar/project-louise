@@ -101,6 +101,8 @@ def cmd_create(a) -> int:
         return cmd_create_deposit(a)
     if a.plugin == "annotations":
         return cmd_create_annotations(a)
+    if a.plugin == cx.STEP_PLUGIN:
+        return cmd_create_step(a)
     if getattr(a, "dry_run", False):
         # 2026-10-27: the flag was read by `create annotations` alone, and a
         # plain create given it minted a collection (wikidata-p2 on the node)
@@ -275,6 +277,32 @@ def _space_of_served_model(root, encoder: str, api: str, model: str):
                    if getattr(c, "space", None) is not None and c.modality == "text"
                    and c.space.encoder.weights == weights and c.space.query.encoder is None)
     return found[0][1] if found else None
+
+
+def cmd_create_step(a) -> int:
+    """`hold collection create step --recipe codex.json`: a STEP-SISTER's Codex
+    (STEP_VERSION; 02 §2.7 as amended, docs/notes/derived-reading-amendment.md),
+    given whole as JSON, read and validated by the one Codex reader, and its ids
+    printed. Stage (b) of the build: NOTHING IS CREATED YET. Her records are
+    written by the read run (stage (c), not built), so no collection, manifest or
+    snapshot is made here, and the command says so."""
+    if not a.recipe:
+        raise CodexError("create step takes --recipe: her whole Codex as JSON (09 §9.3, version "
+                         f"{cx.STEP_VERSION}, with `step_of`)")
+    spec = _json(a.recipe)
+    spec.setdefault("kind", cx.CODEX_KIND)
+    spec.setdefault("version", cx.STEP_VERSION)
+    if spec.get("version") != cx.STEP_VERSION:
+        raise CodexError(f"a step-sister's Codex is version {cx.STEP_VERSION}; this one says "
+                         f"{spec.get('version')!r}")
+    codex = cx.from_dict(spec)
+    cx.validate(codex)
+    print(f"collection_id {codex.collection_id}")
+    print(f"space_id      {codex.space_id}")
+    print(f"step_of       {codex.step_of['collection_id']} @ {codex.step_of['snapshot']}")
+    print("not created: a step-sister's records come from the read run, which is stage (c) "
+          "and not built yet; her Codex is valid")
+    return 0
 
 
 def cmd_create_annotations(a) -> int:

@@ -112,6 +112,16 @@ def test_an_image_the_json_names_and_the_unit_lacks_is_refused(tmp_path):
         _parse(45734, tmp_path / "c")
 
 
+def test_parse_reads_only_what_fetch_read_and_an_image_moves_the_signature(tmp_path):
+    """tests/origin_coverage.py: the figures are read from the unit's images,
+    so fetch reads them too and the unit's signature covers them."""
+    from tests.origin_coverage import assert_covered
+    root = tmp_path / "c"
+    shutil.copytree(CORPUS, root)
+    for ref in _docs(root).values():
+        assert_covered(SOURCE, ref, root)
+
+
 def test_a_key_the_api_adds_is_kept_and_said(tmp_path):
     shutil.copytree(CORPUS, tmp_path / "c")
     p = tmp_path / "c/objects/0000/1/object.json"

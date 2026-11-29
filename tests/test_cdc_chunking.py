@@ -140,8 +140,12 @@ def test_only_wikipedia_is_mutable_today():
     # met (2026-11-28): the Met revises its records and re-photographs its
     # objects — and its records take the `abstract` chunker, one chunk per
     # object, so it does NOT get CDC
+    # step (2026-11-29): a step-sister is re-read when her source moves on —
+    # one short text per figure, the `abstract` chunker, so no CDC either
     assert mutable == {"wikipedia", "normattiva", "wikidata", "legi", "neuris", "eurlex", "wikisource",
-                       "met"}
+                       "met", "step"}
+    assert chunking.chunker_name(collections_mod.PLUGIN_REGISTRY["step"].chunking_profile,
+                                 Mutability.MUTABLE) == chunking.ABSTRACT
     assert chunking.chunker_name(collections_mod.PLUGIN_REGISTRY["met"].chunking_profile,
                                  Mutability.MUTABLE) == chunking.ABSTRACT
     # normattiva akn_article; legi, neuris and eurlex the shared legal
