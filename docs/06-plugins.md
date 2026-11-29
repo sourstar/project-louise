@@ -1100,7 +1100,13 @@ operator's word, a collection of their own later.
 
 **Runs and snapshots.** A run is a commit (09 §9.17's `git-commits`
 delta, `cutoff_rule` `dated-dumps`), and each snapshot names its own in
-`origin_run` (09 §9.4). Once a day the node asks the forge where the
+`origin_run` (09 §9.4). The run held now is the TIP of the runs landed
+that descend from the last snapshot's — the one whose history holds
+every other — by git's own ancestry, never by ids or file times; a
+landed run off that history (a branch rewritten by a force-push), two
+descendants on separate lines, or a run whose objects the corpus lacks is
+refused until the operator decides (*amended
+2026-11-29*, app/hold/origin_run.py). Once a day the node asks the forge where the
 followed ref points — one small request; when it has not moved, nothing
 else is fetched and no snapshot is cut. When it has, the objects of the
 new commit's history the repository lacks are fetched. A record locates its unit by the repository's own
