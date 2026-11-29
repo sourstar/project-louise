@@ -119,3 +119,65 @@ def test_attach_wires_both_collections_and_hides_a_hidden_source(monkeypatch, tm
     pc.attach(hidden, root=tmp_path, visible={"met-described"})
     assert hidden["hits"][0]["described"]["says"] == pc.NOT_HERE
     assert "pictures" not in hidden["hits"][0]["described"]
+
+
+
+def test_the_merge_keeps_both_legs_at_the_best_rank_and_the_order_otherwise():
+    her = {"source_collection": "met-described", "uid": "step:5", "legs": {"text": 4, "vector": 1, "catalog": None},
+           "described": pc.of_step("met-described", "Q", _her(), "met", MET, _met())}
+    other = {"source_collection": "gutenberg", "uid": "gutenberg:1", "legs": {"text": 1}}
+    rec = {"source_collection": "met", "uid": "met:9", "legs": {"text": 2, "vector": None, "catalog": 1},
+           "pictures": pc.of_record("met", MET, _met())}
+    got = pc.collapse([her, other, rec])
+    assert [h["uid"] for h in got] == ["step:5", "gutenberg:1"]
+    assert got[0]["legs"] == {"text": 2, "vector": 1, "catalog": 1}, "every leg that found either"
+
+
+def test_the_api_lists_carry_the_same_and_are_renumbered(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from app import collections as collections_mod
+    from app.hold import collection as col
+    green = SimpleNamespace(cls="green")
+    met_codex = SimpleNamespace(collection_id="sha256:" + "a" * 64, license=green, step_of=None, plugin="met")
+    her_codex = SimpleNamespace(collection_id="sha256:" + "b" * 64, license=green, plugin="step",
+                                step_of={"collection_id": met_codex.collection_id, "snapshot": "2026-11",
+                                         "method": {"model": {"label": "Q"}}})
+    met_c = SimpleNamespace(name="met", plugin="met", codex=met_codex)
+    her_c = SimpleNamespace(name="met-described", plugin="step", codex=her_codex)
+    monkeypatch.setattr(collections_mod, "load_all", lambda **k: [met_c, her_c])
+    monkeypatch.setattr(col, "name_of", lambda root, cid: "met")
+    recs = {("met", "met:9"): _met(), ("met-described", "step:5"): _her()}
+    monkeypatch.setattr(pc, "_record", lambda root, name, codex, uid: recs.get((name, uid)))
+    a = {"chunk_id": "step:5:0:1", "uid": "step:5", "rank": 1, "legs": {"vector": 1}}
+    b = {"chunk_id": "met:9:0:1", "uid": "met:9", "rank": 2, "legs": {"text": 1}}
+    lists = [{"hits": [a, b]}]
+    assert pc.attach_lists(lists, {id(a): her_c, id(b): met_c}, root=tmp_path,
+                           visible={"met", "met-described"}) == []
+    [one] = lists[0]["hits"]
+    assert one["rank"] == 1 and one["found_by"] == ["description", "record"]
+    assert one["legs"] == {"vector": 1, "text": 1} and one["pictures"]["link"]
+    assert not any(k.startswith("_") for k in one), "nothing internal leaves"
+
+
+def test_a_hidden_met_reads_exactly_like_one_not_held(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from app import collections as collections_mod
+    from app.hold import collection as col
+    green = SimpleNamespace(cls="green")
+    met_codex = SimpleNamespace(collection_id="sha256:" + "a" * 64, license=green, step_of=None, plugin="met")
+    her_codex = SimpleNamespace(collection_id="sha256:" + "b" * 64, license=green, plugin="step",
+                                step_of={"collection_id": met_codex.collection_id, "snapshot": "2026-11",
+                                         "method": {"model": {"label": "Q"}}})
+    her_c = SimpleNamespace(name="met-described", plugin="step", codex=her_codex)
+    recs = {("met", "met:9"): _met(), ("met-described", "step:5"): _her()}
+    monkeypatch.setattr(pc, "_record", lambda root, name, codex, uid: recs.get((name, uid)))
+
+    def one(held):
+        monkeypatch.setattr(collections_mod, "load_all", lambda **k: held)
+        monkeypatch.setattr(col, "name_of", lambda root, cid: "met")
+        r = {"hits": [{"chunk_id": "step:5:0:1", "uid": "step:5", "source_collection": "met-described"}]}
+        pc.attach(r, root=tmp_path, visible={"met-described"})
+        return r
+    hidden = one([SimpleNamespace(name="met", plugin="met", codex=met_codex), her_c])
+    not_held = one([her_c])
+    assert hidden == not_held

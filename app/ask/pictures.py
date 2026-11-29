@@ -89,16 +89,50 @@ def of_step(name: str, label: str, her: dict[str, Any], source_name: str | None,
     return out
 
 
+#: the collection's name on a hit while it is being placed (an API hit names
+#: its collection by id only); removed before the hits leave (`_strip`)
+_NAME = "_pictures_collection"
+
+
+def _strip(hits: list[dict[str, Any]]) -> None:
+    for h in hits:
+        h.pop(_NAME, None)
+
+
+#: a hit's per-leg ranks: the API's `legs`, the page's `leg_ranks`
+_LEG_KEYS = ("legs", "leg_ranks")
+
+
+def _merge_legs(into: dict[str, Any], other: dict[str, Any]) -> None:
+    """The kept hit carries both hits' legs: per leg, the better (lower) rank."""
+    for k in _LEG_KEYS:
+        a, b = into.get(k), other.get(k)
+        if not isinstance(b, dict):
+            continue
+        if not isinstance(a, dict):
+            into[k] = dict(b)
+            continue
+        for leg, r in b.items():
+            if r is not None and (a.get(leg) is None or r < a[leg]):
+                a[leg] = r
+
+
 def collapse(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """One hit per source record (05 §5.3): a step-sister's hits for the same
-    source record after the first are dropped, and a source record's own hit
-    and her hit for it become one, at the first one's place, `found_by` both."""
+    """ONE HIT PER SOURCE RECORD (05 §5.3, as amended for the step-sister):
+    the hits naming one source record — its own and her readings of its
+    figures — MERGE into one, at the place of the best-ranked of them (the
+    first, a list being in rank order), the others' relative order unchanged
+    (Architecture, 2026-11-29). Nothing is removed: the kept hit carries
+    every merged hit's legs (per leg the better rank), the source record's
+    pictures and her description, and `found_by` says which lists found it.
+    The caller renumbers `rank`."""
     out: list[dict[str, Any]] = []
     at: dict[tuple[str, str], dict[str, Any]] = {}
     for h in hits:
         d = h.get("described")
         key = ((d.get("source_collection") or "", d.get("source_uid") or "") if d and d.get("source_uid")
-               else (h.get("source_collection") or "", h.get("uid") or "") if h.get("pictures") is not None
+               else (h.get(_NAME) or h.get("source_collection") or "", h.get("uid") or "")
+               if h.get("pictures") is not None
                else None)
         if key is None or not key[1]:
             out.append(h)
@@ -112,6 +146,7 @@ def collapse(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
         how = "description" if d else "record"
         if how not in first["found_by"]:
             first["found_by"].append(how)
+        _merge_legs(first, h)
         if d and "described" not in first:
             first["described"] = d
         if not d and h.get("pictures") is not None and first.get("pictures") is None:
@@ -120,14 +155,15 @@ def collapse(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def attach(result: dict[str, Any], *, root: Path | None = None, visible: set[str] | None = None) -> None:
-    """`pictures` and `described` on the hits that have them, then the
-    collapse. A failure is said under `withheld`, never fatal."""
+    """THE PAGE'S: `pictures` and `described` on the hits that have them,
+    then the collapse. A failure is said under `withheld`, never fatal."""
     hits = result.get("hits") or []
     if not hits:
         return
     try:
-        _attach(hits, root=root, visible=visible)
+        _attach(hits, root=root, visible=visible, name_of=lambda h: h.get("source_collection"))
         result["hits"] = collapse(hits)
+        _strip(hits)
     except Exception as e:   # noqa: BLE001 — pictures that cannot be placed are said, never fatal
         result["withheld"] = list(result.get("withheld") or []) + [
             {"collection": None, "collection_id": None, "shards": "all",
@@ -147,7 +183,31 @@ def _record(root: Path, name: str, codex: Any, uid: str) -> dict[str, Any] | Non
     return got[0] if got else None
 
 
-def _attach(hits: list[dict[str, Any]], *, root: Path | None, visible: set[str] | None) -> None:
+def attach_lists(lists: list[dict[str, Any]], source_of: dict[int, Any], *, root: Path | None = None,
+                 visible: set[str] | None = None) -> list[dict[str, Any]]:
+    """THE API'S (05 §5.3; the operator, 2026-11-29, "A: API carries them"):
+    the same `pictures`, `described` and collapse on each ranked list of
+    `louise_search`, `rank` renumbered, so the page and the API give the same
+    hits in the same order (07 §7.4). `source_of`: id(hit) -> its collection.
+    Returns the withheld entries, if any."""
+    try:
+        for lst in lists:
+            hits = lst.get("hits") or []
+            _attach(hits, root=root, visible=visible,
+                    name_of=lambda h: getattr(source_of.get(id(h)), "name", None))
+            kept = collapse(hits)
+            _strip(hits)
+            for i, h in enumerate(kept, 1):
+                h["rank"] = i
+            lst["hits"] = kept
+    except Exception as e:   # noqa: BLE001 — pictures that cannot be placed are said, never fatal
+        return [{"collection": None, "collection_id": None, "shards": "all",
+                 "reason": f"pictures not attached: {type(e).__name__}: {e}"[:300]}]
+    return []
+
+
+def _attach(hits: list[dict[str, Any]], *, root: Path | None, visible: set[str] | None,
+            name_of) -> None:
     from app import collections as collections_mod, retrieval
     from app.ask import results as ask_results
     from app.hold import codex as cx, collection as col
@@ -156,7 +216,9 @@ def _attach(hits: list[dict[str, Any]], *, root: Path | None, visible: set[str] 
     if visible is None:
         visible = {c.name for c in collections_mod.load_public()}
     for h in hits:
-        c = by_name.get(h.get("source_collection") or "")
+        c = by_name.get(name_of(h) or "")
+        if c is not None:
+            h[_NAME] = c.name
         codex = getattr(c, "codex", None)
         if codex is None or not h.get("chunk_id") or codex.license.cls == "red":
             continue
