@@ -18,6 +18,18 @@ build at 12 cores, the GPU uncapped. The card's noise (operator): 0.2 sone
 idle, 3.1 sone at full load, coil whine ~0.9 sone; its fan range is being
 measured (published figures disagree).
 
+### 2026-11-29
+
+- **NEMOTRON IS THE DEFAULT ENCODER (operator: "Nemotron is the default embedder now", choice A: every new
+  collection that names no encoder).** A recipe that states no `[space]`, and copies none, is created by
+  `hold collection new` in the legal collections' Nemotron space (legi_F's, which Normattiva copied): the
+  block in app/hold/default_space.py, held by a test to docs/notes/legi-recipe.toml; its engine the one the
+  card's run of those weights states, its tolerance measured. A plain `create` (and the Library's route, its
+  client) refuses such a recipe at once, naming `new`, since it measures no tolerance. Creation only: a
+  file naming no `[encoder]` is still refused at load, and no held collection changes. 02 §2.4, 06 §6.6,
+  07 §7.8 amended. CLAUDE.md's invariant 7 still reads "there is no default encoder" (true at run time);
+  rewording it is the operator's.
+
 ### 2026-11-28
 
 - **A COLLECTION CAN BE LOCKED (operator, 2026-11-27: "It simply stays frozen as it is … It can only be

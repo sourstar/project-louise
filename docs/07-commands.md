@@ -2460,11 +2460,14 @@ answer 401 (§7.4); `DEPOSIT_TOKEN_FILE` unset means the LocalAGI routes
 do. `GIT_PRIVATE_KEY_FILE` names the SSH key a deposit collection's
 `.git` sources are cloned with (06 §6.7); unset, such a source is
 cloned without one and needs the web-sources disclaimer like any
-URL. There is no default encoder: a collection names
+URL. There is no default encoder at run time: a collection names
 its own in its file's `[encoder]`, and a file that names none is a
 non-compliant collection — refused, not served, shared or searched, the
 reason named by `hold collection show` — and everything that would need
-its encoder (`vectors build`, T3, T4) defers (exit 3). `TRANSLATE_URL`
+its encoder (`vectors build`, T3, T4) defers (exit 3). The default
+encoder is a CREATION default (02 §2.4, *amended 2026-11-29*): `hold
+collection new` gives a recipe that states no `space` block Nemotron's,
+and writes the endpoint into the file it makes like any other. `TRANSLATE_URL`
 unset means the chat model translates (05 §5.2); `CHAT_URL`
 unset refuses `ask chat` (exit 2); `RERANK_URL` unset returns
 `reranked: false` (05 §5.6) for every collection whose file names no
@@ -2758,7 +2761,8 @@ source = "origin"                              # origin | shard: where the docum
                                                # the record parts held (the value was "drag" until 2026-10-11); `share fetch` writes "shard", and such a collection
                                                # is never `records build`-able here (amended 2026-10-07: the key did not exist)
 
-[encoder]                                      # required: a collection names its own encoder, there is no default
+[encoder]                                      # required: a collection names its own encoder, there is no default at run time
+                                               # (the default encoder is a creation default, 02 §2.4, amended 2026-11-29)
                                                # the endpoint that serves the Codex's encoder: a MODEL on the node's model
                                                # server (LocalAI, behind VeGa), never a device — VeGa states the run,
                                                # device included, with a receipt for every answer (03 §3.3)
@@ -2812,8 +2816,11 @@ interval = 60                                  # minutes
 ```
 
 The encoder endpoint is the collection's `[encoder]` and nothing else: a
-node has no default encoder, and a file that names none is refused
-(operator, 2026-09-18). `hold collection create` writes the endpoint it
+node has no default encoder at run time, and a file that names none is
+refused (operator, 2026-09-18). The default encoder (02 §2.4, *amended
+2026-11-29*) is chosen once, when a collection whose recipe states no
+`space` is made by `hold collection new`, and written here like any
+other; a plain `create` of such a recipe is refused, naming `new`. `hold collection create` writes the endpoint it
 was given (`--encoder`, `--query-encoder`) into the file it creates, with
 `api` (`--api`, openai unless given) and `embed_model` and `query_model`:
 the model each side is given (`--embed-model`, `--query-model`), else the
