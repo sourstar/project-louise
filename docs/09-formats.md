@@ -921,7 +921,10 @@ of the tree at the snapshot's run (§9.4 `origin_run`, a 40-hex commit):
   `"function"` · `"method"` · `"file"` · `"binary"`); `qualname`;
   `lines` (`[first, last]`, 1-based, inclusive, of the record's own
   lines; for a module the file's span); `git_blob` (git's object id of
-  the file, `sha1("blob <len>\0" ‖ bytes)`, 40 lowercase hex);
+  the file: SHA-1 over the ASCII bytes `blob `, the file's length in
+  decimal, one NUL byte, then the file's bytes — git's own object
+  format, NOT §9.1's concatenation; 40 lowercase hex. A repository in
+  git's SHA-256 object format is refused at create until amended);
   `size` (the file's bytes); `decorators` and `bases` (as written,
   in order); `signature` (the `def` line through its colon, as
   written); `all` (a module's `__all__` where it is a literal list of

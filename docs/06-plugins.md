@@ -1080,7 +1080,8 @@ rule's spirit. The tarball is one request, drawn from the budget, and
 holds every file of the commit byte-exact. Its own bytes are not stable
 (the forge recompresses it), so nothing hashes the tarball: every
 record's `origin_hash` is over a FILE's bytes, and `extra.git_blob` is
-git's own id of that file — `sha1("blob <len>\0" ‖ bytes)`, computed
+git's own id of that file (SHA-1 over `blob `, the length in decimal,
+a NUL byte and the file's bytes — git's object format, 09 §9.5), computed
 locally — so a verifier checks a record with `git cat-file` in any
 clone, without the forge. Issues, pull requests and reviews are not in
 a tree: they are another origin (the forge's API) and, on the
