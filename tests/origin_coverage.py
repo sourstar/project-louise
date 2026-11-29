@@ -36,6 +36,12 @@ EXEMPT = {
                 "artefact of the pinned origin, `origin_hash` covers the entity's line — the unit a query "
                 "returns — and a verifier rebuilds the table from the same dump (`origin.spec.files` pins "
                 "it) before reproducing a record; `origin.form` says which part of the text comes from it.",
+    "git": "parse reads the tree's MARK and the tree's other Python files beside the file fetch hashes: "
+           "an import's or a call's `to` (extra.imports, extra.calls) names a module or symbol of the SAME "
+           "commit, which only those files say (06 §6.8, 09 §9.5 amended 2026-11-29). The record's TEXT is "
+           "its one file's; `origin_hash` covers that file, the unit a query returns; a verifier fetches "
+           "the tree of the snapshot's `origin_run` and rebuilds the same index; and any other file "
+           "changing is a new commit, a new tree whose every unit discover reports anew.",
 }
 
 #: plugins whose module tests call `assert_covered` (tests/test_origin_coverage.py

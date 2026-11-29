@@ -44,7 +44,7 @@ and approved on three conditions (2026-11-29), each met as below.
 | `common.cpp` | compiles with icpx |
 | the gRPC server's mapping (`park_reply_test.cpp`) | 4 cases more |
 | the gRPC server | builds against the rebased llama.cpp |
-| LocalAI's `pkg/model` (3 specs for the mirror) | 285 of 285 under `-race`; `go vet` clean |
+| LocalAI's `pkg/model` (3 specs for the mirror) | 282 of 282 under `-race` at 0039's commit (recounted 2026-11-29 by Tensor: the 285 first written here was not reproduced); `go vet` clean |
 
 One existing spec's log buffer is now behind a mutex: it raced with the exit watcher once
 the backend's start does a little more work.

@@ -129,3 +129,20 @@ LATER. The spec amendment is 06 §6.8, 09 §9.5 ("A git collection's record"), �
 - `extra` holds every key on every record (09 §9.5's rule), null where it does not apply.
 - Each line of a Python file is in exactly ONE record (module, class, function, method), so nothing is
   embedded twice and nothing is left out.
+
+## Stage b: what building it changed (2026-11-29)
+
+- **One `fixed` layer, not two.** 06 §6.3 has no Markdown chunker, and a record is already one symbol
+  or one file, Markdown cut at its headings; two layers would have differed in nothing.
+- **`extra.imports` and `extra.calls`** (09 §9.5): `relations()` reads the record line alone, and a
+  call's `to` needs the file's imports and the tree's modules, so each pair (as written, `to`) is
+  stated in the record. A module's `to` changes when the tree gains or loses the target: the record
+  states the tree at its run, as `extra.lines` does.
+- **Origin coverage: exempt**, as wikidata's label table is (tests/origin_coverage.py): parse reads the
+  tree's mark and its other Python files to resolve an edge's `to`; the record's text is its one file's.
+- **The parse pool**: the tree's index parses every `.py` once, in `parallel.each_part`; a file's
+  records are computed once for all of them, never once per record.
+- **Privacy**: never-share by default (Louise first). A public repository's collection waits for a
+  declaration telling the two apart.
+- **Open for stage d**: the terms are landed by `app.acquire.git.land_terms` and named by the recipe
+  (`license.terms_path`); `create` does not yet fetch them itself.

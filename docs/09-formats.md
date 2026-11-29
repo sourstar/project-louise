@@ -928,7 +928,14 @@ of the tree at the snapshot's run (§9.4 `origin_run`, a 40-hex commit):
   `size` (the file's bytes); `decorators` and `bases` (as written,
   in order); `signature` (the `def` line through its colon, as
   written); `all` (a module's `__all__` where it is a literal list of
-  strings).
+  strings); `imports` (a module's record: its module-level imports,
+  `[[<as written>, <to>], …]` in file order, once each — `<as written>`
+  the module, or `<module>.<name>` for `from … import`, relative imports
+  made absolute) and `calls` (a function's or method's record: the
+  callees its body names, `[[<as written>, <to>], …]` in order of first
+  appearance, once each, a call that makes no edge not listed) — `<to>`
+  as 06 §6.8 resolves it against the tree at the run (*amended
+  2026-11-29*, stage b).
 
 **An origin named by the origin's own key** (*amended 2026-11-17*,
 operator: "Choice B"; docs/notes/collection-updates.md §6). An origin of
