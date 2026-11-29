@@ -470,6 +470,23 @@ was better on 50 and worse on none (`docs/notes/one-language-per-work.md`).
 Nothing asks Wikidata or any other source at search time: the groups are
 the claims the peer holds.
 
+**A step-sister is ranked, and shows her source** (*amended 2026-11-29*;
+02 §2.7, the operator: "Step sister it is"). Unlike an annotations
+collection, a step-sister has a space and is searched: her ranked list is
+her own, and it meets the other collections' in the cross-collection merge
+(§5.6: on calibrated relevance where every list has a calibration, by RRF
+otherwise), never as a weight on her source's list. Her hits are grouped
+ONE PER SOURCE RECORD, as a work is above: her records naming one source
+record (`extra.source.uid`) are one hit, at the position of the best-ranked.
+The hit shows the SOURCE record — its title, its fields and its figure
+previews, from the source's own collection — with her texts beside it,
+labelled "described by <model label>" (`step_of.method.model.label`); a
+source record found by both lists is shown once, saying both. Her text
+never fills a field the source's record lacks. Where the source is not held
+on this peer, is offline, or is hidden from the reader, her hit says "source
+not available here" and shows none of its fields. A stale record (02 §2.7)
+is shown and labelled stale.
+
 Which claims apply:
 
 - **Collection.** The claim belongs to an annotations collection that this

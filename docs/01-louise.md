@@ -230,6 +230,7 @@ they are needed.
 | certified collection | a collection whose records only a named, anchored key may publish |
 | open collection | every other collection |
 | deposit | a document a client hands to the node over HTTP — an agent's memory, an uploaded file, the text of a subscribed URL — kept byte-exact as its own origin (06 §6.7) |
+| step-sister | a collection whose corpus is a METHOD's output over a SOURCE collection's records — the text a frozen model writes on reading each of its figures, for instance (02 §2.7; *amended 2026-11-29*, the operator's word: "A step-sister?"; "Step sister it is"). She names her source and the method in `step_of`, inherits nothing of the source's records, has a space of her own and is ranked as her own list, and is always shown labelled with her method, never as a fact of her source's records |
 | deposit collection | a collection whose plugin is `deposit`: created and written by a client of this node, `never-share` and `erasable` by construction, held and asked and never shared (02 §2.9) |
 
 Louise is software and is referred to as *it*.
