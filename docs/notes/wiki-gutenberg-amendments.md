@@ -1,6 +1,6 @@
 # wiki-gutenberg — the amendments A-K1..K4, worked out
 
-*Named `gutenberg-graph` until 2026-11-03; the operator renamed it `wiki-gutenberg`. The name is prose only: it enters no hash, no `collection_id` (codex.py: the local name and the title sit outside it).*
+*Named `gutenberg-data` since 2026-11-30 (the operator: "Actually call the annotation gutenberg-data"); `wiki-gutenberg` from 2026-11-03, `gutenberg-graph` before. The name is prose only: it enters no hash, no `collection_id` (codex.py: the local name and the title sit outside it), and the collection is not created yet, so it is made as `gutenberg-data`.*
 
 *2026-10-19 night, the architecture session, unattended. D5 (operator: "Go
 ahead with the decisions as you recommended, D1 to D5") made wiki-gutenberg
