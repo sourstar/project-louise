@@ -8,6 +8,7 @@ only when the origin shows a change. RAGE's mark since 2026-11-30
 from __future__ import annotations
 
 import json
+import os
 from types import SimpleNamespace
 
 from app.acquire import cellar, eurlex_dump
@@ -92,6 +93,19 @@ def test_a_mark_the_dump_record_holds_is_carried_into_rage_once(tmp_path, serial
     degraded.mark(dest, why="newer", lacks=[])
     cellar._degraded_into_rage(corpus)
     assert degraded.get(dest)["why"] == "newer", "a unit RAGE already marks is left"
+
+
+def test_a_history_slice_mark_is_carried_into_rage_too(tmp_path, serial, monkeypatch):  # noqa: F811
+    corpus, unit = _reform_corpus(tmp_path)
+    _ledger(corpus, {"held": [0, 0, 0], "in_force": "true", "lacks": [], "tried": None,
+                     "degraded": {"degraded": True, "why": "lacks h", "lacks": ["h"],
+                                  "origin_modified": "2026-11-20", "at": "2026-11-29T00:00:00Z"}})
+    current = corpus / cellar.rel_path("it", FORMEX[0])
+    hist = corpus / cellar.rel_path("it", FORMEX[0], history=True)
+    hist.parent.mkdir(parents=True, exist_ok=True)
+    os.replace(current, hist)                       # held in the history slice only
+    cellar._degraded_into_rage(corpus)
+    assert degraded.get(hist)["why"] == "lacks h" and degraded.get(current) is None
 
 
 def test_the_mark_is_hidden_so_it_is_never_taken_for_a_part(tmp_path):
