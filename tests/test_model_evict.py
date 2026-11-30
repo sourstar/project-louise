@@ -360,7 +360,10 @@ def test_a_room_refused_names_the_models_pinned_by_work_and_the_load_hook_says_i
     """München, 2026-11-26, the switch to query mode: "louise-chat-qwen3.6-35b-a3b
     is 10,172 MiB over the 0.98 line … room is made by unloading" — and nothing
     was unloaded and no line said why: the embed mode's batches still pinned
-    their encoders. The load went into the full card and died 75 s later."""
+    their encoders. The load went into the full card and died 75 s later.
+    SINCE 2026-11-30 (operator, "D+A": nothing pages beside work) such a load
+    WAITS for the work, bounded, and is then deferred: it is never sent into
+    the full card beside running jobs."""
     card({"vega-nemotron": 4_400, "vega-bge-m3": 900}, extra_mib=26_000)
     _used(vega_nemotron=1, vega_bge_m3=2)
     monkeypatch.setattr(model_pins, "_applies", lambda server, model: True)
@@ -369,9 +372,12 @@ def test_a_room_refused_names_the_models_pinned_by_work_and_the_load_hook_says_i
     _known(chat_35b=21_715)
     got = model_evict.make_room_for(S, "chat-35b", horizon=NOW)
     assert got.fits is False and "vega-bge-m3, vega-nemotron pinned by work in flight" in got.why
+    assert got.deferred and got.working == ("vega-bge-m3", "vega-nemotron")
     said = []
     monkeypatch.setattr(model_evict, "_say", lambda level, m: said.append(m))
     monkeypatch.setattr(model_evict, "room_before_load", lambda server, model: got)
-    assert model_evict.before_load(S, "chat-35b") is got
-    assert said and said[0].startswith("card: no room could be made for chat-35b before its load — ") \
-        and "pinned by work in flight" in said[0]
+    t = [0.0]
+    out = model_evict.before_load(S, "chat-35b", sleep=lambda s: t.__setitem__(0, t[0] + s), clock=lambda: t[0])
+    assert out is got and t[0] >= model_evict.WORK_WAIT_S, "asked again until the bound, then deferred"
+    assert said and said[0].startswith("card: the load of chat-35b is deferred — ") \
+        and "pinned by work in flight" in said[0] and "nothing pages beside work" in said[0]
