@@ -157,6 +157,15 @@ class RateLimit:
     #: written as errors in 40 minutes)
     refusal_statuses: tuple[int, ...] = ()
     refusal_cool_s: float = 1800.0
+    #: THE RATE FOUND, NOT GUESSED (app/acquire/aimd.py; Architecture,
+    #: 2026-11-30): additive increase of `aimd_step_rps` every `aimd_every_s`
+    #: without a refusal, halved on one, never above `aimd_max_rps` (the
+    #: origin's own stated limit), kept per endpoint across passes. None: off
+    aimd_start_rps: float | None = None
+    aimd_max_rps: float | None = None
+    aimd_step_rps: float = 1.0
+    aimd_every_s: float = 600.0
+    aimd_min_rps: float = 0.25
 
 
 @dataclass(frozen=True)

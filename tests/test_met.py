@@ -32,8 +32,10 @@ def test_registered_as_plugin_and_acquisition_spec():
     spec = ACQUIRE_REGISTRY["met"]
     assert spec.source_id == "met" and spec.license_class is LicenseClass.GREEN
     assert spec.inventory is acquire_met.LISTING and spec.unit_fetcher is acquire_met.UNITS
-    # the Met asks for at most 80 requests a second: this spec keeps far under it
-    assert spec.etiquette.max_conns * (1 / spec.etiquette.min_interval_s) <= 80
+    # the Met asks for at most 80 requests a second: the rate FOUND (AIMD) never
+    # passes it, and the transfer manager paces every start on the endpoint,
+    # whatever the connections (app/acquire/aimd.py)
+    assert spec.etiquette.aimd_max_rps <= 80 and spec.etiquette.aimd_start_rps <= 4
 
 
 def test_discover_every_landed_object_in_id_order():

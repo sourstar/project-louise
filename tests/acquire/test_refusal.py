@@ -83,8 +83,7 @@ def test_the_met_spec_is_gentle_and_declares_its_refusals():
     from app.acquire.specs import ACQUIRE_REGISTRY
     met = ACQUIRE_REGISTRY["met"]
     assert met.etiquette.refusal_statuses == (403, 429)
-    assert met.etiquette.max_conns <= 2 and met.etiquette.min_interval_s >= 0.25
-    assert all(e.max_conns <= 2 for e in met.endpoints)
+    assert met.etiquette.aimd_start_rps == 4.0 and met.etiquette.aimd_max_rps == 80.0
 
 
 def test_a_pass_the_origin_refused_exits_3_deferred(capsys):
