@@ -2164,8 +2164,12 @@ def _degraded_into_rage(corpus: Path) -> None:
     idempotent — a unit already marked, or no longer held, is left."""
     from . import eurlex_dump
     for d in eurlex_dump.degraded(corpus):
-        dest = corpus / rel_path(d["lang"], d["celex"])
-        if dest.is_file() and degraded.get(dest) is None:
+        # the unit where it is held: the current slice, or the HISTORY one
+        # (Legal's review of 2464d81f: the asked-first history units were
+        # "no longer held", lost their mark, and were asked again each pass)
+        dest = next((p for p in (corpus / rel_path(d["lang"], d["celex"], history=h) for h in (False, True))
+                     if p.is_file()), None)
+        if dest is not None and degraded.get(dest) is None:
             degraded.mark(dest, why=d.get("why") or "not whole",
                           lacks=[{"part": p} for p in d.get("lacks") or []],
                           origin_modified=d.get("origin_modified"))
