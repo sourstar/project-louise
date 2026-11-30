@@ -341,3 +341,21 @@ the node alike, 2026-11-29), and its machine channels are the collection API
 and the Open Access data, both taken whole. So that grow option is not built
 and nothing asks the Met for its pages: it waits for the checkpoint to let a
 client through, or for the operator to say otherwise.
+
+## 19. The preview is the Met's, as a view (operator, 2026-11-30)
+
+"Under the same condition then the preview thumbnail for the met go in the
+collection and not in met described" — the condition being CLAUDE.md's: a
+rendering for display is a VIEW, not a derived work. It replaces
+2026-11-29's "Add the thumbnail images to met-described" (#1058), before
+met-described was created, so nothing published changes:
+- met-described makes no thumbnail and carries no plate: her method has no
+  `thumbnail` (refused), her records are `record_line` 1, her consistency is
+  `{input_sha256, output_sha256}`, and the carry key has no thumbnail rule.
+- Where the Met gives no small image, the Met hit's preview is a VIEW of the
+  held full image: rendered by the node (app/ask/preview.py, as EUR-Lex's
+  TIFF previews, extended to a downscale of a JPEG or PNG figure, with its
+  caps and its child process), kept in the derived cache, made again on a
+  miss, never published. 05 §5.3: `pictures.preview` is the Met's small
+  image (`by: "source"`), else the view (`by: "view"`), else null; a
+  met-described hit shows the source's preview by the same rule.

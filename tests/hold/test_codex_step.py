@@ -29,7 +29,7 @@ SET_ID = "sha256:" + "b" * 64
 def _step(**method) -> dict:
     d = json.loads(pubmed(version=5).canonical())
     engine = d["space"]["encoder"]["engine"]
-    d.update(version=13, plugin="step", record_line=2)
+    d.update(version=13, plugin="step", record_line=1)
     d["origin"] = dict(d["origin"], spec={"source_id": "step", "nonce": "0" * 32},
                        unit="figure", cutoff_rule="record-date")
     d["slicing"] = dict(d["slicing"], container="jsonl")
@@ -44,7 +44,6 @@ def _step(**method) -> dict:
          "prompt": {"sha256": hashlib.sha256(PROMPT.encode()).hexdigest(), "text": PROMPT},
          "decoding": {"temperature": 0, "seed": 0, "max_tokens": 512, "top_k": 1},
          "input": {"max_side": 1024, "format": "png", "resizer": "pillow-12.3.0/lanczos"},
-         "thumbnail": {"max_side": 600, "format": "png", "resizer": "pillow-12.3.0/lanczos"},
          "set": SET_ID, "config": "sha256:" + "3" * 64}
     m.update(method)
     d["step_of"] = {"collection_id": SOURCE_ID, "snapshot": "2026-11", "method": m}
@@ -367,21 +366,16 @@ def test_her_license_names_both_terms_in_order_and_their_combined_hash():
         cx.validate(cx.from_dict(d))
 
 
-def test_the_thumbnails_side_is_inside_collection_id_and_moves_the_pixels():
-    from app.hold import describer
-    a = cx.from_dict(_step())
-    b = cx.from_dict(_step(thumbnail={"max_side": 300, "format": "png",
-                                      "resizer": "pillow-12.3.0/lanczos"}))
-    cx.validate(a)
-    cx.validate(b)
-    assert a.collection_id != b.collection_id and a.space_id == b.space_id
-    import io
-    from PIL import Image
-    buf = io.BytesIO()
-    Image.new("RGB", (900, 450), (10, 120, 200)).save(buf, format="JPEG")
-    assert describer.prepare(buf.getvalue(), max_side=600).input_sha256 != \
-        describer.prepare(buf.getvalue(), max_side=300).input_sha256
+def test_a_thumbnail_in_her_method_is_refused():
+    """The operator, 2026-11-30: "the preview thumbnail for the met go in the
+    collection and not in met described" — a rendering for display is a VIEW
+    (CLAUDE.md), so her method makes none and her records carry no plate."""
     d = _step()
-    del d["step_of"]["method"]["thumbnail"]
+    d["step_of"]["method"]["thumbnail"] = {"max_side": 600, "format": "png",
+                                           "resizer": "pillow-12.3.0/lanczos"}
     with pytest.raises(CodexError, match="thumbnail"):
+        cx.validate(cx.from_dict(d))
+    d = _step()
+    d["record_line"] = 2
+    with pytest.raises(CodexError, match="record_line is 1"):
         cx.validate(cx.from_dict(d))

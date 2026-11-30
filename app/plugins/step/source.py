@@ -52,7 +52,7 @@ from pathlib import Path
 from app import chunking
 from app.hold.codex import canonical_json
 from app.backend import OriginForm, Template
-from ..base import (PROTOCOL_VERSION, CanonicalDoc, DiscoverState, DocRef, Erasure, Figure,
+from ..base import (PROTOCOL_VERSION, CanonicalDoc, DiscoverState, DocRef, Erasure,
                     LicenseClass, Modality, Mutability, PrivacyClass, RawDoc,
                     UnindexableDocument)
 
@@ -60,9 +60,6 @@ from ..base import (PROTOCOL_VERSION, CanonicalDoc, DiscoverState, DocRef, Erasu
 SOURCE_ID = "step"
 #: `extra`'s keys, fixed for the collection's life (09 §9.5)
 EXTRA_KEYS = ("source", "consistency", "unread")
-#: `extra.consistency`'s keys: the figure's input pixels, the text, and her
-#: plate's pixels (null where she makes no thumbnail)
-CONSISTENCY_KEYS = ("input_sha256", "output_sha256", "thumbnail_sha256")
 #: the corpus directory the read run writes under
 READINGS = "readings"
 #: what a reading's `unread` may say (Architecture, item 2)
@@ -121,12 +118,6 @@ def check_unique(identities) -> dict[int, tuple[str, str]]:
 def reading_path(n: int) -> str:
     """A reading's path, relative to the corpus root."""
     return f"{READINGS}/{int(n) // 1000:04d}/{int(n)}.json"
-
-
-def thumbnail_path(n: int) -> str:
-    """Her plate's path beside its reading: the figure's thumbnail, made where
-    her source holds no small image of it (09 §9.5, amended 2026-11-29)."""
-    return f"{READINGS}/{int(n) // 1000:04d}/{int(n)}.png"
 
 
 def origin_hash(figure: bytes) -> str:
@@ -193,12 +184,9 @@ class StepSource:
                     found[int(stem)] = f
         for n in sorted(found):
             path = found[n]
-            # the signature covers her plate too, which parse reads (tests/
-            # origin_coverage.py): the sum of both files' mtimes and sizes
-            stats = [path.stat()] + [q.stat() for q in (path.with_suffix(".png"),) if q.is_file()]
+            st = path.stat()
             yield DocRef(source_id=self.source_id, native_id=str(n), locator=str(path),
-                         mtime=int(sum(st.st_mtime for st in stats)),
-                         size=sum(st.st_size for st in stats))
+                         mtime=int(st.st_mtime), size=st.st_size)
 
     def fetch(self, ref: DocRef) -> RawDoc:
         path = Path(ref.locator)
@@ -206,40 +194,12 @@ class StepSource:
             data = path.read_bytes()
         except OSError as e:
             raise UnindexableDocument(f"{path.name}: {type(e).__name__}: {e}") from e
-        r = _reading(data, ref.native_id)
-        oh = r.get("figure_origin_hash")
+        oh = _reading(data, ref.native_id).get("figure_origin_hash")
         if not (isinstance(oh, str) and _HEX32.match(oh)):
             raise UnindexableDocument(f"reading {ref.native_id}: no figure_origin_hash (the "
                                       f"figure's BLAKE2b-128, 32 hex); a record without its "
                                       f"origin_hash is refused (invariant 11)")
-        if r.get("thumbnail"):
-            self._thumbnail(path, r, ref.native_id)     # read here, so parse reads nothing more
         return RawDoc(ref=ref, raw_hash=oh, path=path, data=data)
-
-    @staticmethod
-    def _thumbnail(path: Path, r: dict, native: str) -> bytes:
-        """Her plate's bytes, checked against the sha256 the reading names."""
-        t = r["thumbnail"]
-        q = Path(path).with_suffix(".png")
-        try:
-            b = q.read_bytes()
-        except OSError as e:
-            raise UnindexableDocument(f"reading {native}: its thumbnail is not held "
-                                      f"({type(e).__name__})") from e
-        if hashlib.sha256(b).hexdigest() != t.get("sha256") or len(b) != t.get("bytes"):
-            raise UnindexableDocument(f"reading {native}: its thumbnail is not the one it names")
-        return b
-
-    def read_figures(self, path: Path, native_id: int, hrefs: dict[str, str]) -> dict[str, bytes]:
-        """`{sha256: href}` -> `{sha256: bytes}`: her plate (plugin_io)."""
-        r = _reading(Path(path).read_bytes(), str(native_id))
-        out = {}
-        if r.get("thumbnail"):
-            b = self._thumbnail(Path(path), r, str(native_id))
-            for digest in hrefs:
-                if digest == r["thumbnail"]["sha256"]:
-                    out[digest] = b
-        return out
 
     def origin_of(self, locator: str, native_id, base) -> str:
         """The record's `origin` (app/plugin_io.record_origin): the figure it
@@ -272,18 +232,10 @@ class StepSource:
             raise UnindexableDocument(f"reading {raw.ref.native_id}: its text is not the one its "
                                       f"consistency names")
         extra = {"source": {k: src.get(k) for k in ("uid", "content_hash", "snapshot")},
-                 "consistency": {k: cons.get(k) for k in CONSISTENCY_KEYS},
+                 "consistency": {k: cons.get(k) for k in ("input_sha256", "output_sha256")},
                  "unread": unread}
-        th = r.get("thumbnail")
-        if bool(th) != bool(cons.get("thumbnail_sha256")):
-            raise UnindexableDocument(f"reading {raw.ref.native_id}: a thumbnail and its pixels' "
-                                      f"sha256 go together")
-        figures = ([Figure(href=Path(raw.ref.locator).with_suffix(".png").name, media_type="image/png",
-                           sha256=th["sha256"], bytes=int(th["bytes"]), caption="", seq=0)]
-                   if th else [])
         # `title` "" — the hit names the source record at ask time, by key
         # (Architecture, Q2): a step-sister shows no fact of her source's
         return CanonicalDoc(uid=f"{self.source_id}:{n}", title="", creators=[], language="und",
                             date=None, subjects=[], keys=[], extra=extra,
-                            sections=[] if unread else [("", text)], raw_hash=raw.raw_hash,
-                            figures=figures)
+                            sections=[] if unread else [("", text)], raw_hash=raw.raw_hash)
