@@ -12,6 +12,7 @@ import fnmatch
 import hashlib
 import json
 import os
+import re
 import shutil
 import zipfile
 import sqlite3
@@ -37,7 +38,8 @@ from . import updatefiles
 from .transport_https import RangeUnsupported
 from .spec import (AcquisitionPlan, AcquisitionSpec, ChecksumSource, DiskPreflightError,
                     Endpoint, Filter, HeldBack, LicenseAckRequiredError, RemoteFile, TransferAborted,
-                    Transport, TransportError, Waiting, estimated_bytes_for, resolve_profile)
+                    Refused, Transport, TransportError, Waiting, estimated_bytes_for,
+                    resolve_profile)
 from .transports import REGISTRY
 
 _DRY_RUN_ASSUMED_RATE_BPS = 5_000_000   # ~5 MB/s — a named placeholder; P0.7 has real measurement
@@ -952,6 +954,41 @@ def _unit_reports(con, spec: AcquisitionSpec, last: list[float], *, final: bool 
         db.log_event(con, "info", "acquire", str(note)[:400])
 
 
+#: an HTTP status as httpx and our transports word it: "Client error '403
+#: Forbidden'" (raise_for_status), "met: 403 to <url>" (our own)
+_STATUS_IN = re.compile(r"'(\d{3}) [A-Za-z]|\b(\d{3}) to ")
+
+
+def refusal_status(spec: AcquisitionSpec, error: BaseException | str) -> int | None:
+    """The status with which the ORIGIN REFUSED US, when the spec declares it
+    one of its `refusal_statuses` (a WAF's 403, a rate limit's 429); None for
+    any other error, which stays the file's or the transport's."""
+    statuses = tuple(getattr(getattr(spec, "etiquette", None), "refusal_statuses", ()) or ())
+    if not statuses:
+        return None
+    if isinstance(error, Refused):
+        return error.status if error.status in statuses else None
+    for m in _STATUS_IN.finditer(str(error)):
+        code = int(m.group(1) or m.group(2))
+        if code in statuses:
+            return code
+    return None
+
+
+def _refused(endpoint, f: RemoteFile, spec: AcquisitionSpec, manager, endpoint_key: str,
+             status: int, error: BaseException) -> _FileResult:
+    """A unit the origin refused: DEFERRED (deferral is not failure), the
+    endpoint cooled down for every worker sharing it — the spec's
+    `refusal_cool_s`, or the Retry-After where the origin gave one — so no
+    further unit starts on it this pass (`pool._acquire_slot` defers them,
+    nothing written)."""
+    asked = getattr(error, "retry_after_s", None)
+    cool = max(float(asked or 0.0), float(getattr(spec.etiquette, "refusal_cool_s", 0.0) or 0.0))
+    manager.cool_down(endpoint_key, cool, f"the origin answered {status}")
+    return _FileResult(remote=f, endpoint_url=endpoint.url, status="deferred",
+                       error=f"Refused ({status}): {error}"[:300])
+
+
 def _unit_fetch(endpoint, f: RemoteFile, collection, spec: AcquisitionSpec,
                 manager, endpoint_key: str) -> _FileResult:
     """A unit the spec's UnitFetcher serves (spec.UnitFetcher): landed whole,
@@ -965,6 +1002,11 @@ def _unit_fetch(endpoint, f: RemoteFile, collection, spec: AcquisitionSpec,
     except Waiting as e:
         return _FileResult(remote=f, endpoint_url=endpoint.url, status="deferred",
                             error=f"Waiting ({type(e).__name__}): {e}"[:300])
+    except TransportError as e:
+        status = refusal_status(spec, e)
+        if status is None:
+            raise
+        return _refused(endpoint, f, spec, manager, endpoint_key, status, e)
     elapsed = time.monotonic() - started
     manager.record_throughput(endpoint_key, moved, elapsed)
     digest = checksum.digest_and_verify(dest, spec.checksums)
@@ -1367,6 +1409,29 @@ class _ClaimKeepalive:
                 con.close()
 
 
+def _clear_refusals(con, spec: AcquisitionSpec) -> int:
+    """Rows of this source whose error is one of the spec's refusal statuses
+    (written so before a refusal was a deferral): error cleared, retries
+    reset, so the next pass offers them as pending. Said as one event; the
+    count returned. Nothing for a spec that declares no refusal status."""
+    statuses = tuple(getattr(spec.etiquette, "refusal_statuses", ()) or ())
+    if not statuses:
+        return 0
+    rows = con.execute("SELECT rel_path, error FROM fetch_files WHERE source_id=? AND fetch_done=0 "
+                       "AND error IS NOT NULL", (spec.source_id,)).fetchall()
+    paths = [r["rel_path"] for r in rows if refusal_status(spec, r["error"]) is not None]
+    for i in range(0, len(paths), 500):
+        chunk = paths[i:i + 500]
+        con.execute(f"UPDATE fetch_files SET error=NULL, retries=0 WHERE source_id=? AND rel_path IN "
+                    f"({','.join('?' * len(chunk))})", (spec.source_id, *chunk))
+    if paths:
+        con.commit()
+        db.log_event(con, "info", "acquire", f"{len(paths):,} file(s) the origin refused earlier "
+                                             f"(HTTP {'/'.join(map(str, statuses))}) are pending again: "
+                                             f"a refusal is a deferral, never an error")
+    return len(paths)
+
+
 def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: str,
                               stop, priority, until: float | None = None) -> dict:
     # Mirrored sources: benchmark FIRST — it is the structure gate and it
@@ -1384,6 +1449,9 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
                          f"mirror benchmark failed ({e}); using last known order")
         endpoints = mirrors.seed_order(con, spec)
 
+    # THE REPAIR (München, 2026-11-30): rows a refusal status wrote as errors
+    # before refusals were deferrals are pending again, their retries reset
+    _clear_refusals(con, spec)
     files = _list_and_filter(spec, profile, getattr(collection, "snapshot", None),
                              endpoints=endpoints,
                              extras_selected=getattr(collection, "extras", ()),
@@ -1515,6 +1583,11 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
             elif r.status == "aborted":
                 _upsert_aborted(con, spec.source_id, r.remote, r.endpoint_url,
                                  r.bytes_now, profile)
+            elif r.status == "deferred" and (r.error or "").startswith("Refused ("):
+                # the origin refused US: the row left as it was, counted and
+                # said once a pass below (a burst is the pass's, not a unit's)
+                counters["refused_units"] = counters.get("refused_units", 0) + 1
+                counters.setdefault("refused_why", r.error)
             elif r.status == "deferred" and (r.error or "").startswith("Waiting ("):
                 # a unit that WAITS (spec.Waiting): counted, said once a pass
                 # below, not one event a unit (review of 13743848, 3: ~100k)
@@ -1597,8 +1670,14 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
                      f"{counters['waiting_units']} unit(s) wait for what the pass could not do first "
                      f"(their listing): nothing asked of the origin; each due again when its "
                      f"wait (60 s to 2 h) ends")
+    if counters.get("refused_units"):
+        db.log_event(con, "warn", "acquire",
+                     f"the origin refused {counters['refused_units']:,} unit(s) "
+                     f"({counters.get('refused_why', '')[:160]}): deferred, nothing written; its "
+                     f"endpoint cooled down, so the pass started no further unit on it")
     # a deferred file (its directory unread this pass) is skipped: nothing
     # moved, nothing recorded, the copy stands — not a failure of the file
     return {"fetched": counters["fetched"], "skipped": skipped + counters["deferred"],
             "failed": counters["failed"], "aborted": counters["aborted"],
-            "adopted": counters["adopted"], "waiting": len(waiting), "total": len(files)}
+            "adopted": counters["adopted"], "waiting": len(waiting), "total": len(files),
+            **({"refused": counters["refused_units"]} if counters.get("refused_units") else {})}
