@@ -25,5 +25,5 @@ def test_the_met_recipe_builds_and_validates_with_only_the_nodes_engine_added():
     c = tpl.from_recipe("met", r, platform_image=PLATFORM,
                         calibration=("sha256:" + "1" * 64, "sha256:" + "2" * 64, None))
     cx.validate(c)
-    assert c.record_line == 2 and c.license.cls == "green" and c.plugin == "met"
+    assert c.record_line == 3 and c.license.cls == "green" and c.plugin == "met"
     assert "figures" in c.validation.checks

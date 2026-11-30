@@ -51,9 +51,12 @@
 # pool, not the fast drive (invariant 6: the archive never goes under
 # LOUISE_CACHE_DIR).
 #
-# record_line 2: the records carry figures (09 §9.5). It is inside
-# collection_id and never changes, so it is stated here, not defaulted.
-record_line = 2
+# record_line 3: the records carry figures and `origin_gaps` (09 §9.5) —
+# an image the Met names and does not serve (404) is said as "absent", its
+# unit degraded (app/rage/degraded.py; operator, 2026-11-30: "Move it into
+# RAGE now"). It is inside collection_id and never changes, so it is stated
+# here, not defaulted.
+record_line = 3
 
 [descriptive]
 title = "The Met — Open Access"

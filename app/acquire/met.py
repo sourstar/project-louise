@@ -48,14 +48,13 @@ document error: the listing that named it is older than the answer.
 
 AN IMAGE THE JSON NAMES AND THE MET ANSWERS 404 OR 410 FOR (München,
 2026-11-30: object 4839's `ad/original/7853.jpg`, retried every two hours
-forever, each pass failed=1 and supervise-pass stopping the fetch) is the
-ORIGIN'S FACT, not a failed pass. The unit completes: the JSON still states
-the URL, and `absent.json` beside it records the URL, its status and when it
-was asked (the plugin reads it, and the record says so as an issue). A held
-image the Met now answers 404 for is kept (we never hold less than it gave).
-A marker under `absent-images/` (one empty file per object, its mtime when
-it was last asked) lets `prepare` re-ask such an object at most once every
-`ABSENT_RECHECK_S`, without walking the corpus.
+forever, each pass failed=1 and supervise-pass stopping the fetch) follows
+RAGE's degraded-unit rule (app/rage/degraded.py): the unit is kept, its JSON
+lands, it is marked degraded with the images it lacks and the CSV row digest
+it was judged against, and it is asked again only when the Met shows a change
+— its CSV row moving, which `prepare` already answers as a revision. Given
+whole, the mark is cleared. A held image the Met now answers 404 for is kept
+(we never hold less than it gave).
 """
 from __future__ import annotations
 
@@ -64,11 +63,12 @@ import hashlib
 import json
 import os
 import re
-import time
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
 import httpx
+
+from app.rage import degraded
 
 from . import budget
 from .spec import AcquisitionSpec, Endpoint, RemoteFile, Transport, TransportError
@@ -81,12 +81,6 @@ CSV_REMOTE = "media/metmuseum/openaccess/master/MetObjects.csv"
 CSV_PATH = "MetObjects.csv"
 IMAGES_HOST = "images.metmuseum.org"
 MARK = "object.json"
-#: beside a unit's JSON: the images it names that the Met answers 404/410 for
-ABSENT = "absent.json"
-#: under the corpus root: one empty marker per object with an absent image
-ABSENT_DIR = "absent-images"
-#: an absent image is asked again at most this often (a day)
-ABSENT_RECHECK_S = 86400
 #: the statuses that say the origin does not have the file
 GONE_STATUSES = (404, 410)
 HTTP_TIMEOUT_S = 60
@@ -135,7 +129,7 @@ def image_name(url: str, taken: set[str]) -> str:
     a name another image of the same object already took gets its order in
     front (`2-<name>`), so no file overwrites another."""
     name = PurePosixPath(urlsplit(url).path).name or "image"
-    if name in (MARK, CSV_PATH, ABSENT) or name.startswith("."):
+    if name in (MARK, CSV_PATH) or name.startswith(".") or name.endswith(degraded.SUFFIX):
         name = f"_{name}"
     base, n = name, 1
     while name in taken:
@@ -174,20 +168,6 @@ def gone_status(e: BaseException) -> int | None:
     if isinstance(cause, httpx.HTTPStatusError) and cause.response.status_code in GONE_STATUSES:
         return cause.response.status_code
     return None
-
-
-def absent_of(unit: Path) -> dict[str, dict]:
-    """`{url: {"status", "asked"}}` of the images the Met did not serve, as
-    recorded beside the unit's JSON; {} where none is (not opened: what parse
-    opens, fetch must have read, tests/origin_coverage.py)."""
-    side = Path(unit) / ABSENT
-    if not side.is_file():
-        return {}
-    try:
-        got = json.loads(side.read_bytes())
-    except (OSError, ValueError):
-        return {}
-    return got if isinstance(got, dict) else {}
 
 
 def _endpoint_for(url: str) -> tuple[Endpoint, str]:
@@ -297,6 +277,8 @@ class MetUnits:
         before = row_digests(held) if held.is_file() else {}
         after = row_digests(nxt)
         os.replace(nxt, held)
+        # the token a degraded unit is judged against (app/rage/degraded.py)
+        self._rows = after
         self._csv_landed = held        # this pass's CSV fetch moves nothing more
         waiting = {f.rel_path for f in pending}
         listed = {f.rel_path for f in files}
@@ -304,20 +286,6 @@ class MetUnits:
         for oid, digest in after.items():
             rel = unit_path(oid)
             if (oid in before and before[oid] != digest and rel in listed and rel not in waiting
-                    and (corpus / rel).is_file()):
-                revised.append(rel)
-        # an object with an image the Met did not serve, asked again once a day
-        taken = set(revised)
-        now = time.time()
-        for marker in sorted((corpus / ABSENT_DIR).iterdir()) if (corpus / ABSENT_DIR).is_dir() else ():
-            if not marker.name.isdigit():
-                continue
-            rel = unit_path(int(marker.name))
-            try:
-                due = now - marker.stat().st_mtime >= ABSENT_RECHECK_S
-            except OSError:
-                continue
-            if (due and rel in listed and rel not in waiting and rel not in taken
                     and (corpus / rel).is_file()):
                 revised.append(rel)
         return revised
@@ -355,7 +323,7 @@ class MetUnits:
         # again and replace the held ones; otherwise a stopped pass resumes
         revision = dest.is_file()
         names = image_names(obj)
-        absent: dict[str, dict] = {}
+        lacks: list[dict] = []
         for url, name in names:
             target = dest.parent / name
             if target.is_file() and not revision:   # landed by an earlier, stopped pass
@@ -370,37 +338,24 @@ class MetUnits:
                     raise                          # the origin's episode: deferred, as before
                 into.unlink(missing_ok=True)
                 if not target.is_file():           # a held image is kept: never less than it gave
-                    absent[url] = {"status": status,
-                                   "asked": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
-        self._record_absent(dest, oid, absent)
+                    lacks.append({"part": name, "url": url, "status": status})
+        if lacks:
+            row = (getattr(self, "_rows", None) or {}).get(oid)
+            degraded.mark(dest, why=f"the Met answers {', '.join(sorted({str(d['status']) for d in lacks}))} "
+                                    f"for {len(lacks)} image(s) its JSON names",
+                          lacks=lacks, origin_modified=row.hex() if row else None)
+        else:
+            degraded.clear(dest)
         if revision:
             for _, name in names:
                 if (dest.parent / (name + ".staged")).is_file():
                     os.replace(dest.parent / (name + ".staged"), dest.parent / name)
-            keep = {name for _, name in names} | {MARK, staged.name, ABSENT}
+            keep = {name for _, name in names} | {MARK, staged.name, degraded.path_of(dest).name}
             for p in dest.parent.iterdir():
                 if p.is_file() and p.name not in keep:
                     p.unlink()            # an image the Met no longer names: replaced in place
         os.replace(staged, dest)          # the completion mark, last
         return moved
-
-    @staticmethod
-    def _record_absent(dest: Path, oid: int, absent: dict[str, dict]) -> None:
-        """`absent.json` beside the unit and its marker under the corpus root,
-        written before the JSON lands (the mark, last); both removed when the
-        Met serves every image again. A marker always touched: asked now."""
-        side = dest.parent / ABSENT
-        marker = dest.parents[3] / ABSENT_DIR / str(oid)
-        if absent:
-            tmp = side.with_name(ABSENT + ".staged")
-            tmp.write_text(json.dumps(absent, sort_keys=True, indent=1), encoding="utf-8")
-            os.replace(tmp, side)
-            marker.parent.mkdir(parents=True, exist_ok=True)
-            marker.touch()
-            os.utime(marker)
-        else:
-            side.unlink(missing_ok=True)
-            marker.unlink(missing_ok=True)
 
     def refetch(self, spec: AcquisitionSpec, locator: str, base: Path, *,
                 parser: int | None = None) -> tuple[Path, int]:
