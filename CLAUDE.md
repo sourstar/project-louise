@@ -26,7 +26,22 @@ choice, not an exception to ask about. A spec rule that forces a
 recomputation where an identical result can be kept is changed, not
 obeyed. Name the amendment.
 
-## RULE 2 — THE INTERFACES HIDE THE COMPLEXITY. EVERYTHING IS PLUG AND PLAY
+## RULE 2 — THERE ARE NO OTHER PEERS. TEST PEERS CAN BE WIPED OUT
+
+*(Operator, 2026-11-30, verbatim: "this is a development system there are no
+other peers and even if there are they are test oeers and they can be wiped
+out." It stands until the operator changes this statement.)*
+
+Nothing on this node is held back, slowed down or kept because a peer might
+hold a copy. The peers that exist are the operator's own test peers: their
+data can be wiped out, and they are never a reason not to delete, rebuild or
+replace something here. "Nothing published is deleted" (01 promise 8)
+protects real peers of a production network, of which there are none. Do not
+ask whether a peer took a snapshot before replacing it, and do not present
+"a peer may hold it" as a con. A deletion still needs the operator's own yes
+with its size; this rule removes peers from the question, not the operator.
+
+## RULE 3 — THE INTERFACES HIDE THE COMPLEXITY. EVERYTHING IS PLUG AND PLAY
 
 *(Operator, 2026-10-20, verbatim: "Claude is too stupid to understand that
 hiding complexity to the regular user is the main goal of the user
