@@ -355,29 +355,41 @@ def test_resident_show_says_query_modes_rule(query):
     assert shown["says"].startswith("QUERY MODE (operator, 2026-11-25): no load unloads anything")
 
 
-def test_in_query_mode_a_load_pages_beside_pinned_models_and_a_refusal_is_said_once_a_reason(query, monkeypatch):
-    """A PIN IS THE RECLAIMER'S WORD, NOT THE DRIVER'S (the second read of
-    2026-11-26: the first fix refused to page beside pinned encoders on an
-    unmeasured premise, and unloaded a question's own query encoder where main
-    paged). The operator's rule stands: nothing is unloaded while the host
-    has memory. A refusal is said once a minute for one reason, and another
-    reason is said at once."""
+def test_in_query_mode_nothing_pages_beside_work_and_a_refusal_is_said_once_a_reason(query, monkeypatch):
+    """NOTHING PAGES BESIDE WORK (operator, 2026-11-30, "D+A"). The second read
+    of 2026-11-26 let a load page beside pinned encoders: the first fix had
+    refused it on an UNMEASURED premise. The premise is measured now: on the
+    B70, 2026-11-30, a load paged beside two encoders at work and two pools
+    grew past the margin together, and the GuC timed out their running jobs,
+    reset the engine, and the processes computing died. So a model at work —
+    pinned by its batch, or busy — keeps the load from paging: idle models are
+    unloaded for it where that makes the room, else it waits (`before_load`).
+    Beside idle models the operator's paging stands. A refusal is said once a
+    minute for one reason, and another reason is said at once."""
     from app import model_pins
     r = _full(query)
     monkeypatch.setattr(model_pins, "_applies", lambda server, model: True)
     assert model_pins.hold(S, "vega-qwen3-embedding-4b", "worker embed wikipedia") is True
     out = model_evict.make_room(S, need=6_000 * MIB, horizon=NOW, for_what="chat-35b",
                                 exclude=("chat-35b",), page=True)
-    assert out.why == "paged" and r.unloaded == []
+    assert out.paged == 0 and out.deferred and out.working == ("vega-qwen3-embedding-4b",)
+    assert r.unloaded == [], "the idle one alone would not make the room: nothing is unloaded, the load waits"
+    assert "works on the card, so nothing pages beside it: the load waits" in out.why
+    model_pins.release("worker embed wikipedia")
+    out = model_evict.make_room(S, need=6_000 * MIB, horizon=NOW, for_what="chat-35b",
+                                exclude=("chat-35b",), page=True)
+    assert out.why == "paged" and not out.working, "beside idle models only, the operator's paging stands"
     model_evict.reset()
     query.host["available"] = 12 * GIB + resident.CONTEXT_RESERVE + 1_000 * MIB   # under its floor
+    kept = ((S, "vega-qwen3-embedding-4b"),)         # a question's own, idle: kept, not at work
     for _ in range(3):
         model_evict.make_room(S, need=6_000 * MIB, horizon=NOW, for_what="chat-35b", exclude=("chat-35b",),
-                              page=True)
+                              page=True, protect=kept)
     floor = [s for s in query.said if "chat-35b is" in s and "not paged" in s]
     assert len(floor) == 1 and "would be under its floor" in floor[0], "once a minute"
     query.host["available"] = None
-    model_evict.make_room(S, need=6_000 * MIB, horizon=NOW, for_what="chat-35b", exclude=("chat-35b",), page=True)
+    model_evict.make_room(S, need=6_000 * MIB, horizon=NOW, for_what="chat-35b", exclude=("chat-35b",), page=True,
+                          protect=kept)
     said = [s for s in query.said if "chat-35b is" in s and "not paged" in s]
     assert len(said) == 2 and "the host's memory cannot be read" in said[1], "another reason: said"
 
@@ -402,3 +414,48 @@ def test_a_paged_room_asked_again_is_said_once_and_one_no_load_uses_is_forgotten
     assert key not in model_evict._paged
     model_evict.load_ended(S, "chat-35b", False)
     assert key not in model_evict._no_page, "a load the room was not made for keeps paging"
+
+
+# ---- nothing pages beside work (operator, 2026-11-30, "D+A") ---------------------------
+
+def test_a_busy_model_keeps_a_load_from_paging_and_an_idle_card_still_pages(paging):
+    """A model at work is one its backend shows busy (a SYCL backend waiting on
+    its card spins a core) as well as one pinned by its batch."""
+    r = _full(paging)
+    r.cpu["vega-qwen3-embedding-4b"] = 97.0
+    kw = dict(horizon=NOW, for_what="louise-describe", exclude=("louise-describe",), page=True)
+    out = model_evict.make_room(S, need=6_000 * MIB, **kw)
+    assert out.paged == 0 and out.deferred and out.working == ("vega-qwen3-embedding-4b",)
+    assert r.unloaded == [], "the idle one alone would not make the room"
+    r.cpu["vega-qwen3-embedding-4b"] = 0.0
+    model_load.reset()                               # the next /system answer is read, not the cached one
+    assert model_evict.make_room(S, need=6_000 * MIB, **kw).why == "paged"
+
+
+def test_beside_work_idle_models_are_unloaded_where_that_makes_the_room(paging):
+    """Unloading frees memory and moves nothing of a running job: beside work it
+    is the room's only maker."""
+    r = paging({"vega-nemotron": 4_400, "omnivoice-cpp": 1_700, "louise-translate-madlad": 4_850},
+               extra_mib=18_900, cpu={"vega-nemotron": 99.0})
+    _used(vega_nemotron=0.01, omnivoice_cpp=5, louise_translate_madlad=9)
+    out = model_evict.make_room(S, need=6_000 * MIB, horizon=NOW, for_what="louise-describe",
+                                exclude=("louise-describe",), page=True)
+    assert out.fits and out.paged == 0 and r.unloaded == ["louise-translate-madlad"]
+    assert "vega-nemotron" not in r.unloaded, "the model at work is never a victim"
+
+
+def test_a_deferred_load_is_never_sent_and_every_caller_waiting_on_it_is_told(paging, monkeypatch):
+    """The cold-load path: the room would page beside work that did not end, so
+    the warm is not sent; LoadDeferred is a LoadTimeout — "not now" to every
+    caller (the worker defers, a search withholds the leg, a pass asks later)."""
+    _full(paging)
+    sent: list[str] = []
+    got = model_evict.Outcome(False, 6_000 * MIB, 0, why="x needs 6,000 MiB — vega-nemotron works on the card",
+                              working=("vega-nemotron",))
+    monkeypatch.setattr(model_evict, "before_load", lambda server, model: got)
+    monkeypatch.setattr(model_load, "loaded_models", lambda server, max_age_s=None: frozenset())
+    with pytest.raises(model_load.LoadDeferred) as e:
+        model_load.ensure_loaded(S, "louise-describe", lambda bound: sent.append("warm"), caller="describer")
+    assert sent == [] and isinstance(e.value, model_load.LoadTimeout)
+    assert "louise-describe: not loaded now — x needs 6,000 MiB — vega-nemotron works on the card" in str(e.value)
+    assert ("louise-describe" not in [k[1] for k in model_load._flights]), "the flight ended: the next caller asks again"

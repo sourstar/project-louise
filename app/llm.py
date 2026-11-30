@@ -30,7 +30,7 @@ import time
 from dataclasses import dataclass, field
 
 import httpx
-from . import config, httpc, model_load, model_use
+from . import config, httpc, model_evict, model_load, model_use
 from .rage import dispatch
 from .rage import keep as rage_keep
 from .rage.dispatch import Level
@@ -308,7 +308,9 @@ def chat(messages: list[dict], temperature: float = 0.3, max_tokens: int = 1500,
                          max_tokens=max_tokens, num_ctx=num_ctx)
     with dispatch.call(config.CHAT_URL, level, timeout=timeout), \
             httpx.Client(timeout=timeout) as client:
-        r = client.post(url, json=body, headers=dispatch.level_headers())
+        # the card refused the chat its memory: the oldest idle model unloaded, asked once more
+        r = model_evict.ask_once_more(config.CHAT_URL, config.CHAT_MODEL,
+                                      lambda: client.post(url, json=body, headers=dispatch.level_headers()))
         refuse_on_error(r)
         got = r.json()
         model_use.touch(config.CHAT_URL, config.CHAT_MODEL)       # a real answer (app/model_use.py)
@@ -359,7 +361,9 @@ def chat_tools(messages: list[dict], tools: list[dict] | None, temperature: floa
         body["tools"] = tools
     with dispatch.call(config.CHAT_URL, level, timeout=config.LLM_TIMEOUT), \
             httpx.Client(timeout=config.LLM_TIMEOUT) as client:
-        r = client.post(url, json=body, headers=dispatch.level_headers())
+        # the card refused the chat its memory: the oldest idle model unloaded, asked once more
+        r = model_evict.ask_once_more(config.CHAT_URL, config.CHAT_MODEL,
+                                      lambda: client.post(url, json=body, headers=dispatch.level_headers()))
         refuse_on_error(r)
         got = r.json()
         model_use.touch(config.CHAT_URL, config.CHAT_MODEL)       # a real answer (app/model_use.py)
@@ -408,31 +412,60 @@ def chat_stream(messages: list[dict], temperature: float = 0.3,
     extra = ({"Extra-Usage": "true"}    # LocalAI then gives its prompt's and answer's times
              if config.CHAT_API == "openai" and model_load.speaks_localai(model_load.server_of(config.CHAT_URL))
              else {})
+    def room_made() -> bool:
+        """THE CARD REFUSED THE ANSWER MEMORY BEFORE ITS FIRST TOKEN (operator,
+        2026-11-29 "B", extended 2026-11-30; architecture's review of #1090:
+        LocalAI says `no_room_on_device` INSIDE the stream, after a 200): the
+        oldest idle model unloaded, the question's own kept. Never raises."""
+        from . import model_evict
+        try:
+            return bool(model_evict.room_for_refused(config.CHAT_URL, config.CHAT_MODEL,
+                                                     protect=model_evict.question_models()).fits)
+        except Exception:   # noqa: BLE001 — no room made: the refusal stands
+            return False
+
     with dispatch.call(config.CHAT_URL, level, timeout=config.LLM_TIMEOUT), \
             httpx.Client(timeout=config.LLM_TIMEOUT) as client:
-        clock["sent"] = time.monotonic()
-        # the header is read HERE, in the step that makes the request and
-        # INSIDE its call (the level is the call's): read before it, the answer
-        # went out as the caller's level — "query" (#932, tests/test_louise_level.py);
-        # a generator's later steps run in another copy of the context
-        with client.stream("POST", url, json=body, headers={**dispatch.level_headers(), **extra}) as r:
-            refuse_on_error(r)
-            model_use.touch(config.CHAT_URL, config.CHAT_MODEL)   # a real answer (app/model_use.py)
-            for line in r.iter_lines():
-                if not line:
-                    continue
-                piece = _piece(line)
-                if piece.usage:
-                    said.update(piece.usage)
-                if piece.error is not None:
-                    return StreamEnd(finish, False, piece.error, times())
-                if piece.finish_reason:
-                    finish = piece.finish_reason
-                if piece.text:
-                    clock.setdefault("first", time.monotonic())
-                    yield piece.text
-                if piece.over:
-                    return StreamEnd(finish, True, None, times())
+        # ASKED ONCE MORE where the card refused the answer its memory before a
+        # token went out; after a token, a refusal stays a cut, as before
+        for attempt in (1, 2):
+            again = False
+            clock["sent"] = time.monotonic()
+            # the header is read HERE, in the step that makes the request and
+            # INSIDE its call (the level is the call's): read before it, the answer
+            # went out as the caller's level — "query" (#932, tests/test_louise_level.py);
+            # a generator's later steps run in another copy of the context
+            with client.stream("POST", url, json=body, headers={**dispatch.level_headers(), **extra}) as r:
+                try:
+                    refuse_on_error(r)
+                except ChatRefused as e:
+                    if attempt == 1 and e.retry_after_s is not None and room_made():
+                        again = True             # this response closes with the block
+                    else:
+                        raise
+                if not again:
+                    model_use.touch(config.CHAT_URL, config.CHAT_MODEL)   # a real answer (app/model_use.py)
+                    for line in r.iter_lines():
+                        if not line:
+                            continue
+                        piece = _piece(line)
+                        if piece.usage:
+                            said.update(piece.usage)
+                        if piece.error is not None:
+                            if (attempt == 1 and "first" not in clock and httpc.NO_ROOM in piece.error
+                                    and room_made()):
+                                again = True     # before any token: closed, and opened once more
+                                break
+                            return StreamEnd(finish, False, piece.error, times())
+                        if piece.finish_reason:
+                            finish = piece.finish_reason
+                        if piece.text:
+                            clock.setdefault("first", time.monotonic())
+                            yield piece.text
+                        if piece.over:
+                            return StreamEnd(finish, True, None, times())
+                    if not again:
+                        return StreamEnd(finish, False, None, times())
     return StreamEnd(finish, False, None, times())
 
 def translate_query(query: str, target_langs: list[str]) -> dict[str, str]:

@@ -360,7 +360,10 @@ def test_a_room_refused_names_the_models_pinned_by_work_and_the_load_hook_says_i
     """München, 2026-11-26, the switch to query mode: "louise-chat-qwen3.6-35b-a3b
     is 10,172 MiB over the 0.98 line … room is made by unloading" — and nothing
     was unloaded and no line said why: the embed mode's batches still pinned
-    their encoders. The load went into the full card and died 75 s later."""
+    their encoders. The load went into the full card and died 75 s later.
+    SINCE 2026-11-30 (operator, "D+A": nothing pages beside work) such a load
+    WAITS for the work, bounded, and is then deferred: it is never sent into
+    the full card beside running jobs."""
     card({"vega-nemotron": 4_400, "vega-bge-m3": 900}, extra_mib=26_000)
     _used(vega_nemotron=1, vega_bge_m3=2)
     monkeypatch.setattr(model_pins, "_applies", lambda server, model: True)
@@ -369,9 +372,92 @@ def test_a_room_refused_names_the_models_pinned_by_work_and_the_load_hook_says_i
     _known(chat_35b=21_715)
     got = model_evict.make_room_for(S, "chat-35b", horizon=NOW)
     assert got.fits is False and "vega-bge-m3, vega-nemotron pinned by work in flight" in got.why
+    assert got.deferred and got.working == ("vega-bge-m3", "vega-nemotron")
     said = []
     monkeypatch.setattr(model_evict, "_say", lambda level, m: said.append(m))
     monkeypatch.setattr(model_evict, "room_before_load", lambda server, model: got)
-    assert model_evict.before_load(S, "chat-35b") is got
-    assert said and said[0].startswith("card: no room could be made for chat-35b before its load — ") \
-        and "pinned by work in flight" in said[0]
+    t = [0.0]
+    out = model_evict.before_load(S, "chat-35b", sleep=lambda s: t.__setitem__(0, t[0] + s), clock=lambda: t[0])
+    assert out is got and t[0] >= model_evict.WORK_WAIT_S, "asked again until the bound, then deferred"
+    assert said and said[0].startswith("card: the load of chat-35b is deferred — ") \
+        and "pinned by work in flight" in said[0] and "nothing pages beside work" in said[0]
+
+
+# ---- the card refused a request memory: asked once more (operator, 2026-11-29 "B", extended 2026-11-30) ----
+
+def _no_room():
+    return SimpleNamespace(status_code=503, headers={"Retry-After": "2"},
+                           json=lambda: {"error": {"type": "no_room_on_device", "message": "x"}}, text="x")
+
+
+def _ok():
+    return SimpleNamespace(status_code=200, headers={}, json=lambda: {"ok": True}, text="ok")
+
+
+@pytest.mark.parametrize("made, sent, last", [(True, 2, 200), (False, 1, 503)], ids=["room-made", "no-room"])
+def test_a_refusal_for_room_makes_room_and_asks_once_more_never_twice(monkeypatch, made, sent, last):
+    """The describer's vision encode at 11:54Z (2026-11-30): its pool's 52 MiB
+    was refused on a full card (0041: the graph failed, the backend lived).
+    Now the oldest idle model is unloaded, the question's own kept, and the
+    request asked once more; where no room can be made the refusal stands, a
+    deferral for the caller."""
+    asked: list[dict] = []
+    monkeypatch.setattr(model_evict, "room_for_refused",
+                        lambda url, model, protect=(): asked.append({"model": model, "protect": list(protect)})
+                        or model_evict.Outcome(made))
+    monkeypatch.setattr(model_evict, "question_models", lambda: [(S, "louise-chat")])
+    answers = iter([_no_room(), _no_room() if not made else _ok(), _no_room()])
+    calls = []
+    got = model_evict.ask_once_more(S, "louise-describe", lambda: calls.append(1) or next(answers))
+    assert len(calls) == sent and got.status_code == last
+    assert asked == [{"model": "louise-describe", "protect": [(S, "louise-chat")]}]
+
+
+def test_any_other_answer_is_returned_as_it_came(monkeypatch):
+    monkeypatch.setattr(model_evict, "room_for_refused", lambda *a, **k: pytest.fail("no room asked"))
+    busy = SimpleNamespace(status_code=503, headers={}, json=lambda: {"error": {"type": "busy"}}, text="busy")
+    for answer in (_ok(), busy, SimpleNamespace(status_code=500, headers={}, json=lambda: {}, text="")):
+        assert model_evict.ask_once_more(S, "m", lambda: answer) is answer
+
+
+def test_every_model_a_question_or_a_pass_asks_goes_through_it():
+    """The chat (and its tools), the reranker, the translator (warm and
+    segment), the describer: each request passes ask_once_more, as the query
+    encoders' refusal does (app/embeddings.py `_room_made_for`)."""
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1] / "app"
+    for name, n in (("llm.py", 2), ("retrieval.py", 1), ("translate.py", 2), ("hold/describer.py", 1)):
+        assert (root / name).read_text(encoding="utf-8").count("model_evict.ask_once_more(") == n, name
+
+
+def test_a_refusal_never_unloads_an_encoder_a_gate_holds(card, monkeypatch):
+    """The Image session's check (2026-11-30): the recovery's unload must never
+    take an encoder in the middle of its gate — the gate's fresh loads would
+    then measure another run. A gate and a re-check pin their encoder for their
+    whole length (app/run_check.py `_pinned`), and a pinned model is no victim,
+    on the refusal's path too (`unload=True`)."""
+    r = card({"vega-nemotron": 4_400, "louise-translate-madlad": 4_850}, extra_mib=23_000)
+    _used(vega_nemotron=9, louise_translate_madlad=1)   # the gated encoder is the OLDEST use
+    monkeypatch.setattr(model_pins, "_applies", lambda server, model: True)
+    assert model_pins.hold(S, "vega-nemotron", "gate wikidata query (pid 1)") is True
+    out = model_evict.room_for_refused(S, "louise-describe")
+    assert "vega-nemotron" not in r.unloaded and r.unloaded == ["louise-translate-madlad"]
+    assert out.fits
+
+
+def test_the_refused_response_is_closed_before_it_is_asked_once_more(monkeypatch):
+    """A streamed answer holds its connection until it is closed
+    (architecture's review of #1090)."""
+    from types import SimpleNamespace
+    said: list[str] = []
+    refused = _no_room()
+    refused.close = lambda: said.append("closed")
+    monkeypatch.setattr(model_evict, "room_for_refused", lambda *a, **k: SimpleNamespace(fits=True))
+    monkeypatch.setattr(model_evict, "question_models", lambda: [])
+    answers = iter([refused, _ok()])
+
+    def call():
+        said.append("asked")
+        return next(answers)
+    model_evict.ask_once_more("http://x", "m", call)
+    assert said == ["asked", "closed", "asked"]

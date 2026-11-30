@@ -509,13 +509,18 @@ def _t5_completion(code: str, segment: str, timeout: float, headers: dict[str, s
         body["model"] = config.TRANSLATE_MODEL
     url = f"{config.TRANSLATE_URL}/v1/completions"
     if warm:
-        r = httpx.post(url, json={**body, **rage_keep.warm_body()}, timeout=timeout, headers=headers or {})
+        from . import model_evict
+        r = model_evict.ask_once_more(config.TRANSLATE_URL, config.TRANSLATE_MODEL, lambda: httpx.post(
+            url, json={**body, **rage_keep.warm_body()}, timeout=timeout, headers=headers or {}))
         httpc.raise_for_status(r)
     else:
         # named here: a segment runs on a pool thread, which carries no level
         with rage_keep.request(config.TRANSLATE_URL, config.TRANSLATE_MODEL or None, time.monotonic(),
                                level="translate", plugin="") as kept:
-            r = httpx.post(url, json={**body, **kept.body}, timeout=timeout, headers=headers or {})
+            # the card refused the translator its memory: the oldest idle model unloaded, asked once more
+            from . import model_evict
+            r = model_evict.ask_once_more(config.TRANSLATE_URL, config.TRANSLATE_MODEL, lambda: httpx.post(
+                url, json={**body, **kept.body}, timeout=timeout, headers=headers or {}))
             httpc.raise_for_status(r)
     return clean_up(r.json()["choices"][0]["text"])
 
