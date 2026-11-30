@@ -2,7 +2,12 @@
 why a child, and what bounds it).
 
     python -m app.ask.preview_child <container> <hash> <dest.png> <width> <max height>
-                                    <data bytes> <seconds>
+                                    <data bytes> <seconds> [<media type>]
+
+The media type is the figure's as its record names it: `image/tiff` (the
+default, a preview) or `image/jpeg` · `image/png` (a VIEW, 2026-11-30): the
+header of THAT type is read by our own reader and held to the caps, and that
+one decoder is handed the file.
 
 One figure streamed from its container to a temporary file beside `dest`,
 checked against its hash and its length as it goes (`figures.stream_figure`:
@@ -46,21 +51,27 @@ import sys
 from pathlib import Path
 
 
-def render(source: Path, width: int, max_height: int, declared: tuple[int, int]):
+def render(source: Path, width: int, max_height: int, declared: tuple[int, int], decoder: str = "TIFF"):
     """`source`'s first image, decoded and reduced to at most `width` ×
     `max_height`: a Pillow image in L, LA, RGB or RGBA."""
-    from PIL import Image
+    from PIL import Image, ImageOps
     from app.ask import preview
     # Pillow's own guard, set to the same cap: it warns past it and refuses at twice
     Image.MAX_IMAGE_PIXELS = preview.MAX_SOURCE_PIXELS
-    with Image.open(source, formats=["TIFF"]) as im:
+    with Image.open(source, formats=[decoder]) as im:
         im.seek(0)
         # the same pixels the header was held to — as declared, or turned a
         # quarter (Pillow gives a page with Orientation 5–8 its sides swapped)
         if im.size not in (declared, declared[::-1]):
             raise ValueError(f"the decoder reads {im.size[0]}×{im.size[1]} where the header declares "
                              f"{declared[0]}×{declared[1]}")
+        if decoder == "JPEG":
+            # libjpeg's own DCT scaling (Pillow's `draft`): decoded at 1/2,
+            # 1/4 or 1/8 where that still covers the view — far less memory
+            im.draft("RGB", (width, max_height))
         im.load()
+        if decoder != "TIFF":
+            im = ImageOps.exif_transpose(im)  # a view shows the picture the right way up
         if im.mode == "1":
             im = im.convert("L")
         elif im.mode in ("P", "CMYK", "YCbCr", "LAB", "HSV"):
@@ -106,6 +117,7 @@ def main(argv: list[str], before_decoding=None) -> int:
     called once the figure's copy is written and its header has passed, and
     before the decoder is handed it: where a child sets its data limit."""
     container, want, dest, width, max_height = Path(argv[0]), argv[1], Path(argv[2]), int(argv[3]), int(argv[4])
+    media = argv[5] if len(argv) > 5 else "image/tiff"
     try:
         from app.ask import preview
         from app.hold import figures as fig
@@ -122,8 +134,12 @@ def main(argv: list[str], before_decoding=None) -> int:
         except (fig.FigureError, OSError) as e:
             _say("now", f"the container held for it does not read ({e})")
             return preview.NOT_NOW
+        if media not in preview.DECODER:
+            _say("refused", f"{media}: not a type a preview is rendered from")
+            return preview.REFUSED
         if size > preview.MAX_SOURCE_BYTES:
-            _say("refused", preview.refused(preview.TiffHeader(1, 1, 1, 1), size))
+            _say("refused", preview.refused(preview.TiffHeader(1, 1, 1, 1), size) if media == "image/tiff"
+                 else preview.refused_image(media, preview.ImageHeader(1, 1, 1), size))
             return preview.REFUSED
         # IN PIECES, to the file the decoder will read: this process never
         # holds the figure's bytes (565 MB for the corpus's largest), and
@@ -142,11 +158,11 @@ def main(argv: list[str], before_decoding=None) -> int:
             return preview.NOT_NOW
         with open(source, "rb") as f:
             try:
-                header = preview.tiff_header(f)
+                header = preview.header_of(media, f)
             except preview.NotPreviewable as e:
-                _say("refused", f"image/tiff: {e}")
+                _say("refused", f"{media}: {e}")
                 return preview.REFUSED
-        why = preview.refused(header, size)
+        why = preview.refused(header, size) if media == "image/tiff" else preview.refused_image(media, header, size)
         if why is not None:
             _say("refused", why)
             return preview.REFUSED
@@ -155,7 +171,7 @@ def main(argv: list[str], before_decoding=None) -> int:
         # DECODING: what fails here is the file's, but for an error of the
         # system under it (`_THE_SYSTEMS`)
         try:
-            im = render(source, width, max_height, (header.width, header.height))
+            im = render(source, width, max_height, (header.width, header.height), preview.DECODER[media])
         except ImportError as e:
             _say("now", f"the decoder does not load here ({e})")
             return preview.NOT_NOW
@@ -244,4 +260,4 @@ def _limit_data(data_bytes: int) -> None:
 if __name__ == "__main__":
     _data = int(sys.argv[6]) if len(sys.argv) > 6 else 0
     _bound_myself(int(sys.argv[7]) if len(sys.argv) > 7 else 600)
-    sys.exit(main(sys.argv[1:6], before_decoding=lambda: _limit_data(_data)))
+    sys.exit(main(sys.argv[1:6] + sys.argv[8:9], before_decoding=lambda: _limit_data(_data)))

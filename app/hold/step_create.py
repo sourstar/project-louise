@@ -46,7 +46,7 @@ VENDOR_MODES = (("Intel", "GGML_SYCL_ENABLE_DNN", "0"),
 
 def defaults(path: Path | None = None) -> dict[str, Any]:
     d = json.loads(Path(path or METHOD_DEFAULTS).read_text(encoding="utf-8"))
-    for k in ("prompt", "decoding", "input", "thumbnail"):
+    for k in ("prompt", "decoding", "input"):
         if k not in d:
             raise CodexError(f"describe/method.json names no {k!r}")
     return d
@@ -91,7 +91,6 @@ def method(run: Any, *, config: str, label: str, set_id: str,
     prompt = settings["prompt"]
     dec = settings["decoding"]
     inp = settings["input"]
-    th = settings["thumbnail"]
     return {"kind": "model", "mode": "describe",
             "model": {"weights": run.weights, "precision": precision,
                       "label": label},
@@ -101,10 +100,6 @@ def method(run: Any, *, config: str, label: str, set_id: str,
                          "max_tokens": int(dec["max_tokens"]), "top_k": 1},
             "input": {"max_side": int(inp["max_side"]), "format": inp["format"],
                       "resizer": inp.get("resizer") or _resizer()},
-            # her plate, where her source holds no small image (the operator,
-            # 2026-11-29: "Add the thumbnail images to met-described")
-            "thumbnail": {"max_side": int(th["max_side"]), "format": th["format"],
-                          "resizer": th.get("resizer") or _resizer()},
             "set": set_id, "config": config}
 
 
@@ -122,7 +117,7 @@ def codex_dict(source: Codex, snapshot: str, method_: dict[str, Any], *, label: 
     d = json.loads(source.canonical())
     d.pop("collection_id", None)
     d.pop("space_id", None)
-    d.update(version=cx.STEP_VERSION, plugin=cx.STEP_PLUGIN, record_line=2)
+    d.update(version=cx.STEP_VERSION, plugin=cx.STEP_PLUGIN, record_line=1)
     d["origin"] = dict(d["origin"], spec={"source_id": cx.STEP_PLUGIN,
                                           "nonce": nonce or secrets.token_hex(16)},
                        unit="figure", cutoff_rule="record-date",

@@ -116,23 +116,18 @@ def source_figures(root: Path, source_name: str, snapshot_id: str) -> Iterator[d
     from app.collections import PLUGIN_REGISTRY
     plugin = PLUGIN_REGISTRY.get(getattr(col.read(root, source_name), "plugin", None))
     renditions = getattr(plugin, "renditions", None)
-    previewed = getattr(plugin, "previewed", None)
     for s in snap.shards:
         container = d / shard_mod.figures_path(s.slice, s.n)
         for rec in records.iter_records(d / s.path):
             seen: set[str] = set()
             smaller = renditions(rec) if callable(renditions) else set()
-            # her plate, a thumbnail, for every figure her source holds no
-            # small image of (the operator: "Add the thumbnail images")
-            has_own = previewed(rec) if callable(previewed) else set()
             for f in rec.get("figures") or []:
                 sha = figs_mod.bare(f["hash"])
                 if not f.get("carried") or sha in seen or f.get("seq") in smaller:
                     continue
                 seen.add(sha)
                 yield dsc.Figure(rec["uid"], rec["content_hash"], snapshot_id, sha,
-                                 (lambda c=container, h=f["hash"]: figs_mod.read_figure(c, h)),
-                                 thumbnail=f.get("seq") not in has_own)
+                                 (lambda c=container, h=f["hash"]: figs_mod.read_figure(c, h)))
 
 
 PROGRESS_FILE = "read-progress.json"
