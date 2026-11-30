@@ -206,6 +206,21 @@ def test_undecodable_bytes_are_a_fault_too(tmp_path):
     assert r.errors == 1 and "does not decode" in next(iter(d.read_errors(errors).values()))["error"]
 
 
+def test_a_reading_cut_at_max_tokens_is_a_fault_never_written(tmp_path):
+    """The operator, 2026-11-30: two masterpieces ended mid-sentence at 512."""
+    cut = {"choices": [{"message": {"content": "The brushwork is loose and"}, "finish_reason": "length"}]}
+    assert d.reading_of(cut).cut and not d.reading_of(_answer("Whole.")).cut
+    f, _ = _fig()
+    errors = tmp_path / "errors.json"
+    desc = d.Describer("http://m", "x", METHOD, post=lambda *a, **k: SimpleNamespace(
+        status_code=200, json=lambda: cut))
+    r = d.read_batch(tmp_path / "c", [f], desc, pin=PIN, config_digest=lambda: PIN,
+                     load_of=_load, errors_path=errors)
+    assert (r.written, r.errors, r.deferred) == (0, 1, 0)
+    assert "max_tokens" in next(iter(d.read_errors(errors).values()))["error"]
+    assert not list((tmp_path / "c").rglob("*.json"))
+
+
 def test_a_refusal_is_written_as_a_result(tmp_path):
     f, _ = _fig()
     desc = d.Describer("http://m", "x", METHOD, post=lambda *a, **k: SimpleNamespace(
