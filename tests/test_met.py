@@ -373,3 +373,30 @@ def test_every_url_the_json_names_is_an_image_taken_or_a_link_kept():
     for u in urls(obj):
         if "images.metmuseum.org" in u:
             assert u in taken, u
+
+
+def test_every_met_request_sends_the_projects_user_agent(monkeypatch):
+    """The Met's API answers httpx's default User-Agent with 403 (Imperva,
+    measured from the node 2026-11-30). The listing's client, and the
+    transport every object, CSV and image GET goes through, send the
+    project's one product string."""
+    from app.acquire import transport_https
+    seen = {}
+
+    class _Client:
+        def __init__(self, **kw):
+            seen.update(kw.get("headers") or {})
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(acquire_met.httpx, "Client", _Client)
+    with acquire_met.MetListing()._client_factory():
+        pass
+    assert seen["User-Agent"] == transport_https._USER_AGENT
+    assert "louise" in seen["User-Agent"] and not seen["User-Agent"].startswith("python-httpx")
+    ep = ACQUIRE_REGISTRY["met"].endpoints[0]
+    assert transport_https.headers_for(ep)["User-Agent"] == transport_https._USER_AGENT

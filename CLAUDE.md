@@ -305,7 +305,11 @@ are the ones that have drifted; prefer to add a test when you touch them.
     internally while being permanently unverifiable against the source is
     the worst artefact we could ship, and it is published once and adopted
     by peers who cannot repair it.
-    WHERE SEVERAL ORIGIN FORMS EXIST (epub vs plain text, XML baseline vs
+    WE GET ALL THE SOURCE PROVIDES (operator, 2026-11-29, verbatim: "We get
+    all the source provides, it is NOT a matter of choice; we can only
+    choose the form that suits us better when there are equivalent
+    alternatives, that all"). WHERE SEVERAL ORIGIN FORMS EXIST (epub vs
+    plain text, XML baseline vs
     API, dump vs live), choose the one that best fits our goals and RECORD
     the choice with its reason beside the plugin — the form is part of what
     a verifier needs in order to reproduce our records. *Enforced: build +
@@ -382,7 +386,18 @@ are the ones that have drifted; prefer to add a test when you touch them.
   method (09 §9.5 `method`) and shown labelled with it ("by Wikidata") —
   never as a fact of the annotated collection's own records or hits.
   Proposing an outside source for a collection's own data is itself the
-  error: do not offer it as an option.
+  error: do not offer it as an option. ANY DERIVED WORK IS EITHER AN
+  ANNOTATION OR A STEP-SISTER (operator, 2026-11-29, verbatim: "Any derived
+  work is either an annotation or a step-sister"): what is made from a
+  collection's corpus (a claim, a description of its figures) is held as
+  an annotations collection or a step-sister (02 §2.7), each naming its
+  method, never written into the collection it was made from. A RENDERING
+  FOR DISPLAY IS A VIEW, NOT A DERIVED WORK (operator, 2026-11-30, "A, add
+  the sentence"): what a node makes from the bytes it holds only to show
+  them (EUR-Lex's TIFF figures rendered as PNG previews, app/ask/preview.py)
+  is never held as information, published or shared, is kept only as
+  derived data (invariant 6: under `LOUISE_CACHE_DIR` where a fast drive
+  is named) and is made again on a miss.
 - **"Fix it after" is NEVER an option** (docs/01, promise 8). A known
   defect is fixed before anything else proceeds — before the feature it
   blocks, before the run already queued, before the deploy that is
