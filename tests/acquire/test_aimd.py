@@ -1,0 +1,67 @@
+"""THE RATE FOUND (app/acquire/aimd.py; Architecture, 2026-11-30): start at
+4 a second, +1 every 10 minutes without a refusal, never above the origin's
+80, halved on a refusal, kept per endpoint across passes."""
+from __future__ import annotations
+
+from dataclasses import replace
+
+from app import db
+from app.acquire import aimd, engine
+from app.acquire.spec import RateLimit
+from app.transfer import pool
+from tests.acquire.test_common_engine import FakeInventory, _spec
+from tests.acquire.test_engine_transfer import _collection, _manager
+from tests.acquire.test_refusal import RefusingUnits, _files
+
+
+class Clock:
+    def __init__(self):
+        self.t = 0.0
+
+    def __call__(self):
+        return self.t
+
+
+def test_additive_increase_multiplicative_decrease_within_the_bounds():
+    c = Clock()
+    a = aimd.Aimd(start=4.0, maximum=80.0, step=1.0, every_s=600.0, clock=c)
+    assert a.current() == 4.0 and a.interval_s() == 0.25
+    c.t = 599
+    assert a.current() == 4.0
+    c.t = 600 * 3
+    assert a.current() == 7.0, "one step every 10 minutes without a refusal"
+    assert a.refused() == 3.5 and a.refusals == 1
+    c.t += 599
+    assert a.current() == 3.5, "the increase restarts from the refusal"
+    c.t += 600 * 1000
+    assert a.current() == 80.0, "never above the origin's own limit"
+    for _ in range(20):
+        a.refused()
+    assert a.current() == 0.25, "never below the floor"
+
+
+def test_the_spec_declares_it_and_the_pool_paces_by_the_found_rate():
+    spec = replace(_spec(FakeInventory([])), etiquette=RateLimit(aimd_start_rps=4.0, aimd_max_rps=80.0))
+    manager = _manager(workers=1)
+    assert pool._min_interval(spec, manager, "https://origin.invalid") == 0.25
+    manager.rate_of("https://origin.invalid").refused()
+    assert pool._min_interval(spec, manager, "https://origin.invalid") == 0.5
+    plain = replace(spec, etiquette=RateLimit(min_interval_s=0.1))
+    assert pool._min_interval(plain, manager, "https://other.invalid") == 0.1, "no AIMD: the fixed interval"
+
+
+def test_a_refusal_halves_the_rate_and_the_pass_keeps_it_for_the_next(tmp_path):
+    units = RefusingUnits()
+    spec = replace(_spec(FakeInventory(_files(3)), units),
+                   etiquette=RateLimit(max_conns=1, refusal_statuses=(403,), aimd_start_rps=4.0,
+                                       aimd_max_rps=80.0))
+    _manager(workers=1)
+    collection = _collection(tmp_path, plugin="fake")
+    con = db.connect(collection)
+    engine.run_acquisition(con, collection, spec, "demo")
+    assert aimd.load(con, "https://origin.invalid") == 2.0, "halved, and kept"
+    # a new process: its controller starts at the kept rate, not at the spec's
+    manager = _manager(workers=1)
+    engine.run_acquisition(con, collection, spec, "demo")
+    assert aimd.load(con, "https://origin.invalid") == 1.0
+    assert manager.rate_of("https://origin.invalid").refusals == 1

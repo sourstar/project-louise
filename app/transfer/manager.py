@@ -119,6 +119,9 @@ class TransferManager:
         # its cool-downs are its own.
         self._cool: dict[str, tuple[float, str]] = {}
         self._last_start: dict[str, float] = {}
+        #: per endpoint key, the AIMD controller of its request rate, where
+        #: the spec declares one (app/acquire/aimd.py)
+        self._aimd: dict = {}
         self._apply_rates_locked()
 
     # ---------------- configuration ----------------
@@ -317,6 +320,20 @@ class TransferManager:
         with self._lock:
             held = self._cool.get(key)
         return held[1] if held is not None and self.cooled_for(key) > 0 else None
+
+    def rate_of(self, key: str, spec=None):
+        """The AIMD controller of `key`'s request rate (app/acquire/aimd.py),
+        made from `spec` on first ask; None where the spec declares none."""
+        with self._lock:
+            got = self._aimd.get(key)
+        if got is not None or spec is None:
+            return got
+        from app.acquire import aimd
+        made = aimd.of_spec(spec)
+        if made is None:
+            return None
+        with self._lock:
+            return self._aimd.setdefault(key, made)
 
     def pace(self, key: str, min_interval_s: float | None) -> float:
         """Seconds to wait before a request may start on `key`: what is left

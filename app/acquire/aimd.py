@@ -1,0 +1,112 @@
+"""THE REQUEST RATE OF AN ORIGIN, FOUND RATHER THAN GUESSED (Architecture,
+2026-11-30, after the Met's API behind Imperva refused the node at ~20
+requests a second while the Met's page states 80): ADDITIVE INCREASE,
+MULTIPLICATIVE DECREASE.
+
+STANDARD, NAMED (CLAUDE.md, "do not reinvent the wheel"): AIMD is TCP's
+congestion control (Chiu & Jain, 1989; RFC 5681), already ours in the
+scheduler (docs/notes/scheduling.md). Here, per endpoint:
+- the rate starts at the spec's `aimd_start_rps`, or at the last good rate
+  the collection kept for that endpoint (`load` / `save`, its control table:
+  measured state, as the mirror benchmark is);
+- every `aimd_every_s` without a refusal it gains `aimd_step_rps`, never
+  above `aimd_max_rps` (the origin's own stated limit);
+- a refusal (the spec's `refusal_statuses`, engine.refusal_status) HALVES it,
+  never below `aimd_min_rps`, beside the cool-down the refusal already
+  starts.
+
+The interval between two request STARTS on the endpoint is 1 / rate, taken
+with the spec's `min_interval_s` (the larger wins) by the transfer manager's
+`pace`. Pure arithmetic on a clock; no I/O.
+"""
+from __future__ import annotations
+
+import json
+import threading
+import time
+from dataclasses import dataclass, field
+from typing import Callable
+
+CONTROL_KEY = "endpoint_rate"
+
+
+@dataclass
+class Aimd:
+    """One endpoint's rate, requests a second."""
+    start: float
+    maximum: float
+    step: float = 1.0
+    every_s: float = 600.0
+    minimum: float = 0.25
+    clock: Callable[[], float] = time.monotonic
+    rate: float = field(init=False)
+    since: float = field(init=False)
+    refusals: int = field(init=False, default=0)
+    _lock: threading.Lock = field(init=False, repr=False, default_factory=threading.Lock)
+
+    def __post_init__(self) -> None:
+        self.rate = min(max(self.start, self.minimum), self.maximum)
+        self.since = self.clock()
+
+    def _grow(self) -> None:
+        """The additive increase owed since the last change (lazily, when read)."""
+        steps = int((self.clock() - self.since) // self.every_s) if self.every_s > 0 else 0
+        if steps > 0:
+            self.rate = min(self.maximum, self.rate + steps * self.step)
+            self.since += steps * self.every_s
+
+    def current(self) -> float:
+        with self._lock:
+            self._grow()
+            return self.rate
+
+    def interval_s(self) -> float:
+        return 1.0 / self.current()
+
+    def refused(self) -> float:
+        """The multiplicative decrease: the rate halved, the increase restarted."""
+        with self._lock:
+            self._grow()
+            self.rate = max(self.minimum, self.rate / 2.0)
+            self.since = self.clock()
+            self.refusals += 1
+            return self.rate
+
+    def seed(self, rate: float) -> None:
+        """The last good rate kept for this endpoint: where this pass starts."""
+        with self._lock:
+            self.rate = min(max(float(rate), self.minimum), self.maximum)
+            self.since = self.clock()
+
+
+def of_spec(spec, clock: Callable[[], float] = time.monotonic) -> Aimd | None:
+    """The controller a spec's etiquette declares, or None (no AIMD)."""
+    et = getattr(spec, "etiquette", None)
+    start = getattr(et, "aimd_start_rps", None) if et is not None else None
+    if not start:
+        return None
+    return Aimd(start=float(start), maximum=float(getattr(et, "aimd_max_rps", None) or start),
+                step=float(getattr(et, "aimd_step_rps", None) or 1.0),
+                every_s=float(getattr(et, "aimd_every_s", None) or 600.0),
+                minimum=float(getattr(et, "aimd_min_rps", None) or 0.25), clock=clock)
+
+
+def _key(url: str) -> str:
+    return f"{CONTROL_KEY}:{url}"
+
+
+def load(con, url: str) -> float | None:
+    """The last good rate the collection kept for this endpoint, or None."""
+    from app import db
+    raw = db.get_control(con, _key(url))
+    try:
+        got = json.loads(raw) if raw else None
+        return float(got["rate"]) if isinstance(got, dict) and got.get("rate") else None
+    except (ValueError, TypeError, KeyError):
+        return None
+
+
+def save(con, url: str, ctl: Aimd) -> None:
+    from app import db
+    db.set_control(con, _key(url), json.dumps({"rate": round(ctl.current(), 3),
+                                                "refusals": ctl.refusals, "ts": int(time.time())}))
