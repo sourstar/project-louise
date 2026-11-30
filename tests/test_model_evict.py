@@ -428,3 +428,18 @@ def test_every_model_a_question_or_a_pass_asks_goes_through_it():
     root = Path(__file__).resolve().parents[1] / "app"
     for name, n in (("llm.py", 2), ("retrieval.py", 1), ("translate.py", 2), ("hold/describer.py", 1)):
         assert (root / name).read_text(encoding="utf-8").count("model_evict.ask_once_more(") == n, name
+
+
+def test_a_refusal_never_unloads_an_encoder_a_gate_holds(card, monkeypatch):
+    """The Image session's check (2026-11-30): the recovery's unload must never
+    take an encoder in the middle of its gate — the gate's fresh loads would
+    then measure another run. A gate and a re-check pin their encoder for their
+    whole length (app/run_check.py `_pinned`), and a pinned model is no victim,
+    on the refusal's path too (`unload=True`)."""
+    r = card({"vega-nemotron": 4_400, "louise-translate-madlad": 4_850}, extra_mib=23_000)
+    _used(vega_nemotron=9, louise_translate_madlad=1)   # the gated encoder is the OLDEST use
+    monkeypatch.setattr(model_pins, "_applies", lambda server, model: True)
+    assert model_pins.hold(S, "vega-nemotron", "gate wikidata query (pid 1)") is True
+    out = model_evict.room_for_refused(S, "louise-describe")
+    assert "vega-nemotron" not in r.unloaded and r.unloaded == ["louise-translate-madlad"]
+    assert out.fits
