@@ -63,7 +63,7 @@ upstream of that.
 | `step_of.snapshot` | snapshot id | the source snapshot read; ABSENT below 13 |
 | `step_of.method.kind` | `"model"` | what processes the source |
 | `step_of.method.mode` | `"describe"` | a closed enum; `"ocr"` joins only with ocr-in-rage.md's own decision |
-| `step_of.method.model` | `{weights: "sha256:…", projector: "sha256:…", precision: "F16", label}` | the precision is stated, never defaulted |
+| `step_of.method.model` | `{weights: "sha256:…", precision: "F16", label}` | `weights` is the load's digest, the projector a `${WEIGHTS:MMProj}` member of it (Architecture, 2026-11-29, "A": no `projector` key); the precision is stated, never defaulted |
 | `step_of.method.engine` | the engine block, as `space.encoder.engine` (build, image, args, env, device, slots) | the ONE engine that writes her records. Nobody re-runs it: an optional re-read is qualitative and is reported as such. Invariant 12 applies: its vendor mode is in the model's YAML `env` (`GGML_SYCL_ENABLE_DNN=0` on the B70) |
 | `step_of.method.prompt` | `{sha256, text}` | byte-exact |
 | `step_of.method.decoding` | `{temperature: 0, seed, max_tokens, top_k: 1}` | greedy; anything else is refused at create |
@@ -159,6 +159,28 @@ figures".
   published only when every figure of the pinned source snapshot is read or
   named unread.
 
+**Built (stage (d), 2026-11-29; Architecture's review the same day):**
+- `step_of.snapshot` is her FIRST source snapshot, inside `collection_id`
+  like `annotates.from_snapshot`; each record's `extra.source.snapshot` names
+  the one it was read against.
+- `cascade.declarations` holds the edge S → her (`step_of`), so Kahn's order
+  and the cycle refusal cover her; the keeper marks her `woken.json`
+  `waiting` on S's newest published snapshot and `done` once a pass read it
+  whole (`cascade_keeper._one_step`).
+- The read itself is NOT run inside the keeper's round: over a whole source
+  it is days of a shared card, and where it runs is a scheduling decision
+  (docs/notes/scheduling.md), still open. `louise hold collection read <name>`
+  runs it meanwhile.
+- THE CARRY: a reading is kept, only its `source` rewritten and the model not
+  asked, under the same carry key — sha256 of the figure, the method's
+  digest, and the record fields the prompt reads (none today). A field the
+  prompt reads moving reads the figure again.
+- A whole pass prunes the readings S dropped; her earlier snapshots keep
+  them (nothing published is deleted), so they stay verifiable against S's
+  older snapshot.
+- `hold snapshot create` refuses her snapshot until the last pass read the
+  source snapshot whole (`read_run.ready_to_snapshot`).
+
 ## 6. 05 / 08 — how she is searched and shown
 
 - She ranks as her own list in the cross-collection merge (05 §5.6):
@@ -252,8 +274,12 @@ The node's describer entry is `louise-describe-qwen3.6-35b-a3b` (München,
 `56e0d6c1cabf4ce4feff0df87570c2d0f77168d34b3c9287c1f2fce3105f8ac8` — NOT
 the one to pin: München's #1036 adds `concurrency_groups:
 [louise-large-chat]` to it (operator, 2026-11-29, "Yes to all three"), and
-the new sha256 replaces this one when München sends it. Its pin is read at
-create (stage (c)) from the served file, never typed. And
+since 15:34Z its sha256 is
+`39541d74493ea19dfc02624e79795acf9bc8fe7df7d2b46f9324342c134ea19c`, as
+`/api/models/edit` serves it and `sha256sum` reads the file (München). Its
+engine is 2730aa92d06d since 13:59Z, so its VeGa run is not this morning's
+45112dcc…. Both are read at create (stage (c)) from the node, never typed:
+the file from `/api/models/edit`, the run from `/vega/loads`. And
 its projector is `mmproj-F16.gguf`, sha256 `8971ee4f…887f`, verified on
 disk.
 - A (recommended, the default): the VeGa wrapper digests a Predict's input

@@ -48,6 +48,7 @@ forge's tarball, taken whole first.
   - *Recommended:* the node's Qwen3-Embedding-4B, already on the card and trained on code retrieval.
     The questions are prose about code.
   - It is chosen by a judged query set of 30–50 questions about Louise, against Nemotron, before creation.
+    *Superseded 2026-11-29:* the operator chose Nemotron (below).
 
 ## c. Tags per function
 
@@ -146,3 +147,45 @@ LATER. The spec amendment is 06 §6.8, 09 §9.5 ("A git collection's record"), �
   declaration telling the two apart.
 - **Open for stage d**: the terms are landed by `app.acquire.git.land_terms` and named by the recipe
   (`license.terms_path`); `create` does not yet fetch them itself.
+
+## The operator's rule applied: the form and the commits (2026-11-29)
+
+Checked against "we get all the source provides" (operator, the same day), the tarball fell short: it
+is `git archive`'s rendition (no `export-ignore` files, `export-subst`/eol/filter attributes applied, no
+submodules), and the commits — their messages, authors, dates, parents, signatures — were kept nowhere.
+The operator chose "1A" (git's own objects over the smart HTTP protocol, dulwich) and "2A" (every commit
+of the followed ref's history a record). Built that way: 06 §6.8, 09 §9.5, §9.14 `code:parent`, §9.17.
+
+- A symbolic link is a record with its target as text; a submodule a record of the commit it pins
+  (its contents are another repository, another origin); every entry carries git's `mode`.
+- A commit's `headers` keep every header as stored, `gpgsig` and `mergetag` included.
+- TAGS and LFS (operator, the same day: "Both recommend options"): every tag is fetched with the
+  followed ref and is a record, the commits it reaches too; a Git LFS pointer is read as its object,
+  fetched through the LFS Batch API and checked by sha256; an object the LFS server lacks is said in the
+  record (`extra.lfs.held` false, the pointer as text), never guessed.
+
+## The encoder: Nemotron (operator, 2026-11-29)
+
+The operator, verbatim: "The embedder to use is nemotron". It replaces the rule above (Qwen3-Embedding-4B
+unless the judged set showed Nemotron better with p < 0.05): the git collection's space is Nemotron's,
+with its recipe as the legal collections run it (Normattiva's), its document prefix included. The judged
+set (tools/measure/code_encoder_ab.py) no longer decides; it stays as a measurement of the space.
+
+## A git origin's run, and the creation (2026-11-29)
+
+**Fixed before creation** (a defect, "fix it after" is never an option): `app/hold/origin_run.py` knew
+only Wikimedia's dated runs, so a `git-commits` Codex had no current run and its snapshots would have
+named no `origin_run` — records naming `<path>#<qualname>` in no run, unverifiable (the wikidata
+parser-3 defect again). Now a git run is a commit: the Codex's `files` names the first, each snapshot
+its own, and the run held now is the newest landed run DESCENDING from the last snapshot's (git's
+ancestry); one that does not (a force-push) is refused until the operator decides.
+
+**Creation** (the operator: "Yes, create it after the scrub"), from the node's app container, with
+`GITHUB_TOKEN_FILE` set to the token's path:
+
+1. `python -c "from app.acquire import git; print(git.remote_head('https://github.com/sourstar/project-louise', 'main'))"` — the first commit.
+2. `python -c "from pathlib import Path; from app.acquire import git; git.land_terms('https://github.com/sourstar/project-louise', '<commit>', Path('<root>/terms/project-louise-LICENSE'))"`, then `sha256sum` of it.
+3. Copy `docs/notes/louise-git-recipe.toml.txt` to the recipe path, its `<FIRST_COMMIT>`, `<TERMS_SHA256>` and `terms_path` filled.
+4. `louise hold collection new git --recipe <recipe> --name louise-code --encoder <Nemotron's URL> --api vega --embed-model vega-nemotron-3-embed-1b` — the default space (no `[space]` in the recipe).
+5. `louise hold collection ack louise-code` (the operator's acknowledgement, given 2026-11-29).
+6. `louise hold records fetch louise-code`, then `louise hold records build louise-code`; the parse stage measured with `docker top` (the parse pool, never one process).

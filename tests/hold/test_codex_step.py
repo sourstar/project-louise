@@ -29,7 +29,7 @@ SET_ID = "sha256:" + "b" * 64
 def _step(**method) -> dict:
     d = json.loads(pubmed(version=5).canonical())
     engine = d["space"]["encoder"]["engine"]
-    d.update(version=13, plugin="step", record_line=1)
+    d.update(version=13, plugin="step", record_line=2)
     d["origin"] = dict(d["origin"], spec={"source_id": "step", "nonce": "0" * 32},
                        unit="figure", cutoff_rule="record-date")
     d["slicing"] = dict(d["slicing"], container="jsonl")
@@ -38,15 +38,18 @@ def _step(**method) -> dict:
                            checks=[c for c in d["validation"]["checks"] if c in cx.STEP_CHECKS],
                            required=[c for c in d["validation"]["required"] if c in cx.STEP_CHECKS])
     m = {"kind": "model", "mode": "describe",
-         "model": {"weights": "sha256:" + "1" * 64, "projector": "sha256:" + "2" * 64,
+         "model": {"weights": "sha256:" + "1" * 64,
                    "precision": "F16", "label": "Qwen3.6-35B-A3B"},
          "engine": engine,
          "prompt": {"sha256": hashlib.sha256(PROMPT.encode()).hexdigest(), "text": PROMPT},
          "decoding": {"temperature": 0, "seed": 0, "max_tokens": 512, "top_k": 1},
-         "input": {"max_side": 1024, "format": "jpeg"},
+         "input": {"max_side": 1024, "format": "png", "resizer": "pillow-12.3.0/lanczos"},
+         "thumbnail": {"max_side": 600, "format": "png", "resizer": "pillow-12.3.0/lanczos"},
          "set": SET_ID, "config": "sha256:" + "3" * 64}
     m.update(method)
     d["step_of"] = {"collection_id": SOURCE_ID, "snapshot": "2026-11", "method": m}
+    d["license"] = {"class": "green", "terms_sha256": None,
+                    "terms": [{"of": "source", "sha256": None}, {"of": "method", "sha256": None}]}
     return d
 
 
@@ -61,7 +64,7 @@ def test_a_step_sister_round_trips_at_version_13():
 
 def test_the_method_is_inside_collection_id_and_outside_space_id():
     a = cx.from_dict(_step())
-    b = cx.from_dict(_step(input={"max_side": 768, "format": "jpeg"}))
+    b = cx.from_dict(_step(input={"max_side": 768, "format": "png", "resizer": "pillow-12.3.0/lanczos"}))
     assert a.collection_id != b.collection_id, "another method is another collection"
     assert a.space_id == b.space_id, "the space is how text becomes vectors; the method is upstream"
 
@@ -69,6 +72,7 @@ def test_the_method_is_inside_collection_id_and_outside_space_id():
 def test_step_of_is_refused_below_13_and_required_at_13():
     d = _step()
     d["version"] = 11
+    d["license"] = {"class": "green", "terms_sha256": None}     # `terms` is a version-13 key too
     with pytest.raises(CodexError, match="unknown field.*step_of"):
         cx.from_dict(d)
     d = _step()
@@ -76,7 +80,8 @@ def test_step_of_is_refused_below_13_and_required_at_13():
     with pytest.raises(CodexError, match="missing field.*step_of"):
         cx.from_dict(d)
     from dataclasses import replace
-    eleven = cx.from_dict({k: v for k, v in _step().items() if k != "step_of"} | {"version": 11})
+    eleven = cx.from_dict({k: v for k, v in _step().items() if k != "step_of"}
+                          | {"version": 11, "license": {"class": "green", "terms_sha256": None}})
     with pytest.raises(CodexError, match="version 13 Codex alone"):
         replace(eleven, step_of={"collection_id": SOURCE_ID}).to_dict()
     with pytest.raises(CodexError, match="is a step-sister"):
@@ -283,21 +288,21 @@ def test_the_combined_pin_is_acknowledged_by_the_one_hash_rule():
 
 # --- create, the plugin -------------------------------------------------------
 
-def test_create_step_validates_her_codex_and_creates_nothing(tmp_path, capsys):
+def test_create_step_takes_her_source_and_name_and_nothing_else(tmp_path, monkeypatch):
     import argparse
-    from app import louise
-    recipe = tmp_path / "step.json"
-    recipe.write_text(json.dumps(_step()), encoding="utf-8")
-    assert louise.cmd_create(argparse.Namespace(plugin="step", recipe=str(recipe),
-                                                root=str(tmp_path))) == 0
-    out = capsys.readouterr().out
-    assert "collection_id sha256:" in out and "not created" in out and SOURCE_ID in out
-    assert list(tmp_path.iterdir()) == [recipe], "stage (b) writes no collection"
-    bad = tmp_path / "bad.json"
-    bad.write_text(json.dumps(_step(decoding={"temperature": 1, "seed": 0, "max_tokens": 9,
-                                              "top_k": 1})), encoding="utf-8")
-    with pytest.raises(CodexError, match="GREEDY"):
-        louise.cmd_create(argparse.Namespace(plugin="step", recipe=str(bad), root=str(tmp_path)))
+    from app import config, louise
+
+    def ns(**k):
+        return argparse.Namespace(**({"plugin": "step", "recipe": None, "step_of": "met",
+                                      "name": "met-described", "root": str(tmp_path)} | k))
+    with pytest.raises(CodexError, match="no --recipe"):
+        louise.cmd_create(ns(recipe="x.json"))
+    with pytest.raises(CodexError, match="--of"):
+        louise.cmd_create(ns(step_of=None))
+    monkeypatch.setattr(config, "image_to_text_model", lambda: None)
+    with pytest.raises(CodexError, match="image_to_text"):
+        louise.cmd_create(ns())
+    assert list(tmp_path.iterdir()) == [], "nothing is made before every field is determined"
 
 
 def test_the_step_plugin_is_registered_with_no_acquisition():
@@ -332,4 +337,51 @@ def test_the_describers_model_file_is_pinned_by_sha256():
     d = _step()
     del d["step_of"]["method"]["config"]
     with pytest.raises(cx.CodexError, match="config"):
+        cx.validate(cx.from_dict(d))
+
+
+def test_the_model_is_the_loads_weights_and_a_projector_key_is_refused():
+    d = _step()
+    d["step_of"]["method"]["model"]["projector"] = "sha256:" + "2" * 64
+    with pytest.raises(CodexError, match="projector"):
+        cx.validate(cx.from_dict(d))
+
+
+def test_her_license_names_both_terms_in_order_and_their_combined_hash():
+    cx.validate(cx.from_dict(_step()))
+    d = _step()
+    d["license"]["terms"] = d["license"]["terms"][::-1]
+    with pytest.raises(CodexError, match="in that order"):
+        cx.validate(cx.from_dict(d))
+    d = _step()
+    t = "sha256:" + "2" * 64
+    d["license"] = {"class": "yellow", "terms_sha256": "sha256:" + "0" * 64,
+                    "terms": [{"of": "source", "sha256": None}, {"of": "method", "sha256": t}]}
+    with pytest.raises(CodexError, match="H over the canonical"):
+        cx.validate(cx.from_dict(d))
+    d["license"]["terms_sha256"] = "sha256:" + licensing.combined_terms_sha256(None, t)
+    cx.validate(cx.from_dict(d))
+    d = _step()
+    del d["license"]["terms"]
+    with pytest.raises(CodexError, match="license.terms"):
+        cx.validate(cx.from_dict(d))
+
+
+def test_the_thumbnails_side_is_inside_collection_id_and_moves_the_pixels():
+    from app.hold import describer
+    a = cx.from_dict(_step())
+    b = cx.from_dict(_step(thumbnail={"max_side": 300, "format": "png",
+                                      "resizer": "pillow-12.3.0/lanczos"}))
+    cx.validate(a)
+    cx.validate(b)
+    assert a.collection_id != b.collection_id and a.space_id == b.space_id
+    import io
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (900, 450), (10, 120, 200)).save(buf, format="JPEG")
+    assert describer.prepare(buf.getvalue(), max_side=600).input_sha256 != \
+        describer.prepare(buf.getvalue(), max_side=300).input_sha256
+    d = _step()
+    del d["step_of"]["method"]["thumbnail"]
+    with pytest.raises(CodexError, match="thumbnail"):
         cx.validate(cx.from_dict(d))

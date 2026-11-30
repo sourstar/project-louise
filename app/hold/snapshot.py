@@ -541,6 +541,16 @@ def create(root, ref: str, *, snapshot_id: str | None = None, log=print,
     # parser-3 snapshot named none, and records-vs-origin could not run)
     from . import origin_run as origin_run_mod
     origin_run_mod.refuse_without_run(codex, f"{name}: snapshot create (nothing was written)")
+    # A STEP-SISTER'S SNAPSHOT ONLY FROM A WHOLE READING (stage (d);
+    # derived-reading-amendment.md §5): never a partial reading presented as
+    # whole — every figure of her source's snapshot read, unread or a named
+    # figure error, by the last pass (app/hold/read_run.py `ready_to_snapshot`)
+    from .codex import is_step
+    if is_step(codex):
+        from . import read_run
+        ready, says = read_run.ready_to_snapshot(Path(root), name)
+        if not ready:
+            raise CodexError(f"{name}: snapshot create refused (nothing was written): {says}")
     # invariant 9: a snapshot is signed and published with the SHARD. Its
     # input exists only after a gated build, but the terms can change in
     # between — built through the gate like every other stage (audit)

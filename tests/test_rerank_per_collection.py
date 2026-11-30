@@ -319,8 +319,11 @@ def test_every_leg_goes_as_deep_as_the_reranker_needs(isolated_config, monkeypat
                                      None, 70)
     # 05 §5.1 (amended 2026-10-10): the depth is in RECORDS — the text leg
     # starts at 70 chunks, the vector leg at twice that (app/leg_depth.py);
-    # each deepens while a book's chunks crowd its list
-    assert asked == [("fts", 70), ("dense", 140)]
+    # each deepens while a book's chunks crowd its list. The two legs run side
+    # by side (the vector leg on its own thread), so which ASKS first is timing
+    # (staging of f616b5e, 2026-11-29); the fused order is not, and
+    # tests/test_fts_parallel.py holds it whichever leg answers first
+    assert sorted(asked) == [("dense", 140), ("fts", 70)]
 
 
 def test_a_long_result_list_never_overflows_the_answers_context():

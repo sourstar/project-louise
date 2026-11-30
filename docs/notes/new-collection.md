@@ -58,17 +58,15 @@ The operator gives the first column; the workflow finds everything else.
 | **H. Annotations** | Claims about another collection; no encoder | claims file, name | 1, 2, 5 | gutenberg-book-editions |
 | **I. A peer's collection** | A copy fetched from a peer | collection id, name | 1, 5 (fetched), 7, 8, on this node's encoder | Perugia's gutenberg |
 | **J. Sister, daughter, corrective** | Lineage (02 §2.7) | plugin, her sister, the space's collection, name (a sister into a held space, built); plugin, her sister, the encoder side's collection, name (a sister with only her encoder side changed, built); her mother (a daughter) or her sister (a sister, a corrective sister), plus what changes (the rest, phase 4) | sister into a held space: 1, 2, 5 (derived), 6 (parts, manifest, text index; no vector — relayered: parts built from the lines, no text index), 7, 8 | normattiva-nemo |
+| **K. A step-sister** | A method's output over a held collection's records (02 §2.7) | the source collection, name | 1, 2, 5 (made: `create step`, the source's space copied), 7, 8; the read gate before any record | met-described |
 
-**K. A step-sister** (*amended 2026-11-29*, 02 §2.7; the operator: "Step
-sister it is"). A collection made by a method processing a held collection's
-records — the Met's figures read by a frozen model. The operator gives the
-source collection, the recipe (her space and `step_of.method`) and the name.
-Steps 1, 2, 5 (made: `create step`), 7 and 8, with the READ GATE (03 §3.2
-`read-gate`) after step 2 and before any record is written. Greedy decoding
-is refused otherwise at step 1. *Not yet in the table above*: the table is
-the code's (`app/hold/workflow.py` `CASES`, held to it by
-tests/test_creation_framework.py), and case K joins both with stage (b) of
-the build (docs/notes/derived-reading-amendment.md §7).
+A step-sister (case K, *amended 2026-11-29*, 02 §2.7; the operator: "Step
+sister it is") is made by a method processing a held collection's records —
+the Met's figures read by a frozen model. The operator gives the source and
+her name; her source's space is copied as in E, and her method is the node's
+(RULE 2; app/hold/step_create.py). The READ GATE (03 §3.2 `read-gate`,
+`hold collection read <name> --gate`) follows step 5, before any record is
+written; greedy decoding is refused otherwise.
 
 ### Simple examples
 
@@ -140,13 +138,13 @@ The wizard comes later, on the same declarations.
 
 | Case | State |
 |---|---|
-| A | Built: `new` (#331, #333, #334; on the framework in phase 1). Run on the node: wikidata, 2026-11-06, exit 0, the gate PASSED (tolerance 0.999995, exact, CPU worst 0.999996). |
+| A | Built: `new` (#331, #333, #334; on the framework in phase 1). Run on the node: wikidata, 2026-11-06, exit 0, the gate PASSED (tolerance 0.999995, exact, CPU worst 0.999996). A recipe that states no `[space]` takes the DEFAULT ENCODER's (02 §2.4, *amended 2026-11-29*: Nemotron as the legal collections run it, app/hold/default_space.py), its engine the one the card's run of those weights states, refused where that run loads other weights (tests/hold/test_collection_new.py). |
 | B | Refused at resolve, before anything is asked (phase 1); built in phase 3. |
 | F | Built: `new --re-create` (2026-11-07, pulled forward from phase 3 for normattiva; app/hold/recreate.py, tests/hold/test_collection_recreate.py). On A's steps: the predecessor's records and space, another engine. A recipe that moves the records (a parser) is refused at check: its carry is `dev carry --rebuilt`'s, by hand, until F on D. Not yet run on the node: the runbook below. |
 | E | Built: `new --space-from <held collection>` (2026-11-08, pulled forward from phase 2 for the legal collections: neuris and eurlex in legi's Nemotron space; tests/hold/test_collection_new_space_from.py). The space and layers copied, the reference vectors REUSED (`calibration_from`), never re-embedded, so the review's "re-embeds and only warns" cannot arise on this route; a plugin that cuts otherwise than the space's layers, or a recipe stating another space, is refused at resolve; the endpoint and model are the source's file's. Not yet run on the node. |
 | J | Built for a SISTER INTO A HELD SPACE (2026-11-08, operator: "Make J, it is time to do it"; pulled forward from phase 4 for normattiva-nemo): `new <plugin> --name N --sister-of <sister> --space-from <held collection>` (tests/hold/test_collection_new_sister.py). `derive`, the space and layers and reference of the held collection; her parts seeded from her sister's snapshot, her manifest and text index copied with every mark, queue, chunk-hash and bundle of her sister's vectors emptied (hold/carry.py A1i), none of her sister's vectors carried. Where the sister she is derived from cuts OTHERWISE (normattiva: `akn_article`; the legal space: `legal_article`), she is a RELAYERED sister: her manifest copied with every index mark and count emptied too and no text index (`carry --sister --relayered`), her parts built from that sister's record lines — the same record bytes, a line carries no layer — and cut by her layer (`records build --records-from`, 02 §2.7 amended 2026-11-08); the worker indexes every document. A LAYER-PARAM sister (2026-11-14, the architecture session's chunker measurement: Normattiva with `header = false`): `--layer-param KEY=VALUE` in place of `--space-from`, her sister's layers with that param changed (`derive(layers=…)`): a new space with her sister's encoder, run and reference, relayered as above. Only a param her sister's chunker states, to another value. An ENCODER-SIDE sister (2026-11-27, gutenberg-nemo; operator: "Remember the indexing sharing between sisters", "Do it by the books"): `--encoder-from <held collection>` in place of `--space-from`, her sister's layers, cleaning and records in a new space with that collection's encoder side whole (`derive(encoder_from=…)`): its encoder and engine, window, cut, instructions, query side, calibration set, reference and tolerance, CARRIED (RULE 1: the calibration set is the platform's and no layer touches it), nothing embedded, steps 1, 2, 5, 6, 7, 8; not relayered, so her manifest and text index are linked and she joins her sister's index group; her file holds her sister's slices (every case-J sister now, never `slices = []`), and who fetches the origin folder they share is the loader's (`collections._one_acquirer`): her sister while it is held, a stated `acquire_enabled` winning; growing her meanwhile is refused (`collections.sister_refusal`). Over HTTP it is the command route: `POST /api/hold/collection/new` with the flags as body keys (app/api_commands.py). Any other sister into a new space, a daughter and a corrective are refused at resolve (phase 4). |
 | C, D, G–I | Planned, phases below. |
-| K | Planned: stage (b) of the step-sister build (docs/notes/derived-reading-amendment.md §7); stage (c), the read run, waits for the operator's answer on binding an answer to the gated run. |
+| K | Built (2026-11-29, stage (c) of the step-sister, docs/notes/derived-reading-amendment.md §7): `create step --of <source> --name N` (app/hold/step_create.py, tests/hold/test_step_create.py), then `read N --gate` and `read N` (app/hold/read_run.py). No record is written until VeGa answers `/vega/loads` (#1048, LocalAI patch 0043). Not yet run on the node. |
 
 **The plan.** Each phase ships with tests and is measured on the node before
 the next one starts.

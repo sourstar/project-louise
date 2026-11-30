@@ -84,6 +84,18 @@ CREATE INDEX IF NOT EXISTS idx_documents_content_hash
 
 CREATE TABLE IF NOT EXISTS control (key TEXT PRIMARY KEY, value TEXT);
 
+-- A DEGRADED DOCUMENT (operator, 2026-11-29: "Keep the newer and mark it as
+-- degraded"): a row KEPT (invariant 11) and held out of every stage's
+-- selection (`documents.in_scope` = SCOPE_DEGRADED), never an error — the
+-- error column holds faults only. Its reason here: `by` the document in use
+-- in its place ("eurlex:<uid>"), `why` in words. One row per degraded uid.
+CREATE TABLE IF NOT EXISTS degraded (
+  uid TEXT PRIMARY KEY,
+  by TEXT NOT NULL,
+  why TEXT NOT NULL,
+  at INTEGER
+);
+
 CREATE TABLE IF NOT EXISTS embed_queue (
   uid TEXT PRIMARY KEY,
   priority INTEGER DEFAULT 0,
@@ -612,6 +624,67 @@ DEFAULT_SCOPE = {
 #: every stage's selection (they select in_scope=1; apply_scope widens only 0)
 #: until `--release` (app/hold/carry.py, operator 2026-11-22)
 SCOPE_HELD = 2
+#: `documents.in_scope` of a DEGRADED row (the `degraded` table says why): a
+#: superseded duplicate, the same unit under another id, kept and out of
+#: every selection (they select in_scope=1; apply_scope widens only 0)
+SCOPE_DEGRADED = 3
+#: the reason discovery and identity write for a superseded duplicate
+SUPERSEDED_WHY = "the same unit under another id (one unit, one document)"
+
+
+def degrade(con, uid: str, by: str, why: str = SUPERSEDED_WHY, *, at: int | None = None) -> None:
+    """`uid` DEGRADED in favour of `by`: out of every stage's selection, its
+    marks reset, its error NULL (not a fault), its reason recorded. The
+    caller holds the write transaction."""
+    import time as _time
+    con.execute("UPDATE documents SET in_scope=?, error=NULL, rdf_done=0, fts_done=0, embed_done=0, "
+                "summary_done=0, updated_at=? WHERE uid=?", (SCOPE_DEGRADED, at or int(_time.time()), uid))
+    con.execute("INSERT INTO degraded(uid, by, why, at) VALUES(?,?,?,?) ON CONFLICT(uid) DO UPDATE SET "
+                "by=excluded.by, why=excluded.why, at=excluded.at", (uid, by, why, at or int(_time.time())))
+
+
+def is_degraded(row) -> bool:
+    """A row held as degraded: by its scope, or by the error a manifest
+    written before 2026-11-29 holds ("superseded by …", until migrated)."""
+    keys = row.keys() if hasattr(row, "keys") else ()
+    if "in_scope" in keys and row["in_scope"] == SCOPE_DEGRADED:
+        return True
+    return "error" in keys and str(row["error"] or "").startswith("superseded by ")
+
+
+def migrate_superseded(con, *, window: int = 2000, apply: bool = True) -> dict[str, int]:
+    """A manifest written before 2026-11-29 holds its superseded duplicates
+    as ERRORS ("superseded by eurlex:<uid>: …"): each becomes DEGRADED (its
+    scope, its `degraded` row, its error NULL). Walked by rowid from a cursor
+    in windows, one transaction a window; idempotent (a migrated row holds no
+    such error); never VACUUMs (invariant 6). `apply=False` counts."""
+    import re as _re
+    pat = _re.compile(r"^superseded by (\S+?): (.*)$", _re.S)
+    out = {"rows": 0, "degraded": 0}
+    last = 0
+    while True:
+        rows = con.execute("SELECT rowid, uid, error FROM documents WHERE rowid>? ORDER BY rowid LIMIT ?",
+                           (last, window)).fetchall()
+        if not rows:
+            return out
+        last = rows[-1][0]
+        out["rows"] += len(rows)
+        hits = [(r[1], m) for r in rows if (m := pat.match(str(r[2] or "")))]
+        if not hits:
+            continue
+        out["degraded"] += len(hits)
+        if not apply:
+            continue
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            for uid, m in hits:
+                con.execute("UPDATE documents SET in_scope=?, error=NULL WHERE uid=?", (SCOPE_DEGRADED, uid))
+                con.execute("INSERT INTO degraded(uid, by, why, at) VALUES(?,?,?,NULL) ON CONFLICT(uid) "
+                            "DO NOTHING", (uid, m.group(1), m.group(2)))
+            con.execute("COMMIT")
+        except BaseException:
+            con.execute("ROLLBACK")
+            raise
 
 
 def get_control(con, key, default=None):

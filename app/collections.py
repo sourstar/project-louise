@@ -1385,6 +1385,8 @@ def _current_run(codex, name: str, spec) -> str | None:
     from .hold import origin_run
     if spec is None:
         return None
+    if origin_run.is_git(codex):        # a git origin's run: a commit (09 §9.17 `git-commits`)
+        return origin_run.current_run(louise_root() / "collections", name, codex, spec=spec)
     if origin_run.is_dated(codex, spec):
         return origin_run.current_run(louise_root() / "collections", name, codex, spec=spec)
     return acquire_spec.pinned_snapshot(spec, codex.origin.spec)

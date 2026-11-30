@@ -300,6 +300,9 @@ def _one(root: Path, a: str, decl, *, now: datetime, failed: dict, log, run, sto
         return None                         # mid-refit: not run, as not served (app/hold/refit.py)
     if collections_mod.is_locked(a):
         return None                         # LOCKED (07 §7.8 `locked`): kept as it is, its method not re-run
+    from .codex import is_step
+    if is_step(decl.held.get(a)):
+        return _one_step(root, a, decl, log=log)
     method = decl.methods.get(a)
     if method is None and not (root / a / "origin" / CLAIMS_FILE).is_file():
         return None                         # held from a peer: it takes its publisher's snapshots
@@ -484,3 +487,43 @@ def _go(root: Path, a: str, decl, w, method, wanted: dict, by: dict, period, bas
         f"{got.get('dropped_count', 0):,} set aside (not in {unheld} yet)")
     _MEMO.pop(str(root / a), None)
     return {"collection": a, **got}
+
+
+def _one_step(root: Path, a: str, decl, *, log) -> None:
+    """A STEP-SISTER woken by her source's newest published snapshot (stage
+    (d)): `woken.json` says so, `waiting`, until a read pass reads that
+    snapshot whole (app/hold/read_run.py `progress`), then `done`. The read
+    itself is NOT run inside this round: over a whole source it is days of a
+    shared card, and where and when it runs is a scheduling decision
+    (docs/notes/scheduling.md) — `louise hold collection read <name>` runs it
+    meanwhile, and the next round sees its progress."""
+    from . import collection as col, read_run
+    srcs = decl.sources.get(a) or {}
+    if not srcs:
+        return None
+    s = sorted(srcs)[0]
+    codex = decl.held.get(s)
+    shard = col.shard_dir_of(root, s)
+    newest = cascade.listing(shard).newest
+    if codex is None or newest is None or not cascade.published(shard, newest):
+        return None
+    wanted = {codex.collection_id: newest}
+    w = cascade.woken(root, a)
+    p = read_run.progress(root, a)
+    if p is not None and p.get("snapshot") == newest and p.get("complete"):
+        if w is None or w.get("sources") != wanted or w.get("state") != "done":
+            _write(root, a, w, {"sources": wanted, "state": "done", "started": (w or {}).get("started"),
+                                "finished": p.get("at"), "error": None, "tries": int((w or {}).get("tries") or 0),
+                                "by": {s: newest}, "period": None, "method": "read", "says": None,
+                                "last": _last_of(w)})
+        return None
+    says = (f"woken by {s} {newest}: her read pass reads its added and changed figures and carries "
+            f"the rest — `louise hold collection read {a}`"
+            + (f"; the last pass: {read_run.ready_to_snapshot(root, a)[1]}" if p is not None else ""))
+    if w is not None and w.get("sources") == wanted and w.get("state") == "waiting" and w.get("says") == says:
+        return None
+    _write(root, a, w, {"sources": wanted, "state": "waiting", "started": None, "finished": None,
+                        "error": None, "tries": int((w or {}).get("tries") or 0), "by": {s: newest},
+                        "period": None, "method": "read", "says": says, "last": _last_of(w)})
+    log(f"[step] {a}: {says}")
+    return None

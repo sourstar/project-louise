@@ -1918,6 +1918,10 @@ def _ask_result(body: AskQueryBody) -> dict:
     _attach_annotations(result, body.annotations)
     _attach_figures(result)
     _attach_plates(result)
+    # the Met's pictures and her descriptions (app/ask/pictures.py; stage (e)):
+    # the preview, the downloads, the object's page, one hit per source record
+    from app.ask import pictures as pictures_mod
+    pictures_mod.attach(result)
     _attach_history(result, body)
     con = db.control()   # the query log is the node's (state/node.sqlite)
     # .get, not [...]: when every collection is withheld `run_search`
@@ -2746,6 +2750,87 @@ def _drop_fetch_ledger(collection=None) -> None:
         _fetch_epoch += 1
 
 
+#: THE CARD'S OTHER AGGREGATES, served from here and refreshed behind
+#: (München's py-spy, 2026-11-29, on a28e659: most warm /admin/library views
+#: 0.3-0.7 s, one in a few 3-12 s; of a 3.07 s view, 228 samples in
+#: `_genesis_state`'s SUM over genesis_imports and 102 in `issues.counts`, run
+#: per collection on every view and read again from ssd3 once the page cache
+#: had let them go). Stale while revalidate (RFC 5861's rule, in process): the
+#: last value is served however old, and a refresh of its own runs once the
+#: TTL has passed — max(_AGG_TTL_S, its own time / `_COUNTS_MAX_DUTY`), the
+#: duty bound the counts keep. Only a key never counted is counted on the
+#: request. `invalidate_counts` drops them, so the view after an action is fresh.
+_AGG_TTL_S = 60.0
+_agg_cache: dict[str, tuple[float, object]] = {}
+_agg_took: dict[str, float] = {}
+_agg_refreshing: dict[str, float] = {}
+_agg_lock = threading.Lock()
+_agg_epoch = 0
+
+
+def _drop_aggregates(collection=None) -> None:
+    """`invalidate_counts`'s half for the card's aggregates."""
+    global _agg_epoch
+    with _agg_lock:
+        if collection is None:
+            _agg_cache.clear()
+            _agg_refreshing.clear()
+        else:
+            prefix = f"{collection.manifest_path}|"
+            for d in (_agg_cache, _agg_refreshing):
+                for k in [k for k in d if k.startswith(prefix)]:
+                    d.pop(k, None)
+        _agg_epoch += 1
+
+
+def _aggregate(collection, name: str, query, con):
+    """`query(con)` for this collection's card, from the cache (above). A
+    refresh runs on a connection of its own; a failed one leaves the last
+    value served and is asked again at the next view."""
+    key = f"{collection.manifest_path}|{name}"
+    hit = _agg_cache.get(key)
+    ttl = max(_AGG_TTL_S, (_agg_took.get(key) or 0.0) / _COUNTS_MAX_DUTY)
+    if hit is not None and time.time() - hit[0] < ttl:
+        return hit[1]
+    with _agg_lock:
+        epoch = _agg_epoch
+    if hit is None:                     # nothing to serve: counted here, once
+        t0 = time.time()
+        value = query(con)
+        with _agg_lock:
+            _agg_took[key] = time.time() - t0
+            if _agg_epoch == epoch:
+                _agg_cache[key] = (time.time(), value)
+        return value
+    with _agg_lock:
+        started = _agg_refreshing.get(key)
+        run = started is None or time.time() - started >= _COUNTS_REFRESH_ABANDON_S
+        if run:
+            _agg_refreshing[key] = time.time()
+
+    def _refresh() -> None:
+        try:
+            own = db.connect(collection)
+            try:
+                t0 = time.time()
+                value = query(own)
+                took = time.time() - t0
+            finally:
+                own.close()
+            with _agg_lock:
+                _agg_took[key] = took
+                if _agg_epoch == epoch:
+                    _agg_cache[key] = (time.time(), value)
+        except Exception:   # noqa: BLE001 — the last value stays served
+            pass
+        finally:
+            with _agg_lock:
+                _agg_refreshing.pop(key, None)
+    if run:
+        threading.Thread(target=_refresh, name=f"card-aggregate:{name}", daemon=True).start()
+    return hit[1]
+
+
 def _fetch_ledger_query(collection, spec) -> dict:
     """The ledger's counts the card reads, on a connection of its own (a
     refresh runs on its thread)."""
@@ -3159,6 +3244,7 @@ def invalidate_counts(collection=None) -> None:
     for the fresh count the view straight after the action starts."""
     global _counts_epoch, _counts_all_invalidated_at
     _drop_fetch_ledger(collection)
+    _drop_aggregates(collection)
     with _counts_lock:
         if collection is None:
             _counts_cache.clear()
@@ -3205,12 +3291,15 @@ def _copy_state(collection) -> dict:
                 "vector_leg": True, "vector_leg_reason": ""}
 
 
-def _issue_counts(con) -> dict[str, int]:
+def _issue_counts(con, collection=None) -> dict[str, int]:
     """{code: documents} for the card; {} rather than an error — the Library
-    never raises for a count."""
+    never raises for a count. With its collection, from the card's
+    aggregates (`_aggregate`): served, refreshed behind."""
     from . import issues
     try:
-        return issues.counts(con)
+        if collection is None:
+            return issues.counts(con)
+        return _aggregate(collection, "issues", issues.counts, con)
     except Exception:  # noqa: BLE001
         return {}
 
@@ -3636,7 +3725,7 @@ def _collection_shelf(collection: collections_mod.Collection,
         "blocked": blocked, "unindexable": unindexable,
         # the origin's inconsistencies flagged, per code (06 §6.1, amended
         # 2026-10-25): the code index alone, a cost in issues not documents
-        "issues": _issue_counts(con),
+        "issues": _issue_counts(con, collection),
         "embed_ready": embed_ready,
         "embed_in_flight": min(in_flight, embed_ready),
         "embed_waiting": max(0, embed_ready - in_flight),
@@ -3836,25 +3925,26 @@ def _genesis_state(con, collection, counts=None, fetched=None) -> dict | None:
     # pubmed and MedCPT, wikipedia and Upstash — shows them in the same
     # sub-box with the same rows (operator, 2026-09-14).
     standalone = bool(archive and archive.local and collection.plugin == "embedded")
-    totals = con.execute(
+    archive_name = collection.genesis_archive
+    totals = _aggregate(collection, f"genesis:{archive_name}", lambda c: dict(c.execute(
         "SELECT COUNT(*) shards, SUM(state IN ('applied','final')) applied, "
-        "SUM(state='final') final, SUM(docs) docs, "
-        "SUM(state='rejected') rejected, "
-        # amendment 42: the archive is REJECTED only while nothing has proven
-        # it; a rejected shard beside a proven one is that shard's problem
-        "SUM(proven_at IS NOT NULL OR (state IN ('applied','final') AND COALESCE(docs,0)>0)) proven, "
-        # amendment 38: what the fetcher has landed (on disk or already
-        # consumed), what still sits on disk, and how many held documents
-        # the resident shards are waiting on
-        "SUM(state IN ('fetched','applying','applied','final')) fetched, "
-        "SUM(state='fetching') fetching, "
-        "SUM(CASE WHEN state IN ('fetched','applying','applied') THEN COALESCE(bytes,0) ELSE 0 END) resident_bytes, "
-        "SUM(CASE WHEN state='applied' THEN COALESCE(pending,0) ELSE 0 END) pending, "
-        # THE CARD'S ONE LINE (operator, 2026-10-13): the vectors the archive
-        # brought, as its shards were imported — the ledger, not what is held
-        "SUM(CASE WHEN state IN ('applied','final') THEN COALESCE(chunks,0) ELSE 0 END) imported "
-        "FROM genesis_imports WHERE archive=?",
-        (collection.genesis_archive,)).fetchone()
+            "SUM(state='final') final, SUM(docs) docs, "
+            "SUM(state='rejected') rejected, "
+            # amendment 42: the archive is REJECTED only while nothing has proven
+            # it; a rejected shard beside a proven one is that shard's problem
+            "SUM(proven_at IS NOT NULL OR (state IN ('applied','final') AND COALESCE(docs,0)>0)) proven, "
+            # amendment 38: what the fetcher has landed (on disk or already
+            # consumed), what still sits on disk, and how many held documents
+            # the resident shards are waiting on
+            "SUM(state IN ('fetched','applying','applied','final')) fetched, "
+            "SUM(state='fetching') fetching, "
+            "SUM(CASE WHEN state IN ('fetched','applying','applied') THEN COALESCE(bytes,0) ELSE 0 END) resident_bytes, "
+            "SUM(CASE WHEN state='applied' THEN COALESCE(pending,0) ELSE 0 END) pending, "
+            # THE CARD'S ONE LINE (operator, 2026-10-13): the vectors the archive
+            # brought, as its shards were imported — the ledger, not what is held
+            "SUM(CASE WHEN state IN ('applied','final') THEN COALESCE(chunks,0) ELSE 0 END) imported "
+            "FROM genesis_imports WHERE archive=?",
+            (archive_name,)).fetchone()), con)
     if archive is not None and archive.local:
         shard_total = _local_shard_total(collection, _local_shards)
     else:

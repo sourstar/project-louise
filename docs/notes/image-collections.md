@@ -302,3 +302,42 @@ ALLOWED TO DROP ANY INFORMATION PROVIDED BY THE SOURCE". `metadataDate`,
 `primaryImageSmall`, `objectURL` / `linkResource` and `GalleryNumber` are kept,
 as every key the API states is (app/plugins/met/source.py). The question
 should not have been asked: invariant 11 already decides it.
+
+## 17. Every file taken, the small image too (operator, 2026-11-29)
+
+"We get all the source provides, it is NOT a matter of choice; we can only
+choose the form that suits us better when there are equivalent
+alternatives, that all." The fetch takes EVERY image file the object JSON
+names: `primaryImage`, `additionalImages` and `primaryImageSmall`, the Met's
+~600 px rendition of the primary image (~262k files, ~21 GB; ~0.86 TB in
+all). The decision of 11-28 to leave the small one out was against the
+rule: a smaller size is not an equivalent form, it is more of what the
+source gives.
+
+- It is a figure of the object, LAST (the primary, the additional ones,
+  then the small one), so the originals keep their positions; on disk
+  `2-<name>`, since it shares its original's name (acquire/met.py
+  `IMAGE_KEYS`, `image_name`).
+- The plugin says which figure is a smaller size of another
+  (`renditions`), so the step-sister's describer reads each picture once,
+  whole (app/hold/read_run.py `source_figures`).
+- Ask (stage (e)) shows the Met's own small image as the preview where it
+  exists, with a download link to the held full image.
+- The unit's signature became the SUM of its files' mtimes: the latest
+  alone missed an older image touched beside a newer one (found by the
+  origin-coverage test when the small files joined).
+
+## 18. The object page: kept as a link (operator, 2026-11-29)
+
+"Keep the link since it's part of the metadata, the peer can use it as a
+result." `objectURL` is kept whole in every record, as every key is, and the
+Ask display (stage (e)) shows it as a link to the Met's page beside the
+low-resolution preview and the full-resolution download. The page's content
+is not fetched. The operator had placed it in the grow profile ("The link
+content falls into the grow profile option, maybe per cathegory if is there
+any"), but the Met's website keeps automated clients out with a JavaScript
+checkpoint (Vercel, HTTP 429 to every request, from a cloud session and from
+the node alike, 2026-11-29), and its machine channels are the collection API
+and the Open Access data, both taken whole. So that grow option is not built
+and nothing asks the Met for its pages: it waits for the checkpoint to let a
+client through, or for the operator to say otherwise.

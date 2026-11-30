@@ -1,0 +1,568 @@
+"""THE DESCRIBER: a step-sister's method, run (stage (c); 02 §2.7, 03 §3.2
+`read-gate`, 09 §9.3 `step_of.method`, 09 §9.5 "A step-sister's record";
+docs/notes/derived-reading-amendment.md §4 and §8).
+
+Four things, each a pure function of what it is given, so the gate and the
+read run are tested without a card:
+
+- `prepare`: the figure's deterministic resize, byte for byte as 09 §9.3
+  fixes `step_of.method.input`, and `input_sha256` over the RGB8 PIXELS (not
+  the encoded file, so an encoder's version cannot move it);
+- `Describer`: one reading of one prepared figure by the node's describer, an
+  OpenAI-compatible chat call with the image as a data URI, greedy and seeded;
+- `read_gate`: invariant 12 applied to a generative method — the read set's
+  16 figures read one at a time, again in reverse order, over three fresh
+  loads, and at the producer's slots; every reading must give back its own
+  BYTES, or the run FAILS;
+- `read_batch`: the read run's unit. OPTION B (operator, 2026-11-29: "I now
+  coose B Louise knows what's the fucking model"): the describer's model file
+  is hashed before the batch and after it, and the batch is written only if
+  both equal the pin the gate passed (`step_of.method.config`); and the load
+  in force (VeGa's `/vega/loads`, Architecture the same day) is read before
+  and after, the same run both times, with the Codex's weights and engine.
+  Otherwise it DEFERS, never as an error. A record names no run: its method
+  is the Codex's.
+
+Where the describer's model file is read from is injected (`config_digest`):
+the node fact is München's to give (docs/notes/derived-reading-amendment.md
+§8), and the gate and the run are the same whichever it is.
+
+STANDARD, WRITTEN DOWN (CLAUDE.md, "do not reinvent the wheel"): the call is
+the OpenAI chat-completions image input (`image_url` with a `data:` URI),
+which LocalAI's llama.cpp backend serves with its `mmproj`; the resize is
+Pillow's own LANCZOS, pinned by version in `resizer`; the reading files are
+written write-then-rename (POSIX `rename(2)` is atomic on one filesystem), as
+every other corpus file here. A signed per-answer receipt (VeGa's, for an
+Embedding) would replace the config pin once VeGa issues one for a
+generative answer; it does not (Tensor, 2026-11-29).
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import io
+import json
+import os
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from fractions import Fraction
+from pathlib import Path
+from typing import Any, Callable, Iterable, Sequence
+
+from app.plugins.step import source as step_source
+
+#: the resampler this platform pins (requirements.txt `pillow==`), as
+#: `step_of.method.input.resizer` names it
+def resizer_name() -> str:
+    import PIL
+    return f"pillow-{PIL.__version__}/lanczos"
+
+
+#: the fresh loads of the read gate (03 §3.2: "over three fresh loads")
+FRESH_LOADS = 3
+#: how long one reading may take: a 35B model on a large figure, bounded
+#: (CLAUDE.md: a pipeline thread never waits without a bound)
+CALL_TIMEOUT_S = 600.0
+
+
+class DescribeError(Exception):
+    """The describer could not be asked (unreachable, crashed): the figure
+    DEFERS — a deferral, never an error on a document (CLAUDE.md)."""
+
+
+class ConfigMoved(DescribeError):
+    """The describer's model file is not the one the gate passed, before or
+    after a batch: the batch is not written and DEFERS (option B)."""
+
+
+class GateFailed(Exception):
+    """The read gate's verdict: the method does not reproduce its own bytes."""
+
+
+# --------------------------------------------------------------------------
+# the input: 09 §9.3 `step_of.method.input`, byte for byte
+
+@dataclass(frozen=True)
+class Prepared:
+    """A figure as the engine receives it."""
+    encoded: bytes          # the pixels encoded as `input.format`
+    input_sha256: str       # SHA-256 over the RGB8 pixels, rows top to bottom
+    size: tuple[int, int]   # (width, height) after the rule
+
+
+def scaled(width: int, height: int, max_side: int) -> tuple[int, int]:
+    """The size 09 §9.3's rule gives: the longer side L to `max_side` when it
+    exceeds it, the other S to max(1, round(S × max_side / L)), ROUND HALF TO
+    EVEN computed exactly (a Fraction, never a float); never enlarged."""
+    if width < 1 or height < 1 or max_side < 1:
+        raise ValueError(f"a figure and max_side are positive, got {width}×{height}, {max_side}")
+    long_ = max(width, height)
+    if long_ <= max_side:
+        return width, height
+    short = min(width, height)
+    other = max(1, round(Fraction(short * max_side, long_)))   # Fraction rounds half to even
+    return (max_side, other) if width >= height else (other, max_side)
+
+
+def prepare(figure: bytes, *, max_side: int, format: str = "png") -> Prepared:
+    """The figure decoded, its EXIF orientation applied, an alpha channel
+    composited over white, converted to 8-bit RGB with NO colour profile
+    applied, scaled by `scaled` with Pillow's LANCZOS, encoded as `format`."""
+    from PIL import Image, ImageOps
+    if format != "png":
+        raise ValueError(f"input.format is 'png' (09 §9.3), got {format!r}")
+    with Image.open(io.BytesIO(figure)) as im:
+        im.load()
+        im = ImageOps.exif_transpose(im)
+        if im.mode in ("RGBA", "LA", "PA") or (im.mode == "P" and "transparency" in im.info):
+            rgba = im.convert("RGBA")
+            white = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
+            im = Image.alpha_composite(white, rgba)
+        rgb = im.convert("RGB")
+    size = scaled(rgb.width, rgb.height, max_side)
+    if size != rgb.size:
+        rgb = rgb.resize(size, Image.Resampling.LANCZOS)
+    pixels = rgb.tobytes()
+    assert len(pixels) == size[0] * size[1] * 3
+    out = io.BytesIO()
+    rgb.save(out, format="PNG", optimize=False)      # no text chunks, no profile
+    return Prepared(encoded=out.getvalue(), input_sha256=hashlib.sha256(pixels).hexdigest(),
+                    size=size)
+
+
+# --------------------------------------------------------------------------
+# one reading
+
+@dataclass(frozen=True)
+class Reading:
+    """What the method answered for one figure: its text byte-exact, and
+    `unread` "refused" or "empty" where it gave none (a RESULT: under greedy
+    decoding it comes back the same, 09 §9.5)."""
+    text: str
+    unread: str | None
+
+    @property
+    def output_sha256(self) -> str:
+        return hashlib.sha256(self.text.encode("utf-8")).hexdigest()
+
+
+def reading_of(answer: dict[str, Any]) -> Reading:
+    """An OpenAI chat-completions answer read as a Reading. A refusal is what
+    the API says is one (`message.refusal`), never guessed from the words."""
+    try:
+        msg = answer["choices"][0]["message"]
+    except (KeyError, IndexError, TypeError) as e:
+        raise DescribeError(f"the describer's answer has no message: {str(answer)[:200]}") from e
+    refusal = msg.get("refusal")
+    if isinstance(refusal, str) and refusal:
+        return Reading(text="", unread="refused")
+    text = msg.get("content")
+    if not isinstance(text, str):
+        text = ""
+    if not text.strip():
+        return Reading(text="", unread="empty")
+    return Reading(text=text, unread=None)
+
+
+@dataclass
+class Describer:
+    """The node's describer, asked through its OpenAI-compatible endpoint
+    (`server` is the model server's base URL, `model` the describer's name
+    there). `method` is the Codex's `step_of.method`."""
+    server: str
+    model: str
+    method: dict[str, Any]
+    post: Callable[..., Any] | None = None       # injected in tests; app.httpc.post otherwise
+
+    def body(self, prepared: Prepared) -> dict[str, Any]:
+        d = self.method["decoding"]
+        image = "data:image/png;base64," + base64.b64encode(prepared.encoded).decode("ascii")
+        return {"model": self.model, "stream": False,
+                "temperature": 0, "top_k": 1, "seed": int(d["seed"]),
+                "max_tokens": int(d["max_tokens"]), "cache_prompt": False,
+                "messages": [{"role": "user", "content": [
+                    {"type": "text", "text": self.method["prompt"]["text"]},
+                    {"type": "image_url", "image_url": {"url": image}}]}]}
+
+    def read(self, prepared: Prepared) -> Reading:
+        post = self.post
+        if post is None:
+            from app import httpc
+            post = httpc.post
+        try:
+            r = post(f"{self.server.rstrip('/')}/v1/chat/completions", json=self.body(prepared),
+                     timeout=CALL_TIMEOUT_S)
+        except Exception as e:                           # noqa: BLE001 — unreachable: a deferral
+            raise DescribeError(f"the describer could not be asked: {type(e).__name__}: {e}") from e
+        if r.status_code != 200:
+            raise DescribeError(f"the describer answered HTTP {r.status_code}: {r.text[:200]}")
+        return reading_of(r.json())
+
+
+# --------------------------------------------------------------------------
+# the read gate (03 §3.2 `read-gate`)
+
+@dataclass
+class GateVerdict:
+    """What the read gate measured. `passed` only if EVERY reading gave back
+    the first reading's bytes for its figure."""
+    passed: bool
+    readings: int
+    figures: int
+    slots: int
+    mismatches: list[dict[str, Any]] = field(default_factory=list)
+    texts: dict[str, str] = field(default_factory=dict)   # figure sha256 → output sha256
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"passed": self.passed, "readings": self.readings, "figures": self.figures,
+                "slots": self.slots, "mismatches": self.mismatches, "outputs": self.texts}
+
+
+def read_gate(figures: Sequence[tuple[str, Prepared]], read: Callable[[Prepared], Reading],
+              reload: Callable[[], None], *, slots: int = 1,
+              loads: int = FRESH_LOADS) -> GateVerdict:
+    """The read set's figures `(figure sha256, prepared)` read one at a time,
+    again in reverse order, over `loads` fresh loads (`reload` before each),
+    and then all at once over `slots` concurrent requests where the producer
+    runs more than one. Every reading must equal the first reading of its
+    figure, byte for byte."""
+    if not figures:
+        raise ValueError("the read gate reads its set's figures; none were given")
+    first: dict[str, str] = {}
+    mismatches: list[dict[str, Any]] = []
+    count = 0
+
+    def note(sha: str, r: Reading, how: str) -> None:
+        nonlocal count
+        count += 1
+        out = f"{r.unread or ''}:{r.output_sha256}"
+        if sha not in first:
+            first[sha] = out
+        elif first[sha] != out:
+            mismatches.append({"figure": sha, "how": how, "first": first[sha], "again": out})
+
+    for load in range(loads):
+        reload()
+        for sha, p in figures:
+            note(sha, read(p), f"load {load + 1}, in order")
+        for sha, p in reversed(figures):
+            note(sha, read(p), f"load {load + 1}, reversed")
+    if slots > 1:
+        with ThreadPoolExecutor(max_workers=slots) as pool:
+            for (sha, _), r in zip(figures, pool.map(lambda fp: read(fp[1]), figures)):
+                note(sha, r, f"{slots} slots at once")
+    return GateVerdict(passed=not mismatches, readings=count, figures=len(figures), slots=slots,
+                       mismatches=mismatches, texts=dict(first))
+
+
+# --------------------------------------------------------------------------
+# the read run's unit
+
+@dataclass(frozen=True)
+class Figure:
+    """One figure of a source record, as the read run is given it."""
+    source_uid: str
+    content_hash: str       # the source record's, in the snapshot read
+    snapshot: str           # the source snapshot read (step_of.snapshot)
+    figure_sha256: str      # as the source record's figure names it
+    load: Callable[[], bytes]
+    #: make her plate, a thumbnail of the figure: where her source holds no
+    #: small image of it (the operator, 2026-11-29: "Add the thumbnail images
+    #: to met-described"; the source's own first, RULE 1)
+    thumbnail: bool = False
+    #: the record fields the method's prompt reads, `(name, value)` pairs:
+    #: part of what a reading is a function of, so of the carry key
+    #: (Architecture, 2026-11-29). EMPTY today: the prompt quotes no field
+    fields: tuple = ()
+
+
+def carry_key(fig: "Figure", method: dict[str, Any]) -> str:
+    """EVERYTHING A READ TAKES, hashed (Architecture, 2026-11-29): the figure's
+    bytes (by its sha256), the whole method (weights, engine, prompt,
+    decoding, input and thumbnail rules) and exactly the record fields the
+    prompt reads. A reading is carried only under the same key."""
+    from .codex import canonical_json
+    return hashlib.sha256(canonical_json([
+        fig.figure_sha256,
+        hashlib.sha256(canonical_json(method)).hexdigest(),
+        hashlib.sha256(canonical_json(sorted([list(kv) for kv in fig.fields]))).hexdigest(),
+    ])).hexdigest()
+
+
+def figure_origin_hash(data: bytes) -> str:
+    """09 §9.5's `origin_hash` of a step-sister's record: the figure's BLAKE2b-128."""
+    return step_source.origin_hash(data)
+
+
+def _write(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp")
+    with open(tmp, "wb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+def reading_file(fig: Figure, data: bytes, prepared: Prepared, r: Reading,
+                 thumb: Prepared | None = None, method: dict[str, Any] | None = None) -> bytes:
+    """A reading file's bytes (app/plugins/step/source.py): canonical, so an
+    unchanged reading re-written is the same bytes. `thumb`: her plate, its
+    PNG named by sha256 (the plate's id, 09 §9.5) and its PIXELS' sha256 in
+    `consistency`, as `input_sha256` is (a peer reproduces the pixels)."""
+    body = {"source": {"uid": fig.source_uid, "content_hash": fig.content_hash,
+                       "snapshot": fig.snapshot},
+            "figure_sha256": fig.figure_sha256, "figure_origin_hash": figure_origin_hash(data),
+            "text": r.text,
+            "consistency": {"input_sha256": prepared.input_sha256, "output_sha256": r.output_sha256,
+                            "thumbnail_sha256": thumb.input_sha256 if thumb else None},
+            "thumbnail": ({"sha256": hashlib.sha256(thumb.encoded).hexdigest(),
+                           "bytes": len(thumb.encoded)} if thumb else None),
+            "unread": r.unread,
+            "carry_key": carry_key(fig, method) if method is not None else None}
+    return json.dumps(body, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def held(corpus_root: Path, fig: Figure, method: dict[str, Any] | None = None) -> bool:
+    """A reading already written for this figure of this record CONTENT,
+    under the same carry key where `method` is given (`content_hash` covers
+    the title and text, not a field in `extra` the prompt may read): not
+    read again (RULE 1, invariant 2)."""
+    p = Path(corpus_root) / step_source.reading_path(step_source.native_id(fig.source_uid,
+                                                                           fig.figure_sha256))
+    try:
+        r = json.loads(p.read_bytes())
+    except (OSError, ValueError):
+        return False
+    return (r.get("figure_sha256") == fig.figure_sha256
+            and (r.get("source") or {}).get("content_hash") == fig.content_hash
+            and bool(r.get("thumbnail")) == fig.thumbnail
+            and (method is None or r.get("carry_key") == carry_key(fig, method)))
+
+
+def carry(corpus_root: Path, fig: Figure, method: dict[str, Any]) -> bool:
+    """THE READING CARRIED (RULE 1; the cascade, stage (d)): a reading of the
+    SAME figure bytes (its native id is a function of the record's uid and the
+    figure's sha256) whose record's metadata moved since — another
+    `content_hash`, another source snapshot. Its text, input and plate are a
+    function of the figure and the method alone, so they are provably the
+    same: only `source` is rewritten, and the model is not asked. False where
+    there is nothing to carry: no reading, one made with or without a plate
+    where this figure now wants the other, or one under another CARRY KEY
+    (`carry_key`: another method, or another value of a field the prompt
+    reads — then the figure is read again, Architecture, 2026-11-29)."""
+    p = Path(corpus_root) / step_source.reading_path(step_source.native_id(fig.source_uid,
+                                                                           fig.figure_sha256))
+    try:
+        r = json.loads(p.read_bytes())
+    except (OSError, ValueError):
+        return False
+    if (r.get("figure_sha256") != fig.figure_sha256 or bool(r.get("thumbnail")) != fig.thumbnail
+            or r.get("carry_key") != carry_key(fig, method)):
+        return False
+    src = {"uid": fig.source_uid, "content_hash": fig.content_hash, "snapshot": fig.snapshot}
+    if r.get("source") == src:
+        return True
+    r["source"] = src
+    _write(p, json.dumps(r, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    return True
+
+
+@dataclass
+class BatchResult:
+    written: int = 0
+    carried: int = 0
+    deferred: int = 0
+    why: str | None = None
+    #: figures the source does not hold yet: skipped, read by a later pass
+    waiting: int = 0
+    #: figures whose held bytes are not their sha256 (or do not decode): a
+    #: FAULT recorded as that figure's error, kept out of later batches
+    errors: int = 0
+
+
+def figure_key(fig: "Figure") -> str:
+    """A figure's key in the errors file: its record's origin (09 §9.5)."""
+    return step_source.origin(fig.source_uid, fig.figure_sha256)
+
+
+def read_errors(path: Path | None) -> dict[str, dict[str, Any]]:
+    """The figures recorded as faults (`record_error`), by `figure_key`."""
+    if path is None:
+        return {}
+    try:
+        got = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+def record_errors(path: Path | None, new: dict[str, dict[str, Any]]) -> None:
+    if path is None or not new:
+        return
+    held_ = read_errors(path) | new
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(f".{p.name}.tmp")
+    tmp.write_text(json.dumps(held_, sort_keys=True, indent=1), encoding="utf-8")
+    os.replace(tmp, p)
+
+
+def _load_matches(load: Any, method: dict[str, Any]) -> str | None:
+    """None where the load in force is the Codex's method's (its weights and
+    engine); else what differs, in words."""
+    if load.weights != method["model"]["weights"]:
+        return f"the load in force has weights {load.weights}, not the Codex's"
+    if load.engine != method["engine"]:
+        return "the load in force runs another engine than the Codex's"
+    return None
+
+
+def read_batch(corpus_root: Path, figures: Iterable[Figure], describer: Describer, *,
+               pin: str, config_digest: Callable[[], str],
+               load_of: Callable[[], Any], errors_path: Path | None = None,
+               now: Callable[[], str] | None = None) -> BatchResult:
+    """Read one batch of figures and write their readings — only if, BEFORE
+    the batch and AFTER it, the describer's model file hashes to `pin`
+    (option B) AND the load in force (`load_of`: VeGa's `/vega/loads`, a
+    StatedRun) is the same run both times, with the Codex's weights and engine
+    (Architecture, 2026-11-29: the engine can change behind an unchanged
+    YAML). A moved file or load, or an unreachable describer or VeGa, DEFERS
+    the WHOLE batch: nothing of it is written, nothing errors.
+
+    ONE FIGURE NEVER STALLS THE OTHERS (Architecture, 2026-11-29): a figure
+    the source does not hold yet is skipped and counted `waiting`; one whose
+    held bytes are not its sha256, or do not decode, is a FAULT, recorded in
+    `errors_path` by `figure_key` (`hold collection show` names it) and kept
+    out of every later batch until a human clears it — the rest are read."""
+    out = BatchResult()
+    todo = [f for f in figures]
+    faulted = read_errors(errors_path)
+    todo = [f for f in todo if figure_key(f) not in faulted]
+    pending = [f for f in todo
+               if not held(corpus_root, f, describer.method)
+               and not carry(corpus_root, f, describer.method)]
+    out.carried = len(todo) - len(pending)
+    if not pending:
+        return out
+    want = pin.removeprefix("sha256:")
+    try:
+        before = config_digest().removeprefix("sha256:")
+    except Exception as e:                               # noqa: BLE001 — the file unreadable: defer
+        return BatchResult(carried=out.carried, deferred=len(pending),
+                           why=f"the describer's model file could not be read: {e}")
+    if before != want:
+        return BatchResult(carried=out.carried, deferred=len(pending),
+                           why=f"the describer's model file is sha256:{before}, not the pin {pin}")
+    try:
+        load_before = load_of()
+    except Exception as e:                               # noqa: BLE001 — VeGa away: defer
+        return BatchResult(carried=out.carried, deferred=len(pending),
+                           why=f"the describer's load in force could not be read: {e}")
+    differs = _load_matches(load_before, describer.method)
+    if differs:
+        return BatchResult(carried=out.carried, deferred=len(pending), why=differs)
+    m = describer.method
+    staged: list[tuple[Path, bytes]] = []
+    new_errors: dict[str, dict[str, Any]] = {}
+    stamp = now or (lambda: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+    try:
+        for f in pending:
+            try:
+                data = f.load()
+            except Exception:                            # noqa: BLE001 — not held yet: waiting
+                out.waiting += 1
+                continue
+            got = hashlib.sha256(data).hexdigest()
+            fault = None
+            if got != f.figure_sha256:
+                fault = f"the held figure's bytes are sha256:{got}, not the sha256 its record names"
+            else:
+                try:
+                    p = prepare(data, max_side=int(m["input"]["max_side"]), format=m["input"]["format"])
+                except Exception as e:                   # noqa: BLE001 — undecodable bytes: a fault
+                    fault = f"the figure does not decode: {type(e).__name__}: {e}"
+            if fault:
+                new_errors[figure_key(f)] = {"source": f.source_uid, "figure_sha256": f.figure_sha256,
+                                             "snapshot": f.snapshot, "error": fault, "at": stamp()}
+                continue
+            # ONE read of the figure for both (Architecture, 2026-11-29): the
+            # describer's input and her plate, by the same resize rule
+            thumb = None
+            if f.thumbnail:
+                t = m["thumbnail"]
+                thumb = prepare(data, max_side=int(t["max_side"]), format=t["format"])
+            r = describer.read(p)
+            n = step_source.native_id(f.source_uid, f.figure_sha256)
+            staged.append((Path(corpus_root) / step_source.reading_path(n),
+                           reading_file(f, data, p, r, thumb, m),
+                           Path(corpus_root) / step_source.thumbnail_path(n) if thumb else None,
+                           thumb.encoded if thumb else None))
+        after = config_digest().removeprefix("sha256:")
+        load_after = load_of()
+    except Exception as e:                               # noqa: BLE001 — a deferral, whatever failed
+        record_errors(errors_path, new_errors)           # a fault is a fact about bytes: kept
+        return BatchResult(carried=out.carried, deferred=len(pending) - out.waiting - len(new_errors),
+                           why=str(e), waiting=out.waiting, errors=len(new_errors))
+    record_errors(errors_path, new_errors)
+    out.errors = len(new_errors)
+    deferred_here = len(staged)
+    if after != want:
+        return BatchResult(carried=out.carried, deferred=deferred_here, waiting=out.waiting,
+                           errors=out.errors,
+                           why=f"the describer's model file moved during the batch "
+                               f"(sha256:{after}, the pin {pin})")
+    if load_after.run_id != load_before.run_id:
+        return BatchResult(carried=out.carried, deferred=deferred_here, waiting=out.waiting,
+                           errors=out.errors,
+                           why=f"the describer was reloaded during the batch "
+                               f"({load_before.run_id[:23]}… then {load_after.run_id[:23]}…)")
+    # her plate first, the reading last: the reading is the record's mark,
+    # so a record is written whole or not at all (invariant 2)
+    for path, data, thumb_path, thumb_bytes in staged:
+        if thumb_path is not None:
+            _write(thumb_path, thumb_bytes)
+        _write(path, data)
+    out.written = len(staged)
+    return out
+
+
+def served_yaml(answer: dict[str, Any]) -> bytes:
+    """The model file's bytes from LocalAI's `GET /api/models/edit/<model>`
+    answer, `{"name", "config": "<the YAML text>"}`. Measured on the node
+    (München, 2026-11-29): `config` UTF-8-encoded is the file byte for byte
+    (the describer's 826 bytes, sha256 56e0d6c1…; Nemotron's too). It is a UI
+    endpoint, not a documented API, so an answer without `config` RAISES
+    rather than hashing something else."""
+    config = answer.get("config") if isinstance(answer, dict) else None
+    if not isinstance(config, str):
+        raise DescribeError("the model server's /api/models/edit answer carries no `config` text: "
+                            "its behaviour changed, and the describer's file cannot be pinned")
+    return config.encode("utf-8")
+
+
+def served_digest(server: str, model: str, *, get: Callable[..., Any] | None = None
+                  ) -> Callable[[], str]:
+    """`config_digest` over the describer's model file AS THE NODE SERVES IT
+    (09 §9.3 `step_of.method.config`): LocalAI's `/api/models/edit/<model>`."""
+    def digest() -> str:
+        g = get
+        if g is None:
+            from app import httpc
+            g = httpc.get
+        try:
+            r = g(f"{server.rstrip('/')}/api/models/edit/{model}", timeout=30.0)
+        except Exception as e:                           # noqa: BLE001 — unreachable: a deferral
+            raise DescribeError(f"the model server could not be asked: {type(e).__name__}: {e}") from e
+        if r.status_code != 200:
+            raise DescribeError(f"the model server answered HTTP {r.status_code} for {model}'s file")
+        return "sha256:" + hashlib.sha256(served_yaml(r.json())).hexdigest()
+    return digest
+
+
+def file_digest(path: Path) -> Callable[[], str]:
+    """`config_digest` over a file the worker can read: its bytes' sha256."""
+    def digest() -> str:
+        return "sha256:" + hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    return digest

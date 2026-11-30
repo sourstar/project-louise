@@ -445,7 +445,7 @@ def declarations(root, *, methods: Mapping[str, str | None] | None = None,
 
     from . import carry
     from . import collection as col
-    from .codex import is_annotations, targets_of
+    from .codex import is_annotations, is_step, targets_of
     root = Path(root)
     proposed = methods is not None or sources is not None
     stamps = None if proposed else _stamps(root)
@@ -477,17 +477,22 @@ def declarations(root, *, methods: Mapping[str, str | None] | None = None,
             by_plugin.setdefault(plugin, []).append(n)
     targets: dict[str, frozenset[str]] = {}
     out: dict[str, dict[str, str]] = {}
-    annotations = [n for n, c in held.items() if is_annotations(c)] + \
+    annotations = [n for n, c in held.items() if is_annotations(c) or is_step(c)] + \
         [n for n in (sources or {}) if n not in held]
     for a in annotations:
+        # a STEP-SISTER declares her source by `step_of` (stage (d); 02 §2.7):
+        # one edge, the same graph, so Kahn's order and the cycle refusal
+        # cover her as they cover an annotations collection
+        step_src = (held[a].step_of["collection_id"] if a in held and is_step(held[a]) else None)
         ids = frozenset(sources[a]) if sources is not None and a in sources else \
+            frozenset([step_src]) if step_src else \
             frozenset(t.collection_id for t in targets_of(held[a]))
         targets[a] = ids
         srcs: dict[str, str] = {}
         for cid in sorted(ids):
             for s in holders.get(cid, ()):
                 if s != a:
-                    srcs[s] = "annotates"
+                    srcs[s] = "step_of" if step_src else "annotates"
         m = files.get(a)
         if m:
             from . import annotation_methods as am
