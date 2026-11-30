@@ -326,3 +326,18 @@ source gives.
 - The unit's signature became the SUM of its files' mtimes: the latest
   alone missed an older image touched beside a newer one (found by the
   origin-coverage test when the small files joined).
+
+## 18. The object page: kept as a link (operator, 2026-11-29)
+
+"Keep the link since it's part of the metadata, the peer can use it as a
+result." `objectURL` is kept whole in every record, as every key is, and the
+Ask display (stage (e)) shows it as a link to the Met's page beside the
+low-resolution preview and the full-resolution download. The page's content
+is not fetched. The operator had placed it in the grow profile ("The link
+content falls into the grow profile option, maybe per cathegory if is there
+any"), but the Met's website keeps automated clients out with a JavaScript
+checkpoint (Vercel, HTTP 429 to every request, from a cloud session and from
+the node alike, 2026-11-29), and its machine channels are the collection API
+and the Open Access data, both taken whole. So that grow option is not built
+and nothing asks the Met for its pages: it waits for the checkpoint to let a
+client through, or for the operator to say otherwise.
