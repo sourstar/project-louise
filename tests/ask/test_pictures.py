@@ -36,7 +36,11 @@ def test_a_met_hit_previews_the_mets_small_image_and_downloads_the_full_ones():
     assert all(_q(d["url"]) == {"collection": "met", "uid": "met:9", "hash": d["hash"], "download": "1"}
                for d in p["downloads"])
     assert p["link"] == "https://www.metmuseum.org/art/collection/search/9"
-    assert pc.of_record("met", MET, _met(small=False))["preview"] is None
+    # the Met gives no small image: a VIEW of the first full image, rendered
+    # by the node for display only (the operator, 2026-11-30)
+    v = pc.of_record("met", MET, _met(small=False))["preview"]
+    assert v["by"] == "view" and v["hash"] == FULL and _q(v["url"]).get("view") == "1"
+    assert "download" not in _q(v["url"])
 
 
 def _her(fig=EXTRA, plate=True, content_hash="c" * 32):
@@ -45,13 +49,12 @@ def _her(fig=EXTRA, plate=True, content_hash="c" * 32):
             "figures": [{"hash": THUMB, "seq": 0, "bytes": 3, "media_type": "image/png"}] if plate else []}
 
 
-def test_her_hit_shows_the_source_record_with_her_thumbnail_where_the_met_gives_no_small_one():
+def test_her_hit_shows_the_sources_preview_never_hers():
     d = pc.of_step("met-described", "Qwen3.6-35B-A3B", _her(), "met", MET, _met())
     assert d["by"] == "Qwen3.6-35B-A3B" and d["title"] == "Wheat Field" and not d["stale"]
-    assert d["pictures"]["preview"]["hash"] == THUMB and d["pictures"]["preview"]["by"] == "Qwen3.6-35B-A3B"
-    assert _q(d["pictures"]["preview"]["url"])["collection"] == "met-described"
-    own = pc.of_step("met-described", "Q", _her(fig=FULL, plate=False), "met", MET, _met())
-    assert own["pictures"]["preview"]["hash"] == SMALL, "the Met's own small image first"
+    assert d["pictures"]["preview"]["hash"] == SMALL and d["pictures"]["preview"]["by"] == "source"
+    viewed = pc.of_step("met-described", "Q", _her(plate=False), "met", MET, _met(small=False))
+    assert viewed["pictures"]["preview"]["by"] == "view" and _q(viewed["pictures"]["preview"]["url"])["collection"] == "met"
 
 
 def test_a_source_not_held_or_hidden_shows_none_of_its_fields_and_a_moved_one_is_stale():
@@ -96,7 +99,7 @@ def test_the_ask_page_draws_the_preview_the_downloads_the_link_and_her_label():
     html = web.TEMPLATES.env.get_template("_ask_results.html").render(
         result={"hits": hits, "catalog": [], "facts": [], "timings": {}})
     assert "described by Qwen3.6-35B-A3B" in html and "Wheat Field" in html and "stale" in html
-    assert "found by both" in html and "thumbnail by Qwen3.6-35B-A3B" in html
+    assert "found by both" in html
     assert "full resolution 1 ↓" in html and "download=1" in html
     assert 'href="https://www.metmuseum.org/art/collection/search/9"' in html and "at the Met" in html
     assert pc.NOT_HERE in html

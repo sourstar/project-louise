@@ -1,6 +1,6 @@
 # wiki-gutenberg — the amendments A-K1..K4, worked out
 
-*Named `gutenberg-graph` until 2026-11-03; the operator renamed it `wiki-gutenberg`. The name is prose only: it enters no hash, no `collection_id` (codex.py: the local name and the title sit outside it).*
+*Named `gutenberg-data` since 2026-11-30 (the operator: "Actually call the annotation gutenberg-data"); `wiki-gutenberg` from 2026-11-03, `gutenberg-graph` before. The name is prose only: it enters no hash, no `collection_id` (codex.py: the local name and the title sit outside it), and the collection is not created yet, so it is made as `gutenberg-data`.*
 
 *2026-10-19 night, the architecture session, unattended. D5 (operator: "Go
 ahead with the decisions as you recommended, D1 to D5") made wiki-gutenberg
@@ -373,3 +373,75 @@ tokens/s.
 **What is known before the run** (classical-translation.md, on this card): a 3 B-active
 mixture of experts ran ~4× faster than a dense 27B, at 87 against 23 tokens/s,
 for a chrF 2 points lower on Latin.
+
+## The summary models by language (operator, 2026-11-30)
+
+"Qwen3.6-35B-A3B for english always, Qwen3.8-27B for non english, or MADLAD to translate non english to
+English then Qwen3.6-35B-A3B. to decide I want you to use it on an italian text of the 1500 and you show
+me the results. No further benchmarking." Then: "Qwen3.6-35B-A3B also for chinese always".
+
+| source language | summarised by | state |
+|---|---|---|
+| English | Qwen3.6-35B-A3B | decided |
+| Chinese | Qwen3.6-35B-A3B | decided |
+| any other | see "Applied" below | decided 2026-11-30 |
+
+**The test that replaced the single Italian text** (operator, in München, 2026-11-30: "I want to find
+the best speed/quality combinations … For the other languages available in Gutenberg find a book of 1500
+or so of which there is an english translation, do the same combination of translations and judge them
+against the available english translation. If there is no english translation available, make a
+translation yourself and judge the result agains it. Do not bother processing languages for which there is
+only a handful of books"). München ran 15 period passages, one per language with at least ~80 books,
+through four pipelines, each judged for meaning against the English reference (data on the node,
+`/root/measure/sumtest/`). Meaning totals out of 75, with seconds per summary:
+
+| pipeline | meaning /75 | ~s |
+|---|---|---|
+| Qwen3.6-35B-A3B, from the original | 65 | 5 |
+| MADLAD to English, then Qwen3.6-35B-A3B | 53 | 11 (MADLAD's inventions pass through) |
+| Qwen3.8-27B, from the original | 70 | 15 |
+| Gemma 4 31B, from the original (thinking off) | 66 | 12 |
+
+**The rule** (operator, verbatim): "Qwen 35B for every language it is not worse of the other models,
+otherwise qwen 27B same rule, otherwise the best model but the qwen models already cover all cases,
+correct?" (München confirmed it). **Applied:**
+
+| summarised by | languages |
+|---|---|
+| Qwen3.6-35B-A3B (`louise-chat-qwen3.6-35b-a3b`) | en, zh, it, es, pt, grc, el, nl, fi, eo |
+| Qwen3.8-27B (`louise-chat-qwen3.8-27b`, the large-chat group) | fr, la, de, hu, ca, sv, da |
+| the default, Qwen3.6-35B-A3B | every language under the threshold (fewer than ~80 books: tl, pl, …) |
+
+Gemma covers no language, and MADLAD is not used before summaries. Each language rests on ONE passage:
+a language whose summaries read badly in use is a reason to look again, not a measured fact. Gemma
+(`louise-chat-gemma-4-31b-qat`) is installed on the node and unused; removing it is the operator's call.
+These are gutenberg-data's community summaries (the section below): the model a community's summary is
+asked of follows the language of the chunks its facts were read from: the language of most of them, the
+default model on a tie (Architecture's reading, to be fixed in the method when it is built; a community
+mixing languages is the case the operator's rule did not name).
+
+This replaces the "A against B" bench above for the choice; `tools/measure/summary_eval.py` decides
+nothing now.
+
+## What a summary is: facts, not books (operator, 2026-11-30)
+
+"The summary applies to facts identified by entities and relationships, not to chapters or entire books.
+The tamplate to follow is wikidata." So a summary is a `community` claim's `summary` (A-K1): the facts of a
+group of entities, each entity a Wikidata item (`wikidata:Q…`), each fact a `relation` claim whose
+property is a Wikidata property (`wikidata:P…`), each read from a chunk the claim names. No new claim
+type: the format of A-K1/A-K2, Codex version 9, as built.
+
+The order of the work, for English and Chinese books first (the selection of 2026-11-08: non-fiction
+and memoirs; modern English, an older stage excluded), all by Qwen3.6-35B-A3B:
+1. `mention`: each chunk's entities, linked to Wikidata items through the node's wikidata collection.
+2. `relation`: the statements a chunk makes between them, as (item, property, item).
+3. `community`: the entity graph's communities, by Leiden (Traag et al. 2019; `igraph`'s
+   `community_leiden`, a fixed seed, so the same graph gives the same communities).
+4. Each community's `summary` of its facts.
+A run is a model pass over the collection on the large chat model: the read stage's design
+(step-read-stage.md R1–R6), one stage with two producers. Its cost is measured on ten books before the
+whole run.
+
+`app/summarize.py`'s book summaries are not these. They are cached in the target collection's own
+manifest (`summaries`), which "never written into the collection it was made from" (CLAUDE.md, #1071)
+no longer allows: their fate is the operator's.

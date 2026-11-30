@@ -1390,10 +1390,8 @@ def _validate_step(codex: Codex) -> None:
                          '<32 hex digits>}: her origin is her method')
     if codex.origin.unit != "figure" or codex.origin.cutoff_rule != "record-date":
         raise CodexError('a step-sister\'s origin is unit "figure", cutoff_rule "record-date"')
-    if codex.record_line != 2:
-        raise CodexError("a step-sister's record_line is 2: a record carries its figure's "
-                         "thumbnail as its plate where her source holds no small one (09 §9.5, "
-                         "amended 2026-11-29: the operator's \"Add the thumbnail images\")")
+    if codex.record_line != 1:
+        raise CodexError("a step-sister's record_line is 1: her records carry text, no plates")
     if codex.modality != "text":
         raise CodexError('a step-sister\'s modality is "text"')
     if codex.space is None or codex.work is None:
@@ -1418,8 +1416,7 @@ def _validate_step(codex: Codex) -> None:
     m = so["method"]
     if not isinstance(m, dict):
         raise CodexError("step_of.method is an object")
-    _only(m, ("kind", "mode", "model", "engine", "prompt", "decoding", "input", "thumbnail", "set",
-              "config"),
+    _only(m, ("kind", "mode", "model", "engine", "prompt", "decoding", "input", "set", "config"),
           "step_of.method")
     if m["kind"] != "model":
         raise CodexError(f'step_of.method.kind is "model"; got {m["kind"]!r}')
@@ -1463,21 +1460,17 @@ def _validate_step(codex: Codex) -> None:
     for k, low in (("seed", 0), ("max_tokens", 1)):
         if not isinstance(de[k], int) or isinstance(de[k], bool) or de[k] < low:
             raise CodexError(f"step_of.method.decoding.{k} is an integer >= {low}; got {de[k]!r}")
-    # `input` (what the describer reads) and `thumbnail` (her plate, where her
-    # source holds no small image; the operator, 2026-11-29: "Add the
-    # thumbnail images to met-described"): ONE resize rule, each its own side
-    for key in ("input", "thumbnail"):
-        ip = m[key]
-        if not isinstance(ip, dict):
-            raise CodexError(f"step_of.method.{key} is {{max_side, format, resizer}}")
-        _only(ip, ("max_side", "format", "resizer"), f"step_of.method.{key}")
-        if not isinstance(ip["max_side"], int) or isinstance(ip["max_side"], bool) or ip["max_side"] < 1:
-            raise CodexError(f"step_of.method.{key}.max_side is a positive integer (pixels)")
-        if ip["format"] != "png":
-            raise CodexError(f"step_of.method.{key}.format is \"png\" (09 §9.3); got {ip['format']!r}")
-        if not isinstance(ip["resizer"], str) or not _RESIZER_RE.match(ip["resizer"]):
-            raise CodexError(f"step_of.method.{key}.resizer is \"pillow-<version>/lanczos\" "
-                             f"(09 §9.3); got {ip['resizer']!r}")
+    ip = m["input"]
+    if not isinstance(ip, dict):
+        raise CodexError("step_of.method.input is {max_side, format, resizer}")
+    _only(ip, ("max_side", "format", "resizer"), "step_of.method.input")
+    if not isinstance(ip["max_side"], int) or isinstance(ip["max_side"], bool) or ip["max_side"] < 1:
+        raise CodexError("step_of.method.input.max_side is a positive integer (pixels)")
+    if ip["format"] != "png":
+        raise CodexError(f"step_of.method.input.format is \"png\" (09 §9.3); got {ip['format']!r}")
+    if not isinstance(ip["resizer"], str) or not _RESIZER_RE.match(ip["resizer"]):
+        raise CodexError(f"step_of.method.input.resizer is \"pillow-<version>/lanczos\" (09 §9.3); "
+                         f"got {ip['resizer']!r}")
     if not isinstance(m["set"], str) or not _DIGEST_RE.match(m["set"]):
         raise CodexError("step_of.method.set is the read set's id, sha256:<64 hex>")
     # option B (operator, 2026-11-29: "Louise knows what's the fucking model"):

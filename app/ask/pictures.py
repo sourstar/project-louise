@@ -39,10 +39,12 @@ FIGURE_ROUTE = "/api/ask/figure"
 NOT_HERE = "source not available here"
 
 
-def figure_url(collection: str, uid: str, hash_: str, *, download: bool = False) -> str:
+def figure_url(collection: str, uid: str, hash_: str, *, download: bool = False, view: bool = False) -> str:
     q = {"collection": collection, "uid": uid, "hash": hash_}
     if download:
         q["download"] = "1"
+    if view:
+        q["view"] = "1"
     return f"{FIGURE_ROUTE}?{urlencode(q)}"
 
 
@@ -53,6 +55,8 @@ def _entry(collection: str, uid: str, f: dict[str, Any], *, download: bool) -> d
 
 def of_record(collection: str, plugin: Any, record: dict[str, Any]) -> dict[str, Any] | None:
     """`pictures` of one source record: its own small image as the preview,
+    else a VIEW of its first full image (`by: "view"`, rendered by this node
+    for display only, never held or published: the operator, 2026-11-30),
     its full images as downloads, its `objectURL` as the link."""
     figs = [f for f in (record.get("figures") or []) if f.get("carried", True)]
     extra = record.get("extra") or {}
@@ -62,27 +66,32 @@ def of_record(collection: str, plugin: Any, record: dict[str, Any]) -> dict[str,
     if not figs and not link:
         return None
     uid = record["uid"]
-    preview = next((f for f in figs if f.get("seq") in small), None)
-    return {"preview": _entry(collection, uid, preview, download=False) | {"by": "source"}
-            if preview else None,
+    from app.ask.preview import VIEW_OF
+    own = next((f for f in figs if f.get("seq") in small), None)
+    full = [f for f in figs if f.get("seq") not in small]
+    if own is not None:
+        preview = _entry(collection, uid, own, download=False) | {"by": "source"}
+    else:
+        first = next((f for f in full if f.get("media_type") in VIEW_OF), None)
+        preview = ({"hash": first["hash"], "media_type": "image/png", "bytes": None,
+                    "url": figure_url(collection, uid, first["hash"], view=True), "by": "view"}
+                   if first is not None else None)
+    return {"preview": preview,
             "downloads": [_entry(collection, uid, f, download=True) for f in figs if f.get("seq") not in small],
             "link": link}
 
 
 def of_step(name: str, label: str, her: dict[str, Any], source_name: str | None,
             source_plugin: Any, source: dict[str, Any] | None) -> dict[str, Any]:
-    """`described` on one of her hits: the source record she read, its
-    pictures, and HER thumbnail as the preview where her source holds no
-    small image of the figure — or "source not available here"."""
+    """`described` on one of her hits: the source record she read and ITS
+    pictures (its preview by `of_record`'s rule, never hers: she carries no
+    plate, 2026-11-30) — or "source not available here"."""
     src = (her.get("extra") or {}).get("source") or {}
     out: dict[str, Any] = {"by": label, "source_uid": src.get("uid")}
     if source is None or source_name is None:
         out["says"] = NOT_HERE
         return out
     pics = of_record(source_name, source_plugin, source) or {"preview": None, "downloads": [], "link": None}
-    plate = next(iter(her.get("figures") or []), None)
-    if plate is not None:
-        pics["preview"] = _entry(name, her["uid"], plate, download=False) | {"by": label}
     out.update(source_collection=source_name, title=source.get("title") or "", pictures=pics,
                # 02 §2.7: read against an earlier content of the record, shown and labelled
                stale=bool(src.get("content_hash")) and src.get("content_hash") != source.get("content_hash"))

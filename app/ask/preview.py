@@ -105,6 +105,17 @@ from typing import BinaryIO, Iterator
 KIND = "figure-preview"
 #: the media types a preview is rendered for — what the record's entry names
 PREVIEW_OF = ("image/tiff",)
+#: A VIEW (the operator, 2026-11-30: "the preview thumbnail for the met go in
+#: the collection and not in met described"; CLAUDE.md: a rendering for
+#: display is a view, not a derived work): a JPEG or PNG figure the page CAN
+#: show, downscaled for a result's preview where the source gives no small
+#: image of its own — the Met's additional images. The same machinery, caps,
+#: child and cache as a TIFF's preview; its own side and its own file name.
+VIEW_OF = ("image/jpeg", "image/png")
+#: the view's longer side: the Met's own small rendition's (`web-large`)
+VIEW_SIDE = 600
+#: the decoder a type is handed, and nothing sniffed
+DECODER = {"image/tiff": "TIFF", "image/jpeg": "JPEG", "image/png": "PNG"}
 #: the preview: at most this wide and this tall, in pixels (its aspect kept)
 WIDTH, MAX_HEIGHT = 1600, 6400
 #: THE RENDERER'S VERSION, in the name of every preview kept and every
@@ -363,6 +374,115 @@ def refused(header: TiffHeader, size: int) -> str | None:
     return None
 
 
+@dataclass(frozen=True)
+class ImageHeader:
+    """What a JPEG's or PNG's header DECLARES, read by a reader of our own
+    before any pixel (as `tiff_header` for a TIFF): its sides and its
+    channels."""
+    width: int
+    height: int
+    channels: int
+
+    @property
+    def pixels(self) -> int:
+        return self.width * self.height
+
+    @property
+    def held_bytes(self) -> int:
+        """What decoding it whole would hold, 8 bits a channel (a 16-bit PNG
+        counts twice): the decoder's own model, an upper bound."""
+        return self.pixels * self.channels
+
+
+#: PNG's colour types -> channels (ISO/IEC 15948 §11.2.2)
+_PNG_CHANNELS = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
+#: the JPEG markers that start a frame and carry its size (ITU T.81 B.2.2):
+#: SOF0–SOF15 but DHT (C4), JPG (C8) and DAC (CC)
+_SOF = frozenset(range(0xC0, 0xD0)) - {0xC4, 0xC8, 0xCC}
+
+
+def png_header(f: BinaryIO) -> ImageHeader:
+    """A PNG's IHDR (ISO/IEC 15948 §11.2.2): the signature, then the first
+    chunk, which must be IHDR. NotPreviewable otherwise."""
+    head = f.read(33)
+    if len(head) < 33 or head[:8] != b"\x89PNG\r\n\x1a\n" or head[12:16] != b"IHDR":
+        raise NotPreviewable("not a PNG whose first chunk is its header")
+    w, h, depth, ctype = struct.unpack(">IIBB", head[16:26])
+    if ctype not in _PNG_CHANNELS or depth not in (1, 2, 4, 8, 16) or w < 1 or h < 1:
+        raise NotPreviewable(f"a PNG header no image has (colour type {ctype}, depth {depth}, {w}×{h})")
+    return ImageHeader(w, h, _PNG_CHANNELS[ctype] * (2 if depth == 16 else 1))
+
+
+def jpeg_header(f: BinaryIO, limit: int = 4 << 20) -> ImageHeader:
+    """A JPEG's frame header (ITU T.81 B.2.2): the markers walked from SOI to
+    the first SOFn, within the first `limit` bytes. NotPreviewable otherwise."""
+    if f.read(2) != b"\xff\xd8":
+        raise NotPreviewable("not a JPEG (no start-of-image marker)")
+    read = 2
+    while read < limit:
+        b = f.read(1)
+        if not b:
+            break
+        read += 1
+        if b != b"\xff":
+            raise NotPreviewable("a JPEG whose markers are not where its segments say")
+        m = f.read(1)
+        read += 1
+        while m == b"\xff":                 # fill bytes
+            m = f.read(1)
+            read += 1
+        if not m:
+            break
+        code = m[0]
+        if code in (0xD8, 0x01) or 0xD0 <= code <= 0xD7:
+            continue                          # a marker with no length
+        ln = f.read(2)
+        read += 2
+        if len(ln) < 2:
+            break
+        n = struct.unpack(">H", ln)[0]
+        if n < 2:
+            raise NotPreviewable("a JPEG segment shorter than its own length field")
+        if code in _SOF:
+            body = f.read(6)
+            if len(body) < 6:
+                break
+            _precision, h, w, comps = struct.unpack(">BHHB", body)
+            if w < 1 or h < 1 or comps not in (1, 3, 4):
+                raise NotPreviewable(f"a JPEG frame no image has ({w}×{h}, {comps} components)")
+            return ImageHeader(w, h, comps)
+        f.seek(n - 2, 1)
+        read += n - 2
+    raise NotPreviewable("a JPEG whose frame header is not within its first bytes")
+
+
+def header_of(media: str, f: BinaryIO):
+    """The header of a figure of `media`, by the reader for that type."""
+    if media == "image/tiff":
+        return tiff_header(f)
+    if media == "image/png":
+        return png_header(f)
+    if media == "image/jpeg":
+        return jpeg_header(f)
+    raise NotPreviewable(f"{media}: not a type a preview is rendered from")
+
+
+def refused_image(media: str, header: ImageHeader, size: int) -> str | None:
+    """Why no VIEW is rendered from a JPEG or PNG of this header and size —
+    the TIFF preview's caps — or None. Asked BEFORE the decoder."""
+    mib = lambda n: f"{n / (1 << 20):,.0f} MiB"   # noqa: E731
+    dims = f"{header.width}×{header.height}"
+    if size > MAX_SOURCE_BYTES:
+        return f"{media}, {mib(size)}: over the {mib(MAX_SOURCE_BYTES)} cap a view is rendered from"
+    if header.pixels > MAX_SOURCE_PIXELS:
+        return f"{media}, {dims}: over the {MAX_SOURCE_PIXELS // 1_000_000}-megapixel cap a view is rendered from"
+    if max(header.width, header.height) > MAX_SIDE:
+        return f"{media}, {dims}: a side over the {MAX_SIDE:,} pixels a view is rendered from"
+    if header.held_bytes > MAX_HELD_BYTES:
+        return f"{media}, {dims}: rendering it would hold {mib(header.held_bytes)}, over the {mib(MAX_HELD_BYTES)} cap"
+    return None
+
+
 def entry_previewable(entry: dict) -> bool:
     """Whether a record's figure entry is one a preview is ATTEMPTED for, from
     what the entry itself says: a type on `PREVIEW_OF` and a size within the
@@ -387,11 +507,12 @@ def _slots_dir(shard_tree: Path) -> Path:
     return base / KIND if base is not None else store(shard_tree)
 
 
-def _files(shard_tree: Path, want: str) -> tuple[Path, Path]:
+def _files(shard_tree: Path, want: str, kind: str = "preview") -> tuple[Path, Path]:
     """(the preview kept, the refusal remembered) for one figure, by this
-    renderer's version."""
+    renderer's version; a VIEW under its own name (its side)."""
     base = store(shard_tree) / want[:2]
-    stem = f"{want}.w{WIDTH}.r{RENDERER}-pillow{PILLOW}"
+    side = f"w{WIDTH}" if kind == "preview" else f"view{VIEW_SIDE}"
+    stem = f"{want}.{side}.r{RENDERER}-pillow{PILLOW}"
     return base / f"{stem}.png", base / f"{stem}.no"
 
 
@@ -525,7 +646,8 @@ def _rss_bytes(pid: int) -> int | None:
     return None
 
 
-def _render(container: Path, want: str, source_bytes: int, dest: Path) -> tuple[int | str, str]:
+def _render(container: Path, want: str, source_bytes: int, dest: Path, *, media: str = "image/tiff",
+            width: int = WIDTH, max_height: int = MAX_HEIGHT) -> tuple[int | str, str]:
     """Run the child over one figure: (its exit code, what it said) — or
     (`TIMED_OUT` | `OVER_MEMORY`, the reason) when THIS process killed it,
     past RENDER_TIMEOUT_S or past its memory. The child is never left
@@ -533,7 +655,7 @@ def _render(container: Path, want: str, source_bytes: int, dest: Path) -> tuple[
     limit = min(source_bytes, MAX_SOURCE_BYTES) + CHILD_DATA_BYTES + CHILD_BASE_BYTES
     child = subprocess.Popen(
         [sys.executable, "-m", "app.ask.preview_child", str(container), want, str(dest),
-         str(WIDTH), str(MAX_HEIGHT), str(CHILD_DATA_BYTES), str(int(RENDER_TIMEOUT_S) + 30)],
+         str(width), str(max_height), str(CHILD_DATA_BYTES), str(int(RENDER_TIMEOUT_S) + 30), media],
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=str(Path(__file__).resolve().parents[2]))
     try:
         deadline = time.monotonic() + RENDER_TIMEOUT_S
@@ -597,7 +719,8 @@ def _judge(code: int | str, out: str) -> tuple[str, int | None]:
 
 
 def _make(collection: str, container: Path, want: str, size: int, kept: Path, no: Path,
-          tmp_dir: Path) -> bytes:
+          tmp_dir: Path, *, media: str = "image/tiff", width: int = WIDTH,
+          max_height: int = MAX_HEIGHT) -> bytes:
     """Render one figure's preview, keep it and return it — or remember why
     not and raise. The caller holds a renderer's slot."""
     from app.ask import figures as figures_mod
@@ -609,7 +732,8 @@ def _make(collection: str, container: Path, want: str, size: int, kept: Path, no
     tmp = Path(name)
     tries = 0
     try:
-        code, out = _render(container, want, size, tmp)
+        code, out = (_render(container, want, size, tmp) if media == "image/tiff" else
+                     _render(container, want, size, tmp, media=media, width=width, max_height=max_height))
         if code == 0:
             made = tmp.stat().st_size
             if made > MAX_PREVIEW_BYTES:
@@ -684,4 +808,41 @@ def png(collection: str, uid: str, hash_: str, *, root: Path | None = None, rend
     except OSError as e:
         # the store cannot be written, the child cannot be started: the node's, and the moment's
         raise NotPreviewableNow(f"a preview cannot be made here just now ({type(e).__name__}: "
+                                f"{e.strerror or e})", BUSY_RETRY_S) from None
+
+
+def view(collection: str, uid: str, hash_: str, *, root: Path | None = None, render: bool = True) -> bytes:
+    """THE VIEW of one JPEG or PNG figure: a PNG of at most `VIEW_SIDE` a
+    side, rendered now or read from where it was kept — as `png` is for a
+    TIFF, under the same refusals, caps, slots and child. A view is never
+    held, published or shared: derived cache, made again on a miss."""
+    from app.ask import figures as figures_mod
+    container, want, entry, shard_tree = figures_mod.figure_place(collection, uid, hash_, root=root)
+    media = str(entry.get("media_type") or "")
+    if media not in VIEW_OF:
+        raise NotPreviewable(f"{media or 'an unnamed type'}: not a type a view is rendered from")
+    size = figures_mod.held_size(container, want)
+    kept, no = _files(shard_tree, want, "view")
+    try:
+        return kept.read_bytes()
+    except OSError:
+        pass
+    _raise_remembered(no)
+    if size > MAX_SOURCE_BYTES:
+        why = f"{media}, {size / (1 << 20):,.0f} MiB: over the {MAX_SOURCE_BYTES >> 20:,} MiB cap a view is rendered from"
+        _remember_refusal(no, why)
+        raise NotPreviewable(why)
+    if not render:
+        raise NotPreviewableNow("its view is not made yet", 1)
+    try:
+        with _slot(_slots_dir(shard_tree)):
+            try:
+                return kept.read_bytes()
+            except OSError:
+                pass
+            _raise_remembered(no)
+            return _make(collection, container, want, size, kept, no, _tmp_dir(shard_tree), media=media,
+                         width=VIEW_SIDE, max_height=VIEW_SIDE)
+    except OSError as e:
+        raise NotPreviewableNow(f"a view cannot be made here just now ({type(e).__name__}: "
                                 f"{e.strerror or e})", BUSY_RETRY_S) from None

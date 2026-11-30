@@ -750,9 +750,9 @@ MET_SPEC = AcquisitionSpec(
     transport=Transport.HTTPS,
     endpoints=(
         # the collection API: no key; "Please limit request rate to 80
-        # requests per second" (metmuseum.github.io). Four connections, 0.05 s
-        # between starts (etiquette below): at most 20 a second
-        Endpoint(transport=Transport.HTTPS, url=met.API_URL, max_conns=4),
+        # requests per second" (metmuseum.github.io). Two connections, 0.25 s
+        # between unit starts (etiquette below): at most 4 object GETs a second
+        Endpoint(transport=Transport.HTTPS, url=met.API_URL, max_conns=2),
     ),
     # the bulk (MetObjects.csv) first, then every object the API lists
     inventory=met.LISTING,
@@ -762,7 +762,14 @@ MET_SPEC = AcquisitionSpec(
     filters=(met.CSV_PATH, "objects/*"),
     checksums=ChecksumSource(kind="none"),       # none published; IIS's ETag is no content hash
     delta=DeltaSpec(mode="full-resync"),
-    etiquette=RateLimit(max_conns=4, min_interval_s=0.05),
+    # GENTLE (München, 2026-11-30): at 4 connections and 0.05 s the API saw
+    # ~20 object GETs a second, and Imperva refused the node outright within
+    # minutes (43,796 units). Two connections, a unit started every 0.25 s:
+    # at most 4 object GETs a second, a twentieth of the Met's own 80. A 403
+    # or 429 is the origin REFUSING US: the unit deferred, the endpoint
+    # cooled down 30 minutes (or its Retry-After), never an error (spec.py)
+    etiquette=RateLimit(max_conns=2, min_interval_s=0.25, refusal_statuses=(403, 429),
+                        refusal_cool_s=1800.0),
     profiles={
         # the first thousand object ids: a few hundred images
         "demo": Filter(include=(met.CSV_PATH, "objects/0000/*")),

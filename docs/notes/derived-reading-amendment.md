@@ -301,3 +301,42 @@ describer's YAML and in `step_of.method.engine`:
 The read gate is built app-side, beside the embedding gate
 (`app/hold/embedder.py`, `app/hold/runs.py` `passing`), and reads the describer's
 published run before and after each answer (option B). Tensor reviews it.
+
+## 10. Book summaries: a step-sister of gutenberg (operator, 2026-11-30)
+
+*A NOTE ONLY: no implementation is planned (operator, 2026-11-30: "The design
+note for the whole book summaries stays as a note, no implementation is
+planned"). Nothing below is built, and nothing in step-read-stage.md waits
+for it.*
+
+The operator, verbatim: "The books' summaries can be a step-sister". `app/summarize.py`'s book
+summaries were cached in gutenberg's own manifest (`summaries`), which #1071 no longer allows ("never
+written into the collection it was made from"). They become a STEP-SISTER of gutenberg, as
+met-described is of met. The facts' summaries are gutenberg-data's (`community`, an annotation); a
+BOOK's summary is hers.
+
+- **Her name**: `gutenberg-summaries` unless the operator names her otherwise (a local name, RULE 2).
+- **The amendment, named here**: 09 §9.3 `step_of.method.mode` gains `"summarize"` beside
+  `"describe"`. It is a text mode: the input is the source record's text, not a figure.
+  - `input` is `{chapters: "plugin", max_chapters: 120, max_chars: 24000}`: the source plugin's own
+    `split_text` (deterministic, invariant 3), each chapter cut at `max_chars`.
+  - `prompt` is `{map: {sha256, text}, reduce: {sha256, text}}`: summarize.py's two prompts, byte-exact.
+  - A book under 45,000 characters goes straight to `reduce`, as summarize.py does.
+  - Decoding is greedy, as `describe`'s is. The gate is the read gate's: the same book gives the same
+    bytes over fresh loads, before any record counts.
+- **Her record** (09 §9.5): one per source book.
+  - `text` is the book's summary; the chapter summaries are her sections, in order.
+  - `extra.source` is `{uid, content_hash, snapshot}`.
+  - `consistency` is `{input_sha256, output_sha256}`: `input_sha256` over the chapters as cut,
+    `output_sha256` over her text.
+  - She is embedded in her own space (the default encoder, 02 §2.4), so a reader finds a book by what
+    it is about.
+- **The carry key** is (the record's content_hash, the method's digest): a book gutenberg did not change
+  is carried, never summarised again (RULE 1).
+- **Scope first**: modern English and Chinese books, every genre, by Qwen3.6-35B-A3B (the operator's
+  model by language, wiki-gutenberg-amendments.md). Other languages join after the language tests.
+- **The run**: the model pass of step-read-stage.md (R1–R6), her method a producer beside
+  met-described's read and gutenberg-data's methods. Ten books are timed before the whole pass.
+- **Ask's "summarise this book"** shows her record. Before she holds the book it says, in plain words,
+  that it is not summarised yet and how far her pass is. The manifest's `summaries` table and its
+  on-demand job are retired: a derived cache, nothing published holds it.
