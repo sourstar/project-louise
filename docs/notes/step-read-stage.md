@@ -140,7 +140,7 @@ with the corpus.
 
 | number | why |
 |---|---|
-| seconds per figure (median, p90), at `max_side` 1024 and `max_tokens` 512 | the sched floor and the quantum; the days a whole Met pass takes |
+| seconds per figure (median, p90), at `max_side` 1024 and `max_tokens` 2048 (512 cut two of ten masterpieces mid-sentence, 2026-11-30; a reading cut at the limit is a fault, never written) | the sched floor and the quantum; the days a whole Met pass takes |
 | the two check calls' cost per figure | whether batch 1 is cheap enough (§2) |
 | the question's first-token latency three ways: idle, the reader running WITHOUT the cancel, and WITH it (R1) | that a question goes first in practice |
 | a concurrency sweep, 1 → the model's parallel slots: throughput and question latency for each (R5), and whether each slot count still passes the read gate's byte check | whether more than one slot is worth having, and whether it keeps the bytes |

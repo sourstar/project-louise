@@ -141,6 +141,10 @@ class Reading:
     decoding it comes back the same, 09 §9.5)."""
     text: str
     unread: str | None
+    #: the answer stopped at `max_tokens` (`finish_reason` "length"): its text
+    #: is a FRAGMENT, never written as a reading (`read_batch` records it as a
+    #: fault). Not part of the reading file: a cut reading is never one.
+    cut: bool = False
 
     @property
     def output_sha256(self) -> str:
@@ -151,9 +155,13 @@ def reading_of(answer: dict[str, Any]) -> Reading:
     """An OpenAI chat-completions answer read as a Reading. A refusal is what
     the API says is one (`message.refusal`), never guessed from the words."""
     try:
-        msg = answer["choices"][0]["message"]
+        choice = answer["choices"][0]
+        msg = choice["message"]
     except (KeyError, IndexError, TypeError) as e:
         raise DescribeError(f"the describer's answer has no message: {str(answer)[:200]}") from e
+    # CUT AT THE LIMIT (the operator, 2026-11-30, on two masterpieces ending
+    # mid-sentence at 512): the OpenAI API's own word for it, never guessed
+    cut = isinstance(choice, dict) and choice.get("finish_reason") == "length"
     refusal = msg.get("refusal")
     if isinstance(refusal, str) and refusal:
         return Reading(text="", unread="refused")
@@ -161,8 +169,8 @@ def reading_of(answer: dict[str, Any]) -> Reading:
     if not isinstance(text, str):
         text = ""
     if not text.strip():
-        return Reading(text="", unread="empty")
-    return Reading(text=text, unread=None)
+        return Reading(text="", unread="empty", cut=cut)
+    return Reading(text=text, unread=None, cut=cut)
 
 
 def warm_through_room(server: str, model: str, post: Callable[..., Any], *,
@@ -514,6 +522,16 @@ def read_batch(corpus_root: Path, figures: Iterable[Figure], describer: Describe
                                              "snapshot": f.snapshot, "error": fault, "at": stamp()}
                 continue
             r = describer.read(p)
+            if r.cut:
+                # a fragment is not a reading: under greedy decoding it comes
+                # back cut every time, so it is a FAULT (kept out until a human
+                # raises the method's max_tokens), never a deferral, never written
+                new_errors[figure_key(f)] = {
+                    "source": f.source_uid, "figure_sha256": f.figure_sha256, "snapshot": f.snapshot,
+                    "error": f"the reading stopped at the method's max_tokens "
+                             f"({int(m['decoding']['max_tokens'])}): a fragment, not written",
+                    "at": stamp()}
+                continue
             n = step_source.native_id(f.source_uid, f.figure_sha256)
             staged.append((Path(corpus_root) / step_source.reading_path(n),
                            reading_file(f, data, p, r, m)))
