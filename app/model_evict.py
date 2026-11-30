@@ -159,7 +159,7 @@ import contextvars
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Callable, Iterable, Iterator
+from typing import Any, Callable, Iterable, Iterator
 
 MIB = 1 << 20
 #: a backend whose process uses more CPU than this (percent) reads busy
@@ -169,6 +169,12 @@ BUSY_CPU_PERCENT = 5.0
 ROOM_WAIT_S = 10.0
 #: … read this often
 ROOM_POLL_S = 0.5
+
+#: a load that would page beside a working model waits this long at most for
+#: the work to end (`before_load`) …
+WORK_WAIT_S = 30.0
+#: … asking again this often
+WORK_POLL_S = 1.0
 
 #: a model whose paged load failed gets its room by unloading for this long
 PAGE_AGAIN_S = 3600.0
@@ -216,6 +222,14 @@ class Outcome:
     parked: tuple[str, ...] = ()
     #: bytes over the line left to the driver to page (`make_room = "page"`)
     paged: int = 0
+    #: NOTHING PAGES BESIDE WORK: the load did not fit, other models on the card
+    #: were working (`working_beside`), and unloading the idle ones did not make
+    #: the room: the load waits (`before_load`), never pages beside them
+    working: tuple[str, ...] = ()
+
+    @property
+    def deferred(self) -> bool:
+        return self.fits is False and bool(self.working)
 
 
 def eligible(loaded: Iterable[Loaded], horizon: float | None) -> list[Loaded]:
@@ -409,6 +423,27 @@ def _page(server: str, *, need: int, free: int, total: int, used: int, t: float,
     return Outcome(True, need, free, why="paged", paged=short)
 
 
+def working_beside(server: str, loading: Iterable[str] = ()) -> tuple[str, ...]:
+    """The models on `server`'s card that WORK now, other than those being
+    loaded: their backend busy (CPU over BUSY_CPU_PERCENT, as the last
+    `/system` answer gave it: a SYCL backend waiting on its card spins a
+    core) or pinned by work in flight (an embed batch's, a pass's, a gate's
+    pin: app/model_pins.py). A model on another card is not counted: paging
+    here moves nothing of it. Never raises: unread, none."""
+    from app import model_load, model_pins, resident
+    try:
+        server = model_load.server_of(server)
+        skip = set(loading)
+        cpu = model_load.held_cpu(server)
+        pins = model_pins.recorded() or set()
+        mem = resident._memory_now()
+        busy = {m for m, c in cpu.items() if c > BUSY_CPU_PERCENT}
+        busy |= {m for (s, m) in pins if s == server and m in cpu}
+        return tuple(sorted(m for m in busy if m not in skip and (server, m) not in mem.elsewhere))
+    except Exception:   # noqa: BLE001 — nothing known: nothing counted as working
+        return ()
+
+
 def room_unused(server: str, model: str) -> None:
     """A room made for `model` that no load will use (the mode switch gave
     up): not left marked as paged, or the model's next cold load — the first
@@ -483,8 +518,17 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
         free = int(t * total) - used
         if need <= free:
             return Outcome(True, need, free)
-        # in query mode every load pages, the keeper's own too (`rule`)
-        if (page or query_mode()) and not unload:
+        # NOTHING PAGES BESIDE WORK (operator, 2026-11-30, "D+A"; the B70 that
+        # morning: a 21 GB load into 2,240 MiB free, and two encoders' pools
+        # growing together past the margin, each paged buffers that RUNNING jobs
+        # used — the GuC timed them out and reset the engine, and the processes
+        # computing died DEVICE_LOST). While another model on the card works,
+        # the load is never let over the line: idle models are unloaded for it
+        # where that makes the room, else it waits (`before_load`).
+        model_load.held_sizes(server, max_age_s=model_load.INTERACTIVE_TTL_S)   # the busy read is this answer's
+        working = working_beside(server, exclude)
+        # in query mode every load pages, the keeper's own too (`rule`), unless a model works
+        if (page or query_mode()) and not unload and not working:
             paged = _page(server, need=need, free=free, total=total, used=used, t=t, for_what=for_what,
                           loading=tuple(exclude))
             if paged is not None:
@@ -521,13 +565,15 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
     order = eligible(loaded, horizon)
     if free + sum(v.size for v in order) < need:
         newer = [v for v in loaded if v not in order and v.size > 0]
-        return Outcome(False, need, free, why=(
+        return Outcome(False, need, free, working=working, why=(
             f"{for_what} needs {need // MIB:,} MiB, {max(0, free) // MIB:,} MiB free under the "
             f"{t:.2f} line, and the models that may give way to it hold "
             f"{sum(v.size for v in order) // MIB:,} MiB"
             + (f" — {', '.join(v.model for v in newer)} were used more recently, are busy, or hold none"
                if newer else "")
-            + (f" — {', '.join(pinned)} pinned by work in flight" if pinned else "")))
+            + (f" — {', '.join(pinned)} pinned by work in flight" if pinned else "")
+            + (f" — and {', '.join(working)} work{'s' if len(working) == 1 else ''} on the card, so nothing "
+               f"pages beside {'it' if len(working) == 1 else 'them'}: the load waits" if working else "")))
     gone: list[Loaded] = []
     away_now: list[tuple[Loaded, int]] = []
     freed = 0
@@ -591,8 +637,9 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
                      f"for {for_what} — {said}; the oldest real use goes first (operator, 2026-11-16)")
     if free + freed < need:
         return Outcome(False, need, free, tuple(v.model for v in gone),
-                       f"{for_what}: {(free + freed) // MIB:,} of {need // MIB:,} MiB made",
-                       parked=tuple(v.model for v, _ in away_now))
+                       f"{for_what}: {(free + freed) // MIB:,} of {need // MIB:,} MiB made"
+                       + (f" — {', '.join(working)} work on the card: the load waits" if working else ""),
+                       parked=tuple(v.model for v, _ in away_now), working=working)
     # NEVER LOADED BEFORE THE DRIVER SHOWS IT (xe overcommits silently)
     deadline = clock() + ROOM_WAIT_S
     while True:
@@ -982,6 +1029,44 @@ def room_for_refused(server: str, model: str, *, protect: Iterable[tuple[str, st
     return out
 
 
+def question_models() -> list[tuple[str, str]]:
+    """A question's other models, kept when the card refuses one of them
+    memory: the chat model and the translator (as app/embeddings.py
+    `_room_made_for` keeps them)."""
+    from app import config, model_load
+    return [(model_load.server_of(u), m) for u, m in (
+        (config.CHAT_URL, config.CHAT_MODEL), (config.TRANSLATE_URL, config.TRANSLATE_MODEL)) if u and m]
+
+
+def ask_once_more(url: str, model: str | None, call: Callable[[], Any], *,
+                  protect: Iterable[tuple[str, str]] = ()) -> Any:
+    """THE CARD REFUSED A REQUEST MEMORY, AND IS ASKED ONCE MORE (operator,
+    2026-11-29, "B": "Louise unloads its own least recently used idle model,
+    then asks once more"; extended on 2026-11-30 from the query encoders to
+    every model a question or a pass asks — the chat, the reranker, the
+    translator, the describer). `call()` sends the request and returns the
+    server's answer. An answer that is LocalAI's 503 `no_room_on_device` (the
+    engine's pool commit refused, 0041: the graph failed, the backend lives)
+    makes room by unloading the oldest real use (`room_for_refused`), the
+    question's own models and `protect` kept, and is asked ONCE more; where no
+    room could be made, the refusal is returned as it came — a deferral for
+    the caller, as before. Never asks twice."""
+    from app import httpc
+    r = call()
+    if not model or httpc.no_room(r) is None:
+        return r
+    keep = list(protect) + question_models()
+    if not room_for_refused(url, model, protect=keep).fits:
+        return r
+    close = getattr(r, "close", None)               # a streamed answer holds its connection otherwise
+    if callable(close):
+        try:
+            close()
+        except Exception:   # noqa: BLE001 — closed or not, the second call goes
+            pass
+    return call()
+
+
 def note_memory(servers: Iterable[str]) -> None:
     """One row: when, the host's available memory and its floor, the rule,
     and per server each model LocalAI holds with what it reads on the card
@@ -1079,15 +1164,32 @@ def horizon_for(server: str, model: str) -> float | None:
     return model_use.last_used().get((model_load.server_of(server), model))
 
 
-def before_load(server: str, model: str) -> Outcome | None:
+def before_load(server: str, model: str, *, sleep: Callable[[float], None] = time.sleep,
+                clock: Callable[[], float] = time.monotonic) -> Outcome | None:
     """The cold-load hook (`model_load.ensure_loaded`): room made for
     `model` before its load, unless the keeper made it already or the
     node's mode unloads nothing — and a room that could NOT be made SAID
     (München, 2026-11-26: the query-mode switch's 35B was "10,172 MiB over
     the line … room is made by unloading", nothing was unloaded and no line
     said why; the load went into the full card and died for device memory
-    75 s later). Never raises."""
+    75 s later).
+
+    A LOAD THAT WOULD PAGE BESIDE WORK WAITS (operator, 2026-11-30, "D+A";
+    `Outcome.deferred`): asked again every WORK_POLL_S for WORK_WAIT_S at
+    most, while the models that work finish (a question's rerank: a second;
+    a corpus embed: hours). Still deferred at the end: returned so, and the
+    caller defers the load (`model_load.LoadDeferred`) instead of sending it
+    into a card that would page a running job's buffers. Never raises."""
     got = room_before_load(server, model)
+    deadline = clock() + WORK_WAIT_S
+    while got is not None and got.deferred and clock() < deadline:
+        sleep(WORK_POLL_S)
+        got = room_before_load(server, model)
+    if got is not None and got.deferred:
+        _say_once("deferred", f"{server}\n{model}", "info",
+                  f"card: the load of {model} is deferred — {got.why}; it is asked again with the next "
+                  f"request (operator, 2026-11-30: nothing pages beside work)")
+        return got
     if got is not None and got.fits is False:
         _say_once("no room", f"{server}\n{model}\n{got.why.split(' — ')[-1][:40]}", "info",
                   f"card: no room could be made for {model} before its load — {got.why}; the load goes "

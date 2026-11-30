@@ -120,6 +120,15 @@ class LoadTimeout(httpx.ConnectTimeout):
         self.bound_s = bound_s
 
 
+class LoadDeferred(LoadTimeout):
+    """The load would page beside a model that works, and the work did not
+    end within `model_evict.WORK_WAIT_S` (operator, 2026-11-30, "D+A": nothing
+    pages beside work — the GuC times out a running job whose buffers move,
+    and resets the engine). A LoadTimeout, so every caller reads it as "not
+    now": the worker defers, a search withholds the leg with this reason, a
+    pass asks again later."""
+
+
 @dataclass
 class ColdStart:
     """One warm: what was loaded, for whom, and how long it took."""
@@ -1037,7 +1046,9 @@ def ensure_loaded(url: str, model: str | None, warm: Callable[[float], object], 
     if model in ids and not back:
         return None
     if back and _return_on_request.get():
-        _make_room(server, model)
+        deferred = _make_room(server, model)
+        if deferred is not None:
+            raise deferred                   # the copy back would page beside work
         from app import model_evict
         model_evict.load_ended(server, model, True)   # no warm of ours to end it: a paged room is not kept
         with _lock:
@@ -1057,7 +1068,16 @@ def ensure_loaded(url: str, model: str | None, warm: Callable[[float], object], 
         if isinstance(flight.error, (LoadTimeout, LoadRefused)):
             raise flight.error
         return time.monotonic() - t0
-    _make_room(server, model)
+    deferred = _make_room(server, model)
+    if deferred is not None:
+        # the load waits for the work beside it: never sent, and every caller
+        # waiting on this flight is told the same
+        flight.error = deferred
+        _record(ColdStart(time.time(), server, model, caller, 0.0, bound, f"deferred: {str(deferred)[:200]}"))
+        with _lock:
+            _flights.pop(key, None)
+        flight.done.set()
+        raise deferred
     t0 = time.monotonic()
     outcome = "failed: interrupted"
     try:
@@ -1103,19 +1123,25 @@ def ensure_loaded(url: str, model: str | None, warm: Callable[[float], object], 
     return flight.seconds
 
 
-def _make_room(server: str, model: str) -> None:
+def _make_room(server: str, model: str) -> LoadDeferred | None:
     """LOUISE FREES THE ROOM, NOT THE RECLAIMER (operator, 2026-11-16: the
     models not used in a long time are evicted instead of the ones actively
     used; app/model_evict.py): before this cold load, the loaded models with
     the OLDEST real use are unloaded until it fits under the reclaimer's
     line, so LocalAI's LRU — which Louise's own warms and checks keep
-    refreshing — never has to choose. Never raises: whatever it cannot tell,
-    the load goes as before."""
+    refreshing — never has to choose. Returns the deferral where the load
+    would page beside work that did not end (`model_evict.before_load`), for
+    the caller to raise. Never raises: whatever it cannot tell, the load goes
+    as before."""
     try:
         from . import model_evict
-        model_evict.before_load(server, model)
+        got = model_evict.before_load(server, model)
     except Exception:   # noqa: BLE001 — the load goes as before
-        pass
+        return None
+    if got is not None and got.deferred:
+        return LoadDeferred(f"{model}: not loaded now — {got.why}", model=model,
+                            bound_s=model_evict.WORK_WAIT_S)
+    return None
 
 
 #: the loads started behind a caller: (server, model) -> [thread, when it ended]

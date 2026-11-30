@@ -701,6 +701,17 @@ async def hold_annotations_update(name: str, request: Request, dry_run: bool = F
     return JSONResponse(status_code=202, content={**jobs.view(jobs.get(job_id)), "preview": view})
 
 
+@app.get("/api/refs", dependencies=[Depends(auth.require_admin)])
+def refs_listing():
+    """THE REFERENCE SOURCES (operator, 2026-11-30: "List them as well";
+    docs/notes/library-references.md): one row per registered source, what
+    the Library shows (07 §7.4: the page and the API give the same list).
+    Reads the registry and refs.db's `ref_meta` only, read only: no count, no
+    scan of a source's tables."""
+    from .refs import listing as refs_listing_mod
+    return refs_listing_mod.listing()
+
+
 @app.get("/api/node/show", dependencies=[Depends(auth.require_admin)])
 def node_show_route():
     """07 §7.3's `node show` over HTTP (07 §7.4): the mode and overrides in

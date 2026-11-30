@@ -4142,6 +4142,14 @@ def library_page(request: Request):
     # must be visible where the operator looks for collections (2026-10-19).
     held_annotations, left_out = collections_mod.annotations_and_refusals()
     annotations = [_annotations_shelf(a, collections) for a in held_annotations]
+    # THE REFERENCE SOURCES, the third kind (operator, 2026-11-30: "List them
+    # as well"; docs/notes/library-references.md): read only, from the registry
+    # and ref_meta alone, the same rows as GET /api/refs
+    try:
+        from .refs import listing as refs_listing
+        references = refs_listing.listing()
+    except Exception as e:   # noqa: BLE001 — the page renders without them, and says why
+        references = {"sources": [], "unreadable": f"the reference sources cannot be listed ({e})"}
     # 04 §4.2: the OFFER — what neighbours announce and this node does not
     # hold; the operator chooses what to take (operator, 2026-10-20)
     try:
@@ -4169,6 +4177,7 @@ def library_page(request: Request):
         "locked": locked,
         "shelves": shelves,
         "annotations": annotations,
+        "references": references,
         "offered": offered,
         # the Add panel (RULE 2, 2026-10-25): the plugins this node holds a
         # recipe for, and where — a create names the plugin and a name only

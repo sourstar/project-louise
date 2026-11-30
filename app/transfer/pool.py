@@ -93,9 +93,17 @@ def run_pool(items: Iterable[T],
 SLOT_WAIT_BOUND_S = 120.0
 
 
-def _min_interval(spec) -> float | None:
+def _min_interval(spec, manager=None, key: str | None = None) -> float | None:
+    """The least time between two request starts on the endpoint: the spec's
+    `min_interval_s`, and 1 / the rate its AIMD controller has found
+    (app/acquire/aimd.py), the larger of the two."""
     et = getattr(spec, "etiquette", None) if spec is not None else None
-    return getattr(et, "min_interval_s", None)
+    fixed = getattr(et, "min_interval_s", None)
+    rate_of = getattr(manager, "rate_of", None) if manager is not None and key else None
+    ctl = rate_of(key, spec) if rate_of is not None else None
+    if ctl is None:
+        return fixed
+    return max(float(fixed or 0.0), ctl.interval_s())
 
 
 def _paced(manager, key: str, spec, stop, sem, bound_s: float, sleep=time.sleep) -> bool:
@@ -108,7 +116,7 @@ def _paced(manager, key: str, spec, stop, sem, bound_s: float, sleep=time.sleep)
         if stop is not None and stop.is_set():
             sem.release()
             return False
-        wait_s = manager.pace(key, _min_interval(spec))
+        wait_s = manager.pace(key, _min_interval(spec, manager, key))
         if wait_s <= 0:
             return True
         if _time.monotonic() + wait_s > waited_until:

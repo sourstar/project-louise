@@ -191,8 +191,12 @@ class Describer:
             from app import httpc
             post = httpc.post
         try:
-            r = post(f"{self.server.rstrip('/')}/v1/chat/completions", json=self.body(prepared),
-                     timeout=CALL_TIMEOUT_S)
+            # the card refused the describer its memory (its vision encode's pool at 11:54Z,
+            # 2026-11-30): the oldest idle model unloaded, asked once more
+            from app import model_evict
+            r = model_evict.ask_once_more(self.server, self.model, lambda: post(
+                f"{self.server.rstrip('/')}/v1/chat/completions", json=self.body(prepared),
+                timeout=CALL_TIMEOUT_S))
         except Exception as e:                           # noqa: BLE001 — unreachable: a deferral
             raise DescribeError(f"the describer could not be asked: {type(e).__name__}: {e}") from e
         if r.status_code != 200:

@@ -237,3 +237,106 @@ def test_where_nobody_knows_the_questions_language_the_prompt_still_says_whose_i
     tail = user[user.index("Question: " + Q):]
     assert "Write the answer in the language of the question above, not in the language of the sources." in tail
     assert user.endswith(retrieval.CITE_REMINDER)
+
+
+# THE CARD REFUSED THE ANSWER MEMORY BEFORE ITS FIRST TOKEN (architecture's
+# review of #1090, 2026-11-30): LocalAI says `no_room_on_device` inside the
+# stream after a 200, or as a 503 before it. Before any token, the response is
+# closed, room is made (the question's models kept) and the stream opened once
+# more; after a token, it stays a cut.
+
+def _answers(monkeypatch, *responses) -> list[httpx.Request]:
+    """A chat endpoint answering `responses` in turn: (status, body, headers)."""
+    asked: list[httpx.Request] = []
+
+    def handler(request):
+        status, body, headers = responses[len(asked)]
+        asked.append(request)
+        return httpx.Response(status, content=body, headers={"content-type": "text/event-stream", **headers})
+    real = httpx.Client
+    monkeypatch.setattr(llm.httpx, "Client",
+                        lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    monkeypatch.setattr(llm, "warm", lambda level=None: None)
+    return asked
+
+
+def _room(monkeypatch, fits: bool = True) -> list[tuple]:
+    from types import SimpleNamespace
+
+    from app import model_evict
+    made: list[tuple] = []
+
+    def room_for_refused(url, model, *, protect=()):
+        made.append((url, model, list(protect)))
+        return SimpleNamespace(fits=fits)
+    monkeypatch.setattr(model_evict, "room_for_refused", room_for_refused)
+    monkeypatch.setattr(model_evict, "question_models", lambda: [("chat.test", "m"), ("tr.test", "t")])
+    return made
+
+
+WHOLE = _sse({"choices": [{"delta": {"content": "Il diritto"}, "finish_reason": None}]},
+             {"choices": [{"delta": {}, "finish_reason": "stop"}]})
+REFUSED_503 = json.dumps({"error": {"message": "no_room_on_device: m: the card has no room",
+                                    "type": "no_room_on_device"}}).encode()
+
+
+def test_a_stream_refused_before_its_first_token_makes_room_and_is_asked_once_more(monkeypatch):
+    _openai(monkeypatch)
+    asked = _answers(monkeypatch, (200, _sse(LOCALAI_ERROR, done=True), {}), (200, WHOLE, {}))
+    made = _room(monkeypatch)
+    pieces, end = _run()
+    assert len(asked) == 2 and pieces == ["Il diritto"], "nothing of the refused answer is shown"
+    assert end.whole
+    assert made == [("http://chat.test", "m", [("chat.test", "m"), ("tr.test", "t")])], \
+        "room made once, the question's models kept"
+
+
+def test_a_503_before_the_stream_makes_room_and_is_asked_once_more(monkeypatch):
+    _openai(monkeypatch)
+    asked = _answers(monkeypatch, (503, REFUSED_503, {"Retry-After": "2"}), (200, WHOLE, {}))
+    made = _room(monkeypatch)
+    pieces, end = _run()
+    assert len(asked) == 2 and pieces == ["Il diritto"] and end.whole and len(made) == 1
+
+
+def test_a_stream_refused_twice_is_asked_once_more_never_twice(monkeypatch):
+    _openai(monkeypatch)
+    asked = _answers(monkeypatch, (200, _sse(LOCALAI_ERROR), {}), (200, _sse(LOCALAI_ERROR), {}),
+                     (200, WHOLE, {}))
+    made = _room(monkeypatch)
+    pieces, end = _run()
+    assert len(asked) == 2 and len(made) == 1 and pieces == []
+    assert end.error and "no_room_on_device" in end.error and not end.whole
+
+
+def test_where_no_room_can_be_made_the_refusal_is_said_as_it_came(monkeypatch):
+    _openai(monkeypatch)
+    asked = _answers(monkeypatch, (503, REFUSED_503, {"Retry-After": "2"}), (200, WHOLE, {}))
+    _room(monkeypatch, fits=False)
+    try:
+        _run()
+    except llm.ChatRefused as e:
+        assert e.retry_after_s == 2.0
+    else:
+        raise AssertionError("a refusal with no room made is raised")
+    assert len(asked) == 1
+
+
+def test_a_stream_refused_after_a_token_is_still_a_cut(monkeypatch):
+    _openai(monkeypatch)
+    asked = _answers(monkeypatch, (200, _sse(
+        {"choices": [{"delta": {"content": "Il diritto "}, "finish_reason": None}]},
+        LOCALAI_ERROR, done=True), {}), (200, WHOLE, {}))
+    made = _room(monkeypatch)
+    pieces, end = _run()
+    assert len(asked) == 1 and made == [], "a word already shown is never asked again"
+    assert pieces == ["Il diritto "] and end.error and not end.whole
+
+
+def test_any_other_error_before_a_token_is_carried_as_before(monkeypatch):
+    _openai(monkeypatch)
+    asked = _answers(monkeypatch, (200, _sse({"error": {"message": "slot unavailable", "code": 503}},
+                                             done=False), {}), (200, WHOLE, {}))
+    made = _room(monkeypatch)
+    pieces, end = _run()
+    assert len(asked) == 1 and made == [] and end.error == "slot unavailable"
