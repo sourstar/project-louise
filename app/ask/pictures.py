@@ -117,15 +117,32 @@ def _merge_legs(into: dict[str, Any], other: dict[str, Any]) -> None:
                 a[leg] = r
 
 
+def _merged_entry(h: dict[str, Any]) -> dict[str, Any]:
+    """A hit merged into another, kept whole in what it says (Architecture,
+    2026-11-29): its own collection, uid, chunk_id, text, legs and
+    description."""
+    out = {"collection": h.get(_NAME) or h.get("source_collection") or h.get("collection_id"),
+           "uid": h.get("uid"), "chunk_id": h.get("chunk_id"), "text": h.get("text")}
+    for k in _LEG_KEYS:
+        if k in h:
+            out[k] = dict(h[k]) if isinstance(h[k], dict) else h[k]
+    if h.get("described") is not None:
+        out["described"] = h["described"]
+    return out
+
+
 def collapse(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """ONE HIT PER SOURCE RECORD (05 §5.3, as amended for the step-sister):
     the hits naming one source record — its own and her readings of its
     figures — MERGE into one, at the place of the best-ranked of them (the
     first, a list being in rank order), the others' relative order unchanged
-    (Architecture, 2026-11-29). Nothing is removed: the kept hit carries
-    every merged hit's legs (per leg the better rank), the source record's
-    pictures and her description, and `found_by` says which lists found it.
-    The caller renumbers `rank`."""
+    (Architecture, 2026-11-29). NOTHING IS REMOVED (invariant 4 (4)): the
+    kept hit carries `merged`, every hit merged into it, in rank order, each
+    with its own collection, uid, chunk_id, text, legs and description (each
+    figure's description with its plate); the kept hit's legs are, per leg,
+    the better rank of them all; it carries the source record's pictures and
+    her description, and `found_by` says which lists found it. The caller
+    renumbers `rank`."""
     out: list[dict[str, Any]] = []
     at: dict[tuple[str, str], dict[str, Any]] = {}
     for h in hits:
@@ -146,6 +163,7 @@ def collapse(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
         how = "description" if d else "record"
         if how not in first["found_by"]:
             first["found_by"].append(how)
+        first.setdefault("merged", []).append(_merged_entry(h))
         _merge_legs(first, h)
         if d and "described" not in first:
             first["described"] = d

@@ -68,9 +68,15 @@ def test_one_hit_per_source_record_found_by_both_shown_once_at_the_first_place()
     her_b = {"source_collection": "met-described", "uid": "step:6",
              "described": pc.of_step("met-described", "Q", _her(fig=FULL, plate=False), "met", MET, _met())}
     other = {"source_collection": "gutenberg", "uid": "gutenberg:1"}
+    met_hit["text"], her_b["text"] = "Title: Wheat Field", "A cypress against the sky."
     got = pc.collapse([her_a, other, met_hit, her_b])
     assert [h["uid"] for h in got] == ["step:5", "gutenberg:1"], "the best-ranked keeps its place"
     assert got[0]["found_by"] == ["description", "record"] and got[0]["pictures"] is met_hit["pictures"]
+    # NOTHING IS REMOVED (invariant 4 (4)): every merged hit, in rank order, whole in what it says
+    merged = got[0]["merged"]
+    assert [m["uid"] for m in merged] == ["met:9", "step:6"]
+    assert merged[0]["text"] == "Title: Wheat Field" and merged[0]["collection"] == "met"
+    assert merged[1]["text"] == "A cypress against the sky." and merged[1]["described"] is her_b["described"]
 
 
 def test_the_ask_page_draws_the_preview_the_downloads_the_link_and_her_label():
@@ -79,7 +85,9 @@ def test_the_ask_page_draws_the_preview_the_downloads_the_link_and_her_label():
     d = pc.of_step("met-described", "Qwen3.6-35B-A3B", _her(), "met", MET, _met(content_hash="0" * 32))
     hits = [{"chunk_id": "step:5:0:1", "book_id": 5, "uid": "step:5", "title": "", "lang": "en",
              "text": "A wheat field under a swirling sky.", "source_collection": "met-described",
-             "described": d, "found_by": ["description", "record"]},
+             "described": d, "found_by": ["description", "record"],
+             "merged": [{"collection": "met", "uid": "met:9", "chunk_id": "met:9:0:1",
+                         "text": "Title: Wheat Field, merged"}]},
             {"chunk_id": "met:9:0:1", "book_id": 9, "uid": "met:9", "title": "Wheat Field", "lang": "en",
              "text": "Title: Wheat Field", "source_collection": "met", "pictures": pics},
             {"chunk_id": "step:6:0:1", "book_id": 6, "uid": "step:6", "title": "", "lang": "en",
@@ -92,6 +100,7 @@ def test_the_ask_page_draws_the_preview_the_downloads_the_link_and_her_label():
     assert "full resolution 1 ↓" in html and "download=1" in html
     assert 'href="https://www.metmuseum.org/art/collection/search/9"' in html and "at the Met" in html
     assert pc.NOT_HERE in html
+    assert "Title: Wheat Field, merged" in html, "a merged hit is shown, never removed"
 
 
 def test_attach_wires_both_collections_and_hides_a_hidden_source(monkeypatch, tmp_path):

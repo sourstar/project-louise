@@ -236,6 +236,19 @@
     {% if pics.link %}<a class="badge lapis plate-link" href="{{ pics.link }}" target="_blank" rel="noopener" title="the object's page, as its record names it">at the Met ↗</a>{% endif %}
   </div>
   {% endif %}
+  {# EVERY HIT MERGED INTO THIS ONE, in rank order, whole: nothing is removed
+     (invariant 4 (4); Architecture, 2026-11-29) #}
+  {% if h.merged %}
+  <div class="merged">
+    {% for m in h.merged %}
+    <div class="merged-one" data-cid="{{ m.chunk_id }}">
+      {% if m.described and m.described.pictures and m.described.pictures.preview and m.described.pictures.preview.by != 'source' %}<img class="merged-plate" src="{{ m.described.pictures.preview.url }}" loading="lazy" alt="thumbnail">{% endif %}
+      <span class="badge" title="{{ label(m.collection or '') }}">{% if m.described %}described by {{ m.described.by }}{% else %}the record{% endif %}</span>
+      <span class="snip" dir="auto">{{ m.text or '' }}</span>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
   <button class="more" type="button" onclick="this.closest('.hit').classList.toggle('open')">more / less</button>
   <details class="drawer">
     <summary>provenance</summary>
