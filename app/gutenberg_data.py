@@ -100,14 +100,17 @@ def _in_heading(heading: str) -> bool:
     return any(p in IN_HEADINGS or p.startswith(IN_HEADINGS) for p in _parts(heading))
 
 
-def select(record: dict[str, Any]) -> Verdict:
-    """THE RULE, on one gutenberg record (09 §9.5's line, as a dict)."""
+def select(record: dict[str, Any], wave: Iterable[str] = WAVE) -> Verdict:
+    """THE RULE, on one gutenberg record (09 §9.5's line, as a dict). `wave`:
+    the languages read (the first wave by default; the pilot of 2026-11-30
+    names its own)."""
     from .historical import STAGE_CODES
     lang = str(record.get("lang") or record.get("language") or "").casefold()
     if lang in STAGE_CODES:
         return Verdict(False, f"an older stage ({STAGE_CODES[lang][1]})")
-    if lang not in WAVE:
-        return Verdict(False, f"language {lang or 'unstated'} is not in the first wave ({', '.join(WAVE)})")
+    wave = tuple(wave)
+    if lang not in wave:
+        return Verdict(False, f"language {lang or 'unstated'} is not in the wave read ({', '.join(wave)})")
     headings, classes = _schemes(record)
     letters = _class_letters(classes)
     if "CT" in letters:
