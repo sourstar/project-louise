@@ -388,3 +388,26 @@ me the results. No further benchmarking." Then: "Qwen3.6-35B-A3B also for chines
 
 This replaces the "A against B" bench above for the choice; `tools/measure/summary_eval.py` decides
 nothing now.
+
+## What a summary is: facts, not books (operator, 2026-11-30)
+
+"The summary applies to facts identified by entities and relationships, not to chapters or entire books.
+The tamplate to follow is wikidata." So a summary is a `community` claim's `summary` (A-K1): the facts of a
+group of entities, each entity a Wikidata item (`wikidata:Q…`), each fact a `relation` claim whose
+property is a Wikidata property (`wikidata:P…`), each read from a chunk the claim names. No new claim
+type: the format of A-K1/A-K2, Codex version 9, as built.
+
+The order of the work, for English and Chinese books first (the selection of 2026-11-08: non-fiction
+and memoirs; modern English, an older stage excluded), all by Qwen3.6-35B-A3B:
+1. `mention`: each chunk's entities, linked to Wikidata items through the node's wikidata collection.
+2. `relation`: the statements a chunk makes between them, as (item, property, item).
+3. `community`: the entity graph's communities, by Leiden (Traag et al. 2019; `igraph`'s
+   `community_leiden`, a fixed seed, so the same graph gives the same communities).
+4. Each community's `summary` of its facts.
+A run is a model pass over the collection on the large chat model: the read stage's design
+(step-read-stage.md R1–R6), one stage with two producers. Its cost is measured on ten books before the
+whole run.
+
+`app/summarize.py`'s book summaries are not these. They are cached in the target collection's own
+manifest (`summaries`), which "never written into the collection it was made from" (CLAUDE.md, #1071)
+no longer allows: their fate is the operator's.
