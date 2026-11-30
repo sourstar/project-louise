@@ -381,3 +381,50 @@ def test_a_room_refused_names_the_models_pinned_by_work_and_the_load_hook_says_i
     assert out is got and t[0] >= model_evict.WORK_WAIT_S, "asked again until the bound, then deferred"
     assert said and said[0].startswith("card: the load of chat-35b is deferred — ") \
         and "pinned by work in flight" in said[0] and "nothing pages beside work" in said[0]
+
+
+# ---- the card refused a request memory: asked once more (operator, 2026-11-29 "B", extended 2026-11-30) ----
+
+def _no_room():
+    return SimpleNamespace(status_code=503, headers={"Retry-After": "2"},
+                           json=lambda: {"error": {"type": "no_room_on_device", "message": "x"}}, text="x")
+
+
+def _ok():
+    return SimpleNamespace(status_code=200, headers={}, json=lambda: {"ok": True}, text="ok")
+
+
+@pytest.mark.parametrize("made, sent, last", [(True, 2, 200), (False, 1, 503)], ids=["room-made", "no-room"])
+def test_a_refusal_for_room_makes_room_and_asks_once_more_never_twice(monkeypatch, made, sent, last):
+    """The describer's vision encode at 11:54Z (2026-11-30): its pool's 52 MiB
+    was refused on a full card (0041: the graph failed, the backend lived).
+    Now the oldest idle model is unloaded, the question's own kept, and the
+    request asked once more; where no room can be made the refusal stands, a
+    deferral for the caller."""
+    asked: list[dict] = []
+    monkeypatch.setattr(model_evict, "room_for_refused",
+                        lambda url, model, protect=(): asked.append({"model": model, "protect": list(protect)})
+                        or model_evict.Outcome(made))
+    monkeypatch.setattr(model_evict, "question_models", lambda: [(S, "louise-chat")])
+    answers = iter([_no_room(), _no_room() if not made else _ok(), _no_room()])
+    calls = []
+    got = model_evict.ask_once_more(S, "louise-describe", lambda: calls.append(1) or next(answers))
+    assert len(calls) == sent and got.status_code == last
+    assert asked == [{"model": "louise-describe", "protect": [(S, "louise-chat")]}]
+
+
+def test_any_other_answer_is_returned_as_it_came(monkeypatch):
+    monkeypatch.setattr(model_evict, "room_for_refused", lambda *a, **k: pytest.fail("no room asked"))
+    busy = SimpleNamespace(status_code=503, headers={}, json=lambda: {"error": {"type": "busy"}}, text="busy")
+    for answer in (_ok(), busy, SimpleNamespace(status_code=500, headers={}, json=lambda: {}, text="")):
+        assert model_evict.ask_once_more(S, "m", lambda: answer) is answer
+
+
+def test_every_model_a_question_or_a_pass_asks_goes_through_it():
+    """The chat (and its tools), the reranker, the translator (warm and
+    segment), the describer: each request passes ask_once_more, as the query
+    encoders' refusal does (app/embeddings.py `_room_made_for`)."""
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1] / "app"
+    for name, n in (("llm.py", 2), ("retrieval.py", 1), ("translate.py", 2), ("hold/describer.py", 1)):
+        assert (root / name).read_text(encoding="utf-8").count("model_evict.ask_once_more(") == n, name

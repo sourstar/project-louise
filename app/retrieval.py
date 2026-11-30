@@ -775,8 +775,11 @@ def _rerank_call(recipe, body: dict, timeout: float, deadline: float) -> dict:
     `deadline`; anything else raises as it came."""
     for attempt in (1, 2):
         with dispatch.call(recipe.url, dispatch.Level.RERANK, timeout=timeout):
-            r = httpc.post(recipe.url, json=body, timeout=timeout,
-                           headers=dispatch.level_headers())
+            # the card refused the reranker its memory: the oldest idle model unloaded, asked once more
+            from . import model_evict
+            r = model_evict.ask_once_more(recipe.url, recipe.model,
+                                          lambda: httpc.post(recipe.url, json=body, timeout=timeout,
+                                                             headers=dispatch.level_headers()))
         if r.status_code >= 500 and attempt == 1:
             left = deadline - time.monotonic() - RERANK_RETRY_PAUSE_S
             if left >= 1.0:

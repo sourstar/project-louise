@@ -1510,6 +1510,17 @@ measured (published figures disagree).
   merged this session's 100 commits so main's staged files match the node):** each staged step (a patch, its series, its
   tests and notes) goes to main as its own pull request, so main never lags the node. And per-collection reranking (each
   collection's list reranked as soon as its legs are done) folded into the parallel-search change with architecture.
+- **NOTHING PAGES BESIDE WORK; A REFUSED REQUEST MAKES ROOM AND ASKS ONCE MORE (2026-11-30, the operator: "D+A",
+  then "Extend the refusal recovery"):** three B70 cases that day. 10:29Z: ~200 GuC timeouts and ~40 GT0 resets as two encoders
+  started. 11:04Z: a 21 GB load into 2,240 MiB free beside working encoders, the engine reset, the load died DEVICE_LOST.
+  11:54Z: no paging at all; the describer's weights filled the card to 32,248 MiB and its pool's 52 MiB was refused (0041:
+  the graph failed, the backend lived). Two changes:
+  - A: while another model on the card works (busy, or pinned by its batch), no load pages. Idle models are unloaded for
+    it, else it waits up to 30 s and is deferred (`model_load.LoadDeferred`).
+  - The refusal recovery of 2026-11-29 ("B"), extended from the query encoders to the chat, rerank, translation and the
+    describer: a 503 `no_room_on_device` unloads the oldest idle model and asks once more (`model_evict.ask_once_more`).
+  D (working memory reserved before every load) was weighed and not taken: fresh loads could no longer page in query
+  mode. 10:29Z's exact cause is unmeasured; the 1 s xe fdinfo sampler runs now.
 - **THE LOAD IN FORCE, NAMED (2026-11-29, architecture; vega.md §14, docs/09 *the loads*):** an engine swap
   (2730aa92d06d) changes what answers a model under an unchanged YAML, so a describer's batches could carry the old engine.
   The wrapper tells VeGa each load in force, `{model, run_id, pid, since}`, at the load and every 5 s; VeGa serves

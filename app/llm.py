@@ -30,7 +30,7 @@ import time
 from dataclasses import dataclass, field
 
 import httpx
-from . import config, httpc, model_load, model_use
+from . import config, httpc, model_evict, model_load, model_use
 from .rage import dispatch
 from .rage import keep as rage_keep
 from .rage.dispatch import Level
@@ -308,7 +308,9 @@ def chat(messages: list[dict], temperature: float = 0.3, max_tokens: int = 1500,
                          max_tokens=max_tokens, num_ctx=num_ctx)
     with dispatch.call(config.CHAT_URL, level, timeout=timeout), \
             httpx.Client(timeout=timeout) as client:
-        r = client.post(url, json=body, headers=dispatch.level_headers())
+        # the card refused the chat its memory: the oldest idle model unloaded, asked once more
+        r = model_evict.ask_once_more(config.CHAT_URL, config.CHAT_MODEL,
+                                      lambda: client.post(url, json=body, headers=dispatch.level_headers()))
         refuse_on_error(r)
         got = r.json()
         model_use.touch(config.CHAT_URL, config.CHAT_MODEL)       # a real answer (app/model_use.py)
@@ -359,7 +361,9 @@ def chat_tools(messages: list[dict], tools: list[dict] | None, temperature: floa
         body["tools"] = tools
     with dispatch.call(config.CHAT_URL, level, timeout=config.LLM_TIMEOUT), \
             httpx.Client(timeout=config.LLM_TIMEOUT) as client:
-        r = client.post(url, json=body, headers=dispatch.level_headers())
+        # the card refused the chat its memory: the oldest idle model unloaded, asked once more
+        r = model_evict.ask_once_more(config.CHAT_URL, config.CHAT_MODEL,
+                                      lambda: client.post(url, json=body, headers=dispatch.level_headers()))
         refuse_on_error(r)
         got = r.json()
         model_use.touch(config.CHAT_URL, config.CHAT_MODEL)       # a real answer (app/model_use.py)

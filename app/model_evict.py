@@ -159,7 +159,7 @@ import contextvars
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Callable, Iterable, Iterator
+from typing import Any, Callable, Iterable, Iterator
 
 MIB = 1 << 20
 #: a backend whose process uses more CPU than this (percent) reads busy
@@ -1027,6 +1027,38 @@ def room_for_refused(server: str, model: str, *, protect: Iterable[tuple[str, st
                     f"no room made: {out.why or 'nothing could give way'}")
                  + (", asked once more" if out.fits else ""))
     return out
+
+
+def question_models() -> list[tuple[str, str]]:
+    """A question's other models, kept when the card refuses one of them
+    memory: the chat model and the translator (as app/embeddings.py
+    `_room_made_for` keeps them)."""
+    from app import config, model_load
+    return [(model_load.server_of(u), m) for u, m in (
+        (config.CHAT_URL, config.CHAT_MODEL), (config.TRANSLATE_URL, config.TRANSLATE_MODEL)) if u and m]
+
+
+def ask_once_more(url: str, model: str | None, call: Callable[[], Any], *,
+                  protect: Iterable[tuple[str, str]] = ()) -> Any:
+    """THE CARD REFUSED A REQUEST MEMORY, AND IS ASKED ONCE MORE (operator,
+    2026-11-29, "B": "Louise unloads its own least recently used idle model,
+    then asks once more"; extended on 2026-11-30 from the query encoders to
+    every model a question or a pass asks — the chat, the reranker, the
+    translator, the describer). `call()` sends the request and returns the
+    server's answer. An answer that is LocalAI's 503 `no_room_on_device` (the
+    engine's pool commit refused, 0041: the graph failed, the backend lives)
+    makes room by unloading the oldest real use (`room_for_refused`), the
+    question's own models and `protect` kept, and is asked ONCE more; where no
+    room could be made, the refusal is returned as it came — a deferral for
+    the caller, as before. Never asks twice."""
+    from app import httpc
+    r = call()
+    if not model or httpc.no_room(r) is None:
+        return r
+    keep = list(protect) + question_models()
+    if not room_for_refused(url, model, protect=keep).fits:
+        return r
+    return call()
 
 
 def note_memory(servers: Iterable[str]) -> None:
