@@ -304,6 +304,11 @@ published run before and after each answer (option B). Tensor reviews it.
 
 ## 10. Book summaries: a step-sister of gutenberg (operator, 2026-11-30)
 
+*A NOTE ONLY: no implementation is planned (operator, 2026-11-30: "The design
+note for the whole book summaries stays as a note, no implementation is
+planned"). Nothing below is built, and nothing in step-read-stage.md waits
+for it.*
+
 The operator, verbatim: "The books' summaries can be a step-sister". `app/summarize.py`'s book
 summaries were cached in gutenberg's own manifest (`summaries`), which #1071 no longer allows ("never
 written into the collection it was made from"). They become a STEP-SISTER of gutenberg, as

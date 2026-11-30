@@ -171,6 +171,13 @@ with the corpus.
 
 ## 9. Three producers, one stage (Architecture, 2026-11-30)
 
+*Book summaries (`summarize`) are A NOTE ONLY, no implementation planned
+(operator, 2026-11-30: "The design note for the whole book summaries stays as
+a note, no implementation is planned"). The pass is built for its producers
+as a Protocol, so a third joins without a change to the pass, but the code
+serves met-described's read and gutenberg-data's methods, and its
+measurements wait for the 100-image test alone, not for ten timed books.*
+
 The operator: "The books' summaries can be a step-sister"
 (derived-reading-amendment.md §10). The same model pass now serves THREE
 producers on the 35B: met-described's read (`describe`),
