@@ -159,6 +159,28 @@ figures".
   published only when every figure of the pinned source snapshot is read or
   named unread.
 
+**Built (stage (d), 2026-11-29; Architecture's review the same day):**
+- `step_of.snapshot` is her FIRST source snapshot, inside `collection_id`
+  like `annotates.from_snapshot`; each record's `extra.source.snapshot` names
+  the one it was read against.
+- `cascade.declarations` holds the edge S → her (`step_of`), so Kahn's order
+  and the cycle refusal cover her; the keeper marks her `woken.json`
+  `waiting` on S's newest published snapshot and `done` once a pass read it
+  whole (`cascade_keeper._one_step`).
+- The read itself is NOT run inside the keeper's round: over a whole source
+  it is days of a shared card, and where it runs is a scheduling decision
+  (docs/notes/scheduling.md), still open. `louise hold collection read <name>`
+  runs it meanwhile.
+- THE CARRY: a reading is kept, only its `source` rewritten and the model not
+  asked, under the same carry key — sha256 of the figure, the method's
+  digest, and the record fields the prompt reads (none today). A field the
+  prompt reads moving reads the figure again.
+- A whole pass prunes the readings S dropped; her earlier snapshots keep
+  them (nothing published is deleted), so they stay verifiable against S's
+  older snapshot.
+- `hold snapshot create` refuses her snapshot until the last pass read the
+  source snapshot whole (`read_run.ready_to_snapshot`).
+
 ## 6. 05 / 08 — how she is searched and shown
 
 - She ranks as her own list in the cross-collection merge (05 §5.6):

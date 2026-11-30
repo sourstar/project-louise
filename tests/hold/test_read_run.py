@@ -100,7 +100,7 @@ def test_the_read_needs_a_passing_gate_and_writes_each_figure_once(node, monkeyp
         read_run.read(node["root"], "met-described", **kw)
     _gate(node)
     assert read_run.read(node["root"], "met-described", **kw) == {
-        "written": 5, "carried": 0, "deferred": 0, "waiting": 0, "errors": 0, "why": None}
+        "written": 5, "carried": 0, "deferred": 0, "waiting": 0, "errors": 0, "removed": 0, "why": None}
     shown = read_run.status(node["root"], "met-described")
     assert shown["read_gate"]["passed"] and shown["figure_errors"] == []
     assert len(list(corpus.rglob("*.json"))) == 5
@@ -143,3 +143,45 @@ def test_the_read_run_reads_each_picture_once_skipping_a_smaller_rendition(monke
     # the Met's own small image is the primary's preview: no thumbnail for it;
     # the additional image has none from the Met, so she makes one
     assert [f.thumbnail for f in got] == [False, True]
+
+
+def test_a_whole_pass_prunes_what_the_source_dropped_and_opens_the_gate(node, monkeypatch, tmp_path):
+    from app.plugins.step import source as step_source
+    data = [_jpeg(i * 40) for i in range(3)]
+    figs = [dsc.Figure(f"met:{i}", "e" * 32, "2026-12", hashlib.sha256(b).hexdigest(), (lambda b=b: b))
+            for i, b in enumerate(data)]
+    monkeypatch.setattr(read_run, "source_figures", lambda root, src, snap: iter(state["figs"]))
+    state = {"figs": figs}
+    corpus = tmp_path / "c"
+    kw = dict(corpus_root=corpus, server="http://m", model="describer", vega_url="http://v",
+              get=node["get"], post=node["post"], snapshot="2026-12")
+    _gate(node)
+    ok, says = read_run.ready_to_snapshot(node["root"], "met-described")
+    assert not ok and "read no source snapshot" in says
+    read_run.read(node["root"], "met-described", limit=2, **kw)
+    ok, says = read_run.ready_to_snapshot(node["root"], "met-described")
+    assert not ok, "a pass cut short is never a whole reading"
+    read_run.read(node["root"], "met-described", **kw)
+    assert read_run.ready_to_snapshot(node["root"], "met-described")[0]
+    # the source drops met:2: her next whole pass removes its reading
+    state["figs"] = figs[:2]
+    out = read_run.read(node["root"], "met-described", **kw)
+    assert out["removed"] == 1 and out["carried"] == 2
+    gone = step_source.reading_path(step_source.native_id("met:2", figs[2].figure_sha256))
+    assert not (corpus / gone).exists()
+
+
+def test_a_deferred_pass_prunes_nothing(node, monkeypatch, tmp_path):
+    data = [_jpeg(i * 40) for i in range(2)]
+    figs = [dsc.Figure(f"met:{i}", "e" * 32, "2026-12", hashlib.sha256(b).hexdigest(), (lambda b=b: b))
+            for i, b in enumerate(data)]
+    monkeypatch.setattr(read_run, "source_figures", lambda root, src, snap: iter(figs))
+    corpus = tmp_path / "c"
+    _gate(node)
+    read_run.read(node["root"], "met-described", corpus_root=corpus, server="http://m", model="describer",
+                  vega_url="http://v", get=node["get"], post=node["post"], snapshot="2026-12")
+    node["loads"] = [_load(node["codex"])] + [_load(node["codex"], run_id="sha256:" + "7" * 64)] * 9
+    out = read_run.read(node["root"], "met-described", corpus_root=corpus, server="http://m",
+                        model="describer", vega_url="http://v", get=node["get"], post=node["post"],
+                        snapshot="2026-12")
+    assert out["removed"] == 0

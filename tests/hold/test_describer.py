@@ -276,3 +276,52 @@ def test_a_figure_with_the_sources_small_image_gets_no_thumbnail(tmp_path):
     doc = step.SOURCE.parse(step.SOURCE.fetch(ref))
     assert doc.figures == [] and doc.extra["consistency"]["thumbnail_sha256"] is None
     assert not list(tmp_path.rglob("*.png"))
+
+
+# --- the carry (stage (d); Architecture, 2026-11-29) ----------------------------
+
+def _counting(text="A red field."):
+    calls = []
+    desc = d.Describer("http://m", "x", METHOD, post=lambda *a, **k: calls.append(1) or SimpleNamespace(
+        status_code=200, json=lambda: _answer(text)))
+    return desc, calls
+
+
+def test_a_moved_record_with_the_same_figure_and_prompt_fields_is_carried_not_read(tmp_path):
+    f, data = _fig(content_hash="e" * 32)
+    d.read_batch(tmp_path, [f], _describer(), pin=PIN, config_digest=lambda: PIN, load_of=_load)
+    moved = d.Figure(f.source_uid, "9" * 32, "sha256:" + "8" * 64, f.figure_sha256, f.load)
+    desc, calls = _counting("another text")
+    r = d.read_batch(tmp_path, [moved], desc, pin=PIN, config_digest=lambda: PIN, load_of=_load)
+    assert (r.carried, r.written) == (1, 0) and not calls, "the prompt reads no field: the figure decides"
+    [p] = list(tmp_path.rglob("*.json"))
+    got = json.loads(p.read_bytes())
+    assert got["text"] == "A red field." and got["source"]["content_hash"] == "9" * 32
+
+
+def test_a_field_the_prompt_reads_moving_reads_the_figure_again(tmp_path):
+    f, data = _fig()
+    quoted = d.Figure(f.source_uid, f.content_hash, f.snapshot, f.figure_sha256, f.load,
+                      fields=(("title", "Wheat Field"),))
+    d.read_batch(tmp_path, [quoted], _describer(), pin=PIN, config_digest=lambda: PIN, load_of=_load)
+    renamed = d.Figure(f.source_uid, "9" * 32, f.snapshot, f.figure_sha256, f.load,
+                       fields=(("title", "Wheat Field with Cypresses"),))
+    desc, calls = _counting("another text")
+    r = d.read_batch(tmp_path, [renamed], desc, pin=PIN, config_digest=lambda: PIN, load_of=_load)
+    assert r.written == 1 and calls, "a quoted field moved: read again, never carried"
+    # and under the same key nothing is asked, even with the content_hash unchanged
+    desc2, calls2 = _counting()
+    d.read_batch(tmp_path, [renamed], desc2, pin=PIN, config_digest=lambda: PIN, load_of=_load)
+    assert not calls2
+
+
+def test_another_method_is_never_carried(tmp_path):
+    f, _ = _fig()
+    d.read_batch(tmp_path, [f], _describer(), pin=PIN, config_digest=lambda: PIN, load_of=_load)
+    other = dict(METHOD, prompt={"text": "Describe.", "sha256": hashlib.sha256(b"Describe.").hexdigest()})
+    calls = []
+    desc = d.Describer("http://m", "x", other, post=lambda *a, **k: calls.append(1) or SimpleNamespace(
+        status_code=200, json=lambda: _answer("x")))
+    moved = d.Figure(f.source_uid, "9" * 32, f.snapshot, f.figure_sha256, f.load)
+    d.read_batch(tmp_path, [moved], desc, pin=PIN, config_digest=lambda: PIN, load_of=_load)
+    assert calls

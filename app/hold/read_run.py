@@ -135,10 +135,64 @@ def source_figures(root: Path, source_name: str, snapshot_id: str) -> Iterator[d
                                  thumbnail=f.get("seq") not in has_own)
 
 
+PROGRESS_FILE = "read-progress.json"
+
+
+def progress_path(root: Path, name: str) -> Path:
+    return Path(root) / name / "state" / PROGRESS_FILE
+
+
+def progress(root: Path, name: str) -> dict[str, Any] | None:
+    """The last read pass: the source snapshot it read and whether it read it
+    WHOLE (every figure read, unread or a recorded error)."""
+    try:
+        return json.loads(progress_path(root, name).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def ready_to_snapshot(root: Path, name: str) -> tuple[bool, str]:
+    """THE COMPLETENESS GATE (derived-reading-amendment.md §5): her snapshot is
+    built only from a pass that read her source's snapshot whole — never a
+    partial reading presented as whole. (ready, said in plain words)."""
+    p = progress(root, name)
+    if p is None:
+        return False, f"{name} has read no source snapshot yet (`hold collection read {name}`)"
+    if not p.get("complete"):
+        return False, (f"{name}'s last pass over {p.get('source')} {p.get('snapshot')} did not finish: "
+                       f"{p.get('deferred', 0):,} deferred, {p.get('waiting', 0):,} figures not held yet"
+                       + (f" ({p['why']})" if p.get("why") else ""))
+    return True, f"{name} read {p.get('source')} {p.get('snapshot')} whole"
+
+
+def prune(corpus_root: Path, keep: set[int]) -> int:
+    """Remove every reading (and its plate) whose (uid, figure) is not in the
+    source snapshot read whole: her next snapshot tombstones it, as her source
+    did (an origin that replaces in place, invariant 11). The count removed."""
+    from app.plugins.step import source as step_source
+    root = Path(corpus_root) / step_source.READINGS
+    gone = 0
+    if not root.is_dir():
+        return 0
+    for f in sorted(root.glob("*/*.json")):
+        stem = f.name.removesuffix(".json")
+        if stem.isdigit() and int(stem) not in keep:
+            f.unlink()
+            f.with_suffix(".png").unlink(missing_ok=True)
+            gone += 1
+    return gone
+
+
 def read(root: Path, name: str, *, corpus_root: Path, server: str, model: str, vega_url: str,
-         batch: int = BATCH, get=None, post=None, limit: int | None = None) -> dict[str, Any]:
-    """One read pass: batches until the source snapshot is read or a batch
-    defers. Returns the counts and, where it stopped early, why."""
+         batch: int = BATCH, get=None, post=None, limit: int | None = None,
+         snapshot: str | None = None) -> dict[str, Any]:
+    """One read pass over her source's snapshot (`snapshot`, else the source's
+    NEWEST: the cascade's): batches until it is read or a batch defers. A pass
+    that reads it WHOLE prunes the readings it no longer holds and says so in
+    `read-progress.json`, the completeness gate's. Returns the counts and,
+    where it stopped early, why."""
+    from app.plugins.step import source as step_source
+    from . import seed
     codex = col.read(root, name)
     m = _method(codex)
     so = codex.step_of
@@ -150,6 +204,9 @@ def read(root: Path, name: str, *, corpus_root: Path, server: str, model: str, v
         raise CodexError(f"{name}: no passing read gate on the load in force ({load.run_id[:23]}…) "
                          f"and the file served now: run `hold collection read {name} --gate` first")
     source = col.name_of(root, so["collection_id"])
+    if snapshot is None:
+        ids = seed.snapshot_ids(root, source)
+        snapshot = ids[-1] if ids else so["snapshot"]
     describer = dsc.Describer(server, model, m, post=post)
     total = dsc.BatchResult()
     pending: list[dsc.Figure] = []
@@ -168,14 +225,29 @@ def read(root: Path, name: str, *, corpus_root: Path, server: str, model: str, v
         return r.deferred == 0
 
     seen = 0
-    for f in source_figures(root, source, so["snapshot"]):
+    keep: set[int] = set()
+    whole = True
+    for f in source_figures(root, source, snapshot):
         if limit is not None and seen >= limit:
+            whole = False
             break
         seen += 1
+        keep.add(step_source.native_id(f.source_uid, f.figure_sha256))
         pending.append(f)
         if len(pending) >= batch and not flush():
+            whole = False
             break
     if pending:
-        flush()
-    return {"written": total.written, "carried": total.carried, "deferred": total.deferred,
-            "waiting": total.waiting, "errors": total.errors, "why": total.why}
+        whole = flush() and whole
+    complete = whole and total.deferred == 0 and total.waiting == 0
+    removed = prune(corpus_root, keep) if complete else 0
+    out = {"written": total.written, "carried": total.carried, "deferred": total.deferred,
+           "waiting": total.waiting, "errors": total.errors, "removed": removed, "why": total.why}
+    p = progress_path(root, name)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"source": source, "snapshot": snapshot, "complete": complete,
+                               "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), **out},
+                              sort_keys=True, indent=1), encoding="utf-8")
+    tmp.replace(p)
+    return out
