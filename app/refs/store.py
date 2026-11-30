@@ -25,21 +25,26 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
     # the input's own mtime at the last sync, for a source that knows its input
     # (`input_mtime`): compared exactly, where `synced_at` is a truncated clock
     # and an input written in the same second as the sync would never re-sync
-    if not _has_input_mtime(con):
-        # A WRITER THAT READS FIRST TAKES BEGIN IMMEDIATE (CLAUDE.md): two
-        # processes opening the store at once both saw the column missing and
-        # the second ALTER failed, "duplicate column name" (2026-11-21, the
-        # engine review's run of test_two_collections_progress_concurrently).
-        # Checked again under the write lock; the common case reads only
-        con.execute("BEGIN IMMEDIATE")
-        try:
-            if not _has_input_mtime(con):
-                con.execute("ALTER TABLE ref_meta ADD COLUMN input_mtime REAL")
-            con.execute("COMMIT")
-        except BaseException:
-            if con.in_transaction:
-                con.execute("ROLLBACK")
-            raise
+    # the input's mtime (2026-11-21), and WHAT THE LAST COMPLETED SYNC FOUND
+    # (2026-11-30, docs/notes/library-references.md): its tables' row counts,
+    # counted once at the sync's end so a page never counts, and the source
+    # folder it read, which only the sync's command line knows
+    for column, kind in (("input_mtime", "REAL"), ("sync_info", "TEXT")):
+        if not _present(con, column):
+            # A WRITER THAT READS FIRST TAKES BEGIN IMMEDIATE (CLAUDE.md): two
+            # processes opening the store at once both saw the column missing and
+            # the second ALTER failed, "duplicate column name" (2026-11-21, the
+            # engine review's run of test_two_collections_progress_concurrently).
+            # Checked again under the write lock; the common case reads only
+            con.execute("BEGIN IMMEDIATE")
+            try:
+                if not _present(con, column):
+                    con.execute(f"ALTER TABLE ref_meta ADD COLUMN {column} {kind}")
+                con.execute("COMMIT")
+            except BaseException:
+                if con.in_transaction:
+                    con.execute("ROLLBACK")
+                raise
     return con
 
 
@@ -67,8 +72,18 @@ def _wal(con: sqlite3.Connection) -> None:
             time.sleep(WAL_WAIT_S)
 
 
+def _has_column(con: sqlite3.Connection, column: str) -> bool:
+    return column in {r[1] for r in con.execute("PRAGMA table_info('ref_meta')")}
+
+
 def _has_input_mtime(con: sqlite3.Connection) -> bool:
-    return "input_mtime" in {r[1] for r in con.execute("PRAGMA table_info('ref_meta')")}
+    return _has_column(con, "input_mtime")
+
+
+def _present(con: sqlite3.Connection, column: str) -> bool:
+    """Is `column` in ref_meta (through `_has_input_mtime` for that column,
+    which tests/test_refs_store_open_race.py stands in for)."""
+    return _has_input_mtime(con) if column == "input_mtime" else _has_column(con, column)
 
 
 class RefSchemaError(RuntimeError):
@@ -170,11 +185,19 @@ def sync_source(con: sqlite3.Connection, source: ReferenceSource, state: RefSync
             con.execute("ROLLBACK")
             raise
         n += len(values)
+    # WHAT THE SYNC FOUND, counted once here at its end (a COUNT over the large
+    # tables ran past 60 s from a shell: the Library reads these, never counts),
+    # with the folder it read; written with `synced_at`, so a cut sync leaves
+    # the last completed one's
+    import json
+    info = json.dumps({"tables": {t.name: con.execute(f"SELECT COUNT(*) FROM {t.name}").fetchone()[0]
+                                  for t in schema.tables},
+                       "src": str(state.ref_root)}, sort_keys=True)
     con.execute(
-        "INSERT INTO ref_meta(source_id,ref_version,synced_at,input_mtime) VALUES(?,?,?,?) "
+        "INSERT INTO ref_meta(source_id,ref_version,synced_at,input_mtime,sync_info) VALUES(?,?,?,?,?) "
         "ON CONFLICT(source_id) DO UPDATE SET ref_version=excluded.ref_version,"
-        "synced_at=excluded.synced_at, input_mtime=excluded.input_mtime",
-        (source.source_id, source.ref_version, int(time.time()), seen))
+        "synced_at=excluded.synced_at, input_mtime=excluded.input_mtime, sync_info=excluded.sync_info",
+        (source.source_id, source.ref_version, int(time.time()), seen, info))
     return {"skipped": False, "rows": n}
 
 

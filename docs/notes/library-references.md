@@ -14,8 +14,8 @@ The Library shows it as a THIRD KIND beside collections and annotations: shown, 
 | what it answers | its `namespaces` (`celex:`, `eli:`, `urn:`/`akn:`, `wikidata:`, …): "facts by these ids"; or, for a readings source (TLIO, wikisource-readings), "readings of words and forms" |
 | licence class and acknowledgement | the source's `license_class`, and the ack state from `app/licensing.py` (THE resolution, invariant 9); the acknowledgement itself stays a command, never a dialog |
 | version | `ref_version` (the source's code), beside the one the store last synced (`ref_meta`) |
-| rows per table | `ref_meta.tables`, counted at the END of each completed sync (below), never at view time |
-| last sync, and what it read | `ref_meta.synced_at`, and the input it read: a dump path, a pack, or the collection it reads from (`held_corpora`) |
+| rows per table | `ref_meta.sync_info`'s `tables`, counted at the END of each completed sync (below), never at view time |
+| last sync, and what it read | `ref_meta.synced_at`, and `sync_info`'s `src`: the folder the sync was given |
 | shared | "local only": a reference source never travels (06 §6.5); TLIO adds its own note, "non-commercial use, pending clarification of its terms" |
 
 A source registered but never synced shows "not synced yet" and what `refs-sync` would read. A source
@@ -25,7 +25,8 @@ whose input is missing says which input, and what would supply it (RULE 2).
 
 A `COUNT(*)` over refs.db's large tables ran past 60 s from the shell (München, 2026-11-30), so a page
 never counts.
-- `ref_meta` gains `tables`, a JSON `{table: rows}`.
+- `ref_meta` gains `sync_info`, a JSON `{"tables": {table: rows}, "src": <the folder the sync read>}`
+  (as built, app/refs/store.py; the yellow and red sources' acknowledgement is read under that folder).
 - It is written by the same statement that writes `synced_at`, from one `COUNT(*)` per table at the end
   of a sync that completed. That is once per sync, in the sync's own process, which runs far longer
   than its counts.
