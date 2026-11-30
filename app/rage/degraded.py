@@ -22,15 +22,16 @@ The rule, for every acquisition:
     `{"part", "why": "absent"}` per part, beside RAGE's figures
     (app/rage/figures.py: an absent plate leaves neither marker nor entry).
 
-THE MARK is a small JSON file beside the unit, `<unit>.degraded.json`: one
-write per unit, no shared record to lock, and inside the unit's directory
-where a plugin's discovery signs the directory's files, so marking or
-clearing a unit moves its record's signature.
+THE MARK is a small HIDDEN JSON file beside the unit, `.<unit>.degraded.json`:
+one write per unit, no shared record to lock. Hidden, so a plugin that takes
+a unit's visible files as its parts (EUR-Lex's `unit_files`) never reads it
+as one; inside the unit's directory, so a plugin that signs every file there
+(the Met's discovery) sees marking and clearing move the signature.
 
-EUR-Lex's per-unit pass keeps its own record of the same rule
-(app/acquire/eurlex_dump.py `mark_degraded`, inside the dump's incomplete
-record, since 2026-11-28) until it is moved onto this one; the operator
-chose to leave that live code alone while EUR-Lex5.next is restored.
+Users: the Met (app/acquire/met.py: an image answered 404/410) and EUR-Lex
+(app/acquire/cellar.py: a unit still not whole after its one ask; its marks
+written into the dump's incomplete record from 2026-11-28 are carried here
+once, `cellar._degraded_into_rage`).
 """
 from __future__ import annotations
 
@@ -39,14 +40,14 @@ import os
 import time
 from pathlib import Path
 
-#: the mark's suffix, beside the unit's own file
+#: the mark's suffix, beside the unit's own file (and hidden: `path_of`)
 SUFFIX = ".degraded.json"
 
 
 def path_of(unit: Path) -> Path:
     """The mark of the unit whose file (its completion mark) is `unit`."""
     unit = Path(unit)
-    return unit.with_name(unit.name + SUFFIX)
+    return unit.with_name(f".{unit.name}{SUFFIX}")
 
 
 def mark(unit: Path, *, why: str, lacks: list[dict], origin_modified: str | None = None) -> dict:
