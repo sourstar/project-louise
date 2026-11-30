@@ -185,6 +185,9 @@ MODEL PASS with producers plugged into it, not one stage per step-sister.
   `group:louise-large-chat`, one per concurrency group, in `app/sched.py`.
   A question's chat on that group `reserve()`s it first and cancels the
   unit in flight (R1).
+- **A model in NO concurrency group gets a resource of its own,**
+  `model:<server>/<name>` (Architecture, reviewing #1079). Otherwise a peer
+  whose YAML names no group would run every flow on that model unguarded.
 - **Each producer is a FLOW on it**: one per step-sister or annotations
   method, with DRR's equal quanta, each flow's floor its own measured p90
   unit cost (scheduling.md §11). A figure (~10–20 s), a chapter's map call
