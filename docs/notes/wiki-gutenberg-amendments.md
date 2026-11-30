@@ -373,3 +373,18 @@ tokens/s.
 **What is known before the run** (classical-translation.md, on this card): a 3 B-active
 mixture of experts ran ~4× faster than a dense 27B, at 87 against 23 tokens/s,
 for a chrF 2 points lower on Latin.
+
+## The summary models by language (operator, 2026-11-30)
+
+"Qwen3.6-35B-A3B for english always, Qwen3.8-27B for non english, or MADLAD to translate non english to
+English then Qwen3.6-35B-A3B. to decide I want you to use it on an italian text of the 1500 and you show
+me the results. No further benchmarking." Then: "Qwen3.6-35B-A3B also for chinese always".
+
+| source language | summarised by | state |
+|---|---|---|
+| English | Qwen3.6-35B-A3B | decided |
+| Chinese | Qwen3.6-35B-A3B | decided |
+| any other | A: Qwen3.8-27B from the original, or B: MADLAD to English, then Qwen3.6-35B-A3B | the operator decides on ONE Italian text of the 1500s, the two outputs shown side by side (München runs it on the node); no benchmark |
+
+This replaces the "A against B" bench above for the choice; `tools/measure/summary_eval.py` decides
+nothing now.
