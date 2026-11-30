@@ -93,6 +93,8 @@ _MAPPED = {"objectID", "title"}
 ISSUES = {
     "unlisted-field": "the object's JSON carries a key this parser does not list; kept in extra.unlisted",
     "no-title": "the object's JSON states no title",
+    "degraded": "an image the JSON names the Met does not serve (404/410): the unit is kept, "
+                "marked degraded (app/rage/degraded.py), the image in origin_gaps",
 }
 
 #: the labelled fields the record's one section is written from, in order:
