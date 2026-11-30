@@ -189,3 +189,12 @@ ancestry); one that does not (a force-push) is refused until the operator decide
 4. `louise hold collection new git --recipe <recipe> --name louise-code --encoder <Nemotron's URL> --api vega --embed-model vega-nemotron-3-embed-1b` — the default space (no `[space]` in the recipe).
 5. `louise hold collection ack louise-code` (the operator's acknowledgement, given 2026-11-29).
 6. `louise hold records fetch louise-code`, then `louise hold records build louise-code`; the parse stage measured with `docker top` (the parse pool, never one process).
+
+## Derived work: what the parser computes stays in the records (operator, 2026-11-30)
+
+Under the rule "any derived work is either an annotation or a step-sister" (CLAUDE.md, #1071/#1072),
+two fields of the git records are computed by the parser, not stated as such by git: a commit's
+`changes` (its tree against its first parent's) and the `to` of `extra.imports`/`extra.calls` (resolved
+against the tree at the run). Asked, the operator chose "A": they stay in the records — a deterministic
+reading of the source, the same bytes from the same source, as parsing is; not a derived work. Tags or
+summaries made by a model remain annotations or a step-sister.
