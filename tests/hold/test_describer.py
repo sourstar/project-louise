@@ -294,3 +294,50 @@ def test_another_method_is_never_carried(tmp_path):
     moved = d.Figure(f.source_uid, "9" * 32, f.snapshot, f.figure_sha256, f.load)
     d.read_batch(tmp_path, [moved], desc, pin=PIN, config_digest=lambda: PIN, load_of=_load)
     assert calls
+
+
+# --- the describer's load goes through Louise's room (München, 2026-11-30 22:04Z) ---
+# Its first request loaded the 35B inside LocalAI beside six resident models: no
+# room made, nothing counted against the host, and the card's overflow filled the
+# host into the kernel's global OOM.
+
+def test_a_cold_describer_is_loaded_through_the_room_before_its_request():
+    from app import model_load
+    calls = []
+
+    def post(url, json, timeout):
+        calls.append(("post", url, json.get("max_tokens"), "image_url" in str(json)))
+        return SimpleNamespace(status_code=200, json=lambda: _answer("A red field."))
+
+    def ensure(server, model, send, *, caller):
+        calls.append(("ensure", server, model, caller))
+        send(model_load.load_timeout_s(model))
+    r = d.Describer("http://m:8080/", "describer", METHOD, post=post, ensure=ensure).read(
+        d.prepare(_jpeg(), max_side=64))
+    assert r.text == "A red field."
+    assert calls == [("ensure", "http://m:8080/", "describer", "describer"),
+                     ("post", "http://m:8080/v1/chat/completions", 1, False),   # the warm: one token, no image
+                     ("post", "http://m:8080/v1/chat/completions", 256, True)]
+
+
+def test_a_load_the_room_defers_is_a_deferral_and_the_image_is_never_sent():
+    from app import model_load
+    sent = []
+
+    def ensure(server, model, send, *, caller):
+        raise model_load.LoadDeferred("describer: not loaded now — the 2,926 MiB it is over the card would "
+                                      "page to a host with 2,048 MiB available", model=model, bound_s=30.0)
+    with pytest.raises(d.DescribeError, match="would page to a host"):
+        d.Describer("http://m", "describer", METHOD, post=lambda *a, **k: sent.append(1),
+                    ensure=ensure).read(d.prepare(_jpeg(), max_side=64))
+    assert sent == []
+
+
+def test_without_an_injected_post_the_load_hook_is_louise_s(monkeypatch):
+    from app import httpc, model_load
+    seen = []
+    monkeypatch.setattr(model_load, "ensure_loaded", lambda *a, **k: seen.append((a[:2], k)))
+    monkeypatch.setattr(httpc, "post", lambda *a, **k: SimpleNamespace(
+        status_code=200, json=lambda: _answer("A red field.")))
+    d.Describer("http://m", "describer", METHOD).read(d.prepare(_jpeg(), max_side=64))
+    assert seen == [(("http://m", "describer"), {"caller": "describer"})]

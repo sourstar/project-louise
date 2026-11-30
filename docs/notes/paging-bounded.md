@@ -56,3 +56,58 @@ the backend's start does a little more work.
 3. The floor moved by the keeper: the next load follows it.
 
 Then every gate of the engine, as for any engine.
+
+## The live engine (2026-11-30, München: the global OOM at 22:04Z)
+
+**What happened.** On a78806c, with #1090 live, München's describer harness sent plain
+`/v1/chat/completions` requests straight to LocalAI. The first one, at 22:01:56Z, loaded
+`louise-describe-qwen3.6-35b-a3b` in embed mode. Six models were resident: three encoders, the
+reranker, madlad and qwen3.5-9b. These are the xe fdinfo sampler's readings, every 1 s:
+
+| measured | before | after |
+|---|---|---|
+| GTT across the llama.cpp backends | ~2.8 GB (21:50–22:01) | 18.5 GB at 22:03, 23.4 GB at 22:04:14 |
+| pid 11679 | VRAM 1,534 MiB, GTT 6,400 | VRAM 1, GTT 7,933: evicted to the host |
+| the host | | processes' RSS 31.4 GB + GTT ~23 GB = its 61 GB, no swap |
+
+At 22:04:14Z the kernel logged `global_oom` and killed a 1.4 GB parse child of the EUR-Lex5 records
+build. The describer itself held ~15 GB of GTT, until it was unloaded at 22:33Z.
+
+**Why nothing bounded it.**
+- The live engine (2730aa92d06d) does not carry 0038, and the node's LocalAI does not carry 0039:
+  `GGML_SYCL_HOST_FLOOR` occurs 0 times in the installed backends.
+- Louise never saw the load: no `card:` line, no cold-start record. A request sent straight to
+  LocalAI loads its model with no room made, and only the engine can weigh it.
+- Two holes in Louise that the same load would have found through her own paths:
+  - The describer's reads (`Describer.read`) and its wake (`step_create.warm`) loaded the model by
+    a plain request, never through `model_load.ensure_loaded`, so neither room nor A (#1090) applied.
+  - Where `make_room` could make no room and nothing was working, the load "went as before", into a
+    full card, with nothing counted against the host. `_page` had refused to page for the host's
+    sake; the load then paged anyway.
+
+**Staged.**
+
+| part | what | where |
+|---|---|---|
+| engine | `engine-host.series` = `engine-memory` + 0038, applied unchanged: its outer and inner parts apply to the live tree | `ab5574b6d386` |
+| server | 0039, the floor file (`park_host_floor_bytes`, 12 GiB on the node) | with 0043's server |
+| Louise | the describer's reads and wake load through `ensure_loaded`; a load whose overflow would leave the host under its floor plus a context's reserve is deferred (`model_evict.host_short`, `Outcome.host`), never sent; an unread host refuses nothing, as the engine's guard | app/model_evict.py, app/hold/describer.py, app/hold/step_create.py |
+
+**Checked here, on the live tree.**
+
+| check | result |
+|---|---|
+| the inner patch on the live llama.cpp (engine-memory applied) | applies cleanly |
+| `tests/test-sycl-page-guard.cpp` | 14 cases |
+| `common.cpp` | compiles with icpx |
+| `park_reply_test.cpp` | 25 cases |
+| the gRPC server (CPU) | builds against the live tree, 0038 and 0041 applied |
+
+**Before it goes live, on the B70, with `engine-host.series` and 0039's server.** These are the three
+checks above:
+1. a load that would page, with the host above the floor, goes ahead;
+2. the same load with the host held under the floor is refused with 503 and Retry-After, while the
+   loaded models keep answering;
+3. a floor moved by the keeper is followed by the next load.
+
+Then every gate of the engine, as for any engine.

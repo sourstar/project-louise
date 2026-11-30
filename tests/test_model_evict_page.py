@@ -459,3 +459,58 @@ def test_a_deferred_load_is_never_sent_and_every_caller_waiting_on_it_is_told(pa
     assert sent == [] and isinstance(e.value, model_load.LoadTimeout)
     assert "louise-describe: not loaded now — x needs 6,000 MiB — vega-nemotron works on the card" in str(e.value)
     assert ("louise-describe" not in [k[1] for k in model_load._flights]), "the flight ended: the next caller asks again"
+
+
+# ---- NOTHING PAGES PAST THE HOST'S FLOOR (München, 2026-11-30 22:04Z) ----
+# A 35B loaded beside six resident models in embed mode: the card's overflow went
+# to the driver's GTT (2.8 GB to 23.4 GB in two minutes) and, with the processes'
+# 31.4 GB, filled the host's 61 GB: the kernel's global OOM killer. Where no room
+# could be made on the card, the load went "as before" with nothing counted against
+# the host — `_page` refused to page for the host's sake, and the load paged anyway.
+
+def _short_card(paging):
+    """3 GiB free under the line, the idle models on it newer than the load's
+    horizon: nothing may give way to a 6,000 MiB load."""
+    r = _full(paging)
+    _used(vega_qwen3_embedding_4b=0.01, omnivoice_cpp=0.01)
+    return r
+
+
+def test_a_load_no_room_was_made_for_waits_where_its_overflow_would_page_past_the_hosts_floor(paging):
+    r = _short_card(paging)
+    free = int(0.95 * 32_656 * MIB) - (5_000 + 1_700 + 21_250) * MIB
+    short = 6_000 * MIB - free
+    paging.host["available"] = 12 * GIB + short + resident.CONTEXT_RESERVE - 1
+    kw = dict(need=6_000 * MIB, horizon=NOW - H, for_what="louise-describe", exclude=("louise-describe",))
+    out = model_evict.make_room(S, **kw)
+    assert out.fits is False and out.deferred and not out.working and r.unloaded == []
+    assert "would page to a host with" in out.host and "under its floor of 12,288 MiB" in out.why
+    assert "the load waits" in out.why
+    paging.host["available"] += 1
+    out = model_evict.make_room(S, **kw)
+    assert out.fits is False and not out.deferred, "a host that can take the overflow: the load goes as before"
+
+
+def test_an_unread_host_refuses_nothing(paging):
+    _short_card(paging)
+    paging.host["available"] = None
+    out = model_evict.make_room(S, need=6_000 * MIB, horizon=NOW - H, for_what="louise-describe",
+                                exclude=("louise-describe",))
+    assert out.fits is False and not out.deferred and out.host == ""
+
+
+def test_the_cold_load_past_the_hosts_floor_is_never_sent_and_says_why(paging, monkeypatch):
+    _short_card(paging)
+    paging.host["available"] = 2 * GIB
+    sent: list[str] = []
+    clock = iter(float(i) for i in range(1_000))
+    monkeypatch.setattr(model_evict, "need_of", lambda server, model: 6_000 * MIB)
+    monkeypatch.setattr(model_evict, "horizon_for", lambda server, model: NOW - H)
+    real = model_evict.before_load
+    monkeypatch.setattr(model_evict, "before_load",
+                        lambda server, model: real(server, model, sleep=lambda s: None, clock=lambda: next(clock)))
+    with pytest.raises(model_load.LoadDeferred) as e:
+        model_load.ensure_loaded(S, "louise-describe", lambda bound: sent.append("warm"), caller="describer")
+    assert sent == [] and "would page to a host with 2,048 MiB available" in str(e.value)
+    said = [s for s in paging.said if "is deferred" in s]
+    assert len(said) == 1 and "nothing pages past the host's floor" in said[0]

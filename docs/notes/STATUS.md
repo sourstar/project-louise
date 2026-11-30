@@ -1510,6 +1510,14 @@ measured (published figures disagree).
   merged this session's 100 commits so main's staged files match the node):** each staged step (a patch, its series, its
   tests and notes) goes to main as its own pull request, so main never lags the node. And per-collection reranking (each
   collection's list reranked as soon as its legs are done) folded into the parallel-search change with architecture.
+- **NOTHING PAGES PAST THE HOST'S FLOOR — THE GLOBAL OOM OF 2026-11-30 22:04Z (München; paging-bounded.md,
+  "The live engine"):** the describer's 35B, loaded by requests sent straight to LocalAI beside six resident models,
+  pushed the card's overflow to the driver's GTT (2.8 GB to 23.4 GB in two minutes); with the processes' 31.4 GB the
+  host's 61 GB were full, and the kernel killed a records build's parse child. The live engine has no host bound (0038
+  is on the upstream chain only) and the node's LocalAI no floor file (0039). Staged: `engine-host.series`
+  (`ab5574b6d386`) = the live engine + 0038 unchanged, with 0039's server. In Louise, the describer's reads and wake
+  now load through `ensure_loaded`, and a load no room could be made for is deferred where its overflow would leave
+  the host under its floor (it went "as before", unbounded).
 - **NOTHING PAGES BESIDE WORK; A REFUSED REQUEST MAKES ROOM AND ASKS ONCE MORE (2026-11-30, the operator: "D+A",
   then "Extend the refusal recovery"):** three B70 cases that day. 10:29Z: ~200 GuC timeouts and ~40 GT0 resets as two encoders
   started. 11:04Z: a 21 GB load into 2,240 MiB free beside working encoders, the engine reset, the load died DEVICE_LOST.
