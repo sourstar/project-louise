@@ -252,6 +252,18 @@ class TransferManager:
                 self._slot_counts[key] = slots
             return sem
 
+    def collection_semaphore(self, key: str, slots: int) -> threading.BoundedSemaphore:
+        """A COLLECTION's own connections on one endpoint (its [fetch]
+        `connections`; app/acquire/fetch_settings.py), keyed by (its manifest,
+        the endpoint) AND the count: never swapped while held, so two
+        collections with other counts on one endpoint each keep their bound,
+        and the endpoint's own semaphore stays the origin's."""
+        with self._lock:
+            sems = getattr(self, "_collection_sems", None)
+            if sems is None:
+                sems = self._collection_sems = {}
+            return sems.setdefault((key, slots), threading.BoundedSemaphore(slots))
+
     # ---------------- cool-downs (backoff.py) ----------------
 
     def cool_down(self, key: str, seconds: float, reason: str = "") -> None:
