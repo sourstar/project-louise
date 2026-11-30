@@ -35,7 +35,7 @@ out." It stands until the operator changes this statement.)*
 Nothing on this node is held back, slowed down or kept because a peer might
 hold a copy. The peers that exist are the operator's own test peers: their
 data can be wiped out, and they are never a reason not to delete, rebuild or
-replace something here. "Nothing published is deleted" (01 promise 8)
+replace something here. "Nothing published is deleted" (01 promise 7)
 protects real peers of a production network, of which there are none. Do not
 ask whether a peer took a snapshot before replacing it, and do not present
 "a peer may hold it" as a con. A deletion still needs the operator's own yes
