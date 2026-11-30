@@ -168,3 +168,52 @@ with the corpus.
 10. Each way in: started, resumed after its pause and after the node's,
     after a SIGTERM mid-figure, after a source snapshot moved, and in embed
     mode.
+
+## 9. Three producers, one stage (Architecture, 2026-11-30)
+
+The operator: "The books' summaries can be a step-sister"
+(derived-reading-amendment.md §10). The same model pass now serves THREE
+producers on the 35B: met-described's read (`describe`),
+gutenberg-summaries (`summarize`), and gutenberg-data's methods (the
+annotations methods that ask the chat model). So the stage is built as ONE
+MODEL PASS with producers plugged into it, not one stage per step-sister.
+
+- **The resource is the CARD'S GROUP, not a model name.** The describer and
+  the chat model are two LocalAI names over one set of weights, serialised
+  by `concurrency_groups: [louise-large-chat]` (#1036). A resource per name
+  would let two producers believe they each had the card. So it is
+  `group:louise-large-chat`, one per concurrency group, in `app/sched.py`.
+  A question's chat on that group `reserve()`s it first and cancels the
+  unit in flight (R1).
+- **Each producer is a FLOW on it**: one per step-sister or annotations
+  method, with DRR's equal quanta, each flow's floor its own measured p90
+  unit cost (scheduling.md §11). A figure (~10–20 s), a chapter's map call
+  and a book's reduce are different units; the measured floor charges each
+  its own cost, so none starves another. A flow with nothing to do leaves
+  the rotation (B3) and never wins a round (R2's idle rule, per flow).
+- **What a producer gives the pass** (a Protocol in `app/hold/model_pass.py`
+  when it is built):
+  - `model`: the LocalAI name it asks (the describer or the chat model), for
+    the mode rule (§3, R6) and its own two checks per unit (R4: the served
+    file and the load in force, each for its own name);
+  - `next(cursor) -> unit | None`: its own cursor and bounded deferred list
+    (§4, R2), never a walk of the corpus;
+  - `prepare(unit)`: the CPU part, on the prepare thread (R5);
+  - `ask(unit, cancel)`: one model call, cancellable (R1);
+  - `commit(unit, answer)`: write tmp, fsync, rename; the rename is the mark
+    (R3);
+  - `progress()`: what `woken.json` and the completeness gate read.
+- **summarize's unit is ONE CHAPTER, not one book.** A book of 120 chapters
+  is too long a unit to stop for SIGTERM, or to cancel for a question. Each
+  chapter's map summary is committed as its own file (atomic, R3), under
+  the book's carry key. The reduce runs once every chapter of the book is
+  held, and its rename is the book record's mark. A book under 45,000
+  characters is one unit, the reduce alone, as in summarize.py.
+- **gutenberg-data's methods** keep their own derive and claims writing
+  (app/hold/annotation_methods.py). In the pass they are a producer whose
+  unit is one model call of the method, committed where the method already
+  commits it. Moving them in is the annotations owner's change, reviewed on
+  its own. The pass only gives them the turn.
+- **The 100-image test, plus ten books** (§10 of the amendment) give each
+  producer's unit cost. §7's numbers are asked of each producer, and the
+  question latency is measured with all three flows busy.
