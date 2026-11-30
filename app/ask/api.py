@@ -228,7 +228,7 @@ STREAMED_OVER = 32 << 20
 
 
 @router.get("/figure")
-async def figure(collection: str, uid: str, hash: str, download: bool = False):
+async def figure(collection: str, uid: str, hash: str, download: bool = False, view: bool = False):
     """07 §7.4's one route that is not JSON: a plate's bytes and its
     `Content-Type`, never base64 — a search result carries the hash, and a
     client fetches the picture beside the chunk that cited it.
@@ -241,6 +241,11 @@ async def figure(collection: str, uid: str, hash: str, download: bool = False):
     that way, `application/octet-stream` with `Content-Disposition:
     attachment` — never inline, never `image/svg+xml` — so a browser saves
     it and never renders it. `nosniff` on both, so neither is re-typed.
+
+    A VIEW (05 §5.3, amended 2026-11-30, the operator: "the preview
+    thumbnail for the met go in the collection"): `view=1` on a JPEG or PNG
+    plate answers the PNG of at most `preview.VIEW_SIDE` a side this node
+    renders of it (`preview.view`), by the same caps, child and cache.
 
     A PREVIEW (08 §8.7, amended 2026-11-26; operator: "we must show pictures
     in the results as it is done for gutenberg collection", "Option A"): a
@@ -263,9 +268,14 @@ async def figure(collection: str, uid: str, hash: str, download: bool = False):
     try:
         path, want, entry, _tree = await run_in_threadpool(figures_mod.figure_place, collection, uid, hash)
         media = str(entry.get("media_type") or "")
-        if not download and media in preview_mod.PREVIEW_OF:
+        # A VIEW (05 §5.3, amended 2026-11-30): `view=1` on a JPEG or PNG plate
+        # answers the PNG this node renders of it at the result's preview size,
+        # kept as derived cache, never published; as a TIFF's preview is
+        renders = (media in preview_mod.PREVIEW_OF) or (view and media in preview_mod.VIEW_OF)
+        if not download and renders:
+            make = preview_mod.png if media in preview_mod.PREVIEW_OF else preview_mod.view
             try:
-                png = await run_in_threadpool(preview_mod.png, collection, uid, hash)
+                png = await run_in_threadpool(make, collection, uid, hash)
             except preview_mod.NotPreviewableNow as e:
                 # the moment's — every renderer busy, not done in time: asked again, it may be made
                 return JSONResponse({"exit": 3, "error": f"no preview just now: {e}; ask with download=1 "
