@@ -431,51 +431,57 @@ def _unit_45734(tmp_path):
     return ep, remote, tmp_path / remote.rel_path
 
 
-def test_an_image_the_met_does_not_serve_completes_the_unit_and_is_said(tmp_path):
+def test_an_image_the_met_does_not_serve_completes_the_unit_degraded(tmp_path):
+    """RAGE's rule (app/rage/degraded.py): kept, marked degraded, the parts
+    missing, the record's origin_gaps "absent"; the pass does not fail."""
+    from app.rage import degraded
     ep, remote, dest = _unit_45734(tmp_path)
     acquire_met.MetUnits(transport=_Gone("original/DP251139")).fetch(ep, remote, dest)
     assert dest.is_file(), "the unit completes: the JSON still states the URL"
-    absent = acquire_met.absent_of(dest.parent)
-    assert [u for u in absent if "original/DP251139" in u] and list(absent.values())[0]["status"] == 404
-    assert (tmp_path / acquire_met.ABSENT_DIR / "45734").is_file()
+    mark = degraded.get(dest)
+    assert mark and [d for d in mark["lacks"] if "DP251139" in d["part"] and d["status"] == 404]
     doc = _parse(45734, tmp_path)
-    assert any(i.code == "image-absent-at-origin" for i in doc.issues)
+    assert [g["why"] for g in doc.origin_gaps] == ["absent"] and "DP251139" in doc.origin_gaps[0]["part"]
+    assert any(i.code == "degraded" for i in doc.issues)
     whole = _parse(45734)
-    assert len(doc.figures) == len(whole.figures) - 1
+    assert len(doc.figures) == len(whole.figures) - 1 and whole.origin_gaps == []
     assert {f.seq for f in doc.figures} < {f.seq for f in whole.figures}, "the others keep their places"
     from tests.origin_coverage import assert_covered
-    assert_covered(SOURCE, _docs(tmp_path)[45734], tmp_path)   # absent.json moves the signature
+    assert_covered(SOURCE, _docs(tmp_path)[45734], tmp_path)   # the mark moves the signature
 
 
 def test_a_5xx_on_an_image_is_still_the_origins_episode(tmp_path):
+    from app.rage import degraded
     ep, remote, dest = _unit_45734(tmp_path)
     with pytest.raises(TransportError):
         acquire_met.MetUnits(transport=_Gone("original/DP251139", status=503)).fetch(ep, remote, dest)
-    assert not dest.exists() and not acquire_met.absent_of(dest.parent)
+    assert not dest.exists() and degraded.get(dest) is None
 
 
-def test_an_absent_image_is_asked_again_once_a_day_and_cleared_when_served(tmp_path):
-    import os
-    import time
+def test_a_degraded_object_is_asked_again_only_when_its_csv_row_changes(tmp_path):
+    from app.rage import degraded
     ep, remote, dest = _unit_45734(tmp_path)
-    acquire_met.MetUnits(transport=_Gone("original/DP251139")).fetch(ep, remote, dest)
-    (tmp_path / "MetObjects.csv").write_text(_HEADER + "2,45734,Quail,x\n", encoding="utf-8")
     csv_file = RemoteFile(rel_path="MetObjects.csv")
-    units = acquire_met.MetUnits(transport=_csv_transport("2,45734,Quail,x\n"))
-    assert units.prepare([csv_file, remote], [csv_file], _Collection(tmp_path), ep) == [], "asked today"
-    marker = tmp_path / acquire_met.ABSENT_DIR / "45734"
-    old = time.time() - acquire_met.ABSENT_RECHECK_S - 1
-    os.utime(marker, (old, old))
-    units = acquire_met.MetUnits(transport=_csv_transport("2,45734,Quail,x\n"))
-    assert units.prepare([csv_file, remote], [csv_file], _Collection(tmp_path), ep) == [remote.rel_path]
-    units.fetch(ep, remote, dest)                          # the Met serves it again
-    assert not acquire_met.absent_of(dest.parent) and not marker.exists()
+    (tmp_path / "MetObjects.csv").write_text(_HEADER + "2,45734,Quail,a\n", encoding="utf-8")
+    units = acquire_met.MetUnits(transport=_Gone("original/DP251139"))
+    units._rows = acquire_met.row_digests(tmp_path / "MetObjects.csv")
+    units.fetch(ep, remote, dest)
+    assert degraded.get(dest)["origin_modified"] == units._rows[45734].hex()
+    # the same row: not asked again, however long ago it was judged
+    same = acquire_met.MetUnits(transport=_csv_transport("2,45734,Quail,a\n"))
+    assert same.prepare([csv_file, remote], [csv_file], _Collection(tmp_path), ep) == []
+    # the Met moves the row: asked again, and given whole the mark is cleared
+    moved = acquire_met.MetUnits(transport=_csv_transport("2,45734,Quail,b\n"))
+    assert moved.prepare([csv_file, remote], [csv_file], _Collection(tmp_path), ep) == [remote.rel_path]
+    moved.fetch(ep, remote, dest)
+    assert degraded.get(dest) is None
     assert len(_parse(45734, tmp_path).figures) == len(_parse(45734).figures)
 
 
 def test_a_held_image_the_met_now_answers_404_for_is_kept(tmp_path):
+    from app.rage import degraded
     ep, remote, dest = _unit_45734(tmp_path)
     acquire_met.MetUnits(transport=_Transport()).fetch(ep, remote, dest)
     acquire_met.MetUnits(transport=_Gone("original/DP251139")).fetch(ep, remote, dest)   # a revision
-    assert not acquire_met.absent_of(dest.parent)
+    assert degraded.get(dest) is None
     assert len(_parse(45734, tmp_path).figures) == len(_parse(45734).figures)

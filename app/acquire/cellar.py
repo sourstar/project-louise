@@ -81,6 +81,8 @@ from urllib.parse import quote
 import httpx
 
 from ..transfer.manager import current_handle
+from app.rage import degraded
+
 from . import budget
 from .spec import AcquisitionSpec, Endpoint, Filter, RemoteFile, TransferAborted, TransportError, Waiting
 
@@ -1320,7 +1322,6 @@ class CellarUnits:
         self._runs: dict[str, tuple] = {}           # corpus root → (the listing thread, {(year, lang): Event})
         self._order: dict[str, dict] = {}           # corpus root → {(year, lang): its place in the listing}
         self._held: dict[str, str] = {}             # corpus root → why the pass is held back mid-pass
-        self._degraded: dict[str, set] = {}         # corpus root → {(lang, celex)} marked degraded
 
     def _count(self, got: "Fetched") -> None:
         with self._lock:
@@ -1484,7 +1485,7 @@ class TreeUnits(CellarUnits):
             except (OSError, ValueError, from_tree.TreeError):
                 held = None
             if held is not None and held >= remote.mtime and (
-                    self._degraded_since(dest, unit) or not self._reform(dest, remote, note)):
+                    degraded.get(dest) is not None or not self._reform(dest, remote, note)):
                 # current, or DEGRADED and the origin shows no change since it
                 # was judged: never asked again on a plain pass (the operator's
                 # rule, 2026-11-28)
@@ -1528,11 +1529,18 @@ class TreeUnits(CellarUnits):
         if remote.mtime is None and root is not None:
             from . import eurlex_dump
             eurlex_dump.mark_fetched(root, unit["lang"], unit["celex"])   # asked first once
-            # STILL NOT WHOLE AFTER ITS ONE ASK: kept, marked degraded, and the
-            # pass carries on (the operator's rule, 2026-11-28; eurlex_dump.mark_degraded)
+        if root is not None and (remote.mtime is None or degraded.get(dest) is not None):
+            # STILL NOT WHOLE AFTER ITS ONE ASK — or a degraded unit asked again
+            # on the origin's change: kept, marked degraded, the pass carries on;
+            # given whole, the mark is cleared (RAGE's rule, app/rage/degraded.py)
+            from . import eurlex_dump
             state = eurlex_dump.judge_unit(dest.parent, unit["lang"], unit["celex"])
-            if not state["whole"]:
-                eurlex_dump.mark_degraded(root, unit["lang"], unit["celex"], state)
+            if state["whole"]:
+                degraded.clear(dest)
+            else:
+                degraded.mark(dest, why=state.get("why") or "not whole",
+                              lacks=[{"part": p} for p in state.get("lacks") or []],
+                              origin_modified=state.get("origin_modified"))
         self._count(got)
         return got.moved
 
@@ -1734,14 +1742,6 @@ class TreeUnits(CellarUnits):
                     self._dates[key] = known
                     self._cover.setdefault(key, {})[(year, lang)] = cover[(year, lang)]
 
-    def _degraded_since(self, dest: Path, unit: dict) -> bool:
-        """Is this held unit marked degraded (eurlex_dump.mark_degraded)? The
-        corpus's degraded units are read once a pass (`prepare`), never per unit."""
-        root = _corpus_of_unit(dest)
-        with self._lock:
-            got = self._degraded.get(str(root.resolve())) if root is not None else None
-        return got is not None and (unit["lang"], unit["celex"]) in got
-
     def _reform(self, dest: Path, remote: RemoteFile, note) -> bool:
         """A held unit lacking the Formex package its tree lists is asked
         again, once the dump build has re-formed this language's units from
@@ -1773,7 +1773,7 @@ class TreeUnits(CellarUnits):
             # (review of 13743848, 1: an unset EURLEX_DATADUMP_DIR sent every
             # tree to Cellar)
             self._prepare_bulk_held(None, collection, langs, pending, endpoint)
-            self._read_degraded(Path(collection.corpus_dir))
+            _degraded_into_rage(Path(collection.corpus_dir))
             return _held_but_due(files, pending, Path(collection.corpus_dir))
         try:
             eurlex_dump.build_newer(dumps.base, Path(collection.corpus_dir), langs, stop=_stop_requested)
@@ -1784,14 +1784,8 @@ class TreeUnits(CellarUnits):
                            f"was not built ({type(e).__name__}: {str(e)[:300]}); bulk first, so Cellar is "
                            f"not asked for its units until it is") from e
         self._prepare_bulk_held(dumps.base, collection, langs, pending, endpoint)
-        self._read_degraded(Path(collection.corpus_dir))
+        _degraded_into_rage(Path(collection.corpus_dir))
         return _held_but_due(files, pending, Path(collection.corpus_dir))
-
-    def _read_degraded(self, corpus: Path) -> None:
-        from . import eurlex_dump
-        got = {(d["lang"], d["celex"]) for d in eurlex_dump.degraded(corpus)}
-        with self._lock:
-            self._degraded[str(corpus.resolve())] = got
 
     def _prepare_bulk_held(self, dump_base, collection, langs, pending, endpoint) -> None:
         """`_prepare_bulk`, whatever stops it holding the pass back (review of
@@ -2162,6 +2156,20 @@ class TreeUnits(CellarUnits):
         with self._lock:
             self._runs[key] = (thread, events, phase)
         thread.start()
+
+def _degraded_into_rage(corpus: Path) -> None:
+    """The units the dump's incomplete record marked degraded before the
+    rule moved into RAGE (eurlex_dump.degraded, 2026-11-28 to 2026-11-30),
+    each given RAGE's mark beside its tree where it has none: once, and
+    idempotent — a unit already marked, or no longer held, is left."""
+    from . import eurlex_dump
+    for d in eurlex_dump.degraded(corpus):
+        dest = corpus / rel_path(d["lang"], d["celex"])
+        if dest.is_file() and degraded.get(dest) is None:
+            degraded.mark(dest, why=d.get("why") or "not whole",
+                          lacks=[{"part": p} for p in d.get("lacks") or []],
+                          origin_modified=d.get("origin_modified"))
+
 
 def _corpus_of_unit(dest: Path) -> Path | None:
     """The corpus root of a unit's tree.json (`lang=<l>/<yyyy>/<CELEX>/tree.json`,
