@@ -402,3 +402,80 @@ def test_every_met_request_sends_the_projects_user_agent(monkeypatch):
     assert "louise" in seen["User-Agent"] and not seen["User-Agent"].startswith("python-httpx")
     ep = ACQUIRE_REGISTRY["met"].endpoints[0]
     assert transport_https.headers_for(ep)["User-Agent"] == transport_https._USER_AGENT
+
+
+# AN IMAGE THE MET ANSWERS 404 FOR (München, 2026-11-30: object 4839's
+# ad/original/7853.jpg stopped the fetch every two hours): the origin's fact
+
+class _Gone(_Transport):
+    def __init__(self, gone, status=404):
+        super().__init__()
+        self.gone, self.status = gone, status
+
+    def fetch_one(self, endpoint, remote, dest, resume_from):
+        url = f"{endpoint.url}/{remote.remote}"
+        if self.gone in url:
+            self.calls.append(url)
+            import httpx
+            resp = httpx.Response(self.status, request=httpx.Request("GET", url))
+            try:
+                resp.raise_for_status()
+            except httpx.HTTPStatusError as e:
+                raise TransportError(f"{url}: HTTPStatusError: {e}") from e
+        return super().fetch_one(endpoint, remote, dest, resume_from)
+
+
+def _unit_45734(tmp_path):
+    ep = ACQUIRE_REGISTRY["met"].endpoints[0]
+    remote = RemoteFile(rel_path=acquire_met.unit_path(45734), remote="public/collection/v1/objects/45734")
+    return ep, remote, tmp_path / remote.rel_path
+
+
+def test_an_image_the_met_does_not_serve_completes_the_unit_and_is_said(tmp_path):
+    ep, remote, dest = _unit_45734(tmp_path)
+    acquire_met.MetUnits(transport=_Gone("original/DP251139")).fetch(ep, remote, dest)
+    assert dest.is_file(), "the unit completes: the JSON still states the URL"
+    absent = acquire_met.absent_of(dest.parent)
+    assert [u for u in absent if "original/DP251139" in u] and list(absent.values())[0]["status"] == 404
+    assert (tmp_path / acquire_met.ABSENT_DIR / "45734").is_file()
+    doc = _parse(45734, tmp_path)
+    assert any(i.code == "image-absent-at-origin" for i in doc.issues)
+    whole = _parse(45734)
+    assert len(doc.figures) == len(whole.figures) - 1
+    assert {f.seq for f in doc.figures} < {f.seq for f in whole.figures}, "the others keep their places"
+    from tests.origin_coverage import assert_covered
+    assert_covered(SOURCE, _docs(tmp_path)[45734], tmp_path)   # absent.json moves the signature
+
+
+def test_a_5xx_on_an_image_is_still_the_origins_episode(tmp_path):
+    ep, remote, dest = _unit_45734(tmp_path)
+    with pytest.raises(TransportError):
+        acquire_met.MetUnits(transport=_Gone("original/DP251139", status=503)).fetch(ep, remote, dest)
+    assert not dest.exists() and not acquire_met.absent_of(dest.parent)
+
+
+def test_an_absent_image_is_asked_again_once_a_day_and_cleared_when_served(tmp_path):
+    import os
+    import time
+    ep, remote, dest = _unit_45734(tmp_path)
+    acquire_met.MetUnits(transport=_Gone("original/DP251139")).fetch(ep, remote, dest)
+    (tmp_path / "MetObjects.csv").write_text(_HEADER + "2,45734,Quail,x\n", encoding="utf-8")
+    csv_file = RemoteFile(rel_path="MetObjects.csv")
+    units = acquire_met.MetUnits(transport=_csv_transport("2,45734,Quail,x\n"))
+    assert units.prepare([csv_file, remote], [csv_file], _Collection(tmp_path), ep) == [], "asked today"
+    marker = tmp_path / acquire_met.ABSENT_DIR / "45734"
+    old = time.time() - acquire_met.ABSENT_RECHECK_S - 1
+    os.utime(marker, (old, old))
+    units = acquire_met.MetUnits(transport=_csv_transport("2,45734,Quail,x\n"))
+    assert units.prepare([csv_file, remote], [csv_file], _Collection(tmp_path), ep) == [remote.rel_path]
+    units.fetch(ep, remote, dest)                          # the Met serves it again
+    assert not acquire_met.absent_of(dest.parent) and not marker.exists()
+    assert len(_parse(45734, tmp_path).figures) == len(_parse(45734).figures)
+
+
+def test_a_held_image_the_met_now_answers_404_for_is_kept(tmp_path):
+    ep, remote, dest = _unit_45734(tmp_path)
+    acquire_met.MetUnits(transport=_Transport()).fetch(ep, remote, dest)
+    acquire_met.MetUnits(transport=_Gone("original/DP251139")).fetch(ep, remote, dest)   # a revision
+    assert not acquire_met.absent_of(dest.parent)
+    assert len(_parse(45734, tmp_path).figures) == len(_parse(45734).figures)
