@@ -2796,6 +2796,17 @@ concurrency = 4                                # optional: requests in flight; a
                                                # 2026-11-10, operator: what is built for normattiva-nemo is reusable
                                                # for the other legal collections); the gate measures them as any other
 
+[fetch]                                        # optional (*added 2026-11-30*, the operator: "Add fetching parameters per
+                                               # source (collection) like num parallel connections, retry delay, max
+                                               # requests per day"; app/acquire/fetch_settings.py `effective_spec`)
+connections = 2                                # at most this many at once on each endpoint; only TIGHTENS the origin's
+                                               # own etiquette (the spec's max_conns), never loosens it
+retry_delay_s = 60                             # the first wait after an origin's episode (a 5xx, 429, a timeout),
+                                               # doubling each attempt; a Retry-After wins whatever its size
+max_requests_per_day = 50000                   # requests a pass starts on the source in a UTC day (a file and its
+                                               # sidecar one each, a unit one); past it the rest stays pending for the
+                                               # next day — deferred, nothing written. Counted in the collection's state
+
 [reranker]                                     # optional (05 §5.6): this node's reranker for this collection
 url = "http://nas:30447/v1/rerank"             # the full endpoint, path included — unlike [encoder]'s url
                                                # (amended 2026-10-09)

@@ -33,6 +33,7 @@ from . import checksum
 from . import claim as claim_mod
 from . import export_job
 from . import mirrors
+from . import fetch_settings
 from . import transport_https
 from . import updatefiles
 from .transport_https import RangeUnsupported
@@ -433,6 +434,7 @@ def plan_acquisition(con, collection, spec: AcquisitionSpec, profile: str,
     """Read-only: list, filter, gate-check (but never refuse) — the
     --dry-run / status half. Never raises on a missing license ack; reports
     license_state instead so an operator can see what's blocking them."""
+    spec = fetch_settings.effective_spec(spec, getattr(collection, "fetch", None))
     if _license_state(spec, collection) == "missing":
         # invariant 9, "before the first byte moves": a dry run LISTS the
         # origin, and for a peer source resolves an index torrent from the
@@ -1189,10 +1191,25 @@ def _make_worker(transport, collection, spec, manager, ranked, stop, priority):
                 ready(item.data, stop, collection=collection)
             except Exception:   # noqa: BLE001 — an optional wait, never the file's failure
                 pass
-        slot = transfer_pool.acquire_endpoint_slot(manager, ranked, spec, stop=stop, priority=priority)
+        # THE COLLECTION'S OWN connections ([fetch]; fetch_settings), taken
+        # BEFORE the origin's slot: never a shared slot held while waiting
+        own = _own_connections(collection, ranked, stop)
+        if own is False:
+            return []
+        try:
+            slot = transfer_pool.acquire_endpoint_slot(manager, ranked, spec, stop=stop, priority=priority)
+        except BaseException:
+            if own is not None:
+                own.release()
+            raise
         if slot is None:
+            if own is not None:
+                own.release()
             return []
         endpoint_key, endpoint, sem = slot
+        if own is not None:
+            # released with the origin's slot, below
+            sem = _Both(sem, own)
         results: list[_FileResult] = []
         data_result: _FileResult | None = None
         try:
@@ -1240,6 +1257,37 @@ def _make_worker(transport, collection, spec, manager, ranked, stop, priority):
     return _work
 
 
+class _Both:
+    """The origin's slot and the collection's own, released together."""
+
+    def __init__(self, first, second) -> None:
+        self.first, self.second = first, second
+
+    def release(self) -> None:
+        try:
+            self.first.release()
+        finally:
+            self.second.release()
+
+
+def _own_connections(collection, ranked, stop):
+    """The collection's own semaphore on its endpoints, acquired (stop-aware,
+    a second at a time), or None where its file sets no `connections`, or
+    False when a stop came first. One semaphore across the collection's
+    ranked endpoints: its key is the first's, so a mirror switch cannot
+    give it more."""
+    n = getattr(getattr(collection, "fetch", None), "connections", None)
+    if not n or not ranked:
+        return None
+    manager = get_manager()
+    sem = manager.collection_semaphore(fetch_settings.connections_key(collection, ranked[0][0]), n)
+    while True:
+        if sem.acquire(timeout=1.0):
+            return sem
+        if stop is not None and stop.is_set():
+            return False
+
+
 def _retry_on_next_mirror(transport, collection, spec, manager, ranked, stop,
                            priority, remote: RemoteFile, failed_url: str):
     alt = next(((k, e) for k, e in ranked
@@ -1284,6 +1332,9 @@ def run_acquisition(con, collection, spec: AcquisitionSpec, profile: str,
     write (and every db.log_event) happens here, on the caller's thread.
     """
     _require_license_ack(spec, collection)
+    # THE COLLECTION'S OWN [fetch] (app/acquire/fetch_settings.py): its
+    # connections (never above the origin's) and its retry delay
+    spec = fetch_settings.effective_spec(spec, getattr(collection, "fetch", None))
     # BULK FIRST (CLAUDE.md): an inventory may hold a collection's per-unit
     # pass back while its units come from a bulk another pass builds
     # (eurlex on parser 4: the Data Dump, `louise dev eurlex-dump`); said,
@@ -1560,6 +1611,22 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
         except Exception as e:   # noqa: BLE001 — an optimisation of the pass, never its failure
             db.log_event(con, "warn", "acquire", f"bulk transport not prepared: {type(e).__name__}: {e}"[:400])
     items = _build_work_items(files, pending, spec)
+    # THE DAILY CAP (the collection's [fetch] max_requests_per_day): the pass
+    # takes what is left of today's requests; the rest stays pending for the
+    # next day — deferred, nothing written
+    cap = getattr(getattr(collection, "fetch", None), "max_requests_per_day", None)
+    reserved = 0
+    if cap is not None:
+        left = cap - fetch_settings.used_today(con)
+        kept, cost = fetch_settings.reserve(
+            con, items, lambda it: (it.data is not None) + (it.sidecar is not None), cap)
+        reserved = cost
+        if len(kept) < len(items):
+            db.log_event(con, "info", "acquire",
+                         f"{len(items) - len(kept):,} file(s) wait for tomorrow (UTC): the collection's "
+                         f"max_requests_per_day {cap:,} is reached ({cap - max(0, left):,} used today, "
+                         f"{cost:,} planned now)")
+        items = kept
     # A UNIT FETCHER MAY ORDER THE PASS (spec.UnitFetcher `sort_key`, optional;
     # eurlex's pipeline: its units in the order their listing windows come)
     order = getattr(spec.unit_fetcher, "sort_key", None) if spec.unit_fetcher is not None else None
@@ -1690,6 +1757,12 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
         ctl = manager.rate_of(e.url)
         if ctl is not None:
             aimd_mod.save(e.url, ctl)
+    if cap is not None:
+        # the requests this pass started: every file that went to the network;
+        # what it reserved and did not start is given back
+        started = counters["fetched"] - counters["adopted"] + counters["failed"] + counters["aborted"] \
+            + counters.get("refused_units", 0)
+        fetch_settings.give_back(con, reserved - started)
     if counters.get("waiting_units"):
         db.log_event(con, "info", "acquire",
                      f"{counters['waiting_units']} unit(s) wait for what the pass could not do first "
