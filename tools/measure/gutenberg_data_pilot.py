@@ -62,7 +62,7 @@ LANGS = ("en", "zh", "it", "es", "pt", "grc", "el", "nl", "fi", "eo", "fr", "la"
 #: the languages the 27B answers for (the same table); every other one the 35B
 LANGS_27B = frozenset(("fr", "la", "de", "hu", "ca", "sv", "da"))
 MODEL_35B = "louise-chat-qwen3.6-35b-a3b"
-MODEL_27B = "louise-sum-qwen3.8-27b"
+MODEL_27B = "louise-chat-qwen3.8-27b"
 BOOKS = 5
 SEED = "gutenberg-data-pilot-1"
 #: candidates per item from the wikidata collection
