@@ -26,6 +26,18 @@ choice, not an exception to ask about. A spec rule that forces a
 recomputation where an identical result can be kept is changed, not
 obeyed. Name the amendment.
 
+**There are no other peers** (operator, 2026-11-30, verbatim: "this is a
+development system there are no other peers and even if there are they are
+test oeers and they can be wiped out"; added to this rule, the operator's
+choice C). Nothing on this node is held back, slowed down or kept because a
+peer might hold a copy. The peers that exist are the operator's own test
+peers, and their data can be wiped out. A peer is never a con of deleting,
+rebuilding or replacing something here, and never a question to ask first
+("did a peer take that snapshot?"). "Nothing published is recalled" (01
+promise 7) describes a production network, of which there is none. A
+deletion still needs the operator's own yes, with its size: this takes the
+peers out of the question, not the operator.
+
 ## RULE 2 — THE INTERFACES HIDE THE COMPLEXITY. EVERYTHING IS PLUG AND PLAY
 
 *(Operator, 2026-10-20, verbatim: "Claude is too stupid to understand that
