@@ -175,8 +175,12 @@ with the corpus.
 (operator, 2026-11-30: "The design note for the whole book summaries stays as
 a note, no implementation is planned"). The pass is built for its producers
 as a Protocol, so a third joins without a change to the pass, but the code
-serves met-described's read and gutenberg-data's methods, and its
-measurements wait for the 100-image test alone, not for ten timed books.*
+serves met-described's read and gutenberg-data's methods. The pass's
+numbers wait for the 100-image test. gutenberg-data's own flow is still
+measured before its whole run (Architecture, 2026-11-30): ten books through
+its mention and relation methods, with the gate and the tokens/s. That gives
+its p90 unit cost and the days of card time the operator sees; it was never
+for the book summaries.*
 
 The operator: "The books' summaries can be a step-sister"
 (derived-reading-amendment.md §10). The same model pass now serves THREE
