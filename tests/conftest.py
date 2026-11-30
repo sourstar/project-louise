@@ -289,6 +289,28 @@ _REAL_DATA = Path(os.getenv("DATA_DIR", "/data"))
 _REAL_ROOT = Path(os.getenv("LOUISE_ROOT") or _REAL_DATA)
 
 
+@pytest.fixture(scope="session", autouse=True)
+def no_real_root_between_tests(tmp_path_factory):
+    """BETWEEN two tests too, the environment names no real root. Each test
+    gets its own stand-in (`no_real_data_dir`, below), but its monkeypatch is
+    undone at teardown, and a daemon thread that outlives its test — a cold
+    start's publisher (app/model_load.py), a load behind its caller, a beat —
+    reads LOUISE_ROOT at CALL time: in that window it resolved the CONTAINER's
+    root. Staging of f616b5e, 2026-11-29: /data/state/node.sqlite went from
+    4,096 to 45,056 bytes during two tests of tests/test_model_load.py that
+    touch no store. For the whole session the environment, and config's
+    import-time DATA_DIR, point at an empty stand-in; the guard below still
+    stamps the real paths (`_REAL_ROOT`, read at import)."""
+    from app import config
+    empty = tmp_path_factory.mktemp("session-root")
+    mp = pytest.MonkeyPatch()
+    mp.setenv("LOUISE_ROOT", str(empty))
+    mp.setenv("DATA_DIR", str(empty))
+    mp.setattr(config, "DATA_DIR", empty)
+    yield empty
+    mp.undo()
+
+
 @pytest.fixture(autouse=True)
 def no_real_data_dir(tmp_path_factory, monkeypatch):
     """No test resolves the real data directory: `config.DATA_DIR` is an

@@ -182,6 +182,14 @@ def holder(state: Path, *, file: str = LOCK) -> dict[str, Any] | None:
 #: worker from another holder before it has it, and an alarm is the main
 #: thread's only — it pays if a second's latency ever matters.
 POLL_S = 1.0
+#: A HOLDER WITH NO NAME is a lock between two hands: a take between its flock
+#: and its words (`take`), or a release between its words cleared and its
+#: unlock (`Lock.release`). It lasts a moment, never a writer's unit, so a
+#: bounded wait re-probes it this soon — and never reads it as "another
+#: writer": staging of 3217a3cb, 2026-11-29, under load, refused `forget`
+#: (exit 2, "held by another writer (pid ? on ?, since ?)") in the instant
+#: the worker let a paused collection go.
+NAMELESS_S = 0.05
 
 
 def wait_while_held(state: Path, wait_s: float, *, still: Callable[[], bool] = lambda: True,
@@ -196,9 +204,16 @@ def wait_while_held(state: Path, wait_s: float, *, still: Callable[[], bool] = l
     deadline = time.monotonic() + max(0.0, wait_s)
     while True:
         who = holder(state, file=file)
-        if who is None or who.get("what") != by:
+        if who is None:
             return None
         left = deadline - time.monotonic()
+        if not who:                       # between two hands (NAMELESS_S): a moment
+            if left <= 0:
+                return who
+            time.sleep(min(NAMELESS_S, left))
+            continue
+        if who.get("what") != by:
+            return None
         if left <= 0 or not still():
             return who
         time.sleep(min(poll_s, left))
@@ -217,7 +232,8 @@ def take_waiting(state: Path, name: str, what: str, *, wait_s: float, still: Cal
     try:
         return take(state, name, what, exit_code=exit_code)
     except Held as e:
-        if wait_s <= 0 or e.holder.get("what") != WORKER or not still():
+        # a nameless holder is the worker's hand-over as often as not (NAMELESS_S)
+        if wait_s <= 0 or (e.holder and e.holder.get("what") != WORKER) or not still():
             raise
     if say is not None:
         say(f"waiting for the worker to finish {name}'s current unit: its pause is recorded "
@@ -229,10 +245,11 @@ def take_waiting(state: Path, name: str, what: str, *, wait_s: float, still: Cal
             try:
                 return take(state, name, what, exit_code=exit_code)
             except Held as e:
-                if e.holder.get("what") != WORKER:
+                if e.holder and e.holder.get("what") != WORKER:
                     raise                     # another writer took it meanwhile: refused as `take` is
                 who = e.holder
-                time.sleep(min(poll_s, max(0.0, deadline - time.monotonic())))
+                time.sleep(min(poll_s if e.holder else NAMELESS_S,
+                               max(0.0, deadline - time.monotonic())))
         if not still():
             raise Held(name, who, exit_code=exit_code)     # the pause withdrawn: refused as before it
         if time.monotonic() >= deadline:
