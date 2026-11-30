@@ -40,7 +40,7 @@ def write(path, c):
         reranker=c.reranker, source=c.source,
         share_slices=c.share_slices, share_kinds=c.share_kinds,
         embed_slices=c.embed_slices, embed_select=c.embed_select, locked=c.locked,
-        hidden=c.hidden, state=c.state)
+        hidden=c.hidden, state=c.state, fetch=c.fetch)
 
 
 # ---- the Codex half -------------------------------------------------------
@@ -123,7 +123,11 @@ def origin_loaded(codex_loaded):
         'acquire_enabled = true\n'
         'extras = ["epub"]\n'
         'corpus_dir = "/corpus"\n'
-        '\n[encoder]\nurl = "http://enc:8080"\napi = "openai"\nembed_model = "m"\nquery_model = "m"\n', encoding="utf-8")
+        '\n[encoder]\nurl = "http://enc:8080"\napi = "openai"\nembed_model = "m"\nquery_model = "m"\n'
+        # 07 §7.8 [fetch] (2026-11-30): a fetching collection's own bounds,
+        # every key away from its default (None)
+        '\n[fetch]\nconnections = 2\nretry_delay_s = 60.0\nmax_requests_per_day = 50000\n',
+        encoding="utf-8")
     return path, collections_mod._load_one(path), cx
 
 
@@ -281,3 +285,18 @@ def test_the_guards_are_not_vacuous(codex_loaded, origin_loaded):
         f"{vacuous} sit at their defaults in both fixtures, so the round-trip "
         f"guards pass on them whatever the writer does — declare them in a "
         f"fixture, or list them in _UNPOPULATED with the reason")
+
+
+def test_the_fetch_table_survives_the_apps_own_rewrite(origin_loaded):
+    """07 §7.8 [fetch] (2026-11-30): a Library toggle rewrites the file
+    through `collection_file.rewrite`, whose arguments come from `_fields`.
+    Until staging 8a62d0c no fixture stated [fetch] and no rewrite carried
+    it: the operator's connections, retry delay and requests a day were
+    lifted by the next unrelated toggle."""
+    from app import collection_file
+    path, before, _ = origin_loaded
+    assert before.fetch is not None and before.fetch.stated()
+    collection_file.rewrite(before, hidden=True)
+    after = collections_mod._load_one(path)
+    assert after.hidden is True
+    assert after.fetch == before.fetch
