@@ -32,6 +32,8 @@ def test_the_live_engine_plus_0038_and_its_name_are_held():
 @pytest.mark.parametrize("said", [
     "global_oom", "18.5 GB at 22:03, 23.4 GB at 22:04:14", "GGML_SYCL_HOST_FLOOR` occurs 0 times", NAME, "applies cleanly",
     "went as before", "the same load with the host held under the floor is refused with 503",
+    "all three PASS", "keeps 61440 MiB (the host's floor)", "pid unchanged (2352170)", "no load-failure cooldown",
+    "A twin for a paging check carries no group",
 ])
 def test_the_note_says_what_happened_and_what_the_card_checks(said):
     assert said in NOTE, said

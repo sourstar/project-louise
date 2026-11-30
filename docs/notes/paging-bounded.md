@@ -111,3 +111,25 @@ checks above:
 3. a floor moved by the keeper is followed by the next load.
 
 Then every gate of the engine, as for any engine.
+
+**On the B70 (München, 2026-11-30 23:54–23:57Z): all three PASS.** Engine `ab5574b6d386` with LocalAI 0039
+(0032's server + 0039). The worker was stopped, and the floor file was read before and after each load.
+Setup:
+- `louise-chat-qwen3.6-35b-a3b` resident, on the live engine;
+- a twin of the describer, on the new engine, carrying no concurrency group;
+- "under the floor" made by moving `park_host_floor_bytes` above MemAvailable, never by filling the host.
+
+| check | floor | result |
+|---|---|---|
+| 1. a load that pages, host above the floor | 8 GiB | 200; GTT 453 → 13,805 MiB; both models loaded |
+| 2. the same load, host under the floor | 60 GiB (file 64424509440 before and after), MemAvailable 45,892 MiB | 503, Retry-After 2, `no_room_on_device`: "999 MiB of a 2008 MiB buffer would page to the host, which has 45771 MiB available and keeps 61440 MiB (the host's floor)"; the card had 1008 MiB usable. The resident answered 200, pid unchanged (2352170) |
+| 3. the floor moved back | 8 GiB | the next load 200, no load-failure cooldown; GTT 13,332 MiB |
+
+The floor was restored to 12884901888 afterwards.
+
+Two first runs measured nothing, for whoever repeats this:
+- LocalAI's reclaimer evicted the idle resident to make room, so nothing paged.
+- The twin had inherited the describer's concurrency group (`louise-large-chat`, shared with the chat
+  35B), and the group evicted the resident, not memory.
+
+A twin for a paging check carries no group, and its resident must not be the reclaimer's to evict.
