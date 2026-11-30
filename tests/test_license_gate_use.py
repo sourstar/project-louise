@@ -76,7 +76,7 @@ def test_a_narrowed_federation_says_so(tmp_path, monkeypatch):
 
 def test_an_explicit_request_reports_no_withholding(tmp_path, monkeypatch):
     ok = _yellow(tmp_path, "ok", acked=True)
-    monkeypatch.setattr(collections_mod, "load_all", lambda: [ok])
+    monkeypatch.setattr(collections_mod, "load_all", lambda **kw: [ok])
     assert query_service.withheld_from(["ok"]) == []
 
 
@@ -137,7 +137,7 @@ def test_a_withheld_collection_named_beside_others_is_left_out_and_said_not_the_
     named with why; named ALONE it is still refused."""
     withheld = _yellow(tmp_path, "pm", acked=False)
     ok = _yellow(tmp_path, "ok", acked=True)
-    monkeypatch.setattr(collections_mod, "load_all", lambda: [withheld, ok])
+    monkeypatch.setattr(collections_mod, "load_all", lambda **kw: [withheld, ok])
     monkeypatch.setattr(collections_mod, "by_name", {"pm": withheld, "ok": ok}.get)
     assert [c.name for c in query_service.resolve_collections(["pm", "ok"])] == ["ok"]
     said = query_service.withheld_from(["pm", "ok"])
