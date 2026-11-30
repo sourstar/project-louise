@@ -159,6 +159,16 @@ def date_of(obj: dict) -> str | None:
     return f"{y:04d}" if isinstance(y, int) and 1 <= y <= 9999 else None
 
 
+def slice_token(value) -> str:
+    """A department as a slice segment (09 §9.3's safe characters): its
+    words joined by `_`, accents folded, anything else dropped —
+    "Arts of Africa, Oceania, and the Americas" is
+    `Arts_of_Africa_Oceania_and_the_Americas`; none stated is `unknown`."""
+    s = unicodedata.normalize("NFKD", str(value or "")).encode("ascii", "ignore").decode("ascii")
+    words = "".join(c if c.isalnum() else " " for c in s).split()
+    return "_".join(words) or "unknown"
+
+
 def origin_hash(data: bytes) -> str:
     return hashlib.blake2b(data, digest_size=16).hexdigest()
 
@@ -319,6 +329,39 @@ class MetSource:
         gave."""
         i = acquire_met.small_rendition_index(record.get("extra") or {})
         return set() if i is None else {i}
+
+    def read_slices(self, record: dict) -> dict[int, str]:
+        """WHAT A STEP-SISTER READS, BY SLICE (the operator, 2026-11-30: her
+        grow options are the objects on view, one photo each or all of them,
+        and those not on view by department, the same two ways): `{seq:
+        slice}` of every figure a describer reads of this record (its
+        renditions left out, as `renditions` says), each in exactly one slice
+
+            view=on/photo=first                       on view, its first photo
+            view=on/photo=more                        on view, its other photos
+            view=off/department=<dept>/photo=first    not on view, by department
+            view=off/department=<dept>/photo=more
+
+        ON VIEW is the record's own `GalleryNumber` (the Met names a gallery
+        for an object it shows: 36 of 37 objects its on-view search listed,
+        3 of 80 it did not, measured 2026-11-30 — those three most likely on
+        view, the search's listing being cut at 10,000 a query). The
+        department is the record's own `department`, as a slice segment
+        (`slice_token`); none stated is `unknown`. "First" is the first
+        figure read, in the record's order: the primary image where the Met
+        served it. Read from the record's `extra` alone, so the same record
+        gives the same slices on every node."""
+        x = record.get("extra") or {}
+        small = self.renditions(record)
+        seqs = sorted(f["seq"] for f in (record.get("figures") or [])
+                      if f.get("carried", True) and f.get("seq") not in small)
+        if not seqs:
+            return {}
+        if str(x.get("GalleryNumber") or "").strip():
+            base = "view=on"
+        else:
+            base = f"view=off/department={slice_token(x.get('department'))}"
+        return {s: f"{base}/photo={'first' if i == 0 else 'more'}" for i, s in enumerate(seqs)}
 
     def read_figures(self, path: Path, native_id: int, hrefs: dict[str, str]) -> dict[str, bytes]:
         """`{sha256: href}` -> `{sha256: bytes}` for one object (plugin_io)."""

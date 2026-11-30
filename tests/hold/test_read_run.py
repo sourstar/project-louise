@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -92,7 +93,7 @@ def test_the_read_needs_a_passing_gate_and_writes_each_figure_once(node, monkeyp
         data = _jpeg(i * 30)
         figs.append(dsc.Figure(f"met:{i}", "e" * 32, "2026-11", hashlib.sha256(data).hexdigest(),
                                (lambda b=data: b)))
-    monkeypatch.setattr(read_run, "source_figures", lambda root, src, snap: iter(figs))
+    monkeypatch.setattr(read_run, "source_figures", lambda root, src, snap, slices=None: iter(figs))
     corpus = tmp_path / "corpus"
     kw = dict(corpus_root=corpus, server="http://m", model="describer", vega_url="http://v",
               get=node["get"], post=node["post"], batch=2)
@@ -112,7 +113,7 @@ def test_a_corrupt_figure_is_named_by_show_and_the_rest_are_read(node, monkeypat
     good = _jpeg(10)
     figs = [dsc.Figure("met:1", "e" * 32, "2026-11", hashlib.sha256(good).hexdigest(), lambda: good),
             dsc.Figure("met:2", "e" * 32, "2026-11", "b" * 64, lambda: b"corrupt")]
-    monkeypatch.setattr(read_run, "source_figures", lambda root, src, snap: iter(figs))
+    monkeypatch.setattr(read_run, "source_figures", lambda root, src, snap, slices=None: iter(figs))
     _gate(node)
     out = read_run.read(node["root"], "met-described", corpus_root=tmp_path / "c", server="http://m",
                         model="describer", vega_url="http://v", get=node["get"], post=node["post"])
@@ -147,7 +148,7 @@ def test_a_whole_pass_prunes_what_the_source_dropped_and_opens_the_gate(node, mo
     data = [_jpeg(i * 40) for i in range(3)]
     figs = [dsc.Figure(f"met:{i}", "e" * 32, "2026-12", hashlib.sha256(b).hexdigest(), (lambda b=b: b))
             for i, b in enumerate(data)]
-    monkeypatch.setattr(read_run, "source_figures", lambda root, src, snap: iter(state["figs"]))
+    monkeypatch.setattr(read_run, "source_figures", lambda root, src, snap, slices=None: iter(state["figs"]))
     state = {"figs": figs}
     corpus = tmp_path / "c"
     kw = dict(corpus_root=corpus, server="http://m", model="describer", vega_url="http://v",
@@ -172,7 +173,7 @@ def test_a_deferred_pass_prunes_nothing(node, monkeypatch, tmp_path):
     data = [_jpeg(i * 40) for i in range(2)]
     figs = [dsc.Figure(f"met:{i}", "e" * 32, "2026-12", hashlib.sha256(b).hexdigest(), (lambda b=b: b))
             for i, b in enumerate(data)]
-    monkeypatch.setattr(read_run, "source_figures", lambda root, src, snap: iter(figs))
+    monkeypatch.setattr(read_run, "source_figures", lambda root, src, snap, slices=None: iter(figs))
     corpus = tmp_path / "c"
     _gate(node)
     read_run.read(node["root"], "met-described", corpus_root=corpus, server="http://m", model="describer",
@@ -182,3 +183,84 @@ def test_a_deferred_pass_prunes_nothing(node, monkeypatch, tmp_path):
                         model="describer", vega_url="http://v", get=node["get"], post=node["post"],
                         snapshot="2026-12")
     assert out["removed"] == 0
+
+
+def _met_rec(uid, gallery, department, n=3):
+    urls = [f"https://images.metmuseum.org/CRDImages/x/original/{uid}-{i}.jpg" for i in range(n)]
+    return {"uid": uid, "content_hash": "e" * 32,
+            "extra": {"primaryImage": urls[0], "additionalImages": urls[1:],
+                      "primaryImageSmall": f"https://images.metmuseum.org/CRDImages/x/web-large/{uid}.jpg",
+                      "GalleryNumber": gallery, "department": department},
+            "figures": [{"hash": "sha256:" + f"{uid[-1]}{i}".ljust(64, "0"), "seq": i, "carried": True}
+                        for i in range(n + 1)]}
+
+
+def test_her_slices_are_view_department_and_photo_and_the_read_takes_only_those_held(monkeypatch, tmp_path):
+    """The operator, 2026-11-30: met-described grows by objects on view or
+    not (by department), one photo each or all of them."""
+    from app.hold import seed
+    from app.pack import records
+    shard = SimpleNamespace(slice="all", n=1, path="shards/all/00001.jsonl.zst")
+    monkeypatch.setattr(seed, "latest_snapshot", lambda root, name, snap: SimpleNamespace(shards=[shard]))
+    monkeypatch.setattr(read_run.col, "shard_dir_of", lambda root, name: tmp_path)
+    monkeypatch.setattr(read_run.col, "read", lambda root, name: SimpleNamespace(plugin="met"))
+    recs = [_met_rec("met:1", "822", "European Paintings"),
+            _met_rec("met:2", "", "Arts of Africa, Oceania, and the Americas"),
+            _met_rec("met:3", "", "")]
+    monkeypatch.setattr(records, "iter_records", lambda path: iter(recs))
+
+    def got(slices):
+        return [(f.source_uid, f.slice) for f in read_run.source_figures(tmp_path, "met", "s", slices)]
+    every = got(None)
+    assert len(every) == 9, "three photos each, the small rendition never read"
+    assert every[:3] == [("met:1", "view=on/photo=first"), ("met:1", "view=on/photo=more"),
+                         ("met:1", "view=on/photo=more")]
+    assert ("met:2", "view=off/department=Arts_of_Africa_Oceania_and_the_Americas/photo=first") in every
+    assert ("met:3", "view=off/department=unknown/photo=first") in every
+    assert got(("view=on/photo=first",)) == [("met:1", "view=on/photo=first")]
+    assert len(got(("view=on",))) == 3, "all photos is the slice above the first"
+    assert got(("view=off/department=unknown/photo=first",)) == [("met:3", "view=off/department=unknown/photo=first")]
+    assert got(()) == []
+
+
+def test_the_gate_opens_only_for_a_pass_over_the_slices_held_now(node, monkeypatch):
+    root = node["root"]
+    p = read_run.progress_path(root, "met-described")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"source": "met", "snapshot": "s", "complete": True,
+                             "slices": ["view=on/photo=first"]}))
+    monkeypatch.setattr(read_run, "held_slices", lambda name: ("view=on/photo=first",))
+    assert read_run.ready_to_snapshot(root, "met-described")[0]
+    monkeypatch.setattr(read_run, "held_slices", lambda name: ("view=on",))
+    ok, why = read_run.ready_to_snapshot(root, "met-described")
+    assert not ok and "reads what was added" in why
+
+
+def test_her_slices_are_counted_in_threads_and_offered_on_view_first_then_by_department(monkeypatch, tmp_path):
+    from app.hold import seed
+    from app.pack import records
+    parts = [SimpleNamespace(slice="all", n=i, path=f"shards/all/{i:05d}.jsonl.zst") for i in (1, 2)]
+    by_part = {"shards/all/00001.jsonl.zst": [_met_rec("met:1", "822", "European Paintings"),
+                                               _met_rec("met:2", "", "Egyptian Art")],
+               "shards/all/00002.jsonl.zst": [_met_rec("met:3", "", "Egyptian Art", n=1),
+                                               _met_rec("met:4", "", "Musical Instruments", n=2)]}
+    monkeypatch.setattr(seed, "latest_snapshot", lambda root, name, snap: SimpleNamespace(shards=parts))
+    monkeypatch.setattr(seed, "snapshot_ids", lambda root, name: ["2026-12"])
+    monkeypatch.setattr(read_run.col, "shard_dir_of", lambda root, name: tmp_path)
+    monkeypatch.setattr(read_run.col, "name_of", lambda root, cid: "met")
+    monkeypatch.setattr(read_run.col, "read", lambda root, name: SimpleNamespace(
+        plugin="met" if name == "met" else "step", step_of={"collection_id": "x", "snapshot": "2026-11"}))
+    monkeypatch.setattr(records, "iter_records", lambda path: iter(by_part[str(path).split(str(tmp_path) + "/")[1]]))
+    got = read_run.count_slices(tmp_path, "met-described", workers=2)
+    assert got["snapshot"] == "2026-12" and read_run.counted_slices(tmp_path, "met-described") == got
+    eg = got["slices"]["view=off/department=Egyptian_Art/photo=first"]
+    assert (eg["figures"], eg["records"], eg["label"]) == (2, 2, "Egyptian Art")
+    opts = read_run.grow_options(got)
+    assert [o["label"] for o in opts] == [
+        "On view — 1 photo each", "On view — all photos",
+        "Not on view: Egyptian Art — 1 photo each", "Not on view: Egyptian Art — all photos",
+        "Not on view: Musical Instruments — 1 photo each", "Not on view: Musical Instruments — all photos"]
+    assert (opts[0]["name"], opts[0]["figures"], opts[1]["name"], opts[1]["figures"]) == (
+        "view=on/photo=first", 1, "view=on", 3)
+    assert opts[3]["figures"] == 4 and opts[3]["records"] == 2
+    assert [o["name"] for o in read_run.grow_options(None)] == ["view=on/photo=first", "view=on"]

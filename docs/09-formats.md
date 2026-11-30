@@ -880,6 +880,17 @@ thumbnail for the met go in the collection and not in met described"; 05
   consistency, not provenance: the provenance is the publisher's signature,
   since VeGa issues no receipt for a generative answer). A record names no
   run: its method is the Codex's (`step_of.method.config`).
+- *Amended 2026-11-30* (the operator: met-described's grow choices, "exposed
+  artifacts, 1 photo each; same, all photos; non exposed artifacts per
+  category, 1 photo each; same, all photos"): `extra.source` may carry
+  `slice`, HER slice for the reading, as her source's plugin names it
+  (`read_slices`; the Met: `view=on/photo=first|more`,
+  `view=off/department=<department>/photo=first|more`, on view where the
+  record states a `GalleryNumber`, "first" the record's first figure read).
+  Her parts are sliced by it (keys `view`, `department`, `photo`); a reading
+  of a source plugin that names none is in slice `all`. It is written by the
+  read run from the source record it read, and rewritten with `source` when
+  a carried reading's object moves (it went on view): the text is the same.
 - **A refusal is a result.** A figure the method refused or answered empty
   is a record with `sections` `[]` and `extra.unread` `"refused"` or
   `"empty"`, its output's sha256 in `extra.consistency`; it is not retried

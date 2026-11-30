@@ -356,3 +356,24 @@ def test_without_an_injected_post_the_load_hook_is_louise_s(monkeypatch):
         status_code=200, json=lambda: _answer("A red field.")))
     d.Describer("http://m", "describer", METHOD).read(d.prepare(_jpeg(), max_side=64))
     assert seen == [(("http://m", "describer"), {"caller": "describer"})]
+
+
+def test_a_reading_names_her_slice_and_an_object_going_on_view_is_carried_to_it(tmp_path):
+    import dataclasses
+    f, _ = _fig()
+    off = dataclasses.replace(f, slice="view=off/department=Egyptian_Art/photo=first")
+    d.read_batch(tmp_path, [off], _describer(), pin=PIN, config_digest=lambda: PIN, load_of=_load)
+    [p] = list(tmp_path.rglob("*.json"))
+    assert json.loads(p.read_bytes())["source"]["slice"] == off.slice
+    on = dataclasses.replace(f, slice="view=on/photo=first")
+    calls = []
+    desc = d.Describer("http://m", "x", METHOD, post=lambda *a, **k: calls.append(1) or SimpleNamespace(
+        status_code=200, json=lambda: _answer("other")))
+    r = d.read_batch(tmp_path, [on], desc, pin=PIN, config_digest=lambda: PIN, load_of=_load)
+    assert (r.written, r.carried) == (0, 1) and not calls, "the same figure: carried, the model not asked"
+    got = json.loads(p.read_bytes())
+    assert got["source"]["slice"] == "view=on/photo=first" and got["text"] == "A red field."
+    [ref] = list(step.SOURCE.discover(SimpleNamespace(corpus_root=str(tmp_path))))
+    doc = step.SOURCE.parse(step.SOURCE.fetch(ref))
+    from app.pack import slicing
+    assert slicing.slice_of(slicing.scheme_for("step"), doc, 0) == "view=on/photo=first"

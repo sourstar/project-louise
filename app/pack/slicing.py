@@ -499,6 +499,24 @@ SCHEMES["legi"] = SliceScheme(
               "parts": content_parts(5_000)},
     slice_of=legi_slice)
 
+def step_slice(doc: CanonicalDoc, native_id: int) -> str:
+    """A step-sister's reading: the slice the read run wrote in its
+    `source` (her source plugin's `read_slices`: the Met's view, department
+    and photo, the operator, 2026-11-30), `all` where her source names none."""
+    src = (doc.extra or {}).get("source") or {}
+    return str(src.get("slice") or "all")
+
+
+# parts of 10,000 readings, as before her slices (DEFAULT_SCHEME)
+SCHEMES["step"] = SliceScheme(
+    keys=("view", "department", "photo"), records_per_shard=10_000,
+    describe={"keys": ["view", "department", "photo"],
+              "view": {"field": "extra.source.slice",
+                       "rule": "the source plugin's read_slices: on (the Met's GalleryNumber stated) or off"},
+              "department": {"field": "extra.source.slice", "rule": "not on view only: the source's department"},
+              "photo": {"field": "extra.source.slice", "rule": "first: the record's first figure read; more: the rest"}},
+    slice_of=step_slice)
+
 DEFAULT_SCHEME = SliceScheme(keys=(), records_per_shard=10_000,
                              describe={"keys": []}, slice_of=single_slice)
 

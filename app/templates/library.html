@@ -643,7 +643,9 @@ const EXTRAS_OFFERED={};
 const EXTRAS_HELD={};
 const EMBED_SLICES={};
 const GROW={};
+const READ_GROW={};
 {% for c in shelves %}GROW_OPTIONS["{{ c.name }}"]={{ c.grow_options|tojson }};
+READ_GROW["{{ c.name }}"]={{ c.read_grow|tojson }};
 EMBED_SLICES["{{ c.name }}"]={{ c.embed_slices|tojson }};
 GROW["{{ c.name }}"]={{ c.grow|tojson }};
 PROFILE_MODE["{{ c.name }}"]={{ c.profile_mode|tojson }};
@@ -777,6 +779,10 @@ function openGrow(name){
   // dump, every family): nothing is chosen to hold, so no false choice is
   // shown; what is chosen is what to embed (operator, 2026-11-07)
   if((GROW[name]||{}).one_archive){openGrowOneArchive(name);return}
+  // A STEP-SISTER grows by what she reads of her source (operator,
+  // 2026-11-30: met-described — on view or not, by department, one photo
+  // each or all): app/web.py `_read_grow_view`
+  if(READ_GROW[name]){openGrowRead(name);return}
   if(!opts.length){
     showModal(`<h2>Grow ${esc(name)}</h2>
       <div class="note">no acquisition profiles (hand-populated corpus) — grow does not apply.</div>
@@ -850,6 +856,38 @@ function openGrowAdditive(name,opts){
     </div>
     <div id="grow_result"></div>
     ${embedSlicesBlock(name)}`);
+}
+function openGrowRead(name){
+  const g=READ_GROW[name];
+  const all=g.held==='all', held=new Set(all?[]:g.held);
+  // a choice is held where it or the slice above it is ("all photos" holds "1 photo")
+  const isHeld=n=>all||[...held].some(h=>n===h||n.startsWith(h+'/'));
+  const num=o=>o.figures==null?'':` <span class="note" style="display:inline">${o.figures.toLocaleString()} photos${o.records!=null?`, ${o.records.toLocaleString()} objects`:''}</span>`;
+  const rows=g.options.map(o=>{
+    const h=isHeld(o.name);
+    return `<label style="text-transform:none;letter-spacing:0;display:flex;align-items:center;gap:8px;margin:2px 0">
+       <input type="checkbox" class="grow_read" value="${esc(o.name)}" style="width:auto"
+              ${h?'checked disabled':''}> ${esc(o.label)}${num(o)}
+       ${h?'<span class="badge ok">held</span>':''}
+     </label>`}).join('');
+  showModal(`<h2>Grow ${esc(name)}</h2>
+    <div class="note">What she describes of ${esc(g.source||'her source')}. Checked and greyed: described here already; grow only adds.</div>
+    ${g.note?`<div class="note" data-grow-read-note>${esc(g.note)}</div>`:''}
+    ${groupTag('describe + embed')}
+    <div data-grow-group="read" style="max-height:320px;overflow-y:auto;margin:4px 0 8px">${rows}</div>
+    <div class="actions">
+      <button class="primary" onclick="saveGrowRead('${esc(name)}')">Grow</button>
+      <button onclick="hideModal()">Cancel</button>
+    </div>
+    <div id="grow_result"></div>`);
+}
+async function saveGrowRead(name){
+  const slices=[...document.querySelectorAll('.grow_read:checked:not(:disabled)')].map(e=>e.value);
+  if(!slices.length){toast('nothing new is checked');return}
+  try{
+    const r=await postJSON('/admin/library/'+encodeURIComponent(name)+'/grow/read',{slices});
+    document.getElementById('grow_result').innerHTML=`<div class="note">${esc(r.note)}</div>`;
+  }catch(e){toast('grow failed: '+e)}
 }
 function openGrowOneArchive(name){
   // one archive: downloaded whole, every slice in it held and searched by

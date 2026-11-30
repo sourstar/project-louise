@@ -158,6 +158,14 @@ figures".
 - She is never a partial reading presented as whole: a snapshot is
   published only when every figure of the pinned source snapshot is read or
   named unread.
+  *Amended 2026-11-30* (the operator, met-described's grow options): she
+  holds SLICES (her collection file's `slices`, 07 §7.8) — the objects on
+  view or not, by department, one photo each or all — and "every figure" is
+  every figure of the slices she holds, each slice whole: a pass is complete
+  only over the slices held now (`read-progress.json` names them; the gate
+  stays shut after a grow until the next pass has read what was added). A
+  new step-sister holds none (`slices = []`) until the Library's grow adds
+  some (`app/hold/read_run.py` `grow_options`, `/admin/library/<name>/grow/read`).
 
 **Built (stage (d), 2026-11-29; Architecture's review the same day):**
 - `step_of.snapshot` is her FIRST source snapshot, inside `collection_id`
