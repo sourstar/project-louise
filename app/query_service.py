@@ -124,11 +124,18 @@ def resolve_collections(names: list[str] | None, *,
         raise HTTPException(400, f"unknown collection(s): {missing}")
     if not resolved:
         raise HTTPException(400, "collections must be non-empty when provided")
-    for c in resolved:
-        reason = withheld_reason(c)
-        if reason:
-            raise HTTPException(403, f"{c.name}: {reason}")
-    return resolved
+    # NAMED AND WITHHELD: refused only when it is ALL that was named — a
+    # search of nothing but a collection that cannot be searched is answered
+    # with why. Named BESIDE others (the Ask page names its whole scope), it
+    # is left out and said so (`withheld_from`), and the rest are searched:
+    # one copy in quarantine dropped the operator's whole search (2026-11-30:
+    # "met: quarantine: roots and chunks not yet run on this peer")
+    reasons = {c.name: withheld_reason(c) for c in resolved}
+    served = [c for c in resolved if not reasons[c.name]]
+    if not served:
+        c = resolved[0]
+        raise HTTPException(403, f"{c.name}: {reasons[c.name]}")
+    return served
 
 
 def resolve_annotations(names: list[str] | None) -> list | None:
@@ -158,11 +165,15 @@ def resolve_annotations(names: list[str] | None) -> list | None:
 
 def withheld_from(names: list[str] | None, *, private: bool = False) -> list[dict]:
     """The collections a federate-all search left out, so the answer can
-    say it is incomplete rather than quietly being so."""
+    say it is incomplete rather than quietly being so. With `names`, the
+    named ones left out (`resolve_collections`: withheld beside others that
+    are searched)."""
     if names is not None:
-        return []
+        pool = [c for c in (collections_mod.by_name(n) for n in dict.fromkeys(names)) if c is not None]
+    else:
+        pool = collections_mod.load_all()
     out = []
-    for c in collections_mod.load_all():
+    for c in pool:
         if collections_mod.is_private(c) and not private:
             continue
         if collections_mod.hidden_here(c):

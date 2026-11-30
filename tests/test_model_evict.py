@@ -426,7 +426,8 @@ def test_every_model_a_question_or_a_pass_asks_goes_through_it():
     encoders' refusal does (app/embeddings.py `_room_made_for`)."""
     from pathlib import Path
     root = Path(__file__).resolve().parents[1] / "app"
-    for name, n in (("llm.py", 2), ("retrieval.py", 1), ("translate.py", 2), ("hold/describer.py", 1)):
+    # llm.py's chat and chat_tools both pass it through `_post_with_room`
+    for name, n in (("llm.py", 1), ("retrieval.py", 1), ("translate.py", 2), ("hold/describer.py", 1)):
         assert (root / name).read_text(encoding="utf-8").count("model_evict.ask_once_more(") == n, name
 
 
