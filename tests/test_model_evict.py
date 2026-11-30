@@ -443,3 +443,21 @@ def test_a_refusal_never_unloads_an_encoder_a_gate_holds(card, monkeypatch):
     out = model_evict.room_for_refused(S, "louise-describe")
     assert "vega-nemotron" not in r.unloaded and r.unloaded == ["louise-translate-madlad"]
     assert out.fits
+
+
+def test_the_refused_response_is_closed_before_it_is_asked_once_more(monkeypatch):
+    """A streamed answer holds its connection until it is closed
+    (architecture's review of #1090)."""
+    from types import SimpleNamespace
+    said: list[str] = []
+    refused = _no_room()
+    refused.close = lambda: said.append("closed")
+    monkeypatch.setattr(model_evict, "room_for_refused", lambda *a, **k: SimpleNamespace(fits=True))
+    monkeypatch.setattr(model_evict, "question_models", lambda: [])
+    answers = iter([refused, _ok()])
+
+    def call():
+        said.append("asked")
+        return next(answers)
+    model_evict.ask_once_more("http://x", "m", call)
+    assert said == ["asked", "closed", "asked"]

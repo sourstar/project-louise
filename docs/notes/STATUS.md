@@ -1518,7 +1518,10 @@ measured (published figures disagree).
   - A: while another model on the card works (busy, or pinned by its batch), no load pages. Idle models are unloaded for
     it, else it waits up to 30 s and is deferred (`model_load.LoadDeferred`).
   - The refusal recovery of 2026-11-29 ("B"), extended from the query encoders to the chat, rerank, translation and the
-    describer: a 503 `no_room_on_device` unloads the oldest idle model and asks once more (`model_evict.ask_once_more`).
+    describer: a 503 `no_room_on_device` unloads the oldest idle model and asks once more (`model_evict.ask_once_more`,
+    the refused response closed first). The question's streamed answer too (`llm.chat_stream`, and translation through
+    it): a refusal before its first token, as a 503 or inside the stream after a 200, is asked once more; after a token
+    it stays a cut.
   D (working memory reserved before every load) was weighed and not taken: fresh loads could no longer page in query
   mode. 10:29Z's exact cause is unmeasured; the 1 s xe fdinfo sampler runs now.
 - **THE LOAD IN FORCE, NAMED (2026-11-29, architecture; vega.md §14, docs/09 *the loads*):** an engine swap

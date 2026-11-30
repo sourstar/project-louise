@@ -1058,6 +1058,12 @@ def ask_once_more(url: str, model: str | None, call: Callable[[], Any], *,
     keep = list(protect) + question_models()
     if not room_for_refused(url, model, protect=keep).fits:
         return r
+    close = getattr(r, "close", None)               # a streamed answer holds its connection otherwise
+    if callable(close):
+        try:
+            close()
+        except Exception:   # noqa: BLE001 — closed or not, the second call goes
+            pass
     return call()
 
 
