@@ -33,6 +33,7 @@ from . import checksum
 from . import claim as claim_mod
 from . import export_job
 from . import mirrors
+from . import fetch_settings
 from . import transport_https
 from . import updatefiles
 from .transport_https import RangeUnsupported
@@ -433,6 +434,7 @@ def plan_acquisition(con, collection, spec: AcquisitionSpec, profile: str,
     """Read-only: list, filter, gate-check (but never refuse) — the
     --dry-run / status half. Never raises on a missing license ack; reports
     license_state instead so an operator can see what's blocking them."""
+    spec = fetch_settings.effective_spec(spec, getattr(collection, "fetch", None))
     if _license_state(spec, collection) == "missing":
         # invariant 9, "before the first byte moves": a dry run LISTS the
         # origin, and for a peer source resolves an index torrent from the
@@ -1271,6 +1273,9 @@ def run_acquisition(con, collection, spec: AcquisitionSpec, profile: str,
     write (and every db.log_event) happens here, on the caller's thread.
     """
     _require_license_ack(spec, collection)
+    # THE COLLECTION'S OWN [fetch] (app/acquire/fetch_settings.py): its
+    # connections (never above the origin's) and its retry delay
+    spec = fetch_settings.effective_spec(spec, getattr(collection, "fetch", None))
     # BULK FIRST (CLAUDE.md): an inventory may hold a collection's per-unit
     # pass back while its units come from a bulk another pass builds
     # (eurlex on parser 4: the Data Dump, `louise dev eurlex-dump`); said,
@@ -1547,6 +1552,25 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
         except Exception as e:   # noqa: BLE001 — an optimisation of the pass, never its failure
             db.log_event(con, "warn", "acquire", f"bulk transport not prepared: {type(e).__name__}: {e}"[:400])
     items = _build_work_items(files, pending, spec)
+    # THE DAILY CAP (the collection's [fetch] max_requests_per_day): the pass
+    # takes what is left of today's requests; the rest stays pending for the
+    # next day — deferred, nothing written
+    cap = getattr(getattr(collection, "fetch", None), "max_requests_per_day", None)
+    if cap is not None:
+        left = cap - fetch_settings.used_today(con)
+        kept, cost = [], 0
+        for it in items:
+            c = (it.data is not None) + (it.sidecar is not None)
+            if cost + c > left:
+                break
+            kept.append(it)
+            cost += c
+        if len(kept) < len(items):
+            db.log_event(con, "info", "acquire",
+                         f"{len(items) - len(kept):,} file(s) wait for tomorrow (UTC): the collection's "
+                         f"max_requests_per_day {cap:,} is reached ({cap - max(0, left):,} used today, "
+                         f"{cost:,} planned now)")
+        items = kept
     # A UNIT FETCHER MAY ORDER THE PASS (spec.UnitFetcher `sort_key`, optional;
     # eurlex's pipeline: its units in the order their listing windows come)
     order = getattr(spec.unit_fetcher, "sort_key", None) if spec.unit_fetcher is not None else None
@@ -1665,6 +1689,12 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
         raise e
 
     _unit_reports(con, spec, last_report, final=True)
+    if cap is not None:
+        # the requests this pass started: every file that went to the network
+        started = counters["fetched"] - counters["adopted"] + counters["failed"] + counters["aborted"] \
+            + counters.get("refused_units", 0)
+        fetch_settings.add_today(con, started)
+        con.commit()
     if counters.get("waiting_units"):
         db.log_event(con, "info", "acquire",
                      f"{counters['waiting_units']} unit(s) wait for what the pass could not do first "

@@ -443,6 +443,9 @@ class Collection:
     # where that is why this one does not (`_one_acquirer`); None otherwise
     acquire_by: str | None = field(default=None, compare=False)
     license_ack: str | None = None   # "<iso8601>/<sha256-of-terms-text>", Tier-2 only (invariant 10)
+    # the file's [fetch] table: its connections, retry delay and requests a
+    # day (app/acquire/fetch_settings.py; the operator, 2026-11-30); None: the spec's
+    fetch: Any = None
     embed: EmbedRecipe | None = None  # [embed] block; None = env fallback
     # [reranker] block (05 §5.6); None = RERANK_URL, else no reranking
     reranker: RerankRecipe | None = None
@@ -815,6 +818,7 @@ def _codex_collection(path: Path, raw: dict[str, Any], name: str) -> Collection:
         lance_dir=lance,
         acquire_enabled=acquire,
         acquire_stated="acquire_enabled" in raw,
+        fetch=_fetch_settings(raw.get("fetch"), where),
         license_ack=_codex_ack(codex, d / "state"),
         embed=_codex_encoder(raw.get("embed_recipe") or raw.get("encoder"),
                              codex, where),
@@ -837,6 +841,11 @@ def _codex_collection(path: Path, raw: dict[str, Any], name: str) -> Collection:
         hidden=hidden,
         state=state,
     )
+
+
+def _fetch_settings(raw: Any, where: str):
+    from .acquire import fetch_settings
+    return fetch_settings.parse(raw, where)
 
 
 def _annotations_collection(path: Path, raw: dict[str, Any], name: str, codex,
