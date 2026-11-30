@@ -396,8 +396,8 @@ are the ones that have drifted; prefer to add a test when you touch them.
   the sentence"): what a node makes from the bytes it holds only to show
   them (EUR-Lex's TIFF figures rendered as PNG previews, app/ask/preview.py)
   is never held as information, published or shared, is kept only as
-  derived data under `LOUISE_CACHE_DIR` (invariant 6) and is made again on
-  a miss.
+  derived data (invariant 6: under `LOUISE_CACHE_DIR` where a fast drive
+  is named) and is made again on a miss.
 - **"Fix it after" is NEVER an option** (docs/01, promise 8). A known
   defect is fixed before anything else proceeds — before the feature it
   blocks, before the run already queued, before the deploy that is
