@@ -1,0 +1,411 @@
+"""gutenberg-data's PILOT (operator, 2026-11-30: "take 5 non fictional books
+for each one of the main languages and process them to extract the same
+kind of information contained in wikidata, do it with the system unloaded
+for a consistent speed benchmarking"; docs/notes/wiki-gutenberg-amendments.md,
+"The mention method, designed").
+
+THE BOOKS: five per main language — the languages of the summary-model
+table (2026-11-30, `LANGS`) — selected by the book rule
+(app/gutenberg_data.py `select`, its wave the pilot's languages) and picked
+by a fixed seed (`pick`: the five lowest sha256(seed + uid)), so another run
+picks the same books. Taken ROUND-ROBIN: the first book of every language,
+then the second…, so a night cut short still covers every language.
+
+WHAT IS EXTRACTED, PER CHUNK — each book WHOLE, cut by gutenberg's own
+chunker (`annotations.chunks_of`, invariant 1), so a chunk end is the
+target's own `{uid, chunk_id, text_hash}`:
+1. one call: the passage's ITEMS (a label as written in the passage, a type,
+   a short description) and its STATEMENTS (subject item, a Wikidata
+   property id and its label, an object item or a literal value), only what
+   the passage states — Wikidata's own shape;
+2. each item's offsets FOUND in the chunk's text by us (the first
+   occurrence; an item whose label is not in the text is dropped and
+   counted, never guessed);
+3. each item's candidates: the node's `wikidata` collection searched by its
+   own query encoder and vectors (the decided linking), top `K`;
+4. one call: each item's QID among its candidates, or "none" (an answer
+   outside the list is "none");
+5. each statement's property checked against wikidata-refs (it exists, and
+   is a property).
+The model is the language's of the decided table (Qwen3.6-35B-A3B, or
+Qwen3.8-27B for fr la de hu ca sv da), at temperature 0 and seed 0.
+
+THE SPEED, consistent: the run says the node's run mode and the models on
+the card when it starts (`state`); it is meant to run with the node paused
+and nothing else on the card (the operator). Every call's wall time, prompt
+and generated tokens are kept; a model's load is timed apart.
+
+READ ONLY for the node's collections: it writes only under `--out` — one
+JSON per book (`<lang>/<native_id>.json`, a book already written is not
+done again: the run resumes) and `summary.json`; `--report` writes the
+Markdown report from them.
+
+    python -m tools.measure.gutenberg_data_pilot --out /root/measure/gutenberg-data-pilot
+    python -m tools.measure.gutenberg_data_pilot --out … --report
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import statistics
+import time
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+#: the main languages: the summary-model table of 2026-11-30
+LANGS = ("en", "zh", "it", "es", "pt", "grc", "el", "nl", "fi", "eo", "fr", "la", "de", "hu", "ca", "sv", "da")
+#: the languages the 27B answers for (the same table); every other one the 35B
+LANGS_27B = frozenset(("fr", "la", "de", "hu", "ca", "sv", "da"))
+MODEL_35B = "louise-chat-qwen3.6-35b-a3b"
+MODEL_27B = "louise-sum-qwen3.8-27b"
+BOOKS = 5
+SEED = "gutenberg-data-pilot-1"
+#: candidates per item from the wikidata collection
+K = 8
+MAX_TOKENS = 4096
+
+EXTRACT = (
+    "You read one passage of a book and write down, in Wikidata's form, the facts the passage itself states.\n"
+    "Answer with one JSON object and nothing else:\n"
+    '{"items": [{"id": "e1", "label": "<the name exactly as written in the passage>", '
+    '"type": "person|place|organization|work|event|concept|other", "description": "<a few words>"}],\n'
+    ' "statements": [{"subject": "e1", "property": "<Wikidata property id, e.g. P19>", '
+    '"property_label": "<its English label>", "object": "e2"} or with "value": "<a literal: a date, a number, '
+    'a string>" in place of "object"]}\n'
+    "Only named things the passage mentions, only facts it states, no knowledge from outside it. "
+    "Empty lists when there are none.")
+LINK = (
+    "For each item, choose the Wikidata entity it is, among ITS candidates only, from the passage's context. "
+    'Answer with one JSON object mapping each item id to a QID from its list, or "none": {"e1": "Q42", "e2": "none"}.')
+
+_QID = re.compile(r"\bQ[1-9]\d*\b")
+_PID = re.compile(r"^P[1-9]\d*$")
+
+
+# ---- the books ---------------------------------------------------------------
+
+def pick(uids: Iterable[str], n: int = BOOKS, seed: str = SEED) -> list[str]:
+    """The `n` uids with the lowest sha256(seed + uid): fixed, whatever the order read."""
+    return sorted(uids, key=lambda u: hashlib.sha256(f"{seed}{u}".encode()).hexdigest())[:n]
+
+
+def round_robin(by_lang: dict[str, list[Any]], langs: Iterable[str] = LANGS) -> list[tuple[str, Any]]:
+    """The first of every language, then the second…: a run cut short covers every language."""
+    out, i = [], 0
+    langs = [lang for lang in langs if by_lang.get(lang)]
+    while any(i < len(by_lang[lang]) for lang in langs):
+        out += [(lang, by_lang[lang][i]) for lang in langs if i < len(by_lang[lang])]
+        i += 1
+    return out
+
+
+# ---- one chunk ----------------------------------------------------------------
+
+@dataclass
+class Call:
+    """One model call: its answer's text and what it cost."""
+    text: str
+    seconds: float
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+
+
+@dataclass
+class ChunkResult:
+    items: list[dict] = field(default_factory=list)
+    statements: list[dict] = field(default_factory=list)
+    dropped_items: int = 0
+    calls: list[dict] = field(default_factory=list)
+    search_s: float = 0.0
+    error: str | None = None
+
+
+def parse_json(text: str) -> dict:
+    """The answer's JSON object (llm's own readers: thinking stripped, the last object kept)."""
+    from app import llm
+    got = llm._last_json_object(llm.strip_think(text or ""))
+    return got if isinstance(got, dict) else {}
+
+
+def place(label: str, text: str) -> tuple[int, int] | None:
+    """The code-point offsets of `label`'s first occurrence in `text` (exact,
+    else ignoring case), or None."""
+    if not label:
+        return None
+    i = text.find(label)
+    if i < 0:
+        i = text.casefold().find(label.casefold())
+        if i < 0 or len(text.casefold()) != len(text):
+            return None
+    return i, i + len(label)
+
+
+def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
+              search: Callable[[str], list[dict]], prop_ok: Callable[[str], bool]) -> ChunkResult:
+    """Steps 1–5 on one chunk."""
+    r = ChunkResult()
+    first = ask([{"role": "system", "content": EXTRACT}, {"role": "user", "content": text}])
+    r.calls.append({"step": "extract", "s": first.seconds, "prompt": first.prompt_tokens,
+                    "generated": first.completion_tokens})
+    got = parse_json(first.text)
+    items: dict[str, dict] = {}
+    for it in got.get("items") or []:
+        if not isinstance(it, dict) or not it.get("id") or not isinstance(it.get("label"), str):
+            continue
+        at = place(it["label"], text)
+        if at is None:
+            r.dropped_items += 1
+            continue
+        items[str(it["id"])] = {"id": str(it["id"]), "surface": text[at[0]:at[1]], "start": at[0], "end": at[1],
+                                "type": it.get("type"), "description": it.get("description"), "qid": None}
+    t0 = time.monotonic()
+    cands: dict[str, list[dict]] = {}
+    for iid, it in items.items():
+        try:
+            cands[iid] = search(f"{it['surface']} — {it.get('description') or ''}".strip(" —"))[:K]
+        except Exception as e:   # noqa: BLE001 — said in the book's result
+            r.error = f"search: {type(e).__name__}: {e}"[:300]
+            cands[iid] = []
+    r.search_s = time.monotonic() - t0
+    listed = {iid: c for iid, c in cands.items() if c}
+    if listed:
+        shown = {iid: {"label": items[iid]["surface"], "description": items[iid].get("description"),
+                       "candidates": [{"qid": c["qid"], "label": c.get("label"), "description": c.get("description")}
+                                      for c in c_list]}
+                 for iid, c_list in listed.items()}
+        second = ask([{"role": "system", "content": LINK},
+                      {"role": "user", "content": f"Passage:\n{text}\n\nItems:\n{json.dumps(shown, ensure_ascii=False)}"}])
+        r.calls.append({"step": "link", "s": second.seconds, "prompt": second.prompt_tokens,
+                        "generated": second.completion_tokens})
+        chosen = parse_json(second.text)
+        for iid, c_list in listed.items():
+            q = str(chosen.get(iid) or "")
+            if q in {c["qid"] for c in c_list}:
+                items[iid]["qid"] = q
+    r.items = list(items.values())
+    for st in got.get("statements") or []:
+        if not isinstance(st, dict) or str(st.get("subject")) not in items:
+            continue
+        pid = str(st.get("property") or "")
+        obj = str(st.get("object")) if st.get("object") is not None else None
+        r.statements.append({
+            "subject": str(st["subject"]), "property": pid, "property_label": st.get("property_label"),
+            "property_known": bool(_PID.match(pid)) and prop_ok(pid),
+            **({"object": obj} if obj in items else {"value": st.get("value") if obj is None else obj})})
+    return r
+
+
+# ---- the node -----------------------------------------------------------------
+
+def _chat(model: str) -> Callable[[list[dict]], Call]:
+    from app import config, httpc
+    url = f"{config.CHAT_URL.rstrip('/')}/v1/chat/completions"
+
+    def ask(messages: list[dict]) -> Call:
+        t0 = time.monotonic()
+        r = httpc.post(url, json={"model": model, "messages": messages, "temperature": 0, "seed": 0,
+                                  "max_tokens": MAX_TOKENS, "stream": False}, timeout=1800)
+        r.raise_for_status()
+        got = r.json()
+        usage = got.get("usage") or {}
+        return Call(text=got["choices"][0]["message"].get("content") or "", seconds=time.monotonic() - t0,
+                    prompt_tokens=int(usage.get("prompt_tokens") or 0),
+                    completion_tokens=int(usage.get("completion_tokens") or 0))
+    return ask
+
+
+def _load(model: str) -> float:
+    """The model loaded through Louise's own room (model_load.ensure_loaded,
+    #1094), timed; 0 where it was loaded already."""
+    from app import config, httpc, model_load
+    url = f"{config.CHAT_URL.rstrip('/')}/v1/chat/completions"
+
+    def warm(bound_s: float):
+        return httpc.post(url, json={"model": model, "max_tokens": 1, "temperature": 0, "stream": False,
+                                     "messages": [{"role": "user", "content": "OK"}]}, timeout=bound_s)
+    t0 = time.monotonic()
+    model_load.ensure_loaded(model_load.server_of(config.CHAT_URL), model, warm, caller="gutenberg-data pilot")
+    return time.monotonic() - t0
+
+
+def _search() -> Callable[[str], list[dict]]:
+    from app import query_service
+
+    def search(q: str) -> list[dict]:
+        hits = query_service.run_search(["wikidata"], q, K, "dense", False).get("hits") or []
+        out = []
+        for h in hits:
+            m = _QID.search(f"{h.get('uid') or ''} {h.get('native_id') or ''}")
+            if m:
+                out.append({"qid": m.group(0), "label": h.get("title"),
+                            "description": str(h.get("text") or h.get("snippet") or "")[:200]})
+        return out
+    return search
+
+
+def _prop_ok() -> Callable[[str], bool]:
+    from app import refs
+    store = refs.get_store()
+
+    def ok(pid: str) -> bool:
+        row = store.get("wikidata_entity", pid)
+        return bool(row) and row.get("kind") == "property"
+    return ok
+
+
+def state() -> dict:
+    """The node as the run starts: its run mode and the models on the card."""
+    from app import config, model_load, node_state
+    out: dict[str, Any] = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    try:
+        out["worker_state"] = node_state.worker_state()
+    except Exception as e:   # noqa: BLE001 — said
+        out["worker_state"] = f"unread: {e}"
+    try:
+        out["loaded"] = sorted(model_load.loaded_models(model_load.server_of(config.CHAT_URL), 0.0) or [])
+    except Exception as e:   # noqa: BLE001 — said
+        out["loaded"] = f"unread: {e}"
+    return out
+
+
+def books(root: Path, name: str) -> dict[str, list[dict]]:
+    """The picked books per language: {lang: [{uid, part}]}, read from the
+    current snapshot's record parts (light fields first, the text later)."""
+    from app import gutenberg_data
+    from app.hold import collection as col
+    from app.pack import records as pack_records
+    from app.share import seeder
+    tree = col.shard_dir_of(root, name)
+    snap = seeder.current_snapshot(tree)
+    if snap is None:
+        raise SystemExit(f"{name}: no current snapshot under {tree}")
+    found: dict[str, dict[str, str]] = {}
+    for s in snap.shards:
+        part = Path(tree) / s.path
+        if not part.is_file():
+            continue
+        for rec in pack_records.iter_fields(part, ("uid", "lang", "subjects", "extra")):
+            if gutenberg_data.select(rec, wave=LANGS).selected:
+                found.setdefault(str(rec.get("lang")), {})[str(rec["uid"])] = str(part)
+    return {lang: [{"uid": u, "part": uids[u]} for u in pick(uids)] for lang, uids in found.items()}
+
+
+def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, say=print) -> dict:
+    from app.embeddings import chunk_text_hash
+    from app.hold import annotations
+    from app.hold import collection as col
+    from app.pack import records as pack_records
+    out.mkdir(parents=True, exist_ok=True)
+    start = state()
+    say(f"node: {start}")
+    codex = col.read(root, name)
+    chosen = books(root, name)
+    search, prop_ok = _search(), _prop_ok()
+    loads: list[dict] = []
+    current = None
+    for lang, b in round_robin(chosen, langs):
+        record = pack_records.read_fields(Path(b["part"]), b["uid"], ("uid", "native_id", "title", "sections", "lang"))
+        dest = out / lang / f"{record['native_id']}.json"
+        if dest.is_file():
+            continue
+        model = MODEL_27B if lang in LANGS_27B else MODEL_35B
+        if model != current:
+            loads.append({"model": model, "s": round(_load(model), 1)})
+            current = model
+        ask = _chat(model)
+        t0, chunks = time.monotonic(), []
+        for cid, text in annotations.chunks_of(codex, record).items():
+            r = one_chunk(text, ask=ask, search=search, prop_ok=prop_ok)
+            chunks.append({"chunk_id": cid, "text_hash": chunk_text_hash(text).hex(), "chars": len(text),
+                           "items": r.items, "statements": r.statements, "dropped_items": r.dropped_items,
+                           "calls": r.calls, "search_s": round(r.search_s, 3), "error": r.error})
+        book = {"uid": record["uid"], "title": record.get("title"), "lang": lang, "model": model,
+                "seconds": round(time.monotonic() - t0, 1), "chunks": chunks}
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dest.with_suffix(".json.part")
+        tmp.write_text(json.dumps(book, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, dest)
+        say(f"{lang} {record['uid']}: {len(chunks)} chunks in {book['seconds']} s")
+    summary = {"state_at_start": start, "loads": loads, "seed": SEED, "books_per_language": BOOKS,
+               "picked": {lang: [b["uid"] for b in v] for lang, v in chosen.items()}}
+    (out / "summary.json").write_text(json.dumps(summary, indent=1, ensure_ascii=False), encoding="utf-8")
+    return summary
+
+
+# ---- the report ---------------------------------------------------------------
+
+def _q(values: list[float], p: float) -> float:
+    if not values:
+        return 0.0
+    v = sorted(values)
+    return v[min(len(v) - 1, round(p * (len(v) - 1)))]
+
+
+def report(out: Path) -> str:
+    """The Markdown report: per language its books, chunks, items, links,
+    statements and speed; then each book's first statements, readably."""
+    rows, examples = [], []
+    for path in sorted(out.glob("*/*.json")):
+        b = json.loads(path.read_text(encoding="utf-8"))
+        per_chunk = [sum(c["s"] for c in ch["calls"]) + ch["search_s"] for ch in b["chunks"]]
+        gen = sum(c["generated"] for ch in b["chunks"] for c in ch["calls"])
+        gen_s = sum(c["s"] for ch in b["chunks"] for c in ch["calls"])
+        items = [i for ch in b["chunks"] for i in ch["items"]]
+        sts = [s for ch in b["chunks"] for s in ch["statements"]]
+        rows.append({"lang": b["lang"], "model": b["model"], "uid": b["uid"], "chunks": len(b["chunks"]),
+                     "items": len(items), "linked": sum(1 for i in items if i["qid"]),
+                     "statements": len(sts), "known_pid": sum(1 for s in sts if s["property_known"]),
+                     "s": b["seconds"], "per_chunk": per_chunk, "tok_s": gen / gen_s if gen_s else 0.0})
+        for ch in b["chunks"]:
+            names = {i["id"]: (i["surface"], i["qid"]) for i in ch["items"]}
+            for s in ch["statements"][:2]:
+                obj = names.get(s.get("object"), (s.get("value"), None))
+                subj = names[s["subject"]]
+                examples.append(f"- {b['lang']} {b['uid']}: {subj[0]} ({subj[1] or '—'}) — "
+                                f"{s.get('property_label')} ({s['property']}) — {obj[0]} ({obj[1] or '—'})")
+            if len([e for e in examples if f" {b['uid']}:" in e]) >= 6:
+                break
+    lines = ["# gutenberg-data pilot", "",
+             "| lang | model | books | chunks | items | linked | statements | known property | s/chunk median | p90 | gen tok/s |",
+             "|---|---|---|---|---|---|---|---|---|---|---|"]
+    for lang in LANGS:
+        rs = [r for r in rows if r["lang"] == lang]
+        if not rs:
+            continue
+        pc = [x for r in rs for x in r["per_chunk"]]
+        items, sts = sum(r["items"] for r in rs), sum(r["statements"] for r in rs)
+        lines.append(f"| {lang} | {rs[0]['model']} | {len(rs)} | {sum(r['chunks'] for r in rs)} | {items} | "
+                     f"{sum(r['linked'] for r in rs) / items:.0%} | {sts} | "
+                     f"{(sum(r['known_pid'] for r in rs) / sts) if sts else 0:.0%} | "
+                     f"{statistics.median(pc) if pc else 0:.1f} | {_q(pc, 0.9):.1f} | "
+                     f"{statistics.mean(r['tok_s'] for r in rs):.0f} |" if items else
+                     f"| {lang} | {rs[0]['model']} | {len(rs)} | {sum(r['chunks'] for r in rs)} | 0 | — | {sts} | — | — | — | — |")
+    lines += ["", "## Examples", "", *examples]
+    text = "\n".join(lines) + "\n"
+    (out / "report.md").write_text(text, encoding="utf-8")
+    return text
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("--collection", default="gutenberg")
+    p.add_argument("--root", type=Path, default=Path(os.environ.get("LOUISE_ROOT", "/data/louise")))
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--langs", default=",".join(LANGS))
+    p.add_argument("--report", action="store_true", help="write report.md from the books written, and stop")
+    a = p.parse_args(argv)
+    if a.report:
+        print(report(a.out))
+        return 0
+    run(a.root, a.collection, a.out, langs=[x for x in a.langs.split(",") if x])
+    print(report(a.out))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
