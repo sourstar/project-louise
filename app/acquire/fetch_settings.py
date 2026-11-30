@@ -10,9 +10,12 @@ Desired state in the collection's file (07 §7.8; invariant 10's tier 2), its
     retry_delay_s = 60           # the first wait after an origin's episode
     max_requests_per_day = 50000 # requests a day, then the pass defers
 
-- `connections` only TIGHTENS: the spec's etiquette (`RateLimit.max_conns`,
-  each `Endpoint.max_conns`) is the origin's own terms, never loosened from
-  a node's file.
+- `connections` is the COLLECTION's own bound, on each endpoint: its own
+  semaphore keyed by (its manifest, the endpoint), taken BEFORE the
+  endpoint's, which stays the origin's (the spec's and the endpoint's
+  max_conns) — two collections with other counts on one endpoint each keep
+  theirs, and together never pass the origin's (Architecture, reviewing
+  #1087). A worker waiting for its collection's turn holds no origin slot.
 - `retry_delay_s` is backoff.py's base (`backoff_base_s`): the first wait's
   ceiling, doubling each attempt, Retry-After winning whatever its size.
 - `max_requests_per_day` caps the REQUESTS A PASS STARTS ON THE SOURCE in a
@@ -74,22 +77,52 @@ def parse(raw: Any, where: str) -> FetchSettings | None:
 
 def effective_spec(spec, settings: FetchSettings | None):
     """The spec as this collection fetches it: its etiquette with the file's
-    `connections` (never above the origin's) and `retry_delay_s`."""
-    if settings is None or spec is None:
+    `retry_delay_s`. Its `connections` is NOT in the spec — the endpoint's
+    semaphore stays the origin's — but its own semaphore (`connections_key`)."""
+    if settings is None or spec is None or settings.retry_delay_s is None:
         return spec
-    et = spec.etiquette
-    changes: dict[str, Any] = {}
-    endpoints = spec.endpoints
-    if settings.connections is not None:
-        changes["max_conns"] = min(et.max_conns, settings.connections)
-        endpoints = tuple(replace(e, max_conns=min(e.max_conns or settings.connections,
-                                                   settings.connections))
-                          for e in spec.endpoints)
-    if settings.retry_delay_s is not None:
-        changes["backoff_base_s"] = settings.retry_delay_s
-    if not changes:
-        return spec
-    return replace(spec, etiquette=replace(et, **changes), endpoints=endpoints)
+    return replace(spec, etiquette=replace(spec.etiquette, backoff_base_s=settings.retry_delay_s))
+
+
+def connections_key(collection, endpoint_key: str) -> str:
+    """The collection's own semaphore's key on one endpoint: its manifest's
+    path (its physical identity, CLAUDE.md) and the endpoint."""
+    return f"{getattr(collection, 'manifest_path', '')}|{endpoint_key}"
+
+
+def reserve(con, items: list, cost, cap: int):
+    """THE DAILY CAP, RESERVED BEFORE THE PASS (Architecture, reviewing #1087):
+    read and written under BEGIN IMMEDIATE, so a pass cut by SIGTERM, an OOM
+    or an exception has already counted what it planned — over-counting is
+    safe, under-counting is not. Returns (the items kept, the cost reserved);
+    the pass gives back what it did not start (`give_back`)."""
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        left = cap - used_today(con)
+        kept, spent = [], 0
+        for it in items:
+            c = cost(it)
+            if spent + c > left:
+                break
+            kept.append(it)
+            spent += c
+        add_today(con, spent)
+        con.execute("COMMIT")
+    except BaseException:
+        con.execute("ROLLBACK")
+        raise
+    return kept, spent
+
+
+def give_back(con, n: int, now: float | None = None) -> int:
+    """What a pass reserved and did not start, returned to today's count
+    (never below zero, never to another day's)."""
+    from app import db
+    if n <= 0:
+        return used_today(con, now)
+    total = max(0, used_today(con, now) - int(n))
+    db.set_control(con, CONTROL_KEY, json.dumps({"day": today(now), "count": total}))
+    return total
 
 
 def today(now: float | None = None) -> str:
