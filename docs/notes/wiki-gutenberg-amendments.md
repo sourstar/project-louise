@@ -416,7 +416,9 @@ Gemma covers no language, and MADLAD is not used before summaries. Each language
 a language whose summaries read badly in use is a reason to look again, not a measured fact. Gemma
 (`louise-chat-gemma-4-31b-qat`) is installed on the node and unused; removing it is the operator's call.
 These are gutenberg-data's community summaries (the section below): the model a community's summary is
-asked of follows the language of the chunks its facts were read from.
+asked of follows the language of the chunks its facts were read from: the language of most of them, the
+default model on a tie (Architecture's reading, to be fixed in the method when it is built; a community
+mixing languages is the case the operator's rule did not name).
 
 This replaces the "A against B" bench above for the choice; `tools/measure/summary_eval.py` decides
 nothing now.
