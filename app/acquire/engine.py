@@ -984,12 +984,16 @@ def _refused(endpoint, f: RemoteFile, spec: AcquisitionSpec, manager, endpoint_k
     nothing written)."""
     asked = getattr(error, "retry_after_s", None)
     cool = max(float(asked or 0.0), float(getattr(spec.etiquette, "refusal_cool_s", 0.0) or 0.0))
+    # ONE DECREASE PER EPISODE (NewReno, RFC 6582; Architecture, #1086): the
+    # refusals of the requests already in flight when the first came are the
+    # same episode — only a refusal on an endpoint NOT already cooling halves
+    episode_new = manager.cooled_for(endpoint_key) <= 0
     manager.cool_down(endpoint_key, cool, f"the origin answered {status}")
     # AIMD's multiplicative decrease (app/acquire/aimd.py): the rate halved
     rate_of = getattr(manager, "rate_of", None)
     ctl = rate_of(endpoint_key, spec) if rate_of is not None else None
-    if ctl is not None:
-        ctl.refused()
+    if ctl is not None and episode_new:
+        ctl.refused(hold_s=cool)
         # kept at once in the node store: another collection on this endpoint,
         # or a restart, starts at the halved rate (Architecture, #1086)
         from . import aimd as aimd_mod
@@ -1569,8 +1573,13 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
     # measured beats benchmarked beats declared
     ranked = manager.rank_endpoints([(e.url, e) for e in endpoints])
     # THE RATE FOUND, the node's (app/acquire/aimd.py): the manager seeds a
-    # controller from the node store when it first makes it
+    # controller from the node store when it first makes it; its increase
+    # counts from this pass's start, never over the idle time before it
     from . import aimd as aimd_mod
+    for e in endpoints:
+        ctl = manager.rate_of(e.url, spec)
+        if ctl is not None:
+            ctl.restart()
     counters = {"fetched": 0, "failed": 0, "aborted": 0, "adopted": 0, "deferred": 0}
     claim_ts = [time.time()]
 

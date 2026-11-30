@@ -7,7 +7,7 @@ from dataclasses import replace
 
 from app import db
 from app.acquire import aimd, engine
-from app.acquire.spec import RateLimit
+from app.acquire.spec import RateLimit, RemoteFile
 from app.transfer import pool
 from tests.acquire.test_common_engine import FakeInventory, _spec
 from tests.acquire.test_engine_transfer import _collection, _manager
@@ -33,6 +33,7 @@ def test_additive_increase_multiplicative_decrease_within_the_bounds():
     assert a.refused() == 3.5 and a.refusals == 1
     c.t += 599
     assert a.current() == 3.5, "the increase restarts from the refusal"
+    c.t += 1
     c.t += 600 * 1000
     assert a.current() == 80.0, "never above the origin's own limit"
     for _ in range(20):
@@ -82,3 +83,33 @@ def test_two_collections_on_one_endpoint_share_one_rate(tmp_path):
         "the second collection starts at the rate the first was halved to"
     engine.run_acquisition(con2, second, spec, "demo")
     assert aimd.load("https://origin.invalid") == 2.0
+
+
+
+def test_no_gain_during_a_cool_down_and_none_over_idle_time():
+    """RFC 7661: an idle sender's window does not grow (Architecture, #1086)."""
+    c = Clock()
+    a = aimd.Aimd(start=4.0, maximum=80.0, step=1.0, every_s=600.0, clock=c)
+    a.refused(hold_s=1800)                    # 4 -> 2, cooling 30 minutes
+    c.t = 1800
+    assert a.current() == 2.0, "nothing earned while nothing was sent"
+    c.t = 1800 + 600
+    assert a.current() == 3.0, "the increase counts from the cool-down's end"
+    c.t += 3600                               # an idle hour between passes, one process
+    a.restart()
+    assert a.current() == 3.0, "a pass starts where the last one left the rate"
+
+
+def test_one_episode_halves_the_rate_once(tmp_path):
+    """NewReno (RFC 6582): eight requests refused in one episode, one halving."""
+    from types import SimpleNamespace
+    from app.acquire.spec import TransportError
+    spec = replace(_spec(FakeInventory([])),
+                   etiquette=RateLimit(refusal_statuses=(403,), aimd_start_rps=4.0, aimd_max_rps=80.0))
+    manager = _manager(workers=1)
+    key = "https://origin.invalid"
+    for i in range(8):
+        engine._refused(SimpleNamespace(url=key), RemoteFile(rel_path=f"a/{i}", remote=f"unit:{i}"),
+                        spec, manager, key, 403, TransportError("403"))
+    ctl = manager.rate_of(key)
+    assert ctl.current() == 2.0 and ctl.refusals == 1

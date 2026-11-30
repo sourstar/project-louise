@@ -65,14 +65,24 @@ class Aimd:
     def interval_s(self) -> float:
         return 1.0 / self.current()
 
-    def refused(self) -> float:
-        """The multiplicative decrease: the rate halved, the increase restarted."""
+    def refused(self, hold_s: float = 0.0) -> float:
+        """The multiplicative decrease: the rate halved, ONCE per episode (the
+        caller asks only when the endpoint was not already cooling down:
+        NewReno, RFC 6582). The increase restarts when the cool-down ENDS
+        (`hold_s` from now): nothing is sent meanwhile, so nothing is earned
+        (RFC 7661, an idle sender's window does not grow)."""
         with self._lock:
             self._grow()
             self.rate = max(self.minimum, self.rate / 2.0)
-            self.since = self.clock()
+            self.since = self.clock() + max(0.0, float(hold_s))
             self.refusals += 1
             return self.rate
+
+    def restart(self) -> None:
+        """A pass starts: the increase counts from now, never over the idle
+        time between passes (RFC 7661)."""
+        with self._lock:
+            self.since = max(self.since, self.clock())
 
     def seed(self, rate: float) -> None:
         """The last good rate kept for this endpoint: where this pass starts."""
