@@ -226,10 +226,14 @@ class Outcome:
     #: were working (`working_beside`), and unloading the idle ones did not make
     #: the room: the load waits (`before_load`), never pages beside them
     working: tuple[str, ...] = ()
+    #: NOTHING PAGES PAST THE HOST'S FLOOR: the load did not fit, and what it is
+    #: over the card would page to a host that cannot take it (`host_short`):
+    #: why, in words; the load waits, never sent (München, 2026-11-30 22:04Z)
+    host: str = ""
 
     @property
     def deferred(self) -> bool:
-        return self.fits is False and bool(self.working)
+        return self.fits is False and (bool(self.working) or bool(self.host))
 
 
 def eligible(loaded: Iterable[Loaded], horizon: float | None) -> list[Loaded]:
@@ -423,6 +427,38 @@ def _page(server: str, *, need: int, free: int, total: int, used: int, t: float,
     return Outcome(True, need, free, why="paged", paged=short)
 
 
+def host_short(short: int) -> str:
+    """Why `short` bytes over the card cannot page to the host — its
+    MemAvailable would fall under the floor plus a context's reserve, the
+    check `_page` makes before it lets a load over the line — or "" where they
+    can (or there is nothing over, or the host cannot be read: an unread host
+    refuses nothing, as the engine's own guard, docs/notes/paging-bounded.md).
+
+    THE LOAD THAT GOES "AS BEFORE" IS BOUNDED TOO (München, 2026-11-30
+    22:04Z: a 35B loaded beside six resident models in embed mode; the card's
+    overflow went to the driver's GTT, 2.8 GB to 23.4 GB in two minutes, and
+    with the processes' 31.4 GB it filled the host's 61 GB: the kernel's
+    global OOM killer took a records build's parse child). Where no room could
+    be made on the card, the load went into it anyway with nothing counted
+    against the host; `_page` refused to page for the host's sake and the load
+    then paged regardless. Never raises."""
+    if short <= 0:
+        return ""
+    try:
+        from app import resident
+        _mode, floor, _over = rule()
+        avail = host_available()
+        if avail is None:
+            return ""
+        reserve = resident.CONTEXT_RESERVE
+        if avail - short - reserve >= floor:
+            return ""
+        return (f"the {short // MIB:,} MiB it is over the card would page to a host with {avail // MIB:,} MiB "
+                f"available, under its floor of {floor // MIB:,} MiB plus a context's {reserve // MIB:,}")
+    except Exception:   # noqa: BLE001 — unread: nothing refused
+        return ""
+
+
 def working_beside(server: str, loading: Iterable[str] = ()) -> tuple[str, ...]:
     """The models on `server`'s card that WORK now, other than those being
     loaded: their backend busy (CPU over BUSY_CPU_PERCENT, as the last
@@ -565,7 +601,8 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
     order = eligible(loaded, horizon)
     if free + sum(v.size for v in order) < need:
         newer = [v for v in loaded if v not in order and v.size > 0]
-        return Outcome(False, need, free, working=working, why=(
+        host = "" if working else host_short(need - free)
+        return Outcome(False, need, free, working=working, host=host, why=(
             f"{for_what} needs {need // MIB:,} MiB, {max(0, free) // MIB:,} MiB free under the "
             f"{t:.2f} line, and the models that may give way to it hold "
             f"{sum(v.size for v in order) // MIB:,} MiB"
@@ -573,7 +610,8 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
                if newer else "")
             + (f" — {', '.join(pinned)} pinned by work in flight" if pinned else "")
             + (f" — and {', '.join(working)} work{'s' if len(working) == 1 else ''} on the card, so nothing "
-               f"pages beside {'it' if len(working) == 1 else 'them'}: the load waits" if working else "")))
+               f"pages beside {'it' if len(working) == 1 else 'them'}: the load waits" if working else "")
+            + (f" — and {host}: the load waits" if host else "")))
     gone: list[Loaded] = []
     away_now: list[tuple[Loaded, int]] = []
     freed = 0
@@ -636,10 +674,12 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
         _say("info", f"card: unloaded {', '.join(f'{v.model} ({_ago(now, v.last_used)}, {v.size // MIB:,} MiB' + (', it was parked: what its process still held' if v.parked else '') + (', its file says it parks and its run is not admitted to (not gated with its park cycles, not yet bound to this process, or a collection file not read): stopped' if v.unadmitted else '') + ')' for v in gone)} "
                      f"for {for_what} — {said}; the oldest real use goes first (operator, 2026-11-16)")
     if free + freed < need:
+        host = "" if working else host_short(need - free - freed)
         return Outcome(False, need, free, tuple(v.model for v in gone),
                        f"{for_what}: {(free + freed) // MIB:,} of {need // MIB:,} MiB made"
-                       + (f" — {', '.join(working)} work on the card: the load waits" if working else ""),
-                       parked=tuple(v.model for v, _ in away_now), working=working)
+                       + (f" — {', '.join(working)} work on the card: the load waits" if working else "")
+                       + (f" — {host}: the load waits" if host else ""),
+                       parked=tuple(v.model for v, _ in away_now), working=working, host=host)
     # NEVER LOADED BEFORE THE DRIVER SHOWS IT (xe overcommits silently)
     deadline = clock() + ROOM_WAIT_S
     while True:
@@ -1188,7 +1228,8 @@ def before_load(server: str, model: str, *, sleep: Callable[[float], None] = tim
     if got is not None and got.deferred:
         _say_once("deferred", f"{server}\n{model}", "info",
                   f"card: the load of {model} is deferred — {got.why}; it is asked again with the next "
-                  f"request (operator, 2026-11-30: nothing pages beside work)")
+                  f"request " + ("(nothing pages past the host's floor: the global OOM of 2026-11-30 22:04Z)"
+                                 if got.host else "(operator, 2026-11-30: nothing pages beside work)"))
         return got
     if got is not None and got.fits is False:
         _say_once("no room", f"{server}\n{model}\n{got.why.split(' — ')[-1][:40]}", "info",

@@ -106,6 +106,8 @@ def card(monkeypatch, tmp_path, isolated_config):
         return r
     monkeypatch.setattr(model_pins, "_path", lambda: tmp_path / "state" / "model-pins.json")
     monkeypatch.setattr(model_evict, "ROOM_WAIT_S", 0.0)
+    # the host has room unless a test says otherwise: never this machine's MemAvailable
+    monkeypatch.setattr(model_evict, "host_available", lambda: 256 << 30)
     monkeypatch.setattr(model_load, "_record", lambda c: None)     # no cold-start line from a thread
     said: list[str] = []
     resident.reset()
