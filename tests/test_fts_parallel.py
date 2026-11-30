@@ -94,13 +94,14 @@ def test_the_vector_leg_runs_beside_the_text_leg_and_fuses_after_it(isolated_con
         return [hit(i, "dense") for i in (3, 4, 5)]
     monkeypatch.setattr(fts, "search_records", text)
     monkeypatch.setattr(embeddings, "search_records", vectors)
-    t0 = time.monotonic()
     out = retrieval._search_one_collection(db.connect(c), c, "Cesare", 5, "hybrid", False, set(),
                                            language_plan.plan("Cesare", [c], False))
-    wall = time.monotonic() - t0
+    # SIDE BY SIDE, shown by the legs' own intervals intersecting, never by a
+    # wall-time bound: staging of 617cda3 (2026-11-30, the container's
+    # --cpu-shares) took 0.555 s against a 0.55 s bound with the legs overlapping
     if text_s and vector_s:
-        assert spans["dense"][0] < spans["fts"][1] and spans["fts"][0] < spans["dense"][1], "they overlapped"
-    assert wall < 0.55, f"side by side, not one after the other ({wall:.2f} s)"
+        assert spans["dense"][0] < spans["fts"][1] and spans["fts"][0] < spans["dense"][1], \
+            "side by side, not one after the other: their intervals intersect"
     merged = [retrieval.record_of(m) for m in out["merged"]]
     expected = retrieval._merge_rrf([[hit(i, "fts:en") for i in (1, 2, 3)], [hit(i, "dense") for i in (3, 4, 5)]],
                                     max(5, 0, 20), own={0}, query_lang=None)
