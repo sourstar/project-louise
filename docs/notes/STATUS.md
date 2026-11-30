@@ -18,6 +18,14 @@ build at 12 cores, the GPU uncapped. The card's noise (operator): 0.2 sone
 idle, 3.1 sone at full load, coil whine ~0.9 sone; its fan range is being
 measured (published figures disagree).
 
+### 2026-11-30
+
+- **THE GUTENBERG GRAPH IS `gutenberg-data`** (operator: "Actually call the annotation gutenberg-data";
+  `wiki-gutenberg` until today, not created yet). Its summaries are of COMMUNITIES of Wikidata facts
+  (operator: "The summary applies to facts identified by entities and relationships, not to chapters or
+  entire books. The tamplate to follow is wikidata"): mentions, relations, Leiden communities, their
+  summaries, English and Chinese books first, by Qwen3.6-35B-A3B (wiki-gutenberg-amendments.md).
+
 ### 2026-11-29
 
 - **NEMOTRON IS THE DEFAULT ENCODER (operator: "Nemotron is the default embedder now", choice A: every new
