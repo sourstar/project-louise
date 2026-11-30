@@ -498,6 +498,30 @@
   </div>
   {% endfor %}
   {% endif %}
+  {# THE REFERENCE SOURCES (operator, 2026-11-30: "List them as well";
+     docs/notes/library-references.md): the third kind, read only — tables of
+     facts by key, consulted beside the answers and never ranked (06 §6.5) #}
+  {% set refs = references|default({}, true) %}
+  {% if refs.sources|default([], true) or refs.unreadable %}
+  <h2>Reference sources <span class="badge">{{ refs.sources|default([], true)|length }}</span></h2>
+  <div class="note">Tables of facts looked up by key and given to the answers as facts, never ranked. Kept on this node only.</div>
+  {% if refs.unreadable %}<div class="note">{{ refs.unreadable }}</div>{% endif %}
+  {% for r in refs.sources|default([], true) %}
+  <div class="panel" data-reference="{{ r.source }}" data-kind="reference">
+    <h2>{{ r.source }} <span class="badge">reference</span>{% if r.license %} <span class="badge{{ ' err' if r.license == 'red' else ' brass' if r.license == 'yellow' else '' }}">{{ r.license }}</span>{% endif %}</h2>
+    {% if r.title %}<div class="note">{{ r.title }}</div>{% endif %}
+    <div class="note">Answers: {% if r.namespaces %}facts by {{ r.namespaces|map('string')|join(', ') }} ids{% else %}lookups in {{ r.tables|join(', ') }}{% endif %}</div>
+    {% if r.ack %}<div class="note">Terms: {{ r.ack }}</div>{% endif %}
+    {% if r.says %}<div class="note">{{ r.says }}</div>{% endif %}
+    <details class="more"><summary>Details</summary>
+      <div class="note">Version {{ r.version }}{% if r.synced_version is not none and r.synced_version != r.version %} (the store holds version {{ r.synced_version }}){% endif %}{% if r.synced_at %}, synced {{ r.synced_at|int }} (Unix time){% endif %}{% if r.src %} from <code>{{ r.src }}</code>{% endif %}.</div>
+      {% if r.rows %}<div class="note">Rows: {% for t, n in r.rows|dictsort %}{{ t }} {{ '{:,}'.format(n) }}{{ '' if loop.last else ' · ' }}{% endfor %} (counted at the last sync).</div>{% endif %}
+      {% if r.credit %}<div class="note">{{ r.credit }}</div>{% endif %}
+      <div class="note">{{ r.shared }}</div>
+    </details>
+  </div>
+  {% endfor %}
+  {% endif %}
   {# RULE 2: a collection held but not served is shown here with its reason in plain words #}
   {% if refused|default([], true) %}
   <h2>Held, not served <span class="badge err">{{ refused|length }}</span></h2>

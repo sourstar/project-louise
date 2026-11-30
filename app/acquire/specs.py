@@ -750,9 +750,9 @@ MET_SPEC = AcquisitionSpec(
     transport=Transport.HTTPS,
     endpoints=(
         # the collection API: no key; "Please limit request rate to 80
-        # requests per second" (metmuseum.github.io). Two connections, 0.25 s
-        # between unit starts (etiquette below): at most 4 object GETs a second
-        Endpoint(transport=Transport.HTTPS, url=met.API_URL, max_conns=2),
+        # requests per second" (metmuseum.github.io). The rate between unit
+        # starts is FOUND by AIMD (etiquette below), from 4 a second
+        Endpoint(transport=Transport.HTTPS, url=met.API_URL, max_conns=8),
     ),
     # the bulk (MetObjects.csv) first, then every object the API lists
     inventory=met.LISTING,
@@ -768,8 +768,14 @@ MET_SPEC = AcquisitionSpec(
     # at most 4 object GETs a second, a twentieth of the Met's own 80. A 403
     # or 429 is the origin REFUSING US: the unit deferred, the endpoint
     # cooled down 30 minutes (or its Retry-After), never an error (spec.py)
-    etiquette=RateLimit(max_conns=2, min_interval_s=0.25, refusal_statuses=(403, 429),
-                        refusal_cool_s=1800.0),
+    # THE RATE FOUND, not guessed (Architecture, 2026-11-30; app/acquire/
+    # aimd.py): 4 a second to start, +1 a second every 10 minutes without a
+    # refusal, halved on one, never above the Met's own 80, kept across
+    # passes. Eight connections, so the found rate and not the sockets bounds
+    # it; the images ride inside each unit, under the bandwidth budget
+    etiquette=RateLimit(max_conns=8, refusal_statuses=(403, 429), refusal_cool_s=1800.0,
+                        aimd_start_rps=4.0, aimd_max_rps=80.0, aimd_step_rps=1.0,
+                        aimd_every_s=600.0),
     profiles={
         # the first thousand object ids: a few hundred images
         "demo": Filter(include=(met.CSV_PATH, "objects/0000/*")),
