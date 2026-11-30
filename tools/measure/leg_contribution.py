@@ -71,10 +71,16 @@ def rank_of(hits: list[dict], books: set[str]) -> int | None:
     return None
 
 
+class LegWithheld(RuntimeError):
+    """A leg the measurement scores did not answer (`legs_withheld`)."""
+
+
 def run(queries: list[dict], works: dict[str, set[str]], out: Path, *, collections: list[str],
-        k: int, modes: tuple[str, ...], search: Callable[..., dict] | None = None) -> None:
+        k: int, modes: tuple[str, ...], search: Callable[..., dict] | None = None,
+        strict: bool = True) -> None:
     """Each query in each mode, one line per (query, mode): the judged work's
-    rank, and in hybrid each top-k hit's legs."""
+    rank, the legs withheld, and in hybrid each top-k hit's legs. `strict`:
+    stop at the first leg withheld — its zero would read as "found nothing"."""
     if search is None:
         from app import query_service
         search = query_service.run_search
@@ -87,11 +93,32 @@ def run(queries: list[dict], works: dict[str, set[str]], out: Path, *, collectio
                 row: dict[str, Any] = {"qid": q["qid"], "work": q["work"], "lang": q["lang"], "mode": mode}
                 try:
                     res = search(collections, q["text"], k, mode, True, kind="all")
-                    hits = (res.get("hits") or [])[:k]
+                    # THE CATALOGUE ALONE answers in `catalog`, never in `hits`:
+                    # its ranked list is fused only beside the text leg
+                    # (retrieval.search_one, the `mode in ("hybrid", "fts")` block)
+                    hits = (res.get("catalog" if mode == "catalog" else "hits") or [])[:k]
                     row["rank"] = rank_of(hits, books)
+                    withheld = res.get("legs_withheld") or []
+                    if withheld:
+                        row["withheld"] = [f"{w.get('leg')}: {w.get('reason')}"[:300] for w in withheld]
+                    if mode == "dense" and not hits:
+                        # an encoder that did not answer (503 no_room_on_device)
+                        # is a deferral, not a withheld leg: the search says
+                        # nothing, and a whole collection's vectors always give k
+                        withheld = [{"leg": "vector", "reason": "no hit at all: the query "
+                                     "encoder did not answer (the log's 'dense search failed')"}]
+                        row["withheld"] = [f"vector: {withheld[0]['reason']}"]
+                    if strict and withheld:
+                        # A LEG THAT DID NOT ANSWER IS NOT A LEG THAT FOUND NOTHING
+                        # (2026-11-30: dense and catalog scored 0.0 on 100 queries,
+                        # never asked): the run stops on the first one, saying why
+                        f.write(json.dumps(row, ensure_ascii=False) + "\n")
+                        raise LegWithheld(f"{q['qid']} {mode}: " + "; ".join(row["withheld"]))
                     if mode == "hybrid":
                         row["hits"] = [{"uid": uid_of(h), "legs": list(legs_of(h)),
                                         "judged": uid_of(h) in books} for h in hits]
+                except LegWithheld:
+                    raise
                 except Exception as e:   # noqa: BLE001 — said in the file, the run goes on
                     row["error"] = f"{type(e).__name__}: {e}"[:300]
                 f.write(json.dumps(row, ensure_ascii=False) + "\n")
@@ -130,7 +157,8 @@ def report(rows: list[dict]) -> dict:
                             "found_by_leg": found_by},
             "judged_found_by_one_leg_alone": alone,
             "n_hits": len(hits), "n_judged_hits": len(judged),
-            "errors": len(rows) - len(ok)}
+            "errors": len(rows) - len(ok),
+            "withheld": dict(Counter(w for r in rows for w in r.get("withheld") or []))}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -144,13 +172,15 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--k", type=int, default=10)
     r.add_argument("--modes", default=",".join(MODES))
     r.add_argument("--limit", type=int, default=0)
+    r.add_argument("--allow-withheld", action="store_true",
+                   help="go on when a leg is withheld (it is recorded, and counted by report)")
     p = sub.add_parser("report")
     p.add_argument("out", type=Path)
     a = ap.parse_args(argv)
     if a.cmd == "run":
         qs = load_queries(a.queries)
         run(qs[:a.limit] if a.limit else qs, load_works(a.works), a.out, collections=a.collections,
-            k=a.k, modes=tuple(m for m in a.modes.split(",") if m))
+            k=a.k, modes=tuple(m for m in a.modes.split(",") if m), strict=not a.allow_withheld)
         return 0
     rows = [json.loads(line) for line in a.out.read_text(encoding="utf-8").splitlines() if line.strip()]
     print(json.dumps(report(rows), indent=2, ensure_ascii=False))
