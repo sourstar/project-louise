@@ -102,3 +102,25 @@ def test_an_idle_describer_is_woken_and_then_named():
     got = sc.load_in_force("http://m", "describer", "http://v", get=get,
                            post=lambda url, **k: state.update(loaded=True))
     assert got.run_id == rid
+
+
+def test_the_wake_goes_through_louise_s_room_and_a_deferred_load_is_said_never_sent(monkeypatch):
+    """München, 2026-11-30 22:04Z: a plain request loaded the 35B beside six
+    resident models, nothing counted against the host, and the node met the
+    kernel's global OOM. The wake loads through `model_load.ensure_loaded`; a
+    load deferred there is refused in its words and nothing is sent."""
+    from app import httpc, model_load
+    sent, asked = [], []
+    monkeypatch.setattr(httpc, "post", lambda url, **k: sent.append(url))
+
+    def deferred(server, model, send, *, caller):
+        asked.append((server, model, caller))
+        raise model_load.LoadDeferred(f"{model}: not loaded now — vega-bge-m3 works on the card",
+                                      model=model, bound_s=30.0)
+    monkeypatch.setattr(model_load, "ensure_loaded", deferred)
+    with pytest.raises(CodexError, match="not loaded now — vega-bge-m3 works on the card"):
+        sc.warm("http://m", "describer")
+    assert asked == [("http://m", "describer", "describer")] and sent == []
+    monkeypatch.setattr(model_load, "ensure_loaded", lambda *a, **k: asked.append("loaded"))
+    sc.warm("http://m", "describer")
+    assert asked[-1] == "loaded" and sent == ["http://m/v1/chat/completions"], "then the one-token request, as before"

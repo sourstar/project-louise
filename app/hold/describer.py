@@ -165,6 +165,29 @@ def reading_of(answer: dict[str, Any]) -> Reading:
     return Reading(text=text, unread=None)
 
 
+def warm_through_room(server: str, model: str, post: Callable[..., Any], *,
+                      ensure: Callable[..., Any] | None = None) -> None:
+    """THE DESCRIBER'S LOAD GOES THROUGH LOUISE'S ROOM (München, 2026-11-30
+    22:04Z: the 35B loaded inside LocalAI by a plain request beside six
+    resident models, no room made, nothing counted against the host; the
+    card's overflow went to the driver's GTT and filled the host into the
+    kernel's global OOM). A cold describer is loaded by
+    `model_load.ensure_loaded` (`ensure`), with one minimal request: room made
+    for it first, and the load deferred where it would page beside work or
+    past the host's floor (`model_evict.make_room`): `model_load.LoadDeferred`
+    is raised, never sent. Loaded already, or a runner that cannot say:
+    nothing is done here."""
+    if ensure is None:
+        from app import model_load
+        ensure = model_load.ensure_loaded
+    url = f"{server.rstrip('/')}/v1/chat/completions"
+
+    def send(bound_s: float) -> Any:
+        return post(url, json={"model": model, "stream": False, "temperature": 0, "max_tokens": 1,
+                               "messages": [{"role": "user", "content": "OK"}]}, timeout=bound_s)
+    ensure(server, model, send, caller="describer")
+
+
 @dataclass
 class Describer:
     """The node's describer, asked through its OpenAI-compatible endpoint
@@ -174,6 +197,16 @@ class Describer:
     model: str
     method: dict[str, Any]
     post: Callable[..., Any] | None = None       # injected in tests; app.httpc.post otherwise
+    #: the cold load's hook, `model_load.ensure_loaded`'s signature; with a
+    #: `post` injected and none given, a test's endpoint with no runner to ask
+    ensure: Callable[..., Any] | None = None
+
+    def warm(self, post: Callable[..., Any]) -> None:
+        """The describer loaded through Louise's room before its request
+        (`warm_through_room`)."""
+        if self.ensure is None and self.post is not None:
+            return
+        warm_through_room(self.server, self.model, post, ensure=self.ensure)
 
     def body(self, prepared: Prepared) -> dict[str, Any]:
         d = self.method["decoding"]
@@ -191,6 +224,7 @@ class Describer:
             from app import httpc
             post = httpc.post
         try:
+            self.warm(post)
             # the card refused the describer its memory (its vision encode's pool at 11:54Z,
             # 2026-11-30): the oldest idle model unloaded, asked once more
             from app import model_evict

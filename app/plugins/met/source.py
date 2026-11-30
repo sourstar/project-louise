@@ -241,7 +241,10 @@ class MetSource:
         except ValueError:
             obj = None                      # parse says what is wrong with it
         if isinstance(obj, dict):
-            for _url, name in acquire_met.image_names(obj):
+            absent = acquire_met.absent_of(path.parent)
+            for url, name in acquire_met.image_names(obj):
+                if url in absent:
+                    continue                # the Met did not serve it (acquire/met.py)
                 try:
                     (path.parent / name).read_bytes()
                 except OSError as e:
@@ -266,6 +269,11 @@ class MetSource:
         if not title:
             issues.append(Issue("no-title"))
         text = section_text(obj)
+        absent = acquire_met.absent_of(Path(raw.ref.locator).parent)
+        for url, name in acquire_met.image_names(obj):
+            if url in absent:
+                issues.append(Issue("image-absent-at-origin",
+                                    f"{name}: {absent[url].get('status')} at {absent[url].get('asked')}"))
         return CanonicalDoc(
             uid=f"{self.source_id}:{raw.ref.native_id}",
             title=title,
@@ -287,7 +295,10 @@ class MetSource:
         landed whole (its JSON last), so an image missing here is a damaged
         corpus, refused — never a record naming a plate it cannot carry."""
         out: list[Figure] = []
-        for seq, (_url, name) in enumerate(acquire_met.image_names(obj)):
+        absent = acquire_met.absent_of(unit)
+        for seq, (url, name) in enumerate(acquire_met.image_names(obj)):
+            if url in absent:
+                continue           # the Met answered 404/410 for it: said as an issue, its seq kept free
             p = unit / name
             try:
                 data = p.read_bytes()

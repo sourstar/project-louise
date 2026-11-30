@@ -1,0 +1,43 @@
+# THE LIVE ENGINE'S PAGING BOUNDED BY THE HOST (2026-11-30; München, the B70 at 22:04Z: the describer's 35B
+# loaded straight to LocalAI beside six resident models, its overflow to the driver's GTT, 2.8 GB to 23.4 GB
+# in two minutes, and with the processes' 31.4 GB the host's 61 GB were full: the kernel's global OOM killer).
+# engine-memory.series (2730aa92d06d, live since 2026-11-29 13:59Z), line for line, then:
+#   0038  a buffer that would PAGE goes ahead only while the host keeps its floor: the part of it beyond the
+#         card's usable free memory must leave MemAvailable at or above the keeper's floor (the file named by
+#         GGML_SYCL_HOST_FLOOR_FILE, LocalAI's park_host_floor_bytes mirrored by server patch 0039). Otherwise
+#         it is refused "no_room_on_device: ...", and LoadModel answers RESOURCE_EXHAUSTED: 503 with Retry-After.
+#         The patch written for the upstream chain (docs/notes/paging-bounded.md), applied unchanged: its
+#         outer and inner parts apply to the live tree. Nothing computed changes. Without 0039 there is no
+#         floor file, and paging is unbounded as before.
+#   SERIES_FILE=deploy/localai/patches/staged/engine-host.series \
+#     sh deploy/localai/llama-cpp/build.sh sycl_f16 <out dir>      # the live INTEL_STACK
+# ANOTHER ENGINE: every gate again, and on the B70 before it goes live (docs/notes/paging-bounded.md, "the
+# live engine"), with 0039's server.
+base dd5780aa904d132c784867d37fc713df8d984c8a
+0001-system-list-load-options.patch
+0002-llama-cpp-embed-token-ids.patch
+0003-llama-cpp-encoder-decoder.patch
+0004-llama-cpp-encoder-decoder-waves.patch
+0005-llama-cpp-sycl-batched-mul-mat-src1.patch
+0006-llama-cpp-chat-cohere-command3.patch
+0007-llama-cpp-nemotron-rerank.patch
+0008-llama-cpp-context-on-demand.patch
+staged/0009-llama-cpp-omnivoice.patch
+staged/0010-llama-cpp-tts-voice-modes.patch
+staged/0012-llama-cpp-sycl-reorder-experts-switch.patch
+staged/0013-llama-cpp-sycl-pool-refusal.patch
+staged/0014-llama-cpp-second-signal-exit.patch
+staged/0015-llama-cpp-park-weights.patch
+staged/0016-llama-cpp-sycl-pool-refuse-switch.patch
+staged/0017-llama-cpp-moe-record.patch
+staged/0018-llama-cpp-sycl-pool-refusal-reaches-the-graph.patch
+staged/0020-llama-cpp-omnivoice-nothing-kept-between-requests.patch
+staged/0021-llama-cpp-sycl-paging-is-the-default.patch
+staged/0022-llama-cpp-omnivoice-language-tag.patch
+staged/0025-llama-cpp-stream-fails-after-its-first-chunk.patch
+staged/0026-llama-cpp-sycl-graph-refuse-switch.patch
+staged/0023-llama-cpp-park-when-told.patch
+staged/0030-llama-cpp-omnivoice-fade-out-ends-with-the-kept-silence.patch
+staged/0033-llama-cpp-sycl-park-paced-by-the-host-reserve.patch
+staged/0041-llama-cpp-sycl-out-of-memory-is-a-refusal.patch
+staged/0038-llama-cpp-sycl-paging-bounded-by-the-host.patch

@@ -152,11 +152,22 @@ def codex_dict(source: Codex, snapshot: str, method_: dict[str, Any], *, label: 
 
 def warm(server: str, model: str, *, post=None) -> None:
     """Have the model server load `model`: one text-only request for one
-    token, its answer discarded (nothing of it is a reading). Never raises:
-    the load check that follows says what is wrong."""
+    token, its answer discarded (nothing of it is a reading). The load goes
+    through Louise's room first (`describer.warm_through_room`; München,
+    2026-11-30 22:04Z): a load deferred there — it would page beside work or
+    past the host's floor — raises CodexError saying why, and nothing is
+    sent. Otherwise never raises: the load check that follows says what is
+    wrong. An injected `post` (a test's endpoint) has no runner to ask."""
     if post is None:
-        from app import httpc
+        from app import httpc, model_load
+        from .describer import warm_through_room
         post = httpc.post
+        try:
+            warm_through_room(server, model, post)
+        except model_load.LoadDeferred as e:
+            raise CodexError(f"the describer {model} is not loaded now: {e}") from e
+        except Exception:                                # noqa: BLE001 — the request below loads it, as before
+            pass
     try:
         post(f"{server.rstrip('/')}/v1/chat/completions", timeout=600.0,
              json={"model": model, "max_tokens": 1, "temperature": 0, "stream": False,
