@@ -4134,6 +4134,19 @@ it left open is below.
 
 ## Open after the migration
 
+- **TODO: benchmark the describer's image batching (operator, 2026-11-30).** One figure at a time,
+  the describer (Qwen3.6-35B-A3B, `describe/method.json`) takes a median 10.9 s per image (7.7–23 s, the ten
+  masterpieces, 1024 px, the describer alone on the card), so one photo of each of the ~34,700 objects on view
+  is ~4–6 days and every photo of them ~15–19 days. What to measure, with docs/notes/measuring.md §6 and the
+  deployed flags:
+  - slots 1, 2, 4 (`parallel` in the model's YAML) at concurrency = slots: images per hour, the GTT and host
+    RAM peak (22:04Z's OOM was the describer's load beside embed mode), and the read gate at those slots (the
+    readings must stay byte-identical, `describer.read_gate`);
+  - the wall split into fetch, decode/prefill and generation (the masterpiece walls did not follow the output
+    length: Ugolino 466 tokens in 8.6 s, Vermeer 329 in 22.8 s — the fetch of the original is suspected);
+  - 512 vs 1024 px at the best slot count (512 saved ~9 % at one slot, 2026-11-30);
+  - the result sets `step_of.method`'s slots and the read stage's quantum (docs/notes/step-read-stage.md).
+
 - **#692 and #693 brought outside information into a collection; withdrawn the same day (2026-11-16).** Under
   the rule "A collection holds only the information contained in its corpus" (CLAUDE.md, #701), and with
   invariant 4, EuroVoc labels no longer go into EUR-Lex's catalog index: neither written at index time nor
