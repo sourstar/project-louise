@@ -384,7 +384,41 @@ me the results. No further benchmarking." Then: "Qwen3.6-35B-A3B also for chines
 |---|---|---|
 | English | Qwen3.6-35B-A3B | decided |
 | Chinese | Qwen3.6-35B-A3B | decided |
-| any other | A: Qwen3.8-27B from the original, or B: MADLAD to English, then Qwen3.6-35B-A3B | the operator decides on ONE Italian text of the 1500s, the two outputs shown side by side (München runs it on the node); no benchmark |
+| any other | see "Applied" below | decided 2026-11-30 |
+
+**The test that replaced the single Italian text** (operator, in München, 2026-11-30: "I want to find
+the best speed/quality combinations … For the other languages available in Gutenberg find a book of 1500
+or so of which there is an english translation, do the same combination of translations and judge them
+against the available english translation. If there is no english translation available, make a
+translation yourself and judge the result agains it. Do not bother processing languages for which there is
+only a handful of books"). München ran 15 period passages, one per language with at least ~80 books,
+through four pipelines, each judged for meaning against the English reference (data on the node,
+`/root/measure/sumtest/`). Meaning totals out of 75, with seconds per summary:
+
+| pipeline | meaning /75 | ~s |
+|---|---|---|
+| Qwen3.6-35B-A3B, from the original | 65 | 5 |
+| MADLAD to English, then Qwen3.6-35B-A3B | 53 | 11 (MADLAD's inventions pass through) |
+| Qwen3.8-27B, from the original | 70 | 15 |
+| Gemma 4 31B, from the original (thinking off) | 66 | 12 |
+
+**The rule** (operator, verbatim): "Qwen 35B for every language it is not worse of the other models,
+otherwise qwen 27B same rule, otherwise the best model but the qwen models already cover all cases,
+correct?" (München confirmed it). **Applied:**
+
+| summarised by | languages |
+|---|---|
+| Qwen3.6-35B-A3B (`louise-chat-qwen3.6-35b-a3b`) | en, zh, it, es, pt, grc, el, nl, fi, eo |
+| Qwen3.8-27B (`louise-chat-qwen3.8-27b`, the large-chat group) | fr, la, de, hu, ca, sv, da |
+| the default, Qwen3.6-35B-A3B | every language under the threshold (fewer than ~80 books: tl, pl, …) |
+
+Gemma covers no language, and MADLAD is not used before summaries. Each language rests on ONE passage:
+a language whose summaries read badly in use is a reason to look again, not a measured fact. Gemma
+(`louise-chat-gemma-4-31b-qat`) is installed on the node and unused; removing it is the operator's call.
+These are gutenberg-data's community summaries (the section below): the model a community's summary is
+asked of follows the language of the chunks its facts were read from: the language of most of them, the
+default model on a tie (Architecture's reading, to be fixed in the method when it is built; a community
+mixing languages is the case the operator's rule did not name).
 
 This replaces the "A against B" bench above for the choice; `tools/measure/summary_eval.py` decides
 nothing now.

@@ -147,6 +147,16 @@ class RateLimit:
     #: backoff.py's defaults overridden, only where the origin publishes guidance
     backoff_base_s: float | None = None
     backoff_cap_s: float | None = None
+    #: the statuses with which this origin REFUSES US rather than the request
+    #: (a web application firewall's 403, a rate limit's 429): a unit answered
+    #: with one is DEFERRED, nothing written, the endpoint cooled down for
+    #: `refusal_cool_s` (or its Retry-After) so the pass starts no further
+    #: unit on it; rows such a status wrote as errors before are reset to
+    #: pending at the next pass (engine `_clear_refusals`). Empty: none
+    #: (München, 2026-11-30: the Met's API behind Imperva, 43,796 units
+    #: written as errors in 40 minutes)
+    refusal_statuses: tuple[int, ...] = ()
+    refusal_cool_s: float = 1800.0
 
 
 @dataclass(frozen=True)
@@ -477,6 +487,17 @@ class HeldBack(RuntimeError):
     collection, deferred (a warning naming the reason, a "stopped" result),
     and never goes on to the origin's per-unit API (review 2026-11-21, Q6).
     Not a TransportError: no file failed, nothing is recorded against one."""
+
+
+class Refused(TransportError):
+    """The origin refused US (a status in the spec's `refusal_statuses`):
+    the unit is deferred, never written as an error, and the endpoint is
+    cooled down so the pass starts no further unit on it."""
+
+    def __init__(self, message: str, status: int, retry_after_s: float | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+        self.retry_after_s = retry_after_s
 
 
 class Waiting(TransportError):

@@ -219,7 +219,9 @@ def _cutoff(collection, spec, snapshot_id: str, notes: list[str]) -> datetime | 
 def fetch(collection, con, profile: str, *, dry_run: bool = False,
           until: datetime | None = None, record: Any = None) -> int:
     """07 §7.7's exit: 0 done, 1 a file failed, 2 refused (the licence, the
-    disk), 130 stopped by a signal after the unit in flight committed.
+    disk), 3 DEFERRED (the origin refused us: its refusal statuses, 2026-11-30;
+    nothing written, re-run once it answers again), 130 stopped by a signal
+    after the unit in flight committed.
     `until` is a `Selection`'s cutoff; `record`, the slices written into the
     collection's file once the fetch completes (exit 0) — never before, and
     never for a dry run."""
@@ -293,4 +295,10 @@ def _report(result: dict) -> int:
     # exits 130. Only genuine failures are 1.
     if _stop.is_set():
         return 130
+    if result.get("refused"):
+        # deferral is not failure: the origin refused US, the pass stopped
+        # starting units, nothing was written (engine.refusal_status)
+        print(f"deferred: the origin refused {result['refused']:,} unit(s); nothing was written, its "
+              f"endpoint is cooled down — re-run once it answers again", file=sys.stderr)
+        return 1 if result["failed"] else 3
     return 1 if result["failed"] else 0
