@@ -332,6 +332,11 @@ class TransferManager:
         made = aimd.of_spec(spec)
         if made is None:
             return None
+        # the last good rate THE NODE kept for this endpoint, whatever
+        # collection learned it (Architecture, reviewing #1086)
+        kept = aimd.load(key)
+        if kept is not None:
+            made.seed(kept)
         with self._lock:
             return self._aimd.setdefault(key, made)
 

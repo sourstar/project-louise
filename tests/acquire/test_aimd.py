@@ -50,7 +50,7 @@ def test_the_spec_declares_it_and_the_pool_paces_by_the_found_rate():
     assert pool._min_interval(plain, manager, "https://other.invalid") == 0.1, "no AIMD: the fixed interval"
 
 
-def test_a_refusal_halves_the_rate_and_the_pass_keeps_it_for_the_next(tmp_path):
+def test_a_refusal_halves_the_rate_and_the_node_keeps_it_for_the_next_process(tmp_path):
     units = RefusingUnits()
     spec = replace(_spec(FakeInventory(_files(3)), units),
                    etiquette=RateLimit(max_conns=1, refusal_statuses=(403,), aimd_start_rps=4.0,
@@ -59,9 +59,26 @@ def test_a_refusal_halves_the_rate_and_the_pass_keeps_it_for_the_next(tmp_path):
     collection = _collection(tmp_path, plugin="fake")
     con = db.connect(collection)
     engine.run_acquisition(con, collection, spec, "demo")
-    assert aimd.load(con, "https://origin.invalid") == 2.0, "halved, and kept"
-    # a new process: its controller starts at the kept rate, not at the spec's
+    assert aimd.load("https://origin.invalid") == 2.0, "halved, and kept by the NODE"
+    assert db.get_control(con, "endpoint_rate:https://origin.invalid") is None, "never in a manifest"
+    manager = _manager(workers=1)                     # a new process
+    assert manager.rate_of("https://origin.invalid", spec).current() == 2.0
+
+
+def test_two_collections_on_one_endpoint_share_one_rate(tmp_path):
+    """The WAF limits the node, one client IP: a refusal the first collection
+    meets halves the rate the second starts at (Architecture, #1086)."""
+    units = RefusingUnits()
+    spec = replace(_spec(FakeInventory(_files(3)), units),
+                   etiquette=RateLimit(max_conns=1, refusal_statuses=(403,), aimd_start_rps=8.0,
+                                       aimd_max_rps=80.0))
+    _manager(workers=1)
+    first = _collection(tmp_path / "one", plugin="fake")
+    engine.run_acquisition(db.connect(first), first, spec, "demo")
     manager = _manager(workers=1)
-    engine.run_acquisition(con, collection, spec, "demo")
-    assert aimd.load(con, "https://origin.invalid") == 1.0
-    assert manager.rate_of("https://origin.invalid").refusals == 1
+    second = _collection(tmp_path / "two", plugin="fake")
+    con2 = db.connect(second)
+    assert manager.rate_of("https://origin.invalid", spec).current() == 4.0, \
+        "the second collection starts at the rate the first was halved to"
+    engine.run_acquisition(con2, second, spec, "demo")
+    assert aimd.load("https://origin.invalid") == 2.0

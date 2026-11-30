@@ -7,8 +7,10 @@ STANDARD, NAMED (CLAUDE.md, "do not reinvent the wheel"): AIMD is TCP's
 congestion control (Chiu & Jain, 1989; RFC 5681), already ours in the
 scheduler (docs/notes/scheduling.md). Here, per endpoint:
 - the rate starts at the spec's `aimd_start_rps`, or at the last good rate
-  the collection kept for that endpoint (`load` / `save`, its control table:
-  measured state, as the mirror benchmark is);
+  THE NODE kept for that endpoint (`load` / `save`: state/node.sqlite,
+  `db.control()`, keyed by the endpoint's URL — Architecture, reviewing
+  #1086: a WAF limits the node, one client IP, so two collections on one
+  endpoint share one rate, and a manifest leaves with its collection);
 - every `aimd_every_s` without a refusal it gains `aimd_step_rps`, never
   above `aimd_max_rps` (the origin's own stated limit);
 - a refusal (the spec's `refusal_statuses`, engine.refusal_status) HALVES it,
@@ -95,10 +97,15 @@ def _key(url: str) -> str:
     return f"{CONTROL_KEY}:{url}"
 
 
-def load(con, url: str) -> float | None:
-    """The last good rate the collection kept for this endpoint, or None."""
+def load(url: str) -> float | None:
+    """The last good rate the NODE kept for this endpoint, or None."""
+    from contextlib import closing
     from app import db
-    raw = db.get_control(con, _key(url))
+    try:
+        with closing(db.control()) as con:
+            raw = db.get_control(con, _key(url))
+    except Exception:   # noqa: BLE001 — no node store readable: start at the spec's rate
+        return None
     try:
         got = json.loads(raw) if raw else None
         return float(got["rate"]) if isinstance(got, dict) and got.get("rate") else None
@@ -106,7 +113,13 @@ def load(con, url: str) -> float | None:
         return None
 
 
-def save(con, url: str, ctl: Aimd) -> None:
+def save(url: str, ctl: Aimd) -> None:
+    """The endpoint's rate, kept in the NODE store (autocommit)."""
+    from contextlib import closing
     from app import db
-    db.set_control(con, _key(url), json.dumps({"rate": round(ctl.current(), 3),
-                                                "refusals": ctl.refusals, "ts": int(time.time())}))
+    try:
+        with closing(db.control()) as con:
+            db.set_control(con, _key(url), json.dumps({"rate": round(ctl.current(), 3),
+                                                        "refusals": ctl.refusals, "ts": int(time.time())}))
+    except Exception:   # noqa: BLE001 — not kept: the next process starts at the spec's rate
+        pass

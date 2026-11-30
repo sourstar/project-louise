@@ -990,6 +990,10 @@ def _refused(endpoint, f: RemoteFile, spec: AcquisitionSpec, manager, endpoint_k
     ctl = rate_of(endpoint_key, spec) if rate_of is not None else None
     if ctl is not None:
         ctl.refused()
+        # kept at once in the node store: another collection on this endpoint,
+        # or a restart, starts at the halved rate (Architecture, #1086)
+        from . import aimd as aimd_mod
+        aimd_mod.save(endpoint_key, ctl)
     return _FileResult(remote=f, endpoint_url=endpoint.url, status="deferred",
                        error=f"Refused ({status}): {error}"[:300])
 
@@ -1564,16 +1568,9 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
     # the last winner); the manager's EWMA re-ranks live within the pass:
     # measured beats benchmarked beats declared
     ranked = manager.rank_endpoints([(e.url, e) for e in endpoints])
-    # THE RATE FOUND, kept across passes (app/acquire/aimd.py): this pass
-    # starts each endpoint at the last good rate the collection kept for it
+    # THE RATE FOUND, the node's (app/acquire/aimd.py): the manager seeds a
+    # controller from the node store when it first makes it
     from . import aimd as aimd_mod
-    for e in endpoints:
-        ctl = manager.rate_of(e.url, spec)
-        if ctl is not None and not getattr(ctl, "_seeded", False):
-            kept = aimd_mod.load(con, e.url)
-            if kept is not None:
-                ctl.seed(kept)
-            ctl._seeded = True
     counters = {"fetched": 0, "failed": 0, "aborted": 0, "adopted": 0, "deferred": 0}
     claim_ts = [time.time()]
 
@@ -1683,8 +1680,7 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
     for e in endpoints:
         ctl = manager.rate_of(e.url)
         if ctl is not None:
-            aimd_mod.save(con, e.url, ctl)
-            con.commit()
+            aimd_mod.save(e.url, ctl)
     if counters.get("waiting_units"):
         db.log_event(con, "info", "acquire",
                      f"{counters['waiting_units']} unit(s) wait for what the pass could not do first "
