@@ -243,11 +243,10 @@ def read(root: Path, name: str, *, corpus_root: Path, server: str, model: str, v
     removed = prune(corpus_root, keep) if complete else 0
     out = {"written": total.written, "carried": total.carried, "deferred": total.deferred,
            "waiting": total.waiting, "errors": total.errors, "removed": removed, "why": total.why}
-    p = progress_path(root, name)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"source": source, "snapshot": snapshot, "complete": complete,
-                               "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), **out},
-                              sort_keys=True, indent=1), encoding="utf-8")
-    tmp.replace(p)
+    # written whole and durably, as a reading is (describer._write: write,
+    # fsync, rename): the completeness gate reads it
+    dsc._write(progress_path(root, name), json.dumps(
+        {"source": source, "snapshot": snapshot, "complete": complete,
+         "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), **out},
+        sort_keys=True, indent=1).encode("utf-8"))
     return out

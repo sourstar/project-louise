@@ -1918,6 +1918,10 @@ def _ask_result(body: AskQueryBody) -> dict:
     _attach_annotations(result, body.annotations)
     _attach_figures(result)
     _attach_plates(result)
+    # the Met's pictures and her descriptions (app/ask/pictures.py; stage (e)):
+    # the preview, the downloads, the object's page, one hit per source record
+    from app.ask import pictures as pictures_mod
+    pictures_mod.attach(result)
     _attach_history(result, body)
     con = db.control()   # the query log is the node's (state/node.sqlite)
     # .get, not [...]: when every collection is withheld `run_search`

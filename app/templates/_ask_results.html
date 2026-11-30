@@ -214,6 +214,41 @@
     {% endfor %}
   </div>
   {% endif %}
+  {# THE MET'S PICTURES AND HER DESCRIPTIONS (app/ask/pictures.py; stage (e);
+     the operator, 2026-11-29: "the preview in low resolution, and a download
+     link for the full resolution"; "Keep the link"; "Add the thumbnail
+     images to met-described"). A step-sister's hit shows the SOURCE record
+     she read, her text above labelled with its model, never a field of hers
+     in the source's place; "source not available here" when it is not. #}
+  {% set d = h.described %}
+  {% set pics = h.pictures or (d.pictures if d else none) %}
+  {% if d %}
+  <div class="described">
+    {% if d.says %}<span class="badge plate-none" title="the record she describes is not held here, or is hidden from you">{{ d.says }}</span>
+    {% else %}<span class="described-title" dir="auto">{{ d.title }}</span> <span class="badge" title="her collection: {{ label(h.source_collection) }}">described by {{ d.by }}</span>{% if d.stale %} <span class="badge" title="read against an earlier version of the record">stale</span>{% endif %}{% endif %}
+    {% if h.found_by and h.found_by|length > 1 %} <span class="badge ok" title="found by its record and by its description">found by both</span>{% endif %}
+  </div>
+  {% endif %}
+  {% if pics %}
+  <div class="figures pictures">
+    {% if pics.preview %}<figure class="plate"><a href="{{ (pics.downloads[0].url if pics.downloads else pics.preview.url) }}" target="_blank" rel="noopener" title="the full resolution"><img src="{{ pics.preview.url }}" loading="lazy" alt="preview"></a>{% if pics.preview.by and pics.preview.by != 'source' %}<figcaption>thumbnail by {{ pics.preview.by }}</figcaption>{% endif %}</figure>{% endif %}
+    {% for f in pics.downloads %}<a class="badge plate-download" href="{{ f.url }}" download rel="noopener" title="the held file, {{ f.media_type or 'image' }}">full resolution{% if pics.downloads|length > 1 %} {{ loop.index }}{% endif %} ↓</a>{% endfor %}
+    {% if pics.link %}<a class="badge lapis plate-link" href="{{ pics.link }}" target="_blank" rel="noopener" title="the object's page, as its record names it">at the Met ↗</a>{% endif %}
+  </div>
+  {% endif %}
+  {# EVERY HIT MERGED INTO THIS ONE, in rank order, whole: nothing is removed
+     (invariant 4 (4); Architecture, 2026-11-29) #}
+  {% if h.merged %}
+  <div class="merged">
+    {% for m in h.merged %}
+    <div class="merged-one" data-cid="{{ m.chunk_id }}">
+      {% if m.described and m.described.pictures and m.described.pictures.preview and m.described.pictures.preview.by != 'source' %}<img class="merged-plate" src="{{ m.described.pictures.preview.url }}" loading="lazy" alt="thumbnail">{% endif %}
+      <span class="badge" title="{{ label(m.collection or '') }}">{% if m.described %}described by {{ m.described.by }}{% else %}the record{% endif %}</span>
+      <span class="snip" dir="auto">{{ m.text or '' }}</span>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
   <button class="more" type="button" onclick="this.closest('.hit').classList.toggle('open')">more / less</button>
   <details class="drawer">
     <summary>provenance</summary>

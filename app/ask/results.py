@@ -401,6 +401,12 @@ def search(query: str, *, collections: list[str] | None = None, space: str | Non
             h["rank"] = i
         lists.append({"space_id": sid, "question": "relevance", "hits": hits})
     _place_figures(lists, source_of, contexts, root)
+    # the Met's pictures and her descriptions, ONE HIT PER SOURCE RECORD, as
+    # the page shows them (app/ask/pictures.py; 05 §5.3; the operator,
+    # 2026-11-29, "A: API carries them")
+    from app.ask import pictures as pictures_mod
+    withheld_pictures = pictures_mod.attach_lists(lists, source_of,
+                                                  root=Path(root) if root is not None else _root())
     # 05 §5.3 (amended 2026-10-09): the claims an annotations collection held
     # here makes about a result's record, placed beside it as facts — never
     # in a list's order (invariant 4; app/ask/annotations.py)
@@ -460,7 +466,7 @@ def search(query: str, *, collections: list[str] | None = None, space: str | Non
         "facts": facts,
         "unresolved": [str(u) for u in result.get("unresolved", [])],
         "withheld": (list(result.get("withheld", [])) + withheld_as_of + withheld_integrity
-                     + withheld_annotations),
+                     + withheld_annotations + withheld_pictures),
         "legs_withheld": result.get("legs_withheld", []),
         "translations": result.get("translations", {}),
         "facts_withheld": result.get("facts_withheld", []),
