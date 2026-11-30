@@ -132,7 +132,7 @@ def _codex_toml_text(path: Path, *, codex: str, profile: str | None,
                      reranker=None, source: str = "origin",
                      share_slices=None, share_kinds=None, embed_slices=None,
                      embed_select=None, method=None, locked: bool = False,
-                     hidden: bool = False, state: str | None = None) -> str:
+                     hidden: bool = False, state: str | None = None, fetch=None) -> str:
     """07 §7.8's file: `codex`, `title`, `slices`, `kinds`, `embed`,
     `share`, `[encoder]` naming where this node reaches the encoder, and
     `[reranker]` where it reaches the collection's reranker (05 §5.6).
@@ -280,6 +280,7 @@ def _codex_toml_text(path: Path, *, codex: str, profile: str | None,
         if getattr(encoder, "device", None):
             lines.append(f"device = {_toml_scalar(encoder.device)}")
     lines += _reranker_lines(reranker)
+    lines += _fetch_lines(fetch)
     lines += _sources_lines(path)
     lines.append("")
     return "\n".join(lines)
@@ -304,6 +305,18 @@ def _reranker_lines(reranker) -> list[str]:
     if window != collections_mod.RerankRecipe.window:
         lines.append(f"window = {int(window)}")
     return lines
+
+
+def _fetch_lines(fetch) -> list[str]:
+    """The collection's `[fetch]` (07 §7.8, the operator, 2026-11-30;
+    app/acquire/fetch_settings.py) as it states it, carried through every
+    rewrite: a rewrite that dropped it would lift the operator's own bounds
+    — its connections, its retry delay, its requests a day — at the next
+    Library toggle (staging 8a62d0c, tests/test_toml_roundtrip.py)."""
+    stated = fetch.stated() if fetch is not None else {}
+    if not stated:
+        return []
+    return ["", "[fetch]"] + [f"{k} = {_toml_scalar(v)}" for k, v in stated.items()]
 
 
 def _sources_lines(path: Path) -> list[str]:
@@ -348,7 +361,7 @@ def _write_collection_toml(path: Path, *, codex: str | None,
                             reranker=None, source: str = "origin",
                             share_slices=None, share_kinds=None, embed_slices=None,
                             embed_select=None, method=None, locked: bool = False,
-                            hidden: bool = False, state: str | None = None) -> None:
+                            hidden: bool = False, state: str | None = None, fetch=None) -> None:
     """Rewrite a collection's Tier-2 file. `codex` has NO DEFAULT on
     purpose: a call site that forgets it must fail loudly here, because
     the failure it would otherwise cause is silent and unrepairable.
@@ -375,7 +388,7 @@ def _write_collection_toml(path: Path, *, codex: str | None,
             reranker=reranker, source=source,
             share_slices=share_slices, share_kinds=share_kinds, embed_slices=embed_slices,
             embed_select=embed_select, method=method, locked=locked, hidden=hidden,
-            state=state)
+            state=state, fetch=fetch)
         return
     lines = [f'plugin = "{plugin}"']
     if peer_source:
@@ -522,7 +535,8 @@ def _fields(c, raw: dict[str, Any]) -> dict[str, Any]:
         method=getattr(c, "method", None),
         locked=bool(getattr(c, "locked", False)),
         hidden=bool(getattr(c, "hidden", False)),
-        state=getattr(c, "state", None))
+        state=getattr(c, "state", None),
+        fetch=getattr(c, "fetch", None))
 
 
 def rewrite(collection, **changes) -> Path:
