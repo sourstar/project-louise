@@ -73,3 +73,14 @@ def test_the_count_tool_reads_the_current_snapshot_s_parts(tmp_path, monkeypatch
     assert got["records"] == 3 and got["selected"] == 2
     assert got["selected_by_language"] == {"en": 1, "zh": 1}
     assert {(r["selected"], r["why"]) for r in got["by_reason"]} >= {(False, "subject")}
+
+
+def test_the_tools_default_root_is_the_cli_s(tmp_path, monkeypatch):
+    """München, 2026-12-01: the tools defaulted to /data/louise, and the node's
+    collections are under <LOUISE_ROOT>/collections (/data/collections)."""
+    from tools.measure import gutenberg_data_selection as tool
+    seen = []
+    monkeypatch.setenv("LOUISE_ROOT", str(tmp_path))
+    monkeypatch.setattr(tool, "count", lambda root, name: seen.append(root) or {})
+    tool.main(["gutenberg"])
+    assert seen == [tmp_path / "collections"]
