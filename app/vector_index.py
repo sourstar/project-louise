@@ -916,22 +916,72 @@ def build_table(tbl, *, index_type: str | None = None, partitions: int | None = 
     kind = (index_type or config.VECTOR_INDEX_TYPE).lower()
     k = int(partitions or partitions_for(rows))
     dim = int(tbl.schema.field(VECTOR_COLUMN).type.list_size)
+    sample = sample_rate_for(k, dim)
     t0 = time.monotonic()
     if kind == "ivf_flat":
-        cfg = IvfFlat(distance_type="l2", num_partitions=k)
+        cfg = IvfFlat(distance_type="l2", num_partitions=k, sample_rate=sample)
     else:
         kind = "ivf_pq"
         # 8 dims per sub-vector: 768 -> 96, 1024 -> 128, 4096 -> 512
         sub = max(1, dim // 8)
         while dim % sub:
             sub -= 1
-        cfg = IvfPq(distance_type="l2", num_partitions=k, num_sub_vectors=sub)
+        cfg = IvfPq(distance_type="l2", num_partitions=k, num_sub_vectors=sub, sample_rate=sample)
     tbl.create_index(VECTOR_COLUMN, config=cfg, replace=True)
     dt = time.monotonic() - t0
-    out = {"built": True, "type": kind, "partitions": k, "rows": rows, "seconds": round(dt, 1)}
+    out = {"built": True, "type": kind, "partitions": k, "rows": rows, "sample_rate": sample,
+           "seconds": round(dt, 1)}
     if log:
-        log(f"vector index built: {kind}, {k} partitions over {rows} rows in {dt:.0f}s")
+        log(f"vector index built: {kind}, {k} partitions over {rows} rows "
+            f"(k-means on {sample} a partition) in {dt:.0f}s")
     return out
+
+
+def sample_rate_for(partitions: int, dim: int) -> int:
+    """The vectors a partition IVF's k-means trains on (Lance's `sample_rate`,
+    256 by default), held as float32 under VECTOR_INDEX_TRAIN_BYTES and never
+    under 39 a partition: 4096 partitions of 2048 dims, 8.6 GB at the default,
+    train at 128 (4.3 GB); every table of 1024 dims or fewer at 2048
+    partitions keeps the default."""
+    per = max(1, int(partitions) * int(dim) * 4)
+    return int(max(39, min(256, config.VECTOR_INDEX_TRAIN_BYTES // per)))
+
+
+def segments(collection) -> dict | None:
+    """The vector index's segments as Lance counts them — `rows` of each, the
+    base first, and `partitions` — read in a child (app/lance_child.py), or
+    None: no index, no pylance, or a read that failed (the callers then do
+    what they did before)."""
+    tbl = _table(collection)
+    if tbl is None:
+        return None
+    idx = _vector_indices(tbl)
+    name = getattr(idx[0], "name", None) if idx else None
+    ds = _dataset(tbl) if name else None
+    if ds is None:
+        return None
+    from . import lance_child
+    try:
+        got = lance_child.segments(ds, name)
+    except Exception:   # noqa: BLE001 — a child lost, an older Lance: the old rule
+        return None
+    rows = [int(r) for r in (getattr(got, "rows", None) or [])]
+    return {"rows": rows, "partitions": list(getattr(got, "partitions", None) or [])} if rows else None
+
+
+_segments_read_at: dict[str, float] = {}   # lance dir -> when its segments were last read
+
+
+def retrain_check_due(collection) -> bool:
+    """Once per VECTOR_INDEX_REFRESH_S per table, in this process: the
+    segments read costs a child (~1-2 s). Keyed on the table's path."""
+    key, now = str(collection.lance_dir), time.monotonic()
+    with _state_lock:
+        last = _segments_read_at.get(key)
+        if last is not None and now - last < config.VECTOR_INDEX_REFRESH_S:
+            return False
+        _segments_read_at[key] = now
+        return True
 
 
 def stats(collection) -> dict | None:
@@ -1466,6 +1516,34 @@ def ensure(collection, con=None, *, log=None, may_continue=None) -> dict | None:
                          f"vector index built ({out['type']}, {out['partitions']} partitions, "
                          f"{out['rows']} rows, {out['seconds']}s) — semantic queries probe instead of scan")
         return out
+    # THE BASE TRAINED AGAIN ONCE THE TABLE OUTGREW IT (2026-12-01,
+    # app/index_segments.py). A delta assigns its rows to the base's
+    # centroids, and the base is trained once: wikidata's ~100k-row base held
+    # 34.7M rows in 512 partitions, 2.9 s a query. A retrain is the build
+    # again, sized by the table, and takes it as the first build does.
+    if config.VECTOR_INDEX_RETRAIN_GROWTH > 1.0 and retrain_check_due(collection):
+        from . import index_segments
+        seg = segments(collection)
+        parts_of = (seg["partitions"][0] if seg and seg["partitions"] else None)
+        wanted = partitions_for(int(st["rows"]))
+        if seg is not None and (index_segments.retrain_due(seg["rows"], config.VECTOR_INDEX_RETRAIN_GROWTH)
+                                or index_segments.undersized(parts_of, wanted, int(st["rows"]))):
+            if not go():
+                return None
+            if con is not None:
+                db.log_event(con, "info", "index",
+                             f"retraining the vector index over {st['rows']} rows ({wanted} partitions): "
+                             f"its base holds {seg['rows'][0]} rows in {parts_of} partitions, and its "
+                             f"{len(seg['rows']) - 1} delta(s) {sum(seg['rows'][1:])} more over "
+                             f"those centroids — minutes to an hour on a large table; queries use "
+                             f"the old index meanwhile; this collection's vector writes wait")
+            with rewrite(collection):
+                out = build(collection, log=log)
+            if con is not None and out.get("built"):
+                db.log_event(con, "info", "index",
+                             f"vector index retrained ({out['type']}, {out['partitions']} partitions, "
+                             f"{out['rows']} rows, {out['seconds']}s)")
+            return {**out, "retrained": True}
     # THE INDEX BEFORE THE FRAGMENTS. An unindexed row is scanned by every
     # query; a small fragment only makes reads and writes dearer. Run as one
     # welded `optimize()` on a clock, the compaction always went first and
@@ -1568,21 +1646,28 @@ def refresh(collection, con=None, *, log=None) -> dict:
         # IN A CHILD (2026-11-12): Lance keeps open every index file the call
         # reads, for the life of the process, and the prune deletes the ones
         # merged away: the worker pinned 4.5 GiB of them (app/lance_child.py).
-        from . import lance_child
+        from . import index_segments, lance_child
         lance_child.optimize_indices(ds, num_indices_to_merge=0)
-        # and the deltas are merged into one once there are more than
-        # VECTOR_INDEX_MAX_INDICES (the base never: rebuilding it is `build`).
-        # Measured here (IVF_PQ, nprobes 30, refine 30): 24 ms a query up to 5
-        # indices, 36 ms at 9, 41 ms at 13; merging four deltas 0.4 s over a
-        # 300k or a 900k base alike, merging the base too 0.7 s / 1.1 s.
+        # and the newest deltas merge BY SIZE TIERS (2026-12-01,
+        # app/index_segments.py), the base never (retraining it is `build`):
+        # merging every delta past a cap rewrote every row since the base at
+        # each merge (wikidata: ~9 GB, twice in one morning). Measured
+        # 2026-10-23 (IVF_PQ, nprobes 30, refine 30): 24 ms a query up to 5
+        # indices, 36 ms at 9, 41 ms at 13 — VECTOR_INDEX_MAX_INDICES the
+        # ceiling. Where Lance's per-segment counts cannot be read, the old
+        # rule: every delta merged past the ceiling.
         forget(collection)
-        mid = stats(collection) or {}
-        n = mid.get("indices")
-        if n is not None and n > config.VECTOR_INDEX_MAX_INDICES:
+        seg = segments(collection)
+        if seg is not None:
+            k = index_segments.merge_count(seg["rows"], config.VECTOR_INDEX_MAX_INDICES)
+        else:
+            n = (stats(collection) or {}).get("indices")
+            k = n - 1 if n is not None and n > config.VECTOR_INDEX_MAX_INDICES else 0
+        if k >= 2:
             again = _dataset(_table(collection))
             if again is not None:
-                lance_child.optimize_indices(again, num_indices_to_merge=n - 1)
-                merged = n - 1
+                lance_child.optimize_indices(again, num_indices_to_merge=k)
+                merged = k
     else:
         tbl.optimize(cleanup_older_than=timedelta(
             hours=max(0.0, config.VECTOR_INDEX_KEEP_VERSIONS_H)))
