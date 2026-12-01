@@ -416,11 +416,19 @@ def _cut(vector, n: int):
     return v / norm if norm > 0 else v
 
 
-def derived_cut_table(collection, n: int, out: Path):
+def derived_cut_table(collection, n: int, out: Path, pool: Iterable[int] | None = None):
     """The collection's vectors cut to `n` dimensions and renormalised, as a
     LanceDB table under `out` — written once per source table and version,
     then reused (its `source.json` says which). The node's table is only
-    read. No index: the search over it is a flat, exact scan."""
+    read. No index: the search over it is a flat, exact scan.
+
+    `pool`: a pooled run's records (`run --pool`). Only their rows are cut
+    (2026-12-01: the whole table cut, 7,958,446 rows, 54 GB on a SATA disk,
+    was re-read by every flat scan, ~200 s a question against the full
+    run's 5.9 s, ~2 days for 880). Every leg of a pooled run is restricted
+    to the pool before it ranks (`pool_prefilter`), so a row outside it is
+    never a candidate: the same ranking, from a table the pool's size
+    (342,123 rows for nv-dar)."""
     import json as _json
     import lancedb
     import numpy as np
@@ -430,8 +438,13 @@ def derived_cut_table(collection, n: int, out: Path):
     if embeddings.TABLE not in src_db.table_names():
         return None
     src = src_db.open_table(embeddings.TABLE)
-    source = {"lance_dir": str(Path(collection.lance_dir).resolve()), "version": src.version, "dims": n}
-    home = out / "dense-dims" / f"{collection.name}-{n}"
+    import hashlib as _hashlib
+    keep_ids = sorted({int(i) for i in pool}) if pool is not None else None
+    pool_key = (_hashlib.sha256(",".join(map(str, keep_ids)).encode()).hexdigest()[:16]
+                if keep_ids is not None else None)
+    source = {"lance_dir": str(Path(collection.lance_dir).resolve()), "version": src.version, "dims": n,
+              **({"pool": pool_key, "pool_records": len(keep_ids)} if keep_ids is not None else {})}
+    home = out / "dense-dims" / (f"{collection.name}-{n}" + (f"-pool-{pool_key}" if pool_key else ""))
     marker = home / "source.json"
     db = lancedb.connect(str(home))
     if marker.is_file() and _json.loads(marker.read_text()) == source and "chunks" in db.table_names():
@@ -442,11 +455,22 @@ def derived_cut_table(collection, n: int, out: Path):
         raise SystemExit(f"--dense-dims {n}: {collection.name}'s vectors have {dims} dimensions")
     schema = pa.schema([src.schema.field(c) for c in keep] + [pa.field("vector", pa.list_(pa.float32(), n))])
     rows = src.count_rows()
-    print(f"[dense-dims] {collection.name}: {rows:,} vectors cut {dims} -> {n}, written to {home} "
-          f"(~{rows * n * 4 / 2**30:.1f} GiB of vectors)", flush=True)
+    print(f"[dense-dims] {collection.name}: {rows:,} vectors read, cut {dims} -> {n}"
+          + (f", the {len(keep_ids):,} pool records' rows kept" if keep_ids is not None else "")
+          + f", written to {home}", flush=True)
+    if keep_ids is not None and "book_id" not in keep:
+        raise SystemExit(f"--dense-dims with a pool: {collection.name}'s vectors carry no book_id to keep by")
+    wanted = None
+    if keep_ids is not None:
+        import pyarrow.compute as pc
+        wanted = pa.array(keep_ids, type=src.schema.field("book_id").type)
 
     def batches():
         for b in src.to_lance().to_batches(columns=keep + ["vector"], batch_size=50_000):
+            if wanted is not None:
+                b = b.filter(pc.is_in(b.column("book_id"), value_set=wanted))
+                if b.num_rows == 0:
+                    continue
             vec = np.asarray(b.column("vector").to_numpy(zero_copy_only=False).tolist(), dtype=np.float32)[:, :n]
             norms = np.linalg.norm(vec, axis=1, keepdims=True)
             vec = vec / np.where(norms > 0, norms, 1.0)
@@ -462,7 +486,7 @@ def derived_cut_table(collection, n: int, out: Path):
 
 
 @contextlib.contextmanager
-def dense_dims(n: int | None, out: Path):
+def dense_dims(n: int | None, out: Path, pool: Iterable[int] | None = None):
     """`--dense-dims N` (operator, 2026-11-28: "repeat it halfening the nemo
     vectors for comparison"): the dense leg searches each collection's
     vectors CUT to their first N dimensions and renormalised — a Matryoshka
@@ -479,7 +503,7 @@ def dense_dims(n: int | None, out: Path):
     def stand_in(collection):
         key = str(collection.lance_dir)
         if key not in tables:
-            tables[key] = derived_cut_table(collection, n, out)
+            tables[key] = derived_cut_table(collection, n, out, pool)
         tbl = tables[key]
         return None if tbl is None else (tbl, lambda v: _cut(v, n))
     embeddings.TABLE_FOR = stand_in
@@ -1452,7 +1476,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         try:
             with reranker_override(a.reranker, c) as lent, pool_prefilter(set(ids) if ids is not None else None), \
-                    exact_vectors(a.exact), dense_dims(getattr(a, "dense_dims", None), a.out):
+                    exact_vectors(a.exact), dense_dims(getattr(a, "dense_dims", None), a.out, ids):
                 got = run(held, questions, gold, k=a.k, as_of=a.as_of, only=only,
                           search_fn=leg_search(a.legs), traverse_fn=None if a.no_reach else _DEFAULT)
         except chat_eval.SearchWithheld as e:
