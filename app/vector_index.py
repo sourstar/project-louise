@@ -1524,15 +1524,17 @@ def ensure(collection, con=None, *, log=None, may_continue=None) -> dict | None:
     if config.VECTOR_INDEX_RETRAIN_GROWTH > 1.0 and retrain_check_due(collection):
         from . import index_segments
         seg = segments(collection)
-        if seg is not None and index_segments.retrain_due(seg["rows"], config.VECTOR_INDEX_RETRAIN_GROWTH):
+        parts_of = (seg["partitions"][0] if seg and seg["partitions"] else None)
+        wanted = partitions_for(int(st["rows"]))
+        if seg is not None and (index_segments.retrain_due(seg["rows"], config.VECTOR_INDEX_RETRAIN_GROWTH)
+                                or index_segments.undersized(parts_of, wanted, int(st["rows"]))):
             if not go():
                 return None
-            parts_of = seg["partitions"][0] if seg["partitions"] else None
             if con is not None:
                 db.log_event(con, "info", "index",
-                             f"retraining the vector index over {st['rows']} rows: its base was trained "
-                             f"on {seg['rows'][0]} rows ({parts_of} partitions), and its "
-                             f"{len(seg['rows']) - 1} delta(s) hold {sum(seg['rows'][1:])} more over "
+                             f"retraining the vector index over {st['rows']} rows ({wanted} partitions): "
+                             f"its base holds {seg['rows'][0]} rows in {parts_of} partitions, and its "
+                             f"{len(seg['rows']) - 1} delta(s) {sum(seg['rows'][1:])} more over "
                              f"those centroids — minutes to an hour on a large table; queries use "
                              f"the old index meanwhile; this collection's vector writes wait")
             with rewrite(collection):

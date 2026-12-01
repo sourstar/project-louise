@@ -770,6 +770,23 @@ def test_a_base_that_still_holds_most_rows_is_not_trained_again(collection, monk
     assert not any((vector_index.ensure(collection) or {}).get("retrained") for _ in range(4))
 
 
+def test_a_base_with_too_few_partitions_for_its_table_is_trained_again(collection, monkeypatch):
+    """gutenberg, 2026-12-01: 452 partitions holding 9.9M rows, folded into
+    before deltas existed; its deltas are small, so only its partitions say it."""
+    from app import index_segments
+    monkeypatch.setattr(config, "VECTOR_INDEX_MIN_ROWS", 200)
+    monkeypatch.setattr(config, "VECTOR_INDEX_REFRESH_ROWS", 10**9)
+    _fill(collection, 600)
+    vector_index.build_scalar(collection)
+    vector_index.build(collection, index_type="ivf_flat", partitions=2)
+    monkeypatch.setattr(vector_index, "retrain_check_due", lambda c: True)
+    monkeypatch.setattr(index_segments, "LANCE_PARTITION_ROWS", 100)    # 600 rows in 2: 300 each
+    monkeypatch.setattr(vector_index, "partitions_for", lambda rows: 3)
+    assert not any((vector_index.ensure(collection) or {}).get("retrained") for _ in range(3)), "1.5x: not"
+    monkeypatch.setattr(vector_index, "partitions_for", lambda rows: 4)
+    assert any((vector_index.ensure(collection) or {}).get("retrained") for _ in range(3)), "2x: trained again"
+
+
 def test_the_training_sample_is_held_under_its_bytes():
     """4096 partitions of 2048 dims: 8.6 GB at Lance's 256 a partition."""
     assert vector_index.sample_rate_for(4096, 2048) == 128

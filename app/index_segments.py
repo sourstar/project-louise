@@ -61,3 +61,26 @@ def retrain_due(rows: Sequence[int], growth: float) -> bool:
         return False
     base, added = int(rows[0]), sum(int(r) for r in rows[1:])
     return base > 0 and added > 0 and added >= (growth - 1.0) * base
+
+
+#: a base with fewer than 1 / UNDERSIZED of the partitions its table asks for
+#: is trained again ...
+UNDERSIZED = 2.0
+#: ... where its partitions hold more rows on average than Lance's own target
+#: (IvfPq's `target_partition_size`, 8192 by default): a small table's few
+#: large-enough partitions are left as they are
+LANCE_PARTITION_ROWS = 8192
+
+
+def undersized(partitions: int | None, wanted: int, rows: int, factor: float = UNDERSIZED) -> bool:
+    """The base has fewer than 1/`factor` of the partitions the table's size
+    asks for (`vector_index.partitions_for`), each holding more than Lance's
+    target on average: a base trained small and GROWN BY FOLDING, which
+    `retrain_due` cannot see — before 2026-10-23 a refresh folded the new
+    rows into the newest index, its centroids kept. München's survey,
+    2026-12-01: gutenberg 452 partitions (trained at ~204k rows) for 10.5M
+    rows, 4096 asked, 9x, 23k rows a partition; wikidata 512, 8x, 68k; pubmed
+    2748 of 4096, 1.5x, and wikipedia, Normattiva, legi_F at their size: not."""
+    if not partitions:
+        return False
+    return int(wanted) >= factor * int(partitions) and int(rows) > LANCE_PARTITION_ROWS * int(partitions)

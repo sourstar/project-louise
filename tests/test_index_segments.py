@@ -59,3 +59,17 @@ def test_the_base_is_trained_again_once_the_table_doubled():
     assert seg.retrain_due([1000, 600, 400], 2)
     assert seg.retrain_due([145_000, 34_575_642], 2), "wikidata on 2026-12-01"
     assert not seg.retrain_due([1000, 5000], 0), "0: never"
+
+
+@pytest.mark.parametrize("name, partitions, wanted, rows, due", [
+    # München's survey, 2026-12-01: what each held collection's base has, and what its rows ask for
+    ("wikidata", 512, 4096, 34_891_377, True),
+    ("gutenberg", 452, 4096, 10_489_255, True),   # trained at ~204k rows, grown by folding to 9.9M
+    ("pubmed", 2748, 4096, 41_479_784, False),
+    ("wikipedia", 4096, 4096, 152_569_227, False),
+    ("Normattiva", 2048, 2048, 7_958_446, False),
+    ("a small table's few partitions", 4, 256, 700, False),
+    ("no count", None, 4096, 10**7, False),
+])
+def test_a_base_grown_by_folding_is_known_by_its_partitions(name, partitions, wanted, rows, due):
+    assert seg.undersized(partitions, wanted, rows) is due, name
