@@ -356,3 +356,19 @@ def test_a_statements_candidates_are_ordered_by_what_its_object_fits(st, first):
              {"pid": "P20", "datatype": "wikibase-item"}, {"pid": "P9", "datatype": None}]
     got = [c["pid"] for c in pilot.by_datatype(cands, st)]
     assert got[0] == first and sorted(got) == sorted(c["pid"] for c in cands), "a reorder, nothing removed"
+
+
+def test_every_property_record_the_manifest_holds_is_searched_by_name():
+    """München, 2026-12-01: P20 and P570 are held and named, not yet embedded;
+    by name restricted to the embedded ids found neither."""
+    import sqlite3
+    con = sqlite3.connect(":memory:")
+    con.execute("CREATE TABLE documents (uid TEXT PRIMARY KEY, native_id TEXT)")
+    for native in ["42", "100000002", "100009999", "1000000020", "1000000570", "1000014956", "2000000001"]:
+        con.execute("INSERT INTO documents VALUES (?, ?)", (f"wikidata:{native}", native))
+    con.execute("INSERT INTO documents VALUES ('other:1000000031', '1000000031')")
+    assert pilot.property_book_ids(con) == [1000000020, 1000000570, 1000014956], \
+        "the properties alone: no nine-digit item sorting among them, no other source"
+    plan = " ".join(r[3] for r in con.execute(
+        "EXPLAIN QUERY PLAN SELECT native_id FROM documents WHERE uid >= ? AND uid < ?", ("a", "b")))
+    assert "USING INDEX" in plan and "SCAN" not in plan, plan

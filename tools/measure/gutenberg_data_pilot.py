@@ -611,6 +611,21 @@ def _en(entity: dict | None, key: str) -> str | None:
     return v.get("value") if isinstance(v, dict) else None
 
 
+def property_book_ids(con, source: str = WIKIDATA) -> list[int]:
+    """Every property record the manifest holds, as book ids (its native id:
+    1,000,000,000 + the property's number). One range of the documents'
+    primary key, `<source>:1000000000` up to `<source>:1000100000`; the
+    nine-digit item ids that sort between them are left out."""
+    from app.plugins.wikidata.ids import PROPERTY_BASE
+    lo, hi = f"{source}:{PROPERTY_BASE}", f"{source}:{PROPERTY_BASE + 100_000}"
+    out = []
+    for (native,) in con.execute("SELECT native_id FROM documents WHERE uid >= ? AND uid < ?", (lo, hi)):
+        n = str(native)
+        if n.isdigit() and len(n) == len(str(PROPERTY_BASE)) and int(n) >= PROPERTY_BASE:
+            out.append(int(n))
+    return sorted(out)
+
+
 class PropertyVectors:
     """B: wikidata's PROPERTIES searched by a relation phrase — the
     collection's own query encoder against its properties' own vectors,
@@ -648,8 +663,11 @@ class PropertyVectors:
             vecs += [np.asarray(x, dtype=np.float32) for x in t.column("vector").to_pylist()]
         if not vecs:
             raise SystemExit(f"{collection.name}: no property vectors (book_id >= {PROPERTY_BASE}): B cannot search")
-        from app import fts
-        props = sorted({int(b) for b in bids})
+        from app import db, fts
+        # BY NAME over EVERY property record the collection holds, embedded or
+        # not (München, 2026-12-01: P20 and P570 are held, in the names index,
+        # and not yet embedded — 2,832 of 15,002 property documents)
+        props = property_book_ids(db.connect(collection)) or sorted({int(b) for b in bids})
 
         def by_name(phrase: str) -> list[int]:
             if not fts.names_capable(collection):
