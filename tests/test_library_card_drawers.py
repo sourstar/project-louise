@@ -305,7 +305,8 @@ def test_a_paused_collection_says_who_paused_it_and_resume_is_under_options(clie
     assert client.post("/admin/library/gutenberg/embed-mode", json={"mode": "off"}).status_code == 200
     html = client.get("/admin/library").text
     sight = _in_sight_text(html, "gutenberg")
-    assert "Options › resume" in html_mod.unescape(_paused_badge(html, "gutenberg"))
+    assert (f"paused by rename g -> gutenberg on {when} — Options › resume"
+            in html_mod.unescape(_paused_badge(html, "gutenberg"))), "who paused it and when, in its title"
     assert "nothing embeds" not in sight and "the worker runs nothing" not in sight and sight.count("paused") == 1
 
 
