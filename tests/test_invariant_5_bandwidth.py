@@ -33,6 +33,9 @@ APP = Path(__file__).resolve().parent.parent / "app"
 MODEL_CALLS = "model-server call (encoder, chat, rerank, translate): not bulk transfer"
 EXEMPT: dict[str, str] = {
     "app/httpc.py": f"{MODEL_CALLS} — the pooled client every model call shares",
+    "app/rage/origin_client.py": "it MAKES the one client per origin and moves no byte itself: every "
+                                 "request through it is made, and drawn, by its caller "
+                                 "(app/acquire/transport_https.py, app/acquire/met.py)",
     "app/embeddings.py": f"{MODEL_CALLS} — the encoder",
     "app/spaces.py": f"{MODEL_CALLS} — the encoder's weights digest at boot",
     "app/retrieval.py": f"{MODEL_CALLS} — the reranker and the encoder's tokenizer",
@@ -72,6 +75,8 @@ _CLIENT_CALLS = {
     "httpx": {"Client", "AsyncClient", "get", "post", "put", "patch", "delete", "head",
               "options", "request", "stream"},
     "app.httpc": {"client", "get", "post", "put", "patch"},
+    # RAGE's one client per origin (app/rage/origin_client.py): its user draws
+    "app.rage.origin_client": {"client_for"},
     "requests": {"Session", "get", "post", "put", "patch", "delete", "head", "options", "request"},
     "aiohttp": {"ClientSession", "request"},
     "urllib.request": {"urlopen", "urlretrieve", "build_opener"},

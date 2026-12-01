@@ -102,6 +102,7 @@ def test_a_change_to_every_test_s_ground_is_the_full_suite(tree, ground):
     sel = rt.select([ground, "app/a.py"], tree)
     assert sel.full and ground in sel.full
     assert rt.listing(sel).startswith("tests/   # the full suite")
+    assert rt.listing(sel, picks=True).startswith("tests/test_a.py"), "a review runs the picks"
 
 
 def test_a_hub_counts_by_the_names_the_change_touched(tree):
