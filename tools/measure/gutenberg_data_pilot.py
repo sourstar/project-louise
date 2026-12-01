@@ -130,8 +130,9 @@ PICK = (
     "For each statement, choose the Wikidata property that states its relation, among ITS candidates only, "
     "from the statement and the passage. Answer with one JSON object mapping each statement id to a property id "
     'from its list, or "none": {"s1": "P20", "s2": "none"}.')
-#: B: the properties a relation phrase is offered
+#: B: the properties a relation phrase is offered, of them named by it at most
 PROP_K = 10
+PROP_BY_NAME = 5
 
 _QID = re.compile(r"\bQ[1-9]\d*\b")
 _PID = re.compile(r"^P[1-9]\d*$")
@@ -320,14 +321,16 @@ def _statements_b(text: str, raw: list[dict], items: dict[str, dict], *, ask, fi
     r.calls.append({"step": "properties", "s": time.monotonic() - t0, "phrases": len(phrases)})
     shown = {}
     for n, st in enumerate(out, 1):
-        cands = found.get(st["relation"]) or []
+        cands = by_datatype(found.get(st["relation"]) or [], st)
         st["candidates"] = [c["pid"] for c in cands]
         if cands:
             names = {i: items[i]["surface"] for i in items}
             shown[f"s{n}"] = {"subject": names.get(st["subject"]), "relation": st["relation"],
                               ("object" if "object" in st else "value"): names.get(st.get("object"), st.get("value")),
                               "candidates": [{"pid": c["pid"], "label": c.get("label"),
-                                              "description": c.get("description")} for c in cands]}
+                                              "description": c.get("description"),
+                                              **({"takes": c["datatype"]} if c.get("datatype") else {})}
+                                             for c in cands]}
     if shown:
         chosen = link(text, shown, ask=ask, calls=r.calls, prompt=PICK, step="pick", heading="Statements")
         labels = {c["pid"]: c.get("label") for cs in found.values() for c in cs}
@@ -337,6 +340,32 @@ def _statements_b(text: str, raw: list[dict], items: dict[str, dict], *, ask, fi
                 st.update(property=pid, property_label=labels.get(pid), property_resolved=pid,
                           property_known_by="from the list", property_known=True)
     return out
+
+
+def by_datatype(cands: list[dict], st: dict) -> list[dict]:
+    """A statement's candidates in the order its object fits them (München,
+    2026-12-01: "died on" with a date should bring P570 up, "died in" with
+    a place P20): an item for an item property; a date for `time`, then a
+    number for `quantity`, then any literal for the string-like ones. A
+    stable reorder: nothing is removed, and a candidate whose datatype is
+    not known keeps its place among the ones that do not fit."""
+    from tools.measure import wikidata_constraints as wc
+
+    def fit(c: dict) -> int:
+        dt = str(c.get("datatype") or "")
+        if not dt:
+            return 0
+        if "object" in st:
+            return 2 if dt in wc.ITEM_TYPES else 0
+        if dt in wc.ITEM_TYPES:
+            return 0
+        text = str(st.get("value") or "")
+        if dt == "time":
+            return 3 if wc._DATE.search(text) else 0
+        if dt == "quantity":
+            return 2 if wc._NUMBER.search(text) else 0
+        return 1
+    return sorted(cands, key=lambda c: -fit(c))
 
 
 def verdict_of(st: dict, items: dict[str, dict], check) -> dict:
@@ -589,13 +618,18 @@ class PropertyVectors:
     book_id >= 1,000,000,000), an exact cosine, the best row of each
     property ranking it. Its label and description are its record's."""
 
-    def __init__(self, collection, checker, vectors, book_ids):
+    def __init__(self, collection, checker, vectors, book_ids, by_name=None):
         import numpy as np
         self._c, self._check = collection, checker
         v = np.asarray(vectors, dtype=np.float32)
         norms = np.linalg.norm(v, axis=1, keepdims=True)
         self._v = v / np.where(norms > 0, norms, 1.0)
         self._ids = np.asarray(book_ids, dtype=np.int64)
+        #: BY NAME among the properties (München, 2026-12-01: "died in" by dense
+        #: search found cause and manner of death and no P20; "died on" no P570):
+        #: phrase -> the properties one of whose labels or aliases IS a word
+        #: sequence of it — fts.search_names restricted to the properties' records
+        self._by_name = by_name
 
     @classmethod
     def load(cls, collection, checker):
@@ -614,7 +648,14 @@ class PropertyVectors:
             vecs += [np.asarray(x, dtype=np.float32) for x in t.column("vector").to_pylist()]
         if not vecs:
             raise SystemExit(f"{collection.name}: no property vectors (book_id >= {PROPERTY_BASE}): B cannot search")
-        return cls(collection, checker, np.stack(vecs), bids)
+        from app import fts
+        props = sorted({int(b) for b in bids})
+
+        def by_name(phrase: str) -> list[int]:
+            if not fts.names_capable(collection):
+                return []
+            return [int(h["book_id"]) for h in fts.search_names(collection, phrase, 2 * PROP_K, book_ids=props)]
+        return cls(collection, checker, np.stack(vecs), bids, by_name=by_name)
 
     def __call__(self, phrase: str) -> list[dict]:
         import numpy as np
@@ -629,23 +670,35 @@ class PropertyVectors:
         q = np.asarray(embeddings.embed_query(self._c, phrase, recipe=recipe, runs=seen), dtype=np.float32)
         run_check.check_query(self._c, recipe, seen)
         q /= (np.linalg.norm(q) or 1.0)
-        return self.rank(self._v @ q)
+        named = self._by_name(phrase) if self._by_name is not None else []
+        return self.rank(self._v @ q, named=named)
 
-    def rank(self, scores) -> list[dict]:
-        import numpy as np
+    def _entry(self, bid: int, via: str, score: float | None = None) -> dict:
         from app.plugins.wikidata import ids
+        pid = ids.entity_id_of(bid)
+        e = self._check.entity(pid)
+        return {"pid": pid, "label": _en(e, "labels"), "description": _en(e, "descriptions"),
+                "datatype": (e or {}).get("datatype"), "via": via,
+                **({"score": round(float(score), 4)} if score is not None else {})}
+
+    def rank(self, scores, named: list[int] | None = None) -> list[dict]:
+        """The properties NAMED by the phrase first (at most PROP_BY_NAME),
+        then the dense ranking, each property once at its best row, PROP_K
+        in all (the hybrid of `merge_candidates`, for properties)."""
+        import numpy as np
         out, seen = [], set()
+        for bid in (named or [])[:PROP_BY_NAME]:
+            if bid not in seen:
+                seen.add(bid)
+                out.append(self._entry(bid, "name"))
         for i in np.argsort(-scores, kind="stable"):
+            if len(out) >= PROP_K:
+                break
             bid = int(self._ids[i])
             if bid in seen:
                 continue
             seen.add(bid)
-            pid = ids.entity_id_of(bid)
-            e = self._check.entity(pid)
-            out.append({"pid": pid, "label": _en(e, "labels"), "description": _en(e, "descriptions"),
-                        "score": round(float(scores[i]), 4)})
-            if len(out) >= PROP_K:
-                break
+            out.append(self._entry(bid, "dense", scores[i]))
         return out
 
 
