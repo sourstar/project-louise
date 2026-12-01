@@ -101,6 +101,25 @@ EXTRACT = (
 LINK = (
     "For each item, choose the Wikidata entity it is, among ITS candidates only, from the passage's context. "
     'Answer with one JSON object mapping each item id to a QID from its list, or "none": {"e1": "Q42", "e2": "none"}.')
+#: B (operator, 2026-12-01, "A+B"): each relation in the model's own words,
+#: a property never written from memory — it is chosen from a candidate list
+#: as an item is (`PICK`)
+EXTRACT_B = (
+    "You read one passage of a book and write down, in Wikidata's form, the facts the passage itself states.\n"
+    "Answer with one JSON object and nothing else:\n"
+    '{"items": [{"id": "e1", "label": "<the name exactly as written in the passage>", '
+    '"type": "person|place|organization|work|event|concept|other", "description": "<a few words>"}],\n'
+    ' "statements": [{"subject": "e1", "relation": "<the relation in a short English phrase, e.g. \'died in\', '
+    '\'was born on\', \'was the author of\'>", "object": "e2"} or with "value": "<a literal: a date, a number, '
+    'a string>" in place of "object"]}\n'
+    "Only named things the passage mentions, only facts it states, no knowledge from outside it. "
+    "Empty lists when there are none.")
+PICK = (
+    "For each statement, choose the Wikidata property that states its relation, among ITS candidates only, "
+    "from the statement and the passage. Answer with one JSON object mapping each statement id to a property id "
+    'from its list, or "none": {"s1": "P20", "s2": "none"}.')
+#: B: the properties a relation phrase is offered
+PROP_K = 10
 
 _QID = re.compile(r"\bQ[1-9]\d*\b")
 _PID = re.compile(r"^P[1-9]\d*$")
@@ -177,10 +196,16 @@ def place(label: str, text: str) -> tuple[int, int] | None:
 
 def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
               search: Callable[[str], list[dict]],
-              prop_ok: Callable[[str, str | None], tuple[str | None, str]]) -> ChunkResult:
-    """Steps 1–5 on one chunk."""
+              prop_ok: Callable[[str, str | None], tuple[str | None, str]],
+              find_props: Callable[[str], list[dict]] | None = None,
+              check=None) -> ChunkResult:
+    """Steps 1–5 on one chunk. `find_props` (B): each statement's relation
+    phrase searched among the properties, one call picks among them.
+    `check` (A, tools/measure/wikidata_constraints.py): each statement's
+    verdict against its property's constraints."""
     r = ChunkResult()
-    first = ask([{"role": "system", "content": EXTRACT}, {"role": "user", "content": text}])
+    first = ask([{"role": "system", "content": EXTRACT_B if find_props is not None else EXTRACT},
+                 {"role": "user", "content": text}])
     r.calls.append({"step": "extract", "s": first.seconds, "prompt": first.prompt_tokens,
                     "generated": first.completion_tokens})
     got = parse_json(first.text)
@@ -223,22 +248,75 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
             if q in {c["qid"] for c in c_list}:
                 items[iid]["qid"] = q
     r.items = list(items.values())
-    for st in got.get("statements") or []:
-        if not isinstance(st, dict) or str(st.get("subject")) not in items:
-            continue
-        pid = str(st.get("property") or "")
-        obj = str(st.get("object")) if st.get("object") is not None else None
-        resolved, how = prop_ok(pid, st.get("property_label"))
-        r.statements.append({
-            "subject": str(st["subject"]), "property": pid, "property_label": st.get("property_label"),
-            "property_resolved": resolved, "property_known_by": how,
-            "property_known": how == "id and label",
-            **({"object": obj} if obj in items else {"value": st.get("value") if obj is None else obj})})
+    raw = [st for st in got.get("statements") or []
+           if isinstance(st, dict) and str(st.get("subject")) in items]
+    if find_props is not None:
+        r.statements = _statements_b(text, raw, items, ask=ask, find_props=find_props, r=r)
+    else:
+        for st in raw:
+            pid = str(st.get("property") or "")
+            obj = str(st.get("object")) if st.get("object") is not None else None
+            resolved, how = prop_ok(pid, st.get("property_label"))
+            r.statements.append({
+                "subject": str(st["subject"]), "property": pid, "property_label": st.get("property_label"),
+                "property_resolved": resolved, "property_known_by": how,
+                "property_known": how == "id and label",
+                **({"object": obj} if obj in items else {"value": st.get("value") if obj is None else obj})})
+    if check is not None:
+        for st in r.statements:
+            st["constraints"] = verdict_of(st, items, check)
     return r
 
 
+def _statements_b(text: str, raw: list[dict], items: dict[str, dict], *, ask, find_props, r: ChunkResult) -> list[dict]:
+    """B: each relation phrase searched among the properties (at once, as the
+    items are), then one call per LINK_ITEMS statements picks a property
+    from each one's list, or none; an answer outside the list is none."""
+    out: list[dict] = []
+    for st in raw:
+        obj = str(st.get("object")) if st.get("object") is not None else None
+        out.append({"subject": str(st["subject"]), "relation": str(st.get("relation") or "").strip(),
+                    "property": None, "property_label": None, "property_resolved": None,
+                    "property_known_by": "none", "property_known": False, "candidates": [],
+                    **({"object": obj} if obj in items else {"value": st.get("value") if obj is None else obj})})
+    t0 = time.monotonic()
+    phrases = sorted({st["relation"] for st in out if st["relation"]})
+    with concurrent.futures.ThreadPoolExecutor(max_workers=SEARCH_THREADS) as pool:
+        found = dict(zip(phrases, pool.map(lambda q: find_props(q)[:PROP_K], phrases)))
+    r.calls.append({"step": "properties", "s": time.monotonic() - t0, "phrases": len(phrases)})
+    shown = {}
+    for n, st in enumerate(out, 1):
+        cands = found.get(st["relation"]) or []
+        st["candidates"] = [c["pid"] for c in cands]
+        if cands:
+            names = {i: items[i]["surface"] for i in items}
+            shown[f"s{n}"] = {"subject": names.get(st["subject"]), "relation": st["relation"],
+                              ("object" if "object" in st else "value"): names.get(st.get("object"), st.get("value")),
+                              "candidates": [{"pid": c["pid"], "label": c.get("label"),
+                                              "description": c.get("description")} for c in cands]}
+    if shown:
+        chosen = link(text, shown, ask=ask, calls=r.calls, prompt=PICK, step="pick", heading="Statements")
+        labels = {c["pid"]: c.get("label") for cs in found.values() for c in cs}
+        for n, st in enumerate(out, 1):
+            pid = str(chosen.get(f"s{n}") or "")
+            if pid in st["candidates"]:
+                st.update(property=pid, property_label=labels.get(pid), property_resolved=pid,
+                          property_known_by="from the list", property_known=True)
+    return out
+
+
+def verdict_of(st: dict, items: dict[str, dict], check) -> dict:
+    """A: the statement's verdict against its property's constraints, with
+    its subject's and object's linked QIDs."""
+    obj = st.get("object")
+    v = check(st.get("property_resolved"), subject=(items.get(st["subject"]) or {}).get("qid"),
+              obj=(items.get(obj) or {}).get("qid") if obj is not None else None,
+              has_object=obj is not None, value=st.get("value"))
+    return {"verdict": v.word, "why": v.why}
+
+
 def link(text: str, shown: dict[str, dict], *, ask: Callable[[list[dict]], "Call"],
-         calls: list[dict]) -> dict:
+         calls: list[dict], prompt: str = LINK, step: str = "link", heading: str = "Items") -> dict:
     """The link step, LINK_ITEMS items a call; a group the server refuses
     with 400 (a prompt over the model's context) is halved and asked again.
     A single item still refused is not a matter of size: it raises, the run
@@ -250,16 +328,16 @@ def link(text: str, shown: dict[str, dict], *, ask: Callable[[list[dict]], "Call
         group = todo.pop(0)
         part = {iid: shown[iid] for iid in group}
         try:
-            got = ask([{"role": "system", "content": LINK},
-                       {"role": "user", "content": f"Passage:\n{text}\n\nItems:\n{json.dumps(part, ensure_ascii=False)}"}])
+            got = ask([{"role": "system", "content": prompt},
+                       {"role": "user", "content": f"Passage:\n{text}\n\n{heading}:\n{json.dumps(part, ensure_ascii=False)}"}])
         except ChatRefused as e:
             if e.status != 400 or len(group) == 1:
                 raise
             half = len(group) // 2
             todo[:0] = [group[:half], group[half:]]
-            calls.append({"step": "link", "refused": len(group), "why": e.body[:300]})
+            calls.append({"step": step, "refused": len(group), "why": e.body[:300]})
             continue
-        calls.append({"step": "link", "s": got.seconds, "prompt": got.prompt_tokens,
+        calls.append({"step": step, "s": got.seconds, "prompt": got.prompt_tokens,
                       "generated": got.completion_tokens, "items": len(group)})
         chosen.update(parse_json(got.text))
     return chosen
@@ -401,6 +479,102 @@ def resolve_property(pid: str, label: str | None, by_id: dict[str, str],
     return None, "unknown"
 
 
+WIKIDATA = "wikidata"
+
+
+def _checker(root: Path, name: str = WIKIDATA):
+    """A (tools/measure/wikidata_constraints.py) over the wikidata
+    collection's own records: an entity is its record's `extra`, read by
+    uid through the current snapshot (app/ask/figures.py `record_of`)."""
+    from app.ask import figures
+    from app.hold import collection as col
+    from app.plugins.wikidata import ids
+    from app.share import seeder
+    from tools.measure import wikidata_constraints as wc
+    tree = col.shard_dir_of(root, name)
+    snap = seeder.current_snapshot(tree)
+    if snap is None:
+        raise SystemExit(f"{name}: no current snapshot under {tree}: no constraints to read")
+    order = figures._order(col.read(root, name))
+
+    def record(eid: str) -> dict | None:
+        got = figures.record_of(tree, snap, f"{name}:{ids.native_id_of(eid)}", order)
+        return (got[0].get("extra") or None) if got else None
+    return wc.Checker(record)
+
+
+def _en(entity: dict | None, key: str) -> str | None:
+    v = ((entity or {}).get(key) or {}).get("en")
+    return v.get("value") if isinstance(v, dict) else None
+
+
+class PropertyVectors:
+    """B: wikidata's PROPERTIES searched by a relation phrase — the
+    collection's own query encoder against its properties' own vectors,
+    read once (München, 2026-12-01: 12,981 rows over 11,226 properties,
+    book_id >= 1,000,000,000), an exact cosine, the best row of each
+    property ranking it. Its label and description are its record's."""
+
+    def __init__(self, collection, checker, vectors, book_ids):
+        import numpy as np
+        self._c, self._check = collection, checker
+        v = np.asarray(vectors, dtype=np.float32)
+        norms = np.linalg.norm(v, axis=1, keepdims=True)
+        self._v = v / np.where(norms > 0, norms, 1.0)
+        self._ids = np.asarray(book_ids, dtype=np.int64)
+
+    @classmethod
+    def load(cls, collection, checker):
+        import numpy as np
+        from app import embeddings, vector_parts
+        from app.plugins.wikidata.ids import PROPERTY_BASE
+        parts = vector_parts.views(collection) if vector_parts.is_split(collection) else [collection]
+        vecs, bids = [], []
+        for part in parts:
+            db = embeddings._conn(part)
+            if embeddings.TABLE not in db.table_names():
+                continue
+            t = db.open_table(embeddings.TABLE).to_lance().to_table(
+                columns=["book_id", "vector"], filter=f"book_id >= {int(PROPERTY_BASE)}")
+            bids += t.column("book_id").to_pylist()
+            vecs += [np.asarray(x, dtype=np.float32) for x in t.column("vector").to_pylist()]
+        if not vecs:
+            raise SystemExit(f"{collection.name}: no property vectors (book_id >= {PROPERTY_BASE}): B cannot search")
+        return cls(collection, checker, np.stack(vecs), bids)
+
+    def __call__(self, phrase: str) -> list[dict]:
+        import numpy as np
+        from app import collections as collections_mod, copy_state, embeddings, run_check
+        from app.plugins.wikidata import ids
+        why = copy_state.vector_leg_withheld(self._c)
+        if why is not None:
+            from app import retrieval
+            raise retrieval.CandidatesUnavailable(f"{self._c.name}: the vector leg is withheld: {why}")
+        recipe = collections_mod.recipe_for(self._c)
+        seen: set = set()
+        q = np.asarray(embeddings.embed_query(self._c, phrase, recipe=recipe, runs=seen), dtype=np.float32)
+        run_check.check_query(self._c, recipe, seen)
+        q /= (np.linalg.norm(q) or 1.0)
+        return self.rank(self._v @ q)
+
+    def rank(self, scores) -> list[dict]:
+        import numpy as np
+        from app.plugins.wikidata import ids
+        out, seen = [], set()
+        for i in np.argsort(-scores, kind="stable"):
+            bid = int(self._ids[i])
+            if bid in seen:
+                continue
+            seen.add(bid)
+            pid = ids.entity_id_of(bid)
+            e = self._check.entity(pid)
+            out.append({"pid": pid, "label": _en(e, "labels"), "description": _en(e, "descriptions"),
+                        "score": round(float(scores[i]), 4)})
+            if len(out) >= PROP_K:
+                break
+        return out
+
+
 def _prop_ok() -> Callable[[str, str | None], tuple[str | None, str]]:
     from app import refs
     by_id, by_label = properties(refs.get_store().con)
@@ -448,7 +622,10 @@ def books(root: Path, name: str) -> dict[str, list[dict]]:
 
 
 def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: int | None = None,
-        say=print) -> dict:
+        method: str = "a", only: Iterable[str] | None = None, say=print) -> dict:
+    """`method`: "a", the property written by the model and checked (A);
+    "b", the property picked from a candidate list, then checked (A+B).
+    `only`: these book uids alone, among the picked ones."""
     from app.embeddings import chunk_text_hash
     from app.hold import annotations
     from app.hold import collection as col
@@ -458,8 +635,19 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
     say(f"node: {start}")
     codex = col.read(root, name)
     chosen = books(root, name)
+    if only:
+        keep = set(only)
+        chosen = {lang: [b for b in v if b["uid"] in keep] for lang, v in chosen.items()}
+        chosen = {lang: v for lang, v in chosen.items() if v}
+        if not chosen:
+            raise SystemExit(f"none of {sorted(keep)} is among the picked books")
     search, prop_ok = _search(), _prop_ok()
     probe(search)
+    from app import collections as collections_mod
+    checker = _checker(root)
+    find_props = (PropertyVectors.load(collections_mod.by_name(WIKIDATA), checker) if method == "b" else None)
+    if find_props is not None and not find_props("place of birth"):
+        raise SystemExit("the property search found nothing for 'place of birth': B cannot run")
     loads: list[dict] = []
     current = None
     for lang, b in round_robin(chosen, langs):
@@ -475,13 +663,14 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
         t0, chunks = time.monotonic(), []
         cut = list(annotations.chunks_of(codex, record).items())
         for cid, text in (cut[i] for i in spread(len(cut), cap)):
-            r = one_chunk(text, ask=ask, search=search, prop_ok=prop_ok)
+            r = one_chunk(text, ask=ask, search=search, prop_ok=prop_ok, find_props=find_props,
+                          check=checker.check)
             chunks.append({"chunk_id": cid, "text_hash": chunk_text_hash(text).hex(), "chars": len(text),
                            "items": r.items, "statements": r.statements, "dropped_items": r.dropped_items,
                            "calls": r.calls, "search_s": round(r.search_s, 3), "error": r.error})
         book = {"uid": record["uid"], "title": record.get("title"), "lang": lang, "model": model,
                 "seconds": round(time.monotonic() - t0, 1), "chunks_total": len(cut), "cap": cap,
-                "chunks": chunks}
+                "method": method, "chunks": chunks}
         dest.parent.mkdir(parents=True, exist_ok=True)
         tmp = dest.with_suffix(".json.part")
         tmp.write_text(json.dumps(book, ensure_ascii=False), encoding="utf-8")
@@ -493,6 +682,100 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
     return summary
 
 
+# ---- A on saved books, and the comparison -------------------------------------
+
+CONSTRAINTS_FILE = "constraints.json"
+
+
+def _book_paths(out: Path) -> list[Path]:
+    return sorted(p for p in out.glob("*/*.json") if not p.name.endswith(".part"))
+
+
+def rescore(out: Path, checker) -> dict:
+    """A on the books written (no model call): each statement's verdict,
+    written to `<out>/constraints.json` beside them (the books stay as they
+    were), {book: [verdict per statement, in order]}."""
+    from tools.measure import wikidata_constraints as wc
+    got: dict[str, list[dict]] = {}
+
+    def one(path: Path) -> tuple[str, list[dict]]:
+        b = json.loads(path.read_text(encoding="utf-8"))
+        verdicts = []
+        for ch in b["chunks"]:
+            items = {i["id"]: i for i in ch["items"]}
+            verdicts += [verdict_of(st, items, checker.check) for st in ch["statements"]]
+        return str(path.relative_to(out)), verdicts
+    with concurrent.futures.ThreadPoolExecutor(max_workers=SEARCH_THREADS) as pool:
+        for rel, verdicts in pool.map(one, _book_paths(out)):
+            got[rel] = verdicts
+    doc = {"rule_version": wc.RULE_VERSION, "books": got}
+    (out / CONSTRAINTS_FILE).write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    return doc
+
+
+def _verdicts(out: Path, rel: str, b: dict) -> list[dict | None]:
+    """A book's statements' verdicts: their own (written by the run), else
+    the rescore's, else None each."""
+    own = [st.get("constraints") for ch in b["chunks"] for st in ch["statements"]]
+    if any(v is not None for v in own):
+        return own
+    f = out / CONSTRAINTS_FILE
+    if f.is_file():
+        got = json.loads(f.read_text(encoding="utf-8")).get("books", {}).get(rel)
+        if got is not None:
+            return got
+    return own
+
+
+def book_row(out: Path, path: Path) -> dict:
+    """One book's counts: statements, kept by A, dropped by A (by kind),
+    unchecked, "none" by B, and its seconds a chunk with what B added."""
+    from tools.measure import wikidata_constraints as wc
+    b = json.loads(path.read_text(encoding="utf-8"))
+    rel = str(path.relative_to(out))
+    sts = [st for ch in b["chunks"] for st in ch["statements"]]
+    vs = _verdicts(out, rel, b)
+    dropped = [v for v in vs if v and v["verdict"] == "dropped"]
+    kinds: dict[str, int] = {}
+    for v in dropped:
+        for why in v["why"][:1]:
+            kinds[wc.kind_of_reason(why)] = kinds.get(wc.kind_of_reason(why), 0) + 1
+    per_chunk = [sum(c.get("s", 0.0) for c in ch["calls"]) + ch["search_s"] for ch in b["chunks"]]
+    added = [sum(c.get("s", 0.0) for c in ch["calls"] if c.get("step") in ("properties", "pick"))
+             for ch in b["chunks"]]
+    return {"book": rel, "lang": b["lang"], "uid": b["uid"], "title": b.get("title"),
+            "method": b.get("method", "a"), "chunks": len(b["chunks"]), "statements": len(sts),
+            "checked": sum(1 for v in vs if v), "kept": sum(1 for v in vs if v and v["verdict"] == "ok"),
+            "dropped": len(dropped), "dropped_by": kinds,
+            "unchecked": sum(1 for v in vs if v and v["verdict"] == "unchecked"),
+            "none_by_b": sum(1 for st in sts if st.get("property_known_by") == "none"),
+            "s_chunk": statistics.median(per_chunk) if per_chunk else 0.0,
+            "b_s_chunk": statistics.mean(added) if added else 0.0}
+
+
+def compare(before: Path, after: Path) -> str:
+    """The Markdown comparison of two runs over the same books and chunks:
+    per book, statements before and after, dropped by A, none by B, and the
+    seconds added a chunk. Written to `<after>/compare.md`."""
+    rows_b = {r["book"]: r for r in (book_row(before, p) for p in _book_paths(before))}
+    lines = [f"# gutenberg-data pilot: {before.name} against {after.name}", "",
+             "| book | lang | chunks | statements before | kept by A before | statements after | kept by A after "
+             "| dropped by A after (kinds) | unchecked after | none by B | s/chunk before | s/chunk after | B s/chunk |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    for path in _book_paths(after):
+        a = book_row(after, path)
+        b = rows_b.get(a["book"])
+        if b is None:
+            continue
+        kinds = ", ".join(f"{k} {n}" for k, n in sorted(a["dropped_by"].items())) or "—"
+        lines.append(f"| {a['title'] or a['uid']} | {a['lang']} | {a['chunks']} | {b['statements']} | {b['kept']} | "
+                     f"{a['statements']} | {a['kept']} | {a['dropped']} ({kinds}) | {a['unchecked']} | "
+                     f"{a['none_by_b']} | {b['s_chunk']:.1f} | {a['s_chunk']:.1f} | {a['b_s_chunk']:.1f} |")
+    text = "\n".join(lines) + "\n"
+    (after / "compare.md").write_text(text, encoding="utf-8")
+    return text
+
+
 # ---- the report ---------------------------------------------------------------
 
 def _q(values: list[float], p: float) -> float:
@@ -500,6 +783,12 @@ def _q(values: list[float], p: float) -> float:
         return 0.0
     v = sorted(values)
     return v[min(len(v) - 1, round(p * (len(v) - 1)))]
+
+
+def _share(rs: list[dict], key: str) -> str:
+    """A's count over the statements it checked, or "—" where none was."""
+    checked = sum(r["checked_a"] for r in rs)
+    return f"{sum(r[key] for r in rs) / checked:.0%}" if checked else "—"
 
 
 def report(out: Path) -> str:
@@ -513,7 +802,12 @@ def report(out: Path) -> str:
         gen_s = sum(c["s"] for ch in b["chunks"] for c in ch["calls"])
         items = [i for ch in b["chunks"] for i in ch["items"]]
         sts = [s for ch in b["chunks"] for s in ch["statements"]]
+        vs = _verdicts(out, str(path.relative_to(out)), b)
+        verdict_at = {id(st): v for st, v in zip(sts, vs)}
         rows.append({"lang": b["lang"], "model": b["model"], "uid": b["uid"], "chunks": len(b["chunks"]),
+                     "kept_a": sum(1 for v in vs if v and v["verdict"] == "ok"),
+                     "dropped_a": sum(1 for v in vs if v and v["verdict"] == "dropped"),
+                     "checked_a": sum(1 for v in vs if v),
                      "chunks_total": b.get("chunks_total", len(b["chunks"])),
                      "items": len(items), "linked": sum(1 for i in items if i["qid"]),
                      "statements": len(sts), "known_pid": sum(1 for s in sts if s["property_known"]),
@@ -524,8 +818,10 @@ def report(out: Path) -> str:
             for s in ch["statements"][:2]:
                 obj = names.get(s.get("object"), (s.get("value"), None))
                 subj = names[s["subject"]]
+                v = verdict_at.get(id(s))
+                mark = (f" [dropped by A: {v['why'][0]}]" if v and v["verdict"] == "dropped" and v["why"] else "")
                 examples.append(f"- {b['lang']} {b['uid']}: {subj[0]} ({subj[1] or '—'}) — "
-                                f"{s.get('property_label')} ({s['property']}) — {obj[0]} ({obj[1] or '—'})")
+                                f"{s.get('property_label')} ({s['property']}) — {obj[0]} ({obj[1] or '—'}){mark}")
             if len([e for e in examples if f" {b['uid']}:" in e]) >= 6:
                 break
     read, total = sum(r["chunks"] for r in rows), sum(r["chunks_total"] for r in rows)
@@ -533,8 +829,8 @@ def report(out: Path) -> str:
              f"Chunks read: {read:,} of the books' {total:,}"
              + (" (each book read in part, its chunks spread evenly from first to last)" if read < total else "")
              + ".", "",
-             "| lang | model | books | chunks | items | linked | statements | property id and label | property by label | s/chunk median | p90 | gen tok/s |",
-             "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+             "| lang | model | books | chunks | items | linked | statements | property id and label | property by label | kept by A | dropped by A | s/chunk median | p90 | gen tok/s |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for lang in LANGS:
         rs = [r for r in rows if r["lang"] == lang]
         if not rs:
@@ -545,9 +841,10 @@ def report(out: Path) -> str:
                      f"{sum(r['linked'] for r in rs) / items:.0%} | {sts} | "
                      f"{(sum(r['known_pid'] for r in rs) / sts) if sts else 0:.0%} | "
                      f"{(sum(r['by_label'] for r in rs) / sts) if sts else 0:.0%} | "
+                     f"{_share(rs, 'kept_a')} | {_share(rs, 'dropped_a')} | "
                      f"{statistics.median(pc) if pc else 0:.1f} | {_q(pc, 0.9):.1f} | "
                      f"{statistics.mean(r['tok_s'] for r in rs):.0f} |" if items else
-                     f"| {lang} | {rs[0]['model']} | {len(rs)} | {sum(r['chunks'] for r in rs)} | 0 | — | {sts} | — | — | — | — | — |")
+                     f"| {lang} | {rs[0]['model']} | {len(rs)} | {sum(r['chunks'] for r in rs)} | 0 | — | {sts} | — | — | — | — | — | — | — |")
     lines += ["", "## Examples", "", *examples]
     text = "\n".join(lines) + "\n"
     (out / "report.md").write_text(text, encoding="utf-8")
@@ -565,13 +862,29 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--max-chunks", type=int, default=None, metavar="N",
                    help="read N chunks of each book, spread evenly from first to last (default: the whole book)")
     p.add_argument("--report", action="store_true", help="write report.md from the books written, and stop")
+    p.add_argument("--method", choices=("a", "b"), default="a",
+                   help="a: the property written by the model, checked (A); b: picked from a candidate list "
+                        "of wikidata's properties, then checked (A+B)")
+    p.add_argument("--books", default=None, help="these book uids alone (comma-separated), among the picked ones")
+    p.add_argument("--rescore", type=Path, default=None, metavar="RUN",
+                   help="A on RUN's saved books (no model call): RUN/constraints.json, and stop")
+    p.add_argument("--compare", type=Path, default=None, metavar="BEFORE",
+                   help="compare --out's books with BEFORE's, the same books and chunks: OUT/compare.md, and stop")
     a = p.parse_args(argv)
+    from app.louise import _default_root
+    root = a.root or _default_root()
+    if a.rescore is not None:
+        doc = rescore(a.rescore, _checker(root))
+        print(f"{len(doc['books'])} book(s) rescored: {a.rescore / CONSTRAINTS_FILE}")
+        return 0
+    if a.compare is not None:
+        print(compare(a.compare, a.out))
+        return 0
     if a.report:
         print(report(a.out))
         return 0
-    from app.louise import _default_root
-    run(a.root or _default_root(), a.collection, a.out, langs=[x for x in a.langs.split(",") if x],
-        cap=a.max_chunks)
+    run(root, a.collection, a.out, langs=[x for x in a.langs.split(",") if x], cap=a.max_chunks,
+        method=a.method, only=[x for x in (a.books or "").split(",") if x] or None)
     print(report(a.out))
     return 0
 

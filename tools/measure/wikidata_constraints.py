@@ -1,0 +1,210 @@
+"""A STATEMENT CHECKED AGAINST ITS PROPERTY'S OWN CONSTRAINTS, from our own
+wikidata collection (München, 2026-12-01, the operator's "A"): the
+gutenberg-data pilot's Italian book linked rightly and stated wrongly —
+P570 "date of death" → Milano (an item where a date is due), P106
+"occupation" → "80 years old", P1344 "participant in" → a town, P577
+"publication date" on people. A statement that fails is DROPPED and counted
+with its reason, never repaired; one that cannot be checked is counted as
+unchecked, never dropped.
+
+What is read, and only that: the property's own record in the wikidata
+collection — its `datatype`, and its property-constraint claims (P2302)
+with their qualifiers (P2308 class, P2309 relation, P2303 exceptions) —
+and, for a type constraint, the linked items' P31/P279 claims, walked up.
+Every wikidata record keeps the dump's entity whole in `extra`
+(app/plugins/wikidata/source.py `parse`), so nothing outside the
+collection is asked (CLAUDE.md, the fundamental rule).
+
+THE CHECKS, Wikidata's own meaning of each:
+  * DATATYPE: an item property takes an item; a `time` property a date (a
+    year of 3-4 digits, or a century or year word); a `quantity` a number;
+    a string-like one (string, external-id, monolingualtext, url, ...) a
+    literal, never an item;
+  * VALUE TYPE (Q21510865) and SUBJECT TYPE (Q21503250): the linked value,
+    or the subject, reaches one of the constraint's classes (P2308) by its
+    relation (P2309: instance of — P31 then P279*; subclass of — P279*,
+    itself included; instance or subclass of — either), unless it is one
+    of the constraint's exceptions (P2303). The walk is bounded
+    (`MAX_CLASSES`): one cut short, or through a class this node does not
+    hold, is unchecked, never a failure.
+
+THE STANDARD, written down: Wikibase's own WikibaseQualityConstraints
+extension (the `wbcheckconstraints` API) runs these and the rest of the
+constraint types against live Wikidata — an outside source, which a
+collection's derived work may not read; this reads the same claims from
+the dump we hold. Its other constraint types (single value, one-of,
+allowed qualifiers, …) are not checked here.
+"""
+from __future__ import annotations
+
+import re
+from collections import deque
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+
+#: this check's version, in the pilot's constraints file
+RULE_VERSION = 1
+
+CONSTRAINT, CLASS, RELATION, EXCEPTIONS = "P2302", "P2308", "P2309", "P2303"
+INSTANCE_OF, SUBCLASS_OF = "P31", "P279"
+VALUE_TYPE, SUBJECT_TYPE = "Q21510865", "Q21503250"
+REL_INSTANCE, REL_SUBCLASS, REL_EITHER = "Q21503252", "Q21514624", "Q30208840"
+#: the classes one type check walks at most
+MAX_CLASSES = 3000
+
+ITEM_TYPES = frozenset({"wikibase-item", "wikibase-property", "wikibase-lexeme", "wikibase-form",
+                        "wikibase-sense"})
+LITERAL_TYPES = frozenset({"string", "external-id", "monolingualtext", "url", "commonsMedia", "math",
+                           "musical-notation", "tabular-data", "geo-shape", "globe-coordinate"})
+_DATE = re.compile(r"\d{3,4}|century|centuries|secolo|siècle|siglo|século|jahrhundert|eeuw|århundrade|"
+                   r"vuosisata|század|segle|αιώνας|saeculum|jarcento|世紀|世纪|年", re.I)
+_NUMBER = re.compile(r"\d|[〇零一二三四五六七八九十百千万萬億亿]")
+
+
+@dataclass
+class Verdict:
+    """True: every check passed; False: one failed (DROPPED); None: what could
+    not be checked (unchecked). `why`: each failure, or each unchecked part."""
+    ok: bool | None
+    why: list[str] = field(default_factory=list)
+
+    @property
+    def word(self) -> str:
+        return {True: "ok", False: "dropped", None: "unchecked"}[self.ok]
+
+
+def _best(statements: Iterable[dict]) -> list[dict]:
+    """The statements but the deprecated ones."""
+    return [s for s in statements or () if isinstance(s, dict) and s.get("rank") != "deprecated"]
+
+
+def _item(snak: dict | None) -> str | None:
+    v = ((snak or {}).get("datavalue") or {}).get("value")
+    return v.get("id") if isinstance(v, dict) and isinstance(v.get("id"), str) else None
+
+
+def _values(entity: dict, pid: str) -> list[str]:
+    return [q for s in _best((entity.get("claims") or {}).get(pid)) if (q := _item(s.get("mainsnak")))]
+
+
+def _qualifier_items(statement: dict, pid: str) -> list[str]:
+    return [q for snak in (statement.get("qualifiers") or {}).get(pid) or () if (q := _item(snak))]
+
+
+@dataclass(frozen=True)
+class TypeConstraint:
+    kind: str                       # VALUE_TYPE | SUBJECT_TYPE
+    classes: frozenset[str]
+    relation: str
+    exceptions: frozenset[str]
+
+
+class Checker:
+    """The checks above over `record(entity_id) -> the entity (a record's
+    extra) or None`, each entity read once."""
+
+    def __init__(self, record: Callable[[str], dict | None], max_classes: int = MAX_CLASSES):
+        self._record = record
+        self._max = max_classes
+        self._cache: dict[str, dict | None] = {}
+
+    def entity(self, eid: str) -> dict | None:
+        if eid not in self._cache:
+            try:
+                self._cache[eid] = self._record(eid)
+            except Exception:   # noqa: BLE001 — a record not to be read is not held
+                self._cache[eid] = None
+        return self._cache[eid]
+
+    def type_constraints(self, prop: dict) -> list[TypeConstraint]:
+        out = []
+        for st in _best((prop.get("claims") or {}).get(CONSTRAINT)):
+            kind = _item(st.get("mainsnak"))
+            if kind not in (VALUE_TYPE, SUBJECT_TYPE):
+                continue
+            classes = frozenset(_qualifier_items(st, CLASS))
+            if not classes:
+                continue
+            rel = next(iter(_qualifier_items(st, RELATION)), REL_INSTANCE)
+            out.append(TypeConstraint(kind, classes, rel, frozenset(_qualifier_items(st, EXCEPTIONS))))
+        return out
+
+    def reaches(self, qid: str, classes: frozenset[str], relation: str) -> bool | None:
+        """`qid` reaches one of `classes` by `relation`: True, False (the walk
+        exhausted), or None (cut short, or through an entity not held)."""
+        me = self.entity(qid)
+        if me is None:
+            return None
+        start: list[str] = []
+        if relation in (REL_INSTANCE, REL_EITHER):
+            start += _values(me, INSTANCE_OF)
+        if relation in (REL_SUBCLASS, REL_EITHER):
+            start += [qid, *_values(me, SUBCLASS_OF)]
+        seen, queue, complete = set(), deque(start), True
+        while queue:
+            c = queue.popleft()
+            if c in seen:
+                continue
+            if c in classes:
+                return True
+            seen.add(c)
+            if len(seen) > self._max:
+                return None
+            e = self.entity(c)
+            if e is None:
+                complete = False
+                continue
+            queue.extend(p for p in _values(e, SUBCLASS_OF) if p not in seen)
+        return False if complete else None
+
+    def check(self, pid: str | None, *, subject: str | None, obj: str | None,
+              has_object: bool, value: object = None) -> Verdict:
+        """One statement: its property, its subject's and its object's QIDs
+        (None: not linked), whether it named an item, and its literal."""
+        if not pid:
+            return Verdict(None, ["the property is not known"])
+        prop = self.entity(pid)
+        if prop is None:
+            return Verdict(None, [f"{pid}'s record is not held"])
+        dt = str(prop.get("datatype") or "")
+        text = "" if value is None else str(value)
+        if dt in ITEM_TYPES and not has_object:
+            return Verdict(False, [f"datatype: {pid} takes an item ({dt}), a literal {text[:60]!r} was given"])
+        if dt not in ITEM_TYPES and has_object:
+            return Verdict(False, [f"datatype: {pid} takes a {dt or 'literal'}, an item was given"])
+        if dt == "time" and not _DATE.search(text):
+            return Verdict(False, [f"datatype: {pid} takes a date, {text[:60]!r} reads as none"])
+        if dt == "quantity" and not _NUMBER.search(text):
+            return Verdict(False, [f"datatype: {pid} takes a quantity, {text[:60]!r} holds no number"])
+        failed, unchecked = [], []
+        for c in self.type_constraints(prop):
+            if c.kind == SUBJECT_TYPE:
+                who, what = subject, "subject"
+            else:
+                if not has_object:
+                    continue
+                who, what = obj, "value"
+            if who is None:
+                unchecked.append(f"{what} type: the {what} is not linked")
+                continue
+            if who in c.exceptions:
+                continue
+            got = self.reaches(who, c.classes, c.relation)
+            if got is False:
+                failed.append(f"{what} type: {who} is not {_rel_word(c.relation)} "
+                              f"{', '.join(sorted(c.classes))} ({pid}'s constraint)")
+            elif got is None:
+                unchecked.append(f"{what} type: {who}'s classes not all held, or the walk cut short")
+        if failed:
+            return Verdict(False, failed)
+        return Verdict(None, unchecked) if unchecked else Verdict(True)
+
+
+def _rel_word(rel: str) -> str:
+    return {REL_INSTANCE: "an instance of", REL_SUBCLASS: "a subclass of",
+            REL_EITHER: "an instance or subclass of"}.get(rel, "an instance of")
+
+
+def kind_of_reason(why: str) -> str:
+    """A reason's kind, for counting: "datatype", "subject type", "value type"."""
+    return why.split(":", 1)[0]
