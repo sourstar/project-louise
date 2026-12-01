@@ -186,8 +186,8 @@ pre.cli{background:var(--ink);border:1px solid var(--line);border-radius:3px;pad
 .gpu-bar .others,.swatch.others{background:var(--amber)}
 .gpu-bar .unattributed,.swatch.unattributed{background:var(--muted)}
 /* the second bar: the card's paging in system RAM (operator, 2026-12-01) */
-.gpu-bar .paged{background:var(--amber)}
-.gpu-bar .ram{background:var(--muted);opacity:.5}
+.gpu-bar .paged,.swatch.paged{background:var(--amber)}
+.gpu-bar .ram,.swatch.ram{background:var(--muted);opacity:.5}
 .swatch{display:inline-block;width:10px;height:10px;border-radius:2px;margin:0 4px 0 12px;
   vertical-align:baseline}
 .swatch.free{background:var(--panel2);border:1px solid var(--line)}

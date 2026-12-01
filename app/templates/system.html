@@ -3,29 +3,6 @@
 {% block content %}
 <h1>System</h1>
 
-{# AN OVERVIEW FIRST (operator, 2026-11-11: "collapse all what it makes sense
-   to be collapsed, please, it is an endless list without overview"): each
-   panel says its state in its heading line, the rest one click away; a panel
-   that needs an action opens by itself #}
-<div class="panel">
-  <h2>GPU and CPU</h2>
-  <div id="gpu" hx-get="/admin/system/gpu" hx-trigger="load, every 5s" hx-swap="innerHTML"></div>
-</div>
-<script>
-  // the cards' drawers stay as the reader left them across the 5 s refresh
-  (function () {
-    var open = {};
-    document.body.addEventListener('htmx:beforeSwap', function (e) {
-      if (!e.detail.target || e.detail.target.id !== 'gpu') return;
-      e.detail.target.querySelectorAll('details[data-keep-open]').forEach(function (d) { open[d.id] = d.open; });
-    });
-    document.body.addEventListener('htmx:afterSwap', function (e) {
-      if (!e.detail.target || e.detail.target.id !== 'gpu') return;
-      e.detail.target.querySelectorAll('details[data-keep-open]').forEach(function (d) { if (open[d.id]) d.open = true; });
-    });
-  })();
-</script>
-
 {# THE NODE'S MODE OF USE (operator, 2026-11-25: "embed mode, intended for
    heavy embedding ... in which the smaller chat model is used"; "chat mode in
    which the 35B model is used"; "In system tab shall be selectable for chat
@@ -33,8 +10,11 @@
    a network budged shall be settable"): the two buttons switch (as `louise
    node mode` and POST /api/mode do), the form writes platform.toml's [modes]
    (app/node_mode.py) #}
-<div class="panel"><details class="sect" id="sys-mode"{% if mode_error or mode_saved %} open{% endif %}>
-  <summary><h2>Mode</h2> <span class="note">the node is in <b>{{ node_mode_labels[node_modes.mode] }}</b></span></summary>
+{# ON TOP, THE SELECTION IN SIGHT, THE PER-MODE SETTINGS COLLAPSED (operator,
+   2026-12-01: "Move mode card on top, the mode selection is not collapsed,
+   the per mode settings are") #}
+<div class="panel" id="sys-mode">
+  <div><h2 style="display:inline">Mode</h2> <span class="note">the node is in <b>{{ node_mode_labels[node_modes.mode] }}</b></span></div>
   {% if mode_error %}<div class="note"><span class="badge err">not saved</span> {{ mode_error }}</div>{% endif %}
   {% if mode_saved %}<div class="note"><span class="badge">saved</span> the worker takes it at its next round</div>{% endif %}
   {% if node_modes.one_model %}<div class="note"><span class="badge">one chat model</span> every mode answers with <b>{{ node_modes.one_model }}</b>, so a switch changes no model: name the large one and the small one under Models, below.</div>{% endif %}
@@ -45,6 +25,7 @@
             title="{{ r.says }}{{ ' — the node is in this mode' if node_modes.mode==r.mode }}">{{ r.label }}</button>
     {% endfor %}
   </form>
+  <details class="more" id="sys-mode-settings"{% if mode_error or mode_saved %} open{% endif %}><summary>per-mode settings</summary>
   <form method="post" action="/admin/system/modes">
   <table><tr><th>mode</th><th>chat model</th><th>switches the run mode to</th><th>network</th><th>embedding</th><th>network budget, down</th><th>network budget, up</th></tr>
     {% for r in node_modes.rows %}
@@ -73,7 +54,31 @@
   </table>
   <button type="submit">save</button> <span class="note">a budget is a rate as [budget]'s: <code>50MB</code>, <code>400Mbit</code>; empty, [budget]'s own. Embedding is embed mode's: who embeds the backlog of the collections set to all local or all p2p — each as it is set, every part here, or the parts the network gives this node (a collection that is not shared stays all local; off and on-demand are not touched). Written into platform.toml [modes]; the two chat models are set under Models, below. A cron job switches with <code>POST /api/mode {"mode": "embed"}</code> or <code>louise node mode chat</code>.</span>
   </form>
-</details></div>
+  </details>
+</div>
+
+{# AN OVERVIEW FIRST (operator, 2026-11-11: "collapse all what it makes sense
+   to be collapsed, please, it is an endless list without overview"): each
+   panel says its state in its heading line, the rest one click away; a panel
+   that needs an action opens by itself #}
+<div class="panel">
+  <h2>GPU and CPU</h2>
+  <div id="gpu" hx-get="/admin/system/gpu" hx-trigger="load, every 5s" hx-swap="innerHTML"></div>
+</div>
+<script>
+  // the cards' drawers stay as the reader left them across the 5 s refresh
+  (function () {
+    var open = {};
+    document.body.addEventListener('htmx:beforeSwap', function (e) {
+      if (!e.detail.target || e.detail.target.id !== 'gpu') return;
+      e.detail.target.querySelectorAll('details[data-keep-open]').forEach(function (d) { open[d.id] = d.open; });
+    });
+    document.body.addEventListener('htmx:afterSwap', function (e) {
+      if (!e.detail.target || e.detail.target.id !== 'gpu') return;
+      e.detail.target.querySelectorAll('details[data-keep-open]').forEach(function (d) { if (open[d.id]) d.open = true; });
+    });
+  })();
+</script>
 
 {# THE NODE'S OWN MODELS (operator, 2026-11-15: "In system I don't see any
    settings for chat, vad, stt, tts and translator, add them"; "I want them to
