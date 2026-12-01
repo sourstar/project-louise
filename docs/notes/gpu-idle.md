@@ -73,3 +73,6 @@ second read "out of C6", and the counters reopened.
 
 To check on the node: whether gt1 counts C6 at all (`perf stat` of `gt-c6-residency` with `gt=0` and `gt=1`, the probe
 stopped, card empty).
+
+**Live, and it holds (München, 2026-12-01; #1111, 1ba2f96 since 14:32Z).** An idle card with 9 models loaded read
+RC6 97 %, 8 W and 0 MHz over 20 s. The operator accepted that as the idle test.

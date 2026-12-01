@@ -38,6 +38,7 @@ measured (published figures disagree).
   `gt-c6-residency`, which takes no forcewake. CONFIRMED on the node (06:52–06:55Z): RC6 0 % and 92 W with the
   probe up, 100 % and 7 W with it stopped. Live 08:56Z (28fcdcb), it FLAPPED: the second after each close was
   judged a wake (RC6 1 %, 59 W). Second cut: that second is a baseline, a GT wakes the counters only once seen asleep.
+  The second cut LIVE since 14:32Z (1ba2f96): idle with 9 models loaded, RC6 97 %, 8 W, 0 MHz; the operator's idle test.
 - **LIVE: engine `ab5574b6d386` (`engine-host.series`: engine-memory + 0038) WITH LOCALAI 0039, NOTHING PAGES PAST THE
   HOST'S FLOOR** (paging-bounded.md, "The live engine"; the operator: "Do it", after the global OOM of 2026-11-30 22:04Z).
   - The three card checks passed (23:54–23:57Z): a paging load at a floor of 8 GiB went ahead; at 60 GiB it was refused 503

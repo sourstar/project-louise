@@ -360,7 +360,8 @@ def test_the_probes_sample_says_the_gt_sleeps():
 
 
 @pytest.mark.parametrize("said", ["event_gt_forcewake", "14\nperf_event fds", "| B, gpu-probe stopped | 100 % | 7 W |",
-                                  "85 W are saved at idle", "Live, and it flapped", "The second after the close is a baseline only"])
+                                  "85 W are saved at idle", "Live, and it flapped", "The second after the close is a baseline only",
+                                  "RC6 97 %, 8 W and 0 MHz"])
 def test_the_note_says_the_cause_and_the_nodes_numbers(said):
     note = (Path(__file__).resolve().parents[1] / "docs" / "notes" / "gpu-idle.md").read_text(encoding="utf-8")
     assert said in note, said
