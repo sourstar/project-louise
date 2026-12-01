@@ -42,7 +42,7 @@ def test_one_chunk_gives_wikidata_shaped_facts():
         pilot.Call('<think>…</think>{"e1": "Q91", "e2": "Q12345"}', 1.0, 400, 20)])
     searched = []
 
-    def search(q):
+    def search(q, d=None):
         searched.append(q)
         return [{"qid": "Q91", "label": "Abraham Lincoln"}] if "Lincoln" in q else [{"qid": "Q1", "label": "x"}]
     by_id = {"P19": "place of birth", "P569": "date of birth"}
@@ -129,7 +129,7 @@ def test_a_chunk_stops_the_run_when_no_candidate_search_can_run():
     answer = pilot.Call(json.dumps({"items": [{"id": "e1", "label": "Abraham Lincoln", "type": "person"}],
                                     "statements": []}), 1.0, 10, 10)
 
-    def unavailable(q):
+    def unavailable(q, d=None):
         raise retrieval.CandidatesUnavailable("wikidata: the vector leg is withheld")
     with pytest.raises(retrieval.CandidatesUnavailable):
         pilot.one_chunk(TEXT, ask=lambda m: answer, search=unavailable, prop_ok=lambda p, label: "unknown")
@@ -189,7 +189,7 @@ def test_b_picks_each_property_from_its_list_and_a_checks_the_pick():
         pilot.Call('{"e1": "Q91", "e2": "Q12345"}', 1.0, 100, 10),
         pilot.Call('{"s1": "P19", "s2": "P31", "s3": "none"}', 1.0, 200, 10)])
 
-    def search(q):
+    def search(q, d=None):
         return [{"qid": "Q91"}] if "Lincoln" in q else [{"qid": "Q12345"}]
     found = {"was born in": [{"pid": "P19", "label": "place of birth"}, {"pid": "P20", "label": "place of death"}],
              "was born on": [{"pid": "P569", "label": "date of birth"}],
@@ -266,6 +266,63 @@ def test_a_rescores_saved_books_and_the_comparison_says_what_changed(tmp_path):
     text = pilot.compare(before, after)
     row = [line for line in text.splitlines() if line.startswith("| Storia di Milano 3")][0]
     cells = [c.strip() for c in row.strip("|").split("|")]
-    assert cells[3:10] == ["2", "1", "2", "1", "0 (—)", "1", "1"], cells
+    assert cells[3:14] == ["2/2", "2/2", "2", "1", "2", "1", "0 (—)", "1", "1", "0 (0)", "0"], cells
     assert cells[-1] == "1.5", "B's seconds a chunk: the property search and the pick"
     assert "dropped by A" in pilot.report(before)
+
+
+
+def test_the_candidates_are_named_first_then_both_dense_lists_in_turn():
+    """München's diagnosis (2026-12-01): "Bergamo — City" found the province
+    and no Q628; by name, Q628 is first."""
+    c = lambda q, via="x": {"qid": q, "via": via}  # noqa: E731
+    by_name = [c(f"Q{i}", "name") for i in range(1, 9)]
+    bare, described = [c("Q2"), c("Q20"), c("Q21")], [c("Q30"), c("Q20"), c("Q31")]
+    got = [x["qid"] for x in pilot.merge_candidates(by_name, bare, described, cap=12, by_name_first=6)]
+    assert got[:6] == ["Q1", "Q2", "Q3", "Q4", "Q5", "Q6"], "named first, at most six"
+    assert got[6:10] == ["Q30", "Q20", "Q21", "Q31"], "then the dense lists in turn, once each QID"
+    assert got[10:] == ["Q7", "Q8"], "then the rest named"
+    assert len(pilot.merge_candidates(by_name * 3, bare * 5, described, cap=12)) <= 12
+
+
+def test_a_compound_name_is_broken_into_parts_and_its_kind_may_be_implied():
+    """The operator's example: "Cappuccini di porta Vercellina", a monastery
+    (not named in the passage) of the Capuchins in porta Vercellina."""
+    text = "Andarono ai Cappuccini di porta Vercellina, poi tornarono."
+    answers = iter([
+        pilot.Call(json.dumps({"items": [
+            {"id": "e1", "label": "Cappuccini di porta Vercellina", "type": "organization"},
+            {"id": "e2", "label": "Cappuccini", "type": "organization"},
+            {"id": "e3", "label": "porta Vercellina", "type": "place"},
+            {"id": "e4", "label": "monastery", "type": "concept", "implied": True},
+            {"id": "e5", "label": "friary", "type": "concept", "implied": True},
+            {"id": "e6", "label": "Duomo di Milano", "type": "place"}],
+            "statements": [
+                {"subject": "e1", "property": "P31", "property_label": "instance of", "object": "e4"},
+                {"subject": "e1", "property": "P611", "property_label": "religious order", "object": "e2"},
+                {"subject": "e1", "property": "P276", "property_label": "location", "object": "e3"},
+                {"subject": "e4", "property": "P279", "property_label": "subclass of", "object": "e5"}]}),
+            2.0, 300, 120),
+        pilot.Call('{"e2": "Q1", "e3": "Q2", "e4": "Q44613"}', 1.0, 100, 10)])
+    found = {"Cappuccini": [{"qid": "Q1"}], "porta Vercellina": [{"qid": "Q2"}], "monastery": [{"qid": "Q44613"}]}
+    r = pilot.one_chunk(text, ask=lambda m: next(answers), search=lambda q, d=None: found.get(q, []),
+                        prop_ok=lambda p, label: (p, "id and label"))
+    items = {i["id"]: i for i in r.items}
+    assert items["e4"]["implied"] and items["e4"]["start"] is None and items["e4"]["qid"] == "Q44613"
+    assert "e5" not in items, "an implied item no named whole points at is dropped"
+    assert "e6" not in items, "a name not in the passage, not implied, is dropped as before"
+    assert r.dropped_items == 2
+    assert [s["property"] for s in r.statements] == ["P31", "P611", "P276"], "nothing ABOUT the implied kind"
+    assert items["e1"]["qid"] is None, "the whole stays unlinked: Wikidata lacks it"
+
+
+def test_a_new_item_is_one_wikidata_lacks_joined_to_a_linked_one():
+    chunk = {"items": [{"id": "e1", "qid": None}, {"id": "e2", "qid": "Q1"}, {"id": "e3", "qid": "Q2"},
+                       {"id": "e4", "qid": "Q44613", "implied": True}, {"id": "e5", "qid": None}],
+             "statements": [{"subject": "e1", "object": "e2"}, {"subject": "e1", "object": "e4"},
+                            {"subject": "e1", "object": "e3"}, {"subject": "e2", "object": "e3"},
+                            {"subject": "e5", "value": "1500"}]}
+    verdicts = [{"verdict": "unchecked"}, {"verdict": "ok"}, {"verdict": "dropped"}, {"verdict": "ok"},
+                {"verdict": "ok"}]
+    assert pilot.new_items(chunk, verdicts) == (1, 2, 1), \
+        "e1: two statements kept to linked items (one dropped by A); e5 joins nothing; one implied"
