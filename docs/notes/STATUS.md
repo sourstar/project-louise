@@ -18,6 +18,18 @@ build at 12 cores, the GPU uncapped. The card's noise (operator): 0.2 sone
 idle, 3.1 sone at full load, coil whine ~0.9 sone; its fan range is being
 measured (published figures disagree).
 
+### 2026-12-01
+
+- **LIVE: engine `ab5574b6d386` (`engine-host.series`: engine-memory + 0038) WITH LOCALAI 0039, NOTHING PAGES PAST THE
+  HOST'S FLOOR** (paging-bounded.md, "The live engine"; the operator: "Do it", after the global OOM of 2026-11-30 22:04Z).
+  - The three card checks passed (23:54–23:57Z): a paging load at a floor of 8 GiB went ahead; at 60 GiB it was refused 503
+    with Retry-After while the resident answered with its pid unchanged; back at 8 GiB the next load had no cooldown.
+  - The swap pass: the byte check identical; five gates exact over three fresh loads, fingerprints identical (wikipedia
+    bge-m3, gutenberg qwen3-4b, pubmed medcpt query, NeuRIS and wikidata nemotron); 20 of 20 unloads fast, exit 0. Step 5:
+    the MADLAD pilot 18/18 identical, rerank and chat running.
+  - Rollback: engine `2730aa92d06d` and server 0032 (`localai-backends-bak-host-*`). Next: the app swap of main 63b47b22,
+    #1094's Louise side.
+
 ### 2026-11-30
 
 - **THE GUTENBERG GRAPH IS `gutenberg-data`** (operator: "Actually call the annotation gutenberg-data";

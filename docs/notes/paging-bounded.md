@@ -133,3 +133,14 @@ Two first runs measured nothing, for whoever repeats this:
   35B), and the group evicted the resident, not memory.
 
 A twin for a paging check carries no group, and its resident must not be the reclaimer's to evict.
+
+**Live (2026-12-01).** München's swap pass, as for engine-memory:
+
+| step | result |
+|---|---|
+| byte check | identical |
+| five llama.cpp gates, 3 fresh loads | exact; fingerprints identical: wikipedia bge-m3 (worst 0.999939), gutenberg qwen3-embedding-4b (worst 0.999226, 2,062 s), pubmed medcpt-query, NeuRIS and wikidata nemotron-1b (worst 1.000000) |
+| unloads | 20 of 20 fast, every exit code 0 |
+| step 5 | MADLAD pilot 18/18 identical; rerank and chat running |
+
+The backout copy is in `localai-backends-bak-host-*` (engine `2730aa92d06d`, server 0032).
