@@ -83,7 +83,9 @@ def test_the_met_spec_is_gentle_and_declares_its_refusals():
     from app.acquire.specs import ACQUIRE_REGISTRY
     met = ACQUIRE_REGISTRY["met"]
     assert met.etiquette.refusal_statuses == (403, 429)
-    assert met.etiquette.aimd_start_rps == 4.0 and met.etiquette.aimd_max_rps == 80.0
+    # the measured pace (München, 2026-12-01: 0.5 a second ran 2,400 GETs unrefused, 4 a second
+    # met a 403 every 600-900 objects), start and ceiling both
+    assert met.etiquette.aimd_start_rps == 0.5 and met.etiquette.aimd_max_rps == 0.5
 
 
 def test_a_pass_the_origin_refused_exits_3_deferred(capsys):
