@@ -682,10 +682,24 @@ VECTOR_INDEX_REFRESH_FRACTION = float(os.getenv("VECTOR_INDEX_REFRESH_FRACTION",
 VECTOR_INDEX_REFRESH_MAX_ROWS = int(os.getenv("VECTOR_INDEX_REFRESH_MAX_ROWS", "500000"))
 VECTOR_INDEX_REFRESH_S = int(os.getenv("VECTOR_INDEX_REFRESH_S", "1800"))
 # A refresh writes a DELTA index over the new rows (app/vector_index.py
-# `refresh`); past this many indices (the base and its deltas) the deltas are
-# merged into one. Measured 2026-10-23: a query costs the same up to 5, +50 %
-# at 9, +70 % at 13; merging the deltas costs with their rows, not the base's.
-VECTOR_INDEX_MAX_INDICES = int(os.getenv("VECTOR_INDEX_MAX_INDICES", "4"))
+# `refresh`), and the deltas merge by size tiers (app/index_segments.py); this
+# many segments (the base and its deltas) at most. Measured 2026-10-23: a
+# query costs the same up to 5, +50 % at 9, +70 % at 13. 8 since 2026-12-01:
+# held to 4, the tiers' merges are forced small and frequent (871.5M rows
+# rewritten for 34.5M added, simulated), at 8 they fold 149.5M, 7 segments at
+# most; the old rule merged every delta past 4, each merge rewriting every row
+# since the base (wikidata: ~9 GB a merge, München).
+VECTOR_INDEX_MAX_INDICES = int(os.getenv("VECTOR_INDEX_MAX_INDICES", "8"))
+# The base is trained again once the rows its deltas hold reach this many
+# times its own, less one (2: the table doubled since): every delta row sits
+# in centroids trained on the base's rows (wikidata, 2026-12-01: 34.7M rows in
+# the 512 partitions of a ~100k-row base, 2.9 s a query). 0 or 1: never.
+VECTOR_INDEX_RETRAIN_GROWTH = float(os.getenv("VECTOR_INDEX_RETRAIN_GROWTH", "2"))
+# IVF's k-means trains on `sample_rate` vectors a partition, as float32 (Lance:
+# 256): 4096 partitions of 2048 dims are 8.6 GB at the default, in the worker
+# (24 GB cap). The sample is held under this many bytes, never under 39 a
+# partition (k-means' floor, FAISS's warning).
+VECTOR_INDEX_TRAIN_BYTES = int(os.getenv("VECTOR_INDEX_TRAIN_BYTES", str(4 * 2**30)))
 # The Lance calls that keep the index files they read open for the life of
 # the process (`optimize_indices`, `compact_files`) run in a single-use child
 # process, so the worker holds no merged-away, pruned index (app/lance_child.py;

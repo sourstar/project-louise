@@ -20,6 +20,13 @@ measured (published figures disagree).
 
 ### 2026-12-01
 
+- **WIKIDATA'S VECTOR SEARCH, 2.9 s A QUERY: ITS INDEX WAS TRAINED AT TOY SIZE** (München, read only, 28fcdcb).
+  34.7M rows in 512 partitions: the base was built at ~100k rows, and every delta since assigned its rows to those
+  centroids (partitions of up to 1.4M rows). Lance merges the NEWEST k segments, never the base, so our merge of every
+  delta past the cap rewrote every row since the base each time (~9 GB at 05:03 and 06:34). Fixed in code
+  (app/index_segments.py): deltas merge by size tiers (Bentley–Saxe; simulated 149.5M rows written for 34.5M added,
+  against 425M), the base is retrained once its deltas outnumber it, the k-means sample held under 4 GiB. Wikidata's
+  own rebuild (~34.7M rows, 4096 partitions, writers down) waits for its measured cost and the operator's word.
 - **THE B70 WOULD NOT IDLE: OUR GPU PROBE HELD ITS GT AWAKE** (gpu-idle.md; the operator: "I suspect that it stays
   high making it consume 93W"). With no model loaded: 2800 MHz, gt-c0, 92 W, about 110 s of RC6 in 10 h. xe holds GT
   forcewake for as long as a PMU engine event is open, and the probe's busy sampler kept them open for ever. Fixed in
