@@ -1,0 +1,44 @@
+# The B70 that would not idle (2026-12-01)
+
+**What München saw** (the operator: "check the GPU clock when it's idle, I suspect that it stays high making it
+consume 93W"). Since the 20:07Z boot, about 10 h, the card's total gt0 `idle_residency_ms` was 109,461: about 110 s
+in RC6. At 06:28:15–06:28:45Z, with zero models loaded:
+
+| reading | value |
+|---|---|
+| act / cur freq | 2800 / 2800 MHz |
+| idle_status | gt-c0 |
+| RC6 | 0 % |
+| power | 92 W |
+
+min_freq was 400 and the governor at rest (400 MHz).
+
+**Why, from the driver's source** (xe, v6.15 to today's master, `drivers/gpu/drm/xe/`):
+- `xe_pmu.c` `event_gt_forcewake`: creating an engine event (`engine-active-ticks`, `engine-total-ticks`) or a GT
+  frequency event takes `xe_force_wake_get(gt, XE_FW_GT)`. It holds it until the event is destroyed.
+  `gt-c6-residency` takes none.
+- A GT held in forcewake never enters C6.
+- The GPU probe's busy sampler (`app/gpu_pmu.py` `XePmu`, since 2026-11-01) opened every engine's two events at
+  start and kept them open for ever.
+
+Smaller wakers, each brief:
+- an fdinfo read of an xe client takes runtime PM and engine forcewake (`xe_drm_client.c` `show_run_ticks`);
+- a `cur_freq` read takes GT forcewake (`xe_guc_pc.c` `xe_guc_pc_get_cur_freq`); `act_freq` takes none.
+
+**The fix** (`app/gpu_pmu.py`). The engine counters are open only while the card works:
+- When every engine has read idle (≤ `IDLE_SHARE`) for `IDLE_CLOSE_S` (30 s), they are closed, and the
+  forcewake goes with them.
+- Each GT's `gt-c6-residency` event is then watched. A second the GT spent in C6 is a second no engine ran: its
+  share is 0, and the sample says `"state": "c6"`.
+- A GT out of C6 for more than `WAKE_SHARE` (20 %) of an interval reopens the counters. That second has no figure;
+  the next has the engines' own.
+- Without a `gt-c6-residency` event, the counters stay open as before.
+
+The standard alternative, written down: xe reading GuC's engine activity without holding forcewake, taking it at
+each read instead. That is a kernel change; perf's read path cannot sleep.
+
+**To confirm on the node** (München's `munchen-gpu-idle-test`, after the pilot). The node is paused, every model
+unloaded, and München's 10 s logger stopped. Then three 60 s windows logging idle_residency_ms, energy and act_freq:
+- A: as is;
+- B: gpu-probe stopped;
+- C: gpu-probe and the 1 s xe-fdinfo sampler stopped.

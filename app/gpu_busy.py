@@ -310,8 +310,11 @@ class BusySampler:
         with self._lock:
             for pdev in self._pdevs:
                 source, blind = "fdinfo", None
+                state = None
                 if pdev in device:
                     source = getattr(self._devices[pdev], "kind", "device")
+                    # "c6": the driver's counters are closed and the GT sleeps (app/gpu_pmu.py)
+                    state = getattr(self._devices[pdev], "state", None)
                     got = device[pdev]
                     per_engine = ({e: round(min(v, 1.0), 4) for e, v in sorted(got.items())}
                                   if got is not None else None)
@@ -341,6 +344,8 @@ class BusySampler:
                     sample["dropped"] = dropped[pdev]
                 if blind:
                     sample["blind"] = blind
+                if state == "c6":
+                    sample["state"] = "c6"
                 self._samples.setdefault(pdev, deque(maxlen=self._keep)).append(sample)
 
     # ------------------------------------------------------------ serving

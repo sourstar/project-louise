@@ -233,3 +233,121 @@ def test_a_cards_busy_is_its_busiest_compute_engine_not_a_resident_copy_context(
     assert gb.card_busy({"gfx": 0.37}) == 0.37
     assert gb.card_busy({"vcs": 0.2, "bcs": 0.4}) == 0.4, "no compute engine named: the busiest"
     assert gb.card_busy({}) == 0.0
+
+
+# ---- THE COUNTERS ARE OPEN ONLY WHILE THE CARD WORKS (München, 2026-12-01) ----
+# The B70 at 2800 MHz and 92 W with no model loaded, its GT in C0: xe holds GT
+# forcewake for as long as an engine event is open (xe_pmu.c event_gt_forcewake),
+# and the probe held its engine events open for ever.
+
+class SleepyPerf(FakePerf):
+    """FakePerf with each GT's gt-c6-residency event (event 1, ms) and the fds closed."""
+
+    def __init__(self, engines) -> None:
+        super().__init__(engines)
+        self.closed: set[int] = set()
+        self.c6: dict[int, int] = {}
+
+    def open(self, pmu_type: int, config: int, cpu: int) -> int:
+        if config & 0xFFF == 1:
+            self.next_fd += 1
+            self.fds[self.next_fd] = ("c6", ((config >> 60) & 0xF, -1, -1))
+            return self.next_fd
+        return super().open(pmu_type, config, cpu)
+
+    def read(self, fd: int) -> int:
+        kind, eng = self.fds[fd]
+        return self.c6.get(eng[0], 0) if kind == "c6" else super().read(fd)
+
+    def close(self, fd: int) -> None:
+        self.closed.add(fd)
+
+    def open_engines(self) -> set[int]:
+        return {fd for fd, (kind, _) in self.fds.items() if kind != "c6" and fd not in self.closed}
+
+
+def _sleepy(tmp_path, *, c6: bool = True):
+    d = xe_sysfs(tmp_path)
+    if c6:
+        (d / "events" / "gt-c6-residency").write_text("event=0x01\n")
+    perf = SleepyPerf({(0, 4, 0), (0, 0, 0)})
+    clock = {"ns": 0}
+    pmu = pm.XePmu(d, open_event=perf.open, read_event=perf.read, close_event=perf.close,
+                   mono_ns=lambda: clock["ns"])
+    pmu.open()
+
+    def tick(s: float = 1.0, active: int = 0, c6_ms: float | None = None):
+        clock["ns"] += int(s * 1e9)
+        t = clock["ns"]
+        for eng in perf.engines:
+            perf.set(eng, perf.values.get(("active", eng), 0) + (active if eng == (0, 4, 0) else 0), t)
+        if c6_ms is not None:
+            perf.c6[0] = perf.c6.get(0, 0) + int(c6_ms)
+        return pmu.sample()
+    return pmu, perf, tick
+
+
+def test_an_idle_card_closes_its_engine_counters_and_the_gt_is_watched_in_c6(tmp_path):
+    pmu, perf, tick = _sleepy(tmp_path)
+    assert len(perf.open_engines()) == 4 and pmu.state == "engines"
+    tick()                                               # the baseline
+    for _ in range(int(pm.IDLE_CLOSE_S)):
+        assert tick() == {"ccs": 0.0, "rcs": 0.0}
+    assert pmu.state == "engines", "idle for the whole spell, not yet past it"
+    tick()
+    assert pmu.state == "c6" and perf.open_engines() == set(), "the forcewake goes with the engine counters"
+    for _ in range(5):
+        assert tick(c6_ms=1000) == {"ccs": 0.0, "rcs": 0.0}, "a second in C6 is a second no engine ran"
+    assert perf.open_engines() == set()
+
+
+def test_a_gt_that_wakes_reopens_the_counters_and_its_work_is_counted(tmp_path):
+    pmu, perf, tick = _sleepy(tmp_path)
+    tick()
+    for _ in range(int(pm.IDLE_CLOSE_S) + 1):
+        tick()
+    assert pmu.state == "c6"
+    tick(c6_ms=1000)
+    assert tick(c6_ms=300) is None, "out of C6 for 0.7 s: the second it woke has no figure"
+    assert pmu.state == "engines" and len(perf.open_engines()) == 4
+    tick(active=0)                                       # the reopened counters' baseline
+    assert tick(active=600_000_000)["ccs"] == pytest.approx(0.6)
+
+
+def test_a_readers_brief_wake_leaves_the_gt_asleep(tmp_path):
+    """An fdinfo read or a cur_freq read takes forcewake for microseconds."""
+    pmu, perf, tick = _sleepy(tmp_path)
+    tick()
+    for _ in range(int(pm.IDLE_CLOSE_S) + 1):
+        tick()
+    tick(c6_ms=1000)
+    assert tick(c6_ms=1000 * (1 - pm.WAKE_SHARE) + 1) == {"ccs": 0.0, "rcs": 0.0}
+    assert pmu.state == "c6" and perf.open_engines() == set()
+
+
+def test_work_keeps_the_counters_open(tmp_path):
+    pmu, perf, tick = _sleepy(tmp_path)
+    tick()
+    for i in range(3 * int(pm.IDLE_CLOSE_S)):
+        tick(active=5_000_000 if i % 20 == 0 else 0)    # a request every 20 s: never 30 s idle
+    assert pmu.state == "engines" and len(perf.open_engines()) == 4
+
+
+def test_without_a_c6_event_the_counters_stay_open_as_before(tmp_path):
+    pmu, perf, tick = _sleepy(tmp_path, c6=False)
+    tick()
+    for _ in range(2 * int(pm.IDLE_CLOSE_S)):
+        tick()
+    assert pmu.state == "engines" and len(perf.open_engines()) == 4
+
+
+def test_the_probes_sample_says_the_gt_sleeps():
+    class Asleep:
+        kind, state = "pmu", "c6"
+
+        def sample(self):
+            return {"ccs": 0.0}
+    s = gb.BusySampler(lambda: [], lambda: [PDEV], devices=lambda: ({PDEV: Asleep()}, {}))
+    s.sample()
+    got = s.since()["cards"][PDEV][-1]
+    assert got["state"] == "c6" and got["busy"] == 0.0 and got["source"] == "pmu"
