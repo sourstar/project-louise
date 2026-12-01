@@ -46,11 +46,13 @@ Markdown report from them.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import hashlib
 import json
 import os
 import re
 import statistics
+import threading
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -67,6 +69,9 @@ BOOKS = 5
 SEED = "gutenberg-data-pilot-1"
 #: candidates per item from the wikidata collection
 K = 8
+#: a chunk's items are searched at once, this many at a time (CLAUDE.md:
+#: multi-threading; the 06:09Z run sat on one core while the card waited)
+SEARCH_THREADS = min(8, os.cpu_count() or 1)
 MAX_TOKENS = 4096
 
 EXTRACT = (
@@ -92,6 +97,17 @@ _PID = re.compile(r"^P[1-9]\d*$")
 def pick(uids: Iterable[str], n: int = BOOKS, seed: str = SEED) -> list[str]:
     """The `n` uids with the lowest sha256(seed + uid): fixed, whatever the order read."""
     return sorted(uids, key=lambda u: hashlib.sha256(f"{seed}{u}".encode()).hexdigest())[:n]
+
+
+def spread(n: int, cap: int | None) -> list[int]:
+    """The chunk indices read of a book of `n`: all of them, or `cap` spread
+    evenly from the first to the last (the 2026-12-01 morning pass: ~19 s a
+    chunk on the 35B made whole books a matter of days)."""
+    if cap is None or cap >= n:
+        return list(range(n))
+    if cap <= 1:
+        return [0]
+    return sorted({round(i * (n - 1) / (cap - 1)) for i in range(cap)})
 
 
 def round_robin(by_lang: dict[str, list[Any]], langs: Iterable[str] = LANGS) -> list[tuple[str, Any]]:
@@ -165,12 +181,17 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
                                 "type": it.get("type"), "description": it.get("description"), "qid": None}
     t0 = time.monotonic()
     cands: dict[str, list[dict]] = {}
-    for iid, it in items.items():
+
+    def one(iid: str) -> tuple[str, list[dict], str | None]:
+        it = items[iid]
         try:
-            cands[iid] = search(f"{it['surface']} — {it.get('description') or ''}".strip(" —"))[:K]
+            return iid, search(f"{it['surface']} — {it.get('description') or ''}".strip(" —"))[:K], None
         except Exception as e:   # noqa: BLE001 — said in the book's result
-            r.error = f"search: {type(e).__name__}: {e}"[:300]
-            cands[iid] = []
+            return iid, [], f"search: {type(e).__name__}: {e}"[:300]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=SEARCH_THREADS) as pool:
+        for iid, found, err in pool.map(one, list(items)):
+            cands[iid] = found
+            r.error = r.error or err
     r.search_s = time.monotonic() - t0
     listed = {iid: c for iid, c in cands.items() if c}
     if listed:
@@ -234,16 +255,33 @@ def _load(model: str) -> float:
 
 
 def _search() -> Callable[[str], list[dict]]:
-    from app import query_service
+    """The wikidata collection's VECTOR LEG alone (RAGE's candidate search,
+    `retrieval.vector_candidates`): never Ask's whole search, whose rerank and
+    works' first-published facts (read from record parts, JSON-decoded on one
+    thread) held the 06:09Z run on one core while the card waited (München,
+    2026-12-01). One manifest connection per thread: SQLite's are thread-affine."""
+    from app import collections as collections_mod
+    from app import db, retrieval
+    coll = collections_mod.by_name("wikidata")
+    if coll is None:
+        raise SystemExit("no collection named wikidata on this node: nothing to link to")
+    local = threading.local()
 
     def search(q: str) -> list[dict]:
-        hits = query_service.run_search(["wikidata"], q, K, "dense", False).get("hits") or []
-        out = []
-        for h in hits:
+        con = getattr(local, "con", None)
+        if con is None:
+            con = local.con = db.connect(coll)
+        out, seen = [], set()
+        for h in retrieval.vector_candidates(con, coll, q, K * 2):
             m = _QID.search(f"{h.get('uid') or ''} {h.get('native_id') or ''}")
-            if m:
-                out.append({"qid": m.group(0), "label": h.get("title"),
-                            "description": str(h.get("text") or h.get("snippet") or "")[:200]})
+            if not m or m.group(0) in seen:
+                continue
+            seen.add(m.group(0))
+            text = str(h.get("text") or h.get("snippet") or "")
+            out.append({"qid": m.group(0), "label": h.get("title") or text.split("\n", 1)[0][:120],
+                        "description": text[:200]})
+            if len(out) >= K:
+                break
         return out
     return search
 
@@ -295,7 +333,8 @@ def books(root: Path, name: str) -> dict[str, list[dict]]:
     return {lang: [{"uid": u, "part": uids[u]} for u in pick(uids)] for lang, uids in found.items()}
 
 
-def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, say=print) -> dict:
+def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: int | None = None,
+        say=print) -> dict:
     from app.embeddings import chunk_text_hash
     from app.hold import annotations
     from app.hold import collection as col
@@ -319,19 +358,21 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, say=p
             current = model
         ask = _chat(model)
         t0, chunks = time.monotonic(), []
-        for cid, text in annotations.chunks_of(codex, record).items():
+        cut = list(annotations.chunks_of(codex, record).items())
+        for cid, text in (cut[i] for i in spread(len(cut), cap)):
             r = one_chunk(text, ask=ask, search=search, prop_ok=prop_ok)
             chunks.append({"chunk_id": cid, "text_hash": chunk_text_hash(text).hex(), "chars": len(text),
                            "items": r.items, "statements": r.statements, "dropped_items": r.dropped_items,
                            "calls": r.calls, "search_s": round(r.search_s, 3), "error": r.error})
         book = {"uid": record["uid"], "title": record.get("title"), "lang": lang, "model": model,
-                "seconds": round(time.monotonic() - t0, 1), "chunks": chunks}
+                "seconds": round(time.monotonic() - t0, 1), "chunks_total": len(cut), "cap": cap,
+                "chunks": chunks}
         dest.parent.mkdir(parents=True, exist_ok=True)
         tmp = dest.with_suffix(".json.part")
         tmp.write_text(json.dumps(book, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, dest)
         say(f"{lang} {record['uid']}: {len(chunks)} chunks in {book['seconds']} s")
-    summary = {"state_at_start": start, "loads": loads, "seed": SEED, "books_per_language": BOOKS,
+    summary = {"state_at_start": start, "loads": loads, "seed": SEED, "books_per_language": BOOKS, "cap": cap,
                "picked": {lang: [b["uid"] for b in v] for lang, v in chosen.items()}}
     (out / "summary.json").write_text(json.dumps(summary, indent=1, ensure_ascii=False), encoding="utf-8")
     return summary
@@ -358,6 +399,7 @@ def report(out: Path) -> str:
         items = [i for ch in b["chunks"] for i in ch["items"]]
         sts = [s for ch in b["chunks"] for s in ch["statements"]]
         rows.append({"lang": b["lang"], "model": b["model"], "uid": b["uid"], "chunks": len(b["chunks"]),
+                     "chunks_total": b.get("chunks_total", len(b["chunks"])),
                      "items": len(items), "linked": sum(1 for i in items if i["qid"]),
                      "statements": len(sts), "known_pid": sum(1 for s in sts if s["property_known"]),
                      "s": b["seconds"], "per_chunk": per_chunk, "tok_s": gen / gen_s if gen_s else 0.0})
@@ -370,7 +412,11 @@ def report(out: Path) -> str:
                                 f"{s.get('property_label')} ({s['property']}) — {obj[0]} ({obj[1] or '—'})")
             if len([e for e in examples if f" {b['uid']}:" in e]) >= 6:
                 break
+    read, total = sum(r["chunks"] for r in rows), sum(r["chunks_total"] for r in rows)
     lines = ["# gutenberg-data pilot", "",
+             f"Chunks read: {read:,} of the books' {total:,}"
+             + (" (each book read in part, its chunks spread evenly from first to last)" if read < total else "")
+             + ".", "",
              "| lang | model | books | chunks | items | linked | statements | known property | s/chunk median | p90 | gen tok/s |",
              "|---|---|---|---|---|---|---|---|---|---|---|"]
     for lang in LANGS:
@@ -399,13 +445,16 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--root", type=Path, default=None)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--langs", default=",".join(LANGS))
+    p.add_argument("--max-chunks", type=int, default=None, metavar="N",
+                   help="read N chunks of each book, spread evenly from first to last (default: the whole book)")
     p.add_argument("--report", action="store_true", help="write report.md from the books written, and stop")
     a = p.parse_args(argv)
     if a.report:
         print(report(a.out))
         return 0
     from app.louise import _default_root
-    run(a.root or _default_root(), a.collection, a.out, langs=[x for x in a.langs.split(",") if x])
+    run(a.root or _default_root(), a.collection, a.out, langs=[x for x in a.langs.split(",") if x],
+        cap=a.max_chunks)
     print(report(a.out))
     return 0
 
