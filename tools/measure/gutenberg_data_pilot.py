@@ -62,7 +62,7 @@ LANGS = ("en", "zh", "it", "es", "pt", "grc", "el", "nl", "fi", "eo", "fr", "la"
 #: the languages the 27B answers for (the same table); every other one the 35B
 LANGS_27B = frozenset(("fr", "la", "de", "hu", "ca", "sv", "da"))
 MODEL_35B = "louise-chat-qwen3.6-35b-a3b"
-MODEL_27B = "louise-sum-qwen3.8-27b"
+MODEL_27B = "louise-chat-qwen3.8-27b"
 BOOKS = 5
 SEED = "gutenberg-data-pilot-1"
 #: candidates per item from the wikidata collection
@@ -394,7 +394,9 @@ def report(out: Path) -> str:
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--collection", default="gutenberg")
-    p.add_argument("--root", type=Path, default=Path(os.environ.get("LOUISE_ROOT", "/data/louise")))
+    # the CLI's own root (`louise._default_root`: <LOUISE_ROOT>/collections), never a
+    # path of our own: on the node it is /data/collections (München, 2026-12-01)
+    p.add_argument("--root", type=Path, default=None)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--langs", default=",".join(LANGS))
     p.add_argument("--report", action="store_true", help="write report.md from the books written, and stop")
@@ -402,7 +404,8 @@ def main(argv: list[str] | None = None) -> int:
     if a.report:
         print(report(a.out))
         return 0
-    run(a.root, a.collection, a.out, langs=[x for x in a.langs.split(",") if x])
+    from app.louise import _default_root
+    run(a.root or _default_root(), a.collection, a.out, langs=[x for x in a.langs.split(",") if x])
     print(report(a.out))
     return 0
 
