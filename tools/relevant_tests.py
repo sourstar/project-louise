@@ -13,7 +13,13 @@ when:
   2. it IMPORTS a changed module — any form, anywhere in the file (the code
      imports lazily inside functions): `import app.x`, `from app.x import y`,
      `from app import x` — or THROUGH ONE PACKAGE LEVEL: it imports a
-     package whose `__init__.py` imports the changed module. A HUB (`HUBS`:
+     package whose `__init__.py` imports the changed module, or a module of
+     the same SUBPACKAGE that imports it at module level (München,
+     2026-12-01: acquire's test_engine and test_common_engine reach
+     transport_https through app.acquire.engine, and the direct rule left
+     them out; measured: +45 files for transport_https, +1 for hold.runs,
+     +20 for share.seeder — and +86 to +236 in the top-level app/ through
+     app.web and app.api, where the hop is not taken). A HUB (`HUBS`:
      app/config.py, imported by 209 of 924 test files) counts by the NAMES
      the change touched, read off the diff's lines against the file's syntax
      tree: a test is picked when it names one, or imports a module that reads
@@ -45,6 +51,9 @@ the static rule's misses — each one recorded with its reason — show a
 pattern the rule cannot follow.
 
     python -m tools.relevant_tests --base origin/main [--head HEAD] [--out tests-extra]
+    # run them: COMMIT FIRST (the range is base...HEAD), and never an empty
+    # list — pytest given no path runs the whole tree (2026-12-01, once)
+    L=$(sed -e 's/#.*$//' tests-extra | sort -u); [ -n "$L" ] && python -m pytest -q $L
     python -m tools.relevant_tests --files app/gpu.py app/templates/_fragments/gpu.html
     python -m tools.relevant_tests --base origin/main --explain tests/test_web_pages.py
 """
@@ -186,7 +195,7 @@ def module_of(path: str) -> str | None:
 
 # ---- what a file imports --------------------------------------------------------
 
-def imports_of(path: Path, module: str | None = None) -> set[str]:
+def imports_of(path: Path, module: str | None = None, module_level: bool = False) -> set[str]:
     """Every module name a Python file's imports can load, wherever they sit
     (a function's lazy import included): `import a.b` gives a.b; `from a.b
     import c` gives a.b and a.b.c (c may be a module); a relative import is
@@ -199,7 +208,7 @@ def imports_of(path: Path, module: str | None = None) -> set[str]:
     if path.name != "__init__.py":
         package = package[:-1]
     got: set[str] = set()
-    for node in ast.walk(tree):
+    for node in (tree.body if module_level else ast.walk(tree)):
         if isinstance(node, ast.Import):
             got.update(a.name for a in node.names)
         elif isinstance(node, ast.ImportFrom):
@@ -294,6 +303,18 @@ def _route_pattern(route: str) -> re.Pattern[str]:
 
 # ---- the rule ---------------------------------------------------------------------
 
+def _siblings_importing(path: str, module: str, root: Path) -> list[str]:
+    """The modules beside `path` in its subpackage that import `module` at
+    module level (a function's lazy import is not followed a hop)."""
+    out = []
+    for py in sorted((root / path).parent.glob("*.py")):
+        rel = str(py.relative_to(root))
+        other = module_of(rel)
+        if rel != path and other and _loads(imports_of(py, other, module_level=True), module):
+            out.append(other)
+    return out
+
+
 def _test_files(root: Path) -> list[Path]:
     return sorted(p for p in (root / "tests").rglob("test_*.py") if "__pycache__" not in p.parts)
 
@@ -357,12 +378,16 @@ def select(changed: list[str], root: Path = ROOT, names: dict[str, set[str] | No
             through = (parent if init is not None and init.exists()
                        and _loads(imports_of(init, parent), mod) else None)
             short = mod.rsplit(".", 1)[-1]
+            siblings = _siblings_importing(f, mod, root) if parent and parent.count(".") >= 1 else []
             for t in tests:
                 if _loads(imports[t], mod):
                     sel.pick(rel[t], f"imports {mod}")
                     covered.add(f)
                 elif through and _loads_package(imports[t], through):
                     sel.pick(rel[t], f"imports {through}, whose __init__ imports {mod}")
+                    covered.add(f)
+                elif (sib := next((x for x in siblings if _loads(imports[t], x)), None)) is not None:
+                    sel.pick(rel[t], f"imports {sib}, which imports {mod} (same package)")
                     covered.add(f)
                 elif not f.startswith(("app/", "tools/", "tests/")) and _loads(imports[t], short):
                     # deploy/vega/vega_wrapper.py, imported by its file name off sys.path
