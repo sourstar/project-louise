@@ -172,3 +172,100 @@ def test_a_refused_request_keeps_the_server_s_own_words(monkeypatch):
     with pytest.raises(pilot.ChatRefused, match="exceeds the available context size") as e:
         pilot._chat(pilot.MODEL_35B)([{"role": "user", "content": "x"}])
     assert e.value.status == 400
+
+
+def test_b_picks_each_property_from_its_list_and_a_checks_the_pick():
+    """The operator's "A+B": the relation in the model's own words, the
+    property chosen among the properties found for it; an answer outside
+    the list is none; then A's verdict."""
+    answers = iter([
+        pilot.Call(json.dumps({"items": [
+            {"id": "e1", "label": "Abraham Lincoln", "type": "person"},
+            {"id": "e2", "label": "Hodgenville", "type": "place"}],
+            "statements": [
+                {"subject": "e1", "relation": "was born in", "object": "e2"},
+                {"subject": "e1", "relation": "was born on", "value": "1809"},
+                {"subject": "e1", "relation": "liked", "object": "e2"}]}), 2.0, 300, 120),
+        pilot.Call('{"e1": "Q91", "e2": "Q12345"}', 1.0, 100, 10),
+        pilot.Call('{"s1": "P19", "s2": "P31", "s3": "none"}', 1.0, 200, 10)])
+
+    def search(q):
+        return [{"qid": "Q91"}] if "Lincoln" in q else [{"qid": "Q12345"}]
+    found = {"was born in": [{"pid": "P19", "label": "place of birth"}, {"pid": "P20", "label": "place of death"}],
+             "was born on": [{"pid": "P569", "label": "date of birth"}],
+             "liked": []}
+    seen = []
+
+    def check(pid, *, subject, obj, has_object, value=None):
+        seen.append((pid, subject, obj))
+        from tools.measure.wikidata_constraints import Verdict
+        return Verdict(True) if pid == "P19" else Verdict(None, ["the property is not known"])
+    r = pilot.one_chunk(TEXT, ask=lambda m: next(answers), search=search, prop_ok=lambda p, l: (None, "unknown"),
+                        find_props=lambda q: found[q], check=check)
+    by = {s["relation"]: s for s in r.statements}
+    assert by["was born in"]["property"] == "P19" and by["was born in"]["property_known_by"] == "from the list"
+    assert by["was born in"]["candidates"] == ["P19", "P20"]
+    assert by["was born on"]["property"] is None, "P31 is not in its list: none"
+    assert by["liked"]["property_known_by"] == "none" and by["liked"]["candidates"] == []
+    assert by["was born in"]["constraints"] == {"verdict": "ok", "why": []}
+    assert seen[0] == ("P19", "Q91", "Q12345"), "A checks the pick, with the linked QIDs"
+    assert [c["step"] for c in r.calls] == ["extract", "link", "properties", "pick"]
+
+
+def test_the_property_search_ranks_each_property_by_its_best_row():
+    import numpy as np
+
+    from tools.measure.wikidata_constraints import Checker
+    entities = {"P19": {"labels": {"en": {"value": "place of birth"}},
+                        "descriptions": {"en": {"value": "most specific known birth location"}}},
+                "P20": {"labels": {"en": {"value": "place of death"}}}}
+    pv = pilot.PropertyVectors(None, Checker(entities.get),
+                               np.eye(3, dtype=np.float32), [1000000019, 1000000019, 1000000020])
+    got = pv.rank(np.array([0.9, 0.95, 0.2]))
+    assert [g["pid"] for g in got] == ["P19", "P20"], "one entry a property, at its best row"
+    assert got[0]["label"] == "place of birth" and got[0]["description"].startswith("most specific")
+
+
+def _book(tmp, folder, statements, *, method="a", calls=None):
+    d = tmp / folder / "it"
+    d.mkdir(parents=True, exist_ok=True)
+    book = {"uid": "gutenberg:7", "title": "Storia di Milano 3", "lang": "it", "model": "m", "seconds": 10.0,
+            "chunks_total": 9, "cap": 20, "method": method,
+            "chunks": [{"chunk_id": "c1", "items": [{"id": "e1", "surface": "Lodovico", "qid": "Q1"},
+                                                     {"id": "e2", "surface": "Milano", "qid": "Q490"}],
+                        "statements": statements, "dropped_items": 0,
+                        "calls": calls or [{"step": "extract", "s": 4.0, "prompt": 1, "generated": 1}],
+                        "search_s": 0.5, "error": None}]}
+    (d / "7.json").write_text(json.dumps(book), encoding="utf-8")
+    return tmp / folder
+
+
+def test_a_rescores_saved_books_and_the_comparison_says_what_changed(tmp_path):
+    from tools.measure import wikidata_constraints as wc
+    before = _book(tmp_path, "c20d", [
+        {"subject": "e1", "property": "P570", "property_label": "date of death", "property_resolved": "P570",
+         "property_known_by": "id and label", "property_known": True, "object": "e2"},
+        {"subject": "e1", "property": "P19", "property_label": "place of birth", "property_resolved": "P19",
+         "property_known_by": "id and label", "property_known": True, "object": "e2"}])
+
+    class Fake:
+        def check(self, pid, *, subject, obj, has_object, value=None):
+            return wc.Verdict(False, ["datatype: P570 takes a time, an item was given"]) if pid == "P570" \
+                else wc.Verdict(True)
+    doc = pilot.rescore(before, Fake())
+    assert [v["verdict"] for v in doc["books"]["it/7.json"]] == ["dropped", "ok"]
+    after = _book(tmp_path, "ab", [
+        {"subject": "e1", "relation": "was born in", "property": "P19", "property_resolved": "P19",
+         "property_known_by": "from the list", "property_known": True, "object": "e2",
+         "constraints": {"verdict": "ok", "why": []}},
+        {"subject": "e1", "relation": "loved", "property": None, "property_resolved": None,
+         "property_known_by": "none", "property_known": False, "object": "e2",
+         "constraints": {"verdict": "unchecked", "why": ["the property is not known"]}}],
+        method="b", calls=[{"step": "extract", "s": 4.0}, {"step": "properties", "s": 0.3},
+                           {"step": "pick", "s": 1.2}])
+    text = pilot.compare(before, after)
+    row = [line for line in text.splitlines() if line.startswith("| Storia di Milano 3")][0]
+    cells = [c.strip() for c in row.strip("|").split("|")]
+    assert cells[3:10] == ["2", "1", "2", "1", "0 (—)", "1", "1"], cells
+    assert cells[-1] == "1.5", "B's seconds a chunk: the property search and the pick"
+    assert "dropped by A" in pilot.report(before)
