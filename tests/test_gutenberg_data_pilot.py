@@ -69,3 +69,10 @@ def test_the_report_reads_the_books_written(tmp_path):
     text = pilot.report(tmp_path)
     assert "| en | louise-chat-qwen3.6-35b-a3b | 1 | 1 | 2 | 50% | 1 | 100% |" in text
     assert "Abraham Lincoln (Q91) — place of birth (P19) — Hodgenville (—)" in text
+
+
+def test_a_capped_book_reads_its_chunks_spread_from_first_to_last():
+    assert pilot.spread(5, None) == [0, 1, 2, 3, 4]
+    assert pilot.spread(5, 9) == [0, 1, 2, 3, 4]
+    assert pilot.spread(101, 5) == [0, 25, 50, 75, 100]
+    assert pilot.spread(300, 20)[0] == 0 and pilot.spread(300, 20)[-1] == 299 and len(pilot.spread(300, 20)) == 20
