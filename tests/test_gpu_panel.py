@@ -176,6 +176,7 @@ def test_the_card_is_broken_down_by_model_louise_or_other(client, monkeypatch):
     """Operator, 2026-10-12: the panel lists every model on the card as
     Louise's or another's, from LocalAI's own count (app/gpu_models.py)."""
     from dataclasses import replace
+
     from app import gpu_models
     _probe(monkeypatch, gpu.GpuSnapshot(devices=(replace(ARC, processes=()),)))
     monkeypatch.setattr(config, "CHAT_URL", "http://nas:30286/v1")
@@ -193,6 +194,7 @@ def test_a_model_is_shown_on_its_own_card_and_the_cpu_has_a_card(client, monkeyp
     """Operator, 2026-11-11: each GPU card's models under "models", and a CPU
     card with the models loaded there (app/gpu_models.py `by_card`)."""
     from dataclasses import replace
+
     from app import gpu_models
     igpu = gpu.GpuDevice(card="card1", pdev="0000:c5:00.0", driver="amdgpu", vendor_id="1002",
                          device_id="13c0", vendor="AMD", name="Radeon 610M",
@@ -250,7 +252,7 @@ def test_the_memory_legend_is_one_entry_a_line(client, monkeypatch):
     entry per line"."""
     _probe(monkeypatch, gpu.GpuSnapshot(devices=(ARC,)))
     html = client.get("/admin/system/gpu").text
-    legend = re.search(r'<div class="legend note">(.*?)</div></div>', html, re.S).group(1)
+    legend = re.search(r'<div class="legend note">(.*?)</div></div>', html, re.DOTALL).group(1)
     entries = re.findall(r'<div><span class="swatch [a-z]+"></span>[^<]+</div>', legend + "</div>")
     assert len(entries) >= 2 and entries[0].startswith("<div>")
 
@@ -260,8 +262,9 @@ def test_a_localai_backend_pushed_off_is_named_by_its_model_never_its_loader(cli
     """The operator, 2026-11-23: "pushed off the card: ld.so". LocalAI starts
     its backends through their loader and gives the model by RPC: the badge
     names the model LocalAI lists at that backend's pid."""
-    from app import gpu_models
     from dataclasses import replace
+
+    from app import gpu_models
     off = gpu.GpuProcess(371292, "llama-cpp-fallback", "llama-cpp-fallback", "localai",
                          416 * 1024, 423928 * 1024, ns_pid=301)
     _probe(monkeypatch, gpu.GpuSnapshot(devices=(replace(ARC, processes=(ARC.processes[0], off)),)))
@@ -272,3 +275,38 @@ def test_a_localai_backend_pushed_off_is_named_by_its_model_never_its_loader(cli
     html = client.get("/admin/system/gpu").text
     assert "pushed off the card: vega-medcpt-article</span>" in html
     assert "ld.so" not in html
+
+
+def test_a_second_bar_shows_the_cards_paging_in_system_ram(client, monkeypatch, tmp_path):
+    """Operator, 2026-12-01: "below the bar with the actual memory of the GPU,
+    I want a second bar showing the paging in the system RAM"."""
+    _probe(monkeypatch, gpu.GpuSnapshot(devices=(ARC,)))
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text("MemTotal:       64000000 kB\nMemFree:  1 kB\nMemAvailable:   40000000 kB\n")
+    monkeypatch.setattr(gpu, "host_memory", lambda: _real_host_memory(str(meminfo)))
+    html = client.get("/admin/system/gpu").text
+    paged = (4103064 + 423928) * 1024
+    assert '<div class="gpu-bar whose paging"' in html
+    assert f"Paged to system RAM {gpu.size(paged)}" in html
+    assert f"system RAM {gpu.size(64000000 * 1024)}, {gpu.size(40000000 * 1024)} available" in html
+    # the bar comes BELOW the card's VRAM bar
+    assert html.index("VRAM 31.89 GiB") < html.index("Paged to system RAM")
+
+
+_real_host_memory = gpu.host_memory
+
+
+def test_the_paging_figures_and_who_gets_none(tmp_path):
+    host = {"total": 100 << 30, "available": 60 << 30}
+    pg = gpu.paging(ARC, host, floor=8 << 30)
+    paged = (4103064 + 423928) * 1024
+    assert pg["paged"] == paged and pg["floor"] == 8 << 30
+    assert abs(pg["paged_pct"] - 100.0 * paged / (100 << 30)) < 1e-9
+    assert abs(pg["other_pct"] - 100.0 * ((40 << 30) - paged) / (100 << 30)) < 1e-9
+    from dataclasses import replace
+    assert gpu.paging(replace(ARC, integrated=True), host) is None, "an integrated card's RAM is its own"
+    assert gpu.paging(ARC, None) is None
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text("MemTotal:  2048 kB\nMemAvailable: 1024 kB\n")
+    assert gpu.host_memory(str(meminfo)) == {"total": 2048 * 1024, "available": 1024 * 1024}
+    assert gpu.host_memory(str(tmp_path / "none")) is None
