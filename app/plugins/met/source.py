@@ -91,6 +91,8 @@ _MAPPED = {"objectID", "title"}
 ISSUES = {
     "unlisted-field": "the object's JSON carries a key this parser does not list; kept in extra.unlisted",
     "no-title": "the object's JSON states no title",
+    "image-absent-at-origin": "an image the object's JSON names was answered 404/410 by the Met; "
+                              "the record carries the others, the absent one is asked again once a day",
 }
 
 #: the labelled fields the record's one section is written from, in order:
