@@ -162,7 +162,8 @@ def place(label: str, text: str) -> tuple[int, int] | None:
 
 
 def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
-              search: Callable[[str], list[dict]], prop_ok: Callable[[str], bool]) -> ChunkResult:
+              search: Callable[[str], list[dict]],
+              prop_ok: Callable[[str, str | None], tuple[str | None, str]]) -> ChunkResult:
     """Steps 1–5 on one chunk."""
     r = ChunkResult()
     first = ask([{"role": "system", "content": EXTRACT}, {"role": "user", "content": text}])
@@ -214,9 +215,11 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
             continue
         pid = str(st.get("property") or "")
         obj = str(st.get("object")) if st.get("object") is not None else None
+        resolved, how = prop_ok(pid, st.get("property_label"))
         r.statements.append({
             "subject": str(st["subject"]), "property": pid, "property_label": st.get("property_label"),
-            "property_known": bool(_PID.match(pid)) and prop_ok(pid),
+            "property_resolved": resolved, "property_known_by": how,
+            "property_known": how == "id and label",
             **({"object": obj} if obj in items else {"value": st.get("value") if obj is None else obj})})
     return r
 
@@ -254,6 +257,26 @@ def _load(model: str) -> float:
     return time.monotonic() - t0
 
 
+def qid_of(hit: dict) -> str | None:
+    """The item a wikidata hit is, from its record's own uid: `wikidata:<n>`,
+    the native id the plugin writes (app/plugins/wikidata/ids.py: `Q42` is
+    "42", a property is offset), never a "Q" read off the text — the 09:00Z
+    run of 2026-12-01 found none that way and linked nothing. A property's
+    record is not an item: None."""
+    from app import retrieval
+    from app.plugins.wikidata import ids
+    try:
+        uid = retrieval.record_of(hit)
+    except (KeyError, TypeError):
+        uid = str(hit.get("uid") or "")
+    native = uid.split(":", 1)[1] if ":" in uid else uid
+    try:
+        eid = ids.entity_id_of(native)
+    except Exception:   # noqa: BLE001 — not a wikidata record's id
+        return None
+    return eid if eid.startswith("Q") else None
+
+
 def _search() -> Callable[[str], list[dict]]:
     """The wikidata collection's VECTOR LEG alone (RAGE's candidate search,
     `retrieval.vector_candidates`): never Ask's whole search, whose rerank and
@@ -273,12 +296,12 @@ def _search() -> Callable[[str], list[dict]]:
             con = local.con = db.connect(coll)
         out, seen = [], set()
         for h in retrieval.vector_candidates(con, coll, q, K * 2):
-            m = _QID.search(f"{h.get('uid') or ''} {h.get('native_id') or ''}")
-            if not m or m.group(0) in seen:
+            qid = qid_of(h)
+            if qid is None or qid in seen:
                 continue
-            seen.add(m.group(0))
+            seen.add(qid)
             text = str(h.get("text") or h.get("snippet") or "")
-            out.append({"qid": m.group(0), "label": h.get("title") or text.split("\n", 1)[0][:120],
+            out.append({"qid": qid, "label": h.get("title") or text.split("\n", 1)[0][:120],
                         "description": text[:200]})
             if len(out) >= K:
                 break
@@ -286,13 +309,44 @@ def _search() -> Callable[[str], list[dict]]:
     return search
 
 
-def _prop_ok() -> Callable[[str], bool]:
-    from app import refs
-    store = refs.get_store()
+def properties(con) -> tuple[dict[str, str], dict[str, str]]:
+    """Wikidata's properties as wikidata-refs holds them: {pid: label} and
+    {label casefolded: pid}. Read by the primary key's range ("P…" sorts
+    between "O" and "Q"): a few thousand rows, never the table's 10^8."""
+    by_id: dict[str, str] = {}
+    for pid, kind, label in con.execute(
+            "SELECT id, kind, label FROM wikidata_entity WHERE id >= 'P' AND id < 'Q'"):
+        if kind == "property" and label and _PID.match(str(pid)):
+            by_id[str(pid)] = str(label)
+    by_label: dict[str, str] = {}
+    for pid, label in sorted(by_id.items(), key=lambda kv: int(kv[0][1:])):
+        by_label.setdefault(label.casefold(), pid)
+    return by_id, by_label
 
-    def ok(pid: str) -> bool:
-        row = store.get("wikidata_entity", pid)
-        return bool(row) and row.get("kind") == "property"
+
+def resolve_property(pid: str, label: str | None, by_id: dict[str, str],
+                     by_label: dict[str, str]) -> tuple[str | None, str]:
+    """(the property, how it was known): "id and label" where the id's own
+    label is the one given; "by label" where the id is wrong or unknown and
+    the label names a property (the 09:00Z run: "publisher (P50)", P50 being
+    author); "unknown" otherwise. Types of subject and value are not checked."""
+    own = by_id.get(pid)
+    given = (label or "").strip().casefold()
+    if own is not None and given and own.casefold() == given:
+        return pid, "id and label"
+    if given and given in by_label:
+        return by_label[given], "by label"
+    if own is not None and not given:
+        return pid, "id only"
+    return None, "unknown"
+
+
+def _prop_ok() -> Callable[[str, str | None], tuple[str | None, str]]:
+    from app import refs
+    by_id, by_label = properties(refs.get_store().con)
+
+    def ok(pid: str, label: str | None) -> tuple[str | None, str]:
+        return resolve_property(pid, label, by_id, by_label)
     return ok
 
 
@@ -402,6 +456,7 @@ def report(out: Path) -> str:
                      "chunks_total": b.get("chunks_total", len(b["chunks"])),
                      "items": len(items), "linked": sum(1 for i in items if i["qid"]),
                      "statements": len(sts), "known_pid": sum(1 for s in sts if s["property_known"]),
+                     "by_label": sum(1 for s in sts if s.get("property_known_by") == "by label"),
                      "s": b["seconds"], "per_chunk": per_chunk, "tok_s": gen / gen_s if gen_s else 0.0})
         for ch in b["chunks"]:
             names = {i["id"]: (i["surface"], i["qid"]) for i in ch["items"]}
@@ -417,8 +472,8 @@ def report(out: Path) -> str:
              f"Chunks read: {read:,} of the books' {total:,}"
              + (" (each book read in part, its chunks spread evenly from first to last)" if read < total else "")
              + ".", "",
-             "| lang | model | books | chunks | items | linked | statements | known property | s/chunk median | p90 | gen tok/s |",
-             "|---|---|---|---|---|---|---|---|---|---|---|"]
+             "| lang | model | books | chunks | items | linked | statements | property id and label | property by label | s/chunk median | p90 | gen tok/s |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for lang in LANGS:
         rs = [r for r in rows if r["lang"] == lang]
         if not rs:
@@ -428,9 +483,10 @@ def report(out: Path) -> str:
         lines.append(f"| {lang} | {rs[0]['model']} | {len(rs)} | {sum(r['chunks'] for r in rs)} | {items} | "
                      f"{sum(r['linked'] for r in rs) / items:.0%} | {sts} | "
                      f"{(sum(r['known_pid'] for r in rs) / sts) if sts else 0:.0%} | "
+                     f"{(sum(r['by_label'] for r in rs) / sts) if sts else 0:.0%} | "
                      f"{statistics.median(pc) if pc else 0:.1f} | {_q(pc, 0.9):.1f} | "
                      f"{statistics.mean(r['tok_s'] for r in rs):.0f} |" if items else
-                     f"| {lang} | {rs[0]['model']} | {len(rs)} | {sum(r['chunks'] for r in rs)} | 0 | — | {sts} | — | — | — | — |")
+                     f"| {lang} | {rs[0]['model']} | {len(rs)} | {sum(r['chunks'] for r in rs)} | 0 | — | {sts} | — | — | — | — | — |")
     lines += ["", "## Examples", "", *examples]
     text = "\n".join(lines) + "\n"
     (out / "report.md").write_text(text, encoding="utf-8")
