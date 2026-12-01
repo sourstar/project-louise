@@ -182,11 +182,14 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
                                 "type": it.get("type"), "description": it.get("description"), "qid": None}
     t0 = time.monotonic()
     cands: dict[str, list[dict]] = {}
+    from app import retrieval
 
     def one(iid: str) -> tuple[str, list[dict], str | None]:
         it = items[iid]
         try:
             return iid, search(f"{it['surface']} — {it.get('description') or ''}".strip(" —"))[:K], None
+        except retrieval.CandidatesUnavailable:
+            raise                         # no candidate search here at all: the run stops, saying why
         except Exception as e:   # noqa: BLE001 — said in the book's result
             return iid, [], f"search: {type(e).__name__}: {e}"[:300]
     with concurrent.futures.ThreadPoolExecutor(max_workers=SEARCH_THREADS) as pool:
@@ -275,6 +278,23 @@ def qid_of(hit: dict) -> str | None:
     except Exception:   # noqa: BLE001 — not a wikidata record's id
         return None
     return eid if eid.startswith("Q") else None
+
+
+#: the item every wikidata holds and every encoder places: the run's first search
+PROBE = "Charles Darwin — English naturalist"
+
+
+def probe(search: Callable[[str], list[dict]]) -> None:
+    """ONE candidate search before any book (München, 2026-12-01 10:00Z: the
+    c20b run linked nothing for an hour, every search answering nothing at
+    once). A search that cannot run, or finds no item for PROBE, stops the run
+    before the card is loaded."""
+    try:
+        found = search(PROBE)
+    except Exception as e:   # noqa: BLE001 — said, and the run does not start
+        raise SystemExit(f"the candidate search cannot run: {type(e).__name__}: {e}") from e
+    if not found:
+        raise SystemExit(f"the candidate search found no wikidata item for {PROBE!r}: nothing would link")
 
 
 def _search() -> Callable[[str], list[dict]]:
@@ -399,6 +419,7 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
     codex = col.read(root, name)
     chosen = books(root, name)
     search, prop_ok = _search(), _prop_ok()
+    probe(search)
     loads: list[dict] = []
     current = None
     for lang, b in round_robin(chosen, langs):

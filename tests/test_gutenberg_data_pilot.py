@@ -105,3 +105,31 @@ def test_a_property_is_known_by_its_id_and_its_label_or_found_by_its_label():
     assert pilot.resolve_property("P50", "publisher", by_id, by_label) == ("P123", "by label")
     assert pilot.resolve_property("P9", "located in", by_id, by_label) == (None, "unknown")
     assert pilot.resolve_property("P17", None, by_id, by_label) == ("P17", "id only")
+
+
+def test_a_run_whose_candidate_search_cannot_link_stops_before_any_book():
+    """München, 2026-12-01 10:00Z: the c20b run linked nothing for an hour."""
+    import pytest
+
+    from app import retrieval
+
+    def unavailable(q):
+        raise retrieval.CandidatesUnavailable("wikidata: no vector table at /x in this process")
+    with pytest.raises(SystemExit, match="no vector table"):
+        pilot.probe(unavailable)
+    with pytest.raises(SystemExit, match="no wikidata item"):
+        pilot.probe(lambda q: [])
+    pilot.probe(lambda q: [{"qid": "Q1035"}])
+
+
+def test_a_chunk_stops_the_run_when_no_candidate_search_can_run():
+    import pytest
+
+    from app import retrieval
+    answer = pilot.Call(json.dumps({"items": [{"id": "e1", "label": "Abraham Lincoln", "type": "person"}],
+                                    "statements": []}), 1.0, 10, 10)
+
+    def unavailable(q):
+        raise retrieval.CandidatesUnavailable("wikidata: the vector leg is withheld")
+    with pytest.raises(retrieval.CandidatesUnavailable):
+        pilot.one_chunk(TEXT, ask=lambda m: answer, search=unavailable, prop_ok=lambda p, label: "unknown")
