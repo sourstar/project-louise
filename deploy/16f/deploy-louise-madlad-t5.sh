@@ -58,6 +58,16 @@ TEST_CPU_SHARES=${TEST_CPU_SHARES:-8192}
 TEST_BOUND=${TEST_BOUND:-1800}
 say() { printf '\n=== %s %s\n' "$(date -u +%H:%M:%SZ)" "$*"; }
 [ ! -e "$HOLD" ] || { echo "$HOLD exists: Louise is held by the operator; no deploy begins (rm it to deploy)"; exit 1; }
+# >>> ONLY_EXTRA — THE RELEVANT TESTS ALONE (operator, 2026-12-01, to München: "only the relevant
+# tests are run before deployment; in case the deployment has subsequently an issue in an
+# untested area, a full testing is done"). ONLY_EXTRA=1 skips the fixed lists below and runs
+# TESTS_EXTRA alone — the list tools/relevant_tests.py writes, each test with the rule that
+# picked it. The image build, its import checks, the config reads and the pinned-tokenizer
+# check stay. Without TESTS_EXTRA it would test nothing: said and stopped
+ONLY_EXTRA=${ONLY_EXTRA:-0}
+[ "$ONLY_EXTRA" != 1 ] || [ -n "${TESTS_EXTRA:-}" ] || {
+  echo "ONLY_EXTRA=1 needs TESTS_EXTRA (python -m tools.relevant_tests --base <live> --out <file>)"; exit 1; }
+# <<< ONLY_EXTRA
 
 say "1. stage $COMMIT beside the live tree (live: $(cat $ROOT/src/.deployed-commit))"
 test -s "$TGZ" || { echo "no $TGZ"; exit 1; }
@@ -333,6 +343,8 @@ else:   # annotations collections are not pipeline collections
         assert n in low or n + '.next' in low, (n, names)
 assert not c.refusals(), c.refusals()
 "
+# >>> FIXED TESTS (skipped under ONLY_EXTRA=1)
+if [ "$ONLY_EXTRA" != 1 ]; then
 docker run --rm --cpu-shares "$TEST_CPU_SHARES" -v "$ROOT/src.new:/srv" -w /srv -e PYTHONPATH=/srv \
   louise-rag:staged timeout -s KILL "$TEST_BOUND" python -m pytest -q -p no:cacheprovider \
     tests/hold/test_carry.py tests/ask/ tests/test_annotations_from_titles.py tests/test_gutenberg_broken_encoding.py tests/test_unindexable_stability.py tests/test_catalog_index.py tests/share/test_contribute.py tests/share/test_remint_end_to_end.py tests/share/test_accept.py tests/test_gutenberg_scan_signature.py tests/test_users.py tests/deposit/test_openai_stores.py tests/share/test_predecessors_lock.py tests/test_invariant_guards.py tests/test_image_constraints.py tests/test_model_pins.py tests/test_rewrite_drain.py tests/test_model_load.py tests/test_rerank_reasons.py tests/test_dispatch.py tests/test_louise_level.py tests/test_rerank_per_collection.py tests/share/test_possession_part_cache.py \
@@ -357,13 +369,19 @@ docker run --rm --cpu-shares "$TEST_CPU_SHARES" -v "$ROOT/src.new:/srv" -w /srv 
 docker run --rm --cpu-shares "$TEST_CPU_SHARES" -v "$ROOT/src.new:/srv" -w /srv -e PYTHONPATH=/srv \
   louise-rag:staged timeout -s KILL "$TEST_BOUND" python -m pytest -q -p no:cacheprovider \
     tests/hold/test_codex.py tests/hold/test_codex_document_instruction.py
+else
+  say "3b. ONLY_EXTRA=1: the fixed lists skipped; the relevant tests run below (TESTS_EXTRA)"
+fi
 docker run --rm --cpu-shares "$TEST_CPU_SHARES" -v "$ROOT/src.new:/srv" -w /srv -e PYTHONPATH=/srv -v "$ROOT/config:/config:ro" \
   -e CONFIG_DIR=/config louise-rag:staged python -c "
 from app import node_profile as np
 print('the live platform.toml, read by the staged code: profile now', np.active())"
+if [ "$ONLY_EXTRA" != 1 ]; then
 docker run --rm --cpu-shares "$TEST_CPU_SHARES" -v "$ROOT/src.new:/srv" -w /srv -e PYTHONPATH=/srv \
   louise-rag:staged timeout -s KILL "$TEST_BOUND" python -m pytest -q -p no:cacheprovider \
     tests/vega/ tests/test_localai_backends.py
+fi
+# <<< FIXED TESTS
 # the legal chunker's bounded encode, byte for byte the whole one, against the image's OWN pinned
 # tokenizer (2026-11-20, the second OOM hold): required here, never skipped
 docker run --rm --cpu-shares "$TEST_CPU_SHARES" -v "$ROOT/src.new:/srv" -w /srv -e PYTHONPATH=/srv -e LOUISE_REQUIRE_PINNED_TOKENIZER=1 \

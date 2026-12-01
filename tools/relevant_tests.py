@@ -1,0 +1,470 @@
+"""THE RELEVANT TESTS FOR A CHANGE, and why each was picked (operator,
+2026-12-01, to München: "only the relevant tests are run before deployment;
+in case the deployment has subsequently an issue in an untested area, a
+full testing is done. Anyway, you must understand why the faulty area was
+kept out of the first test round").
+
+One rule, for every session and for the deploy (TESTS_EXTRA with
+ONLY_EXTRA=1, deploy/16f/deploy-louise-madlad-t5.sh). A test file is picked
+when:
+
+  1. it is changed itself; a changed conftest.py picks the test files under
+     its directory (its fixtures);
+  2. it IMPORTS a changed module — any form, anywhere in the file (the code
+     imports lazily inside functions): `import app.x`, `from app.x import y`,
+     `from app import x` — or THROUGH ONE PACKAGE LEVEL: it imports a
+     package whose `__init__.py` imports the changed module. A HUB (`HUBS`:
+     app/config.py, imported by 209 of 924 test files) counts by the NAMES
+     the change touched, read off the diff's lines against the file's syntax
+     tree: a test is picked when it names one, or imports a module that reads
+     one (`config.VECTOR_INDEX_MAX_INDICES`); a change that is not to its
+     names (a function), or is not known line by line (`--files`), falls back
+     to the import rule;
+  3. it names a changed TEMPLATE, a template that includes or extends it, or
+     a route that renders one (the path a test requests, `/admin/system/gpu`);
+  4. it names any other changed file — a note it reads, a deploy script, a
+     model's YAML — by its path or its file name;
+  5. the guards (tests/test_invariant_*.py), which scan the whole tree, for
+     any changed Python file under app/, tools/ or deploy/.
+
+And the FULL SUITE where a change moves every test's ground: the root
+conftest.py, requirements*.txt, constraints.txt, the Dockerfile, the pytest
+configuration.
+
+It prints each test with the rule that picked it, and each changed file no
+rule covered — so a failure in an untested area can be traced to the rule
+that left it out, and the rule fixed (`--explain <test>` says why one test
+was not picked).
+
+THE STANDARD ALTERNATIVE, written down: test impact analysis from coverage
+(pytest-testmon records which tests execute which lines, and selects by the
+lines a diff touches). It sees through dynamic imports and indirection this
+static rule cannot, at the cost of a coverage run of the whole suite to seed
+its database and keeping that database current with the image. Worth it once
+the static rule's misses — each one recorded with its reason — show a
+pattern the rule cannot follow.
+
+    python -m tools.relevant_tests --base origin/main [--head HEAD] [--out tests-extra]
+    python -m tools.relevant_tests --files app/gpu.py app/templates/_fragments/gpu.html
+    python -m tools.relevant_tests --base origin/main --explain tests/test_web_pages.py
+"""
+from __future__ import annotations
+
+import argparse
+import ast
+import functools
+import re
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+#: a change to one of these moves every test's ground: the full suite
+FULL = re.compile(r"^(tests/conftest\.py|conftest\.py|requirements[^/]*\.txt|constraints\.txt|Dockerfile"
+                  r"|pytest\.ini|pyproject\.toml|setup\.cfg|tox\.ini)$")
+#: the guards: they scan every module of the tree
+GUARDS = "tests/test_invariant_*.py"
+#: where a changed Python file wakes the guards
+GUARDED = ("app/", "tools/", "deploy/")
+#: modules nearly everything imports: counted by the names a change touches
+HUBS = ("app/config.py",)
+_HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+_INCLUDE = re.compile(r"""{%-?\s*(?:include|extends|import|from)\s+["']([^"']+)["']""")
+_ROUTE_DECORATORS = {"get", "post", "put", "delete", "patch", "api_route", "websocket"}
+
+
+@dataclass
+class Selection:
+    """What the rule picked: each test with its reasons, the changed files no
+    rule covered, and why the full suite is due (None: it is not)."""
+    changed: list[str]
+    tests: dict[str, list[str]] = field(default_factory=dict)
+    uncovered: list[str] = field(default_factory=list)
+    full: str | None = None
+
+    def pick(self, test: str, why: str) -> None:
+        reasons = self.tests.setdefault(test, [])
+        if why not in reasons:
+            reasons.append(why)
+
+
+# ---- what changed -------------------------------------------------------------
+
+def changed_files(base: str, head: str = "HEAD", root: Path = ROOT) -> list[str]:
+    """The files `head` changes against its merge base with `base`, a rename
+    as both its paths (a test importing the old name is a test of it)."""
+    out = subprocess.run(["git", "diff", "--name-only", "--no-renames", f"{base}...{head}"],
+                         cwd=root, capture_output=True, text=True, check=True).stdout
+    return sorted({line.strip() for line in out.splitlines() if line.strip()})
+
+
+def _statement_names(source: str, lines: set[int]) -> set[str] | None:
+    """The top-level names whose statements hold `lines` (1-based) in
+    `source`; None where a line sits in anything but a plain assignment (a
+    function, a class, an import: not a change to names alone)."""
+    if not lines:
+        return set()
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return None
+    names: set[str] = set()
+    spans = [(n.lineno, n.end_lineno or n.lineno, n) for n in tree.body]
+    text = source.splitlines()
+    for line in lines:
+        owner = next((n for a, b, n in spans if a <= line <= b), None)
+        if owner is None:
+            stripped = text[line - 1].strip() if 0 < line <= len(text) else ""
+            if stripped and not stripped.startswith("#"):
+                return None
+            continue                          # a blank or a comment between statements
+        if isinstance(owner, ast.Assign) and all(isinstance(t, ast.Name) for t in owner.targets):
+            names.update(t.id for t in owner.targets)
+        elif isinstance(owner, ast.AnnAssign) and isinstance(owner.target, ast.Name):
+            names.add(owner.target.id)
+        elif isinstance(owner, ast.Expr) and isinstance(owner.value, ast.Constant):
+            continue                          # the module's docstring
+        else:
+            return None
+    return names
+
+
+def changed_names(path: str, base: str, head: str = "HEAD", root: Path = ROOT) -> set[str] | None:
+    """The top-level names a change to `path` touches, from its diff's line
+    numbers on both sides; None where it touches more than names."""
+    diff = subprocess.run(["git", "diff", "-U0", "--no-renames", f"{base}...{head}", "--", path],
+                          cwd=root, capture_output=True, text=True, check=True).stdout
+    old_lines: set[int] = set()
+    new_lines: set[int] = set()
+    for line in diff.splitlines():
+        m = _HUNK.match(line)
+        if m:
+            a, alen, b, blen = int(m[1]), int(m[2] or 1), int(m[3]), int(m[4] or 1)
+            old_lines.update(range(a, a + alen))
+            new_lines.update(range(b, b + blen))
+    base_at = subprocess.run(["git", "merge-base", base, head], cwd=root, capture_output=True,
+                             text=True, check=True).stdout.strip()
+
+    def show(rev: str) -> str:
+        r = subprocess.run(["git", "show", f"{rev}:{path}"], cwd=root, capture_output=True, text=True)
+        return r.stdout if r.returncode == 0 else ""
+    before, after = _statement_names(show(base_at), old_lines), _statement_names(show(head), new_lines)
+    if before is None or after is None:
+        return None
+    return before | after
+
+
+def _readers(names: set[str], root: Path) -> dict[str, str]:
+    """The modules of app/ and tools/ that read one of a hub's `names`:
+    dotted module -> the name it reads."""
+    pattern = re.compile(r"\b(?:config\.)?(" + "|".join(sorted(map(re.escape, names))) + r")\b")
+    out: dict[str, str] = {}
+    for py in sorted([*(root / "app").rglob("*.py"), *(root / "tools").rglob("*.py")]):
+        if "__pycache__" in py.parts:
+            continue
+        rel = str(py.relative_to(root))
+        if rel in HUBS:
+            continue
+        m = pattern.search(py.read_text(encoding="utf-8", errors="replace"))
+        if m:
+            out[module_of(rel) or rel] = m[1]
+    return out
+
+
+def module_of(path: str) -> str | None:
+    """`app/hold/runs.py` -> `app.hold.runs`, `app/rage/__init__.py` ->
+    `app.rage`; a Python file elsewhere (deploy/vega/vega_wrapper.py) by its
+    dotted path; None for anything else."""
+    if not path.endswith(".py"):
+        return None
+    parts = path[:-3].split("/")
+    if parts[-1] == "__init__":
+        parts = parts[:-1]
+    return ".".join(parts) if parts else None
+
+
+# ---- what a file imports --------------------------------------------------------
+
+def imports_of(path: Path, module: str | None = None) -> set[str]:
+    """Every module name a Python file's imports can load, wherever they sit
+    (a function's lazy import included): `import a.b` gives a.b; `from a.b
+    import c` gives a.b and a.b.c (c may be a module); a relative import is
+    resolved against `module`, the file's own dotted name."""
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
+    except (SyntaxError, ValueError):
+        return set()
+    package = (module or "").split(".")
+    if path.name != "__init__.py":
+        package = package[:-1]
+    got: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            got.update(a.name for a in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                base = package[:len(package) - (node.level - 1)] if node.level > 1 else package
+                head = ".".join(base + ([node.module] if node.module else []))
+            else:
+                head = node.module or ""
+            if head:
+                got.add(head)
+            got.update(f"{head}.{a.name}" if head else a.name for a in node.names)
+    return got
+
+
+def _loads(imported: set[str], module: str) -> bool:
+    """`imported` names `module` itself (an `import a.b.c` loads a.b.c)."""
+    return module in imported
+
+
+def _loads_package(imported: set[str], package: str) -> bool:
+    """Importing the package or anything inside it runs its __init__."""
+    return any(m == package or m.startswith(package + ".") for m in imported)
+
+
+# ---- templates and routes ---------------------------------------------------------
+
+@functools.lru_cache(maxsize=4)
+def _templates(root: Path) -> dict[str, str]:
+    tdir = root / "app" / "templates"
+    return {str(p.relative_to(tdir)): p.read_text(encoding="utf-8", errors="replace") for p in tdir.rglob("*.html")}
+
+
+def _template_names(changed_template: str, root: Path) -> set[str]:
+    """The changed template's name as code and other templates write it
+    (`_fragments/gpu.html`), and every template that includes or extends it,
+    transitively."""
+    name = str(Path(changed_template).relative_to("app/templates"))
+    texts = _templates(root)
+    names, frontier = {name}, [name]
+    while frontier:
+        current = frontier.pop()
+        for other, text in texts.items():
+            if other not in names and current in _INCLUDE.findall(text):
+                names.add(other)
+                frontier.append(other)
+    return names
+
+
+@functools.lru_cache(maxsize=4)
+def _handlers(root: Path) -> tuple[tuple[str, frozenset[str]], ...]:
+    """Every route of app/*.py with the string constants its handler holds:
+    (path, constants). Read from the decorators (`@app.get("/admin/system/gpu")`)."""
+    out = []
+    for py in sorted((root / "app").glob("*.py")):
+        try:
+            tree = ast.parse(py.read_text(encoding="utf-8", errors="replace"))
+        except SyntaxError:
+            continue
+        for fn in ast.walk(tree):
+            if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            paths = [d.args[0].value for d in fn.decorator_list
+                     if isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute)
+                     and d.func.attr in _ROUTE_DECORATORS and d.args
+                     and isinstance(d.args[0], ast.Constant) and isinstance(d.args[0].value, str)]
+            if paths:
+                consts = frozenset(n.value for n in ast.walk(fn)
+                                   if isinstance(n, ast.Constant) and isinstance(n.value, str))
+                out.extend((path, consts) for path in paths)
+    return tuple(out)
+
+
+def _routes_rendering(names: set[str], root: Path) -> dict[str, str]:
+    """The route paths whose handler names one of the templates: path -> template."""
+    routes: dict[str, str] = {}
+    for path, consts in _handlers(root):
+        hit = next((t for t in sorted(names) if t in consts), None)
+        if hit is not None:
+            routes[path] = hit
+    return routes
+
+
+def _route_pattern(route: str) -> re.Pattern[str]:
+    """A route as a test requests it, the WHOLE path (`/admin/library/{name}`
+    matches `/admin/library/gutenberg"`, never `/admin/library/gutenberg/embed-mode`):
+    a parameter one segment, the path ending at a quote, `?` or `#`. A prefix
+    the router adds (`/admin`) may come before it."""
+    body = "".join("[^/\"'?#]+" if part.startswith("{") else re.escape(part)
+                   for part in re.split(r"(\{[^}]+\})", route))
+    return re.compile(body + r"(?=[\"'?#])")
+
+
+# ---- the rule ---------------------------------------------------------------------
+
+def _test_files(root: Path) -> list[Path]:
+    return sorted(p for p in (root / "tests").rglob("test_*.py") if "__pycache__" not in p.parts)
+
+
+def select(changed: list[str], root: Path = ROOT, names: dict[str, set[str] | None] | None = None) -> Selection:
+    """THE RULE (the module's docstring), on the files a change touches.
+    `names`: a hub's changed names (`changed_names`), where they are known."""
+    names = names or {}
+    sel = Selection(changed=sorted(changed))
+    for f in sel.changed:
+        if FULL.match(f):
+            sel.full = f"{f} changes every test's ground"
+    tests = _test_files(root)
+    rel = {t: str(t.relative_to(root)) for t in tests}
+    imports = {t: imports_of(t, module_of(rel[t])) for t in tests}
+    texts: dict[Path, str] = {}
+
+    def text(t: Path) -> str:
+        if t not in texts:
+            texts[t] = t.read_text(encoding="utf-8", errors="replace")
+        return texts[t]
+
+    covered: set[str] = set()
+    for f in sel.changed:
+        path = root / f
+        # 1. a test file itself; a conftest its directory's tests
+        if f.startswith("tests/") and Path(f).name.startswith("test_") and f.endswith(".py"):
+            if path.exists():
+                sel.pick(f, "changed itself")
+                covered.add(f)
+            continue
+        if Path(f).name == "conftest.py" and f != "tests/conftest.py":
+            under = Path(f).parent
+            for t in tests:
+                if Path(rel[t]).is_relative_to(under):
+                    sel.pick(rel[t], f"under {f}, whose fixtures changed")
+                    covered.add(f)
+            continue
+        # 2. a module: imported directly, or through its package's __init__ —
+        # a hub by the names the change touched
+        mod = module_of(f)
+        hub = names.get(f) if f in HUBS else None
+        if mod is not None and hub is not None:
+            readers = _readers(hub, root) if hub else {}
+            pattern = re.compile(r"\b(" + "|".join(sorted(map(re.escape, hub))) + r")\b") if hub else None
+            for t in tests:
+                m = pattern.search(text(t)) if pattern else None
+                if m:
+                    sel.pick(rel[t], f"names {mod}'s {m[1]} (changed)")
+                    covered.add(f)
+                    continue
+                reader = next((r for r in sorted(readers) if _loads(imports[t], r)), None)
+                if reader:
+                    sel.pick(rel[t], f"imports {reader}, which reads {readers[reader]} ({mod}, changed)")
+                    covered.add(f)
+            if not hub:
+                covered.add(f)                # comments alone: nothing to run
+        elif mod is not None:
+            parent = mod.rsplit(".", 1)[0] if "." in mod else None
+            init = root / Path(*parent.split(".")) / "__init__.py" if parent else None
+            through = (parent if init is not None and init.exists()
+                       and _loads(imports_of(init, parent), mod) else None)
+            short = mod.rsplit(".", 1)[-1]
+            for t in tests:
+                if _loads(imports[t], mod):
+                    sel.pick(rel[t], f"imports {mod}")
+                    covered.add(f)
+                elif through and _loads_package(imports[t], through):
+                    sel.pick(rel[t], f"imports {through}, whose __init__ imports {mod}")
+                    covered.add(f)
+                elif not f.startswith(("app/", "tools/", "tests/")) and _loads(imports[t], short):
+                    # deploy/vega/vega_wrapper.py, imported by its file name off sys.path
+                    sel.pick(rel[t], f"imports {short} ({f})")
+                    covered.add(f)
+        # 3. a template: by its name, its includers', or a route rendering one
+        elif f.startswith("app/templates/") and f.endswith(".html"):
+            names = _template_names(f, root) if path.exists() else {str(Path(f).relative_to("app/templates"))}
+            routes = _routes_rendering(names, root)
+            for t in tests:
+                body = text(t)
+                named = next((n for n in sorted(names) if n in body or Path(n).name in body), None)
+                if named:
+                    sel.pick(rel[t], f"names the template {named}"
+                                     + ("" if named == str(Path(f).relative_to("app/templates")) else f", which includes {Path(f).name}"))
+                    covered.add(f)
+                    continue
+                route = next((r for r in sorted(routes) if len(r) > 1 and _route_pattern(r).search(body)), None)
+                if route:
+                    sel.pick(rel[t], f"requests {route}, rendered with {routes[route]}")
+                    covered.add(f)
+        # 4. any other file: by its path or its file name
+        if mod is None and not (f.startswith("app/templates/") and f.endswith(".html")):
+            name = Path(f).name
+            distinctive = "." in name and len(name) >= 6
+            for t in tests:
+                body = text(t)
+                if f in body or (distinctive and name in body):
+                    sel.pick(rel[t], f"names {f if f in body else name}")
+                    covered.add(f)
+        # 5. the guards
+        if f.endswith(".py") and f.startswith(GUARDED):
+            for t in sorted(root.glob(GUARDS)):
+                sel.pick(str(t.relative_to(root)), f"a guard over every module ({f} changed)")
+    sel.uncovered = [f for f in sel.changed
+                     if f not in covered and not FULL.match(f) and (root / f).exists()
+                     and not f.startswith("tests/")]
+    return sel
+
+
+def explain(test: str, changed: list[str], root: Path = ROOT,
+            names: dict[str, set[str] | None] | None = None) -> list[str]:
+    """Why `test` was or was not picked for `changed`: its imports that
+    touch the change, and each rule's verdict."""
+    sel = select(changed, root, names)
+    if test in sel.tests:
+        return [f"{test}: picked — " + "; ".join(sel.tests[test])]
+    mods = {module_of(f) for f in changed} - {None}
+    got = imports_of(root / test, module_of(test))
+    lines = [f"{test}: NOT picked",
+             f"  its imports from app/ and tools/: {', '.join(sorted(m for m in got if m.startswith(('app', 'tools')))) or 'none'}",
+             f"  changed modules: {', '.join(sorted(mods)) or 'none'}",
+             "  none of them is imported by it, nor through a package's __init__;",
+             "  it names no changed template, route or file. A failure here is a miss of the",
+             "  rule: record why (a dynamic import, an indirection) and widen the rule."]
+    return lines
+
+
+def report(sel: Selection) -> str:
+    lines = [f"relevant tests for {len(sel.changed)} changed file(s):"]
+    if sel.full:
+        lines.append(f"  THE FULL SUITE: {sel.full}")
+    width = max((len(t) for t in sel.tests), default=0)
+    for t in sorted(sel.tests):
+        lines.append(f"  {t:<{width}}  {'; '.join(sel.tests[t])}")
+    if sel.uncovered:
+        lines.append("no rule covered (no test imports or names it — a deploy failure there is a miss to trace):")
+        lines.extend(f"  {f}" for f in sel.uncovered)
+    return "\n".join(lines)
+
+
+def listing(sel: Selection) -> str:
+    """TESTS_EXTRA's form: one path a line, the reason as a comment; the
+    whole tree where the full suite is due."""
+    if sel.full:
+        return f"tests/   # the full suite: {sel.full}\n"
+    return "".join(f"{t}   # {'; '.join(r)}\n" for t, r in sorted(sel.tests.items()))
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("--base", help="what the change is measured against (the live commit, origin/main)")
+    p.add_argument("--head", default="HEAD")
+    p.add_argument("--files", nargs="*", help="the changed files, instead of a git range")
+    p.add_argument("--out", type=Path, help="write the list in TESTS_EXTRA's form")
+    p.add_argument("--explain", metavar="TEST", help="why this test was or was not picked")
+    a = p.parse_args(argv)
+    if a.files is None and not a.base:
+        p.error("--base or --files")
+    changed = sorted(a.files) if a.files is not None else changed_files(a.base, a.head)
+    names = ({f: changed_names(f, a.base, a.head) for f in changed if f in HUBS}
+             if a.files is None else {})
+    if a.explain:
+        print("\n".join(explain(a.explain, changed, names=names)))
+        return 0
+    sel = select(changed, names=names)
+    print(report(sel))
+    if a.out:
+        a.out.write_text(listing(sel), encoding="utf-8")
+        print(f"written: {a.out} ({'the full suite' if sel.full else f'{len(sel.tests)} file(s)'})")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
