@@ -121,22 +121,28 @@ def test_nothing_but_the_probe_imports_the_probe():
     assert importers == []
 
 
-def test_a_model_pushed_off_the_card_is_flagged_by_name_in_sight(client, monkeypatch):
+def test_a_model_pushed_off_the_card_is_logged_never_shown_on_the_page(client, monkeypatch):
     """2026-09-20: another container took 21 GiB of the card, the driver moved
     every resident model's buffers to host RAM without an error to anyone,
-    and two models died. The "memory by model" table that showed it is gone
-    (operator, 2026-11-11: "totally useless"); the alarm is not: the card
-    names the model pushed off, in sight, and says nothing when none is."""
+    and two models died. The page named it until 2026-12-01 (operator: "This
+    is something that belongs to logging"): the keeper logs it once when it
+    happens and once when it ends; the page says nothing of it."""
+    from app import resident
     qwen, medcpt = ARC.processes
     _probe(monkeypatch, gpu.GpuSnapshot(devices=(ARC,)))
-    html = client.get("/admin/system/gpu").text
+    assert "pushed off the card" not in client.get("/admin/system/gpu").text
+    said: list[tuple[str, str]] = []
+    monkeypatch.setattr(resident, "_say", lambda level, text: said.append((level, text)))
+    monkeypatch.setattr(resident, "_pushed_said", {})
     # MedCPT: 416 KiB on the card, 414 MiB in host RAM — pushed out; Qwen is not
     assert medcpt.pushed_out and not qwen.pushed_out
-    assert html.count("pushed off the card: MedCPT-Article-Encoder-f16</span>") == 1
-    assert "Qwen3-Embedding-4B-Q4_K_M" not in html.split("pushed off the card:")[1].split("</span>")[0]
+    resident._say_pushed_off((ARC,))
+    resident._say_pushed_off((ARC,))                    # once, not at every beat
+    assert [lvl for lvl, _ in said] == ["warn"]
+    assert "MedCPT-Article-Encoder-f16" in said[0][1] and "Qwen3" not in said[0][1]
     from dataclasses import replace
-    _probe(monkeypatch, gpu.GpuSnapshot(devices=(replace(ARC, processes=(qwen,)),)))
-    assert "pushed off the card" not in client.get("/admin/system/gpu").text
+    resident._say_pushed_off((replace(ARC, processes=(qwen,)),))
+    assert said[-1][0] == "info" and "back on the card" in said[-1][1]
 
 
 def test_a_few_mib_of_buffers_in_host_ram_is_not_a_model_pushed_out():
@@ -258,23 +264,22 @@ def test_the_memory_legend_is_one_entry_a_line(client, monkeypatch):
 
 
 
-def test_a_localai_backend_pushed_off_is_named_by_its_model_never_its_loader(client, monkeypatch):
+def test_a_localai_backend_pushed_off_is_named_by_its_model_never_its_loader(monkeypatch):
     """The operator, 2026-11-23: "pushed off the card: ld.so". LocalAI starts
-    its backends through their loader and gives the model by RPC: the badge
-    names the model LocalAI lists at that backend's pid."""
+    its backends through their loader and gives the model by RPC: the log line
+    names the model LocalAI last listed at that backend's pid."""
     from dataclasses import replace
 
-    from app import gpu_models
+    from app import model_load, resident
     off = gpu.GpuProcess(371292, "llama-cpp-fallback", "llama-cpp-fallback", "localai",
                          416 * 1024, 423928 * 1024, ns_pid=301)
-    _probe(monkeypatch, gpu.GpuSnapshot(devices=(replace(ARC, processes=(ARC.processes[0], off)),)))
-    monkeypatch.setattr(config, "CHAT_URL", "http://nas:30286/v1")
-    monkeypatch.setattr(gpu_models, "_get_json", lambda url: {"loaded_models": [
-        {"id": "vega-medcpt-article", "backend": "louise-sycl-f16-llama-cpp", "size_vram": 416 * 1024,
-         "process": {"pid": 301}}]})
-    html = client.get("/admin/system/gpu").text
-    assert "pushed off the card: vega-medcpt-article</span>" in html
-    assert "ld.so" not in html
+    said: list[tuple[str, str]] = []
+    monkeypatch.setattr(resident, "_say", lambda level, text: said.append((level, text)))
+    monkeypatch.setattr(resident, "_pushed_said", {})
+    monkeypatch.setattr(model_load, "_anchor", {("http://nas:30286", "vega-medcpt-article"): (301, 416 * 1024, 0.0, 0.0)})
+    resident._say_pushed_off((replace(ARC, processes=(ARC.processes[0], off)),))
+    assert len(said) == 1 and "vega-medcpt-article" in said[0][1]
+    assert "ld.so" not in said[0][1] and "llama-cpp-fallback" not in said[0][1]
 
 
 def test_a_second_bar_shows_the_cards_paging_in_system_ram(client, monkeypatch, tmp_path):

@@ -49,16 +49,18 @@ def louise_uses(collections, *, chat_model: str = "", translate_model: str = "",
             out.setdefault(str(model), [])
             if what not in out[str(model)]:
                 out[str(model)].append(what)
+    # A COLLECTION'S NAME ALONE (operator, 2026-12-01: "The scope is
+    # redundant. A re-ranker will always be used as a re-ranker, an embedder as
+    # an embedder"): what a model does is what it is; the row names who uses it
     for c in collections:
         e = getattr(c, "embed", None)
         if e is not None:
-            same = e.query_model in (None, e.model)
-            add(e.model, f"{c.name}: embedding" + (" and queries" if same else ""))
-            if not same:
-                add(e.query_model, f"{c.name}: queries")
+            add(e.model, c.name)
+            if e.query_model not in (None, e.model):
+                add(e.query_model, c.name)
         r = getattr(c, "reranker", None)
         if r is not None and getattr(r, "model", None):
-            add(r.model, f"{c.name}: reranking")
+            add(r.model, c.name)
     add(chat_model, "chat")
     add(translate_model, "translation")
     for src, model in sorted((reading or {}).items()):

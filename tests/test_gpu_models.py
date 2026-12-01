@@ -25,11 +25,13 @@ SYSTEM = {"loaded_models": [
 ]}
 
 
-def test_louise_uses_name_the_collection_and_the_role():
+def test_louise_uses_name_the_collection_alone():
+    """Operator, 2026-12-01: "The scope is redundant. A re-ranker will always
+    be used as a re-ranker, an embedder as an embedder"."""
     uses = gm.louise_uses(COLLECTIONS, chat_model="louise-chat", translate_model="")
-    assert uses["vega-qwen3"] == ["gutenberg: embedding and queries"]
-    assert uses["vega-article"] == ["pubmed: embedding"] and uses["vega-query"] == ["pubmed: queries"]
-    assert uses["louise-rerank-medcpt"] == ["pubmed: reranking"]
+    assert uses["vega-qwen3"] == ["gutenberg"]
+    assert uses["vega-article"] == ["pubmed"] and uses["vega-query"] == ["pubmed"]
+    assert uses["louise-rerank-medcpt"] == ["pubmed"]
     assert uses["louise-chat"] == ["chat"] and "" not in uses
 
 
@@ -77,6 +79,7 @@ def test_the_card_its_readings_and_the_governor_come_before_its_models():
     """The operator (2026-10-30): on the System tab the GPU's own figures
     come first, the list of the models it holds after them."""
     from dataclasses import replace
+
     from app import gpu, web
     p = gm.panel(COLLECTIONS, get_json=lambda url: SYSTEM)
     dev = gpu.GpuDevice(card="card0", pdev="0000:03:00.0", driver="xe", vendor_id="8086",
