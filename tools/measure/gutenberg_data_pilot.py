@@ -56,6 +56,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from itertools import zip_longest
 from pathlib import Path
 from typing import Any
 
@@ -98,6 +99,17 @@ EXTRACT = (
     'a string>" in place of "object"]}\n'
     "Only named things the passage mentions, only facts it states, no knowledge from outside it. "
     "Empty lists when there are none.")
+#: COMPOUND NAMES (the operator, 2026-12-01: "the whole point is to find new
+#: entities and relationships"): the whole an item, each part an item, the
+#: statements joining them; the whole's kind the one item the passage may
+#: imply without naming it ("implied": true, kept only as such a kind)
+COMPOUND = (
+    "\nA compound name — a place, a building or a body named after other things, e.g. "
+    "\"Cappuccini di porta Vercellina\" or \"Contrada de' Due Muri\" — is an item, and so is each named thing "
+    "it is made of (\"Cappuccini\", \"porta Vercellina\"), with the statements that join them: what the whole is, "
+    "whom it belongs to, where it is. What the whole is (a monastery, a district) may be an item the passage "
+    "implies without naming it: give that item \"implied\": true, and use it only as what a named whole is.")
+EXTRACT += COMPOUND
 LINK = (
     "For each item, choose the Wikidata entity it is, among ITS candidates only, from the passage's context. "
     'Answer with one JSON object mapping each item id to a QID from its list, or "none": {"e1": "Q42", "e2": "none"}.')
@@ -113,7 +125,7 @@ EXTRACT_B = (
     '\'was born on\', \'was the author of\'>", "object": "e2"} or with "value": "<a literal: a date, a number, '
     'a string>" in place of "object"]}\n'
     "Only named things the passage mentions, only facts it states, no knowledge from outside it. "
-    "Empty lists when there are none.")
+    "Empty lists when there are none." + COMPOUND)
 PICK = (
     "For each statement, choose the Wikidata property that states its relation, among ITS candidates only, "
     "from the statement and the passage. Answer with one JSON object mapping each statement id to a property id "
@@ -214,11 +226,19 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
         if not isinstance(it, dict) or not it.get("id") or not isinstance(it.get("label"), str):
             continue
         at = place(it["label"], text)
+        if at is None and it.get("implied") is True:
+            # the kind of a compound named in the passage (COMPOUND): unplaced,
+            # kept only if a placed item's statement points at it (below)
+            items[str(it["id"])] = {"id": str(it["id"]), "surface": it["label"].strip(), "start": None, "end": None,
+                                    "type": it.get("type"), "description": it.get("description"), "qid": None,
+                                    "implied": True}
+            continue
         if at is None:
             r.dropped_items += 1
             continue
         items[str(it["id"])] = {"id": str(it["id"]), "surface": text[at[0]:at[1]], "start": at[0], "end": at[1],
                                 "type": it.get("type"), "description": it.get("description"), "qid": None}
+    _keep_implied_as_objects(items, got.get("statements") or [], r)
     t0 = time.monotonic()
     cands: dict[str, list[dict]] = {}
     from app import retrieval
@@ -226,7 +246,7 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
     def one(iid: str) -> tuple[str, list[dict], str | None]:
         it = items[iid]
         try:
-            return iid, search(f"{it['surface']} — {it.get('description') or ''}".strip(" —"))[:K], None
+            return iid, search(it["surface"], it.get("description") or None)[:K_HYBRID], None
         except retrieval.CandidatesUnavailable:
             raise                         # no candidate search here at all: the run stops, saying why
         except Exception as e:   # noqa: BLE001 — said in the book's result
@@ -248,8 +268,10 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
             if q in {c["qid"] for c in c_list}:
                 items[iid]["qid"] = q
     r.items = list(items.values())
+    # a statement ABOUT an implied item is knowledge from outside the passage
     raw = [st for st in got.get("statements") or []
-           if isinstance(st, dict) and str(st.get("subject")) in items]
+           if isinstance(st, dict) and str(st.get("subject")) in items
+           and not items[str(st.get("subject"))].get("implied")]
     if find_props is not None:
         r.statements = _statements_b(text, raw, items, ask=ask, find_props=find_props, r=r)
     else:
@@ -266,6 +288,18 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
         for st in r.statements:
             st["constraints"] = verdict_of(st, items, check)
     return r
+
+
+def _keep_implied_as_objects(items: dict[str, dict], statements: list, r: ChunkResult) -> None:
+    """An implied item stays only as the OBJECT of a statement whose subject
+    is placed in the passage (what a named whole is); any other is dropped
+    and counted, and so are the statements that would use it otherwise."""
+    used = {str(st.get("object")) for st in statements
+            if isinstance(st, dict) and str(st.get("object")) in items
+            and str(st.get("subject")) in items and not items[str(st.get("subject"))].get("implied")}
+    for iid in [i for i, it in items.items() if it.get("implied") and i not in used]:
+        del items[iid]
+        r.dropped_items += 1
 
 
 def _statements_b(text: str, raw: list[dict], items: dict[str, dict], *, ask, find_props, r: ChunkResult) -> list[dict]:
@@ -415,35 +449,75 @@ def probe(search: Callable[[str], list[dict]]) -> None:
         raise SystemExit(f"the candidate search found no wikidata item for {PROBE!r}: nothing would link")
 
 
-def _search() -> Callable[[str], list[dict]]:
-    """The wikidata collection's VECTOR LEG alone (RAGE's candidate search,
-    `retrieval.vector_candidates`): never Ask's whole search, whose rerank and
-    works' first-published facts (read from record parts, JSON-decoded on one
-    thread) held the 06:09Z run on one core while the card waited (München,
-    2026-12-01). One manifest connection per thread: SQLite's are thread-affine."""
+#: candidates an item is offered (hybrid: by name, then the two dense lists)
+K_HYBRID = 12
+#: of them, by name at most this many before the dense lists have their turn
+K_BY_NAME = 6
+
+
+def _candidate(h: dict, via: str) -> dict | None:
+    qid = qid_of(h)
+    if qid is None:
+        return None
+    text = str(h.get("text") or h.get("snippet") or "")
+    return {"qid": qid, "label": h.get("title") or text.split("\n", 1)[0][:120], "description": text[:200],
+            "via": via}
+
+
+def merge_candidates(by_name: list[dict], bare: list[dict], described: list[dict],
+                     cap: int = K_HYBRID, by_name_first: int = K_BY_NAME) -> list[dict]:
+    """HYBRID CANDIDATE GENERATION (the operator, 2026-12-01: "I agree, the
+    whole point is to find new entities and relationships"; the standard of
+    entity linking, an alias table beside dense retrieval — BLINK, ReFinED):
+    the records named by the surface first, at most `by_name_first`; then
+    the dense lists on the bare surface and on surface + description, in
+    turn; the rest named; one entry a QID, `cap` in all."""
+    picked: list[dict] = []
+    seen: set[str] = set()
+
+    def take(c: dict | None) -> None:
+        if c is not None and c["qid"] not in seen and len(picked) < cap:
+            seen.add(c["qid"])
+            picked.append(c)
+    for c in by_name[:by_name_first]:
+        take(c)
+    for pair in zip_longest(bare, described):
+        for c in pair:
+            take(c)
+    for c in by_name[by_name_first:]:
+        take(c)
+    return picked
+
+
+def _search() -> Callable[..., list[dict]]:
+    """The wikidata collection's candidates for an item (`merge_candidates`):
+    its BY NAME leg (fts.search_names: a record one of whose names or
+    aliases, in any language, IS a word sequence of the surface) and its
+    VECTOR LEG (RAGE's candidate search, `retrieval.vector_candidates`) on
+    the bare surface and on surface + description. München's diagnosis of
+    the Italian book (2026-12-01): "Francia — Guarantor of Prammatica
+    Sanzione" found pragmatic sanctions and no Q142, "Bergamo — City" the
+    province and no Q628 — the description's role, not the name, was
+    searched. Never Ask's whole search (the 06:09Z run on one core). One
+    manifest connection per thread: SQLite's are thread-affine."""
     from app import collections as collections_mod
-    from app import db, retrieval
+    from app import db, fts, retrieval
     coll = collections_mod.by_name("wikidata")
     if coll is None:
         raise SystemExit("no collection named wikidata on this node: nothing to link to")
     local = threading.local()
+    named = fts.names_capable(coll)
 
-    def search(q: str) -> list[dict]:
+    def search(surface: str, description: str | None = None) -> list[dict]:
         con = getattr(local, "con", None)
         if con is None:
             con = local.con = db.connect(coll)
-        out, seen = [], set()
-        for h in retrieval.vector_candidates(con, coll, q, K * 2):
-            qid = qid_of(h)
-            if qid is None or qid in seen:
-                continue
-            seen.add(qid)
-            text = str(h.get("text") or h.get("snippet") or "")
-            out.append({"qid": qid, "label": h.get("title") or text.split("\n", 1)[0][:120],
-                        "description": text[:200]})
-            if len(out) >= K:
-                break
-        return out
+        by_name = [_candidate(h, "name") for h in fts.search_names(coll, surface, K_HYBRID)] if named else []
+        bare = [_candidate(h, "dense") for h in retrieval.vector_candidates(con, coll, surface, K * 2)]
+        described = ([_candidate(h, "dense+description")
+                      for h in retrieval.vector_candidates(con, coll, f"{surface} — {description}", K * 2)]
+                     if description else [])
+        return merge_candidates([c for c in by_name if c], [c for c in bare if c], [c for c in described if c])
     return search
 
 
@@ -727,6 +801,26 @@ def _verdicts(out: Path, rel: str, b: dict) -> list[dict | None]:
     return own
 
 
+def new_items(chunk: dict, verdicts: list[dict | None]) -> tuple[int, int, int]:
+    """(new items, their statements, implied items) in one chunk: the
+    operator's goal (2026-12-01), "new entities and relationships" — an item
+    Wikidata lacks (unlinked, placed in the passage) with a statement, not
+    dropped by A, joining it to a linked item."""
+    items = {i["id"]: i for i in chunk["items"]}
+    new, joined = set(), 0
+    for st, v in zip(chunk["statements"], verdicts):
+        if v is not None and v.get("verdict") == "dropped":
+            continue
+        ends = [items.get(st["subject"]), items.get(st.get("object"))]
+        if None in ends:
+            continue
+        unlinked = [e for e in ends if not e.get("qid") and not e.get("implied")]
+        if len(unlinked) == 1 and any(e.get("qid") for e in ends):
+            new.add(unlinked[0]["id"])
+            joined += 1
+    return len(new), joined, sum(1 for i in chunk["items"] if i.get("implied"))
+
+
 def book_row(out: Path, path: Path) -> dict:
     """One book's counts: statements, kept by A, dropped by A (by kind),
     unchecked, "none" by B, and its seconds a chunk with what B added."""
@@ -743,12 +837,21 @@ def book_row(out: Path, path: Path) -> dict:
     per_chunk = [sum(c.get("s", 0.0) for c in ch["calls"]) + ch["search_s"] for ch in b["chunks"]]
     added = [sum(c.get("s", 0.0) for c in ch["calls"] if c.get("step") in ("properties", "pick"))
              for ch in b["chunks"]]
+    at, news = 0, [0, 0, 0]
+    for ch in b["chunks"]:
+        n = len(ch["statements"])
+        for k, x in enumerate(new_items(ch, vs[at:at + n])):
+            news[k] += x
+        at += n
     return {"book": rel, "lang": b["lang"], "uid": b["uid"], "title": b.get("title"),
             "method": b.get("method", "a"), "chunks": len(b["chunks"]), "statements": len(sts),
             "checked": sum(1 for v in vs if v), "kept": sum(1 for v in vs if v and v["verdict"] == "ok"),
             "dropped": len(dropped), "dropped_by": kinds,
             "unchecked": sum(1 for v in vs if v and v["verdict"] == "unchecked"),
             "none_by_b": sum(1 for st in sts if st.get("property_known_by") == "none"),
+            "new_items": news[0], "new_item_statements": news[1], "implied": news[2],
+            "items": sum(len(ch["items"]) for ch in b["chunks"]),
+            "linked": sum(1 for ch in b["chunks"] for i in ch["items"] if i.get("qid")),
             "s_chunk": statistics.median(per_chunk) if per_chunk else 0.0,
             "b_s_chunk": statistics.mean(added) if added else 0.0}
 
@@ -759,18 +862,21 @@ def compare(before: Path, after: Path) -> str:
     seconds added a chunk. Written to `<after>/compare.md`."""
     rows_b = {r["book"]: r for r in (book_row(before, p) for p in _book_paths(before))}
     lines = [f"# gutenberg-data pilot: {before.name} against {after.name}", "",
-             "| book | lang | chunks | statements before | kept by A before | statements after | kept by A after "
-             "| dropped by A after (kinds) | unchecked after | none by B | s/chunk before | s/chunk after | B s/chunk |",
-             "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+             "| book | lang | chunks | linked before | linked after | statements before | kept by A before "
+             "| statements after | kept by A after | dropped by A after (kinds) | unchecked after | none by B "
+             "| new items after (their statements) | implied after | s/chunk before | s/chunk after | B s/chunk |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for path in _book_paths(after):
         a = book_row(after, path)
         b = rows_b.get(a["book"])
         if b is None:
             continue
         kinds = ", ".join(f"{k} {n}" for k, n in sorted(a["dropped_by"].items())) or "—"
-        lines.append(f"| {a['title'] or a['uid']} | {a['lang']} | {a['chunks']} | {b['statements']} | {b['kept']} | "
+        lines.append(f"| {a['title'] or a['uid']} | {a['lang']} | {a['chunks']} | {b['linked']}/{b['items']} | "
+                     f"{a['linked']}/{a['items']} | {b['statements']} | {b['kept']} | "
                      f"{a['statements']} | {a['kept']} | {a['dropped']} ({kinds}) | {a['unchecked']} | "
-                     f"{a['none_by_b']} | {b['s_chunk']:.1f} | {a['s_chunk']:.1f} | {a['b_s_chunk']:.1f} |")
+                     f"{a['none_by_b']} | {a['new_items']} ({a['new_item_statements']}) | {a['implied']} | "
+                     f"{b['s_chunk']:.1f} | {a['s_chunk']:.1f} | {a['b_s_chunk']:.1f} |")
     text = "\n".join(lines) + "\n"
     (after / "compare.md").write_text(text, encoding="utf-8")
     return text
@@ -804,7 +910,9 @@ def report(out: Path) -> str:
         sts = [s for ch in b["chunks"] for s in ch["statements"]]
         vs = _verdicts(out, str(path.relative_to(out)), b)
         verdict_at = {id(st): v for st, v in zip(sts, vs)}
+        news = [new_items(ch, [verdict_at.get(id(st)) for st in ch["statements"]]) for ch in b["chunks"]]
         rows.append({"lang": b["lang"], "model": b["model"], "uid": b["uid"], "chunks": len(b["chunks"]),
+                     "new_items": sum(n[0] for n in news), "new_st": sum(n[1] for n in news),
                      "kept_a": sum(1 for v in vs if v and v["verdict"] == "ok"),
                      "dropped_a": sum(1 for v in vs if v and v["verdict"] == "dropped"),
                      "checked_a": sum(1 for v in vs if v),
@@ -829,8 +937,8 @@ def report(out: Path) -> str:
              f"Chunks read: {read:,} of the books' {total:,}"
              + (" (each book read in part, its chunks spread evenly from first to last)" if read < total else "")
              + ".", "",
-             "| lang | model | books | chunks | items | linked | statements | property id and label | property by label | kept by A | dropped by A | s/chunk median | p90 | gen tok/s |",
-             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+             "| lang | model | books | chunks | items | linked | statements | property id and label | property by label | kept by A | dropped by A | new items (statements) | s/chunk median | p90 | gen tok/s |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for lang in LANGS:
         rs = [r for r in rows if r["lang"] == lang]
         if not rs:
@@ -842,9 +950,10 @@ def report(out: Path) -> str:
                      f"{(sum(r['known_pid'] for r in rs) / sts) if sts else 0:.0%} | "
                      f"{(sum(r['by_label'] for r in rs) / sts) if sts else 0:.0%} | "
                      f"{_share(rs, 'kept_a')} | {_share(rs, 'dropped_a')} | "
+                     f"{sum(r['new_items'] for r in rs)} ({sum(r['new_st'] for r in rs)}) | "
                      f"{statistics.median(pc) if pc else 0:.1f} | {_q(pc, 0.9):.1f} | "
                      f"{statistics.mean(r['tok_s'] for r in rs):.0f} |" if items else
-                     f"| {lang} | {rs[0]['model']} | {len(rs)} | {sum(r['chunks'] for r in rs)} | 0 | — | {sts} | — | — | — | — | — | — | — |")
+                     f"| {lang} | {rs[0]['model']} | {len(rs)} | {sum(r['chunks'] for r in rs)} | 0 | — | {sts} | — | — | — | — | — | — | — | — |")
     lines += ["", "## Examples", "", *examples]
     text = "\n".join(lines) + "\n"
     (out / "report.md").write_text(text, encoding="utf-8")
