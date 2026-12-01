@@ -133,3 +133,42 @@ def test_a_chunk_stops_the_run_when_no_candidate_search_can_run():
         raise retrieval.CandidatesUnavailable("wikidata: the vector leg is withheld")
     with pytest.raises(retrieval.CandidatesUnavailable):
         pilot.one_chunk(TEXT, ask=lambda m: answer, search=unavailable, prop_ok=lambda p, label: "unknown")
+
+
+def _shown(n):
+    return {f"e{i}": {"label": f"x{i}", "candidates": [{"qid": f"Q{i}"}]} for i in range(1, n + 1)}
+
+
+def test_the_link_step_asks_in_groups_and_halves_one_the_server_refuses():
+    """München, 2026-12-01 13:22Z: a chunk's items and their candidate lists in
+    one call, over the 35B's 16,384-token context: HTTP 400, twice."""
+    import pytest
+    asked = []
+
+    def ask(messages):
+        part = json.loads(messages[1]["content"].split("Items:\n", 1)[1])
+        asked.append(len(part))
+        if len(part) > 5:
+            raise pilot.ChatRefused(400, "the request exceeds the available context size")
+        return pilot.Call(json.dumps({iid: v["candidates"][0]["qid"] for iid, v in part.items()}), 1.0, 10, 5)
+    calls: list[dict] = []
+    chosen = pilot.link(TEXT, _shown(20), ask=ask, calls=calls)
+    assert chosen == {f"e{i}": f"Q{i}" for i in range(1, 21)}
+    assert asked == [8, 4, 4, 8, 4, 4, 4], "8, 8, 4 a call; an 8 refused is asked as 4 and 4"
+    assert [c.get("refused") for c in calls if "refused" in c] == [8, 8]
+    with pytest.raises(pilot.ChatRefused, match="HTTP 400"):
+        pilot.link(TEXT, _shown(1), ask=lambda m: (_ for _ in ()).throw(pilot.ChatRefused(400, "bad field")),
+                   calls=[])
+
+
+def test_a_refused_request_keeps_the_server_s_own_words(monkeypatch):
+    import pytest
+
+    from app import httpc
+
+    class Answer:
+        status_code, text = 400, '{"error":{"code":400,"message":"the request exceeds the available context size"}}'
+    monkeypatch.setattr(httpc, "post", lambda *a, **kw: Answer())
+    with pytest.raises(pilot.ChatRefused, match="exceeds the available context size") as e:
+        pilot._chat(pilot.MODEL_35B)([{"role": "user", "content": "x"}])
+    assert e.value.status == 400
