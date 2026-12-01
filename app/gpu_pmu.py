@@ -18,6 +18,23 @@ fdinfo was "Permission denied". So the CARD's figure comes from the driver:
   readable by anyone.
 
 Per-process attribution stays fdinfo's, where it can be read.
+
+THE COUNTERS ARE OPEN ONLY WHILE THE CARD WORKS (München, 2026-12-01: the
+B70 at 2800 MHz and 92 W with no model loaded, its GT in C0, ~110 s of RC6
+in 10 h). xe takes GT forcewake when an engine or frequency event is
+created and holds it until the event is closed (xe_pmu.c,
+`event_gt_forcewake`, 6.15 to today's master): a GT held in forcewake
+never enters C6, and the probe held its engine events open for ever. So
+`XePmu` closes them once every engine read idle for IDLE_CLOSE_S, and then
+watches each GT's `gt-c6-residency` event — no forcewake at its creation —
+reopening the engine counters the second a GT spends more than WAKE_SHARE
+of an interval out of C6. While closed, a second the GT spent in C6 is a
+second no engine ran: its share is 0, said as such (`state` "c6"); the
+second it woke has no figure (a baseline).
+
+THE STANDARD ALTERNATIVE, written down: read GuC's engine activity without
+holding forcewake (the PMU would have to take it at each read instead, which
+perf's read path cannot sleep for) — a kernel change, xe's to make.
 """
 from __future__ import annotations
 
@@ -26,6 +43,7 @@ import os
 import platform
 import re
 import struct
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Protocol
@@ -37,6 +55,14 @@ XE_MAX_GT = 4
 XE_MAX_INSTANCE = 16
 #: rounding the driver's two counters can produce; above it a share is dropped
 SLACK = 0.02
+#: every engine idle this long: the engine counters close and the GT may sleep
+IDLE_CLOSE_S = 30.0
+#: an engine share at or under this is idle (GuC's own housekeeping)
+IDLE_SHARE = 0.001
+#: a GT out of C6 for more than this share of an interval has work: the
+#: engine counters reopen (a reader's forcewake — an fdinfo read, a cur_freq
+#: read — wakes it for microseconds, far under it)
+WAKE_SHARE = 0.2
 
 _TERM = re.compile(r"^config:(\d+)(?:-(\d+))?$")
 PERF_FLAG_FD_CLOEXEC = 8
@@ -95,10 +121,23 @@ class XePmu:
     pmu_dir: Path
     open_event: Callable[[int, int, int], int] = perf_open
     read_event: Callable[[int], int] = perf_read
+    close_event: Callable[[int], None] = os.close
     kind: str = "pmu"
+    mono_ns: Callable[[], int] = time.monotonic_ns
     _pairs: list[tuple[str, int, int]] = field(default_factory=list)   # class, active fd, total fd
     _last: dict[str, tuple[int, int]] | None = None
     error: str | None = None
+    #: what `open` found: (class, active config, total config), reopened from
+    _configs: list[tuple[str, int, int]] = field(default_factory=list)
+    #: the GTs with an engine counter
+    _gts: set[int] = field(default_factory=set)
+    #: each GT's gt-c6-residency event: (gt, fd)
+    _c6: list[tuple[int, int]] = field(default_factory=list)
+    _c6_last: dict[int, int] | None = None
+    _c6_ns: int | None = None
+    _idle_since_ns: int | None = None
+    #: "engines" while the engine counters are open, "c6" while the GT is watched asleep
+    state: str = "engines"
 
     def __post_init__(self) -> None:
         self.pmu_type = int((self.pmu_dir / "type").read_text().strip())
@@ -113,6 +152,8 @@ class XePmu:
             self.formats[f.name] = (lo, int(m.group(2) or lo))
         self.events = {name: _terms((self.pmu_dir / "events" / name).read_text())
                        for name in ("engine-active-ticks", "engine-total-ticks")}
+        c6 = self.pmu_dir / "events" / "gt-c6-residency"
+        self.c6_event = _terms(c6.read_text()) if c6.exists() else None
 
     def config(self, terms: dict[str, int]) -> int:
         out = 0
@@ -142,12 +183,100 @@ class XePmu:
                         total = self.open_event(self.pmu_type, self.config(
                             {**self.events["engine-total-ticks"], **where}), self.cpu)
                     except OSError:
-                        os.close(active)
+                        self._close(active)
                         break
                     self._pairs.append((name, active, total))
+                    self._gts.add(gt)
+                    self._configs.append((name, self.config({**self.events["engine-active-ticks"], **where}),
+                                          self.config({**self.events["engine-total-ticks"], **where})))
+        if self.c6_event is not None and "gt" in self.formats:
+            for gt in sorted(self._gts):
+                try:
+                    self._c6.append((gt, self.open_event(self.pmu_type, self.config({**self.c6_event, "gt": gt}),
+                                                         self.cpu)))
+                except OSError:
+                    continue                  # no C6 watch on that GT: its counters stay open
         return len(self._pairs)
 
+    def _close(self, fd: int) -> None:
+        try:
+            self.close_event(fd)
+        except OSError:
+            pass
+
+    def _close_engines(self) -> None:
+        for _, active, total in self._pairs:
+            self._close(active)
+            self._close(total)
+        self._pairs.clear()
+        self._last = None
+
+    def _reopen_engines(self) -> bool:
+        pairs: list[tuple[str, int, int]] = []
+        try:
+            for name, a, t in self._configs:
+                active = self.open_event(self.pmu_type, a, self.cpu)
+                try:
+                    total = self.open_event(self.pmu_type, t, self.cpu)
+                except OSError:
+                    self._close(active)
+                    raise
+                pairs.append((name, active, total))
+        except OSError as e:
+            for _, active, total in pairs:
+                self._close(active)
+                self._close(total)
+            self.error = f"reopening the engine counters: {type(e).__name__}: {e}"
+            return False
+        self._pairs, self._last = pairs, None
+        return True
+
+    def _c6_read(self) -> dict[int, int]:
+        return {gt: self.read_event(fd) for gt, fd in self._c6}
+
     def sample(self) -> dict[str, float] | None:
+        """Each class's busy share since the last call (the module's
+        docstring: the counters close after an idle spell and reopen when a
+        GT wakes)."""
+        now_ns = self.mono_ns()
+        if self.state == "c6":
+            return self._sample_asleep(now_ns)
+        got = self._sample_engines()
+        if got is None or not self._c6 or not self._configs:
+            self._idle_since_ns = None
+            return got
+        if any(v > IDLE_SHARE for v in got.values()):
+            self._idle_since_ns = None
+        elif self._idle_since_ns is None:
+            self._idle_since_ns = now_ns
+        elif now_ns - self._idle_since_ns >= IDLE_CLOSE_S * 1e9:
+            try:
+                self._c6_last, self._c6_ns = self._c6_read(), now_ns
+            except OSError as e:
+                self.error = f"{type(e).__name__}: {e}"
+                return got                    # no C6 watch: the counters stay open
+            self._close_engines()             # the GT's forcewake goes with them
+            self.state, self._idle_since_ns = "c6", None
+        return got
+
+    def _sample_asleep(self, now_ns: int) -> dict[str, float] | None:
+        try:
+            now = self._c6_read()
+        except OSError as e:
+            self.error = f"{type(e).__name__}: {e}"
+            now = None
+        before, before_ns = self._c6_last, self._c6_ns
+        self._c6_last, self._c6_ns = now, now_ns
+        span_ms = (now_ns - before_ns) / 1e6 if before_ns is not None else 0.0
+        awake = (now is None or before is None or span_ms <= 0
+                 or any((now[g] - before.get(g, now[g])) < (1.0 - WAKE_SHARE) * span_ms for g in now))
+        if awake:
+            if self._reopen_engines():
+                self.state = "engines"
+            return None                       # the second it woke: no figure, a baseline
+        return {name: 0.0 for name in dict.fromkeys(n for n, _, _ in self._configs)}
+
+    def _sample_engines(self) -> dict[str, float] | None:
         now: dict[str, tuple[int, int]] = {}
         try:
             for name, active, total in self._pairs:
@@ -172,13 +301,10 @@ class XePmu:
         return out
 
     def close(self) -> None:
-        for _, active, total in self._pairs:
-            for fd in (active, total):
-                try:
-                    os.close(fd)
-                except OSError:
-                    pass
-        self._pairs.clear()
+        self._close_engines()
+        for _, fd in self._c6:
+            self._close(fd)
+        self._c6.clear()
 
 
 # ---------------------------------------------------------------- amdgpu
