@@ -20,6 +20,13 @@ measured (published figures disagree).
 
 ### 2026-12-01
 
+- **THE RELEVANT TESTS ONLY BEFORE A DEPLOY** (operator, 2026-12-01, to München, verbatim: "only the relevant tests
+  are run before deployment; in case the deployment has subsequently an issue in an untested area, a full testing is
+  done. Anyway, you must understand why the faulty area was kept out of the first test round"). One rule for every
+  session and the deploy: `python -m tools.relevant_tests --base <live> --out <file>`, each test with the rule that
+  picked it and each changed file no rule covered; `--explain <test>` says why one was left out. The deploy runs that
+  list alone with `ONLY_EXTRA=1 TESTS_EXTRA=<file>`. A failure in an untested area: the full suite, the rule's miss
+  recorded with its reason, the rule widened.
 - **WIKIDATA'S VECTOR SEARCH, 2.9 s A QUERY: ITS INDEX WAS TRAINED AT TOY SIZE** (München, read only, 28fcdcb).
   34.7M rows in 512 partitions: the base was built at ~100k rows, and every delta since assigned its rows to those
   centroids (partitions of up to 1.4M rows). Lance merges the NEWEST k segments, never the base, so our merge of every
