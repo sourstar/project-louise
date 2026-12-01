@@ -73,6 +73,20 @@ K = 8
 #: multi-threading; the 06:09Z run sat on one core while the card waited)
 SEARCH_THREADS = min(8, os.cpu_count() or 1)
 MAX_TOKENS = 4096
+#: items one link call asks about: their candidate lists (K each, label and
+#: 200 characters of description) and the passage share the chat model's
+#: 16,384-token context with MAX_TOKENS of answer (München, 2026-12-01
+#: 13:22Z: the whole chunk's items in one call, HTTP 400). A group the model
+#: still refuses is halved.
+LINK_ITEMS = 8
+
+
+class ChatRefused(RuntimeError):
+    """The chat model's server refused a request: its status and body."""
+
+    def __init__(self, status: int, body: str):
+        super().__init__(f"HTTP {status}: {body}")
+        self.status, self.body = status, body
 
 EXTRACT = (
     "You read one passage of a book and write down, in Wikidata's form, the facts the passage itself states.\n"
@@ -203,11 +217,7 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
                        "candidates": [{"qid": c["qid"], "label": c.get("label"), "description": c.get("description")}
                                       for c in c_list]}
                  for iid, c_list in listed.items()}
-        second = ask([{"role": "system", "content": LINK},
-                      {"role": "user", "content": f"Passage:\n{text}\n\nItems:\n{json.dumps(shown, ensure_ascii=False)}"}])
-        r.calls.append({"step": "link", "s": second.seconds, "prompt": second.prompt_tokens,
-                        "generated": second.completion_tokens})
-        chosen = parse_json(second.text)
+        chosen = link(text, shown, ask=ask, calls=r.calls)
         for iid, c_list in listed.items():
             q = str(chosen.get(iid) or "")
             if q in {c["qid"] for c in c_list}:
@@ -227,6 +237,34 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
     return r
 
 
+def link(text: str, shown: dict[str, dict], *, ask: Callable[[list[dict]], "Call"],
+         calls: list[dict]) -> dict:
+    """The link step, LINK_ITEMS items a call; a group the server refuses
+    with 400 (a prompt over the model's context) is halved and asked again.
+    A single item still refused is not a matter of size: it raises, the run
+    stops, and the server's body says why."""
+    chosen: dict = {}
+    ids = list(shown)
+    todo = [ids[i:i + LINK_ITEMS] for i in range(0, len(ids), LINK_ITEMS)]
+    while todo:
+        group = todo.pop(0)
+        part = {iid: shown[iid] for iid in group}
+        try:
+            got = ask([{"role": "system", "content": LINK},
+                       {"role": "user", "content": f"Passage:\n{text}\n\nItems:\n{json.dumps(part, ensure_ascii=False)}"}])
+        except ChatRefused as e:
+            if e.status != 400 or len(group) == 1:
+                raise
+            half = len(group) // 2
+            todo[:0] = [group[:half], group[half:]]
+            calls.append({"step": "link", "refused": len(group), "why": e.body[:300]})
+            continue
+        calls.append({"step": "link", "s": got.seconds, "prompt": got.prompt_tokens,
+                      "generated": got.completion_tokens, "items": len(group)})
+        chosen.update(parse_json(got.text))
+    return chosen
+
+
 # ---- the node -----------------------------------------------------------------
 
 def _chat(model: str) -> Callable[[list[dict]], Call]:
@@ -237,7 +275,9 @@ def _chat(model: str) -> Callable[[list[dict]], Call]:
         t0 = time.monotonic()
         r = httpc.post(url, json={"model": model, "messages": messages, "temperature": 0, "seed": 0,
                                   "max_tokens": MAX_TOKENS, "stream": False}, timeout=1800)
-        r.raise_for_status()
+        if r.status_code >= 400:
+            # the server's own words, kept (München, 2026-12-01: two 400s and no body in the log)
+            raise ChatRefused(r.status_code, (r.text or "")[:2000])
         got = r.json()
         usage = got.get("usage") or {}
         return Call(text=got["choices"][0]["message"].get("content") or "", seconds=time.monotonic() - t0,
