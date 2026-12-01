@@ -402,3 +402,86 @@ def test_every_met_request_sends_the_projects_user_agent(monkeypatch):
     assert "louise" in seen["User-Agent"] and not seen["User-Agent"].startswith("python-httpx")
     ep = ACQUIRE_REGISTRY["met"].endpoints[0]
     assert transport_https.headers_for(ep)["User-Agent"] == transport_https._USER_AGENT
+
+
+# AN IMAGE THE MET ANSWERS 404 FOR (München, 2026-11-30: object 4839's
+# ad/original/7853.jpg stopped the fetch every two hours): the origin's fact
+
+class _Gone(_Transport):
+    def __init__(self, gone, status=404):
+        super().__init__()
+        self.gone, self.status = gone, status
+
+    def fetch_one(self, endpoint, remote, dest, resume_from):
+        url = f"{endpoint.url}/{remote.remote}"
+        if self.gone in url:
+            self.calls.append(url)
+            import httpx
+            resp = httpx.Response(self.status, request=httpx.Request("GET", url))
+            try:
+                resp.raise_for_status()
+            except httpx.HTTPStatusError as e:
+                raise TransportError(f"{url}: HTTPStatusError: {e}") from e
+        return super().fetch_one(endpoint, remote, dest, resume_from)
+
+
+def _unit_45734(tmp_path):
+    ep = ACQUIRE_REGISTRY["met"].endpoints[0]
+    remote = RemoteFile(rel_path=acquire_met.unit_path(45734), remote="public/collection/v1/objects/45734")
+    return ep, remote, tmp_path / remote.rel_path
+
+
+def test_an_image_the_met_does_not_serve_completes_the_unit_degraded(tmp_path):
+    """RAGE's rule (app/rage/degraded.py): kept, marked degraded, the parts
+    missing, the record's origin_gaps "absent"; the pass does not fail."""
+    from app.rage import degraded
+    ep, remote, dest = _unit_45734(tmp_path)
+    acquire_met.MetUnits(transport=_Gone("original/DP251139")).fetch(ep, remote, dest)
+    assert dest.is_file(), "the unit completes: the JSON still states the URL"
+    mark = degraded.get(dest)
+    assert mark and [d for d in mark["lacks"] if "DP251139" in d["part"] and d["status"] == 404]
+    doc = _parse(45734, tmp_path)
+    assert [g["why"] for g in doc.origin_gaps] == ["absent"] and "DP251139" in doc.origin_gaps[0]["part"]
+    assert any(i.code == "degraded" for i in doc.issues)
+    whole = _parse(45734)
+    assert len(doc.figures) == len(whole.figures) - 1 and whole.origin_gaps == []
+    assert {f.seq for f in doc.figures} < {f.seq for f in whole.figures}, "the others keep their places"
+    from tests.origin_coverage import assert_covered
+    assert_covered(SOURCE, _docs(tmp_path)[45734], tmp_path)   # the mark moves the signature
+
+
+def test_a_5xx_on_an_image_is_still_the_origins_episode(tmp_path):
+    from app.rage import degraded
+    ep, remote, dest = _unit_45734(tmp_path)
+    with pytest.raises(TransportError):
+        acquire_met.MetUnits(transport=_Gone("original/DP251139", status=503)).fetch(ep, remote, dest)
+    assert not dest.exists() and degraded.get(dest) is None
+
+
+def test_a_degraded_object_is_asked_again_only_when_its_csv_row_changes(tmp_path):
+    from app.rage import degraded
+    ep, remote, dest = _unit_45734(tmp_path)
+    csv_file = RemoteFile(rel_path="MetObjects.csv")
+    (tmp_path / "MetObjects.csv").write_text(_HEADER + "2,45734,Quail,a\n", encoding="utf-8")
+    units = acquire_met.MetUnits(transport=_Gone("original/DP251139"))
+    units._rows = acquire_met.row_digests(tmp_path / "MetObjects.csv")
+    units.fetch(ep, remote, dest)
+    assert degraded.get(dest)["origin_modified"] == units._rows[45734].hex()
+    # the same row: not asked again, however long ago it was judged
+    same = acquire_met.MetUnits(transport=_csv_transport("2,45734,Quail,a\n"))
+    assert same.prepare([csv_file, remote], [csv_file], _Collection(tmp_path), ep) == []
+    # the Met moves the row: asked again, and given whole the mark is cleared
+    moved = acquire_met.MetUnits(transport=_csv_transport("2,45734,Quail,b\n"))
+    assert moved.prepare([csv_file, remote], [csv_file], _Collection(tmp_path), ep) == [remote.rel_path]
+    moved.fetch(ep, remote, dest)
+    assert degraded.get(dest) is None
+    assert len(_parse(45734, tmp_path).figures) == len(_parse(45734).figures)
+
+
+def test_a_held_image_the_met_now_answers_404_for_is_kept(tmp_path):
+    from app.rage import degraded
+    ep, remote, dest = _unit_45734(tmp_path)
+    acquire_met.MetUnits(transport=_Transport()).fetch(ep, remote, dest)
+    acquire_met.MetUnits(transport=_Gone("original/DP251139")).fetch(ep, remote, dest)   # a revision
+    assert degraded.get(dest) is None
+    assert len(_parse(45734, tmp_path).figures) == len(_parse(45734).figures)

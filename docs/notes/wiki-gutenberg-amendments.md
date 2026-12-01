@@ -445,3 +445,37 @@ whole run.
 `app/summarize.py`'s book summaries are not these. They are cached in the target collection's own
 manifest (`summaries`), which "never written into the collection it was made from" (CLAUDE.md, #1071)
 no longer allows: their fate is the operator's.
+
+## The mention method, designed (architecture, 2026-11-30)
+
+The first of the four methods. Built next; nothing here runs yet. The selection is built
+(`app/gutenberg_data.py`, #1099), and its counts on the node come first
+(`tools/measure/gutenberg_data_selection.py`, against München's table of 2026-11-08).
+
+**Per chunk of a selected book.** Each chunk is cut through `layers.chunks_for_document` (invariant 1),
+so its `{uid, chunk_id, text_hash}` is the target's own.
+1. **Find:** Qwen3.6-35B-A3B lists the chunk's named entities as JSON: `surface`, its code-point
+   `start`/`end` in the chunk, and a short gloss from the context ("the Union general"). The offsets are
+   checked against the chunk's text, and a surface not found at them is dropped, never guessed.
+2. **Candidates:** the surface and its gloss are searched in the node's `wikidata` collection, by its
+   own query encoder (Nemotron) and its own vectors, top 10. This is "linked to Wikidata items through
+   the node's wikidata collection", as decided. An entity the wikidata collection has not embedded yet
+   cannot be found: the coverage is said in the cost report, never filled from outside.
+3. **Pick:** the 35B is shown the mention, its context and the candidates' labels and descriptions, and
+   answers one QID of the list or "none". An answer outside the list is "none".
+4. **Claim:** a `mention` claim (A-K1): the chunk end, `start`, `end`, `surface`, and the object
+   `wikidata:Q…`. Its `method` is `{kind: "model", id: "gutenberg-data-mention", version, model: <the
+   weights' sha256>, prompt: <sha256 of both prompts>, temperature: "0"}`, plus the selection's
+   `RULE_VERSION`.
+
+**The cost check, before the whole run (ten books).** Ten selected English books, picked by a fixed
+seed over the selection, go through steps 1–3 on the node, through Louise's own loads
+(`model_load.ensure_loaded`; #1094: nothing pages past the host's floor). The report gives:
+- seconds per chunk, median and p90, for find and for pick;
+- prompt and generated tokens per chunk;
+- mentions per chunk, and the share linked;
+- the wikidata coverage met;
+- the days of card time for the whole selection.
+
+The operator sees that report before the run. The agreement floor for `model` methods is measured
+then too (1,000 mentions re-run twice, "Decided"): never a value written before the measurement.

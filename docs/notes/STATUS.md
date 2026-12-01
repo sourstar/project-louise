@@ -18,6 +18,26 @@ build at 12 cores, the GPU uncapped. The card's noise (operator): 0.2 sone
 idle, 3.1 sone at full load, coil whine ~0.9 sone; its fan range is being
 measured (published figures disagree).
 
+### 2026-12-01
+
+- **THE B70 WOULD NOT IDLE: OUR GPU PROBE HELD ITS GT AWAKE** (gpu-idle.md; the operator: "I suspect that it stays
+  high making it consume 93W"). With no model loaded: 2800 MHz, gt-c0, 92 W, about 110 s of RC6 in 10 h. xe holds GT
+  forcewake for as long as a PMU engine event is open, and the probe's busy sampler kept them open for ever. Fixed in
+  `app/gpu_pmu.py`: the counters close after 30 s of idle engines and reopen when a GT leaves C6, watched through
+  `gt-c6-residency`, which takes no forcewake. CONFIRMED on the node (06:52–06:55Z): RC6 0 % and 92 W with the
+  probe up, 100 % and 7 W with it stopped. 85 W saved at idle; the deploy waits on the operator.
+- **LIVE: engine `ab5574b6d386` (`engine-host.series`: engine-memory + 0038) WITH LOCALAI 0039, NOTHING PAGES PAST THE
+  HOST'S FLOOR** (paging-bounded.md, "The live engine"; the operator: "Do it", after the global OOM of 2026-11-30 22:04Z).
+  - The three card checks passed (23:54–23:57Z): a paging load at a floor of 8 GiB went ahead; at 60 GiB it was refused 503
+    with Retry-After while the resident answered with its pid unchanged; back at 8 GiB the next load had no cooldown.
+  - The swap pass: the byte check identical; five gates exact over three fresh loads, fingerprints identical (wikipedia
+    bge-m3, gutenberg qwen3-4b, pubmed medcpt query, NeuRIS and wikidata nemotron); 20 of 20 unloads fast, exit 0. Step 5:
+    MADLAD T4 375/379 (the known four, as on 2730aa92d06d), T3 625/626 (626/626 before), median 0.48 s against 0.42;
+    rerank and chat running when München's session closed at 01:29Z. Open: the A/B for the median and T3's one
+    mismatch (paging-bounded.md, "Open after step 5").
+  - Rollback: engine `2730aa92d06d` and server 0032 (`localai-backends-bak-host-*`). Next: the app swap of main 63b47b22,
+    #1094's Louise side.
+
 ### 2026-11-30
 
 - **THE GUTENBERG GRAPH IS `gutenberg-data`** (operator: "Actually call the annotation gutenberg-data";
@@ -1510,6 +1530,14 @@ measured (published figures disagree).
   merged this session's 100 commits so main's staged files match the node):** each staged step (a patch, its series, its
   tests and notes) goes to main as its own pull request, so main never lags the node. And per-collection reranking (each
   collection's list reranked as soon as its legs are done) folded into the parallel-search change with architecture.
+- **NOTHING PAGES PAST THE HOST'S FLOOR — THE GLOBAL OOM OF 2026-11-30 22:04Z (München; paging-bounded.md,
+  "The live engine"):** the describer's 35B, loaded by requests sent straight to LocalAI beside six resident models,
+  pushed the card's overflow to the driver's GTT (2.8 GB to 23.4 GB in two minutes); with the processes' 31.4 GB the
+  host's 61 GB were full, and the kernel killed a records build's parse child. The live engine has no host bound (0038
+  is on the upstream chain only) and the node's LocalAI no floor file (0039). Staged: `engine-host.series`
+  (`ab5574b6d386`) = the live engine + 0038 unchanged, with 0039's server. In Louise, the describer's reads and wake
+  now load through `ensure_loaded`, and a load no room could be made for is deferred where its overflow would leave
+  the host under its floor (it went "as before", unbounded).
 - **NOTHING PAGES BESIDE WORK; A REFUSED REQUEST MAKES ROOM AND ASKS ONCE MORE (2026-11-30, the operator: "D+A",
   then "Extend the refusal recovery"):** three B70 cases that day. 10:29Z: ~200 GuC timeouts and ~40 GT0 resets as two encoders
   started. 11:04Z: a 21 GB load into 2,240 MiB free beside working encoders, the engine reset, the load died DEVICE_LOST.

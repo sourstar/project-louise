@@ -45,6 +45,16 @@ place (invariant 11, "dropped where it replaces in place"):
 A 5xx or a transport fault is a `TransportError` (the engine's deferral);
 an object the API no longer serves (404) is a `TransportError` too, never a
 document error: the listing that named it is older than the answer.
+
+AN IMAGE THE JSON NAMES AND THE MET ANSWERS 404 OR 410 FOR (München,
+2026-11-30: object 4839's `ad/original/7853.jpg`, retried every two hours
+forever, each pass failed=1 and supervise-pass stopping the fetch) follows
+RAGE's degraded-unit rule (app/rage/degraded.py): the unit is kept, its JSON
+lands, it is marked degraded with the images it lacks and the CSV row digest
+it was judged against, and it is asked again only when the Met shows a change
+— its CSV row moving, which `prepare` already answers as a revision. Given
+whole, the mark is cleared. A held image the Met now answers 404 for is kept
+(we never hold less than it gave).
 """
 from __future__ import annotations
 
@@ -58,6 +68,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from app.rage import degraded
+
 from . import budget
 from .spec import AcquisitionSpec, Endpoint, RemoteFile, Transport, TransportError
 
@@ -69,6 +81,8 @@ CSV_REMOTE = "media/metmuseum/openaccess/master/MetObjects.csv"
 CSV_PATH = "MetObjects.csv"
 IMAGES_HOST = "images.metmuseum.org"
 MARK = "object.json"
+#: the statuses that say the origin does not have the file
+GONE_STATUSES = (404, 410)
 HTTP_TIMEOUT_S = 60
 ATTEMPTS = 4
 
@@ -115,7 +129,7 @@ def image_name(url: str, taken: set[str]) -> str:
     a name another image of the same object already took gets its order in
     front (`2-<name>`), so no file overwrites another."""
     name = PurePosixPath(urlsplit(url).path).name or "image"
-    if name in (MARK, CSV_PATH) or name.startswith("."):
+    if name in (MARK, CSV_PATH) or name.startswith(".") or name.endswith(degraded.SUFFIX):
         name = f"_{name}"
     base, n = name, 1
     while name in taken:
@@ -144,6 +158,16 @@ def image_names(obj: dict) -> list[tuple[str, str]]:
     lands them by and the plugin reads them by."""
     taken: set[str] = set()
     return [(u, image_name(u, taken)) for u in image_urls(obj)]
+
+
+def gone_status(e: BaseException) -> int | None:
+    """The status of a fetch the origin answered "no such file" (404, 410),
+    from the `httpx.HTTPStatusError` the transport raised it from; None for
+    any other fault (a 5xx, a timeout: the engine's deferral)."""
+    cause = e.__cause__
+    if isinstance(cause, httpx.HTTPStatusError) and cause.response.status_code in GONE_STATUSES:
+        return cause.response.status_code
+    return None
 
 
 def _endpoint_for(url: str) -> tuple[Endpoint, str]:
@@ -253,6 +277,8 @@ class MetUnits:
         before = row_digests(held) if held.is_file() else {}
         after = row_digests(nxt)
         os.replace(nxt, held)
+        # the token a degraded unit is judged against (app/rage/degraded.py)
+        self._rows = after
         self._csv_landed = held        # this pass's CSV fetch moves nothing more
         waiting = {f.rel_path for f in pending}
         listed = {f.rel_path for f in files}
@@ -297,17 +323,34 @@ class MetUnits:
         # again and replace the held ones; otherwise a stopped pass resumes
         revision = dest.is_file()
         names = image_names(obj)
+        lacks: list[dict] = []
         for url, name in names:
             target = dest.parent / name
             if target.is_file() and not revision:   # landed by an earlier, stopped pass
                 continue
             ep, path = _endpoint_for(url)
             into = target.with_name(target.name + ".staged") if revision else target
-            moved += self._t().fetch_one(ep, RemoteFile(rel_path=name, remote=path), into, 0)
+            try:
+                moved += self._t().fetch_one(ep, RemoteFile(rel_path=name, remote=path), into, 0)
+            except TransportError as e:
+                status = gone_status(e)
+                if status is None:
+                    raise                          # the origin's episode: deferred, as before
+                into.unlink(missing_ok=True)
+                if not target.is_file():           # a held image is kept: never less than it gave
+                    lacks.append({"part": name, "url": url, "status": status})
+        if lacks:
+            row = (getattr(self, "_rows", None) or {}).get(oid)
+            degraded.mark(dest, why=f"the Met answers {', '.join(sorted({str(d['status']) for d in lacks}))} "
+                                    f"for {len(lacks)} image(s) its JSON names",
+                          lacks=lacks, origin_modified=row.hex() if row else None)
+        else:
+            degraded.clear(dest)
         if revision:
             for _, name in names:
-                os.replace(dest.parent / (name + ".staged"), dest.parent / name)
-            keep = {name for _, name in names} | {MARK, staged.name}
+                if (dest.parent / (name + ".staged")).is_file():
+                    os.replace(dest.parent / (name + ".staged"), dest.parent / name)
+            keep = {name for _, name in names} | {MARK, staged.name, degraded.path_of(dest).name}
             for p in dest.parent.iterdir():
                 if p.is_file() and p.name not in keep:
                     p.unlink()            # an image the Met no longer names: replaced in place

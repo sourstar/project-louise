@@ -692,27 +692,11 @@ def held_for_judging(entries) -> dict:
     return out
 
 
-def mark_degraded(corpus: Path, lang: str, celex: str, state: dict) -> None:
-    """THE OPERATOR'S RULE (2026-11-28, verbatim: "It may be a malformed
-    record that cannot be fixed, and it is pointless the keep idiotically
-    trying to fetch what might never exist. I propose to keep the record,
-    mark it as degraded, mark the parts as missing and carry on. Upon future
-    pollings of the source those degraded records are checked if their
-    records show an update."). A unit still not whole after its one ask
-    keeps its record and files and is marked degraded: why, the parts
-    missing, the origin's date it was judged against, when. It is asked
-    again only when the origin shows a change (the listing's date newer than
-    `origin_modified`: `cellar.TreeUnits.fetch`'s held check), or a newer
-    dump records it afresh."""
-    import time as _time
-    _mark(corpus, [(lang, celex, "degraded", {
-        "degraded": True, "why": state.get("why"), "lacks": state.get("lacks") or [],
-        "origin_modified": state.get("origin_modified"),
-        "at": _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime())})])
-
-
 def degraded(corpus: Path) -> list[dict]:
-    """Every degraded unit, with its why (the card's and `hold issues`' count)."""
+    """Every unit THIS record marked degraded, with its why — the marks of
+    2026-11-28 to 2026-11-30, read only to carry them into RAGE's mark
+    (cellar._degraded_into_rage). Since then a degraded unit is marked by
+    app/rage/degraded.py, beside its tree, and this record writes none."""
     out = []
     for lang, units in sorted(incomplete(corpus).items()):
         for celex, entry in sorted(units.items()):

@@ -56,6 +56,14 @@
   {% else %}
   <div class="note">VRAM not read for the {{ d.driver }} driver</div>
   {% endif %}
+  {# THE SECOND BAR (operator, 2026-12-01): the card's paging in system RAM,
+     against the host's RAM — what the driver moved off the card, and the rest
+     of the RAM in use; the keeper's floor is what paging may never go under #}
+  {% set pg = paging(d) if paging is defined and d.vram_total else none %}
+  {% if pg %}
+  <div class="gpu-bar whose paging" title="{{ '%.1f'|format(pg.paged_pct) }}% of system RAM paged from the card"><span class="paged" style="width:{{ '%.1f'|format(pg.paged_pct) }}%" title="paged from the card: {{ pg.paged|size }}"></span><span class="ram" style="width:{{ '%.1f'|format(pg.other_pct) }}%" title="the rest of the RAM in use"></span></div>
+  <div>Paged to system RAM {{ pg.paged|size }} · system RAM {{ pg.total|size }}, {{ pg.available|size }} available{% if pg.floor %} · floor {{ pg.floor|size }}{% endif %}</div>
+  {% endif %}
   {% if d.sensors %}{% set s = d.sensors %}
   <div>{% if s.fans %}fan {{ s.fans|join(' / ') }} RPM{% endif %}
     {% for label, t in s.temps %} · {{ label }} {{ '%.0f'|format(t) }} °C{% endfor %}

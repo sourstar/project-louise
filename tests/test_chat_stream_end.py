@@ -299,27 +299,42 @@ def test_a_503_before_the_stream_makes_room_and_is_asked_once_more(monkeypatch):
     assert len(asked) == 2 and pieces == ["Il diritto"] and end.whole and len(made) == 1
 
 
-def test_a_stream_refused_twice_is_asked_once_more_never_twice(monkeypatch):
+def test_an_answer_refused_twice_is_asked_until_served(monkeypatch):
+    """Operator, 2026-11-30: "The refusal of an answer summary must not
+    happen" — refused before its first token, room is made and it is asked
+    again, each time, until served (no longer "once more, never twice")."""
     _openai(monkeypatch)
+    monkeypatch.setattr(llm, "ANSWER_ROOM_WAIT_S", 0.0)
     asked = _answers(monkeypatch, (200, _sse(LOCALAI_ERROR), {}), (200, _sse(LOCALAI_ERROR), {}),
                      (200, WHOLE, {}))
     made = _room(monkeypatch)
     pieces, end = _run()
-    assert len(asked) == 2 and len(made) == 1 and pieces == []
-    assert end.error and "no_room_on_device" in end.error and not end.whole
+    assert len(asked) == 3 and len(made) == 2 and pieces == ["Il diritto"] and end.whole
 
 
-def test_where_no_room_can_be_made_the_refusal_is_said_as_it_came(monkeypatch):
+def test_where_no_room_can_be_made_it_waits_and_asks_again(monkeypatch):
     _openai(monkeypatch)
+    monkeypatch.setattr(llm, "ANSWER_ROOM_WAIT_S", 0.0)
     asked = _answers(monkeypatch, (503, REFUSED_503, {"Retry-After": "2"}), (200, WHOLE, {}))
+    _room(monkeypatch, fits=False)
+    pieces, end = _run()
+    assert len(asked) == 2 and pieces == ["Il diritto"], "nothing could give way: a wait, then served"
+
+
+def test_only_a_spent_bound_says_the_refusal(monkeypatch):
+    _openai(monkeypatch)
+    monkeypatch.setattr(llm, "ANSWER_ROOM_WAIT_S", 0.0)
+    monkeypatch.setattr(llm, "ANSWER_ROOM_TRIES", 2)
+    asked = _answers(monkeypatch, (503, REFUSED_503, {"Retry-After": "2"}), (503, REFUSED_503, {"Retry-After": "2"}),
+                     (200, WHOLE, {}))
     _room(monkeypatch, fits=False)
     try:
         _run()
     except llm.ChatRefused as e:
         assert e.retry_after_s == 2.0
     else:
-        raise AssertionError("a refusal with no room made is raised")
-    assert len(asked) == 1
+        raise AssertionError("past its bound, the refusal is said")
+    assert len(asked) == 2
 
 
 def test_a_stream_refused_after_a_token_is_still_a_cut(monkeypatch):
@@ -340,3 +355,34 @@ def test_any_other_error_before_a_token_is_carried_as_before(monkeypatch):
     made = _room(monkeypatch)
     pieces, end = _run()
     assert len(asked) == 1 and made == [] and end.error == "slot unavailable"
+
+
+def test_a_whole_answer_is_asked_until_served(monkeypatch):
+    """llm.chat: an answer (no shorter bound) is asked again until served."""
+    import json as _json
+    _openai(monkeypatch)
+    monkeypatch.setattr(llm, "ANSWER_ROOM_WAIT_S", 0.0)
+    ok = (200, _json.dumps({"choices": [{"message": {"content": "Il diritto"}}]}).encode(),
+          {"content-type": "application/json"})
+    refused = (503, REFUSED_503, {"Retry-After": "2"})
+    asked = _answers(monkeypatch, refused, refused, refused, ok)
+    _room(monkeypatch)
+    assert llm.chat([{"role": "user", "content": "q"}]) == "Il diritto" and len(asked) == 4
+
+
+def test_a_short_call_on_a_search_s_path_is_asked_once_more_at_most(monkeypatch):
+    import json as _json
+    _openai(monkeypatch)
+    monkeypatch.setattr(llm, "ANSWER_ROOM_WAIT_S", 0.0)
+    ok = (200, _json.dumps({"choices": [{"message": {"content": "Il diritto"}}]}).encode(),
+          {"content-type": "application/json"})
+    refused = (503, REFUSED_503, {"Retry-After": "2"})
+    asked = _answers(monkeypatch, refused, refused, ok)
+    _room(monkeypatch)
+    try:
+        llm.chat([{"role": "user", "content": "q"}], timeout=2.0)
+    except llm.ChatRefused:
+        pass
+    else:
+        raise AssertionError("a short call is asked once more, never on")
+    assert len(asked) == 2

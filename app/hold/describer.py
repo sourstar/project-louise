@@ -141,6 +141,10 @@ class Reading:
     decoding it comes back the same, 09 §9.5)."""
     text: str
     unread: str | None
+    #: the answer stopped at `max_tokens` (`finish_reason` "length"): its text
+    #: is a FRAGMENT, never written as a reading (`read_batch` records it as a
+    #: fault). Not part of the reading file: a cut reading is never one.
+    cut: bool = False
 
     @property
     def output_sha256(self) -> str:
@@ -151,9 +155,13 @@ def reading_of(answer: dict[str, Any]) -> Reading:
     """An OpenAI chat-completions answer read as a Reading. A refusal is what
     the API says is one (`message.refusal`), never guessed from the words."""
     try:
-        msg = answer["choices"][0]["message"]
+        choice = answer["choices"][0]
+        msg = choice["message"]
     except (KeyError, IndexError, TypeError) as e:
         raise DescribeError(f"the describer's answer has no message: {str(answer)[:200]}") from e
+    # CUT AT THE LIMIT (the operator, 2026-11-30, on two masterpieces ending
+    # mid-sentence at 512): the OpenAI API's own word for it, never guessed
+    cut = isinstance(choice, dict) and choice.get("finish_reason") == "length"
     refusal = msg.get("refusal")
     if isinstance(refusal, str) and refusal:
         return Reading(text="", unread="refused")
@@ -161,8 +169,31 @@ def reading_of(answer: dict[str, Any]) -> Reading:
     if not isinstance(text, str):
         text = ""
     if not text.strip():
-        return Reading(text="", unread="empty")
-    return Reading(text=text, unread=None)
+        return Reading(text="", unread="empty", cut=cut)
+    return Reading(text=text, unread=None, cut=cut)
+
+
+def warm_through_room(server: str, model: str, post: Callable[..., Any], *,
+                      ensure: Callable[..., Any] | None = None) -> None:
+    """THE DESCRIBER'S LOAD GOES THROUGH LOUISE'S ROOM (München, 2026-11-30
+    22:04Z: the 35B loaded inside LocalAI by a plain request beside six
+    resident models, no room made, nothing counted against the host; the
+    card's overflow went to the driver's GTT and filled the host into the
+    kernel's global OOM). A cold describer is loaded by
+    `model_load.ensure_loaded` (`ensure`), with one minimal request: room made
+    for it first, and the load deferred where it would page beside work or
+    past the host's floor (`model_evict.make_room`): `model_load.LoadDeferred`
+    is raised, never sent. Loaded already, or a runner that cannot say:
+    nothing is done here."""
+    if ensure is None:
+        from app import model_load
+        ensure = model_load.ensure_loaded
+    url = f"{server.rstrip('/')}/v1/chat/completions"
+
+    def send(bound_s: float) -> Any:
+        return post(url, json={"model": model, "stream": False, "temperature": 0, "max_tokens": 1,
+                               "messages": [{"role": "user", "content": "OK"}]}, timeout=bound_s)
+    ensure(server, model, send, caller="describer")
 
 
 @dataclass
@@ -174,6 +205,16 @@ class Describer:
     model: str
     method: dict[str, Any]
     post: Callable[..., Any] | None = None       # injected in tests; app.httpc.post otherwise
+    #: the cold load's hook, `model_load.ensure_loaded`'s signature; with a
+    #: `post` injected and none given, a test's endpoint with no runner to ask
+    ensure: Callable[..., Any] | None = None
+
+    def warm(self, post: Callable[..., Any]) -> None:
+        """The describer loaded through Louise's room before its request
+        (`warm_through_room`)."""
+        if self.ensure is None and self.post is not None:
+            return
+        warm_through_room(self.server, self.model, post, ensure=self.ensure)
 
     def body(self, prepared: Prepared) -> dict[str, Any]:
         d = self.method["decoding"]
@@ -191,6 +232,7 @@ class Describer:
             from app import httpc
             post = httpc.post
         try:
+            self.warm(post)
             # the card refused the describer its memory (its vision encode's pool at 11:54Z,
             # 2026-11-30): the oldest idle model unloaded, asked once more
             from app import model_evict
@@ -480,6 +522,16 @@ def read_batch(corpus_root: Path, figures: Iterable[Figure], describer: Describe
                                              "snapshot": f.snapshot, "error": fault, "at": stamp()}
                 continue
             r = describer.read(p)
+            if r.cut:
+                # a fragment is not a reading: under greedy decoding it comes
+                # back cut every time, so it is a FAULT (kept out until a human
+                # raises the method's max_tokens), never a deferral, never written
+                new_errors[figure_key(f)] = {
+                    "source": f.source_uid, "figure_sha256": f.figure_sha256, "snapshot": f.snapshot,
+                    "error": f"the reading stopped at the method's max_tokens "
+                             f"({int(m['decoding']['max_tokens'])}): a fragment, not written",
+                    "at": stamp()}
+                continue
             n = step_source.native_id(f.source_uid, f.figure_sha256)
             staged.append((Path(corpus_root) / step_source.reading_path(n),
                            reading_file(f, data, p, r, m)))

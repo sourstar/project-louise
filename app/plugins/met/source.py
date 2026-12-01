@@ -3,11 +3,12 @@ every object the Met's collection API lists, its record and its images
 (docs/notes/image-collections.md §8–§12; operator, 2026-11-28: "Met Open
 Access", "The collection carry only the metadata and the images").
 
-ONE RECORD PER OBJECT, `met:<objectID>`, `record_line` 2: the object's
+ONE RECORD PER OBJECT, `met:<objectID>`, `record_line` 3: the object's
 metadata is the record, its images are its figures (09 §9.5), carried as the
 Met's own bytes and named by sha256. Nothing in the record is written by
 anyone but the Met (CLAUDE.md, the fundamental rule): no description, no
-caption made here. A description of the images is another collection's
+caption made here. An image the Met names and does not serve is the record's
+`origin_gaps` "absent", its unit degraded (app/rage/degraded.py). A description of the images is another collection's
 claim (an annotations collection), never this one's.
 
 THE ORIGIN FORM, and why — invariant 11 wants it recorded beside the
@@ -65,6 +66,7 @@ from pathlib import Path
 
 from app import chunking
 from app.acquire import met as acquire_met
+from app.rage import degraded
 from app.backend import OriginForm, Template
 from ..base import (PROTOCOL_VERSION, CanonicalDoc, DiscoverState, DocRef, Erasure, Figure, Issue,
                     LicenseClass, Modality, Mutability, PrivacyClass, RawDoc, UnindexableDocument)
@@ -91,6 +93,8 @@ _MAPPED = {"objectID", "title"}
 ISSUES = {
     "unlisted-field": "the object's JSON carries a key this parser does not list; kept in extra.unlisted",
     "no-title": "the object's JSON states no title",
+    "degraded": "an image the JSON names the Met does not serve (404/410): the unit is kept, "
+                "marked degraded (app/rage/degraded.py), the image in origin_gaps",
 }
 
 #: the labelled fields the record's one section is written from, in order:
@@ -241,7 +245,10 @@ class MetSource:
         except ValueError:
             obj = None                      # parse says what is wrong with it
         if isinstance(obj, dict):
-            for _url, name in acquire_met.image_names(obj):
+            lacks = degraded.lacking(degraded.get(path))
+            for url, name in acquire_met.image_names(obj):
+                if name in lacks:
+                    continue                # the Met did not serve it: a degraded unit (app/rage/degraded.py)
                 try:
                     (path.parent / name).read_bytes()
                 except OSError as e:
@@ -266,6 +273,9 @@ class MetSource:
         if not title:
             issues.append(Issue("no-title"))
         text = section_text(obj)
+        mark = degraded.get(Path(raw.ref.locator))
+        if mark:
+            issues.append(Issue("degraded", "; ".join(sorted(degraded.lacking(mark)))))
         return CanonicalDoc(
             uid=f"{self.source_id}:{raw.ref.native_id}",
             title=title,
@@ -279,6 +289,8 @@ class MetSource:
             sections=[("", text)] if text else [],
             raw_hash=raw.raw_hash,
             figures=self._figures(Path(raw.ref.locator).parent, obj),
+            # what the Met did not give (app/rage/degraded.py), 09 §9.5, record_line 3
+            origin_gaps=degraded.gaps(mark),
             issues=issues,
         )
 
@@ -287,7 +299,10 @@ class MetSource:
         landed whole (its JSON last), so an image missing here is a damaged
         corpus, refused — never a record naming a plate it cannot carry."""
         out: list[Figure] = []
+        lacks = degraded.lacking(degraded.get(unit / acquire_met.MARK))
         for seq, (_url, name) in enumerate(acquire_met.image_names(obj)):
+            if name in lacks:
+                continue           # the Met answered 404/410 for it: an origin gap, its seq kept free
             p = unit / name
             try:
                 data = p.read_bytes()

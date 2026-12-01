@@ -303,14 +303,16 @@ def chat(messages: list[dict], temperature: float = 0.3, max_tokens: int = 1500,
     `LLM_TIMEOUT` unless the caller sits on a search's path and needs a
     shorter one (a cold model's load is bounded apart, by `warm`)."""
     warm(level)
+    short = timeout is not None                   # a call on a search's path: once more at most
     timeout = config.LLM_TIMEOUT if timeout is None else timeout
     url, body = _request(messages, stream=False, temperature=temperature,
                          max_tokens=max_tokens, num_ctx=num_ctx)
     with dispatch.call(config.CHAT_URL, level, timeout=timeout), \
             httpx.Client(timeout=timeout) as client:
-        # the card refused the chat its memory: the oldest idle model unloaded, asked once more
-        r = model_evict.ask_once_more(config.CHAT_URL, config.CHAT_MODEL,
-                                      lambda: client.post(url, json=body, headers=dispatch.level_headers()))
+        # the card refused the chat its memory: room made, asked again — an
+        # ANSWER until room is made (operator, 2026-11-30), a short call once more
+        r = _post_with_room(lambda: client.post(url, json=body, headers=dispatch.level_headers()),
+                            answer=not short)
         refuse_on_error(r)
         got = r.json()
         model_use.touch(config.CHAT_URL, config.CHAT_MODEL)       # a real answer (app/model_use.py)
@@ -361,9 +363,9 @@ def chat_tools(messages: list[dict], tools: list[dict] | None, temperature: floa
         body["tools"] = tools
     with dispatch.call(config.CHAT_URL, level, timeout=config.LLM_TIMEOUT), \
             httpx.Client(timeout=config.LLM_TIMEOUT) as client:
-        # the card refused the chat its memory: the oldest idle model unloaded, asked once more
-        r = model_evict.ask_once_more(config.CHAT_URL, config.CHAT_MODEL,
-                                      lambda: client.post(url, json=body, headers=dispatch.level_headers()))
+        # the card refused the chat its memory: room made, asked again (an answer)
+        r = _post_with_room(lambda: client.post(url, json=body, headers=dispatch.level_headers()),
+                            answer=True)
         refuse_on_error(r)
         got = r.json()
         model_use.touch(config.CHAT_URL, config.CHAT_MODEL)       # a real answer (app/model_use.py)
@@ -426,10 +428,16 @@ def chat_stream(messages: list[dict], temperature: float = 0.3,
 
     with dispatch.call(config.CHAT_URL, level, timeout=config.LLM_TIMEOUT), \
             httpx.Client(timeout=config.LLM_TIMEOUT) as client:
-        # ASKED ONCE MORE where the card refused the answer its memory before a
-        # token went out; after a token, a refusal stays a cut, as before
-        for attempt in (1, 2):
+        # AN ANSWER IS NEVER REFUSED FOR ROOM (operator, 2026-11-30: "The
+        # refusal of an answer summary must not happen"): where the card
+        # refused it its memory before a token went out, room is made — the
+        # next oldest idle model unloaded each time — and it is asked again,
+        # waiting where nothing could give way, up to ANSWER_ROOM_TRIES within
+        # ANSWER_ROOM_BOUND_S; after a token, a refusal stays a cut, as before
+        t_room = time.monotonic()
+        for attempt in range(1, ANSWER_ROOM_TRIES + 1):
             again = False
+            last = attempt == ANSWER_ROOM_TRIES or time.monotonic() - t_room > ANSWER_ROOM_BOUND_S
             clock["sent"] = time.monotonic()
             # the header is read HERE, in the step that makes the request and
             # INSIDE its call (the level is the call's): read before it, the answer
@@ -439,7 +447,8 @@ def chat_stream(messages: list[dict], temperature: float = 0.3,
                 try:
                     refuse_on_error(r)
                 except ChatRefused as e:
-                    if attempt == 1 and e.retry_after_s is not None and room_made():
+                    if not last and e.retry_after_s is not None:
+                        _room_or_wait(room_made)
                         again = True             # this response closes with the block
                     else:
                         raise
@@ -452,9 +461,9 @@ def chat_stream(messages: list[dict], temperature: float = 0.3,
                         if piece.usage:
                             said.update(piece.usage)
                         if piece.error is not None:
-                            if (attempt == 1 and "first" not in clock and httpc.NO_ROOM in piece.error
-                                    and room_made()):
-                                again = True     # before any token: closed, and opened once more
+                            if not last and "first" not in clock and httpc.NO_ROOM in piece.error:
+                                _room_or_wait(room_made)
+                                again = True     # before any token: closed, and opened again
                                 break
                             return StreamEnd(finish, False, piece.error, times())
                         if piece.finish_reason:
@@ -467,6 +476,47 @@ def chat_stream(messages: list[dict], temperature: float = 0.3,
                     if not again:
                         return StreamEnd(finish, False, None, times())
     return StreamEnd(finish, False, None, times())
+
+#: an answer the card refused memory before its first token: asked again this
+#: many times at most, within this long, waiting this long where no model
+#: could give way (operator, 2026-11-30: an answer must not be refused)
+ANSWER_ROOM_TRIES = 8
+ANSWER_ROOM_BOUND_S = 90.0
+ANSWER_ROOM_WAIT_S = 3.0
+
+
+def _room_or_wait(room_made) -> None:
+    """Room made for the answer (an idle model unloaded), else a short wait —
+    a question's other call finishing frees the card too. Cancel-aware."""
+    from . import cancel
+    if not room_made():
+        cancel.checkpoint()
+        time.sleep(ANSWER_ROOM_WAIT_S)
+    cancel.checkpoint()
+
+
+def _post_with_room(post, *, answer: bool):
+    """`post()`, asked once more where the card refused it memory
+    (model_evict.ask_once_more); an ANSWER is asked again after that, room
+    made or a short wait each time, until it is served or the bound is spent."""
+    from . import httpc, model_evict
+    r = model_evict.ask_once_more(config.CHAT_URL, config.CHAT_MODEL, post)
+    if not answer:
+        return r
+    t_room, n = time.monotonic(), 2
+    while (httpc.no_room(r) is not None and n < ANSWER_ROOM_TRIES
+           and time.monotonic() - t_room < ANSWER_ROOM_BOUND_S):
+        _room_or_wait(lambda: bool(model_evict.room_for_refused(
+            config.CHAT_URL, config.CHAT_MODEL, protect=model_evict.question_models()).fits))
+        close = getattr(r, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:   # noqa: BLE001 — closed or not, the next call goes
+                pass
+        r, n = post(), n + 1
+    return r
+
 
 def translate_query(query: str, target_langs: list[str]) -> dict[str, str]:
     """One prompt, N translations, JSON out. Failure degrades to no fan-out.

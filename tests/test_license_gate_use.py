@@ -76,7 +76,8 @@ def test_a_narrowed_federation_says_so(tmp_path, monkeypatch):
 
 def test_an_explicit_request_reports_no_withholding(tmp_path, monkeypatch):
     ok = _yellow(tmp_path, "ok", acked=True)
-    monkeypatch.setattr(collections_mod, "load_all", lambda: [ok])
+    monkeypatch.setattr(collections_mod, "load_all",
+                        lambda skip_unreadable=False: ([ok], []) if skip_unreadable else [ok])
     assert query_service.withheld_from(["ok"]) == []
 
 
@@ -128,3 +129,21 @@ def test_seeding_withholds_an_unacknowledged_collection(tmp_path, monkeypatch):
 
     assert retained == [{"ok"}], "the withheld collection must not be retained"
     assert started == ["ok"], "and must never be started"
+
+
+def test_a_withheld_collection_named_beside_others_is_left_out_and_said_not_the_whole_search(tmp_path, monkeypatch):
+    """Operator, 2026-11-30: a search with "met" in the scope was dropped whole —
+    "403: met: quarantine: roots and chunks not yet run on this peer". The Ask
+    page names its whole scope: the others are searched, the withheld one is
+    named with why; named ALONE it is still refused."""
+    withheld = _yellow(tmp_path, "pm", acked=False)
+    ok = _yellow(tmp_path, "ok", acked=True)
+    monkeypatch.setattr(collections_mod, "load_all",
+                        lambda skip_unreadable=False: ([withheld, ok], []) if skip_unreadable else [withheld, ok])
+    monkeypatch.setattr(collections_mod, "by_name", {"pm": withheld, "ok": ok}.get)
+    assert [c.name for c in query_service.resolve_collections(["pm", "ok"])] == ["ok"]
+    said = query_service.withheld_from(["pm", "ok"])
+    assert [w["collection"] for w in said] == ["pm"] and "acknowledged" in said[0]["reason"]
+    with pytest.raises(HTTPException) as e:
+        query_service.resolve_collections(["pm"])
+    assert e.value.status_code == 403, "named alone: refused, with why"
