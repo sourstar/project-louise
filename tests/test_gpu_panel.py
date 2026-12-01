@@ -296,6 +296,21 @@ def test_a_second_bar_shows_the_cards_paging_in_system_ram(client, monkeypatch, 
     assert f"system RAM {gpu.size(64000000 * 1024)}, {gpu.size(40000000 * 1024)} available" in html
     # the bar comes BELOW the card's VRAM bar
     assert html.index("VRAM 31.89 GiB") < html.index("Paged to system RAM")
+    # tagged as the card is, with the host's CPU, and with the VRAM bar's
+    # legend below it (operator, 2026-12-01)
+    tag = f"<b>Paging RAM [{gpu.cpu_model() or 'CPU'}]</b>"
+    assert tag in html and html.index(tag) < html.index('<div class="gpu-bar whose paging"')
+    legend = html[html.index('<div class="gpu-bar whose paging"'):]
+    legend = legend[legend.index('<div class="legend note">'):legend.index("Paged to system RAM")]
+    assert f"paged from the card {gpu.size(paged)}" in legend and "the rest in use" in legend
+    assert f"available {gpu.size(40000000 * 1024)}" in legend and 'swatch paged' in legend
+
+
+def test_the_cpu_model_is_read_from_cpuinfo(tmp_path):
+    f = tmp_path / "cpuinfo"
+    f.write_text("processor\t: 0\nvendor_id\t: AuthenticAMD\nmodel name\t: AMD Ryzen 9  9950X 16-Core Processor\n")
+    assert gpu.cpu_model(str(f)) == "AMD Ryzen 9 9950X 16-Core Processor"
+    assert gpu.cpu_model(str(tmp_path / "none")) is None
 
 
 _real_host_memory = gpu.host_memory

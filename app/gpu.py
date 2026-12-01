@@ -299,6 +299,28 @@ def host_memory(meminfo: str = "/proc/meminfo") -> dict[str, int] | None:
     return {"total": got["MemTotal"], "available": got.get("MemAvailable", 0)}
 
 
+_cpu_model: dict[str, str | None] = {}
+
+
+def cpu_model(cpuinfo: str = "/proc/cpuinfo") -> str | None:
+    """The host's CPU, as /proc/cpuinfo names it (`model name`; an ARM's
+    `Hardware`/`Model`), read once; None where it names none. The paging
+    bar's tag, "Paging RAM [<CPU model>]" (operator, 2026-12-01)."""
+    if cpuinfo not in _cpu_model:
+        name = None
+        try:
+            with open(cpuinfo, encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    key, _, value = line.partition(":")
+                    if key.strip() in ("model name", "Hardware", "Model") and value.strip():
+                        name = " ".join(value.split())
+                        break
+        except OSError:
+            name = None
+        _cpu_model[cpuinfo] = name
+    return _cpu_model[cpuinfo]
+
+
 def paging(device: GpuDevice, host: dict[str, int] | None, floor: int | None = None) -> dict | None:
     """THE SECOND BAR (operator, 2026-12-01: "below the bar with the actual
     memory of the GPU, I want a second bar showing the paging in the system
@@ -312,6 +334,7 @@ def paging(device: GpuDevice, host: dict[str, int] | None, floor: int | None = N
     paged = min(device.paged, total)
     in_use = max(0, total - available)
     return {"paged": paged, "total": total, "available": available, "floor": floor,
+            "other": max(0, in_use - paged), "cpu": cpu_model(),
             "paged_pct": 100.0 * paged / total,
             "other_pct": 100.0 * max(0, in_use - paged) / total}
 
