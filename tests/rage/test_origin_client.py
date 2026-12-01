@@ -1,4 +1,5 @@
-"""ONE STEADY CLIENT PER ORIGIN (München, 2026-12-01, the operator's "A"):
+"""RAGE'S ORIGIN CLIENT (app/rage/origin_client.py; München, 2026-12-01, the
+operator's "A", then "Do it, as part of RAGE API"):
 the Met's API refused after ~600-900 objects a round at 1.03 req/s; every
 file opened a client of its own. One client per scheme and host, its
 connections reused and its cookies kept; a refusal logged with the cookie
@@ -9,6 +10,7 @@ import httpx
 import pytest
 
 from app.acquire import transport_https as th
+from app.rage import origin_client
 from app.acquire.spec import Endpoint, RemoteFile, Transport, TransportError
 
 URL = "https://collectionapi.example"
@@ -28,7 +30,7 @@ def origin(monkeypatch):
         return httpx.Response(200, headers=[("set-cookie", "incap_ses_9=kept; path=/")], content=b"{}")
     client = httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True,
                           headers={"User-Agent": th._USER_AGENT})
-    monkeypatch.setattr(th, "_clients", {URL: client})
+    monkeypatch.setattr(origin_client, "_clients", {URL: client})
     return seen
 
 
@@ -57,3 +59,19 @@ def test_a_refusal_is_logged_with_its_cookie_names_and_marker_never_its_body(ori
 def test_a_plain_refusal_says_no_marker():
     r = httpx.Response(403, request=httpx.Request("GET", "https://o.example/a"))
     assert th.say_refused("https://o.example/a", r, b"Forbidden").endswith("sets cookie(s) none; no challenge marker")
+
+
+def test_a_new_client_speaks_http2_where_offered_and_is_the_transports(monkeypatch):
+    monkeypatch.setattr(origin_client, "_clients", {})
+    c = origin_client.client_for("https://new.example/a")
+    assert c._transport._pool._http2 is True, "h2 installed: HTTP/2 offered (ALPN)"
+    assert c.headers["user-agent"] == origin_client.USER_AGENT == th._USER_AGENT
+    assert th._client_for("https://new.example/b") is c
+
+
+def test_the_mets_listing_shares_the_objects_client(monkeypatch):
+    from app.acquire import met
+    monkeypatch.setattr(origin_client, "_clients", {})
+    with met.MetListing()._client_factory() as client:
+        assert client is origin_client.client_for(met.API_URL)
+    assert not client.is_closed, "the listing never closes the origin's client"

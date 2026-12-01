@@ -58,6 +58,7 @@ whole, the mark is cleared. A held image the Met now answers 404 for is kept
 """
 from __future__ import annotations
 
+import contextlib
 import csv
 import hashlib
 import json
@@ -207,10 +208,11 @@ class MetListing:
         # which answers httpx's default "python-httpx/…" with 403 (München,
         # measured from the node 2026-11-30; this session the same day: the
         # project's string gets 200 from the API and the image host)
-        from .transport_https import _USER_AGENT
+        # THE ORIGIN'S ONE CLIENT (app/rage/origin_client.py, operator
+        # 2026-12-01): the listing shares the objects' connections and cookies
+        from app.rage import origin_client
         self._client_factory = client_factory or (
-            lambda: httpx.Client(timeout=HTTP_TIMEOUT_S, follow_redirects=True,
-                                 headers={"Accept": "application/json", "User-Agent": _USER_AGENT}))
+            lambda: contextlib.nullcontext(origin_client.client_for(API_URL)))
         self._reports: list[str] = []
 
     def list(self, endpoint: Endpoint, spec: AcquisitionSpec, profile_filter=None):
@@ -219,7 +221,8 @@ class MetListing:
         with self._client_factory() as client:
             for _ in range(ATTEMPTS):
                 try:
-                    r = client.get(f"{base}/{OBJECTS}")
+                    r = client.get(f"{base}/{OBJECTS}", headers={"Accept": "application/json"},
+                                   timeout=HTTP_TIMEOUT_S)
                 except httpx.TransportError as e:
                     last = f"{type(e).__name__}: {e}"
                     continue

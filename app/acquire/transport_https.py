@@ -16,11 +16,12 @@ from contextvars import copy_context
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Iterator
-from urllib.parse import urlsplit
 
 import httpx
 
 from . import backoff as _backoff_defaults
+from app.rage import origin_client
+
 from . import budget
 from .spec import (AcquisitionSpec, Endpoint, RemoteFile, TransferAborted,
                     TransportError)
@@ -39,59 +40,14 @@ _CHUNK_SIZE = 1 << 16
 # live against dumps.wikimedia.org. The policy asks for a descriptive product
 # string with a contact URL and the underlying library; other mirrors simply
 # ignore the header, so it is sent unconditionally.
-_USER_AGENT = (f"louise-rag/0.1 (+https://github.com/sourstar/project-louise) "
-               f"httpx/{httpx.__version__}")
+_USER_AGENT = origin_client.USER_AGENT
 
 
-# ONE STEADY CLIENT PER ORIGIN (München, 2026-12-01, the operator's "A": the
-# Met's API answered 403 after ~600-900 objects a round at 1.03 req/s, its
-# documented limit 80 req/s — a bot-protection scoring per client, and every
-# file here opened a client of its own: a new connection, no cookie kept).
-# One httpx.Client per scheme and host for the process: its connections
-# reused (keep-alive, HTTP/1.1 — HTTP/2 needs the `h2` package, a new
-# dependency, not added), its cookie jar keeping what the origin sets (a
-# WAF's session cookies) and sending it back, and the same honest product
-# string (`_USER_AGENT`). Never closed while the process runs: a client
-# closed under a thread still reading it is how EUR-Lex5.next's manifest
-# was overwritten (cellar.py, the SPARQL thread), so nothing here closes one.
-# NOT done, and not to be: spreading requests over addresses or disguising
-# the client — that would evade the origin's protection.
-_clients: dict[str, httpx.Client] = {}
-_clients_lock = threading.Lock()
-
-
-def _client_for(url: str) -> httpx.Client:
-    """The process's client for `url`'s scheme and host."""
-    parts = urlsplit(url)
-    key = f"{parts.scheme}://{parts.netloc}".lower()
-    with _clients_lock:
-        c = _clients.get(key)
-        if c is None:
-            c = httpx.Client(follow_redirects=True, headers={"User-Agent": _USER_AGENT})
-            _clients[key] = c
-        return c
-
-
-#: what a bot-protection's answer carries, read from its headers and the
-#: first bytes of its body (never logged): Imperva/Incapsula, Cloudflare, Akamai
-_CHALLENGE = re.compile(r"incapsula|imperva|_incap_|cf-chl|challenge-platform|captcha|akamai|bm_sz|"
-                        r"request unsuccessful", re.I)
-
-
-def say_refused(url: str, r: httpx.Response, peek: bytes = b"") -> str:
-    """A log line at a refusal (403, 429): the status, the names of the
-    cookies the answer sets, and whether it reads as a protection's
-    challenge — its body never logged (München, 2026-12-01). Returned too."""
-    host = urlsplit(url).netloc
-    names = sorted({c.split("=", 1)[0].strip() for c in r.headers.get_list("set-cookie") if "=" in c})
-    seen = " ".join(f"{k}: {v}" for k, v in r.headers.items()
-                    if k.lower() in ("server", "x-cdn", "x-iinfo", "cf-ray", "x-akamai-transformed"))
-    marker = _CHALLENGE.search(seen + " " + " ".join(names) + " " + peek[:4096].decode("latin-1"))
-    line = (f"{time.strftime('%H:%M:%S')} [{host} refused] {r.status_code}: sets cookie(s) "
-            f"{', '.join(names) or 'none'}; " + (f"a protection's challenge ({marker.group(0)})" if marker
-                                                 else "no challenge marker"))
-    print(line, flush=True)
-    return line
+# ONE STEADY CLIENT PER ORIGIN, RAGE's (app/rage/origin_client.py): every GET
+# and HEAD of this transport goes through the process's one client for its
+# scheme and host — connections reused, HTTP/2 where offered, cookies kept
+_client_for = origin_client.client_for
+say_refused = origin_client.say_refused
 
 
 def headers_for(endpoint: Endpoint) -> dict:
