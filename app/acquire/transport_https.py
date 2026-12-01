@@ -5,6 +5,7 @@ returns endpoint.static_files (declared by the per-source spec) — or, for
 a spec whose `Inventory` is `HtmlIndex` (LEGI), the files the directory's
 own index page lists (`list_index`), never a crawl.
 """
+import contextlib
 import json
 import os
 import re
@@ -15,6 +16,7 @@ from contextvars import copy_context
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Iterator
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -39,6 +41,57 @@ _CHUNK_SIZE = 1 << 16
 # ignore the header, so it is sent unconditionally.
 _USER_AGENT = (f"louise-rag/0.1 (+https://github.com/sourstar/project-louise) "
                f"httpx/{httpx.__version__}")
+
+
+# ONE STEADY CLIENT PER ORIGIN (München, 2026-12-01, the operator's "A": the
+# Met's API answered 403 after ~600-900 objects a round at 1.03 req/s, its
+# documented limit 80 req/s — a bot-protection scoring per client, and every
+# file here opened a client of its own: a new connection, no cookie kept).
+# One httpx.Client per scheme and host for the process: its connections
+# reused (keep-alive, HTTP/1.1 — HTTP/2 needs the `h2` package, a new
+# dependency, not added), its cookie jar keeping what the origin sets (a
+# WAF's session cookies) and sending it back, and the same honest product
+# string (`_USER_AGENT`). Never closed while the process runs: a client
+# closed under a thread still reading it is how EUR-Lex5.next's manifest
+# was overwritten (cellar.py, the SPARQL thread), so nothing here closes one.
+# NOT done, and not to be: spreading requests over addresses or disguising
+# the client — that would evade the origin's protection.
+_clients: dict[str, httpx.Client] = {}
+_clients_lock = threading.Lock()
+
+
+def _client_for(url: str) -> httpx.Client:
+    """The process's client for `url`'s scheme and host."""
+    parts = urlsplit(url)
+    key = f"{parts.scheme}://{parts.netloc}".lower()
+    with _clients_lock:
+        c = _clients.get(key)
+        if c is None:
+            c = httpx.Client(follow_redirects=True, headers={"User-Agent": _USER_AGENT})
+            _clients[key] = c
+        return c
+
+
+#: what a bot-protection's answer carries, read from its headers and the
+#: first bytes of its body (never logged): Imperva/Incapsula, Cloudflare, Akamai
+_CHALLENGE = re.compile(r"incapsula|imperva|_incap_|cf-chl|challenge-platform|captcha|akamai|bm_sz|"
+                        r"request unsuccessful", re.I)
+
+
+def say_refused(url: str, r: httpx.Response, peek: bytes = b"") -> str:
+    """A log line at a refusal (403, 429): the status, the names of the
+    cookies the answer sets, and whether it reads as a protection's
+    challenge — its body never logged (München, 2026-12-01). Returned too."""
+    host = urlsplit(url).netloc
+    names = sorted({c.split("=", 1)[0].strip() for c in r.headers.get_list("set-cookie") if "=" in c})
+    seen = " ".join(f"{k}: {v}" for k, v in r.headers.items()
+                    if k.lower() in ("server", "x-cdn", "x-iinfo", "cf-ray", "x-akamai-transformed"))
+    marker = _CHALLENGE.search(seen + " " + " ".join(names) + " " + peek[:4096].decode("latin-1"))
+    line = (f"{time.strftime('%H:%M:%S')} [{host} refused] {r.status_code}: sets cookie(s) "
+            f"{', '.join(names) or 'none'}; " + (f"a protection's challenge ({marker.group(0)})" if marker
+                                                 else "no challenge marker"))
+    print(line, flush=True)
+    return line
 
 
 def headers_for(endpoint: Endpoint) -> dict:
@@ -86,8 +139,10 @@ def _stream_range(url: str, headers: dict, f, start: int, end: int,
         # at once, below): the retry asks again from `start`, the checkpoint
         written = 0
         try:
-            with httpx.Client(timeout=60, follow_redirects=True) as client:
-                with client.stream("GET", url, headers={**headers, "Range": f"bytes={start}-{end}"}) as r:
+            # the origin's one client (`_client_for`): shared, never closed here
+            with contextlib.nullcontext(_client_for(url)) as client:
+                with client.stream("GET", url, headers={**headers, "Range": f"bytes={start}-{end}"},
+                                   timeout=60) as r:
                     if backoff.retryable_status(r.status_code):   # the origin's episode, not the file
                         r_.episode(f"{r.status_code} to Range {start}-{end}",
                                    retry_after=r.headers.get("retry-after"))
@@ -153,8 +208,7 @@ class HttpsTransport:
         if endpoint.auth_token_path is not None:
             headers["Authorization"] = f"Bearer {endpoint.auth_token_path.read_text().strip()}"
         try:
-            with httpx.Client(timeout=30, follow_redirects=True) as client:
-                r = client.head(_url(endpoint, remote), headers=headers)
+            r = _client_for(_url(endpoint, remote)).head(_url(endpoint, remote), headers=headers, timeout=30)
         except httpx.HTTPError:
             return None
         if r.status_code != 200:
@@ -226,12 +280,17 @@ class HttpsTransport:
             # directly, so this never surfaced before). httpx forwards Range
             # to the redirect target and drops Authorization on cross-origin
             # hops, which is exactly the right behavior for both headers.
-            with httpx.Client(timeout=60, follow_redirects=True) as client:
-                with client.stream("GET", url, headers=headers) as r:
+            # the origin's one client (`_client_for`): shared, never closed here
+            with contextlib.nullcontext(_client_for(url)) as client:
+                with client.stream("GET", url, headers=headers, timeout=60) as r:
                     if resume_from > 0 and r.status_code == 200:
                         # server ignored Range -> must restart from scratch
                         mode = "wb"
                     elif r.status_code not in (200, 206):
+                        if r.status_code in (403, 429):
+                            peek = next(r.iter_bytes(4096), b"")
+                            budget.acquire_bytes(len(peek))
+                            say_refused(url, r, peek)
                         r.raise_for_status()
                     with open(part, mode) as f:
                         for chunk in r.iter_bytes(_CHUNK_SIZE):
@@ -393,8 +452,9 @@ def _list_index_once(r_, url: str, headers: dict, pattern: str | None) -> list[R
     for _ in r_:
         body = bytearray()
         try:
-            with httpx.Client(timeout=60, follow_redirects=True) as client:
-                with client.stream("GET", url, headers=headers) as r:
+            # the origin's one client (`_client_for`): shared, never closed here
+            with contextlib.nullcontext(_client_for(url)) as client:
+                with client.stream("GET", url, headers=headers, timeout=60) as r:
                     if backoff.retryable_status(r.status_code):
                         r_.episode(f"{r.status_code} to GET {url}", retry_after=r.headers.get("retry-after"))
                         continue
@@ -503,8 +563,9 @@ def _fetch_range(url: str, headers: dict, part: Path, start: int, end: int,
     seg_headers = dict(headers)
     seg_headers["Range"] = f"bytes={first}-{end}"
     written = 0
-    with httpx.Client(timeout=60, follow_redirects=True) as client:
-        with client.stream("GET", url, headers=seg_headers) as r:
+    # the origin's one client (`_client_for`): shared, never closed here
+    with contextlib.nullcontext(_client_for(url)) as client:
+        with client.stream("GET", url, headers=seg_headers, timeout=60) as r:
             if r.status_code == 200:
                 raise RangeUnsupported(
                     f"{url}: origin ignored Range and answered 200 — it is "
