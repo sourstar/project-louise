@@ -42,3 +42,14 @@ unloaded, and München's 10 s logger stopped. Then three 60 s windows logging id
 - A: as is;
 - B: gpu-probe stopped;
 - C: gpu-probe and the 1 s xe-fdinfo sampler stopped.
+
+**Confirmed on the node** (München, 2026-12-01 06:52–06:55Z, card empty, node paused). The probe (pid 687670) held 14
+perf_event fds: two for each of seven engine instances. Each window is 60 s:
+
+| window | RC6 | power | act_freq |
+|---|---|---|---|
+| A, as is | 0 % | 92 W | 2800 MHz throughout |
+| B, gpu-probe stopped | 100 % | 7 W | 517, then 0 |
+| C, gpu-probe and the 1 s xe-fdinfo sampler stopped | 99 % | 9 W | |
+
+The fdinfo sampler is not a factor. 85 W are saved at idle once the fix is live.
