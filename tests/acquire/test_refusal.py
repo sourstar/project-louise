@@ -93,3 +93,19 @@ def test_a_pass_the_origin_refused_exits_3_deferred(capsys):
     rc = records_fetch._report({"fetched": 1, "skipped": 4, "failed": 0, "total": 5, "refused": 1})
     assert rc == 3 and "deferred" in capsys.readouterr().err
     assert records_fetch._report({"fetched": 5, "skipped": 0, "failed": 0, "total": 5}) == 0
+
+
+def test_the_refusal_backoff_doubles_from_10_s_to_5_minutes_and_resets_on_a_landed_unit():
+    from app.transfer.clock import FakeClock
+    from tests.transfer.test_manager import _manager as _tm
+    m = _tm(clock=FakeClock())
+    got = [m.refusal_backoff("met", 10.0, 300.0) for _ in range(8)]
+    assert got == [10, 20, 40, 80, 160, 300, 300, 300]
+    m.refusal_cleared("met")
+    assert m.refusal_backoff("met", 10.0, 300.0) == 10
+
+
+def test_the_met_retries_a_refusal_on_the_operators_backoff():
+    from app.acquire.specs import ACQUIRE_REGISTRY
+    et = ACQUIRE_REGISTRY["met"].etiquette
+    assert (et.refusal_backoff_base_s, et.refusal_backoff_cap_s, et.aimd_min_rps) == (10.0, 300.0, 0.5)
