@@ -53,3 +53,23 @@ perf_event fds: two for each of seven engine instances. Each window is 60 s:
 | C, gpu-probe and the 1 s xe-fdinfo sampler stopped | 99 % | 9 W | |
 
 The fdinfo sampler is not a factor. 85 W are saved at idle once the fix is live.
+
+**Live, and it flapped (München, 2026-12-01 09:15–09:17Z; deploy 28fcdcb).** Card empty, node paused: RC6 1 %,
+59 W, 1500 MHz. The probe's own ring for that window showed the engines all 0.0 from 09:14:40Z, then:
+- one `"c6"` second every ~34 s (09:15:43, 09:16:17, 09:16:50, 09:17:24; the first close held 09:15:07–09);
+- each followed by two seconds with no figure (the reopen and its baseline);
+- then ~30 s of open counters.
+
+The second after a close was judged as a wake. Once the forcewake is put the GT takes time to reach C6, so that
+second read "out of C6", and the counters reopened.
+
+**The fix's second cut.**
+- The second after the close is a baseline only.
+- A GT can wake the counters only once it has been seen asleep since the close. A GT never seen in C6 (tile0/gt1,
+  the media GT, if it never shows C6) is no wake signal, and its engines have no figure while the counters are
+  closed.
+- Where no GT has slept `NEVER_SLEPT_S` (5 s) after the close, the counters reopen. The close bought nothing, and the
+  card is never left unmeasured while it is awake.
+
+To check on the node: whether gt1 counts C6 at all (`perf stat` of `gt-c6-residency` with `gt=0` and `gt=1`, the probe
+stopped, card empty).

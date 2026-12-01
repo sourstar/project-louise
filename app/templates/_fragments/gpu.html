@@ -88,13 +88,10 @@
   </details>
   {% endif %}
   {# NO "MEMORY BY MODEL" TABLE (operator, 2026-11-11: "Remove the 'memory by
-     model' section, it is totally useless"). What it carried that nothing
-     else says stays, in sight, only when it happens: a model the driver moved
-     off an overcommitted card into host RAM, without an error to anyone
-     (2026-09-20: two models died so) #}
-  {% if d.pushed_off_processes %}
-  <div><span class="badge err" title="More of this model is in host RAM than on the card: the card was overcommitted and the driver moved its buffers out. It still answers, slower. Reloading the model brings it back once the card has room.">pushed off the card: {% for p in d.pushed_off_processes %}{{ process_name(p) }}{% if not loop.last %}, {% endif %}{% endfor %}</span></div>
-  {% endif %}
+     model' section, it is totally useless"), and no "pushed off the card"
+     line either (operator, 2026-12-01: "This is something that belongs to
+     logging"): the keeper logs it when it happens and when it ends
+     (app/resident.py `_say_pushed_off`); the paging bar shows how much #}
   {% if d.vram_total and not d.processes %}
   <div class="note">no model holds memory on this card</div>
   {% endif %}
