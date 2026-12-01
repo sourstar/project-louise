@@ -34,6 +34,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import Any, Callable
 
 import httpx
@@ -1658,15 +1659,42 @@ def _note_works(t_works: float, split: dict) -> None:
     _note_rerank(**_works_parts(t_works, split))
 
 
+class CandidatesUnavailable(RuntimeError):
+    """The vector leg cannot search this collection in this process, and why:
+    a candidate search NEVER answers an empty list in silence. Ask's own leg
+    degrades to the text leg and says so (`legs_withheld`); a method that has
+    only this leg has nothing to degrade to, so it stops."""
+
+
 def vector_candidates(con, collection, query: str, k: int) -> list[dict]:
     """RAGE'S CANDIDATE SEARCH: one collection's VECTOR LEG alone, in its own
     space, no translation — the hits as the leg ranks them, without the
     reranker, the works' grouping or the metadata a reader's search attaches.
     For a method that only needs candidates to choose among (gutenberg-data's
     linking, tools/measure/gutenberg_data_pilot.py): Ask's whole search per
-    candidate list held the 06:09Z pilot on one core (München, 2026-12-01)."""
-    got = _search_one_collection(con, collection, query, k, "dense", False, [])
-    return list(got.get("merged") or [])[:k]
+    candidate list held the 06:09Z pilot on one core (München, 2026-12-01).
+
+    THE LEG ITSELF, its failures RAISED (München, 2026-12-01 10:00Z: through
+    `_search_one_collection` it gave 0 hits for every item of the c20b run, at
+    once — a table this process could not see answers [] there, and a leg that
+    failed is only logged — and every book written linked nothing). The same
+    calls as Ask's vector leg: the gate's verdict first, the query claim on
+    the device, the version window; the record's best chunk by `_merge_rrf`
+    of the one list, as `merged` gave it. `con` is kept for the callers."""
+    from . import validity as validity_mod
+    from . import vector_parts
+    if not (vector_parts.is_split(collection) or vector_parts.single_exists(collection)):
+        raise CandidatesUnavailable(
+            f"{collection.name}: no vector table at {Path(collection.lance_dir) / vector_parts.TABLE_DIR} "
+            f"in this process (is its LOUISE_LANCE_ROOT the node's?)")
+    why = copy_state.vector_leg_withheld(collection)
+    if why is not None:
+        raise CandidatesUnavailable(f"{collection.name}: the vector leg is withheld: {why}")
+    window = validity_mod.window(collection, None)
+    with dispatch.interactive(dispatch.Level.QUERY):
+        hits = embeddings.search_records(query, max(k, 1), collection=collection,
+                                         **({"validity": window} if window else {}))
+    return _merge_rrf([hits], k)[:k]
 
 
 def search(con, query: str, k: int = 12, mode: str = "hybrid",

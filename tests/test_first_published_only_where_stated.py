@@ -24,13 +24,64 @@ def test_the_facts_are_read_only_where_a_year_can_be_stated(monkeypatch, plugin,
     assert "first_published" not in hits[0]
 
 
-def test_the_candidate_search_is_the_vector_leg_alone(monkeypatch):
+def test_the_candidate_search_is_the_vector_leg_alone(tmp_path, monkeypatch):
+    """The leg's own calls, under the query claim; one record per item, in
+    the leg's order (the record's best chunk, `_merge_rrf` of the one list)."""
+    from app import copy_state, embeddings, validity, vector_parts
+    from app.rage import dispatch
     seen = {}
+    monkeypatch.setattr(vector_parts, "layout", lambda c: None)
+    monkeypatch.setattr(copy_state, "vector_leg_withheld", lambda c: None)
+    monkeypatch.setattr(validity, "window", lambda c, as_of: None)
+    claims = []
+    real = dispatch.interactive
 
-    def leg(con, collection, query, k, mode, translate, entity_ids, *a, **kw):
-        seen.update(mode=mode, translate=translate, k=k)
-        return {"merged": [{"uid": f"wikidata:Q{i}"} for i in range(1, 9)]}
-    monkeypatch.setattr(retrieval, "_search_one_collection", leg)
-    got = retrieval.vector_candidates(object(), object(), "Lincoln", 3)
-    assert seen == {"mode": "dense", "translate": False, "k": 3}
-    assert [h["uid"] for h in got] == ["wikidata:Q1", "wikidata:Q2", "wikidata:Q3"]
+    def claim(level):
+        claims.append(level)
+        return real(level)
+    monkeypatch.setattr(dispatch, "interactive", claim)
+
+    def leg(query, depth, **kw):
+        seen.update(query=query, depth=depth, **kw)
+        return [{"chunk_id": f"wikidata:{i}:0:1", "book_id": i, "score": 1.0 - i / 100, "source": "dense",
+                 "text": f"item {i}", "lang": "en", "chapter": ""} for i in (5, 5, 2, 9, 1)]
+    monkeypatch.setattr(embeddings, "search_records", leg)
+    got = retrieval.vector_candidates(object(), _coll(tmp_path), "Lincoln", 3)
+    assert seen["query"] == "Lincoln" and seen["depth"] == 3 and "langs" not in seen
+    assert claims == [dispatch.Level.QUERY]
+    assert [retrieval.record_of(h) for h in got] == ["wikidata:5", "wikidata:2", "wikidata:9"]
+
+def _coll(tmp_path, *, table: bool = True):
+    if table:
+        (tmp_path / "chunks.lance").mkdir()
+    return SimpleNamespace(name="wikidata", lance_dir=tmp_path, vector_part=None)
+
+
+def test_a_collection_with_no_table_here_raises_never_answers_nothing(tmp_path, monkeypatch):
+    """München, 2026-12-01 10:00Z: 0 hits for every item of the c20b run, at
+    once, and every book linked nothing."""
+    from app import vector_parts
+    monkeypatch.setattr(vector_parts, "layout", lambda c: None)
+    with pytest.raises(retrieval.CandidatesUnavailable, match="no vector table"):
+        retrieval.vector_candidates(object(), _coll(tmp_path, table=False), "Darwin", 3)
+
+
+def test_a_withheld_leg_raises_with_its_reason(tmp_path, monkeypatch):
+    from app import copy_state, vector_parts
+    monkeypatch.setattr(vector_parts, "layout", lambda c: None)
+    monkeypatch.setattr(copy_state, "vector_leg_withheld", lambda c: "its run failed the gate")
+    with pytest.raises(retrieval.CandidatesUnavailable, match="failed the gate"):
+        retrieval.vector_candidates(object(), _coll(tmp_path), "Darwin", 3)
+
+
+def test_a_failing_leg_raises_its_own_error(tmp_path, monkeypatch):
+    from app import copy_state, embeddings, validity, vector_parts
+    monkeypatch.setattr(vector_parts, "layout", lambda c: None)
+    monkeypatch.setattr(copy_state, "vector_leg_withheld", lambda c: None)
+    monkeypatch.setattr(validity, "window", lambda c, as_of: None)
+
+    def boom(*a, **kw):
+        raise embeddings.EndpointTimedOut("the query encoder")
+    monkeypatch.setattr(embeddings, "search_records", boom)
+    with pytest.raises(embeddings.EndpointTimedOut):
+        retrieval.vector_candidates(object(), _coll(tmp_path), "Darwin", 3)
