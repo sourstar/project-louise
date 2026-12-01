@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from tools.measure import gutenberg_data_pilot as pilot
 
 TEXT = "Abraham Lincoln was born in Hodgenville, Kentucky, in 1809."
@@ -326,3 +328,31 @@ def test_a_new_item_is_one_wikidata_lacks_joined_to_a_linked_one():
                 {"verdict": "ok"}]
     assert pilot.new_items(chunk, verdicts) == (1, 2, 1), \
         "e1: two statements kept to linked items (one dropped by A); e5 joins nothing; one implied"
+
+
+def test_the_properties_named_by_the_phrase_come_first():
+    """München, 2026-12-01: "died in" by dense search alone gave causes and
+    manners of death and no P20; P20's alias "died in" names it."""
+    import numpy as np
+
+    from tools.measure.wikidata_constraints import Checker
+    entities = {"P20": {"labels": {"en": {"value": "place of death"}}, "datatype": "wikibase-item"},
+                "P1196": {"labels": {"en": {"value": "manner of death"}}, "datatype": "wikibase-item"},
+                "P509": {"labels": {"en": {"value": "cause of death"}}, "datatype": "wikibase-item"}}
+    pv = pilot.PropertyVectors(None, Checker(entities.get), np.eye(3, dtype=np.float32),
+                               [1000001196, 1000000509, 1000000020])
+    got = pv.rank(np.array([0.9, 0.8, 0.1]), named=[1000000020])
+    assert [g["pid"] for g in got] == ["P20", "P1196", "P509"]
+    assert got[0]["via"] == "name" and got[1]["via"] == "dense" and got[0]["datatype"] == "wikibase-item"
+
+
+@pytest.mark.parametrize("st, first", [
+    ({"object": "e2"}, "P20"),                  # "died in" Milano: an item
+    ({"value": "28 dicembre 1523"}, "P570"),    # "died on" a date: a time
+    ({"value": "4000"}, "P570"),                # a year reads as a date first, a number next
+])
+def test_a_statements_candidates_are_ordered_by_what_its_object_fits(st, first):
+    cands = [{"pid": "P1120", "datatype": "quantity"}, {"pid": "P570", "datatype": "time"},
+             {"pid": "P20", "datatype": "wikibase-item"}, {"pid": "P9", "datatype": None}]
+    got = [c["pid"] for c in pilot.by_datatype(cands, st)]
+    assert got[0] == first and sorted(got) == sorted(c["pid"] for c in cands), "a reorder, nothing removed"
