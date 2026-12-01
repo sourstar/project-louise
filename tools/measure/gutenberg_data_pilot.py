@@ -46,11 +46,13 @@ Markdown report from them.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import hashlib
 import json
 import os
 import re
 import statistics
+import threading
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -67,6 +69,9 @@ BOOKS = 5
 SEED = "gutenberg-data-pilot-1"
 #: candidates per item from the wikidata collection
 K = 8
+#: a chunk's items are searched at once, this many at a time (CLAUDE.md:
+#: multi-threading; the 06:09Z run sat on one core while the card waited)
+SEARCH_THREADS = min(8, os.cpu_count() or 1)
 MAX_TOKENS = 4096
 
 EXTRACT = (
@@ -165,12 +170,17 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
                                 "type": it.get("type"), "description": it.get("description"), "qid": None}
     t0 = time.monotonic()
     cands: dict[str, list[dict]] = {}
-    for iid, it in items.items():
+
+    def one(iid: str) -> tuple[str, list[dict], str | None]:
+        it = items[iid]
         try:
-            cands[iid] = search(f"{it['surface']} — {it.get('description') or ''}".strip(" —"))[:K]
+            return iid, search(f"{it['surface']} — {it.get('description') or ''}".strip(" —"))[:K], None
         except Exception as e:   # noqa: BLE001 — said in the book's result
-            r.error = f"search: {type(e).__name__}: {e}"[:300]
-            cands[iid] = []
+            return iid, [], f"search: {type(e).__name__}: {e}"[:300]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=SEARCH_THREADS) as pool:
+        for iid, found, err in pool.map(one, list(items)):
+            cands[iid] = found
+            r.error = r.error or err
     r.search_s = time.monotonic() - t0
     listed = {iid: c for iid, c in cands.items() if c}
     if listed:
@@ -234,16 +244,33 @@ def _load(model: str) -> float:
 
 
 def _search() -> Callable[[str], list[dict]]:
-    from app import query_service
+    """The wikidata collection's VECTOR LEG alone (RAGE's candidate search,
+    `retrieval.vector_candidates`): never Ask's whole search, whose rerank and
+    works' first-published facts (read from record parts, JSON-decoded on one
+    thread) held the 06:09Z run on one core while the card waited (München,
+    2026-12-01). One manifest connection per thread: SQLite's are thread-affine."""
+    from app import collections as collections_mod
+    from app import db, retrieval
+    coll = collections_mod.by_name("wikidata")
+    if coll is None:
+        raise SystemExit("no collection named wikidata on this node: nothing to link to")
+    local = threading.local()
 
     def search(q: str) -> list[dict]:
-        hits = query_service.run_search(["wikidata"], q, K, "dense", False).get("hits") or []
-        out = []
-        for h in hits:
+        con = getattr(local, "con", None)
+        if con is None:
+            con = local.con = db.connect(coll)
+        out, seen = [], set()
+        for h in retrieval.vector_candidates(con, coll, q, K * 2):
             m = _QID.search(f"{h.get('uid') or ''} {h.get('native_id') or ''}")
-            if m:
-                out.append({"qid": m.group(0), "label": h.get("title"),
-                            "description": str(h.get("text") or h.get("snippet") or "")[:200]})
+            if not m or m.group(0) in seen:
+                continue
+            seen.add(m.group(0))
+            text = str(h.get("text") or h.get("snippet") or "")
+            out.append({"qid": m.group(0), "label": h.get("title") or text.split("\n", 1)[0][:120],
+                        "description": text[:200]})
+            if len(out) >= K:
+                break
         return out
     return search
 

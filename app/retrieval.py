@@ -1658,6 +1658,17 @@ def _note_works(t_works: float, split: dict) -> None:
     _note_rerank(**_works_parts(t_works, split))
 
 
+def vector_candidates(con, collection, query: str, k: int) -> list[dict]:
+    """RAGE'S CANDIDATE SEARCH: one collection's VECTOR LEG alone, in its own
+    space, no translation — the hits as the leg ranks them, without the
+    reranker, the works' grouping or the metadata a reader's search attaches.
+    For a method that only needs candidates to choose among (gutenberg-data's
+    linking, tools/measure/gutenberg_data_pilot.py): Ask's whole search per
+    candidate list held the 06:09Z pilot on one core (München, 2026-12-01)."""
+    got = _search_one_collection(con, collection, query, k, "dense", False, [])
+    return list(got.get("merged") or [])[:k]
+
+
 def search(con, query: str, k: int = 12, mode: str = "hybrid",
            translate: bool = True, collection=None,
            rerank_depth: int = RERANK_TOP_N, all_languages: bool = False,
