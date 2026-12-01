@@ -30,6 +30,10 @@ def tree(tmp_path):
         "app/pkg/__init__.py": "from .inner import thing\n",
         "app/pkg/inner.py": "thing = 1\n",
         "app/pkg/other.py": "",
+        "app/pkg/engine.py": "from . import wire\n",
+        "app/pkg/lazy.py": "def f():\n    from . import wire\n",
+        "app/pkg/wire.py": "",
+        "app/top.py": "from . import a\n",
         "app/web.py": ("import fastapi\napp = fastapi.FastAPI()\n\n@app.get('/admin/page')\n"
                        "def page():\n    return render('page.html')\n"),
         "app/templates/page.html": "{% include \"_fragments/frag.html\" %}\n",
@@ -44,6 +48,9 @@ def tree(tmp_path):
         "tests/test_page_post.py": "def test_p(client):\n    client.post('/admin/page/rename')\n",
         "tests/test_note.py": "NOTE = 'docs/notes/my-note.md'\n",
         "tests/test_reader.py": "from app import reader\n",
+        "tests/test_engine.py": "from app.pkg import engine\n",
+        "tests/test_lazy_sib.py": "import app.pkg.lazy\n",
+        "tests/test_top.py": "from app import top\n",
         "tests/test_names_y.py": "from app import config\nassert config.Y\n",
         "tests/test_config_only.py": "from app import config\n",
         "tests/test_invariant_guard.py": "",
@@ -141,3 +148,18 @@ def test_the_names_a_hub_change_touches_are_read_off_its_diff(tree):
     (tree / "app/config.py").write_text("X = 1\nY = 3\n\ndef f():\n    return 1\n", encoding="utf-8")
     _git(tree, "commit", "-qam", "f")
     assert rt.changed_names("app/config.py", "HEAD~1", "HEAD", tree) is None, "a function: more than names"
+
+
+def test_a_subpackage_module_that_imports_the_change_at_module_level_is_one_hop(tree):
+    """München, 2026-12-01: acquire's test_engine reaches transport_https
+    through app.acquire.engine, and the direct rule left it out."""
+    sel = rt.select(["app/pkg/wire.py"], tree)
+    assert sel.tests["tests/test_engine.py"] == ["imports app.pkg.engine, which imports app.pkg.wire (same package)"]
+    assert "tests/test_lazy_sib.py" not in sel.tests, "a function's lazy import is not followed a hop"
+
+
+def test_the_top_level_package_takes_no_hop(tree):
+    """The top-level app/ is the application: a hop there reaches most of it
+    (+86 to +236 files through app.web and app.api, measured)."""
+    sel = rt.select(["app/a.py"], tree)
+    assert "tests/test_top.py" not in sel.tests
