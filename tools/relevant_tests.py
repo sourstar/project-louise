@@ -51,6 +51,9 @@ the static rule's misses — each one recorded with its reason — show a
 pattern the rule cannot follow.
 
     python -m tools.relevant_tests --base origin/main [--head HEAD] [--out tests-extra]
+    # run them: COMMIT FIRST (the range is base...HEAD), and never an empty
+    # list — pytest given no path runs the whole tree (2026-12-01, once)
+    L=$(sed -e 's/#.*$//' tests-extra | sort -u); [ -n "$L" ] && python -m pytest -q $L
     python -m tools.relevant_tests --files app/gpu.py app/templates/_fragments/gpu.html
     python -m tools.relevant_tests --base origin/main --explain tests/test_web_pages.py
 """
