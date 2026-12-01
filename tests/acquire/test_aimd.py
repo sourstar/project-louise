@@ -113,3 +113,13 @@ def test_one_episode_halves_the_rate_once(tmp_path):
                         spec, manager, key, 403, TransportError("403"))
     ctl = manager.rate_of(key)
     assert ctl.current() == 2.0 and ctl.refusals == 1
+
+
+def test_met_rate_is_the_measured_one():
+    """The Met's API behind Imperva: 0.5 a second ran 2,400 GETs unrefused
+    (2026-12-01); 4 a second met a 403 every 600-900 objects."""
+    from app.acquire.specs import MET_SPEC
+    ctl = aimd.of_spec(MET_SPEC)
+    assert ctl is not None and ctl.current() == 0.5 and ctl.interval_s() == 2.0
+    ctl.seed(4.0)
+    assert ctl.current() == 0.5, "a kept faster rate never exceeds the measured ceiling"
