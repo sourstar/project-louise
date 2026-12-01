@@ -141,6 +141,21 @@ A twin for a paging check carries no group, and its resident must not be the rec
 | byte check | identical |
 | five llama.cpp gates, 3 fresh loads | exact; fingerprints identical: wikipedia bge-m3 (worst 0.999939), gutenberg qwen3-embedding-4b (worst 0.999226, 2,062 s), pubmed medcpt-query, NeuRIS and wikidata nemotron-1b (worst 1.000000) |
 | unloads | 20 of 20 fast, every exit code 0 |
-| step 5 | MADLAD pilot 18/18 identical; rerank and chat running |
+| step 5, MADLAD | T4 one at a time: 375/379 identical to P3's one slot, the same 375/379 as on `2730aa92d06d` (the known one); 345/379 identical to torch; median 0.48 s a translation (0.42 s on 11-29). T3, the same group twice: 625/626 identical (626/626 on 11-29) |
+| step 5, rerank and chat | running when München's session closed (01:29Z) |
 
 The backout copy is in `localai-backends-bak-host-*` (engine `2730aa92d06d`, server 0032).
+
+**Open after step 5 (MADLAD is a translator: determinism is mandatory for embedders only, operator 2026-11-08).**
+- **T3's one mismatch.** 0038 never changes a value: it admits or refuses an allocation. It does change
+  timing. With paging on, each BUFFER allocation (each context made on demand) now asks the device for its
+  free memory and reads `/proc/meminfo` and the floor file, where before 0038 nothing was asked. A request
+  shifted into a wave of another size runs another batch kernel, and a near-tie in greedy decoding flips,
+  the same mechanism as T4's known four. To tell:
+  - `no_room_on_device` in step 5's logs (expected 0);
+  - the mismatched query's first differing token and its two waves' sizes;
+  - T3 twice more: a different query or none each time is wave composition.
+- **The median, 0.42 → 0.48 s.** This may be the device query's cost at every buffer. To measure: an A/B on one
+  twin, T4 back to back on `2730aa92d06d` and `ab5574b6d386` under the same load. If it holds, the fix
+  decides identically: ask the device only when MemAvailable less the buffer could fall under the floor, and
+  once per process for the baseline. A host far above its floor then never pays the query.

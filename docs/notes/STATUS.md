@@ -26,7 +26,9 @@ measured (published figures disagree).
     with Retry-After while the resident answered with its pid unchanged; back at 8 GiB the next load had no cooldown.
   - The swap pass: the byte check identical; five gates exact over three fresh loads, fingerprints identical (wikipedia
     bge-m3, gutenberg qwen3-4b, pubmed medcpt query, NeuRIS and wikidata nemotron); 20 of 20 unloads fast, exit 0. Step 5:
-    the MADLAD pilot 18/18 identical, rerank and chat running.
+    MADLAD T4 375/379 (the known four, as on 2730aa92d06d), T3 625/626 (626/626 before), median 0.48 s against 0.42;
+    rerank and chat running when München's session closed at 01:29Z. Open: the A/B for the median and T3's one
+    mismatch (paging-bounded.md, "Open after step 5").
   - Rollback: engine `2730aa92d06d` and server 0032 (`localai-backends-bak-host-*`). Next: the app swap of main 63b47b22,
     #1094's Louise side.
 
