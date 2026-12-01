@@ -779,6 +779,9 @@ MET_SPEC = AcquisitionSpec(
     # 2,400 of 2,400 answered 200 in 80 minutes. The rate is pinned there,
     # start and ceiling both, until a faster one is measured the same way
     etiquette=RateLimit(max_conns=8, refusal_statuses=(403, 429), refusal_cool_s=1800.0,
+                        # a refusal retried in 10 s, doubling to 5 minutes, then every
+                        # 5 minutes; the pace never below 0.5 (operator, 2026-12-01)
+                        refusal_backoff_base_s=10.0, refusal_backoff_cap_s=300.0, aimd_min_rps=0.5,
                         aimd_start_rps=0.5, aimd_max_rps=0.5, aimd_step_rps=1.0,
                         aimd_every_s=600.0),
     profiles={
