@@ -5753,9 +5753,18 @@ def system_gpu_fragment(request: Request):
     probed = gpu.panel(config.GPU_PROBE_URL)
     # each model on its card, and the CPU's own (operator, 2026-11-11)
     cards = gpu_models.by_card(models, probed.get("devices") or ())
+    # the second bar: the card's paging in system RAM (operator, 2026-12-01),
+    # against the host's RAM read once a refresh, with the keeper's floor
+    host = gpu.host_memory()
+    try:
+        from . import model_evict
+        floor = model_evict.rule()[1]
+    except Exception:   # noqa: BLE001 — the bar without its floor
+        floor = None
     return TEMPLATES.TemplateResponse(request, "_fragments/gpu.html",
                                        probed
                                        | {"governor": gpu.governor(), "cards": cards,
+                                          "paging": lambda d: gpu.paging(d, host, floor),
                                           "models": models, "model_bar": gpu_models.bar,
                                           "process_name": lambda p: gpu_models.process_name(
                                               p, models.get("rows"))})
