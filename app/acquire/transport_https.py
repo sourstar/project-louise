@@ -96,7 +96,7 @@ def _stream_range(url: str, headers: dict, f, start: int, end: int,
         written = 0
         try:
             # the origin's one client (`_client_for`): shared, never closed here
-            with contextlib.nullcontext(_client_for(url)) as client:
+            with contextlib.nullcontext(_client_for(url, bulk=True)) as client:
                 with client.stream("GET", url, headers={**headers, "Range": f"bytes={start}-{end}"},
                                    timeout=60) as r:
                     if backoff.retryable_status(r.status_code):   # the origin's episode, not the file
@@ -237,7 +237,8 @@ class HttpsTransport:
             # to the redirect target and drops Authorization on cross-origin
             # hops, which is exactly the right behavior for both headers.
             # the origin's one client (`_client_for`): shared, never closed here
-            with contextlib.nullcontext(_client_for(url)) as client:
+            with contextlib.nullcontext(_client_for(
+                    url, bulk=resume_from > 0 or (remote.size or 0) >= origin_client.BULK_BYTES)) as client:
                 with client.stream("GET", url, headers=headers, timeout=60) as r:
                     if resume_from > 0 and r.status_code == 200:
                         # server ignored Range -> must restart from scratch
@@ -520,7 +521,7 @@ def _fetch_range(url: str, headers: dict, part: Path, start: int, end: int,
     seg_headers["Range"] = f"bytes={first}-{end}"
     written = 0
     # the origin's one client (`_client_for`): shared, never closed here
-    with contextlib.nullcontext(_client_for(url)) as client:
+    with contextlib.nullcontext(_client_for(url, bulk=True)) as client:
         with client.stream("GET", url, headers=seg_headers, timeout=60) as r:
             if r.status_code == 200:
                 raise RangeUnsupported(

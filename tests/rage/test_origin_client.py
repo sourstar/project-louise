@@ -75,3 +75,39 @@ def test_the_mets_listing_shares_the_objects_client(monkeypatch):
     with met.MetListing()._client_factory() as client:
         assert client is origin_client.client_for(met.API_URL)
     assert not client.is_closed, "the listing never closes the origin's client"
+
+
+def test_a_bulk_transfer_rides_http1_on_a_twin_that_shares_the_cookie_jar(monkeypatch):
+    """HTTP/2 puts every request to a host on one connection, framed by the
+    pure-Python h2: the engine's Range segments would fold into one. A
+    bulk transfer keeps HTTP/1.1; the origin's cookies stay one jar."""
+    monkeypatch.setattr(origin_client, "_clients", {})
+    monkeypatch.setattr(origin_client, "_jars", {})
+    small = origin_client.client_for("https://dumps.example/listing")
+    bulk = origin_client.client_for("https://dumps.example/big.zip", bulk=True)
+    assert small is not bulk and bulk is origin_client.client_for("https://DUMPS.example/x", bulk=True)
+    assert small._transport._pool._http2 is True and bulk._transport._pool._http2 is False
+    small.cookies.set("incap_ses_1", "a", domain="dumps.example")
+    assert bulk.cookies.get("incap_ses_1", domain="dumps.example") == "a", "one jar for the origin"
+
+
+@pytest.mark.parametrize("size, resume, bulk", [(None, 0, False), (1024, 0, False),
+                                                (origin_client.BULK_BYTES, 0, True), (None, 5, True)])
+def test_fetch_one_takes_the_bulk_client_for_a_large_or_resumed_file(monkeypatch, tmp_path, size, resume, bulk):
+    asked = []
+
+    def handler(request):
+        return httpx.Response(200, content=b"x")
+    mock = httpx.Client(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(th, "_client_for", lambda url, bulk=False: asked.append(bulk) or mock)
+    ep = Endpoint(transport=Transport.HTTPS, url=URL)
+    if resume:
+        (tmp_path / "f.part").write_bytes(b"12345")
+    th.HttpsTransport().fetch_one(ep, RemoteFile(rel_path="f", remote="f", size=size), tmp_path / "f", resume)
+    assert asked == [bulk]
+
+
+def test_the_range_segments_take_the_bulk_client():
+    import inspect
+    for fn in (th._stream_range, th._fetch_range):
+        assert "_client_for(url, bulk=True)" in inspect.getsource(fn), fn.__name__
