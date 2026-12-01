@@ -20,12 +20,31 @@ measured (published figures disagree).
 
 ### 2026-12-01
 
+- **THE RELEVANT TESTS ONLY BEFORE A DEPLOY** (operator, 2026-12-01, to München, verbatim: "only the relevant tests
+  are run before deployment; in case the deployment has subsequently an issue in an untested area, a full testing is
+  done. Anyway, you must understand why the faulty area was kept out of the first test round"). One rule for every
+  session and the deploy: `python -m tools.relevant_tests --base <live> --out <file>`, each test with the rule that
+  picked it and each changed file no rule covered; `--explain <test>` says why one was left out. The deploy runs that
+  list alone with `ONLY_EXTRA=1 TESTS_EXTRA=<file>`. A failure in an untested area: the full suite, the rule's miss
+  recorded with its reason, the rule widened.
+- **WIKIDATA'S VECTOR SEARCH, 2.9 s A QUERY: ITS INDEX WAS TRAINED AT TOY SIZE** (München, read only, 28fcdcb).
+  34.7M rows in 512 partitions: the base was built at ~100k rows, and every delta since assigned its rows to those
+  centroids (partitions of up to 1.4M rows). Lance merges the NEWEST k segments, never the base, so our merge of every
+  delta past the cap rewrote every row since the base each time (~9 GB at 05:03 and 06:34). Fixed in code
+  (app/index_segments.py): deltas merge by size tiers (Bentley–Saxe; simulated 149.5M rows written for 34.5M added,
+  against 425M), the base is retrained once its deltas outnumber it, or where it has under half the partitions its
+  table asks for, each over Lance's 8,192 rows (gutenberg: 452 for 10.5M rows, folded into before deltas existed), the
+  k-means sample held under 4 GiB. WIKIDATA REBUILT BY HAND (the operator's "A"; München, own container, 10 CPUs):
+  94 min 28 s, peak memory 3.17 GB, ~980 GB read over its 141 GB of vectors, ~9 GB written; one segment of 4,096
+  partitions (0 to 126,564 rows); the 30/30 unfiltered query 0.110 s median (was 2.918 s), 26x. Gutenberg's retrain
+  (10.5M rows, 2560 dims) follows at the deploy, estimated 30-40 min at the same memory.
 - **THE B70 WOULD NOT IDLE: OUR GPU PROBE HELD ITS GT AWAKE** (gpu-idle.md; the operator: "I suspect that it stays
   high making it consume 93W"). With no model loaded: 2800 MHz, gt-c0, 92 W, about 110 s of RC6 in 10 h. xe holds GT
   forcewake for as long as a PMU engine event is open, and the probe's busy sampler kept them open for ever. Fixed in
   `app/gpu_pmu.py`: the counters close after 30 s of idle engines and reopen when a GT leaves C6, watched through
   `gt-c6-residency`, which takes no forcewake. CONFIRMED on the node (06:52–06:55Z): RC6 0 % and 92 W with the
-  probe up, 100 % and 7 W with it stopped. 85 W saved at idle; the deploy waits on the operator.
+  probe up, 100 % and 7 W with it stopped. Live 08:56Z (28fcdcb), it FLAPPED: the second after each close was
+  judged a wake (RC6 1 %, 59 W). Second cut: that second is a baseline, a GT wakes the counters only once seen asleep.
 - **LIVE: engine `ab5574b6d386` (`engine-host.series`: engine-memory + 0038) WITH LOCALAI 0039, NOTHING PAGES PAST THE
   HOST'S FLOOR** (paging-bounded.md, "The live engine"; the operator: "Do it", after the global OOM of 2026-11-30 22:04Z).
   - The three card checks passed (23:54–23:57Z): a paging load at a floor of 8 GiB went ahead; at 60 GiB it was refused 503

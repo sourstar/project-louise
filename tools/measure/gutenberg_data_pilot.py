@@ -73,6 +73,20 @@ K = 8
 #: multi-threading; the 06:09Z run sat on one core while the card waited)
 SEARCH_THREADS = min(8, os.cpu_count() or 1)
 MAX_TOKENS = 4096
+#: items one link call asks about: their candidate lists (K each, label and
+#: 200 characters of description) and the passage share the chat model's
+#: 16,384-token context with MAX_TOKENS of answer (München, 2026-12-01
+#: 13:22Z: the whole chunk's items in one call, HTTP 400). A group the model
+#: still refuses is halved.
+LINK_ITEMS = 8
+
+
+class ChatRefused(RuntimeError):
+    """The chat model's server refused a request: its status and body."""
+
+    def __init__(self, status: int, body: str):
+        super().__init__(f"HTTP {status}: {body}")
+        self.status, self.body = status, body
 
 EXTRACT = (
     "You read one passage of a book and write down, in Wikidata's form, the facts the passage itself states.\n"
@@ -162,7 +176,8 @@ def place(label: str, text: str) -> tuple[int, int] | None:
 
 
 def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
-              search: Callable[[str], list[dict]], prop_ok: Callable[[str], bool]) -> ChunkResult:
+              search: Callable[[str], list[dict]],
+              prop_ok: Callable[[str, str | None], tuple[str | None, str]]) -> ChunkResult:
     """Steps 1–5 on one chunk."""
     r = ChunkResult()
     first = ask([{"role": "system", "content": EXTRACT}, {"role": "user", "content": text}])
@@ -181,11 +196,14 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
                                 "type": it.get("type"), "description": it.get("description"), "qid": None}
     t0 = time.monotonic()
     cands: dict[str, list[dict]] = {}
+    from app import retrieval
 
     def one(iid: str) -> tuple[str, list[dict], str | None]:
         it = items[iid]
         try:
             return iid, search(f"{it['surface']} — {it.get('description') or ''}".strip(" —"))[:K], None
+        except retrieval.CandidatesUnavailable:
+            raise                         # no candidate search here at all: the run stops, saying why
         except Exception as e:   # noqa: BLE001 — said in the book's result
             return iid, [], f"search: {type(e).__name__}: {e}"[:300]
     with concurrent.futures.ThreadPoolExecutor(max_workers=SEARCH_THREADS) as pool:
@@ -199,11 +217,7 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
                        "candidates": [{"qid": c["qid"], "label": c.get("label"), "description": c.get("description")}
                                       for c in c_list]}
                  for iid, c_list in listed.items()}
-        second = ask([{"role": "system", "content": LINK},
-                      {"role": "user", "content": f"Passage:\n{text}\n\nItems:\n{json.dumps(shown, ensure_ascii=False)}"}])
-        r.calls.append({"step": "link", "s": second.seconds, "prompt": second.prompt_tokens,
-                        "generated": second.completion_tokens})
-        chosen = parse_json(second.text)
+        chosen = link(text, shown, ask=ask, calls=r.calls)
         for iid, c_list in listed.items():
             q = str(chosen.get(iid) or "")
             if q in {c["qid"] for c in c_list}:
@@ -214,11 +228,41 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
             continue
         pid = str(st.get("property") or "")
         obj = str(st.get("object")) if st.get("object") is not None else None
+        resolved, how = prop_ok(pid, st.get("property_label"))
         r.statements.append({
             "subject": str(st["subject"]), "property": pid, "property_label": st.get("property_label"),
-            "property_known": bool(_PID.match(pid)) and prop_ok(pid),
+            "property_resolved": resolved, "property_known_by": how,
+            "property_known": how == "id and label",
             **({"object": obj} if obj in items else {"value": st.get("value") if obj is None else obj})})
     return r
+
+
+def link(text: str, shown: dict[str, dict], *, ask: Callable[[list[dict]], "Call"],
+         calls: list[dict]) -> dict:
+    """The link step, LINK_ITEMS items a call; a group the server refuses
+    with 400 (a prompt over the model's context) is halved and asked again.
+    A single item still refused is not a matter of size: it raises, the run
+    stops, and the server's body says why."""
+    chosen: dict = {}
+    ids = list(shown)
+    todo = [ids[i:i + LINK_ITEMS] for i in range(0, len(ids), LINK_ITEMS)]
+    while todo:
+        group = todo.pop(0)
+        part = {iid: shown[iid] for iid in group}
+        try:
+            got = ask([{"role": "system", "content": LINK},
+                       {"role": "user", "content": f"Passage:\n{text}\n\nItems:\n{json.dumps(part, ensure_ascii=False)}"}])
+        except ChatRefused as e:
+            if e.status != 400 or len(group) == 1:
+                raise
+            half = len(group) // 2
+            todo[:0] = [group[:half], group[half:]]
+            calls.append({"step": "link", "refused": len(group), "why": e.body[:300]})
+            continue
+        calls.append({"step": "link", "s": got.seconds, "prompt": got.prompt_tokens,
+                      "generated": got.completion_tokens, "items": len(group)})
+        chosen.update(parse_json(got.text))
+    return chosen
 
 
 # ---- the node -----------------------------------------------------------------
@@ -231,7 +275,9 @@ def _chat(model: str) -> Callable[[list[dict]], Call]:
         t0 = time.monotonic()
         r = httpc.post(url, json={"model": model, "messages": messages, "temperature": 0, "seed": 0,
                                   "max_tokens": MAX_TOKENS, "stream": False}, timeout=1800)
-        r.raise_for_status()
+        if r.status_code >= 400:
+            # the server's own words, kept (München, 2026-12-01: two 400s and no body in the log)
+            raise ChatRefused(r.status_code, (r.text or "")[:2000])
         got = r.json()
         usage = got.get("usage") or {}
         return Call(text=got["choices"][0]["message"].get("content") or "", seconds=time.monotonic() - t0,
@@ -254,6 +300,43 @@ def _load(model: str) -> float:
     return time.monotonic() - t0
 
 
+def qid_of(hit: dict) -> str | None:
+    """The item a wikidata hit is, from its record's own uid: `wikidata:<n>`,
+    the native id the plugin writes (app/plugins/wikidata/ids.py: `Q42` is
+    "42", a property is offset), never a "Q" read off the text — the 09:00Z
+    run of 2026-12-01 found none that way and linked nothing. A property's
+    record is not an item: None."""
+    from app import retrieval
+    from app.plugins.wikidata import ids
+    try:
+        uid = retrieval.record_of(hit)
+    except (KeyError, TypeError):
+        uid = str(hit.get("uid") or "")
+    native = uid.split(":", 1)[1] if ":" in uid else uid
+    try:
+        eid = ids.entity_id_of(native)
+    except Exception:   # noqa: BLE001 — not a wikidata record's id
+        return None
+    return eid if eid.startswith("Q") else None
+
+
+#: the item every wikidata holds and every encoder places: the run's first search
+PROBE = "Charles Darwin — English naturalist"
+
+
+def probe(search: Callable[[str], list[dict]]) -> None:
+    """ONE candidate search before any book (München, 2026-12-01 10:00Z: the
+    c20b run linked nothing for an hour, every search answering nothing at
+    once). A search that cannot run, or finds no item for PROBE, stops the run
+    before the card is loaded."""
+    try:
+        found = search(PROBE)
+    except Exception as e:   # noqa: BLE001 — said, and the run does not start
+        raise SystemExit(f"the candidate search cannot run: {type(e).__name__}: {e}") from e
+    if not found:
+        raise SystemExit(f"the candidate search found no wikidata item for {PROBE!r}: nothing would link")
+
+
 def _search() -> Callable[[str], list[dict]]:
     """The wikidata collection's VECTOR LEG alone (RAGE's candidate search,
     `retrieval.vector_candidates`): never Ask's whole search, whose rerank and
@@ -273,12 +356,12 @@ def _search() -> Callable[[str], list[dict]]:
             con = local.con = db.connect(coll)
         out, seen = [], set()
         for h in retrieval.vector_candidates(con, coll, q, K * 2):
-            m = _QID.search(f"{h.get('uid') or ''} {h.get('native_id') or ''}")
-            if not m or m.group(0) in seen:
+            qid = qid_of(h)
+            if qid is None or qid in seen:
                 continue
-            seen.add(m.group(0))
+            seen.add(qid)
             text = str(h.get("text") or h.get("snippet") or "")
-            out.append({"qid": m.group(0), "label": h.get("title") or text.split("\n", 1)[0][:120],
+            out.append({"qid": qid, "label": h.get("title") or text.split("\n", 1)[0][:120],
                         "description": text[:200]})
             if len(out) >= K:
                 break
@@ -286,13 +369,44 @@ def _search() -> Callable[[str], list[dict]]:
     return search
 
 
-def _prop_ok() -> Callable[[str], bool]:
-    from app import refs
-    store = refs.get_store()
+def properties(con) -> tuple[dict[str, str], dict[str, str]]:
+    """Wikidata's properties as wikidata-refs holds them: {pid: label} and
+    {label casefolded: pid}. Read by the primary key's range ("P…" sorts
+    between "O" and "Q"): a few thousand rows, never the table's 10^8."""
+    by_id: dict[str, str] = {}
+    for pid, kind, label in con.execute(
+            "SELECT id, kind, label FROM wikidata_entity WHERE id >= 'P' AND id < 'Q'"):
+        if kind == "property" and label and _PID.match(str(pid)):
+            by_id[str(pid)] = str(label)
+    by_label: dict[str, str] = {}
+    for pid, label in sorted(by_id.items(), key=lambda kv: int(kv[0][1:])):
+        by_label.setdefault(label.casefold(), pid)
+    return by_id, by_label
 
-    def ok(pid: str) -> bool:
-        row = store.get("wikidata_entity", pid)
-        return bool(row) and row.get("kind") == "property"
+
+def resolve_property(pid: str, label: str | None, by_id: dict[str, str],
+                     by_label: dict[str, str]) -> tuple[str | None, str]:
+    """(the property, how it was known): "id and label" where the id's own
+    label is the one given; "by label" where the id is wrong or unknown and
+    the label names a property (the 09:00Z run: "publisher (P50)", P50 being
+    author); "unknown" otherwise. Types of subject and value are not checked."""
+    own = by_id.get(pid)
+    given = (label or "").strip().casefold()
+    if own is not None and given and own.casefold() == given:
+        return pid, "id and label"
+    if given and given in by_label:
+        return by_label[given], "by label"
+    if own is not None and not given:
+        return pid, "id only"
+    return None, "unknown"
+
+
+def _prop_ok() -> Callable[[str, str | None], tuple[str | None, str]]:
+    from app import refs
+    by_id, by_label = properties(refs.get_store().con)
+
+    def ok(pid: str, label: str | None) -> tuple[str | None, str]:
+        return resolve_property(pid, label, by_id, by_label)
     return ok
 
 
@@ -345,6 +459,7 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
     codex = col.read(root, name)
     chosen = books(root, name)
     search, prop_ok = _search(), _prop_ok()
+    probe(search)
     loads: list[dict] = []
     current = None
     for lang, b in round_robin(chosen, langs):
@@ -402,6 +517,7 @@ def report(out: Path) -> str:
                      "chunks_total": b.get("chunks_total", len(b["chunks"])),
                      "items": len(items), "linked": sum(1 for i in items if i["qid"]),
                      "statements": len(sts), "known_pid": sum(1 for s in sts if s["property_known"]),
+                     "by_label": sum(1 for s in sts if s.get("property_known_by") == "by label"),
                      "s": b["seconds"], "per_chunk": per_chunk, "tok_s": gen / gen_s if gen_s else 0.0})
         for ch in b["chunks"]:
             names = {i["id"]: (i["surface"], i["qid"]) for i in ch["items"]}
@@ -417,8 +533,8 @@ def report(out: Path) -> str:
              f"Chunks read: {read:,} of the books' {total:,}"
              + (" (each book read in part, its chunks spread evenly from first to last)" if read < total else "")
              + ".", "",
-             "| lang | model | books | chunks | items | linked | statements | known property | s/chunk median | p90 | gen tok/s |",
-             "|---|---|---|---|---|---|---|---|---|---|---|"]
+             "| lang | model | books | chunks | items | linked | statements | property id and label | property by label | s/chunk median | p90 | gen tok/s |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for lang in LANGS:
         rs = [r for r in rows if r["lang"] == lang]
         if not rs:
@@ -428,9 +544,10 @@ def report(out: Path) -> str:
         lines.append(f"| {lang} | {rs[0]['model']} | {len(rs)} | {sum(r['chunks'] for r in rs)} | {items} | "
                      f"{sum(r['linked'] for r in rs) / items:.0%} | {sts} | "
                      f"{(sum(r['known_pid'] for r in rs) / sts) if sts else 0:.0%} | "
+                     f"{(sum(r['by_label'] for r in rs) / sts) if sts else 0:.0%} | "
                      f"{statistics.median(pc) if pc else 0:.1f} | {_q(pc, 0.9):.1f} | "
                      f"{statistics.mean(r['tok_s'] for r in rs):.0f} |" if items else
-                     f"| {lang} | {rs[0]['model']} | {len(rs)} | {sum(r['chunks'] for r in rs)} | 0 | — | {sts} | — | — | — | — |")
+                     f"| {lang} | {rs[0]['model']} | {len(rs)} | {sum(r['chunks'] for r in rs)} | 0 | — | {sts} | — | — | — | — | — |")
     lines += ["", "## Examples", "", *examples]
     text = "\n".join(lines) + "\n"
     (out / "report.md").write_text(text, encoding="utf-8")

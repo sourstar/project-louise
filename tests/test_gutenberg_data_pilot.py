@@ -45,13 +45,17 @@ def test_one_chunk_gives_wikidata_shaped_facts():
     def search(q):
         searched.append(q)
         return [{"qid": "Q91", "label": "Abraham Lincoln"}] if "Lincoln" in q else [{"qid": "Q1", "label": "x"}]
-    r = pilot.one_chunk(TEXT, ask=lambda m: next(answers), search=search, prop_ok=lambda p: p in ("P19", "P569"))
+    by_id = {"P19": "place of birth", "P569": "date of birth"}
+    by_label = {v.casefold(): k for k, v in by_id.items()}
+    r = pilot.one_chunk(TEXT, ask=lambda m: next(answers), search=search,
+                        prop_ok=lambda p, label: pilot.resolve_property(p, label, by_id, by_label))
     items = {i["id"]: i for i in r.items}
     assert set(items) == {"e1", "e2"} and r.dropped_items == 1
     assert items["e1"]["qid"] == "Q91" and items["e1"]["start"] == 0
     assert items["e2"]["qid"] is None, "a QID outside its candidates is none"
     assert [s["property"] for s in r.statements] == ["P19", "P569", "P99999"]
     assert r.statements[1]["value"] == "1809" and not r.statements[2]["property_known"]
+    assert r.statements[0]["property_known_by"] == "id and label"
     assert [c["step"] for c in r.calls] == ["extract", "link"] and len(searched) == 2
 
 
@@ -76,3 +80,95 @@ def test_a_capped_book_reads_its_chunks_spread_from_first_to_last():
     assert pilot.spread(5, 9) == [0, 1, 2, 3, 4]
     assert pilot.spread(101, 5) == [0, 25, 50, 75, 100]
     assert pilot.spread(300, 20)[0] == 0 and pilot.spread(300, 20)[-1] == 299 and len(pilot.spread(300, 20)) == 20
+
+
+def test_a_wikidata_hit_is_its_item_by_the_record_s_own_uid():
+    """2026-12-01 09:00Z: linked 0 % in every language — the records are
+    `wikidata:<n>` (app/plugins/wikidata/ids.py), never `wikidata:Q<n>`."""
+    from app.plugins.wikidata import ids
+    assert pilot.qid_of({"chunk_id": "wikidata:20124:0:1"}) == "Q20124"
+    assert pilot.qid_of({"chunk_id": f"wikidata:{ids.native_id_of('P31')}:0:1"}) is None, "a property is no item"
+    assert pilot.qid_of({"chunk_id": "gutenberg:not-a-number:0:1"}) is None
+
+
+def test_a_property_is_known_by_its_id_and_its_label_or_found_by_its_label():
+    """2026-12-01 09:00Z: "publisher (P50)", P50 being author, was counted known."""
+    import sqlite3
+    con = sqlite3.connect(":memory:")
+    con.execute("CREATE TABLE wikidata_entity (id TEXT PRIMARY KEY, kind TEXT, lang TEXT, label TEXT)")
+    con.executemany("INSERT INTO wikidata_entity VALUES (?,?,?,?)", [
+        ("P50", "property", "en", "author"), ("P123", "property", "en", "publisher"),
+        ("P17", "property", "en", "country"), ("Q42", "item", "en", "Douglas Adams")])
+    by_id, by_label = pilot.properties(con)
+    assert by_id == {"P50": "author", "P123": "publisher", "P17": "country"}
+    assert pilot.resolve_property("P50", "author", by_id, by_label) == ("P50", "id and label")
+    assert pilot.resolve_property("P50", "publisher", by_id, by_label) == ("P123", "by label")
+    assert pilot.resolve_property("P9", "located in", by_id, by_label) == (None, "unknown")
+    assert pilot.resolve_property("P17", None, by_id, by_label) == ("P17", "id only")
+
+
+def test_a_run_whose_candidate_search_cannot_link_stops_before_any_book():
+    """München, 2026-12-01 10:00Z: the c20b run linked nothing for an hour."""
+    import pytest
+
+    from app import retrieval
+
+    def unavailable(q):
+        raise retrieval.CandidatesUnavailable("wikidata: no vector table at /x in this process")
+    with pytest.raises(SystemExit, match="no vector table"):
+        pilot.probe(unavailable)
+    with pytest.raises(SystemExit, match="no wikidata item"):
+        pilot.probe(lambda q: [])
+    pilot.probe(lambda q: [{"qid": "Q1035"}])
+
+
+def test_a_chunk_stops_the_run_when_no_candidate_search_can_run():
+    import pytest
+
+    from app import retrieval
+    answer = pilot.Call(json.dumps({"items": [{"id": "e1", "label": "Abraham Lincoln", "type": "person"}],
+                                    "statements": []}), 1.0, 10, 10)
+
+    def unavailable(q):
+        raise retrieval.CandidatesUnavailable("wikidata: the vector leg is withheld")
+    with pytest.raises(retrieval.CandidatesUnavailable):
+        pilot.one_chunk(TEXT, ask=lambda m: answer, search=unavailable, prop_ok=lambda p, label: "unknown")
+
+
+def _shown(n):
+    return {f"e{i}": {"label": f"x{i}", "candidates": [{"qid": f"Q{i}"}]} for i in range(1, n + 1)}
+
+
+def test_the_link_step_asks_in_groups_and_halves_one_the_server_refuses():
+    """München, 2026-12-01 13:22Z: a chunk's items and their candidate lists in
+    one call, over the 35B's 16,384-token context: HTTP 400, twice."""
+    import pytest
+    asked = []
+
+    def ask(messages):
+        part = json.loads(messages[1]["content"].split("Items:\n", 1)[1])
+        asked.append(len(part))
+        if len(part) > 5:
+            raise pilot.ChatRefused(400, "the request exceeds the available context size")
+        return pilot.Call(json.dumps({iid: v["candidates"][0]["qid"] for iid, v in part.items()}), 1.0, 10, 5)
+    calls: list[dict] = []
+    chosen = pilot.link(TEXT, _shown(20), ask=ask, calls=calls)
+    assert chosen == {f"e{i}": f"Q{i}" for i in range(1, 21)}
+    assert asked == [8, 4, 4, 8, 4, 4, 4], "8, 8, 4 a call; an 8 refused is asked as 4 and 4"
+    assert [c.get("refused") for c in calls if "refused" in c] == [8, 8]
+    with pytest.raises(pilot.ChatRefused, match="HTTP 400"):
+        pilot.link(TEXT, _shown(1), ask=lambda m: (_ for _ in ()).throw(pilot.ChatRefused(400, "bad field")),
+                   calls=[])
+
+
+def test_a_refused_request_keeps_the_server_s_own_words(monkeypatch):
+    import pytest
+
+    from app import httpc
+
+    class Answer:
+        status_code, text = 400, '{"error":{"code":400,"message":"the request exceeds the available context size"}}'
+    monkeypatch.setattr(httpc, "post", lambda *a, **kw: Answer())
+    with pytest.raises(pilot.ChatRefused, match="exceeds the available context size") as e:
+        pilot._chat(pilot.MODEL_35B)([{"role": "user", "content": "x"}])
+    assert e.value.status == 400

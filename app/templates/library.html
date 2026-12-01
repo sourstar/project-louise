@@ -180,18 +180,11 @@
      2026-11-07: wikidata's grow dialog showed its 14 held families checked,
      read as the 9 embedded) — as the worker resolves it, in sight beside
      the mode it narrows; changed in the grow dialog's "embed" group #}
-  {# RULE 2 (2026-11-06: wikidata turned on here sat paused for hours, the
-     card silent): what still stops it embedding, in words, where the
-     setting is shown (node_state.embedding_blockers — a pause among them,
-     named with who and when); a paused collection whose setting is off says
-     its pause on its own #}
-  {% if c.embed_blocked %}
-  <div class="note" data-embed-blocked><span class="badge err">nothing embeds</span> {{ c.embed_blocked|join(' ') }}</div>
-  {% elif c.paused %}
-  <div class="note" data-paused><span class="badge err">paused</span>
-    {% if c.paused.by or c.paused.when %}by {{ c.paused.by or 'unnamed' }}{% if c.paused.when %} on {{ c.paused.when }}{% endif %}{% else %}nothing recorded who paused it, or when{% endif %}:
-    the worker runs nothing for it until it is resumed — Options › resume</div>
-  {% endif %}
+  {# PAUSED (operator, 2026-12-01: "change 'nothing embeds' to 'pause' and
+     just notify it with a label next to the collection's name like it
+     happens for 'hidden'. Remove all that long explanation"): a badge
+     beside the name (_fragments/collection_card_top.html), what stops it in
+     its title (node_state.embedding_blockers, a pause with who and when) #}
   {% if c.embed_mode_note %}
   <div class="note"><span class="badge err">runs as all local</span> {{ c.embed_mode_note }}</div>
   {% endif %}

@@ -692,36 +692,106 @@ def test_a_long_call_says_it_started_before_it_runs(collection, monkeypatch):
     assert said[0].startswith("compaction started:") and said[1].startswith("compacted ")
 
 
-def test_a_refresh_writes_a_delta_and_merges_the_deltas_past_the_cap(collection, monkeypatch):
+def test_a_refresh_writes_a_delta_and_merges_the_newest_deltas_by_size_tiers(collection, monkeypatch):
     """München, 2026-10-23, on a clone of normattiva: the default call folded
     591,591 new rows into the 7.5M-row base, rewritten whole, in 404.9 s; a
-    delta over the new rows took 93.1 s. Deltas pile up, and a query pays per
-    index past five, so they are merged — never the base — past the cap."""
+    delta over the new rows took 93.1 s. And 2026-12-01, wikidata: merging
+    EVERY delta past the cap rewrote every row since the base, ~9 GB a merge.
+    The newest deltas merge while each is no larger than the newer ones
+    together (app/index_segments.py), the base never."""
+    from app import lance_child
     monkeypatch.setattr(config, "VECTOR_INDEX_MAX_INDICES", 3)
     _fill(collection, 600)
     vector_index.build(collection, index_type="ivf_flat", partitions=4)
     asked: list[int | None] = []
-    real = vector_index._dataset
+    real = lance_child.optimize_indices
 
-    def spied(tbl):
-        ds = real(tbl)
-        inner = ds.optimize.optimize_indices
-
-        class Opt:
-            def optimize_indices(self, **kw):
-                asked.append(kw.get("num_indices_to_merge"))
-                return inner(**kw)
-        return type("DS", (), {"optimize": Opt()})()
-    monkeypatch.setattr(vector_index, "_dataset", spied)
-    counts = []
+    def spied(ds, **kw):
+        asked.append(kw.get("num_indices_to_merge"))
+        return real(ds, **kw)
+    monkeypatch.setattr(lance_child, "optimize_indices", spied)
+    shapes = []
     for i in range(4):
         _fill(collection, 50, seed=10 + i, start=1000 + 100 * i)
         out = vector_index.refresh(collection)
         assert out["refreshed"] and out["after"]["unindexed_rows"] == 0
-        counts.append(out["after"]["indices"])
+        shapes.append(vector_index.segments(collection)["rows"])
     assert asked[0] == 0, "a delta over the new rows, never the newest index rewritten"
-    assert counts == [2, 3, 2, 3], "past the cap the deltas merge into one beside the base"
-    assert 3 in asked, "the merge takes the deltas (indices - 1), never the base"
+    assert shapes == [[600, 50], [600, 100], [600, 100, 50], [600, 200]], shapes
+    assert asked == [0, 0, 2, 0, 0, 3], "two of 50 make one of 100; then 50 + 50 + 100"
+
+
+def test_a_base_the_table_outgrew_is_trained_again_and_the_writers_wait(collection, monkeypatch):
+    """wikidata, 2026-12-01: 34.7M rows in the 512 partitions of a base built
+    at ~100k rows, 2.9 s a query. Once its deltas hold as many rows as the
+    base, the index is built again, sized by the table, as a first build."""
+    from app import worker
+    monkeypatch.setattr(config, "VECTOR_INDEX_MIN_ROWS", 200)
+    monkeypatch.setattr(config, "VECTOR_INDEX_REFRESH_ROWS", 10**9)        # no refresh in the way
+    monkeypatch.setattr(vector_index, "headroom_ok", lambda *a, **k: True)
+    _fill(collection, 300)
+    vector_index.build_scalar(collection)
+    vector_index.build(collection, index_type="ivf_flat", partitions=4)
+    for i in range(3):
+        _fill(collection, 100, seed=20 + i, start=1000 + 100 * i)
+        monkeypatch.setattr(config, "VECTOR_INDEX_REFRESH_ROWS", 1)
+        vector_index.refresh(collection)
+        monkeypatch.setattr(config, "VECTOR_INDEX_REFRESH_ROWS", 10**9)
+    assert sum(vector_index.segments(collection)["rows"][1:]) == 300
+    seen = []
+    real = vector_index.build
+
+    def watched(c, **kw):
+        seen.append(worker._vector_writes_allowed(c))
+        return real(c, **kw)
+    monkeypatch.setattr(vector_index, "build", watched)
+    monkeypatch.setattr(vector_index, "partitions_for", lambda rows: 8)
+    monkeypatch.setattr(vector_index, "retrain_check_due", lambda c: True)
+    # the cheap steps of a pass go first (the lang BITMAP, a light compaction)
+    passes = [vector_index.ensure(collection) for _ in range(4)]
+    assert [bool((o or {}).get("retrained")) for o in passes].count(True) == 1, passes
+    assert seen == [False], "built again once, the writers stood down"
+    assert vector_index.segments(collection)["rows"] == [600], "one segment, trained on the table"
+    assert [o for o in passes if (o or {}).get("retrained")][0]["rows"] == 600
+
+
+def test_a_base_that_still_holds_most_rows_is_not_trained_again(collection, monkeypatch):
+    monkeypatch.setattr(config, "VECTOR_INDEX_MIN_ROWS", 200)
+    monkeypatch.setattr(vector_index, "headroom_ok", lambda *a, **k: True)
+    _fill(collection, 600)
+    vector_index.build_scalar(collection)
+    vector_index.build(collection, index_type="ivf_flat", partitions=4)
+    _fill(collection, 100, start=1000)
+    monkeypatch.setattr(config, "VECTOR_INDEX_REFRESH_ROWS", 1)
+    vector_index.refresh(collection)
+    monkeypatch.setattr(config, "VECTOR_INDEX_REFRESH_ROWS", 10**9)
+    monkeypatch.setattr(vector_index, "retrain_check_due", lambda c: True)
+    monkeypatch.setattr(vector_index, "build", lambda *a, **k: pytest.fail("no retrain: the base holds 600 of 700"))
+    assert not any((vector_index.ensure(collection) or {}).get("retrained") for _ in range(4))
+
+
+def test_a_base_with_too_few_partitions_for_its_table_is_trained_again(collection, monkeypatch):
+    """gutenberg, 2026-12-01: 452 partitions holding 9.9M rows, folded into
+    before deltas existed; its deltas are small, so only its partitions say it."""
+    from app import index_segments
+    monkeypatch.setattr(config, "VECTOR_INDEX_MIN_ROWS", 200)
+    monkeypatch.setattr(config, "VECTOR_INDEX_REFRESH_ROWS", 10**9)
+    _fill(collection, 600)
+    vector_index.build_scalar(collection)
+    vector_index.build(collection, index_type="ivf_flat", partitions=2)
+    monkeypatch.setattr(vector_index, "retrain_check_due", lambda c: True)
+    monkeypatch.setattr(index_segments, "LANCE_PARTITION_ROWS", 100)    # 600 rows in 2: 300 each
+    monkeypatch.setattr(vector_index, "partitions_for", lambda rows: 3)
+    assert not any((vector_index.ensure(collection) or {}).get("retrained") for _ in range(3)), "1.5x: not"
+    monkeypatch.setattr(vector_index, "partitions_for", lambda rows: 4)
+    assert any((vector_index.ensure(collection) or {}).get("retrained") for _ in range(3)), "2x: trained again"
+
+
+def test_the_training_sample_is_held_under_its_bytes():
+    """4096 partitions of 2048 dims: 8.6 GB at Lance's 256 a partition."""
+    assert vector_index.sample_rate_for(4096, 2048) == 128
+    assert vector_index.sample_rate_for(2048, 1024) == 256, "the default where it fits"
+    assert vector_index.sample_rate_for(10**6, 4096) == 39, "never under k-means' floor"
 
 
 def test_the_light_compaction_merges_the_small_fragments_and_catches_the_book_id_index_up(collection, monkeypatch):

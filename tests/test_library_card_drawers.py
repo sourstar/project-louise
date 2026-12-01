@@ -13,6 +13,7 @@ the same dialogs in a real browser.
 """
 from __future__ import annotations
 
+import html as html_mod
 import re
 import time
 from html.parser import HTMLParser
@@ -273,6 +274,13 @@ def _in_sight_text(html: str, name: str) -> str:
     return " ".join(html_mod.unescape(re.sub(r"<[^>]+>", " ", card)).split())
 
 
+def _paused_badge(html: str, name: str) -> str:
+    """The card's "paused" badge, beside its name, tag and title as served."""
+    card = html[html.index(f'data-collection="{name}"'):]
+    head = card[:card.index("</h2>")]
+    return head[head.index("data-paused"):]
+
+
 def test_a_paused_collection_says_who_paused_it_and_resume_is_under_options(client):
     """wikidata was turned on in the Library and sat paused on its own for
     hours, carried over by a rename; the card never said so."""
@@ -283,19 +291,23 @@ def test_a_paused_collection_says_who_paused_it_and_resume_is_under_options(clie
     at = node_state.pause_history()[-1]["at"]
     when = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(at))
     html = client.get("/admin/library").text
-    # its setting embeds (on-demand): the pause is said beside it, as what stops it
+    # its setting embeds (on-demand): a "paused" badge beside the name, what
+    # stops it in its title, no sentence on the card (operator, 2026-12-01)
     sight = _in_sight_text(html, "gutenberg")
-    assert (f'nothing embeds gutenberg is paused on its own, by "rename g -> gutenberg" on {when}: '
-            "the worker runs nothing for it, embedding included.") in sight, sight
+    badge = _paused_badge(html, "gutenberg")
+    assert (f'gutenberg is paused on its own, by &#34;rename g -&gt; gutenberg&#34; on {when}' in badge
+            or f'gutenberg is paused on its own, by "rename g -> gutenberg" on {when}' in html_mod.unescape(badge)), badge
+    assert "nothing embeds" not in sight and "the worker runs nothing" not in sight and sight.count("paused") == 1
     resume = _buttons(_cards(html)["gutenberg"])["resume"]
     assert resume["drawer"] == "options" and resume["attrs"]["onclick"] == "resumeCollection('gutenberg')"
     assert "postJSON('/admin/library/'+name+'/resume'" in _function(html, "resumeCollection")
     # its setting off: the pause is said on its own, once
     assert client.post("/admin/library/gutenberg/embed-mode", json={"mode": "off"}).status_code == 200
-    sight = _in_sight_text(client.get("/admin/library").text, "gutenberg")
-    assert (f"paused by rename g -> gutenberg on {when}: the worker runs nothing for it until it is "
-            "resumed — Options › resume") in sight, sight
-    assert "nothing embeds" not in sight and sight.count("paused") == 1
+    html = client.get("/admin/library").text
+    sight = _in_sight_text(html, "gutenberg")
+    assert (f"paused by rename g -> gutenberg on {when} — Options › resume"
+            in html_mod.unescape(_paused_badge(html, "gutenberg"))), "who paused it and when, in its title"
+    assert "nothing embeds" not in sight and "the worker runs nothing" not in sight and sight.count("paused") == 1
 
 
 # ---- a frozen collection: the badge, since when and by whom, Unfreeze ---------
@@ -350,8 +362,10 @@ def test_a_frozen_collection_shows_its_badge_since_when_by_whom_and_unfreeze_und
 
 def test_a_mode_that_does_not_embed_is_said_beside_the_setting(client):
     node_state.set_worker_state("acquire-only")
-    sight = _in_sight_text(client.get("/admin/library").text, "gutenberg")
-    assert 'nothing embeds The node is in "download/seeding only" mode' in sight, sight
+    html = client.get("/admin/library").text
+    sight = _in_sight_text(html, "gutenberg")
+    assert "paused" in sight and "nothing embeds" not in sight, sight
+    assert 'The node is in "download/seeding only" mode' in html_mod.unescape(_paused_badge(html, "gutenberg"))
     # turning it on where something blocks says so, and does not just toast "saved"
     set_mode = _function(client.get("/admin/library").text, "setEmbedMode")
     assert "(d.blocked||[]).length" in set_mode and "showModal(" in set_mode and "esc(d.note)" in set_mode

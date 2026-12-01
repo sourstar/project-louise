@@ -1634,6 +1634,12 @@ def test_the_system_page_shows_the_mode_and_what_each_of_the_three_sets(models_p
     html = client.get("/admin/system", headers={"X-Admin-Token": "sekrit"}).text
     assert 'id="sys-mode"' in html and "the node is in <b>custom mode</b>" in html, "a node never switched"
     assert html.index('id="sys-mode"') < html.index('id="sys-models"'), "above the models it chooses between"
+    # ON TOP, the selection in sight, the per-mode settings collapsed (operator, 2026-12-01)
+    assert html.index('id="sys-mode"') < html.index('id="gpu"'), "the first panel"
+    head = html[html.index('id="sys-mode"'):html.index('<details class="more" id="sys-mode-settings"')]
+    assert 'action="/admin/system/mode"' in head and "<details" not in head, "the mode buttons are not collapsed"
+    settings = html[html.index('<details class="more" id="sys-mode-settings">'):]
+    assert settings.index('action="/admin/system/modes"') < settings.index("</details>"), "the settings are"
     assert "every mode answers with" not in html
     embed, query, custom = _mode_row(html, "embed"), _mode_row(html, "query"), _mode_row(html, "custom")
     assert "chat-9b" in embed and "run everything" in embed, "embed mode switches to run all"

@@ -67,12 +67,28 @@ def _run(op: str, uri: str, kw: dict[str, Any], caches: tuple[int, int]) -> dict
     if op == "compact_files":
         m = ds.optimize.compact_files(**kw)
         return {k: getattr(m, k, None) for k in METRICS}
+    if op == "segments":
+        return _segments(ds, kw["name"])
     raise ValueError(f"no such Lance call here: {op}")
+
+
+def _segments(ds, name: str) -> dict[str, Any]:
+    """An index's segments as Lance counts them: the rows each holds, the
+    base first, and each one's partitions. Read without the centroids (a
+    4096-partition, 2048-dim segment carries 33 MB of them; Lance's coming
+    default, said by its own warning)."""
+    import os
+    os.environ.setdefault("LANCE_INCLUDE_VECTOR_CENTROIDS", "false")
+    st = ds.stats.index_stats(name)
+    return {"rows": [int(r) for r in st.get("num_indexed_rows_per_delta") or []],
+            "partitions": [s.get("num_partitions") for s in st.get("indices") or []]}
 
 
 def _here(op: str, ds, kw: dict[str, Any]):
     """The call in this process, on the caller's own dataset: what the code
     did before (LANCE_CHILD=0, or no child to be had)."""
+    if op == "segments":
+        return SimpleNamespace(**_segments(ds, kw["name"]))
     return getattr(ds.optimize, op)(**kw)
 
 
@@ -111,3 +127,9 @@ def compact_files(ds, **kw):
     """`ds.optimize.compact_files(**kw)`, in a child that reopens the dataset
     by its URI and ends with the call; its metrics (`METRICS`) as attributes."""
     return _call("compact_files", ds, kw)
+
+
+def segments(ds, name: str):
+    """The index `name`'s segments (`rows`, `partitions`: the base first),
+    read in a child like the calls above: reading a segment opens its file."""
+    return _call("segments", ds, {"name": name})
