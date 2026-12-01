@@ -27,10 +27,11 @@ created and holds it until the event is closed (xe_pmu.c,
 never enters C6, and the probe held its engine events open for ever. So
 `XePmu` closes them once every engine read idle for IDLE_CLOSE_S, and then
 watches each GT's `gt-c6-residency` event — no forcewake at its creation —
-reopening the engine counters the second a GT spends more than WAKE_SHARE
-of an interval out of C6. While closed, a second the GT spent in C6 is a
-second no engine ran: its share is 0, said as such (`state` "c6"); the
-second it woke has no figure (a baseline).
+reopening the engine counters the second a GT seen asleep spends more than
+WAKE_SHARE of an interval out of C6 (`_sample_asleep`). While closed, a
+second a GT spent in C6 is a second none of its engines ran: their share is
+0, said as such (`state` "c6"); the second after the close and the second a
+GT woke have no figure (baselines).
 
 THE STANDARD ALTERNATIVE, written down: read GuC's engine activity without
 holding forcewake (the PMU would have to take it at each read instead, which
@@ -63,6 +64,8 @@ IDLE_SHARE = 0.001
 #: engine counters reopen (a reader's forcewake — an fdinfo read, a cur_freq
 #: read — wakes it for microseconds, far under it)
 WAKE_SHARE = 0.2
+#: no GT seen in C6 this long after the counters closed: they reopen
+NEVER_SLEPT_S = 5.0
 
 _TERM = re.compile(r"^config:(\d+)(?:-(\d+))?$")
 PERF_FLAG_FD_CLOEXEC = 8
@@ -128,13 +131,16 @@ class XePmu:
     _last: dict[str, tuple[int, int]] | None = None
     error: str | None = None
     #: what `open` found: (class, active config, total config), reopened from
-    _configs: list[tuple[str, int, int]] = field(default_factory=list)
+    _configs: list[tuple[int, str, int, int]] = field(default_factory=list)   # gt, class, active, total
     #: the GTs with an engine counter
     _gts: set[int] = field(default_factory=set)
     #: each GT's gt-c6-residency event: (gt, fd)
     _c6: list[tuple[int, int]] = field(default_factory=list)
     _c6_last: dict[int, int] | None = None
     _c6_ns: int | None = None
+    #: since the counters closed: when, and the GTs seen asleep (a GT can wake only once it slept)
+    _closed_ns: int | None = None
+    _slept: set[int] = field(default_factory=set)
     _idle_since_ns: int | None = None
     #: "engines" while the engine counters are open, "c6" while the GT is watched asleep
     state: str = "engines"
@@ -187,7 +193,7 @@ class XePmu:
                         break
                     self._pairs.append((name, active, total))
                     self._gts.add(gt)
-                    self._configs.append((name, self.config({**self.events["engine-active-ticks"], **where}),
+                    self._configs.append((gt, name, self.config({**self.events["engine-active-ticks"], **where}),
                                           self.config({**self.events["engine-total-ticks"], **where})))
         if self.c6_event is not None and "gt" in self.formats:
             for gt in sorted(self._gts):
@@ -214,7 +220,7 @@ class XePmu:
     def _reopen_engines(self) -> bool:
         pairs: list[tuple[str, int, int]] = []
         try:
-            for name, a, t in self._configs:
+            for _gt, name, a, t in self._configs:
                 active = self.open_event(self.pmu_type, a, self.cpu)
                 try:
                     total = self.open_event(self.pmu_type, t, self.cpu)
@@ -250,16 +256,21 @@ class XePmu:
         elif self._idle_since_ns is None:
             self._idle_since_ns = now_ns
         elif now_ns - self._idle_since_ns >= IDLE_CLOSE_S * 1e9:
-            try:
-                self._c6_last, self._c6_ns = self._c6_read(), now_ns
-            except OSError as e:
-                self.error = f"{type(e).__name__}: {e}"
-                return got                    # no C6 watch: the counters stay open
             self._close_engines()             # the GT's forcewake goes with them
             self.state, self._idle_since_ns = "c6", None
+            # the next second is a baseline: the GT takes time to reach C6 once the
+            # forcewake is put, and judging that second woke it again (the node,
+            # 2026-12-01 09:15Z: RC6 1 %, the counters reopened every ~31 s)
+            self._c6_last, self._c6_ns, self._closed_ns, self._slept = None, None, now_ns, set()
         return got
 
     def _sample_asleep(self, now_ns: int) -> dict[str, float] | None:
+        """While the counters are closed. A GT in C6 for at least
+        1 - WAKE_SHARE of the interval SLEPT; one seen asleep since the close
+        and now out of C6 WOKE, and the counters reopen. A GT never seen asleep
+        is no wake signal (a media GT may never show C6), but where no GT has
+        slept NEVER_SLEPT_S after the close, the close bought nothing and the
+        counters reopen: the card is never left unmeasured while awake."""
         try:
             now = self._c6_read()
         except OSError as e:
@@ -267,14 +278,25 @@ class XePmu:
             now = None
         before, before_ns = self._c6_last, self._c6_ns
         self._c6_last, self._c6_ns = now, now_ns
-        span_ms = (now_ns - before_ns) / 1e6 if before_ns is not None else 0.0
-        awake = (now is None or before is None or span_ms <= 0
-                 or any((now[g] - before.get(g, now[g])) < (1.0 - WAKE_SHARE) * span_ms for g in now))
-        if awake:
-            if self._reopen_engines():
-                self.state = "engines"
-            return None                       # the second it woke: no figure, a baseline
-        return {name: 0.0 for name in dict.fromkeys(n for n, _, _ in self._configs)}
+        if now is None:
+            return self._wake()
+        if before is None or before_ns is None or now_ns <= before_ns:
+            return None                       # the baseline after the close
+        span_ms = (now_ns - before_ns) / 1e6
+        asleep = {g for g in now if now[g] - before.get(g, now[g]) >= (1.0 - WAKE_SHARE) * span_ms}
+        if any(g in self._slept and g not in asleep for g in now):
+            return self._wake()
+        self._slept |= asleep
+        if not self._slept:
+            if self._closed_ns is not None and now_ns - self._closed_ns >= NEVER_SLEPT_S * 1e9:
+                return self._wake()
+            return None
+        return {name: 0.0 for gt, name, _, _ in self._configs if gt in self._slept}
+
+    def _wake(self) -> None:
+        if self._reopen_engines():
+            self.state = "engines"
+        return None                           # the second it woke: no figure, a baseline
 
     def _sample_engines(self) -> dict[str, float] | None:
         now: dict[str, tuple[int, int]] = {}

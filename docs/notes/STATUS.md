@@ -25,7 +25,8 @@ measured (published figures disagree).
   forcewake for as long as a PMU engine event is open, and the probe's busy sampler kept them open for ever. Fixed in
   `app/gpu_pmu.py`: the counters close after 30 s of idle engines and reopen when a GT leaves C6, watched through
   `gt-c6-residency`, which takes no forcewake. CONFIRMED on the node (06:52–06:55Z): RC6 0 % and 92 W with the
-  probe up, 100 % and 7 W with it stopped. 85 W saved at idle; the deploy waits on the operator.
+  probe up, 100 % and 7 W with it stopped. Live 08:56Z (28fcdcb), it FLAPPED: the second after each close was
+  judged a wake (RC6 1 %, 59 W). Second cut: that second is a baseline, a GT wakes the counters only once seen asleep.
 - **LIVE: engine `ab5574b6d386` (`engine-host.series`: engine-memory + 0038) WITH LOCALAI 0039, NOTHING PAGES PAST THE
   HOST'S FLOOR** (paging-bounded.md, "The live engine"; the operator: "Do it", after the global OOM of 2026-11-30 22:04Z).
   - The three card checks passed (23:54–23:57Z): a paging load at a floor of 8 GiB went ahead; at 60 GiB it was refused 503

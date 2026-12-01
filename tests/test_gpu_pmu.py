@@ -266,24 +266,32 @@ class SleepyPerf(FakePerf):
         return {fd for fd, (kind, _) in self.fds.items() if kind != "c6" and fd not in self.closed}
 
 
-def _sleepy(tmp_path, *, c6: bool = True):
+def _sleepy(tmp_path, *, c6: bool = True, engines=frozenset({(0, 4, 0), (0, 0, 0)})):
     d = xe_sysfs(tmp_path)
     if c6:
         (d / "events" / "gt-c6-residency").write_text("event=0x01\n")
-    perf = SleepyPerf({(0, 4, 0), (0, 0, 0)})
+    perf = SleepyPerf(set(engines))
     clock = {"ns": 0}
     pmu = pm.XePmu(d, open_event=perf.open, read_event=perf.read, close_event=perf.close,
                    mono_ns=lambda: clock["ns"])
     pmu.open()
 
-    def tick(s: float = 1.0, active: int = 0, c6_ms: float | None = None):
+    def tick(s: float = 1.0, active: int = 0, c6_ms: float | None = None, gt1_ms: float | None = None):
         clock["ns"] += int(s * 1e9)
         t = clock["ns"]
         for eng in perf.engines:
             perf.set(eng, perf.values.get(("active", eng), 0) + (active if eng == (0, 4, 0) else 0), t)
-        if c6_ms is not None:
-            perf.c6[0] = perf.c6.get(0, 0) + int(c6_ms)
+        for gt, ms in ((0, c6_ms), (1, gt1_ms)):
+            if ms is not None:
+                perf.c6[gt] = perf.c6.get(gt, 0) + int(ms)
         return pmu.sample()
+
+    def to_sleep():
+        tick()                                           # the baseline
+        for _ in range(int(pm.IDLE_CLOSE_S) + 1):
+            tick()
+        assert pmu.state == "c6"
+    tick.to_sleep = to_sleep
     return pmu, perf, tick
 
 
@@ -296,6 +304,7 @@ def test_an_idle_card_closes_its_engine_counters_and_the_gt_is_watched_in_c6(tmp
     assert pmu.state == "engines", "idle for the whole spell, not yet past it"
     tick()
     assert pmu.state == "c6" and perf.open_engines() == set(), "the forcewake goes with the engine counters"
+    assert tick(c6_ms=1000) is None, "the second after the close is a baseline"
     for _ in range(5):
         assert tick(c6_ms=1000) == {"ccs": 0.0, "rcs": 0.0}, "a second in C6 is a second no engine ran"
     assert perf.open_engines() == set()
@@ -303,11 +312,9 @@ def test_an_idle_card_closes_its_engine_counters_and_the_gt_is_watched_in_c6(tmp
 
 def test_a_gt_that_wakes_reopens_the_counters_and_its_work_is_counted(tmp_path):
     pmu, perf, tick = _sleepy(tmp_path)
-    tick()
-    for _ in range(int(pm.IDLE_CLOSE_S) + 1):
-        tick()
-    assert pmu.state == "c6"
-    tick(c6_ms=1000)
+    tick.to_sleep()
+    tick(c6_ms=1000)                                     # the baseline
+    tick(c6_ms=1000)                                     # asleep
     assert tick(c6_ms=300) is None, "out of C6 for 0.7 s: the second it woke has no figure"
     assert pmu.state == "engines" and len(perf.open_engines()) == 4
     tick(active=0)                                       # the reopened counters' baseline
@@ -317,9 +324,8 @@ def test_a_gt_that_wakes_reopens_the_counters_and_its_work_is_counted(tmp_path):
 def test_a_readers_brief_wake_leaves_the_gt_asleep(tmp_path):
     """An fdinfo read or a cur_freq read takes forcewake for microseconds."""
     pmu, perf, tick = _sleepy(tmp_path)
-    tick()
-    for _ in range(int(pm.IDLE_CLOSE_S) + 1):
-        tick()
+    tick.to_sleep()
+    tick(c6_ms=1000)
     tick(c6_ms=1000)
     assert tick(c6_ms=1000 * (1 - pm.WAKE_SHARE) + 1) == {"ccs": 0.0, "rcs": 0.0}
     assert pmu.state == "c6" and perf.open_engines() == set()
@@ -354,7 +360,42 @@ def test_the_probes_sample_says_the_gt_sleeps():
 
 
 @pytest.mark.parametrize("said", ["event_gt_forcewake", "14\nperf_event fds", "| B, gpu-probe stopped | 100 % | 7 W |",
-                                  "85 W are saved at idle"])
+                                  "85 W are saved at idle", "Live, and it flapped", "The second after the close is a baseline only"])
 def test_the_note_says_the_cause_and_the_nodes_numbers(said):
     note = (Path(__file__).resolve().parents[1] / "docs" / "notes" / "gpu-idle.md").read_text(encoding="utf-8")
     assert said in note, said
+
+
+def test_the_second_after_the_close_never_reopens_them(tmp_path):
+    """The node, 2026-12-01 09:15-09:17Z (the probe's own ring): engines 0.0, one
+    "c6" second every ~34 s, then two with no figure: the counters closed, the next
+    second read the GT still out of C6 — it had not reached C6 yet once the
+    forcewake was put — and they reopened. RC6 1 %, 59 W."""
+    pmu, perf, tick = _sleepy(tmp_path)
+    tick.to_sleep()
+    assert tick(c6_ms=0) is None and pmu.state == "c6", "the GT on its way to C6: a baseline, not a wake"
+    for _ in range(10):
+        assert tick(c6_ms=1000) == {"ccs": 0.0, "rcs": 0.0}
+    assert pmu.state == "c6" and perf.open_engines() == set()
+
+
+def test_a_gt_never_seen_asleep_is_no_wake_signal_and_its_engines_have_no_figure(tmp_path):
+    """Two GTs (tile0/gt0, gt1: the media GT). One that never shows C6 cannot
+    reopen the counters; the one that sleeps says its engines are idle."""
+    pmu, perf, tick = _sleepy(tmp_path, engines=frozenset({(0, 4, 0), (0, 0, 0), (1, 2, 0)}))
+    tick.to_sleep()
+    tick(c6_ms=1000, gt1_ms=0)
+    for _ in range(10):
+        assert tick(c6_ms=1000, gt1_ms=0) == {"ccs": 0.0, "rcs": 0.0}, "vcs (gt1) is not known: no figure"
+    assert pmu.state == "c6" and perf.open_engines() == set()
+    assert tick(c6_ms=100, gt1_ms=0) is None and pmu.state == "engines", "gt0, seen asleep, woke"
+
+
+def test_where_no_gt_sleeps_the_close_bought_nothing_and_they_reopen(tmp_path):
+    pmu, perf, tick = _sleepy(tmp_path)
+    tick.to_sleep()
+    for _ in range(int(pm.NEVER_SLEPT_S) - 1):
+        assert tick(c6_ms=0) is None
+    assert pmu.state == "c6"
+    tick(c6_ms=0)                                        # NEVER_SLEPT_S after the close
+    assert pmu.state == "engines" and len(perf.open_engines()) == 4, "never left unmeasured while awake"
