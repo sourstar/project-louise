@@ -97,8 +97,8 @@ bounded or vision series. Not built; on the B70 before it goes live (docs/notes/
 **The LIVE engine's paging bounded by the host: `engine-host.series`** (`ab5574b6d386`; 2026-11-30, after the B70's global
 OOM at 22:04Z: the describer's 35B, loaded straight to LocalAI beside six resident models, pushed the card's overflow to the
 driver's GTT until the host was full). `engine-memory.series` (live since 2026-11-29 13:59Z) line for line, then 0038 (below)
-unchanged: its outer and inner parts apply to the live tree. Needs 0039's server for its floor file. Not built; on the B70
-before it goes live (docs/notes/paging-bounded.md, "The live engine"), then every gate.
+unchanged: its outer and inner parts apply to the live tree. Needs 0039's server for its floor file. **LIVE since
+2026-12-01 with LocalAI 0039**: the three card checks and every gate passed (docs/notes/paging-bounded.md, "The live engine").
 
     SERIES_FILE=deploy/localai/patches/staged/engine-host.series \
       sh deploy/localai/llama-cpp/build.sh sycl_f16 <out dir>      # the live INTEL_STACK
