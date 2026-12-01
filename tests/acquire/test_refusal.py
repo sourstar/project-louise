@@ -109,3 +109,15 @@ def test_the_met_retries_a_refusal_on_the_operators_backoff():
     from app.acquire.specs import ACQUIRE_REGISTRY
     et = ACQUIRE_REGISTRY["met"].etiquette
     assert (et.refusal_backoff_base_s, et.refusal_backoff_cap_s, et.aimd_min_rps) == (10.0, 300.0, 0.5)
+
+
+def test_the_refusal_line_names_its_collection(capsys):
+    from types import SimpleNamespace
+    from app.transfer.clock import FakeClock
+    from tests.transfer.test_manager import _manager as _tm
+    m = _tm(clock=FakeClock())
+    spec = SimpleNamespace(source_id="met", etiquette=RateLimit(refusal_statuses=(403,), refusal_backoff_base_s=10.0))
+    f = RemoteFile(rel_path="a/1/mark.xml", remote="unit:1", mtime=1)
+    engine._refused(SimpleNamespace(url="https://origin.invalid"), f, spec, m, "https://origin.invalid", 403,
+                    TransportError("403"), SimpleNamespace(name="met-next"))
+    assert "[met-next warn:acquire] the origin refused us (403)" in capsys.readouterr().err

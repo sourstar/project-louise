@@ -979,7 +979,7 @@ def refusal_status(spec: AcquisitionSpec, error: BaseException | str) -> int | N
 
 
 def _refused(endpoint, f: RemoteFile, spec: AcquisitionSpec, manager, endpoint_key: str,
-             status: int, error: BaseException) -> _FileResult:
+             status: int, error: BaseException, collection=None) -> _FileResult:
     """A unit the origin refused: DEFERRED (deferral is not failure), the
     endpoint cooled down for every worker sharing it — the spec's
     `refusal_cool_s`, or the Retry-After where the origin gave one — so no
@@ -999,7 +999,10 @@ def _refused(endpoint, f: RemoteFile, spec: AcquisitionSpec, manager, endpoint_k
                if episode_new else 0.0)
         cool = max(float(asked or 0.0), own)
         if episode_new:
-            print(f"[acquire] the origin refused us ({status}) on {endpoint_key}: next try in {cool:.0f} s",
+            # every log line names its collection (CLAUDE.md)
+            name = getattr(collection, "name", None) or spec.source_id
+            print(f"[{name} warn:acquire] the origin refused us ({status}) on {endpoint_key}: "
+                  f"next try in {cool:.0f} s",
                   file=sys.stderr, flush=True)
     else:
         cool = max(float(asked or 0.0), float(getattr(spec.etiquette, "refusal_cool_s", 0.0) or 0.0))
@@ -1034,7 +1037,7 @@ def _unit_fetch(endpoint, f: RemoteFile, collection, spec: AcquisitionSpec,
         status = refusal_status(spec, e)
         if status is None:
             raise
-        return _refused(endpoint, f, spec, manager, endpoint_key, status, e)
+        return _refused(endpoint, f, spec, manager, endpoint_key, status, e, collection)
     elapsed = time.monotonic() - started
     manager.record_throughput(endpoint_key, moved, elapsed)
     cleared = getattr(manager, "refusal_cleared", None)
