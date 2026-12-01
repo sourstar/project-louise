@@ -16,7 +16,6 @@ from __future__ import annotations
 import argparse
 import collections
 import json
-import os
 from pathlib import Path
 
 
@@ -57,9 +56,12 @@ def count(root: Path, name: str) -> dict:
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("collection")
-    p.add_argument("--root", type=Path, default=Path(os.environ.get("LOUISE_ROOT", "/data/louise")))
+    # the CLI's own root (`louise._default_root`: <LOUISE_ROOT>/collections), never a
+    # path of our own: on the node it is /data/collections (München, 2026-12-01)
+    p.add_argument("--root", type=Path, default=None)
     a = p.parse_args(argv)
-    print(json.dumps(count(a.root, a.collection), indent=1, ensure_ascii=False))
+    from app.louise import _default_root
+    print(json.dumps(count(a.root or _default_root(), a.collection), indent=1, ensure_ascii=False))
     return 0
 
 
