@@ -135,6 +135,13 @@ class GpuDevice:
     def share(self, bytes_: int) -> float:
         return 0.0 if not self.vram_total else 100.0 * bytes_ / self.vram_total
 
+    @property
+    def paged(self) -> int:
+        """The card's buffers held in SYSTEM RAM (the driver's GTT, each
+        process's `host`): what paging put there, beside the few MiB a
+        process keeps there by design."""
+        return sum(p.host for p in self.processes)
+
     def shares(self) -> dict[str, float]:
         """The bar, in per cent of the card: what the processes shown hold, what
         the driver counts and no process shown holds, and what is free."""
@@ -273,6 +280,40 @@ def busy_since(url: str, since: float | None) -> dict:
     panel's fetch; raises what the fetch raised."""
     query = "" if since is None else f"?since={since:.3f}"
     return _get_json(url.rstrip("/") + "/busy" + query)
+
+
+def host_memory(meminfo: str = "/proc/meminfo") -> dict[str, int] | None:
+    """The host's RAM, `{total, available}` in bytes (a container reads the
+    host's /proc/meminfo), or None where it cannot be read."""
+    got: dict[str, int] = {}
+    try:
+        with open(meminfo, encoding="ascii") as f:
+            for line in f:
+                key, _, rest = line.partition(":")
+                if key in ("MemTotal", "MemAvailable"):
+                    got[key] = int(rest.split()[0]) * 1024
+    except (OSError, ValueError, IndexError):
+        return None
+    if "MemTotal" not in got:
+        return None
+    return {"total": got["MemTotal"], "available": got.get("MemAvailable", 0)}
+
+
+def paging(device: GpuDevice, host: dict[str, int] | None, floor: int | None = None) -> dict | None:
+    """THE SECOND BAR (operator, 2026-12-01: "below the bar with the actual
+    memory of the GPU, I want a second bar showing the paging in the system
+    RAM"): the card's buffers in system RAM against the host's RAM, in per
+    cent of it — `paged`, `other` (the rest of the RAM in use) — with the
+    bytes and the keeper's floor. None for a card whose memory IS the
+    system's (an integrated one) or where the host's RAM is not read."""
+    if device.integrated or not host or not host.get("total"):
+        return None
+    total, available = host["total"], max(0, host.get("available") or 0)
+    paged = min(device.paged, total)
+    in_use = max(0, total - available)
+    return {"paged": paged, "total": total, "available": available, "floor": floor,
+            "paged_pct": 100.0 * paged / total,
+            "other_pct": 100.0 * max(0, in_use - paged) / total}
 
 
 def panel(url: str) -> dict:
