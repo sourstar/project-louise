@@ -262,7 +262,7 @@ def test_a_window_of_the_format_before_11_19_vouches_for_nothing(tmp_path, monke
     assert cellar_listing.coverage({(CELEX, "it")}, {"it": 0.0}, "https://cellar.test") == ({}, {})
 
 
-def test_prepare_lists_the_missing_windows_first_and_an_unlisted_one_leaves_its_units_waiting(tmp_path, monkeypatch):
+def test_prepare_lists_the_missing_windows_first_and_an_unlisted_one_gives_cellar_s_tree(tmp_path, monkeypatch):
     monkeypatch.setattr(cellar_listing, "_base", lambda: tmp_path / "listing")
     monkeypatch.setattr(work_trees, "_BULK", {})
     base, corpus = tmp_path / "datadump", tmp_path / "corpus"
@@ -285,8 +285,8 @@ def test_prepare_lists_the_missing_windows_first_and_an_unlisted_one_leaves_its_
     assert sorted(listed) == [(1972, ("it",)), (1973, ("it",))], "listed first, one window a (year, language)"
     unit = {"celex": CELEX, "lang": "it"}
     assert units._bulk_of(corpus, unit, due[0], corpus / due[0].rel_path)[1] == 100
-    with pytest.raises(cellar.WindowNotListed):
-        units._bulk_of(corpus, {"celex": "31973R0002", "lang": "it"}, due[1], corpus / due[1].rel_path)
+    assert units._bulk_of(corpus, {"celex": "31973R0002", "lang": "it"}, due[1], corpus / due[1].rel_path) == \
+        (None, None), "its window failed this pass: Cellar's tree (2026-12-02, A), never waiting the pass out"
 
 
 def test_a_tree_cellar_served_this_pass_newer_than_the_bulk_s_wins_without_a_request(tmp_path, monkeypatch):
@@ -425,3 +425,42 @@ def test_a_waiting_unit_is_marked_so_the_complete_listing_has_its_turn(tmp_path,
         units.fetch(SimpleNamespace(url="https://cellar.test"), remote, dest)
     assert marked == [("it", CELEX)]
 
+
+
+# ---- architecture, 2026-12-02, "A": a window that FAILED this pass gives Cellar's tree ----------
+
+def test_a_unit_whose_window_failed_this_pass_takes_cellar_s_tree_and_is_counted(tmp_path):
+    """The 263 units the dump lacks whole waited every pass on three 2004
+    windows Cellar could not count: a window whose listing FAILED this pass
+    gives Cellar's tree (never staler), counted in the pass's line."""
+    units, corpus, remote, dest = _due_units(tmp_path, dates={(CELEX, "it"): 900}, cover=set())
+    units._unlisted[str(corpus.resolve())] = {(1972, "it")}
+    assert units._bulk_of(corpus, {"celex": CELEX, "lang": "it"}, remote, dest) == (None, None)
+    units._count(cellar.Fetched(files={}, moved=0, tree_from="cellar"))
+    (line,) = units.reports()
+    assert "1 units took Cellar's tree, their window not listed" in line
+
+
+def test_a_window_not_failed_still_waits_or_gives_the_bulk_tree(tmp_path):
+    """Condition 1: only a FAILED window; one still being listed waits, a
+    listed one gives the bulk's tree, as before."""
+    units, corpus, remote, dest = _due_units(tmp_path, dates={(CELEX, "it"): 900}, cover=set())
+    units._unlisted[str(corpus.resolve())] = {(1973, "it")}           # another window failed
+    with pytest.raises(cellar.WindowNotListed):
+        units._bulk_of(corpus, {"celex": CELEX, "lang": "it"}, remote, dest)
+    units, corpus, remote, dest = _due_units(tmp_path, dates={(CELEX, "it"): 900}, cover={(1972, "it")})
+    units._unlisted[str(corpus.resolve())] = set()
+    bulk = units._bulk[str(corpus.resolve())]["it"]
+    assert units._bulk_of(corpus, {"celex": CELEX, "lang": "it"}, remote, dest) == (bulk, 900)
+
+
+def test_a_window_whose_re_ask_failed_gives_cellar_s_tree(tmp_path, monkeypatch):
+    """Known whole more than a day ago, its re-ask at fetch time failed:
+    failed this pass, so Cellar's tree."""
+    units, corpus, remote, dest = _due_units(tmp_path, dates={(CELEX, "it"): 900},
+                                             cover={(1972, "it"): time.time() - 3 * 86400})
+    key = str(corpus.resolve())
+    monkeypatch.setattr(units, "_refresh_window",
+                        lambda k, y, l: units._window_failed.__setitem__((k, y, l), time.time()))
+    assert units._bulk_of(corpus, {"celex": CELEX, "lang": "it"}, remote, dest) == (None, None)
+    assert (key, 1972, "it") in units._window_failed
