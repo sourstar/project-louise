@@ -109,7 +109,14 @@ COMPOUND = (
     "it is made of (\"Cappuccini\", \"porta Vercellina\"), with the statements that join them: what the whole is, "
     "whom it belongs to, where it is. What the whole is (a monastery, a district) may be an item the passage "
     "implies without naming it: give that item \"implied\": true, and use it only as what a named whole is.")
-EXTRACT += COMPOUND
+#: DATES (the operator, 2026-12-02, "ok"): a statement's time as the passage
+#: itself states it, as qualifiers — P585 point in time, P580 start, P582 end
+WHEN = (
+    "\nA statement may carry \"when\": {\"point\": \"<date>\"} or {\"start\": \"<date>\", \"end\": \"<date>\"} — "
+    "only a date the passage itself gives for that fact (\"in questo stesso anno 1523\" -> 1523), never one "
+    "from outside it.")
+QUALIFIER_OF = {"point": "P585", "start": "P580", "end": "P582"}
+EXTRACT += COMPOUND + WHEN
 LINK = (
     "For each item, choose the Wikidata entity it is, among ITS candidates only, from the passage's context. "
     'Answer with one JSON object mapping each item id to a QID from its list, or "none": {"e1": "Q42", "e2": "none"}.')
@@ -125,7 +132,7 @@ EXTRACT_B = (
     '\'was born on\', \'was the author of\'>", "object": "e2"} or with "value": "<a literal: a date, a number, '
     'a string>" in place of "object"]}\n'
     "Only named things the passage mentions, only facts it states, no knowledge from outside it. "
-    "Empty lists when there are none." + COMPOUND)
+    "Empty lists when there are none." + COMPOUND + WHEN)
 PICK = (
     "For each statement, choose the Wikidata property that states its relation, among ITS candidates or the "
     "core properties only, from the statement and the passage; a property must take the statement's object "
@@ -231,11 +238,14 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
               search: Callable[[str], list[dict]],
               prop_ok: Callable[[str, str | None], tuple[str | None, str]],
               find_props: Callable[[str], list[dict]] | None = None,
-              check=None) -> ChunkResult:
+              check=None, entity: Callable[[str], dict | None] | None = None,
+              book=None) -> ChunkResult:
     """Steps 1–5 on one chunk. `find_props` (B): each statement's relation
     phrase searched among the properties, one call picks among them.
     `check` (A, tools/measure/wikidata_constraints.py): each statement's
-    verdict against its property's constraints."""
+    verdict against its property's constraints. `entity` and `book`
+    (tools/measure/periods.py): each item's candidates ordered by the
+    period it is spoken of in — the passage's date, else the book's."""
     r = ChunkResult()
     first = ask([{"role": "system", "content": EXTRACT_B if find_props is not None else EXTRACT},
                  {"role": "user", "content": text}])
@@ -280,9 +290,25 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
             r.error = r.error or err
     r.search_s = time.monotonic() - t0
     listed = {iid: c for iid, c in cands.items() if c}
+    stated = [st for st in got.get("statements") or [] if isinstance(st, dict)]
+    if entity is not None:
+        from tools.measure import periods
+        passage = periods.period_of([text], "the passage")
+        for iid in listed:
+            own = periods.period_of(
+                [str(v) for st in stated if iid in (str(st.get("subject")), str(st.get("object")))
+                 for v in [*(_when(st).values()), *([st.get("value")] if str(st.get("subject")) == iid else [])]
+                 if v], "the statement")
+            period = own or passage or book
+            listed[iid] = periods.by_period(listed[iid], period, entity)
+            if period is not None:
+                items[iid]["period"] = {"years": period.said(), "source": period.source}
     if listed:
         shown = {iid: {"label": items[iid]["surface"], "description": items[iid].get("description"),
-                       "candidates": [{"qid": c["qid"], "label": c.get("label"), "description": c.get("description")}
+                       **({"period": f"{items[iid]['period']['years']} ({items[iid]['period']['source']})"}
+                          if items[iid].get("period") else {}),
+                       "candidates": [{"qid": c["qid"], "label": c.get("label"), "description": c.get("description"),
+                                       **({"dates": c["dates"]} if c.get("dates") else {})}
                                       for c in c_list]}
                  for iid, c_list in listed.items()}
         chosen = link(text, shown, ask=ask, calls=r.calls)
@@ -307,10 +333,39 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
                 "property_resolved": resolved, "property_known_by": how,
                 "property_known": how == "id and label",
                 **({"object": obj} if obj in items else {"value": st.get("value") if obj is None else obj})})
+    for st, src in zip(r.statements, raw):
+        q = {QUALIFIER_OF[k]: v for k, v in _when(src).items()}
+        if q:
+            st["qualifiers"] = q
     if check is not None:
         for st in r.statements:
+            _check_qualifiers(st)
             st["constraints"] = verdict_of(st, items, check)
     return r
+
+
+def _when(st: dict) -> dict[str, str]:
+    """A statement's "when" as the model gave it: point, start, end."""
+    w = st.get("when")
+    if isinstance(w, (str, int)):
+        w = {"point": w}
+    if not isinstance(w, dict):
+        return {}
+    return {k: str(w[k]).strip() for k in QUALIFIER_OF if w.get(k) not in (None, "")}
+
+
+def _check_qualifiers(st: dict) -> None:
+    """A on a statement's dates: a time qualifier that reads as no date is
+    DROPPED, counted beside the statement (`qualifiers_dropped`); the
+    statement itself stands or falls on its own check."""
+    from tools.measure import wikidata_constraints as wc
+    q = st.get("qualifiers") or {}
+    bad = {p: v for p, v in q.items() if not wc._DATE.search(v)}
+    if bad:
+        st["qualifiers"] = {p: v for p, v in q.items() if p not in bad}
+        st["qualifiers_dropped"] = [f"{p}: {v[:60]!r} reads as no date" for p, v in bad.items()]
+        if not st["qualifiers"]:
+            del st["qualifiers"]
 
 
 def _keep_implied_as_objects(items: dict[str, dict], statements: list, r: ChunkResult) -> None:
@@ -845,7 +900,10 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
     loads: list[dict] = []
     current = None
     for lang, b in round_robin(chosen, langs):
-        record = pack_records.read_fields(Path(b["part"]), b["uid"], ("uid", "native_id", "title", "sections", "lang"))
+        record = pack_records.read_fields(Path(b["part"]), b["uid"],
+                                          ("uid", "native_id", "title", "sections", "lang", "subjects", "extra"))
+        from tools.measure import periods
+        book_period = periods.book_period(record)
         dest = out / lang / f"{record['native_id']}.json"
         if dest.is_file():
             continue
@@ -858,14 +916,16 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
         cut = list(annotations.chunks_of(codex, record).items())
         for cid, text in (cut[i] for i in spread(len(cut), cap)):
             r = one_chunk(text, ask=ask, search=search, prop_ok=prop_ok, find_props=find_props,
-                          check=checker.check)
+                          check=checker.check, entity=checker.entity, book=book_period)
             chunks.append({"chunk_id": cid, "text_hash": chunk_text_hash(text).hex(), "chars": len(text),
                            "items": r.items, "statements": r.statements, "dropped_items": r.dropped_items,
                            "implied_seen": r.implied_seen, "implied_dropped": r.implied_dropped,
                            "calls": r.calls, "search_s": round(r.search_s, 3), "error": r.error})
         book = {"uid": record["uid"], "title": record.get("title"), "lang": lang, "model": model,
                 "seconds": round(time.monotonic() - t0, 1), "chunks_total": len(cut), "cap": cap,
-                "method": method, "chunks": chunks}
+                "method": method,
+                "period": ({"years": book_period.said(), "source": book_period.source} if book_period else None),
+                "chunks": chunks}
         dest.parent.mkdir(parents=True, exist_ok=True)
         tmp = dest.with_suffix(".json.part")
         tmp.write_text(json.dumps(book, ensure_ascii=False), encoding="utf-8")
@@ -971,6 +1031,8 @@ def book_row(out: Path, path: Path) -> dict:
             "unchecked": sum(1 for v in vs if v and v["verdict"] == "unchecked"),
             "none_by_b": sum(1 for st in sts if st.get("property_known_by") == "none"),
             "core_by_b": sum(1 for st in sts if st.get("property_known_by") == "from the core"),
+            "dated": sum(1 for st in sts if st.get("qualifiers")),
+            "dates_dropped": sum(len(st.get("qualifiers_dropped") or ()) for st in sts),
             "new_items": news[0], "new_item_statements": news[1], "implied": news[2],
             "items": sum(len(ch["items"]) for ch in b["chunks"]),
             "linked": sum(1 for ch in b["chunks"] for i in ch["items"] if i.get("qid")),
@@ -986,8 +1048,9 @@ def compare(before: Path, after: Path) -> str:
     lines = [f"# gutenberg-data pilot: {before.name} against {after.name}", "",
              "| book | lang | chunks | linked before | linked after | statements before | kept by A before "
              "| statements after | kept by A after | dropped by A after (kinds) | unchecked after | none by B (core picks) "
-             "| new items after (their statements) | implied after | s/chunk before | s/chunk after | B s/chunk |",
-             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+             "| new items after (their statements) | implied after | dated after (dates dropped) | s/chunk before "
+             "| s/chunk after | B s/chunk |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for path in _book_paths(after):
         a = book_row(after, path)
         b = rows_b.get(a["book"])
@@ -998,6 +1061,7 @@ def compare(before: Path, after: Path) -> str:
                      f"{a['linked']}/{a['items']} | {b['statements']} | {b['kept']} | "
                      f"{a['statements']} | {a['kept']} | {a['dropped']} ({kinds}) | {a['unchecked']} | "
                      f"{a['none_by_b']} ({a['core_by_b']}) | {a['new_items']} ({a['new_item_statements']}) | {a['implied']} | "
+                     f"{a['dated']} ({a['dates_dropped']}) | "
                      f"{b['s_chunk']:.1f} | {a['s_chunk']:.1f} | {a['b_s_chunk']:.1f} |")
     text = "\n".join(lines) + "\n"
     (after / "compare.md").write_text(text, encoding="utf-8")
