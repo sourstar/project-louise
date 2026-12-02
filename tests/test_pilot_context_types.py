@@ -424,10 +424,14 @@ def _named(qid, words=1):
     return {"qid": qid, "via": "name", "name_words": words}
 
 
+def _human():
+    return [{"mainsnak": {"datavalue": {"value": {"id": "Q5"}}}, "rank": "normal"}]
+
+
 def _lookup_ents():
-    return {"Q2": {"claims": {"P569": [_t(1495)], "P570": [_t(1535)]}},
-            "Q1": {"claims": {"P569": [_t(1401)], "P570": [_t(1466)]}},
-            "Q3": {"claims": {"P569": [_t(1500)], "P570": [_t(1560)]}},
+    return {"Q2": {"claims": {"P31": _human(), "P569": [_t(1495)], "P570": [_t(1535)]}},
+            "Q1": {"claims": {"P31": _human(), "P569": [_t(1401)], "P570": [_t(1466)]}},
+            "Q3": {"claims": {"P31": _human(), "P569": [_t(1500)], "P570": [_t(1560)]}},
             "Qcity": {"claims": {"P571": [_t(-50)]}}, "Qprov": {"claims": {"P571": [_t(1859)]}}}
 
 
@@ -485,3 +489,28 @@ def test_one_chunk_links_by_the_rule_and_records_what_the_model_said():
 def pilot_lookup_summary(books):
     from tools.measure import pilot_lookup
     return pilot_lookup.summary(books)
+
+
+def test_a_statement_whose_object_is_its_own_subject_is_dropped_and_counted():
+    """München, the 9ce2bb44 rerun: "Prospero Colonna — None — Prospero Colonna"."""
+    text = "Prospero Colonna difese Milano."
+    answers = iter([pilot.Call(json.dumps({
+        "items": [{"id": "e1", "label": "Prospero Colonna", "type": "person"},
+                  {"id": "e2", "label": "Milano", "type": "place"}],
+        "statements": [{"subject": "e1", "property": "P1", "property_label": "is", "object": "e1"},
+                       {"subject": "e1", "property": "P2", "property_label": "defended", "object": "e2"}]}),
+        1.0, 1, 1)])
+    r = pilot.one_chunk(text, ask=lambda m: next(answers), search=lambda q, d=None: [],
+                        prop_ok=lambda p, label: (p, "id and label"))
+    assert [st["property"] for st in r.statements] == ["P2"] and r.self_statements == 1
+
+
+def test_a_candidate_whose_record_names_no_kind_is_not_of_another_kind():
+    """München, the 9ce2bb44 rerun: "Gastone di Foix" → Q299276, its record
+    naming no P31, was removed as of another kind; nothing says its kind."""
+    from tools.measure import wikidata_constraints as wc
+    ents = {"Qnone": {"claims": {}}, "Qcity": {"claims": {wc.INSTANCE_OF: [
+        {"mainsnak": {"datavalue": {"value": {"id": "Q515"}}}, "rank": "normal"}]}}}
+    walk_says_no = lambda q, classes, rel: False  # noqa: E731
+    got, said = pilot_types.by_type([{"qid": "Qnone"}, {"qid": "Qcity"}], "person", walk_says_no, ents.get)
+    assert [c["qid"] for c in got] == ["Qnone"] and said["removed"] == ["Qcity"] and said["unknown"] == 1
