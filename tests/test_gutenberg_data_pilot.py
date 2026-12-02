@@ -372,3 +372,16 @@ def test_every_property_record_the_manifest_holds_is_searched_by_name():
     plan = " ".join(r[3] for r in con.execute(
         "EXPLAIN QUERY PLAN SELECT native_id FROM documents WHERE uid >= ? AND uid < ?", ("a", "b")))
     assert "USING INDEX" in plan and "SCAN" not in plan, plan
+
+
+def test_the_report_reads_bs_call_entries_and_a_refused_one(tmp_path):
+    """München, 2026-12-01 00:10Z: the A+B run's report stopped at KeyError
+    'generated' — B's "properties" entry carries no tokens."""
+    out = _book(tmp_path, "ab", [], method="b", calls=[
+        {"step": "extract", "s": 4.0, "prompt": 10, "generated": 40},
+        {"step": "properties", "s": 0.3, "phrases": 2},
+        {"step": "pick", "refused": 8, "why": "context"},
+        {"step": "pick", "s": 1.0, "prompt": 5, "generated": 10}])
+    text = pilot.report(out)
+    row = [line for line in text.splitlines() if line.startswith("| it |")][0]
+    assert row.rstrip(" |").endswith("10"), "50 tokens in 5 s of model calls"
