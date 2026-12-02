@@ -623,3 +623,56 @@ def test_an_items_year_not_in_the_passage_or_only_relative_removes_nothing():
                      ["Q1", "Q2"], ents)
     assert r.items[0]["period"]["removes"] is False and r.item_when["not_in_passage"] == 1, \
         "words the passage does not hold are never a date"
+
+
+# ---- the 33335d85 rerun's follow-ups ------------------------------------------------
+
+def test_a_statement_date_the_passage_does_not_state_neither_removes_nor_qualifies():
+    """Chunk 133: «Due anni dopo morì … Francesco de Oronco» — the model wrote
+    "1670" (1668 + two), a year the passage never states; Orozco was removed by it."""
+    from tools.measure import periods
+    ents = _lookup_ents()
+    text = "Due anni dopo morì il governatore Ponze di Leon, e morì pure Francesco Sforza."
+    answers = iter([pilot.Call(json.dumps({
+        "items": [{"id": "e1", "label": "Francesco Sforza", "type": "person"},
+                  {"id": "e2", "label": "Ponze di Leon", "type": "person"}],
+        "statements": [{"subject": "e1", "property": "P570", "property_label": "date of death", "value": "morì",
+                        "when": {"point": "1670"}}]}), 1.0, 1, 1),
+        pilot.Call('{"e1": "none", "e2": "none"}', 1.0, 1, 1)])
+    r = pilot.one_chunk(text, ask=lambda m: next(answers),
+                        search=lambda q, d=None: [{"qid": "Q1"}, {"qid": "Q2"}] if q == "Francesco Sforza" else [],
+                        prop_ok=lambda p, label: (p, "id and label"), entity=ents.get,
+                        narrative=periods.Period(1668, 1668, "the narrative clock from chunk 132"))
+    it = next(i for i in r.items if i["id"] == "e1")
+    assert it["period"]["removes"] is False and r.period_removed == 0, "no removal by a computed year"
+    st = r.statements[0]
+    assert "qualifiers" not in st and st["qualifiers_dropped"] == ["P585: '1670' is not in the passage"]
+
+
+def test_the_lifetime_flag_reads_the_statements_own_date_never_the_clock():
+    """The 33335d85 rerun: 83 lifetime flags on the clock's dates, 64 of them the
+    sentence's own facts read again "yes"."""
+    from tools.measure import periods
+    ents = _lookup_ents()
+    text = "Sforza difese il castello."
+    answers = iter([pilot.Call(json.dumps({
+        "items": [{"id": "e1", "label": "Sforza", "type": "person"}, {"id": "e2", "label": "castello", "type": "place"}],
+        "statements": [{"subject": "e1", "property": "P1", "property_label": "defended", "object": "e2"}]}), 1.0, 1, 1),
+        pilot.Call('{"e1": "Q1", "e2": "none"}', 1.0, 1, 1)])
+    r = pilot.one_chunk(text, ask=lambda m: next(answers),
+                        search=lambda q, d=None: [{"qid": "Q1"}] if q == "Sforza" else [],
+                        prop_ok=lambda p, label: (p, "id and label"), entity=ents.get,
+                        narrative=periods.Period(1600, 1600, "the narrative clock from chunk 9"))
+    st = r.statements[0]
+    assert st["judged_by"]["source"] == "the narrative clock from chunk 9", "the clock's date said"
+    assert "lifetime" not in st["flags"], "Q1 (1401–1466) is outside 1600, but the clock's date flags nothing"
+
+
+def test_a_family_is_of_the_organizations_and_the_persons_kinds():
+    """The 33335d85 rerun: «Vistarini», a family, removed as of another kind."""
+    assert "Q8436" in pilot_types.ROOTS["organization"] and "Q8436" in pilot_types.ROOTS["person"]
+
+
+def test_the_lookup_section_says_when_no_rule_decided():
+    from tools.measure import pilot_lookup
+    assert "No item was decided by either rule" in "\n".join(pilot_lookup.summary([{"chunks": [{"items": []}]}]))

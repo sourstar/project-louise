@@ -564,10 +564,13 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
     judged: dict[str, tuple] = {}
     if entity is not None:
         for iid in listed:
+            # A: a statement's date as the PASSAGE writes it — never one the model
+            # computed (the 33335d85 rerun: Orozco removed by "1670", 1668 + «Due anni
+            # dopo», a year the passage never states)
             own = periods.period_of(
                 [str(v) for st in stated if iid in (str(st.get("subject")), str(st.get("object")))
                  for v in [*(_when(st).values()), *([st.get("value")] if str(st.get("subject")) == iid else [])]
-                 if v], "the statement")
+                 if v and _in_passage(v, text)], "the statement")
             it = items[iid]
             # A + B (the operator, 2026-12-02): a candidate is REMOVED only by a date the
             # text ties to this item — a statement's own (A, `own`) or the item's own year
@@ -669,9 +672,13 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
                 **({"form": st["_form"]} if st.get("_form") else {}),
                 **({"object": obj} if obj in items else {"value": st.get("value") if obj is None else obj})})
     for st, src in zip(r.statements, raw):
-        q = {QUALIFIER_OF[k]: v for k, v in _when(src).items()}
+        w = _when(src)
+        q = {QUALIFIER_OF[k]: v for k, v in w.items() if _in_passage(v, text)}
         if q:
             st["qualifiers"] = q
+        gone = [f"{QUALIFIER_OF[k]}: {v[:60]!r} is not in the passage" for k, v in w.items() if not _in_passage(v, text)]
+        if gone:
+            st["qualifiers_dropped"] = gone           # a date the model gave and the passage does not state
         if src.get("_disputed"):
             d = src["_disputed"]
             st["disputed"] = True
@@ -803,6 +810,11 @@ def _item_when(given, text: str, r: ChunkResult) -> dict:
         return {}
     r.item_when["kept"] += 1
     return {"when_given": {"words": text[at[0]:at[1]], "years": [min(ys), max(ys)]}}
+
+
+def _in_passage(v, text: str) -> bool:
+    """`v`'s words are the passage's (whole words, quotes stripped, case ignored)."""
+    return place_words(_bare(str(v)), text) is not None
 
 
 def _bare(v: str) -> str:
@@ -968,7 +980,7 @@ def _check_qualifiers(st: dict) -> None:
     bad = {p: v for p, v in q.items() if not wc._DATE.search(v)}
     if bad:
         st["qualifiers"] = {p: v for p, v in q.items() if p not in bad}
-        st["qualifiers_dropped"] = [f"{p}: {v[:60]!r} reads as no date" for p, v in bad.items()]
+        st.setdefault("qualifiers_dropped", []).extend(f"{p}: {v[:60]!r} reads as no date" for p, v in bad.items())
         if not st["qualifiers"]:
             del st["qualifiers"]
 
@@ -1267,12 +1279,15 @@ def _flag(text: str, r: ChunkResult, items: dict[str, dict], *, lang, entity, re
             flags["wikidata"] = d
         from tools.measure import periods, pilot_clock, pilot_lifetime
         years = [y for v in (st.get("qualifiers") or {}).values() for y in periods.years_in(str(v))]
-        when = (periods.Period(min(years), max(years), "the statement") if years else
-                pilot_clock.at(r.timeline, ev[0], ev[1], (st.get("evidence_ends") or [[ev[0]]])[0][0], r.clock_start)
-                if ev is not None else r.clock_start)
+        own_when = periods.Period(min(years), max(years), "the statement") if years else None
+        when = (own_when or (pilot_clock.at(r.timeline, ev[0], ev[1], (st.get("evidence_ends") or [[ev[0]]])[0][0],
+                                            r.clock_start) if ev is not None else r.clock_start))
         if when is not None:
             st["judged_by"] = {"years": when.said(), "source": when.source}
-        life = pilot_lifetime.flag(st, items, entity, when) if entity is not None else []
+        # THE LIFETIME FLAG ON THE STATEMENT'S OWN DATE ONLY, as A + B removes (the
+        # 33335d85 rerun: on the clock's date, 83 flags, 64 of them the sentence's own
+        # facts); the clock's date stays said (`judged_by`) and flags nothing
+        life = pilot_lifetime.flag(st, items, entity, None) if entity is not None and own_when else []
         if life:
             flags["lifetime"] = life
         st["flags"] = flags
@@ -2457,7 +2472,9 @@ def report(out: Path) -> str:
                 v = verdict_at.get(id(s))
                 mark = (f" [dropped by A: {v['why'][0]}]" if v and v["verdict"] == "dropped" and v["why"] else "")
                 examples.append(f"- {b['lang']} {b['uid']}: {subj[0]} ({subj[1] or '—'}) — "
-                                f"{s.get('property_label')} ({s['property']}) — {obj[0]} ({obj[1] or '—'}){mark}")
+                                f"{s.get('property_label') or s.get('relation') or '—'}"
+                                + (f" ({s['property']})" if s.get("property") else " (a new relationship)")
+                                + f" — {obj[0]} ({obj[1] or '—'}){mark}")
             if len([e for e in examples if f" {b['uid']}:" in e]) >= 6:
                 break
     read, total = sum(r["chunks"] for r in rows), sum(r["chunks_total"] for r in rows)
