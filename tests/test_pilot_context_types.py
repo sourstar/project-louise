@@ -331,12 +331,15 @@ def test_bug_6_a_year_is_a_time_never_an_item():
     answers = iter([pilot.Call(json.dumps({
         "items": [{"id": "e1", "label": "libro", "type": "work"}, {"id": "e2", "label": "1850", "type": "other"}],
         "statements": [{"subject": "e1", "property": "P577", "property_label": "publication date",
-                        "object": "e2"}]}), 1.0, 1, 1)])
+                        "object": "e2"},
+                       {"subject": "e1", "property": "P585", "property_label": "point in time", "value": "e2"}]}),
+        1.0, 1, 1)])
     r = pilot.one_chunk(text, ask=lambda m: next(answers), search=lambda q, d=None: searched.append(q) or [],
                         prop_ok=lambda p, label: (p, "id and label"))
     assert searched == ["libro"], "never searched, never linked"
     assert r.statements[0]["value"] == "1850" and "object" not in r.statements[0]
-    assert r.dates_as_values == 1 and [it["id"] for it in r.items] == ["e1"]
+    assert r.statements[1]["value"] == "1850", "its id as a literal: the date, no retry"
+    assert r.dates_as_values == 2 and [it["id"] for it in r.items] == ["e1"] and r.leaked["ids"] == 0
 
 
 # ---- which side of a life (the operator, 2026-12-02: "Visiting the grave of

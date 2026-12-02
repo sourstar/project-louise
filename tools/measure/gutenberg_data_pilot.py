@@ -483,8 +483,13 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
                                 **({"kind": str(it["kind"]).strip().lower()}
                                    if str(it.get("type")) == "event" and it.get("kind") else {})}
     for st in got.get("statements") or []:
-        if isinstance(st, dict) and str(st.get("object")) in dates:
+        if not isinstance(st, dict):
+            continue
+        if str(st.get("object")) in dates:
             st["value"], st["object"] = dates[str(st["object"])], None
+            r.dates_as_values += 1
+        elif isinstance(st.get("value"), str) and any(x in dates for x in _ID.findall(st["value"])):
+            st["value"] = _ID.sub(lambda m: dates.get(m.group(0), m.group(0)), st["value"])
             r.dates_as_values += 1
     # PRONOUNS: a previous-chunk item a statement uses, carried as it was
     used = {str(x) for st in got.get("statements") or [] if isinstance(st, dict)
