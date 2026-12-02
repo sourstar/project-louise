@@ -47,9 +47,26 @@ def test_a_candidates_span_from_its_own_claims():
     assert pr.span_of(ENTITIES["Q9"]) == (None, None)
 
 
-def test_the_candidates_that_existed_then_come_first_and_none_is_removed():
+def test_the_period_is_a_lookup_the_outside_removed_the_latest_starting_first():
+    """The operator, 2026-12-02: "Errors 1, 3, 4 and 6 are bugs"; "Period
+    awareness, what's wrong? It is a simple lookup table" — and "'reorder,
+    never remove' is wrong: remove the not plausible candidates"."""
     cands = [{"qid": "Q142"}, {"qid": "Q9"}, {"qid": "Q70972"}]
-    got = pr.by_period(cands, pr.Period(1523, 1523, "the statement"), ENTITIES.get)
-    assert [c["qid"] for c in got] == ["Q70972", "Q9", "Q142"], "fits, not known, outside"
+    removed: list[dict] = []
+    got = pr.by_period(cands, pr.Period(1523, 1523, "the statement"), ENTITIES.get, removed)
+    assert [c["qid"] for c in got] == ["Q70972", "Q9"], "fits, then not known; the outside left out"
+    assert removed == [{"qid": "Q142", "dates": "1958–"}]
     assert got[0]["dates"] == "987–1792" and "dates" not in got[1]
     assert [c["qid"] for c in pr.by_period(cands, None, ENTITIES.get)] == ["Q142", "Q9", "Q70972"], "no period"
+    # "Francia" in 1661: the Kingdom of France (987) before France (481), both fitting
+    both = {"QF": {"claims": {"P571": [_time(481)]}}, "QK": {"claims": {"P571": [_time(987)], "P576": [_time(1791)]}},
+            "QS": {"claims": {"P576": [_time(1900)]}}}
+    got = pr.by_period([{"qid": "QF"}, {"qid": "QS"}, {"qid": "QK"}], pr.Period(1661, 1661, "the passage"), both.get)
+    assert [c["qid"] for c in got] == ["QK", "QF", "QS"], "latest-starting first, a start not known after"
+
+
+@pytest.mark.parametrize("label, date", [
+    ("1850", True), ("4 maggio 1523", True), ("1523-05-04", True), ("the year 1850", True), ("nel 1523", True),
+    ("1500 soldati", False), ("maggio", False), ("Francia", False), ("300", False)])
+def test_a_label_that_is_a_year_or_a_date(label, date):
+    assert pr.reads_as_date(label) is date

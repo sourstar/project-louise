@@ -12,10 +12,21 @@ Never an outside source (CLAUDE.md, the fundamental rule).
 
 A candidate's own span — inception (P571) or birth (P569) to dissolution
 (P576) or death (P570), from its record in our wikidata collection — is
-set against that period: one that fits ranks first, one whose span is not
-known next, one the period falls outside last. A REORDER, never a removal:
-"Francia" in 1523 brings the Kingdom of France (987-1792) above the
-Republic; the model still chooses.
+set against that period. A LOOKUP, not a hint (the operator, 2026-12-02,
+"Errors 1, 3, 4 and 6 are bugs", and "Period awareness, what's wrong? It is a
+simple lookup table"; München's report on the Italian run: "Francesco Sforza"
+linked to Francesco I, 1401–1466, in a passage of the 1520s; "milanese" to an
+item of 2015):
+  - a candidate whose span lies WHOLLY outside the period is never linked:
+    removed from the pick, and counted;
+  - of those that fit, the LATEST-STARTING is shown first (the default pick):
+    "Francia" in 1661 brings the Kingdom of France (987) above France (481);
+  - a candidate whose span is not known stays, after them, to the model;
+  - WHICH side of a life the date must fall on is what the passage says of
+    the item: within it, or after the death for a grave, a burial, heirs…
+    (tools/measure/pilot_lifetime.py).
+Where the passage states no year, the period is the one the chunks before it
+last stated (the narrative), and the book's catalogue only where none did.
 """
 from __future__ import annotations
 
@@ -118,17 +129,50 @@ def fits(span: tuple[int | None, int | None], period: Period) -> bool | None:
     return True
 
 
-def by_period(cands: list[dict], period: Period | None, entity: Callable[[str], dict | None]) -> list[dict]:
-    """The candidates in the period's order — fitting, not known, outside —
-    each with its span said ("dates"); nothing removed. No period: as they
-    were, with their dates."""
-    rank = {True: 0, None: 1, False: 2}
-    out = []
-    for c in cands:
+def by_period(cands: list[dict], period: Period | None, entity: Callable[[str], dict | None],
+              removed: list[dict] | None = None, rule: str = "alive") -> list[dict]:
+    """The candidates the period admits, each with its span said ("dates"):
+    those that fit, the latest-starting first (a start not known after the
+    known ones), then those whose span is not known; those that cannot be
+    the item then are left out, and appended to `removed`. `rule`
+    (tools/measure/pilot_lifetime.py): "alive", the span overlaps the period;
+    "posthumous", dead by its end; "mixed", the alive order with nothing
+    removed. No period: as they were, with their dates."""
+    from tools.measure import pilot_lifetime
+    fit_, unknown, outside = [], [], []
+    for n, c in enumerate(cands):
         span = span_of(entity(c["qid"])) if c.get("qid") else (None, None)
         said = "–".join("" if y is None else str(y) for y in span) if span != (None, None) else None
-        out.append({**c, **({"dates": said} if said else {}),
-                    "_fit": rank[fits(span, period)] if period else 1})
-    if period is not None:
-        out.sort(key=lambda c: c["_fit"])
-    return [{k: v for k, v in c.items() if k != "_fit"} for c in out]
+        c = {**c, **({"dates": said} if said else {})}
+        got = (None if period is None else
+               pilot_lifetime.dead_by(span, period) if rule == "posthumous" else fits(span, period))
+        if got is False and rule != "mixed":
+            if removed is not None:
+                removed.append(c)
+        elif got is False:
+            outside.append(c)
+        elif got is True:
+            fit_.append((span[0] is None, -(span[0] or 0), n, c))
+        else:
+            unknown.append(c)
+    if period is None:
+        return unknown
+    return [c for *_, c in sorted(fit_, key=lambda t: t[:3])] + unknown + outside
+
+
+#: a word a date is written with besides its numbers: articles, "year", months
+_DATE_WORDS = frozenset({
+    "nel", "il", "l", "anno", "dell", "del", "di", "in", "a", "d", "the", "year", "of", "on", "circa", "ca", "c",
+    "gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre",
+    "novembre", "dicembre", "january", "february", "march", "april", "may", "june", "july", "august",
+    "september", "october", "november", "december", "st", "nd", "rd", "th"})
+
+
+def reads_as_date(label: str) -> bool:
+    """A label that is a year or a date and nothing else — "1850", "4 maggio
+    1523", "1523-05-04", "the year 1850": a time, never an item (the operator,
+    2026-12-02: "publication date → 1850 [Q7653]" is a bug)."""
+    words = re.findall(r"[^\W\d_]+|\d+", str(label or "").casefold())
+    if not words or not years_in(str(label)):
+        return False
+    return all(w.isdigit() and len(w) <= 4 or w in _DATE_WORDS for w in words)
