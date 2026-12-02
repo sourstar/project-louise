@@ -974,9 +974,12 @@ def report(out: Path) -> str:
     rows, examples = [], []
     for path in sorted(out.glob("*/*.json")):
         b = json.loads(path.read_text(encoding="utf-8"))
-        per_chunk = [sum(c["s"] for c in ch["calls"]) + ch["search_s"] for ch in b["chunks"]]
-        gen = sum(c["generated"] for ch in b["chunks"] for c in ch["calls"])
-        gen_s = sum(c["s"] for ch in b["chunks"] for c in ch["calls"])
+        # a call entry of B's property search has no tokens, a refused one no
+        # time (München, 2026-12-01 00:10Z: KeyError 'generated' at the report)
+        per_chunk = [sum(c.get("s", 0.0) for c in ch["calls"]) + ch["search_s"] for ch in b["chunks"]]
+        model = [c for ch in b["chunks"] for c in ch["calls"] if "generated" in c]
+        gen = sum(c["generated"] for c in model)
+        gen_s = sum(c.get("s", 0.0) for c in model)
         items = [i for ch in b["chunks"] for i in ch["items"]]
         sts = [s for ch in b["chunks"] for s in ch["statements"]]
         vs = _verdicts(out, str(path.relative_to(out)), b)
