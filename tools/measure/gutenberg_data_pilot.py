@@ -217,6 +217,49 @@ FORM_LABELS = {"P31": "instance of", "P793": "significant event", "P607": "confl
 RENOUNCED = re.compile(r"\b(renounc|abdicat|rinunci|abdic)", re.I)
 #: the previous chunk's items shown with a passage, at most
 BEFORE_ITEMS = 12
+#: POTENTIAL-ERROR FLAGS (the operator, 2026-12-02, "5. I agree"): words in a
+#: statement's evidence sentence that make it less than a plain fact — an
+#: offer, a condition, a negation, hearsay, an attempt, a doubt, the
+#: conditional — by language; «gli offerse la libertà mediante il pagamento di
+#: ventimila ducati» is no "Morone paid ransom". A flag, never a removal.
+HEDGES: dict[str, dict[str, tuple[str, ...]]] = {
+    "it": {"offer": ("offerse", "offrì", "offrirono", "offerto", "propose", "proposero", "proposta"),
+           "condition": ("se", "qualora", "mediante", "purché", "a patto che", "a condizione che"),
+           "negation": ("non", "né", "mai", "nessuno"),
+           "hearsay": ("si disse", "dicesi", "si dice", "si narra", "pare", "sembra", "dicono", "corse voce"),
+           "attempt": ("voleva", "volle", "tentò", "tentarono", "cercò di", "cercarono di"),
+           "doubt": ("forse", "probabilmente", "verosimilmente")},
+    "en": {"offer": ("offered", "offers", "proposed", "proposes"),
+           "condition": ("if", "unless", "provided that", "on condition", "in exchange for"),
+           "negation": ("not", "never", "nor", "no"),
+           "hearsay": ("it is said", "is said to", "was said to", "reportedly", "rumoured", "rumored",
+                       "allegedly", "seems", "seemed", "appears", "appeared"),
+           "attempt": ("tried", "attempted", "sought to", "wanted to", "intended to"),
+           "doubt": ("perhaps", "probably", "possibly", "maybe"),
+           "conditional": ("would", "could", "might")}}
+#: the conditional mood by its ending, where a language marks it so (avrebbe, sarebbero)
+CONDITIONAL = {"it": re.compile(r"\b\w+(?:rebbe|rebbero)\b", re.I)}
+#: a property Wikidata says takes one value (single-value, single-best-value):
+#: only there is another value in our record a DISAGREEMENT, not an addition
+SINGLE_VALUE = frozenset({"Q19474404", "Q52060874"})
+#: DESCRIPTIVE, never dropped (the operator, 2026-12-02, "Option 1, they can
+#: be scrubbed later"): a statement whose phrase is only a verb of having or
+#: being, both ends unlinked, no date — «la mula … con li stafferi» -> "mula |
+#: had | stafferi" — is marked, kept with its evidence, counted apart from facts.
+#: The phrases are English (B's relations, A's labels), the passage's own
+#: words where the model kept them
+GENERIC = frozenset({"had", "has", "have", "having", "is", "was", "were", "are", "be", "been", "being",
+                     "had a", "has a", "was a", "is a", "were a",
+                     "ebbe", "aveva", "avevano", "ha", "hanno", "è", "era", "erano", "fu", "furono", "avere", "essere"})
+#: the second reading (5d) asks about the flagged statements of a chunk at once
+SECOND = (
+    "For each statement, say whether its sentence states it. Answer with one JSON object mapping each id to "
+    '"yes", "no" or "partly": {"f1": "yes", "f2": "partly"}.')
+#: the read-back cosine under which a statement is flagged: this share of the run's own
+READBACK_QUANTILE = 0.10
+#: flagged statements a second-reading call carries
+SECOND_BATCH = 16
+FLAGS_FILE = "flags.json"
 #: B: the properties a relation phrase is offered, of them named by it at most
 PROP_K = 10
 PROP_BY_NAME = 5
@@ -314,7 +357,8 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
               prop_ok: Callable[[str, str | None], tuple[str | None, str]],
               find_props: Callable[[str], list[dict]] | None = None,
               check=None, entity: Callable[[str], dict | None] | None = None,
-              book=None, before: list[dict] | None = None) -> ChunkResult:
+              book=None, before: list[dict] | None = None, lang: str | None = None,
+              readback: Callable[[list[str]], list[list[float]]] | None = None) -> ChunkResult:
     """Steps 1–5 on one chunk. `find_props` (B): each statement's relation
     phrase searched among the properties, one call picks among them.
     `check` (A, tools/measure/wikidata_constraints.py): each statement's
@@ -322,7 +366,10 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
     (tools/measure/periods.py): each item's candidates ordered by the
     period it is spoken of in — the passage's date, else the book's.
     `before` (PRONOUNS): the previous chunk's items, `context_of` of its
-    result — shown with the passage, their QIDs carried, never searched again."""
+    result — shown with the passage, their QIDs carried, never searched again.
+    `lang` and `readback` (POTENTIAL-ERROR FLAGS, `_flag`): the book's
+    language for the hedging words, and the collection's encoder for the
+    read-back cosine."""
     r = ChunkResult()
     shown_before = {f"p{n}": it for n, it in enumerate(before or [], 1)}
     lines = "\n".join(f"{pid}: {it['label']} ({it.get('type') or 'item'}"
@@ -451,7 +498,8 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
             st.pop("value", None)
             st.update(object=None, somevalue=True,
                       open={"referent": src["_open"], "why": "referent not named in the passage",
-                            "evidence": _sentence(text, items[st["subject"]].get("start") or 0)})
+                            "evidence": _sentence(text, items[st["subject"]].get("start") or 0),
+                            **({"value_given": src["value_given"]} if src.get("value_given") else {})})
     r.statements += _event_links(r.statements, items)
     if check is not None:
         _renounced(r.statements, items, check)
@@ -463,6 +511,7 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
     for iid in [i for i, it in items.items() if it.get("implied") and i.startswith("k_") and i not in wanted]:
         del items[iid]
     r.items = list(items.values())
+    _flag(text, r, items, lang=lang, entity=entity, readback=readback)
     if check is not None:
         for st in r.statements:
             if st.get("new_relationship"):
@@ -487,12 +536,14 @@ def _resolve_leaks(text: str, got: dict, items: dict[str, dict], *, ask, r: Chun
             continue
         rel = str(st.get("relation") or st.get("property_label") or "")
         in_rel = _ID.findall(rel)
+        # an id inside a literal ("writing of e20", the Verri chunk 27) is one too
+        in_value = [x for x in _ID.findall(str(st.get("value") or "")) if x not in defined]
         if in_rel:
             if st.get("object") is None and st.get("value") is None:
                 st["object"] = in_rel[0]
             key = "relation" if st.get("relation") is not None else "property_label"
             st[key] = " ".join(_ID.sub(" ", rel).split())
-        refs = [str(x) for x in (st.get("subject"), st.get("object"), *in_rel) if x is not None]
+        refs = [str(x) for x in (st.get("subject"), st.get("object"), *in_rel, *in_value) if x is not None]
         new = [x for x in refs if _ID.fullmatch(x) and x not in defined]
         if new:
             using.append(st)
@@ -523,6 +574,18 @@ def _resolve_leaks(text: str, got: dict, items: dict[str, dict], *, ask, r: Chun
                       "type": a.get("type"), "description": a.get("description"), "qid": None,
                       "named_on_retry": True}
         r.leaked["named"] += 1
+    # a literal holding an id: the name written in its place, or, unnamed,
+    # the literal's object kept OPEN (below), what was given beside it
+    for st in using:
+        v = st.get("value")
+        if not isinstance(v, str):
+            continue
+        ids = [x for x in _ID.findall(v) if x in leaked]
+        if any(x in unnamed for x in ids):
+            st["object"], st["value_given"] = next(x for x in ids if x in unnamed), v
+            st["value"] = None
+        elif ids:
+            st["value"] = _ID.sub(lambda m: items[m.group(0)]["surface"] if m.group(0) in items else m.group(0), v)
     return unnamed
 
 
@@ -703,6 +766,122 @@ def _values_as_text(text: str, statements: list[dict], items: dict[str, dict], *
             st["value_given"] = st.pop("value")
             st["object"] = vid
         r.values["linked" if qid else "new"] += len(want[v])
+
+
+def evidence(text: str, st: dict, items: dict[str, dict]) -> list[int] | None:
+    """A statement's EVIDENCE: the shortest stretch of whole sentences of the
+    chunk holding its subject and its object (or its literal value) where
+    they are placed; None where neither is (a carried item and an open value)."""
+    ats = [items[x]["start"] for x in (st.get("subject"), st.get("object"))
+           if x in items and items[x].get("start") is not None]
+    v = st.get("value") if isinstance(st.get("value"), str) else st.get("value_given")
+    at = place(v, text) if isinstance(v, str) and v.strip() else None
+    if at is not None:
+        ats.append(at[0])
+    if not ats:
+        return None
+    spans = [_sentence(text, a) for a in ats]
+    return [min(sp[0] for sp in spans), max(sp[1] for sp in spans)]
+
+
+def hedges(sentence: str, lang: str | None) -> list[str]:
+    """5a: the hedging words of `lang` in a sentence, "class: word" each."""
+    out = []
+    for cls, words in HEDGES.get(lang or "", {}).items():
+        for w in words:
+            if re.search(r"(?<!\w)" + r"\s+".join(map(re.escape, w.split())) + r"(?!\w)", sentence, re.I):
+                out.append(f"{cls}: {w}")
+    pattern = CONDITIONAL.get(lang or "")
+    out += [f"conditional: {m.group(0)}" for m in (pattern.finditer(sentence) if pattern else ())]
+    return out
+
+
+def disagreement(st: dict, items: dict[str, dict], entity) -> str | None:
+    """5b: our wikidata collection's record of the LINKED subject holds the
+    statement's property, Wikidata says the property takes one value, and
+    that value is another (an item, or a date whose years do not meet). A
+    flag, never a correction: the book's claim is kept as the book's."""
+    from tools.measure import periods, wikidata_constraints as wc
+    pid, subj = st.get("property_resolved"), items.get(st.get("subject")) or {}
+    if not pid or not subj.get("qid") or st.get("somevalue"):
+        return None
+    prop, rec = entity(pid), entity(subj["qid"])
+    if not prop or not rec:
+        return None
+    kinds = {wc._item(c.get("mainsnak")) for c in wc._best((prop.get("claims") or {}).get(wc.CONSTRAINT))}
+    if not kinds & SINGLE_VALUE:
+        return None
+    held = wc._best((rec.get("claims") or {}).get(pid))
+    if not held:
+        return None
+    if st.get("object") is not None:
+        theirs = [q for c in held if (q := wc._item(c.get("mainsnak")))]
+        ours = (items.get(st["object"]) or {}).get("qid")
+        if not theirs or ours in theirs:
+            return None
+        return f"{pid}: our record of {subj['qid']} says {', '.join(theirs[:3])}, the book {ours or 'an item Wikidata lacks'}"
+    ours_y = set(periods.years_in(str(st.get("value") or "")))
+    theirs_y = {y for c in held if (y := periods._year(((c.get("mainsnak") or {}).get("datavalue") or {}).get("value")))
+                is not None}
+    if not ours_y or not theirs_y or ours_y & theirs_y:
+        return None
+    return f"{pid}: our record of {subj['qid']} says {', '.join(map(str, sorted(theirs_y)[:3]))}, the book {st.get('value')}"
+
+
+def said(st: dict, items: dict[str, dict]) -> str:
+    """5c: a statement read back as a sentence: subject, property, object."""
+    name = lambda i: (items.get(i) or {}).get("surface") or i  # noqa: E731
+    obj = ("someone or something" if st.get("somevalue") else
+           name(st["object"]) if st.get("object") is not None else str(st.get("value") or ""))
+    return f"{name(st['subject'])} {st.get('property_label') or st.get('relation') or ''} {obj}.".replace("  ", " ")
+
+
+def _cos(a, b) -> float:
+    import numpy as np
+    a, b = np.asarray(a, dtype=np.float32), np.asarray(b, dtype=np.float32)
+    n = float(np.linalg.norm(a) * np.linalg.norm(b))
+    return float(a @ b) / n if n else 0.0
+
+
+def descriptive(st: dict, items: dict[str, dict]) -> bool:
+    """A generic phrase (GENERIC), both ends unlinked, no date."""
+    phrase = " ".join(str(st.get("relation") or st.get("property_label") or "").casefold().split())
+    ends = [items.get(st.get("subject")) or {}] + ([items.get(st["object"]) or {}] if st.get("object") else [])
+    return (phrase in GENERIC and not st.get("qualifiers") and not st.get("when")
+            and not any(e.get("qid") for e in ends))
+
+
+def _flag(text: str, r: ChunkResult, items: dict[str, dict], *, lang, entity, readback) -> None:
+    """POTENTIAL-ERROR FLAGS on every statement (the operator, 2026-12-02,
+    "5. I agree"), each with its evidence: 5a the hedging words in it, 5b a
+    disagreement with our wikidata records, 5c the read-back cosine (flagged
+    later, against the run's own distribution: `second_reading`)."""
+    pairs: list[tuple[dict, str, str]] = []
+    for st in r.statements:
+        ev = evidence(text, st, items)
+        flags: dict = {}
+        if ev is not None:
+            st["evidence"], st["evidence_text"] = ev, text[ev[0]:ev[1]]
+            h = hedges(st["evidence_text"], lang)
+            if h:
+                flags["hedge"] = h
+            pairs.append((st, said(st, items), st["evidence_text"]))
+        d = disagreement(st, items, entity) if entity is not None else None
+        if d:
+            flags["wikidata"] = d
+        st["flags"] = flags
+        if descriptive(st, items):
+            st["descriptive"] = True
+    if readback is None or not pairs:
+        return
+    texts = sorted({t for _, a, b in pairs for t in (a, b)})
+    try:
+        vec = dict(zip(texts, readback(texts)))
+    except Exception as e:   # noqa: BLE001 — no read-back for this chunk, said
+        r.error = r.error or f"readback: {type(e).__name__}: {e}"[:300]
+        return
+    for st, a, b in pairs:
+        st["flags"]["readback"] = round(_cos(vec[a], vec[b]), 4)
 
 
 def _statements_b(text: str, raw: list[dict], items: dict[str, dict], *, ask, find_props, r: ChunkResult) -> list[dict]:
@@ -1179,6 +1358,27 @@ def _prop_ok() -> Callable[[str, str | None], tuple[str | None, str]]:
     return ok
 
 
+def _readback(name: str) -> Callable[[list[str]], list[list[float]]]:
+    """5c: texts embedded by the read collection's own encoder (its query
+    side, the same for a statement and its sentence), the answering run
+    checked as a search's is (03 §3.3)."""
+    from app import collections as collections_mod, embeddings, run_check
+    coll = collections_mod.by_name(name)
+    if coll is None:
+        raise SystemExit(f"no collection named {name} on this node")
+    recipe = collections_mod.recipe_for(coll)
+
+    def embed(texts: list[str]) -> list[list[float]]:
+        seen: set = set()
+        # embeddings' own query path, one text a call, SEARCH_THREADS at once
+        # (the client is private to embeddings: tests/test_invariant_guards.py)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=SEARCH_THREADS) as pool:
+            out = list(pool.map(lambda t: embeddings.embed_query(coll, t, recipe=recipe, runs=seen), texts))
+        run_check.check_query(coll, recipe, seen)
+        return out
+    return embed
+
+
 def state() -> dict:
     """The node as the run starts: its run mode and the models on the card."""
     from app import config, model_load, node_state
@@ -1246,6 +1446,7 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
     find_props = (PropertyVectors.load(collections_mod.by_name(WIKIDATA), checker) if method == "b" else None)
     if find_props is not None and not find_props("place of birth"):
         raise SystemExit("the property search found nothing for 'place of birth': B cannot run")
+    readback = _readback(name)
     loads: list[dict] = []
     current = None
     for lang, b in round_robin(chosen, langs):
@@ -1268,7 +1469,8 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
             cid, text = cut[i]
             before = context_of(prev[1]) if context and prev is not None and prev[0] == i - 1 else None
             r = one_chunk(text, ask=ask, search=search, prop_ok=prop_ok, find_props=find_props,
-                          check=checker.check, entity=checker.entity, book=book_period, before=before)
+                          check=checker.check, entity=checker.entity, book=book_period, before=before,
+                          lang=lang, readback=readback)
             prev = (i, r)
             chunks.append({"chunk_id": cid, "index": i, "text_hash": chunk_text_hash(text).hex(), "chars": len(text),
                            "before": len(before or ()), "values": r.values,
@@ -1415,6 +1617,7 @@ def book_row(out: Path, path: Path) -> dict:
             "renounced": sum(1 for st in sts if st.get("form") == "renounced"),
             "actions_left": sum(1 for st in sts if st.get("new_relationship") and ACTION.search(st["relation"])),
             "before_statements": before_st, "before_kept": before_kept, "values": values,
+            "descriptive": sum(1 for st in sts if st.get("descriptive")),
             "relationship_phrases": len({st["relation"].casefold() for st in sts if st.get("new_relationship")}),
             "dated": sum(1 for st in sts if st.get("qualifiers")),
             "dates_dropped": sum(len(st.get("qualifiers_dropped") or ()) for st in sts),
@@ -1438,8 +1641,8 @@ def compare(before: Path, after: Path) -> str:
              "| dated after (dates dropped) | events after (linked; their statements; reverse links) "
              "| renounced → P39 | action phrases left as relationships "
              "| statements on previous-chunk items (kept by A) | literals → linked / new / not placed "
-             "| s/chunk before | s/chunk after | B s/chunk |",
-             "|" + "---|" * 25]
+             "| descriptive after | s/chunk before | s/chunk after | B s/chunk |",
+             "|" + "---|" * 26]
     for path in _book_paths(after):
         a = book_row(after, path)
         b = rows_b.get(a["book"])
@@ -1455,10 +1658,118 @@ def compare(before: Path, after: Path) -> str:
                      f"{a['events']} ({a['events_linked']}; {a['event_statements']}; {a['reverse_links']}) | "
                      f"{a['renounced']} | {a['actions_left']} | {a['before_statements']} ({a['before_kept']}) | "
                      f"{a['values'][0]} → {a['values'][1]} / {a['values'][2]} / {a['values'][3]} | "
+                     f"{a['descriptive']} | "
                      f"{b['s_chunk']:.1f} | {a['s_chunk']:.1f} | {a['b_s_chunk']:.1f} |")
     text = "\n".join(lines) + "\n"
     (after / "compare.md").write_text(text, encoding="utf-8")
     return text
+
+
+# ---- the potential-error flags: the threshold, the second reading ------------
+
+def flagged(st: dict, threshold: float | None) -> list[str]:
+    """The flags a statement carries: hedge, wikidata, readback (under the run's threshold)."""
+    f = st.get("flags") or {}
+    rb = f.get("readback")
+    return ([k for k in ("hedge", "wikidata") if f.get(k)]
+            + (["readback"] if rb is not None and threshold is not None and rb < threshold else []))
+
+
+def readback_threshold(out: Path) -> float | None:
+    """5c's threshold: the READBACK_QUANTILE of the run's own read-back cosines."""
+    vals = [st["flags"]["readback"] for p in _book_paths(out)
+            for ch in json.loads(p.read_text(encoding="utf-8"))["chunks"] for st in ch["statements"]
+            if (st.get("flags") or {}).get("readback") is not None]
+    return round(_q(vals, READBACK_QUANTILE), 4) if vals else None
+
+
+def second_reading(out: Path, *, ask_for: Callable[[str], Callable[[list[dict]], Call]], say=print) -> dict:
+    """5d: the FLAGGED statements only, read again — each one's evidence
+    sentence and the statement, "does the sentence say this? yes / no /
+    partly", SECOND_BATCH a call. Written to OUT/flags.json beside the books,
+    which stay as they were; a book already read is not read again (a
+    threshold moved by more books reads them all again)."""
+    path = out / FLAGS_FILE
+    t = readback_threshold(out)
+    doc = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    if doc.get("threshold") != t:
+        doc = {}
+    doc.update(threshold=t, quantile=READBACK_QUANTILE)
+    doc.setdefault("books", {})
+    for p in _book_paths(out):
+        rel = str(p.relative_to(out))
+        if rel in doc["books"]:
+            continue
+        b = json.loads(p.read_text(encoding="utf-8"))
+        ask, rows, calls = ask_for(b["lang"]), [], []
+        for ch in b["chunks"]:
+            items = {i["id"]: i for i in ch["items"]}
+            want: list[tuple[int, dict]] = []
+            for st in ch["statements"]:
+                kinds = flagged(st, t)
+                rows.append({"flags": kinds} if kinds else None)
+                if kinds and st.get("evidence_text"):
+                    want.append((len(rows) - 1, {"sentence": st["evidence_text"], "statement": said(st, items)}))
+            for i in range(0, len(want), SECOND_BATCH):
+                group = {f"f{n}": w for n, w in enumerate(want[i:i + SECOND_BATCH], 1)}
+                got = ask([{"role": "system", "content": SECOND},
+                           {"role": "user", "content": json.dumps({k: v[1] for k, v in group.items()},
+                                                                  ensure_ascii=False)}])
+                calls.append({"s": got.seconds, "prompt": got.prompt_tokens, "generated": got.completion_tokens,
+                              "statements": len(group)})
+                answer = parse_json(got.text)
+                for k, (at, _) in group.items():
+                    word = str(answer.get(k) or "").strip().lower()
+                    rows[at]["reading"] = word if word in ("yes", "no", "partly") else "unread"
+        doc["books"][rel] = rows
+        doc.setdefault("calls", {})[rel] = calls
+        tmp = path.with_suffix(".json.part")
+        tmp.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
+        say(f"{rel}: {sum(1 for r in rows if r)} flagged, read again in {len(calls)} call(s)")
+    return doc
+
+
+def flags_summary(out: Path) -> list[str]:
+    """The report's section: statements flagged per flag, and what the
+    second reading said of them — the error rate without checking everything."""
+    path = out / FLAGS_FILE
+    doc = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    t = doc.get("threshold") if doc else readback_threshold(out)
+    kinds = ("hedge", "wikidata", "readback")
+    counts = {k: dict.fromkeys(("flagged", "yes", "no", "partly", "unread"), 0) for k in kinds}
+    by_class: dict[str, int] = {}
+    total = with_evidence = any_flag = 0
+    for p in _book_paths(out):
+        rows = (doc.get("books") or {}).get(str(p.relative_to(out))) or []
+        sts = [st for ch in json.loads(p.read_text(encoding="utf-8"))["chunks"] for st in ch["statements"]]
+        for i, st in enumerate(sts):
+            if "flags" not in st:
+                continue
+            total += 1
+            with_evidence += bool(st.get("evidence"))
+            got = flagged(st, t)
+            any_flag += bool(got)
+            for h in (st["flags"].get("hedge") or []):
+                by_class[h.split(":", 1)[0]] = by_class.get(h.split(":", 1)[0], 0) + 1
+            reading = (rows[i] or {}).get("reading") if i < len(rows) and rows[i] else None
+            for k in got:
+                counts[k]["flagged"] += 1
+                if reading:
+                    counts[k][reading] += 1
+    if not total:
+        return []
+    lines = ["", "## Potential errors", "",
+             f"{total:,} statements, {with_evidence:,} with their evidence sentence; {any_flag:,} flagged. "
+             + (f"Read-back threshold: cosine {t:.4f}, the run's own p{round(READBACK_QUANTILE * 100)}."
+                if t is not None else "No read-back cosine."),
+             "", "| flag | flagged | second reading: yes | no | partly | unread |", "|---|---|---|---|---|---|"]
+    lines += [f"| {k} | {c['flagged']} | {c['yes']} | {c['no']} | {c['partly']} | {c['unread']} |"
+              for k, c in counts.items()]
+    if by_class:
+        lines += ["", "Hedging words by class: "
+                  + ", ".join(f"{k} {n}" for k, n in sorted(by_class.items(), key=lambda kv: -kv[1])) + "."]
+    return lines
 
 
 # ---- the report ---------------------------------------------------------------
@@ -1547,6 +1858,13 @@ def report(out: Path) -> str:
         top = sorted(phrases.items(), key=lambda kv: (-kv[1], kv[0]))[:30]
         lines += ["", f"## New relationships: {sum(phrases.values())} in {len(phrases)} phrases (most frequent)", "",
                   *[f"- {ph} — {n}" for ph, n in top]]
+    sts_all = [st for p in _book_paths(out) for ch in json.loads(p.read_text(encoding="utf-8"))["chunks"]
+               for st in ch["statements"]]
+    n_desc = sum(1 for st in sts_all if st.get("descriptive"))
+    if n_desc:
+        lines += ["", f"Descriptive statements (a verb of having or being, both ends unlinked, no date): "
+                      f"{n_desc:,} of {len(sts_all):,}, kept with their evidence and counted apart from facts."]
+    lines += flags_summary(out)
     lines += ["", "## Examples", "", *examples]
     text = "\n".join(lines) + "\n"
     (out / "report.md").write_text(text, encoding="utf-8")
@@ -1571,6 +1889,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--runs-of", type=int, default=1, metavar="K",
                    help="with --max-chunks: read the chunks as runs of K consecutive ones, so a chunk's previous "
                         "one is read before it (the pronoun context needs it)")
+    p.add_argument("--second-reading", action="store_true",
+                   help="read the flagged statements of --out's books again (5d): OUT/flags.json, then the report")
     p.add_argument("--no-context", action="store_true",
                    help="no previous-chunk items with a passage: the pronoun measurement's baseline")
     p.add_argument("--rescore", type=Path, default=None, metavar="RUN",
@@ -1588,6 +1908,18 @@ def main(argv: list[str] | None = None) -> int:
         print(compare(a.compare, a.out))
         return 0
     if a.report:
+        print(report(a.out))
+        return 0
+    if a.second_reading:
+        current: dict = {}
+
+        def ask_for(lang: str):
+            model = MODEL_27B if lang in LANGS_27B else MODEL_35B
+            if current.get("model") != model:
+                _load(model)
+                current.update(model=model, ask=_chat(model))
+            return current["ask"]
+        second_reading(a.out, ask_for=ask_for)
         print(report(a.out))
         return 0
     run(root, a.collection, a.out, langs=[x for x in a.langs.split(",") if x], cap=a.max_chunks,
