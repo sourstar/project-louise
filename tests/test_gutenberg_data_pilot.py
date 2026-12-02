@@ -1024,3 +1024,22 @@ def test_a_claim_the_passage_disputes_is_the_claim_with_who_disputes_it_and_its_
     items = {i["id"]: i for i in r.items}
     assert items["k_nature_false_statement"]["qid"] == "Q9", "the nature's class kept: a qualifier uses it"
     assert r.leaked["ids"] == 0
+
+
+def test_each_answer_is_a_real_use_of_its_model(monkeypatch):
+    """München, 2026-12-02: the pilot's 35B, used all night, read 34.5 h idle
+    in the use record the card's eviction reads (embed mode unloads a model
+    unused for 30 minutes first)."""
+    from app import config, httpc, model_use
+    touched = []
+    monkeypatch.setattr(model_use, "touch", lambda url, model, **kw: touched.append((url, model)))
+
+    class Answer:
+        status_code = 200
+
+        @staticmethod
+        def json():
+            return {"choices": [{"message": {"content": "{}"}}], "usage": {}}
+    monkeypatch.setattr(httpc, "post", lambda *a, **kw: Answer())
+    pilot._chat(pilot.MODEL_35B)([{"role": "user", "content": "x"}])
+    assert touched == [(config.CHAT_URL, pilot.MODEL_35B)]
