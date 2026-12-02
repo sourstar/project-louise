@@ -114,7 +114,7 @@ unload, 1.3–1.8 s on the 35B. So, in "page":
   keeper's own loads included; what is still short pages, the models used
   more recently staying loaded — within the measured bound over the card and
   the host's floor, and never beside work (the load waits). The keeper there
-  preloads only what was really used in the last day
+  preloads only what was really used in the last 30 minutes
   (app/resident.py `EMBED_MODE_PRELOAD_S`); Ask's other models load at their
   first use.
 What it does NOT do: choose the victim, page the keeper's preloads outside
