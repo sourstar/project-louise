@@ -39,7 +39,8 @@ or made one in the passage (`_values_as_text`). Each is counted in
 (tools/measure/pilot_context.py); the implied kinds' fates
 (tools/measure/pilot_implied.py); the candidates of another kind than the
 item's type REMOVED (tools/measure/pilot_types.py) and those the period
-cannot admit — the side of a life it must fall on included
+cannot admit — the period the book's narrative clock is at
+(tools/measure/pilot_clock.py), the side of a life it must fall on included
 (tools/measure/periods.py, tools/measure/pilot_lifetime.py: the operator,
 "remove the not plausible candidates"); a literal the passage's own words or
 dropped (`_quote_literals`); a year a time, never an item; an item id in a
@@ -378,6 +379,10 @@ class ChunkResult:
     passage_period: Any = None
     #: the candidates removed as of another kind than the item's type
     type_removed: int = 0
+    #: THE NARRATIVE CLOCK (tools/measure/pilot_clock.py): the chunk's dates in
+    #: text order, and the clock it started from
+    timeline: list = field(default_factory=list)
+    clock_start: Any = None
     #: VALUES AS TEXT: literals given where the property takes an item, and of
     #: them linked, made a new item placed in the passage, or not in the passage
     values: dict = field(default_factory=lambda: {"literals": 0, "linked": 0, "new": 0, "not_placed": 0})
@@ -435,7 +440,8 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
     class walk): each item's candidates ordered by its type after the period
     (tools/measure/pilot_types.py, DELICATE's type consistency). `narrative`
     (tools/measure/periods.py): the period the chunks before last stated, for
-    a passage that states none. `quote` (bug 3): every literal value the
+    a passage that states none — the book's clock at the chunk's start
+    (tools/measure/pilot_clock.py `Clock.to`). `quote` (bug 3): every literal value the
     passage's own words, re-asked once where it is not (`_quote_literals`)."""
     r = ChunkResult()
     shown_before = {f"p{n}": it for n, it in enumerate(before or [], 1)}
@@ -528,16 +534,19 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
     r.search_s = time.monotonic() - t0
     listed = {iid: c for iid, c in cands.items() if c}
     stated = [st for st in got.get("statements") or [] if isinstance(st, dict)]
-    from tools.measure import periods, pilot_lifetime
-    passage = periods.period_of([text], "the passage")
-    r.passage_period = passage
+    from tools.measure import periods, pilot_clock, pilot_lifetime
+    r.passage_period = periods.period_of([text], "the passage")
+    r.timeline, r.clock_start = pilot_clock.walk(text, narrative), narrative
     if entity is not None:
         for iid in listed:
             own = periods.period_of(
                 [str(v) for st in stated if iid in (str(st.get("subject")), str(st.get("object")))
                  for v in [*(_when(st).values()), *([st.get("value")] if str(st.get("subject")) == iid else [])]
                  if v], "the statement")
-            period = own or passage or narrative or book
+            it = items[iid]
+            sent = _sentence(text, it["start"]) if it.get("start") is not None else [0, 0]
+            period = (own or pilot_clock.at(r.timeline, sent[0], sent[1], it.get("start") or 0, narrative)
+                      or book)
             removed: list[dict] = []
             rule = pilot_lifetime.rule_of(iid, stated)
             listed[iid] = periods.by_period(listed[iid], period, entity, removed, rule=rule)
@@ -1144,8 +1153,14 @@ def _flag(text: str, r: ChunkResult, items: dict[str, dict], *, lang, entity, re
         d = disagreement(st, items, entity) if entity is not None else None
         if d:
             flags["wikidata"] = d
-        from tools.measure import pilot_lifetime
-        life = pilot_lifetime.flag(st, items, entity) if entity is not None else []
+        from tools.measure import periods, pilot_clock, pilot_lifetime
+        years = [y for v in (st.get("qualifiers") or {}).values() for y in periods.years_in(str(v))]
+        when = (periods.Period(min(years), max(years), "the statement") if years else
+                pilot_clock.at(r.timeline, ev[0], ev[1], (st.get("evidence_ends") or [[ev[0]]])[0][0], r.clock_start)
+                if ev is not None else r.clock_start)
+        if when is not None:
+            st["judged_by"] = {"years": when.said(), "source": when.source}
+        life = pilot_lifetime.flag(st, items, entity, when) if entity is not None else []
         if life:
             flags["lifetime"] = life
         st["flags"] = flags
@@ -1768,21 +1783,6 @@ def books(root: Path, name: str) -> dict[str, list[dict]]:
 CHUNKS_SUFFIX = ".chunks.jsonl"
 
 
-class Narrative:
-    """THE NARRATIVE'S PERIOD (bug 4c, the operator, 2026-12-02): the years the
-    chunks read before last stated — the whole span of the latest chunk that
-    stated any — for a passage that states none, before the book's
-    catalogue span ("1500–1899" in chunk 53). Rebuilt from saved chunks on a
-    resume (`passage_period`)."""
-
-    def __init__(self) -> None:
-        self.period = None
-
-    def heard(self, stated) -> None:
-        if stated:
-            from tools.measure import periods
-            self.period = periods.Period(int(stated[0]), int(stated[1]), "the chunks before")
-
 
 def read_chunks(cut: list[tuple[str, str]], indices: Iterable[int], *, process, saved: Path,
                 context: bool = True, on_saved=None) -> tuple[list[dict], int]:
@@ -1872,7 +1872,7 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
     if find_props is not None and not find_props("place of birth"):
         raise SystemExit("the property search found nothing for 'place of birth': B cannot run")
     # 9a: the searches through the cache, keyed on the wikidata collection's version and encoder
-    from tools.measure import pilot_cache, pilot_entities
+    from tools.measure import pilot_cache, pilot_clock, pilot_entities
     sc = None
     if use_cache:
         wd = collections_mod.by_name(WIKIDATA)
@@ -1900,16 +1900,15 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
         t0, chunks = time.monotonic(), []
         cut = list(annotations.chunks_of(codex, record).items())
         sense: dict[str, str] = {}
-        told = Narrative()
+        clock = pilot_clock.Clock()
         at_start = sc.stats() if sc is not None else None
 
         def process(i, cid, text, before):
             r = one_chunk(text, ask=ask, search=search, prop_ok=prop_ok, find_props=find_props,
                           check=checker.check, entity=checker.entity, book=book_period, before=before,
                           lang=lang, readback=readback, merged=merged, reaches=checker.reaches,
-                          narrative=told.period, quote=True)
+                          narrative=clock.to(i, cut), quote=True)
             stated = [r.passage_period.lo, r.passage_period.hi] if r.passage_period else None
-            told.heard(stated)
             shadow = pilot_entities.one_sense(sense, r.items, r.calls, r.search_s)
             return ({"chunk_id": cid, "index": i, "text_hash": chunk_text_hash(text).hex(), "chars": len(text),
                      "before": len(before or ()), "values": r.values, "unplaced": r.unplaced,
@@ -1926,8 +1925,8 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
         saved = dest.with_name(dest.stem + CHUNKS_SUFFIX)
         chunks, resumed = read_chunks(
             cut, spread(len(cut), cap, runs_of), process=process, saved=saved, context=context,
-            on_saved=lambda c: (pilot_entities.one_sense(sense, c.get("items") or [], c.get("calls") or [],
-                                                         c.get("search_s") or 0.0), told.heard(c.get("passage_period"))))
+            on_saved=lambda c: pilot_entities.one_sense(sense, c.get("items") or [], c.get("calls") or [],
+                                                        c.get("search_s") or 0.0))
         if resumed:
             say(f"{lang} {record['uid']}: {resumed} chunk(s) resumed from {saved.name}, read before")
         book = {"uid": record["uid"], "title": record.get("title"), "lang": lang, "model": model,
@@ -2397,6 +2396,17 @@ def report(out: Path) -> str:
                   f"{lit['quoted']:,}, dropped {lit['dropped']:,}. Years given as items, made time values: "
                   f"{sum(ch.get('dates_as_values') or 0 for ch in chs):,}. Literals holding an item id: "
                   f"{sum(ch.get('ids_in_values') or 0 for ch in chs):,}."]
+        judged: dict[str, int] = {}
+        for ch in chs:
+            for it in ch.get("items") or []:
+                src = str((it.get("period") or {}).get("source") or "")
+                if src:
+                    k = ("relative" if "relative:" in src else "the narrative clock" if "narrative clock" in src
+                         else src)
+                    judged[k] = judged.get(k, 0) + 1
+        if judged:
+            lines += ["", "Items judged by the date of: " + ", ".join(
+                f"{k} {n:,}" for k, n in sorted(judged.items(), key=lambda kv: -kv[1])) + "."]
     lines += pilot_types.summary(books_all)
     lines += pilot_implied.summary(books_all)
     lines += design_summary(out)

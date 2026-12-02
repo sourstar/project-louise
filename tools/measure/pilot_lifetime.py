@@ -22,8 +22,9 @@ grave of", "tomba di") makes the OBJECT the dead, a VERB ("was buried in",
 
 Used twice: the candidates of an item every statement names as its dead
 are set against the posthumous rule (periods.by_period, `rule`), and every
-statement with its own date is checked at both ends (`flag`): an end not
-alive then, or, for the posthumous end, not yet dead, is FLAGGED with why.
+statement is checked at both ends against the date it is judged by — its
+own, else the narrative clock's (`flag`): an end not alive then, or, for the
+posthumous end, not yet dead, is FLAGGED with why.
 A span not known decides nothing.
 """
 from __future__ import annotations
@@ -93,14 +94,15 @@ def dead_by(span: tuple[int | None, int | None], period) -> bool | None:
     return None
 
 
-def flag(st: dict, items: dict[str, dict], entity) -> list[str]:
-    """A statement with its own date (P585, P580, P582) checked at both
-    linked ends: each one not alive then — or, its dead end, not yet dead — said."""
+def flag(st: dict, items: dict[str, dict], entity, when=None) -> list[str]:
+    """A statement checked at both linked ends against the date it is judged
+    by — its own (P585, P580, P582), else `when` (the narrative clock at its
+    evidence): each end not alive then — or, its dead end, not yet dead — said."""
     from tools.measure import periods
     years = [y for v in (st.get("qualifiers") or {}).values() for y in periods.years_in(str(v))]
-    if not years:
+    when = periods.Period(min(years), max(years), "the statement") if years else when
+    if when is None:
         return []
-    when = periods.Period(min(years), max(years), "the statement")
     dead = dead_end(st)
     out = []
     for end in ("subject", "object"):

@@ -257,23 +257,72 @@ def test_bug_3_a_literal_is_the_passages_own_words_reasked_once_else_dropped():
     assert r.dropped_literals[0]["why"] == "literal not in the passage"
 
 
-def test_bug_4_a_passage_with_no_year_takes_the_narratives_then_the_books():
-    from tests.test_periods import ENTITIES
-    from tools.measure import periods
-    told = pilot.Narrative()
-    told.heard(None)
-    assert told.period is None
-    told.heard([1523, 1525])
-    assert told.period == periods.Period(1523, 1525, "the chunks before")
-    text = "Francia mandò soldati."
+def test_bug_4_the_clock_follows_a_flashback_and_holds_it_for_what_follows():
+    """The operator, 2026-12-02: "keep track of the timeline in the narrative,
+    covering jumps like 100 years before/after"."""
+    from tools.measure import periods, pilot_clock
+    text = "Nel 1525 il duca tornò a Milano. Cent'anni prima Francesco Sforza vi regnava."
+    pts = pilot_clock.walk(text, None)
+    assert [(p.lo, p.hi, p.how) for p in pts] == [(1525, 1525, "absolute"),
+                                                   (1425, 1425, "relative: Cent'anni prima from 1525")]
+    pos = text.index("Francesco")
+    lo, hi = pilot._sentence(text, pos)
+    got = pilot_clock.at(pts, lo, hi, pos, None)
+    assert (got.lo, got.source) == (1425, "relative: Cent'anni prima from 1525")
+    duca = text.index("duca")
+    assert pilot_clock.at(pts, *pilot._sentence(text, duca), duca, None).source == "the passage"
+    cut = [("c0", text), ("c1", "Il duca allora parlò."), ("c2", "Tornando al 1525, il duca partì.")]
+    clock = pilot_clock.Clock()
+    assert clock.to(0, cut) is None, "the book's opening: nothing stated yet"
+    assert clock.to(2, cut) == periods.Period(
+        1425, 1425, "the narrative clock from chunk 0 (relative: Cent'anni prima from 1525)"), \
+        "the flashback holds over a chunk the sample does not read"
+    assert clock.to(3, cut).lo == 1525, "until the text returns"
+
+
+def test_bug_4_relative_years_centuries_and_the_same_year():
+    from tools.measure import periods, pilot_clock
+    start = periods.Period(1525, 1525, "the narrative clock from chunk 3")
+    said = lambda t: [(p.lo, p.hi) for p in pilot_clock.walk(t, start)]  # noqa: E731
+    assert said("sette anni prima il duca morì") == [(1518, 1518)]
+    assert said("l'anno seguente, e due anni dopo") == [(1526, 1526), (1528, 1528)]
+    assert said("in questo stesso anno") == [(1525, 1525)]
+    assert said("il secolo precedente") == [(1400, 1499)]
+    assert said("di lì a un secolo") == [(1625, 1625)]
+    assert said("two years later") == [(1527, 1527)]
+    assert said("nei secoli IX e X") == [(800, 999)]
+    assert said("700 anni prima") == [(825, 825)], "a number in a relative phrase is no year"
+    assert pilot_clock.walk("sette anni prima", None) == [], "no clock yet: a relative phrase moves nothing"
+
+
+def test_bug_4_a_chunk_with_no_year_after_a_1661_chunk_takes_the_clock():
+    from tools.measure import periods, pilot_clock
+    ents = {"QF": {"claims": {"P571": [_t(481)]}}, "QK": {"claims": {"P571": [_t(987)], "P576": [_t(1791)]}},
+            "QR": {"claims": {"P571": [_t(1958)]}}}
+    cut = [("c0", "Nel 1661 il re prese il governo."), ("c1", "Francia mandò soldati.")]
+    clock = pilot_clock.Clock()
+    narrative = clock.to(1, cut)
+    shown = []
     answers = iter([pilot.Call(json.dumps({"items": [{"id": "e1", "label": "Francia", "type": "place"}],
                                            "statements": []}), 1.0, 1, 1),
-                    pilot.Call('{"e1": "Q70972"}', 1.0, 1, 1)])
-    r = pilot.one_chunk(text, ask=lambda m: next(answers), search=lambda q, d=None: [{"qid": "Q142"}, {"qid": "Q70972"}],
-                        prop_ok=lambda p, label: (p, "id and label"), entity=ENTITIES.get,
-                        book=periods.Period(1500, 1999, "the book's catalogue"), narrative=told.period)
-    assert r.items[0]["period"]["source"] == "the chunks before" and r.period_removed == 1
-    assert r.items[0]["qid"] == "Q70972" and r.passage_period is None
+                    pilot.Call('{"e1": "QK"}', 1.0, 1, 1)])
+
+    def ask(m):
+        shown.append(m[-1]["content"])
+        return next(answers)
+    r = pilot.one_chunk(cut[1][1], ask=ask, search=lambda q, d=None: [{"qid": "QF"}, {"qid": "QR"}, {"qid": "QK"}],
+                        prop_ok=lambda p, label: (p, "id and label"), entity=ents.get,
+                        book=periods.Period(1500, 1999, "the book's catalogue"), narrative=narrative)
+    it = r.items[0]
+    assert it["period"]["source"] == "the narrative clock from chunk 0" and it["period"]["years"] == "1661"
+    assert it["period"]["removed"] == [{"qid": "QR", "dates": "1958–"}] and r.period_removed == 1
+    assert shown[-1].index('"QK"') < shown[-1].index('"QF"'), "the Kingdom (987) before France (481)"
+    assert it["qid"] == "QK" and r.passage_period is None
+
+
+def _t(y):
+    from tests.test_periods import _time
+    return _time(y)
 
 
 def test_bug_6_a_year_is_a_time_never_an_item():
