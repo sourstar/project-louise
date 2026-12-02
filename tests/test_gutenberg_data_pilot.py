@@ -1058,3 +1058,40 @@ def test_cache_delta_is_the_books_own_share():
     sc.h, sc.m, sc.s = 15, 6, 4.5
     assert pilot.cache_delta(sc, at) == {"hits": 5, "misses": 2, "saved_s": 1.5}
     assert pilot.cache_delta(None, None) is None
+
+
+def test_a_book_cut_short_resumes_from_the_chunks_it_had_read(tmp_path):
+    """2026-12-02: the Italian book's 20 chunks (69 minutes) were lost to a
+    crash at the book's summary. Each chunk is saved as it is read; a rerun
+    reads only what is missing, the previous chunk's items still reaching
+    the next, and a line the crash cut is read again."""
+    from app.embeddings import chunk_text_hash
+    cut = [(f"c{i}", f"Testo {i} di Milano.") for i in range(4)]
+    saved = tmp_path / "it" / "7.chunks.jsonl"
+    asked, befores = [], {}
+
+    def process(i, cid, text, before):
+        if i == 2 and not asked.count(2):
+            asked.append(2)
+            raise RuntimeError("the summary crashed")
+        asked.append(i)
+        befores[i] = before
+        r = pilot.ChunkResult(items=[{"id": "e1", "surface": f"Milano{i}", "start": 0, "type": "place", "qid": None}])
+        return {"chunk_id": cid, "index": i, "text_hash": chunk_text_hash(text).hex(), "items": r.items,
+                "calls": [], "search_s": 0.0}, r
+    with pytest.raises(RuntimeError):
+        pilot.read_chunks(cut, range(4), process=process, saved=saved)
+    assert asked == [0, 1, 2] and len(saved.read_text().splitlines()) == 2, "the two read are on disk"
+    with saved.open("a") as f:
+        f.write('{"chunk_id": "c2", "ind')                      # a line the crash cut
+    seen = []
+    chunks, resumed = pilot.read_chunks(cut, range(4), process=process, saved=saved, on_saved=seen.append)
+    assert resumed == 2 and [c["index"] for c in chunks] == [0, 1, 2, 3]
+    assert asked == [0, 1, 2, 2, 3], "only the missing chunks are read again"
+    assert befores[2] and befores[2][0]["label"] == "Milano1", "the previous chunk's items across the resume"
+    assert [c["index"] for c in seen] == [0, 1]
+    # a chunk whose text changed is not one of these: read again
+    cut[0] = ("c0", "Un altro testo.")
+    asked.clear()
+    pilot.read_chunks(cut, range(4), process=process, saved=saved)
+    assert asked == [0]
