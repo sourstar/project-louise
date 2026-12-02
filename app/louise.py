@@ -2115,6 +2115,14 @@ def _new_dry_run(a, run, recipe: dict, pred, dry, changed: list[str], existing, 
                 f"{num(c.get('vectors'))} vector rows")
         elif pred is None:
             refusal = _no_predecessor(a.name, target)
+        elif recreate.rebuilt(pred, dry):
+            # NEW RECORDS (the check admitted them: the predecessor holds no vector)
+            src = recreate.counts(a.root, a.name, write_free=True)
+            out(f"  to carry    nothing: the records are new ({', '.join(recreate.rebuilt(pred, dry))}) and "
+                f"{a.name} holds no vector; {target} reads {a.name}'s origin and builds its records from it "
+                f"({num(src['documents'])} documents of {a.name} not carried)")
+            out(f"  locks       the carry takes {a.name}'s and {target}'s write locks: "
+                f"`louise node pause {a.name}` first (exit 3 while the worker holds one)")
         else:
             t0 = time_mod.monotonic()
             src = recreate.counts(a.root, a.name, write_free=True)
@@ -2263,8 +2271,12 @@ def _recreate_check(a, run, recipe: dict, pred, kept, interim: str):
     dry_recipe["space"].setdefault("tolerance", pred.space.tolerance if pred is not None
                                    else was.get("tolerance") or "0.99")
     dry = col.dry_codex(a.plugin, dry_recipe, platform_image=a.platform_image)
+    new_records: list[str] = []
     if pred is not None:
-        why = recreate.refusal(a.name, pred, dry)
+        new_records = recreate.rebuilt(pred, dry)
+        # read so that not a file changes: the dry run passes here too
+        why = recreate.refusal(a.name, pred, dry,
+                               vectorless=bool(new_records) and recreate.vectorless_write_free(a.root, a.name))
         if why:
             raise CodexError(f"--re-create {a.name}: {why}. Nothing was measured")
         changed = recreate.differences(pred, dry)["changed"]
@@ -2290,15 +2302,18 @@ def _recreate_check(a, run, recipe: dict, pred, kept, interim: str):
         if differs:
             raise CodexError(f"{existing[0]} exists and is not the collection this recipe makes: "
                              f"{'; '.join(differs)}. Forget it and run `new --re-create` again")
-    run.at("check", f"the space {dry.space_id[:23]}… and the records are {a.name}'s; it changes "
-                    f"{', '.join(changed)}; made as {existing[0] if existing else interim}"
+    run.at("check", f"the space {dry.space_id[:23]}… "
+                    + (f"is {a.name}'s and the records are NEW ({', '.join(new_records)}): {a.name} holds no "
+                       f"vector, so they are built again from its origin" if new_records else
+                       f"and the records are {a.name}'s")
+                    + f"; it changes {', '.join(changed)}; made as {existing[0] if existing else interim}"
                     + (" (made already)" if existing else "")
                     + f"; platform image {a.platform_image[:23]}…")
     if kept is None:
         run.record("check", {"predecessor": {"name": a.name, "collection_id": pred.collection_id,
                                              "space_id": pred.space_id, "tolerance": pred.space.tolerance,
                                              "platform_image": pred.toolchain.platform_image},
-                             "interim": interim, "changed": changed})
+                             "interim": interim, "changed": changed, "rebuilt": new_records})
     return existing, dry, changed
 
 
@@ -2328,6 +2343,10 @@ def _recreate_carry(a, run, name: str, codex, pred, measured: dict, say) -> None
     from app.hold import carry as carry_mod, lock as lock_mod, recreate, records as rec, seed
     root = Path(a.root)
     done = run.done("carry")
+    if done is not None and done.get("rebuilt"):
+        run.at("carry", f"kept from the earlier run: nothing carried, the records are new "
+                        f"({', '.join(done['rebuilt'])}); origin {done.get('origin')}")
+        return
     if done is not None:
         s = done.get("sample") or {}
         if not (run.done("swap") or {}).get("done"):
@@ -2353,6 +2372,28 @@ def _recreate_carry(a, run, name: str, codex, pred, measured: dict, say) -> None
                                          f"({name} is paused since it was made); the worker lets go at the end "
                                          f"of its unit. ")
                              + "Then run this again: it resumes at the carry") from None
+        new_records = recreate.rebuilt(pred, codex)
+        if new_records:
+            # NEW RECORDS (the check admitted them: the predecessor holds no
+            # vector): none of its parts, manifest or index is the new one's;
+            # the origin is shared, and the new collection builds its own
+            why = recreate.vectorless(root, a.name)
+            if why is not None:
+                raise CodexError(f"carry: {name}'s records are new ({', '.join(new_records)}), admitted because "
+                                 f"{a.name} held no vector, and it holds some now ({why}): nothing was carried")
+            origin = recreate.share_origin(root, a.name, name)
+            ack = recreate.carry_ack(root, a.name, name, codex)
+            run.record("carry", {
+                "from": {"name": a.name, "collection_id": pred.collection_id},
+                "parts": {"seeded": "none: the records are new"}, "origin": origin, "rebuilt": new_records,
+                "sample": {"verdict": "vacuous", "asked": int(a.sample), "checked": 0, "exact": 0, "near": 0,
+                           "worst": None, "why": f"{a.name} holds no vector: none is carried"},
+                "carried": None, "counts": {"from": recreate.counts(root, a.name), "to": recreate.counts(root, name)},
+                "ack": ack, "file": _held_text(root, a.name)})
+            run.at("carry", f"nothing carried: the records are new ({', '.join(new_records)}) and {a.name} holds "
+                            f"no vector; {name} reads {a.name}'s origin ({origin}) and builds its records "
+                            f"from it; licence ack {ack}")
+            return
         run.at("carry", f"from {a.name}: its parts, a sample of {a.sample} chunk(s) re-encoded by the new "
                         f"run, then its manifest, text index and vector table")
         # the pass over the parts (the snapshot's roots, the sample's cuts) on
@@ -2469,7 +2510,8 @@ def _recreate_swap(a, run, name: str, codex, say) -> int:
         held_name, held = None, None
     if held is not None and held_name == a.name and held.collection_id == was.get("collection_id"):
         plan = recreate.forget_plan(root, a.name)
-        forget = f"louise hold collection forget {a.name} --yes"
+        forget = f"louise hold collection forget {a.name} --yes" + (" --with-corpus" if plan.get("with_corpus")
+                                                                      else "")
         run.record("swap", {"done": False, "file": _held_text(root, a.name), "forget": forget,
                             "bytes": plan["bytes"], "freed": plan["freed"]})
         run.at("swap", f"{a.name} ({held.collection_id[:23]}…) is still held: {name} takes its name once "
@@ -2481,7 +2523,8 @@ def _recreate_swap(a, run, name: str, codex, say) -> int:
         for p in plan["would_remove"]:
             say(f"    {p}")
         for p in plan["kept"]:
-            say(f"    kept: {p} ({name} reads it)")
+            say(f"    kept: {p} " + ("(its corpus: deleted only with --with-corpus)"
+                                     if p in (plan.get("corpus_kept") or ()) else f"({name} reads it)"))
         from types import SimpleNamespace
 
         from app import copy_state
@@ -3203,10 +3246,12 @@ def cmd_collection_forget(a) -> int:
     if a.here or a.dry_run:
         if not a.dry_run:
             _take_write_lock(a.root, name, "hold collection forget", exit_code=2)
-        out = forget_mod.forget(a.root, name, kinds=kinds, dry_run=a.dry_run)
+        out = forget_mod.forget(a.root, name, kinds=kinds, dry_run=a.dry_run,
+                                with_corpus=bool(getattr(a, "with_corpus", False)))
     else:
         try:
-            out = deposit.via_worker("forget", name, kinds=list(kinds))
+            out = deposit.via_worker("forget", name, kinds=list(kinds),
+                                     with_corpus=bool(getattr(a, "with_corpus", False)))
         except deposit.DepositError as e:
             raise CodexError(str(e)) from e
     _print(out)
@@ -9001,6 +9046,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="required when stdin is not a terminal (07 §7.7)")
     p.add_argument("--dry-run", action="store_true", dest="dry_run",
                    help="name what would go; remove nothing")
+    p.add_argument("--with-corpus", action="store_true", dest="with_corpus",
+                   help="delete its corpus too (its origin folder): without it the corpus is kept and "
+                        "named with its size (operator, 2026-12-02)")
     p.add_argument("--here", action="store_true",
                    help="in this process, for a node whose worker is not running; "
                         "otherwise queued for the worker, the one writer")

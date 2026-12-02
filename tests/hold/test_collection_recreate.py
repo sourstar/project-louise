@@ -664,3 +664,68 @@ def test_the_proof_still_sees_any_other_difference_in_index(held, tmp_path):
     (dst / "segments" / "a.bin").write_bytes(b"y" * 64)
     assert recreate.tree_digest(src, exclude=[d.split("/", 1)[1] for d in dropped]) != \
         recreate.tree_digest(dst, exclude=[d.split("/", 1)[1] for d in dropped])
+
+
+# ---- new records where the predecessor holds no vector (the operator, 2026-12-02, "A") ----
+
+def test_new_records_are_refused_while_the_predecessor_holds_vectors(held, steps, tmp_path, capsys):
+    root, _old, _n = held
+    assert _new(root, _new_recipe(tmp_path, parser={"id": "gutenberg", "version": 99})) == 2
+    err = capsys.readouterr().err
+    assert "records are not old's" in err and "only where old holds no vector" in err
+    assert steps["order"] == [] and not (root / "old.next").exists()
+
+
+def test_new_records_where_the_predecessor_holds_no_vector_carry_nothing_and_keep_the_corpus(
+        held, steps, tmp_path, monkeypatch, capsys):
+    """The Met: 8,811 records at record_line 2, not one vector, re-created at
+    line 3. Nothing of its records is carried; the new collection reads the
+    same origin, so the corpus is never fetched again — and the predecessor's
+    forget keeps it, the new collection's origin linking it."""
+    root, _old, _n = held
+    origins = tmp_path / "origins"
+    (origins / "old").mkdir(parents=True)
+    (origins / "old" / "MetObjects.csv").write_text("id\n1\n", encoding="utf-8")
+    monkeypatch.setenv("ORIGINS_ROOT", str(origins))
+    import shutil
+    if (root / "old" / "origin").exists() and not (root / "old" / "origin").is_symlink():
+        shutil.rmtree(root / "old" / "origin")
+    (root / "old" / "origin").symlink_to(origins / "old", target_is_directory=True)
+    _drop_vectors(root, "old")
+    recipe_path = _new_recipe(tmp_path, parser={"id": "gutenberg", "version": 99})
+
+    before = recreate.tree_digest(tmp_path)
+    assert _new(root, recipe_path, "--dry-run") == 0
+    assert recreate.tree_digest(tmp_path) == before, "the dry run writes nothing"
+    said = capsys.readouterr().out
+    assert "to carry    nothing: the records are new (parser) and old holds no vector" in said
+
+    assert _new(root, recipe_path) == SWAP_WAITS
+    assert "sample" not in steps["order"] and "carry" not in steps["order"], "nothing carried, none re-encoded"
+    kept = json.loads(wf.progress_path("old").read_text())["steps"]
+    assert kept["check"]["result"]["rebuilt"] == ["parser"]
+    carried = kept["carry"]["result"]
+    assert carried["rebuilt"] == ["parser"] and carried["parts"] == {"seeded": "none: the records are new"}
+    assert not carried["counts"]["to"]["documents"], "the new collection builds its own records"
+    assert os.readlink(root / "old.next" / "origin") == str(origins / "old"), "the same corpus, read where it lies"
+
+    plan = forget_mod.forget(root, "old", dry_run=True)
+    assert str(origins / "old") not in plan["would_remove"], "the corpus another collection reads is kept"
+    forget_mod.forget(root, "old")
+    assert (origins / "old" / "MetObjects.csv").is_file(), "the forget kept the corpus"
+    assert _new(root, recipe_path) == 0, "the swap takes the name"
+    assert os.readlink(root / "old" / "origin") == str(origins / "old")
+
+
+def test_a_predecessor_that_gains_a_vector_after_the_check_is_refused_at_the_carry(
+        held, steps, tmp_path, monkeypatch):
+    root, _old, _n = held
+    _drop_vectors(root, "old")
+    real = recreate.vectorless
+
+    def after_the_check(root_, name):
+        return "1 document marked embedded" if name == "old" else real(root_, name)
+    monkeypatch.setattr(recreate, "vectorless", after_the_check)
+    assert _new(root, _new_recipe(tmp_path, parser={"id": "gutenberg", "version": 99})) == 2
+    done = (json.loads(wf.progress_path("old").read_text())["steps"].get("carry") or {}).get("result")
+    assert not done, "nothing was carried"

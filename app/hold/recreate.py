@@ -13,6 +13,16 @@ a backend whose files were lost (09 §9.3 keeps a Codex's engine for its
 life), and the operator chose "B: re-create normattiva with a Codex naming
 the archived current engine, and carry its vectors over unchanged".
 
+NEW RECORDS where the predecessor holds no vector (the operator, 2026-12-02,
+"A": the Met at record_line 3, 8,811 records at line 2, not one vector): the
+recipe may change what decides a record byte (`rebuilt`) only when the
+predecessor is PROVEN vector-free (`vectorless`), since nothing is then
+carried. The carry step shares the origin and copies nothing else, so the
+re-created collection discovers, parses and builds its own records from the
+same corpus, never fetched again. The swap is the same, and the forget keeps
+the corpus, which the new collection's origin now links (hold/forget.py
+`shared_folders`).
+
 What this module gives the workflow's two steps of its own:
 
   carry  `seed_parts` (the predecessor's parts, COPIED and checked against
@@ -198,18 +208,23 @@ def differences(pred: Codex, new: Codex) -> dict[str, list[str]]:
     return {"space": space, "records": record_differences(pred, new), "changed": changed}
 
 
-def refusal(pred_name: str, pred: Codex, new: Codex) -> str | None:
-    """Why the recipe cannot re-create `pred_name`, or None."""
+def refusal(pred_name: str, pred: Codex, new: Codex, *, vectorless: bool = False) -> str | None:
+    """Why the recipe cannot re-create `pred_name`, or None. `vectorless`:
+    the predecessor is PROVEN to hold no vector (no row, no document marked
+    embedded: carry.py `unembedded_why_not`) — then its records may differ
+    (`rebuilt`): nothing of them is carried, and the re-created collection
+    builds its own from the origin it shares (the operator, 2026-12-02, "A":
+    the Met at record_line 3, 8,811 records at line 2 and not one vector)."""
     d = differences(pred, new)
     if d["space"]:
         return (f"the recipe's space is not {pred_name}'s: it differs in {', '.join(d['space'])}. A "
                 f"re-creation keeps the space (02 §2.4) — its vectors are carried, and in another "
                 f"space they would be another function's. A new space is case A, under another name")
-    if d["records"]:
+    if d["records"] and not vectorless:
         return (f"the recipe's records are not {pred_name}'s: they differ in {', '.join(d['records'])} "
-                f"(02 §2.7). Case F carries the same records' parts, chunks and vectors; a "
-                f"re-creation that moves records is not built in the workflow yet (`dev carry "
-                f"--rebuilt` is its hand route, A1c)")
+                f"(02 §2.7). Case F carries the same records' parts, chunks and vectors; new records "
+                f"are admitted only where {pred_name} holds no vector, none being carried (`dev carry "
+                f"--rebuilt` is the hand route for one that holds them, A1c)")
     if not d["changed"]:
         return (f"the recipe makes {pred_name} itself ({pred.collection_id[:23]}…): nothing differs "
                 f"but what its engine's run computes, so there is nothing to re-create")
@@ -217,6 +232,20 @@ def refusal(pred_name: str, pred: Codex, new: Codex) -> str | None:
 
 
 # ---- carry ------------------------------------------------------------------
+
+def rebuilt(pred: Codex, new: Codex) -> list[str]:
+    """The fields that make `new`'s records other than `pred`'s: `[]` where
+    the re-creation carries them, else the ones it rebuilds from the origin."""
+    return differences(pred, new)["records"]
+
+
+def vectorless(root: Path, name: str) -> str | None:
+    """Why `name` holds vectors, or None where it is proven to hold none (no
+    row in its table, no document marked embedded; read-only)."""
+    from .carry import _paths, unembedded_why_not
+    sp = _paths(Path(root), name)
+    return unembedded_why_not(sp["lance"], sp["manifest"])
+
 
 def seed_parts(root: Path, pred_name: str, name: str, *, now: str,
                log: Callable[[str], None]) -> dict[str, Any]:
@@ -771,8 +800,13 @@ def forget_plan(root: Path, name: str) -> dict[str, Any]:
     carry hard-linked (before 2026-11-27; never since: app/file_copy.py)
     stays on disk — and never what its forget hands over to the collection
     that reads it: its origin directory (`forget.handed_inodes`)."""
-    from .forget import forget, handed_inodes
-    plan = forget(Path(root), name, dry_run=True)
+    from .forget import CorpusInside, forget, handed_inodes
+    # a corpus inside the predecessor, nobody else reading it, goes only with
+    # --with-corpus (2026-12-02): the plan says so, for the operator's yes
+    try:
+        plan, with_corpus = forget(Path(root), name, dry_run=True), False
+    except CorpusInside:
+        plan, with_corpus = forget(Path(root), name, dry_run=True, with_corpus=True), True
     handed = handed_inodes(Path(root), name)
     seen: dict[tuple[int, int], list[int]] = {}
     for p in plan.get("would_remove") or ():
@@ -796,6 +830,7 @@ def forget_plan(root: Path, name: str) -> dict[str, Any]:
     total = sum(v[0] for v in seen.values())
     freed = sum(v[0] for v in seen.values() if v[2] >= v[1])
     return {"would_remove": list(plan.get("would_remove") or ()), "kept": list(plan.get("kept") or ()),
+            "corpus_kept": [c["path"] for c in plan.get("corpus_kept") or ()], "with_corpus": with_corpus,
             "files": len(seen), "bytes": total, "freed": freed}
 
 
