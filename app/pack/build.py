@@ -925,6 +925,53 @@ def _refuse_too_many_figures(record: dict) -> None:
                          f"{figures_mod.MAX_PER_RECORD:,} per record; not packed")
 
 
+def _unreadable(uid: str, wanted: dict, e: Exception) -> ValueError:
+    return ValueError(
+        f"{uid}: the record names {len(wanted)} plate(s) and they "
+        f"could not be read ({type(e).__name__}: {e}). A record line "
+        f"may not name a plate its container cannot carry (09 §9.5); "
+        f"fix the plugin, do not pack.")
+
+
+def _spool_in_threads(plugin, by_record: dict, spool, readers: int) -> None:
+    """THE PLATES READ IN THREADS, ONE PLATE A READ (München, 2026-12-02:
+    met.next's plates read one at a time, ~20 MB/s from an HDD pool that
+    serves several streams): a plugin whose plates are separate files says
+    how many to read at once (`PLATE_READERS`); a bounded window of single
+    plates is in flight — `readers` plates in memory at most, never a whole
+    record's — and the spool takes them on this thread in the records' order.
+    A plugin reading a container (gutenberg's epub: one open a book) or
+    streaming its plates (`iter_figures`) stays on the serial path."""
+    from collections import deque
+    tasks = iter([(uid, row, {h: href}) for uid, (row, wanted) in by_record.items() for h, href in wanted.items()])
+    wanted_of = {uid: wanted for uid, (_row, wanted) in by_record.items()}
+
+    def read(row, one) -> list:
+        return list(plugin_io.figure_items(plugin, row, one))
+    with ThreadPoolExecutor(max_workers=readers, thread_name_prefix="plate-read") as ex:
+        ahead: deque = deque()
+
+        def submit() -> bool:
+            t = next(tasks, None)
+            if t is None:
+                return False
+            ahead.append((t[0], ex.submit(read, t[1], t[2])))
+            return True
+        while len(ahead) < readers and submit():
+            pass
+        while ahead:
+            uid, fut = ahead.popleft()
+            try:
+                got = fut.result()
+            except Exception as e:
+                for _u, f in ahead:
+                    f.cancel()
+                raise _unreadable(uid, wanted_of[uid], e) from e
+            submit()
+            for figure_hash, plate in got:
+                spool.add(figure_hash, plate)
+
+
 def _write_figures(plugin, pack_dir: Path, slice_name: str, shard_n: int,
                    plates: dict, log) -> None:
     """The shard's figures container (09 §9.5), read back from the origin.
@@ -961,18 +1008,21 @@ def _write_figures(plugin, pack_dir: Path, slice_name: str, shard_n: int,
     # (an unnamed file beside the container it becomes: on the pack's own
     # disk, never a tmpfs, and nothing left behind whatever ends the pass)
     spool = figures_mod.FrameSpool(figures_mod.container_dir(pack_dir, slice_name))
-    for uid, (row, wanted) in by_record.items():
-        try:
-            for figure_hash, plate in plugin_io.figure_items(plugin, row, wanted):
-                spool.add(figure_hash, plate)
-        except Exception as e:
-            spool.close()
-            raise ValueError(
-                f"{uid}: the record names {len(wanted)} plate(s) and they "
-                f"could not be read ({type(e).__name__}: {e}). A record line "
-                f"may not name a plate its container cannot carry (09 §9.5); "
-                f"fix the plugin, do not pack."
-            ) from e
+
+    readers = int(getattr(plugin, "PLATE_READERS", 1) or 1)
+    try:
+        if readers > 1 and not hasattr(plugin, "iter_figures"):
+            _spool_in_threads(plugin, by_record, spool, readers)
+        else:
+            for uid, (row, wanted) in by_record.items():
+                try:
+                    for figure_hash, plate in plugin_io.figure_items(plugin, row, wanted):
+                        spool.add(figure_hash, plate)
+                except Exception as e:
+                    raise _unreadable(uid, wanted, e) from e
+    except Exception:
+        spool.close()
+        raise
     missing = sorted(h for h in plates if h not in spool)
     if missing:
         spool.close()
