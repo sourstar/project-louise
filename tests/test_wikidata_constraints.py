@@ -1,0 +1,106 @@
+"""A statement checked against its property's own constraints, read from our
+wikidata collection's records (tools/measure/wikidata_constraints.py;
+München, 2026-12-01, the operator's "A"): the Italian book's P570 → Milano,
+P106 → "80 years old", P1344 → a town, P577 on people — each dropped, never
+repaired; what cannot be checked is unchecked, never dropped."""
+from __future__ import annotations
+
+import pytest
+
+from tools.measure import wikidata_constraints as wc
+
+
+def _item(q):
+    return {"mainsnak": {"datavalue": {"value": {"id": q}}}, "rank": "normal"}
+
+
+def _claims(**by):
+    return {"claims": {pid: [_item(q) for q in qs] for pid, qs in by.items()}}
+
+
+def _type(kind, classes, rel=wc.REL_INSTANCE, exceptions=(), rank="normal"):
+    quals = {wc.CLASS: [{"datavalue": {"value": {"id": c}}} for c in classes],
+             wc.RELATION: [{"datavalue": {"value": {"id": rel}}}]}
+    if exceptions:
+        quals[wc.EXCEPTIONS] = [{"datavalue": {"value": {"id": e}}} for e in exceptions]
+    return {"mainsnak": {"datavalue": {"value": {"id": kind}}}, "qualifiers": quals, "rank": rank}
+
+
+def _prop(datatype, *constraints):
+    return {"datatype": datatype, "claims": {wc.CONSTRAINT: list(constraints)}}
+
+
+HUMAN, OCCUPATION, EVENT, WORK, GEO = "Q5", "Q12737077", "Q1656682", "Q386724", "Q2221906"
+ENTITIES = {
+    "P570": _prop("time", _type(wc.SUBJECT_TYPE, [HUMAN])),
+    "P106": _prop("wikibase-item", _type(wc.VALUE_TYPE, [OCCUPATION]), _type(wc.SUBJECT_TYPE, [HUMAN])),
+    "P1344": _prop("wikibase-item", _type(wc.VALUE_TYPE, [EVENT])),
+    "P577": _prop("time", _type(wc.SUBJECT_TYPE, [WORK], rel=wc.REL_EITHER)),
+    "P19": _prop("wikibase-item", _type(wc.VALUE_TYPE, [GEO]), _type(wc.SUBJECT_TYPE, [HUMAN], exceptions=["Q99"]),
+                 _type(wc.SUBJECT_TYPE, ["Q777"], rank="deprecated")),
+    "P1476": _prop("monolingualtext"),
+    "P1082": _prop("quantity"),
+    "Q1": _claims(P31=[HUMAN]),                       # a person
+    "Q490": _claims(P31=["Q515"]),                    # Milano, a city
+    "Q515": _claims(P279=["Q486972"]),                # city ⊂ human settlement
+    "Q486972": _claims(P279=[GEO]),                   # human settlement ⊂ geographic location
+    GEO: _claims(),
+    HUMAN: _claims(),
+    "Q99": _claims(P31=["Q4167836"]),                 # an exception to P19's subject type
+    "Q4167836": _claims(),
+}
+
+
+@pytest.fixture
+def check():
+    return wc.Checker(lambda eid: ENTITIES.get(eid)).check
+
+
+@pytest.mark.parametrize("pid, subject, obj, value, kind", [
+    ("P570", "Q1", "Q490", None, "datatype"),            # date of death → Milano
+    ("P106", "Q1", None, "80 years old", "datatype"),    # occupation → a literal
+    ("P1344", "Q1", "Q490", None, "value type"),         # participant in → a town
+    ("P577", "Q1", None, "1850", "subject type"),        # publication date on a person
+    ("P570", "Q1", None, "the morning", "datatype"),     # a date that is none
+    ("P1082", "Q490", None, "many", "datatype"),         # a quantity with no number
+    ("P1476", "Q1", "Q490", None, "datatype"),           # a title given as an item
+])
+def test_the_italian_books_wrong_statements_are_dropped_with_their_reason(check, pid, subject, obj, value, kind):
+    v = check(pid, subject=subject, obj=obj, has_object=obj is not None, value=value)
+    assert v.ok is False and v.word == "dropped"
+    assert wc.kind_of_reason(v.why[0]) == kind, v.why
+
+
+def test_a_right_statement_passes_through_the_class_chain(check):
+    v = check("P19", subject="Q1", obj="Q490", has_object=True)
+    assert v.ok is True, v.why                                  # Milano: city ⊂ settlement ⊂ location
+    assert check("P570", subject="Q1", obj=None, has_object=False, value="1809").ok is True
+    assert check("P570", subject="Q1", obj=None, has_object=False, value="XII secolo").ok is True
+
+
+def test_what_cannot_be_checked_is_unchecked_never_dropped(check):
+    assert check("P19", subject="Q1", obj=None, has_object=True).word == "unchecked", "value not linked"
+    assert check("P19", subject=None, obj="Q490", has_object=True).word == "unchecked", "subject not linked"
+    assert check("P9999", subject="Q1", obj="Q490", has_object=True).why == ["P9999's record is not held"]
+    assert check(None, subject="Q1", obj="Q490", has_object=True).why == ["the property is not known"]
+
+
+def test_an_exception_passes_and_a_deprecated_constraint_is_none(check):
+    assert check("P19", subject="Q99", obj="Q490", has_object=True).ok is True
+
+
+def test_a_walk_cut_short_or_through_a_class_not_held_is_unchecked():
+    entities = dict(ENTITIES, Q486972=None)                     # a class this node does not hold
+    v = wc.Checker(lambda eid: entities.get(eid)).check("P19", subject="Q1", obj="Q490", has_object=True)
+    assert v.word == "unchecked"
+    v = wc.Checker(lambda eid: ENTITIES.get(eid), max_classes=1).check("P19", subject="Q1", obj="Q490",
+                                                                       has_object=True)
+    assert v.word == "unchecked"
+
+
+def test_each_entity_is_read_once():
+    reads = []
+    c = wc.Checker(lambda eid: reads.append(eid) or ENTITIES.get(eid))
+    for _ in range(3):
+        c.check("P19", subject="Q1", obj="Q490", has_object=True)
+    assert len(reads) == len(set(reads))

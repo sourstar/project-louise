@@ -119,6 +119,7 @@ class TransferManager:
         # its cool-downs are its own.
         self._cool: dict[str, tuple[float, str]] = {}
         self._last_start: dict[str, float] = {}
+        self._refusal_streak: dict[str, int] = {}  # refusals in a row per endpoint (engine._refused)
         #: per endpoint key, the AIMD controller of its request rate, where
         #: the spec declares one (app/acquire/aimd.py)
         self._aimd: dict = {}
@@ -277,6 +278,18 @@ class TransferManager:
             held = self._cool.get(key)
             if held is None or held[0] < end:
                 self._cool[key] = (end, reason)
+
+    def refusal_backoff(self, key: str, base_s: float, cap_s: float) -> float:
+        """One more refusal in a row on `key`: its cool-down, base * 2^(k-1), capped."""
+        with self._lock:
+            k = self._refusal_streak.get(key, 0) + 1
+            self._refusal_streak[key] = k
+        return min(float(cap_s), float(base_s) * 2.0 ** (k - 1))
+
+    def refusal_cleared(self, key: str) -> None:
+        """A unit landed on `key`: the next refusal starts the backoff again."""
+        with self._lock:
+            self._refusal_streak.pop(key, None)
 
     @contextmanager
     def urgent(self, keys, rank: int = 0):

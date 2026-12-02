@@ -899,17 +899,72 @@ def build(collection, *, index_type: str | None = None, partitions: int | None =
     tbl = _table(collection)
     if tbl is None:
         return {"built": False, "reason": "no vector table"}
-    out = build_table(tbl, index_type=index_type, partitions=partitions, log=log)
+    from . import lance_child
+    try:
+        out = build_table(tbl, index_type=index_type, partitions=partitions, log=log)
+    except lance_child.ChildLost as e:
+        # THE OOM RULE (CLAUDE.md): a build killed for memory is not tried
+        # again by itself — `ensure` reads this mark and stands down; the
+        # operator's `hold index build`, run once the cause is known, clears it
+        _mark_killed(collection, tbl.count_rows(), str(e))
+        raise
     forget(collection)
+    killed_mark(collection).unlink(missing_ok=True)
     return out
+
+
+#: beside a table whose index build was killed (`killed_mark`)
+KILLED_MARK = ".vector-index-build-killed.json"
+
+
+def killed_mark(collection) -> Path:
+    """The mark a killed build leaves in the collection's LanceDB directory."""
+    return Path(collection.lance_dir) / KILLED_MARK
+
+
+_killed_said: set[str] = set()       # lance dirs whose killed build was said, in this process
+
+
+def _killed_stands_down(collection, con=None, log=None) -> bool:
+    """A build of this table was killed (`killed_mark`): the worker builds
+    nothing for it until the operator's `hold index build`, run once the
+    cause is known, clears the mark — said once a process, as an error."""
+    mark = killed_mark(collection)
+    if not mark.is_file():
+        return False
+    key = str(collection.lance_dir)
+    if key not in _killed_said:
+        _killed_said.add(key)
+        msg = (f"vector index build NOT tried again: the last was killed ({mark.read_text(encoding='utf-8')[:300]}); "
+               f"`louise hold index build {collection.name} --vector` once the cause is known clears {mark}")
+        if con is not None:
+            db.log_event(con, "error", "index", msg)
+        elif log:
+            log(msg)
+    return True
+
+
+def _peak_said(out: dict) -> str:
+    peak = out.get("peak_rss_bytes")
+    return f", peak memory {peak / 2**30:.2f} GiB in its own process" if peak else ""
+
+
+def _mark_killed(collection, rows: int, why: str) -> None:
+    import json
+    mark = killed_mark(collection)
+    mark.parent.mkdir(parents=True, exist_ok=True)
+    mark.write_text(json.dumps({"when": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "rows": rows,
+                                "why": why}), encoding="utf-8")
 
 
 def build_table(tbl, *, index_type: str | None = None, partitions: int | None = None,
                 log=None) -> dict:
     """`build` on a table by handle: the same index, by the same rule, on a
     table that is not (yet) the collection's — `vector_rewrite` builds the
-    rewritten copy's before it swaps it in, so searches never scan."""
-    from lancedb.index import IvfFlat, IvfPq
+    rewritten copy's before it swaps it in, so searches never scan. Built in
+    a single-use child (`lance_child.create_index`): its peak memory is the
+    build's own, and a memory kill takes the child, never the caller."""
+    from . import lance_child
     rows = tbl.count_rows()
     if rows == 0:
         return {"built": False, "reason": "empty table"}
@@ -917,23 +972,23 @@ def build_table(tbl, *, index_type: str | None = None, partitions: int | None = 
     k = int(partitions or partitions_for(rows))
     dim = int(tbl.schema.field(VECTOR_COLUMN).type.list_size)
     sample = sample_rate_for(k, dim)
-    t0 = time.monotonic()
     if kind == "ivf_flat":
-        cfg = IvfFlat(distance_type="l2", num_partitions=k, sample_rate=sample)
+        options = {"distance_type": "l2", "num_partitions": k, "sample_rate": sample}
     else:
         kind = "ivf_pq"
         # 8 dims per sub-vector: 768 -> 96, 1024 -> 128, 4096 -> 512
         sub = max(1, dim // 8)
         while dim % sub:
             sub -= 1
-        cfg = IvfPq(distance_type="l2", num_partitions=k, num_sub_vectors=sub, sample_rate=sample)
-    tbl.create_index(VECTOR_COLUMN, config=cfg, replace=True)
-    dt = time.monotonic() - t0
+        options = {"distance_type": "l2", "num_partitions": k, "num_sub_vectors": sub, "sample_rate": sample}
+    got = lance_child.create_index(tbl, VECTOR_COLUMN, kind, options)
+    dt, peak = float(got.seconds), getattr(got, "peak_rss_bytes", None)
     out = {"built": True, "type": kind, "partitions": k, "rows": rows, "sample_rate": sample,
-           "seconds": round(dt, 1)}
+           "seconds": round(dt, 1), "peak_rss_bytes": peak}
     if log:
         log(f"vector index built: {kind}, {k} partitions over {rows} rows "
-            f"(k-means on {sample} a partition) in {dt:.0f}s")
+            f"(k-means on {sample} a partition) in {dt:.0f}s"
+            + (f", peak memory {peak / 2**30:.2f} GiB in its own process" if peak else ""))
     return out
 
 
@@ -1496,6 +1551,8 @@ def ensure(collection, con=None, *, log=None, may_continue=None) -> dict | None:
         if st["rows"] < config.VECTOR_INDEX_MIN_ROWS:
             # too small for an index; its fragments are still merged when idle
             return _idle_compact(collection, con, st, log)
+        if _killed_stands_down(collection, con, log):
+            return None
         if con is not None:
             db.log_event(con, "info", "index",
                          f"building the vector index over {st['rows']} rows "
@@ -1514,7 +1571,8 @@ def ensure(collection, con=None, *, log=None, may_continue=None) -> dict | None:
         if con is not None and out.get("built"):
             db.log_event(con, "info", "index",
                          f"vector index built ({out['type']}, {out['partitions']} partitions, "
-                         f"{out['rows']} rows, {out['seconds']}s) — semantic queries probe instead of scan")
+                         f"{out['rows']} rows, {out['seconds']}s{_peak_said(out)}) — semantic queries "
+                         f"probe instead of scan")
         return out
     # THE BASE TRAINED AGAIN ONCE THE TABLE OUTGREW IT (2026-12-01,
     # app/index_segments.py). A delta assigns its rows to the base's
@@ -1528,7 +1586,7 @@ def ensure(collection, con=None, *, log=None, may_continue=None) -> dict | None:
         wanted = partitions_for(int(st["rows"]))
         if seg is not None and (index_segments.retrain_due(seg["rows"], config.VECTOR_INDEX_RETRAIN_GROWTH)
                                 or index_segments.undersized(parts_of, wanted, int(st["rows"]))):
-            if not go():
+            if not go() or _killed_stands_down(collection, con, log):
                 return None
             if con is not None:
                 db.log_event(con, "info", "index",
@@ -1542,7 +1600,7 @@ def ensure(collection, con=None, *, log=None, may_continue=None) -> dict | None:
             if con is not None and out.get("built"):
                 db.log_event(con, "info", "index",
                              f"vector index retrained ({out['type']}, {out['partitions']} partitions, "
-                             f"{out['rows']} rows, {out['seconds']}s)")
+                             f"{out['rows']} rows, {out['seconds']}s{_peak_said(out)})")
             return {**out, "retrained": True}
     # THE INDEX BEFORE THE FRAGMENTS. An unindexed row is scanned by every
     # query; a small fragment only makes reads and writes dearer. Run as one

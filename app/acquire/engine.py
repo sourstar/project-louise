@@ -14,6 +14,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import zipfile
 import sqlite3
 import threading
@@ -978,18 +979,33 @@ def refusal_status(spec: AcquisitionSpec, error: BaseException | str) -> int | N
 
 
 def _refused(endpoint, f: RemoteFile, spec: AcquisitionSpec, manager, endpoint_key: str,
-             status: int, error: BaseException) -> _FileResult:
+             status: int, error: BaseException, collection=None) -> _FileResult:
     """A unit the origin refused: DEFERRED (deferral is not failure), the
     endpoint cooled down for every worker sharing it — the spec's
     `refusal_cool_s`, or the Retry-After where the origin gave one — so no
     further unit starts on it this pass (`pool._acquire_slot` defers them,
     nothing written)."""
     asked = getattr(error, "retry_after_s", None)
-    cool = max(float(asked or 0.0), float(getattr(spec.etiquette, "refusal_cool_s", 0.0) or 0.0))
     # ONE DECREASE PER EPISODE (NewReno, RFC 6582; Architecture, #1086): the
     # refusals of the requests already in flight when the first came are the
     # same episode — only a refusal on an endpoint NOT already cooling halves
     episode_new = manager.cooled_for(endpoint_key) <= 0
+    base = getattr(spec.etiquette, "refusal_backoff_base_s", None)
+    backoff = getattr(manager, "refusal_backoff", None)
+    if base and backoff is not None:
+        # the operator's retry rule (spec.RateLimit.refusal_backoff_base_s): a
+        # refusal of the same episode does not double it again
+        own = (backoff(endpoint_key, float(base), float(spec.etiquette.refusal_backoff_cap_s))
+               if episode_new else 0.0)
+        cool = max(float(asked or 0.0), own)
+        if episode_new:
+            # every log line names its collection (CLAUDE.md)
+            name = getattr(collection, "name", None) or spec.source_id
+            print(f"[{name} warn:acquire] the origin refused us ({status}) on {endpoint_key}: "
+                  f"next try in {cool:.0f} s",
+                  file=sys.stderr, flush=True)
+    else:
+        cool = max(float(asked or 0.0), float(getattr(spec.etiquette, "refusal_cool_s", 0.0) or 0.0))
     manager.cool_down(endpoint_key, cool, f"the origin answered {status}")
     # AIMD's multiplicative decrease (app/acquire/aimd.py): the rate halved
     rate_of = getattr(manager, "rate_of", None)
@@ -1021,9 +1037,12 @@ def _unit_fetch(endpoint, f: RemoteFile, collection, spec: AcquisitionSpec,
         status = refusal_status(spec, e)
         if status is None:
             raise
-        return _refused(endpoint, f, spec, manager, endpoint_key, status, e)
+        return _refused(endpoint, f, spec, manager, endpoint_key, status, e, collection)
     elapsed = time.monotonic() - started
     manager.record_throughput(endpoint_key, moved, elapsed)
+    cleared = getattr(manager, "refusal_cleared", None)
+    if cleared is not None:
+        cleared(endpoint_key)
     digest = checksum.digest_and_verify(dest, spec.checksums)
     return _FileResult(remote=f, endpoint_url=endpoint.url, status="fetched",
                         size=dest.stat().st_size, digest=digest, moved=moved, seconds=elapsed)

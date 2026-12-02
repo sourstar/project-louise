@@ -54,6 +54,7 @@ pattern the rule cannot follow.
     # run them: COMMIT FIRST (the range is base...HEAD), and never an empty
     # list — pytest given no path runs the whole tree (2026-12-01, once)
     L=$(sed -e 's/#.*$//' tests-extra | sort -u); [ -n "$L" ] && python -m pytest -q $L
+    # a session's review where the full suite is due: --picks (the full suite is the deploy's gate)
     python -m tools.relevant_tests --files app/gpu.py app/templates/_fragments/gpu.html
     python -m tools.relevant_tests --base origin/main --explain tests/test_web_pages.py
 """
@@ -459,10 +460,13 @@ def report(sel: Selection) -> str:
     return "\n".join(lines)
 
 
-def listing(sel: Selection) -> str:
+def listing(sel: Selection, picks: bool = False) -> str:
     """TESTS_EXTRA's form: one path a line, the reason as a comment; the
-    whole tree where the full suite is due."""
-    if sel.full:
+    whole tree where the full suite is due — unless `picks`: a session's
+    review runs the files the rule picked, and the full suite stays the
+    deploy's gate on the real image (2026-12-01: a review of a change to
+    requirements.txt ran the whole tree in a session, twice)."""
+    if sel.full and not picks:
         return f"tests/   # the full suite: {sel.full}\n"
     return "".join(f"{t}   # {'; '.join(r)}\n" for t, r in sorted(sel.tests.items()))
 
@@ -474,6 +478,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--files", nargs="*", help="the changed files, instead of a git range")
     p.add_argument("--out", type=Path, help="write the list in TESTS_EXTRA's form")
     p.add_argument("--explain", metavar="TEST", help="why this test was or was not picked")
+    p.add_argument("--picks", action="store_true",
+                   help="write the picked files even where the full suite is due (a session's review: "
+                        "the full suite is the deploy's gate)")
     a = p.parse_args(argv)
     if a.files is None and not a.base:
         p.error("--base or --files")
@@ -486,8 +493,10 @@ def main(argv: list[str] | None = None) -> int:
     sel = select(changed, names=names)
     print(report(sel))
     if a.out:
-        a.out.write_text(listing(sel), encoding="utf-8")
-        print(f"written: {a.out} ({'the full suite' if sel.full else f'{len(sel.tests)} file(s)'})")
+        a.out.write_text(listing(sel, a.picks), encoding="utf-8")
+        whole = sel.full and not a.picks
+        print(f"written: {a.out} ({'the full suite' if whole else f'{len(sel.tests)} file(s)'})"
+              + ("; the full suite is due at the deploy" if sel.full and a.picks else ""))
     return 0
 
 

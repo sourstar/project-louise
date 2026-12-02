@@ -36,8 +36,12 @@ measured (published figures disagree).
   table asks for, each over Lance's 8,192 rows (gutenberg: 452 for 10.5M rows, folded into before deltas existed), the
   k-means sample held under 4 GiB. WIKIDATA REBUILT BY HAND (the operator's "A"; München, own container, 10 CPUs):
   94 min 28 s, peak memory 3.17 GB, ~980 GB read over its 141 GB of vectors, ~9 GB written; one segment of 4,096
-  partitions (0 to 126,564 rows); the 30/30 unfiltered query 0.110 s median (was 2.918 s), 26x. Gutenberg's retrain
-  (10.5M rows, 2560 dims) follows at the deploy, estimated 30-40 min at the same memory.
+  partitions (0 to 126,564 rows); the 30/30 unfiltered query 0.110 s median (was 2.918 s), 26x. GUTENBERG RETRAINED
+  by the worker at the deploy (066d3a1, 19:35-20:19Z): 10,489,255 rows, 4,096 partitions, 2,628.7 s, one segment; the
+  30/30 query 0.127 s median (was 0.414 s), 3.3x. The worker's cgroup peaked at 19.8 GB of its 24 GiB cap (max 0,
+  oom 0), the file cache the build read and the build's own memory not to be told apart; so a build now runs in a
+  single-use child that says its own peak, and a build killed for memory leaves a mark the worker stands down on
+  (the OOM rule) until the operator's `hold index build` clears it.
 - **THE B70 WOULD NOT IDLE: OUR GPU PROBE HELD ITS GT AWAKE** (gpu-idle.md; the operator: "I suspect that it stays
   high making it consume 93W"). With no model loaded: 2800 MHz, gt-c0, 92 W, about 110 s of RC6 in 10 h. xe holds GT
   forcewake for as long as a PMU engine event is open, and the probe's busy sampler kept them open for ever. Fixed in

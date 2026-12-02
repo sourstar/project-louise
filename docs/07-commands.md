@@ -610,6 +610,13 @@ louise dev                                                             operator 
                                                                        one over each index, on the parse pool; read-only, writes nothing (added 2026-11-17)
   unindexable <collection> <uid> [--yes]                               a document the plugin now refuses: out of every index, its error written at once; writes
   mark-embedded <collection>                                           documents whose every chunk has a vector here and whose row says embed_done = 0, marked; writes
+  embed-first <collection> (--native-range LO:HI | --ids FILE)         these documents embedded before the rest (operator, 2026-12-02: wikidata's property records):
+                                                                       each held and not yet embedded one queued in the worker's embed queue, which every embed
+                                                                       selection reads before its rowid order — the worker embeds them under its own gates; one
+                                                                       embedded or declined (-1) is counted and left. --native-range: numeric native ids, read
+                                                                       as primary-key ranges (one per digit count), so give it tight (wikidata's properties:
+                                                                       1000000000:1000099999); --ids: uids or native ids, one a line. Writes the queue only, in
+                                                                       short windows; nothing to stop (app/embed_first.py)
   cache-evict [--idle-hours H] [--dry-run]                             the packs built from the source downloads idle H hours (default 24), removed and built again
                                                                        upon need — what the worker does once an hour (operator, 2026-11-14: "only upon need");
                                                                        never one being built, nor one a reader asked for; writes

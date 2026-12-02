@@ -27,6 +27,16 @@ target's own `{uid, chunk_id, text_hash}`:
    outside the list is "none");
 5. each statement's property checked against wikidata-refs (it exists, and
    is a property).
+THE OPERATOR'S DECISIONS OF 2026-12-02, on top: the previous chunk's items
+come with a passage read right after it (PRONOUNS, `context_of`; `--runs-of`
+keeps a capped book's chunks in consecutive runs, `--no-context` is the
+baseline); an action is an EVENT item with its class and Wikidata's event
+properties, and we write the reverse links (`_event_links`) and "renounced
+an office" as the office held, ended by abdication (`_renounced`); a literal
+given where the property takes an item is searched and linked as an item,
+or made one in the passage (`_values_as_text`). Each is counted in
+`compare`.
+
 The model is the language's of the decided table (Qwen3.6-35B-A3B, or
 Qwen3.8-27B for fr la de hu ca sv da), at temperature 0 and seed 0.
 
@@ -56,6 +66,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from itertools import zip_longest
 from pathlib import Path
 from typing import Any
 
@@ -98,9 +109,184 @@ EXTRACT = (
     'a string>" in place of "object"]}\n'
     "Only named things the passage mentions, only facts it states, no knowledge from outside it. "
     "Empty lists when there are none.")
+#: COMPOUND NAMES (the operator, 2026-12-01: "the whole point is to find new
+#: entities and relationships"): the whole an item, each part an item, the
+#: statements joining them; the whole's kind the one item the passage may
+#: imply without naming it ("implied": true, kept only as such a kind)
+COMPOUND = (
+    "\nA compound name — a place, a building or a body named after other things, e.g. "
+    "\"Cappuccini di porta Vercellina\" or \"Contrada de' Due Muri\" — is an item, and so is each named thing "
+    "it is made of (\"Cappuccini\", \"porta Vercellina\"), with the statements that join them: what the whole is, "
+    "whom it belongs to, where it is. What the whole is (a monastery, a district) may be an item the passage "
+    "implies without naming it: give that item \"implied\": true, and use it only as what a named whole is.")
+#: DATES (the operator, 2026-12-02, "ok"): a statement's time as the passage
+#: itself states it, as qualifiers — P585 point in time, P580 start, P582 end
+WHEN = (
+    "\nA statement may carry \"when\": {\"point\": \"<date>\"} or {\"start\": \"<date>\", \"end\": \"<date>\"} — "
+    "only a date the passage itself gives for that fact (\"in questo stesso anno 1523\" -> 1523), never one "
+    "from outside it.")
+QUALIFIER_OF = {"point": "P585", "start": "P580", "end": "P582"}
+#: LEAKED IDS (the operator, 2026-12-02, "I agree"): a statement that uses an
+#: item id the passage's items never define gets ONE retry for all of them
+RESOLVE = (
+    "Some statements use item ids that the passage's items do not define. For each such id, name the item "
+    "from the passage — its name exactly as written there — or say it cannot be named from the passage. "
+    'Answer with one JSON object: {"e36": {"label": "<name as written>", "type": "person|place|organization|'
+    'work|event|concept|other", "description": "<a few words>"}, "e8": "unnamed"}.')
+_ID = re.compile(r"\be\d+\b")
+#: LISTS AND AGREEMENTS (the operator, 2026-12-02, "Add it to the next run":
+#: the Treaty of Aachen passage kept Piacenza and lost Parma, Guastalla and
+#: the treaty itself): each member of a list an item with the statement, a
+#: named treaty or agreement an item with its parties and what it settled
+LISTS = (
+    "\nEach member of a list is an item, and the statement is made for each one: \"i ducati di Parma, "
+    "Piacenza e Guastalla\" is three items, each with the statement. A named treaty or agreement (the Treaty of "
+    "Aachen, a peace, an alliance) is an item, with the statements the passage makes about it: who signed it, "
+    "what it ceded or settled, and when.")
+#: PRONOUNS (the operator, 2026-12-02, "2. I agree"): the items the previous
+#: chunk named come with the passage, so a pronoun or a relative clause at its
+#: start can take its subject from them; A checks the result as usual
+PRONOUNS = (
+    "\nThe passage may come with the items named just before it (ids p1, p2, …). A pronoun or a relative clause "
+    "(\"il quale\", \"egli\", \"costui\", \"he\", \"which\") takes its subject from the passage or from that "
+    "list: use the listed item's id, never a new item for it.")
+#: THE EVENT FORM (the operator, 2026-12-02, "6. Build the event form now"):
+#: an action the passage states is an event item, Wikidata's own shape for it
+#: — its class (P31), participants, winner, place, date and war; the reverse
+#: links on its place and its participants are written by us (`_event_links`)
+EVENTS = (
+    "\nAn action the passage states — a capture or seizure, a siege, a defeat or a victory, a signing, a "
+    "renunciation or abdication, a sack, an occupation, an execution — is an EVENT: an item with \"type\": \"event\" "
+    "and \"kind\": \"siege|battle|capture|treaty|abdication|sack|occupation|execution|other\". Its label is its name "
+    "as written where the passage names it (\"la battaglia di Pavia\"), else the words that state it, exactly as "
+    "written (\"prese Fonterabia\"). Its statements have the event as subject: its participants (P710), the winner "
+    "where stated (P1346), its place (P276), its date (P585, or start P580 and end P582) and the war it was part of "
+    "where stated (P361).")
+#: DISPUTED CLAIMS (the operator, 2026-12-02, "Italian only", on München's
+#: proposal): a statement the passage disputes, corrects or calls a legend is
+#: written as the claim it is, with who or what disputes it (P1310 "statement
+#: disputed by") and its nature (P5102: disputed, legend, …) as qualifiers —
+#: never a free phrase about the facts. Chunk 27: Verri's two facts on the
+#: arti lombarde, "per prove emerse posteriormente" unfounded
+DISPUTED = (
+    "\nA statement the passage disputes, corrects or calls a legend (a fact a source reported and the passage "
+    "says is unfounded) is still written as the claim, with \"disputed\": {\"by\": \"<id of the item that "
+    "disputes it: the author, a later proof, another source>\", \"nature\": \"disputed|legend|false|doubtful\"}"
+    " — never as a relation about the facts.")
+EXTRACT += COMPOUND + WHEN + LISTS + PRONOUNS + EVENTS + DISPUTED
 LINK = (
     "For each item, choose the Wikidata entity it is, among ITS candidates only, from the passage's context. "
     'Answer with one JSON object mapping each item id to a QID from its list, or "none": {"e1": "Q42", "e2": "none"}.')
+#: B (operator, 2026-12-01, "A+B"): each relation in the model's own words,
+#: a property never written from memory — it is chosen from a candidate list
+#: as an item is (`PICK`)
+EXTRACT_B = (
+    "You read one passage of a book and write down, in Wikidata's form, the facts the passage itself states.\n"
+    "Answer with one JSON object and nothing else:\n"
+    '{"items": [{"id": "e1", "label": "<the name exactly as written in the passage>", '
+    '"type": "person|place|organization|work|event|concept|other", "description": "<a few words>"}],\n'
+    ' "statements": [{"subject": "e1", "relation": "<the relation in a short English phrase, e.g. \'died in\', '
+    '\'was born on\', \'was the author of\'>", "object": "e2"} or with "value": "<a literal: a date, a number, '
+    'a string>" in place of "object"]}\n'
+    "Only named things the passage mentions, only facts it states, no knowledge from outside it. "
+    "Empty lists when there are none." + COMPOUND + WHEN + LISTS + PRONOUNS + EVENTS + DISPUTED)
+PICK = (
+    "For each statement, choose the Wikidata property that states its relation, among ITS candidates or the "
+    "core properties only, from the statement and the passage; a property must take the statement's object "
+    '("takes"). Answer with one JSON object mapping each statement id to a property id from those lists, or '
+    '"none": {"s1": "P20", "s2": "none"}.')
+#: LINK AND PICK IN ONE CALL (the operator, 2026-12-02, "8. Measure it",
+#: behind `--merged`): the passage read once for both choices
+MERGED = (
+    "Two choices on one passage. ITEMS: for each item, choose the Wikidata entity it is, among ITS candidates "
+    "only, from the passage's context. STATEMENTS: for each statement, choose the Wikidata property that states "
+    "its relation, among ITS candidates or the core properties only; a property must take the statement's object "
+    '("takes"). Answer with one JSON object mapping each item id to a QID from its list or "none", and each '
+    'statement id to a property id from those lists or "none": {"e1": "Q42", "e2": "none", "s1": "P20", "s2": "none"}.')
+#: the merged call's items and statements, as JSON characters, at most (one
+#: call a chunk where they fit; a group the server refuses is halved)
+MERGED_CHARS = 24_000
+#: datatypes a statement read from a book never takes: an identifier in an
+#: outside database, a file, a link, a shape (München, 2026-12-02: "was duke
+#: of" filled with DUC ID, INDUCKS character ID…; "was minister of" with
+#: regjeringen.no ministry ID…) — left out of B's candidates
+EXCLUDED_DATATYPES = frozenset({"external-id", "commonsMedia", "url", "geo-shape", "tabular-data", "math",
+                                "musical-notation", "wikibase-lexeme", "wikibase-form", "wikibase-sense",
+                                "wikibase-property", "entity-schema"})
+#: THE CORE: the general properties Wikidata models roles and events with,
+#: which a relation phrase never names ("was duke of" -> P39 position held,
+#: "came to the service of" -> P108 employer, "defeated … at Bicocca" -> P607
+#: conflict): offered to every pick beside the ones found (München's sample of
+#: 30 "none" in the Italian book, 2026-12-02: most were never offered)
+CORE_PROPERTIES = ("P31", "P39", "P97", "P108", "P463", "P607", "P1344", "P710", "P793", "P276", "P131", "P17",
+                   "P19", "P20", "P569", "P570", "P26", "P22", "P25", "P40", "P3373", "P50", "P571", "P576",
+                   "P1891", "P361", "P527",
+                   # München, 2026-12-02: end cause, killed by, manner of death, residence
+                   "P1534", "P157", "P1196", "P551",
+                   # the event form (2026-12-02): winner, point in time, start and end time
+                   "P1346", "P585", "P580", "P582")
+#: the event form's classes: an event's kind -> the class its P31 links to,
+#: searched and linked as any item (never a QID written here)
+EVENT_KINDS = {"siege": "siege", "battle": "battle", "capture": "capture", "treaty": "treaty",
+               "abdication": "abdication", "sack": "sack", "occupation": "military occupation",
+               "execution": "execution"}
+#: the kinds whose participants take P607 "conflict"; the others P1344 "participant in"
+MILITARY = frozenset({"siege", "battle", "capture", "sack", "occupation"})
+#: the properties the forms write themselves, with their labels
+FORM_LABELS = {"P31": "instance of", "P793": "significant event", "P607": "conflict",
+               "P1344": "participant in", "P39": "position held"}
+#: a disputed claim's nature -> the class its P5102 links to, searched and linked as any item
+NATURES = {"disputed": "disputed", "legend": "legend", "false": "false statement", "doubtful": "doubt"}
+#: "renounced X" -> P39 X ended (P582) by abdication (P1534), X an office
+RENOUNCED = re.compile(r"\b(renounc|abdicat|rinunci|abdic)", re.I)
+#: the previous chunk's items shown with a passage, at most
+BEFORE_ITEMS = 12
+#: POTENTIAL-ERROR FLAGS (the operator, 2026-12-02, "5. I agree"): words in a
+#: statement's evidence sentence that make it less than a plain fact — an
+#: offer, a condition, a negation, hearsay, an attempt, a doubt, the
+#: conditional — by language; «gli offerse la libertà mediante il pagamento di
+#: ventimila ducati» is no "Morone paid ransom". A flag, never a removal.
+HEDGES: dict[str, dict[str, tuple[str, ...]]] = {
+    "it": {"offer": ("offerse", "offrì", "offrirono", "offerto", "propose", "proposero", "proposta"),
+           "condition": ("se", "qualora", "mediante", "purché", "a patto che", "a condizione che"),
+           "negation": ("non", "né", "mai", "nessuno"),
+           "hearsay": ("si disse", "dicesi", "si dice", "si narra", "pare", "sembra", "dicono", "corse voce"),
+           "attempt": ("voleva", "volle", "tentò", "tentarono", "cercò di", "cercarono di"),
+           "doubt": ("forse", "probabilmente", "verosimilmente")},
+    "en": {"offer": ("offered", "offers", "proposed", "proposes"),
+           "condition": ("if", "unless", "provided that", "on condition", "in exchange for"),
+           "negation": ("not", "never", "nor", "no"),
+           "hearsay": ("it is said", "is said to", "was said to", "reportedly", "rumoured", "rumored",
+                       "allegedly", "seems", "seemed", "appears", "appeared"),
+           "attempt": ("tried", "attempted", "sought to", "wanted to", "intended to"),
+           "doubt": ("perhaps", "probably", "possibly", "maybe"),
+           "conditional": ("would", "could", "might")}}
+#: the conditional mood by its ending, where a language marks it so (avrebbe, sarebbero)
+CONDITIONAL = {"it": re.compile(r"\b\w+(?:rebbe|rebbero)\b", re.I)}
+#: a property Wikidata says takes one value (single-value, single-best-value):
+#: only there is another value in our record a DISAGREEMENT, not an addition
+SINGLE_VALUE = frozenset({"Q19474404", "Q52060874"})
+#: DESCRIPTIVE, never dropped (the operator, 2026-12-02, "Option 1, they can
+#: be scrubbed later"): a statement whose phrase is only a verb of having or
+#: being, both ends unlinked, no date — «la mula … con li stafferi» -> "mula |
+#: had | stafferi" — is marked, kept with its evidence, counted apart from facts.
+#: The phrases are English (B's relations, A's labels), the passage's own
+#: words where the model kept them
+GENERIC = frozenset({"had", "has", "have", "having", "is", "was", "were", "are", "be", "been", "being",
+                     "had a", "has a", "was a", "is a", "were a",
+                     "ebbe", "aveva", "avevano", "ha", "hanno", "è", "era", "erano", "fu", "furono", "avere", "essere"})
+#: the second reading (5d) asks about the flagged statements of a chunk at once
+SECOND = (
+    "For each statement, say whether its sentence states it. Answer with one JSON object mapping each id to "
+    '"yes", "no" or "partly": {"f1": "yes", "f2": "partly"}.')
+#: the read-back cosine under which a statement is flagged: this share of the run's own
+READBACK_QUANTILE = 0.10
+#: flagged statements a second-reading call carries
+SECOND_BATCH = 16
+FLAGS_FILE = "flags.json"
+#: B: the properties a relation phrase is offered, of them named by it at most
+PROP_K = 10
+PROP_BY_NAME = 5
 
 _QID = re.compile(r"\bQ[1-9]\d*\b")
 _PID = re.compile(r"^P[1-9]\d*$")
@@ -113,12 +299,17 @@ def pick(uids: Iterable[str], n: int = BOOKS, seed: str = SEED) -> list[str]:
     return sorted(uids, key=lambda u: hashlib.sha256(f"{seed}{u}".encode()).hexdigest())[:n]
 
 
-def spread(n: int, cap: int | None) -> list[int]:
+def spread(n: int, cap: int | None, runs_of: int = 1) -> list[int]:
     """The chunk indices read of a book of `n`: all of them, or `cap` spread
     evenly from the first to the last (the 2026-12-01 morning pass: ~19 s a
-    chunk on the 35B made whole books a matter of days)."""
+    chunk on the 35B made whole books a matter of days). `runs_of` K: the
+    cap read as runs of K consecutive chunks, their starts spread — so a
+    chunk's previous one is read before it (PRONOUNS)."""
     if cap is None or cap >= n:
         return list(range(n))
+    if runs_of > 1:
+        k = min(runs_of, n)
+        return sorted({s + j for s in spread(n - k + 1, max(1, cap // k)) for j in range(k)})
     if cap <= 1:
         return [0]
     return sorted({round(i * (n - 1) / (cap - 1)) for i in range(cap)})
@@ -150,6 +341,19 @@ class ChunkResult:
     items: list[dict] = field(default_factory=list)
     statements: list[dict] = field(default_factory=list)
     dropped_items: int = 0
+    #: implied items the model gave, and of them dropped by the guard (no
+    #: placed whole points at them) — München, 2026-12-02: none kept, cause unread
+    implied_seen: int = 0
+    implied_dropped: int = 0
+    #: item ids statements used and the passage's items never defined: how
+    #: many, named on the retry, and left open (an unknown value)
+    leaked: dict = field(default_factory=lambda: {"ids": 0, "named": 0, "open": 0})
+    #: VALUES AS TEXT: literals given where the property takes an item, and of
+    #: them linked, made a new item placed in the passage, or not in the passage
+    values: dict = field(default_factory=lambda: {"literals": 0, "linked": 0, "new": 0, "not_placed": 0})
+    #: POTENTIAL ENTITIES (9c): the items whose label the passage does not
+    #: hold — dropped from the statements, kept here with their words
+    unplaced: list[dict] = field(default_factory=list)
     calls: list[dict] = field(default_factory=list)
     search_s: float = 0.0
     error: str | None = None
@@ -177,10 +381,31 @@ def place(label: str, text: str) -> tuple[int, int] | None:
 
 def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
               search: Callable[[str], list[dict]],
-              prop_ok: Callable[[str, str | None], tuple[str | None, str]]) -> ChunkResult:
-    """Steps 1–5 on one chunk."""
+              prop_ok: Callable[[str, str | None], tuple[str | None, str]],
+              find_props: Callable[[str], list[dict]] | None = None,
+              check=None, entity: Callable[[str], dict | None] | None = None,
+              book=None, before: list[dict] | None = None, lang: str | None = None,
+              readback: Callable[[list[str]], list[list[float]]] | None = None,
+              merged: bool = False) -> ChunkResult:
+    """Steps 1–5 on one chunk. `find_props` (B): each statement's relation
+    phrase searched among the properties, one call picks among them.
+    `check` (A, tools/measure/wikidata_constraints.py): each statement's
+    verdict against its property's constraints. `entity` and `book`
+    (tools/measure/periods.py): each item's candidates ordered by the
+    period it is spoken of in — the passage's date, else the book's.
+    `before` (PRONOUNS): the previous chunk's items, `context_of` of its
+    result — shown with the passage, their QIDs carried, never searched again.
+    `lang` and `readback` (POTENTIAL-ERROR FLAGS, `_flag`): the book's
+    language for the hedging words, and the collection's encoder for the
+    read-back cosine. `merged` (B only, "8. Measure it"): the link and the
+    pick in one call (`_merged_call`)."""
     r = ChunkResult()
-    first = ask([{"role": "system", "content": EXTRACT}, {"role": "user", "content": text}])
+    shown_before = {f"p{n}": it for n, it in enumerate(before or [], 1)}
+    lines = "\n".join(f"{pid}: {it['label']} ({it.get('type') or 'item'}"
+                      + (f", {it['qid']}" if it.get("qid") else "") + ")" for pid, it in shown_before.items())
+    first = ask([{"role": "system", "content": EXTRACT_B if find_props is not None else EXTRACT},
+                 {"role": "user", "content": (f"Items named just before this passage:\n{lines}\n\nPassage:\n{text}"
+                                              if lines else text)}])
     r.calls.append({"step": "extract", "s": first.seconds, "prompt": first.prompt_tokens,
                     "generated": first.completion_tokens})
     got = parse_json(first.text)
@@ -189,11 +414,52 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
         if not isinstance(it, dict) or not it.get("id") or not isinstance(it.get("label"), str):
             continue
         at = place(it["label"], text)
+        implied = it.get("implied") in (True, 1) or str(it.get("implied")).strip().lower() in ("true", "yes")
+        r.implied_seen += bool(implied)
+        if at is None and implied:
+            # the kind of a compound named in the passage (COMPOUND): unplaced,
+            # kept only if a placed item's statement points at it (below)
+            items[str(it["id"])] = {"id": str(it["id"]), "surface": it["label"].strip(), "start": None, "end": None,
+                                    "type": it.get("type"), "description": it.get("description"), "qid": None,
+                                    "implied": True}
+            continue
         if at is None:
             r.dropped_items += 1
+            r.unplaced.append({"label": it["label"], "type": it.get("type"), "description": it.get("description")})
             continue
         items[str(it["id"])] = {"id": str(it["id"]), "surface": text[at[0]:at[1]], "start": at[0], "end": at[1],
-                                "type": it.get("type"), "description": it.get("description"), "qid": None}
+                                "type": it.get("type"), "description": it.get("description"), "qid": None,
+                                **({"kind": str(it["kind"]).strip().lower()}
+                                   if str(it.get("type")) == "event" and it.get("kind") else {})}
+    # PRONOUNS: a previous-chunk item a statement uses, carried as it was
+    used = {str(x) for st in got.get("statements") or [] if isinstance(st, dict)
+            for x in (st.get("subject"), st.get("object")) if x is not None}
+    for pid, it in shown_before.items():
+        if pid in used and pid not in items:
+            items[pid] = {"id": pid, "surface": it["label"], "start": None, "end": None, "type": it.get("type"),
+                          "description": it.get("description"), "qid": it.get("qid"), "before": True}
+    unnamed = _resolve_leaks(text, got, items, ask=ask, r=r)
+    # THE EVENT FORM: each placed event an instance of its kind's class, an
+    # implied item linked as any other
+    for iid, it in list(items.items()):
+        cls = EVENT_KINDS.get(it.get("kind") or "")
+        if cls and it.get("start") is not None:
+            kid = _class_item(items, it["kind"], cls)
+            got.setdefault("statements", []).append(
+                {"subject": iid, "property": "P31", "property_label": FORM_LABELS["P31"],
+                 "relation": FORM_LABELS["P31"], "object": kid, "_form": "event"})
+    _keep_implied_as_objects(items, got.get("statements") or [], r)
+    # DISPUTED CLAIMS: the nature's class, an implied item linked as any other
+    for st in got.get("statements") or []:
+        d = st.get("disputed") if isinstance(st, dict) else None
+        if isinstance(d, dict):
+            word = str(d.get("nature") or "disputed").strip().lower()
+            label = NATURES.get(word, NATURES["disputed"])
+            kid = _class_item(items, f"nature_{label.replace(' ', '_')}", label, "the nature of a statement")
+            st["_disputed"] = {"by": str(d.get("by")) if d.get("by") is not None else None, "nature": kid}
+    if any(RENOUNCED.search(str(st.get("relation") or st.get("property_label") or ""))
+           for st in got.get("statements") or [] if isinstance(st, dict)):
+        _class_item(items, "abdication", EVENT_KINDS["abdication"])     # the end cause "renounced" may take
     t0 = time.monotonic()
     cands: dict[str, list[dict]] = {}
     from app import retrieval
@@ -201,44 +467,641 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
     def one(iid: str) -> tuple[str, list[dict], str | None]:
         it = items[iid]
         try:
-            return iid, search(f"{it['surface']} — {it.get('description') or ''}".strip(" —"))[:K], None
+            return iid, search(it["surface"], it.get("description") or None)[:K_HYBRID], None
         except retrieval.CandidatesUnavailable:
             raise                         # no candidate search here at all: the run stops, saying why
         except Exception as e:   # noqa: BLE001 — said in the book's result
             return iid, [], f"search: {type(e).__name__}: {e}"[:300]
     with concurrent.futures.ThreadPoolExecutor(max_workers=SEARCH_THREADS) as pool:
-        for iid, found, err in pool.map(one, list(items)):
+        for iid, found, err in pool.map(one, [i for i in items if not items[i].get("before")]):
             cands[iid] = found
             r.error = r.error or err
     r.search_s = time.monotonic() - t0
     listed = {iid: c for iid, c in cands.items() if c}
-    if listed:
-        shown = {iid: {"label": items[iid]["surface"], "description": items[iid].get("description"),
-                       "candidates": [{"qid": c["qid"], "label": c.get("label"), "description": c.get("description")}
-                                      for c in c_list]}
-                 for iid, c_list in listed.items()}
-        chosen = link(text, shown, ask=ask, calls=r.calls)
-        for iid, c_list in listed.items():
-            q = str(chosen.get(iid) or "")
-            if q in {c["qid"] for c in c_list}:
-                items[iid]["qid"] = q
+    stated = [st for st in got.get("statements") or [] if isinstance(st, dict)]
+    if entity is not None:
+        from tools.measure import periods
+        passage = periods.period_of([text], "the passage")
+        for iid in listed:
+            own = periods.period_of(
+                [str(v) for st in stated if iid in (str(st.get("subject")), str(st.get("object")))
+                 for v in [*(_when(st).values()), *([st.get("value")] if str(st.get("subject")) == iid else [])]
+                 if v], "the statement")
+            period = own or passage or book
+            listed[iid] = periods.by_period(listed[iid], period, entity)
+            if period is not None:
+                items[iid]["period"] = {"years": period.said(), "source": period.source}
+    # a statement ABOUT an implied item is knowledge from outside the passage
+    raw = [st for st in got.get("statements") or []
+           if isinstance(st, dict) and str(st.get("subject")) in items
+           and not items[str(st.get("subject"))].get("implied")]
+    for st in raw:
+        if str(st.get("object")) in unnamed:
+            st["_open"] = str(st["object"])
+            st["object"] = st["value"] = None
+    shown = {iid: {"label": items[iid]["surface"], "description": items[iid].get("description"),
+                   **({"period": f"{items[iid]['period']['years']} ({items[iid]['period']['source']})"}
+                      if items[iid].get("period") else {}),
+                   "candidates": [{"qid": c["qid"], "label": c.get("label"), "description": c.get("description"),
+                                   **({"dates": c["dates"]} if c.get("dates") else {})}
+                                  for c in c_list]}
+             for iid, c_list in listed.items()}
+    pre = _prepare_b(raw, items, find_props=find_props, r=r) if merged and find_props is not None else None
+    if pre is not None and (shown or pre.shown):
+        chosen = _merged_call(text, shown, pre.shown, pre.tail, ask=ask, calls=r.calls)
+    else:
+        chosen = link(text, shown, ask=ask, calls=r.calls) if shown else {}
+    for iid, c_list in listed.items():
+        q = str(chosen.get(iid) or "")
+        if q in {c["qid"] for c in c_list}:
+            items[iid]["qid"] = q
     r.items = list(items.values())
-    for st in got.get("statements") or []:
-        if not isinstance(st, dict) or str(st.get("subject")) not in items:
-            continue
-        pid = str(st.get("property") or "")
-        obj = str(st.get("object")) if st.get("object") is not None else None
-        resolved, how = prop_ok(pid, st.get("property_label"))
-        r.statements.append({
-            "subject": str(st["subject"]), "property": pid, "property_label": st.get("property_label"),
-            "property_resolved": resolved, "property_known_by": how,
-            "property_known": how == "id and label",
-            **({"object": obj} if obj in items else {"value": st.get("value") if obj is None else obj})})
+    if pre is not None:
+        r.statements = _apply_b(pre, chosen, items)
+    elif find_props is not None:
+        r.statements = _statements_b(text, raw, items, ask=ask, find_props=find_props, r=r)
+    else:
+        for st in raw:
+            pid = str(st.get("property") or "")
+            obj = str(st.get("object")) if st.get("object") is not None else None
+            resolved, how = (pid, "event form") if st.get("_form") else prop_ok(pid, st.get("property_label"))
+            r.statements.append({
+                "subject": str(st["subject"]), "property": pid, "property_label": st.get("property_label"),
+                "property_resolved": resolved, "property_known_by": how,
+                "property_known": how in ("id and label", "event form"),
+                **({"form": st["_form"]} if st.get("_form") else {}),
+                **({"object": obj} if obj in items else {"value": st.get("value") if obj is None else obj})})
+    for st, src in zip(r.statements, raw):
+        q = {QUALIFIER_OF[k]: v for k, v in _when(src).items()}
+        if q:
+            st["qualifiers"] = q
+        if src.get("_disputed"):
+            d = src["_disputed"]
+            st["disputed"] = True
+            st["qualifier_items"] = {**({"P1310": d["by"]} if d["by"] in items else {}), "P5102": d["nature"]}
+        if src.get("_open"):
+            # KEPT OPEN: Wikidata's "unknown value" (a somevalue snak), with
+            # the sentence that states it — a later pass may fill it
+            st.pop("value", None)
+            st.update(object=None, somevalue=True,
+                      open={"referent": src["_open"], "why": "referent not named in the passage",
+                            "evidence": _sentence(text, items[st["subject"]].get("start") or 0),
+                            **({"value_given": src["value_given"]} if src.get("value_given") else {})})
+    r.statements += _event_links(r.statements, items)
+    if check is not None:
+        _renounced(r.statements, items, check)
+    if entity is not None:
+        _values_as_text(text, r.statements, items, ask=ask, search=search, entity=entity, r=r)
+    # an implied class no statement or qualifier came to use is not kept
+    wanted = {st.get("object") for st in r.statements} | {
+        v for st in r.statements for v in (st.get("qualifier_items") or {}).values()}
+    for iid in [i for i, it in items.items() if it.get("implied") and i.startswith("k_") and i not in wanted]:
+        del items[iid]
+    r.items = list(items.values())
+    _flag(text, r, items, lang=lang, entity=entity, readback=readback)
+    if check is not None:
+        for st in r.statements:
+            if st.get("new_relationship"):
+                st["constraints"] = {"verdict": "relationship", "why": ["no Wikidata property: kept as a new relationship"]}
+                continue
+            _check_qualifiers(st)
+            st["constraints"] = verdict_of(st, items, check)
     return r
 
 
+def _resolve_leaks(text: str, got: dict, items: dict[str, dict], *, ask, r: ChunkResult) -> set[str]:
+    """LEAKED IDS: the ids the statements use — subject, object, or inside
+    the relation's own words ("succeeded e1 in command") — that the
+    extraction's items never define. One retry names them from the passage;
+    a name placed in the passage is an item, linked as any other. What
+    stays unnamed is returned: its statements are kept OPEN."""
+    defined = {str(it.get("id")) for it in got.get("items") or [] if isinstance(it, dict) and it.get("id")}
+    leaked: list[str] = []
+    using: list[dict] = []
+    for st in got.get("statements") or []:
+        if not isinstance(st, dict):
+            continue
+        rel = str(st.get("relation") or st.get("property_label") or "")
+        in_rel = _ID.findall(rel)
+        # an id inside a literal ("writing of e20", the Verri chunk 27) is one too
+        in_value = [x for x in _ID.findall(str(st.get("value") or "")) if x not in defined]
+        if in_rel:
+            if st.get("object") is None and st.get("value") is None:
+                st["object"] = in_rel[0]
+            key = "relation" if st.get("relation") is not None else "property_label"
+            st[key] = " ".join(_ID.sub(" ", rel).split())
+        by = (st.get("disputed") or {}).get("by") if isinstance(st.get("disputed"), dict) else None
+        refs = [str(x) for x in (st.get("subject"), st.get("object"), by, *in_rel, *in_value) if x is not None]
+        new = [x for x in refs if _ID.fullmatch(x) and x not in defined]
+        if new:
+            using.append(st)
+        for x in new:
+            if x not in leaked:
+                leaked.append(x)
+    r.leaked = {"ids": len(leaked), "named": 0, "open": 0}
+    if not leaked:
+        return set()
+    got2 = ask([{"role": "system", "content": RESOLVE},
+                {"role": "user", "content": f"Passage:\n{text}\n\nItems defined:\n"
+                                            + json.dumps({i: it["surface"] for i, it in items.items()}, ensure_ascii=False)
+                                            + f"\n\nIds not defined:\n{json.dumps(leaked)}\n\nStatements using them:\n"
+                                            + json.dumps(using, ensure_ascii=False)}])
+    r.calls.append({"step": "resolve", "s": got2.seconds, "prompt": got2.prompt_tokens,
+                    "generated": got2.completion_tokens})
+    answer = parse_json(got2.text)
+    unnamed: set[str] = set()
+    for iid in leaked:
+        a = answer.get(iid)
+        label = a.get("label") if isinstance(a, dict) else None
+        at = place(label, text) if isinstance(label, str) and label.strip() else None
+        if at is None:
+            unnamed.add(iid)
+            r.leaked["open"] += 1
+            continue
+        items[iid] = {"id": iid, "surface": text[at[0]:at[1]], "start": at[0], "end": at[1],
+                      "type": a.get("type"), "description": a.get("description"), "qid": None,
+                      "named_on_retry": True}
+        r.leaked["named"] += 1
+    # a literal holding an id: the name written in its place, or, unnamed,
+    # the literal's object kept OPEN (below), what was given beside it
+    for st in using:
+        v = st.get("value")
+        if not isinstance(v, str):
+            continue
+        ids = [x for x in _ID.findall(v) if x in leaked]
+        if any(x in unnamed for x in ids):
+            st["object"], st["value_given"] = next(x for x in ids if x in unnamed), v
+            st["value"] = None
+        elif ids:
+            st["value"] = _ID.sub(lambda m: items[m.group(0)]["surface"] if m.group(0) in items else m.group(0), v)
+    return unnamed
+
+
+def _sentence(text: str, at: int) -> list[int]:
+    """The offsets of the sentence of `text` around `at`."""
+    starts = [m.end() for m in re.finditer(r"[.;!?\n]\s*", text[:at])]
+    lo = starts[-1] if starts else 0
+    m = re.search(r"[.;!?\n]", text[at:])
+    hi = at + m.end() if m else len(text)
+    return [lo, hi]
+
+
+def _when(st: dict) -> dict[str, str]:
+    """A statement's "when" as the model gave it: point, start, end."""
+    w = st.get("when")
+    if isinstance(w, (str, int)):
+        w = {"point": w}
+    if not isinstance(w, dict):
+        return {}
+    return {k: str(w[k]).strip() for k in QUALIFIER_OF if w.get(k) not in (None, "")}
+
+
+def _check_qualifiers(st: dict) -> None:
+    """A on a statement's dates: a time qualifier that reads as no date is
+    DROPPED, counted beside the statement (`qualifiers_dropped`); the
+    statement itself stands or falls on its own check."""
+    from tools.measure import wikidata_constraints as wc
+    q = st.get("qualifiers") or {}
+    bad = {p: v for p, v in q.items() if not wc._DATE.search(v)}
+    if bad:
+        st["qualifiers"] = {p: v for p, v in q.items() if p not in bad}
+        st["qualifiers_dropped"] = [f"{p}: {v[:60]!r} reads as no date" for p, v in bad.items()]
+        if not st["qualifiers"]:
+            del st["qualifiers"]
+
+
+def _keep_implied_as_objects(items: dict[str, dict], statements: list, r: ChunkResult) -> None:
+    """An implied item stays only as the OBJECT of a statement whose subject
+    is placed in the passage (what a named whole is); any other is dropped
+    and counted, and so are the statements that would use it otherwise."""
+    used = {str(st.get("object")) for st in statements
+            if isinstance(st, dict) and str(st.get("object")) in items
+            and str(st.get("subject")) in items and not items[str(st.get("subject"))].get("implied")}
+    for iid in [i for i, it in items.items() if it.get("implied") and i not in used]:
+        del items[iid]
+        r.dropped_items += 1
+        r.implied_dropped += 1
+
+
+def context_of(r: ChunkResult) -> list[dict]:
+    """PRONOUNS: what a chunk passes to the next — its items placed in the
+    passage, the last BEFORE_ITEMS by position, each with its label, type,
+    description and QID (a carried item is not passed on again)."""
+    placed = sorted((it for it in r.items if it.get("start") is not None and not it.get("before")),
+                    key=lambda it: it["start"])
+    return [{"label": it["surface"], "type": it.get("type"), "description": it.get("description"),
+             "qid": it.get("qid")} for it in placed[-BEFORE_ITEMS:]]
+
+
+def _class_item(items: dict[str, dict], kind: str, label: str, description: str = "a kind of event") -> str:
+    """A form's class for `kind`: one implied item a chunk, searched and
+    linked as any other ("siege" -> the class siege, "legend" -> legend)."""
+    kid = f"k_{kind}"
+    items.setdefault(kid, {"id": kid, "surface": label, "start": None, "end": None, "type": "concept",
+                           "description": description, "qid": None, "implied": True, "event_class": True})
+    return kid
+
+
+def _form_statement(subject: str, pid: str, obj: str, form: str, source: int) -> dict:
+    return {"subject": subject, "relation": None, "property": pid, "property_label": FORM_LABELS[pid],
+            "property_resolved": pid, "property_known_by": "event form", "property_known": True,
+            "object": obj, "form": form, "from_statement": source}
+
+
+def _event_links(statements: list[dict], items: dict[str, dict]) -> list[dict]:
+    """THE EVENT FORM's reverse links, written by us from the event's own
+    statements: its place takes it as a significant event (P793), each
+    participant or winner as a conflict (P607, a military kind) or as an
+    event it took part in (P1344). Each says the statement it comes from."""
+    out: list[dict] = []
+    seen: set[tuple] = set()
+    for n, st in enumerate(statements):
+        ev, obj = items.get(st["subject"]) or {}, st.get("object")
+        if not ev.get("kind") or obj not in items or st.get("form"):
+            continue
+        pid = st.get("property_resolved")
+        rev = ("P793" if pid == "P276" else
+               ("P607" if ev["kind"] in MILITARY else "P1344") if pid in ("P710", "P1346") else None)
+        if rev and (obj, rev, ev["id"]) not in seen:
+            seen.add((obj, rev, ev["id"]))
+            out.append(_form_statement(obj, rev, ev["id"], "reverse", n))
+    return out
+
+
+def _renounced(statements: list[dict], items: dict[str, dict], check) -> None:
+    """"renounced X", X an office -> X held (P39), ended (P582: the date the
+    passage gives) by abdication (P1534). X is an office when its linked QID
+    passes P39's own value-type constraint in our wikidata records; any other
+    statement is left as it was."""
+    from tools.measure import wikidata_constraints as wc
+    for st in statements:
+        phrase = str(st.get("relation") or st.get("property_label") or "")
+        x = items.get(st.get("object")) or {}
+        if st.get("form") or not RENOUNCED.search(phrase) or not x.get("qid"):
+            continue
+        v = check("P39", subject=None, obj=x["qid"], has_object=True)
+        if not (v.ok is True or (v.ok is None and v.why
+                                 and all(wc.kind_of_reason(w) == "subject type" for w in v.why))):
+            continue
+        q = dict(st.get("qualifiers") or {})
+        end = q.pop("P585", None)
+        if end and "P582" not in q:
+            q["P582"] = end
+        for k in ("new_relationship", "at"):
+            st.pop(k, None)
+        st.update(property="P39", property_label=FORM_LABELS["P39"], property_resolved="P39",
+                  property_known_by="renounced form", property_known=True, form="renounced", relation_given=phrase,
+                  **({"qualifiers": q} if q else {}),
+                  **({"qualifier_items": {"P1534": "k_abdication"}} if "k_abdication" in items else {}))
+        if not q:
+            st.pop("qualifiers", None)
+
+
+def _values_as_text(text: str, statements: list[dict], items: dict[str, dict], *, ask, search, entity,
+                    r: ChunkResult) -> None:
+    """VALUES AS TEXT (the operator, 2026-12-02, "4. I agree"): a literal
+    given where the property takes an item ("position held -> 'viceroy of
+    Naples'") is searched as an item is — by name, dense bare, dense with the
+    property's label — and one call links it among its candidates, or none;
+    none -> a new item placed in the passage; not in the passage -> left a
+    literal (A drops it, as before)."""
+    from tools.measure import wikidata_constraints as wc
+    want: dict[str, list[dict]] = {}
+    for st in statements:
+        v = st.get("value")
+        if st.get("somevalue") or not isinstance(v, str) or not v.strip() or not st.get("property_resolved"):
+            continue
+        if str((entity(st["property_resolved"]) or {}).get("datatype") or "") in wc.ITEM_TYPES:
+            want.setdefault(v.strip(), []).append(st)
+    r.values = {"literals": sum(len(v) for v in want.values()), "linked": 0, "new": 0, "not_placed": 0}
+    # a literal that IS one of the passage's items takes that item
+    named = {it["surface"].casefold(): iid for iid, it in items.items()
+             if it.get("start") is not None and not it.get("before")}
+    for v in [v for v in want if v.casefold() in named]:
+        iid = named[v.casefold()]
+        for st in want.pop(v):
+            st["value_given"] = st.pop("value")
+            st["object"] = iid
+            r.values["linked" if items[iid].get("qid") else "new"] += 1
+    if not want:
+        return
+    literals = sorted(want)
+
+    def one(v: str) -> list[dict]:
+        try:
+            return search(v, want[v][0].get("property_label") or None)[:K_HYBRID]
+        except Exception:   # noqa: BLE001 — no candidate: the literal stays one, said by its count
+            return []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=SEARCH_THREADS) as pool:
+        cands = dict(zip(literals, pool.map(one, literals)))
+    shown = {f"v{n}": {"label": v, "description": f"the value of \"{want[v][0].get('property_label') or ''}\"",
+                       "candidates": [{"qid": c["qid"], "label": c.get("label"), "description": c.get("description")}
+                                      for c in cands[v]]}
+             for n, v in enumerate(literals, 1) if cands[v]}
+    chosen = link(text, shown, ask=ask, calls=r.calls, step="link values") if shown else {}
+    for n, v in enumerate(literals, 1):
+        vid = f"v{n}"
+        q = str(chosen.get(vid) or "")
+        qid = q if q in {c["qid"] for c in cands[v]} else None
+        at = place(v, text)
+        if qid is None and at is None:
+            r.values["not_placed"] += len(want[v])
+            continue
+        items[vid] = {"id": vid, "surface": text[at[0]:at[1]] if at else v, "start": at[0] if at else None,
+                      "end": at[1] if at else None, "type": None, "description": None, "qid": qid,
+                      "from_value": True}
+        for st in want[v]:
+            st["value_given"] = st.pop("value")
+            st["object"] = vid
+        r.values["linked" if qid else "new"] += len(want[v])
+
+
+def evidence(text: str, st: dict, items: dict[str, dict]) -> list[int] | None:
+    """A statement's EVIDENCE: the shortest stretch of whole sentences of the
+    chunk holding its subject and its object (or its literal value) where
+    they are placed; None where neither is (a carried item and an open value)."""
+    ats = [items[x]["start"] for x in (st.get("subject"), st.get("object"))
+           if x in items and items[x].get("start") is not None]
+    v = st.get("value") if isinstance(st.get("value"), str) else st.get("value_given")
+    at = place(v, text) if isinstance(v, str) and v.strip() else None
+    if at is not None:
+        ats.append(at[0])
+    if not ats:
+        return None
+    spans = [_sentence(text, a) for a in ats]
+    return [min(sp[0] for sp in spans), max(sp[1] for sp in spans)]
+
+
+def hedges(sentence: str, lang: str | None) -> list[str]:
+    """5a: the hedging words of `lang` in a sentence, "class: word" each."""
+    out = []
+    for cls, words in HEDGES.get(lang or "", {}).items():
+        for w in words:
+            if re.search(r"(?<!\w)" + r"\s+".join(map(re.escape, w.split())) + r"(?!\w)", sentence, re.I):
+                out.append(f"{cls}: {w}")
+    pattern = CONDITIONAL.get(lang or "")
+    out += [f"conditional: {m.group(0)}" for m in (pattern.finditer(sentence) if pattern else ())]
+    return out
+
+
+def disagreement(st: dict, items: dict[str, dict], entity) -> str | None:
+    """5b: our wikidata collection's record of the LINKED subject holds the
+    statement's property, Wikidata says the property takes one value, and
+    that value is another (an item, or a date whose years do not meet). A
+    flag, never a correction: the book's claim is kept as the book's."""
+    from tools.measure import periods, wikidata_constraints as wc
+    pid, subj = st.get("property_resolved"), items.get(st.get("subject")) or {}
+    if not pid or not subj.get("qid") or st.get("somevalue"):
+        return None
+    prop, rec = entity(pid), entity(subj["qid"])
+    if not prop or not rec:
+        return None
+    kinds = {wc._item(c.get("mainsnak")) for c in wc._best((prop.get("claims") or {}).get(wc.CONSTRAINT))}
+    if not kinds & SINGLE_VALUE:
+        return None
+    held = wc._best((rec.get("claims") or {}).get(pid))
+    if not held:
+        return None
+    if st.get("object") is not None:
+        theirs = [q for c in held if (q := wc._item(c.get("mainsnak")))]
+        ours = (items.get(st["object"]) or {}).get("qid")
+        if not theirs or ours in theirs:
+            return None
+        return f"{pid}: our record of {subj['qid']} says {', '.join(theirs[:3])}, the book {ours or 'an item Wikidata lacks'}"
+    ours_y = set(periods.years_in(str(st.get("value") or "")))
+    theirs_y = {y for c in held if (y := periods._year(((c.get("mainsnak") or {}).get("datavalue") or {}).get("value")))
+                is not None}
+    if not ours_y or not theirs_y or ours_y & theirs_y:
+        return None
+    return f"{pid}: our record of {subj['qid']} says {', '.join(map(str, sorted(theirs_y)[:3]))}, the book {st.get('value')}"
+
+
+def said(st: dict, items: dict[str, dict]) -> str:
+    """5c: a statement read back as a sentence: subject, property, object."""
+    name = lambda i: (items.get(i) or {}).get("surface") or i  # noqa: E731
+    obj = ("someone or something" if st.get("somevalue") else
+           name(st["object"]) if st.get("object") is not None else str(st.get("value") or ""))
+    return f"{name(st['subject'])} {st.get('property_label') or st.get('relation') or ''} {obj}.".replace("  ", " ")
+
+
+def _cos(a, b) -> float:
+    import numpy as np
+    a, b = np.asarray(a, dtype=np.float32), np.asarray(b, dtype=np.float32)
+    n = float(np.linalg.norm(a) * np.linalg.norm(b))
+    return float(a @ b) / n if n else 0.0
+
+
+def descriptive(st: dict, items: dict[str, dict]) -> bool:
+    """A generic phrase (GENERIC), both ends unlinked, no date."""
+    phrase = " ".join(str(st.get("relation") or st.get("property_label") or "").casefold().split())
+    ends = [items.get(st.get("subject")) or {}] + ([items.get(st["object"]) or {}] if st.get("object") else [])
+    return (phrase in GENERIC and not st.get("qualifiers") and not st.get("when")
+            and not any(e.get("qid") for e in ends))
+
+
+def _flag(text: str, r: ChunkResult, items: dict[str, dict], *, lang, entity, readback) -> None:
+    """POTENTIAL-ERROR FLAGS on every statement (the operator, 2026-12-02,
+    "5. I agree"), each with its evidence: 5a the hedging words in it, 5b a
+    disagreement with our wikidata records, 5c the read-back cosine (flagged
+    later, against the run's own distribution: `second_reading`)."""
+    pairs: list[tuple[dict, str, str]] = []
+    for st in r.statements:
+        ev = evidence(text, st, items)
+        flags: dict = {}
+        if ev is not None:
+            st["evidence"], st["evidence_text"] = ev, text[ev[0]:ev[1]]
+            h = hedges(st["evidence_text"], lang)
+            if h:
+                flags["hedge"] = h
+            pairs.append((st, said(st, items), st["evidence_text"]))
+        d = disagreement(st, items, entity) if entity is not None else None
+        if d:
+            flags["wikidata"] = d
+        st["flags"] = flags
+        if descriptive(st, items):
+            st["descriptive"] = True
+    if readback is None or not pairs:
+        return
+    texts = sorted({t for _, a, b in pairs for t in (a, b)})
+    try:
+        vec = dict(zip(texts, readback(texts)))
+    except Exception as e:   # noqa: BLE001 — no read-back for this chunk, said
+        r.error = r.error or f"readback: {type(e).__name__}: {e}"[:300]
+        return
+    for st, a, b in pairs:
+        st["flags"]["readback"] = round(_cos(vec[a], vec[b]), 4)
+
+
+@dataclass
+class _B:
+    """B's statements before the pick: each one's candidates and what the
+    pick is shown (`shown`, `tail`: the core properties)."""
+    out: list[dict]
+    shown: dict
+    tail: str
+    core_ids: set
+    labels: dict
+
+
+def _prepare_b(raw: list[dict], items: dict[str, dict], *, find_props, r: ChunkResult) -> _B:
+    """B, up to the pick: each relation phrase searched among the properties
+    (at once, as the items are), and what the pick is shown."""
+    out: list[dict] = []
+    for st in raw:
+        obj = str(st.get("object")) if st.get("object") is not None else None
+        form = ({"property": st["property"], "property_label": st.get("property_label"),
+                 "property_resolved": st["property"], "property_known_by": "event form", "property_known": True,
+                 "form": st["_form"]} if st.get("_form") else
+                {"property": None, "property_label": None, "property_resolved": None,
+                 "property_known_by": "none", "property_known": False})
+        out.append({"subject": str(st["subject"]), "relation": str(st.get("relation") or "").strip(),
+                    **form, "candidates": [],
+                    **({"object": None, "somevalue": True} if st.get("_open") else
+                       {"object": obj} if obj in items else {"value": st.get("value") if obj is None else obj})})
+    t0 = time.monotonic()
+    phrases = sorted({st["relation"] for st in out if st["relation"] and not st.get("form")})
+    with concurrent.futures.ThreadPoolExecutor(max_workers=SEARCH_THREADS) as pool:
+        found = dict(zip(phrases, pool.map(lambda q: find_props(q)[:PROP_K], phrases)))
+    r.calls.append({"step": "properties", "s": time.monotonic() - t0, "phrases": len(phrases)})
+    core = list(getattr(find_props, "core", lambda: [])())
+    core_ids = {c["pid"] for c in core}
+    shown = {}
+    for n, st in enumerate(out, 1):
+        if st.get("form"):
+            continue                        # written by the form, never picked
+        cands = [c for c in by_datatype(found.get(st["relation"]) or [], st) if c["pid"] not in core_ids]
+        st["candidates"] = [c["pid"] for c in cands]
+        if cands or (core and st["relation"]):
+            names = {i: items[i]["surface"] for i in items}
+            shown[f"s{n}"] = {"subject": names.get(st["subject"]), "relation": st["relation"],
+                              ("object" if "object" in st else "value"): (
+                                  "an unknown value (not named in the passage)" if st.get("somevalue")
+                                  else names.get(st.get("object"), st.get("value"))),
+                              "candidates": [{"pid": c["pid"], "label": c.get("label"),
+                                              "description": c.get("description"),
+                                              **({"takes": c["datatype"]} if c.get("datatype") else {})}
+                                             for c in cands]}
+    tail = ("Core properties, which any statement may take:\n" + json.dumps(
+        [{"pid": c["pid"], "label": c.get("label"), **({"takes": c["datatype"]} if c.get("datatype") else {})}
+         for c in core], ensure_ascii=False)) if core else ""
+    labels = {c["pid"]: c.get("label") for cs in [*found.values(), core] for c in cs}
+    return _B(out, shown, tail, core_ids, labels)
+
+
+def _apply_b(b: _B, chosen: dict, items: dict[str, dict]) -> list[dict]:
+    """B after the pick: a property from the statement's list or the core is
+    taken, any other answer is none; what no property states is kept as a
+    new relationship."""
+    for n, st in enumerate(b.out, 1):
+        pid = str(chosen.get(f"s{n}") or "")
+        if st.get("form"):
+            continue
+        if pid in st["candidates"] or pid in b.core_ids:
+            st.update(property=pid, property_label=b.labels.get(pid), property_resolved=pid,
+                      property_known_by="from the list" if pid in st["candidates"] else "from the core",
+                      property_known=True)
+    # KEEP EVENTS AS RELATIONSHIPS (the operator, 2026-12-02): a statement no
+    # Wikidata property states, after the core, is kept — subject, the
+    # model's own phrase, object or value, its dates, where it stands — as a
+    # new relationship, never dropped; a phrase that recurs across books can
+    # be grouped later
+    for st in b.out:
+        if st["property"] is None and st["relation"]:
+            st["new_relationship"] = True
+            st["at"] = {k: [items[i]["start"], items[i]["end"]] for k, i in
+                        (("subject", st["subject"]), ("object", st.get("object"))) if i in items
+                        and items[i].get("start") is not None}
+    return b.out
+
+
+def _statements_b(text: str, raw: list[dict], items: dict[str, dict], *, ask, find_props, r: ChunkResult) -> list[dict]:
+    """B: each relation phrase searched among the properties (at once, as the
+    items are), then one call per LINK_ITEMS statements picks a property
+    from each one's list, or none; an answer outside the list is none."""
+    b = _prepare_b(raw, items, find_props=find_props, r=r)
+    chosen = (link(text, b.shown, ask=ask, calls=r.calls, prompt=PICK, step="pick", heading="Statements",
+                   tail=b.tail) if b.shown else {})
+    return _apply_b(b, chosen, items)
+
+
+def _merged_call(text: str, shown_items: dict, shown_sts: dict, tail: str, *, ask, calls: list[dict]) -> dict:
+    """LINK AND PICK IN ONE CALL: the items and the statements of a chunk
+    asked together (MERGED), in as few calls as MERGED_CHARS allows — one
+    where they fit; a group the server refuses with 400 is halved and asked
+    again, as `link` does. Each call is counted as step "link+pick"."""
+    entries = [("item", k, v) for k, v in shown_items.items()] + [("st", k, v) for k, v in shown_sts.items()]
+    groups, size = [[]], 0
+    for e in entries:
+        n = len(json.dumps(e[2], ensure_ascii=False))
+        if groups[-1] and size + n > MERGED_CHARS:
+            groups.append([])
+            size = 0
+        groups[-1].append(e)
+        size += n
+    chosen: dict = {}
+    todo = [g for g in groups if g]
+    while todo:
+        group = todo.pop(0)
+        its = {k: v for kind, k, v in group if kind == "item"}
+        sts = {k: v for kind, k, v in group if kind == "st"}
+        content = (f"Passage:\n{text}"
+                   + (f"\n\nItems:\n{json.dumps(its, ensure_ascii=False)}" if its else "")
+                   + (f"\n\nStatements:\n{json.dumps(sts, ensure_ascii=False)}" if sts else "")
+                   + (f"\n\n{tail}" if sts and tail else ""))
+        try:
+            got = ask([{"role": "system", "content": MERGED}, {"role": "user", "content": content}])
+        except ChatRefused as e:
+            if e.status != 400 or len(group) == 1:
+                raise
+            half = len(group) // 2
+            todo[:0] = [group[:half], group[half:]]
+            calls.append({"step": "link+pick", "refused": len(group), "why": e.body[:300]})
+            continue
+        calls.append({"step": "link+pick", "s": got.seconds, "prompt": got.prompt_tokens,
+                      "generated": got.completion_tokens, "items": len(its), "statements": len(sts)})
+        chosen.update(parse_json(got.text))
+    return chosen
+
+
+def by_datatype(cands: list[dict], st: dict) -> list[dict]:
+    """A statement's candidates in the order its object fits them (München,
+    2026-12-01: "died on" with a date should bring P570 up, "died in" with
+    a place P20): an item for an item property; a date for `time`, then a
+    number for `quantity`, then any literal for the string-like ones. A
+    stable reorder: nothing is removed, and a candidate whose datatype is
+    not known keeps its place among the ones that do not fit."""
+    from tools.measure import wikidata_constraints as wc
+
+    def fit(c: dict) -> int:
+        dt = str(c.get("datatype") or "")
+        if not dt:
+            return 0
+        if "object" in st:
+            return 2 if dt in wc.ITEM_TYPES else 0
+        if dt in wc.ITEM_TYPES:
+            return 0
+        text = str(st.get("value") or "")
+        if dt == "time":
+            return 3 if wc._DATE.search(text) else 0
+        if dt == "quantity":
+            return 2 if wc._NUMBER.search(text) else 0
+        return 1
+    return sorted(cands, key=lambda c: -fit(c))
+
+
+def verdict_of(st: dict, items: dict[str, dict], check) -> dict:
+    """A: the statement's verdict against its property's constraints, with
+    its subject's and object's linked QIDs."""
+    obj = st.get("object")
+    v = check(st.get("property_resolved"), subject=(items.get(st["subject"]) or {}).get("qid"),
+              obj=(items.get(obj) or {}).get("qid") if obj is not None else None,
+              has_object=obj is not None or bool(st.get("somevalue")), value=st.get("value"))
+    return {"verdict": v.word, "why": v.why}
+
+
 def link(text: str, shown: dict[str, dict], *, ask: Callable[[list[dict]], "Call"],
-         calls: list[dict]) -> dict:
+         calls: list[dict], prompt: str = LINK, step: str = "link", heading: str = "Items",
+         tail: str = "") -> dict:
     """The link step, LINK_ITEMS items a call; a group the server refuses
     with 400 (a prompt over the model's context) is halved and asked again.
     A single item still refused is not a matter of size: it raises, the run
@@ -250,16 +1113,17 @@ def link(text: str, shown: dict[str, dict], *, ask: Callable[[list[dict]], "Call
         group = todo.pop(0)
         part = {iid: shown[iid] for iid in group}
         try:
-            got = ask([{"role": "system", "content": LINK},
-                       {"role": "user", "content": f"Passage:\n{text}\n\nItems:\n{json.dumps(part, ensure_ascii=False)}"}])
+            got = ask([{"role": "system", "content": prompt},
+                       {"role": "user", "content": f"Passage:\n{text}\n\n{heading}:\n{json.dumps(part, ensure_ascii=False)}"
+                                                   + (f"\n\n{tail}" if tail else "")}])
         except ChatRefused as e:
             if e.status != 400 or len(group) == 1:
                 raise
             half = len(group) // 2
             todo[:0] = [group[:half], group[half:]]
-            calls.append({"step": "link", "refused": len(group), "why": e.body[:300]})
+            calls.append({"step": step, "refused": len(group), "why": e.body[:300]})
             continue
-        calls.append({"step": "link", "s": got.seconds, "prompt": got.prompt_tokens,
+        calls.append({"step": step, "s": got.seconds, "prompt": got.prompt_tokens,
                       "generated": got.completion_tokens, "items": len(group)})
         chosen.update(parse_json(got.text))
     return chosen
@@ -268,7 +1132,7 @@ def link(text: str, shown: dict[str, dict], *, ask: Callable[[list[dict]], "Call
 # ---- the node -----------------------------------------------------------------
 
 def _chat(model: str) -> Callable[[list[dict]], Call]:
-    from app import config, httpc
+    from app import config, httpc, model_use
     url = f"{config.CHAT_URL.rstrip('/')}/v1/chat/completions"
 
     def ask(messages: list[dict]) -> Call:
@@ -279,6 +1143,10 @@ def _chat(model: str) -> Callable[[list[dict]], Call]:
             # the server's own words, kept (München, 2026-12-01: two 400s and no body in the log)
             raise ChatRefused(r.status_code, (r.text or "")[:2000])
         got = r.json()
+        # A REAL USE (app/model_use.py): the card's eviction reads it, and in
+        # embed mode a model unused for 30 min goes first (2026-12-02) — the
+        # pilot's 35B, used all night, read 34.5 h idle (München)
+        model_use.touch(config.CHAT_URL, model)
         usage = got.get("usage") or {}
         return Call(text=got["choices"][0]["message"].get("content") or "", seconds=time.monotonic() - t0,
                     prompt_tokens=int(usage.get("prompt_tokens") or 0),
@@ -337,35 +1205,75 @@ def probe(search: Callable[[str], list[dict]]) -> None:
         raise SystemExit(f"the candidate search found no wikidata item for {PROBE!r}: nothing would link")
 
 
-def _search() -> Callable[[str], list[dict]]:
-    """The wikidata collection's VECTOR LEG alone (RAGE's candidate search,
-    `retrieval.vector_candidates`): never Ask's whole search, whose rerank and
-    works' first-published facts (read from record parts, JSON-decoded on one
-    thread) held the 06:09Z run on one core while the card waited (München,
-    2026-12-01). One manifest connection per thread: SQLite's are thread-affine."""
+#: candidates an item is offered (hybrid: by name, then the two dense lists)
+K_HYBRID = 12
+#: of them, by name at most this many before the dense lists have their turn
+K_BY_NAME = 6
+
+
+def _candidate(h: dict, via: str) -> dict | None:
+    qid = qid_of(h)
+    if qid is None:
+        return None
+    text = str(h.get("text") or h.get("snippet") or "")
+    return {"qid": qid, "label": h.get("title") or text.split("\n", 1)[0][:120], "description": text[:200],
+            "via": via}
+
+
+def merge_candidates(by_name: list[dict], bare: list[dict], described: list[dict],
+                     cap: int = K_HYBRID, by_name_first: int = K_BY_NAME) -> list[dict]:
+    """HYBRID CANDIDATE GENERATION (the operator, 2026-12-01: "I agree, the
+    whole point is to find new entities and relationships"; the standard of
+    entity linking, an alias table beside dense retrieval — BLINK, ReFinED):
+    the records named by the surface first, at most `by_name_first`; then
+    the dense lists on the bare surface and on surface + description, in
+    turn; the rest named; one entry a QID, `cap` in all."""
+    picked: list[dict] = []
+    seen: set[str] = set()
+
+    def take(c: dict | None) -> None:
+        if c is not None and c["qid"] not in seen and len(picked) < cap:
+            seen.add(c["qid"])
+            picked.append(c)
+    for c in by_name[:by_name_first]:
+        take(c)
+    for pair in zip_longest(bare, described):
+        for c in pair:
+            take(c)
+    for c in by_name[by_name_first:]:
+        take(c)
+    return picked
+
+
+def _search() -> Callable[..., list[dict]]:
+    """The wikidata collection's candidates for an item (`merge_candidates`):
+    its BY NAME leg (fts.search_names: a record one of whose names or
+    aliases, in any language, IS a word sequence of the surface) and its
+    VECTOR LEG (RAGE's candidate search, `retrieval.vector_candidates`) on
+    the bare surface and on surface + description. München's diagnosis of
+    the Italian book (2026-12-01): "Francia — Guarantor of Prammatica
+    Sanzione" found pragmatic sanctions and no Q142, "Bergamo — City" the
+    province and no Q628 — the description's role, not the name, was
+    searched. Never Ask's whole search (the 06:09Z run on one core). One
+    manifest connection per thread: SQLite's are thread-affine."""
     from app import collections as collections_mod
-    from app import db, retrieval
+    from app import db, fts, retrieval
     coll = collections_mod.by_name("wikidata")
     if coll is None:
         raise SystemExit("no collection named wikidata on this node: nothing to link to")
     local = threading.local()
+    named = fts.names_capable(coll)
 
-    def search(q: str) -> list[dict]:
+    def search(surface: str, description: str | None = None) -> list[dict]:
         con = getattr(local, "con", None)
         if con is None:
             con = local.con = db.connect(coll)
-        out, seen = [], set()
-        for h in retrieval.vector_candidates(con, coll, q, K * 2):
-            qid = qid_of(h)
-            if qid is None or qid in seen:
-                continue
-            seen.add(qid)
-            text = str(h.get("text") or h.get("snippet") or "")
-            out.append({"qid": qid, "label": h.get("title") or text.split("\n", 1)[0][:120],
-                        "description": text[:200]})
-            if len(out) >= K:
-                break
-        return out
+        by_name = [_candidate(h, "name") for h in fts.search_names(coll, surface, K_HYBRID)] if named else []
+        bare = [_candidate(h, "dense") for h in retrieval.vector_candidates(con, coll, surface, K * 2)]
+        described = ([_candidate(h, "dense+description")
+                      for h in retrieval.vector_candidates(con, coll, f"{surface} — {description}", K * 2)]
+                     if description else [])
+        return merge_candidates([c for c in by_name if c], [c for c in bare if c], [c for c in described if c])
     return search
 
 
@@ -401,6 +1309,161 @@ def resolve_property(pid: str, label: str | None, by_id: dict[str, str],
     return None, "unknown"
 
 
+WIKIDATA = "wikidata"
+
+
+def _checker(root: Path, name: str = WIKIDATA):
+    """A (tools/measure/wikidata_constraints.py) over the wikidata
+    collection's own records: an entity is its record's `extra`, read by
+    uid through the current snapshot (app/ask/figures.py `record_of`)."""
+    from app.ask import figures
+    from app.hold import collection as col
+    from app.plugins.wikidata import ids
+    from app.share import seeder
+    from tools.measure import wikidata_constraints as wc
+    tree = col.shard_dir_of(root, name)
+    snap = seeder.current_snapshot(tree)
+    if snap is None:
+        raise SystemExit(f"{name}: no current snapshot under {tree}: no constraints to read")
+    order = figures._order(col.read(root, name))
+
+    def record(eid: str) -> dict | None:
+        got = figures.record_of(tree, snap, f"{name}:{ids.native_id_of(eid)}", order)
+        return (got[0].get("extra") or None) if got else None
+    return wc.Checker(record)
+
+
+def _en(entity: dict | None, key: str) -> str | None:
+    v = ((entity or {}).get(key) or {}).get("en")
+    return v.get("value") if isinstance(v, dict) else None
+
+
+def property_book_ids(con, source: str = WIKIDATA) -> list[int]:
+    """Every property record the manifest holds, as book ids (its native id:
+    1,000,000,000 + the property's number). One range of the documents'
+    primary key, `<source>:1000000000` up to `<source>:1000100000`; the
+    nine-digit item ids that sort between them are left out."""
+    from app.plugins.wikidata.ids import PROPERTY_BASE
+    lo, hi = f"{source}:{PROPERTY_BASE}", f"{source}:{PROPERTY_BASE + 100_000}"
+    out = []
+    for (native,) in con.execute("SELECT native_id FROM documents WHERE uid >= ? AND uid < ?", (lo, hi)):
+        n = str(native)
+        if n.isdigit() and len(n) == len(str(PROPERTY_BASE)) and int(n) >= PROPERTY_BASE:
+            out.append(int(n))
+    return sorted(out)
+
+
+class PropertyVectors:
+    """B: wikidata's PROPERTIES searched by a relation phrase — the
+    collection's own query encoder against its properties' own vectors,
+    read once (München, 2026-12-01: 12,981 rows over 11,226 properties,
+    book_id >= 1,000,000,000), an exact cosine, the best row of each
+    property ranking it. Its label and description are its record's."""
+
+    def __init__(self, collection, checker, vectors, book_ids, by_name=None):
+        import numpy as np
+        self._c, self._check = collection, checker
+        v = np.asarray(vectors, dtype=np.float32)
+        norms = np.linalg.norm(v, axis=1, keepdims=True)
+        self._v = v / np.where(norms > 0, norms, 1.0)
+        self._ids = np.asarray(book_ids, dtype=np.int64)
+        #: BY NAME among the properties (München, 2026-12-01: "died in" by dense
+        #: search found cause and manner of death and no P20; "died on" no P570):
+        #: phrase -> the properties one of whose labels or aliases IS a word
+        #: sequence of it — fts.search_names restricted to the properties' records
+        self._by_name = by_name
+
+    @classmethod
+    def load(cls, collection, checker):
+        import numpy as np
+        from app import embeddings, vector_parts
+        from app.plugins.wikidata.ids import PROPERTY_BASE
+        parts = vector_parts.views(collection) if vector_parts.is_split(collection) else [collection]
+        vecs, bids = [], []
+        for part in parts:
+            db = embeddings._conn(part)
+            if embeddings.TABLE not in db.table_names():
+                continue
+            t = db.open_table(embeddings.TABLE).to_lance().to_table(
+                columns=["book_id", "vector"], filter=f"book_id >= {int(PROPERTY_BASE)}")
+            bids += t.column("book_id").to_pylist()
+            vecs += [np.asarray(x, dtype=np.float32) for x in t.column("vector").to_pylist()]
+        if not vecs:
+            raise SystemExit(f"{collection.name}: no property vectors (book_id >= {PROPERTY_BASE}): B cannot search")
+        from app import db, fts
+        # BY NAME over EVERY property record the collection holds, embedded or
+        # not (München, 2026-12-01: P20 and P570 are held, in the names index,
+        # and not yet embedded — 2,832 of 15,002 property documents)
+        props = property_book_ids(db.connect(collection)) or sorted({int(b) for b in bids})
+
+        def by_name(phrase: str) -> list[int]:
+            if not fts.names_capable(collection):
+                return []
+            return [int(h["book_id"]) for h in fts.search_names(collection, phrase, 2 * PROP_K, book_ids=props)]
+        return cls(collection, checker, np.stack(vecs), bids, by_name=by_name)
+
+    def __call__(self, phrase: str) -> list[dict]:
+        import numpy as np
+        from app import collections as collections_mod, copy_state, embeddings, run_check
+        from app.plugins.wikidata import ids
+        why = copy_state.vector_leg_withheld(self._c)
+        if why is not None:
+            from app import retrieval
+            raise retrieval.CandidatesUnavailable(f"{self._c.name}: the vector leg is withheld: {why}")
+        recipe = collections_mod.recipe_for(self._c)
+        seen: set = set()
+        q = np.asarray(embeddings.embed_query(self._c, phrase, recipe=recipe, runs=seen), dtype=np.float32)
+        run_check.check_query(self._c, recipe, seen)
+        q /= (np.linalg.norm(q) or 1.0)
+        named = self._by_name(phrase) if self._by_name is not None else []
+        return self.rank(self._v @ q, named=named)
+
+    def _entry(self, bid: int, via: str, score: float | None = None) -> dict:
+        from app.plugins.wikidata import ids
+        pid = ids.entity_id_of(bid)
+        e = self._check.entity(pid)
+        return {"pid": pid, "label": _en(e, "labels"), "description": _en(e, "descriptions"),
+                "datatype": (e or {}).get("datatype"), "via": via,
+                **({"score": round(float(score), 4)} if score is not None else {})}
+
+    def rank(self, scores, named: list[int] | None = None) -> list[dict]:
+        """The properties NAMED by the phrase first (at most PROP_BY_NAME),
+        then the dense ranking, each property once at its best row, PROP_K
+        in all (the hybrid of `merge_candidates`, for properties); one whose
+        datatype a statement from a book never takes (EXCLUDED_DATATYPES) is
+        left out."""
+        import numpy as np
+        out, seen, named_n = [], set(), 0
+        for bid in named or []:
+            if named_n >= PROP_BY_NAME:
+                break
+            if bid in seen:
+                continue
+            seen.add(bid)
+            e = self._entry(bid, "name")
+            if e.get("datatype") not in EXCLUDED_DATATYPES:
+                out.append(e)
+                named_n += 1
+        for i in np.argsort(-scores, kind="stable"):
+            if len(out) >= PROP_K:
+                break
+            bid = int(self._ids[i])
+            if bid in seen:
+                continue
+            seen.add(bid)
+            e = self._entry(bid, "dense", scores[i])
+            if e.get("datatype") not in EXCLUDED_DATATYPES:
+                out.append(e)
+        return out
+
+    def core(self) -> list[dict]:
+        """CORE_PROPERTIES with their labels and datatypes, read once."""
+        if getattr(self, "_core", None) is None:
+            from app.plugins.wikidata.ids import PROPERTY_BASE
+            self._core = [self._entry(PROPERTY_BASE + int(p[1:]), "core") for p in CORE_PROPERTIES]
+        return self._core
+
+
 def _prop_ok() -> Callable[[str, str | None], tuple[str | None, str]]:
     from app import refs
     by_id, by_label = properties(refs.get_store().con)
@@ -408,6 +1471,27 @@ def _prop_ok() -> Callable[[str, str | None], tuple[str | None, str]]:
     def ok(pid: str, label: str | None) -> tuple[str | None, str]:
         return resolve_property(pid, label, by_id, by_label)
     return ok
+
+
+def _readback(name: str) -> Callable[[list[str]], list[list[float]]]:
+    """5c: texts embedded by the read collection's own encoder (its query
+    side, the same for a statement and its sentence), the answering run
+    checked as a search's is (03 §3.3)."""
+    from app import collections as collections_mod, embeddings, run_check
+    coll = collections_mod.by_name(name)
+    if coll is None:
+        raise SystemExit(f"no collection named {name} on this node")
+    recipe = collections_mod.recipe_for(coll)
+
+    def embed(texts: list[str]) -> list[list[float]]:
+        seen: set = set()
+        # embeddings' own query path, one text a call, SEARCH_THREADS at once
+        # (the client is private to embeddings: tests/test_invariant_guards.py)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=SEARCH_THREADS) as pool:
+            out = list(pool.map(lambda t: embeddings.embed_query(coll, t, recipe=recipe, runs=seen), texts))
+        run_check.check_query(coll, recipe, seen)
+        return out
+    return embed
 
 
 def state() -> dict:
@@ -448,7 +1532,13 @@ def books(root: Path, name: str) -> dict[str, list[dict]]:
 
 
 def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: int | None = None,
-        say=print) -> dict:
+        method: str = "a", only: Iterable[str] | None = None, runs_of: int = 1, context: bool = True,
+        merged: bool = False, cache: Path | None = None, use_cache: bool = True, say=print) -> dict:
+    """`method`: "a", the property written by the model and checked (A);
+    "b", the property picked from a candidate list, then checked (A+B).
+    `only`: these book uids alone, among the picked ones. `runs_of`: see
+    `spread`. `context` (PRONOUNS): a chunk read right after its previous
+    one gets that one's items; False for the measurement's baseline."""
     from app.embeddings import chunk_text_hash
     from app.hold import annotations
     from app.hold import collection as col
@@ -458,12 +1548,37 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
     say(f"node: {start}")
     codex = col.read(root, name)
     chosen = books(root, name)
+    if only:
+        keep = set(only)
+        chosen = {lang: [b for b in v if b["uid"] in keep] for lang, v in chosen.items()}
+        chosen = {lang: v for lang, v in chosen.items() if v}
+        if not chosen:
+            raise SystemExit(f"none of {sorted(keep)} is among the picked books")
     search, prop_ok = _search(), _prop_ok()
     probe(search)
+    from app import collections as collections_mod
+    checker = _checker(root)
+    find_props = (PropertyVectors.load(collections_mod.by_name(WIKIDATA), checker) if method == "b" else None)
+    if find_props is not None and not find_props("place of birth"):
+        raise SystemExit("the property search found nothing for 'place of birth': B cannot run")
+    # 9a: the searches through the cache, keyed on the wikidata collection's version and encoder
+    from tools.measure import pilot_cache, pilot_entities
+    sc = None
+    if use_cache:
+        wd = collections_mod.by_name(WIKIDATA)
+        sc = pilot_cache.SearchCache(pilot_cache.place(wd, out, cache), pilot_cache.version_of(wd) + json.dumps(
+            [K, K_HYBRID, K_BY_NAME, PROP_K, PROP_BY_NAME, sorted(EXCLUDED_DATATYPES), CORE_PROPERTIES]))
+        search = pilot_cache.items(sc, search)
+        find_props = pilot_cache.Properties(sc, find_props) if find_props is not None else None
+        say(f"search cache: {sc.path}")
+    readback = _readback(name)
     loads: list[dict] = []
     current = None
     for lang, b in round_robin(chosen, langs):
-        record = pack_records.read_fields(Path(b["part"]), b["uid"], ("uid", "native_id", "title", "sections", "lang"))
+        record = pack_records.read_fields(Path(b["part"]), b["uid"],
+                                          ("uid", "native_id", "title", "sections", "lang", "subjects", "extra"))
+        from tools.measure import periods
+        book_period = periods.book_period(record)
         dest = out / lang / f"{record['native_id']}.json"
         if dest.is_file():
             continue
@@ -474,13 +1589,31 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
         ask = _chat(model)
         t0, chunks = time.monotonic(), []
         cut = list(annotations.chunks_of(codex, record).items())
-        for cid, text in (cut[i] for i in spread(len(cut), cap)):
-            r = one_chunk(text, ask=ask, search=search, prop_ok=prop_ok)
-            chunks.append({"chunk_id": cid, "text_hash": chunk_text_hash(text).hex(), "chars": len(text),
+        prev: tuple[int, ChunkResult] | None = None
+        sense: dict[str, str] = {}
+        at_start = sc.stats() if sc is not None else None
+        for i in spread(len(cut), cap, runs_of):
+            cid, text = cut[i]
+            before = context_of(prev[1]) if context and prev is not None and prev[0] == i - 1 else None
+            r = one_chunk(text, ask=ask, search=search, prop_ok=prop_ok, find_props=find_props,
+                          check=checker.check, entity=checker.entity, book=book_period, before=before,
+                          lang=lang, readback=readback, merged=merged)
+            prev = (i, r)
+            shadow = pilot_entities.one_sense(sense, r.items, r.calls, r.search_s)
+            chunks.append({"chunk_id": cid, "index": i, "text_hash": chunk_text_hash(text).hex(), "chars": len(text),
+                           "before": len(before or ()), "values": r.values, "unplaced": r.unplaced,
+                           "one_sense": shadow,
                            "items": r.items, "statements": r.statements, "dropped_items": r.dropped_items,
+                           "implied_seen": r.implied_seen, "implied_dropped": r.implied_dropped,
+                           "leaked": r.leaked,
                            "calls": r.calls, "search_s": round(r.search_s, 3), "error": r.error})
         book = {"uid": record["uid"], "title": record.get("title"), "lang": lang, "model": model,
                 "seconds": round(time.monotonic() - t0, 1), "chunks_total": len(cut), "cap": cap,
+                "method": method, "runs_of": runs_of, "context": context, "merged": merged,
+                "subjects": pilot_entities.subjects_of(record),
+                "cache": ({k: round(v - at_start[k], 1) for k in ("hits", "misses", "saved_s")}
+                          if sc is not None else None),
+                "period": ({"years": book_period.said(), "source": book_period.source} if book_period else None),
                 "chunks": chunks}
         dest.parent.mkdir(parents=True, exist_ok=True)
         tmp = dest.with_suffix(".json.part")
@@ -488,9 +1621,337 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
         os.replace(tmp, dest)
         say(f"{lang} {record['uid']}: {len(chunks)} chunks in {book['seconds']} s")
     summary = {"state_at_start": start, "loads": loads, "seed": SEED, "books_per_language": BOOKS, "cap": cap,
+               "runs_of": runs_of, "context": context, "cache": sc.stats() if sc is not None else None,
                "picked": {lang: [b["uid"] for b in v] for lang, v in chosen.items()}}
     (out / "summary.json").write_text(json.dumps(summary, indent=1, ensure_ascii=False), encoding="utf-8")
     return summary
+
+
+# ---- A on saved books, and the comparison -------------------------------------
+
+CONSTRAINTS_FILE = "constraints.json"
+
+
+def _book_paths(out: Path) -> list[Path]:
+    return sorted(p for p in out.glob("*/*.json") if not p.name.endswith(".part"))
+
+
+def rescore(out: Path, checker) -> dict:
+    """A on the books written (no model call): each statement's verdict,
+    written to `<out>/constraints.json` beside them (the books stay as they
+    were), {book: [verdict per statement, in order]}."""
+    from tools.measure import wikidata_constraints as wc
+    got: dict[str, list[dict]] = {}
+
+    def one(path: Path) -> tuple[str, list[dict]]:
+        b = json.loads(path.read_text(encoding="utf-8"))
+        verdicts = []
+        for ch in b["chunks"]:
+            items = {i["id"]: i for i in ch["items"]}
+            verdicts += [verdict_of(st, items, checker.check) for st in ch["statements"]]
+        return str(path.relative_to(out)), verdicts
+    with concurrent.futures.ThreadPoolExecutor(max_workers=SEARCH_THREADS) as pool:
+        for rel, verdicts in pool.map(one, _book_paths(out)):
+            got[rel] = verdicts
+    doc = {"rule_version": wc.RULE_VERSION, "books": got}
+    (out / CONSTRAINTS_FILE).write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    return doc
+
+
+def _verdicts(out: Path, rel: str, b: dict) -> list[dict | None]:
+    """A book's statements' verdicts: their own (written by the run), else
+    the rescore's, else None each."""
+    own = [st.get("constraints") for ch in b["chunks"] for st in ch["statements"]]
+    if any(v is not None for v in own):
+        return own
+    f = out / CONSTRAINTS_FILE
+    if f.is_file():
+        got = json.loads(f.read_text(encoding="utf-8")).get("books", {}).get(rel)
+        if got is not None:
+            return got
+    return own
+
+
+def new_items(chunk: dict, verdicts: list[dict | None]) -> tuple[int, int, int]:
+    """(new items, their statements, implied items) in one chunk: the
+    operator's goal (2026-12-01), "new entities and relationships" — an item
+    Wikidata lacks (unlinked, placed in the passage) with a statement, not
+    dropped by A, joining it to a linked item."""
+    items = {i["id"]: i for i in chunk["items"]}
+    new, joined = set(), 0
+    for st, v in zip(chunk["statements"], verdicts):
+        if v is not None and v.get("verdict") == "dropped":
+            continue
+        ends = [items.get(st["subject"]), items.get(st.get("object"))]
+        if None in ends:
+            continue
+        if any(e.get("before") for e in ends):
+            continue                    # the previous chunk's item: counted there
+        unlinked = [e for e in ends if not e.get("qid") and not e.get("implied")]
+        if len(unlinked) == 1 and any(e.get("qid") for e in ends):
+            new.add(unlinked[0]["id"])
+            joined += 1
+    return len(new), joined, sum(1 for i in chunk["items"] if i.get("implied") and not i.get("event_class"))
+
+
+#: the action phrases the event form is for (2026-12-02): one left as a new
+#: relationship is an event the extraction did not make
+ACTION = re.compile(r"\b(captur|seiz|besieg|defeat|won\b|wins?\b|signed|signs\b|renounc|abdicat|sack|"
+                    r"occupied|occupies|occupy|execut)", re.I)
+
+
+def book_row(out: Path, path: Path) -> dict:
+    """One book's counts: statements, kept by A, dropped by A (by kind),
+    unchecked, "none" by B, and its seconds a chunk with what B added."""
+    from tools.measure import wikidata_constraints as wc
+    b = json.loads(path.read_text(encoding="utf-8"))
+    rel = str(path.relative_to(out))
+    sts = [st for ch in b["chunks"] for st in ch["statements"]]
+    vs = _verdicts(out, rel, b)
+    dropped = [v for v in vs if v and v["verdict"] == "dropped"]
+    kinds: dict[str, int] = {}
+    for v in dropped:
+        for why in v["why"][:1]:
+            kinds[wc.kind_of_reason(why)] = kinds.get(wc.kind_of_reason(why), 0) + 1
+    per_chunk = [sum(c.get("s", 0.0) for c in ch["calls"]) + ch["search_s"] for ch in b["chunks"]]
+    added = [sum(c.get("s", 0.0) for c in ch["calls"] if c.get("step") in ("properties", "pick"))
+             for ch in b["chunks"]]
+    link_pick = [sum(c.get("s", 0.0) for c in ch["calls"] if c.get("step") in ("link", "pick", "link+pick"))
+                 for ch in b["chunks"]]
+    at, news = 0, [0, 0, 0]
+    before_st = before_kept = 0
+    events = events_linked = event_st = 0
+    for ch in b["chunks"]:
+        n = len(ch["statements"])
+        for k, x in enumerate(new_items(ch, vs[at:at + n])):
+            news[k] += x
+        items = {i["id"]: i for i in ch["items"]}
+        evs = {i for i, it in items.items() if it.get("kind")}
+        events += len(evs)
+        events_linked += sum(1 for i in evs if items[i].get("qid"))
+        for st, v in zip(ch["statements"], vs[at:at + n]):
+            if any((items.get(x) or {}).get("before") for x in (st["subject"], st.get("object"))):
+                before_st += 1
+                before_kept += bool(v and v["verdict"] == "ok")
+            event_st += st["subject"] in evs and not st.get("form")
+        at += n
+    values = [sum((ch.get("values") or {}).get(k, 0) for ch in b["chunks"])
+              for k in ("literals", "linked", "new", "not_placed")]
+    return {"book": rel, "lang": b["lang"], "uid": b["uid"], "title": b.get("title"),
+            "method": b.get("method", "a"), "chunks": len(b["chunks"]), "statements": len(sts),
+            "checked": sum(1 for v in vs if v), "kept": sum(1 for v in vs if v and v["verdict"] == "ok"),
+            "dropped": len(dropped), "dropped_by": kinds,
+            "unchecked": sum(1 for v in vs if v and v["verdict"] == "unchecked"),
+            "none_by_b": sum(1 for st in sts if st.get("property_known_by") == "none"),
+            "core_by_b": sum(1 for st in sts if st.get("property_known_by") == "from the core"),
+            "leaked": [sum((ch.get("leaked") or {}).get(k, 0) for ch in b["chunks"]) for k in ("ids", "named", "open")],
+            "relationships": sum(1 for st in sts if st.get("new_relationship")),
+            "events": events, "events_linked": events_linked, "event_statements": event_st,
+            "reverse_links": sum(1 for st in sts if st.get("form") == "reverse"),
+            "renounced": sum(1 for st in sts if st.get("form") == "renounced"),
+            "actions_left": sum(1 for st in sts if st.get("new_relationship") and ACTION.search(st["relation"])),
+            "before_statements": before_st, "before_kept": before_kept, "values": values,
+            "descriptive": sum(1 for st in sts if st.get("descriptive")),
+            "disputed": sum(1 for st in sts if st.get("disputed")),
+            "disputed_by": sum(1 for st in sts if "P1310" in (st.get("qualifier_items") or {})),
+            "relationship_phrases": len({st["relation"].casefold() for st in sts if st.get("new_relationship")}),
+            "dated": sum(1 for st in sts if st.get("qualifiers")),
+            "dates_dropped": sum(len(st.get("qualifiers_dropped") or ()) for st in sts),
+            "new_items": news[0], "new_item_statements": news[1], "implied": news[2],
+            "items": sum(len(ch["items"]) for ch in b["chunks"]),
+            "linked": sum(1 for ch in b["chunks"] for i in ch["items"] if i.get("qid")),
+            "s_chunk": statistics.median(per_chunk) if per_chunk else 0.0,
+            "b_s_chunk": statistics.mean(added) if added else 0.0,
+            "link_pick_s_chunk": statistics.mean(link_pick) if link_pick else 0.0,
+            "link_pick_calls": sum(1 for ch in b["chunks"] for c in ch["calls"]
+                                   if c.get("step") in ("link", "pick", "link+pick") and "s" in c)}
+
+
+def compare(before: Path, after: Path) -> str:
+    """The Markdown comparison of two runs over the same books and chunks:
+    per book, statements before and after, dropped by A, none by B, and the
+    seconds added a chunk. Written to `<after>/compare.md`."""
+    rows_b = {r["book"]: r for r in (book_row(before, p) for p in _book_paths(before))}
+    lines = [f"# gutenberg-data pilot: {before.name} against {after.name}", "",
+             "| book | lang | chunks | linked before | linked after | statements before | kept by A before "
+             "| statements after | kept by A after | dropped by A after (kinds) | unchecked after | none by B (core picks) "
+             "| new items after (their statements) | implied after | new relationships after (phrases) "
+             "| ids leaked after (named / open) "
+             "| dated after (dates dropped) | events after (linked; their statements; reverse links) "
+             "| renounced → P39 | action phrases left as relationships "
+             "| statements on previous-chunk items (kept by A) | literals → linked / new / not placed "
+             "| descriptive after | disputed claims after (by whom) "
+             "| link+pick calls before / after | link+pick s/chunk before / after "
+             "| s/chunk before | s/chunk after | B s/chunk |",
+             "|" + "---|" * 29]
+    for path in _book_paths(after):
+        a = book_row(after, path)
+        b = rows_b.get(a["book"])
+        if b is None:
+            continue
+        kinds = ", ".join(f"{k} {n}" for k, n in sorted(a["dropped_by"].items())) or "—"
+        lines.append(f"| {a['title'] or a['uid']} | {a['lang']} | {a['chunks']} | {b['linked']}/{b['items']} | "
+                     f"{a['linked']}/{a['items']} | {b['statements']} | {b['kept']} | "
+                     f"{a['statements']} | {a['kept']} | {a['dropped']} ({kinds}) | {a['unchecked']} | "
+                     f"{a['none_by_b']} ({a['core_by_b']}) | {a['new_items']} ({a['new_item_statements']}) | {a['implied']} | "
+                     f"{a['relationships']} ({a['relationship_phrases']}) | "
+                     f"{a['leaked'][0]} ({a['leaked'][1]} / {a['leaked'][2]}) | {a['dated']} ({a['dates_dropped']}) | "
+                     f"{a['events']} ({a['events_linked']}; {a['event_statements']}; {a['reverse_links']}) | "
+                     f"{a['renounced']} | {a['actions_left']} | {a['before_statements']} ({a['before_kept']}) | "
+                     f"{a['values'][0]} → {a['values'][1]} / {a['values'][2]} / {a['values'][3]} | "
+                     f"{a['descriptive']} | {a['disputed']} ({a['disputed_by']}) | "
+                     f"{b['link_pick_calls']} / {a['link_pick_calls']} | "
+                     f"{b['link_pick_s_chunk']:.1f} / {a['link_pick_s_chunk']:.1f} | "
+                     f"{b['s_chunk']:.1f} | {a['s_chunk']:.1f} | {a['b_s_chunk']:.1f} |")
+    text = "\n".join(lines) + "\n"
+    (after / "compare.md").write_text(text, encoding="utf-8")
+    return text
+
+
+# ---- the potential-error flags: the threshold, the second reading ------------
+
+def flagged(st: dict, threshold: float | None) -> list[str]:
+    """The flags a statement carries: hedge, wikidata, readback (under the run's threshold)."""
+    f = st.get("flags") or {}
+    rb = f.get("readback")
+    return ([k for k in ("hedge", "wikidata") if f.get(k)]
+            + (["readback"] if rb is not None and threshold is not None and rb < threshold else []))
+
+
+def readback_threshold(out: Path) -> float | None:
+    """5c's threshold: the READBACK_QUANTILE of the run's own read-back cosines."""
+    vals = [st["flags"]["readback"] for p in _book_paths(out)
+            for ch in json.loads(p.read_text(encoding="utf-8"))["chunks"] for st in ch["statements"]
+            if (st.get("flags") or {}).get("readback") is not None]
+    return round(_q(vals, READBACK_QUANTILE), 4) if vals else None
+
+
+def second_reading(out: Path, *, ask_for: Callable[[str], Callable[[list[dict]], Call]], say=print) -> dict:
+    """5d: the FLAGGED statements only, read again — each one's evidence
+    sentence and the statement, "does the sentence say this? yes / no /
+    partly", SECOND_BATCH a call. Written to OUT/flags.json beside the books,
+    which stay as they were; a book already read is not read again (a
+    threshold moved by more books reads them all again)."""
+    path = out / FLAGS_FILE
+    t = readback_threshold(out)
+    doc = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    if doc.get("threshold") != t:
+        doc = {}
+    doc.update(threshold=t, quantile=READBACK_QUANTILE)
+    doc.setdefault("books", {})
+    for p in _book_paths(out):
+        rel = str(p.relative_to(out))
+        if rel in doc["books"]:
+            continue
+        b = json.loads(p.read_text(encoding="utf-8"))
+        ask, rows, calls = ask_for(b["lang"]), [], []
+        for ch in b["chunks"]:
+            items = {i["id"]: i for i in ch["items"]}
+            want: list[tuple[int, dict]] = []
+            for st in ch["statements"]:
+                kinds = flagged(st, t)
+                rows.append({"flags": kinds} if kinds else None)
+                if kinds and st.get("evidence_text"):
+                    want.append((len(rows) - 1, {"sentence": st["evidence_text"], "statement": said(st, items)}))
+            for i in range(0, len(want), SECOND_BATCH):
+                group = {f"f{n}": w for n, w in enumerate(want[i:i + SECOND_BATCH], 1)}
+                got = ask([{"role": "system", "content": SECOND},
+                           {"role": "user", "content": json.dumps({k: v[1] for k, v in group.items()},
+                                                                  ensure_ascii=False)}])
+                calls.append({"s": got.seconds, "prompt": got.prompt_tokens, "generated": got.completion_tokens,
+                              "statements": len(group)})
+                answer = parse_json(got.text)
+                for k, (at, _) in group.items():
+                    word = str(answer.get(k) or "").strip().lower()
+                    rows[at]["reading"] = word if word in ("yes", "no", "partly") else "unread"
+        doc["books"][rel] = rows
+        doc.setdefault("calls", {})[rel] = calls
+        tmp = path.with_suffix(".json.part")
+        tmp.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
+        say(f"{rel}: {sum(1 for r in rows if r)} flagged, read again in {len(calls)} call(s)")
+    return doc
+
+
+def flags_summary(out: Path) -> list[str]:
+    """The report's section: statements flagged per flag, and what the
+    second reading said of them — the error rate without checking everything."""
+    path = out / FLAGS_FILE
+    doc = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    t = doc.get("threshold") if doc else readback_threshold(out)
+    kinds = ("hedge", "wikidata", "readback")
+    counts = {k: dict.fromkeys(("flagged", "yes", "no", "partly", "unread"), 0) for k in kinds}
+    by_class: dict[str, int] = {}
+    total = with_evidence = any_flag = 0
+    for p in _book_paths(out):
+        rows = (doc.get("books") or {}).get(str(p.relative_to(out))) or []
+        sts = [st for ch in json.loads(p.read_text(encoding="utf-8"))["chunks"] for st in ch["statements"]]
+        for i, st in enumerate(sts):
+            if "flags" not in st:
+                continue
+            total += 1
+            with_evidence += bool(st.get("evidence"))
+            got = flagged(st, t)
+            any_flag += bool(got)
+            for h in (st["flags"].get("hedge") or []):
+                by_class[h.split(":", 1)[0]] = by_class.get(h.split(":", 1)[0], 0) + 1
+            reading = (rows[i] or {}).get("reading") if i < len(rows) and rows[i] else None
+            for k in got:
+                counts[k]["flagged"] += 1
+                if reading:
+                    counts[k][reading] += 1
+    if not total:
+        return []
+    lines = ["", "## Potential errors", "",
+             f"{total:,} statements, {with_evidence:,} with their evidence sentence; {any_flag:,} flagged. "
+             + (f"Read-back threshold: cosine {t:.4f}, the run's own p{round(READBACK_QUANTILE * 100)}."
+                if t is not None else "No read-back cosine."),
+             "", "| flag | flagged | second reading: yes | no | partly | unread |", "|---|---|---|---|---|---|"]
+    lines += [f"| {k} | {c['flagged']} | {c['yes']} | {c['no']} | {c['partly']} | {c['unread']} |"
+              for k, c in counts.items()]
+    if by_class:
+        lines += ["", "Hedging words by class: "
+                  + ", ".join(f"{k} {n}" for k, n in sorted(by_class.items(), key=lambda kv: -kv[1])) + "."]
+    return lines
+
+
+def design_summary(out: Path) -> list[str]:
+    """9a–d, each with its effort (operator: "monitor the effort"): the
+    cache's hits and seconds saved and its disk; one sense's agreement and
+    the seconds it would save; the potential entities by level; the groups
+    by subject. Writes OUT/potential.json and OUT/groups.json."""
+    from tools.measure import pilot_entities as pe
+    paths = _book_paths(out)
+    if not paths:
+        return []
+    books = [json.loads(p.read_text(encoding="utf-8")) for p in paths]
+    lines = ["", "## The design note's pieces, measured", ""]
+    cached = [b["cache"] for b in books if b.get("cache")]
+    if cached:
+        hits, misses = sum(c["hits"] for c in cached), sum(c["misses"] for c in cached)
+        summary = json.loads((out / "summary.json").read_text(encoding="utf-8")) if (out / "summary.json").is_file() else {}
+        size = ((summary.get("cache") or {}).get("bytes"))
+        lines.append(f"- (a) search cache: {hits:,} hits of {hits + misses:,} searches "
+                     f"({hits / max(1, hits + misses):.0%}), {sum(c['saved_s'] for c in cached):,.0f} s saved"
+                     + (f", {size / 1e6:.1f} MB on disk" if size else "") + ".")
+    shadows = [ch["one_sense"] for b in books for ch in b["chunks"] if ch.get("one_sense")]
+    if shadows:
+        tot = {k: sum(s[k] for s in shadows) for k in ("known", "agree", "disagree", "would_link", "s_saved")}
+        lines.append(f"- (b) one sense per book, in shadow: {tot['known']:,} mentions of a name the book had "
+                     f"linked before; the earlier link agrees {tot['agree']:,}, disagrees {tot['disagree']:,}, "
+                     f"would link {tot['would_link']:,} the model left unlinked; reusing it would save "
+                     f"{tot['s_saved']:,.0f} s.")
+    pot = pe.write_potential(out, paths)
+    lines.append("- (c) potential entities: " + "; ".join(
+        f"{lv} {c['entities']:,} ({c['mentions']:,} mentions)" for lv, c in pot["levels"].items())
+        + f" — {pot['seconds']:.2f} s, {pot['bytes'] / 1e3:,.0f} kB ({pe.POTENTIAL_FILE}).")
+    grp = pe.write_groups(out, paths)
+    shared = sum(len(g["shared_entities"]) for g in grp["groups"])
+    lines.append(f"- (d) groups by Gutenberg's subjects: {len(grp['groups'])} of two books or more, {shared:,} "
+                 f"potential entities met in more than one book of a group; {len(grp['books_without_subjects'])} "
+                 f"book(s) without recorded subjects — {grp['seconds']:.2f} s, {grp['bytes'] / 1e3:,.0f} kB "
+                 f"({pe.GROUPS_FILE}).")
+    return lines
 
 
 # ---- the report ---------------------------------------------------------------
@@ -502,18 +1963,34 @@ def _q(values: list[float], p: float) -> float:
     return v[min(len(v) - 1, round(p * (len(v) - 1)))]
 
 
+def _share(rs: list[dict], key: str) -> str:
+    """A's count over the statements it checked, or "—" where none was."""
+    checked = sum(r["checked_a"] for r in rs)
+    return f"{sum(r[key] for r in rs) / checked:.0%}" if checked else "—"
+
+
 def report(out: Path) -> str:
     """The Markdown report: per language its books, chunks, items, links,
     statements and speed; then each book's first statements, readably."""
     rows, examples = [], []
     for path in sorted(out.glob("*/*.json")):
         b = json.loads(path.read_text(encoding="utf-8"))
-        per_chunk = [sum(c["s"] for c in ch["calls"]) + ch["search_s"] for ch in b["chunks"]]
-        gen = sum(c["generated"] for ch in b["chunks"] for c in ch["calls"])
-        gen_s = sum(c["s"] for ch in b["chunks"] for c in ch["calls"])
+        # a call entry of B's property search has no tokens, a refused one no
+        # time (München, 2026-12-01 00:10Z: KeyError 'generated' at the report)
+        per_chunk = [sum(c.get("s", 0.0) for c in ch["calls"]) + ch["search_s"] for ch in b["chunks"]]
+        model = [c for ch in b["chunks"] for c in ch["calls"] if "generated" in c]
+        gen = sum(c["generated"] for c in model)
+        gen_s = sum(c.get("s", 0.0) for c in model)
         items = [i for ch in b["chunks"] for i in ch["items"]]
         sts = [s for ch in b["chunks"] for s in ch["statements"]]
+        vs = _verdicts(out, str(path.relative_to(out)), b)
+        verdict_at = {id(st): v for st, v in zip(sts, vs)}
+        news = [new_items(ch, [verdict_at.get(id(st)) for st in ch["statements"]]) for ch in b["chunks"]]
         rows.append({"lang": b["lang"], "model": b["model"], "uid": b["uid"], "chunks": len(b["chunks"]),
+                     "new_items": sum(n[0] for n in news), "new_st": sum(n[1] for n in news),
+                     "kept_a": sum(1 for v in vs if v and v["verdict"] == "ok"),
+                     "dropped_a": sum(1 for v in vs if v and v["verdict"] == "dropped"),
+                     "checked_a": sum(1 for v in vs if v),
                      "chunks_total": b.get("chunks_total", len(b["chunks"])),
                      "items": len(items), "linked": sum(1 for i in items if i["qid"]),
                      "statements": len(sts), "known_pid": sum(1 for s in sts if s["property_known"]),
@@ -524,8 +2001,10 @@ def report(out: Path) -> str:
             for s in ch["statements"][:2]:
                 obj = names.get(s.get("object"), (s.get("value"), None))
                 subj = names[s["subject"]]
+                v = verdict_at.get(id(s))
+                mark = (f" [dropped by A: {v['why'][0]}]" if v and v["verdict"] == "dropped" and v["why"] else "")
                 examples.append(f"- {b['lang']} {b['uid']}: {subj[0]} ({subj[1] or '—'}) — "
-                                f"{s.get('property_label')} ({s['property']}) — {obj[0]} ({obj[1] or '—'})")
+                                f"{s.get('property_label')} ({s['property']}) — {obj[0]} ({obj[1] or '—'}){mark}")
             if len([e for e in examples if f" {b['uid']}:" in e]) >= 6:
                 break
     read, total = sum(r["chunks"] for r in rows), sum(r["chunks_total"] for r in rows)
@@ -533,8 +2012,8 @@ def report(out: Path) -> str:
              f"Chunks read: {read:,} of the books' {total:,}"
              + (" (each book read in part, its chunks spread evenly from first to last)" if read < total else "")
              + ".", "",
-             "| lang | model | books | chunks | items | linked | statements | property id and label | property by label | s/chunk median | p90 | gen tok/s |",
-             "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+             "| lang | model | books | chunks | items | linked | statements | property id and label | property by label | kept by A | dropped by A | new items (statements) | s/chunk median | p90 | gen tok/s |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for lang in LANGS:
         rs = [r for r in rows if r["lang"] == lang]
         if not rs:
@@ -545,9 +2024,30 @@ def report(out: Path) -> str:
                      f"{sum(r['linked'] for r in rs) / items:.0%} | {sts} | "
                      f"{(sum(r['known_pid'] for r in rs) / sts) if sts else 0:.0%} | "
                      f"{(sum(r['by_label'] for r in rs) / sts) if sts else 0:.0%} | "
+                     f"{_share(rs, 'kept_a')} | {_share(rs, 'dropped_a')} | "
+                     f"{sum(r['new_items'] for r in rs)} ({sum(r['new_st'] for r in rs)}) | "
                      f"{statistics.median(pc) if pc else 0:.1f} | {_q(pc, 0.9):.1f} | "
                      f"{statistics.mean(r['tok_s'] for r in rs):.0f} |" if items else
-                     f"| {lang} | {rs[0]['model']} | {len(rs)} | {sum(r['chunks'] for r in rs)} | 0 | — | {sts} | — | — | — | — | — |")
+                     f"| {lang} | {rs[0]['model']} | {len(rs)} | {sum(r['chunks'] for r in rs)} | 0 | — | {sts} | — | — | — | — | — | — | — | — |")
+    phrases: dict[str, int] = {}
+    for path in sorted(out.glob("*/*.json")):
+        b = json.loads(path.read_text(encoding="utf-8"))
+        for ch in b["chunks"]:
+            for st in ch["statements"]:
+                if st.get("new_relationship"):
+                    phrases[st["relation"].casefold()] = phrases.get(st["relation"].casefold(), 0) + 1
+    if phrases:
+        top = sorted(phrases.items(), key=lambda kv: (-kv[1], kv[0]))[:30]
+        lines += ["", f"## New relationships: {sum(phrases.values())} in {len(phrases)} phrases (most frequent)", "",
+                  *[f"- {ph} — {n}" for ph, n in top]]
+    sts_all = [st for p in _book_paths(out) for ch in json.loads(p.read_text(encoding="utf-8"))["chunks"]
+               for st in ch["statements"]]
+    n_desc = sum(1 for st in sts_all if st.get("descriptive"))
+    if n_desc:
+        lines += ["", f"Descriptive statements (a verb of having or being, both ends unlinked, no date): "
+                      f"{n_desc:,} of {len(sts_all):,}, kept with their evidence and counted apart from facts."]
+    lines += flags_summary(out)
+    lines += design_summary(out)
     lines += ["", "## Examples", "", *examples]
     text = "\n".join(lines) + "\n"
     (out / "report.md").write_text(text, encoding="utf-8")
@@ -565,13 +2065,57 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--max-chunks", type=int, default=None, metavar="N",
                    help="read N chunks of each book, spread evenly from first to last (default: the whole book)")
     p.add_argument("--report", action="store_true", help="write report.md from the books written, and stop")
+    p.add_argument("--method", choices=("a", "b"), default="a",
+                   help="a: the property written by the model, checked (A); b: picked from a candidate list "
+                        "of wikidata's properties, then checked (A+B)")
+    p.add_argument("--books", default=None, help="these book uids alone (comma-separated), among the picked ones")
+    p.add_argument("--runs-of", type=int, default=1, metavar="K",
+                   help="with --max-chunks: read the chunks as runs of K consecutive ones, so a chunk's previous "
+                        "one is read before it (the pronoun context needs it)")
+    p.add_argument("--cache", type=Path, default=None, metavar="PATH",
+                   help="the search cache's file (default: the fast cache, else OUT/search-cache.sqlite); "
+                        "share it between runs on the same node state")
+    p.add_argument("--no-cache", action="store_true", help="every search asked afresh")
+    p.add_argument("--merged", action="store_true",
+                   help="b only: the link and the pick in one call a chunk (the operator's 8, measured against "
+                        "the same run without it)")
+    p.add_argument("--second-reading", action="store_true",
+                   help="read the flagged statements of --out's books again (5d): OUT/flags.json, then the report")
+    p.add_argument("--no-context", action="store_true",
+                   help="no previous-chunk items with a passage: the pronoun measurement's baseline")
+    p.add_argument("--rescore", type=Path, default=None, metavar="RUN",
+                   help="A on RUN's saved books (no model call): RUN/constraints.json, and stop")
+    p.add_argument("--compare", type=Path, default=None, metavar="BEFORE",
+                   help="compare --out's books with BEFORE's, the same books and chunks: OUT/compare.md, and stop")
     a = p.parse_args(argv)
+    from app.louise import _default_root
+    root = a.root or _default_root()
+    if a.rescore is not None:
+        doc = rescore(a.rescore, _checker(root))
+        print(f"{len(doc['books'])} book(s) rescored: {a.rescore / CONSTRAINTS_FILE}")
+        return 0
+    if a.compare is not None:
+        print(compare(a.compare, a.out))
+        return 0
     if a.report:
         print(report(a.out))
         return 0
-    from app.louise import _default_root
-    run(a.root or _default_root(), a.collection, a.out, langs=[x for x in a.langs.split(",") if x],
-        cap=a.max_chunks)
+    if a.second_reading:
+        current: dict = {}
+
+        def ask_for(lang: str):
+            model = MODEL_27B if lang in LANGS_27B else MODEL_35B
+            if current.get("model") != model:
+                _load(model)
+                current.update(model=model, ask=_chat(model))
+            return current["ask"]
+        second_reading(a.out, ask_for=ask_for)
+        print(report(a.out))
+        return 0
+    run(root, a.collection, a.out, langs=[x for x in a.langs.split(",") if x], cap=a.max_chunks,
+        method=a.method, only=[x for x in (a.books or "").split(",") if x] or None,
+        runs_of=max(1, a.runs_of), context=not a.no_context, merged=a.merged, cache=a.cache,
+        use_cache=not a.no_cache)
     print(report(a.out))
     return 0
 

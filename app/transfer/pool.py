@@ -180,6 +180,12 @@ def _acquire_slot(manager, ranked, spec, stop: threading.Event | None = None, *,
     if not ranked:
         return None
     bound = SLOT_WAIT_BOUND_S if bound_s is None else bound_s
+    # an endpoint retried on the refusal backoff: its units wait out the
+    # backoff's cap rather than being deferred, so the pass goes on (a stop
+    # is still checked at every step of the wait)
+    et = getattr(spec, "etiquette", None) if spec is not None else None
+    if getattr(et, "refusal_backoff_base_s", None):
+        bound = max(bound, float(et.refusal_backoff_cap_s) + 30.0)
     # First pass: a free slot on the fastest-measured mirror not cooling down,
     # without blocking.
     for key, endpoint in ranked:

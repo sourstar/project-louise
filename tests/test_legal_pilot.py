@@ -577,3 +577,39 @@ def test_dense_dims_has_its_own_pilot_tag_and_none_keeps_the_old_one():
     base = dict(reranker="configured", k=20, pool_name=None, as_of=None)
     assert "-dims-1024" in lp.pilot_tag(**base, dense_dims=1024)
     assert lp.pilot_tag(**base) == lp.pilot_tag(**base, dense_dims=None)
+
+
+def test_a_pooled_cut_table_holds_the_pool_s_rows_only_and_ranks_them_alike(tmp_path):
+    """2026-12-01: the whole table cut (54 GB) was re-read by every flat scan,
+    ~200 s a question. A pooled run cuts only the pool's rows; the ranking
+    over the pool is the same, the table the pool's size."""
+    from types import SimpleNamespace
+
+    import lancedb
+    import numpy as np
+    import pyarrow as pa
+
+    from app import embeddings
+    from tools import legal_pilot as lp
+    lance_dir = tmp_path / "lance"
+    db = lancedb.connect(str(lance_dir))
+    rng = np.random.default_rng(7)
+    rows = []
+    for i in range(1, 41):
+        v = rng.normal(size=4).astype(np.float32)
+        rows.append({"id": f"c{i}", "book_id": i, "chapter": "", "lang": "it", "text": f"t{i}",
+                     "vector": (v / np.linalg.norm(v)).tolist()})
+    schema = pa.schema([pa.field("id", pa.string()), pa.field("book_id", pa.int64()), pa.field("chapter", pa.string()),
+                        pa.field("lang", pa.string()), pa.field("text", pa.string()),
+                        pa.field("vector", pa.list_(pa.float32(), 4))])
+    db.create_table(embeddings.TABLE, data=rows, schema=schema)
+    col = SimpleNamespace(name="normattiva", lance_dir=lance_dir)
+    pool = {3, 5, 8, 13, 21, 34}
+    query = [0.3, -0.2, 0.9, 0.1]
+    with lp.dense_dims(2, tmp_path / "whole"):
+        whole = [r["book_id"] for r in embeddings._search_table(col, query, 40, None, None, None)
+                 ]
+    with lp.dense_dims(2, tmp_path / "pooled", pool):
+        pooled = [r["book_id"] for r in embeddings._search_table(col, query, 40, None, None, None)]
+    assert sorted(pooled) == sorted(pool), "only the pool's rows are held"
+    assert pooled == [b for b in whole if b in pool], "the same order over the pool"

@@ -108,7 +108,15 @@ def test_a_long_document_stopped_between_slices_is_deferred_not_errored(tmp_path
     assert con.execute("SELECT COUNT(*) FROM documents WHERE embed_done=1").fetchone()[0] == 0
 
 
-def test_one_collections_slow_stream_never_holds_anothers_encoder(tmp_path, monkeypatch):
+@pytest.fixture
+def running(monkeypatch):
+    """The node running: a fresh node's state is paused, and a producer reads
+    it itself (`_embedding_stands_down`)."""
+    from app import node_state
+    monkeypatch.setattr(node_state, "worker_state", lambda con=None: "running")
+
+
+def test_one_collections_slow_stream_never_holds_anothers_encoder(tmp_path, monkeypatch, running):
     """The defect the producers exist for: one collection's fruitless work
     held the loop that fed every other encoder. Now each is its own thread."""
     slow, _ = _collection(tmp_path, "slow")
@@ -297,7 +305,7 @@ def test_a_refill_whose_group_was_all_cut_to_nothing_takes_the_next(tmp_path, mo
 
 
 def test_a_stream_ends_at_its_refill_when_another_collections_gate_starts_on_its_model(
-        tmp_path, monkeypatch):
+        tmp_path, monkeypatch, running):
     """München, 2026-11-11: the stream's `keep_going` also asks whether another
     collection's gate runs on its model (app/run_check.py `gating_elsewhere`),
     so what it has in flight finishes and nothing more is sent meanwhile."""
@@ -318,3 +326,46 @@ def test_a_stream_ends_at_its_refill_when_another_collections_gate_starts_on_its
     assert keep_going() is True
     gating["other"] = "normattiva-nemo"
     assert keep_going() is False
+
+
+def test_a_producer_reads_the_nodes_mode_itself_not_only_the_main_loops_flag(tmp_path, monkeypatch):
+    """München, 2026-12-02: the node paused, wikidata's producer selected 130
+    documents and deferred 65 every 6 s, 73+ times — `_paused` is set by the
+    main loop's round, which a long round holds back. The producer asks the
+    one table every gate asks (node_state.runs)."""
+    from app import node_state
+    c, _ = _collection(tmp_path)
+    monkeypatch.setattr(config, "WORKER_IDLE_SLEEP", 0.01)
+    calls = []
+    monkeypatch.setattr(worker, "_producer_step", lambda con, col: calls.append(1) or False)
+    monkeypatch.setattr(node_state, "worker_state", lambda con=None: "paused")
+    assert not worker._paused.is_set(), "the main loop has not said it"
+    try:
+        worker._sync_embed_producers([c])
+        time.sleep(0.3)
+        assert calls == [], "paused by the node's state: nothing selected, nothing sent"
+        assert worker._embedding_stands_down()
+        monkeypatch.setattr(node_state, "worker_state", lambda con=None: "running")
+        monkeypatch.setattr(node_state, "runs", lambda state, activity: state == "running")
+        assert not worker._embedding_stands_down()
+    finally:
+        threads = [t for t, _ in worker._embed_producers.values()]
+        worker._sync_embed_producers([])
+        for t in threads:
+            t.join(5)
+
+
+def test_the_deferral_warning_names_its_reasons_with_their_counts(tmp_path, monkeypatch):
+    """München, 2026-12-02: "65 document(s) deferred — encoder unreachable,
+    busy, timed out or …" named six causes and not which."""
+    c, con = _collection(tmp_path)
+    _feed_once(monkeypatch, con)
+    monkeypatch.setattr(worker, "_load_chunks", lambda row, collection: [{"text": "x"}])
+
+    def busy(*a, **k):
+        raise embeddings.EndpointBusy("the encoder answered 503 no_room_on_device")
+    monkeypatch.setattr(embeddings, "upsert_book", busy)
+    worker._embed_parallel(con, c, RECIPE, slots=2)
+    (msg,) = [r[0] for r in con.execute("SELECT message FROM events WHERE stage='embed' AND level='warn'")]
+    assert msg.startswith("3 document(s) deferred: 3 × EndpointBusy: the encoder answered 503 no_room_on_device"), msg
+    assert "or the node's mode no longer running" not in msg
