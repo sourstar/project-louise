@@ -163,6 +163,52 @@ def passing_locks(writes: "Path | None" = None):
                     if scopes is None or (target is not None and any(target.is_relative_to(s) for s in scopes)))
 
 
+def held_elsewhere(manifest_path) -> str | None:
+    """Who fetches into the collection whose manifest is `manifest_path`, if
+    ANOTHER process does: its `acquire.lock` held (the kernel's word: a held
+    lock is a live holder), or, for a process that takes no lock, a fresh row
+    of its claim. None where none does, or where the holder is this process
+    (the worker's own fetch, which its caller stops itself). Takes the lock
+    shared for an instant, never the row: read-only for the claim, so a
+    fetch starting in that instant is refused once and retries as any busy
+    one does (München, 2026-12-02: a forget ran while met's fetch ran, and
+    the fetch made the forgotten collection's origin again)."""
+    from pathlib import Path
+    path = Path(manifest_path).parent / ACQUIRE_LOCK
+    with _fds_lock:
+        if str(path) in _held_fds:
+            return None
+    holder = None
+    if path.is_file():
+        try:
+            fd = os.open(path, os.O_RDONLY)
+        except OSError:
+            fd = None
+        if fd is not None:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            except BlockingIOError:
+                holder = "a process holding its acquire.lock"
+            except OSError:
+                pass
+            finally:
+                os.close(fd)
+    claim = None
+    if Path(manifest_path).is_file():
+        try:
+            con = sqlite3.connect(Path(manifest_path).resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
+            try:
+                claim = read_claim(con)
+            finally:
+                con.close()
+        except sqlite3.Error:
+            claim = None
+    if claim and (holder is not None or _is_live(claim, time.time())):
+        return str(claim.get("holder") or f"pid {claim.get('pid')}")
+    return holder
+
+
 def _age(claim: dict, now: float) -> float:
     """How old `claim` is: on the boot's own clock where it was made in this
     boot (`uptime`: never stepped), on the wall clock otherwise."""
