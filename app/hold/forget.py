@@ -622,6 +622,18 @@ def _forget(root: Path, name: str, *, kinds=None, dry_run: bool = False,
     crossing = origin_moves_cross(root, name)          # before step 1, the dry run too
     if crossing:
         raise CodexError(crossing)
+    # A FETCH STILL RUNNING for it in another process (München, 2026-12-02:
+    # met's fetch went on after its forget, made <root>/met/origin again and
+    # wrote 1,013 objects there; the re-creation's swap then found "met"
+    # taken): refused before a byte moves, the dry run too. The worker's own
+    # fetch is stopped by `retire` below, as before
+    from app.acquire import claim as claim_mod
+    fetching = claim_mod.held_elsewhere(base / "state" / "manifest.sqlite")
+    if fetching:
+        raise CodexError(
+            f"forget {name}: a fetch for it is running ({fetching}): forgetting it now would leave that fetch "
+            f"writing a corpus nobody holds. Nothing was removed. Stop the fetch first (`louise node pause "
+            f"{name}`, or end its pass), then forget")
     plan = [p for p in (held, base) if p.exists()]
     readers = read_through(root, name)
     if readers:

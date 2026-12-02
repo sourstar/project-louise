@@ -1319,6 +1319,7 @@ class CellarUnits:
         self._base_url: dict[str, str | None] = {}  # corpus root → Cellar's base, for a window asked again
         self._window_locks: dict[tuple, Any] = {}   # (root, year, lang) → one refresher at a time
         self._window_failed: dict[tuple, float] = {}  # (root, year, lang) → when its re-ask failed
+        self._unlisted: dict[str, set] = {}         # corpus root → {(year, lang)} whose listing FAILED this pass
         self._runs: dict[str, tuple] = {}           # corpus root → (the listing thread, {(year, lang): Event})
         self._order: dict[str, dict] = {}           # corpus root → {(year, lang): its place in the listing}
         self._held: dict[str, str] = {}             # corpus root → why the pass is held back mid-pass
@@ -1345,7 +1346,9 @@ class CellarUnits:
         rate = c["units"] / elapsed * 3600 if elapsed > 0 else 0.0
         return [f"cellar: {c['units']} units in {elapsed / 60:.0f} min ({rate:.0f}/h); trees "
                 f"{c['tree:cellar']} from Cellar, {c['tree:kept']} kept, {c['tree:dump']} from the dump"
-                + (f", {c['tree:held']} held and current" if c["tree:held"] else "") + "; "
+                + (f", {c['tree:held']} held and current" if c["tree:held"] else "")
+                + (f"; {c['window_unlisted']} units took Cellar's tree, their window not listed"
+                   if c["window_unlisted"] else "") + "; "
                 f"{c['bytes_moved'] >> 20} MiB moved, {c['bytes_from_dump'] >> 20} MiB from the dump"
                 + (f"; asking: trees {c['tree_ms'] / 1000:.0f} s, items {c['items_ms'] / 1000:.0f} s"
                    if c["tree_ms"] or c["items_ms"] else "")]
@@ -1651,6 +1654,8 @@ class TreeUnits(CellarUnits):
         if year is None or after is None:
             return None, None
         at = cover.get((year, unit["lang"]))
+        if at is None and self._listing_failed(key, year, unit["lang"]):
+            return self._cellar_tree_unlisted()
         if at is None:
             raise WindowNotListed(f"cellar: {unit['celex']} ({unit['lang']}): its {year} window is not "
                                   f"known whole since the dump was cut; nothing asked, it waits for the listing")
@@ -1673,6 +1678,8 @@ class TreeUnits(CellarUnits):
             with self._lock:
                 when = (self._dates.get(key) or {}).get((unit["celex"], unit["lang"]))
                 at = (self._cover.get(key) or {}).get((year, unit["lang"]))
+            if (at is None or time.time() - at > WINDOW_REFRESH_S) and self._listing_failed(key, year, unit["lang"]):
+                return self._cellar_tree_unlisted()
             if at is None or time.time() - at > WINDOW_REFRESH_S:
                 raise WindowNotListed(f"cellar: {unit['celex']} ({unit['lang']}): its {year} window was known "
                                       f"whole more than a day ago and could not be asked again; it waits")
@@ -1681,6 +1688,31 @@ class TreeUnits(CellarUnits):
             if when > after:
                 return None, when
         return bulk, when
+
+    def _listing_failed(self, key: str, year: int, lang: str) -> bool:
+        """Did this (year, language) window's listing FAIL this pass — the
+        pass's listing gave up on it (an episode, the cool-down), or its
+        re-ask at fetch time failed? Never true for a window still being
+        listed or not asked yet: its units wait for it (architecture,
+        2026-12-02, condition 1)."""
+        with self._lock:
+            failed = self._window_failed.get((key, year, lang))
+            # a LOCAL fault (inf: the listing not written, ENOSPC) is no failure
+            # of the window: it holds the pass back (review of 556d3a15, N1)
+            return (year, lang) in self._unlisted.get(key, ()) or (failed is not None and failed != float("inf"))
+
+    def _cellar_tree_unlisted(self):
+        """A UNIT ASKED FIRST WHOSE WINDOW COULD NOT BE LISTED THIS PASS takes
+        Cellar's tree (architecture, 2026-12-02, "A", amending its 11-26
+        decision): it is a unit the Data Dump lacks whole, so the API is
+        asked for it anyway (bulk first); with its window unlisted nothing
+        says the bulk's tree is current, and Cellar's is never staler. It
+        records `tree_from` "cellar" (`work_trees.record_source`), and the
+        pass counts it ("N units took Cellar's tree, their window not
+        listed", `reports`)."""
+        with self._lock:
+            self._counts["window_unlisted"] += 1
+        return None, None
 
     def _refresh_window(self, key: str, year: int, lang: str) -> None:
         """The (year, language) window asked again — its fingerprint, its
@@ -1858,6 +1890,7 @@ class TreeUnits(CellarUnits):
         with self._lock:
             for k in [k for k in self._window_failed if k[0] == key]:
                 del self._window_failed[k]          # a new prepare asks every window afresh
+            self._unlisted.pop(key, None)
         events = {(y, l): threading.Event() for y, ls in missing.items() for l in ls} if missing else {}
         # THE LISTING'S OWN STOP, here so `close` can end it with the pass
         # (review of b797db0e): set by the pass's stop, a local fault, or close
@@ -2056,12 +2089,18 @@ class TreeUnits(CellarUnits):
                     raise ended
                 for year, window, why in failed:
                     unlisted |= {(year, l) for l in window}
-                    say(f"cellar: the {year} window ({', '.join(window)}) is not listed ({why}): its units wait")
+                    say(f"cellar: the {year} window ({', '.join(window)}) is not listed ({why}): its units take "
+                        f"Cellar's tree")
                 if cooled_out:
                     for year, window in cooled_out:
                         unlisted |= {(year, l) for l in window}
                     say(f"cellar: the listing is cooled {gave_up_why[0] if gave_up_why else '?'} s more after Cellar's overload answers: "
-                        f"the {len(cooled_out)} window(s) left wait for the next pass")
+                        f"the {len(cooled_out)} window(s) left are not listed this pass; their units asked first take "
+                        f"Cellar's tree")
+                # THE WINDOWS THAT FAILED THIS PASS (architecture, 2026-12-02, "A"):
+                # their units asked first take Cellar's tree (`_bulk_of`)
+                with self._lock:
+                    self._unlisted[key] = set(unlisted)
                 dates, cover = cellar_listing.coverage(due, after, base_url)
                 # only the windows LISTED this pass end their units' wait (review
                 # of d863230c, Y1: a re-listing that failed reset it; Y2: every

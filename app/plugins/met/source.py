@@ -62,6 +62,7 @@ from __future__ import annotations
 import hashlib
 import json
 import unicodedata
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from app import chunking
@@ -113,6 +114,15 @@ _TEXT_FIELDS = (
 _MAGIC = ((b"\xff\xd8\xff", "image/jpeg"), (b"\x89PNG\r\n\x1a\n", "image/png"),
           (b"GIF87a", "image/gif"), (b"GIF89a", "image/gif"),
           (b"II*\x00", "image/tiff"), (b"MM\x00*", "image/tiff"))
+
+
+@dataclass(frozen=True)
+class MetRaw(RawDoc):
+    """fetch's unit with what it learnt reading each image: `{name: (media
+    type, sha256, bytes)}`, so parse names the figures without reading the
+    images a second time (München, 2026-12-02: met.next's records build read
+    every image whole, at ~20 MB/s from tank, once per read)."""
+    images: dict = field(default_factory=dict)
 
 
 def media_type_of(data: bytes) -> str:
@@ -234,7 +244,8 @@ class MetSource:
     def fetch(self, ref: DocRef) -> RawDoc:
         """The unit: its JSON, hashed as `origin_hash`, and every image the
         JSON names, read so that parse reads nothing fetch did not (each
-        image is verified by the sha256 its figure names, 09 §9.5)."""
+        image is verified by the sha256 its figure names, 09 §9.5) — ONCE:
+        its media type, sha256 and size are kept for parse (`MetRaw`)."""
         path = Path(ref.locator)
         try:
             data = path.read_bytes()
@@ -244,17 +255,19 @@ class MetSource:
             obj = json.loads(data)
         except ValueError:
             obj = None                      # parse says what is wrong with it
+        images: dict[str, tuple[str, str, int]] = {}
         if isinstance(obj, dict):
             lacks = degraded.lacking(degraded.get(path))
             for url, name in acquire_met.image_names(obj):
                 if name in lacks:
                     continue                # the Met did not serve it: a degraded unit (app/rage/degraded.py)
                 try:
-                    (path.parent / name).read_bytes()
+                    image = (path.parent / name).read_bytes()
                 except OSError as e:
                     raise UnindexableDocument(f"object {ref.native_id}: image {name} not held "
                                               f"({type(e).__name__})") from e
-        return RawDoc(ref=ref, raw_hash=origin_hash(data), path=path, data=data)
+                images[name] = (media_type_of(image), hashlib.sha256(image).hexdigest(), len(image))
+        return MetRaw(ref=ref, raw_hash=origin_hash(data), path=path, data=data, images=images)
 
     def parse(self, raw: RawDoc) -> CanonicalDoc:
         try:
@@ -288,31 +301,43 @@ class MetSource:
             extra=extra,
             sections=[("", text)] if text else [],
             raw_hash=raw.raw_hash,
-            figures=self._figures(Path(raw.ref.locator).parent, obj),
+            figures=self._figures(Path(raw.ref.locator).parent, obj, getattr(raw, "images", None) or {}),
             # what the Met did not give (app/rage/degraded.py), 09 §9.5, record_line 3
             origin_gaps=degraded.gaps(mark),
             issues=issues,
         )
 
-    def _figures(self, unit: Path, obj: dict) -> list[Figure]:
+    def _figures(self, unit: Path, obj: dict, read: dict | None = None) -> list[Figure]:
         """One figure per image file the JSON names, in its order. The unit
         landed whole (its JSON last), so an image missing here is a damaged
-        corpus, refused — never a record naming a plate it cannot carry."""
+        corpus, refused — never a record naming a plate it cannot carry.
+        An image fetch read (`read`, `MetRaw.images`) is named from what it
+        learnt; another is read here."""
         out: list[Figure] = []
         lacks = degraded.lacking(degraded.get(unit / acquire_met.MARK))
         for seq, (_url, name) in enumerate(acquire_met.image_names(obj)):
             if name in lacks:
                 continue           # the Met answered 404/410 for it: an origin gap, its seq kept free
-            p = unit / name
-            try:
-                data = p.read_bytes()
-            except OSError as e:
-                raise UnindexableDocument(f"object {obj.get('objectID')}: image {name} not held "
-                                          f"({type(e).__name__})") from e
-            out.append(Figure(href=name, media_type=media_type_of(data),
-                              sha256=hashlib.sha256(data).hexdigest(), bytes=len(data),
-                              caption="", seq=seq))
+            if read and name in read:
+                media, digest, size = read[name]
+            else:
+                p = unit / name
+                try:
+                    data = p.read_bytes()
+                except OSError as e:
+                    raise UnindexableDocument(f"object {obj.get('objectID')}: image {name} not held "
+                                              f"({type(e).__name__})") from e
+                media, digest, size = media_type_of(data), hashlib.sha256(data).hexdigest(), len(data)
+            out.append(Figure(href=name, media_type=media, sha256=digest, bytes=size, caption="", seq=seq))
         return out
+
+    #: the records build reads this many plates at once (app/pack/build.py
+    #: `_spool_in_threads`): each image is a file of its own, on a pool of
+    #: disks that serves several streams
+    PLATE_READERS = 8
+    #: the parse keeps each image it read for the container (app/pack/plate_cache.py):
+    #: read once from the corpus's disks, not twice
+    PLATE_CACHE = True
 
     def renditions(self, record: dict) -> set[int]:
         """The `seq` of each figure of a record line that is a SMALLER SIZE

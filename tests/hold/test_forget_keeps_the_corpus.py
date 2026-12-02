@@ -118,3 +118,51 @@ def test_the_re_creations_swap_prints_the_flag_where_the_corpus_lies_inside(tmp_
     held.parent.mkdir(parents=True, exist_ok=True)
     held.write_text('codex = "sha256:00"\n', encoding="utf-8")
     assert recreate.forget_plan(root, "ann")["with_corpus"] is False, "handed over to its reader: no flag"
+
+
+# ---- a fetch still running refuses the forget (München, 2026-12-02: met's
+# fetch went on after its forget and made <root>/met/origin again) ---------
+
+def _holding(lock):
+    """Another process holding the collection's acquire.lock, as a fetch does."""
+    import subprocess
+    import sys
+    import time
+    p = subprocess.Popen([sys.executable, "-c",
+                          "import fcntl, os, sys, time\n"
+                          f"fd = os.open({str(lock)!r}, os.O_RDWR | os.O_CREAT, 0o644)\n"
+                          "fcntl.flock(fd, fcntl.LOCK_EX)\n"
+                          "print('held', flush=True)\n"
+                          "time.sleep(60)\n"], stdout=subprocess.PIPE, text=True)
+    assert p.stdout.readline().strip() == "held"
+    time.sleep(0.05)
+    return p
+
+
+def test_a_fetch_running_elsewhere_refuses_the_forget_and_the_dry_run(node):
+    root, origins, shards = node
+    state = root / "met" / "state"
+    state.mkdir()
+    (state / "manifest.sqlite").write_bytes(b"")
+    p = _holding(state / "acquire.lock")
+    try:
+        for dry in (True, False):
+            with pytest.raises(CodexError, match=r"forget met: a fetch for it is running .*Nothing was removed"):
+                forget_mod.forget(root, "met", dry_run=dry)
+        assert (root / "met").is_dir() and (shards / "met").is_dir(), "nothing removed"
+    finally:
+        p.kill()
+        p.wait()
+    assert forget_mod.forget(root, "met", dry_run=True)["dry_run"], "the fetch ended: the forget goes on"
+
+
+def test_the_workers_own_fetch_does_not_refuse_its_forget(node, monkeypatch):
+    """The worker's own fetch is stopped by `retire`: a lock this process holds is not another's."""
+    from app.acquire import claim as claim_mod
+    root, _, _ = node
+    state = root / "met" / "state"
+    state.mkdir()
+    (state / "manifest.sqlite").write_bytes(b"")
+    monkeypatch.setitem(claim_mod._held_fds, str(state / "acquire.lock"), (-1, None))
+    assert claim_mod.held_elsewhere(state / "manifest.sqlite") is None
+    assert forget_mod.forget(root, "met", dry_run=True)["dry_run"]
