@@ -65,7 +65,9 @@ Markdown report from them.
 from __future__ import annotations
 
 import argparse
+import bisect
 import concurrent.futures
+import functools
 import hashlib
 import itertools
 import json
@@ -858,13 +860,48 @@ def _quote_literals(text: str, r: ChunkResult, items: dict[str, dict], *, ask) -
                 st["from_statement"] = index[st["from_statement"]]
 
 
+#: A SENTENCE ENDS where the legal chunker's version 4 ends one (app/chunking_legal.py
+#: `_sentences_v4`, the 24 EU languages): white space after a full stop, a
+#: semicolon or a colon, before a capital, a digit or an opening quote or bracket,
+#: and never after an abbreviation (`after_abbreviation_v4`), with "?" and "!"
+#: added for prose. A LINE BREAK IS NO END (the operator, 2026-12-02: "Sentence
+#: cut must be fixed first"): Gutenberg's text is wrapped, and «Il Bascapè, nella
+#: / vita di San Carlo» was cut in two, Bascapè's sentence the fragment «Il
+#: Bascapè, nella»
+def _sentence_end():
+    from app import chunking_legal as cl
+    return re.compile("(?<=[.;:!?])\\s+(?=[" + cl.CAPITALS_V4 + "0-9«\"„(])")
+
+
+_SENTENCE_END = None
+
+
+@functools.lru_cache(maxsize=16)
+def sentence_bounds(text: str) -> tuple[tuple[int, int], ...]:
+    """Every sentence of `text`, as (start, end) offsets, in order."""
+    global _SENTENCE_END
+    from app import chunking_legal as cl
+    if _SENTENCE_END is None:
+        _SENTENCE_END = _sentence_end()
+    out: list[tuple[int, int]] = []
+    start = 0
+    for m in _SENTENCE_END.finditer(text):
+        if cl.after_abbreviation_v4(text, start, m):
+            continue
+        out.append((start, m.start()))
+        start = m.end()
+    out.append((start, len(text)))
+    return tuple(out)
+
+
 def _sentence(text: str, at: int) -> list[int]:
-    """The offsets of the sentence of `text` around `at`."""
-    starts = [m.end() for m in re.finditer(r"[.;!?\n]\s*", text[:at])]
-    lo = starts[-1] if starts else 0
-    m = re.search(r"[.;!?\n]", text[at:])
-    hi = at + m.end() if m else len(text)
-    return [lo, hi]
+    """The offsets of the sentence of `text` around `at` (`sentence_bounds`);
+    an offset in the white space between two is the next one's."""
+    bounds = sentence_bounds(text)
+    i = max(0, bisect.bisect_right([a for a, _ in bounds], at) - 1)
+    if at >= bounds[i][1] and i + 1 < len(bounds):
+        i += 1
+    return [bounds[i][0], bounds[i][1]]
 
 
 def _when(st: dict) -> dict[str, str]:
