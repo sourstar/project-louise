@@ -18,7 +18,8 @@ catalogue span is the last resort, before the text has stated anything.
 
 Within a chunk an item is judged by the date nearest it (`at`): the last
 one before it in its sentence, else the first after it there, else the last
-before the sentence, else the clock it started from, else the chunk's first.
+before the sentence, else the clock it started from — never a date stated
+later in another sentence: with none before it, the book's catalogue.
 Each says where it came from: "the passage", "relative: cent'anni prima from
 1525", "the narrative clock from chunk 12".
 
@@ -136,6 +137,12 @@ def walk(text: str, start: periods.Period | None) -> list[Point]:
     events = [(a, b, "abs", (lo, hi)) for a, b, lo, hi in _absolutes(text, [(k[0], k[1]) for k in kept])]
     events += [(k[0], k[1], "rel", k) for k in kept]
     events.sort(key=lambda e: e[0])
+    # A PHRASE OF THE SAME YEAR GIVING ITS YEAR ("in questo stesso anno 1523"):
+    # the year is the date, the phrase moves nothing (chunk 13 read it as the
+    # 1516 of the "sette anni prima" before it, then 1523)
+    events = [e for n, e in enumerate(events)
+              if not (e[2] == "rel" and e[3][2] == "fixed" and e[3][3] == 0 and n + 1 < len(events)
+                      and events[n + 1][2] == "abs" and events[n + 1][0] - e[1] <= 3)]
     cur = (start.lo, start.hi, start.said()) if start is not None else None
     out: list[Point] = []
     for a, _b, kind, data in events:
@@ -168,7 +175,11 @@ def walk(text: str, start: periods.Period | None) -> list[Point]:
 
 
 def at(points: list[Point], lo: int, hi: int, pos: int, start: periods.Period | None) -> periods.Period | None:
-    """The date an item at `pos`, in the sentence [lo, hi), is judged by."""
+    """The date an item at `pos`, in the sentence [lo, hi), is judged by;
+    None where the text has stated none before it (the book's catalogue
+    then). Never a date stated LATER in another sentence (München, the
+    9ce2bb44 rerun: the title page's «PIETRO VERRI» judged by a 1044 further
+    down the chunk)."""
     before = [p for p in points if lo <= p.at <= pos]
     if before:
         return before[-1].period()
@@ -178,9 +189,7 @@ def at(points: list[Point], lo: int, hi: int, pos: int, start: periods.Period | 
     earlier = [p for p in points if p.at < lo]
     if earlier:
         return earlier[-1].period()
-    if start is not None:
-        return start
-    return points[0].period() if points else None
+    return start
 
 
 class Clock:
