@@ -2094,12 +2094,13 @@ class TreeUnits(CellarUnits):
                 if cooled_out:
                     for year, window in cooled_out:
                         unlisted |= {(year, l) for l in window}
+                    say(f"cellar: the listing is cooled {gave_up_why[0] if gave_up_why else '?'} s more after Cellar's overload answers: "
+                        f"the {len(cooled_out)} window(s) left are not listed this pass; their units asked first take "
+                        f"Cellar's tree")
                 # THE WINDOWS THAT FAILED THIS PASS (architecture, 2026-12-02, "A"):
                 # their units asked first take Cellar's tree (`_bulk_of`)
                 with self._lock:
                     self._unlisted[key] = set(unlisted)
-                    say(f"cellar: the listing is cooled {gave_up_why[0] if gave_up_why else '?'} s more after Cellar's overload answers: "
-                        f"the {len(cooled_out)} window(s) left wait for the next pass")
                 dates, cover = cellar_listing.coverage(due, after, base_url)
                 # only the windows LISTED this pass end their units' wait (review
                 # of d863230c, Y1: a re-listing that failed reset it; Y2: every

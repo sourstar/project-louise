@@ -262,7 +262,8 @@ def test_a_window_of_the_format_before_11_19_vouches_for_nothing(tmp_path, monke
     assert cellar_listing.coverage({(CELEX, "it")}, {"it": 0.0}, "https://cellar.test") == ({}, {})
 
 
-def test_prepare_lists_the_missing_windows_first_and_an_unlisted_one_gives_cellar_s_tree(tmp_path, monkeypatch):
+def test_prepare_lists_the_missing_windows_first_and_an_unlisted_one_gives_cellar_s_tree(tmp_path, monkeypatch,
+                                                                                            capsys):
     monkeypatch.setattr(cellar_listing, "_base", lambda: tmp_path / "listing")
     monkeypatch.setattr(work_trees, "_BULK", {})
     base, corpus = tmp_path / "datadump", tmp_path / "corpus"
@@ -287,6 +288,9 @@ def test_prepare_lists_the_missing_windows_first_and_an_unlisted_one_gives_cella
     assert units._bulk_of(corpus, unit, due[0], corpus / due[0].rel_path)[1] == 100
     assert units._bulk_of(corpus, {"celex": "31973R0002", "lang": "it"}, due[1], corpus / due[1].rel_path) == \
         (None, None), "its window failed this pass: Cellar's tree (2026-12-02, A), never waiting the pass out"
+    said = capsys.readouterr().out
+    assert "the 1973 window (it) is not listed" in said and "take Cellar's tree" in said
+    assert "the listing is cooled" not in said, "nothing cooled: never said so (review of 18fa7ed9)"
 
 
 def test_a_tree_cellar_served_this_pass_newer_than_the_bulk_s_wins_without_a_request(tmp_path, monkeypatch):
