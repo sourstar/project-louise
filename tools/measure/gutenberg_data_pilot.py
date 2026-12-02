@@ -58,6 +58,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -349,6 +350,9 @@ class ChunkResult:
     #: placed whole points at them) — München, 2026-12-02: none kept, cause unread
     implied_seen: int = 0
     implied_dropped: int = 0
+    #: C (2026-12-02): what became of each implied item (tools/measure/pilot_implied.py)
+    implied_fates: dict = field(default_factory=lambda: {"placed": 0, "kept": 0, "no statement": 0,
+                                                          "only as subject": 0})
     #: item ids statements used and the passage's items never defined: how
     #: many, named on the retry, and left open (an unknown value)
     leaked: dict = field(default_factory=lambda: {"ids": 0, "named": 0, "open": 0})
@@ -360,6 +364,8 @@ class ChunkResult:
     unplaced: list[dict] = field(default_factory=list)
     calls: list[dict] = field(default_factory=list)
     search_s: float = 0.0
+    #: the type order's seconds (tools/measure/pilot_types.py)
+    type_s: float = 0.0
     error: str | None = None
 
 
@@ -390,7 +396,7 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
               check=None, entity: Callable[[str], dict | None] | None = None,
               book=None, before: list[dict] | None = None, lang: str | None = None,
               readback: Callable[[list[str]], list[list[float]]] | None = None,
-              merged: bool = False) -> ChunkResult:
+              merged: bool = False, reaches: Callable[..., bool | None] | None = None) -> ChunkResult:
     """Steps 1–5 on one chunk. `find_props` (B): each statement's relation
     phrase searched among the properties, one call picks among them.
     `check` (A, tools/measure/wikidata_constraints.py): each statement's
@@ -402,7 +408,9 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
     `lang` and `readback` (POTENTIAL-ERROR FLAGS, `_flag`): the book's
     language for the hedging words, and the collection's encoder for the
     read-back cosine. `merged` (B only, "8. Measure it"): the link and the
-    pick in one call (`_merged_call`)."""
+    pick in one call (`_merged_call`). `reaches` (the constraint checker's
+    class walk): each item's candidates ordered by its type after the period
+    (tools/measure/pilot_types.py, DELICATE's type consistency)."""
     r = ChunkResult()
     shown_before = {f"p{n}": it for n, it in enumerate(before or [], 1)}
     lines = "\n".join(f"{pid}: {it['label']} ({it.get('type') or 'item'}"
@@ -420,6 +428,8 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
         at = place(it["label"], text)
         implied = it.get("implied") in (True, 1) or str(it.get("implied")).strip().lower() in ("true", "yes")
         r.implied_seen += bool(implied)
+        if at is not None and implied:
+            r.implied_fates["placed"] += 1   # C: its label is in the passage, an ordinary item
         if at is None and implied:
             # the kind of a compound named in the passage (COMPOUND): unplaced,
             # kept only if a placed item's statement points at it (below)
@@ -495,6 +505,15 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
             listed[iid] = periods.by_period(listed[iid], period, entity)
             if period is not None:
                 items[iid]["period"] = {"years": period.said(), "source": period.source}
+    typed: dict[str, dict] = {}
+    if reaches is not None:
+        from tools.measure import pilot_types
+        t1 = time.monotonic()
+        for iid in listed:
+            listed[iid], said_t = pilot_types.by_type(listed[iid], items[iid].get("type"), reaches)
+            if said_t is not None:
+                typed[iid] = said_t
+        r.type_s = time.monotonic() - t1
     # a statement ABOUT an implied item is knowledge from outside the passage
     raw = [st for st in got.get("statements") or []
            if isinstance(st, dict) and str(st.get("subject")) in items
@@ -519,6 +538,10 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
         q = str(chosen.get(iid) or "")
         if q in {c["qid"] for c in c_list}:
             items[iid]["qid"] = q
+    if typed:
+        from tools.measure import pilot_types
+        for iid, said_t in typed.items():
+            items[iid]["type_fit"] = pilot_types.chosen(said_t, items[iid].get("qid"))
     r.items = list(items.values())
     if pre is not None:
         r.statements = _apply_b(pre, chosen, items)
@@ -580,6 +603,7 @@ def _resolve_leaks(text: str, got: dict, items: dict[str, dict], *, ask, r: Chun
     a name placed in the passage is an item, linked as any other. What
     stays unnamed is returned: its statements are kept OPEN."""
     defined = {str(it.get("id")) for it in got.get("items") or [] if isinstance(it, dict) and it.get("id")}
+    r.leaked = {"ids": 0, "named": 0, "open": 0, "in_values": _defined_in_values(got, items)}
     leaked: list[str] = []
     using: list[dict] = []
     for st in got.get("statements") or []:
@@ -602,7 +626,7 @@ def _resolve_leaks(text: str, got: dict, items: dict[str, dict], *, ask, r: Chun
         for x in new:
             if x not in leaked:
                 leaked.append(x)
-    r.leaked = {"ids": len(leaked), "named": 0, "open": 0}
+    r.leaked["ids"] = len(leaked)
     if not leaked:
         return set()
     got2 = ask([{"role": "system", "content": RESOLVE},
@@ -641,6 +665,34 @@ def _resolve_leaks(text: str, got: dict, items: dict[str, dict], *, ask, r: Chun
     return unnamed
 
 
+def _defined_in_values(got: dict, items: dict[str, dict]) -> int:
+    """A DEFINED item's id written as a literal value (München's report on
+    the Italian run, 2026-12-02: 'e15', 'e26' as text values in chunks 53 and
+    66, none counted — the leak check reads only ids no item defines): a
+    value that is the id alone takes the item as its object, the literal
+    kept as `value_given`, where the item is placed; an id inside a longer
+    literal is replaced by the item's name as the extraction wrote it. The
+    statements so mended are counted."""
+    labels = {str(it["id"]): it["label"] for it in got.get("items") or []
+              if isinstance(it, dict) and it.get("id") and isinstance(it.get("label"), str)}
+    mended = 0
+    for st in got.get("statements") or []:
+        v = st.get("value") if isinstance(st, dict) else None
+        if not isinstance(v, str):
+            continue
+        ids = [x for x in _ID.findall(v) if x in labels]
+        if not ids:
+            continue
+        alone = v.strip().strip("'\"«»“”‘’ ").strip()
+        if alone in items and items[alone].get("start") is not None and st.get("object") is None:
+            st["object"], st["value_given"], st["value"] = alone, v, None
+        else:
+            st["value"] = _ID.sub(lambda m: labels.get(m.group(0), m.group(0)), v)
+            st["value_given"] = v
+        mended += 1
+    return mended
+
+
 def _sentence(text: str, at: int) -> list[int]:
     """The offsets of the sentence of `text` around `at`."""
     starts = [m.end() for m in re.finditer(r"[.;!?\n]\s*", text[:at])]
@@ -676,11 +728,17 @@ def _check_qualifiers(st: dict) -> None:
 
 def _keep_implied_as_objects(items: dict[str, dict], statements: list, r: ChunkResult) -> None:
     """An implied item stays only as the OBJECT of a statement whose subject
-    is placed in the passage (what a named whole is); any other is dropped
-    and counted, and so are the statements that would use it otherwise."""
+    is the passage's, not implied (what a named whole is); any other is
+    dropped and counted, and so are the statements that would use it
+    otherwise. C: each extraction-implied item's fate counted
+    (tools/measure/pilot_implied.py `fate`)."""
+    from tools.measure import pilot_implied
     used = {str(st.get("object")) for st in statements
             if isinstance(st, dict) and str(st.get("object")) in items
             and str(st.get("subject")) in items and not items[str(st.get("subject"))].get("implied")}
+    for iid, it in items.items():
+        if it.get("implied") and not it.get("event_class"):
+            r.implied_fates[pilot_implied.fate(iid, items, statements)] += 1
     for iid in [i for i, it in items.items() if it.get("implied") and i not in used]:
         del items[iid]
         r.dropped_items += 1
@@ -820,19 +878,51 @@ def _values_as_text(text: str, statements: list[dict], items: dict[str, dict], *
         r.values["linked" if qid else "new"] += len(want[v])
 
 
+#: an end's occurrences looked at, at most, when its nearest one is chosen
+OCCURRENCES = 50
+
+
+def occurrences(label: str, text: str, limit: int = OCCURRENCES) -> list[tuple[int, int]]:
+    """Every occurrence of `label` in `text`, as `place` finds the first
+    (exact, else ignoring case where casefolding keeps the offsets)."""
+    if not label or not label.strip():
+        return []
+    flags = re.I if len(text.casefold()) == len(text) else 0
+    return [(m.start(), m.end()) for m in re.finditer(re.escape(label), text, flags)][:limit]
+
+
+def evidence_ends(text: str, st: dict, items: dict[str, dict]) -> list[tuple[int, int]]:
+    """A statement's ends as the passage states it: of the occurrences of
+    its subject, its object and its literal value, the ones NEAREST each
+    other (the shortest stretch holding one of each). München's report on
+    the Italian run (2026-12-02): an end's FIRST occurrence cited "Milano |
+    provided funds to | Francesco II" by the sentence on Colonna's death."""
+    ends = [occurrences(items[x].get("surface") or "", text)
+            or [(items[x]["start"], items[x].get("end") or items[x]["start"])]
+            for x in (st.get("subject"), st.get("object")) if x in items and items[x].get("start") is not None]
+    v = st.get("value") if isinstance(st.get("value"), str) else st.get("value_given")
+    if isinstance(v, str):
+        ends.append(occurrences(v.strip(), text))
+    ends = [e for e in ends if e]
+    if not ends:
+        return []
+    best: tuple[int, tuple] | None = None
+    for combo in itertools.product(*ends):
+        width = max(b for _, b in combo) - min(a for a, _ in combo)
+        if best is None or width < best[0]:
+            best = (width, combo)
+    return sorted(best[1])
+
+
 def evidence(text: str, st: dict, items: dict[str, dict]) -> list[int] | None:
     """A statement's EVIDENCE: the shortest stretch of whole sentences of the
-    chunk holding its subject and its object (or its literal value) where
-    they are placed; None where neither is (a carried item and an open value)."""
-    ats = [items[x]["start"] for x in (st.get("subject"), st.get("object"))
-           if x in items and items[x].get("start") is not None]
-    v = st.get("value") if isinstance(st.get("value"), str) else st.get("value_given")
-    at = place(v, text) if isinstance(v, str) and v.strip() else None
-    if at is not None:
-        ats.append(at[0])
+    chunk holding its subject and its object (or its literal value), each at
+    its occurrence nearest the others (`evidence_ends`); None where neither
+    is placed (a carried item and an open value)."""
+    ats = evidence_ends(text, st, items)
     if not ats:
         return None
-    spans = [_sentence(text, a) for a in ats]
+    spans = [_sentence(text, a) for a, _ in ats]
     return [min(sp[0] for sp in spans), max(sp[1] for sp in spans)]
 
 
@@ -905,18 +995,25 @@ def descriptive(st: dict, items: dict[str, dict]) -> bool:
 
 def _flag(text: str, r: ChunkResult, items: dict[str, dict], *, lang, entity, readback) -> None:
     """POTENTIAL-ERROR FLAGS on every statement (the operator, 2026-12-02,
-    "5. I agree"), each with its evidence: 5a the hedging words in it, 5b a
+    "5. I agree"), each with its evidence: 5a the hedging words whose scope
+    covers it (ConText, tools/measure/pilot_context.py), 5b a
     disagreement with our wikidata records, 5c the read-back cosine (flagged
     later, against the run's own distribution: `second_reading`)."""
+    from tools.measure import pilot_context
     pairs: list[tuple[dict, str, str]] = []
     for st in r.statements:
         ev = evidence(text, st, items)
         flags: dict = {}
         if ev is not None:
             st["evidence"], st["evidence_text"] = ev, text[ev[0]:ev[1]]
-            h = hedges(st["evidence_text"], lang)
+            st["evidence_ends"] = [list(e) for e in evidence_ends(text, st, items)]
+            sentence = st["evidence_text"]
+            # A (2026-12-02): a hedging word flags only where its scope covers the statement
+            h = pilot_context.hedged(sentence, pilot_context.spans_of(st, items, ev, sentence), lang)
             if h:
                 flags["hedge"] = h
+            elif old := hedges(sentence, lang):
+                flags[pilot_context.OUT_OF_SCOPE] = old     # the old flag, measured beside it
             pairs.append((st, said(st, items), st["evidence_text"]))
         d = disagreement(st, items, entity) if entity is not None else None
         if d:
@@ -1662,13 +1759,14 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
         def process(i, cid, text, before):
             r = one_chunk(text, ask=ask, search=search, prop_ok=prop_ok, find_props=find_props,
                           check=checker.check, entity=checker.entity, book=book_period, before=before,
-                          lang=lang, readback=readback, merged=merged)
+                          lang=lang, readback=readback, merged=merged, reaches=checker.reaches)
             shadow = pilot_entities.one_sense(sense, r.items, r.calls, r.search_s)
             return ({"chunk_id": cid, "index": i, "text_hash": chunk_text_hash(text).hex(), "chars": len(text),
                      "before": len(before or ()), "values": r.values, "unplaced": r.unplaced,
                      "one_sense": shadow,
                      "items": r.items, "statements": r.statements, "dropped_items": r.dropped_items,
                      "implied_seen": r.implied_seen, "implied_dropped": r.implied_dropped,
+                     "implied_fates": r.implied_fates, "type_s": round(r.type_s, 3),
                      "leaked": r.leaked,
                      "calls": r.calls, "search_s": round(r.search_s, 3), "error": r.error}, r)
         saved = dest.with_name(dest.stem + CHUNKS_SUFFIX)
@@ -1883,10 +1981,12 @@ def compare(before: Path, after: Path) -> str:
 # ---- the potential-error flags: the threshold, the second reading ------------
 
 def flagged(st: dict, threshold: float | None) -> list[str]:
-    """The flags a statement carries: hedge, wikidata, readback (under the run's threshold)."""
+    """The flags a statement carries: hedge (in ConText's scope), hedge_sentence
+    (a hedging word in the sentence, out of scope: read again to measure the
+    scope), wikidata, readback (under the run's threshold)."""
     f = st.get("flags") or {}
     rb = f.get("readback")
-    return ([k for k in ("hedge", "wikidata") if f.get(k)]
+    return ([k for k in ("hedge", "hedge_sentence", "wikidata") if f.get(k)]
             + (["readback"] if rb is not None and threshold is not None and rb < threshold else []))
 
 
@@ -1951,7 +2051,7 @@ def flags_summary(out: Path) -> list[str]:
     path = out / FLAGS_FILE
     doc = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     t = doc.get("threshold") if doc else readback_threshold(out)
-    kinds = ("hedge", "wikidata", "readback")
+    kinds = ("hedge", "hedge_sentence", "wikidata", "readback")
     counts = {k: dict.fromkeys(("flagged", "yes", "no", "partly", "unread"), 0) for k in kinds}
     by_class: dict[str, int] = {}
     total = with_evidence = any_flag = 0
@@ -2119,6 +2219,10 @@ def report(out: Path) -> str:
         lines += ["", f"Descriptive statements (a verb of having or being, both ends unlinked, no date): "
                       f"{n_desc:,} of {len(sts_all):,}, kept with their evidence and counted apart from facts."]
     lines += flags_summary(out)
+    from tools.measure import pilot_implied, pilot_types
+    books_all = [json.loads(p.read_text(encoding="utf-8")) for p in _book_paths(out)]
+    lines += pilot_types.summary(books_all)
+    lines += pilot_implied.summary(books_all)
     lines += design_summary(out)
     lines += ["", "## Examples", "", *examples]
     text = "\n".join(lines) + "\n"
@@ -2157,6 +2261,11 @@ def main(argv: list[str] | None = None) -> int:
                    help="no previous-chunk items with a passage: the pronoun measurement's baseline")
     p.add_argument("--rescore", type=Path, default=None, metavar="RUN",
                    help="A on RUN's saved books (no model call): RUN/constraints.json, and stop")
+    p.add_argument("--rehedge", type=Path, default=None, metavar="RUN",
+                   help="RUN's hedge flags split by ConText's scope, with its second reading (no model call): "
+                        "RUN/rehedge.json, and stop")
+    p.add_argument("--implied", type=Path, default=None, metavar="RUN",
+                   help="where RUN's implied kinds went (no model call), and stop")
     p.add_argument("--compare", type=Path, default=None, metavar="BEFORE",
                    help="compare --out's books with BEFORE's, the same books and chunks: OUT/compare.md, and stop")
     a = p.parse_args(argv)
@@ -2165,6 +2274,15 @@ def main(argv: list[str] | None = None) -> int:
     if a.rescore is not None:
         doc = rescore(a.rescore, _checker(root))
         print(f"{len(doc['books'])} book(s) rescored: {a.rescore / CONSTRAINTS_FILE}")
+        return 0
+    if a.rehedge is not None:
+        from tools.measure import pilot_context
+        print("\n".join(pilot_context.rehedge_lines(pilot_context.rehedge(a.rehedge))))
+        return 0
+    if a.implied is not None:
+        from tools.measure import pilot_implied
+        print("\n".join(pilot_implied.summary([json.loads(p.read_text(encoding="utf-8"))
+                                               for p in _book_paths(a.implied)])))
         return 0
     if a.compare is not None:
         print(compare(a.compare, a.out))

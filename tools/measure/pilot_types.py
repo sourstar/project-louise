@@ -1,0 +1,117 @@
+"""TYPE CONSISTENCY WHEN LINKING (the operator, 2026-12-02, "I agree", on the
+method of DELICATE, 2025, arXiv:2511.10404 — entity-type consistency beside
+temporal plausibility, for historical Italian — among the prior art,
+docs/notes/gutenberg-data-prior-art.md):
+an item's candidates are ORDERED by whether they are of the kind the
+extraction said the item is (a person, a place, an organization, a work, an
+event) — the consistent first, then the not known, then the others. Nothing
+is removed (CLAUDE.md, invariant 4's WEIGHTS: it reorders, never removes);
+the link call still chooses among all of them.
+
+A candidate's kind is read from our wikidata collection's records: its
+"instance of" (P31) and the "subclass of" (P279) chain above it, walked by
+the constraint checker (`Checker.reaches`, the same walk the value-type
+constraints take, cut at `MAX_CLASSES`) until one of the kind's ROOTS is met.
+The roots are Wikidata's own top classes for each kind; an item typed
+"concept" or "other" is not ordered.
+
+Every item says what moved it (`type_fit`): its kind, how many candidates
+fit, were not known or did not, and the first candidate before the order
+where it changed; after the link, which of those the chosen one was.
+
+DELICATE's other half, temporal plausibility, is our period order
+(tools/measure/periods.py `by_period`): the type order is applied after it,
+so the type ranks first and the period within each rank.
+"""
+from __future__ import annotations
+
+from collections.abc import Callable
+
+#: the extraction's type -> Wikidata's top classes for it
+ROOTS: dict[str, frozenset[str]] = {
+    # human, person, fictional human, fictional character, deity
+    "person": frozenset({"Q5", "Q215627", "Q15632617", "Q95074", "Q178885"}),
+    # geographic location, location, geographical feature, administrative territorial entity,
+    # human settlement, geographic region, architectural structure, building
+    "place": frozenset({"Q2221906", "Q17334923", "Q618123", "Q56061", "Q486972", "Q82794", "Q811979",
+                        "Q41176"}),
+    # organization, group of humans (a family, a dynasty)
+    "organization": frozenset({"Q43229", "Q16334295"}),
+    # work, creative work, written work, publication
+    "work": frozenset({"Q386724", "Q17537576", "Q47461344", "Q732577"}),
+    # occurrence, event
+    "event": frozenset({"Q1190554", "Q1656682"}),
+}
+_RANK = {True: 0, None: 1, False: 2}
+
+
+def fit(qid: str | None, typ: str | None, reaches: Callable[..., bool | None]) -> bool | None:
+    """True: the candidate is an instance of one of the type's roots; False:
+    the walk ended without one; None: not known (no roots for the type, a
+    record not held, the walk cut short)."""
+    from tools.measure import wikidata_constraints as wc
+    roots = ROOTS.get(str(typ or "").strip().lower())
+    if not roots or not qid:
+        return None
+    try:
+        return reaches(qid, roots, wc.REL_INSTANCE)
+    except Exception:   # noqa: BLE001 — a walk that cannot be read is not known
+        return None
+
+
+def by_type(cands: list[dict], typ: str | None,
+            reaches: Callable[..., bool | None]) -> tuple[list[dict], dict | None]:
+    """The candidates in the type's order (stable: the order they came in
+    kept within each rank), and what the order did — None for a type with no
+    roots."""
+    if str(typ or "").strip().lower() not in ROOTS or not cands:
+        return cands, None
+    fits = [fit(c.get("qid"), typ, reaches) for c in cands]
+    order = sorted(range(len(cands)), key=lambda i: _RANK[fits[i]])
+    out = [cands[i] for i in order]
+    said = {"type": str(typ).strip().lower(), "fits": fits.count(True), "unknown": fits.count(None),
+            "other": fits.count(False), "of": {c["qid"]: fits[i] for i, c in enumerate(cands) if c.get("qid")}}
+    if out[0].get("qid") != cands[0].get("qid"):
+        said["moved"] = {"first_before": cands[0].get("qid"), "first_after": out[0].get("qid")}
+    return out, said
+
+
+def chosen(said: dict | None, qid: str | None) -> dict | None:
+    """After the link: the chosen candidate's fit, and the per-candidate
+    fits dropped (the record keeps the counts)."""
+    if said is None:
+        return None
+    got = {k: v for k, v in said.items() if k != "of"}
+    got["chosen"] = ("none" if qid is None else
+                     {True: "fits", None: "unknown", False: "other"}[said["of"].get(qid)])
+    return got
+
+
+def summary(books: list[dict]) -> list[str]:
+    """The report's section: items ordered by type, moved, and the chosen
+    candidates by fit (a link to a candidate of another kind is the error
+    the order is for)."""
+    n = moved = 0
+    by: dict[str, int] = {"fits": 0, "unknown": 0, "other": 0, "none": 0}
+    moved_by: dict[str, int] = {"first_after": 0, "first_before": 0, "another": 0, "none": 0}
+    for b in books:
+        for ch in b.get("chunks") or []:
+            for it in ch.get("items") or []:
+                t = it.get("type_fit")
+                if not t:
+                    continue
+                n += 1
+                by[t.get("chosen", "none")] = by.get(t.get("chosen", "none"), 0) + 1
+                if t.get("moved"):
+                    moved += 1
+                    q = it.get("qid")
+                    moved_by["none" if q is None else "first_after" if q == t["moved"]["first_after"]
+                             else "first_before" if q == t["moved"]["first_before"] else "another"] += 1
+    if not n:
+        return []
+    return ["", "## Type consistency when linking", "",
+            f"{n:,} items ordered by their type; the first candidate changed for {moved:,}.", "",
+            "| chosen candidate | fits the type | not known | another kind | none linked |", "|---|---|---|---|---|",
+            f"| all ordered items | {by['fits']} | {by['unknown']} | {by['other']} | {by['none']} |", "",
+            (f"Where the first candidate changed: the new first chosen {moved_by['first_after']}, the old first "
+             f"{moved_by['first_before']}, another {moved_by['another']}, none {moved_by['none']}.")]
