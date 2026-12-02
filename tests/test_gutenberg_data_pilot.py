@@ -775,3 +775,154 @@ def test_the_comparison_counts_events_pronouns_and_values(tmp_path):
     cells = [c.strip() for c in row.strip("|").split("|")]
     assert len(cells) == len(header.strip("|").split("|"))
     assert cells[17:22] == ["1 (0; 1; 1)", "1", "1", "1 (1)", "3 → 1 / 1 / 1"], cells
+
+
+# ---- 5. potential-error flags (the operator, 2026-12-02, "5. I agree") --------
+
+def test_the_hedging_words_of_the_evidence_are_flagged_by_class():
+    got = pilot.hedges("gli offerse la libertà mediante il pagamento di ventimila ducati", "it")
+    assert got == ["offer: offerse", "condition: mediante"]
+    assert pilot.hedges("egli avrebbe voluto la pace, ma non la ebbe", "it") == [
+        "negation: non", "conditional: avrebbe"]
+    assert pilot.hedges("It is said that he would have signed it", "en") == [
+        "hearsay: it is said", "conditional: would"]
+    assert pilot.hedges("Lodovico entrò in Milano", "it") == [] and pilot.hedges("x", "zh") == []
+
+
+def test_the_evidence_is_the_shortest_run_of_sentences_holding_both_ends():
+    text = "Lodovico tornò. Poi entrò in Milano con i suoi. Fine."
+    items = {"e1": {"start": 0}, "e2": {"start": text.index("Milano")}, "p1": {"start": None}}
+    lo, hi = pilot.evidence(text, {"subject": "e1", "object": "e2"}, items)
+    assert text[lo:hi] == "Lodovico tornò. Poi entrò in Milano con i suoi."
+    lo, hi = pilot.evidence(text, {"subject": "p1", "object": "e2"}, items)
+    assert text[lo:hi] == "Poi entrò in Milano con i suoi."
+    assert pilot.evidence(text, {"subject": "p1", "object": None, "somevalue": True}, items) is None
+
+
+def _single(datatype):
+    from tools.measure import wikidata_constraints as wc
+    return {"datatype": datatype, "claims": {wc.CONSTRAINT: [
+        {"mainsnak": {"datavalue": {"value": {"id": "Q19474404"}}}, "rank": "normal"}]}}
+
+
+def test_a_disagreement_with_our_wikidata_record_is_flagged_never_corrected():
+    entities = {
+        "P570": _single("time"), "P19": _single("wikibase-item"), "P39": {"datatype": "wikibase-item", "claims": {}},
+        "Q1": {"claims": {
+            "P570": [{"mainsnak": {"datavalue": {"value": {"time": "+1527-00-00T00:00:00Z"}}}, "rank": "normal"}],
+            "P19": [{"mainsnak": {"datavalue": {"value": {"id": "Q490"}}}, "rank": "normal"}],
+            "P39": [{"mainsnak": {"datavalue": {"value": {"id": "Q8"}}}, "rank": "normal"}]}}}
+    items = {"e1": {"qid": "Q1"}, "e2": {"qid": "Q491"}, "e3": {"qid": "Q490"}, "e4": {"qid": None}}
+    st = lambda p, **kw: {"subject": "e1", "property_resolved": p, **kw}  # noqa: E731
+    assert pilot.disagreement(st("P570", value="1528"), items, entities.get) == \
+        "P570: our record of Q1 says 1527, the book 1528"
+    assert pilot.disagreement(st("P570", value="nel 1527"), items, entities.get) is None
+    assert "says Q490, the book Q491" in pilot.disagreement(st("P19", object="e2"), items, entities.get)
+    assert pilot.disagreement(st("P19", object="e3"), items, entities.get) is None
+    assert "an item Wikidata lacks" in pilot.disagreement(st("P19", object="e4"), items, entities.get)
+    assert pilot.disagreement(st("P39", object="e2"), items, entities.get) is None, "many values: an addition"
+    assert pilot.disagreement({"subject": "e4", "property_resolved": "P570", "value": "1"}, items,
+                              entities.get) is None, "an unlinked subject has no record"
+
+
+def test_every_statement_carries_its_evidence_and_flags_with_the_read_back_cosine():
+    text = "Il re gli offerse la libertà mediante il pagamento di ventimila ducati."
+    answers = iter([
+        pilot.Call(json.dumps({"items": [{"id": "e1", "label": "re", "type": "person"}],
+                               "statements": [{"subject": "e1", "property": "P1830", "property_label": "owner of",
+                                               "value": "ventimila ducati"}]}), 1.0, 1, 1)])
+    embedded = []
+
+    def readback(texts):
+        embedded.append(texts)
+        return [[1.0, 0.0] if t.endswith("ducati.") and t.startswith("Il") else [0.6, 0.8] for t in texts]
+    r = pilot.one_chunk(text, ask=lambda m: next(answers), search=lambda q, d=None: [],
+                        prop_ok=lambda p, label: (p, "id and label"), lang="it", readback=readback)
+    st = r.statements[0]
+    assert st["evidence"] == [0, len(text)] and st["evidence_text"] == text
+    assert st["flags"] == {"hedge": ["offer: offerse", "condition: mediante"], "readback": 0.6}
+    assert embedded == [sorted(["re owner of ventimila ducati.", text])]
+
+
+def test_the_flagged_statements_are_read_again_and_counted(tmp_path):
+    d = tmp_path / "run" / "it"
+    d.mkdir(parents=True)
+    sts = [{"subject": "e1", "property": "P1", "property_label": "paid", "value": f"v{i}",
+            "evidence": [0, 10], "evidence_text": f"sentence {i}.",
+            "flags": {"readback": 0.9 - i / 100, **({"hedge": ["offer: offerse"]} if i == 3 else {})}}
+           for i in range(20)]
+    book = {"uid": "gutenberg:7", "lang": "it", "model": "m", "seconds": 1.0, "title": "t",
+            "chunks": [{"chunk_id": "c1", "items": [{"id": "e1", "surface": "Morone", "qid": None}],
+                        "statements": sts, "calls": [], "search_s": 0.0, "dropped_items": 0}]}
+    (d / "7.json").write_text(json.dumps(book), encoding="utf-8")
+    out = tmp_path / "run"
+    assert pilot.readback_threshold(out) == 0.73          # p10 of 0.71 … 0.90
+    asked = []
+
+    def ask(messages):
+        asked.append(json.loads(messages[-1]["content"]))
+        return pilot.Call('{"f1": "no", "f2": "partly", "f3": "yes"}', 1.0, 1, 1)
+    doc = pilot.second_reading(out, ask_for=lambda lang: ask, say=lambda *_: None)
+    rows = doc["books"]["it/7.json"]
+    assert rows[3] == {"flags": ["hedge"], "reading": "no"}
+    assert rows[18] == {"flags": ["readback"], "reading": "partly"} and rows[19]["reading"] == "yes"
+    assert sum(1 for r in rows if r) == 3 and asked[0]["f1"] == {"sentence": "sentence 3.",
+                                                                 "statement": "Morone paid v3."}
+    assert pilot.second_reading(out, ask_for=lambda lang: ask, say=lambda *_: None) == doc and len(asked) == 1
+    text = "\n".join(pilot.flags_summary(out))
+    assert "| hedge | 1 | 0 | 1 | 0 | 0 |" in text and "| readback | 2 | 1 | 0 | 1 | 0 |" in text
+    assert "20 statements, 20 with their evidence sentence; 3 flagged" in text
+
+
+# ---- noise (the operator, 2026-12-02: "Option 1, they can be scrubbed later";
+# "make relationships with leaked ids maybe?") ---------------------------------
+
+def test_a_generic_phrase_between_unlinked_ends_is_marked_descriptive_never_dropped():
+    """Chunk 80, the funeral procession: «un giovinetto gentilhomo … haveva una spada»."""
+    text = "Un giovinetto gentilhomo haveva una spada. Il Moro ebbe Milano."
+    answers = iter([
+        pilot.Call(json.dumps({"items": [{"id": "e1", "label": "gentilhomo", "type": "person"},
+                                         {"id": "e2", "label": "spada", "type": "other"},
+                                         {"id": "e3", "label": "Moro", "type": "person"},
+                                         {"id": "e4", "label": "Milano", "type": "place"}],
+                               "statements": [{"subject": "e1", "relation": "had", "object": "e2"},
+                                              {"subject": "e3", "relation": "had", "object": "e4"},
+                                              {"subject": "e1", "relation": "had", "object": "e2",
+                                               "when": {"point": "1500"}}]}), 1.0, 1, 1),
+        pilot.Call('{"e3": "Q1", "e4": "Q490"}', 1.0, 1, 1),
+        pilot.Call('{"s1": "none", "s2": "none", "s3": "none"}', 1.0, 1, 1)])
+    found = {"Moro": [{"qid": "Q1"}], "Milano": [{"qid": "Q490"}]}
+    r = pilot.one_chunk(text, ask=lambda m: next(answers), search=lambda q, d=None: found.get(q, []),
+                        prop_ok=lambda p, label: (None, "unknown"), find_props=_Props())
+    assert [bool(st.get("descriptive")) for st in r.statements] == [True, False, False]
+    assert all(st["new_relationship"] for st in r.statements), "kept, every one"
+    assert text[slice(*r.statements[0]["evidence"])] == "Un giovinetto gentilhomo haveva una spada."
+
+
+@pytest.mark.parametrize("named", [False, True])
+def test_a_relationship_whose_other_end_leaked_is_kept_open_with_its_evidence(named):
+    """Chunk 27: «… risulta per prove emerse posteriormente all'epoca in cui il
+    Verri scriveva» -> "arti lombarde | facts proven later than | writing of
+    e20": no property (kept as a new relationship) AND a leaked id the passage
+    does not name (kept open) — the two rules compose."""
+    from tools.measure import wikidata_constraints as wc
+    text = ("L'insussistenza degli altri due fatti riferibili alle arti lombarde risulta per prove emerse "
+            "posteriormente all'epoca in cui il Verri scriveva.")
+    answers = iter([
+        pilot.Call(json.dumps({"items": [{"id": "e1", "label": "arti lombarde", "type": "concept"}],
+                               "statements": [{"subject": "e1", "relation": "facts proven later than",
+                                               "value": "writing of e20"}]}), 1.0, 1, 1),
+        pilot.Call('{"e20": {"label": "Verri", "type": "person"}}' if named else '{"e20": "unnamed"}', 1.0, 1, 1),
+        pilot.Call('{"s1": "none"}', 1.0, 1, 1)])
+    r = pilot.one_chunk(text, ask=lambda m: next(answers), search=lambda q, d=None: [],
+                        prop_ok=lambda p, label: (None, "unknown"), find_props=_Props(),
+                        check=lambda pid, **kw: wc.Verdict(None, ["the property is not known"]))
+    st = r.statements[0]
+    assert st["new_relationship"] and st["relation"] == "facts proven later than"
+    assert st["constraints"]["verdict"] == "relationship"
+    if named:
+        assert st["value"] == "writing of Verri" and r.leaked == {"ids": 1, "named": 1, "open": 0}
+    else:
+        assert st["somevalue"] and st["object"] is None and "value" not in st
+        assert st["open"]["referent"] == "e20" and st["open"]["value_given"] == "writing of e20"
+        assert text[slice(*st["open"]["evidence"])] == text and r.leaked == {"ids": 1, "named": 0, "open": 1}
