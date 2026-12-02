@@ -356,6 +356,8 @@ class ChunkResult:
     #: item ids statements used and the passage's items never defined: how
     #: many, named on the retry, and left open (an unknown value)
     leaked: dict = field(default_factory=lambda: {"ids": 0, "named": 0, "open": 0})
+    #: literals that were a DEFINED item's id, mended (`_defined_in_values`)
+    ids_in_values: int = 0
     #: VALUES AS TEXT: literals given where the property takes an item, and of
     #: them linked, made a new item placed in the passage, or not in the passage
     values: dict = field(default_factory=lambda: {"literals": 0, "linked": 0, "new": 0, "not_placed": 0})
@@ -603,7 +605,8 @@ def _resolve_leaks(text: str, got: dict, items: dict[str, dict], *, ask, r: Chun
     a name placed in the passage is an item, linked as any other. What
     stays unnamed is returned: its statements are kept OPEN."""
     defined = {str(it.get("id")) for it in got.get("items") or [] if isinstance(it, dict) and it.get("id")}
-    r.leaked = {"ids": 0, "named": 0, "open": 0, "in_values": _defined_in_values(got, items)}
+    r.ids_in_values = _defined_in_values(got, items)
+    r.leaked = {"ids": 0, "named": 0, "open": 0}
     leaked: list[str] = []
     using: list[dict] = []
     for st in got.get("statements") or []:
@@ -1767,6 +1770,7 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
                      "items": r.items, "statements": r.statements, "dropped_items": r.dropped_items,
                      "implied_seen": r.implied_seen, "implied_dropped": r.implied_dropped,
                      "implied_fates": r.implied_fates, "type_s": round(r.type_s, 3),
+                     "ids_in_values": r.ids_in_values,
                      "leaked": r.leaked,
                      "calls": r.calls, "search_s": round(r.search_s, 3), "error": r.error}, r)
         saved = dest.with_name(dest.stem + CHUNKS_SUFFIX)

@@ -128,7 +128,7 @@ def test_a_defined_items_id_as_a_literal_takes_the_item_or_its_name():
                         prop_ok=lambda p, label: (p, "id and label"))
     assert r.statements[0]["object"] == "e2" and "value" not in r.statements[0]
     assert r.statements[1]["value"] == "the city of Milano"
-    assert r.leaked["in_values"] == 2 and r.leaked["ids"] == 0
+    assert r.ids_in_values == 2 and r.leaked["ids"] == 0
 
 
 # ---- 1: the candidates in their type's order ------------------------------------
