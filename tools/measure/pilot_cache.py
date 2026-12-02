@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any
 
 #: bumped when what a search returns changes shape (every entry misses)
-CACHE_VERSION = 1
+CACHE_VERSION = 2          # 2: a by-name candidate carries `name_words` (the lookup's whole name)
 KIND = "pilot-search"
 FILE = "search-cache.sqlite"
 

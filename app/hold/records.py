@@ -251,8 +251,11 @@ def _paths(root, name: str):
 def _say(line: str) -> None:
     """A build's log line, flushed: its stdout is a pipe (docker's log), so
     unflushed lines arrive in bursts, and a live build read 40 parts behind
-    itself looked frozen (München, 2026-10-25)."""
-    print(line, flush=True)
+    itself looked frozen (München, 2026-10-25). Stamped with the UTC time
+    (München, 2026-12-02: met.next's phases could not be read from lines
+    without one)."""
+    import time
+    print(f"{time.strftime('%H:%M:%SZ', time.gmtime())} {line}", flush=True)
 
 
 def build(root, ref: str, *, corpus_dir=None, snapshot_id: str | None = None,

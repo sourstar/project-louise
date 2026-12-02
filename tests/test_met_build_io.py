@@ -124,3 +124,12 @@ def test_a_plugin_that_says_nothing_stays_serial(tmp_path):
     plugin.PLATE_READERS = 1
     pack_build._write_figures(plugin, tmp_path / "pack", "all", 1, plates, lambda *_: None)
     assert plugin.most == 1 and [len(c) for c in plugin.calls] == [3, 3, 3], "one read a record, as before"
+
+
+def test_a_build_line_says_when(capsys):
+    import re
+
+    from app.hold import records as rec
+    rec._say("[pack build] all: shard 1 written")
+    out = capsys.readouterr().out
+    assert re.fullmatch(r"\d\d:\d\d:\d\dZ \[pack build\] all: shard 1 written\n", out), out
