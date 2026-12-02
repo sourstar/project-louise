@@ -116,7 +116,16 @@ WHEN = (
     "only a date the passage itself gives for that fact (\"in questo stesso anno 1523\" -> 1523), never one "
     "from outside it.")
 QUALIFIER_OF = {"point": "P585", "start": "P580", "end": "P582"}
-EXTRACT += COMPOUND + WHEN
+#: LISTS AND AGREEMENTS (the operator, 2026-12-02, "Add it to the next run":
+#: the Treaty of Aachen passage kept Piacenza and lost Parma, Guastalla and
+#: the treaty itself): each member of a list an item with the statement, a
+#: named treaty or agreement an item with its parties and what it settled
+LISTS = (
+    "\nEach member of a list is an item, and the statement is made for each one: \"i ducati di Parma, "
+    "Piacenza e Guastalla\" is three items, each with the statement. A named treaty or agreement (the Treaty of "
+    "Aachen, a peace, an alliance) is an item, with the statements the passage makes about it: who signed it, "
+    "what it ceded or settled, and when.")
+EXTRACT += COMPOUND + WHEN + LISTS
 LINK = (
     "For each item, choose the Wikidata entity it is, among ITS candidates only, from the passage's context. "
     'Answer with one JSON object mapping each item id to a QID from its list, or "none": {"e1": "Q42", "e2": "none"}.')
@@ -132,7 +141,7 @@ EXTRACT_B = (
     '\'was born on\', \'was the author of\'>", "object": "e2"} or with "value": "<a literal: a date, a number, '
     'a string>" in place of "object"]}\n'
     "Only named things the passage mentions, only facts it states, no knowledge from outside it. "
-    "Empty lists when there are none." + COMPOUND + WHEN)
+    "Empty lists when there are none." + COMPOUND + WHEN + LISTS)
 PICK = (
     "For each statement, choose the Wikidata property that states its relation, among ITS candidates or the "
     "core properties only, from the statement and the passage; a property must take the statement's object "

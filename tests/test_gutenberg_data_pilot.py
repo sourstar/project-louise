@@ -503,3 +503,32 @@ def test_a_new_relationship_is_never_checked_by_a_and_its_phrases_are_counted(tm
     text = pilot.report(tmp_path / "rel")
     assert "New relationships: 3 in 2 phrases" in text and "- headed to — 2" in text
     assert pilot.book_row(tmp_path / "rel", tmp_path / "rel" / "it" / "7.json")["relationships"] == 3
+
+
+def test_both_extract_prompts_ask_for_each_list_member_and_a_named_treaty():
+    """The operator, 2026-12-02, "Add it to the next run": the Treaty of Aachen
+    passage (Italian book, chunk 159) kept Piacenza and lost Parma, Guastalla
+    and the treaty."""
+    for prompt in (pilot.EXTRACT, pilot.EXTRACT_B):
+        assert "Each member of a list is an item" in prompt and "Parma" in prompt and "Guastalla" in prompt
+        assert "named treaty or agreement" in prompt
+        assert pilot.COMPOUND in prompt and pilot.WHEN in prompt, "the rules before it kept"
+
+
+def test_a_list_of_members_gives_each_its_statement():
+    text = ("Col trattato di Aquisgrana del 1748 si cedettero i ducati di Parma, Piacenza e Guastalla, "
+            "da erigersi in sovranità a favore dell'infante don Filippo.")
+    answers = iter([
+        pilot.Call(json.dumps({"items": [
+            {"id": "e1", "label": "trattato di Aquisgrana", "type": "event"},
+            {"id": "e2", "label": "Parma", "type": "place"}, {"id": "e3", "label": "Piacenza", "type": "place"},
+            {"id": "e4", "label": "Guastalla", "type": "place"}, {"id": "e5", "label": "don Filippo", "type": "person"}],
+            "statements": [{"subject": e, "relation": "was ceded to", "object": "e5", "when": {"point": "1748"}}
+                           for e in ("e2", "e3", "e4")]}), 1.0, 1, 1),
+        pilot.Call("{}", 1.0, 1, 1),
+        pilot.Call('{"s1": "none", "s2": "none", "s3": "none"}', 1.0, 1, 1)])
+    r = pilot.one_chunk(text, ask=lambda m: next(answers), search=lambda q, d=None: [{"qid": "Q9"}],
+                        prop_ok=lambda p, label: (None, "unknown"), find_props=lambda q: [])
+    assert {i["surface"] for i in r.items} >= {"trattato di Aquisgrana", "Parma", "Piacenza", "Guastalla"}
+    assert [st["subject"] for st in r.statements] == ["e2", "e3", "e4"]
+    assert all(st["qualifiers"] == {"P585": "1748"} for st in r.statements)
