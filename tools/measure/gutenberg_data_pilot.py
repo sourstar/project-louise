@@ -1535,6 +1535,15 @@ def books(root: Path, name: str) -> dict[str, list[dict]]:
     return {lang: [{"uid": u, "part": uids[u]} for u in pick(uids)] for lang, uids in found.items()}
 
 
+def cache_delta(sc, at_start: dict | None) -> dict | None:
+    """The search cache's hits, misses and seconds saved by ONE book: its stats now
+    less its stats when the book began (None without a cache)."""
+    if sc is None or at_start is None:
+        return None
+    now = sc.stats()
+    return {k: round(now[k] - at_start[k], 1) for k in ("hits", "misses", "saved_s")}
+
+
 def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: int | None = None,
         method: str = "a", only: Iterable[str] | None = None, runs_of: int = 1, context: bool = True,
         merged: bool = False, cache: Path | None = None, use_cache: bool = True, say=print) -> dict:
@@ -1615,8 +1624,7 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
                 "seconds": round(time.monotonic() - t0, 1), "chunks_total": len(cut), "cap": cap,
                 "method": method, "runs_of": runs_of, "context": context, "merged": merged,
                 "subjects": pilot_entities.subjects_of(record),
-                "cache": ({k: round(v - at_start[k], 1) for k in ("hits", "misses", "saved_s")}
-                          if sc is not None else None),
+                "cache": cache_delta(sc, at_start),
                 "period": ({"years": book_period.said(), "source": book_period.source} if book_period else None),
                 "chunks": chunks}
         dest.parent.mkdir(parents=True, exist_ok=True)
