@@ -164,3 +164,15 @@ def test_the_top_level_package_takes_no_hop(tree):
     (+86 to +236 files through app.web and app.api, measured)."""
     sel = rt.select(["app/a.py"], tree)
     assert "tests/test_top.py" not in sel.tests
+
+
+def test_the_hard_link_scan_is_a_guard_for_any_python_change(tmp_path):
+    """The staging of 6d3ab6b4: a tuple of words in the pilot read as the
+    `link` command, and only the full suite ran the scan."""
+    (tmp_path / "tools").mkdir()
+    (tmp_path / "tools" / "x.py").write_text("X = 1\n", encoding="utf-8")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_no_hard_links.py").write_text("", encoding="utf-8")
+    (tmp_path / "tests" / "test_invariant_guards.py").write_text("", encoding="utf-8")
+    sel = rt.select(["tools/x.py"], tmp_path)
+    assert {"tests/test_no_hard_links.py", "tests/test_invariant_guards.py"} <= set(sel.tests)

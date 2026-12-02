@@ -188,10 +188,9 @@ def test_a_stop_ends_the_check_s_own_children_too(tmp_path):
     got = sc.run_one(SimpleNamespace(name="c"), stop=lambda: False, timeout_s=2.0, argv=_py(code))
     assert got["outcome"] == "timed out"
     pid = int(pidfile.read_text())
-    for _ in range(50):
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
+    # bounded at 15 s: a loaded node (the staged full suite of 6d3ab6b4) is slower
+    for _ in range(150):
+        if not _running(pid):
             break
         try:
             os.waitpid(pid, os.WNOHANG)
@@ -200,6 +199,23 @@ def test_a_stop_ends_the_check_s_own_children_too(tmp_path):
         time.sleep(0.1)
     else:
         raise AssertionError("the check's own child outlived the stop")
+
+
+def _running(pid: int) -> bool:
+    """`pid` still RUNS: a zombie does not — killed, its memory given back,
+    and waiting only for a reaper. In a container whose PID 1 reaps nothing
+    (a shell running the suite), the orphaned grandchild stays a zombie for
+    good, and `os.kill(pid, 0)` still succeeds on it."""
+    import os
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    try:
+        stat = open(f"/proc/{pid}/stat", encoding="ascii", errors="replace").read()
+    except OSError:
+        return True
+    return stat.rsplit(")", 1)[-1].split()[0] not in ("Z", "X")
 
 
 # ---- 2026-11-07: check → OOM kill → restart → the same check from zero ------------

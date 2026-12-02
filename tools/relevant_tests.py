@@ -30,8 +30,9 @@ when:
      a route that renders one (the path a test requests, `/admin/system/gpu`);
   4. it names any other changed file — a note it reads, a deploy script, a
      model's YAML — by its path or its file name;
-  5. the guards (tests/test_invariant_*.py), which scan the whole tree, for
-     any changed Python file under app/, tools/ or deploy/.
+  5. the guards (tests/test_invariant_*.py, tests/test_no_hard_links.py), which
+     scan the whole tree, for any changed Python file under app/, tools/ or
+     deploy/.
 
 And the FULL SUITE where a change moves every test's ground: the root
 conftest.py, requirements*.txt, constraints.txt, the Dockerfile, the pytest
@@ -73,8 +74,9 @@ ROOT = Path(__file__).resolve().parents[1]
 #: a change to one of these moves every test's ground: the full suite
 FULL = re.compile(r"^(tests/conftest\.py|conftest\.py|requirements[^/]*\.txt|constraints\.txt|Dockerfile"
                   r"|pytest\.ini|pyproject\.toml|setup\.cfg|tox\.ini)$")
-#: the guards: they scan every module of the tree
-GUARDS = "tests/test_invariant_*.py"
+#: the guards: they scan every module of the tree (the hard-link scan too: the
+#: staging of 6d3ab6b4 found the pilot's ("link", "pick", …) the picks had not run)
+GUARDS: tuple[str, ...] | str = ("tests/test_invariant_*.py", "tests/test_no_hard_links.py")
 #: where a changed Python file wakes the guards
 GUARDED = ("app/", "tools/", "deploy/")
 #: modules nearly everything imports: counted by the names a change touches
@@ -421,8 +423,9 @@ def select(changed: list[str], root: Path = ROOT, names: dict[str, set[str] | No
                     covered.add(f)
         # 5. the guards
         if f.endswith(".py") and f.startswith(GUARDED):
-            for t in sorted(root.glob(GUARDS)):
-                sel.pick(str(t.relative_to(root)), f"a guard over every module ({f} changed)")
+            for pattern in ((GUARDS,) if isinstance(GUARDS, str) else GUARDS):
+                for t in sorted(root.glob(pattern)):
+                    sel.pick(str(t.relative_to(root)), f"a guard over every module ({f} changed)")
     sel.uncovered = [f for f in sel.changed
                      if f not in covered and not FULL.match(f) and (root / f).exists()
                      and not f.startswith("tests/")]

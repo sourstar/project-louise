@@ -54,7 +54,7 @@ def one_sense(sense: dict[str, str], items: list[dict], calls: list[dict], searc
     updated here with the chunk's new names)."""
     searched = [i for i in items if not i.get("before") and i.get("surface")]
     per_search = search_s / len(searched) if searched else 0.0
-    linking = [c for c in calls if c.get("step") in ("link", "link+pick") and "s" in c]
+    linking = [c for c in calls if c.get("step") in {"link", "link+pick"} and "s" in c]
     n = sum(c.get("items", 0) for c in linking)
     per_link = sum(c["s"] for c in linking) / n if n else 0.0
     out = {"known": 0, "agree": 0, "disagree": 0, "would_link": 0, "s_saved": 0.0}
