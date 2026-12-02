@@ -241,7 +241,11 @@ louise hold
               ack <collection> --origin-unchecked [--yes]              print what passed and what could not run; record the decision to use a copy whose origin could not be checked (03 §3.6)
               ack --web-sources [--yes]                                print the web-sources disclaimer; record this node's acceptance, once (04 §4.4)
               certify <collection> <snapshot>                          sign a snapshot as this collection's certifier
-              forget <collection> [--kinds …] [--yes] [--dry-run] [--here]  stop holding: remove this peer's copy and its state; --here when no worker runs
+              forget <collection> [--kinds …] [--yes] [--dry-run] [--here] [--with-corpus]
+                                                                       stop holding: remove this peer's copy and its state; --here when no worker runs.
+                                                                       Its CORPUS (the origin folder) is kept and named with its size unless
+                                                                       --with-corpus (operator, 2026-12-02); one inside the collection is refused
+                                                                       without it; a deposit's documents go with it (02 §2.9)
               unshare <collection>                                read no sister's text index any more: an empty index of its own, its fts marks reset, indexed again (its lock: `node pause` it first; 2026-11-27)
               rename <collection> <new-name> [--dry-run]               the same collection under another local name; nothing recomputed
               lock <collection> | unlock <collection>                 kept as it is / served again: the file's `locked` (§7.8; added 2026-11-27)

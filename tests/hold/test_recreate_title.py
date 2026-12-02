@@ -69,8 +69,10 @@ def test_a_re_created_annotations_collection_keeps_its_title_through_forget_and_
     # only the display key: the rest is the create's own, as before
     assert {k: v for k, v in mine.items() if k not in ("codex", "title")} == {
         "slices": "all", "kinds": ["records", "relations"], "embed": "off", "share": False}
-    # the forget and the rename, as the runbook runs them
-    forget_mod.forget(root, "wikipedia-articles")
+    # the forget and the rename, as the runbook runs them: the predecessor's
+    # claims (its corpus, inside it) go only with --with-corpus (2026-12-02);
+    # the re-created collection holds its own
+    forget_mod.forget(root, "wikipedia-articles", with_corpus=True)
     rename_mod.rename(root, "wikipedia-articles.next", "wikipedia-articles")
     assert _file(root, "wikipedia-articles")["title"] == TITLE
 

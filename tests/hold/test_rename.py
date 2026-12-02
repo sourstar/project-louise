@@ -157,11 +157,15 @@ def test_forget_takes_its_shard_folder_and_leaves_a_shared_origin(node):
     assert alone["gone"] is True
 
 
-def test_forget_takes_its_own_origin_folder_when_nobody_else_links_it(node):
+def test_forget_takes_its_own_origin_folder_when_nobody_else_links_it_only_with_its_flag(node):
+    """A corpus is deleted only with --with-corpus (the operator, 2026-12-02);
+    the SHARD folder, the collection's copy, goes either way."""
     from app.hold import forget as forget_mod
     tmp, root, cfg, codex = node
     forget_mod.forget(root, "old")
-    assert not (tmp / "corpora" / "old").exists() and not (tmp / "shards" / "old").exists()
+    assert (tmp / "corpora" / "old").exists() and not (tmp / "shards" / "old").exists()
+    forget_mod.forget(root, "old", with_corpus=True)
+    assert (tmp / "corpora" / "old").exists(), "the collection is gone already: its corpus is kept, for good"
 
 
 def test_the_bundles_folder_under_bundles_root_follows_a_rename_and_a_forget(tmp_path, codex, monkeypatch):
