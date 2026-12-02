@@ -416,3 +416,72 @@ def test_one_chunk_links_the_grave_to_the_dead_and_flags_the_living_at_its_date(
     items["e2"]["qid"] = "Qsforza2"
     assert pilot_lifetime.flag(st, items, ents.get) == ["object Qsforza2 (1495–1535) not yet dead in 1525"]
     assert pilot.flagged({"flags": {"lifetime": ["x"]}}, None) == ["lifetime"]
+
+
+# ---- the lookup that skips the model (the operator, 2026-12-02, "A") --------
+
+def _named(qid, words=1):
+    return {"qid": qid, "via": "name", "name_words": words}
+
+
+def _lookup_ents():
+    return {"Q2": {"claims": {"P569": [_t(1495)], "P570": [_t(1535)]}},
+            "Q1": {"claims": {"P569": [_t(1401)], "P570": [_t(1466)]}},
+            "Q3": {"claims": {"P569": [_t(1500)], "P570": [_t(1560)]}},
+            "Qcity": {"claims": {"P571": [_t(-50)]}}, "Qprov": {"claims": {"P571": [_t(1859)]}}}
+
+
+def test_one_left_is_linked_only_when_it_is_positively_the_items():
+    from tools.measure import periods, pilot_lookup
+    when = periods.Period(1525, 1525, "the passage")
+    ents = _lookup_ents()
+    fits = {"of": {"Q2": True}}
+    got = pilot_lookup.decide("Sforza", [_named("Q2")], when, "alive", ents.get, None, fits)
+    assert got == {"rule": "one left", "qid": "Q2", "on": True}
+    assert pilot_lookup.decide("duca", [_named("Q2")], when, "alive", ents.get, None, fits) is None, \
+        "a common noun is no proper name"
+    assert pilot_lookup.decide("Francesco Sforza", [_named("Q2", 1)], when, "alive", ents.get, None, fits) is None, \
+        "found by a part of the name only"
+    assert pilot_lookup.decide("Sforza", [{"qid": "Q2", "via": "dense"}], when, "alive", ents.get, None, fits) is None
+    assert pilot_lookup.decide("Sforza", [_named("Q2")], when, "alive", ents.get, None, {"of": {"Q2": None}}) is None, \
+        "a kind not known is not enough"
+    assert pilot_lookup.decide("Sforza", [_named("Q2")], periods.Period(1600, 1600, "x"), "alive", ents.get, None,
+                               fits) is None, "dates that do not fit"
+
+
+def test_the_latest_of_one_kind_is_recorded_in_shadow_and_only_for_one_kind():
+    from tools.measure import periods, pilot_lookup
+    when = periods.Period(1525, 1525, "the passage")
+    ents = _lookup_ents()
+    human = lambda q, classes, rel: "Q5" in classes  # noqa: E731
+    got = pilot_lookup.decide("Francesco", [_named("Q2"), _named("Q3")], when, "alive", ents.get, human, None)
+    assert got == {"rule": "the latest of one kind", "qid": "Q3", "on": False, "kinds": ["human"]}
+
+    def places(q, classes, rel):
+        return "Q56061" in classes or (q == "Qcity" and "Q486972" in classes)
+    assert pilot_lookup.decide("Bergamo", [_named("Qcity"), _named("Qprov")], when, "alive", ents.get, places,
+                               None) is None, "a settlement and a territory are two kinds"
+    assert pilot_lookup.decide("Francesco", [_named("Q2"), _named("Q3")], when, "posthumous", ents.get, human,
+                               None) is None, "the alive rule only"
+
+
+def test_one_chunk_links_by_the_rule_and_records_what_the_model_said():
+    from tools.measure import periods
+    ents = _lookup_ents()
+    text = "Nel 1525 Sforza tornò."
+    answers = iter([pilot.Call(json.dumps({"items": [{"id": "e1", "label": "Sforza", "type": "person"}],
+                                           "statements": []}), 1.0, 1, 1),
+                    pilot.Call('{"e1": "none"}', 1.0, 1, 1)])
+    r = pilot.one_chunk(text, ask=lambda m: next(answers), search=lambda q, d=None: [_named("Q1"), _named("Q2")],
+                        prop_ok=lambda p, label: (p, "id and label"), entity=ents.get,
+                        reaches=lambda q, classes, rel: "Q5" in classes, book=periods.Period(1500, 1899, "x"))
+    it = r.items[0]
+    assert it["period"]["removed"] == [{"qid": "Q1", "dates": "1401–1466"}]
+    assert it["qid"] == "Q2" and it["lookup"] == {"rule": "one left", "qid": "Q2", "on": True, "model": None}
+    text = "\n".join(pilot_lookup_summary([{"chunks": [{"chunk_id": "c", "items": r.items}]}]))
+    assert "| one left | yes | 1 | 0 | 0 | 1 |" in text and "Sforza (one left): the rule Q2, the model none" in text
+
+
+def pilot_lookup_summary(books):
+    from tools.measure import pilot_lookup
+    return pilot_lookup.summary(books)

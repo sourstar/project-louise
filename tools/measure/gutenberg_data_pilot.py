@@ -542,6 +542,7 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
     from tools.measure import periods, pilot_clock, pilot_lifetime
     r.passage_period = periods.period_of([text], "the passage")
     r.timeline, r.clock_start = pilot_clock.walk(text, narrative), narrative
+    judged: dict[str, tuple] = {}
     if entity is not None:
         for iid in listed:
             own = periods.period_of(
@@ -554,6 +555,7 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
                       or book)
             removed: list[dict] = []
             rule = pilot_lifetime.rule_of(iid, stated)
+            judged[iid] = (period, rule)
             listed[iid] = periods.by_period(listed[iid], period, entity, removed, rule=rule)
             r.period_removed += len(removed)
             if period is not None:
@@ -573,6 +575,17 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
                 r.type_removed += len(said_t.get("removed") or ())
         listed = {iid: c for iid, c in listed.items() if c}
         r.type_s = time.monotonic() - t1
+    # THE LOOKUP (tools/measure/pilot_lookup.py): what the removals left decides
+    # alone where it can, the model still asked and its answer recorded
+    lookups: dict[str, dict] = {}
+    if entity is not None and reaches is not None:
+        from tools.measure import pilot_lookup
+        for iid, c_list in listed.items():
+            period_i, rule_i = judged.get(iid, (None, "alive"))
+            got_l = pilot_lookup.decide(items[iid]["surface"], c_list, period_i, rule_i, entity, reaches,
+                                        typed.get(iid))
+            if got_l is not None:
+                lookups[iid] = got_l
     # a statement ABOUT an implied item is knowledge from outside the passage
     raw = [st for st in got.get("statements") or []
            if isinstance(st, dict) and str(st.get("subject")) in items
@@ -597,6 +610,11 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
         q = str(chosen.get(iid) or "")
         if q in {c["qid"] for c in c_list}:
             items[iid]["qid"] = q
+    for iid, lk in lookups.items():
+        lk["model"] = items[iid].get("qid")
+        if lk["on"]:
+            items[iid]["qid"] = lk["qid"]
+        items[iid]["lookup"] = lk
     if typed:
         from tools.measure import pilot_types
         for iid, said_t in typed.items():
@@ -1468,7 +1486,10 @@ def _candidate(h: dict, via: str) -> dict | None:
         return None
     text = str(h.get("text") or h.get("snippet") or "")
     return {"qid": qid, "label": h.get("title") or text.split("\n", 1)[0][:120], "description": text[:200],
-            "via": via}
+            "via": via,
+            # the by-name leg's words matched (fts.search_names' score: the
+            # name's length in words, then popularity) — the lookup's "whole name"
+            **({"name_words": int(h.get("score") or 0)} if via == "name" else {})}
 
 
 def merge_candidates(by_name: list[dict], bare: list[dict], described: list[dict],
@@ -2413,6 +2434,8 @@ def report(out: Path) -> str:
             lines += ["", "Items judged by the date of: " + ", ".join(
                 f"{k} {n:,}" for k, n in sorted(judged.items(), key=lambda kv: -kv[1])) + "."]
     lines += pilot_types.summary(books_all)
+    from tools.measure import pilot_lookup
+    lines += pilot_lookup.summary(books_all)
     lines += pilot_implied.summary(books_all)
     lines += design_summary(out)
     lines += ["", "## Examples", "", *examples]
