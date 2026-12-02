@@ -926,3 +926,66 @@ def test_a_relationship_whose_other_end_leaked_is_kept_open_with_its_evidence(na
         assert st["somevalue"] and st["object"] is None and "value" not in st
         assert st["open"]["referent"] == "e20" and st["open"]["value_given"] == "writing of e20"
         assert text[slice(*st["open"]["evidence"])] == text and r.leaked == {"ids": 1, "named": 0, "open": 1}
+
+
+# ---- 8. link + pick in one call (the operator, 2026-12-02, "Measure it") -------
+
+def _merged_case(merged, refuse_first=False):
+    text = "Lodovico, duca di Milano, morì in Francia."
+    answers = [pilot.Call(json.dumps({"items": [{"id": "e1", "label": "Lodovico", "type": "person"},
+                                                {"id": "e2", "label": "Milano", "type": "place"},
+                                                {"id": "e3", "label": "Francia", "type": "place"}],
+                                      "statements": [{"subject": "e1", "relation": "was duke of", "object": "e2"},
+                                                     {"subject": "e1", "relation": "died in", "object": "e3"}]}),
+                          1.0, 1, 1)]
+    if merged:
+        answers.append(pilot.Call('{"e1": "Q1", "e2": "Q490", "e3": "Q142", "s1": "P39", "s2": "P20"}', 2.0, 1, 1))
+    else:
+        answers += [pilot.Call('{"e1": "Q1", "e2": "Q490", "e3": "Q142"}', 1.5, 1, 1),
+                    pilot.Call('{"s1": "P39", "s2": "P20"}', 1.5, 1, 1)]
+    answers = iter(answers)
+    prompts = []
+
+    def ask(messages):
+        prompts.append(messages)
+        if refuse_first and len(prompts) == 2:
+            raise pilot.ChatRefused(400, "the request exceeds the available context size")
+        if refuse_first and len(prompts) == 3:
+            return pilot.Call('{"e1": "Q1", "e2": "Q490"}', 1.0, 1, 1)
+        if refuse_first and len(prompts) == 4:
+            return pilot.Call('{"e3": "Q142", "s1": "P39", "s2": "P20"}', 1.0, 1, 1)
+        return next(answers)
+
+    class Props(_Props):
+        CORE = [*_Props.CORE, {"pid": "P39", "label": "position held", "datatype": "wikibase-item"}]
+
+        def __call__(self, q):
+            return [{"pid": "P20", "label": "place of death", "datatype": "wikibase-item"}] if q == "died in" else []
+    found = {"Lodovico": [{"qid": "Q1"}], "Milano": [{"qid": "Q490"}], "Francia": [{"qid": "Q142"}]}
+    r = pilot.one_chunk(text, ask=ask, search=lambda q, d=None: found[q], prop_ok=lambda p, label: (None, "unknown"),
+                        find_props=Props(), merged=merged)
+    return r, prompts
+
+
+def test_the_link_and_the_pick_in_one_call_choose_as_two_calls_do():
+    two, _ = _merged_case(False)
+    one, prompts = _merged_case(True)
+    assert [c["step"] for c in one.calls if "s" in c and c["step"] != "properties"] == ["extract", "link+pick"]
+    assert [c["step"] for c in two.calls if "s" in c and c["step"] != "properties"] == ["extract", "link", "pick"]
+    content = prompts[1][1]["content"]
+    assert prompts[1][0]["content"] == pilot.MERGED
+    assert content.startswith("Passage:\n") and "\n\nItems:\n" in content and "\n\nStatements:\n" in content
+    assert content.count("Core properties") == 1
+    pick = lambda r: [(s["subject"], s["property"], s["object"]) for s in r.statements]  # noqa: E731
+    assert pick(one) == pick(two) == [("e1", "P39", "e2"), ("e1", "P20", "e3")]
+    assert [i["qid"] for i in one.items] == [i["qid"] for i in two.items] == ["Q1", "Q490", "Q142"]
+    assert one.calls[-1] == {"step": "link+pick", "s": 2.0, "prompt": 1, "generated": 1, "items": 3,
+                             "statements": 2}
+
+
+def test_a_merged_call_the_server_refuses_is_halved():
+    r, prompts = _merged_case(True, refuse_first=True)
+    steps = [c for c in r.calls if c["step"] == "link+pick"]
+    assert steps[0]["refused"] == 5 and [c.get("items") for c in steps[1:]] == [2, 1]
+    assert [(s["property"], s["object"]) for s in r.statements] == [("P39", "e2"), ("P20", "e3")]
+    assert "Statements" not in prompts[2][1]["content"] and "Core properties" in prompts[3][1]["content"]
