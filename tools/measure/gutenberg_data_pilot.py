@@ -27,6 +27,16 @@ target's own `{uid, chunk_id, text_hash}`:
    outside the list is "none");
 5. each statement's property checked against wikidata-refs (it exists, and
    is a property).
+THE OPERATOR'S DECISIONS OF 2026-12-02, on top: the previous chunk's items
+come with a passage read right after it (PRONOUNS, `context_of`; `--runs-of`
+keeps a capped book's chunks in consecutive runs, `--no-context` is the
+baseline); an action is an EVENT item with its class and Wikidata's event
+properties, and we write the reverse links (`_event_links`) and "renounced
+an office" as the office held, ended by abdication (`_renounced`); a literal
+given where the property takes an item is searched and linked as an item,
+or made one in the passage (`_values_as_text`). Each is counted in
+`compare`.
+
 The model is the language's of the decided table (Qwen3.6-35B-A3B, or
 Qwen3.8-27B for fr la de hu ca sv da), at temperature 0 and seed 0.
 
@@ -133,7 +143,26 @@ LISTS = (
     "Piacenza e Guastalla\" is three items, each with the statement. A named treaty or agreement (the Treaty of "
     "Aachen, a peace, an alliance) is an item, with the statements the passage makes about it: who signed it, "
     "what it ceded or settled, and when.")
-EXTRACT += COMPOUND + WHEN + LISTS
+#: PRONOUNS (the operator, 2026-12-02, "2. I agree"): the items the previous
+#: chunk named come with the passage, so a pronoun or a relative clause at its
+#: start can take its subject from them; A checks the result as usual
+PRONOUNS = (
+    "\nThe passage may come with the items named just before it (ids p1, p2, …). A pronoun or a relative clause "
+    "(\"il quale\", \"egli\", \"costui\", \"he\", \"which\") takes its subject from the passage or from that "
+    "list: use the listed item's id, never a new item for it.")
+#: THE EVENT FORM (the operator, 2026-12-02, "6. Build the event form now"):
+#: an action the passage states is an event item, Wikidata's own shape for it
+#: — its class (P31), participants, winner, place, date and war; the reverse
+#: links on its place and its participants are written by us (`_event_links`)
+EVENTS = (
+    "\nAn action the passage states — a capture or seizure, a siege, a defeat or a victory, a signing, a "
+    "renunciation or abdication, a sack, an occupation, an execution — is an EVENT: an item with \"type\": \"event\" "
+    "and \"kind\": \"siege|battle|capture|treaty|abdication|sack|occupation|execution|other\". Its label is its name "
+    "as written where the passage names it (\"la battaglia di Pavia\"), else the words that state it, exactly as "
+    "written (\"prese Fonterabia\"). Its statements have the event as subject: its participants (P710), the winner "
+    "where stated (P1346), its place (P276), its date (P585, or start P580 and end P582) and the war it was part of "
+    "where stated (P361).")
+EXTRACT += COMPOUND + WHEN + LISTS + PRONOUNS + EVENTS
 LINK = (
     "For each item, choose the Wikidata entity it is, among ITS candidates only, from the passage's context. "
     'Answer with one JSON object mapping each item id to a QID from its list, or "none": {"e1": "Q42", "e2": "none"}.')
@@ -149,7 +178,7 @@ EXTRACT_B = (
     '\'was born on\', \'was the author of\'>", "object": "e2"} or with "value": "<a literal: a date, a number, '
     'a string>" in place of "object"]}\n'
     "Only named things the passage mentions, only facts it states, no knowledge from outside it. "
-    "Empty lists when there are none." + COMPOUND + WHEN + LISTS)
+    "Empty lists when there are none." + COMPOUND + WHEN + LISTS + PRONOUNS + EVENTS)
 PICK = (
     "For each statement, choose the Wikidata property that states its relation, among ITS candidates or the "
     "core properties only, from the statement and the passage; a property must take the statement's object "
@@ -171,7 +200,23 @@ CORE_PROPERTIES = ("P31", "P39", "P97", "P108", "P463", "P607", "P1344", "P710",
                    "P19", "P20", "P569", "P570", "P26", "P22", "P25", "P40", "P3373", "P50", "P571", "P576",
                    "P1891", "P361", "P527",
                    # München, 2026-12-02: end cause, killed by, manner of death, residence
-                   "P1534", "P157", "P1196", "P551")
+                   "P1534", "P157", "P1196", "P551",
+                   # the event form (2026-12-02): winner, point in time, start and end time
+                   "P1346", "P585", "P580", "P582")
+#: the event form's classes: an event's kind -> the class its P31 links to,
+#: searched and linked as any item (never a QID written here)
+EVENT_KINDS = {"siege": "siege", "battle": "battle", "capture": "capture", "treaty": "treaty",
+               "abdication": "abdication", "sack": "sack", "occupation": "military occupation",
+               "execution": "execution"}
+#: the kinds whose participants take P607 "conflict"; the others P1344 "participant in"
+MILITARY = frozenset({"siege", "battle", "capture", "sack", "occupation"})
+#: the properties the forms write themselves, with their labels
+FORM_LABELS = {"P31": "instance of", "P793": "significant event", "P607": "conflict",
+               "P1344": "participant in", "P39": "position held"}
+#: "renounced X" -> P39 X ended (P582) by abdication (P1534), X an office
+RENOUNCED = re.compile(r"\b(renounc|abdicat|rinunci|abdic)", re.I)
+#: the previous chunk's items shown with a passage, at most
+BEFORE_ITEMS = 12
 #: B: the properties a relation phrase is offered, of them named by it at most
 PROP_K = 10
 PROP_BY_NAME = 5
@@ -187,12 +232,17 @@ def pick(uids: Iterable[str], n: int = BOOKS, seed: str = SEED) -> list[str]:
     return sorted(uids, key=lambda u: hashlib.sha256(f"{seed}{u}".encode()).hexdigest())[:n]
 
 
-def spread(n: int, cap: int | None) -> list[int]:
+def spread(n: int, cap: int | None, runs_of: int = 1) -> list[int]:
     """The chunk indices read of a book of `n`: all of them, or `cap` spread
     evenly from the first to the last (the 2026-12-01 morning pass: ~19 s a
-    chunk on the 35B made whole books a matter of days)."""
+    chunk on the 35B made whole books a matter of days). `runs_of` K: the
+    cap read as runs of K consecutive chunks, their starts spread — so a
+    chunk's previous one is read before it (PRONOUNS)."""
     if cap is None or cap >= n:
         return list(range(n))
+    if runs_of > 1:
+        k = min(runs_of, n)
+        return sorted({s + j for s in spread(n - k + 1, max(1, cap // k)) for j in range(k)})
     if cap <= 1:
         return [0]
     return sorted({round(i * (n - 1) / (cap - 1)) for i in range(cap)})
@@ -231,6 +281,9 @@ class ChunkResult:
     #: item ids statements used and the passage's items never defined: how
     #: many, named on the retry, and left open (an unknown value)
     leaked: dict = field(default_factory=lambda: {"ids": 0, "named": 0, "open": 0})
+    #: VALUES AS TEXT: literals given where the property takes an item, and of
+    #: them linked, made a new item placed in the passage, or not in the passage
+    values: dict = field(default_factory=lambda: {"literals": 0, "linked": 0, "new": 0, "not_placed": 0})
     calls: list[dict] = field(default_factory=list)
     search_s: float = 0.0
     error: str | None = None
@@ -261,16 +314,22 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
               prop_ok: Callable[[str, str | None], tuple[str | None, str]],
               find_props: Callable[[str], list[dict]] | None = None,
               check=None, entity: Callable[[str], dict | None] | None = None,
-              book=None) -> ChunkResult:
+              book=None, before: list[dict] | None = None) -> ChunkResult:
     """Steps 1–5 on one chunk. `find_props` (B): each statement's relation
     phrase searched among the properties, one call picks among them.
     `check` (A, tools/measure/wikidata_constraints.py): each statement's
     verdict against its property's constraints. `entity` and `book`
     (tools/measure/periods.py): each item's candidates ordered by the
-    period it is spoken of in — the passage's date, else the book's."""
+    period it is spoken of in — the passage's date, else the book's.
+    `before` (PRONOUNS): the previous chunk's items, `context_of` of its
+    result — shown with the passage, their QIDs carried, never searched again."""
     r = ChunkResult()
+    shown_before = {f"p{n}": it for n, it in enumerate(before or [], 1)}
+    lines = "\n".join(f"{pid}: {it['label']} ({it.get('type') or 'item'}"
+                      + (f", {it['qid']}" if it.get("qid") else "") + ")" for pid, it in shown_before.items())
     first = ask([{"role": "system", "content": EXTRACT_B if find_props is not None else EXTRACT},
-                 {"role": "user", "content": text}])
+                 {"role": "user", "content": (f"Items named just before this passage:\n{lines}\n\nPassage:\n{text}"
+                                              if lines else text)}])
     r.calls.append({"step": "extract", "s": first.seconds, "prompt": first.prompt_tokens,
                     "generated": first.completion_tokens})
     got = parse_json(first.text)
@@ -292,9 +351,30 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
             r.dropped_items += 1
             continue
         items[str(it["id"])] = {"id": str(it["id"]), "surface": text[at[0]:at[1]], "start": at[0], "end": at[1],
-                                "type": it.get("type"), "description": it.get("description"), "qid": None}
+                                "type": it.get("type"), "description": it.get("description"), "qid": None,
+                                **({"kind": str(it["kind"]).strip().lower()}
+                                   if str(it.get("type")) == "event" and it.get("kind") else {})}
+    # PRONOUNS: a previous-chunk item a statement uses, carried as it was
+    used = {str(x) for st in got.get("statements") or [] if isinstance(st, dict)
+            for x in (st.get("subject"), st.get("object")) if x is not None}
+    for pid, it in shown_before.items():
+        if pid in used and pid not in items:
+            items[pid] = {"id": pid, "surface": it["label"], "start": None, "end": None, "type": it.get("type"),
+                          "description": it.get("description"), "qid": it.get("qid"), "before": True}
     unnamed = _resolve_leaks(text, got, items, ask=ask, r=r)
+    # THE EVENT FORM: each placed event an instance of its kind's class, an
+    # implied item linked as any other
+    for iid, it in list(items.items()):
+        cls = EVENT_KINDS.get(it.get("kind") or "")
+        if cls and it.get("start") is not None:
+            kid = _class_item(items, it["kind"], cls)
+            got.setdefault("statements", []).append(
+                {"subject": iid, "property": "P31", "property_label": FORM_LABELS["P31"],
+                 "relation": FORM_LABELS["P31"], "object": kid, "_form": "event"})
     _keep_implied_as_objects(items, got.get("statements") or [], r)
+    if any(RENOUNCED.search(str(st.get("relation") or st.get("property_label") or ""))
+           for st in got.get("statements") or [] if isinstance(st, dict)):
+        _class_item(items, "abdication", EVENT_KINDS["abdication"])     # the end cause "renounced" may take
     t0 = time.monotonic()
     cands: dict[str, list[dict]] = {}
     from app import retrieval
@@ -308,7 +388,7 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
         except Exception as e:   # noqa: BLE001 — said in the book's result
             return iid, [], f"search: {type(e).__name__}: {e}"[:300]
     with concurrent.futures.ThreadPoolExecutor(max_workers=SEARCH_THREADS) as pool:
-        for iid, found, err in pool.map(one, list(items)):
+        for iid, found, err in pool.map(one, [i for i in items if not items[i].get("before")]):
             cands[iid] = found
             r.error = r.error or err
     r.search_s = time.monotonic() - t0
@@ -354,11 +434,12 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
         for st in raw:
             pid = str(st.get("property") or "")
             obj = str(st.get("object")) if st.get("object") is not None else None
-            resolved, how = prop_ok(pid, st.get("property_label"))
+            resolved, how = (pid, "event form") if st.get("_form") else prop_ok(pid, st.get("property_label"))
             r.statements.append({
                 "subject": str(st["subject"]), "property": pid, "property_label": st.get("property_label"),
                 "property_resolved": resolved, "property_known_by": how,
-                "property_known": how == "id and label",
+                "property_known": how in ("id and label", "event form"),
+                **({"form": st["_form"]} if st.get("_form") else {}),
                 **({"object": obj} if obj in items else {"value": st.get("value") if obj is None else obj})})
     for st, src in zip(r.statements, raw):
         q = {QUALIFIER_OF[k]: v for k, v in _when(src).items()}
@@ -371,6 +452,17 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
             st.update(object=None, somevalue=True,
                       open={"referent": src["_open"], "why": "referent not named in the passage",
                             "evidence": _sentence(text, items[st["subject"]].get("start") or 0)})
+    r.statements += _event_links(r.statements, items)
+    if check is not None:
+        _renounced(r.statements, items, check)
+    if entity is not None:
+        _values_as_text(text, r.statements, items, ask=ask, search=search, entity=entity, r=r)
+    # an implied class no statement or qualifier came to use is not kept
+    wanted = {st.get("object") for st in r.statements} | {
+        v for st in r.statements for v in (st.get("qualifier_items") or {}).values()}
+    for iid in [i for i, it in items.items() if it.get("implied") and i.startswith("k_") and i not in wanted]:
+        del items[iid]
+    r.items = list(items.values())
     if check is not None:
         for st in r.statements:
             if st.get("new_relationship"):
@@ -480,6 +572,139 @@ def _keep_implied_as_objects(items: dict[str, dict], statements: list, r: ChunkR
         r.implied_dropped += 1
 
 
+def context_of(r: ChunkResult) -> list[dict]:
+    """PRONOUNS: what a chunk passes to the next — its items placed in the
+    passage, the last BEFORE_ITEMS by position, each with its label, type,
+    description and QID (a carried item is not passed on again)."""
+    placed = sorted((it for it in r.items if it.get("start") is not None and not it.get("before")),
+                    key=lambda it: it["start"])
+    return [{"label": it["surface"], "type": it.get("type"), "description": it.get("description"),
+             "qid": it.get("qid")} for it in placed[-BEFORE_ITEMS:]]
+
+
+def _class_item(items: dict[str, dict], kind: str, label: str) -> str:
+    """The event form's class for `kind`: one implied item a chunk, searched
+    and linked as any other ("siege" -> the class siege)."""
+    kid = f"k_{kind}"
+    items.setdefault(kid, {"id": kid, "surface": label, "start": None, "end": None, "type": "concept",
+                           "description": "a kind of event", "qid": None, "implied": True, "event_class": True})
+    return kid
+
+
+def _form_statement(subject: str, pid: str, obj: str, form: str, source: int) -> dict:
+    return {"subject": subject, "relation": None, "property": pid, "property_label": FORM_LABELS[pid],
+            "property_resolved": pid, "property_known_by": "event form", "property_known": True,
+            "object": obj, "form": form, "from_statement": source}
+
+
+def _event_links(statements: list[dict], items: dict[str, dict]) -> list[dict]:
+    """THE EVENT FORM's reverse links, written by us from the event's own
+    statements: its place takes it as a significant event (P793), each
+    participant or winner as a conflict (P607, a military kind) or as an
+    event it took part in (P1344). Each says the statement it comes from."""
+    out: list[dict] = []
+    seen: set[tuple] = set()
+    for n, st in enumerate(statements):
+        ev, obj = items.get(st["subject"]) or {}, st.get("object")
+        if not ev.get("kind") or obj not in items or st.get("form"):
+            continue
+        pid = st.get("property_resolved")
+        rev = ("P793" if pid == "P276" else
+               ("P607" if ev["kind"] in MILITARY else "P1344") if pid in ("P710", "P1346") else None)
+        if rev and (obj, rev, ev["id"]) not in seen:
+            seen.add((obj, rev, ev["id"]))
+            out.append(_form_statement(obj, rev, ev["id"], "reverse", n))
+    return out
+
+
+def _renounced(statements: list[dict], items: dict[str, dict], check) -> None:
+    """"renounced X", X an office -> X held (P39), ended (P582: the date the
+    passage gives) by abdication (P1534). X is an office when its linked QID
+    passes P39's own value-type constraint in our wikidata records; any other
+    statement is left as it was."""
+    from tools.measure import wikidata_constraints as wc
+    for st in statements:
+        phrase = str(st.get("relation") or st.get("property_label") or "")
+        x = items.get(st.get("object")) or {}
+        if st.get("form") or not RENOUNCED.search(phrase) or not x.get("qid"):
+            continue
+        v = check("P39", subject=None, obj=x["qid"], has_object=True)
+        if not (v.ok is True or (v.ok is None and v.why
+                                 and all(wc.kind_of_reason(w) == "subject type" for w in v.why))):
+            continue
+        q = dict(st.get("qualifiers") or {})
+        end = q.pop("P585", None)
+        if end and "P582" not in q:
+            q["P582"] = end
+        for k in ("new_relationship", "at"):
+            st.pop(k, None)
+        st.update(property="P39", property_label=FORM_LABELS["P39"], property_resolved="P39",
+                  property_known_by="renounced form", property_known=True, form="renounced", relation_given=phrase,
+                  **({"qualifiers": q} if q else {}),
+                  **({"qualifier_items": {"P1534": "k_abdication"}} if "k_abdication" in items else {}))
+        if not q:
+            st.pop("qualifiers", None)
+
+
+def _values_as_text(text: str, statements: list[dict], items: dict[str, dict], *, ask, search, entity,
+                    r: ChunkResult) -> None:
+    """VALUES AS TEXT (the operator, 2026-12-02, "4. I agree"): a literal
+    given where the property takes an item ("position held -> 'viceroy of
+    Naples'") is searched as an item is — by name, dense bare, dense with the
+    property's label — and one call links it among its candidates, or none;
+    none -> a new item placed in the passage; not in the passage -> left a
+    literal (A drops it, as before)."""
+    from tools.measure import wikidata_constraints as wc
+    want: dict[str, list[dict]] = {}
+    for st in statements:
+        v = st.get("value")
+        if st.get("somevalue") or not isinstance(v, str) or not v.strip() or not st.get("property_resolved"):
+            continue
+        if str((entity(st["property_resolved"]) or {}).get("datatype") or "") in wc.ITEM_TYPES:
+            want.setdefault(v.strip(), []).append(st)
+    r.values = {"literals": sum(len(v) for v in want.values()), "linked": 0, "new": 0, "not_placed": 0}
+    # a literal that IS one of the passage's items takes that item
+    named = {it["surface"].casefold(): iid for iid, it in items.items()
+             if it.get("start") is not None and not it.get("before")}
+    for v in [v for v in want if v.casefold() in named]:
+        iid = named[v.casefold()]
+        for st in want.pop(v):
+            st["value_given"] = st.pop("value")
+            st["object"] = iid
+            r.values["linked" if items[iid].get("qid") else "new"] += 1
+    if not want:
+        return
+    literals = sorted(want)
+
+    def one(v: str) -> list[dict]:
+        try:
+            return search(v, want[v][0].get("property_label") or None)[:K_HYBRID]
+        except Exception:   # noqa: BLE001 — no candidate: the literal stays one, said by its count
+            return []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=SEARCH_THREADS) as pool:
+        cands = dict(zip(literals, pool.map(one, literals)))
+    shown = {f"v{n}": {"label": v, "description": f"the value of \"{want[v][0].get('property_label') or ''}\"",
+                       "candidates": [{"qid": c["qid"], "label": c.get("label"), "description": c.get("description")}
+                                      for c in cands[v]]}
+             for n, v in enumerate(literals, 1) if cands[v]}
+    chosen = link(text, shown, ask=ask, calls=r.calls, step="link values") if shown else {}
+    for n, v in enumerate(literals, 1):
+        vid = f"v{n}"
+        q = str(chosen.get(vid) or "")
+        qid = q if q in {c["qid"] for c in cands[v]} else None
+        at = place(v, text)
+        if qid is None and at is None:
+            r.values["not_placed"] += len(want[v])
+            continue
+        items[vid] = {"id": vid, "surface": text[at[0]:at[1]] if at else v, "start": at[0] if at else None,
+                      "end": at[1] if at else None, "type": None, "description": None, "qid": qid,
+                      "from_value": True}
+        for st in want[v]:
+            st["value_given"] = st.pop("value")
+            st["object"] = vid
+        r.values["linked" if qid else "new"] += len(want[v])
+
+
 def _statements_b(text: str, raw: list[dict], items: dict[str, dict], *, ask, find_props, r: ChunkResult) -> list[dict]:
     """B: each relation phrase searched among the properties (at once, as the
     items are), then one call per LINK_ITEMS statements picks a property
@@ -487,13 +712,17 @@ def _statements_b(text: str, raw: list[dict], items: dict[str, dict], *, ask, fi
     out: list[dict] = []
     for st in raw:
         obj = str(st.get("object")) if st.get("object") is not None else None
+        form = ({"property": st["property"], "property_label": st.get("property_label"),
+                 "property_resolved": st["property"], "property_known_by": "event form", "property_known": True,
+                 "form": st["_form"]} if st.get("_form") else
+                {"property": None, "property_label": None, "property_resolved": None,
+                 "property_known_by": "none", "property_known": False})
         out.append({"subject": str(st["subject"]), "relation": str(st.get("relation") or "").strip(),
-                    "property": None, "property_label": None, "property_resolved": None,
-                    "property_known_by": "none", "property_known": False, "candidates": [],
+                    **form, "candidates": [],
                     **({"object": None, "somevalue": True} if st.get("_open") else
                        {"object": obj} if obj in items else {"value": st.get("value") if obj is None else obj})})
     t0 = time.monotonic()
-    phrases = sorted({st["relation"] for st in out if st["relation"]})
+    phrases = sorted({st["relation"] for st in out if st["relation"] and not st.get("form")})
     with concurrent.futures.ThreadPoolExecutor(max_workers=SEARCH_THREADS) as pool:
         found = dict(zip(phrases, pool.map(lambda q: find_props(q)[:PROP_K], phrases)))
     r.calls.append({"step": "properties", "s": time.monotonic() - t0, "phrases": len(phrases)})
@@ -501,6 +730,8 @@ def _statements_b(text: str, raw: list[dict], items: dict[str, dict], *, ask, fi
     core_ids = {c["pid"] for c in core}
     shown = {}
     for n, st in enumerate(out, 1):
+        if st.get("form"):
+            continue                        # written by the form, never picked
         cands = [c for c in by_datatype(found.get(st["relation"]) or [], st) if c["pid"] not in core_ids]
         st["candidates"] = [c["pid"] for c in cands]
         if cands or (core and st["relation"]):
@@ -522,6 +753,8 @@ def _statements_b(text: str, raw: list[dict], items: dict[str, dict], *, ask, fi
         labels = {c["pid"]: c.get("label") for cs in [*found.values(), core] for c in cs}
         for n, st in enumerate(out, 1):
             pid = str(chosen.get(f"s{n}") or "")
+            if st.get("form"):
+                continue
             if pid in st["candidates"] or pid in core_ids:
                 st.update(property=pid, property_label=labels.get(pid), property_resolved=pid,
                           property_known_by="from the list" if pid in st["candidates"] else "from the core",
@@ -984,10 +1217,13 @@ def books(root: Path, name: str) -> dict[str, list[dict]]:
 
 
 def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: int | None = None,
-        method: str = "a", only: Iterable[str] | None = None, say=print) -> dict:
+        method: str = "a", only: Iterable[str] | None = None, runs_of: int = 1, context: bool = True,
+        say=print) -> dict:
     """`method`: "a", the property written by the model and checked (A);
     "b", the property picked from a candidate list, then checked (A+B).
-    `only`: these book uids alone, among the picked ones."""
+    `only`: these book uids alone, among the picked ones. `runs_of`: see
+    `spread`. `context` (PRONOUNS): a chunk read right after its previous
+    one gets that one's items; False for the measurement's baseline."""
     from app.embeddings import chunk_text_hash
     from app.hold import annotations
     from app.hold import collection as col
@@ -1027,17 +1263,22 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
         ask = _chat(model)
         t0, chunks = time.monotonic(), []
         cut = list(annotations.chunks_of(codex, record).items())
-        for cid, text in (cut[i] for i in spread(len(cut), cap)):
+        prev: tuple[int, ChunkResult] | None = None
+        for i in spread(len(cut), cap, runs_of):
+            cid, text = cut[i]
+            before = context_of(prev[1]) if context and prev is not None and prev[0] == i - 1 else None
             r = one_chunk(text, ask=ask, search=search, prop_ok=prop_ok, find_props=find_props,
-                          check=checker.check, entity=checker.entity, book=book_period)
-            chunks.append({"chunk_id": cid, "text_hash": chunk_text_hash(text).hex(), "chars": len(text),
+                          check=checker.check, entity=checker.entity, book=book_period, before=before)
+            prev = (i, r)
+            chunks.append({"chunk_id": cid, "index": i, "text_hash": chunk_text_hash(text).hex(), "chars": len(text),
+                           "before": len(before or ()), "values": r.values,
                            "items": r.items, "statements": r.statements, "dropped_items": r.dropped_items,
                            "implied_seen": r.implied_seen, "implied_dropped": r.implied_dropped,
                            "leaked": r.leaked,
                            "calls": r.calls, "search_s": round(r.search_s, 3), "error": r.error})
         book = {"uid": record["uid"], "title": record.get("title"), "lang": lang, "model": model,
                 "seconds": round(time.monotonic() - t0, 1), "chunks_total": len(cut), "cap": cap,
-                "method": method,
+                "method": method, "runs_of": runs_of, "context": context,
                 "period": ({"years": book_period.said(), "source": book_period.source} if book_period else None),
                 "chunks": chunks}
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -1046,6 +1287,7 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
         os.replace(tmp, dest)
         say(f"{lang} {record['uid']}: {len(chunks)} chunks in {book['seconds']} s")
     summary = {"state_at_start": start, "loads": loads, "seed": SEED, "books_per_language": BOOKS, "cap": cap,
+               "runs_of": runs_of, "context": context,
                "picked": {lang: [b["uid"] for b in v] for lang, v in chosen.items()}}
     (out / "summary.json").write_text(json.dumps(summary, indent=1, ensure_ascii=False), encoding="utf-8")
     return summary
@@ -1109,11 +1351,19 @@ def new_items(chunk: dict, verdicts: list[dict | None]) -> tuple[int, int, int]:
         ends = [items.get(st["subject"]), items.get(st.get("object"))]
         if None in ends:
             continue
+        if any(e.get("before") for e in ends):
+            continue                    # the previous chunk's item: counted there
         unlinked = [e for e in ends if not e.get("qid") and not e.get("implied")]
         if len(unlinked) == 1 and any(e.get("qid") for e in ends):
             new.add(unlinked[0]["id"])
             joined += 1
-    return len(new), joined, sum(1 for i in chunk["items"] if i.get("implied"))
+    return len(new), joined, sum(1 for i in chunk["items"] if i.get("implied") and not i.get("event_class"))
+
+
+#: the action phrases the event form is for (2026-12-02): one left as a new
+#: relationship is an event the extraction did not make
+ACTION = re.compile(r"\b(captur|seiz|besieg|defeat|won\b|wins?\b|signed|signs\b|renounc|abdicat|sack|"
+                    r"occupied|occupies|occupy|execut)", re.I)
 
 
 def book_row(out: Path, path: Path) -> dict:
@@ -1133,11 +1383,24 @@ def book_row(out: Path, path: Path) -> dict:
     added = [sum(c.get("s", 0.0) for c in ch["calls"] if c.get("step") in ("properties", "pick"))
              for ch in b["chunks"]]
     at, news = 0, [0, 0, 0]
+    before_st = before_kept = 0
+    events = events_linked = event_st = 0
     for ch in b["chunks"]:
         n = len(ch["statements"])
         for k, x in enumerate(new_items(ch, vs[at:at + n])):
             news[k] += x
+        items = {i["id"]: i for i in ch["items"]}
+        evs = {i for i, it in items.items() if it.get("kind")}
+        events += len(evs)
+        events_linked += sum(1 for i in evs if items[i].get("qid"))
+        for st, v in zip(ch["statements"], vs[at:at + n]):
+            if any((items.get(x) or {}).get("before") for x in (st["subject"], st.get("object"))):
+                before_st += 1
+                before_kept += bool(v and v["verdict"] == "ok")
+            event_st += st["subject"] in evs and not st.get("form")
         at += n
+    values = [sum((ch.get("values") or {}).get(k, 0) for ch in b["chunks"])
+              for k in ("literals", "linked", "new", "not_placed")]
     return {"book": rel, "lang": b["lang"], "uid": b["uid"], "title": b.get("title"),
             "method": b.get("method", "a"), "chunks": len(b["chunks"]), "statements": len(sts),
             "checked": sum(1 for v in vs if v), "kept": sum(1 for v in vs if v and v["verdict"] == "ok"),
@@ -1147,6 +1410,11 @@ def book_row(out: Path, path: Path) -> dict:
             "core_by_b": sum(1 for st in sts if st.get("property_known_by") == "from the core"),
             "leaked": [sum((ch.get("leaked") or {}).get(k, 0) for ch in b["chunks"]) for k in ("ids", "named", "open")],
             "relationships": sum(1 for st in sts if st.get("new_relationship")),
+            "events": events, "events_linked": events_linked, "event_statements": event_st,
+            "reverse_links": sum(1 for st in sts if st.get("form") == "reverse"),
+            "renounced": sum(1 for st in sts if st.get("form") == "renounced"),
+            "actions_left": sum(1 for st in sts if st.get("new_relationship") and ACTION.search(st["relation"])),
+            "before_statements": before_st, "before_kept": before_kept, "values": values,
             "relationship_phrases": len({st["relation"].casefold() for st in sts if st.get("new_relationship")}),
             "dated": sum(1 for st in sts if st.get("qualifiers")),
             "dates_dropped": sum(len(st.get("qualifiers_dropped") or ()) for st in sts),
@@ -1167,9 +1435,11 @@ def compare(before: Path, after: Path) -> str:
              "| statements after | kept by A after | dropped by A after (kinds) | unchecked after | none by B (core picks) "
              "| new items after (their statements) | implied after | new relationships after (phrases) "
              "| ids leaked after (named / open) "
-             "| dated after (dates dropped) | s/chunk before "
-             "| s/chunk after | B s/chunk |",
-             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+             "| dated after (dates dropped) | events after (linked; their statements; reverse links) "
+             "| renounced → P39 | action phrases left as relationships "
+             "| statements on previous-chunk items (kept by A) | literals → linked / new / not placed "
+             "| s/chunk before | s/chunk after | B s/chunk |",
+             "|" + "---|" * 25]
     for path in _book_paths(after):
         a = book_row(after, path)
         b = rows_b.get(a["book"])
@@ -1182,6 +1452,9 @@ def compare(before: Path, after: Path) -> str:
                      f"{a['none_by_b']} ({a['core_by_b']}) | {a['new_items']} ({a['new_item_statements']}) | {a['implied']} | "
                      f"{a['relationships']} ({a['relationship_phrases']}) | "
                      f"{a['leaked'][0]} ({a['leaked'][1]} / {a['leaked'][2]}) | {a['dated']} ({a['dates_dropped']}) | "
+                     f"{a['events']} ({a['events_linked']}; {a['event_statements']}; {a['reverse_links']}) | "
+                     f"{a['renounced']} | {a['actions_left']} | {a['before_statements']} ({a['before_kept']}) | "
+                     f"{a['values'][0]} → {a['values'][1]} / {a['values'][2]} / {a['values'][3]} | "
                      f"{b['s_chunk']:.1f} | {a['s_chunk']:.1f} | {a['b_s_chunk']:.1f} |")
     text = "\n".join(lines) + "\n"
     (after / "compare.md").write_text(text, encoding="utf-8")
@@ -1295,6 +1568,11 @@ def main(argv: list[str] | None = None) -> int:
                    help="a: the property written by the model, checked (A); b: picked from a candidate list "
                         "of wikidata's properties, then checked (A+B)")
     p.add_argument("--books", default=None, help="these book uids alone (comma-separated), among the picked ones")
+    p.add_argument("--runs-of", type=int, default=1, metavar="K",
+                   help="with --max-chunks: read the chunks as runs of K consecutive ones, so a chunk's previous "
+                        "one is read before it (the pronoun context needs it)")
+    p.add_argument("--no-context", action="store_true",
+                   help="no previous-chunk items with a passage: the pronoun measurement's baseline")
     p.add_argument("--rescore", type=Path, default=None, metavar="RUN",
                    help="A on RUN's saved books (no model call): RUN/constraints.json, and stop")
     p.add_argument("--compare", type=Path, default=None, metavar="BEFORE",
@@ -1313,7 +1591,8 @@ def main(argv: list[str] | None = None) -> int:
         print(report(a.out))
         return 0
     run(root, a.collection, a.out, langs=[x for x in a.langs.split(",") if x], cap=a.max_chunks,
-        method=a.method, only=[x for x in (a.books or "").split(",") if x] or None)
+        method=a.method, only=[x for x in (a.books or "").split(",") if x] or None,
+        runs_of=max(1, a.runs_of), context=not a.no_context)
     print(report(a.out))
     return 0
 
