@@ -29,6 +29,7 @@ import sqlite3
 # collection, not the node) raised NameError and crash-looped the worker.
 import sys
 import threading
+from collections import Counter
 import time
 import traceback
 from collections import deque
@@ -2224,6 +2225,15 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
     if not rows:
         return False
     sink = embeddings.PendingWrites()
+    # WHY each document was deferred, counted by reason (München, 2026-12-02:
+    # "65 document(s) deferred" every 6 s named six possible causes, not
+    # which); the warning says the commonest, with its count
+    deferred_why: Counter = Counter()
+    deferred_why_lock = threading.Lock()
+
+    def why_deferred(why: str, n: int = 1) -> None:
+        with deferred_why_lock:
+            deferred_why[" ".join(str(why).split())[:200]] += n
     co = None                       # the stream's Coalescer, made with the pool below
     # chunks embedded vs kept, for the call's log line (RULE 1's numbers)
     tally = embeddings.EmbedCounts()
@@ -2332,6 +2342,7 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
             # SIGTERM between two slices of a long document: what is written
             # stays, the document is NOT done, and resumes from it — never
             # an error, which would take it out of every selection
+            why_deferred("stopped between two slices of it")
             return (row, None, DEFERRED, False)
         except Exception as e:  # noqa: BLE001 — isolated per document
             timeout = endpoint_timed_out(e)
@@ -2343,6 +2354,7 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
                 if n >= encoder_timeouts.BLAME_AFTER:
                     return (row, None, _timeout_blame(timeout, n), False)
                 timed_out.append(timeout)       # the hold is made on this thread's caller
+                why_deferred(f"timed out: {timeout}")
                 return (row, None, DEFERRED, False)
             if platform_missing(e):
                 # THE DOCUMENT waits for a file the platform must carry (a pack
@@ -2359,6 +2371,7 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
                     wrong_endpoint.append(e)    # the pause is made on this thread's caller
                 if resources_exhausted(e):
                     exhausted.append(e)         # said on this thread's caller, with the census
+                why_deferred(f"{type(e).__name__}: {e}")
                 return (row, None, DEFERRED, False)
             return (row, None, f"{type(e).__name__}: {e}"[:400], False)
 
@@ -2481,6 +2494,7 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
         except Exception as e:  # noqa: BLE001
             if transient_failure(e):
                 deferred += len(uids)       # nothing marked: embedded again later
+                why_deferred(f"the write: {type(e).__name__}: {e}", len(uids))
                 return
         # not the moment's fault: one document at a time, so that only the
         # one at fault is recorded as such
@@ -2493,6 +2507,7 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
             except Exception as e:  # noqa: BLE001
                 if transient_failure(e):
                     deferred += 1
+                    why_deferred(f"the write: {type(e).__name__}: {e}")
                 else:
                     record_error(uid, f"{type(e).__name__}: {e}"[:400])
 
@@ -2622,13 +2637,13 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
         # the serial path's one line, not "encoder unreachable" every round
         _say_platform_missing(con, collection, "embed", platform_waits[-1])
     if deferred:
+        said = "; ".join(f"{n} × {why}" for why, n in deferred_why.most_common(3))
+        more = len(deferred_why) - 3
         db.log_event(con, "warn", "embed",
-                     f"{deferred} document(s) deferred — encoder unreachable, busy, "
-                     f"timed out or the wrong endpoint, "
-                     f"the store held by another writer, an answer from a run not "
-                     f"yet validated (03 §3.3), or the node's mode no longer running "
-                     f"this; "
-                     f"untouched, and retried when it answers again")
+                     f"{deferred} document(s) deferred: "
+                     + (said + (f"; {more} other reason(s)" if more > 0 else "") if said
+                        else "no reason recorded")
+                     + "; untouched, and retried when it answers again")
     # Nothing embedded and something deferred means the endpoint is down:
     # report no work so the caller yields the round rather than spinning
     # through the rest of the corpus against a dead encoder.
@@ -6197,6 +6212,22 @@ def producers_enabled(pipeline: bool) -> bool:
     return bool(pipeline and config.WORKER_EMBED_PRODUCERS)
 
 
+def _embedding_stands_down() -> bool:
+    """THE NODE'S MODE, READ BY THE PRODUCER ITSELF (München, 2026-12-02:
+    the node paused, wikidata's producer selected 130 documents and deferred
+    65 every 6 s, 73+ times, "0 texts in 0 request(s)"). `_paused` and
+    `_acquire_only` are set by the main loop's round, which a long round
+    holds back; the producer asks the one table every gate asks
+    (node_state.runs: the run mode, the network choice, the profile).
+    Unreadable: it stands down, as everywhere."""
+    if _paused.is_set() or _acquire_only.is_set():
+        return True
+    try:
+        return not node_state.runs(node_state.worker_state(), node_state.EMBED)
+    except Exception:   # noqa: BLE001 — an unreadable state runs nothing
+        return True
+
+
 def _producer_step(con, collection) -> bool:
     """One stream of this collection's embedding, or False when it has
     none to do now — switched off, unlicensed, its encoder failing its
@@ -6220,7 +6251,7 @@ def _producer_step(con, collection) -> bool:
         # gate ends (app/run_check.py `gating_elsewhere`; München, 2026-11-11)
         return _embed_parallel(
             con, collection, recipe, slots=slots,
-            keep_going=lambda: not (_paused.is_set() or _acquire_only.is_set())
+            keep_going=lambda: not _embedding_stands_down()
             and run_check.gating_elsewhere(collection) is None)
 
 
@@ -6230,7 +6261,7 @@ def _embed_producer(collection, gone: threading.Event) -> None:
                  f"embed producer started for {collection.name!r}")
     try:
         while not _stop.is_set() and not gone.is_set():
-            if _paused.is_set() or _acquire_only.is_set():
+            if _embedding_stands_down():
                 stats.recorder().set_backlog(collection.name, False)
                 time.sleep(2)
                 continue
