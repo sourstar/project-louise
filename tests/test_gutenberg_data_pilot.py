@@ -576,3 +576,202 @@ def test_a_leaked_id_is_named_on_one_retry_or_its_statement_kept_open():
     assert r.leaked == {"ids": 2, "named": 1, "open": 1}
     assert '"e1"' in prompts[1] and '"e36"' in prompts[1] and "Ids not defined" in prompts[1]
     assert "an unknown value" in prompts[-1], "the pick sees an unknown value, not the id"
+
+
+# ---- the operator's decisions of 2026-12-02: pronouns, values as text, events --
+
+def test_runs_of_consecutive_chunks_keep_a_chunk_s_previous_one():
+    assert pilot.spread(300, 20, 1) == pilot.spread(300, 20)
+    got = pilot.spread(300, 20, 2)
+    assert len(got) == 20 and got[0] == 0 and got[-1] == 299
+    assert all(i + 1 in got or i - 1 in got for i in got), "every chunk read with a neighbour"
+    assert pilot.spread(5, None, 2) == [0, 1, 2, 3, 4]
+
+
+def test_a_pronoun_takes_its_subject_from_the_previous_chunk_s_items():
+    """The operator, 2026-12-02, "2. I agree": "il quale" at a passage's start."""
+    text = "Il quale fuggì a Novara."
+    prompts, searched = [], []
+    answers = iter([
+        pilot.Call(json.dumps({"items": [{"id": "e1", "label": "Novara", "type": "place"}],
+                               "statements": [{"subject": "p1", "property": "P551", "property_label": "residence",
+                                               "object": "e1"}]}), 1.0, 1, 1),
+        pilot.Call('{"e1": "Q2"}', 1.0, 1, 1)])
+
+    def ask(messages):
+        prompts.append(messages)
+        return next(answers)
+
+    def search(q, d=None):
+        searched.append(q)
+        return [{"qid": "Q2"}]
+    before = [{"label": "Lodovico Sforza", "type": "person", "description": "duke of Milan", "qid": "Q1"}]
+    r = pilot.one_chunk(text, ask=ask, search=search, prop_ok=lambda p, label: (p, "id and label"), before=before)
+    assert "p1: Lodovico Sforza (person, Q1)" in prompts[0][1]["content"]
+    assert prompts[0][1]["content"].endswith(f"Passage:\n{text}") and "pronoun" in prompts[0][0]["content"]
+    items = {i["id"]: i for i in r.items}
+    assert items["p1"]["before"] and items["p1"]["qid"] == "Q1" and items["p1"]["start"] is None
+    assert searched == ["Novara"], "a carried item is never searched again"
+    assert r.statements[0]["subject"] == "p1"
+    assert pilot.new_items({"items": r.items, "statements": r.statements}, [None]) == (0, 0, 0)
+    assert pilot.context_of(r) == [{"label": "Novara", "type": "place", "description": None, "qid": "Q2"}]
+    # without context the passage goes alone, as before
+    answers = iter([pilot.Call('{"items": [], "statements": []}', 1.0, 1, 1)])
+    prompts.clear()
+    pilot.one_chunk(text, ask=ask, search=search, prop_ok=lambda p, label: (p, "id and label"))
+    assert prompts[0][1]["content"] == text
+
+
+class _Props:
+    """B's property search: the core holds the event form's properties."""
+    CORE = [{"pid": p, "label": lbl, "datatype": dt} for p, lbl, dt in (
+        ("P710", "participant", "wikibase-item"), ("P1346", "winner", "wikibase-item"),
+        ("P276", "location", "wikibase-item"), ("P585", "point in time", "time"))]
+
+    def __call__(self, q):
+        return []
+
+    def core(self):
+        return self.CORE
+
+
+def test_an_action_is_an_event_item_with_its_class_and_the_reverse_links():
+    """The operator, 2026-12-02, "6. Build the event form now": "Carlo V
+    captured Fonterabia" (1524) -> a siege: P31 siege, P276 Fonterabia, P710 +
+    P1346 Carlo V, P585 1524; Fonterabia P793 -> it, Carlo V P607 -> it."""
+    from tools.measure import wikidata_constraints as wc
+    text = "Nel 1524 Carlo V prese Fonterabia."
+    prompts = []
+    answers = iter([
+        pilot.Call(json.dumps({"items": [
+            {"id": "e1", "label": "Carlo V", "type": "person"},
+            {"id": "e2", "label": "Fonterabia", "type": "place"},
+            {"id": "e3", "label": "prese Fonterabia", "type": "event", "kind": "Siege",
+             "description": "the siege of Fonterabia"}],
+            "statements": [{"subject": "e3", "relation": "participant", "object": "e1"},
+                           {"subject": "e3", "relation": "winner", "object": "e1"},
+                           {"subject": "e3", "relation": "location", "object": "e2"},
+                           {"subject": "e3", "relation": "point in time", "value": "1524"}]}), 1.0, 1, 1),
+        pilot.Call('{"e1": "Q1", "e2": "Q2", "k_siege": "Q188055"}', 1.0, 1, 1),
+        pilot.Call('{"s1": "P710", "s2": "P1346", "s3": "P276", "s4": "P585"}', 1.0, 1, 1)])
+
+    def ask(messages):
+        prompts.append(messages)
+        return next(answers)
+    found = {"Carlo V": [{"qid": "Q1"}], "Fonterabia": [{"qid": "Q2"}], "siege": [{"qid": "Q188055"}]}
+    r = pilot.one_chunk(text, ask=ask, search=lambda q, d=None: found.get(q, []),
+                        prop_ok=lambda p, label: (None, "unknown"), find_props=_Props(),
+                        check=lambda pid, **kw: wc.Verdict(True), entity=lambda e: None)
+    assert "EVENT" in prompts[0][0]["content"]
+    items = {i["id"]: i for i in r.items}
+    assert items["e3"]["kind"] == "siege" and items["e3"]["start"] == 17 and items["e3"]["qid"] is None
+    assert items["k_siege"]["implied"] and items["k_siege"]["qid"] == "Q188055"
+    got = {(st["subject"], st["property"], st.get("object") or st.get("value")): st for st in r.statements}
+    assert set(got) == {("e3", "P710", "e1"), ("e3", "P1346", "e1"), ("e3", "P276", "e2"), ("e3", "P585", "1524"),
+                        ("e3", "P31", "k_siege"), ("e1", "P607", "e3"), ("e2", "P793", "e3")}
+    assert got[("e3", "P31", "k_siege")]["form"] == "event" and got[("e3", "P31", "k_siege")]["property_known"]
+    assert got[("e2", "P793", "e3")]["form"] == "reverse" and got[("e2", "P793", "e3")]["from_statement"] == 2
+    assert "instance of" not in prompts[-1][1]["content"], "the form's statement is never picked"
+    assert all(st["constraints"]["verdict"] == "ok" for st in r.statements)
+    assert pilot.new_items({"items": r.items, "statements": r.statements}, [None] * 7) == (1, 6, 0), \
+        "the siege is new, joined by six statements; its class is no compound's implied kind"
+
+
+@pytest.mark.parametrize("office, renounced", [(True, True), (False, False)])
+def test_renounced_an_office_is_the_office_held_ended_by_abdication(office, renounced):
+    """"renounced X" -> P39 X with P582 and P1534 abdication, X an office (P39's
+    own value-type constraint, in our wikidata records); any other X stays."""
+    from tools.measure import wikidata_constraints as wc
+    text = "Nel 1556 Carlo V rinunciò alla corona di Spagna."
+    answers = iter([
+        pilot.Call(json.dumps({"items": [{"id": "e1", "label": "Carlo V", "type": "person"},
+                                         {"id": "e2", "label": "corona di Spagna", "type": "concept"}],
+                               "statements": [{"subject": "e1", "relation": "renounced", "object": "e2",
+                                               "when": {"point": "1556"}}]}), 1.0, 1, 1),
+        pilot.Call('{"e1": "Q1", "e2": "Q3", "k_abdication": "Q4"}', 1.0, 1, 1),
+        pilot.Call('{"s1": "none"}', 1.0, 1, 1)])
+
+    def check(pid, *, subject, obj, has_object, value=None):
+        if pid == "P39" and subject is None:
+            return wc.Verdict(None, ["subject type: the subject is not linked"]) if office else \
+                wc.Verdict(False, ["value type: Q3 is not an instance of Q4164871 (P39's constraint)"])
+        return wc.Verdict(True)
+    found = {"Carlo V": [{"qid": "Q1"}], "corona di Spagna": [{"qid": "Q3"}], "abdication": [{"qid": "Q4"}]}
+    r = pilot.one_chunk(text, ask=lambda m: next(answers), search=lambda q, d=None: found.get(q, []),
+                        prop_ok=lambda p, label: (None, "unknown"), find_props=_Props(), check=check)
+    st = r.statements[0]
+    items = {i["id"]: i for i in r.items}
+    if renounced:
+        assert st["property"] == "P39" and st["form"] == "renounced" and st["relation_given"] == "renounced"
+        assert st["qualifiers"] == {"P582": "1556"} and st["qualifier_items"] == {"P1534": "k_abdication"}
+        assert "new_relationship" not in st and items["k_abdication"]["qid"] == "Q4"
+    else:
+        assert st["property"] is None and st["new_relationship"] and st["qualifiers"] == {"P585": "1556"}
+        assert "k_abdication" not in items, "an end cause nothing uses is not kept"
+
+
+def test_a_value_given_as_text_where_an_item_is_due_is_linked_or_made_an_item():
+    """The operator, 2026-12-02, "4. I agree": position held -> 'viceré di Napoli'."""
+    text = "Il Lannoy fu viceré di Napoli e signore di Gaeta."
+    st = lambda v, p="P39", lbl="position held": {"subject": "e1", "property": p,  # noqa: E731
+                                                   "property_label": lbl, "value": v}
+    prompts, searched = [], []
+    answers = iter([
+        pilot.Call(json.dumps({"items": [{"id": "e1", "label": "Lannoy", "type": "person"}],
+                               "statements": [st("viceré di Napoli"), st("signore di Gaeta"), st("re di Francia"),
+                                              st("1482", "P569", "date of birth"), st("Lannoy")]}), 1.0, 1, 1),
+        pilot.Call('{"e1": "Q1"}', 1.0, 1, 1),
+        pilot.Call('{"v1": "none", "v2": "none", "v3": "Q5"}', 1.0, 1, 1)])
+
+    def ask(messages):
+        prompts.append(messages[-1]["content"])
+        return next(answers)
+
+    def search(q, d=None):
+        searched.append((q, d))
+        return [{"qid": {"Lannoy": "Q1", "viceré di Napoli": "Q5", "signore di Gaeta": "Q6"}.get(q, "Q7")}]
+    datatypes = {"P39": "wikibase-item", "P569": "time"}
+    r = pilot.one_chunk(text, ask=ask, search=search, prop_ok=lambda p, label: (p, "id and label"),
+                        entity=lambda e: {"datatype": datatypes[e]} if e in datatypes else None)
+    assert r.values == {"literals": 4, "linked": 2, "new": 1, "not_placed": 1}
+    by = {s.get("value_given") or s.get("value"): s for s in r.statements}
+    items = {i["id"]: i for i in r.items}
+    assert items[by["viceré di Napoli"]["object"]]["qid"] == "Q5"
+    gaeta = items[by["signore di Gaeta"]["object"]]
+    assert gaeta["qid"] is None and gaeta["from_value"] and text[gaeta["start"]:gaeta["end"]] == "signore di Gaeta"
+    assert by["re di Francia"]["value"] == "re di Francia", "not in the passage: left a literal"
+    assert by["1482"]["value"] == "1482", "a date stays a date"
+    assert by["Lannoy"]["object"] == "e1", "a literal that is one of the passage's items takes it"
+    assert ("viceré di Napoli", "position held") in searched
+    assert 'the value of \\"position held\\"' in prompts[-1]
+
+
+def test_the_comparison_counts_events_pronouns_and_values(tmp_path):
+    ok = {"verdict": "ok", "why": []}
+    before = _book(tmp_path, "r0", [])
+    after = _book(tmp_path, "r1", [])
+    path = after / "it" / "7.json"
+    b = json.loads(path.read_text(encoding="utf-8"))
+    ch = b["chunks"][0]
+    ch["items"] += [{"id": "e3", "surface": "prese Milano", "qid": None, "kind": "siege"},
+                    {"id": "k_siege", "surface": "siege", "qid": "Q188055", "implied": True},
+                    {"id": "p1", "surface": "il Moro", "qid": "Q7", "before": True}]
+    ch["values"] = {"literals": 3, "linked": 1, "new": 1, "not_placed": 1}
+    ch["statements"] = [
+        {"subject": "e3", "property": "P710", "property_resolved": "P710", "object": "e1", "constraints": ok},
+        {"subject": "e3", "property": "P31", "property_resolved": "P31", "object": "k_siege", "form": "event",
+         "constraints": ok},
+        {"subject": "e1", "property": "P607", "property_resolved": "P607", "object": "e3", "form": "reverse",
+         "constraints": ok},
+        {"subject": "e1", "property": "P39", "property_resolved": "P39", "object": "e2", "form": "renounced",
+         "constraints": ok},
+        {"subject": "p1", "property": "P551", "property_resolved": "P551", "object": "e2", "constraints": ok},
+        {"subject": "e1", "relation": "captured", "property": None, "new_relationship": True, "object": "e2",
+         "constraints": {"verdict": "relationship", "why": []}}]
+    path.write_text(json.dumps(b), encoding="utf-8")
+    text = pilot.compare(before, after)
+    header = [line for line in text.splitlines() if line.startswith("| book")][0]
+    row = [line for line in text.splitlines() if line.startswith("| Storia di Milano 3")][0]
+    cells = [c.strip() for c in row.strip("|").split("|")]
+    assert len(cells) == len(header.strip("|").split("|"))
+    assert cells[17:22] == ["1 (0; 1; 1)", "1", "1", "1 (1)", "3 → 1 / 1 / 1"], cells
