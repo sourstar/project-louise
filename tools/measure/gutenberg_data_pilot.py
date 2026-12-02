@@ -152,7 +152,9 @@ EXCLUDED_DATATYPES = frozenset({"external-id", "commonsMedia", "url", "geo-shape
 #: 30 "none" in the Italian book, 2026-12-02: most were never offered)
 CORE_PROPERTIES = ("P31", "P39", "P97", "P108", "P463", "P607", "P1344", "P710", "P793", "P276", "P131", "P17",
                    "P19", "P20", "P569", "P570", "P26", "P22", "P25", "P40", "P3373", "P50", "P571", "P576",
-                   "P1891", "P361", "P527")
+                   "P1891", "P361", "P527",
+                   # München, 2026-12-02: end cause, killed by, manner of death, residence
+                   "P1534", "P157", "P1196", "P551")
 #: B: the properties a relation phrase is offered, of them named by it at most
 PROP_K = 10
 PROP_BY_NAME = 5
@@ -339,6 +341,9 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
             st["qualifiers"] = q
     if check is not None:
         for st in r.statements:
+            if st.get("new_relationship"):
+                st["constraints"] = {"verdict": "relationship", "why": ["no Wikidata property: kept as a new relationship"]}
+                continue
             _check_qualifiers(st)
             st["constraints"] = verdict_of(st, items, check)
     return r
@@ -424,6 +429,17 @@ def _statements_b(text: str, raw: list[dict], items: dict[str, dict], *, ask, fi
                 st.update(property=pid, property_label=labels.get(pid), property_resolved=pid,
                           property_known_by="from the list" if pid in st["candidates"] else "from the core",
                           property_known=True)
+    # KEEP EVENTS AS RELATIONSHIPS (the operator, 2026-12-02): a statement no
+    # Wikidata property states, after the core, is kept — subject, the
+    # model's own phrase, object or value, its dates, where it stands — as a
+    # new relationship, never dropped; a phrase that recurs across books can
+    # be grouped later
+    for st in out:
+        if st["property"] is None and st["relation"]:
+            st["new_relationship"] = True
+            st["at"] = {k: [items[i]["start"], items[i]["end"]] for k, i in
+                        (("subject", st["subject"]), ("object", st.get("object"))) if i in items
+                        and items[i].get("start") is not None}
     return out
 
 
@@ -1031,6 +1047,8 @@ def book_row(out: Path, path: Path) -> dict:
             "unchecked": sum(1 for v in vs if v and v["verdict"] == "unchecked"),
             "none_by_b": sum(1 for st in sts if st.get("property_known_by") == "none"),
             "core_by_b": sum(1 for st in sts if st.get("property_known_by") == "from the core"),
+            "relationships": sum(1 for st in sts if st.get("new_relationship")),
+            "relationship_phrases": len({st["relation"].casefold() for st in sts if st.get("new_relationship")}),
             "dated": sum(1 for st in sts if st.get("qualifiers")),
             "dates_dropped": sum(len(st.get("qualifiers_dropped") or ()) for st in sts),
             "new_items": news[0], "new_item_statements": news[1], "implied": news[2],
@@ -1048,9 +1066,10 @@ def compare(before: Path, after: Path) -> str:
     lines = [f"# gutenberg-data pilot: {before.name} against {after.name}", "",
              "| book | lang | chunks | linked before | linked after | statements before | kept by A before "
              "| statements after | kept by A after | dropped by A after (kinds) | unchecked after | none by B (core picks) "
-             "| new items after (their statements) | implied after | dated after (dates dropped) | s/chunk before "
+             "| new items after (their statements) | implied after | new relationships after (phrases) "
+             "| dated after (dates dropped) | s/chunk before "
              "| s/chunk after | B s/chunk |",
-             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for path in _book_paths(after):
         a = book_row(after, path)
         b = rows_b.get(a["book"])
@@ -1061,7 +1080,7 @@ def compare(before: Path, after: Path) -> str:
                      f"{a['linked']}/{a['items']} | {b['statements']} | {b['kept']} | "
                      f"{a['statements']} | {a['kept']} | {a['dropped']} ({kinds}) | {a['unchecked']} | "
                      f"{a['none_by_b']} ({a['core_by_b']}) | {a['new_items']} ({a['new_item_statements']}) | {a['implied']} | "
-                     f"{a['dated']} ({a['dates_dropped']}) | "
+                     f"{a['relationships']} ({a['relationship_phrases']}) | {a['dated']} ({a['dates_dropped']}) | "
                      f"{b['s_chunk']:.1f} | {a['s_chunk']:.1f} | {a['b_s_chunk']:.1f} |")
     text = "\n".join(lines) + "\n"
     (after / "compare.md").write_text(text, encoding="utf-8")
@@ -1143,6 +1162,17 @@ def report(out: Path) -> str:
                      f"{statistics.median(pc) if pc else 0:.1f} | {_q(pc, 0.9):.1f} | "
                      f"{statistics.mean(r['tok_s'] for r in rs):.0f} |" if items else
                      f"| {lang} | {rs[0]['model']} | {len(rs)} | {sum(r['chunks'] for r in rs)} | 0 | — | {sts} | — | — | — | — | — | — | — | — |")
+    phrases: dict[str, int] = {}
+    for path in sorted(out.glob("*/*.json")):
+        b = json.loads(path.read_text(encoding="utf-8"))
+        for ch in b["chunks"]:
+            for st in ch["statements"]:
+                if st.get("new_relationship"):
+                    phrases[st["relation"].casefold()] = phrases.get(st["relation"].casefold(), 0) + 1
+    if phrases:
+        top = sorted(phrases.items(), key=lambda kv: (-kv[1], kv[0]))[:30]
+        lines += ["", f"## New relationships: {sum(phrases.values())} in {len(phrases)} phrases (most frequent)", "",
+                  *[f"- {ph} — {n}" for ph, n in top]]
     lines += ["", "## Examples", "", *examples]
     text = "\n".join(lines) + "\n"
     (out / "report.md").write_text(text, encoding="utf-8")
