@@ -184,6 +184,17 @@ PICK = (
     "core properties only, from the statement and the passage; a property must take the statement's object "
     '("takes"). Answer with one JSON object mapping each statement id to a property id from those lists, or '
     '"none": {"s1": "P20", "s2": "none"}.')
+#: LINK AND PICK IN ONE CALL (the operator, 2026-12-02, "8. Measure it",
+#: behind `--merged`): the passage read once for both choices
+MERGED = (
+    "Two choices on one passage. ITEMS: for each item, choose the Wikidata entity it is, among ITS candidates "
+    "only, from the passage's context. STATEMENTS: for each statement, choose the Wikidata property that states "
+    "its relation, among ITS candidates or the core properties only; a property must take the statement's object "
+    '("takes"). Answer with one JSON object mapping each item id to a QID from its list or "none", and each '
+    'statement id to a property id from those lists or "none": {"e1": "Q42", "e2": "none", "s1": "P20", "s2": "none"}.')
+#: the merged call's items and statements, as JSON characters, at most (one
+#: call a chunk where they fit; a group the server refuses is halved)
+MERGED_CHARS = 24_000
 #: datatypes a statement read from a book never takes: an identifier in an
 #: outside database, a file, a link, a shape (München, 2026-12-02: "was duke
 #: of" filled with DUC ID, INDUCKS character ID…; "was minister of" with
@@ -358,7 +369,8 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
               find_props: Callable[[str], list[dict]] | None = None,
               check=None, entity: Callable[[str], dict | None] | None = None,
               book=None, before: list[dict] | None = None, lang: str | None = None,
-              readback: Callable[[list[str]], list[list[float]]] | None = None) -> ChunkResult:
+              readback: Callable[[list[str]], list[list[float]]] | None = None,
+              merged: bool = False) -> ChunkResult:
     """Steps 1–5 on one chunk. `find_props` (B): each statement's relation
     phrase searched among the properties, one call picks among them.
     `check` (A, tools/measure/wikidata_constraints.py): each statement's
@@ -369,7 +381,8 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
     result — shown with the passage, their QIDs carried, never searched again.
     `lang` and `readback` (POTENTIAL-ERROR FLAGS, `_flag`): the book's
     language for the hedging words, and the collection's encoder for the
-    read-back cosine."""
+    read-back cosine. `merged` (B only, "8. Measure it"): the link and the
+    pick in one call (`_merged_call`)."""
     r = ChunkResult()
     shown_before = {f"p{n}": it for n, it in enumerate(before or [], 1)}
     lines = "\n".join(f"{pid}: {it['label']} ({it.get('type') or 'item'}"
@@ -453,20 +466,6 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
             listed[iid] = periods.by_period(listed[iid], period, entity)
             if period is not None:
                 items[iid]["period"] = {"years": period.said(), "source": period.source}
-    if listed:
-        shown = {iid: {"label": items[iid]["surface"], "description": items[iid].get("description"),
-                       **({"period": f"{items[iid]['period']['years']} ({items[iid]['period']['source']})"}
-                          if items[iid].get("period") else {}),
-                       "candidates": [{"qid": c["qid"], "label": c.get("label"), "description": c.get("description"),
-                                       **({"dates": c["dates"]} if c.get("dates") else {})}
-                                      for c in c_list]}
-                 for iid, c_list in listed.items()}
-        chosen = link(text, shown, ask=ask, calls=r.calls)
-        for iid, c_list in listed.items():
-            q = str(chosen.get(iid) or "")
-            if q in {c["qid"] for c in c_list}:
-                items[iid]["qid"] = q
-    r.items = list(items.values())
     # a statement ABOUT an implied item is knowledge from outside the passage
     raw = [st for st in got.get("statements") or []
            if isinstance(st, dict) and str(st.get("subject")) in items
@@ -475,7 +474,26 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
         if str(st.get("object")) in unnamed:
             st["_open"] = str(st["object"])
             st["object"] = st["value"] = None
-    if find_props is not None:
+    shown = {iid: {"label": items[iid]["surface"], "description": items[iid].get("description"),
+                   **({"period": f"{items[iid]['period']['years']} ({items[iid]['period']['source']})"}
+                      if items[iid].get("period") else {}),
+                   "candidates": [{"qid": c["qid"], "label": c.get("label"), "description": c.get("description"),
+                                   **({"dates": c["dates"]} if c.get("dates") else {})}
+                                  for c in c_list]}
+             for iid, c_list in listed.items()}
+    pre = _prepare_b(raw, items, find_props=find_props, r=r) if merged and find_props is not None else None
+    if pre is not None and (shown or pre.shown):
+        chosen = _merged_call(text, shown, pre.shown, pre.tail, ask=ask, calls=r.calls)
+    else:
+        chosen = link(text, shown, ask=ask, calls=r.calls) if shown else {}
+    for iid, c_list in listed.items():
+        q = str(chosen.get(iid) or "")
+        if q in {c["qid"] for c in c_list}:
+            items[iid]["qid"] = q
+    r.items = list(items.values())
+    if pre is not None:
+        r.statements = _apply_b(pre, chosen, items)
+    elif find_props is not None:
         r.statements = _statements_b(text, raw, items, ask=ask, find_props=find_props, r=r)
     else:
         for st in raw:
@@ -884,10 +902,20 @@ def _flag(text: str, r: ChunkResult, items: dict[str, dict], *, lang, entity, re
         st["flags"]["readback"] = round(_cos(vec[a], vec[b]), 4)
 
 
-def _statements_b(text: str, raw: list[dict], items: dict[str, dict], *, ask, find_props, r: ChunkResult) -> list[dict]:
-    """B: each relation phrase searched among the properties (at once, as the
-    items are), then one call per LINK_ITEMS statements picks a property
-    from each one's list, or none; an answer outside the list is none."""
+@dataclass
+class _B:
+    """B's statements before the pick: each one's candidates and what the
+    pick is shown (`shown`, `tail`: the core properties)."""
+    out: list[dict]
+    shown: dict
+    tail: str
+    core_ids: set
+    labels: dict
+
+
+def _prepare_b(raw: list[dict], items: dict[str, dict], *, find_props, r: ChunkResult) -> _B:
+    """B, up to the pick: each relation phrase searched among the properties
+    (at once, as the items are), and what the pick is shown."""
     out: list[dict] = []
     for st in raw:
         obj = str(st.get("object")) if st.get("object") is not None else None
@@ -923,33 +951,86 @@ def _statements_b(text: str, raw: list[dict], items: dict[str, dict], *, ask, fi
                                               "description": c.get("description"),
                                               **({"takes": c["datatype"]} if c.get("datatype") else {})}
                                              for c in cands]}
-    if shown:
-        tail = ("Core properties, which any statement may take:\n" + json.dumps(
-            [{"pid": c["pid"], "label": c.get("label"), **({"takes": c["datatype"]} if c.get("datatype") else {})}
-             for c in core], ensure_ascii=False)) if core else ""
-        chosen = link(text, shown, ask=ask, calls=r.calls, prompt=PICK, step="pick", heading="Statements",
-                      tail=tail)
-        labels = {c["pid"]: c.get("label") for cs in [*found.values(), core] for c in cs}
-        for n, st in enumerate(out, 1):
-            pid = str(chosen.get(f"s{n}") or "")
-            if st.get("form"):
-                continue
-            if pid in st["candidates"] or pid in core_ids:
-                st.update(property=pid, property_label=labels.get(pid), property_resolved=pid,
-                          property_known_by="from the list" if pid in st["candidates"] else "from the core",
-                          property_known=True)
+    tail = ("Core properties, which any statement may take:\n" + json.dumps(
+        [{"pid": c["pid"], "label": c.get("label"), **({"takes": c["datatype"]} if c.get("datatype") else {})}
+         for c in core], ensure_ascii=False)) if core else ""
+    labels = {c["pid"]: c.get("label") for cs in [*found.values(), core] for c in cs}
+    return _B(out, shown, tail, core_ids, labels)
+
+
+def _apply_b(b: _B, chosen: dict, items: dict[str, dict]) -> list[dict]:
+    """B after the pick: a property from the statement's list or the core is
+    taken, any other answer is none; what no property states is kept as a
+    new relationship."""
+    for n, st in enumerate(b.out, 1):
+        pid = str(chosen.get(f"s{n}") or "")
+        if st.get("form"):
+            continue
+        if pid in st["candidates"] or pid in b.core_ids:
+            st.update(property=pid, property_label=b.labels.get(pid), property_resolved=pid,
+                      property_known_by="from the list" if pid in st["candidates"] else "from the core",
+                      property_known=True)
     # KEEP EVENTS AS RELATIONSHIPS (the operator, 2026-12-02): a statement no
     # Wikidata property states, after the core, is kept — subject, the
     # model's own phrase, object or value, its dates, where it stands — as a
     # new relationship, never dropped; a phrase that recurs across books can
     # be grouped later
-    for st in out:
+    for st in b.out:
         if st["property"] is None and st["relation"]:
             st["new_relationship"] = True
             st["at"] = {k: [items[i]["start"], items[i]["end"]] for k, i in
                         (("subject", st["subject"]), ("object", st.get("object"))) if i in items
                         and items[i].get("start") is not None}
-    return out
+    return b.out
+
+
+def _statements_b(text: str, raw: list[dict], items: dict[str, dict], *, ask, find_props, r: ChunkResult) -> list[dict]:
+    """B: each relation phrase searched among the properties (at once, as the
+    items are), then one call per LINK_ITEMS statements picks a property
+    from each one's list, or none; an answer outside the list is none."""
+    b = _prepare_b(raw, items, find_props=find_props, r=r)
+    chosen = (link(text, b.shown, ask=ask, calls=r.calls, prompt=PICK, step="pick", heading="Statements",
+                   tail=b.tail) if b.shown else {})
+    return _apply_b(b, chosen, items)
+
+
+def _merged_call(text: str, shown_items: dict, shown_sts: dict, tail: str, *, ask, calls: list[dict]) -> dict:
+    """LINK AND PICK IN ONE CALL: the items and the statements of a chunk
+    asked together (MERGED), in as few calls as MERGED_CHARS allows — one
+    where they fit; a group the server refuses with 400 is halved and asked
+    again, as `link` does. Each call is counted as step "link+pick"."""
+    entries = [("item", k, v) for k, v in shown_items.items()] + [("st", k, v) for k, v in shown_sts.items()]
+    groups, size = [[]], 0
+    for e in entries:
+        n = len(json.dumps(e[2], ensure_ascii=False))
+        if groups[-1] and size + n > MERGED_CHARS:
+            groups.append([])
+            size = 0
+        groups[-1].append(e)
+        size += n
+    chosen: dict = {}
+    todo = [g for g in groups if g]
+    while todo:
+        group = todo.pop(0)
+        its = {k: v for kind, k, v in group if kind == "item"}
+        sts = {k: v for kind, k, v in group if kind == "st"}
+        content = (f"Passage:\n{text}"
+                   + (f"\n\nItems:\n{json.dumps(its, ensure_ascii=False)}" if its else "")
+                   + (f"\n\nStatements:\n{json.dumps(sts, ensure_ascii=False)}" if sts else "")
+                   + (f"\n\n{tail}" if sts and tail else ""))
+        try:
+            got = ask([{"role": "system", "content": MERGED}, {"role": "user", "content": content}])
+        except ChatRefused as e:
+            if e.status != 400 or len(group) == 1:
+                raise
+            half = len(group) // 2
+            todo[:0] = [group[:half], group[half:]]
+            calls.append({"step": "link+pick", "refused": len(group), "why": e.body[:300]})
+            continue
+        calls.append({"step": "link+pick", "s": got.seconds, "prompt": got.prompt_tokens,
+                      "generated": got.completion_tokens, "items": len(its), "statements": len(sts)})
+        chosen.update(parse_json(got.text))
+    return chosen
 
 
 def by_datatype(cands: list[dict], st: dict) -> list[dict]:
@@ -1418,7 +1499,7 @@ def books(root: Path, name: str) -> dict[str, list[dict]]:
 
 def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: int | None = None,
         method: str = "a", only: Iterable[str] | None = None, runs_of: int = 1, context: bool = True,
-        say=print) -> dict:
+        merged: bool = False, say=print) -> dict:
     """`method`: "a", the property written by the model and checked (A);
     "b", the property picked from a candidate list, then checked (A+B).
     `only`: these book uids alone, among the picked ones. `runs_of`: see
@@ -1470,7 +1551,7 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
             before = context_of(prev[1]) if context and prev is not None and prev[0] == i - 1 else None
             r = one_chunk(text, ask=ask, search=search, prop_ok=prop_ok, find_props=find_props,
                           check=checker.check, entity=checker.entity, book=book_period, before=before,
-                          lang=lang, readback=readback)
+                          lang=lang, readback=readback, merged=merged)
             prev = (i, r)
             chunks.append({"chunk_id": cid, "index": i, "text_hash": chunk_text_hash(text).hex(), "chars": len(text),
                            "before": len(before or ()), "values": r.values,
@@ -1480,7 +1561,7 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
                            "calls": r.calls, "search_s": round(r.search_s, 3), "error": r.error})
         book = {"uid": record["uid"], "title": record.get("title"), "lang": lang, "model": model,
                 "seconds": round(time.monotonic() - t0, 1), "chunks_total": len(cut), "cap": cap,
-                "method": method, "runs_of": runs_of, "context": context,
+                "method": method, "runs_of": runs_of, "context": context, "merged": merged,
                 "period": ({"years": book_period.said(), "source": book_period.source} if book_period else None),
                 "chunks": chunks}
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -1584,6 +1665,8 @@ def book_row(out: Path, path: Path) -> dict:
     per_chunk = [sum(c.get("s", 0.0) for c in ch["calls"]) + ch["search_s"] for ch in b["chunks"]]
     added = [sum(c.get("s", 0.0) for c in ch["calls"] if c.get("step") in ("properties", "pick"))
              for ch in b["chunks"]]
+    link_pick = [sum(c.get("s", 0.0) for c in ch["calls"] if c.get("step") in ("link", "pick", "link+pick"))
+                 for ch in b["chunks"]]
     at, news = 0, [0, 0, 0]
     before_st = before_kept = 0
     events = events_linked = event_st = 0
@@ -1625,7 +1708,10 @@ def book_row(out: Path, path: Path) -> dict:
             "items": sum(len(ch["items"]) for ch in b["chunks"]),
             "linked": sum(1 for ch in b["chunks"] for i in ch["items"] if i.get("qid")),
             "s_chunk": statistics.median(per_chunk) if per_chunk else 0.0,
-            "b_s_chunk": statistics.mean(added) if added else 0.0}
+            "b_s_chunk": statistics.mean(added) if added else 0.0,
+            "link_pick_s_chunk": statistics.mean(link_pick) if link_pick else 0.0,
+            "link_pick_calls": sum(1 for ch in b["chunks"] for c in ch["calls"]
+                                   if c.get("step") in ("link", "pick", "link+pick") and "s" in c)}
 
 
 def compare(before: Path, after: Path) -> str:
@@ -1641,8 +1727,9 @@ def compare(before: Path, after: Path) -> str:
              "| dated after (dates dropped) | events after (linked; their statements; reverse links) "
              "| renounced → P39 | action phrases left as relationships "
              "| statements on previous-chunk items (kept by A) | literals → linked / new / not placed "
-             "| descriptive after | s/chunk before | s/chunk after | B s/chunk |",
-             "|" + "---|" * 26]
+             "| descriptive after | link+pick calls before / after | link+pick s/chunk before / after "
+             "| s/chunk before | s/chunk after | B s/chunk |",
+             "|" + "---|" * 28]
     for path in _book_paths(after):
         a = book_row(after, path)
         b = rows_b.get(a["book"])
@@ -1658,7 +1745,8 @@ def compare(before: Path, after: Path) -> str:
                      f"{a['events']} ({a['events_linked']}; {a['event_statements']}; {a['reverse_links']}) | "
                      f"{a['renounced']} | {a['actions_left']} | {a['before_statements']} ({a['before_kept']}) | "
                      f"{a['values'][0]} → {a['values'][1]} / {a['values'][2]} / {a['values'][3]} | "
-                     f"{a['descriptive']} | "
+                     f"{a['descriptive']} | {b['link_pick_calls']} / {a['link_pick_calls']} | "
+                     f"{b['link_pick_s_chunk']:.1f} / {a['link_pick_s_chunk']:.1f} | "
                      f"{b['s_chunk']:.1f} | {a['s_chunk']:.1f} | {a['b_s_chunk']:.1f} |")
     text = "\n".join(lines) + "\n"
     (after / "compare.md").write_text(text, encoding="utf-8")
@@ -1889,6 +1977,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--runs-of", type=int, default=1, metavar="K",
                    help="with --max-chunks: read the chunks as runs of K consecutive ones, so a chunk's previous "
                         "one is read before it (the pronoun context needs it)")
+    p.add_argument("--merged", action="store_true",
+                   help="b only: the link and the pick in one call a chunk (the operator's 8, measured against "
+                        "the same run without it)")
     p.add_argument("--second-reading", action="store_true",
                    help="read the flagged statements of --out's books again (5d): OUT/flags.json, then the report")
     p.add_argument("--no-context", action="store_true",
@@ -1924,7 +2015,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     run(root, a.collection, a.out, langs=[x for x in a.langs.split(",") if x], cap=a.max_chunks,
         method=a.method, only=[x for x in (a.books or "").split(",") if x] or None,
-        runs_of=max(1, a.runs_of), context=not a.no_context)
+        runs_of=max(1, a.runs_of), context=not a.no_context, merged=a.merged)
     print(report(a.out))
     return 0
 
