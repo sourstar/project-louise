@@ -107,8 +107,18 @@ unload, 1.3–1.8 s on the 35B. So, in "page":
   large chat model with every model of Ask beside it, and they are more
   than the card: the driver holds the idle ones in host memory and a
   question brings its own back in tenths of a second.
+- IN EMBED MODE, UNLOAD PAST 30 MINUTES, PAGE OTHERWISE (operator,
+  2026-12-02: "C but unload upon need if the model has not been used in the
+  last 30 minutes, page it otherwise"): a load's room is made by unloading
+  the models whose last real use is older than RECENT_S, oldest first, the
+  keeper's own loads included; what is still short pages, the models used
+  more recently staying loaded — within the measured bound over the card and
+  the host's floor, and never beside work (the load waits). The keeper there
+  preloads only what was really used in the last day
+  (app/resident.py `EMBED_MODE_PRELOAD_S`); Ask's other models load at their
+  first use.
 What it does NOT do: choose the victim, page the keeper's preloads outside
-query mode, or answer for memory the driver cannot move.
+query and embed modes, or answer for memory the driver cannot move.
 
 PARKED, WHERE THE MODEL CAN, INSTEAD OF STOPPED (docs/notes/parking-step-2.md
 §4 A; operator, 2026-11-25: "Do parking."). A model LocalAI lists
@@ -325,6 +335,26 @@ def host_available() -> int | None:
     return None
 
 
+#: EMBED MODE'S LINE BETWEEN UNLOAD AND PAGE (operator, 2026-12-02, "C but
+#: unload upon need if the model has not been used in the last 30 minutes,
+#: page it otherwise"): in embed mode a load's room is made by UNLOADING the
+#: models whose last real use is older than this, oldest first; what is still
+#: short is PAGED — the models used more recently stay loaded and the driver
+#: moves their idle memory to the host — within the measured bound over the
+#: card, the host's floor, and never beside work (2026-11-30, "D+A"): there
+#: the load waits, as before
+RECENT_S = 30 * 60.0
+
+
+def embed_mode() -> bool:
+    """Whether the node is in EMBED mode (app/node_mode.py); unreadable: not."""
+    try:
+        from app import node_mode
+        return node_mode.current() == node_mode.EMBED
+    except Exception:   # noqa: BLE001 — unread: the file's rule
+        return False
+
+
 def query_mode() -> bool:
     """Whether the node is in QUERY mode (app/node_mode.py); unreadable: not."""
     try:
@@ -364,6 +394,10 @@ def rule() -> tuple[str, int, int | None]:
         return "unload", 0, 0
     if query_mode():
         return "page", m.page_floor_gib * GIB, None
+    if embed_mode():
+        # what the 30-minute line leaves short pages (RECENT_S), within the
+        # measured bound over the card: embedding makes contexts all day
+        return "page", m.page_floor_gib * GIB, m.page_over_gib * GIB
     return m.make_room, m.page_floor_gib * GIB, m.page_over_gib * GIB
 
 
@@ -563,8 +597,13 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
         # where that makes the room, else it waits (`before_load`).
         model_load.held_sizes(server, max_age_s=model_load.INTERACTIVE_TTL_S)   # the busy read is this answer's
         working = working_beside(server, exclude)
+        # EMBED MODE (RECENT_S): the models idle past the line are unloaded
+        # FIRST, and only what is still short pages — below, after the unloads
+        embed = embed_mode() and not unload
+        if embed and horizon is not None:
+            horizon = min(horizon, time.time() - RECENT_S)
         # in query mode every load pages, the keeper's own too (`rule`), unless a model works
-        if (page or query_mode()) and not unload and not working:
+        if (page or query_mode()) and not unload and not working and not embed:
             paged = _page(server, need=need, free=free, total=total, used=used, t=t, for_what=for_what,
                           loading=tuple(exclude))
             if paged is not None:
@@ -599,7 +638,7 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
         return Outcome(None, need, why=f"{type(e).__name__}: {str(e)[:200]}")
     now = time.time()
     order = eligible(loaded, horizon)
-    if free + sum(v.size for v in order) < need:
+    if free + sum(v.size for v in order) < need and not (embed and not working):
         newer = [v for v in loaded if v not in order and v.size > 0]
         host = "" if working else host_short(need - free)
         return Outcome(False, need, free, working=working, host=host, why=(
@@ -665,6 +704,12 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
                     freed += left
             except Exception:   # noqa: BLE001 — it stays parked
                 continue
+    paged_now = None
+    if embed and not working and free + freed < need:
+        # what the unloads left short pages: the models used in the last
+        # RECENT_S stay loaded (operator, 2026-12-02)
+        paged_now = _page(server, need=need, free=free + freed, total=total, used=used - freed, t=t,
+                          for_what=for_what, loading=tuple(exclude))
     said = f"{need // MIB:,} MiB needed, {max(0, free) // MIB:,} MiB were free under the {t:.2f} line"
     if away_now:
         _say("info", f"card: parked {', '.join(f'{v.model} ({_ago(now, v.last_used)}, {moved // MIB:,} MiB to host memory{_in_s(server, v.model)})' for v, moved in away_now)} "
@@ -673,6 +718,9 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
     if gone:
         _say("info", f"card: unloaded {', '.join(f'{v.model} ({_ago(now, v.last_used)}, {v.size // MIB:,} MiB' + (', it was parked: what its process still held' if v.parked else '') + (', its file says it parks and its run is not admitted to (not gated with its park cycles, not yet bound to this process, or a collection file not read): stopped' if v.unadmitted else '') + ')' for v in gone)} "
                      f"for {for_what} — {said}; the oldest real use goes first (operator, 2026-11-16)")
+    if paged_now is not None:
+        return Outcome(True, need, free, tuple(v.model for v in gone), why="paged",
+                       parked=tuple(v.model for v, _ in away_now), paged=paged_now.paged)
     if free + freed < need:
         host = "" if working else host_short(need - free - freed)
         return Outcome(False, need, free, tuple(v.model for v in gone),

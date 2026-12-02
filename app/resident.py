@@ -1831,6 +1831,30 @@ def _release_orphan_pins(want: list[Resident], now: float) -> None:
         _say("error", f"resident: the orphan pin check failed ({type(e).__name__}: {e})")
 
 
+#: IN EMBED MODE, ONLY WHAT WAS USED LATELY IS PRELOADED (operator,
+#: 2026-12-02, "C": the card for the embedders; Ask's other models load at
+#: their first use): a model of the set whose last REAL use (app/model_use.py:
+#: work only, never a warm or a check) is older than this — or that was never
+#: used — is not loaded behind by the keeper. Query and custom modes preload
+#: the whole set, as before.
+EMBED_MODE_PRELOAD_S = 24 * 3600.0
+
+
+def _used_lately(missing: list["Resident"], now: float | None = None) -> list["Resident"]:
+    """`missing` as the node's mode of use preloads it: whole outside embed
+    mode; in embed mode, those really used in the last EMBED_MODE_PRELOAD_S."""
+    from app import model_evict
+    if not model_evict.embed_mode():
+        return missing
+    from app import model_use
+    try:
+        used = model_use.last_used()
+    except Exception:   # noqa: BLE001 — unread: nothing is known used, nothing preloaded
+        used = {}
+    now = time.time() if now is None else now
+    return [r for r in missing if (t := used.get(r.key)) is not None and now - t < EMBED_MODE_PRELOAD_S]
+
+
 def beat(served: Iterable[Any], *, embed_mode: Callable[[Any], str], state: str | None = None,
          stop: Callable[[], bool] = lambda: False) -> dict[str, Any]:
     """One beat of the worker's keeper: the set resolved, its changes said,
@@ -1859,6 +1883,7 @@ def beat(served: Iterable[Any], *, embed_mode: Callable[[Any], str], state: str 
     now = _now()
     _release_orphan_pins(want, now)
     missing = [r for r in want if r.warm is not None and _loaded(r) is False]
+    missing = _used_lately(missing)
     on_time = {r.key for r in missing if _due(r, now)}   # an eviction shrinks the budget below
     p = None
     if want:
@@ -2172,7 +2197,13 @@ def _make_room_shown(want: list[Resident]) -> dict[str, Any]:
     out |= {"host_floor_mib": floor // MIB, "host_available_mib": None if avail is None else avail // MIB,
             "context_reserve_mib": CONTEXT_RESERVE // MIB,
             "over_the_card_at_most_mib": None if over_max is None else over_max // MIB,
-            "says": ("QUERY MODE (operator, 2026-11-25): no load unloads anything while the host stays above "
+            "says": ("EMBED MODE (operator, 2026-12-02): a load unloads the models not really used in the last "
+                     f"{model_evict.RECENT_S / 60:.0f} min, oldest first; what is still short pages — the models "
+                     "used more recently stay loaded, the driver moving their idle memory to the host — never "
+                     "beside work, never past the host's floor; the keeper preloads only what was used in the "
+                     f"last {EMBED_MODE_PRELOAD_S / 3600:.0f} h"
+                     if model_evict.embed_mode() else
+                     "QUERY MODE (operator, 2026-11-25): no load unloads anything while the host stays above "
                      "its floor — the driver pages idle models' memory out and brings a model back when it is "
                      "used; no bound over the card but the host's floor. Any other mode: the file's rule. "
                      "LocalAI's memory reclaimer is turned off by the keeper while this holds"
