@@ -268,7 +268,7 @@ def test_a_rescores_saved_books_and_the_comparison_says_what_changed(tmp_path):
     text = pilot.compare(before, after)
     row = [line for line in text.splitlines() if line.startswith("| Storia di Milano 3")][0]
     cells = [c.strip() for c in row.strip("|").split("|")]
-    assert cells[3:14] == ["2/2", "2/2", "2", "1", "2", "1", "0 (—)", "1", "1", "0 (0)", "0"], cells
+    assert cells[3:14] == ["2/2", "2/2", "2", "1", "2", "1", "0 (—)", "1", "1 (0)", "0 (0)", "0"], cells
     assert cells[-1] == "1.5", "B's seconds a chunk: the property search and the pick"
     assert "dropped by A" in pilot.report(before)
 
@@ -398,3 +398,46 @@ def test_an_implied_flag_written_as_a_string_counts():
     r = pilot.one_chunk(text, ask=lambda m: next(answers), search=lambda q, d=None: [],
                         prop_ok=lambda p, label: (p, "id and label"))
     assert [i["id"] for i in r.items] == ["e1", "e2"] and r.implied_seen == 1 and r.implied_dropped == 0
+
+
+def test_an_external_identifier_is_never_offered_to_a_statement():
+    """München, 2026-12-02: "was duke of" got DUC ID, INDUCKS character ID…"""
+    import numpy as np
+
+    from tools.measure.wikidata_constraints import Checker
+    entities = {"P1": {"datatype": "external-id"}, "P39": {"datatype": "wikibase-item"},
+                "P2": {"datatype": "url"}, "P97": {"datatype": "wikibase-item"}}
+    pv = pilot.PropertyVectors(None, Checker(entities.get), np.eye(4, dtype=np.float32),
+                               [1000000001, 1000000039, 1000000002, 1000000097])
+    got = pv.rank(np.array([0.9, 0.8, 0.7, 0.6]), named=[1000000001])
+    assert [g["pid"] for g in got] == ["P39", "P97"]
+
+
+def test_a_pick_from_the_core_is_taken_and_the_core_is_shown_once_a_call():
+    """"was duke of Milano" names no property; P39 position held is the core's."""
+    prompts = []
+    answers = iter([
+        pilot.Call(json.dumps({"items": [{"id": "e1", "label": "Lodovico", "type": "person"},
+                                         {"id": "e2", "label": "Milano", "type": "place"}],
+                               "statements": [{"subject": "e1", "relation": "was duke of", "object": "e2"},
+                                              {"subject": "e1", "relation": "had", "object": "e2"}]}), 1.0, 1, 1),
+        pilot.Call('{"e1": "Q1", "e2": "Q490"}', 1.0, 1, 1),
+        pilot.Call('{"s1": "P39", "s2": "P9999"}', 1.0, 1, 1)])
+
+    def ask(messages):
+        prompts.append(messages[-1]["content"])
+        return next(answers)
+
+    class Props:
+        def __call__(self, q):
+            return [{"pid": "P1", "label": "DUC ID", "datatype": "wikibase-item"}]
+
+        def core(self):
+            return [{"pid": "P39", "label": "position held", "datatype": "wikibase-item"}]
+    text = "Lodovico, duca di Milano, aveva Milano."
+    r = pilot.one_chunk(text, ask=ask, search=lambda q, d=None: [{"qid": "Q1"}] if q == "Lodovico" else [{"qid": "Q490"}],
+                        prop_ok=lambda p, label: (None, "unknown"), find_props=Props())
+    by = {st["relation"]: st for st in r.statements}
+    assert by["was duke of"]["property"] == "P39" and by["was duke of"]["property_known_by"] == "from the core"
+    assert by["had"]["property"] is None, "outside its list and the core: none"
+    assert prompts[-1].count("Core properties") == 1 and '"P39"' in prompts[-1]

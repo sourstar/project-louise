@@ -127,9 +127,25 @@ EXTRACT_B = (
     "Only named things the passage mentions, only facts it states, no knowledge from outside it. "
     "Empty lists when there are none." + COMPOUND)
 PICK = (
-    "For each statement, choose the Wikidata property that states its relation, among ITS candidates only, "
-    "from the statement and the passage. Answer with one JSON object mapping each statement id to a property id "
-    'from its list, or "none": {"s1": "P20", "s2": "none"}.')
+    "For each statement, choose the Wikidata property that states its relation, among ITS candidates or the "
+    "core properties only, from the statement and the passage; a property must take the statement's object "
+    '("takes"). Answer with one JSON object mapping each statement id to a property id from those lists, or '
+    '"none": {"s1": "P20", "s2": "none"}.')
+#: datatypes a statement read from a book never takes: an identifier in an
+#: outside database, a file, a link, a shape (München, 2026-12-02: "was duke
+#: of" filled with DUC ID, INDUCKS character ID…; "was minister of" with
+#: regjeringen.no ministry ID…) — left out of B's candidates
+EXCLUDED_DATATYPES = frozenset({"external-id", "commonsMedia", "url", "geo-shape", "tabular-data", "math",
+                                "musical-notation", "wikibase-lexeme", "wikibase-form", "wikibase-sense",
+                                "wikibase-property", "entity-schema"})
+#: THE CORE: the general properties Wikidata models roles and events with,
+#: which a relation phrase never names ("was duke of" -> P39 position held,
+#: "came to the service of" -> P108 employer, "defeated … at Bicocca" -> P607
+#: conflict): offered to every pick beside the ones found (München's sample of
+#: 30 "none" in the Italian book, 2026-12-02: most were never offered)
+CORE_PROPERTIES = ("P31", "P39", "P97", "P108", "P463", "P607", "P1344", "P710", "P793", "P276", "P131", "P17",
+                   "P19", "P20", "P569", "P570", "P26", "P22", "P25", "P40", "P3373", "P50", "P571", "P576",
+                   "P1891", "P361", "P527")
 #: B: the properties a relation phrase is offered, of them named by it at most
 PROP_K = 10
 PROP_BY_NAME = 5
@@ -326,11 +342,13 @@ def _statements_b(text: str, raw: list[dict], items: dict[str, dict], *, ask, fi
     with concurrent.futures.ThreadPoolExecutor(max_workers=SEARCH_THREADS) as pool:
         found = dict(zip(phrases, pool.map(lambda q: find_props(q)[:PROP_K], phrases)))
     r.calls.append({"step": "properties", "s": time.monotonic() - t0, "phrases": len(phrases)})
+    core = list(getattr(find_props, "core", lambda: [])())
+    core_ids = {c["pid"] for c in core}
     shown = {}
     for n, st in enumerate(out, 1):
-        cands = by_datatype(found.get(st["relation"]) or [], st)
+        cands = [c for c in by_datatype(found.get(st["relation"]) or [], st) if c["pid"] not in core_ids]
         st["candidates"] = [c["pid"] for c in cands]
-        if cands:
+        if cands or (core and st["relation"]):
             names = {i: items[i]["surface"] for i in items}
             shown[f"s{n}"] = {"subject": names.get(st["subject"]), "relation": st["relation"],
                               ("object" if "object" in st else "value"): names.get(st.get("object"), st.get("value")),
@@ -339,13 +357,18 @@ def _statements_b(text: str, raw: list[dict], items: dict[str, dict], *, ask, fi
                                               **({"takes": c["datatype"]} if c.get("datatype") else {})}
                                              for c in cands]}
     if shown:
-        chosen = link(text, shown, ask=ask, calls=r.calls, prompt=PICK, step="pick", heading="Statements")
-        labels = {c["pid"]: c.get("label") for cs in found.values() for c in cs}
+        tail = ("Core properties, which any statement may take:\n" + json.dumps(
+            [{"pid": c["pid"], "label": c.get("label"), **({"takes": c["datatype"]} if c.get("datatype") else {})}
+             for c in core], ensure_ascii=False)) if core else ""
+        chosen = link(text, shown, ask=ask, calls=r.calls, prompt=PICK, step="pick", heading="Statements",
+                      tail=tail)
+        labels = {c["pid"]: c.get("label") for cs in [*found.values(), core] for c in cs}
         for n, st in enumerate(out, 1):
             pid = str(chosen.get(f"s{n}") or "")
-            if pid in st["candidates"]:
+            if pid in st["candidates"] or pid in core_ids:
                 st.update(property=pid, property_label=labels.get(pid), property_resolved=pid,
-                          property_known_by="from the list", property_known=True)
+                          property_known_by="from the list" if pid in st["candidates"] else "from the core",
+                          property_known=True)
     return out
 
 
@@ -386,7 +409,8 @@ def verdict_of(st: dict, items: dict[str, dict], check) -> dict:
 
 
 def link(text: str, shown: dict[str, dict], *, ask: Callable[[list[dict]], "Call"],
-         calls: list[dict], prompt: str = LINK, step: str = "link", heading: str = "Items") -> dict:
+         calls: list[dict], prompt: str = LINK, step: str = "link", heading: str = "Items",
+         tail: str = "") -> dict:
     """The link step, LINK_ITEMS items a call; a group the server refuses
     with 400 (a prompt over the model's context) is halved and asked again.
     A single item still refused is not a matter of size: it raises, the run
@@ -399,7 +423,8 @@ def link(text: str, shown: dict[str, dict], *, ask: Callable[[list[dict]], "Call
         part = {iid: shown[iid] for iid in group}
         try:
             got = ask([{"role": "system", "content": prompt},
-                       {"role": "user", "content": f"Passage:\n{text}\n\n{heading}:\n{json.dumps(part, ensure_ascii=False)}"}])
+                       {"role": "user", "content": f"Passage:\n{text}\n\n{heading}:\n{json.dumps(part, ensure_ascii=False)}"
+                                                   + (f"\n\n{tail}" if tail else "")}])
         except ChatRefused as e:
             if e.status != 400 or len(group) == 1:
                 raise
@@ -709,13 +734,21 @@ class PropertyVectors:
     def rank(self, scores, named: list[int] | None = None) -> list[dict]:
         """The properties NAMED by the phrase first (at most PROP_BY_NAME),
         then the dense ranking, each property once at its best row, PROP_K
-        in all (the hybrid of `merge_candidates`, for properties)."""
+        in all (the hybrid of `merge_candidates`, for properties); one whose
+        datatype a statement from a book never takes (EXCLUDED_DATATYPES) is
+        left out."""
         import numpy as np
-        out, seen = [], set()
-        for bid in (named or [])[:PROP_BY_NAME]:
-            if bid not in seen:
-                seen.add(bid)
-                out.append(self._entry(bid, "name"))
+        out, seen, named_n = [], set(), 0
+        for bid in named or []:
+            if named_n >= PROP_BY_NAME:
+                break
+            if bid in seen:
+                continue
+            seen.add(bid)
+            e = self._entry(bid, "name")
+            if e.get("datatype") not in EXCLUDED_DATATYPES:
+                out.append(e)
+                named_n += 1
         for i in np.argsort(-scores, kind="stable"):
             if len(out) >= PROP_K:
                 break
@@ -723,8 +756,17 @@ class PropertyVectors:
             if bid in seen:
                 continue
             seen.add(bid)
-            out.append(self._entry(bid, "dense", scores[i]))
+            e = self._entry(bid, "dense", scores[i])
+            if e.get("datatype") not in EXCLUDED_DATATYPES:
+                out.append(e)
         return out
+
+    def core(self) -> list[dict]:
+        """CORE_PROPERTIES with their labels and datatypes, read once."""
+        if getattr(self, "_core", None) is None:
+            from app.plugins.wikidata.ids import PROPERTY_BASE
+            self._core = [self._entry(PROPERTY_BASE + int(p[1:]), "core") for p in CORE_PROPERTIES]
+        return self._core
 
 
 def _prop_ok() -> Callable[[str, str | None], tuple[str | None, str]]:
@@ -928,6 +970,7 @@ def book_row(out: Path, path: Path) -> dict:
             "dropped": len(dropped), "dropped_by": kinds,
             "unchecked": sum(1 for v in vs if v and v["verdict"] == "unchecked"),
             "none_by_b": sum(1 for st in sts if st.get("property_known_by") == "none"),
+            "core_by_b": sum(1 for st in sts if st.get("property_known_by") == "from the core"),
             "new_items": news[0], "new_item_statements": news[1], "implied": news[2],
             "items": sum(len(ch["items"]) for ch in b["chunks"]),
             "linked": sum(1 for ch in b["chunks"] for i in ch["items"] if i.get("qid")),
@@ -942,7 +985,7 @@ def compare(before: Path, after: Path) -> str:
     rows_b = {r["book"]: r for r in (book_row(before, p) for p in _book_paths(before))}
     lines = [f"# gutenberg-data pilot: {before.name} against {after.name}", "",
              "| book | lang | chunks | linked before | linked after | statements before | kept by A before "
-             "| statements after | kept by A after | dropped by A after (kinds) | unchecked after | none by B "
+             "| statements after | kept by A after | dropped by A after (kinds) | unchecked after | none by B (core picks) "
              "| new items after (their statements) | implied after | s/chunk before | s/chunk after | B s/chunk |",
              "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for path in _book_paths(after):
@@ -954,7 +997,7 @@ def compare(before: Path, after: Path) -> str:
         lines.append(f"| {a['title'] or a['uid']} | {a['lang']} | {a['chunks']} | {b['linked']}/{b['items']} | "
                      f"{a['linked']}/{a['items']} | {b['statements']} | {b['kept']} | "
                      f"{a['statements']} | {a['kept']} | {a['dropped']} ({kinds}) | {a['unchecked']} | "
-                     f"{a['none_by_b']} | {a['new_items']} ({a['new_item_statements']}) | {a['implied']} | "
+                     f"{a['none_by_b']} ({a['core_by_b']}) | {a['new_items']} ({a['new_item_statements']}) | {a['implied']} | "
                      f"{b['s_chunk']:.1f} | {a['s_chunk']:.1f} | {a['b_s_chunk']:.1f} |")
     text = "\n".join(lines) + "\n"
     (after / "compare.md").write_text(text, encoding="utf-8")
