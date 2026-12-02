@@ -1645,7 +1645,8 @@ def test_an_over_committed_card_is_said_not_warned_of_where_the_rule_in_force_pa
     # the operator, 2026-11-25: "A for paging" — in query mode the card holding more than its size is the
     # card as it is meant to be; München's first line after 881caff was at "warn"
     from app import node_mode
-    for mode, level in (("query", "info"), ("embed", "warn")):
+    # embed mode pages too since 2026-12-02 (the models used in the last 30 min); custom: the file's unload
+    for mode, level in (("query", "info"), ("embed", "info"), ("custom", "warn")):
         resident.reset()
         said: list[tuple[str, str]] = []
         resident.set_log(lambda lv, text: said.append((lv, text)))
@@ -1653,5 +1654,5 @@ def test_an_over_committed_card_is_said_not_warned_of_where_the_rule_in_force_pa
         resident._say_overcommitted((48_090 * MIB, 32_656 * MIB, ("vega-bge-m3",)))
         (lv, text), = [x for x in said if "OVER-COMMITTED" in x[1]]
         assert lv == level, mode
-        assert ("the rule in force here" in text) == (mode == "query")
+        assert ("the rule in force here" in text) == (mode != "custom")
     resident.set_log(lambda level, text: None)
