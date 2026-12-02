@@ -649,3 +649,31 @@ The trial datasets and the ssd4 baseline (53.3 + 26.2 + 13 GB, and their copies 
 - Step 5: `/mnt/ssd3/louise-data:/data` and `/mnt/ssd4/apps/louise-rag/data/lance:/data/lance` in web and worker. The governor's `/data/state` was moved by stage 8's own code. There are no refusals, and every collection gives text hits and vector search with the same row counts.
 - Since then the deploy owns the Lance root's bind (`flatten_mounts.lance_root`). Stage 6 checks that the containers' `/data/lance` IS the host's folder (device and inode), never the empty mount point under it.
 - Left on ssd4 besides `data/lance`: `config/`, `secrets/`, `src/` (KB, and the deploy's code). Moving them changes the deploy's `ROOT` and ~25 host paths; that is not done yet.
+
+## 13. The Met corpus on ssd3 (operator, 2026-12-02)
+
+The operator, verbatim: "The Met fetch writing to tank during builds: use
+ssd3, there's plenty of unused space, I bought that disk for this kind of
+jobs". Measured before it (München, met.next's records build): tank was
+seek-bound. A raidz1 of 4 HDDs gave 383–440 read ops/s (~95 IOPS a disk,
+~110 KB an op) and 42–77 MB/s, all 8 parse children in ZFS I/O waits. The
+Met fetch's and the build's writes took 143–151 ops/s of it.
+
+The corpus moves, the PATH does not. The containers keep reading and writing
+`/corpora/met`, backed by an ssd3 dataset instead of tank. The manifest's
+locators are absolute paths and the derived caches are keyed on the resolved
+path (app/derived.py), so both stay valid. The copy keeps every file's mtime
+and size (`zfs send | zfs recv`, or `rsync -a`, never hard links). The unit
+signature discovery compares is the sum of its files' mtimes and sizes
+(app/plugins/met/source.py `discover`), so a copy that moved them would
+make every object look changed and be parsed again.
+
+The order: the fetch stopped at a unit (it resumes), the copy, the check
+(files and bytes equal on both sides, then a discovery dry run reporting
+nothing changed), the bind switched, the fetch resumed. The tank copy is
+removed only on the operator's yes, with its size.
+
+ssd3 is one QLC disk (§8): sustained writes past its cache are slower, which
+the fetch, bound by the network, does not reach. Reads are fast, so the Met
+records builds read their images from ssd3, and the plates kept for the
+containers sit on ssd5 (app/pack/plate_cache.py).
