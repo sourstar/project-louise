@@ -972,6 +972,12 @@ def _spool_in_threads(plugin, by_record: dict, spool, readers: int) -> None:
                 spool.add(figure_hash, plate)
 
 
+def _figures_done(part: dict) -> bool:
+    """A part's container, written by the figures writer, is whole (or none is due)."""
+    f = part.get("figures")
+    return f is None or f.done()
+
+
 def _write_figures(plugin, pack_dir: Path, slice_name: str, shard_n: int,
                    plates: dict, log) -> None:
     """The shard's figures container (09 §9.5), read back from the origin.
@@ -1044,18 +1050,20 @@ def pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_s
                 closed: dict[str, dict[int, tuple[str, str]]] | None = None,
                 held: HeldRecords | None = None
                 ) -> tuple[int, int, int, int, bool]:
-    """Pass 2 (`_pack_slices`), with the part writers made once for every
-    slice and stopped after the last, whatever ends it."""
-    with part_writer_pool() as part_pool:
+    """Pass 2 (`_pack_slices`), with the part writers and the figures
+    writer made once for every slice and stopped after the last, whatever
+    ends it."""
+    with part_writer_pool() as part_pool, \
+            ThreadPoolExecutor(max_workers=1, thread_name_prefix="figures-writer") as figures_pool:
         return _pack_slices(collection, con_src, con_build, pack_dir, records_per_shard=records_per_shard,
                             until=until, log=log, stop=stop, closed=closed, held=held,
-                            part_pool=part_pool)
+                            part_pool=part_pool, figures_pool=figures_pool)
 
 
 def _pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_shard: int,
                  until: str | None = None, log=print, stop=None,
                  closed: dict[str, dict[int, tuple[str, str]]] | None = None,
-                 held: HeldRecords | None = None, part_pool
+                 held: HeldRecords | None = None, part_pool, figures_pool=None
                  ) -> tuple[int, int, int, int, bool]:
     """Pass 2. Returns (shards written, records, chunks, skipped, interrupted).
     `until`: the snapshot cutoff (cutoff.py) — records outside it are
@@ -1169,15 +1177,20 @@ def _pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_
 
         def commit_written(*, every: bool = False) -> None:
             nonlocal written, n_records, n_chunks
-            while writing and (every or writing[0][0].done() or len(writing) > 2 * part_writers()):
+            while writing and (every or (writing[0][0].done() and _figures_done(writing[0][1]))
+                               or len(writing) > 2 * part_writers()):
                 fut, part = writing.popleft()
                 info, root, records_root, chunks_root = fut.result()
                 # 09 §9.5's figures container, `figures/<slice>/<NNNNN>.fig.zst`,
                 # BEFORE the shard is recorded: the two are re-issued together
                 # because a plate arriving rewrites a record line and so moves
                 # the shard's own root, and a shard recorded without its
-                # container would be served naming plates nothing holds.
-                if int(record_line) >= 2 and part["plates"]:
+                # container would be served naming plates nothing holds. Written
+                # by the figures writer since the part closed (`close_shard`),
+                # waited for here
+                if part.get("figures") is not None:
+                    part["figures"].result()
+                elif int(record_line) >= 2 and part["plates"]:
                     _write_figures(plugin, pack_dir, slice_name, part["n"], part["plates"], log)
                 # 09 §9.4's shard entry. Three roots, and each answers a
                 # different question: `root` is what the transport and the
@@ -1244,8 +1257,16 @@ def _pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_
             else:
                 fut = part_pool.submit(_write_part, pack_dir / rel, buf, None if None in lines else lines,
                                        record_line, chunk_blobs)
+            # THE FIGURES WRITER (München, 2026-12-02: met.next's plates were
+            # read on this thread at each part's commit, the parse pool idle
+            # meanwhile — the window refills only while this loop pulls
+            # pages): the container is written beside the next pages' parsing,
+            # and the part is recorded once both its file and its container are
+            # whole, in order, as before
+            figures = (figures_pool.submit(_write_figures, plugin, pack_dir, slice_name, next_n, shard_plates, log)
+                       if figures_pool is not None and int(record_line) >= 2 and shard_plates else None)
             writing.append((fut, {"n": next_n, "rel": rel, "buf": buf, "last_ord": int(last_row["ord"]),
-                                  "layers": layer_counts, "plates": shard_plates}))
+                                  "layers": layer_counts, "plates": shard_plates, "figures": figures}))
             next_n += 1
             buf, layer_counts, chunk_blobs, shard_plates = [], {}, [], {}
             commit_written()
