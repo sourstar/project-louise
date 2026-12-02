@@ -105,7 +105,7 @@ def test_records_vs_origin_refetches_the_same_unit_from_cellar(tmp_path, serial,
         for it in from_tree.notice(scoped, "ITA", celex).items[form]:
             served[it.uri] = (fx / it.name).read_bytes()
 
-    def get(client, url, headers, what, *, charge, ok=(200,)):
+    def get(client, url, headers, what, *, charge, ok=(200,), **kw):
         asked.append(headers.get("Accept", ""))
         charge(len(served[url]))
         return SimpleNamespace(content=served[url], headers={})

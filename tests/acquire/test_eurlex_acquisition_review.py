@@ -38,7 +38,7 @@ def _served(monkeypatch, new: bytes) -> list[str]:
              for it in f}
     asked: list[str] = []
 
-    def get(client, url, headers, what, *, charge, ok=(200,), follow=True):
+    def get(client, url, headers, what, *, charge, ok=(200,), follow=True, **kw):
         asked.append(what)
         body = new if headers.get("Accept") == cellar.RDF_ACCEPT else items[names[url]]
         return httpx.Response(200, content=body, request=httpx.Request("GET", url))
