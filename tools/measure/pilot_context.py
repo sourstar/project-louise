@@ -14,7 +14,8 @@ et al. 2001), applied to a statement's evidence sentence:
      follows what it hedges: "come si dice", "so they say"; both ways, within
      its clause, for a verb in the conditional) until a TERMINATION term
      ("ma", "però", "but", "however"), a clause mark (`BREAKS`: a comma, a
-     semicolon, a colon, a bracket, the sentence's end) or `MAX_SCOPE` words
+     semicolon, a colon, a bracket, the sentence's end — never a line break,
+     which wraps the text) or `MAX_SCOPE` words
      (NegEx's window, widened for long literary clauses);
   3. the statement is hedged where a scope covers one of its ends — its
      subject, its object, or its literal value, as placed in the sentence.
@@ -43,7 +44,7 @@ from pathlib import Path
 #: a scope's words at most (NegEx: five; long clauses here)
 MAX_SCOPE = 8
 #: the marks that end a scope: a clause or a sentence ends there
-BREAKS = re.compile(r"[,;:.!?()\[\]«»\"\n]")
+BREAKS = re.compile(r"[,;:.!?()\[\]«»\"]")     # a line break is no end: the text is wrapped
 #: the flag kept for the old reading, any trigger anywhere in the sentence
 OUT_OF_SCOPE = "hedge_sentence"
 

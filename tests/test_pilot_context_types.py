@@ -514,3 +514,35 @@ def test_a_candidate_whose_record_names_no_kind_is_not_of_another_kind():
     walk_says_no = lambda q, classes, rel: False  # noqa: E731
     got, said = pilot_types.by_type([{"qid": "Qnone"}, {"qid": "Qcity"}], "person", walk_says_no, ents.get)
     assert [c["qid"] for c in got] == ["Qnone"] and said["removed"] == ["Qcity"] and said["unknown"] == 1
+
+
+# ---- the sentence cut (the operator, 2026-12-02: "Sentence cut must be fixed first") ----
+
+def test_a_line_break_ends_no_sentence():
+    """Chunk 13: «Il Bascapè, nella / vita di San Carlo» was cut in two."""
+    text = ("Il Sepulveda asserisce che più di cinquantamila uomini vi perirono[49]. Il Bascapè, nella\n\n"
+            "vita di San Carlo, dice:[50] _Ut amplius quinquaginta millia hominum in urbe interirent_[51].")
+    at = text.index("Bascapè")
+    lo, hi = pilot._sentence(text, at)
+    assert text[lo:hi] == ("Il Bascapè, nella\n\nvita di San Carlo, dice:[50] _Ut amplius quinquaginta millia "
+                           "hominum in urbe interirent_[51].")
+    assert pilot._sentence(text, text.index("San Carlo")) == [lo, hi]
+
+
+def test_a_sentence_ends_at_a_stop_a_question_or_an_exclamation_before_a_capital():
+    text = "Lodovico tornò. Poi entrò in Milano? Sì! Ma; e poi tacque. Fine"
+    said = [text[a:b] for a, b in pilot.sentence_bounds(text)]
+    assert said == ["Lodovico tornò.", "Poi entrò in Milano?", "Sì!", "Ma; e poi tacque.", "Fine"]
+    assert pilot._sentence(text, text.index(" Poi")) == list(pilot.sentence_bounds(text)[1]), \
+        "the space between two: the next one's"
+
+
+def test_an_abbreviation_ends_no_sentence():
+    text = "Lo dice l'art. 5 della legge. Il duca partì."
+    assert [text[a:b] for a, b in pilot.sentence_bounds(text)] == ["Lo dice l'art. 5 della legge.", "Il duca partì."]
+
+
+def test_a_hedge_scope_runs_across_a_wrapped_line():
+    from tools.measure import pilot_context as ctx
+    s = "il duca non\nprese Milano"
+    assert ctx.hedged(s, _span(s, "Milano"), "it") == ["negation: non"]
