@@ -8,7 +8,6 @@ each of those its new chunks do not reach — bounded by the declared
 languages, never a read of the index."""
 from __future__ import annotations
 
-from tests.conftest import *  # noqa: F401,F403 — the suite's fixtures
 from tests.test_fts_batching import _discovered
 
 from app import fts

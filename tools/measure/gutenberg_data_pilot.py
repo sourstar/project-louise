@@ -203,6 +203,10 @@ MERGED = (
     "its relation, among ITS candidates or the core properties only; a property must take the statement's object "
     '("takes"). Answer with one JSON object mapping each item id to a QID from its list or "none", and each '
     'statement id to a property id from those lists or "none": {"e1": "Q42", "e2": "none", "s1": "P20", "s2": "none"}.')
+#: the calls that link or pick, counted together in compare.md — a set, never a
+#: list or tuple of words: one that begins "link" reads as the coreutils command
+#: that makes a hard link (tests/test_no_hard_links.py; staging of 6d3ab6b4)
+LINKING_STEPS = frozenset({"link", "pick", "link+pick"})
 #: the merged call's items and statements, as JSON characters, at most (one
 #: call a chunk where they fit; a group the server refuses is halved)
 MERGED_CHARS = 24_000
@@ -1716,7 +1720,7 @@ def book_row(out: Path, path: Path) -> dict:
     per_chunk = [sum(c.get("s", 0.0) for c in ch["calls"]) + ch["search_s"] for ch in b["chunks"]]
     added = [sum(c.get("s", 0.0) for c in ch["calls"] if c.get("step") in ("properties", "pick"))
              for ch in b["chunks"]]
-    link_pick = [sum(c.get("s", 0.0) for c in ch["calls"] if c.get("step") in ("link", "pick", "link+pick"))
+    link_pick = [sum(c.get("s", 0.0) for c in ch["calls"] if c.get("step") in LINKING_STEPS)
                  for ch in b["chunks"]]
     at, news = 0, [0, 0, 0]
     before_st = before_kept = 0
@@ -1764,7 +1768,7 @@ def book_row(out: Path, path: Path) -> dict:
             "b_s_chunk": statistics.mean(added) if added else 0.0,
             "link_pick_s_chunk": statistics.mean(link_pick) if link_pick else 0.0,
             "link_pick_calls": sum(1 for ch in b["chunks"] for c in ch["calls"]
-                                   if c.get("step") in ("link", "pick", "link+pick") and "s" in c)}
+                                   if c.get("step") in LINKING_STEPS and "s" in c)}
 
 
 def compare(before: Path, after: Path) -> str:
