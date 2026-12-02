@@ -116,6 +116,14 @@ WHEN = (
     "only a date the passage itself gives for that fact (\"in questo stesso anno 1523\" -> 1523), never one "
     "from outside it.")
 QUALIFIER_OF = {"point": "P585", "start": "P580", "end": "P582"}
+#: LEAKED IDS (the operator, 2026-12-02, "I agree"): a statement that uses an
+#: item id the passage's items never define gets ONE retry for all of them
+RESOLVE = (
+    "Some statements use item ids that the passage's items do not define. For each such id, name the item "
+    "from the passage — its name exactly as written there — or say it cannot be named from the passage. "
+    'Answer with one JSON object: {"e36": {"label": "<name as written>", "type": "person|place|organization|'
+    'work|event|concept|other", "description": "<a few words>"}, "e8": "unnamed"}.')
+_ID = re.compile(r"\be\d+\b")
 #: LISTS AND AGREEMENTS (the operator, 2026-12-02, "Add it to the next run":
 #: the Treaty of Aachen passage kept Piacenza and lost Parma, Guastalla and
 #: the treaty itself): each member of a list an item with the statement, a
@@ -220,6 +228,9 @@ class ChunkResult:
     #: placed whole points at them) — München, 2026-12-02: none kept, cause unread
     implied_seen: int = 0
     implied_dropped: int = 0
+    #: item ids statements used and the passage's items never defined: how
+    #: many, named on the retry, and left open (an unknown value)
+    leaked: dict = field(default_factory=lambda: {"ids": 0, "named": 0, "open": 0})
     calls: list[dict] = field(default_factory=list)
     search_s: float = 0.0
     error: str | None = None
@@ -282,6 +293,7 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
             continue
         items[str(it["id"])] = {"id": str(it["id"]), "surface": text[at[0]:at[1]], "start": at[0], "end": at[1],
                                 "type": it.get("type"), "description": it.get("description"), "qid": None}
+    unnamed = _resolve_leaks(text, got, items, ask=ask, r=r)
     _keep_implied_as_objects(items, got.get("statements") or [], r)
     t0 = time.monotonic()
     cands: dict[str, list[dict]] = {}
@@ -332,6 +344,10 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
     raw = [st for st in got.get("statements") or []
            if isinstance(st, dict) and str(st.get("subject")) in items
            and not items[str(st.get("subject"))].get("implied")]
+    for st in raw:
+        if str(st.get("object")) in unnamed:
+            st["_open"] = str(st["object"])
+            st["object"] = st["value"] = None
     if find_props is not None:
         r.statements = _statements_b(text, raw, items, ask=ask, find_props=find_props, r=r)
     else:
@@ -348,6 +364,13 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
         q = {QUALIFIER_OF[k]: v for k, v in _when(src).items()}
         if q:
             st["qualifiers"] = q
+        if src.get("_open"):
+            # KEPT OPEN: Wikidata's "unknown value" (a somevalue snak), with
+            # the sentence that states it — a later pass may fill it
+            st.pop("value", None)
+            st.update(object=None, somevalue=True,
+                      open={"referent": src["_open"], "why": "referent not named in the passage",
+                            "evidence": _sentence(text, items[st["subject"]].get("start") or 0)})
     if check is not None:
         for st in r.statements:
             if st.get("new_relationship"):
@@ -356,6 +379,68 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
             _check_qualifiers(st)
             st["constraints"] = verdict_of(st, items, check)
     return r
+
+
+def _resolve_leaks(text: str, got: dict, items: dict[str, dict], *, ask, r: ChunkResult) -> set[str]:
+    """LEAKED IDS: the ids the statements use — subject, object, or inside
+    the relation's own words ("succeeded e1 in command") — that the
+    extraction's items never define. One retry names them from the passage;
+    a name placed in the passage is an item, linked as any other. What
+    stays unnamed is returned: its statements are kept OPEN."""
+    defined = {str(it.get("id")) for it in got.get("items") or [] if isinstance(it, dict) and it.get("id")}
+    leaked: list[str] = []
+    using: list[dict] = []
+    for st in got.get("statements") or []:
+        if not isinstance(st, dict):
+            continue
+        rel = str(st.get("relation") or st.get("property_label") or "")
+        in_rel = _ID.findall(rel)
+        if in_rel:
+            if st.get("object") is None and st.get("value") is None:
+                st["object"] = in_rel[0]
+            key = "relation" if st.get("relation") is not None else "property_label"
+            st[key] = " ".join(_ID.sub(" ", rel).split())
+        refs = [str(x) for x in (st.get("subject"), st.get("object"), *in_rel) if x is not None]
+        new = [x for x in refs if _ID.fullmatch(x) and x not in defined]
+        if new:
+            using.append(st)
+        for x in new:
+            if x not in leaked:
+                leaked.append(x)
+    r.leaked = {"ids": len(leaked), "named": 0, "open": 0}
+    if not leaked:
+        return set()
+    got2 = ask([{"role": "system", "content": RESOLVE},
+                {"role": "user", "content": f"Passage:\n{text}\n\nItems defined:\n"
+                                            + json.dumps({i: it["surface"] for i, it in items.items()}, ensure_ascii=False)
+                                            + f"\n\nIds not defined:\n{json.dumps(leaked)}\n\nStatements using them:\n"
+                                            + json.dumps(using, ensure_ascii=False)}])
+    r.calls.append({"step": "resolve", "s": got2.seconds, "prompt": got2.prompt_tokens,
+                    "generated": got2.completion_tokens})
+    answer = parse_json(got2.text)
+    unnamed: set[str] = set()
+    for iid in leaked:
+        a = answer.get(iid)
+        label = a.get("label") if isinstance(a, dict) else None
+        at = place(label, text) if isinstance(label, str) and label.strip() else None
+        if at is None:
+            unnamed.add(iid)
+            r.leaked["open"] += 1
+            continue
+        items[iid] = {"id": iid, "surface": text[at[0]:at[1]], "start": at[0], "end": at[1],
+                      "type": a.get("type"), "description": a.get("description"), "qid": None,
+                      "named_on_retry": True}
+        r.leaked["named"] += 1
+    return unnamed
+
+
+def _sentence(text: str, at: int) -> list[int]:
+    """The offsets of the sentence of `text` around `at`."""
+    starts = [m.end() for m in re.finditer(r"[.;!?\n]\s*", text[:at])]
+    lo = starts[-1] if starts else 0
+    m = re.search(r"[.;!?\n]", text[at:])
+    hi = at + m.end() if m else len(text)
+    return [lo, hi]
 
 
 def _when(st: dict) -> dict[str, str]:
@@ -405,7 +490,8 @@ def _statements_b(text: str, raw: list[dict], items: dict[str, dict], *, ask, fi
         out.append({"subject": str(st["subject"]), "relation": str(st.get("relation") or "").strip(),
                     "property": None, "property_label": None, "property_resolved": None,
                     "property_known_by": "none", "property_known": False, "candidates": [],
-                    **({"object": obj} if obj in items else {"value": st.get("value") if obj is None else obj})})
+                    **({"object": None, "somevalue": True} if st.get("_open") else
+                       {"object": obj} if obj in items else {"value": st.get("value") if obj is None else obj})})
     t0 = time.monotonic()
     phrases = sorted({st["relation"] for st in out if st["relation"]})
     with concurrent.futures.ThreadPoolExecutor(max_workers=SEARCH_THREADS) as pool:
@@ -420,7 +506,9 @@ def _statements_b(text: str, raw: list[dict], items: dict[str, dict], *, ask, fi
         if cands or (core and st["relation"]):
             names = {i: items[i]["surface"] for i in items}
             shown[f"s{n}"] = {"subject": names.get(st["subject"]), "relation": st["relation"],
-                              ("object" if "object" in st else "value"): names.get(st.get("object"), st.get("value")),
+                              ("object" if "object" in st else "value"): (
+                                  "an unknown value (not named in the passage)" if st.get("somevalue")
+                                  else names.get(st.get("object"), st.get("value"))),
                               "candidates": [{"pid": c["pid"], "label": c.get("label"),
                                               "description": c.get("description"),
                                               **({"takes": c["datatype"]} if c.get("datatype") else {})}
@@ -484,7 +572,7 @@ def verdict_of(st: dict, items: dict[str, dict], check) -> dict:
     obj = st.get("object")
     v = check(st.get("property_resolved"), subject=(items.get(st["subject"]) or {}).get("qid"),
               obj=(items.get(obj) or {}).get("qid") if obj is not None else None,
-              has_object=obj is not None, value=st.get("value"))
+              has_object=obj is not None or bool(st.get("somevalue")), value=st.get("value"))
     return {"verdict": v.word, "why": v.why}
 
 
@@ -945,6 +1033,7 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
             chunks.append({"chunk_id": cid, "text_hash": chunk_text_hash(text).hex(), "chars": len(text),
                            "items": r.items, "statements": r.statements, "dropped_items": r.dropped_items,
                            "implied_seen": r.implied_seen, "implied_dropped": r.implied_dropped,
+                           "leaked": r.leaked,
                            "calls": r.calls, "search_s": round(r.search_s, 3), "error": r.error})
         book = {"uid": record["uid"], "title": record.get("title"), "lang": lang, "model": model,
                 "seconds": round(time.monotonic() - t0, 1), "chunks_total": len(cut), "cap": cap,
@@ -1056,6 +1145,7 @@ def book_row(out: Path, path: Path) -> dict:
             "unchecked": sum(1 for v in vs if v and v["verdict"] == "unchecked"),
             "none_by_b": sum(1 for st in sts if st.get("property_known_by") == "none"),
             "core_by_b": sum(1 for st in sts if st.get("property_known_by") == "from the core"),
+            "leaked": [sum((ch.get("leaked") or {}).get(k, 0) for ch in b["chunks"]) for k in ("ids", "named", "open")],
             "relationships": sum(1 for st in sts if st.get("new_relationship")),
             "relationship_phrases": len({st["relation"].casefold() for st in sts if st.get("new_relationship")}),
             "dated": sum(1 for st in sts if st.get("qualifiers")),
@@ -1076,9 +1166,10 @@ def compare(before: Path, after: Path) -> str:
              "| book | lang | chunks | linked before | linked after | statements before | kept by A before "
              "| statements after | kept by A after | dropped by A after (kinds) | unchecked after | none by B (core picks) "
              "| new items after (their statements) | implied after | new relationships after (phrases) "
+             "| ids leaked after (named / open) "
              "| dated after (dates dropped) | s/chunk before "
              "| s/chunk after | B s/chunk |",
-             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for path in _book_paths(after):
         a = book_row(after, path)
         b = rows_b.get(a["book"])
@@ -1089,7 +1180,8 @@ def compare(before: Path, after: Path) -> str:
                      f"{a['linked']}/{a['items']} | {b['statements']} | {b['kept']} | "
                      f"{a['statements']} | {a['kept']} | {a['dropped']} ({kinds}) | {a['unchecked']} | "
                      f"{a['none_by_b']} ({a['core_by_b']}) | {a['new_items']} ({a['new_item_statements']}) | {a['implied']} | "
-                     f"{a['relationships']} ({a['relationship_phrases']}) | {a['dated']} ({a['dates_dropped']}) | "
+                     f"{a['relationships']} ({a['relationship_phrases']}) | "
+                     f"{a['leaked'][0]} ({a['leaked'][1]} / {a['leaked'][2]}) | {a['dated']} ({a['dates_dropped']}) | "
                      f"{b['s_chunk']:.1f} | {a['s_chunk']:.1f} | {a['b_s_chunk']:.1f} |")
     text = "\n".join(lines) + "\n"
     (after / "compare.md").write_text(text, encoding="utf-8")
