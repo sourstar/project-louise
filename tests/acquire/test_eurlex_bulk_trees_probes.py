@@ -242,12 +242,15 @@ def test_Y1_a_window_whose_relisting_failed_keeps_its_units_backoff(tmp_path, mo
     f = _unit()
     units._prepare_bulk(base, corpus, ["it"], [f], "eu", URL)
     assert _n(corpus, CELEX) == 4, "a failed re-listing ends no wait"
-    for k in (1, 2, 3):
-        with pytest.raises(cellar.WindowNotListed):
-            units.fetch(SimpleNamespace(url=URL), f, corpus / f.rel_path)
-        assert _n(corpus, CELEX, "waiting") == k, "the window's own wait grows, pass after pass"
-    assert _n(corpus, CELEX) == 4, "the episode keeps its count"
-    assert eurlex_dump.incomplete_due(corpus, ("it",), now=time.time() + 61) == [], "not back after 60 s"
+    # 2026-12-02, "A": its window failed this pass, so the unit takes Cellar's
+    # tree at once (never the bulk's on a stale count), and does not wait
+    asked = []
+    monkeypatch.setattr(cellar, "fetch_unit_from_tree",
+                        lambda *a, **k: asked.append(k.get("bulk")) or cellar.Fetched(files={}, moved=0,
+                                                                                     tree_from="cellar"))
+    units.fetch(SimpleNamespace(url=URL), f, corpus / f.rel_path)
+    assert asked == [None], "Cellar's tree, no bulk"
+    assert _n(corpus, CELEX, "waiting") == 0, "no wait marked"
 
 
 def test_Y2_a_cellar_episode_keeps_its_backoff_when_another_window_is_listed(tmp_path, monkeypatch):
@@ -283,8 +286,8 @@ def test_Y3_a_window_older_than_a_day_when_the_unit_is_reached_no_longer_vouches
     def down(*a, **k):
         raise cellar.TransportError("cellar: the count of 1972 (it): ReadTimeout timed out")
     monkeypatch.setattr(cellar, "sparql", down)
-    with pytest.raises(cellar.WindowNotListed):
-        units._bulk_of(corpus, {"celex": CELEX, "lang": "it"}, f, corpus / f.rel_path)
+    assert units._bulk_of(corpus, {"celex": CELEX, "lang": "it"}, f, corpus / f.rel_path) == (None, None), \
+        "its re-ask failed this pass: Cellar's tree (2026-12-02, A), not the bulk's on a stale count"
 
 
 def test_an_aged_window_is_asked_again_inline_once_and_its_units_take_the_bulk(tmp_path, monkeypatch):
