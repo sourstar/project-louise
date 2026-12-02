@@ -295,7 +295,9 @@ def test_bug_4_relative_years_centuries_and_the_same_year():
     assert pilot_clock.walk("sette anni prima", None) == [], "no clock yet: a relative phrase moves nothing"
 
 
-def test_bug_4_a_chunk_with_no_year_after_a_1661_chunk_takes_the_clock():
+def test_bug_4_a_chunk_with_no_year_after_a_1661_chunk_is_ordered_by_the_clock_never_cut():
+    """A + B (the operator, 2026-12-02): the clock's date orders the candidates
+    and removes none."""
     from tools.measure import periods, pilot_clock
     ents = {"QF": {"claims": {"P571": [_t(481)]}}, "QK": {"claims": {"P571": [_t(987)], "P576": [_t(1791)]}},
             "QR": {"claims": {"P571": [_t(1958)]}}}
@@ -315,8 +317,9 @@ def test_bug_4_a_chunk_with_no_year_after_a_1661_chunk_takes_the_clock():
                         book=periods.Period(1500, 1999, "the book's catalogue"), narrative=narrative)
     it = r.items[0]
     assert it["period"]["source"] == "the narrative clock from chunk 0" and it["period"]["years"] == "1661"
-    assert it["period"]["removed"] == [{"qid": "QR", "dates": "1958–"}] and r.period_removed == 1
-    assert shown[-1].index('"QK"') < shown[-1].index('"QF"'), "the Kingdom (987) before France (481)"
+    assert it["period"]["removes"] is False and "removed" not in it["period"] and r.period_removed == 0
+    assert shown[-1].index('"QK"') < shown[-1].index('"QF"') < shown[-1].index('"QR"'), \
+        "the Kingdom (987) before France (481); the Republic (1958), outside 1661, offered last"
     assert it["qid"] == "QK" and r.passage_period is None
 
 
@@ -473,7 +476,8 @@ def test_one_chunk_links_by_the_rule_and_records_what_the_model_said():
     from tools.measure import periods
     ents = _lookup_ents()
     text = "Nel 1525 Sforza tornò."
-    answers = iter([pilot.Call(json.dumps({"items": [{"id": "e1", "label": "Sforza", "type": "person"}],
+    answers = iter([pilot.Call(json.dumps({"items": [{"id": "e1", "label": "Sforza", "type": "person",
+                                                      "when": "Nel 1525"}],
                                            "statements": []}), 1.0, 1, 1),
                     pilot.Call('{"e1": "none"}', 1.0, 1, 1)])
     r = pilot.one_chunk(text, ask=lambda m: next(answers), search=lambda q, d=None: [_named("Q1"), _named("Q2")],
@@ -565,3 +569,57 @@ def test_the_same_year_phrase_giving_its_year_moves_nothing():
     pts = pilot_clock.walk("sette anni prima; indi, in questo stesso anno 1523, col carattere di luogotenente",
                            periods.Period(1523, 1523, "the narrative clock from chunk 12"))
     assert [(p.lo, p.how.split(":")[0]) for p in pts] == [(1516, "relative"), (1523, "absolute")]
+
+
+# ---- A + B: only a date the text ties to the item removes (the operator, 2026-12-02) ----
+
+def _ab_chunk(text, item, cands, ents):
+    from tools.measure import periods
+    answers = iter([pilot.Call(json.dumps({"items": [item], "statements": []}), 1.0, 1, 1),
+                    pilot.Call('{"e1": "none"}', 1.0, 1, 1)])
+    shown = []
+
+    def ask(m):
+        shown.append(m[-1]["content"])
+        return next(answers)
+    r = pilot.one_chunk(text, ask=ask, search=lambda q, d=None: [{"qid": q_} for q_ in cands],
+                        prop_ok=lambda p, label: (p, "id and label"), entity=ents.get,
+                        book=periods.Period(1500, 1899, "the book's catalogue"))
+    return r, shown
+
+
+def test_a_year_near_a_name_orders_its_candidates_and_removes_none():
+    """Chunk 106: «… un teatro in corte, che durò fino al 1708 …» removed Charles V,
+    named in «Francesco Legnano, milanese, fu stipendiato da Carlo V e da Filippo II»."""
+    ents = _lookup_ents()
+    text = ("Il contestabile fece fabbricare un teatro in corte, che durò fino al 1708, nel quale anno rimase "
+            "distrutto da un incendio. Francesco Legnano, milanese, fu stipendiato da Carlo V e da Filippo II.")
+    r, shown = _ab_chunk(text, {"id": "e1", "label": "Carlo V", "type": "person"}, ["Q2"], ents)
+    per = r.items[0]["period"]
+    assert per["years"] == "1708" and per["removes"] is False and r.period_removed == 0
+    assert '"Q2"' in shown[-1], "Charles V (here 1495–1535) still offered"
+
+
+def test_the_items_own_year_removes():
+    """«nel 1524 il duca Francesco II entrò»: the passage places Francesco in 1524."""
+    ents = _lookup_ents()
+    text = "Nel 1524 il duca Francesco Sforza entrò in Milano."
+    r, shown = _ab_chunk(text, {"id": "e1", "label": "Francesco Sforza", "type": "person", "when": "Nel 1524"},
+                         ["Q1", "Q2"], ents)
+    per = r.items[0]["period"]
+    assert per["source"] == "the item's year in the passage" and per["removes"] is True
+    assert per["removed"] == [{"qid": "Q1", "dates": "1401–1466"}] and '"Q1"' not in shown[-1]
+    assert r.item_when == {"given": 1, "kept": 1, "not_in_passage": 0, "no_year": 0}
+
+
+def test_an_items_year_not_in_the_passage_or_only_relative_removes_nothing():
+    """Chunk 133: «Due anni dopo morì … Francesco de Oronco»: a relative phrase states no year."""
+    ents = _lookup_ents()
+    text = "Due anni dopo morì il governatore Ponze di Leon, e morì pure Francesco Sforza."
+    r, _ = _ab_chunk(text, {"id": "e1", "label": "Francesco Sforza", "type": "person", "when": "Due anni dopo"},
+                     ["Q1", "Q2"], ents)
+    assert r.items[0]["period"]["removes"] is False and r.item_when["no_year"] == 1
+    r, _ = _ab_chunk(text, {"id": "e1", "label": "Francesco Sforza", "type": "person", "when": "nel 1668"},
+                     ["Q1", "Q2"], ents)
+    assert r.items[0]["period"]["removes"] is False and r.item_when["not_in_passage"] == 1, \
+        "words the passage does not hold are never a date"
