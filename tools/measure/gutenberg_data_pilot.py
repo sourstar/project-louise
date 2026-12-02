@@ -182,6 +182,10 @@ class ChunkResult:
     items: list[dict] = field(default_factory=list)
     statements: list[dict] = field(default_factory=list)
     dropped_items: int = 0
+    #: implied items the model gave, and of them dropped by the guard (no
+    #: placed whole points at them) — München, 2026-12-02: none kept, cause unread
+    implied_seen: int = 0
+    implied_dropped: int = 0
     calls: list[dict] = field(default_factory=list)
     search_s: float = 0.0
     error: str | None = None
@@ -227,7 +231,9 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
         if not isinstance(it, dict) or not it.get("id") or not isinstance(it.get("label"), str):
             continue
         at = place(it["label"], text)
-        if at is None and it.get("implied") is True:
+        implied = it.get("implied") in (True, 1) or str(it.get("implied")).strip().lower() in ("true", "yes")
+        r.implied_seen += bool(implied)
+        if at is None and implied:
             # the kind of a compound named in the passage (COMPOUND): unplaced,
             # kept only if a placed item's statement points at it (below)
             items[str(it["id"])] = {"id": str(it["id"]), "surface": it["label"].strip(), "start": None, "end": None,
@@ -301,6 +307,7 @@ def _keep_implied_as_objects(items: dict[str, dict], statements: list, r: ChunkR
     for iid in [i for i, it in items.items() if it.get("implied") and i not in used]:
         del items[iid]
         r.dropped_items += 1
+        r.implied_dropped += 1
 
 
 def _statements_b(text: str, raw: list[dict], items: dict[str, dict], *, ask, find_props, r: ChunkResult) -> list[dict]:
@@ -812,6 +819,7 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
                           check=checker.check)
             chunks.append({"chunk_id": cid, "text_hash": chunk_text_hash(text).hex(), "chars": len(text),
                            "items": r.items, "statements": r.statements, "dropped_items": r.dropped_items,
+                           "implied_seen": r.implied_seen, "implied_dropped": r.implied_dropped,
                            "calls": r.calls, "search_s": round(r.search_s, 3), "error": r.error})
         book = {"uid": record["uid"], "title": record.get("title"), "lang": lang, "model": model,
                 "seconds": round(time.monotonic() - t0, 1), "chunks_total": len(cut), "cap": cap,

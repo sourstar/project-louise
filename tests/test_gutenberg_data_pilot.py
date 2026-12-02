@@ -313,7 +313,7 @@ def test_a_compound_name_is_broken_into_parts_and_its_kind_may_be_implied():
     assert items["e4"]["implied"] and items["e4"]["start"] is None and items["e4"]["qid"] == "Q44613"
     assert "e5" not in items, "an implied item no named whole points at is dropped"
     assert "e6" not in items, "a name not in the passage, not implied, is dropped as before"
-    assert r.dropped_items == 2
+    assert r.dropped_items == 2 and r.implied_seen == 2 and r.implied_dropped == 1
     assert [s["property"] for s in r.statements] == ["P31", "P611", "P276"], "nothing ABOUT the implied kind"
     assert items["e1"]["qid"] is None, "the whole stays unlinked: Wikidata lacks it"
 
@@ -385,3 +385,16 @@ def test_the_report_reads_bs_call_entries_and_a_refused_one(tmp_path):
     text = pilot.report(out)
     row = [line for line in text.splitlines() if line.startswith("| it |")][0]
     assert row.rstrip(" |").endswith("10"), "50 tokens in 5 s of model calls"
+
+
+def test_an_implied_flag_written_as_a_string_counts():
+    """A model may write "implied": "true"; it was dropped as a name not placed."""
+    text = "I Cappuccini di porta Vercellina."
+    answers = iter([pilot.Call(json.dumps({"items": [
+        {"id": "e1", "label": "Cappuccini di porta Vercellina", "type": "place"},
+        {"id": "e2", "label": "monastery", "type": "concept", "implied": "true"}],
+        "statements": [{"subject": "e1", "property": "P31", "property_label": "instance of", "object": "e2"}]}),
+        1.0, 1, 1), pilot.Call("{}", 1.0, 1, 1)])
+    r = pilot.one_chunk(text, ask=lambda m: next(answers), search=lambda q, d=None: [],
+                        prop_ok=lambda p, label: (p, "id and label"))
+    assert [i["id"] for i in r.items] == ["e1", "e2"] and r.implied_seen == 1 and r.implied_dropped == 0
