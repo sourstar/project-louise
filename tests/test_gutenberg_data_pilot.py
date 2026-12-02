@@ -989,3 +989,38 @@ def test_a_merged_call_the_server_refuses_is_halved():
     assert steps[0]["refused"] == 5 and [c.get("items") for c in steps[1:]] == [2, 1]
     assert [(s["property"], s["object"]) for s in r.statements] == [("P39", "e2"), ("P20", "e3")]
     assert "Statements" not in prompts[2][1]["content"] and "Core properties" in prompts[3][1]["content"]
+
+
+# ---- disputed claims (the operator, 2026-12-02, "Italian only") ---------------
+
+def test_a_claim_the_passage_disputes_is_the_claim_with_who_disputes_it_and_its_nature():
+    """Chunk 27: «l'insussistenza degli altri due fatti riferibili alle arti
+    lombarde risulta per prove emerse posteriormente all'epoca in cui il Verri
+    scriveva» — Verri's claim, disputed by the later proofs."""
+    from tools.measure import wikidata_constraints as wc
+    text = ("L'insussistenza degli altri due fatti riferibili alle arti lombarde risulta per prove emerse "
+            "posteriormente all'epoca in cui il Verri scriveva.")
+    prompts = []
+    answers = iter([
+        pilot.Call(json.dumps({"items": [{"id": "e1", "label": "Verri", "type": "person"},
+                                         {"id": "e2", "label": "arti lombarde", "type": "concept"},
+                                         {"id": "e3", "label": "prove emerse posteriormente", "type": "concept"}],
+                               "statements": [{"subject": "e1", "relation": "reported facts about", "object": "e2",
+                                               "disputed": {"by": "e3", "nature": "False"}}]}), 1.0, 1, 1),
+        pilot.Call('{"e1": "Q1", "k_nature_false_statement": "Q9"}', 1.0, 1, 1),
+        pilot.Call('{"s1": "none"}', 1.0, 1, 1)])
+
+    def ask(messages):
+        prompts.append(messages)
+        return next(answers)
+    found = {"Verri": [{"qid": "Q1"}], "false statement": [{"qid": "Q9"}]}
+    r = pilot.one_chunk(text, ask=ask, search=lambda q, d=None: found.get(q, []),
+                        prop_ok=lambda p, label: (None, "unknown"), find_props=_Props(),
+                        check=lambda pid, **kw: wc.Verdict(None, ["the property is not known"]))
+    assert "disputed" in prompts[0][0]["content"]
+    st = r.statements[0]
+    assert st["disputed"] and st["qualifier_items"] == {"P1310": "e3", "P5102": "k_nature_false_statement"}
+    assert st["relation"] == "reported facts about" and st["new_relationship"], "the claim itself, kept"
+    items = {i["id"]: i for i in r.items}
+    assert items["k_nature_false_statement"]["qid"] == "Q9", "the nature's class kept: a qualifier uses it"
+    assert r.leaked["ids"] == 0
