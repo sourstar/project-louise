@@ -546,3 +546,22 @@ def test_a_hedge_scope_runs_across_a_wrapped_line():
     from tools.measure import pilot_context as ctx
     s = "il duca non\nprese Milano"
     assert ctx.hedged(s, _span(s, "Milano"), "it") == ["negation: non"]
+
+
+# ---- the clock's two defects of the 9ce2bb44 rerun ---------------------------------
+
+def test_a_name_before_any_date_never_takes_a_later_one():
+    """Chunk 0: the title page's «PIETRO VERRI» was judged by a 1044 further down."""
+    from tools.measure import pilot_clock
+    text = "PIETRO VERRI\n\nSTORIA DI MILANO. Nel 1044 i cittadini si sollevarono."
+    pts = pilot_clock.walk(text, None)
+    lo, hi = pilot._sentence(text, 0)
+    assert pilot_clock.at(pts, lo, hi, 0, None) is None, "the book's catalogue, not 1044"
+
+
+def test_the_same_year_phrase_giving_its_year_moves_nothing():
+    """Chunk 13: «sette anni prima; indi, in questo stesso anno 1523» read 1516, then 1523."""
+    from tools.measure import periods, pilot_clock
+    pts = pilot_clock.walk("sette anni prima; indi, in questo stesso anno 1523, col carattere di luogotenente",
+                           periods.Period(1523, 1523, "the narrative clock from chunk 12"))
+    assert [(p.lo, p.how.split(":")[0]) for p in pts] == [(1516, "relative"), (1523, "absolute")]
