@@ -335,6 +335,9 @@ class MetSource:
     #: `_spool_in_threads`): each image is a file of its own, on a pool of
     #: disks that serves several streams
     PLATE_READERS = 8
+    #: the parse keeps each image it read for the container (app/pack/plate_cache.py):
+    #: read once from the corpus's disks, not twice
+    PLATE_CACHE = True
 
     def renditions(self, record: dict) -> set[int]:
         """The `seq` of each figure of a record line that is a SMALLER SIZE

@@ -133,3 +133,75 @@ def test_a_build_line_says_when(capsys):
     rec._say("[pack build] all: shard 1 written")
     out = capsys.readouterr().out
     assert re.fullmatch(r"\d\d:\d\d:\d\dZ \[pack build\] all: shard 1 written\n", out), out
+
+
+# ---- the plates read once (app/pack/plate_cache.py) -------------------------
+
+@pytest.fixture(autouse=True)
+def _room(monkeypatch):
+    """Any free space will do here: the floor (FREE of the drive) is the
+    node's, and a test machine's disk may sit below it."""
+    from app.pack import plate_cache
+    monkeypatch.setattr(plate_cache, "FREE", 0.0)
+
+
+def test_a_plate_is_not_kept_without_room(tmp_path, monkeypatch):
+    from app.pack import plate_cache
+    monkeypatch.setattr(plate_cache, "FREE", 1.0)
+    assert plate_cache.put(tmp_path / "kept", "ab" * 32, b"x") is False
+
+def test_a_kept_plate_is_given_back_only_whole(tmp_path):
+    from app.pack import plate_cache
+    d = tmp_path / "kept"
+    data = b"plate" * 100
+    h = hashlib.sha256(data).hexdigest()
+    assert plate_cache.get(d, h) is None
+    assert plate_cache.put(d, h, data) and plate_cache.get(d, h) == data
+    assert plate_cache.get(d, "sha256:" + h) == data, "a prefixed name is the same plate"
+    (d / h[:2] / h).write_bytes(b"damaged")
+    assert plate_cache.get(d, h) is None, "bytes that are not the plate are never given"
+    plate_cache.drop(d, [h])
+    assert not (d / h[:2] / h).exists()
+    plate_cache.put(d, h, data)
+    plate_cache.clear(d)
+    assert not d.exists()
+    assert plate_cache.get(None, h) is None and plate_cache.keep_record(None, {}, {h: "x"}, None) == 0
+
+
+def test_the_parse_keeps_a_records_plates_one_read_each(tmp_path):
+    from app.pack import plate_cache
+    data, plates = _plates(n_records=1, per=3)
+    plugin = _Plates(data)
+    plugin.PLATE_CACHE = True
+    (row, _href), = {v[0]["uid"]: v for v in plates.values()}.values()
+    wanted = {h: href for h, (_r, href) in plates.items()}
+    d = tmp_path / "kept"
+    assert plate_cache.keep_record(plugin, row, wanted, d) == 3
+    assert [len(c) for c in plugin.calls] == [1, 1, 1], "one plate a read, never a record's at once"
+    assert plate_cache.keep_record(plugin, row, wanted, d) == 3 and len(plugin.calls) == 3, "kept: not read again"
+    plugin.PLATE_CACHE = False
+    assert plate_cache.keep_record(plugin, row, wanted, tmp_path / "other") == 0, "a plugin that does not ask"
+
+
+@pytest.mark.parametrize("readers", [1, 4])
+def test_the_container_is_written_from_the_kept_plates_and_they_go(tmp_path, readers):
+    from app.hold import figures as fig_mod
+    from app.pack import plate_cache
+    data, plates = _plates(n_records=3, per=2)
+    d = tmp_path / "kept"
+    hashes = sorted(plates)
+    for h in hashes[1:]:
+        plate_cache.put(d, h, data[plates[h][1]])
+    (d / hashes[1][:2] / hashes[1]).write_bytes(b"damaged")       # read from the origin instead
+    plugin = _Plates(data)
+    plugin.PLATE_READERS = readers
+    pack_build._write_figures(plugin, tmp_path / "pack", "all", 1, plates, lambda *_: None, d)
+    container = fig_mod.path_for(tmp_path / "pack", "all", 1)
+    assert fig_mod.verify(container) == (len(plates), [])
+    read = {h for c in plugin.calls for h in c}
+    assert read == {hashes[0], hashes[1]}, "only the plates not kept whole are read from the origin"
+    assert not [p for p in d.rglob("*") if p.is_file()], "the container holds them: the kept ones go"
+
+
+def test_met_asks_for_its_plates_kept():
+    assert SOURCE.PLATE_CACHE is True and SOURCE.PLATE_READERS > 1
