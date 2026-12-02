@@ -156,7 +156,7 @@ class Cellar:
                     owner.requests.append(("POST", self.path, {"query": query}))
                 if self._failing():
                     return self._send(503)
-                year = re.search(r'STRSTARTS\(STR\(\?celex\), "3(\d{4})"\)', query).group(1)
+                year = re.search(r'resource_legal_year "(\d{4})"\^\^xsd:gYear', query).group(1)
                 langs = {src.notice_mod.CODE_OF[c] for c in re.findall(r"language/([A-Z]{3})>", query)}
                 rows = sorted((c, lg) for (c, lg), u in owner.units.items()
                               if u.get("listed", True) and c[1:5] == year and lg in langs)
@@ -306,7 +306,7 @@ def test_the_listing_asks_only_the_profile_s_languages_counted_then_paged(mock):
     assert all(f.mtime == 1528452000 for f in got), "the work's last modification, as the listing's date"
     q = mock.queries()
     assert "COUNT(" in q[0] and "language/FRA>" in q[0] and "language/ENG" not in "".join(q)
-    assert "OFFSET 0" in q[1] and 'STRSTARTS(STR(?celex), "02016")' in q[1]
+    assert "OFFSET 0" in q[1] and 'resource_legal_year "2016"^^xsd:gYear' in q[1] and '"0"^^xsd:string' in q[1]
 
 
 def test_every_page_is_read_to_the_window_s_count(mock, monkeypatch):

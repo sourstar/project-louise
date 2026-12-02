@@ -41,7 +41,7 @@ def test_Z1_a_window_that_cannot_be_asked_is_asked_once_not_for_every_unit(tmp_p
     units, corpus, celexes = _aged(tmp_path, monkeypatch, n_units=50)
     asked = []
 
-    def timed_out(client, base, query, *, what="", charge=None):
+    def timed_out(client, base, query, *, what="", charge=None, **kw):
         asked.append(what)
         raise cellar.TransportError(f"cellar: ReadTimeout on {what} after 900 s (connection timed out)")
     monkeypatch.setattr(cellar, "sparql", timed_out)
@@ -105,7 +105,7 @@ def test_Z2_a_timed_out_count_in_a_fetch_thread_does_not_cool_cellar(tmp_path, m
 def test_Z3_a_listing_write_that_fails_at_fetch_time_lets_the_unit_wait(tmp_path, monkeypatch):
     units, corpus, celexes = _aged(tmp_path, monkeypatch)
 
-    def sparql(client, base, query, *, what="", charge=None):
+    def sparql(client, base, query, *, what="", charge=None, **kw):
         if "COUNT(" in query:
             return [{"n": {"value": "1"}, "max": {"value": "2026-11-20T00:00:00Z"}}]
         return [{"celex": {"value": CELEX}, "language": {"value": "http://x/ITA"},
@@ -122,7 +122,7 @@ def test_Z5_a_window_that_moves_between_its_count_and_its_pages_is_paged_once(tm
     units, corpus, celexes = _aged(tmp_path, monkeypatch, n_units=10)
     asked = []
 
-    def sparql(client, base, query, *, what="", charge=None):
+    def sparql(client, base, query, *, what="", charge=None, **kw):
         asked.append(what)
         if "COUNT(" in query:
             return [{"n": {"value": "2"}, "max": {"value": "2026-11-20T00:00:00Z"}}]
@@ -139,7 +139,7 @@ def test_a_failed_window_is_asked_again_after_its_hold(tmp_path, monkeypatch):
     units, corpus, celexes = _aged(tmp_path, monkeypatch)
     asked = []
 
-    def timed_out(client, base, query, *, what="", charge=None):
+    def timed_out(client, base, query, *, what="", charge=None, **kw):
         asked.append(what)
         raise cellar.TransportError("cellar: 503 to the count (an episode)")
     monkeypatch.setattr(cellar, "sparql", timed_out)
@@ -153,7 +153,7 @@ def test_a_failed_window_is_asked_again_after_its_hold(tmp_path, monkeypatch):
 
 
 def _rows(celexes, last="2026-11-01T00:00:00Z"):
-    def sparql(client, base, query, *, what="", charge=None):
+    def sparql(client, base, query, *, what="", charge=None, **kw):
         if "COUNT(" in query:
             return [{"n": {"value": str(len(celexes))}, "max": {"value": last}}]
         return [{"celex": {"value": c}, "language": {"value": "http://x/ITA"},
@@ -204,7 +204,7 @@ def test_N1_a_local_fault_holds_the_window_until_the_next_prepare(tmp_path, monk
     units, corpus, celexes = _aged(tmp_path, monkeypatch)
     asked = []
 
-    def sparql(client, base, query, *, what="", charge=None):
+    def sparql(client, base, query, *, what="", charge=None, **kw):
         asked.append(what)
         if "COUNT(" in query:
             return [{"n": {"value": "1"}, "max": {"value": "2026-11-20T00:00:00Z"}}]

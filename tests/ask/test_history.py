@@ -67,7 +67,7 @@ def cellar_mock(monkeypatch):
         state.sparql.append(query)
         return [{"celex": {"value": c}} for c in state.listed]
 
-    def get(client, url, headers, what, *, charge, ok=(200,)):
+    def get(client, url, headers, what, *, charge, ok=(200,), **kw):
         h = current_handle()
         state.gets.append((url, getattr(h, "priority", None), getattr(h, "stop", None)))
         charge(len(served[url]))

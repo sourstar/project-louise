@@ -32,7 +32,7 @@ def _sparql(counts, pages):
     asked = []
     maxes = [FIRST_MAX, RECOUNT_MAX]
 
-    def sparql(client, base, query, *, what="", charge=None):
+    def sparql(client, base, query, *, what="", charge=None, **kw):
         asked.append(what)
         if "COUNT(" in query:
             return [{"n": {"value": str(counts.pop(0))}, "max": {"value": maxes.pop(0)}}]
