@@ -41,6 +41,7 @@ def test_one_chunk_gives_wikidata_shaped_facts():
                 {"subject": "e1", "property": "P569", "property_label": "date of birth", "value": "1809"},
                 {"subject": "e9", "property": "P19", "object": "e2"},
                 {"subject": "e1", "property": "P99999", "object": "e2"}]}), 2.0, 300, 120),
+        pilot.Call('{"e9": "unnamed"}', 0.5, 50, 5),          # e9 is used and never defined: one retry
         pilot.Call('<think>…</think>{"e1": "Q91", "e2": "Q12345"}', 1.0, 400, 20)])
     searched = []
 
@@ -58,7 +59,8 @@ def test_one_chunk_gives_wikidata_shaped_facts():
     assert [s["property"] for s in r.statements] == ["P19", "P569", "P99999"]
     assert r.statements[1]["value"] == "1809" and not r.statements[2]["property_known"]
     assert r.statements[0]["property_known_by"] == "id and label"
-    assert [c["step"] for c in r.calls] == ["extract", "link"] and len(searched) == 2
+    assert [c["step"] for c in r.calls] == ["extract", "resolve", "link"] and len(searched) == 2
+    assert r.leaked == {"ids": 1, "named": 0, "open": 1}
 
 
 def test_the_report_reads_the_books_written(tmp_path):
@@ -532,3 +534,45 @@ def test_a_list_of_members_gives_each_its_statement():
     assert {i["surface"] for i in r.items} >= {"trattato di Aquisgrana", "Parma", "Piacenza", "Guastalla"}
     assert [st["subject"] for st in r.statements] == ["e2", "e3", "e4"]
     assert all(st["qualifiers"] == {"P585": "1748"} for st in r.statements)
+
+
+def test_a_leaked_id_is_named_on_one_retry_or_its_statement_kept_open():
+    """The operator, 2026-12-02, "I agree": "tregua quinquennale | concluded
+    according to | e36", "Carlo Lannoy | succeeded e1 in command"."""
+    text = "Carlo Lannoy succedette al Pescara nel comando. Poi la tregua fu conclusa secondo quanto stabilito."
+    prompts = []
+    answers = iter([
+        pilot.Call(json.dumps({"items": [{"id": "e2", "label": "Carlo Lannoy", "type": "person"},
+                                         {"id": "e3", "label": "tregua", "type": "event"}],
+                               "statements": [
+                                   {"subject": "e2", "relation": "succeeded e1 in command"},
+                                   {"subject": "e3", "relation": "concluded according to", "object": "e36"}]}),
+                   1.0, 1, 1),
+        pilot.Call('{"e1": {"label": "Pescara", "type": "person"}, "e36": "unnamed"}', 1.0, 1, 1),
+        pilot.Call('{"e1": "Q1", "e2": "Q2", "e3": "Q3"}', 1.0, 1, 1),
+        pilot.Call('{"s1": "none", "s2": "none"}', 1.0, 1, 1)])
+
+    def ask(messages):
+        prompts.append(messages[-1]["content"])
+        return next(answers)
+    checked = []
+
+    def check(pid, **kw):
+        checked.append(kw)
+        from tools.measure.wikidata_constraints import Verdict
+        return Verdict(None, ["value type: the value is not linked"])
+    r = pilot.one_chunk(text, ask=ask, search=lambda q, d=None: [{"qid": "Q1"}, {"qid": "Q2"}, {"qid": "Q3"}],
+                        prop_ok=lambda p, label: (None, "unknown"),
+                        find_props=lambda q: [{"pid": "P1365", "label": "replaces", "datatype": "wikibase-item"}],
+                        check=check)
+    items = {i["id"]: i for i in r.items}
+    assert items["e1"]["surface"] == "Pescara" and items["e1"]["named_on_retry"] and items["e1"]["qid"] == "Q1"
+    first, second = r.statements
+    assert first["object"] == "e1" and first["relation"] == "succeeded in command", "the id taken out of the words"
+    assert second["somevalue"] and second["object"] is None and "value" not in second
+    assert second["open"]["referent"] == "e36" and second["open"]["why"] == "referent not named in the passage"
+    lo, hi = second["open"]["evidence"]
+    assert text[lo:hi].startswith("Poi la tregua") and text[lo:hi].endswith(".")
+    assert r.leaked == {"ids": 2, "named": 1, "open": 1}
+    assert '"e1"' in prompts[1] and '"e36"' in prompts[1] and "Ids not defined" in prompts[1]
+    assert "an unknown value" in prompts[-1], "the pick sees an unknown value, not the id"
