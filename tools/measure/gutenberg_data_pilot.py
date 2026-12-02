@@ -1535,6 +1535,60 @@ def books(root: Path, name: str) -> dict[str, list[dict]]:
     return {lang: [{"uid": u, "part": uids[u]} for u in pick(uids)] for lang, uids in found.items()}
 
 
+#: a book's chunks as they are read, one JSON line each, beside where the book
+#: will be written: a run cut short resumes from them (2026-12-02: the Italian
+#: book's 20 chunks, 69 minutes, lost to a crash at the book's summary)
+CHUNKS_SUFFIX = ".chunks.jsonl"
+
+
+def read_chunks(cut: list[tuple[str, str]], indices: Iterable[int], *, process, saved: Path,
+                context: bool = True, on_saved=None) -> tuple[list[dict], int]:
+    """Each chunk of `indices` read by `process(i, chunk_id, text, before)
+    -> (its saved dict, its ChunkResult)` and appended to `saved` the moment
+    it is read (flushed, fsynced). A run cut short RESUMES: a saved chunk
+    whose index, id and text hash are the cut's own is kept, never read
+    again (`on_saved` sees it, so what a book accumulates — one sense — is
+    rebuilt); a line the crash cut is read again. The previous chunk's items
+    reach the next (PRONOUNS) across a resume too. Returns (the chunks, how
+    many were resumed)."""
+    from app.embeddings import chunk_text_hash
+    done: dict[int, dict] = {}
+    if saved.is_file():
+        for line in saved.read_text(encoding="utf-8").splitlines():
+            try:
+                c = json.loads(line)
+            except ValueError:
+                continue                    # the line a crash cut
+            if isinstance(c, dict) and isinstance(c.get("index"), int):
+                done[c["index"]] = c
+    saved.parent.mkdir(parents=True, exist_ok=True)
+    if saved.is_file() and saved.stat().st_size and not saved.read_bytes().endswith(b"\n"):
+        with saved.open("a", encoding="utf-8") as f:
+            f.write("\n")                  # a cut line ends here: the next one starts clean
+    out: list[dict] = []
+    resumed = 0
+    prev: tuple[int, ChunkResult] | None = None
+    with saved.open("a", encoding="utf-8") as f:
+        for i in indices:
+            cid, text = cut[i]
+            c = done.get(i)
+            if c is not None and c.get("chunk_id") == cid and c.get("text_hash") == chunk_text_hash(text).hex():
+                out.append(c)
+                resumed += 1
+                prev = (i, ChunkResult(items=list(c.get("items") or [])))
+                if on_saved is not None:
+                    on_saved(c)
+                continue
+            before = context_of(prev[1]) if context and prev is not None and prev[0] == i - 1 else None
+            c, r = process(i, cid, text, before)
+            f.write(json.dumps(c, ensure_ascii=False) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+            out.append(c)
+            prev = (i, r)
+    return out, resumed
+
+
 def cache_delta(sc, at_start: dict | None) -> dict | None:
     """The search cache's hits, misses and seconds saved by ONE book: its stats now
     less its stats when the book began (None without a cache)."""
@@ -1602,27 +1656,32 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
         ask = _chat(model)
         t0, chunks = time.monotonic(), []
         cut = list(annotations.chunks_of(codex, record).items())
-        prev: tuple[int, ChunkResult] | None = None
         sense: dict[str, str] = {}
         at_start = sc.stats() if sc is not None else None
-        for i in spread(len(cut), cap, runs_of):
-            cid, text = cut[i]
-            before = context_of(prev[1]) if context and prev is not None and prev[0] == i - 1 else None
+
+        def process(i, cid, text, before):
             r = one_chunk(text, ask=ask, search=search, prop_ok=prop_ok, find_props=find_props,
                           check=checker.check, entity=checker.entity, book=book_period, before=before,
                           lang=lang, readback=readback, merged=merged)
-            prev = (i, r)
             shadow = pilot_entities.one_sense(sense, r.items, r.calls, r.search_s)
-            chunks.append({"chunk_id": cid, "index": i, "text_hash": chunk_text_hash(text).hex(), "chars": len(text),
-                           "before": len(before or ()), "values": r.values, "unplaced": r.unplaced,
-                           "one_sense": shadow,
-                           "items": r.items, "statements": r.statements, "dropped_items": r.dropped_items,
-                           "implied_seen": r.implied_seen, "implied_dropped": r.implied_dropped,
-                           "leaked": r.leaked,
-                           "calls": r.calls, "search_s": round(r.search_s, 3), "error": r.error})
+            return ({"chunk_id": cid, "index": i, "text_hash": chunk_text_hash(text).hex(), "chars": len(text),
+                     "before": len(before or ()), "values": r.values, "unplaced": r.unplaced,
+                     "one_sense": shadow,
+                     "items": r.items, "statements": r.statements, "dropped_items": r.dropped_items,
+                     "implied_seen": r.implied_seen, "implied_dropped": r.implied_dropped,
+                     "leaked": r.leaked,
+                     "calls": r.calls, "search_s": round(r.search_s, 3), "error": r.error}, r)
+        saved = dest.with_name(dest.stem + CHUNKS_SUFFIX)
+        chunks, resumed = read_chunks(
+            cut, spread(len(cut), cap, runs_of), process=process, saved=saved, context=context,
+            on_saved=lambda c: pilot_entities.one_sense(sense, c.get("items") or [], c.get("calls") or [],
+                                                        c.get("search_s") or 0.0))
+        if resumed:
+            say(f"{lang} {record['uid']}: {resumed} chunk(s) resumed from {saved.name}, read before")
         book = {"uid": record["uid"], "title": record.get("title"), "lang": lang, "model": model,
                 "seconds": round(time.monotonic() - t0, 1), "chunks_total": len(cut), "cap": cap,
                 "method": method, "runs_of": runs_of, "context": context, "merged": merged,
+                "resumed_chunks": resumed,
                 "subjects": pilot_entities.subjects_of(record),
                 "cache": cache_delta(sc, at_start),
                 "period": ({"years": book_period.said(), "source": book_period.source} if book_period else None),
@@ -1631,6 +1690,7 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
         tmp = dest.with_suffix(".json.part")
         tmp.write_text(json.dumps(book, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, dest)
+        saved.unlink(missing_ok=True)       # the book holds them now
         say(f"{lang} {record['uid']}: {len(chunks)} chunks in {book['seconds']} s")
     summary = {"state_at_start": start, "loads": loads, "seed": SEED, "books_per_language": BOOKS, "cap": cap,
                "runs_of": runs_of, "context": context, "cache": sc.stats() if sc is not None else None,
