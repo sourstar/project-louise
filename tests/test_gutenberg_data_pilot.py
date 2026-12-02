@@ -441,3 +441,35 @@ def test_a_pick_from_the_core_is_taken_and_the_core_is_shown_once_a_call():
     assert by["was duke of"]["property"] == "P39" and by["was duke of"]["property_known_by"] == "from the core"
     assert by["had"]["property"] is None, "outside its list and the core: none"
     assert prompts[-1].count("Core properties") == 1 and '"P39"' in prompts[-1]
+
+
+def test_a_statements_date_is_its_qualifier_and_links_its_items_in_their_time():
+    """The Italian book, chunk 13: "in questo stesso anno 1523, col carattere di
+    luogotenente generale cesareo" -> P39 with P580 1523; and "Francia" in 1523
+    brings the Kingdom of France before the Republic."""
+    from tools.measure import periods
+    from tests.test_periods import ENTITIES
+    text = "In questo stesso anno 1523 il Lannoy, luogotenente di Francia, venne a Milano."
+    shown = []
+    answers = iter([
+        pilot.Call(json.dumps({"items": [{"id": "e1", "label": "Lannoy", "type": "person"},
+                                         {"id": "e2", "label": "Francia", "type": "place"}],
+                               "statements": [
+                                   {"subject": "e1", "property": "P39", "property_label": "position held",
+                                    "object": "e2", "when": {"start": "1523"}},
+                                   {"subject": "e1", "property": "P570", "property_label": "date of death",
+                                    "value": "1527", "when": {"point": "qualche tempo dopo"}}]}), 1.0, 1, 1),
+        pilot.Call('{"e2": "Q70972"}', 1.0, 1, 1)])
+
+    def ask(messages):
+        shown.append(messages[-1]["content"])
+        return next(answers)
+    r = pilot.one_chunk(text, ask=ask, search=lambda q, d=None: [{"qid": "Q142"}, {"qid": "Q70972"}] if q == "Francia" else [],
+                        prop_ok=lambda p, label: (p, "id and label"),
+                        check=lambda pid, **kw: __import__("tools.measure.wikidata_constraints", fromlist=["x"]).Verdict(True),
+                        entity=ENTITIES.get, book=periods.Period(1800, 1900, "the book's catalogue"))
+    items = {i["id"]: i for i in r.items}
+    assert items["e2"]["period"] == {"years": "1523", "source": "the statement"}, "the passage's date, not the book's"
+    assert shown[-1].index('"Q70972"') < shown[-1].index('"Q142"') and "987–1792" in shown[-1]
+    assert r.statements[0]["qualifiers"] == {"P580": "1523"}
+    assert "qualifiers" not in r.statements[1] and r.statements[1]["qualifiers_dropped"], "a date that reads as none"
