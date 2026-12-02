@@ -162,7 +162,18 @@ EVENTS = (
     "written (\"prese Fonterabia\"). Its statements have the event as subject: its participants (P710), the winner "
     "where stated (P1346), its place (P276), its date (P585, or start P580 and end P582) and the war it was part of "
     "where stated (P361).")
-EXTRACT += COMPOUND + WHEN + LISTS + PRONOUNS + EVENTS
+#: DISPUTED CLAIMS (the operator, 2026-12-02, "Italian only", on München's
+#: proposal): a statement the passage disputes, corrects or calls a legend is
+#: written as the claim it is, with who or what disputes it (P1310 "statement
+#: disputed by") and its nature (P5102: disputed, legend, …) as qualifiers —
+#: never a free phrase about the facts. Chunk 27: Verri's two facts on the
+#: arti lombarde, "per prove emerse posteriormente" unfounded
+DISPUTED = (
+    "\nA statement the passage disputes, corrects or calls a legend (a fact a source reported and the passage "
+    "says is unfounded) is still written as the claim, with \"disputed\": {\"by\": \"<id of the item that "
+    "disputes it: the author, a later proof, another source>\", \"nature\": \"disputed|legend|false|doubtful\"}"
+    " — never as a relation about the facts.")
+EXTRACT += COMPOUND + WHEN + LISTS + PRONOUNS + EVENTS + DISPUTED
 LINK = (
     "For each item, choose the Wikidata entity it is, among ITS candidates only, from the passage's context. "
     'Answer with one JSON object mapping each item id to a QID from its list, or "none": {"e1": "Q42", "e2": "none"}.')
@@ -178,7 +189,7 @@ EXTRACT_B = (
     '\'was born on\', \'was the author of\'>", "object": "e2"} or with "value": "<a literal: a date, a number, '
     'a string>" in place of "object"]}\n'
     "Only named things the passage mentions, only facts it states, no knowledge from outside it. "
-    "Empty lists when there are none." + COMPOUND + WHEN + LISTS + PRONOUNS + EVENTS)
+    "Empty lists when there are none." + COMPOUND + WHEN + LISTS + PRONOUNS + EVENTS + DISPUTED)
 PICK = (
     "For each statement, choose the Wikidata property that states its relation, among ITS candidates or the "
     "core properties only, from the statement and the passage; a property must take the statement's object "
@@ -224,6 +235,8 @@ MILITARY = frozenset({"siege", "battle", "capture", "sack", "occupation"})
 #: the properties the forms write themselves, with their labels
 FORM_LABELS = {"P31": "instance of", "P793": "significant event", "P607": "conflict",
                "P1344": "participant in", "P39": "position held"}
+#: a disputed claim's nature -> the class its P5102 links to, searched and linked as any item
+NATURES = {"disputed": "disputed", "legend": "legend", "false": "false statement", "doubtful": "doubt"}
 #: "renounced X" -> P39 X ended (P582) by abdication (P1534), X an office
 RENOUNCED = re.compile(r"\b(renounc|abdicat|rinunci|abdic)", re.I)
 #: the previous chunk's items shown with a passage, at most
@@ -436,6 +449,14 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
                 {"subject": iid, "property": "P31", "property_label": FORM_LABELS["P31"],
                  "relation": FORM_LABELS["P31"], "object": kid, "_form": "event"})
     _keep_implied_as_objects(items, got.get("statements") or [], r)
+    # DISPUTED CLAIMS: the nature's class, an implied item linked as any other
+    for st in got.get("statements") or []:
+        d = st.get("disputed") if isinstance(st, dict) else None
+        if isinstance(d, dict):
+            word = str(d.get("nature") or "disputed").strip().lower()
+            label = NATURES.get(word, NATURES["disputed"])
+            kid = _class_item(items, f"nature_{label.replace(' ', '_')}", label, "the nature of a statement")
+            st["_disputed"] = {"by": str(d.get("by")) if d.get("by") is not None else None, "nature": kid}
     if any(RENOUNCED.search(str(st.get("relation") or st.get("property_label") or ""))
            for st in got.get("statements") or [] if isinstance(st, dict)):
         _class_item(items, "abdication", EVENT_KINDS["abdication"])     # the end cause "renounced" may take
@@ -514,6 +535,10 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
         q = {QUALIFIER_OF[k]: v for k, v in _when(src).items()}
         if q:
             st["qualifiers"] = q
+        if src.get("_disputed"):
+            d = src["_disputed"]
+            st["disputed"] = True
+            st["qualifier_items"] = {**({"P1310": d["by"]} if d["by"] in items else {}), "P5102": d["nature"]}
         if src.get("_open"):
             # KEPT OPEN: Wikidata's "unknown value" (a somevalue snak), with
             # the sentence that states it — a later pass may fill it
@@ -565,7 +590,8 @@ def _resolve_leaks(text: str, got: dict, items: dict[str, dict], *, ask, r: Chun
                 st["object"] = in_rel[0]
             key = "relation" if st.get("relation") is not None else "property_label"
             st[key] = " ".join(_ID.sub(" ", rel).split())
-        refs = [str(x) for x in (st.get("subject"), st.get("object"), *in_rel, *in_value) if x is not None]
+        by = (st.get("disputed") or {}).get("by") if isinstance(st.get("disputed"), dict) else None
+        refs = [str(x) for x in (st.get("subject"), st.get("object"), by, *in_rel, *in_value) if x is not None]
         new = [x for x in refs if _ID.fullmatch(x) and x not in defined]
         if new:
             using.append(st)
@@ -667,12 +693,12 @@ def context_of(r: ChunkResult) -> list[dict]:
              "qid": it.get("qid")} for it in placed[-BEFORE_ITEMS:]]
 
 
-def _class_item(items: dict[str, dict], kind: str, label: str) -> str:
-    """The event form's class for `kind`: one implied item a chunk, searched
-    and linked as any other ("siege" -> the class siege)."""
+def _class_item(items: dict[str, dict], kind: str, label: str, description: str = "a kind of event") -> str:
+    """A form's class for `kind`: one implied item a chunk, searched and
+    linked as any other ("siege" -> the class siege, "legend" -> legend)."""
     kid = f"k_{kind}"
     items.setdefault(kid, {"id": kid, "surface": label, "start": None, "end": None, "type": "concept",
-                           "description": "a kind of event", "qid": None, "implied": True, "event_class": True})
+                           "description": description, "qid": None, "implied": True, "event_class": True})
     return kid
 
 
@@ -1722,6 +1748,8 @@ def book_row(out: Path, path: Path) -> dict:
             "actions_left": sum(1 for st in sts if st.get("new_relationship") and ACTION.search(st["relation"])),
             "before_statements": before_st, "before_kept": before_kept, "values": values,
             "descriptive": sum(1 for st in sts if st.get("descriptive")),
+            "disputed": sum(1 for st in sts if st.get("disputed")),
+            "disputed_by": sum(1 for st in sts if "P1310" in (st.get("qualifier_items") or {})),
             "relationship_phrases": len({st["relation"].casefold() for st in sts if st.get("new_relationship")}),
             "dated": sum(1 for st in sts if st.get("qualifiers")),
             "dates_dropped": sum(len(st.get("qualifiers_dropped") or ()) for st in sts),
@@ -1748,9 +1776,10 @@ def compare(before: Path, after: Path) -> str:
              "| dated after (dates dropped) | events after (linked; their statements; reverse links) "
              "| renounced → P39 | action phrases left as relationships "
              "| statements on previous-chunk items (kept by A) | literals → linked / new / not placed "
-             "| descriptive after | link+pick calls before / after | link+pick s/chunk before / after "
+             "| descriptive after | disputed claims after (by whom) "
+             "| link+pick calls before / after | link+pick s/chunk before / after "
              "| s/chunk before | s/chunk after | B s/chunk |",
-             "|" + "---|" * 28]
+             "|" + "---|" * 29]
     for path in _book_paths(after):
         a = book_row(after, path)
         b = rows_b.get(a["book"])
@@ -1766,7 +1795,8 @@ def compare(before: Path, after: Path) -> str:
                      f"{a['events']} ({a['events_linked']}; {a['event_statements']}; {a['reverse_links']}) | "
                      f"{a['renounced']} | {a['actions_left']} | {a['before_statements']} ({a['before_kept']}) | "
                      f"{a['values'][0]} → {a['values'][1]} / {a['values'][2]} / {a['values'][3]} | "
-                     f"{a['descriptive']} | {b['link_pick_calls']} / {a['link_pick_calls']} | "
+                     f"{a['descriptive']} | {a['disputed']} ({a['disputed_by']}) | "
+                     f"{b['link_pick_calls']} / {a['link_pick_calls']} | "
                      f"{b['link_pick_s_chunk']:.1f} / {a['link_pick_s_chunk']:.1f} | "
                      f"{b['s_chunk']:.1f} | {a['s_chunk']:.1f} | {a['b_s_chunk']:.1f} |")
     text = "\n".join(lines) + "\n"
