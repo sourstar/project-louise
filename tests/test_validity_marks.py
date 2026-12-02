@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import pytest
 
-from tests.conftest import *  # noqa: F401,F403 — the suite's fixtures
 from tests.test_validity import V12_ID, _run, _table, versioned  # noqa: F401 — the fixture
 
 from app import db, embeddings, fts, validity, worker

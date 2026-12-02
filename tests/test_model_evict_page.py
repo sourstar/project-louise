@@ -13,13 +13,28 @@ from __future__ import annotations
 
 import re
 import sys
+import time
 from pathlib import Path
 
 import pytest
 
 from app import model_evict, model_load, model_use, platform_config, resident
+import tests.test_model_evict as _evict_tests
 from tests.test_model_evict import MIB, NOW, H, S, Runner, _used, card  # noqa: F401 — `card` is a fixture
 from tests.test_resident import node  # noqa: F401 — `card` builds on it
+
+
+@pytest.fixture(autouse=True)
+def _now_is_taken_when_the_test_starts():
+    """NOW is the TEST's moment here too (test_model_evict.py's fixture of
+    the same name, which applies to its own module only): this module bound
+    NOW at import, `_used` reads test_model_evict's, and the 30-minute line
+    of embed mode is read against the real clock — in the staged full suite
+    of 6d3ab6b4 (72 min) a model "used 12 minutes ago" read as 40 minutes old
+    and was unloaded where it should page (three embed-mode tests)."""
+    global NOW
+    NOW = _evict_tests.NOW = time.time()
+
 
 GIB = 1 << 30
 ROOT = Path(__file__).resolve().parents[1]

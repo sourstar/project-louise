@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import pytest
 
-from tests.conftest import *  # noqa: F401,F403 — the suite's fixtures
 from tests.test_fts_batching import _discovered
 
 from app import parallel, worker
