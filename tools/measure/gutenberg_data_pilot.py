@@ -1132,7 +1132,7 @@ def link(text: str, shown: dict[str, dict], *, ask: Callable[[list[dict]], "Call
 # ---- the node -----------------------------------------------------------------
 
 def _chat(model: str) -> Callable[[list[dict]], Call]:
-    from app import config, httpc
+    from app import config, httpc, model_use
     url = f"{config.CHAT_URL.rstrip('/')}/v1/chat/completions"
 
     def ask(messages: list[dict]) -> Call:
@@ -1143,6 +1143,10 @@ def _chat(model: str) -> Callable[[list[dict]], Call]:
             # the server's own words, kept (München, 2026-12-01: two 400s and no body in the log)
             raise ChatRefused(r.status_code, (r.text or "")[:2000])
         got = r.json()
+        # A REAL USE (app/model_use.py): the card's eviction reads it, and in
+        # embed mode a model unused for 30 min goes first (2026-12-02) — the
+        # pilot's 35B, used all night, read 34.5 h idle (München)
+        model_use.touch(config.CHAT_URL, model)
         usage = got.get("usage") or {}
         return Call(text=got["choices"][0]["message"].get("content") or "", seconds=time.monotonic() - t0,
                     prompt_tokens=int(usage.get("prompt_tokens") or 0),
