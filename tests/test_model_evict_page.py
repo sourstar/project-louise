@@ -568,14 +568,15 @@ def test_in_embed_mode_nothing_pages_beside_work(embed, monkeypatch):
     assert out.fits is False and out.deferred and r.unloaded == [], "the load waits (2026-11-30, D+A)"
 
 
-def test_in_embed_mode_the_keeper_preloads_only_what_was_used_in_the_last_day(embed):
+def test_in_embed_mode_the_keeper_preloads_only_what_was_used_in_the_last_30_minutes(embed):
     from app import node_state
     a = resident.Resident(server=S, model="vega-medcpt-query", roles=("query encoder",), warm=lambda: None)
     b = resident.Resident(server=S, model="louise-translate-madlad", roles=("translation",), warm=lambda: None)
     c = resident.Resident(server=S, model="omnivoice-cpp", roles=("speech",), warm=lambda: None)
-    node_state.touch_encoder(S, "louise-translate-madlad", now=NOW - 2 * H)
-    node_state.touch_encoder(S, "vega-medcpt-query", now=NOW - 30 * H)
-    assert resident._used_lately([a, b, c], now=NOW) == [b], "used 2 h ago: preloaded; 30 h, never: at first use"
+    node_state.touch_encoder(S, "louise-translate-madlad", now=NOW - 0.25 * H)
+    node_state.touch_encoder(S, "vega-medcpt-query", now=NOW - 0.75 * H)
+    assert resident._used_lately([a, b, c], now=NOW) == [b], \
+        "used 15 min ago: preloaded; 45 min ago, or never: at its first use (the operator's 30 minutes)"
     from app import node_mode
     node_mode.switch("query", by="test")
     assert resident._used_lately([a, b, c], now=NOW) == [a, b, c], "query mode preloads the whole set"

@@ -1832,12 +1832,13 @@ def _release_orphan_pins(want: list[Resident], now: float) -> None:
 
 
 #: IN EMBED MODE, ONLY WHAT WAS USED LATELY IS PRELOADED (operator,
-#: 2026-12-02, "C": the card for the embedders; Ask's other models load at
-#: their first use): a model of the set whose last REAL use (app/model_use.py:
-#: work only, never a warm or a check) is older than this — or that was never
-#: used — is not loaded behind by the keeper. Query and custom modes preload
-#: the whole set, as before.
-EMBED_MODE_PRELOAD_S = 24 * 3600.0
+#: 2026-12-02, "C but unload upon need if the model has not been used in the
+#: last 30 minutes, page it otherwise" — the 30 minutes are the line, for the
+#: preload too: the operator's answer, not the 24 h of option B): a model of
+#: the set whose last REAL use (app/model_use.py: work only, never a warm or a
+#: check) is older than this — or that was never used — is not loaded behind
+#: by the keeper. Query and custom modes preload the whole set, as before.
+EMBED_MODE_PRELOAD_S = 30 * 60.0
 
 
 def _used_lately(missing: list["Resident"], now: float | None = None) -> list["Resident"]:
@@ -2201,7 +2202,7 @@ def _make_room_shown(want: list[Resident]) -> dict[str, Any]:
                      f"{model_evict.RECENT_S / 60:.0f} min, oldest first; what is still short pages — the models "
                      "used more recently stay loaded, the driver moving their idle memory to the host — never "
                      "beside work, never past the host's floor; the keeper preloads only what was used in the "
-                     f"last {EMBED_MODE_PRELOAD_S / 3600:.0f} h"
+                     f"last {EMBED_MODE_PRELOAD_S / 60:.0f} min"
                      if model_evict.embed_mode() else
                      "QUERY MODE (operator, 2026-11-25): no load unloads anything while the host stays above "
                      "its floor — the driver pages idle models' memory out and brings a model back when it is "
