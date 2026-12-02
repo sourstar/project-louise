@@ -35,13 +35,14 @@ from collections.abc import Callable
 ROOTS: dict[str, frozenset[str]] = {
     # human, person, fictional human, fictional character, deity; and a group
     # of humans — a family or a dynasty named as an agent ("i Visconti")
-    "person": frozenset({"Q5", "Q215627", "Q15632617", "Q95074", "Q178885", "Q16334295"}),
+    "person": frozenset({"Q5", "Q215627", "Q15632617", "Q95074", "Q178885", "Q16334295", "Q8436", "Q13417114"}),
     # geographic location, location, geographical feature, administrative territorial entity,
     # human settlement, geographic region, architectural structure, building
     "place": frozenset({"Q2221906", "Q17334923", "Q618123", "Q56061", "Q486972", "Q82794", "Q811979",
                         "Q41176"}),
-    # organization, group of humans (a family, a dynasty)
-    "organization": frozenset({"Q43229", "Q16334295"}),
+    # organization, group of humans (a family, a dynasty), family, noble family
+    # (the 33335d85 rerun: "Vistarini", a family, removed as of another kind)
+    "organization": frozenset({"Q43229", "Q16334295", "Q8436", "Q13417114"}),
     # work, creative work, written work, publication
     "work": frozenset({"Q386724", "Q17537576", "Q47461344", "Q732577"}),
     # occurrence, event

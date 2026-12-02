@@ -101,7 +101,8 @@ def summary(books: list[dict]) -> list[str]:
                     differ.append(f"- {it.get('surface')} ({lk['rule']}): the rule {lk['qid']}, the model {m or 'none'}"
                                   f" — chunk {ch.get('chunk_id')}")
     if not rows:
-        return []
+        return ["", "## The lookup that skips the model", "",
+                "No item was decided by either rule this run (one left: 0; the latest of one kind, in shadow: 0)."]
     lines = ["", "## The lookup that skips the model", "",
              "| rule | linked by it | items | the model chose the same | another | none |", "|---|---|---|---|---|---|"]
     lines += [f"| {k} | {'yes' if k in ON else 'no, in shadow'} | {r['items']} | {r['same']} | {r['other']} | {r['none']} |"

@@ -881,7 +881,7 @@ def test_the_flagged_statements_are_read_again_and_counted(tmp_path):
 
 def test_a_generic_phrase_between_unlinked_ends_is_marked_descriptive_never_dropped():
     """Chunk 80, the funeral procession: «un giovinetto gentilhomo … haveva una spada»."""
-    text = "Un giovinetto gentilhomo haveva una spada. Il Moro ebbe Milano."
+    text = "Un giovinetto gentilhomo haveva una spada. Il Moro ebbe Milano. Era il 1500."
     answers = iter([
         pilot.Call(json.dumps({"items": [{"id": "e1", "label": "gentilhomo", "type": "person"},
                                          {"id": "e2", "label": "spada", "type": "other"},
@@ -1097,3 +1097,13 @@ def test_a_book_cut_short_resumes_from_the_chunks_it_had_read(tmp_path):
     asked.clear()
     pilot.read_chunks(cut, range(4), process=process, saved=saved)
     assert asked == [0]
+
+
+def test_an_example_names_a_new_relationship_by_its_phrase_never_none(tmp_path):
+    """The 33335d85 rerun: «Prospero Colonna — None — ottant'anni»."""
+    out = _book(tmp_path, "rel_ex", [
+        {"subject": "e1", "relation": "aged", "property": None, "property_known_by": "none",
+         "property_known": False, "value": "ottant'anni"}])
+    text = pilot.report(out)
+    assert "Lodovico (Q1) — aged (a new relationship) — ottant'anni (—)" in text
+    assert "— None —" not in text
