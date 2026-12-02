@@ -338,6 +338,9 @@ class ChunkResult:
     #: VALUES AS TEXT: literals given where the property takes an item, and of
     #: them linked, made a new item placed in the passage, or not in the passage
     values: dict = field(default_factory=lambda: {"literals": 0, "linked": 0, "new": 0, "not_placed": 0})
+    #: POTENTIAL ENTITIES (9c): the items whose label the passage does not
+    #: hold — dropped from the statements, kept here with their words
+    unplaced: list[dict] = field(default_factory=list)
     calls: list[dict] = field(default_factory=list)
     search_s: float = 0.0
     error: str | None = None
@@ -409,6 +412,7 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
             continue
         if at is None:
             r.dropped_items += 1
+            r.unplaced.append({"label": it["label"], "type": it.get("type"), "description": it.get("description")})
             continue
         items[str(it["id"])] = {"id": str(it["id"]), "surface": text[at[0]:at[1]], "start": at[0], "end": at[1],
                                 "type": it.get("type"), "description": it.get("description"), "qid": None,
@@ -1499,7 +1503,7 @@ def books(root: Path, name: str) -> dict[str, list[dict]]:
 
 def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: int | None = None,
         method: str = "a", only: Iterable[str] | None = None, runs_of: int = 1, context: bool = True,
-        merged: bool = False, say=print) -> dict:
+        merged: bool = False, cache: Path | None = None, use_cache: bool = True, say=print) -> dict:
     """`method`: "a", the property written by the model and checked (A);
     "b", the property picked from a candidate list, then checked (A+B).
     `only`: these book uids alone, among the picked ones. `runs_of`: see
@@ -1527,6 +1531,16 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
     find_props = (PropertyVectors.load(collections_mod.by_name(WIKIDATA), checker) if method == "b" else None)
     if find_props is not None and not find_props("place of birth"):
         raise SystemExit("the property search found nothing for 'place of birth': B cannot run")
+    # 9a: the searches through the cache, keyed on the wikidata collection's version and encoder
+    from tools.measure import pilot_cache, pilot_entities
+    sc = None
+    if use_cache:
+        wd = collections_mod.by_name(WIKIDATA)
+        sc = pilot_cache.SearchCache(pilot_cache.place(wd, out, cache), pilot_cache.version_of(wd) + json.dumps(
+            [K, K_HYBRID, K_BY_NAME, PROP_K, PROP_BY_NAME, sorted(EXCLUDED_DATATYPES), CORE_PROPERTIES]))
+        search = pilot_cache.items(sc, search)
+        find_props = pilot_cache.Properties(sc, find_props) if find_props is not None else None
+        say(f"search cache: {sc.path}")
     readback = _readback(name)
     loads: list[dict] = []
     current = None
@@ -1546,6 +1560,8 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
         t0, chunks = time.monotonic(), []
         cut = list(annotations.chunks_of(codex, record).items())
         prev: tuple[int, ChunkResult] | None = None
+        sense: dict[str, str] = {}
+        at_start = sc.stats() if sc is not None else None
         for i in spread(len(cut), cap, runs_of):
             cid, text = cut[i]
             before = context_of(prev[1]) if context and prev is not None and prev[0] == i - 1 else None
@@ -1553,8 +1569,10 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
                           check=checker.check, entity=checker.entity, book=book_period, before=before,
                           lang=lang, readback=readback, merged=merged)
             prev = (i, r)
+            shadow = pilot_entities.one_sense(sense, r.items, r.calls, r.search_s)
             chunks.append({"chunk_id": cid, "index": i, "text_hash": chunk_text_hash(text).hex(), "chars": len(text),
-                           "before": len(before or ()), "values": r.values,
+                           "before": len(before or ()), "values": r.values, "unplaced": r.unplaced,
+                           "one_sense": shadow,
                            "items": r.items, "statements": r.statements, "dropped_items": r.dropped_items,
                            "implied_seen": r.implied_seen, "implied_dropped": r.implied_dropped,
                            "leaked": r.leaked,
@@ -1562,6 +1580,9 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
         book = {"uid": record["uid"], "title": record.get("title"), "lang": lang, "model": model,
                 "seconds": round(time.monotonic() - t0, 1), "chunks_total": len(cut), "cap": cap,
                 "method": method, "runs_of": runs_of, "context": context, "merged": merged,
+                "subjects": pilot_entities.subjects_of(record),
+                "cache": ({k: round(v - at_start[k], 1) for k in ("hits", "misses", "saved_s")}
+                          if sc is not None else None),
                 "period": ({"years": book_period.said(), "source": book_period.source} if book_period else None),
                 "chunks": chunks}
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -1570,7 +1591,7 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
         os.replace(tmp, dest)
         say(f"{lang} {record['uid']}: {len(chunks)} chunks in {book['seconds']} s")
     summary = {"state_at_start": start, "loads": loads, "seed": SEED, "books_per_language": BOOKS, "cap": cap,
-               "runs_of": runs_of, "context": context,
+               "runs_of": runs_of, "context": context, "cache": sc.stats() if sc is not None else None,
                "picked": {lang: [b["uid"] for b in v] for lang, v in chosen.items()}}
     (out / "summary.json").write_text(json.dumps(summary, indent=1, ensure_ascii=False), encoding="utf-8")
     return summary
@@ -1860,6 +1881,45 @@ def flags_summary(out: Path) -> list[str]:
     return lines
 
 
+def design_summary(out: Path) -> list[str]:
+    """9a–d, each with its effort (operator: "monitor the effort"): the
+    cache's hits and seconds saved and its disk; one sense's agreement and
+    the seconds it would save; the potential entities by level; the groups
+    by subject. Writes OUT/potential.json and OUT/groups.json."""
+    from tools.measure import pilot_entities as pe
+    paths = _book_paths(out)
+    if not paths:
+        return []
+    books = [json.loads(p.read_text(encoding="utf-8")) for p in paths]
+    lines = ["", "## The design note's pieces, measured", ""]
+    cached = [b["cache"] for b in books if b.get("cache")]
+    if cached:
+        hits, misses = sum(c["hits"] for c in cached), sum(c["misses"] for c in cached)
+        summary = json.loads((out / "summary.json").read_text(encoding="utf-8")) if (out / "summary.json").is_file() else {}
+        size = ((summary.get("cache") or {}).get("bytes"))
+        lines.append(f"- (a) search cache: {hits:,} hits of {hits + misses:,} searches "
+                     f"({hits / max(1, hits + misses):.0%}), {sum(c['saved_s'] for c in cached):,.0f} s saved"
+                     + (f", {size / 1e6:.1f} MB on disk" if size else "") + ".")
+    shadows = [ch["one_sense"] for b in books for ch in b["chunks"] if ch.get("one_sense")]
+    if shadows:
+        tot = {k: sum(s[k] for s in shadows) for k in ("known", "agree", "disagree", "would_link", "s_saved")}
+        lines.append(f"- (b) one sense per book, in shadow: {tot['known']:,} mentions of a name the book had "
+                     f"linked before; the earlier link agrees {tot['agree']:,}, disagrees {tot['disagree']:,}, "
+                     f"would link {tot['would_link']:,} the model left unlinked; reusing it would save "
+                     f"{tot['s_saved']:,.0f} s.")
+    pot = pe.write_potential(out, paths)
+    lines.append("- (c) potential entities: " + "; ".join(
+        f"{lv} {c['entities']:,} ({c['mentions']:,} mentions)" for lv, c in pot["levels"].items())
+        + f" — {pot['seconds']:.2f} s, {pot['bytes'] / 1e3:,.0f} kB ({pe.POTENTIAL_FILE}).")
+    grp = pe.write_groups(out, paths)
+    shared = sum(len(g["shared_entities"]) for g in grp["groups"])
+    lines.append(f"- (d) groups by Gutenberg's subjects: {len(grp['groups'])} of two books or more, {shared:,} "
+                 f"potential entities met in more than one book of a group; {len(grp['books_without_subjects'])} "
+                 f"book(s) without recorded subjects — {grp['seconds']:.2f} s, {grp['bytes'] / 1e3:,.0f} kB "
+                 f"({pe.GROUPS_FILE}).")
+    return lines
+
+
 # ---- the report ---------------------------------------------------------------
 
 def _q(values: list[float], p: float) -> float:
@@ -1953,6 +2013,7 @@ def report(out: Path) -> str:
         lines += ["", f"Descriptive statements (a verb of having or being, both ends unlinked, no date): "
                       f"{n_desc:,} of {len(sts_all):,}, kept with their evidence and counted apart from facts."]
     lines += flags_summary(out)
+    lines += design_summary(out)
     lines += ["", "## Examples", "", *examples]
     text = "\n".join(lines) + "\n"
     (out / "report.md").write_text(text, encoding="utf-8")
@@ -1977,6 +2038,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--runs-of", type=int, default=1, metavar="K",
                    help="with --max-chunks: read the chunks as runs of K consecutive ones, so a chunk's previous "
                         "one is read before it (the pronoun context needs it)")
+    p.add_argument("--cache", type=Path, default=None, metavar="PATH",
+                   help="the search cache's file (default: the fast cache, else OUT/search-cache.sqlite); "
+                        "share it between runs on the same node state")
+    p.add_argument("--no-cache", action="store_true", help="every search asked afresh")
     p.add_argument("--merged", action="store_true",
                    help="b only: the link and the pick in one call a chunk (the operator's 8, measured against "
                         "the same run without it)")
@@ -2015,7 +2080,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     run(root, a.collection, a.out, langs=[x for x in a.langs.split(",") if x], cap=a.max_chunks,
         method=a.method, only=[x for x in (a.books or "").split(",") if x] or None,
-        runs_of=max(1, a.runs_of), context=not a.no_context, merged=a.merged)
+        runs_of=max(1, a.runs_of), context=not a.no_context, merged=a.merged, cache=a.cache,
+        use_cache=not a.no_cache)
     print(report(a.out))
     return 0
 
