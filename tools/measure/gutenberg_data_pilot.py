@@ -35,7 +35,15 @@ properties, and we write the reverse links (`_event_links`) and "renounced
 an office" as the office held, ended by abdication (`_renounced`); a literal
 given where the property takes an item is searched and linked as an item,
 or made one in the passage (`_values_as_text`). Each is counted in
-`compare`.
+`compare`. Then, the same day: the hedge flag by ConText's scope
+(tools/measure/pilot_context.py); the implied kinds' fates
+(tools/measure/pilot_implied.py); the candidates of another kind than the
+item's type REMOVED (tools/measure/pilot_types.py) and those the period
+cannot admit — the side of a life it must fall on included
+(tools/measure/periods.py, tools/measure/pilot_lifetime.py: the operator,
+"remove the not plausible candidates"); a literal the passage's own words or
+dropped (`_quote_literals`); a year a time, never an item; an item id in a
+literal through the leaked-id retry.
 
 The model is the language's of the decided table (Qwen3.6-35B-A3B, or
 Qwen3.8-27B for fr la de hu ca sv da), at temperature 0 and seed 0.
@@ -356,8 +364,20 @@ class ChunkResult:
     #: item ids statements used and the passage's items never defined: how
     #: many, named on the retry, and left open (an unknown value)
     leaked: dict = field(default_factory=lambda: {"ids": 0, "named": 0, "open": 0})
-    #: literals that were a DEFINED item's id, mended (`_defined_in_values`)
+    #: literals that held an item id: mended from the passage's items
+    #: (`_defined_in_values`), or sent through the leaked-id retry
     ids_in_values: int = 0
+    #: items whose label is a year or a date: made the statements' time values (bug 6)
+    dates_as_values: int = 0
+    #: LITERALS AS THE PASSAGE WRITES THEM (bug 3, `_quote_literals`): not found
+    #: in the passage, found once re-asked, and dropped ("literal not in the passage")
+    literals: dict = field(default_factory=lambda: {"not_in_passage": 0, "quoted": 0, "dropped": 0})
+    dropped_literals: list[dict] = field(default_factory=list)
+    #: the candidates the period left out (bug 4), and the passage's own period
+    period_removed: int = 0
+    passage_period: Any = None
+    #: the candidates removed as of another kind than the item's type
+    type_removed: int = 0
     #: VALUES AS TEXT: literals given where the property takes an item, and of
     #: them linked, made a new item placed in the passage, or not in the passage
     values: dict = field(default_factory=lambda: {"literals": 0, "linked": 0, "new": 0, "not_placed": 0})
@@ -398,7 +418,8 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
               check=None, entity: Callable[[str], dict | None] | None = None,
               book=None, before: list[dict] | None = None, lang: str | None = None,
               readback: Callable[[list[str]], list[list[float]]] | None = None,
-              merged: bool = False, reaches: Callable[..., bool | None] | None = None) -> ChunkResult:
+              merged: bool = False, reaches: Callable[..., bool | None] | None = None,
+              narrative=None, quote: bool = False) -> ChunkResult:
     """Steps 1–5 on one chunk. `find_props` (B): each statement's relation
     phrase searched among the properties, one call picks among them.
     `check` (A, tools/measure/wikidata_constraints.py): each statement's
@@ -412,7 +433,10 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
     read-back cosine. `merged` (B only, "8. Measure it"): the link and the
     pick in one call (`_merged_call`). `reaches` (the constraint checker's
     class walk): each item's candidates ordered by its type after the period
-    (tools/measure/pilot_types.py, DELICATE's type consistency)."""
+    (tools/measure/pilot_types.py, DELICATE's type consistency). `narrative`
+    (tools/measure/periods.py): the period the chunks before last stated, for
+    a passage that states none. `quote` (bug 3): every literal value the
+    passage's own words, re-asked once where it is not (`_quote_literals`)."""
     r = ChunkResult()
     shown_before = {f"p{n}": it for n, it in enumerate(before or [], 1)}
     lines = "\n".join(f"{pid}: {it['label']} ({it.get('type') or 'item'}"
@@ -424,8 +448,13 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
                     "generated": first.completion_tokens})
     got = parse_json(first.text)
     items: dict[str, dict] = {}
+    from tools.measure import periods as periods_mod
+    dates: dict[str, str] = {}
     for it in got.get("items") or []:
         if not isinstance(it, dict) or not it.get("id") or not isinstance(it.get("label"), str):
+            continue
+        if periods_mod.reads_as_date(it["label"]):
+            dates[str(it["id"])] = it["label"].strip()      # bug 6: a time, never an item
             continue
         at = place(it["label"], text)
         implied = it.get("implied") in (True, 1) or str(it.get("implied")).strip().lower() in ("true", "yes")
@@ -447,6 +476,10 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
                                 "type": it.get("type"), "description": it.get("description"), "qid": None,
                                 **({"kind": str(it["kind"]).strip().lower()}
                                    if str(it.get("type")) == "event" and it.get("kind") else {})}
+    for st in got.get("statements") or []:
+        if isinstance(st, dict) and str(st.get("object")) in dates:
+            st["value"], st["object"] = dates[str(st["object"])], None
+            r.dates_as_values += 1
     # PRONOUNS: a previous-chunk item a statement uses, carried as it was
     used = {str(x) for st in got.get("statements") or [] if isinstance(st, dict)
             for x in (st.get("subject"), st.get("object")) if x is not None}
@@ -495,18 +528,26 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
     r.search_s = time.monotonic() - t0
     listed = {iid: c for iid, c in cands.items() if c}
     stated = [st for st in got.get("statements") or [] if isinstance(st, dict)]
+    from tools.measure import periods, pilot_lifetime
+    passage = periods.period_of([text], "the passage")
+    r.passage_period = passage
     if entity is not None:
-        from tools.measure import periods
-        passage = periods.period_of([text], "the passage")
         for iid in listed:
             own = periods.period_of(
                 [str(v) for st in stated if iid in (str(st.get("subject")), str(st.get("object")))
                  for v in [*(_when(st).values()), *([st.get("value")] if str(st.get("subject")) == iid else [])]
                  if v], "the statement")
-            period = own or passage or book
-            listed[iid] = periods.by_period(listed[iid], period, entity)
+            period = own or passage or narrative or book
+            removed: list[dict] = []
+            rule = pilot_lifetime.rule_of(iid, stated)
+            listed[iid] = periods.by_period(listed[iid], period, entity, removed, rule=rule)
+            r.period_removed += len(removed)
             if period is not None:
-                items[iid]["period"] = {"years": period.said(), "source": period.source}
+                items[iid]["period"] = {"years": period.said(), "source": period.source,
+                                        **({"rule": rule} if rule != "alive" else {}),
+                                        **({"removed": [{"qid": c["qid"], "dates": c.get("dates")} for c in removed]}
+                                           if removed else {})}
+        listed = {iid: c for iid, c in listed.items() if c}
     typed: dict[str, dict] = {}
     if reaches is not None:
         from tools.measure import pilot_types
@@ -515,6 +556,8 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
             listed[iid], said_t = pilot_types.by_type(listed[iid], items[iid].get("type"), reaches)
             if said_t is not None:
                 typed[iid] = said_t
+                r.type_removed += len(said_t.get("removed") or ())
+        listed = {iid: c for iid, c in listed.items() if c}
         r.type_s = time.monotonic() - t1
     # a statement ABOUT an implied item is knowledge from outside the passage
     raw = [st for st in got.get("statements") or []
@@ -581,6 +624,8 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
         _renounced(r.statements, items, check)
     if entity is not None:
         _values_as_text(text, r.statements, items, ask=ask, search=search, entity=entity, r=r)
+    if quote:
+        _quote_literals(text, r, items, ask=ask)
     # an implied class no statement or qualifier came to use is not kept
     wanted = {st.get("object") for st in r.statements} | {
         v for st in r.statements for v in (st.get("qualifier_items") or {}).values()}
@@ -614,16 +659,18 @@ def _resolve_leaks(text: str, got: dict, items: dict[str, dict], *, ask, r: Chun
             continue
         rel = str(st.get("relation") or st.get("property_label") or "")
         in_rel = _ID.findall(rel)
-        # an id inside a literal ("writing of e20", the Verri chunk 27) is one too
-        in_value = [x for x in _ID.findall(str(st.get("value") or "")) if x not in defined]
+        # an id inside a literal ("writing of e20", the Verri chunk 27) is one
+        # too, and so is a defined item's id the passage does not hold (bug 1)
+        in_value = [x for x in _ID.findall(str(st.get("value") or "")) if x not in items]
         if in_rel:
             if st.get("object") is None and st.get("value") is None:
                 st["object"] = in_rel[0]
             key = "relation" if st.get("relation") is not None else "property_label"
             st[key] = " ".join(_ID.sub(" ", rel).split())
         by = (st.get("disputed") or {}).get("by") if isinstance(st.get("disputed"), dict) else None
-        refs = [str(x) for x in (st.get("subject"), st.get("object"), by, *in_rel, *in_value) if x is not None]
-        new = [x for x in refs if _ID.fullmatch(x) and x not in defined]
+        refs = [str(x) for x in (st.get("subject"), st.get("object"), by, *in_rel) if x is not None]
+        new = [x for x in refs if _ID.fullmatch(x) and x not in defined] + in_value
+        r.ids_in_values += bool(in_value)
         if new:
             using.append(st)
         for x in new:
@@ -653,14 +700,18 @@ def _resolve_leaks(text: str, got: dict, items: dict[str, dict], *, ask, r: Chun
                       "type": a.get("type"), "description": a.get("description"), "qid": None,
                       "named_on_retry": True}
         r.leaked["named"] += 1
-    # a literal holding an id: the name written in its place, or, unnamed,
-    # the literal's object kept OPEN (below), what was given beside it
+    # a literal holding an id: the id alone, the item it names (bug 1); else
+    # the name written in its place; or, unnamed, the literal's object kept
+    # OPEN (below), what was given beside it
     for st in using:
         v = st.get("value")
         if not isinstance(v, str):
             continue
         ids = [x for x in _ID.findall(v) if x in leaked]
-        if any(x in unnamed for x in ids):
+        alone = _bare(v)
+        if alone in leaked and alone in items and st.get("object") is None:
+            st["object"], st["value_given"], st["value"] = alone, v, None
+        elif any(x in unnamed for x in ids):
             st["object"], st["value_given"] = next(x for x in ids if x in unnamed), v
             st["value"] = None
         elif ids:
@@ -668,32 +719,104 @@ def _resolve_leaks(text: str, got: dict, items: dict[str, dict], *, ask, r: Chun
     return unnamed
 
 
+def _bare(v: str) -> str:
+    """A literal without the quotes a model wraps it in."""
+    return str(v).strip().strip("'\"«»“”‘’ ").strip()
+
+
 def _defined_in_values(got: dict, items: dict[str, dict]) -> int:
-    """A DEFINED item's id written as a literal value (München's report on
-    the Italian run, 2026-12-02: 'e15', 'e26' as text values in chunks 53 and
-    66, none counted — the leak check reads only ids no item defines): a
-    value that is the id alone takes the item as its object, the literal
-    kept as `value_given`, where the item is placed; an id inside a longer
-    literal is replaced by the item's name as the extraction wrote it. The
-    statements so mended are counted."""
-    labels = {str(it["id"]): it["label"] for it in got.get("items") or []
-              if isinstance(it, dict) and it.get("id") and isinstance(it.get("label"), str)}
+    """An id of one of the PASSAGE'S ITEMS written as a literal value
+    (München's report on the Italian run, 2026-12-02: 'e15', 'e26' as text
+    values in chunks 53 and 66, none counted): a value that is the id alone
+    takes the item as its object, the literal kept as `value_given`; an id
+    inside a longer literal is replaced by the item's name. An id the
+    passage's items do not hold goes through the leaked-id retry
+    (`_resolve_leaks`). The statements so mended are counted."""
     mended = 0
     for st in got.get("statements") or []:
         v = st.get("value") if isinstance(st, dict) else None
         if not isinstance(v, str):
             continue
-        ids = [x for x in _ID.findall(v) if x in labels]
+        ids = [x for x in _ID.findall(v) if x in items]
         if not ids:
             continue
-        alone = v.strip().strip("'\"«»“”‘’ ").strip()
-        if alone in items and items[alone].get("start") is not None and st.get("object") is None:
-            st["object"], st["value_given"], st["value"] = alone, v, None
+        if _bare(v) in items and st.get("object") is None:
+            st["object"], st["value_given"], st["value"] = _bare(v), v, None
         else:
-            st["value"] = _ID.sub(lambda m: labels.get(m.group(0), m.group(0)), v)
+            st["value"] = _ID.sub(lambda m: items[m.group(0)]["surface"] if m.group(0) in items else m.group(0), v)
             st["value_given"] = v
         mended += 1
     return mended
+
+
+#: bug 3: a literal re-asked as the passage writes it
+QUOTE = (
+    "Each statement's value must be the passage's own words, copied exactly as written there, in the passage's "
+    "language — never a translation, a paraphrase or a summary. For each id, give the value's words exactly as "
+    'the passage writes them, or "none" where the passage does not state it. Answer with one JSON object: '
+    '{"l1": "<the words as written>", "l2": "none"}.')
+
+
+def place_words(label: str, text: str) -> tuple[int, int] | None:
+    """`label` in `text` as WHOLE words (case ignored): "Milan" is not in
+    "Milano" — `place`'s substring would find it there."""
+    if not label or not label.strip():
+        return None
+    m = re.search(r"(?<!\w)" + r"\s+".join(map(re.escape, label.split())) + r"(?!\w)", text, re.I)
+    return (m.start(), m.end()) if m else None
+
+
+def _quote_literals(text: str, r: ChunkResult, items: dict[str, dict], *, ask) -> None:
+    """LITERALS AS THE PASSAGE WRITES THEM (the operator, 2026-12-02, bug 3:
+    "'Milan'", "'subjects vexed by the imperial army…'", "'something else
+    (text cuts off)'"): a literal value is the passage's own words — or an
+    item, linked or new (VALUES AS TEXT). One found in the chunk's text as
+    whole words (quotes stripped, case ignored) takes the text's own words; the others
+    are asked again in ONE call, quoting; a value still not in the passage is
+    DROPPED with its statement, counted, and kept in `dropped_literals`."""
+    want: list[dict] = []
+    for st in r.statements:
+        v = st.get("value")
+        if v is None or st.get("somevalue") or isinstance(v, (dict, list)):
+            continue
+        at = place_words(_bare(str(v)), text)
+        if at is not None:
+            if text[at[0]:at[1]] != v:
+                st.setdefault("value_given", v)
+                st["value"] = text[at[0]:at[1]]
+            continue
+        want.append(st)
+    r.literals["not_in_passage"] += len(want)
+    if not want:
+        return
+    group = {f"l{n}": st for n, st in enumerate(want, 1)}
+    got = ask([{"role": "system", "content": QUOTE},
+               {"role": "user", "content": f"Passage:\n{text}\n\nStatements:\n" + json.dumps(
+                   {k: {"statement": said(st, items), "value": str(st["value"])} for k, st in group.items()},
+                   ensure_ascii=False)}])
+    r.calls.append({"step": "quote", "s": got.seconds, "prompt": got.prompt_tokens,
+                    "generated": got.completion_tokens, "statements": len(group)})
+    answer = parse_json(got.text)
+    drop: set[int] = set()
+    for k, st in group.items():
+        q = answer.get(k)
+        at = place_words(_bare(q), text) if isinstance(q, str) and _bare(q) and _bare(q).casefold() != "none" else None
+        if at is None:
+            drop.add(id(st))
+            r.literals["dropped"] += 1
+            r.dropped_literals.append({"statement": said(st, items), "value": st["value"],
+                                       "why": "literal not in the passage"})
+            continue
+        st.setdefault("value_given", st["value"])
+        st["value"] = text[at[0]:at[1]]
+        r.literals["quoted"] += 1
+    if drop:
+        # the forms' statements name their source by its index: renumbered
+        index = {old: new for new, old in enumerate(i for i, st in enumerate(r.statements) if id(st) not in drop)}
+        r.statements = [st for st in r.statements if id(st) not in drop]
+        for st in r.statements:
+            if "from_statement" in st and st["from_statement"] in index:
+                st["from_statement"] = index[st["from_statement"]]
 
 
 def _sentence(text: str, at: int) -> list[int]:
@@ -1021,6 +1144,10 @@ def _flag(text: str, r: ChunkResult, items: dict[str, dict], *, lang, entity, re
         d = disagreement(st, items, entity) if entity is not None else None
         if d:
             flags["wikidata"] = d
+        from tools.measure import pilot_lifetime
+        life = pilot_lifetime.flag(st, items, entity) if entity is not None else []
+        if life:
+            flags["lifetime"] = life
         st["flags"] = flags
         if descriptive(st, items):
             st["descriptive"] = True
@@ -1641,6 +1768,22 @@ def books(root: Path, name: str) -> dict[str, list[dict]]:
 CHUNKS_SUFFIX = ".chunks.jsonl"
 
 
+class Narrative:
+    """THE NARRATIVE'S PERIOD (bug 4c, the operator, 2026-12-02): the years the
+    chunks read before last stated — the whole span of the latest chunk that
+    stated any — for a passage that states none, before the book's
+    catalogue span ("1500–1899" in chunk 53). Rebuilt from saved chunks on a
+    resume (`passage_period`)."""
+
+    def __init__(self) -> None:
+        self.period = None
+
+    def heard(self, stated) -> None:
+        if stated:
+            from tools.measure import periods
+            self.period = periods.Period(int(stated[0]), int(stated[1]), "the chunks before")
+
+
 def read_chunks(cut: list[tuple[str, str]], indices: Iterable[int], *, process, saved: Path,
                 context: bool = True, on_saved=None) -> tuple[list[dict], int]:
     """Each chunk of `indices` read by `process(i, chunk_id, text, before)
@@ -1757,12 +1900,16 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
         t0, chunks = time.monotonic(), []
         cut = list(annotations.chunks_of(codex, record).items())
         sense: dict[str, str] = {}
+        told = Narrative()
         at_start = sc.stats() if sc is not None else None
 
         def process(i, cid, text, before):
             r = one_chunk(text, ask=ask, search=search, prop_ok=prop_ok, find_props=find_props,
                           check=checker.check, entity=checker.entity, book=book_period, before=before,
-                          lang=lang, readback=readback, merged=merged, reaches=checker.reaches)
+                          lang=lang, readback=readback, merged=merged, reaches=checker.reaches,
+                          narrative=told.period, quote=True)
+            stated = [r.passage_period.lo, r.passage_period.hi] if r.passage_period else None
+            told.heard(stated)
             shadow = pilot_entities.one_sense(sense, r.items, r.calls, r.search_s)
             return ({"chunk_id": cid, "index": i, "text_hash": chunk_text_hash(text).hex(), "chars": len(text),
                      "before": len(before or ()), "values": r.values, "unplaced": r.unplaced,
@@ -1770,14 +1917,17 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
                      "items": r.items, "statements": r.statements, "dropped_items": r.dropped_items,
                      "implied_seen": r.implied_seen, "implied_dropped": r.implied_dropped,
                      "implied_fates": r.implied_fates, "type_s": round(r.type_s, 3),
-                     "ids_in_values": r.ids_in_values,
+                     "ids_in_values": r.ids_in_values, "dates_as_values": r.dates_as_values,
+                     "literals": r.literals, "dropped_literals": r.dropped_literals,
+                     "period_removed": r.period_removed, "type_removed": r.type_removed,
+                     "passage_period": stated,
                      "leaked": r.leaked,
                      "calls": r.calls, "search_s": round(r.search_s, 3), "error": r.error}, r)
         saved = dest.with_name(dest.stem + CHUNKS_SUFFIX)
         chunks, resumed = read_chunks(
             cut, spread(len(cut), cap, runs_of), process=process, saved=saved, context=context,
-            on_saved=lambda c: pilot_entities.one_sense(sense, c.get("items") or [], c.get("calls") or [],
-                                                        c.get("search_s") or 0.0))
+            on_saved=lambda c: (pilot_entities.one_sense(sense, c.get("items") or [], c.get("calls") or [],
+                                                         c.get("search_s") or 0.0), told.heard(c.get("passage_period"))))
         if resumed:
             say(f"{lang} {record['uid']}: {resumed} chunk(s) resumed from {saved.name}, read before")
         book = {"uid": record["uid"], "title": record.get("title"), "lang": lang, "model": model,
@@ -1911,6 +2061,8 @@ def book_row(out: Path, path: Path) -> dict:
         at += n
     values = [sum((ch.get("values") or {}).get(k, 0) for ch in b["chunks"])
               for k in ("literals", "linked", "new", "not_placed")]
+    literals = [sum((ch.get("literals") or {}).get(k, 0) for ch in b["chunks"])
+                for k in ("not_in_passage", "quoted", "dropped")]
     return {"book": rel, "lang": b["lang"], "uid": b["uid"], "title": b.get("title"),
             "method": b.get("method", "a"), "chunks": len(b["chunks"]), "statements": len(sts),
             "checked": sum(1 for v in vs if v), "kept": sum(1 for v in vs if v and v["verdict"] == "ok"),
@@ -1925,6 +2077,11 @@ def book_row(out: Path, path: Path) -> dict:
             "renounced": sum(1 for st in sts if st.get("form") == "renounced"),
             "actions_left": sum(1 for st in sts if st.get("new_relationship") and ACTION.search(st["relation"])),
             "before_statements": before_st, "before_kept": before_kept, "values": values,
+            "removed": [sum(ch.get("period_removed") or 0 for ch in b["chunks"]),
+                        sum(ch.get("type_removed") or 0 for ch in b["chunks"])],
+            "literals": literals, "dates_as_values": sum(ch.get("dates_as_values") or 0 for ch in b["chunks"]),
+            "ids_in_values": sum(ch.get("ids_in_values") or 0 for ch in b["chunks"]),
+            "lifetime": sum(1 for st in sts if (st.get("flags") or {}).get("lifetime")),
             "descriptive": sum(1 for st in sts if st.get("descriptive")),
             "disputed": sum(1 for st in sts if st.get("disputed")),
             "disputed_by": sum(1 for st in sts if "P1310" in (st.get("qualifier_items") or {})),
@@ -1954,10 +2111,12 @@ def compare(before: Path, after: Path) -> str:
              "| dated after (dates dropped) | events after (linked; their statements; reverse links) "
              "| renounced → P39 | action phrases left as relationships "
              "| statements on previous-chunk items (kept by A) | literals → linked / new / not placed "
+             "| candidates removed after (period / kind) "
+             "| literals not in the passage → quoted / dropped (dates as values; ids in literals; lifetime flags) "
              "| descriptive after | disputed claims after (by whom) "
              "| link+pick calls before / after | link+pick s/chunk before / after "
              "| s/chunk before | s/chunk after | B s/chunk |",
-             "|" + "---|" * 29]
+             "|" + "---|" * 31]
     for path in _book_paths(after):
         a = book_row(after, path)
         b = rows_b.get(a["book"])
@@ -1973,6 +2132,9 @@ def compare(before: Path, after: Path) -> str:
                      f"{a['events']} ({a['events_linked']}; {a['event_statements']}; {a['reverse_links']}) | "
                      f"{a['renounced']} | {a['actions_left']} | {a['before_statements']} ({a['before_kept']}) | "
                      f"{a['values'][0]} → {a['values'][1]} / {a['values'][2]} / {a['values'][3]} | "
+                     f"{a['removed'][0]} / {a['removed'][1]} | "
+                     f"{a['literals'][0]} → {a['literals'][1]} / {a['literals'][2]} "
+                     f"({a['dates_as_values']}; {a['ids_in_values']}; {a['lifetime']}) | "
                      f"{a['descriptive']} | {a['disputed']} ({a['disputed_by']}) | "
                      f"{b['link_pick_calls']} / {a['link_pick_calls']} | "
                      f"{b['link_pick_s_chunk']:.1f} / {a['link_pick_s_chunk']:.1f} | "
@@ -1990,7 +2152,7 @@ def flagged(st: dict, threshold: float | None) -> list[str]:
     scope), wikidata, readback (under the run's threshold)."""
     f = st.get("flags") or {}
     rb = f.get("readback")
-    return ([k for k in ("hedge", "hedge_sentence", "wikidata") if f.get(k)]
+    return ([k for k in ("hedge", "hedge_sentence", "wikidata", "lifetime") if f.get(k)]
             + (["readback"] if rb is not None and threshold is not None and rb < threshold else []))
 
 
@@ -2055,7 +2217,7 @@ def flags_summary(out: Path) -> list[str]:
     path = out / FLAGS_FILE
     doc = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     t = doc.get("threshold") if doc else readback_threshold(out)
-    kinds = ("hedge", "hedge_sentence", "wikidata", "readback")
+    kinds = ("hedge", "hedge_sentence", "wikidata", "lifetime", "readback")
     counts = {k: dict.fromkeys(("flagged", "yes", "no", "partly", "unread"), 0) for k in kinds}
     by_class: dict[str, int] = {}
     total = with_evidence = any_flag = 0
@@ -2225,6 +2387,16 @@ def report(out: Path) -> str:
     lines += flags_summary(out)
     from tools.measure import pilot_implied, pilot_types
     books_all = [json.loads(p.read_text(encoding="utf-8")) for p in _book_paths(out)]
+    chs = [ch for b in books_all for ch in b["chunks"]]
+    lit = {k: sum((ch.get("literals") or {}).get(k, 0) for ch in chs) for k in ("not_in_passage", "quoted", "dropped")}
+    if any("period_removed" in ch for ch in chs):
+        lines += ["", "## Before the pick, and the literals", "",
+                  f"Candidates removed: {sum(ch.get('period_removed') or 0 for ch in chs):,} out of the period, "
+                  f"{sum(ch.get('type_removed') or 0 for ch in chs):,} of another kind. "
+                  f"Literals not in the passage: {lit['not_in_passage']:,}, of them quoted when asked again "
+                  f"{lit['quoted']:,}, dropped {lit['dropped']:,}. Years given as items, made time values: "
+                  f"{sum(ch.get('dates_as_values') or 0 for ch in chs):,}. Literals holding an item id: "
+                  f"{sum(ch.get('ids_in_values') or 0 for ch in chs):,}."]
     lines += pilot_types.summary(books_all)
     lines += pilot_implied.summary(books_all)
     lines += design_summary(out)

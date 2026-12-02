@@ -473,8 +473,10 @@ def test_a_statements_date_is_its_qualifier_and_links_its_items_in_their_time():
                         check=lambda pid, **kw: __import__("tools.measure.wikidata_constraints", fromlist=["x"]).Verdict(True),
                         entity=ENTITIES.get, book=periods.Period(1800, 1900, "the book's catalogue"))
     items = {i["id"]: i for i in r.items}
-    assert items["e2"]["period"] == {"years": "1523", "source": "the statement"}, "the passage's date, not the book's"
-    assert shown[-1].index('"Q70972"') < shown[-1].index('"Q142"') and "987–1792" in shown[-1]
+    assert items["e2"]["period"] == {"years": "1523", "source": "the statement",
+                                     "removed": [{"qid": "Q142", "dates": "1958–"}]}, "the passage's date, not the book's"
+    assert '"Q70972"' in shown[-1] and '"Q142"' not in shown[-1] and "987–1792" in shown[-1], \
+        "the Republic, of 1958, is out of the period: removed before the pick (the operator, 2026-12-02)"
     assert r.statements[0]["qualifiers"] == {"P580": "1523"}
     assert "qualifiers" not in r.statements[1] and r.statements[1]["qualifiers_dropped"], "a date that reads as none"
 

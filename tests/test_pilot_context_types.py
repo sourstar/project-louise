@@ -1,16 +1,19 @@
 """gutenberg-data's pilot, the operator's "A+C" and "I agree" (2026-12-02):
 A, the hedge flag by ConText's scope (tools/measure/pilot_context.py);
 C, where the implied kinds go (tools/measure/pilot_implied.py); 1, the
-candidates ordered by the item's type (tools/measure/pilot_types.py); and
-two defects of München's report on the Italian run — the evidence cut at an
-end's first occurrence, a defined item's id left as a literal."""
+candidates of another kind than the item's type removed
+(tools/measure/pilot_types.py); the evidence at the ends' nearest
+occurrences; and the bugs of the Italian run ("Errors 1, 3, 4 and 6 are
+bugs"): an id as a literal, a literal not in the passage, the period as a
+lookup with the side of a life it falls on (tools/measure/pilot_lifetime.py),
+a year as an item."""
 from __future__ import annotations
 
 import json
 
 from tools.measure import gutenberg_data_pilot as pilot
 from tools.measure import pilot_context as ctx
-from tools.measure import pilot_implied, pilot_types
+from tools.measure import pilot_implied, pilot_lifetime, pilot_types
 
 
 def _span(sentence: str, word: str) -> list[tuple[int, int]]:
@@ -139,17 +142,21 @@ def _reaches(kinds: dict[str, bool | None]):
     return reaches
 
 
-def test_the_candidates_of_the_items_type_come_first_nothing_removed():
+def test_the_candidates_of_the_items_type_come_first_those_of_another_kind_removed():
+    """The operator, 2026-12-02: "'reorder, never remove' is wrong: remove the
+    not plausible candidates"; a kind not known stays for the model."""
     cands = [{"qid": "Q1"}, {"qid": "Q2"}, {"qid": "Q3"}]
     got, said = pilot_types.by_type(cands, "place", _reaches({"Q1": False, "Q2": None, "Q3": True}))
-    assert [c["qid"] for c in got] == ["Q3", "Q2", "Q1"]
-    assert said["moved"] == {"first_before": "Q1", "first_after": "Q3"} and said["fits"] == 1
+    assert [c["qid"] for c in got] == ["Q3", "Q2"]
+    assert said["removed"] == ["Q1"] and said["fits"] == 1 and said["unknown"] == 1
+    assert said["moved"] == {"first_before": "Q1", "first_after": "Q3"}
     assert pilot_types.by_type(cands, "concept", _reaches({}))[0] is cands
-    assert pilot_types.chosen(said, "Q1")["chosen"] == "other"
+    assert pilot_types.chosen(said, "Q2")["chosen"] == "unknown"
     assert pilot_types.chosen(said, None)["chosen"] == "none"
+    assert pilot_types.by_type([{"qid": "Q1"}], "person", _reaches({"Q1": False}))[0] == []
 
 
-def test_one_chunk_orders_by_type_and_says_what_moved_it():
+def test_one_chunk_removes_another_kind_and_says_what_it_did():
     text = "Bergamo si arrese."
     shown = []
 
@@ -166,10 +173,11 @@ def test_one_chunk_orders_by_type_and_says_what_moved_it():
     it = r.items[0]
     assert it["qid"] == "Q628"
     assert it["type_fit"]["moved"] == {"first_before": "Q16154", "first_after": "Q628"}
+    assert it["type_fit"]["removed"] == ["Q16154"] and r.type_removed == 1
     assert it["type_fit"]["chosen"] == "fits" and "of" not in it["type_fit"]
-    assert shown[0].index("Q628") < shown[0].index("Q16154")
+    assert "Q628" in shown[0] and "Q16154" not in shown[0], "of another kind: never offered"
     lines = "\n".join(pilot_types.summary([{"chunks": [{"items": r.items}]}]))
-    assert "the first candidate changed for 1" in lines and "the new first chosen 1" in lines
+    assert "1 candidates removed as of another kind" in lines and "the new first chosen 1" in lines
 
 
 # ---- C: where the implied kinds go ----------------------------------------------
@@ -201,3 +209,158 @@ def test_an_older_runs_implied_items_are_read_by_their_counts():
     text = "\n".join(pilot_implied.summary([book]))
     assert "5 items marked implied by the extraction: placed 2, kept 1, no statement 2, only as subject 0" in text
     assert "a literal made an item 1, a literal 1" in text
+
+
+# ---- the bugs of the Italian run (the operator, 2026-12-02: "Errors 1, 3, 4 and 6 are bugs") ----
+
+def test_bug_1_an_id_the_passage_does_not_hold_goes_through_the_retry_from_a_literal():
+    text = "Lo scritto del Verri fu letto da Pietro."
+    answers = iter([
+        pilot.Call(json.dumps({
+            "items": [{"id": "e1", "label": "Pietro", "type": "person"},
+                      {"id": "e2", "label": "Verri's pamphlet", "type": "work"}],      # defined, not in the passage
+            "statements": [{"subject": "e1", "property": "P1", "property_label": "read", "value": "e2"},
+                           {"subject": "e1", "property": "P2", "property_label": "knew", "value": "'e7'"},
+                           {"subject": "e1", "property": "P3", "property_label": "wrote", "value": "e9"}]}),
+            1.0, 1, 1),
+        pilot.Call(json.dumps({"e2": {"label": "scritto del Verri", "type": "work"},
+                               "e7": {"label": "Verri", "type": "person"}, "e9": "unnamed"}), 1.0, 1, 1)])
+    r = pilot.one_chunk(text, ask=lambda m: next(answers), search=lambda q, d=None: [],
+                        prop_ok=lambda p, label: (p, "id and label"))
+    by = {st["property"]: st for st in r.statements}
+    assert by["P1"]["object"] == "e2" and by["P2"]["object"] == "e7", "named on the retry: the item"
+    assert by["P3"]["somevalue"] is True and by["P3"]["open"]["referent"] == "e9", "unnamed: kept open"
+    assert r.leaked == {"ids": 3, "named": 2, "open": 1} and r.ids_in_values == 3
+
+
+def test_bug_3_a_literal_is_the_passages_own_words_reasked_once_else_dropped():
+    text = "Il duca entrò in Milano con ventimila fanti."
+    r = pilot.ChunkResult(statements=[
+        {"subject": "e1", "property": "P1", "value": "'Milan'"},
+        {"subject": "e1", "property": "P2", "value": "'ventimila fanti'"},
+        {"subject": "e1", "property": "P3", "value": "something else (text cuts off)"},
+        {"subject": "e2", "property": "P793", "object": "e1", "form": "reverse", "from_statement": 4},
+        {"subject": "e1", "property": "P4", "object": "e2"}])
+    items = {"e1": {"surface": "duca"}, "e2": {"surface": "Milano"}}
+    asked = []
+
+    def ask(messages):
+        asked.append(json.loads(messages[-1]["content"].split("Statements:\n", 1)[1]))
+        return pilot.Call('{"l1": "Milano", "l2": "none"}', 1.0, 1, 1)
+    pilot._quote_literals(text, r, items, ask=ask)
+    assert list(asked[0]) == ["l1", "l2"], "the literals not in the passage, in ONE call"
+    assert r.statements[0]["value"] == "Milano" and r.statements[0]["value_given"] == "'Milan'"
+    assert r.statements[1]["value"] == "ventimila fanti", "found once its quotes are stripped: no call"
+    assert [st["property"] for st in r.statements] == ["P1", "P2", "P793", "P4"]
+    assert r.statements[2]["from_statement"] == 3, "the form's source renumbered"
+    assert r.literals == {"not_in_passage": 2, "quoted": 1, "dropped": 1}
+    assert r.dropped_literals[0]["why"] == "literal not in the passage"
+
+
+def test_bug_4_a_passage_with_no_year_takes_the_narratives_then_the_books():
+    from tests.test_periods import ENTITIES
+    from tools.measure import periods
+    told = pilot.Narrative()
+    told.heard(None)
+    assert told.period is None
+    told.heard([1523, 1525])
+    assert told.period == periods.Period(1523, 1525, "the chunks before")
+    text = "Francia mandò soldati."
+    answers = iter([pilot.Call(json.dumps({"items": [{"id": "e1", "label": "Francia", "type": "place"}],
+                                           "statements": []}), 1.0, 1, 1),
+                    pilot.Call('{"e1": "Q70972"}', 1.0, 1, 1)])
+    r = pilot.one_chunk(text, ask=lambda m: next(answers), search=lambda q, d=None: [{"qid": "Q142"}, {"qid": "Q70972"}],
+                        prop_ok=lambda p, label: (p, "id and label"), entity=ENTITIES.get,
+                        book=periods.Period(1500, 1999, "the book's catalogue"), narrative=told.period)
+    assert r.items[0]["period"]["source"] == "the chunks before" and r.period_removed == 1
+    assert r.items[0]["qid"] == "Q70972" and r.passage_period is None
+
+
+def test_bug_6_a_year_is_a_time_never_an_item():
+    text = "Il libro uscì nel 1850."
+    searched = []
+    answers = iter([pilot.Call(json.dumps({
+        "items": [{"id": "e1", "label": "libro", "type": "work"}, {"id": "e2", "label": "1850", "type": "other"}],
+        "statements": [{"subject": "e1", "property": "P577", "property_label": "publication date",
+                        "object": "e2"}]}), 1.0, 1, 1)])
+    r = pilot.one_chunk(text, ask=lambda m: next(answers), search=lambda q, d=None: searched.append(q) or [],
+                        prop_ok=lambda p, label: (p, "id and label"))
+    assert searched == ["libro"], "never searched, never linked"
+    assert r.statements[0]["value"] == "1850" and "object" not in r.statements[0]
+    assert r.dates_as_values == 1 and [it["id"] for it in r.items] == ["e1"]
+
+
+# ---- which side of a life (the operator, 2026-12-02: "Visiting the grave of
+# someone works instead only if the person is already passed away") ----------
+
+def _life(lo, hi):
+    from tests.test_periods import _time
+    claims = {}
+    if lo is not None:
+        claims["P569"] = [_time(lo)]
+    if hi is not None:
+        claims["P570"] = [_time(hi)]
+    return {"claims": claims}
+
+
+def test_the_dead_end_of_a_statement_by_its_property_or_its_words():
+    assert pilot_lifetime.dead_end({"property": "P119"}) == "subject", "place of burial"
+    assert pilot_lifetime.dead_end({"relation": "visited the grave of"}) == "object"
+    assert pilot_lifetime.dead_end({"relation": "fu sepolto in"}) == "subject"
+    assert pilot_lifetime.dead_end({"property": "P20", "property_label": "place of death"}) is None, "dying is alive"
+    assert pilot_lifetime.dead_end({"relation": "commanded"}) is None
+    sts = [{"subject": "e1", "relation": "visited the grave of", "object": "e2"},
+           {"subject": "e3", "relation": "heir of", "object": "e2"},
+           {"subject": "e1", "relation": "met", "object": "e3"}]
+    assert pilot_lifetime.rule_of("e2", sts) == "posthumous"
+    assert pilot_lifetime.rule_of("e1", sts) == "alive"
+    assert pilot_lifetime.rule_of("e3", sts + [{"subject": "e3", "relation": "was buried in", "object": "e9"}]) == "mixed"
+
+
+def test_the_posthumous_rule_removes_the_living_and_keeps_the_long_dead():
+    from tools.measure import periods
+    ents = {"Qold": _life(1401, 1466), "Qalive": _life(1495, 1535), "Qborn": _life(1600, 1650), "Qnone": {}}
+    cands = [{"qid": q} for q in ("Qalive", "Qold", "Qborn", "Qnone")]
+    when = periods.Period(1525, 1525, "the statement")
+    removed: list[dict] = []
+    got = periods.by_period(cands, when, ents.get, removed, rule="posthumous")
+    assert [c["qid"] for c in got] == ["Qold", "Qnone"] and [c["qid"] for c in removed] == ["Qalive", "Qborn"]
+    removed.clear()
+    got = periods.by_period(cands, when, ents.get, removed, rule="alive")
+    assert [c["qid"] for c in got] == ["Qalive", "Qnone"]
+    removed.clear()
+    got = periods.by_period(cands, when, ents.get, removed, rule="mixed")
+    assert [c["qid"] for c in got] == ["Qalive", "Qnone", "Qold", "Qborn"] and removed == [], "mixed: none removed"
+
+
+def test_one_chunk_links_the_grave_to_the_dead_and_flags_the_living_at_its_date():
+    from tools.measure import wikidata_constraints as wc
+    ents = {"Qvisitor": _life(1490, 1550), "Qsforza1": _life(1401, 1466), "Qsforza2": _life(1495, 1535)}
+    text = "Nel 1525 il duca visitò la tomba di Francesco Sforza."
+    answers = iter([
+        pilot.Call(json.dumps({"items": [{"id": "e1", "label": "duca", "type": "person"},
+                                         {"id": "e2", "label": "Francesco Sforza", "type": "person"}],
+                               "statements": [{"subject": "e1", "property": "P1", "property_label": "visited the grave of",
+                                               "object": "e2", "when": {"point": "1525"}}]}), 1.0, 1, 1),
+        pilot.Call('{"e1": "Qvisitor", "e2": "Qsforza1"}', 1.0, 1, 1)])
+    shown = []
+
+    def ask(m):
+        shown.append(m[-1]["content"])
+        return next(answers)
+    found = {"duca": [{"qid": "Qvisitor"}], "Francesco Sforza": [{"qid": "Qsforza2"}, {"qid": "Qsforza1"}]}
+    r = pilot.one_chunk(text, ask=ask, search=lambda q, d=None: found.get(q, []),
+                        prop_ok=lambda p, label: (p, "id and label"), check=lambda pid, **kw: wc.Verdict(True),
+                        entity=ents.get)
+    items = {i["id"]: i for i in r.items}
+    assert items["e2"]["period"]["rule"] == "posthumous" and items["e2"]["qid"] == "Qsforza1"
+    assert items["e2"]["period"]["removed"] == [{"qid": "Qsforza2", "dates": "1495–1535"}]
+    assert "Qsforza2" not in shown[-1], "alive in 1525: never offered for a grave"
+    assert "lifetime" not in r.statements[0]["flags"]
+    st = {"subject": "e2", "property_label": "refused to give the castle", "object": "e1",
+          "qualifiers": {"P585": "1525"}}
+    assert pilot_lifetime.flag(st, items, ents.get) == ["subject Qsforza1 (1401–1466) not alive in 1525"]
+    st = {"subject": "e1", "relation": "visited the grave of", "object": "e2", "qualifiers": {"P585": "1525"}}
+    items["e2"]["qid"] = "Qsforza2"
+    assert pilot_lifetime.flag(st, items, ents.get) == ["object Qsforza2 (1495–1535) not yet dead in 1525"]
+    assert pilot.flagged({"flags": {"lifetime": ["x"]}}, None) == ["lifetime"]

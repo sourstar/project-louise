@@ -2,11 +2,14 @@
 method of DELICATE, 2025, arXiv:2511.10404 — entity-type consistency beside
 temporal plausibility, for historical Italian — among the prior art,
 docs/notes/gutenberg-data-prior-art.md):
-an item's candidates are ORDERED by whether they are of the kind the
-extraction said the item is (a person, a place, an organization, a work, an
-event) — the consistent first, then the not known, then the others. Nothing
-is removed (CLAUDE.md, invariant 4's WEIGHTS: it reorders, never removes);
-the link call still chooses among all of them.
+an item's candidates are set against the kind the extraction said the item
+is (a person, a place, an organization, a work, an event): those of that
+kind first, then those whose kind is not known; those of ANOTHER kind are
+REMOVED before the pick and counted (the operator, 2026-12-02, verbatim:
+"'reorder, never remove' is wrong: remove the not plausible candidates" —
+"Francia" against an ISO 3166-2 code, "Europa" against a board game). This
+is the candidate list a link is chosen from, not a reader's ranking:
+invariant 4's "reorders and never removes" governs the latter.
 
 A candidate's kind is read from our wikidata collection's records: its
 "instance of" (P31) and the "subclass of" (P279) chain above it, walked by
@@ -15,9 +18,10 @@ constraints take, cut at `MAX_CLASSES`) until one of the kind's ROOTS is met.
 The roots are Wikidata's own top classes for each kind; an item typed
 "concept" or "other" is not ordered.
 
-Every item says what moved it (`type_fit`): its kind, how many candidates
-fit, were not known or did not, and the first candidate before the order
-where it changed; after the link, which of those the chosen one was.
+Every item says what the kind did (`type_fit`): its kind, how many
+candidates fit, were not known, and were removed (with their QIDs), the
+first candidate before the order where it changed, and, after the link,
+whether the chosen one fitted or was not known.
 
 DELICATE's other half, temporal plausibility, is our period order
 (tools/measure/periods.py `by_period`): the type order is applied after it,
@@ -29,8 +33,9 @@ from collections.abc import Callable
 
 #: the extraction's type -> Wikidata's top classes for it
 ROOTS: dict[str, frozenset[str]] = {
-    # human, person, fictional human, fictional character, deity
-    "person": frozenset({"Q5", "Q215627", "Q15632617", "Q95074", "Q178885"}),
+    # human, person, fictional human, fictional character, deity; and a group
+    # of humans — a family or a dynasty named as an agent ("i Visconti")
+    "person": frozenset({"Q5", "Q215627", "Q15632617", "Q95074", "Q178885", "Q16334295"}),
     # geographic location, location, geographical feature, administrative territorial entity,
     # human settlement, geographic region, architectural structure, building
     "place": frozenset({"Q2221906", "Q17334923", "Q618123", "Q56061", "Q486972", "Q82794", "Q811979",
@@ -61,17 +66,21 @@ def fit(qid: str | None, typ: str | None, reaches: Callable[..., bool | None]) -
 
 def by_type(cands: list[dict], typ: str | None,
             reaches: Callable[..., bool | None]) -> tuple[list[dict], dict | None]:
-    """The candidates in the type's order (stable: the order they came in
-    kept within each rank), and what the order did — None for a type with no
-    roots."""
+    """The candidates the type admits — those of its kind first, then those
+    whose kind is not known, each rank in the order it came in — and what the
+    kind did; None for a type with no roots. Those of another kind are left
+    out, named in `removed`."""
     if str(typ or "").strip().lower() not in ROOTS or not cands:
         return cands, None
     fits = [fit(c.get("qid"), typ, reaches) for c in cands]
-    order = sorted(range(len(cands)), key=lambda i: _RANK[fits[i]])
+    order = sorted((i for i in range(len(cands)) if fits[i] is not False), key=lambda i: _RANK[fits[i]])
     out = [cands[i] for i in order]
     said = {"type": str(typ).strip().lower(), "fits": fits.count(True), "unknown": fits.count(None),
-            "other": fits.count(False), "of": {c["qid"]: fits[i] for i, c in enumerate(cands) if c.get("qid")}}
-    if out[0].get("qid") != cands[0].get("qid"):
+            "removed": [c.get("qid") for c, f in zip(cands, fits) if f is False],
+            "of": {c["qid"]: fits[i] for i, c in enumerate(cands) if c.get("qid")}}
+    if not said["removed"]:
+        del said["removed"]
+    if out and out[0].get("qid") != cands[0].get("qid"):
         said["moved"] = {"first_before": cands[0].get("qid"), "first_after": out[0].get("qid")}
     return out, said
 
@@ -82,17 +91,16 @@ def chosen(said: dict | None, qid: str | None) -> dict | None:
     if said is None:
         return None
     got = {k: v for k, v in said.items() if k != "of"}
-    got["chosen"] = ("none" if qid is None else
-                     {True: "fits", None: "unknown", False: "other"}[said["of"].get(qid)])
+    got["chosen"] = "none" if qid is None else {True: "fits", None: "unknown"}.get(said["of"].get(qid), "unknown")
     return got
 
 
 def summary(books: list[dict]) -> list[str]:
-    """The report's section: items ordered by type, moved, and the chosen
-    candidates by fit (a link to a candidate of another kind is the error
-    the order is for)."""
-    n = moved = 0
-    by: dict[str, int] = {"fits": 0, "unknown": 0, "other": 0, "none": 0}
+    """The report's section: the items set against their type, the
+    candidates removed as of another kind, the first candidate changed, and
+    the chosen ones by fit."""
+    n = moved = removed = emptied = 0
+    by: dict[str, int] = {"fits": 0, "unknown": 0, "none": 0}
     moved_by: dict[str, int] = {"first_after": 0, "first_before": 0, "another": 0, "none": 0}
     for b in books:
         for ch in b.get("chunks") or []:
@@ -102,6 +110,8 @@ def summary(books: list[dict]) -> list[str]:
                     continue
                 n += 1
                 by[t.get("chosen", "none")] = by.get(t.get("chosen", "none"), 0) + 1
+                removed += len(t.get("removed") or ())
+                emptied += bool(t.get("removed")) and not (t.get("fits") or t.get("unknown"))
                 if t.get("moved"):
                     moved += 1
                     q = it.get("qid")
@@ -110,8 +120,9 @@ def summary(books: list[dict]) -> list[str]:
     if not n:
         return []
     return ["", "## Type consistency when linking", "",
-            f"{n:,} items ordered by their type; the first candidate changed for {moved:,}.", "",
-            "| chosen candidate | fits the type | not known | another kind | none linked |", "|---|---|---|---|---|",
-            f"| all ordered items | {by['fits']} | {by['unknown']} | {by['other']} | {by['none']} |", "",
+            (f"{n:,} items set against their type: {removed:,} candidates removed as of another kind "
+             f"({emptied:,} items left with none); the first candidate changed for {moved:,}."), "",
+            "| chosen candidate | fits the type | not known | none linked |", "|---|---|---|---|",
+            f"| all typed items | {by['fits']} | {by['unknown']} | {by['none']} |", "",
             (f"Where the first candidate changed: the new first chosen {moved_by['first_after']}, the old first "
              f"{moved_by['first_before']}, another {moved_by['another']}, none {moved_by['none']}.")]
