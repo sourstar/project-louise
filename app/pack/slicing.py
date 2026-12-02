@@ -499,8 +499,15 @@ SCHEMES["legi"] = SliceScheme(
               "parts": content_parts(5_000)},
     slice_of=legi_slice)
 
+def _single_hint(row, context=None) -> str:
+    """One slice for every record: the row says it without the document
+    (München, 2026-12-02: met.next's plan fetched and parsed each object —
+    reading every image whole, twice — to learn the slice "all")."""
+    return single_slice(None, 0)
+
+
 DEFAULT_SCHEME = SliceScheme(keys=(), records_per_shard=10_000,
-                             describe={"keys": []}, slice_of=single_slice)
+                             describe={"keys": []}, slice_of=single_slice, hint_of=_single_hint)
 
 
 # ---- slice hints: a scheme's own, never a branch per plugin here ----
@@ -609,7 +616,7 @@ def slice_hint(plugin_name: str, row, context: FamilyContext | None = None) -> s
     a wikidata row can carry."""
     if isinstance(context, FamilyContext):
         plugin_name = "wikidata"
-    hint = getattr(SCHEMES.get(plugin_name), "hint_of", None)
+    hint = getattr(scheme_for(plugin_name), "hint_of", None)
     if hint is None:
         return None
     try:

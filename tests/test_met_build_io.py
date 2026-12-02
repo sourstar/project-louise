@@ -1,0 +1,126 @@
+"""met.next's records build read every image FIVE times, one reader at a time
+(München, 2026-12-02: "planned 15000 documents" in 29 min, 1.9 % CPU, ~20 MB/s
+from tank): the plan fetched and parsed each object (two reads) to learn its
+slice, "all"; the build's fetch read each image only to see it was there, and
+parse read it again; the container pass read the plates one at a time.
+
+Now: the plan answers a one-slice scheme from the row (no fetch, no parse);
+parse names the figures from what fetch learnt reading them (one read, the
+origin-coverage rule kept); the container pass reads a plugin's separate
+plate files PLATE_READERS at a time, one plate a read."""
+from __future__ import annotations
+
+import hashlib
+import shutil
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from app.pack import build as pack_build
+from app.pack import slicing
+from app.plugins.met import SOURCE
+from tests.origin_coverage import files_read
+
+CORPUS = Path(__file__).parent / "fixtures" / "met" / "corpus"
+
+
+def _refs(root):
+    from app.plugins.base import DiscoverState
+    return {int(r.native_id): r for r in SOURCE.discover(DiscoverState(corpus_root=root))}
+
+
+def test_a_one_slice_scheme_is_planned_from_the_row_alone():
+    row = {"native_id": "436535", "path": "/x/objects/0436/436535/object.json", "lang": None}
+    assert slicing.slice_hint("met", row) == "all"
+    assert slicing.slice_hint("a-plugin-with-no-scheme", row) == slicing.scheme_for("met").slice_of(None, 1)
+    assert slicing.slice_hint("wikisource", row) is None, "a scheme that slices by the record still parses"
+
+
+def test_the_plan_never_fetches_a_one_slice_plugin(monkeypatch):
+    from app import plugin_io
+    monkeypatch.setattr(plugin_io, "canonical_doc", lambda *a: pytest.fail("the plan parsed a document"))
+    page = [{"uid": "met:1", "native_id": "1", "path": "p", "lang": None, "in_scope": 1, "error": None}]
+    rows, skipped = pack_build._plan_rows(page, SOURCE, "met", slicing.scheme_for("met"), None)
+    assert rows == [("met:1", "all", 1)] and skipped == []
+
+
+def test_parse_names_the_figures_from_what_fetch_read(tmp_path):
+    root = tmp_path / "c"
+    shutil.copytree(CORPUS, root)
+    for ref in _refs(root).values():
+        raw, fetched = files_read(SOURCE.fetch, ref)
+        doc, parsed = files_read(SOURCE.parse, raw)
+        unit = Path(ref.locator).parent.resolve()
+        assert not [p for p in parsed if unit in p.parents], "parse read an image fetch had read"
+        # a RawDoc made elsewhere (records-vs-origin, a test) still gets its figures, read
+        from app.plugins.base import RawDoc
+        plain = SOURCE.parse(RawDoc(ref=raw.ref, raw_hash=raw.raw_hash, path=raw.path, data=raw.data))
+        assert plain.figures == doc.figures
+        for f in doc.figures:
+            data = (unit / f.href).read_bytes()
+            assert (f.sha256, f.bytes) == (hashlib.sha256(data).hexdigest(), len(data))
+
+
+class _Plates:
+    """A plugin whose plates are separate files, each read slowly."""
+    source_id = "fake"
+    PLATE_READERS = 4
+
+    def __init__(self, data: dict[str, bytes], fail: str | None = None):
+        self.data, self.fail = data, fail
+        self.lock, self.now, self.most, self.calls = threading.Lock(), 0, 0, []
+
+    def read_figures(self, path, native_id, hrefs):
+        with self.lock:
+            self.now += 1
+            self.most = max(self.most, self.now)
+            self.calls.append(dict(hrefs))
+        time.sleep(0.02)
+        with self.lock:
+            self.now -= 1
+        if self.fail in hrefs.values():
+            raise OSError("unreadable")
+        return {h: self.data[href] for h, href in hrefs.items()}
+
+
+def _plates(n_records=6, per=3):
+    data, plates = {}, {}
+    for r in range(n_records):
+        row = {"uid": f"fake:{r}", "path": f"/u/{r}", "native_id": str(r)}
+        for k in range(per):
+            raw = f"plate {r}.{k}".encode() * 50
+            href = f"{r}-{k}.jpg"
+            data[href] = raw
+            plates[hashlib.sha256(raw).hexdigest()] = (row, href)
+    return data, plates
+
+
+def test_the_plates_are_read_in_threads_one_plate_a_read_and_land_whole(tmp_path):
+    from app.hold import figures as fig_mod
+    data, plates = _plates()
+    plugin = _Plates(data)
+    pack_build._write_figures(plugin, tmp_path / "pack", "all", 1, plates, lambda *_: None)
+    container = fig_mod.path_for(tmp_path / "pack", "all", 1)
+    assert fig_mod.verify(container) == (len(plates), [])
+    for h, (_row, href) in plates.items():
+        assert fig_mod.read_figure(container, h) == data[href]
+    assert 1 < plugin.most <= plugin.PLATE_READERS, "several at once, never more than declared"
+    assert all(len(c) == 1 for c in plugin.calls), "one plate a read: never a whole record held"
+
+
+def test_a_plate_that_cannot_be_read_names_its_record(tmp_path):
+    data, plates = _plates()
+    with pytest.raises(ValueError, match=r"^fake:4: the record names 3 plate\(s\)"):
+        pack_build._write_figures(_Plates(data, fail="4-1.jpg"), tmp_path / "pack", "all", 1, plates,
+                                  lambda *_: None)
+    assert not [p for p in (tmp_path / "pack").rglob("*") if p.is_file()], "nothing left behind"
+
+
+def test_a_plugin_that_says_nothing_stays_serial(tmp_path):
+    data, plates = _plates(n_records=3)
+    plugin = _Plates(data)
+    plugin.PLATE_READERS = 1
+    pack_build._write_figures(plugin, tmp_path / "pack", "all", 1, plates, lambda *_: None)
+    assert plugin.most == 1 and [len(c) for c in plugin.calls] == [3, 3, 3], "one read a record, as before"
