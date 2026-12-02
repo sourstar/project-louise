@@ -440,6 +440,8 @@ def test_a_pick_from_the_core_is_taken_and_the_core_is_shown_once_a_call():
     by = {st["relation"]: st for st in r.statements}
     assert by["was duke of"]["property"] == "P39" and by["was duke of"]["property_known_by"] == "from the core"
     assert by["had"]["property"] is None, "outside its list and the core: none"
+    assert by["had"]["new_relationship"] and by["had"]["at"]["subject"] == [0, 8], \
+        "kept as a new relationship, where it stands (the operator: keep events as relationships)"
     assert prompts[-1].count("Core properties") == 1 and '"P39"' in prompts[-1]
 
 
@@ -473,3 +475,31 @@ def test_a_statements_date_is_its_qualifier_and_links_its_items_in_their_time():
     assert shown[-1].index('"Q70972"') < shown[-1].index('"Q142"') and "987–1792" in shown[-1]
     assert r.statements[0]["qualifiers"] == {"P580": "1523"}
     assert "qualifiers" not in r.statements[1] and r.statements[1]["qualifiers_dropped"], "a date that reads as none"
+
+
+def test_a_new_relationship_is_never_checked_by_a_and_its_phrases_are_counted(tmp_path):
+    """The operator, 2026-12-02: "Keep events as relationships" — "Lautrec |
+    headed to | Piacenza", "Morone | paid ransom | ventimila ducati"."""
+    answers = iter([
+        pilot.Call(json.dumps({"items": [{"id": "e1", "label": "Lautrec", "type": "person"},
+                                         {"id": "e2", "label": "Piacenza", "type": "place"}],
+                               "statements": [{"subject": "e1", "relation": "headed to", "object": "e2",
+                                               "when": {"point": "1522"}}]}), 1.0, 1, 1),
+        pilot.Call('{"e1": "Q1", "e2": "Q2"}', 1.0, 1, 1),
+        pilot.Call('{"s1": "none"}', 1.0, 1, 1)])
+    checked = []
+
+    def check(pid, **kw):
+        checked.append(pid)
+        from tools.measure.wikidata_constraints import Verdict
+        return Verdict(True)
+    text = "Lautrec si diresse a Piacenza nel 1522."
+    r = pilot.one_chunk(text, ask=lambda m: next(answers), search=lambda q, d=None: [{"qid": "Q1" if q == "Lautrec" else "Q2"}],
+                        prop_ok=lambda p, label: (None, "unknown"), find_props=lambda q: [], check=check)
+    st = r.statements[0]
+    assert st["new_relationship"] and st["relation"] == "headed to" and st["qualifiers"] == {"P585": "1522"}
+    assert st["constraints"]["verdict"] == "relationship" and checked == [], "A does not check it"
+    _book(tmp_path, "rel", [st, {**st, "relation": "Headed to"}, {**st, "relation": "paid ransom"}], method="b")
+    text = pilot.report(tmp_path / "rel")
+    assert "New relationships: 3 in 2 phrases" in text and "- headed to — 2" in text
+    assert pilot.book_row(tmp_path / "rel", tmp_path / "rel" / "it" / "7.json")["relationships"] == 3
