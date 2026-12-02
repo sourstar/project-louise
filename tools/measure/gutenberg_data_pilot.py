@@ -379,6 +379,8 @@ class ChunkResult:
     passage_period: Any = None
     #: the candidates removed as of another kind than the item's type
     type_removed: int = 0
+    #: statements whose object is their own subject, dropped
+    self_statements: int = 0
     #: THE NARRATIVE CLOCK (tools/measure/pilot_clock.py): the chunk's dates in
     #: text order, and the clock it started from
     timeline: list = field(default_factory=list)
@@ -569,7 +571,7 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
         from tools.measure import pilot_types
         t1 = time.monotonic()
         for iid in listed:
-            listed[iid], said_t = pilot_types.by_type(listed[iid], items[iid].get("type"), reaches)
+            listed[iid], said_t = pilot_types.by_type(listed[iid], items[iid].get("type"), reaches, entity)
             if said_t is not None:
                 typed[iid] = said_t
                 r.type_removed += len(said_t.get("removed") or ())
@@ -586,10 +588,15 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
                                         typed.get(iid))
             if got_l is not None:
                 lookups[iid] = got_l
-    # a statement ABOUT an implied item is knowledge from outside the passage
-    raw = [st for st in got.get("statements") or []
-           if isinstance(st, dict) and str(st.get("subject")) in items
-           and not items[str(st.get("subject"))].get("implied")]
+    # a statement ABOUT an implied item is knowledge from outside the passage;
+    # one whose object is its own subject states nothing (München, the 9ce2bb44
+    # rerun: "Prospero Colonna — None — Prospero Colonna", five of them): dropped, counted
+    stated_all = [st for st in got.get("statements") or [] if isinstance(st, dict)]
+    r.self_statements = sum(1 for st in stated_all
+                            if st.get("object") is not None and str(st.get("object")) == str(st.get("subject")))
+    raw = [st for st in stated_all
+           if str(st.get("subject")) in items and not items[str(st.get("subject"))].get("implied")
+           and not (st.get("object") is not None and str(st.get("object")) == str(st.get("subject")))]
     for st in raw:
         if str(st.get("object")) in unnamed:
             st["_open"] = str(st["object"])
@@ -1945,6 +1952,7 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
                      "ids_in_values": r.ids_in_values, "dates_as_values": r.dates_as_values,
                      "literals": r.literals, "dropped_literals": r.dropped_literals,
                      "period_removed": r.period_removed, "type_removed": r.type_removed,
+                     "self_statements": r.self_statements,
                      "passage_period": stated,
                      "leaked": r.leaked,
                      "calls": r.calls, "search_s": round(r.search_s, 3), "error": r.error}, r)

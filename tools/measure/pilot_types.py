@@ -50,14 +50,21 @@ ROOTS: dict[str, frozenset[str]] = {
 _RANK = {True: 0, None: 1, False: 2}
 
 
-def fit(qid: str | None, typ: str | None, reaches: Callable[..., bool | None]) -> bool | None:
+def fit(qid: str | None, typ: str | None, reaches: Callable[..., bool | None], entity=None) -> bool | None:
     """True: the candidate is an instance of one of the type's roots; False:
     the walk ended without one; None: not known (no roots for the type, a
-    record not held, the walk cut short)."""
+    record not held, the walk cut short — or a record that states no
+    "instance of" at all: nothing says its kind, so it is not of another one;
+    München, the 9ce2bb44 rerun: "Gastone di Foix" → Q299276, a person whose
+    record here names no P31, removed as of another kind)."""
     from tools.measure import wikidata_constraints as wc
     roots = ROOTS.get(str(typ or "").strip().lower())
     if not roots or not qid:
         return None
+    if entity is not None:
+        rec = entity(qid)
+        if rec is None or not wc._values(rec, wc.INSTANCE_OF):
+            return None
     try:
         return reaches(qid, roots, wc.REL_INSTANCE)
     except Exception:   # noqa: BLE001 — a walk that cannot be read is not known
@@ -65,14 +72,14 @@ def fit(qid: str | None, typ: str | None, reaches: Callable[..., bool | None]) -
 
 
 def by_type(cands: list[dict], typ: str | None,
-            reaches: Callable[..., bool | None]) -> tuple[list[dict], dict | None]:
+            reaches: Callable[..., bool | None], entity=None) -> tuple[list[dict], dict | None]:
     """The candidates the type admits — those of its kind first, then those
     whose kind is not known, each rank in the order it came in — and what the
     kind did; None for a type with no roots. Those of another kind are left
     out, named in `removed`."""
     if str(typ or "").strip().lower() not in ROOTS or not cands:
         return cands, None
-    fits = [fit(c.get("qid"), typ, reaches) for c in cands]
+    fits = [fit(c.get("qid"), typ, reaches, entity) for c in cands]
     order = sorted((i for i in range(len(cands)) if fits[i] is not False), key=lambda i: _RANK[fits[i]])
     out = [cands[i] for i in order]
     said = {"type": str(typ).strip().lower(), "fits": fits.count(True), "unknown": fits.count(None),
