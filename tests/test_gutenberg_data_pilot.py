@@ -1043,3 +1043,18 @@ def test_each_answer_is_a_real_use_of_its_model(monkeypatch):
     monkeypatch.setattr(httpc, "post", lambda *a, **kw: Answer())
     pilot._chat(pilot.MODEL_35B)([{"role": "user", "content": "x"}])
     assert touched == [(config.CHAT_URL, pilot.MODEL_35B)]
+
+
+def test_cache_delta_is_the_books_own_share():
+    """A book's cache line is the stats now less the stats at its start (2026-12-02:
+    a NameError there lost a 69-minute run after every chunk was read)."""
+    class Sc:
+        def __init__(self, h, m, s):
+            self.h, self.m, self.s = h, m, s
+        def stats(self):
+            return {"hits": self.h, "misses": self.m, "saved_s": self.s, "bytes": 1, "path": "x"}
+    sc = Sc(10, 4, 3.0)
+    at = sc.stats()
+    sc.h, sc.m, sc.s = 15, 6, 4.5
+    assert pilot.cache_delta(sc, at) == {"hits": 5, "misses": 2, "saved_s": 1.5}
+    assert pilot.cache_delta(None, None) is None
