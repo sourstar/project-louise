@@ -3750,6 +3750,38 @@ def cmd_dev_embed_select(a) -> int:
     return 0
 
 
+def cmd_dev_embed_first(a) -> int:
+    """`louise dev embed-first <collection> (--native-range LO:HI | --ids FILE)`
+    (app/embed_first.py; operator, 2026-12-02): these documents into the
+    worker's embed queue, so the worker embeds them before the rest, under
+    its own gates. Held and not embedded only; the rest counted by why.
+    Writes the manifest's queue only, in short windows; nothing to stop."""
+    from app import collections as _cm, embed_first
+    from app import db as _db
+    c = _cm.by_name(a.collection)
+    if c is None:
+        raise CodexError(f"{a.collection}: not a collection this node holds")
+    if (a.native_range is None) == (a.ids is None):
+        raise CodexError("give one of --native-range LO:HI and --ids FILE")
+    read = [0]
+    with _closing(_db.connect(c)) as con:
+        if a.native_range is not None:
+            try:
+                lo, hi = embed_first.parse_range(a.native_range)
+            except ValueError as e:
+                raise CodexError(str(e)) from None
+            uids = embed_first.uids_in_range(con, c.plugin, lo, hi, read)
+        else:
+            with open(a.ids, encoding="utf-8") as f:
+                lines = f.read().splitlines()
+            read[0] = len(lines)
+            uids = embed_first.uids_of(lines, c.plugin)
+        got = embed_first.queue(con, uids)
+        waiting = con.execute("SELECT COUNT(*) FROM embed_queue").fetchone()[0]
+    print(json.dumps({"collection": c.name, "read": read[0], **got.as_dict(), "queue_now": waiting}, indent=2))
+    return 0
+
+
 def cmd_dev_wikipedia_coverage(a) -> int:
     """`louise dev wikipedia-coverage [<collection>] [--lang L] [--samples N]`
     (app/wikipedia_coverage.py; 2026-11-17): per wiki of the collection's run,
@@ -9678,6 +9710,14 @@ def build_parser() -> argparse.ArgumentParser:
     root_arg(p); p.add_argument("collection")
     p.add_argument("--apply", action="store_true", help="write the marks now, under the collection's lock")
     p.set_defaults(fn=cmd_dev_embed_select)
+    p = dverbs.add_parser("embed-first", help="these documents embedded before the rest: queued in the worker's "
+                                              "embed queue, held and not embedded only (writes the queue)")
+    root_arg(p); p.add_argument("collection")
+    p.add_argument("--native-range", metavar="LO:HI", help="native ids from LO to HI, both included, as numbers; "
+                                                           "give it tight (wikidata's properties: "
+                                                           "1000000000:1000099999)")
+    p.add_argument("--ids", metavar="FILE", help="a file of uids or native ids, one a line")
+    p.set_defaults(fn=cmd_dev_embed_first)
     p = dverbs.add_parser("wikipedia-coverage", help="the pages of a wikipedia collection's run that no row of its "
                                                      "manifest holds, per wiki, with a sample; read-only")
     p.add_argument("collection", nargs="?", help="the wikipedia collection (default: the node's one)")
