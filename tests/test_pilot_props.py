@@ -412,10 +412,9 @@ def test_the_core_tail_and_the_kept_statement_carry_the_text():
     r = pilot.one_chunk(TEXT, ask=ask, search=lambda q, d=None: [{"qid": v} for k, v in qids.items() if k in q][:1],
                         prop_ok=lambda p, l: (None, "unknown"), find_props=Find(), check=c.check, lang="it",
                         constraints=c)
-    system, pick = calls[2][0]["content"], calls[2][-1]["content"]
+    pick = calls[2][-1]["content"]
     assert TEXTS["P19"]["reads"] in pick and "Douglas Adams → Cambridge" in pick, "its own candidate's text"
-    assert "Core properties" not in pick
-    tail = json.loads(system.split("Core properties, which any statement may take:\n", 1)[1])
+    tail = json.loads(pick.split("Core properties, which any statement may take:\n", 1)[1])
     assert tail == [{"pid": "P31", "label": "instance of", **TEXTS["P31"], "takes": "wikibase-item"}]
     st = r.statements[0]
     assert st["property_text"] == {"pid": "P19", "label": "p19", **TEXTS["P19"]}, "kept: what the pick was told"

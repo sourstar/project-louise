@@ -380,6 +380,14 @@ def spread(n: int, cap: int | None, runs_of: int = 1) -> list[int]:
     return sorted({round(i * (n - 1) / (cap - 1)) for i in range(cap)})
 
 
+def chunk_indices(n: int, cap: int | None, runs_of: int, wanted: list[int] | None) -> tuple[list[int], list[int]]:
+    """(the chunk indices read of a book of `n`, the asked ones beyond it):
+    `wanted` alone where chunks were asked by index (--chunks), else `spread`."""
+    if wanted is None:
+        return spread(n, cap, runs_of), []
+    return [i for i in wanted if 0 <= i < n], [i for i in wanted if i >= n]
+
+
 def round_robin(by_lang: dict[str, list[Any]], langs: Iterable[str] = LANGS) -> list[tuple[str, Any]]:
     """The first of every language, then the second…: a run cut short covers every language."""
     out, i = [], 0
@@ -1654,8 +1662,7 @@ def _merged_call(text: str, shown_items: dict, shown_sts: dict, tail: str, *, as
                    + (f"\n\nItems:\n{json.dumps(its, ensure_ascii=False)}" if its else "")
                    + (f"\n\nStatements:\n{json.dumps(sts, ensure_ascii=False)}" if sts else ""))
         try:
-            got = ask([{"role": "system", "content": with_tail(MERGED, tail if sts else "")},
-                       {"role": "user", "content": content}])
+            got = ask(tail_messages(MERGED, content, tail if sts else ""))
         except ChatRefused as e:
             if e.status != 400 or len(group) == 1:
                 raise
@@ -1706,14 +1713,27 @@ def verdict_of(st: dict, items: dict[str, dict], check) -> dict:
     return {"verdict": v.word, "why": v.why, "via": v.via}
 
 
-def with_tail(prompt: str, tail: str) -> str:
-    """A pick's system prompt with the core properties after it. WHY THERE, not
-    after the passage (München, 2026-12-03: a pick call's prompt 5,620 ->
-    11,100 tokens once each core property came with its text): the tail is the
-    same for every call of a run, and the chat server keeps the longest prefix
-    a call shares with the one before (llama.cpp's prompt cache,
-    `cache_prompt`), so it is read once per run instead of once per call."""
-    return f"{prompt}\n\n{tail}" if tail else prompt
+#: where the core properties' tail goes. False: after the passage, as every
+#: run read it until 1faf1b61. True (--tail-in-system): in the system message,
+#: the same for every call of a run, so the chat server's prompt cache
+#: (llama.cpp keeps the longest prefix a call shares with the one before)
+#: reads it once per run (München, 2026-12-03: a pick call's prompt 5,620 ->
+#: 11,100 tokens once each core property came with its text). WHY NOT THE
+#: DEFAULT (München's partial of 1faf1b61, 2026-12-04, 12 chunks against
+#: d34c673c: constraint ok 94 -> 71, relationships 288 -> 330): moving it is a
+#: change of prompt, not only of speed, and it shipped with the reads change,
+#: so neither is known to have moved the picks. It is measured on its own
+#: before it is the default (performance is second to consistency).
+TAIL_IN_SYSTEM = False
+
+
+def tail_messages(prompt: str, content: str, tail: str) -> list[dict]:
+    """A call's two messages with the core properties' tail where
+    TAIL_IN_SYSTEM puts it."""
+    if tail and TAIL_IN_SYSTEM:
+        return [{"role": "system", "content": f"{prompt}\n\n{tail}"}, {"role": "user", "content": content}]
+    return [{"role": "system", "content": prompt},
+            {"role": "user", "content": content + (f"\n\n{tail}" if tail else "")}]
 
 
 def link(text: str, shown: dict[str, dict], *, ask: Callable[[list[dict]], "Call"],
@@ -1730,8 +1750,8 @@ def link(text: str, shown: dict[str, dict], *, ask: Callable[[list[dict]], "Call
         group = todo.pop(0)
         part = {iid: shown[iid] for iid in group}
         try:
-            got = ask([{"role": "system", "content": with_tail(prompt, tail)},
-                       {"role": "user", "content": f"Passage:\n{text}\n\n{heading}:\n{json.dumps(part, ensure_ascii=False)}"}])
+            got = ask(tail_messages(
+                prompt, f"Passage:\n{text}\n\n{heading}:\n{json.dumps(part, ensure_ascii=False)}", tail))
         except ChatRefused as e:
             if e.status != 400 or len(group) == 1:
                 raise
@@ -2184,16 +2204,45 @@ CHUNKS_SUFFIX = ".chunks.jsonl"
 
 
 
+def _same_chunk(c: dict | None, at: tuple[str, str]) -> bool:
+    """A saved chunk is the cut's own: the same id and text hash."""
+    from app.embeddings import chunk_text_hash
+    return bool(c) and c.get("chunk_id") == at[0] and c.get("text_hash") == chunk_text_hash(at[1]).hex()
+
+
+def saved_chunks(run: Path, lang: str, native_id: str) -> dict[int, dict]:
+    """A run's chunks of one book by index: its book file, or the chunks file
+    a run stopped short left (a partial)."""
+    book = run / lang / f"{native_id}.json"
+    if book.is_file():
+        return {c["index"]: c for c in json.loads(book.read_text(encoding="utf-8")).get("chunks") or []
+                if isinstance(c.get("index"), int)}
+    part = run / lang / f"{native_id}{CHUNKS_SUFFIX}"
+    got: dict[int, dict] = {}
+    if part.is_file():
+        for line in part.read_text(encoding="utf-8").splitlines():
+            try:
+                c = json.loads(line)
+            except ValueError:
+                continue                     # the line a crash cut
+            if isinstance(c, dict) and isinstance(c.get("index"), int):
+                got[c["index"]] = c
+    return got
+
+
 def read_chunks(cut: list[tuple[str, str]], indices: Iterable[int], *, process, saved: Path,
-                context: bool = True, on_saved=None) -> tuple[list[dict], int]:
+                context: bool = True, on_saved=None, prior: dict[int, dict] | None = None) -> tuple[list[dict], int]:
     """Each chunk of `indices` read by `process(i, chunk_id, text, before)
     -> (its saved dict, its ChunkResult)` and appended to `saved` the moment
     it is read (flushed, fsynced). A run cut short RESUMES: a saved chunk
     whose index, id and text hash are the cut's own is kept, never read
     again (`on_saved` sees it, so what a book accumulates — one sense — is
     rebuilt); a line the crash cut is read again. The previous chunk's items
-    reach the next (PRONOUNS) across a resume too. Returns (the chunks, how
-    many were resumed)."""
+    reach the next (PRONOUNS) across a resume too. `prior`: an earlier run's
+    chunks by index (--context-from): a chunk whose previous one is not read
+    here takes that run's previous chunk's items, when its id and text hash
+    are the cut's own, so a chunk read alone reads as it did in that run.
+    Returns (the chunks, how many were resumed)."""
     from app.embeddings import chunk_text_hash
     done: dict[int, dict] = {}
     if saved.is_file():
@@ -2223,6 +2272,8 @@ def read_chunks(cut: list[tuple[str, str]], indices: Iterable[int], *, process, 
                     on_saved(c)
                 continue
             before = context_of(prev[1]) if context and prev is not None and prev[0] == i - 1 else None
+            if before is None and context and prior and i > 0 and _same_chunk(prior.get(i - 1), cut[i - 1]):
+                before = context_of(ChunkResult(items=list(prior[i - 1].get("items") or [])))
             c, r = process(i, cid, text, before)
             f.write(json.dumps(c, ensure_ascii=False) + "\n")
             f.flush()
@@ -2243,12 +2294,22 @@ def cache_delta(sc, at_start: dict | None) -> dict | None:
 
 def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: int | None = None,
         method: str = "a", only: Iterable[str] | None = None, runs_of: int = 1, context: bool = True,
-        merged: bool = False, cache: Path | None = None, use_cache: bool = True, say=print) -> dict:
+        merged: bool = False, cache: Path | None = None, use_cache: bool = True, say=print,
+        chunks: Iterable[int] | None = None, context_from: Path | None = None,
+        tail_in_system: bool = False) -> dict:
     """`method`: "a", the property written by the model and checked (A);
     "b", the property picked from a candidate list, then checked (A+B).
     `only`: these book uids alone, among the picked ones. `runs_of`: see
     `spread`. `context` (PRONOUNS): a chunk read right after its previous
-    one gets that one's items; False for the measurement's baseline."""
+    one gets that one's items; False for the measurement's baseline.
+    `chunks` (the operator, 2026-12-04: "stop whole-book reruns", a fix is
+    tried on the problem chunks first): these chunk indexes of each book
+    alone, in place of `cap`. `context_from`: an earlier run whose chunks
+    give a chunk read alone its previous chunk's items (`read_chunks`).
+    `tail_in_system`: see TAIL_IN_SYSTEM."""
+    global TAIL_IN_SYSTEM
+    TAIL_IN_SYSTEM = tail_in_system
+    wanted = sorted({int(i) for i in chunks}) if chunks is not None else None
     from app.embeddings import chunk_text_hash
     from app.hold import annotations
     from app.hold import collection as col
@@ -2330,8 +2391,12 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
                      "calls": r.calls, "search_s": round(r.search_s, 3), "error": r.error,
                      "memory": mem}, r)
         saved = dest.with_name(dest.stem + CHUNKS_SUFFIX)
+        indices, beyond = chunk_indices(len(cut), cap, runs_of, wanted)
+        if beyond:
+            say(f"{lang} {record['uid']}: chunk(s) {beyond} beyond its {len(cut)}, not read")
+        prior = saved_chunks(context_from, lang, record["native_id"]) if context_from is not None else None
         chunks, resumed = read_chunks(
-            cut, spread(len(cut), cap, runs_of), process=process, saved=saved, context=context,
+            cut, indices, process=process, saved=saved, context=context, prior=prior,
             on_saved=lambda c: pilot_entities.one_sense(sense, c.get("items") or [], c.get("calls") or [],
                                                         c.get("search_s") or 0.0))
         if resumed:
@@ -2339,7 +2404,9 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
         book = {"uid": record["uid"], "title": record.get("title"), "lang": lang, "model": model,
                 "seconds": round(time.monotonic() - t0, 1), "chunks_total": len(cut), "cap": cap,
                 "method": method, "runs_of": runs_of, "context": context, "merged": merged,
-                "resumed_chunks": resumed,
+                "resumed_chunks": resumed, "chunks_asked": wanted,
+                "context_from": str(context_from) if context_from is not None else None,
+                "tail_in_system": tail_in_system,
                 "subjects": pilot_entities.subjects_of(record),
                 "cache": cache_delta(sc, at_start),
                 "period": ({"years": book_period.said(), "source": book_period.source} if book_period else None),
@@ -2351,7 +2418,7 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
         saved.unlink(missing_ok=True)       # the book holds them now
         say(f"{lang} {record['uid']}: {len(chunks)} chunks in {book['seconds']} s")
     summary = {"state_at_start": start, "loads": loads, "seed": SEED, "books_per_language": BOOKS, "cap": cap,
-               "runs_of": runs_of, "context": context, "cache": sc.stats() if sc is not None else None,
+               "runs_of": runs_of, "context": context, "chunks": wanted, "tail_in_system": tail_in_system, "cache": sc.stats() if sc is not None else None,
                "picked": {lang: [b["uid"] for b in v] for lang, v in chosen.items()}}
     (out / "summary.json").write_text(json.dumps(summary, indent=1, ensure_ascii=False), encoding="utf-8")
     return summary
@@ -2430,14 +2497,45 @@ ACTION = re.compile(r"\b(captur|seiz|besieg|defeat|won\b|wins?\b|signed|signs\b|
                     r"occupied|occupies|occupy|execut)", re.I)
 
 
-def book_row(out: Path, path: Path) -> dict:
+def _compare_paths(out: Path) -> list[Path]:
+    """A run's books for the comparison: its book files, and the chunks file
+    of each book a run stopped short left (a partial)."""
+    books = _book_paths(out)
+    have = {p.with_suffix("") for p in books}
+    return sorted([*books, *(p for p in out.glob(f"*/*{CHUNKS_SUFFIX}")
+                             if p.with_name(p.name[:-len(CHUNKS_SUFFIX)]) not in have)])
+
+
+def _load_book(path: Path) -> tuple[str, dict]:
+    """(the book's key, `<lang>/<id>.json`; the book), from its book file or
+    from a partial's chunks file."""
+    if path.name.endswith(CHUNKS_SUFFIX):
+        stem = path.name[:-len(CHUNKS_SUFFIX)]
+        got = saved_chunks(path.parent.parent, path.parent.name, stem)
+        return (f"{path.parent.name}/{stem}.json",
+                {"uid": stem, "title": None, "lang": path.parent.name, "partial": True,
+                 "chunks": [got[i] for i in sorted(got)]})
+    return f"{path.parent.name}/{path.name}", json.loads(path.read_text(encoding="utf-8"))
+
+
+def book_row(out: Path, path: Path, indexes: set[int] | None = None) -> dict:
     """One book's counts: statements, kept by A, dropped by A (by kind),
-    unchecked, "none" by B, and its seconds a chunk with what B added."""
+    unchecked, "none" by B, and its seconds a chunk with what B added.
+    `path`: a book file or a partial's chunks file; `indexes`: these chunks
+    alone (a comparison counts the chunks both runs read)."""
     from tools.measure import pilot_props, wikidata_constraints as wc
-    b = json.loads(path.read_text(encoding="utf-8"))
-    rel = str(path.relative_to(out))
-    sts = [st for ch in b["chunks"] for st in ch["statements"]]
+    rel, b = _load_book(path)
     vs = _verdicts(out, rel, b)
+    if indexes is not None:
+        kept_ch, kept_vs, at = [], [], 0
+        for ch in b["chunks"]:
+            n = len(ch["statements"])
+            if ch.get("index") in indexes:
+                kept_ch.append(ch)
+                kept_vs += vs[at:at + n]
+            at += n
+        b, vs = {**b, "chunks": kept_ch}, kept_vs
+    sts = [st for ch in b["chunks"] for st in ch["statements"]]
     dropped = [v for v in vs if v and v["verdict"] == "dropped"]
     kinds: dict[str, int] = {}
     for v in dropped:
@@ -2509,7 +2607,7 @@ def compare(before: Path, after: Path) -> str:
     """The Markdown comparison of two runs over the same books and chunks:
     per book, statements before and after, dropped by A, none by B, and the
     seconds added a chunk. Written to `<after>/compare.md`."""
-    rows_b = {r["book"]: r for r in (book_row(before, p) for p in _book_paths(before))}
+    before_paths = {_load_book(p)[0]: p for p in _compare_paths(before)}
     lines = [f"# gutenberg-data pilot: {before.name} against {after.name}", "",
              "| book | lang | chunks | linked before | linked after | statements before | kept by A before "
              "| statements after | kept by A after | dropped by A after (kinds) | unchecked after | none by B (core picks) "
@@ -2525,11 +2623,16 @@ def compare(before: Path, after: Path) -> str:
              "| s/chunk before | s/chunk after | B s/chunk |",
              "|" + "---|" * 31]
     matching: list[tuple[str, dict, dict]] = []
-    for path in _book_paths(after):
-        a = book_row(after, path)
-        b = rows_b.get(a["book"])
-        if b is None:
+    for path in _compare_paths(after):
+        key, book_a = _load_book(path)
+        if key not in before_paths:
             continue
+        # the chunks both runs read: a partial or a run of chosen chunks is
+        # compared on what it shares with the other, never on its whole book
+        _, book_b = _load_book(before_paths[key])
+        common = ({c.get("index") for c in book_a["chunks"]} & {c.get("index") for c in book_b["chunks"]})
+        a = book_row(after, path, common)
+        b = book_row(before, before_paths[key], common)
         matching.append((a["title"] or a["uid"], b["props"], a["props"]))
         kinds = ", ".join(f"{k} {n}" for k, n in sorted(a["dropped_by"].items())) or "—"
         lines.append(f"| {a['title'] or a['uid']} | {a['lang']} | {a['chunks']} | {b['linked']}/{b['items']} | "
@@ -2928,6 +3031,15 @@ def main(argv: list[str] | None = None) -> int:
                         "RUN/rehedge.json, and stop")
     p.add_argument("--implied", type=Path, default=None, metavar="RUN",
                    help="where RUN's implied kinds went (no model call), and stop")
+    p.add_argument("--chunks", default=None, metavar="I,J,…",
+                   help="these chunk indexes of each book alone (with --books: the problem chunks), in place "
+                        "of --max-chunks")
+    p.add_argument("--context-from", type=Path, default=None, metavar="RUN",
+                   help="a chunk whose previous one is not read takes RUN's previous chunk's items as its "
+                        "context, so it reads as it did in RUN")
+    p.add_argument("--tail-in-system", action="store_true",
+                   help="the core properties in the system message (the prompt cache's variant, 1faf1b61), "
+                        "not after the passage")
     p.add_argument("--compare", type=Path, default=None, metavar="BEFORE",
                    help="compare --out's books with BEFORE's, the same books and chunks: OUT/compare.md, and stop")
     a = p.parse_args(argv)
@@ -2967,7 +3079,9 @@ def main(argv: list[str] | None = None) -> int:
     run(root, a.collection, a.out, langs=[x for x in a.langs.split(",") if x], cap=a.max_chunks,
         method=a.method, only=[x for x in (a.books or "").split(",") if x] or None,
         runs_of=max(1, a.runs_of), context=not a.no_context, merged=a.merged, cache=a.cache,
-        use_cache=not a.no_cache)
+        use_cache=not a.no_cache,
+        chunks=[int(x) for x in a.chunks.split(",") if x.strip()] if a.chunks else None,
+        context_from=a.context_from, tail_in_system=a.tail_in_system)
     print(report(a.out))
     return 0
 

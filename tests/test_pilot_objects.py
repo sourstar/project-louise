@@ -59,6 +59,7 @@ def test_an_unlinked_object_is_named_from_the_passage_or_the_statement_waits():
     listed = json.loads(shown.split("Items:\n", 1)[1].split("\n\nObjects:", 1)[0])
     assert set(listed) == {"e1", "e2"}, "only the linked items may answer"
     assert calls[0]["step"] == "name objects" and calls[0]["statements"] == 2 and calls[0]["objects"] == 2
+    assert calls[0]["answers"] == [["imperatore", "e1"], ["papa", "none"]], "each wait readable for its cause"
 
 
 def test_the_object_a_reversed_pick_moved_to_the_subject_is_the_one_named():
