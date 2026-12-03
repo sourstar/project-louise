@@ -173,6 +173,12 @@ def watch_parent() -> None:
     the THREAD that started the child exits, and the worker starts its pools
     from pipeline threads; polling getppid is its usual fallback."""
     parent = os.getppid()
+    # EVERY CHILD IS NAMED (2026-12-03, the second worker hold: eleven
+    # processes at 4.51 GiB read "not named by a pool"): a child whose own
+    # initializer gave it no name is "louise-child" — not placed, but told
+    # apart from the interpreter's name, which the main process also has
+    if _comm().startswith("python"):
+        name_process(CHILD_COMM)
 
     def watch() -> None:
         while True:
@@ -233,6 +239,16 @@ PARSE_COMM = "louise-parse"         # the worker's shared parse pool (`pool`)
 LANE_COMM = "louise-lane"           # a large part's own process (`_LaneTask`)
 PASS_COMM = "louise-pass"           # a pass's own pool (`each_part`, `compute_parts`)
 LANCE_COMM = "louise-lance"         # a Lance call in a child (app/lance_child.py)
+WRITE_COMM = "louise-write"         # a records build's part writers (app/pack/build.py)
+PACK_COMM = "louise-wd-pack"        # a wikidata pack pass's children (app/plugins/wikidata/pack.py)
+INDEX_COMM = "louise-index"         # a reading's year index, built in a child (app/reading.py)
+COUNT_COMM = "louise-count"         # Wikisource readings' counts (app/refs/wikisource_readings.py)
+RELOCATE_COMM = "louise-relocate"   # a relocation's children (app/hold/relocate.py)
+CLAIMS_COMM = "louise-claims"       # a claim index's child (app/hold/claim_index.py)
+METHOD_COMM = "louise-method"       # an annotation method's child (app/hold/annotation_methods.py)
+PREVIEW_COMM = "louise-preview"     # a figure preview's child (app/ask/preview_child.py)
+#: any other child that watches its parent (`watch_parent`): named, not placed
+CHILD_COMM = "louise-child"
 
 
 def name_process(name: str) -> None:
@@ -243,6 +259,14 @@ def name_process(name: str) -> None:
             f.write(name[:15])
     except OSError:
         pass
+
+
+def _comm() -> str:
+    try:
+        with open("/proc/self/comm", encoding="ascii", errors="replace") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
 
 
 def _pass_child_init() -> None:
@@ -511,6 +535,54 @@ def release_idle(idle_s: float, *, now: float | None = None) -> int:
         ex, n, _pool, _pool_size = _pool, _pool_size, None, 0
     discard(ex)
     return n
+
+
+#: UNDER PRESSURE, an idle pool is released once nobody has entered it for
+#: this long (`release_unused`): the few milliseconds between a batch's
+#: `pool()` and its `_want` are covered many times over, and a pool in steady
+#: use is never stopped between two of its batches
+PRESSURE_QUIET_S = 30.0
+
+
+def release_unused(quiet_s: float = PRESSURE_QUIET_S, *,
+                   now: float | None = None) -> tuple[int, int, str]:
+    """The pool stopped (`discard`) NOW because the worker's memory is over
+    its line (app/memory_yield.py) and nobody is inside it: no batch in
+    `compute`/`compute_pages`, no slot held, no `pool()` call for `quiet_s`.
+    Returns (children, the anonymous memory they held in bytes, read just
+    before they were stopped; why not, "" when released).
+
+    WHY (2026-12-03, the second worker hold): eleven IDLE parse children held
+    9.0 GiB beside the main process's 8.37, the memory watcher read the worker
+    over its line with nothing in flight and said "the memory is not a
+    part's" — and released nothing, because `release_idle` waits
+    PARSE_IDLE_RELEASE_S (600 s) and the kernel came first. What the idle
+    children keep is the one memory the worker can give back without losing
+    any work, so it is given back at the line, not at the clock.
+
+    Standardised alternative, not taken: a per-child memory bound that
+    replaces one child after a task (Celery's `worker_max_memory_per_child`,
+    on billiard's pool). The standard library's executor can retire a child
+    only by `max_tasks_per_child` (already set, PARSE_TASKS_PER_CHILD); a
+    child leaving on its own breaks the pool. Adopting it means billiard or
+    loky (whose reusable executor also stops idle workers, its `timeout`) in
+    place of the standard executor: a new dependency, worth it if a busy
+    pool's keep, not an idle one's, is ever what the kernel kills for."""
+    global _pool, _pool_size
+    with _lock:
+        with _held_lock:
+            inside = sorted(set(_wanting) | {k for k, v in _held.items() if v})
+            quiet_for = (time.monotonic() if now is None else now) - _last_active
+        if _pool is None:
+            return 0, 0, "the pool has no children"
+        if inside:
+            return 0, 0, f"a batch is inside the pool ({', '.join(str(k) for k in inside)})"
+        if quiet_for < quiet_s:
+            return 0, 0, f"the pool was used {quiet_for:.0f} s ago"
+        ex, n, _pool, _pool_size = _pool, _pool_size, None, 0
+    kept = sum(_anon_of(p.pid) or 0 for p in list((getattr(ex, "_processes", None) or {}).values()))
+    discard(ex)
+    return n, kept, ""
 
 
 # THE LANE'S OWN PROCESS (2026-11-20, after the second OOM hold): an
@@ -1797,8 +1869,13 @@ TRIM_SAY_BYTES = 64 * 2 ** 20
 
 
 def _rss_anon() -> int | None:
+    return _anon_of("self")
+
+
+def _anon_of(pid: int | str) -> int | None:
+    """A process's anonymous resident memory, in bytes (proc(5) RssAnon)."""
     try:
-        with open("/proc/self/status", encoding="ascii") as f:
+        with open(f"/proc/{pid}/status", encoding="ascii") as f:
             for line in f:
                 if line.startswith("RssAnon:"):
                     return int(line.split()[1]) * 1024

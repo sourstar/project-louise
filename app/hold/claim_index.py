@@ -434,6 +434,7 @@ def _works_child(tree: str, dest: str) -> None:
     import resource
     import sys
     from app import parallel
+    parallel.name_process(parallel.CLAIMS_COMM)
     parallel.watch_parent()
     parallel._first_for_the_oom_killer()
     vm = parallel._vm_data()
@@ -546,6 +547,7 @@ def _build_child(tree: str, dest: str) -> None:
     parent's), and an exit code that says whether it wrote or found one."""
     import sys
     from app import parallel
+    parallel.name_process(parallel.CLAIMS_COMM)
     parallel.watch_parent()
     got = build(Path(tree), dest=Path(dest))
     sys.exit(0 if ("ends" in got or got.get("skipped") == "built") else 3)

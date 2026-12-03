@@ -542,7 +542,8 @@ def part_writer_pool():
     if parallel.processes() <= 1:
         return ThreadPoolExecutor(max_workers=part_writers(), thread_name_prefix="part-writer")
     return ProcessPoolExecutor(max_workers=part_writers(), mp_context=multiprocessing.get_context("spawn"),
-                               initializer=parallel.watch_parent)
+                               initializer=parallel.child_start,
+                               initargs=(parallel.name_process, parallel.WRITE_COMM))
 
 
 #: THE LINE TRAVELS COMPRESSED (München's profile of wikidata's held build,
