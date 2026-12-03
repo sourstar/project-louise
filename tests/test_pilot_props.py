@@ -433,7 +433,7 @@ def test_a_form_s_statement_carries_no_property_text():
            {"property_resolved": "P19", "property_label": "place of birth"}, {"property_resolved": None}]
     pilot._property_texts(sts, Texted())
     assert "property_text" not in sts[0] and "property_text" not in sts[2]
-    assert sts[1]["property_text"] == {"pid": "P19", "label": "p19", **TEXTS["P19"]}
+    assert sts[1]["property_text"] == {"pid": "P19", "label": "place of birth", **TEXTS["P19"]}
     items = {"e1": {"surface": "Ludovico"}, "e2": {"surface": "Milano"}}
     assert pilot.reading_ends({**sts[0], "subject": "e1", "object": "e2"}, items) == {}
 
