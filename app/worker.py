@@ -4511,6 +4511,14 @@ def _scan_only(con, collection, reason: str, stop=None) -> None:
         held = _AnyStop(stop, _parse_held, frozen) if stop is not None else _AnyStop(_parse_held, frozen)
         db.log_event(con, "info", "discover", f"corpus scan ({reason})")
         stats = discovery.sync_collection(con, collection, stop=held)
+        if stats.get("again") and held.fired is None:
+            # A WALK THAT ENDED SHORT ON ITS OWN (DiscoverState.again: wikidata's
+            # pack pass out of room in its bound, or its pool failed) is asked
+            # again at the next round. Left to the interval, the rest waited
+            # DISCOVER_INTERVAL_MIN: stopped at 17:26:28Z on 2026-12-03, next
+            # asked ~23:10Z. Each such pass first waits its own bound (600 s
+            # for room) or turns serial, so the ask does not spin
+            _owe_scan(collection.name, f"asked again: {stats['again']}"[:200])
     if not held.is_set():
         # WHAT THE NODE HOLDS IS WHAT IT PROCESSES (app/slice_scope.py): a
         # collection whose one origin holds every slice is narrowed to the

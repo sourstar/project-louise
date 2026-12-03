@@ -212,3 +212,24 @@ def test_a_slow_heap_reading_is_not_taken_again_for_a_while(monkeypatch):
     words = mt.said({"steps": {"steps": [{"at": "t", "from": 1, "rss_anon": 2, "heap": second, "busy": []}]}})
     assert "heap not read (the last reading took" in words
     mt._state.pop("heap_after", None)
+
+
+def test_a_step_says_what_the_parse_budget_reserved_and_the_words_say_it(tmp_path, monkeypatch):
+    """München, 2026-12-03 18:31Z: the steps of the first pack pass after the
+    sixth kill could not say what the parse budget counted while the main
+    process climbed. A step carries it (`parallel.reserved`), the words too."""
+    from app import parallel
+    mt._forget(tmp_path)
+    monkeypatch.setattr(mt, "busy_threads", lambda: ([], 0))
+    give = parallel.hold(300 * MiB)
+    try:
+        base = parallel.reserved()
+        mt.sample(tmp_path, rss=1_000 * MiB, at="a")
+        step = mt.sample(tmp_path, rss=1_300 * MiB, at="b")
+    finally:
+        give()
+    assert step["reserved"] == base and base >= 300 * MiB
+    words = mt.said({"steps": {"steps": [{**step, "reserved": 2_200 * MiB}]}})
+    assert "the parse budget reserved 2,200 MiB" in words
+    assert mt._short_step(step)["reserved"] == base, "kept in short where the steps file could not be written"
+    mt._forget(tmp_path)
