@@ -37,17 +37,26 @@ class Worker:
         self.parts: list[dict] = []
         self.said: list[str] = []
         self.t = 1000.0
+        #: what `parallel.release_unused` answers: (children, bytes they held, why not)
+        self.pool: tuple[int, int, str] = (0, 0, "the pool has no children")
+        self.releases = 0
+
+    def release(self) -> tuple[int, int, str]:
+        self.releases += 1
+        got, self.pool = self.pool, (0, 0, "the pool has no children")
+        return got
 
     def look(self, anon_gib: float | None = None, *, after: float = 10.0) -> dict:
         if anon_gib is not None:
             self.anon = int(anon_gib * GIB)
         self.t += after
         return my.look(memory=lambda: (self.anon, LIMIT), in_flight=lambda: list(self.parts),
-                       say=self.said.append, now=self.t)
+                       say=self.said.append, now=self.t, release=self.release)
 
 
 @pytest.fixture
 def w():
+    my.reset()
     return Worker()
 
 
@@ -129,9 +138,70 @@ def test_nothing_in_the_pool_and_the_memory_over_the_line_is_said_once(w):
     assert len(w.said) == n, "once an episode"
 
 
+# --- the idle pool given back at the line (2026-12-03, the second worker hold) ---
+#
+# Eleven IDLE parse children held 9.0 GiB beside the main process's 8.37 GiB;
+# the look read the worker over its line with nothing in flight, said "the
+# memory is not a part's", and released nothing — the idle release waits
+# 600 s, and the kernel came first.
+
+def test_nothing_to_yield_the_idle_childrens_memory_is_given_back_and_said(w):
+    w.pool = (11, int(9.0 * GIB), "")
+    got = w.look(22.5)
+    assert got["released"] == 11 and got["yielded"] == [] and w.releases == 1
+    assert "its 11 idle children are stopped — they held 9,216 MiB" in w.said[-1], w.said[-1]
+    assert "the next parse starts fresh ones" in w.said[-1]
+    # the pool is gone: the next look says, once, that nothing could be stopped and why
+    w.look(22.4)
+    assert "no idle child stopped (the pool has no children)" in w.said[-1], w.said[-1]
+    n = len(w.said)
+    w.look(22.4)
+    assert len(w.said) == n, "once an episode"
+
+
+def test_a_pool_with_a_batch_inside_is_not_released_and_the_line_says_why(w):
+    w.pool = (0, 0, "a batch is inside the pool (met)")
+    w.look(22.5)
+    assert "no idle child stopped (a batch is inside the pool (met))" in w.said[-1], w.said[-1]
+
+
+def test_a_part_in_flight_yields_its_collection_and_the_pool_is_not_asked(w):
+    w.parts = [_part("met", parse=GIB)]
+    w.pool = (11, 9 * GIB, "")
+    assert w.look(22.5)["yielded"] == ["met"] and w.releases == 0, "the pool is in use: a yield, not a release"
+
+
+def test_under_the_line_nothing_is_released(w):
+    w.pool = (11, 9 * GIB, "")
+    w.look(20.9)
+    assert w.releases == 0 and w.said == []
+
+
+def test_a_yield_in_force_with_its_parts_done_lets_the_idle_pool_go(w):
+    w.parts = [_part("met", parse=GIB)]
+    w.look(22.5)                                   # met yields
+    w.parts = []                                   # its parts finished; the memory is still over
+    w.pool = (11, 9 * GIB, "")
+    got = w.look(22.5, after=my.ESCALATE_S + 1)
+    assert got["released"] == 11 and my.yields("met"), "the yield stays until the memory is under the low line"
+
+
+def test_a_release_that_fails_is_said_and_the_look_goes_on(w):
+    def boom():
+        raise OSError("no /proc")
+    got = my.look(memory=lambda: (int(22.5 * GIB), LIMIT), in_flight=list, say=w.said.append,
+                  now=1.0, release=boom)
+    assert got["released"] == 0 and "the release failed: OSError: no /proc" in w.said[-1], w.said
+
+
+def test_the_real_release_is_the_pools_own():
+    import inspect
+    assert "parallel.release_unused" in inspect.getsource(my.look)
+
+
 def test_no_limit_to_read_does_nothing(w):
     assert my.look(memory=lambda: None, in_flight=lambda: [_part("a", peak=GIB)], say=w.said.append) == \
-        {"anon": None, "limit": None, "yielded": [], "resumed": []}
+        {"anon": None, "limit": None, "yielded": [], "resumed": [], "released": 0}
     assert w.said == []
 
 

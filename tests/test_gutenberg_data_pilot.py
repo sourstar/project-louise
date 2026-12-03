@@ -1107,3 +1107,18 @@ def test_an_example_names_a_new_relationship_by_its_phrase_never_none(tmp_path):
     text = pilot.report(out)
     assert "Lodovico (Q1) — aged (a new relationship) — ottant'anni (—)" in text
     assert "— None —" not in text
+
+
+def test_each_chunk_says_its_memory_and_what_the_checker_holds():
+    """München, 2026-12-03: the #1175 retest was OOM-killed with nothing
+    saying what grew — the run log's line after every chunk."""
+    from tools.measure.wikidata_constraints import Checker
+    c = Checker(lambda eid: None)
+    mem = pilot.memory_line(c)
+    assert mem["rss"] > 0 and mem["peak"] >= mem["rss"]
+    assert mem["checker"] == {"entities": 0, "classes": 0, "walks": 0, "reads": 0}
+    line = pilot.said_memory({"rss": 3 * 1024 ** 3, "peak": 4 * 1024 ** 3,
+                              "checker": {"entities": 2048, "classes": 51234, "walks": 9, "reads": 70000}})
+    assert line == ("rss 3.00 GiB, peak 4.00 GiB; checker holds entities 2,048, classes 51,234, walks 9, "
+                    "reads 70,000")
+    assert pilot.said_memory({}) == "rss not read"

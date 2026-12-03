@@ -219,6 +219,13 @@ PICK = (
     "core properties only, from the statement and the passage; a property must take the statement's object "
     '("takes"). Answer with one JSON object mapping each statement id to a property id from those lists, or '
     '"none": {"s1": "P20", "s2": "none"}.')
+#: PROPERTY MATCHING (2026-12-03, tools/measure/pilot_props.py): what the
+#: type filter marks on a statement's candidates, said to the pick
+PICK_MARKS = (
+    ' A candidate marked "reversed" states the relation the other way round: the statement\'s object is its '
+    'subject. One marked "inverse_of" is the inverse of that property, stated the statement\'s way. A '
+    'statement\'s "not" lists the core properties it cannot take.')
+PICK += PICK_MARKS
 #: LINK AND PICK IN ONE CALL (the operator, 2026-12-02, "8. Measure it",
 #: behind `--merged`): the passage read once for both choices
 MERGED = (
@@ -227,6 +234,7 @@ MERGED = (
     "its relation, among ITS candidates or the core properties only; a property must take the statement's object "
     '("takes"). Answer with one JSON object mapping each item id to a QID from its list or "none", and each '
     'statement id to a property id from those lists or "none": {"e1": "Q42", "e2": "none", "s1": "P20", "s2": "none"}.')
+MERGED += PICK_MARKS
 #: the calls that link or pick, counted together in compare.md — a set, never a
 #: list or tuple of words: one that begins "link" reads as the coreutils command
 #: that makes a hard link (tests/test_no_hard_links.py; staging of 6d3ab6b4)
@@ -442,7 +450,7 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
               book=None, before: list[dict] | None = None, lang: str | None = None,
               readback: Callable[[list[str]], list[list[float]]] | None = None,
               merged: bool = False, reaches: Callable[..., bool | None] | None = None,
-              narrative=None, quote: bool = False) -> ChunkResult:
+              narrative=None, quote: bool = False, constraints=None) -> ChunkResult:
     """Steps 1–5 on one chunk. `find_props` (B): each statement's relation
     phrase searched among the properties, one call picks among them.
     `check` (A, tools/measure/wikidata_constraints.py): each statement's
@@ -460,7 +468,11 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
     (tools/measure/periods.py): the period the chunks before last stated, for
     a passage that states none — the book's clock at the chunk's start
     (tools/measure/pilot_clock.py `Clock.to`). `quote` (bug 3): every literal value the
-    passage's own words, re-asked once where it is not (`_quote_literals`)."""
+    passage's own words, re-asked once where it is not (`_quote_literals`).
+    `constraints` (the checker, B: PROPERTY MATCHING, tools/measure/pilot_props.py):
+    the candidates set against their type constraints before the pick, the
+    other way round where only that fits, a quantity's number words read, and
+    one retry of a refused property."""
     r = ChunkResult()
     shown_before = {f"p{n}": it for n, it in enumerate(before or [], 1)}
     lines = "\n".join(f"{pid}: {it['label']} ({it.get('type') or 'item'}"
@@ -637,7 +649,8 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
                                    **({"dates": c["dates"]} if c.get("dates") else {})}
                                   for c in c_list]}
              for iid, c_list in listed.items()}
-    pre = _prepare_b(raw, items, find_props=find_props, r=r) if merged and find_props is not None else None
+    pre = (_prepare_b(raw, items, find_props=find_props, r=r, constraints=constraints)
+           if merged and find_props is not None else None)
     if pre is not None and (shown or pre.shown):
         chosen = _merged_call(text, shown, pre.shown, pre.tail, ask=ask, calls=r.calls)
     else:
@@ -656,10 +669,12 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
         for iid, said_t in typed.items():
             items[iid]["type_fit"] = pilot_types.chosen(said_t, items[iid].get("qid"))
     r.items = list(items.values())
+    b = pre
     if pre is not None:
         r.statements = _apply_b(pre, chosen, items)
     elif find_props is not None:
-        r.statements = _statements_b(text, raw, items, ask=ask, find_props=find_props, r=r)
+        b = _prepare_b(raw, items, find_props=find_props, r=r, constraints=constraints)
+        r.statements = _pick_b(text, b, items, ask=ask, r=r)
     else:
         for st in raw:
             pid = str(st.get("property") or "")
@@ -705,6 +720,9 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
         del items[iid]
     r.items = list(items.values())
     _flag(text, r, items, lang=lang, entity=entity, readback=readback)
+    if constraints is not None:
+        from tools.measure import pilot_props
+        pilot_props.read_numbers(r.statements, lang, _datatype_of(constraints))
     if check is not None:
         for st in r.statements:
             if st.get("new_relationship"):
@@ -712,6 +730,8 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
                 continue
             _check_qualifiers(st)
             st["constraints"] = verdict_of(st, items, check)
+        if b is not None and constraints is not None:
+            _retry_refused(text, b, r, items, ask=ask, check=check, constraints=constraints, lang=lang)
     return r
 
 
@@ -1314,11 +1334,46 @@ class _B:
     tail: str
     core_ids: set
     labels: dict
+    #: PROPERTY MATCHING (2026-12-03): statement number -> its candidates
+    #: before the type filter (`found`, judged again by the retry), what it is
+    #: offered of its own after it (`offers`: reversed and inverse ones marked),
+    #: and the core properties it cannot take (`excluded`)
+    core: list = field(default_factory=list)
+    found: dict = field(default_factory=dict)
+    offers: dict = field(default_factory=dict)
+    excluded: dict = field(default_factory=dict)
 
 
-def _prepare_b(raw: list[dict], items: dict[str, dict], *, find_props, r: ChunkResult) -> _B:
+def _offered(b: _B, n: int, st: dict, items: dict[str, dict], constraints, drop: frozenset = frozenset()
+             ) -> tuple[dict, dict | None]:
+    """One statement's offer (tools/measure/pilot_props.py `offers`), without
+    the properties in `drop` (a refused one): `b.offers[n]` and
+    `b.excluded[n]` set, and (what was filtered, the statement as the pick
+    reads it — None where it may take nothing)."""
+    from tools.measure import pilot_props
+    own, excluded, filtered = pilot_props.offers(
+        st, [c for c in b.found.get(n) or [] if c["pid"] not in drop],
+        [c for c in b.core if c["pid"] not in drop], items, constraints)
+    excluded |= set(drop) & b.core_ids
+    b.offers[n], b.excluded[n] = own, excluded
+    for o in own:
+        b.labels.setdefault(o["pid"], o.get("label"))
+    if not (own or (b.core_ids - excluded and st["relation"])):
+        return filtered, None
+    names = {i: items[i]["surface"] for i in items}
+    return filtered, {"subject": names.get(st["subject"]), "relation": st["relation"],
+                      ("object" if "object" in st else "value"): (
+                          "an unknown value (not named in the passage)" if st.get("somevalue")
+                          else names.get(st.get("object"), st.get("value"))),
+                      "candidates": [pilot_props.offer_shown(c) for c in own],
+                      **({"not": sorted(excluded)} if excluded else {})}
+
+
+def _prepare_b(raw: list[dict], items: dict[str, dict], *, find_props, r: ChunkResult, constraints=None) -> _B:
     """B, up to the pick: each relation phrase searched among the properties
-    (at once, as the items are), and what the pick is shown."""
+    (at once, as the items are), and what the pick is shown — each
+    statement's candidates and the core set against the property's type
+    constraints where its ends are linked (`constraints`, `_offered`)."""
     out: list[dict] = []
     for st in raw:
         obj = str(st.get("object")) if st.get("object") is not None else None
@@ -1338,27 +1393,22 @@ def _prepare_b(raw: list[dict], items: dict[str, dict], *, find_props, r: ChunkR
     r.calls.append({"step": "properties", "s": time.monotonic() - t0, "phrases": len(phrases)})
     core = list(getattr(find_props, "core", lambda: [])())
     core_ids = {c["pid"] for c in core}
-    shown = {}
-    for n, st in enumerate(out, 1):
-        if st.get("form"):
-            continue                        # written by the form, never picked
-        cands = [c for c in by_datatype(found.get(st["relation"]) or [], st) if c["pid"] not in core_ids]
-        st["candidates"] = [c["pid"] for c in cands]
-        if cands or (core and st["relation"]):
-            names = {i: items[i]["surface"] for i in items}
-            shown[f"s{n}"] = {"subject": names.get(st["subject"]), "relation": st["relation"],
-                              ("object" if "object" in st else "value"): (
-                                  "an unknown value (not named in the passage)" if st.get("somevalue")
-                                  else names.get(st.get("object"), st.get("value"))),
-                              "candidates": [{"pid": c["pid"], "label": c.get("label"),
-                                              "description": c.get("description"),
-                                              **({"takes": c["datatype"]} if c.get("datatype") else {})}
-                                             for c in cands]}
     tail = ("Core properties, which any statement may take:\n" + json.dumps(
         [{"pid": c["pid"], "label": c.get("label"), **({"takes": c["datatype"]} if c.get("datatype") else {})}
          for c in core], ensure_ascii=False)) if core else ""
     labels = {c["pid"]: c.get("label") for cs in [*found.values(), core] for c in cs}
-    return _B(out, shown, tail, core_ids, labels)
+    b = _B(out, {}, tail, core_ids, labels, core=core)
+    for n, st in enumerate(out, 1):
+        if st.get("form"):
+            continue                        # written by the form, never picked
+        b.found[n] = [c for c in by_datatype(found.get(st["relation"]) or [], st) if c["pid"] not in core_ids]
+        filtered, entry = _offered(b, n, st, items, constraints)
+        st["candidates"] = [c["pid"] for c in b.offers[n]]
+        if filtered:
+            st["filtered"] = filtered
+        if entry is not None:
+            b.shown[f"s{n}"] = entry
+    return b
 
 
 def _apply_b(b: _B, chosen: dict, items: dict[str, dict]) -> list[dict]:
@@ -1366,13 +1416,8 @@ def _apply_b(b: _B, chosen: dict, items: dict[str, dict]) -> list[dict]:
     taken, any other answer is none; what no property states is kept as a
     new relationship."""
     for n, st in enumerate(b.out, 1):
-        pid = str(chosen.get(f"s{n}") or "")
-        if st.get("form"):
-            continue
-        if pid in st["candidates"] or pid in b.core_ids:
-            st.update(property=pid, property_label=b.labels.get(pid), property_resolved=pid,
-                      property_known_by="from the list" if pid in st["candidates"] else "from the core",
-                      property_known=True)
+        if not st.get("form"):
+            _take(b, n, st, str(chosen.get(f"s{n}") or ""))
     # KEEP EVENTS AS RELATIONSHIPS (the operator, 2026-12-02): a statement no
     # Wikidata property states, after the core, is kept — subject, the
     # model's own phrase, object or value, its dates, where it stands — as a
@@ -1380,18 +1425,120 @@ def _apply_b(b: _B, chosen: dict, items: dict[str, dict]) -> list[dict]:
     # be grouped later
     for st in b.out:
         if st["property"] is None and st["relation"]:
-            st["new_relationship"] = True
-            st["at"] = {k: [items[i]["start"], items[i]["end"]] for k, i in
-                        (("subject", st["subject"]), ("object", st.get("object"))) if i in items
-                        and items[i].get("start") is not None}
-    return b.out
+            _relationship(st, items)
+    return list(b.out)          # the chunk's list grows (event links); b.out stays the pick's
 
 
-def _statements_b(text: str, raw: list[dict], items: dict[str, dict], *, ask, find_props, r: ChunkResult) -> list[dict]:
+def _relationship(st: dict, items: dict[str, dict]) -> None:
+    st["new_relationship"] = True
+    st["at"] = {k: [items[i]["start"], items[i]["end"]] for k, i in
+                (("subject", st["subject"]), ("object", st.get("object"))) if i in items
+                and items[i].get("start") is not None}
+
+
+def _take(b: _B, n: int, st: dict, pid: str) -> bool:
+    """The pick's answer for statement `n`, taken where it is one of its own
+    offers or a core property it may take; a reversed offer swaps its subject
+    and object, an inverse one is the inverse property (`reversed`)."""
+    own = {o["pid"]: o for o in b.offers.get(n) or []}
+    if pid not in own and pid not in b.core_ids - b.excluded.get(n, set()):
+        return False
+    o = own.get(pid) or {}
+    base = o.get("inverse_of") or pid
+    if o.get("reversed"):
+        st["subject"], st["object"] = st["object"], st["subject"]
+        st["reversed"] = {"property": pid, "how": "swapped"}
+    elif o.get("inverse_of"):
+        st["reversed"] = {"property": o["inverse_of"], "how": "inverse", "inverse": pid}
+    st.update(property=pid, property_label=b.labels.get(pid), property_resolved=pid,
+              property_known_by="from the core" if base in b.core_ids or pid not in own else "from the list",
+              property_known=True)
+    return True
+
+
+def _untake(st: dict) -> None:
+    """A statement's pick undone: no property, its ends as the passage wrote them."""
+    if (st.get("reversed") or {}).get("how") == "swapped":
+        st["subject"], st["object"] = st["object"], st["subject"]
+    st.pop("reversed", None)
+    st.update(property=None, property_label=None, property_resolved=None, property_known_by="none",
+              property_known=False)
+
+
+def _retry_refused(text: str, b: _B, r: ChunkResult, items: dict[str, dict], *, ask, check, constraints,
+                   lang: str | None) -> None:
+    """4. ONE RETRY ON A REFUSED PROPERTY (the operator, 2026-12-03: "One
+    retry and flag it, both if 2nd try is accepted or not, for next
+    improvement"): each statement whose property the constraints refused goes
+    back to the pick once, in one pass for the chunk, that property removed
+    from its candidates and from the core for it ("none" always allowed),
+    its offer judged again on the ends as linked now. Accepted, it stands;
+    refused again or none, it is kept as a new relationship. Each is flagged
+    `retried`. Where the refused property was its only own candidate (the
+    core not counted: "The refused property might also be the only option we
+    had, flag it as well"), no retry is asked: flagged `refused_only_option`."""
+    from tools.measure import pilot_props
+    alive = {id(st) for st in r.statements}
+    todo: list[tuple[int, dict, str, list[str]]] = []
+    shown: dict = {}
+    for n, st in enumerate(b.out, 1):
+        v = st.get("constraints") or {}
+        if id(st) not in alive or st.get("form") or v.get("verdict") != "dropped" or not st.get("property_resolved"):
+            continue
+        first, why = st["property_resolved"], list(v.get("why") or [])
+        base = (st.get("reversed") or {}).get("property") or first
+        named = f"{first} {b.labels.get(first) or ''}".strip()
+        _untake(st)
+        if [o["pid"] for o in b.offers.get(n) or []] == [first]:
+            st["refused_only_option"] = {"phrase": st["relation"], "property": named, "why": why}
+            _as_relationship(st, items)
+            continue
+        _, entry = _offered(b, n, st, items, constraints, drop=frozenset({first, base}))
+        todo.append((n, st, named, why))
+        if entry is not None:
+            shown[f"s{n}"] = entry
+    if not todo:
+        return
+    chosen = (link(text, shown, ask=ask, calls=r.calls, prompt=PICK, step="retry", heading="Statements",
+                   tail=b.tail) if shown else {})
+    for n, st, named, why in todo:
+        pid = str(chosen.get(f"s{n}") or "") if f"s{n}" in shown else ""
+        took = _take(b, n, st, pid)
+        if took:
+            pilot_props.read_numbers([st], lang, _datatype_of(constraints))
+            st["constraints"] = verdict_of(st, items, check)
+        second = st["constraints"] if took else {"verdict": "relationship"}
+        st["retried"] = {"first": named, "first_why": why, "second": pid if took else "none",
+                         "second_verdict": second["verdict"],
+                         **({"second_why": second.get("why")} if took and second.get("why") else {})}
+        if not took or second["verdict"] == "dropped":
+            _untake(st)
+            _as_relationship(st, items)
+
+
+def _as_relationship(st: dict, items: dict[str, dict]) -> None:
+    """A refused statement kept as a new relationship: no quantity stands for
+    its literal (a quote kept stays flagged, `quantity_quote`)."""
+    for k in ("quantity", "number_words"):
+        st.pop(k, None)
+    _relationship(st, items)
+    st["constraints"] = {"verdict": "relationship", "why": ["no Wikidata property: kept as a new relationship"]}
+
+
+def _datatype_of(constraints) -> Callable[[str], str | None]:
+    return getattr(constraints, "datatype_of", None) or (lambda pid: None)
+
+
+def _statements_b(text: str, raw: list[dict], items: dict[str, dict], *, ask, find_props, r: ChunkResult,
+                  constraints=None) -> list[dict]:
     """B: each relation phrase searched among the properties (at once, as the
     items are), then one call per LINK_ITEMS statements picks a property
     from each one's list, or none; an answer outside the list is none."""
-    b = _prepare_b(raw, items, find_props=find_props, r=r)
+    return _pick_b(text, _prepare_b(raw, items, find_props=find_props, r=r, constraints=constraints), items,
+                   ask=ask, r=r)
+
+
+def _pick_b(text: str, b: _B, items: dict[str, dict], *, ask, r: ChunkResult) -> list[dict]:
     chosen = (link(text, b.shown, ask=ask, calls=r.calls, prompt=PICK, step="pick", heading="Statements",
                    tail=b.tail) if b.shown else {})
     return _apply_b(b, chosen, items)
@@ -1468,7 +1615,8 @@ def verdict_of(st: dict, items: dict[str, dict], check) -> dict:
     obj = st.get("object")
     v = check(st.get("property_resolved"), subject=(items.get(st["subject"]) or {}).get("qid"),
               obj=(items.get(obj) or {}).get("qid") if obj is not None else None,
-              has_object=obj is not None or bool(st.get("somevalue")), value=st.get("value"))
+              has_object=obj is not None or bool(st.get("somevalue")),
+              value=st.get("quantity", st.get("value")))      # number words read (pilot_props.read_numbers)
     return {"verdict": v.word, "why": v.why}
 
 
@@ -1707,6 +1855,33 @@ def _checker(root: Path, name: str = WIKIDATA):
         got = figures.record_of(tree, snap, f"{name}:{ids.native_id_of(eid)}", order)
         return (got[0].get("extra") or None) if got else None
     return wc.Checker(record)
+
+
+def memory_line(checker=None) -> dict:
+    """This process's resident memory now and at its peak (VmRSS, VmHWM of
+    /proc/self/status, the kernel's own counts) with what the constraint
+    checker holds (`Checker.held`): the run log's line after every chunk,
+    saved with the chunk. WHY (München, 2026-12-03): the #1175 retest was
+    OOM-killed at 8 GiB on its 17th chunk and nothing said what had grown."""
+    got: dict = {}
+    try:
+        with open("/proc/self/status", encoding="ascii") as f:
+            for line in f:
+                key = {"VmRSS:": "rss", "VmHWM:": "peak"}.get(line.split(" ", 1)[0].split("\t", 1)[0])
+                if key:
+                    got[key] = int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    held = getattr(checker, "held", None)
+    return {**got, **({"checker": held()} if callable(held) else {})}
+
+
+def said_memory(mem: dict) -> str:
+    gib = 1024 ** 3
+    out = (f"rss {mem['rss'] / gib:.2f} GiB, peak {mem['peak'] / gib:.2f} GiB" if "rss" in mem and "peak" in mem
+           else "rss not read")
+    held = mem.get("checker")
+    return out + (("; checker holds " + ", ".join(f"{k} {v:,}" for k, v in held.items())) if held else "")
 
 
 def _en(entity: dict | None, key: str) -> str | None:
@@ -2037,7 +2212,10 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
             r = one_chunk(text, ask=ask, search=search, prop_ok=prop_ok, find_props=find_props,
                           check=checker.check, entity=checker.entity, book=book_period, before=before,
                           lang=lang, readback=readback, merged=merged, reaches=checker.reaches,
+                          constraints=checker,
                           narrative=clock.to(i, cut), quote=True)
+            mem = memory_line(checker)
+            say(f"{lang} {record['uid']} chunk {i}: {said_memory(mem)}")
             stated = [r.passage_period.lo, r.passage_period.hi] if r.passage_period else None
             shadow = pilot_entities.one_sense(sense, r.items, r.calls, r.search_s)
             return ({"chunk_id": cid, "index": i, "text_hash": chunk_text_hash(text).hex(), "chars": len(text),
@@ -2052,7 +2230,8 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
                      "self_statements": r.self_statements, "item_when": r.item_when,
                      "passage_period": stated,
                      "leaked": r.leaked,
-                     "calls": r.calls, "search_s": round(r.search_s, 3), "error": r.error}, r)
+                     "calls": r.calls, "search_s": round(r.search_s, 3), "error": r.error,
+                     "memory": mem}, r)
         saved = dest.with_name(dest.stem + CHUNKS_SUFFIX)
         chunks, resumed = read_chunks(
             cut, spread(len(cut), cap, runs_of), process=process, saved=saved, context=context,
@@ -2157,7 +2336,7 @@ ACTION = re.compile(r"\b(captur|seiz|besieg|defeat|won\b|wins?\b|signed|signs\b|
 def book_row(out: Path, path: Path) -> dict:
     """One book's counts: statements, kept by A, dropped by A (by kind),
     unchecked, "none" by B, and its seconds a chunk with what B added."""
-    from tools.measure import wikidata_constraints as wc
+    from tools.measure import pilot_props, wikidata_constraints as wc
     b = json.loads(path.read_text(encoding="utf-8"))
     rel = str(path.relative_to(out))
     sts = [st for ch in b["chunks"] for st in ch["statements"]]
@@ -2168,7 +2347,7 @@ def book_row(out: Path, path: Path) -> dict:
         for why in v["why"][:1]:
             kinds[wc.kind_of_reason(why)] = kinds.get(wc.kind_of_reason(why), 0) + 1
     per_chunk = [sum(c.get("s", 0.0) for c in ch["calls"]) + ch["search_s"] for ch in b["chunks"]]
-    added = [sum(c.get("s", 0.0) for c in ch["calls"] if c.get("step") in ("properties", "pick"))
+    added = [sum(c.get("s", 0.0) for c in ch["calls"] if c.get("step") in ("properties", "pick", "retry"))
              for ch in b["chunks"]]
     link_pick = [sum(c.get("s", 0.0) for c in ch["calls"] if c.get("step") in LINKING_STEPS)
                  for ch in b["chunks"]]
@@ -2225,7 +2404,8 @@ def book_row(out: Path, path: Path) -> dict:
             "b_s_chunk": statistics.mean(added) if added else 0.0,
             "link_pick_s_chunk": statistics.mean(link_pick) if link_pick else 0.0,
             "link_pick_calls": sum(1 for ch in b["chunks"] for c in ch["calls"]
-                                   if c.get("step") in LINKING_STEPS and "s" in c)}
+                                   if c.get("step") in LINKING_STEPS and "s" in c),
+            "props": pilot_props.counts(sts, b["chunks"])}
 
 
 def compare(before: Path, after: Path) -> str:
@@ -2247,11 +2427,13 @@ def compare(before: Path, after: Path) -> str:
              "| link+pick calls before / after | link+pick s/chunk before / after "
              "| s/chunk before | s/chunk after | B s/chunk |",
              "|" + "---|" * 31]
+    matching: list[tuple[str, dict, dict]] = []
     for path in _book_paths(after):
         a = book_row(after, path)
         b = rows_b.get(a["book"])
         if b is None:
             continue
+        matching.append((a["title"] or a["uid"], b["props"], a["props"]))
         kinds = ", ".join(f"{k} {n}" for k, n in sorted(a["dropped_by"].items())) or "—"
         lines.append(f"| {a['title'] or a['uid']} | {a['lang']} | {a['chunks']} | {b['linked']}/{b['items']} | "
                      f"{a['linked']}/{a['items']} | {b['statements']} | {b['kept']} | "
@@ -2269,6 +2451,8 @@ def compare(before: Path, after: Path) -> str:
                      f"{b['link_pick_calls']} / {a['link_pick_calls']} | "
                      f"{b['link_pick_s_chunk']:.1f} / {a['link_pick_s_chunk']:.1f} | "
                      f"{b['s_chunk']:.1f} | {a['s_chunk']:.1f} | {a['b_s_chunk']:.1f} |")
+    from tools.measure import pilot_props
+    lines += pilot_props.compare_lines(matching)
     text = "\n".join(lines) + "\n"
     (after / "compare.md").write_text(text, encoding="utf-8")
     return text
@@ -2554,6 +2738,8 @@ def report(out: Path) -> str:
             lines += ["", "Items judged by the date of: " + ", ".join(
                 f"{k} {n:,}" for k, n in sorted(judged.items(), key=lambda kv: -kv[1])) + "."]
     lines += pilot_types.summary(books_all)
+    from tools.measure import pilot_props
+    lines += pilot_props.summary(books_all)
     from tools.measure import pilot_lookup
     lines += pilot_lookup.summary(books_all)
     lines += pilot_implied.summary(books_all)
