@@ -2271,7 +2271,7 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
             # cannot take at once, each thread cuts itself, as before the pool
             # cut anything. Waited for, the preparation of 128 pubmed and 130
             # wikidata documents sat ~5 min behind the pool's room
-            got = parallel.chunks_for_rows(collection, short, wait=False)
+            got = parallel.chunks_for_rows(collection, short, wait_for_room=False)
         except Exception:   # noqa: BLE001 — each thread cuts its own, as before
             return {}
         return {r["uid"]: v for r, (ok, v) in zip(short, got) if ok}

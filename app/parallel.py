@@ -2447,13 +2447,13 @@ def _watchdog(progress: float, futures, ext: dict[int, float]) -> float:
     return bound
 
 
-def compute(kind: str, collection, rows, *, wait: bool = True) -> list[tuple[bool, object]]:
+def compute(kind: str, collection, rows, *, wait_for_room: bool = True) -> list[tuple[bool, object]]:
     """chunks | metadata | record for every row, in order. `rows` may be
     sqlite3.Row objects (converted; only plain fields travel). The calling
     thread's stop and heartbeat (`controlled`) are honoured at part
     boundaries: a row not computed by then is answered `Stopped`.
 
-    `wait=False` is an OPTIMISATION'S ask (2026-12-03, live 17:21Z: the embed
+    `wait_for_room=False` is an OPTIMISATION'S ask (2026-12-03, live 17:21Z: the embed
     stage's preparation of 128 pubmed and 130 wikidata documents waited ~5
     min for the pool's room, longer than its stream, which then sent
     nothing): a part the lane or the memory cannot take at once is deferred
@@ -2469,7 +2469,7 @@ def compute(kind: str, collection, rows, *, wait: bool = True) -> list[tuple[boo
         # answered as it was then: not asked of the pool again, and never
         # computed here — where one light row would be (below)
         known = [gone_alone(collection, r) for r in plain]
-        rest = iter(compute(kind, collection, [r for r, g in zip(plain, known) if not g], wait=wait))
+        rest = iter(compute(kind, collection, [r for r, g in zip(plain, known) if not g], wait_for_room=wait_for_room))
         bound = float(config.PARSE_TIMEOUT_S) + ISOLATE_START_S
         return [_no_answer(bound) if g else next(rest) for g in known]
     from . import parse_journal
@@ -2487,7 +2487,7 @@ def compute(kind: str, collection, rows, *, wait: bool = True) -> list[tuple[boo
             alone, _failed = _isolated(kind, collection, [[r] for r, s in zip(plain, sus) if s], 0.0,
                                        were="were in progress in the worker's own process when it last ended")
             alone_it = iter(alone)
-            rest = iter(compute(kind, collection, [r for r, s in zip(plain, sus) if not s], wait=wait))
+            rest = iter(compute(kind, collection, [r for r, s in zip(plain, sus) if not s], wait_for_room=wait_for_room))
             out_s: list[tuple[bool, object]] = []
             for r, s in zip(plain, sus):
                 if not s:
@@ -2594,7 +2594,7 @@ def compute(kind: str, collection, rows, *, wait: bool = True) -> list[tuple[boo
                 # a part the pool deferred before is asked, never waited for
                 # again (`deferred_before`; defect 3 of the EUR-Lex5 review)
                 again = bool(k) and deferred_before(collection, part)
-                ask = wait and not again          # waited for, where nothing is in flight (below)
+                ask = wait_for_room and not again  # waited for, where nothing is in flight (below)
                 if peak and larges >= LARGE_LANES and not _stopped():
                     # A BATCH PUTS AT MOST A LANE'S WORTH OF LARGE UNITS, and
                     # does not queue the others behind them (2026-11-25,
@@ -2621,11 +2621,11 @@ def compute(kind: str, collection, rows, *, wait: bool = True) -> list[tuple[boo
                                       until=time.monotonic() + LARGE_WAIT_S):
                         if futures or _stopped():
                             break
-                        if wait:
+                        if wait_for_room:
                             _note_deferred(collection, part)
                         futures.append((part, _deferred(kind, collection, part,
                                                         f"no room for a {peak / 2 ** 30:.1f} GB parse "
-                                                        f"{_waited(again, wait)}")))
+                                                        f"{_waited(again, wait_for_room)}")))
                         nxt += 1
                         continue
                     gives.append(_lane_releaser())
@@ -2641,14 +2641,14 @@ def compute(kind: str, collection, rows, *, wait: bool = True) -> list[tuple[boo
                             give()
                         if futures or _stopped():
                             break
-                        if wait:
+                        if wait_for_room:
                             # deferred with nothing of its batch in flight: where the
                             # cgroup has no room, the children's keep is what holds it
                             short_of_room = short_of_room or not _measured_room(need)
                             _note_deferred(collection, part)
                         futures.append((part, _deferred(kind, collection, part,
                                                         f"no room in the parse pool's memory for a part estimated "
-                                                        f"at {need / 2 ** 30:.1f} GB {_waited(again, wait)}")))
+                                                        f"at {need / 2 ** 30:.1f} GB {_waited(again, wait_for_room)}")))
                         nxt += 1
                         continue
                     gives.append(_reservation_releaser(need))
@@ -3048,8 +3048,8 @@ def compute_pages(kind: str, collection, pages, *, stop=None, say=None):
         _want(name, -1)
 
 
-def chunks_for_rows(collection, rows, *, wait: bool = True) -> list[tuple[bool, object]]:
-    return compute("chunks", collection, rows, wait=wait)
+def chunks_for_rows(collection, rows, *, wait_for_room: bool = True) -> list[tuple[bool, object]]:
+    return compute("chunks", collection, rows, wait_for_room=wait_for_room)
 
 
 def chunks_names_for_rows(collection, rows) -> list[tuple[bool, object]]:

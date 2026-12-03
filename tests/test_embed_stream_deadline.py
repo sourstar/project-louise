@@ -17,7 +17,14 @@ import pytest
 
 from app import config, embeddings, parallel, worker
 from tests.test_embed_producers import RECIPE, _collection, _feed_once
-from tests.test_parallel_large_lane import GB, _cgroup, _coll, _HeldPool, _rows, fake_compute  # noqa: F401
+from tests.test_parallel_large_lane import (  # noqa: F401 — fake_compute is a fixture
+    GB,
+    _cgroup,
+    _coll,
+    _HeldPool,
+    _rows,
+    fake_compute,
+)
 
 
 def _short_rows(tmp_path, monkeypatch):
@@ -38,8 +45,8 @@ def test_a_preparation_longer_than_the_stream_still_has_its_group_embedded(tmp_p
     monkeypatch.setattr(config, "EMBED_STREAM_S", 0.2)
     asked: list[bool] = []
 
-    def chunks_for_rows(collection, rows_, *, wait=True):
-        asked.append(wait)
+    def chunks_for_rows(collection, rows_, *, wait_for_room=True):
+        asked.append(wait_for_room)
         time.sleep(0.5)                                   # longer than the stream
         return [(True, [{"text": "x"}])] * len(rows_)
     monkeypatch.setattr(parallel, "chunks_for_rows", chunks_for_rows)
@@ -51,7 +58,7 @@ def test_a_preparation_longer_than_the_stream_still_has_its_group_embedded(tmp_p
 
 def test_what_the_pool_cannot_take_at_once_each_thread_cuts_itself(tmp_path, monkeypatch):
     c, con, rows = _short_rows(tmp_path, monkeypatch)
-    monkeypatch.setattr(parallel, "chunks_for_rows", lambda collection, rows_, *, wait=True: [
+    monkeypatch.setattr(parallel, "chunks_for_rows", lambda collection, rows_, *, wait_for_room=True: [
         (False, {"type": "MemoryWait", "msg": "no room in the parse pool's memory"})] * len(rows_))
     here: list[str] = []
     monkeypatch.setattr(worker, "_load_chunks", lambda row, collection: here.append(row["uid"]) or [{"text": "x"}])
@@ -59,7 +66,7 @@ def test_what_the_pool_cannot_take_at_once_each_thread_cuts_itself(tmp_path, mon
     assert sorted(here) == sorted(r["uid"] for r in rows) and _done(con) == 3
 
 
-def test_a_part_asked_without_waiting_is_deferred_at_once_and_noted_nowhere(fake_compute, monkeypatch):
+def test_a_part_asked_without_waiting_is_deferred_at_once_and_noted_nowhere(fake_compute, monkeypatch):  # noqa: F811
     pool = _HeldPool()
     monkeypatch.setattr(parallel, "pool", lambda: pool)
     monkeypatch.setattr(parallel, "pool_memory", lambda: 16 * GB)
@@ -71,7 +78,7 @@ def test_a_part_asked_without_waiting_is_deferred_at_once_and_noted_nowhere(fake
     _cgroup(monkeypatch, used=int(20 * GB))               # 20 + 1.1 > 0.85 x 24 GiB: no room
     rows = _rows([10, 10])
     t0 = time.monotonic()
-    got = parallel.compute("chunks", _coll(k=False), rows, wait=False)
+    got = parallel.compute("chunks", _coll(k=False), rows, wait_for_room=False)
     assert time.monotonic() - t0 < 5.0, "not waited for (LARGE_WAIT_S is 30 s)"
     assert [ok for ok, _ in got] == [False, False] and {v["type"] for _, v in got} == {"MemoryWait"}
     assert "asked without waiting" in got[0][1]["msg"]
