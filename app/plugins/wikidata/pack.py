@@ -986,13 +986,15 @@ def _write_report(dump: Path, d: Path, con: sqlite3.Connection, fmap: families.F
         for code, f in enumerate(fmap.families, 1)) + f"; report {report_path(d, fmap.sha256).name}")
 
 
-#: WHAT ONE PACK CHILD HOLDS while it computes (2026-12-03, the third worker
-#: hold, 10:41Z: eleven louise-wd-pack children held 4.04 GiB — 0.37 each —
-#: rounded up). Each slice or chunk file a child is handed reserves this from
-#: the worker's parse budget (`parallel.reserve`) until it is answered: the
-#: pass ran in the worker's cgroup beside the parse pool and asked nothing of
-#: its admission, which had granted eleven parts at the resume.
-CHILD_BYTES = int(0.4 * 2 ** 30)
+#: WHAT ONE PACK CHILD HOLDS while it computes. Each slice or chunk file a
+#: child is handed reserves this from the worker's parse budget
+#: (`parallel.reserve`) until it is answered: the pass ran in the worker's
+#: cgroup beside the parse pool and asked nothing of its admission, which had
+#: granted eleven parts at the resume. MEASURED: 0.37 GiB each at the third
+#: worker hold (10:41Z), then 549-1,112 MiB each at the fourth (13:43:55-
+#: 13:48:21Z, eleven children, 9.0-9.7 GiB in all; München's "Held by"
+#: lines): the largest, rounded up, as the parse pool's undeclared part is.
+CHILD_BYTES = int(1.1 * 2 ** 30)
 #: one wait for room, while nothing of the pass computes: a stop is seen
 #: within it
 ROOM_WAIT_S = 5.0

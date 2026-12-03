@@ -51,6 +51,11 @@ def _state_dir() -> Path:
     return config.louise_root() / "state"
 
 
+def state_dir() -> Path:
+    """Where the hold and the worker's own traces are kept (`<root>/state`)."""
+    return _state_dir()
+
+
 def path() -> Path:
     return _state_dir() / HOLD_FILE
 
@@ -134,9 +139,12 @@ def describe(rec: dict[str, Any]) -> str:
             "(a parse-pool child, a check, a derivation)"}.get(rec.get("kind"), str(rec.get("kind")))
     peak = rec.get("memory_peak")
     who = said(rec.get("killed"))
+    from . import memory_trace
+    trace = memory_trace.said(rec.get("main_trace"))
     return (f"HELD since {rec.get('at')}: the kernel killed {what} for memory"
             + (f" (the cgroup's peak {peak / 2 ** 30:.1f} GB)" if isinstance(peak, int) else "")
             + (f" — {who}" if who else "")
+            + (f". Its memory: {trace}" if trace else "")
             + "; not relaunched until the cause is known (operator, 2026-11-19). Release with "
               "`louise node release-oom --cause \"…\"` or `--diagnostic \"…\"`; what it was doing is in "
             + str(path()))
