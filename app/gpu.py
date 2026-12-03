@@ -8,6 +8,7 @@ figures the page derives from it, and the web's bounded fetch.
 """
 from __future__ import annotations
 
+import re
 from contextlib import closing
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
@@ -302,6 +303,17 @@ def host_memory(meminfo: str = "/proc/meminfo") -> dict[str, int] | None:
 _cpu_model: dict[str, str | None] = {}
 
 
+def short_cpu(name: str) -> str:
+    """The CPU's name without its trailing description (operator,
+    2026-12-03: "AMD Ryzen 5 7600 6-Core Processor" is "AMD Ryzen 5 7600"):
+    the core count, "Processor", the clock, the trademark marks."""
+    n = re.sub(r"\((?:R|TM|tm|r)\)", "", name)
+    n = re.sub(r"\s+@\s*[\d.]+\s*[GM]Hz\b", "", n)
+    n = re.sub(r"\s+(?:\d+|Dual|Quad|Six|Eight|Twelve|Sixteen)-Core(?:\s+Processor)?\s*$", "", n, flags=re.I)
+    n = re.sub(r"\s+(?:CPU|Processor)\s*$", "", n, flags=re.I)
+    return " ".join(n.split())
+
+
 def cpu_model(cpuinfo: str = "/proc/cpuinfo") -> str | None:
     """The host's CPU, as /proc/cpuinfo names it (`model name`; an ARM's
     `Hardware`/`Model`), read once; None where it names none. The paging
@@ -313,7 +325,7 @@ def cpu_model(cpuinfo: str = "/proc/cpuinfo") -> str | None:
                 for line in f:
                     key, _, value = line.partition(":")
                     if key.strip() in ("model name", "Hardware", "Model") and value.strip():
-                        name = " ".join(value.split())
+                        name = short_cpu(value)
                         break
         except OSError:
             name = None

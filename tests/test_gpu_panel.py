@@ -309,7 +309,13 @@ def test_a_second_bar_shows_the_cards_paging_in_system_ram(client, monkeypatch, 
 def test_the_cpu_model_is_read_from_cpuinfo(tmp_path):
     f = tmp_path / "cpuinfo"
     f.write_text("processor\t: 0\nvendor_id\t: AuthenticAMD\nmodel name\t: AMD Ryzen 9  9950X 16-Core Processor\n")
-    assert gpu.cpu_model(str(f)) == "AMD Ryzen 9 9950X 16-Core Processor"
+    assert gpu.cpu_model(str(f)) == "AMD Ryzen 9 9950X", "its name, not its description (operator, 2026-12-03)"
+    for full, short in (("AMD Ryzen 5 7600 6-Core Processor", "AMD Ryzen 5 7600"),
+                        ("Intel(R) Core(TM) i7-8700K CPU @ 3.70GHz", "Intel Core i7-8700K"),
+                        ("AMD EPYC 7763 64-Core Processor", "AMD EPYC 7763"),
+                        ("Intel(R) Xeon(R) Gold 6338 CPU", "Intel Xeon Gold 6338"),
+                        ("Apple M2", "Apple M2")):
+        assert gpu.short_cpu(full) == short, full
     assert gpu.cpu_model(str(tmp_path / "none")) is None
 
 
