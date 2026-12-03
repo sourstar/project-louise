@@ -89,7 +89,7 @@ def test_the_card_its_readings_and_the_governor_come_before_its_models():
     body = web.TEMPLATES.get_template("_fragments/gpu.html").render(
         state="ok", url="x", devices=(dev,), notes=(), models=p, model_bar=gm.bar,
         governor={"state": "running", "pinned": True, "rest_mhz": 400, "max_mhz": 2800})
-    card, vram, fan = body.index("Arc Pro B70"), body.index("VRAM 32"), body.index("fan 1910 RPM")
+    card, vram, fan = body.index("Arc Pro B70"), body.index("VRAM 18/32 GiB"), body.index("fan 1910 RPM")
     clock, models = body.index("clock held at 2800 MHz"), body.index("<th>model</th><th>used by</th>")
     assert card < vram < fan < clock < models, "the card's figures, then its models"
     assert body.count("GPU governor") == 1, "the governor once, in the card"

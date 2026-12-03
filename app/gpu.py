@@ -267,6 +267,15 @@ def size(n: int | None) -> str:
     return f"{n} B"
 
 
+def gib_of(used: int | None, total: int | None) -> str:
+    """THE COMPACT FIGURE (operator, 2026-12-03: "VRAM 26.36/31.89 GiB",
+    "RAM 0.94/12 GiB"): `used/total` in GiB, two decimals, trailing zeros
+    dropped; "—" for a side not read."""
+    def g(n: int | None) -> str:
+        return "—" if n is None else (f"{n / (1 << 30):.2f}".rstrip("0").rstrip(".") or "0")
+    return f"{g(used)}/{g(total)} GiB"
+
+
 def _get_json(url: str) -> dict:
     """Split out so tests stub the network without patching httpx, which
     TestClient itself runs on."""

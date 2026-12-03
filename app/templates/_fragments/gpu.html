@@ -47,12 +47,13 @@
   {% if d.vram_total and mb %}
   <div class="gpu-bar whose" title="{{ '%.0f'|format(d.used_pct) }}% used"><span class="louise" style="width:{{ '%.1f'|format(mb.louise) }}%" title="Louise's models: {{ cm.louise|size }}"></span><span class="others" style="width:{{ '%.1f'|format(mb.other) }}%" title="other models: {{ cm.other|size }}"></span><span class="unattributed" style="width:{{ '%.1f'|format(mb.outside) }}%" title="outside LocalAI's models: {{ mb.outside_bytes|size }}"></span></div>
   <div class="legend note"><div><span class="swatch louise"></span>Louise {{ cm.louise|size }}</div><div><span class="swatch others"></span>other models {{ cm.other|size }}</div><div><span class="swatch unattributed"></span>outside LocalAI {{ mb.outside_bytes|size }}</div><div><span class="swatch free"></span>free {{ d.free|size }}</div></div>
-  <div>VRAM {{ d.vram_total|size }} · used {{ d.used|size }} · free {{ d.free|size }}</div>
+  {# COMPACT (operator, 2026-12-03): used/total; the free is in the legend #}
+  <div>VRAM {{ gib_of(d.used, d.vram_total) }}</div>
   {% elif d.vram_total %}
   {% set sh = d.shares() %}
   <div class="gpu-bar whose" title="{{ '%.0f'|format(d.used_pct) }}% used"><span class="others" style="width:{{ '%.1f'|format(sh.processes) }}%" title="models: {{ d.attributed|size }}"></span><span class="unattributed" style="width:{{ '%.1f'|format(sh.unattributed) }}%" title="held by no model shown: {{ d.unattributed|size }}"></span></div>
   <div class="legend note"><div><span class="swatch others"></span>models {{ d.attributed|size }}</div>{% if d.unattributed %}<div><span class="swatch unattributed"></span>no model shown {{ d.unattributed|size }}</div>{% endif %}<div><span class="swatch free"></span>free {{ d.free|size }}</div></div>
-  <div>VRAM {{ d.vram_total|size }} · used {{ d.used|size }}{% if d.vram_used is none %} <span class="note">(sum of the models)</span>{% endif %} · free {{ d.free|size }}</div>
+  <div>VRAM {{ gib_of(d.used, d.vram_total) }}{% if d.vram_used is none %} <span class="note">(sum of the models)</span>{% endif %}</div>
   {% else %}
   <div class="note">VRAM not read for the {{ d.driver }} driver</div>
   {% endif %}
@@ -66,7 +67,9 @@
   <div style="margin-top:8px"><b>Paging RAM [{{ pg.cpu or 'CPU' }}]</b></div>
   <div class="gpu-bar whose paging" title="{{ '%.1f'|format(pg.paged_pct) }}% of system RAM paged from the card"><span class="paged" style="width:{{ '%.1f'|format(pg.paged_pct) }}%" title="paged from the card: {{ pg.paged|size }}"></span><span class="ram" style="width:{{ '%.1f'|format(pg.other_pct) }}%" title="the rest of the RAM in use"></span></div>
   <div class="legend note"><div><span class="swatch paged"></span>paged from the card {{ pg.paged|size }}</div><div><span class="swatch ram"></span>the rest in use {{ pg.other|size }}</div><div><span class="swatch free"></span>available {{ pg.available|size }}</div></div>
-  <div>Paged to system RAM {{ pg.paged|size }} · system RAM {{ pg.total|size }}, {{ pg.available|size }} available{% if pg.floor %} · floor {{ pg.floor|size }}{% endif %}</div>
+  {# COMPACT (operator, 2026-12-03: "RAM 0.94/12 GiB"): paged against the
+     keeper's floor; the RAM's total and available are in the bar and legend #}
+  <div title="paged from the card {{ pg.paged|size }}; system RAM {{ pg.total|size }}, {{ pg.available|size }} available{% if pg.floor %}; floor {{ pg.floor|size }}{% endif %}">RAM {{ gib_of(pg.paged, pg.floor or pg.total) }}</div>
   {% endif %}
   {% if d.sensors %}{% set s = d.sensors %}
   <div>{% if s.fans %}fan {{ s.fans|join(' / ') }} RPM{% endif %}
