@@ -48,20 +48,3 @@ def shows(collection, spec, con=None) -> bool:
             return listing(c) is not None
     except Exception:   # noqa: BLE001 — a manifest that does not open shows no bar
         return False
-
-
-def profile(collection) -> str | None:
-    """The profile the last recorded pass fetched (its listing's `profile`),
-    or None: the card names it where the file names none (operator,
-    2026-12-03: the Met, fetched in "full" by an operator pass, read
-    "(hand-populated)")."""
-    from contextlib import closing
-
-    from app import db
-    try:
-        with closing(db.connect(collection)) as c:
-            got = listing(c)
-    except Exception:   # noqa: BLE001 — a manifest that does not open names none
-        return None
-    p = (got or {}).get("profile")
-    return str(p) if p else None

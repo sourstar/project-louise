@@ -2537,11 +2537,8 @@ def _profile_label(collection: collections_mod.Collection) -> str:
     """The card's profile: the file's, else the profiles of the slices it
     holds, by name (operator, 2026-11-02: wikipedia read "(hand-populated)"
     while holding eleven languages); "(hand-populated)" only where the file
-    names neither — and not where a pass recorded the profile it fetched
-    (app/rage/fetch_progress.py `profile`: the Met, 2026-12-03)."""
-    return (collection.profile or ",".join(_profile_held(collection))
-            or (fetch_progress.profile(collection) if ACQUIRE_REGISTRY.get(collection.plugin) else None)
-            or "(hand-populated)")
+    names neither."""
+    return collection.profile or ",".join(_profile_held(collection)) or "(hand-populated)"
 
 
 def _profile_held(collection: collections_mod.Collection) -> list[str]:
