@@ -367,6 +367,50 @@ def pool_of(pid: int, comm: str) -> str:
     return POOL_OF_COMM.get(comm) or f"not named by a pool ({comm or 'name not read'})"
 
 
+#: the memory.stat lines a sample keeps (cgroup v2, kernel docs
+#: cgroup-v2.rst "memory.stat"): what the kernel counts against the limit
+#: beside the processes' anonymous memory
+STAT_KEYS = ("anon", "file", "file_dirty", "file_writeback", "active_file", "inactive_file", "kernel",
+             "kernel_stack", "pagetables", "sock", "shmem")
+
+
+def memory_stat(cgroup: str | None = None) -> dict[str, int]:
+    """The cgroup's `memory.current` and the `memory.stat` lines of
+    STAT_KEYS, in bytes; {} where they do not read.
+
+    WHY (2026-12-03, the third worker hold): the memory watcher yields and
+    releases on `anon` over 21.0 of 24 GiB, and said nothing in the 15
+    minutes before the kill — whether anon never crossed its line or memory
+    the kernel counts beside it (dirty pages of the pack pass's writes, the
+    kernel's own) filled the cap could not be told. Each sample now says."""
+    base = Path(cgroup or CGROUP_DIR)
+    out: dict[str, int] = {}
+    try:
+        out["current"] = int((base / "memory.current").read_text(encoding="ascii").strip())
+        for line in (base / "memory.stat").read_text(encoding="ascii").splitlines():
+            key, _, value = line.partition(" ")
+            if key in STAT_KEYS:
+                out[key] = int(value)
+    except (OSError, ValueError):
+        return out
+    return out
+
+
+def _pool_now() -> dict[str, Any]:
+    """What the parse pool held at a sample: its reservations, and the parts
+    in flight by collection and kind (a preparation included)."""
+    try:
+        from . import parallel
+        parts = parallel.in_flight()
+        by: dict[str, int] = {}
+        for part in parts:
+            k = f"{part.get('collection')}:{part.get('kind')}"
+            by[k] = by.get(k, 0) + 1
+        return {"reserved": parallel.reserved(), "in_flight": len(parts), "in_flight_by": by}
+    except Exception:   # noqa: BLE001 — a sample never fails the watcher
+        return {}
+
+
 def last_sample() -> dict[str, Any]:
     """The watcher's last sample: when, and `processes()` then."""
     return dict(_sample)
@@ -387,4 +431,4 @@ def watch(stop, handler: Callable[[int, int], None], *, every_s: float = 5.0,
         if killed(cgroup) is not None:
             return
         _sample.update({"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                        "processes": processes(cgroup)})
+                        "processes": processes(cgroup), "memory": memory_stat(cgroup), "pool": _pool_now()})

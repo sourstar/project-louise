@@ -1957,6 +1957,26 @@ def reserved() -> int:
         return _reserved
 
 
+def reserve(need: int, *, wait_s: float = 0.0) -> Callable[[], None] | None:
+    """`need` bytes of the pool's memory for work in the worker's cgroup that
+    is NOT one of `compute`'s parts — a pass with children of its own (the
+    wikidata pack's), a prefetch — through the same admission (`_reserve`:
+    the budget and the cgroup's measured room under ADMIT_FRACTION), within
+    `wait_s`. Returns the one-shot release, or None when it is not to be had.
+
+    WHY (2026-12-03, the third worker hold, 10:41Z): at the resume the
+    admission granted eleven parts at ~6 GiB held — right by its rule — and
+    then the wikidata pack pass's eleven children (4.04 GiB) and the main
+    process's growth took memory nobody had asked it for; nothing the
+    admission did not see could be held back. What runs beside the parts now
+    asks the same budget, so each side sees the other's reservations."""
+    if need <= 0:
+        return lambda _f=None: None
+    if not _reserve(need, wait=wait_s > 0, until=time.monotonic() + max(0.0, wait_s)):
+        return None
+    return _reservation_releaser(need)
+
+
 # A ROW DEFERRED IS ASKED AGAIN, NEVER WAITED FOR AGAIN (2026-11-23, defect 3
 # of the EUR-Lex5 review). A row the lane or the pool's memory deferred stays
 # pending and untouched, so the next round selects it FIRST again
@@ -2964,10 +2984,10 @@ _MAX_PREFETCH_MEMO = 512
 
 def prefetch_allowed() -> bool:
     """A pool, and no node-profile limit below its size. A prefetch is fired
-    and forgotten, outside any window, so it is not counted in flight: under
-    a limit it is not sent, and the stage that needs the preparation pays
-    for it inside its own limited window, as it did before prefetch existed
-    (app/cpu_limit.py)."""
+    and forgotten, outside any window (in flight and reserved since
+    2026-12-03, but in no stage's window): under a limit it is not sent, and
+    the stage that needs the preparation pays for it inside its own limited
+    window, as it did before prefetch existed (app/cpu_limit.py)."""
     if pool() is None:
         return False
     cores = cpu_limit.current().cores
@@ -3008,12 +3028,32 @@ def prefetch(collection, rows) -> list[str]:
             _prefetched[memo_key] = True
             while len(_prefetched) > _MAX_PREFETCH_MEMO:
                 _prefetched.popitem(last=False)
-        try:
-            ex.submit(_compute, "prepare", collection, [row])
-        except Exception:   # noqa: BLE001 — a broken pool is handled by the next compute()
+        # A PREPARATION IS ADMITTED LIKE A PART (2026-12-03, the third worker
+        # hold): it ran in the pool's children with no reservation and no
+        # entry in flight — pubmed's is a streaming parse of a ~280 MB
+        # container — so neither the admission, the memory's yield nor the
+        # hold saw it. It reserves the undeclared part's default, never waits
+        # (refused: not sent, and the stage pays for it later, as before
+        # prefetch existed), is in flight until done, and gives back its heap
+        give = reserve(UNDECLARED_PART_PEAK_BYTES)
+        if give is None:
             with _lock:
                 _prefetched.pop(memo_key, None)
             break
+        try:
+            f = ex.submit(_compute_heavy, "prepare", collection, [row])
+        except Exception:   # noqa: BLE001 — a broken pool is handled by the next compute()
+            give()
+            with _lock:
+                _prefetched.pop(memo_key, None)
+            break
+        key_in_flight = id(f)
+        _enter(key_in_flight, "prepare", collection, [row], peak=UNDECLARED_PART_PEAK_BYTES)
+
+        def done(_f, k=key_in_flight, g=give) -> None:
+            g()
+            _leave(k)
+        f.add_done_callback(done)
         submitted.append(key)
     return submitted
 
