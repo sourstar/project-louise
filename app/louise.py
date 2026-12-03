@@ -1483,17 +1483,20 @@ def _sister_new(a, say) -> int:
         raise CodexError("--sister-of (case J) and --re-create (case F) are two cases")
     layer_params = _layer_params(getattr(a, "layer_param", None))
     encoder_from = getattr(a, "encoder_from", None)
+    truncate = getattr(a, "truncate", None)
     ways = [w for w, on in (("--space-from", getattr(a, "space_from", None)), ("--layer-param", layer_params),
-                            ("--encoder-from", encoder_from)) if on]
+                            ("--encoder-from", encoder_from), ("--truncate", truncate is not None)) if on]
     if len(ways) > 1:
-        raise CodexError(f"--sister-of: {' and '.join(ways)} are three ways, one at a time: --space-from "
+        raise CodexError(f"--sister-of: {' and '.join(ways)} are four ways, one at a time: --space-from "
                          f"(another held space), --layer-param (her sister's space, a layer param "
-                         f"changed), --encoder-from (her sister's layers, a held collection's encoder side)")
+                         f"changed), --encoder-from (her sister's layers, a held collection's encoder side), "
+                         f"--truncate (her sister's space at fewer dimensions, her vectors derived)")
     if not ways:
         raise CodexError("--sister-of needs --space-from COLLECTION (a held space), --layer-param KEY=VALUE "
-                         "(her sister's space, a layer param changed) or --encoder-from COLLECTION (her "
-                         "sister's layers, the encoder side of a held collection); one into a new space "
-                         "calibrated here is phase 4")
+                         "(her sister's space, a layer param changed), --encoder-from COLLECTION (her "
+                         "sister's layers, the encoder side of a held collection) or --truncate N (her "
+                         "sister's space at N dimensions, her vectors derived from her sister's); one into "
+                         "a new space calibrated here is phase 4")
     if getattr(a, "recipe", None):
         raise CodexError("--sister-of takes no --recipe: a sister is derived from her sister's Codex, and her "
                          "space is the --space-from collection's")
@@ -1514,6 +1517,19 @@ def _sister_new(a, say) -> int:
         source = col.derive(root, her_sister.collection_id, layers=new_layers, now=_utc_now(),
                             name=a.name, plan_only=True)
         enc_codex = None
+    elif truncate is not None:
+        # A TRUNCATED SISTER (02 §2.7, "a sister may DERIVE her vectors instead
+        # of embedding them"; Normattiva at 1,024, Legal 2026-12-03): her
+        # sister's space at `truncate` dimensions, `derivation` naming it; her
+        # reference her sister's, derived; her vectors her sister's, cut
+        # (app/hold/truncate.py). Her own text index, COPIED: she must stand
+        # alone once her sister is shelved (the operator, 2026-12-03: "Shelf the
+        # full length collection"), and a reader of her sister's index would
+        # stall the day its only writer stops
+        new_layers = None
+        source_name, enc_codex = her_sister_name, None
+        source = col.derive(root, her_sister.collection_id, truncate=truncate, now=_utc_now(),
+                            name=a.name, plan_only=True)
     elif encoder_from:
         # A SISTER WHO CHANGES ONLY HER ENCODER SIDE (operator, 2026-11-27,
         # gutenberg-nemo: "Remember the indexing sharing between sisters", "Do
@@ -1540,8 +1556,8 @@ def _sister_new(a, say) -> int:
         new_layers = None
         source_name, source = _space_from_source(a, {})
         enc_codex = None
+    flag = "--encoder-from" if encoder_from else "--truncate" if truncate is not None else "--space-from"
     if source.space_id == her_sister.space_id:
-        flag = "--encoder-from" if encoder_from else "--space-from"
         raise CodexError(f"{flag} {source_name}: {her_sister_name} is in that space already; a sister in "
                          f"{her_sister_name}'s space carries its vectors (`dev carry`)")
     # what cuts the chunks, compared as the carry compares it (hold/carry.py
@@ -1560,7 +1576,7 @@ def _sister_new(a, say) -> int:
     # copied: the worker builds them from her records (record_source: a
     # fresh record is read, never parsed; nothing fetched), cut by her layer
     recut = cut(her_sister) != cut(source)
-    _space_from_encoder(a, source_name, "--encoder-from" if encoder_from else "--space-from")
+    _space_from_encoder(a, source_name, flag)
     api = check_api(a.api)
     model = model_keys(a.encoder, embed_model=a.embed_model)[0]
     from app.rage import reference as rage_reference
@@ -1568,7 +1584,8 @@ def _sister_new(a, say) -> int:
     inputs = {"plugin": a.plugin, "name": a.name, "sister_of": her_sister.collection_id,
               ("encoder_from" if encoder_from else "space_from"): source_name, "space_id": source.space_id,
               "encoder": a.encoder, "api": api, "embed_model": model, "cpu_model": a.cpu_model, "recut": recut,
-              **({"layer_params": layer_params} if layer_params else {})}
+              **({"layer_params": layer_params} if layer_params else {}),
+              **({"truncate": int(truncate)} if truncate is not None else {})}
     run = wf.Run(wf.case("J"), a.name, inputs, say=say, dry=bool(getattr(a, "dry_run", False)))
     sp = source.space
     stated = run_check.stated_run(collections_mod.EmbedRecipe(
@@ -1583,6 +1600,10 @@ def _sister_new(a, say) -> int:
     run.at("resolve", f"a sister of {her_sister_name} ({her_sister.collection_id[:23]}…) in "
                       + (f"her sister's space with {_said(layer_params)} ({source.space_id[:23]}…)"
                          if layer_params else
+                         f"her sister's space at {truncate} of its {her_sister.space.dim} dimensions "
+                         f"({source.space_id[:23]}…; her reference and vectors her sister's, derived, "
+                         f"nothing embedded)"
+                         if truncate is not None else
                          f"a new space, her sister's layers with the encoder side of {source_name} "
                          f"({source.space_id[:23]}…; its reference carried, nothing embedded)"
                          if encoder_from else f"the space of {source_name} ({source.space_id[:23]}…)")
@@ -1609,8 +1630,8 @@ def _sister_new(a, say) -> int:
         # the index read where it lies where her index identity is her
         # sister's (compared, as the carry compares them: a copy otherwise),
         # or not copied at all (re-cut)
-        by_path = not recut and _planned_identities_equal(root, her_sister_name, a.name, her_sister,
-                                                           source)
+        by_path = not recut and truncate is None and _planned_identities_equal(
+            root, her_sister_name, a.name, her_sister, source)
         need, free = recreate.room(root, her_sister_name, a.name, make=False, index_by_path=by_path,
                                    parts=recreate.RECUT_SISTER_PARTS if recut else recreate.SISTER_PARTS)
         print(f"dry run: case J, a sister of {her_sister_name}: {a.name}; it stops before make, writes "
@@ -1620,6 +1641,14 @@ def _sister_new(a, say) -> int:
                   f"{_said(layer_params)})")
             print(f"  layers      {her_sister_name}: {cut(her_sister)}")
             print(f"              {a.name}: {cut(source)}")
+        elif truncate is not None:
+            print(f"  space_id    {source.space_id} (new: {her_sister_name}'s space at {truncate} of its "
+                  f"{her_sister.space.dim} dimensions)")
+            print(f"  derivation  truncate, keep {truncate}, from {her_sister.space_id} (02 §2.7)")
+            print(f"  reference   {her_sister_name}'s, derived (03 §3.3); her CPU reference the node's, read "
+                  f"cut; nothing embedded")
+            print(f"  vectors     {src['vectors'] if src['vectors'] is not None else '?'} of {her_sister_name}'s, "
+                  f"each cut to its first {truncate} dimensions and re-normalised (app/hold/truncate.py)")
         elif encoder_from:
             print(f"  space_id    {source.space_id} (new: {her_sister_name}'s layers, {source_name}'s "
                   f"encoder side)")
@@ -1642,6 +1671,8 @@ def _sister_new(a, say) -> int:
                   f"{src['vectors'] if src['vectors'] is not None else '?'}); her text index "
                   + (f"read from {her_sister_name}'s own index by path ({her_sister_name} stays its only "
                      f"writer; nothing moved, copied or linked; the node may run)" if by_path else
+                     f"COPIED, her own: nothing of {her_sister_name}'s is read once she is made, so "
+                     f"{her_sister_name} may be shelved" if truncate is not None else
                      f"COPIED: her index identity is not {her_sister_name}'s (or could not be read)"))
         print(f"  room        {recreate.human(need)} needed, {recreate.human(free)} free: "
               + ("enough" if free >= need else "SHORT, the carry refuses"))
@@ -1663,6 +1694,12 @@ def _sister_new(a, say) -> int:
             if layer_params:
                 sister = col.derive(root, her_sister.collection_id, layers=new_layers, now=_utc_now(),
                                     name=a.name)
+            elif truncate is not None:
+                # her member is written and signed here (09 §9.12): the
+                # creator's key, by PATH (invariant 8), never printed
+                from app.bundles import keys as node_keys
+                sister = col.derive(root, her_sister.collection_id, truncate=truncate,
+                                    key=node_keys.load_signing_key(), now=_utc_now(), name=a.name)
             elif encoder_from:
                 sister = col.derive(root, her_sister.collection_id, encoder_from=enc_codex, now=_utc_now(),
                                     name=a.name)
@@ -1678,7 +1715,7 @@ def _sister_new(a, say) -> int:
         held = _write_held_file(root, sister, selection=_sister_selection(root, her_sister_name),
                                 **(_encoder_of(root, her_sister_name, {
                                     "encoder": a.encoder, "api": api, "embed_model": model})
-                                                 if layer_params else
+                                                 if layer_params or truncate is not None else
                                                  _inherited_encoder(root, sister, her_sister,
                                                                     enc_codex if encoder_from else source)))
         run.at("make", f"{name}  {sister.collection_id}  (held: {held}); paused until the carry"
@@ -1777,7 +1814,7 @@ def _sister_new(a, say) -> int:
                 # SHARD's parts (her own copy, choice B), her index's
                 # catalogue, her manifest — each on the filesystem it lands on
                 ia, ib = _index_identities(root, her_sister_name, name)
-                by_path = ia is not None and ia == ib
+                by_path = truncate is None and ia is not None and ia == ib
                 if by_path:
                     _form_text_index(root, her_sister_name, name, probe=True)   # before anything
                 need, free = recreate.room(root, her_sister_name, name, index_by_path=by_path,
@@ -1816,7 +1853,42 @@ def _sister_new(a, say) -> int:
         finally:
             for lk in locks:
                 lk.release()
+    if truncate is not None:
+        _truncated_vectors(run, root, her_sister_name, name, say)
     return _sister_finish(a, run, root, name, source_name, by, say)
+
+
+def _truncated_vectors(run, root: Path, her_sister_name: str, name: str, say) -> None:
+    """A truncated sister's vectors, derived from her sister's after the carry
+    (app/hold/truncate.py), under both write locks; kept in her run as
+    `vectors` once done, resumed from the pass's cursor otherwise (a stop
+    raises `Stopped`, exit 130)."""
+    from app.hold import lock as lock_mod, truncate as truncate_mod
+    done = run.done("vectors")
+    if done is not None:
+        run.at("carry", f"vectors kept from the earlier run: {done.get('rows')} derived at "
+                        f"{done.get('keep')} dimensions")
+        return None
+    locks = []
+    try:
+        for n in sorted({her_sister_name, name}):
+            try:
+                locks.append(_take_lock(root, n, f"louise hold collection new --sister-of {her_sister_name} "
+                                                 f"(her vectors, derived)"))
+            except lock_mod.Held as e:
+                raise _defer(f"{e}. The derivation needs both collections still: `louise node pause "
+                             f"{her_sister_name}`; then run this again: it resumes at her vectors") from None
+        with _graceful_stop() as stop:
+            got = truncate_mod.derive_vectors(root, her_sister_name, name, stop=stop, log=say)
+        if got["stopped"]:
+            raise Stopped("the derivation of her vectors stopped at a window boundary; run the same "
+                          "command again to resume it")
+        run.record("vectors", got)
+        run.at("carry", f"{got['rows']} vectors of {her_sister_name}'s derived at {got['keep']} dimensions, "
+                        f"{got['marked']} documents marked embedded (her table holds {got['vectors']})")
+    finally:
+        for lk in locks:
+            lk.release()
 
 
 def _sister_finish(a, run, root: Path, name: str, source_name: str, by: str, say) -> int:
@@ -7862,7 +7934,10 @@ def cmd_embedder_cpu_reference(a) -> int:
                 # texts of up to 8,191 tokens outlived the card's 300 s on the
                 # CPU, three times, München 2026-11-01), and one text a
                 # request is the CPU's own answer, no batch composition in it
-                cpu = dataclasses.replace(recipe, batch=1)
+                # — and AT THE ENCODER'S WIDTH: the store's key names no dim, so
+                # a derived space's reference is its source's, cut when the gate
+                # reads it (`reference.resolve`), never a cut one kept here
+                cpu = dataclasses.replace(recipe, batch=1, keep=None)
                 timeout = cpu_ref.request_timeout(recipe.ctx, config.EMBED_CONCURRENCY)
                 embed = run_check.answers(cpu, query=query, name=name, timeout=timeout)
                 one = run_check.answers(cpu, how="one", query=query, name=name,
@@ -8843,6 +8918,10 @@ def build_parser() -> argparse.ArgumentParser:
                         "with the held COLLECTION's encoder side (its encoder, window, instructions, "
                         "reference and tolerance, carried); her manifest and text index linked, she joins "
                         "her sister's index group")
+    p.add_argument("--truncate", dest="truncate", type=int, default=None, metavar="N",
+                   help="with --sister-of, in place of --space-from: her sister's space at its first N "
+                        "dimensions (02 §2.7, a Matryoshka prefix): her reference and vectors her sister's, "
+                        "derived, nothing embedded; her own text index, so her sister may be shelved")
     from app.hold.recreate import SAMPLE
     p.add_argument("--sample", type=int, default=SAMPLE, metavar="N",
                    help=f"with --re-create: chunks re-encoded by the new run and held to the stored "

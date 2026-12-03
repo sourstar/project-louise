@@ -631,8 +631,13 @@ def build_member(texts, embed, *, normalise: bool, dim: int):
     of `create`, never inputs a recipe supplies — a recipe carrying them
     would be asserting the result of a computation it did not do.
     """
+    return member_of(embed(list(texts)), normalise=normalise, dim=dim)
+
+
+def member_of(got, *, normalise: bool, dim: int):
+    """`build_member`'s tensors and hashes from vectors already in hand: an
+    encoder's answers, or (`derived_member`) a source member's, derived."""
     import numpy as np
-    got = embed(list(texts))
     if len(got) != SIZE:
         raise CalibrationError(f"the encoder returned {len(got)} vectors for "
                                f"{SIZE} calibration texts")
@@ -649,6 +654,22 @@ def build_member(texts, embed, *, normalise: bool, dim: int):
         v = np.ascontiguousarray(v / norms, dtype=np.float32)
     env = envelope_of(v)
     return v, env, tensor_hash(v), tensor_hash(env)
+
+
+def truncated_member(vectors, *, keep: int, normalise: bool):
+    """A DERIVED space's reference, `(vectors, envelope, vectors_hash,
+    envelope_hash)`: its source's reference vectors, derived by the same
+    function as its vectors (03 §3.3: "a derived space's reference vectors
+    are its source's, derived by the same function") — 02 §2.7's truncation,
+    the first `keep` dimensions, re-normalised where the space normalises.
+    No encoder is called: a derived sister "can be created entirely offline"
+    (02 §2.7)."""
+    import numpy as np
+    v = np.asarray(vectors, dtype=np.float32)
+    if v.ndim != 2 or v.shape[1] <= keep:
+        raise CalibrationError(f"a truncation to {keep} dimensions needs wider source "
+                               f"vectors; the source member's are {v.shape}")
+    return member_of(v[:, :keep], normalise=normalise, dim=keep)
 
 
 def build_query_member(texts, embed_query, *, instruction: str | None,

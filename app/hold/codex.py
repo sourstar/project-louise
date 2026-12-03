@@ -742,6 +742,18 @@ class Derivation:
         return {"from": self.from_, "kind": self.kind, "params": self.params}
 
 
+def truncated_to(codex) -> int | None:
+    """The width a DERIVED space cuts its encoder's answers to (§9.3
+    `derivation`, kind "truncate", `params.keep`), or None: a space that is no
+    truncation of another embeds at its encoder's width. One reading for the
+    recipe (`collections._codex_encoder`) and the CPU reference
+    (`app.rage.reference.resolve`)."""
+    d = getattr(codex, "derivation", None)
+    if d is None or d.kind != TRUNCATE:
+        return None
+    return int(d.params["keep"])
+
+
 @dataclass(frozen=True)
 class Facet:
     """Structure only: the values live in the records (05 §5.7)."""
