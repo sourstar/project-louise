@@ -282,13 +282,21 @@ BEFORE_ITEMS = 12
 #: offer, a condition, a negation, hearsay, an attempt, a doubt, the
 #: conditional — by language; «gli offerse la libertà mediante il pagamento di
 #: ventimila ducati» is no "Morone paid ransom". A flag, never a removal.
+#: IMMINENT (München's hand judgment of #1179, 2026-12-03): an event the
+#: passage says is coming has not happened — «la prossima estinzione» of the
+#: Farnese and the Medici, negotiated in 1729, became "Farnesi extinct 1729"
+#: (the lines ended in 1731 and 1737); `pilot_context.PSEUDO` keeps "l'anno
+#: prossimo" (the next year: it did happen) and "parente prossimo" out.
 HEDGES: dict[str, dict[str, tuple[str, ...]]] = {
     "it": {"offer": ("offerse", "offrì", "offrirono", "offerto", "propose", "proposero", "proposta"),
            "condition": ("se", "qualora", "mediante", "purché", "a patto che", "a condizione che"),
            "negation": ("non", "né", "mai", "nessuno"),
            "hearsay": ("si disse", "dicesi", "si dice", "si narra", "pare", "sembra", "dicono", "corse voce"),
            "attempt": ("voleva", "volle", "tentò", "tentarono", "cercò di", "cercarono di"),
-           "doubt": ("forse", "probabilmente", "verosimilmente")},
+           "doubt": ("forse", "probabilmente", "verosimilmente"),
+           "imminent": ("prossimo", "prossima", "prossimi", "prossime", "imminente", "imminenti",
+                        "stava per", "stavano per", "in procinto di", "sul punto di",
+                        "futuro", "futura", "futuri", "future")},
     "en": {"offer": ("offered", "offers", "proposed", "proposes"),
            "condition": ("if", "unless", "provided that", "on condition", "in exchange for"),
            "negation": ("not", "never", "nor", "no"),
@@ -296,7 +304,9 @@ HEDGES: dict[str, dict[str, tuple[str, ...]]] = {
                        "allegedly", "seems", "seemed", "appears", "appeared"),
            "attempt": ("tried", "attempted", "sought to", "wanted to", "intended to"),
            "doubt": ("perhaps", "probably", "possibly", "maybe"),
-           "conditional": ("would", "could", "might")}}
+           "conditional": ("would", "could", "might"),
+           "imminent": ("imminent", "impending", "about to", "on the point of", "on the verge of",
+                        "forthcoming", "future")}}
 #: the conditional mood by its ending, where a language marks it so (avrebbe, sarebbero)
 CONDITIONAL = {"it": re.compile(r"\b\w+(?:rebbe|rebbero)\b", re.I)}
 #: a property Wikidata says takes one value (single-value, single-best-value):
@@ -320,6 +330,8 @@ READBACK_QUANTILE = 0.10
 #: flagged statements a second-reading call carries
 SECOND_BATCH = 16
 FLAGS_FILE = "flags.json"
+#: the second reading of EVERY statement (`--second-reading --every`), beside it
+EVERY_FILE = "reading-every.json"
 #: B: the properties a relation phrase is offered, of them named by it at most
 PROP_K = 10
 PROP_BY_NAME = 5
@@ -1631,7 +1643,7 @@ def verdict_of(st: dict, items: dict[str, dict], check) -> dict:
               obj=(items.get(obj) or {}).get("qid") if obj is not None else None,
               has_object=obj is not None or bool(st.get("somevalue")),
               value=st.get("quantity", st.get("value")))      # number words read (pilot_props.read_numbers)
-    return {"verdict": v.word, "why": v.why}
+    return {"verdict": v.word, "why": v.why, "via": v.via}
 
 
 def link(text: str, shown: dict[str, dict], *, ask: Callable[[list[dict]], "Call"],
@@ -2493,13 +2505,21 @@ def readback_threshold(out: Path) -> float | None:
     return round(_q(vals, READBACK_QUANTILE), 4) if vals else None
 
 
-def second_reading(out: Path, *, ask_for: Callable[[str], Callable[[list[dict]], Call]], say=print) -> dict:
+def second_reading(out: Path, *, ask_for: Callable[[str], Callable[[list[dict]], Call]], say=print,
+                   every: bool = False) -> dict:
     """5d: the FLAGGED statements only, read again — each one's evidence
     sentence and the statement, "does the sentence say this? yes / no /
     partly", SECOND_BATCH a call. Written to OUT/flags.json beside the books,
     which stay as they were; a book already read is not read again (a
-    threshold moved by more books reads them all again)."""
-    path = out / FLAGS_FILE
+    threshold moved by more books reads them all again).
+
+    `every` (München's hand judgment of the ab2e08de rerun, 2026-12-03: 13 of
+    30 kept statements wrong, every one past its property's constraints):
+    EVERY statement with its evidence read again the same way, to
+    OUT/reading-every.json, each row with the statement as read — what a
+    reading of everything would catch, and what it would cost, measured
+    against the hand judgment before anyone decides to pay for it."""
+    path = out / (EVERY_FILE if every else FLAGS_FILE)
     t = readback_threshold(out)
     doc = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     if doc.get("threshold") != t:
@@ -2517,8 +2537,11 @@ def second_reading(out: Path, *, ask_for: Callable[[str], Callable[[list[dict]],
             want: list[tuple[int, dict]] = []
             for st in ch["statements"]:
                 kinds = flagged(st, t)
-                rows.append({"flags": kinds} if kinds else None)
-                if kinds and st.get("evidence_text"):
+                if every:
+                    rows.append({"flags": kinds, "statement": said(st, items)} if st.get("evidence_text") else None)
+                else:
+                    rows.append({"flags": kinds} if kinds else None)
+                if (every or kinds) and st.get("evidence_text"):
                     want.append((len(rows) - 1, {"sentence": st["evidence_text"], "statement": said(st, items)}))
             for i in range(0, len(want), SECOND_BATCH):
                 group = {f"f{n}": w for n, w in enumerate(want[i:i + SECOND_BATCH], 1)}
@@ -2536,8 +2559,36 @@ def second_reading(out: Path, *, ask_for: Callable[[str], Callable[[list[dict]],
         tmp = path.with_suffix(".json.part")
         tmp.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, path)
-        say(f"{rel}: {sum(1 for r in rows if r)} flagged, read again in {len(calls)} call(s)")
+        say(f"{rel}: {sum(1 for r in rows if r)} {'with evidence' if every else 'flagged'}, "
+            f"read again in {len(calls)} call(s)")
     return doc
+
+
+def every_summary(out: Path) -> list[str]:
+    """The report's section for `--second-reading --every`: what the reading
+    said of each statement, by A's verdict, and what it cost."""
+    path = out / EVERY_FILE
+    if not path.is_file():
+        return []
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    words = ("yes", "no", "partly", "unread")
+    by: dict[str, dict[str, int]] = {}
+    for p in _book_paths(out):
+        rel = str(p.relative_to(out))
+        rows = (doc.get("books") or {}).get(rel) or []
+        b = json.loads(p.read_text(encoding="utf-8"))
+        for v, row in zip(_verdicts(out, rel, b), rows):
+            if not row:
+                continue
+            c = by.setdefault((v or {}).get("verdict") or "not checked", dict.fromkeys(words, 0))
+            c[row.get("reading") or "unread"] += 1
+    calls = [c for cs in (doc.get("calls") or {}).values() for c in cs]
+    cost = (f"{len(calls)} call(s), {sum(c['s'] for c in calls):,.0f} s, "
+            f"{sum(c['prompt'] for c in calls):,} prompt and {sum(c['generated'] for c in calls):,} generated tokens.")
+    lines = ["", "## Every statement read again", "", cost, "",
+             "| A's verdict | yes | no | partly | unread |", "|---|---|---|---|---|"]
+    lines += [f"| {k} | " + " | ".join(str(c[w]) for w in words) + " |" for k, c in sorted(by.items())]
+    return lines
 
 
 def flags_summary(out: Path) -> list[str]:
@@ -2716,6 +2767,7 @@ def report(out: Path) -> str:
         lines += ["", f"Descriptive statements (a verb of having or being, both ends unlinked, no date): "
                       f"{n_desc:,} of {len(sts_all):,}, kept with their evidence and counted apart from facts."]
     lines += flags_summary(out)
+    lines += every_summary(out)
     from tools.measure import pilot_implied, pilot_types
     books_all = [json.loads(p.read_text(encoding="utf-8")) for p in _book_paths(out)]
     chs = [ch for b in books_all for ch in b["chunks"]]
@@ -2792,6 +2844,8 @@ def main(argv: list[str] | None = None) -> int:
                         "the same run without it)")
     p.add_argument("--second-reading", action="store_true",
                    help="read the flagged statements of --out's books again (5d): OUT/flags.json, then the report")
+    p.add_argument("--every", action="store_true",
+                   help="with --second-reading: EVERY statement with its evidence, to OUT/reading-every.json")
     p.add_argument("--no-context", action="store_true",
                    help="no previous-chunk items with a passage: the pronoun measurement's baseline")
     p.add_argument("--rescore", type=Path, default=None, metavar="RUN",
@@ -2834,7 +2888,7 @@ def main(argv: list[str] | None = None) -> int:
                 _load(model)
                 current.update(model=model, ask=_chat(model))
             return current["ask"]
-        second_reading(a.out, ask_for=ask_for)
+        second_reading(a.out, ask_for=ask_for, every=a.every)
         print(report(a.out))
         return 0
     run(root, a.collection, a.out, langs=[x for x in a.langs.split(",") if x], cap=a.max_chunks,

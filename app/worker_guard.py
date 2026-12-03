@@ -29,7 +29,7 @@ import sys
 import threading
 import time
 
-from . import log_file, oom_hold
+from . import log_file, memory_trace, oom_hold
 
 HOLD_POLL_S = 10.0
 HOLD_SAY_S = 600.0
@@ -103,8 +103,12 @@ def _loop(argv, command, poll_s, say_s, stopping, child) -> int:
                   "not relaunched", file=sys.stderr, flush=True)
             continue
         if rc == -signal.SIGKILL and before is not None and after is not None and after > before:
+            # what its memory did over its last minutes, and on what: written by
+            # the process itself every second (app/memory_trace.py), read here
+            # because the kernel's kill let it write nothing more
             oom_hold.hold("worker", {"exit": "SIGKILL", "oom_kill": [before, after],
-                                     "memory_peak": oom_hold.memory_peak(), "last_lines": list(tail)})
+                                     "memory_peak": oom_hold.memory_peak(), "last_lines": list(tail),
+                                     "main_trace": memory_trace.read(oom_hold.state_dir())})
             print("[worker-guard] the kernel killed the worker for memory: not relaunched",
                   file=sys.stderr, flush=True)
             continue

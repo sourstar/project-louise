@@ -211,7 +211,7 @@ def test_b_picks_each_property_from_its_list_and_a_checks_the_pick():
     assert by["was born in"]["candidates"] == ["P19", "P20"]
     assert by["was born on"]["property"] is None, "P31 is not in its list: none"
     assert by["liked"]["property_known_by"] == "none" and by["liked"]["candidates"] == []
-    assert by["was born in"]["constraints"] == {"verdict": "ok", "why": []}
+    assert by["was born in"]["constraints"] == {"verdict": "ok", "why": [], "via": []}
     assert seen[0] == ("P19", "Q91", "Q12345"), "A checks the pick, with the linked QIDs"
     assert [c["step"] for c in r.calls] == ["extract", "link", "properties", "pick"]
 
@@ -874,6 +874,38 @@ def test_the_flagged_statements_are_read_again_and_counted(tmp_path):
     text = "\n".join(pilot.flags_summary(out))
     assert "| hedge | 1 | 0 | 1 | 0 | 0 |" in text and "| readback | 2 | 1 | 0 | 1 | 0 |" in text
     assert "20 statements, 20 with their evidence sentence; 3 flagged" in text
+
+
+def test_every_statement_can_be_read_again_to_measure_the_reading(tmp_path):
+    """München, 2026-12-03: 13 of 30 kept statements wrong, each past its
+    property's constraints — what would reading every one catch, at what cost."""
+    d = tmp_path / "run" / "it"
+    d.mkdir(parents=True)
+    sts = [{"subject": "e1", "property": "P1", "property_label": "funder", "value": f"v{i}",
+            "evidence": [0, 10], "evidence_text": f"sentence {i}.", "flags": {"readback": 0.9},
+            "constraints": {"verdict": "ok" if i else "dropped", "why": []}} for i in range(3)]
+    sts.append({"subject": "e1", "property": "P1", "property_label": "funder", "value": "v3", "flags": {},
+                "constraints": {"verdict": "ok", "why": []}})                     # no evidence: not read
+    book = {"uid": "gutenberg:7", "lang": "it", "model": "m", "seconds": 1.0, "title": "t",
+            "chunks": [{"chunk_id": "c1", "items": [{"id": "e1", "surface": "Svizzeri", "qid": None}],
+                        "statements": sts, "calls": [], "search_s": 0.0, "dropped_items": 0}]}
+    (d / "7.json").write_text(json.dumps(book), encoding="utf-8")
+    out = tmp_path / "run"
+    asked = []
+
+    def ask(messages):
+        asked.append(json.loads(messages[-1]["content"]))
+        return pilot.Call('{"f1": "yes", "f2": "no", "f3": "partly"}', 2.5, 100, 10)
+    doc = pilot.second_reading(out, ask_for=lambda lang: ask, say=lambda *_: None, every=True)
+    rows = doc["books"]["it/7.json"]
+    assert [r and r["reading"] for r in rows] == ["yes", "no", "partly", None]
+    assert rows[1] == {"flags": [], "statement": "Svizzeri funder v1.", "reading": "no"}
+    assert len(asked) == 1 and len(asked[0]) == 3
+    assert (out / pilot.EVERY_FILE).is_file() and not (out / pilot.FLAGS_FILE).exists(), "the flags' file untouched"
+    text = "\n".join(pilot.every_summary(out))
+    assert "1 call(s), 2 s, 100 prompt and 10 generated tokens." in text
+    assert "| dropped | 1 | 0 | 0 | 0 |" in text and "| ok | 0 | 1 | 1 | 0 |" in text
+    assert pilot.every_summary(tmp_path) == [], "no reading, no section"
 
 
 # ---- noise (the operator, 2026-12-02: "Option 1, they can be scrubbed later";

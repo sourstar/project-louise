@@ -6,7 +6,8 @@ an algorithm for determining negation, experiencer, and temporal status from
 clinical reports", J. Biomed. Inform. 42(5), 2009; NegEx before it, Chapman
 et al. 2001), applied to a statement's evidence sentence:
   1. TRIGGERS are marked — the words of `HEDGES`, unchanged, each with its
-     class (offer, condition, negation, hearsay, attempt, doubt, conditional)
+     class (offer, condition, negation, hearsay, attempt, doubt, conditional,
+     imminent)
      — and PSEUDO-TRIGGERS, phrases holding a trigger that do not hedge
      ("non solo", "se ne", "no doubt", "not only"): a trigger inside one is
      not a trigger;
@@ -60,7 +61,13 @@ PSEUDO = {
            "non appena", "non prima", "non già", "nonché", "né più né meno",
            "se non", "se stesso", "se stessa", "se stessi", "se stesse", "se medesimo", "se medesima",
            "se ne", "se lo", "se la", "se li", "se le", "se gli",
-           "senza dubbio", "non v'ha dubbio", "pare che no"),
+           "senza dubbio", "non v'ha dubbio", "pare che no",
+           # «prossimo» after or before a time is the NEXT one, and it came
+           # («l'anno prossimo morì»); a «parente prossimo» is a close one
+           "anno prossimo", "prossimo anno", "mese prossimo", "prossimo mese", "giorno prossimo",
+           "prossimo giorno", "settimana prossima", "prossima settimana", "secolo prossimo",
+           "prossimo secolo", "prossima volta", "parente prossimo", "parenti prossimi", "prossimo parente",
+           "prossimi parenti", "prossimo congiunto", "prossimi congiunti"),
     "en": ("not only", "not merely", "no doubt", "no less", "not less", "no sooner", "not a few", "not long",
            "nothing but", "no longer", "not until", "none the less", "nonetheless", "no more than",
            "if not", "as if", "even if", "could not but", "no one but")}
