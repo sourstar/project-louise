@@ -28,6 +28,14 @@ THE CHECKS, Wikidata's own meaning of each:
     (`MAX_CLASSES`): one cut short, or through a class this node does not
     hold, is unchecked, never a failure.
 
+WHAT A PASS RESTED ON (München, 2026-12-03): "ok" said only that every type
+constraint passed, not how — P921 "main subject" on «clero milanese» and
+P8324 "funder" on «Svizzeri» read "ok" with nothing to show for it. Each
+constraint passed now says so in `Verdict.via`: the class path the walk took
+(the item, its P31 or P279, each P279 up to the constraint's class, labelled)
+or the exception it is. A walk cut short or through a class not held was, and
+stays, "unchecked" — it never reads "ok".
+
 THE STANDARD, written down: Wikibase's own WikibaseQualityConstraints
 extension (the `wbcheckconstraints` API) runs these and the rest of the
 constraint types against live Wikidata — an outside source, which a
@@ -78,6 +86,8 @@ class Verdict:
     not be checked (unchecked). `why`: each failure, or each unchecked part."""
     ok: bool | None
     why: list[str] = field(default_factory=list)
+    #: each type constraint passed, and on what: the class path, or the exception
+    via: list[str] = field(default_factory=list)
 
     @property
     def word(self) -> str:
@@ -96,6 +106,17 @@ def _item(snak: dict | None) -> str | None:
 
 def _values(entity: dict, pid: str) -> list[str]:
     return [q for s in _best((entity.get("claims") or {}).get(pid)) if (q := _item(s.get("mainsnak")))]
+
+
+def _label(entity: dict | None) -> str | None:
+    """An entity's label to show beside its QID: English, else Italian, else
+    the first it has."""
+    labels = (entity or {}).get("labels") or {}
+    for lang in ("en", "it", *sorted(labels)):
+        v = (labels.get(lang) or {}).get("value")
+        if isinstance(v, str) and v:
+            return v
+    return None
 
 
 def _qualifier_items(statement: dict, pid: str) -> list[str]:
@@ -120,10 +141,13 @@ class Checker:
         self._cache: OrderedDict[str, dict | None] = OrderedDict()
         #: a class -> its P279 parents (None: not held), all the walk needs of it
         self._up: dict[str, tuple[str, ...] | None] = {}
+        #: a class -> its label, kept with its parents to show a pass's path
+        self._names: dict[str, str | None] = {}
         self.reads = 0
         # one walk per (item, classes, relation): the pick's filter asks the
-        # same walks for every candidate of every statement (2026-12-03)
-        self._walks: dict[tuple, bool | None] = {}
+        # same walks for every candidate of every statement (2026-12-03);
+        # each with the path that answered True, else ()
+        self._walks: dict[tuple, tuple[bool | None, tuple[str, ...]]] = {}
 
     def entity(self, eid: str) -> dict | None:
         """The entity's whole record, ENTITIES_HELD of them kept (the least
@@ -149,7 +173,12 @@ class Checker:
         if cls not in self._up:
             rec = self._cache[cls] if cls in self._cache else self._read(cls)
             self._up[cls] = None if rec is None else tuple(_values(rec, SUBCLASS_OF))
+            self._names[cls] = _label(rec)
         return self._up[cls]
+
+    def _named(self, eid: str) -> str:
+        name = self._names[eid] if eid in self._names else _label(self._cache.get(eid))
+        return f"{eid} ({name})" if name else eid
 
     def held(self) -> dict[str, int]:
         """What the checker holds: whole records, classes (their parents
@@ -173,36 +202,67 @@ class Checker:
     def reaches(self, qid: str, classes: frozenset[str], relation: str) -> bool | None:
         """`qid` reaches one of `classes` by `relation`: True, False (the walk
         exhausted), or None (cut short, or through an entity not held)."""
+        return self.walk(qid, classes, relation)[0]
+
+    def walk(self, qid: str, classes: frozenset[str], relation: str) -> tuple[bool | None, tuple[str, ...]]:
+        """`reaches`, with the path that reached: the first step's property
+        ("P31", "P279", or "" for the item itself) then each class, the one
+        reached last; () where it did not reach."""
         key = (qid, classes, relation)
         if key not in self._walks:
-            self._walks[key] = self._reaches(qid, classes, relation)
+            self._walks[key] = self._walk(qid, classes, relation)
         return self._walks[key]
 
-    def _reaches(self, qid: str, classes: frozenset[str], relation: str) -> bool | None:
+    def _walk(self, qid: str, classes: frozenset[str], relation: str) -> tuple[bool | None, tuple[str, ...]]:
         me = self.entity(qid)
         if me is None:
-            return None
-        start: list[str] = []
+            return None, ()
+        start: list[tuple[str, str]] = []
         if relation in (REL_INSTANCE, REL_EITHER):
-            start += _values(me, INSTANCE_OF)
+            start += [(c, INSTANCE_OF) for c in _values(me, INSTANCE_OF)]
         if relation in (REL_SUBCLASS, REL_EITHER):
-            start += [qid, *_values(me, SUBCLASS_OF)]
-        seen, queue, complete = set(), deque(start), True
+            start += [(qid, ""), *((c, SUBCLASS_OF) for c in _values(me, SUBCLASS_OF))]
+        # breadth first, each class's first parent kept: the path back is a shortest one
+        came: dict[str, str | None] = {}
+        first: dict[str, str] = {}
+        for c, how in start:
+            if c not in came:
+                came[c], first[c] = None, how
+        seen, queue, complete = set(), deque(c for c, _ in start), True
         while queue:
             c = queue.popleft()
             if c in seen:
                 continue
             if c in classes:
-                return True
+                path = [c]
+                while came[path[-1]] is not None:
+                    path.append(came[path[-1]])         # type: ignore[arg-type]
+                return True, (first[path[-1]], *reversed(path))
             seen.add(c)
             if len(seen) > self._max:
-                return None
+                return None, ()
             up = self._parents(c)
             if up is None:
                 complete = False
                 continue
-            queue.extend(p for p in up if p not in seen)
-        return False if complete else None
+            for p in up:
+                if p not in seen:
+                    came.setdefault(p, c)
+                    queue.append(p)
+        return (False if complete else None), ()
+
+    def path_words(self, qid: str, path: tuple[str, ...]) -> str:
+        """A path from `walk`, as read: "Q1 (x) -P31-> Q2 (y) -P279-> Q3 (z)"."""
+        how, *steps = path
+        out = self._named(qid)
+        if how == "" and steps and steps[0] == qid:
+            steps = steps[1:]
+            how = SUBCLASS_OF
+            if not steps:
+                return f"{out}, itself"
+        for i, c in enumerate(steps):
+            out += f" -{how if i == 0 else SUBCLASS_OF}-> {self._named(c)}"
+        return out
 
     def check(self, pid: str | None, *, subject: str | None, obj: str | None,
               has_object: bool, value: object = None) -> Verdict:
@@ -233,7 +293,7 @@ class Checker:
         prop = self.entity(pid)
         if prop is None:
             return Verdict(None, [f"{pid}'s record is not held"])
-        failed, unchecked = [], []
+        failed, unchecked, via = [], [], []
         for c in self.type_constraints(prop):
             if c.kind == SUBJECT_TYPE:
                 who, what = subject, "subject"
@@ -245,16 +305,19 @@ class Checker:
                 unchecked.append(f"{what} type: the {what} is not linked")
                 continue
             if who in c.exceptions:
+                via.append(f"{what} type: {self._named(who)} is one of {pid}'s exceptions")
                 continue
-            got = self.reaches(who, c.classes, c.relation)
-            if got is False:
+            got, path = self.walk(who, c.classes, c.relation)
+            if got is True:
+                via.append(f"{what} type: {self.path_words(who, path)}")
+            elif got is False:
                 failed.append(f"{what} type: {who} is not {_rel_word(c.relation)} "
                               f"{', '.join(sorted(c.classes))} ({pid}'s constraint)")
             elif got is None:
                 unchecked.append(f"{what} type: {who}'s classes not all held, or the walk cut short")
         if failed:
-            return Verdict(False, failed)
-        return Verdict(None, unchecked) if unchecked else Verdict(True)
+            return Verdict(False, failed, via)
+        return Verdict(None, unchecked, via) if unchecked else Verdict(True, [], via)
 
     def inverse_of(self, pid: str) -> str | None:
         """The property's "inverse property" (P1696), as its own record names

@@ -1641,7 +1641,7 @@ def verdict_of(st: dict, items: dict[str, dict], check) -> dict:
               obj=(items.get(obj) or {}).get("qid") if obj is not None else None,
               has_object=obj is not None or bool(st.get("somevalue")),
               value=st.get("quantity", st.get("value")))      # number words read (pilot_props.read_numbers)
-    return {"verdict": v.word, "why": v.why}
+    return {"verdict": v.word, "why": v.why, "via": v.via}
 
 
 def link(text: str, shown: dict[str, dict], *, ask: Callable[[list[dict]], "Call"],

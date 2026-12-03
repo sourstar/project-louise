@@ -211,7 +211,7 @@ def test_b_picks_each_property_from_its_list_and_a_checks_the_pick():
     assert by["was born in"]["candidates"] == ["P19", "P20"]
     assert by["was born on"]["property"] is None, "P31 is not in its list: none"
     assert by["liked"]["property_known_by"] == "none" and by["liked"]["candidates"] == []
-    assert by["was born in"]["constraints"] == {"verdict": "ok", "why": []}
+    assert by["was born in"]["constraints"] == {"verdict": "ok", "why": [], "via": []}
     assert seen[0] == ("P19", "Q91", "Q12345"), "A checks the pick, with the linked QIDs"
     assert [c["step"] for c in r.calls] == ["extract", "link", "properties", "pick"]
 
