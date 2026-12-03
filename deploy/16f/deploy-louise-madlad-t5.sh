@@ -341,7 +341,10 @@ else:   # annotations collections are not pipeline collections
     low = {x.lower() for x in names}
     for n in ('gutenberg', 'normattiva', 'pubmed', 'wikidata', 'wikipedia'):
         assert n in low or n + '.next' in low, (n, names)
-assert not c.refusals(), c.refusals()
+# a collection KEPT on purpose (locked, or offline: shelved, boxed) is the
+# operator's act, said and not asserted (07 §7.8; Normattiva-DAR boxed, 2026-12-03)
+print('kept on purpose:', [r.name for r in c.refusals() if r.kept])
+assert not c.faults(), c.faults()
 "
 # >>> FIXED TESTS (skipped under ONLY_EXTRA=1)
 if [ "$ONLY_EXTRA" != 1 ]; then
