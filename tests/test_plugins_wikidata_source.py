@@ -842,3 +842,112 @@ def test_a_stop_ends_the_wait_for_room(monkeypatch):
     said: list[str] = []
     assert pack._room(False, lambda: next(stops), said.append, "d") is None
     assert len(said) == 1, "a stop is not a timeout: nothing more said"
+
+
+def _slice_tables(sizes: list[int], seed: int = 3) -> list:
+    import random
+
+    import pyarrow as pa
+    rnd = random.Random(seed)
+    out, start = [], 0
+    for n in sizes:
+        out.append(pa.Table.from_pylist(
+            [{"index": start + i, "id": f"Q{start + i}", "kind": "item", "native_id": str(start + i),
+              "modified": "2026-01-01T00:00:00Z", "lastrevid": 7, "pruned": i % 7 == 0,
+              "line": b'{"id":"Q%d"}' % (start + i) * rnd.randint(1, 40)} for i in range(n)], schema=pack.SCHEMA))
+        start += n
+    return out
+
+
+def test_a_chunk_is_written_byte_for_byte_without_its_second_copy(tmp_path):
+    """The sixth worker kill (2026-12-03): the pack's writer, a thread of the
+    main process, copied a whole chunk's `line` column (`_as_serial_table`'s
+    combine_chunks) — Arrow 2.2 -> 4.3 GB in one second. `_write_slices`
+    hands the one writer a window at a time, and its file is the serial
+    pass's, byte for byte: whatever cuts `line` (none, cuts inside windows,
+    at their edges), whatever the window, slices of uneven sizes."""
+    tables = _slice_tables([500, 333, 1000, 7, 640, 129])
+    for limit in (pack._BINARY_LIMIT, 20_000, 5_000, 777):
+        cuts = pack._split_points([len(x) for t in tables for x in t.column("line").to_pylist()], limit)
+        assert limit == pack._BINARY_LIMIT or len(cuts) > 30
+        for window in (pack.ROW_GROUP, pack.ROW_GROUP * 3, pack.WRITE_WINDOW):
+            serial, streamed = tmp_path / "serial.parquet", tmp_path / "streamed.parquet"
+            pack._write_chunk(pack._as_serial_table(tables, limit), serial)
+            pack._write_slices(tables, streamed, limit=limit, window=window)
+            assert streamed.read_bytes() == serial.read_bytes(), (limit, window)
+    empty = [_slice_tables([0])[0]]
+    pack._write_chunk(pack._as_serial_table(empty), tmp_path / "e1")
+    pack._write_slices(empty, tmp_path / "e2")
+    assert (tmp_path / "e1").read_bytes() == (tmp_path / "e2").read_bytes()
+
+
+def test_the_writer_holds_one_window_beside_the_chunk_not_a_second_chunk():
+    """Measured in a fresh process (Arrow's high-water is per process): 20,000
+    rows of 10 KB, ~192 MiB held. The serial table's write peaks at about
+    twice that; the streamed one at the chunk and one window."""
+    import subprocess
+    import sys
+    code = """
+import os, tempfile, pathlib, sys
+import pyarrow as pa
+from app.plugins.wikidata import pack
+tables = [pa.Table.from_pylist([{"index": k*1000+i, "id": "Q1", "kind": "item", "native_id": "1", "modified": "x",
+          "lastrevid": 7, "pruned": False, "line": os.urandom(10_000)} for i in range(1000)], schema=pack.SCHEMA)
+          for k in range(20)]
+held = pa.total_allocated_bytes()
+out = pathlib.Path(tempfile.mkdtemp()) / "x.parquet"
+if sys.argv[1] == "serial":
+    pack._write_chunk(pack._as_serial_table(tables), out)
+else:
+    pack._write_slices(tables, out)
+print(held, pa.default_memory_pool().max_memory())
+"""
+    peaks = {}
+    for how in ("serial", "streamed"):
+        got = subprocess.run([sys.executable, "-c", code, how], capture_output=True, text=True, timeout=120,
+                             cwd=str(Path(__file__).resolve().parents[1]), check=False)
+        assert got.returncode == 0, got.stderr
+        held, peak = map(int, got.stdout.split())
+        peaks[how] = peak - held
+    assert peaks["serial"] > 150 * 2 ** 20, peaks
+    assert peaks["streamed"] < 64 * 2 ** 20, peaks
+
+
+def test_what_the_pack_holds_in_the_main_process_is_counted_until_its_chunk_is_written(tmp_path, monkeypatch):
+    """The sixth worker kill: the main process held a chunk's slices and the
+    lines in flight, counted by no reservation. A slice's lines are counted
+    from its submission to its child's answer, its result from that answer
+    until its chunk's file is on disk (`parallel.hold`); everything is given
+    back by the pass's end; the pack is the serial one."""
+    from app import scheduled_checks
+    serial = a_dump(tmp_path / "serial")
+    pooled = a_dump(tmp_path / "pooled")
+    pack.build(serial, languages=("en", "fr"), chunk=2, workers=1)
+    monkeypatch.setattr(pack, "SUB", 1)
+    monkeypatch.setattr(pack, "ProcessPoolExecutor", _Sending)
+    monkeypatch.setattr(pack, "_child_nice", lambda: None)
+    _profile(monkeypatch, None)
+    _Sending.sent = 0
+    monkeypatch.setattr(scheduled_checks, "cgroup_memory", lambda cgroup=None: (24 * 2 ** 30, 6 * 2 ** 30))
+    monkeypatch.setattr(parallel, "pool_memory", lambda: None)
+    real_hold = parallel.hold
+    held: list[int] = []
+
+    def hold(n):
+        held.append(n)
+        return real_hold(n)
+    monkeypatch.setattr(parallel, "hold", hold)
+    at_write: list[int] = []
+    real_write = pack._write_slices
+
+    def write(tables, tmp, **kw):
+        at_write.append(parallel.reserved())
+        return real_write(tables, tmp, **kw)
+    monkeypatch.setattr(pack, "_write_slices", write)
+    meta = pack.build(pooled, languages=("en", "fr"), chunk=2, workers=4)
+    assert meta["complete"]
+    assert len(held) == 2 * meta["entities"] > 0 and all(n > 0 for n in held), \
+        "each entity slice (SUB = 1: one a line): its lines, then its result"
+    assert at_write and all(r > 0 for r in at_write), "a chunk's slices are still counted while it is written"
+    assert parallel.reserved() == 0, "every count given back"
+    assert _pack_bytes(pooled) == _pack_bytes(serial)
