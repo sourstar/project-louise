@@ -202,3 +202,29 @@ def test_a_process_no_model_names_says_its_program_and_container():
     assert gm.process_name(gpu.GpuProcess(9, "ollama", "ollama", "host", 1, 1), None) == "ollama"
     named = gpu.GpuProcess(9, "MedCPT-Article-Encoder-f16", "llama-server", "6bedda131c5e", 1, 1)
     assert gm.process_name(named, []) == "MedCPT-Article-Encoder-f16", "a model its command line named"
+
+
+def test_a_paged_model_shows_what_is_paged_and_a_parked_one_is_never_the_cpus():
+    """Operator, 2026-12-03: "Models loaded: show also the paged ones; move
+    the loaded models list before the Paging RAM section"."""
+    from app import gpu, web
+    system = {"loaded_models": [
+        {"id": "vega-qwen3", "backend": "b", "size_vram": 3 * GIB, "process": {"pid": 41}},
+        {"id": "vega-bge-m3", "backend": "b", "size_vram": 0, "process": {"pid": 52}, "state": "parked",
+         "parked": {"size_host": 600 << 20, "size_vram_needed": 900 << 20}},
+        {"id": "stt", "backend": "b", "size_vram": 0, "process": {"pid": 66}},
+    ]}
+    models = gm.panel(COLLECTIONS, get_json=lambda url: system)
+    paged_proc = gpu.GpuProcess(9041, "m", "llama-server", "c", 3 * GIB, 2 * GIB, ns_pid=41)
+    b70 = _card("0000:03:00.0", 32 * GIB, (paged_proc,))
+    cards = gm.by_card(models, (b70,))
+    rows = {r.model: r for r in cards["0000:03:00.0"]["rows"]}
+    assert rows["vega-qwen3"].paged == 2 * GIB, "its process's buffers in host RAM"
+    assert rows["vega-bge-m3"].paged == 600 << 20 and rows["vega-bge-m3"].parked, "parked: the card's, not the CPU's"
+    assert [r.model for r in cards["cpu"]] == ["stt"], "no memory on a card and none paged: the processor's"
+    body = web.TEMPLATES.get_template("_fragments/gpu.html").render(
+        state="ok", url="x", devices=(b70,), notes=(), models=models, cards=cards, model_bar=gm.bar,
+        governor=None, paging=lambda d: gpu.paging(d, {"total": 64 * GIB, "available": 40 * GIB}, 12 * GIB))
+    assert "models · 2 loaded, 2 paged" in body and "<th>paged</th>" in body
+    assert "600 MiB <span class=\"note\">parked</span>" in body
+    assert body.index('id="gpu-models-0000:03:00.0"') < body.index("<b>Paging RAM ["), "before the Paging RAM"

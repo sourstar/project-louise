@@ -66,6 +66,26 @@
   {% else %}
   <div class="note">VRAM not read for the {{ d.driver }} driver</div>
   {% endif %}
+  {# BEFORE THE PAGING RAM, each with what of it is paged (operator,
+     2026-12-03: "Models loaded: show also the paged ones; move the loaded
+     models list before the Paging RAM section") #}
+  {# COLLAPSED (operator, 2026-11-11: "in a GPU card collapse all the models
+     under 'models'"; "collapse all what it makes sense to be collapsed"):
+     the card's figures in sight, its models one click away.
+     Kept open across the 5 s refresh by system.html (`data-keep-open`) #}
+  {% if d.vram_total and mb %}
+  <details class="more" id="gpu-models-{{ d.pdev }}" data-keep-open><summary>models · {{ cm.rows|length }} loaded{% set npaged = cm.rows|selectattr('paged')|list|length %}{% if npaged %}, {{ npaged }} paged{% endif %}</summary>
+  <table><tr><th>model</th><th>used by</th><th>backend</th><th>VRAM</th><th>of card</th><th>paged</th></tr>
+    {% for r in cm.rows %}
+    <tr><td>{{ r.model }}</td>
+      <td>{% if r.louise %}<span class="swatch louise"></span>{% for u in r.uses %}<div class="use">{{ u }}</div>{% endfor %}{% else %}<span class="swatch others"></span>other{% endif %}</td>
+      <td class="note">{{ r.backend }}</td><td>{{ r.vram|size }}</td><td>{{ '%.1f'|format(d.share(r.vram)) }}%</td>
+      <td>{% if r.paged %}{{ r.paged|size }}{% if r.parked %} <span class="note">parked</span>{% endif %}{% else %}<span class="note">—</span>{% endif %}</td></tr>
+    {% endfor %}
+    <tr class="note"><td>outside LocalAI's models</td><td>the driver, or another program</td><td></td><td>{{ mb.outside_bytes|size }}</td><td>{{ '%.1f'|format(d.share(mb.outside_bytes)) }}%</td><td></td></tr>
+  </table>
+  </details>
+  {% endif %}
   {# THE SECOND BAR (operator, 2026-12-01): the card's paging in system RAM,
      against the host's RAM — what the driver moved off the card, and the rest
      of the RAM in use; the keeper's floor is what paging may never go under #}
@@ -80,22 +100,6 @@
      host's RAM less the keeper's floor (`scale`); the RAM's total and
      available are in the bar and legend #}
   <div title="paged from the card {{ pg.paged|size }}; system RAM {{ pg.total|size }}, {{ pg.available|size }} available{% if pg.floor %}; floor {{ pg.floor|size }}{% endif %}">RAM {{ gib_of(pg.paged, pg.scale) }}</div>
-  {% endif %}
-  {# COLLAPSED (operator, 2026-11-11: "in a GPU card collapse all the models
-     under 'models'"; "collapse all what it makes sense to be collapsed"):
-     the card's figures in sight, its models one click away.
-     Kept open across the 5 s refresh by system.html (`data-keep-open`) #}
-  {% if d.vram_total and mb %}
-  <details class="more" id="gpu-models-{{ d.pdev }}" data-keep-open><summary>models · {{ cm.rows|length }} loaded</summary>
-  <table><tr><th>model</th><th>used by</th><th>backend</th><th>VRAM</th><th>of card</th></tr>
-    {% for r in cm.rows %}
-    <tr><td>{{ r.model }}</td>
-      <td>{% if r.louise %}<span class="swatch louise"></span>{% for u in r.uses %}<div class="use">{{ u }}</div>{% endfor %}{% else %}<span class="swatch others"></span>other{% endif %}</td>
-      <td class="note">{{ r.backend }}</td><td>{{ r.vram|size }}</td><td>{{ '%.1f'|format(d.share(r.vram)) }}%</td></tr>
-    {% endfor %}
-    <tr class="note"><td>outside LocalAI's models</td><td>the driver, or another program</td><td></td><td>{{ mb.outside_bytes|size }}</td><td>{{ '%.1f'|format(d.share(mb.outside_bytes)) }}%</td></tr>
-  </table>
-  </details>
   {% endif %}
   {# NO "MEMORY BY MODEL" TABLE (operator, 2026-11-11: "Remove the 'memory by
      model' section, it is totally useless"), and no "pushed off the card"
