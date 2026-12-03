@@ -1857,6 +1857,33 @@ def _checker(root: Path, name: str = WIKIDATA):
     return wc.Checker(record)
 
 
+def memory_line(checker=None) -> dict:
+    """This process's resident memory now and at its peak (VmRSS, VmHWM of
+    /proc/self/status, the kernel's own counts) with what the constraint
+    checker holds (`Checker.held`): the run log's line after every chunk,
+    saved with the chunk. WHY (München, 2026-12-03): the #1175 retest was
+    OOM-killed at 8 GiB on its 17th chunk and nothing said what had grown."""
+    got: dict = {}
+    try:
+        with open("/proc/self/status", encoding="ascii") as f:
+            for line in f:
+                key = {"VmRSS:": "rss", "VmHWM:": "peak"}.get(line.split(" ", 1)[0].split("\t", 1)[0])
+                if key:
+                    got[key] = int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    held = getattr(checker, "held", None)
+    return {**got, **({"checker": held()} if callable(held) else {})}
+
+
+def said_memory(mem: dict) -> str:
+    gib = 1024 ** 3
+    out = (f"rss {mem['rss'] / gib:.2f} GiB, peak {mem['peak'] / gib:.2f} GiB" if "rss" in mem and "peak" in mem
+           else "rss not read")
+    held = mem.get("checker")
+    return out + (("; checker holds " + ", ".join(f"{k} {v:,}" for k, v in held.items())) if held else "")
+
+
 def _en(entity: dict | None, key: str) -> str | None:
     v = ((entity or {}).get(key) or {}).get("en")
     return v.get("value") if isinstance(v, dict) else None
@@ -2187,6 +2214,8 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
                           lang=lang, readback=readback, merged=merged, reaches=checker.reaches,
                           constraints=checker,
                           narrative=clock.to(i, cut), quote=True)
+            mem = memory_line(checker)
+            say(f"{lang} {record['uid']} chunk {i}: {said_memory(mem)}")
             stated = [r.passage_period.lo, r.passage_period.hi] if r.passage_period else None
             shadow = pilot_entities.one_sense(sense, r.items, r.calls, r.search_s)
             return ({"chunk_id": cid, "index": i, "text_hash": chunk_text_hash(text).hex(), "chars": len(text),
@@ -2201,7 +2230,8 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
                      "self_statements": r.self_statements, "item_when": r.item_when,
                      "passage_period": stated,
                      "leaked": r.leaked,
-                     "calls": r.calls, "search_s": round(r.search_s, 3), "error": r.error}, r)
+                     "calls": r.calls, "search_s": round(r.search_s, 3), "error": r.error,
+                     "memory": mem}, r)
         saved = dest.with_name(dest.stem + CHUNKS_SUFFIX)
         chunks, resumed = read_chunks(
             cut, spread(len(cut), cap, runs_of), process=process, saved=saved, context=context,

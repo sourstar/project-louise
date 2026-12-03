@@ -132,15 +132,25 @@ def test_the_inverse_label_and_datatype_are_the_property_records_own():
 
 
 def test_a_class_walk_is_asked_once():
-    asked: list[str] = []
-
-    def record(eid):
-        asked.append(eid)
-        return ENTITIES.get(eid)
-    c = wc.Checker(record)
-    c._cache = {}                                        # entity reads counted, not cached
-    c.entity = lambda eid: record(eid)                   # type: ignore[method-assign]
+    c = wc.Checker(lambda eid: ENTITIES.get(eid))
     first = c.reaches("Q490", frozenset({GEO}), wc.REL_INSTANCE)
-    n = len(asked)
+    n = c.reads
     assert first is True and n > 0
-    assert c.reaches("Q490", frozenset({GEO}), wc.REL_INSTANCE) is True and len(asked) == n, "memoized"
+    assert c.reaches("Q490", frozenset({GEO}), wc.REL_INSTANCE) is True and c.reads == n, "memoized"
+
+
+def test_a_walk_keeps_each_class_by_its_parents_and_whole_records_are_bounded(monkeypatch):
+    """München, 2026-12-03: the #1175 retest OOM-killed at 8 GiB — every
+    class of every linked item's closure was held as its whole record."""
+    chain = {f"Q{i}": _claims(P279=[f"Q{i + 1}"]) for i in range(1000, 1100)}
+    chain["Q1100"] = _claims()
+    chain["Q7"] = _claims(P31=["Q1000"])
+    c = wc.Checker(chain.get)
+    assert c.reaches("Q7", frozenset({"Q1"}), wc.REL_INSTANCE) is False, "exhausted: no such class"
+    assert c.held()["classes"] == 101 and c.held()["entities"] == 1, "the item's record; its classes by parents"
+    monkeypatch.setattr(wc, "ENTITIES_HELD", 10)
+    for i in range(1000, 1050):
+        c.entity(f"Q{i}")
+    assert c.held()["entities"] == 10, "the oldest whole records let go"
+    assert c.reaches("Q7", frozenset({"Q1050"}), wc.REL_INSTANCE) is True, "the walk answers as before"
+    assert c.entity("Q1049") == chain["Q1049"] and c.entity("Q1000") == chain["Q1000"], "a record let go is read again"

@@ -38,7 +38,7 @@ allowed qualifiers, …) are not checked here.
 from __future__ import annotations
 
 import re
-from collections import deque
+from collections import OrderedDict, deque
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
@@ -53,6 +53,15 @@ VALUE_TYPE, SUBJECT_TYPE = "Q21510865", "Q21503250"
 REL_INSTANCE, REL_SUBCLASS, REL_EITHER = "Q21503252", "Q21514624", "Q30208840"
 #: the classes one type check walks at most
 MAX_CLASSES = 3000
+#: how many WHOLE entity records one checker holds at most (the items, the
+#: properties and the candidates a chunk asks about), the oldest let go
+#: first. The class walk keeps none: only each class's P279 (`_up`). WHY
+#: (München, 2026-12-03): the #1175 retest was OOM-killed at 8 GiB on its
+#: 17th chunk, growing chunk after chunk from ~6.1 GiB — the pre-pick filter
+#: walks every linked item's class closure (up to MAX_CLASSES) for each
+#: candidate's type constraints, and every class on it was kept as its whole
+#: record (all labels, all claims), for the run's life
+ENTITIES_HELD = 2048
 
 ITEM_TYPES = frozenset({"wikibase-item", "wikibase-property", "wikibase-lexeme", "wikibase-form",
                         "wikibase-sense"})
@@ -108,18 +117,45 @@ class Checker:
     def __init__(self, record: Callable[[str], dict | None], max_classes: int = MAX_CLASSES):
         self._record = record
         self._max = max_classes
-        self._cache: dict[str, dict | None] = {}
+        self._cache: OrderedDict[str, dict | None] = OrderedDict()
+        #: a class -> its P279 parents (None: not held), all the walk needs of it
+        self._up: dict[str, tuple[str, ...] | None] = {}
+        self.reads = 0
         # one walk per (item, classes, relation): the pick's filter asks the
         # same walks for every candidate of every statement (2026-12-03)
         self._walks: dict[tuple, bool | None] = {}
 
     def entity(self, eid: str) -> dict | None:
-        if eid not in self._cache:
-            try:
-                self._cache[eid] = self._record(eid)
-            except Exception:   # noqa: BLE001 — a record not to be read is not held
-                self._cache[eid] = None
-        return self._cache[eid]
+        """The entity's whole record, ENTITIES_HELD of them kept (the least
+        recently asked let go)."""
+        if eid in self._cache:
+            self._cache.move_to_end(eid)
+            return self._cache[eid]
+        got = self._read(eid)
+        self._cache[eid] = got
+        while len(self._cache) > ENTITIES_HELD:
+            self._cache.popitem(last=False)
+        return got
+
+    def _read(self, eid: str) -> dict | None:
+        self.reads += 1
+        try:
+            return self._record(eid)
+        except Exception:   # noqa: BLE001 — a record not to be read is not held
+            return None
+
+    def _parents(self, cls: str) -> tuple[str, ...] | None:
+        """A class's P279 parents, read once and kept without its record."""
+        if cls not in self._up:
+            rec = self._cache[cls] if cls in self._cache else self._read(cls)
+            self._up[cls] = None if rec is None else tuple(_values(rec, SUBCLASS_OF))
+        return self._up[cls]
+
+    def held(self) -> dict[str, int]:
+        """What the checker holds: whole records, classes (their parents
+        only), walks, and the records read so far (the run log's memory line)."""
+        return {"entities": len(self._cache), "classes": len(self._up), "walks": len(self._walks),
+                "reads": self.reads}
 
     def type_constraints(self, prop: dict) -> list[TypeConstraint]:
         out = []
@@ -161,11 +197,11 @@ class Checker:
             seen.add(c)
             if len(seen) > self._max:
                 return None
-            e = self.entity(c)
-            if e is None:
+            up = self._parents(c)
+            if up is None:
                 complete = False
                 continue
-            queue.extend(p for p in _values(e, SUBCLASS_OF) if p not in seen)
+            queue.extend(p for p in up if p not in seen)
         return False if complete else None
 
     def check(self, pid: str | None, *, subject: str | None, obj: str | None,
