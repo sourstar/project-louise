@@ -182,8 +182,9 @@ def _now() -> str:
 def _write(path: Path, doc: dict[str, Any]) -> str | None:
     """`doc` written in place (a temporary file and a rename); what failed, in
     words, or None. A failure never stops the worker for a trace, and is never
-    silent either (2026-12-03, the sixth kill: the steps stopped at 16:22:53
-    while the samples went on to :57, and nothing said why)."""
+    silent either: it is kept in the trace and said in the hold (until
+    2026-12-03 an OSError was dropped in silence, and anything else ended the
+    sample)."""
     tmp = path.with_suffix(".json.tmp")
     try:
         tmp.write_text(json.dumps(doc, separators=(",", ":"), default=str), encoding="utf-8")

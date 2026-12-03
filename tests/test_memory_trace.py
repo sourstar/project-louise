@@ -162,10 +162,9 @@ def test_the_words_say_each_allocator_and_the_blocks_a_step_added():
 
 
 def test_a_steps_file_that_cannot_be_written_is_said_in_the_trace(tmp_path, monkeypatch):
-    """The sixth kill (2026-12-03): the samples went on to 16:22:57 while the
-    steps stopped at :53, and nothing said why — a failed write was dropped
-    in silence. The steps are written first; a failure is kept in the trace,
-    with the last steps in short, and said."""
+    """A failed write is never dropped in silence (until 2026-12-03 it was):
+    the steps are written first; a failure is kept in the trace, with the
+    last steps in short, and said."""
     mt._forget(tmp_path)
     monkeypatch.setattr(mt, "busy_threads", lambda: ([{"thread": "wikidata-pack-writer_0", "at": "x", "app": []}], 3))
     real = mt._write
