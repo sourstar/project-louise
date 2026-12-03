@@ -225,6 +225,16 @@ PICK_MARKS = (
     ' A candidate marked "reversed" states the relation the other way round: the statement\'s object is its '
     'subject. One marked "inverse_of" is the inverse of that property, stated the statement\'s way. A '
     'statement\'s "not" lists the core properties it cannot take.')
+#: WHAT A PROPERTY MEANS AND WHICH WAY IT READS (the operator, 2026-12-03, "I
+#: agree, do it"; tools/measure/pilot_props.py 6.): each property's text, said
+#: to the pick and to the second reading alike (READS)
+READS = (
+    ' Every property reads SUBJECT → VALUE: the statement\'s subject is its SUBJECT, its object or value its '
+    'VALUE. Its "reads" says what the VALUE is to the SUBJECT, in Wikidata\'s own description; "subject" and '
+    '"value" name the classes each must belong to, and "example" is Wikidata\'s own, SUBJECT → VALUE. A '
+    'property states a statement only where its subject and its object stand in it that way round and the '
+    'property means what the statement says, not only what its label sounds like.')
+PICK_MARKS += READS
 PICK += PICK_MARKS
 #: LINK AND PICK IN ONE CALL (the operator, 2026-12-02, "8. Measure it",
 #: behind `--merged`): the passage read once for both choices
@@ -324,7 +334,11 @@ GENERIC = frozenset({"had", "has", "have", "having", "is", "was", "were", "are",
 #: the second reading (5d) asks about the flagged statements of a chunk at once
 SECOND = (
     "For each statement, say whether its sentence states it. Answer with one JSON object mapping each id to "
-    '"yes", "no" or "partly": {"f1": "yes", "f2": "partly"}.')
+    '"yes", "no" or "partly": {"f1": "yes", "f2": "partly"}.'
+    # the property's text, its ends named (the operator, 2026-12-03, "the same
+    # text goes into the second reading's question"): the way round is read too
+    ' A statement may come with its "property", its ends named "SUBJECT" and "VALUE".' + READS
+    + ' A sentence that states the relation the other way round does not state it.')
 #: the read-back cosine under which a statement is flagged: this share of the run's own
 READBACK_QUANTILE = 0.10
 #: flagged statements a second-reading call carries
@@ -434,6 +448,9 @@ class ChunkResult:
     search_s: float = 0.0
     #: the type order's seconds (tools/measure/pilot_types.py)
     type_s: float = 0.0
+    #: AN UNLINKED OBJECT (tools/measure/pilot_objects.py): asked, named from
+    #: the passage, waiting
+    objects: dict = field(default_factory=lambda: {"asked": 0, "named": 0, "waits": 0})
     error: str | None = None
 
 
@@ -728,6 +745,13 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
         _values_as_text(text, r.statements, items, ask=ask, search=search, entity=entity, r=r)
     if quote:
         _quote_literals(text, r, items, ask=ask)
+    if constraints is not None:
+        # AN UNLINKED OBJECT (the operator, 2026-12-03, "I agree, do it", fix 2):
+        # named from the passage, or the statement waits — before its flags and
+        # its verdict, which read its ends as named
+        from tools.measure import pilot_objects
+        r.objects = pilot_objects.resolve(text, r.statements, items, ask=ask, calls=r.calls, sentence=_sentence,
+                                          parse=parse_json)
     # an implied class no statement or qualifier came to use is not kept
     wanted = {st.get("object") for st in r.statements} | {
         v for st in r.statements for v in (st.get("qualifier_items") or {}).values()}
@@ -747,6 +771,16 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
             st["constraints"] = verdict_of(st, items, check)
         if b is not None and constraints is not None:
             _retry_refused(text, b, r, items, ask=ask, check=check, constraints=constraints, lang=lang)
+    if constraints is not None:
+        # the text of the property each statement took, kept: what the pick was
+        # told, and what the second reading is asked with (pilot_props 6.)
+        from tools.measure import pilot_props
+        for st in r.statements:
+            pid = st.get("property_resolved")
+            if pid:
+                label = getattr(constraints, "label_of", lambda p: None)(pid) or st.get("property_label")
+                st["property_text"] = {"pid": pid, **({"label": label} if label else {}),
+                                       **pilot_props.text_of(constraints, pid)}
     return r
 
 
@@ -1272,6 +1306,21 @@ def said(st: dict, items: dict[str, dict]) -> str:
     return f"{name(st['subject'])} {st.get('property_label') or st.get('relation') or ''} {obj}.".replace("  ", " ")
 
 
+def reading_ends(st: dict, items: dict[str, dict]) -> dict:
+    """The second reading's statement with its property's text (the operator,
+    2026-12-03: "the same text goes into the second reading's question"):
+    its ends named SUBJECT and VALUE, as the property reads; {} for a
+    statement that kept no text (a run before it, or no property)."""
+    text = st.get("property_text")
+    if not text:
+        return {}
+    def name(i: str) -> str:
+        return (items.get(i) or {}).get("surface") or i
+    value = ("someone or something" if st.get("somevalue") else
+             name(st["object"]) if st.get("object") is not None else str(st.get("value") or ""))
+    return {"SUBJECT": name(st["subject"]), "VALUE": value, "property": text}
+
+
 def _cos(a, b) -> float:
     import numpy as np
     a, b = np.asarray(a, dtype=np.float32), np.asarray(b, dtype=np.float32)
@@ -1381,7 +1430,7 @@ def _offered(b: _B, n: int, st: dict, items: dict[str, dict], constraints, drop:
                       ("object" if "object" in st else "value"): (
                           "an unknown value (not named in the passage)" if st.get("somevalue")
                           else names.get(st.get("object"), st.get("value"))),
-                      "candidates": [pilot_props.offer_shown(c) for c in own],
+                      "candidates": [pilot_props.offer_shown(c, constraints) for c in own],
                       **({"not": sorted(excluded)} if excluded else {})}
 
 
@@ -1409,8 +1458,11 @@ def _prepare_b(raw: list[dict], items: dict[str, dict], *, find_props, r: ChunkR
     r.calls.append({"step": "properties", "s": time.monotonic() - t0, "phrases": len(phrases)})
     core = list(getattr(find_props, "core", lambda: [])())
     core_ids = {c["pid"] for c in core}
+    # each core property with its text where the checker gives one (pilot_props 6.)
+    from tools.measure import pilot_props
     tail = ("Core properties, which any statement may take:\n" + json.dumps(
-        [{"pid": c["pid"], "label": c.get("label"), **({"takes": c["datatype"]} if c.get("datatype") else {})}
+        [{"pid": c["pid"], "label": c.get("label"), **pilot_props.text_of(constraints, c["pid"]),
+          **({"takes": c["datatype"]} if c.get("datatype") else {})}
          for c in core], ensure_ascii=False)) if core else ""
     labels = {c["pid"]: c.get("label") for cs in [*found.values(), core] for c in cs}
     b = _B(out, {}, tail, core_ids, labels, core=core)
@@ -2255,6 +2307,7 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
                      "literals": r.literals, "dropped_literals": r.dropped_literals,
                      "period_removed": r.period_removed, "type_removed": r.type_removed,
                      "self_statements": r.self_statements, "item_when": r.item_when,
+                     "objects": r.objects,
                      "passage_period": stated,
                      "leaked": r.leaked,
                      "calls": r.calls, "search_s": round(r.search_s, 3), "error": r.error,
@@ -2542,7 +2595,8 @@ def second_reading(out: Path, *, ask_for: Callable[[str], Callable[[list[dict]],
                 else:
                     rows.append({"flags": kinds} if kinds else None)
                 if (every or kinds) and st.get("evidence_text"):
-                    want.append((len(rows) - 1, {"sentence": st["evidence_text"], "statement": said(st, items)}))
+                    want.append((len(rows) - 1, {"sentence": st["evidence_text"], "statement": said(st, items),
+                                                 **reading_ends(st, items)}))
             for i in range(0, len(want), SECOND_BATCH):
                 group = {f"f{n}": w for n, w in enumerate(want[i:i + SECOND_BATCH], 1)}
                 got = ask([{"role": "system", "content": SECOND},
@@ -2807,6 +2861,8 @@ def report(out: Path) -> str:
     lines += pilot_types.summary(books_all)
     from tools.measure import pilot_props
     lines += pilot_props.summary(books_all)
+    from tools.measure import pilot_objects
+    lines += pilot_objects.summary(books_all)
     from tools.measure import pilot_lookup
     lines += pilot_lookup.summary(books_all)
     lines += pilot_implied.summary(books_all)
