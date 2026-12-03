@@ -308,6 +308,16 @@ def test_a_second_bar_shows_the_cards_paging_in_system_ram(client, monkeypatch, 
     assert f"available {gpu.size(40000000 * 1024)}" in legend and 'swatch paged' in legend
 
 
+def test_the_ram_lines_scale_is_the_floor_or_less_where_less_ram_is_there():
+    """Operator, 2026-12-03: "Adapt the floor size to the current ram
+    available for paging (if there are not 12 GB available, shrink it)"."""
+    floor, paged = 12 << 30, ARC.paged                     # 4.32 GiB paged on the fixture's card
+    assert gpu.paging(ARC, {"total": 64 << 30, "available": 28 << 30}, floor)["scale"] == floor
+    assert gpu.paging(ARC, {"total": 64 << 30, "available": 5 << 30}, floor)["scale"] == paged + (5 << 30), \
+        "what is paged and what is available: what paging can reach, under the 12 GiB"
+    assert gpu.paging(ARC, {"total": 64 << 30, "available": 5 << 30}, None)["scale"] == paged + (5 << 30)
+
+
 def test_the_compact_figure():
     assert gpu.gib_of(943 << 20, 12 << 30) == "0.92/12 GiB"
     assert gpu.gib_of(int(26.36 * (1 << 30)), int(31.89 * (1 << 30))) == "26.36/31.89 GiB"

@@ -356,6 +356,12 @@ def paging(device: GpuDevice, host: dict[str, int] | None, floor: int | None = N
     in_use = max(0, total - available)
     return {"paged": paged, "total": total, "available": available, "floor": floor,
             "other": max(0, in_use - paged), "cpu": cpu_model(),
+            # THE LINE'S SCALE (operator, 2026-12-03: "Adapt the floor size to
+            # the current ram available for paging (if there are not 12 GB
+            # available, shrink it)"): the floor, or the RAM paging can still
+            # reach now where that is less — what is paged plus what is
+            # available. For the line only: the keeper's floor stays the floor
+            "scale": (min(floor, paged + available) if floor else paged + available),
             "paged_pct": 100.0 * paged / total,
             "other_pct": 100.0 * max(0, in_use - paged) / total}
 
