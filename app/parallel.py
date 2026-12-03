@@ -2034,6 +2034,22 @@ def reserve(need: int, *, wait_s: float = 0.0) -> Callable[[], None] | None:
     return _reservation_releaser(need)
 
 
+def hold(n: int) -> Callable[[], None]:
+    """Count `n` bytes the caller ALREADY holds as reserved, with no
+    admission: they are resident, there is nothing to refuse; the one-shot
+    release gives them back. For what a pass keeps after the work that made
+    it was admitted and has ended — the wikidata pack's slices, from the
+    child's answer to their chunk's commit (2026-12-03, the sixth worker
+    kill: 2.2 GB of them in the main process, counted nowhere), so the
+    budget and every later admission see them."""
+    global _reserved
+    if n <= 0:
+        return lambda _f=None: None
+    with _reserved_cv:
+        _reserved += n
+    return _reservation_releaser(n)
+
+
 # A ROW DEFERRED IS ASKED AGAIN, NEVER WAITED FOR AGAIN (2026-11-23, defect 3
 # of the EUR-Lex5 review). A row the lane or the pool's memory deferred stays
 # pending and untouched, so the next round selects it FIRST again

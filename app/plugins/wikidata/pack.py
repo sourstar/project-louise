@@ -72,6 +72,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import itertools
 import json
 import multiprocessing
 import os
@@ -79,6 +80,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import sys
 import threading
 import time
 from collections import OrderedDict
@@ -502,8 +504,65 @@ def _as_serial_table(tables: list[pa.Table], limit: int = _BINARY_LIMIT) -> pa.T
     return pa.Table.from_arrays(cols, schema=SCHEMA)
 
 
-def _write_slices(tables: list[pa.Table], tmp: Path) -> None:
-    _write_chunk(_as_serial_table(tables), tmp)
+#: rows per window of `_write_slices`: a multiple of ROW_GROUP, so every
+#: row group the writer forms is the one the whole table gives; ~40 MB of the
+#: `line` column copied at a time (a chunk's row is ~20 KB of JSON)
+WRITE_WINDOW = ROW_GROUP * 32
+
+
+def _write_slices(tables: list[pa.Table], tmp: Path, *, limit: int = _BINARY_LIMIT,
+                  window: int = WRITE_WINDOW) -> None:
+    """The file `_write_chunk(_as_serial_table(tables))` writes, BYTE FOR BYTE,
+    without the chunk's second copy (2026-12-03, the sixth worker kill: this
+    writer, a thread of the worker's MAIN process, took Arrow's pool 2.2 ->
+    4.3 GB in one second in `_as_serial_table`'s `combine_chunks`, and the
+    kernel killed the process at 17.0 GB five seconds later). One
+    ParquetWriter — what `pq.write_table` itself opens — is handed the chunk
+    a window of rows at a time: each window's columns cut exactly as the
+    serial table's are (one chunk; `line` at `_split_points`), and a window
+    is a multiple of ROW_GROUP, so the row groups, pages and statistics are
+    the same. What is copied at once is one window."""
+    import pyarrow.compute as pc
+
+    t = pa.concat_tables(tables)
+    n = len(t)
+    if not n or window % ROW_GROUP:
+        _write_chunk(_as_serial_table(tables, limit), tmp)
+        return
+    line = t.column("line")
+    cuts = _split_points(pc.binary_length(line).to_pylist(), limit)
+    with pq.ParquetWriter(tmp, SCHEMA, compression="zstd", compression_level=3) as w:
+        for a in range(0, n, window):
+            b = min(a + window, n)
+            bounds = [a, *(c for c in cuts if a < c < b), b]
+            cols = []
+            for name in t.column_names:
+                if name == "line":
+                    cols.append(pa.chunked_array([line.slice(x, y - x).combine_chunks()
+                                                  for x, y in itertools.pairwise(bounds)], type=pa.binary()))
+                else:
+                    cols.append(t.column(name).slice(a, b - a).combine_chunks())
+            w.write_table(pa.Table.from_arrays(cols, schema=SCHEMA), row_group_size=ROW_GROUP)
+
+
+def _nothing(_f=None) -> None:
+    return None
+
+
+def _lines_bytes(lines: list[bytes]) -> int:
+    """What a slice's lines hold in this process: their bytes and each bytes
+    object's header (`sys.getsizeof`)."""
+    return sum(map(sys.getsizeof, lines))
+
+
+def _result_bytes(result: tuple[int, list, list, pa.Table]) -> int:
+    """What a slice's answer holds in this process until its chunk is
+    written: its table (`nbytes`, Arrow's pool) and its label and language
+    rows (`sys.getsizeof` of each tuple and its strings, Python's own
+    allocator — a shared string counted twice: the safe side)."""
+    _pruned, labels, codes, table = result
+    py = sum(sys.getsizeof(t) + sum(map(sys.getsizeof, t)) for rows in (labels, codes) for t in rows)
+    return int(table.nbytes) + py
 
 
 #: entities per child task: a chunk is cut into these so a task is ~1/10 of
@@ -1433,7 +1492,7 @@ def _build_parallel(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Conn
     ex = ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context("spawn"),
                              initializer=parallel.child_start, initargs=(_child_nice,))
     writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="wikidata-pack-writer")
-    writing: list[tuple[int, Future, int, list, list, bool]] = []   # at most one chunk being written
+    writing: list[tuple[int, Future, int, list, list, bool, list]] = []   # at most one chunk being written
     hung = False
 
     def in_flight() -> int:
@@ -1496,14 +1555,33 @@ def _build_parallel(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Conn
     #: the room `admit` took, handed to the slice submitted next
     room: list[Callable[[], None]] = []
 
+    # WHAT THIS PROCESS HOLDS OF THE PASS IS COUNTED (2026-12-03, the sixth
+    # worker kill: the main process held a chunk's slices, 2.2 GB of Arrow,
+    # and 40 M Python objects, outside every reservation). A slice's lines
+    # are counted from its submission to its child's answer; its result from
+    # that answer to its chunk's commit (`parallel.hold`: resident already,
+    # nothing to refuse — the budget and the next admissions see them). The
+    # child's own room (`_room`) is given back at the answer, as before.
+    kept: dict[Future, Callable[[], None]] = {}
+
+    def answered(f: Future, give: Callable[[], None], lines_held: Callable[[], None]) -> None:
+        try:
+            if not f.cancelled() and f.exception() is None:
+                kept[f] = parallel.hold(_result_bytes(f.result()))
+        finally:
+            give()
+            lines_held()
+
     def submit(lines: list[bytes], line_start: int) -> Future:
         give = room.pop()
+        lines_held = parallel.hold(_lines_bytes(lines))
         try:
             fut = ex.submit(_rows_job, lines, line_start, languages)
         except BaseException:
             give()
+            lines_held()
             raise
-        fut.add_done_callback(lambda _f: give())
+        fut.add_done_callback(lambda f: answered(f, give, lines_held))
         return fut
 
     def write_meta() -> None:
@@ -1511,13 +1589,15 @@ def _build_parallel(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Conn
 
     def commit_written() -> None:
         """The chunk the writer finished: labels, rename, meta — in order."""
-        chunk_no, fut, pruned, labels, codes, final = writing.pop()
+        chunk_no, fut, pruned, labels, codes, final, futs = writing.pop()
         fut.result(timeout=CHUNK_TIMEOUT_S)
         con.execute("BEGIN IMMEDIATE")
         con.executemany("INSERT OR REPLACE INTO label (id, lang, label) VALUES (?, ?, ?)", labels)
         con.executemany("INSERT OR REPLACE INTO language (id, code) VALUES (?, ?)", codes)
         con.execute("COMMIT")
         os.replace(_tmp_path(d, chunk_no, token), chunk_path(d, chunk_no))
+        for f in futs:                      # the chunk is on disk: its slices are given back
+            kept.pop(f, _nothing)()
         state["pruned"] += pruned
         state["next"] = chunk_no + 1
         if final:
@@ -1553,7 +1633,7 @@ def _build_parallel(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Conn
             closed.appendleft((chunk_no, futs))
             raise
         writing.append((chunk_no, writer.submit(_write_slices, tables, _tmp_path(d, chunk_no, token)),
-                        pruned_n, labels, codes, final))
+                        pruned_n, labels, codes, final, futs))
         return True
 
     try:
@@ -1626,6 +1706,9 @@ def _build_parallel(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Conn
         else:
             ex.shutdown(wait=True, cancel_futures=True)
         writer.shutdown(wait=True)
+        for release in list(kept.values()):    # a pass that ends drops what it held
+            release()
+        kept.clear()
         for chunk_no, *_ in writing:
             _tmp_path(d, chunk_no, token).unlink(missing_ok=True)
         for chunk_no, _ in closed:
