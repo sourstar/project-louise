@@ -422,23 +422,40 @@ def _qid_order(qid: str) -> tuple[int, str]:
     return (int(qid[1:]), qid) if qid[1:].isdigit() else (1 << 62, qid)
 
 
-_SUBJECT_WORD = re.compile(r"\bsubject\b", re.IGNORECASE)
-_OBJECT_WORD = re.compile(r"\bobject\b", re.IGNORECASE)
+#: a description's own sentence about the subject: it says both ends itself
+_ABOUT_SUBJECT = re.compile(r"^(?:the\s+)?subject\b|^this\b", re.IGNORECASE)
+#: where a description's definition ends and its usage advice begins: a ";", or
+#: a full stop before a capital ("…belongs. Different from P279 …")
+_DEFINITION_END = re.compile(r";|\.\s+(?=[A-Z])")
+
+
+def definition(description: str | None) -> str | None:
+    """A description's definition, its words as Wikidata wrote them: what
+    comes before its usage advice ("location of the object, structure or
+    event; use P131 to indicate …" -> "location of the object, structure or
+    event")."""
+    if not description:
+        return None
+    return _DEFINITION_END.split(description, maxsplit=1)[0].strip() or None
 
 
 def reads(description: str | None) -> str:
-    """Which way a property reads, its description in it: "SUBJECT → VALUE: …".
-    Wikidata's descriptions describe the VALUE, as it stands to the subject
-    ("person authorized to act for another", P1393; "date on which the subject
-    was born", P569), or say both ends by the words "subject" and "object"
-    ("subject currently or formerly holds the object position", P39). Those
-    words become SUBJECT and VALUE; a description that does not name the
-    object describes the VALUE, and says so."""
-    if not description:
+    """Which way a property reads, its definition in it, Wikidata's words
+    untouched: "SUBJECT → VALUE: the VALUE is <definition>". Wikidata's
+    descriptions describe the VALUE as it stands to the subject ("person
+    authorized to act for another", P1393; "location of the object, structure
+    or event", P276, where "object" is the subject itself); one that is a
+    sentence about the subject says both ends itself ("subject currently or
+    formerly holds the object position", P39) and is given as it is.
+
+    WHY NO WORD IS REPLACED (München's check of d34c673c, 2026-12-03): the
+    first version turned "subject" and "object" into SUBJECT and VALUE, and
+    P276 read "location of the VALUE" — the property turned round, and the
+    second reading said "no" to two right statements on it."""
+    said = definition(description)
+    if not said:
         return "SUBJECT → VALUE"
-    said = _OBJECT_WORD.sub("VALUE", _SUBJECT_WORD.sub("SUBJECT", description))
-    return f"SUBJECT → VALUE: {said}" if _OBJECT_WORD.search(description) else \
-        f"SUBJECT → VALUE: the VALUE is {said}"
+    return f"SUBJECT → VALUE: {said}" if _ABOUT_SUBJECT.match(said) else f"SUBJECT → VALUE: the VALUE is {said}"
 
 
 def _snak_words(snak: dict, name: Callable[[str], str]) -> str | None:

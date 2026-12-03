@@ -267,14 +267,25 @@ def test_a_property_s_text_says_which_way_it_reads_its_classes_and_wikidata_s_ex
 
 
 @pytest.mark.parametrize("description, reads", [
-    # names both ends: said with them, SUBJECT and VALUE
+    # a sentence about the subject says both ends itself: kept as written
     ("subject currently or formerly holds the object position or public office",
-     "SUBJECT → VALUE: SUBJECT currently or formerly holds the VALUE position or public office"),
-    # names the subject only: it describes the VALUE
+     "SUBJECT → VALUE: subject currently or formerly holds the object position or public office"),
+    ("the subject has the object as their spouse (husband, wife, partner, etc.)",
+     "SUBJECT → VALUE: the subject has the object as their spouse (husband, wife, partner, etc.)"),
+    # a noun phrase describes the VALUE, and no word in it is replaced: P276's
+    # "object" is the thing located, not the VALUE (#342, #548 of d34c673c)
+    ("location of the object, structure or event",
+     "SUBJECT → VALUE: the VALUE is location of the object, structure or event"),
     ("immediately prior item in a series of which the subject is a part",
-     "SUBJECT → VALUE: the VALUE is immediately prior item in a series of which the SUBJECT is a part"),
+     "SUBJECT → VALUE: the VALUE is immediately prior item in a series of which the subject is a part"),
+    # the definition only: usage advice after ";" or after a sentence is not read
+    ("that class of which this subject is a particular example and member; different from P279",
+     "SUBJECT → VALUE: the VALUE is that class of which this subject is a particular example and member"),
+    ("type to which this subject corresponds/belongs. Different from P279 (subclass of)",
+     "SUBJECT → VALUE: the VALUE is type to which this subject corresponds/belongs"),
     ("primary topic of a work", "SUBJECT → VALUE: the VALUE is primary topic of a work"),
     (None, "SUBJECT → VALUE"),
+    ("; advice only", "SUBJECT → VALUE"),
 ])
 def test_a_description_becomes_the_way_round(description, reads):
     assert wc.reads(description) == reads

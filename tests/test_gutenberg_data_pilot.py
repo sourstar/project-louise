@@ -427,7 +427,7 @@ def test_a_pick_from_the_core_is_taken_and_the_core_is_shown_once_a_call():
         pilot.Call('{"s1": "P39", "s2": "P9999"}', 1.0, 1, 1)])
 
     def ask(messages):
-        prompts.append(messages[-1]["content"])
+        prompts.append("\n\n".join(m["content"] for m in messages))
         return next(answers)
 
     class Props:
@@ -1006,10 +1006,10 @@ def test_the_link_and_the_pick_in_one_call_choose_as_two_calls_do():
     one, prompts = _merged_case(True)
     assert [c["step"] for c in one.calls if "s" in c and c["step"] != "properties"] == ["extract", "link+pick"]
     assert [c["step"] for c in two.calls if "s" in c and c["step"] != "properties"] == ["extract", "link", "pick"]
-    content = prompts[1][1]["content"]
-    assert prompts[1][0]["content"] == pilot.MERGED
+    content, system = prompts[1][1]["content"], prompts[1][0]["content"]
+    assert system.startswith(pilot.MERGED) and system.count("Core properties") == 1
     assert content.startswith("Passage:\n") and "\n\nItems:\n" in content and "\n\nStatements:\n" in content
-    assert content.count("Core properties") == 1
+    assert "Core properties" not in content, "the tail is the system's, shared by every call of the run"
     pick = lambda r: [(s["subject"], s["property"], s["object"]) for s in r.statements]  # noqa: E731
     assert pick(one) == pick(two) == [("e1", "P39", "e2"), ("e1", "P20", "e3")]
     assert [i["qid"] for i in one.items] == [i["qid"] for i in two.items] == ["Q1", "Q490", "Q142"]
@@ -1022,7 +1022,8 @@ def test_a_merged_call_the_server_refuses_is_halved():
     steps = [c for c in r.calls if c["step"] == "link+pick"]
     assert steps[0]["refused"] == 5 and [c.get("items") for c in steps[1:]] == [2, 1]
     assert [(s["property"], s["object"]) for s in r.statements] == [("P39", "e2"), ("P20", "e3")]
-    assert "Statements" not in prompts[2][1]["content"] and "Core properties" in prompts[3][1]["content"]
+    assert "Statements" not in prompts[2][1]["content"] and prompts[2][0]["content"] == pilot.MERGED
+    assert "Core properties" in prompts[3][0]["content"]
 
 
 # ---- disputed claims (the operator, 2026-12-02, "Italian only") ---------------
