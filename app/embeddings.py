@@ -887,6 +887,11 @@ def _embed_batch(batch: list[Item], timeout: float,
             # deferral that pauses the collection's embedding) — never the
             # documents' (CLAUDE.md: deferral is not failure)
             raise _endpoint_error(recipe, e.response) from e
+        if recipe.keep is not None:
+            # A DERIVED SPACE (02 §2.7): the answer, vouched as the encoder gave
+            # it, cut to the space's width — raw ones too, so every vector this
+            # recipe yields is the space's (`EmbedRecipe.keep`)
+            vecs = [cut_to(v, recipe.keep) for v in vecs]
         n_bad = sum(1 for v in vecs if _invalid(v))
         if raw and _unhealed.get() and len(vecs) == len(batch):
             return vecs                  # as the engine gave them, a NaN among them (`unhealed`)
@@ -910,6 +915,16 @@ def _embed_batch(batch: list[Item], timeout: float,
     raise RuntimeError(
         f"embedding server returned {n_bad} null/NaN vectors even after "
         f"retries (upstream numeric failure — check backend flags)")
+
+def cut_to(v, keep: int):
+    """09 §9.3's truncation, before the space's normalisation: the first
+    `keep` dimensions of an encoder's answer. An answer narrower than `keep`
+    is the endpoint's fault (another model answered), never cut: it is
+    returned as it came and fails every width check after."""
+    if v is None or len(v) < keep:
+        return v
+    return list(v[:keep])
+
 
 def _split(batch: list[Item], timeout: float, recipe: "collections_mod.EmbedRecipe",
            *, raw: bool, runs: set | None) -> list[list[float]]:

@@ -102,6 +102,14 @@ class EmbedRecipe:
     # Codex changes its function, and its references no longer reproduce
     # (rollout of 2026-10-18: gutenberg's re-check failed on the first try).
     cut: str = "characters"
+    # A DERIVED SPACE'S CUT (02 §2.7, 09 §9.3 `derivation`, kind "truncate"):
+    # every answer of this encoder is cut to its first `keep` dimensions
+    # BEFORE it is unit-normalised (`embeddings._embed_batch`) — documents,
+    # questions, the gate's and the checks' texts alike, so a 2,048-wide
+    # Matryoshka encoder is this 1,024 space's function and nothing else can
+    # write or search it at another width. None for every other space. From
+    # the Codex only, like the instructions: `_codex_encoder` fills it.
+    keep: int | None = None
     # Documents embedded concurrently by the worker (thread pool of whole
     # documents, each a single-text request). NOT part of the space identity
     # — it changes no vector, like EMBED_BATCH. >1 belongs to CPU encoders
@@ -1462,7 +1470,15 @@ def _codex_encoder(raw: Any, codex, where: str) -> EmbedRecipe | None:
     # and the cut, the space's when it declares one (no live Codex does)
     return replace(recipe, query_instruction=space.query.instruction or None,
                    document_instruction=getattr(space, "document_instruction", None) or None,
-                   cut=getattr(space, "cut", None) or "characters")
+                   cut=getattr(space, "cut", None) or "characters",
+                   keep=derived_keep(codex))
+
+
+def derived_keep(codex) -> int | None:
+    """The width a DERIVED space cuts its encoder's answers to, or None
+    (`codex.truncated_to`)."""
+    from app.hold import codex as cx
+    return cx.truncated_to(codex)
 
 
 def _stated_snapshot(stated: str, current: str | None, codex, where: str) -> str | None:

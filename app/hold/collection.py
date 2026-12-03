@@ -858,9 +858,20 @@ def derive(root: Path, sister_id: str, *,
            descriptive: Descriptive | None = None,
            embed=None, embed_query=None, key=None,
            now: str | None = None, pairs: bytes | None = None,
-           name: str | None = None, plan_only: bool = False) -> Codex:
+           name: str | None = None, plan_only: bool = False,
+           truncate: int | None = None) -> Codex:
     """A sister: her sister's corpus, and at most `space`, `layers`, `update`
     and `work` changed (02 §2.7).
+
+    `truncate` (02 §2.7, "a sister may DERIVE her vectors instead of
+    embedding them"; Normattiva at 1,024, Legal 2026-12-03): her sister's
+    space at `truncate` dimensions — a prefix of a Matryoshka encoder's — and
+    `derivation` `{from: her sister's space_id, kind: "truncate", params:
+    {keep}}` (09 §9.3). Her reference is her sister's, derived by the same
+    function (`calibration.truncated_member`), so nothing is embedded; her
+    encoder answers are cut to the same width wherever she embeds
+    (`EmbedRecipe.keep`). Refused with any other change to the space or the
+    layers, and with `embed`.
 
     `plan_only`: the Codex she would be, computed and returned with nothing
     embedded and nothing written (a dry run's `space_id`; refused with
@@ -921,6 +932,18 @@ def derive(root: Path, sister_id: str, *,
     her space is no held space's.
     """
     her_sister = read(root, sister_id)
+
+    if truncate is not None:
+        if any(x is not None for x in (space, space_from, encoder_from, layers, embed, embed_query)):
+            raise CodexError("derive: a truncation is her sister's space at fewer dimensions, "
+                             "derived without an encoder (02 §2.7); do not also give a space, "
+                             "space_from, encoder_from, layers or an endpoint")
+        if getattr(her_sister, "space", None) is None:
+            raise CodexError("derive: her sister embeds nothing; there is no vector to truncate")
+        if not 0 < int(truncate) < her_sister.space.dim:
+            raise CodexError(f"derive: a truncation keeps fewer dimensions than her sister's "
+                             f"{her_sister.space.dim}, and at least one; got {truncate}")
+        space = _replace(her_sister.space, dim=int(truncate))
 
     if encoder_from is not None:
         if space_from is not None or space is not None or layers is not None:
@@ -1030,6 +1053,18 @@ def derive(root: Path, sister_id: str, *,
     elif not same_space:
         sister = _replace(sister, credits=_merge_credits(kept, ()))
 
+    if truncate is not None:
+        sister = _replace(sister, derivation=cx.Derivation(her_sister.space_id, cx.TRUNCATE,
+                                                           {"keep": int(truncate)}))
+        derived, sister = _truncated_reference(root, her_sister, sister, pairs)
+        if plan_only:
+            return sister
+        require_signer(key, now)          # before the Codex is written
+        shard_dir_path = write(root, sister, her_sister, name=name)
+        vectors, envelope, extra = derived
+        write_calibration(shard_dir_path, sister, vectors, envelope, key=key, now=now, **extra)
+        return sister
+
     sources = (her_sister,) + tuple(s for s in (space_from, encoder_from) if s is not None)
     if plan_only:
         if embed is not None:
@@ -1064,6 +1099,37 @@ def derive(root: Path, sister_id: str, *,
         _write_own_calibration(sister, shard_dir_path, embed, her_sister.modality,
                                key, now, embed_query, pairs=pairs)
     return sister
+
+
+def _truncated_reference(root: Path, her_sister: Codex, sister: Codex,
+                         pairs: bytes | None) -> tuple[tuple, Codex]:
+    """A truncated sister's reference from her sister's member, derived
+    (03 §3.3), and her Codex with its hashes — `((vectors, envelope,
+    query_vectors=…, pairs=…), sister)` for `write_calibration`. Her sister's
+    member is read under HER SISTER's hashes (09 §9.12: a member whose
+    tensors hash otherwise is refused), so what is derived is the reference
+    her sister's vectors were admitted against."""
+    from . import calibration as cal, shard as shard_mod
+    member, _sig = shard_mod.calibration_paths(her_sister.space.calibration.set)
+    path = shard_dir_of(root, name_of(root, her_sister.collection_id)) / member
+    if not path.is_file():
+        raise CodexError(f"{her_sister.collection_id} has no calibration member at {member}: "
+                         f"a truncated sister's reference is her sister's, derived (03 §3.3)")
+    src, _env = cal.read_member(path, expect_vectors=her_sister.space.calibration.vectors,
+                                expect_envelope=her_sister.space.envelope)
+    keep, norm = sister.space.dim, sister.space.normalise
+    vectors, envelope, got_v, got_e = cal.truncated_member(src, keep=keep, normalise=norm)
+    query_vectors = got_q = None
+    if her_sister.space.calibration.query_vectors is not None:
+        q = cal.read_query_vectors(path, expect=her_sister.space.calibration.query_vectors)
+        query_vectors, _qe, got_q, _ = cal.truncated_member(q, keep=keep, normalise=norm)
+    if cal.form(sister) == "pair" and pairs is None:
+        pairs = cal.read_pairs(path, expect=sister.space.calibration.set)
+    sister = _replace(sister, space=_replace(
+        sister.space, envelope=got_e,
+        calibration=_replace(sister.space.calibration, vectors=got_v, query_vectors=got_q)))
+    return (vectors, envelope, {"query_vectors": query_vectors,
+                                "pairs": pairs if cal.form(sister) == "pair" else None}), sister
 
 
 def _slicing_at(slicing: Any, version: int) -> Any:
