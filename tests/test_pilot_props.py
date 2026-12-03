@@ -114,6 +114,72 @@ def test_a_literal_statement_is_judged_on_its_subject():
     assert [o["pid"] for o in own] == ["P1448"] and filtered == {"candidates": ["P1082"], "core": ["P17"]}
 
 
+# ---- 5: depth (the operator, 2026-12-03, "B") ---------------------------------------
+
+def _ranked(*pids):
+    return [{**c, "rank": i} for i, c in enumerate(_cands(*pids), 1)]
+
+
+def test_the_filter_walks_the_ranked_list_until_k_fit_and_flags_what_it_reached_beyond():
+    """Ludovico was born in Milano: P50 and P40 fail, P31 (a core property)
+    fits and counts, as it did in the top k; the walk reaches P20 at rank 5
+    for the third fit. Cut first, then filtered, the top 3 offered P19 alone."""
+    st = {"subject": "e1", "relation": "was born in", "object": "e2"}
+    cands = _ranked("P50", "P19", "P31", "P40", "P20", "P1448")
+    own, excluded, filtered = pilot_props.offers(st, cands, _cands("P31"), ITEMS, Constraints(), k=3)
+    assert [o["pid"] for o in own] == ["P19", "P20"] and not excluded
+    assert filtered == {"candidates": ["P50", "P40"], "deeper": ["P20"]}
+    assert "rank" not in pilot_props.offer_shown(own[1]), "the pick reads no rank"
+
+
+def test_with_nothing_failing_the_top_k_is_offered_as_before():
+    st = {"subject": "e1", "relation": "was born in", "object": "e2"}
+    cands = _ranked("P19", "P31", "P20", "P1448", "P1037")
+    own, _, filtered = pilot_props.offers(st, cands, _cands("P31"), ITEMS, Constraints(), k=3)
+    assert [o["pid"] for o in own] == ["P19", "P20"] and not filtered
+
+
+def test_an_end_not_linked_is_offered_its_top_k_and_nothing_deeper():
+    st = {"subject": "e1", "relation": "was born in", "object": "e5"}
+    cands = _ranked("P50", "P31", "P40", "P19", "P20")
+    own, excluded, filtered = pilot_props.offers(st, cands, _cands("P31"), ITEMS, Constraints(), k=3)
+    assert [o["pid"] for o in own] == ["P50", "P40"] and not excluded and not filtered
+
+
+def test_the_offers_reached_are_arranged_by_the_order_given():
+    st = {"subject": "e1", "relation": "was born in", "object": "e2"}
+    cands = _ranked("P50", "P19", "P40", "P20", "P1448", "P1037")
+    own, _, _ = pilot_props.offers(st, cands, [], ITEMS, Constraints(), k=3, order=lambda cs: cs[::-1])
+    assert [o["pid"] for o in own] == ["P1448", "P20", "P19"], "the first 3 that fit, arranged by `order`"
+
+
+def test_an_inverse_reached_beyond_the_top_k_keeps_its_rank():
+    st = {"subject": "e2", "relation": "was the capital of", "object": "e4"}
+    own, _, filtered = pilot_props.offers(st, _ranked("P50", "P40", "P36"), [], ITEMS, Constraints(), k=1)
+    assert own[0]["pid"] == "P1376" and own[0]["rank"] == 3 and filtered["deeper"] == ["P1376"]
+
+
+def test_a_pick_from_beyond_the_top_k_is_flagged_counted_and_listed_for_the_hand_judgment(monkeypatch):
+    monkeypatch.setattr(pilot, "PROP_K", 2)
+    r, asked, _ = _run([{"subject": "e1", "relation": "was born in", "object": "e2"}],
+                       {"was born in": ["P50", "P40", "P17", "P19"]}, [{"s1": "P19"}], core=())
+    assert '"P19"' in asked[2] and '"P50"' not in asked[2], "P19, rank 4, reaches the pick"
+    st = r.statements[0]
+    assert st["property"] == "P19" and st["constraints"]["verdict"] == "ok"
+    assert st["picked_deeper"] == {"property": "P19 p19", "rank": 4}
+    assert st["filtered"] == {"candidates": ["P50", "P40", "P17"], "deeper": ["P19"]}
+    chunk = {"statements": r.statements, "items": r.items, "calls": r.calls}
+    assert pilot_props.counts(r.statements, [chunk])["deeper"] == [1, 1, 1]
+    text = "\n".join(pilot_props.summary([{"chunks": [chunk]}]))
+    assert "| was born in | Ludovico (Q1) | P19 p19 (rank 4) | Milano (Q490) | ok |" in text, text
+
+
+def test_a_refused_pick_untaken_is_no_longer_a_deeper_pick():
+    st = {"property": "P19", "subject": "e1", "object": "e2", "picked_deeper": {"property": "P19", "rank": 14}}
+    pilot._untake(st)
+    assert "picked_deeper" not in st and st["property"] is None
+
+
 # ---- 3: number words ------------------------------------------------------------
 
 @pytest.mark.parametrize("said, lang, number", [
@@ -269,7 +335,9 @@ def test_a_vague_quantity_stays_a_quote_and_its_refusal_is_flagged():
 
 
 def test_the_counts_reach_compare_and_the_report(tmp_path):
-    sts = [{"relation": "had as lord", "filtered": {"candidates": ["P50"], "core": ["P17"]},
+    sts = [{"relation": "had as lord", "filtered": {"candidates": ["P50"], "core": ["P17"], "deeper": ["P35"]},
+            "picked_deeper": {"property": "P35 head of state", "rank": 14}, "subject": "e1", "object": "e3",
+            "constraints": {"verdict": "ok"},
             "reversed": {"property": "P19", "how": "swapped"}, "number_words": {"said": "cento", "number": 100},
             "retried": {"first": "P1037 director / manager", "first_why": ["single value"], "second": "P35",
                         "second_verdict": "ok"}},
@@ -279,10 +347,15 @@ def test_the_counts_reach_compare_and_the_report(tmp_path):
     chunks = [{"calls": [{"step": "retry", "s": 3.0}, {"step": "pick", "s": 1.0}], "statements": sts}]
     c = pilot_props.counts(sts, chunks)
     assert c == {"filtered": [1, 1, 1], "reversed": [1, 1], "numbers": [1, 1], "retried": [1, 1, 0, 0],
-                 "only_option": 1, "retry_s_chunk": 3.0}
+                 "only_option": 1, "retry_s_chunk": 3.0, "deeper": [1, 1, 1]}
     lines = pilot_props.compare_lines([("Storia di Milano 3", c, c)])
-    assert "| Storia di Milano 3 | 1 (1 / 1) | 1 / 1 | 1 / 1 | 1 → 1 / 0 / 0 | 1 | 3.0 |" in lines
+    assert "| Storia di Milano 3 | 1 (1 / 1) | 1 / 1 | 1 / 1 | 1 → 1 / 0 / 0 | 1 | 3.0 | 1 / 1 / 1 |" in lines
+    before = {k: v for k, v in c.items() if k != "deeper"}           # a run from before the depth
+    assert pilot_props.compare_lines([("x", before, before)])[-1].endswith("| 0 / 0 / 0 |")
+    chunks[0]["items"] = [{"id": "e1", "surface": "Ludovico", "qid": "Q1"}, {"id": "e3", "surface": "Galeazzo"}]
     text = "\n".join(pilot_props.summary([{"chunks": chunks}]))
+    assert "Offered from beyond the top 10: 1 statements, 1 offers, 1 picked." in text
+    assert "| had as lord | Ludovico (Q1) | P35 head of state (rank 14) | Galeazzo | ok |" in text
     assert "| had as lord | P1037 director / manager (single value) | P35 | ok |" in text
     assert "| was ruled by | P1037 | single value |" in text
     assert pilot_props.summary([{"chunks": [{"statements": [{}], "calls": []}]}]) == []

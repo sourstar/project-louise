@@ -323,6 +323,9 @@ FLAGS_FILE = "flags.json"
 #: B: the properties a relation phrase is offered, of them named by it at most
 PROP_K = 10
 PROP_BY_NAME = 5
+#: B: how deep the search goes for them (the operator, 2026-12-03, "B"): the
+#: type filter walks this ranked list until PROP_K fit (pilot_props, DEPTH)
+PROP_DEPTH = 30
 
 _QID = re.compile(r"\bQ[1-9]\d*\b")
 _PID = re.compile(r"^P[1-9]\d*$")
@@ -1353,7 +1356,8 @@ def _offered(b: _B, n: int, st: dict, items: dict[str, dict], constraints, drop:
     from tools.measure import pilot_props
     own, excluded, filtered = pilot_props.offers(
         st, [c for c in b.found.get(n) or [] if c["pid"] not in drop],
-        [c for c in b.core if c["pid"] not in drop], items, constraints)
+        [c for c in b.core if c["pid"] not in drop], items, constraints,
+        k=PROP_K, order=lambda cs: by_datatype(cs, st))
     excluded |= set(drop) & b.core_ids
     b.offers[n], b.excluded[n] = own, excluded
     for o in own:
@@ -1389,7 +1393,7 @@ def _prepare_b(raw: list[dict], items: dict[str, dict], *, find_props, r: ChunkR
     t0 = time.monotonic()
     phrases = sorted({st["relation"] for st in out if st["relation"] and not st.get("form")})
     with concurrent.futures.ThreadPoolExecutor(max_workers=SEARCH_THREADS) as pool:
-        found = dict(zip(phrases, pool.map(lambda q: find_props(q)[:PROP_K], phrases)))
+        found = dict(zip(phrases, pool.map(lambda q: find_props(q)[:PROP_DEPTH], phrases)))
     r.calls.append({"step": "properties", "s": time.monotonic() - t0, "phrases": len(phrases)})
     core = list(getattr(find_props, "core", lambda: [])())
     core_ids = {c["pid"] for c in core}
@@ -1401,7 +1405,9 @@ def _prepare_b(raw: list[dict], items: dict[str, dict], *, find_props, r: ChunkR
     for n, st in enumerate(out, 1):
         if st.get("form"):
             continue                        # written by the form, never picked
-        b.found[n] = [c for c in by_datatype(found.get(st["relation"]) or [], st) if c["pid"] not in core_ids]
+        # the ranked list as searched, its rank on each candidate: the filter
+        # walks it until PROP_K fit and arranges them by datatype (`_offered`)
+        b.found[n] = [{**c, "rank": i} for i, c in enumerate(found.get(st["relation"]) or [], 1)]
         filtered, entry = _offered(b, n, st, items, constraints)
         st["candidates"] = [c["pid"] for c in b.offers[n]]
         if filtered:
@@ -1453,6 +1459,10 @@ def _take(b: _B, n: int, st: dict, pid: str) -> bool:
     st.update(property=pid, property_label=b.labels.get(pid), property_resolved=pid,
               property_known_by="from the core" if base in b.core_ids or pid not in own else "from the list",
               property_known=True)
+    if int(o.get("rank") or 0) > PROP_K:
+        st["picked_deeper"] = {"property": f"{pid} {b.labels.get(pid) or ''}".strip(), "rank": int(o["rank"])}
+    else:
+        st.pop("picked_deeper", None)
     return True
 
 
@@ -1461,6 +1471,7 @@ def _untake(st: dict) -> None:
     if (st.get("reversed") or {}).get("how") == "swapped":
         st["subject"], st["object"] = st["object"], st["subject"]
     st.pop("reversed", None)
+    st.pop("picked_deeper", None)
     st.update(property=None, property_label=None, property_resolved=None, property_known_by="none",
               property_known=False)
 
@@ -1493,7 +1504,10 @@ def _retry_refused(text: str, b: _B, r: ChunkResult, items: dict[str, dict], *, 
             st["refused_only_option"] = {"phrase": st["relation"], "property": named, "why": why}
             _as_relationship(st, items)
             continue
-        _, entry = _offered(b, n, st, items, constraints, drop=frozenset({first, base}))
+        again, entry = _offered(b, n, st, items, constraints, drop=frozenset({first, base}))
+        if again.get("deeper"):              # the retry's offer reaches deeper too: counted
+            f = st.setdefault("filtered", {})
+            f["deeper"] = sorted(set(f.get("deeper") or ()) | set(again["deeper"]))
         todo.append((n, st, named, why))
         if entry is not None:
             shown[f"s{n}"] = entry
@@ -1979,7 +1993,7 @@ class PropertyVectors:
 
     def rank(self, scores, named: list[int] | None = None) -> list[dict]:
         """The properties NAMED by the phrase first (at most PROP_BY_NAME),
-        then the dense ranking, each property once at its best row, PROP_K
+        then the dense ranking, each property once at its best row, PROP_DEPTH
         in all (the hybrid of `merge_candidates`, for properties); one whose
         datatype a statement from a book never takes (EXCLUDED_DATATYPES) is
         left out."""
@@ -1996,7 +2010,7 @@ class PropertyVectors:
                 out.append(e)
                 named_n += 1
         for i in np.argsort(-scores, kind="stable"):
-            if len(out) >= PROP_K:
+            if len(out) >= PROP_DEPTH:
                 break
             bid = int(self._ids[i])
             if bid in seen:
@@ -2182,7 +2196,8 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
     if use_cache:
         wd = collections_mod.by_name(WIKIDATA)
         sc = pilot_cache.SearchCache(pilot_cache.place(wd, out, cache), pilot_cache.version_of(wd) + json.dumps(
-            [K, K_HYBRID, K_BY_NAME, PROP_K, PROP_BY_NAME, sorted(EXCLUDED_DATATYPES), CORE_PROPERTIES]))
+            [K, K_HYBRID, K_BY_NAME, PROP_K, PROP_BY_NAME, sorted(EXCLUDED_DATATYPES), CORE_PROPERTIES,
+             PROP_DEPTH]))
         search = pilot_cache.items(sc, search)
         find_props = pilot_cache.Properties(sc, find_props) if find_props is not None else None
         say(f"search cache: {sc.path}")
