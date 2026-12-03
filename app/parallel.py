@@ -2483,8 +2483,13 @@ def compute(kind: str, collection, rows) -> list[tuple[bool, object]]:
                     for give in gives:
                         give()
                     raise
-                for give in gives:
-                    f.add_done_callback(give)
+                # given back when the part is done (its future's callback), and
+                # again — one-shot, so harmlessly — when its answer is taken: a
+                # stand-in future with no callbacks still gives its room back
+                add_done = getattr(f, "add_done_callback", None)
+                if add_done is not None:
+                    for give in gives:
+                        add_done(give)
                 gives_of[id(f)] = gives
                 if peak:
                     ext[id(f)] = (time.monotonic() + config.PARSE_TIMEOUT_S
@@ -2529,7 +2534,8 @@ def compute(kind: str, collection, rows) -> list[tuple[bool, object]]:
             out.extend(got)
             _leave(id(oldest))
             ext.pop(id(oldest), None)
-            gives_of.pop(id(oldest), None)
+            for give in gives_of.pop(id(oldest), ()):
+                give()
             w = weight_of.pop(id(oldest), 1)
             mine -= w
             _occupy(name, -w)
@@ -2546,9 +2552,9 @@ def compute(kind: str, collection, rows) -> list[tuple[bool, object]]:
                 got = _answered(f)
                 if got is None:
                     f.cancel()
-                    if isinstance(f, _LaneTask):
-                        for give in gives_of.get(id(f), ()):
-                            give()
+                if got is not None or isinstance(f, _LaneTask) or not hasattr(f, "add_done_callback"):
+                    for give in gives_of.get(id(f), ()):
+                        give()
                 _leave(id(f))
                 out.extend(got if got is not None else _stopped_rows(part))
             futures.clear()
