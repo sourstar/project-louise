@@ -68,6 +68,7 @@ from .acquire.spec import DiskPreflightError, LicenseAckRequiredError
 from .acquire.specs import ACQUIRE_REGISTRY
 from .verify import backend_gate
 from . import stats as stats_mod
+from .rage import fetch_progress
 from . import status as status_mod
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
@@ -3048,7 +3049,7 @@ def prewarm_counts(collections=None, *, langs=None) -> dict[str, list[str]]:
             _document_counts(c)
             got.append("counts")
             spec = ACQUIRE_REGISTRY.get(c.plugin)
-            if c.acquire_enabled and spec is not None:
+            if fetch_progress.shows(c, spec):
                 _fetch_ledger(c, spec)
                 got.append("fetch")
             if langs is not None:
@@ -3430,7 +3431,8 @@ def _collection_shelf(collection: collections_mod.Collection,
 
     fetched = None
     spec = ACQUIRE_REGISTRY.get(collection.plugin)
-    if collection.acquire_enabled and spec is not None:
+    # RAGE's rule (app/rage/fetch_progress.py): a known total is shown, whoever fetches
+    if fetch_progress.shows(collection, spec, con):
         # extra=0: opted-in EXTRA formats (spec.extras — local-only, never
         # p2p) are counted apart, never inflating the Louise numbers.
         ledger = _fetch_ledger(collection, spec)
@@ -3452,10 +3454,9 @@ def _collection_shelf(collection: collections_mod.Collection,
         remote_total = 0
         docs_total = None
         extra_remote_total = 0
-        raw_listing = db.get_control(con, acquire_engine.LISTING_KEY)
-        if raw_listing:
+        listing = fetch_progress.listing(con)
+        if listing:
             try:
-                listing = json.loads(raw_listing)
                 if listing.get("profile") == (collection.profile or listing.get("profile")):
                     remote_total = int(listing.get("files_total") or 0)
                     docs_total = listing.get("docs_total")
@@ -3479,8 +3480,13 @@ def _collection_shelf(collection: collections_mod.Collection,
                 on_disk = max(0, (counts["total"] or 0) - (counts["unindexable"] or 0))
                 docs_done = max(docs_done, on_disk)
         elif spec.layout == "one-file-per-doc":
-            # one listed file IS one document (a UnitFetcher's completion mark)
+            # one listed file IS one document (a UnitFetcher's completion mark),
+            # SEEDED from discovery as above: a pass run apart from the worker
+            # (the Met's operator pass, 2026-12-03: 24,128 marked in the ledger,
+            # ~140,800 objects on disk) is what is on disk, not only its ledger
             docs_done = fc["done"] or 0
+            if not counts_pending:
+                docs_done = max(docs_done, max(0, (counts["total"] or 0) - (counts["unindexable"] or 0)))
         elif spec.docs_by_leaf_dir:
             # one document = the directory its files sit in (NeuRIS: the zip and
             # the JSON of one expression). rtrim(p, replace(p, '/', '')) is p up

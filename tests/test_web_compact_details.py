@@ -153,7 +153,7 @@ def test_the_gpu_panel_keeps_its_badges_and_readings_and_folds_the_lists():
     body = gpu_html.render(state="ok", url="x", devices=(dev,), notes=(),
                            models=gm.panel(COLLECTIONS, get_json=lambda url: SYSTEM), model_bar=gm.bar,
                            governor={"state": "absent"})
-    assert in_sight(body, "VRAM 32") and behind(body, "<th>model</th><th>used by</th>")
+    assert in_sight(body, "VRAM 18/32 GiB") and behind(body, "<th>model</th><th>used by</th>")
     assert _where(body, "models · 5 loaded") == ["summary"]
     source = (Path(web.__file__).parent / "templates" / "_fragments" / "gpu.html").read_text(encoding="utf-8")
     drawers = re.findall(r"<details[^>]*>", source)
