@@ -65,7 +65,9 @@ Markdown report from them.
 from __future__ import annotations
 
 import argparse
+import bisect
 import concurrent.futures
+import functools
 import hashlib
 import itertools
 import json
@@ -183,7 +185,18 @@ DISPUTED = (
     "says is unfounded) is still written as the claim, with \"disputed\": {\"by\": \"<id of the item that "
     "disputes it: the author, a later proof, another source>\", \"nature\": \"disputed|legend|false|doubtful\"}"
     " — never as a relation about the facts.")
-EXTRACT += COMPOUND + WHEN + LISTS + PRONOUNS + EVENTS + DISPUTED
+#: AN ITEM'S OWN YEAR (the operator, 2026-12-02, "A + B", then "Go and test it"):
+#: the passage's own words that place THIS item in a year, quoted and found in the
+#: passage, the one date besides a statement's own that removes candidates
+#: (`one_chunk`); every other date only orders them. München's 49 removals of the
+#: 9ce2bb44 rerun took a date from where a name sat: an index entry, an aside
+#: («un teatro … che durò fino al 1708»), a preface's list, a cited writer
+ITEM_WHEN = (
+    "\nAn item may carry \"when\": the words of the passage, copied exactly, that place THIS item in a year — "
+    "the year of what it does or undergoes in the passage (\"nel 1524 il duca Francesco II entrò\" -> \"nel 1524\"). "
+    "Never a year that dates something else near it, never for an author or a work the passage cites, never in "
+    "an index or a table of contents; leave it out where the passage places the item in no year.")
+EXTRACT += COMPOUND + WHEN + LISTS + PRONOUNS + EVENTS + DISPUTED + ITEM_WHEN
 LINK = (
     "For each item, choose the Wikidata entity it is, among ITS candidates only, from the passage's context. "
     'Answer with one JSON object mapping each item id to a QID from its list, or "none": {"e1": "Q42", "e2": "none"}.')
@@ -200,6 +213,7 @@ EXTRACT_B = (
     'a string>" in place of "object"]}\n'
     "Only named things the passage mentions, only facts it states, no knowledge from outside it. "
     "Empty lists when there are none." + COMPOUND + WHEN + LISTS + PRONOUNS + EVENTS + DISPUTED)
+EXTRACT_B += ITEM_WHEN
 PICK = (
     "For each statement, choose the Wikidata property that states its relation, among ITS candidates or the "
     "core properties only, from the statement and the passage; a property must take the statement's object "
@@ -379,6 +393,10 @@ class ChunkResult:
     passage_period: Any = None
     #: the candidates removed as of another kind than the item's type
     type_removed: int = 0
+    #: ITEM_WHEN: items' own years given, kept, not in the passage, stating no year
+    item_when: dict = field(default_factory=lambda: {"given": 0, "kept": 0, "not_in_passage": 0, "no_year": 0})
+    #: statements whose object is their own subject, dropped
+    self_statements: int = 0
     #: THE NARRATIVE CLOCK (tools/measure/pilot_clock.py): the chunk's dates in
     #: text order, and the clock it started from
     timeline: list = field(default_factory=list)
@@ -481,7 +499,8 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
         items[str(it["id"])] = {"id": str(it["id"]), "surface": text[at[0]:at[1]], "start": at[0], "end": at[1],
                                 "type": it.get("type"), "description": it.get("description"), "qid": None,
                                 **({"kind": str(it["kind"]).strip().lower()}
-                                   if str(it.get("type")) == "event" and it.get("kind") else {})}
+                                   if str(it.get("type")) == "event" and it.get("kind") else {}),
+                                **_item_when(it.get("when"), text, r)}
     for st in got.get("statements") or []:
         if not isinstance(st, dict):
             continue
@@ -545,21 +564,33 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
     judged: dict[str, tuple] = {}
     if entity is not None:
         for iid in listed:
+            # A: a statement's date as the PASSAGE writes it — never one the model
+            # computed (the 33335d85 rerun: Orozco removed by "1670", 1668 + «Due anni
+            # dopo», a year the passage never states)
             own = periods.period_of(
                 [str(v) for st in stated if iid in (str(st.get("subject")), str(st.get("object")))
                  for v in [*(_when(st).values()), *([st.get("value")] if str(st.get("subject")) == iid else [])]
-                 if v], "the statement")
+                 if v and _in_passage(v, text)], "the statement")
             it = items[iid]
+            # A + B (the operator, 2026-12-02): a candidate is REMOVED only by a date the
+            # text ties to this item — a statement's own (A, `own`) or the item's own year
+            # (B, ITEM_WHEN); any other date — the clock, a year elsewhere in the passage,
+            # the book's catalogue — ORDERS the candidates and removes none
+            mine = it.get("when_given")
+            strong = own or (periods.Period(mine["years"][0], mine["years"][1], "the item's year in the passage")
+                             if mine else None)
             sent = _sentence(text, it["start"]) if it.get("start") is not None else [0, 0]
-            period = (own or pilot_clock.at(r.timeline, sent[0], sent[1], it.get("start") or 0, narrative)
+            period = (strong or pilot_clock.at(r.timeline, sent[0], sent[1], it.get("start") or 0, narrative)
                       or book)
             removed: list[dict] = []
             rule = pilot_lifetime.rule_of(iid, stated)
             judged[iid] = (period, rule)
-            listed[iid] = periods.by_period(listed[iid], period, entity, removed, rule=rule)
+            listed[iid] = periods.by_period(listed[iid], period, entity, removed,
+                                            rule=rule if strong is not None else "mixed")
             r.period_removed += len(removed)
             if period is not None:
                 items[iid]["period"] = {"years": period.said(), "source": period.source,
+                                        "removes": strong is not None,
                                         **({"rule": rule} if rule != "alive" else {}),
                                         **({"removed": [{"qid": c["qid"], "dates": c.get("dates")} for c in removed]}
                                            if removed else {})}
@@ -569,7 +600,7 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
         from tools.measure import pilot_types
         t1 = time.monotonic()
         for iid in listed:
-            listed[iid], said_t = pilot_types.by_type(listed[iid], items[iid].get("type"), reaches)
+            listed[iid], said_t = pilot_types.by_type(listed[iid], items[iid].get("type"), reaches, entity)
             if said_t is not None:
                 typed[iid] = said_t
                 r.type_removed += len(said_t.get("removed") or ())
@@ -586,10 +617,15 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
                                         typed.get(iid))
             if got_l is not None:
                 lookups[iid] = got_l
-    # a statement ABOUT an implied item is knowledge from outside the passage
-    raw = [st for st in got.get("statements") or []
-           if isinstance(st, dict) and str(st.get("subject")) in items
-           and not items[str(st.get("subject"))].get("implied")]
+    # a statement ABOUT an implied item is knowledge from outside the passage;
+    # one whose object is its own subject states nothing (München, the 9ce2bb44
+    # rerun: "Prospero Colonna — None — Prospero Colonna", five of them): dropped, counted
+    stated_all = [st for st in got.get("statements") or [] if isinstance(st, dict)]
+    r.self_statements = sum(1 for st in stated_all
+                            if st.get("object") is not None and str(st.get("object")) == str(st.get("subject")))
+    raw = [st for st in stated_all
+           if str(st.get("subject")) in items and not items[str(st.get("subject"))].get("implied")
+           and not (st.get("object") is not None and str(st.get("object")) == str(st.get("subject")))]
     for st in raw:
         if str(st.get("object")) in unnamed:
             st["_open"] = str(st["object"])
@@ -636,9 +672,13 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
                 **({"form": st["_form"]} if st.get("_form") else {}),
                 **({"object": obj} if obj in items else {"value": st.get("value") if obj is None else obj})})
     for st, src in zip(r.statements, raw):
-        q = {QUALIFIER_OF[k]: v for k, v in _when(src).items()}
+        w = _when(src)
+        q = {QUALIFIER_OF[k]: v for k, v in w.items() if _in_passage(v, text)}
         if q:
             st["qualifiers"] = q
+        gone = [f"{QUALIFIER_OF[k]}: {v[:60]!r} is not in the passage" for k, v in w.items() if not _in_passage(v, text)]
+        if gone:
+            st["qualifiers_dropped"] = gone           # a date the model gave and the passage does not state
         if src.get("_disputed"):
             d = src["_disputed"]
             st["disputed"] = True
@@ -751,6 +791,32 @@ def _resolve_leaks(text: str, got: dict, items: dict[str, dict], *, ask, r: Chun
     return unnamed
 
 
+def _item_when(given, text: str, r: ChunkResult) -> dict:
+    """ITEM_WHEN: the item's own year, kept only where its words are the
+    passage's (found there as whole words) and state a year or a century
+    (`periods.years_in`): a relative phrase alone ("due anni dopo") states
+    none, so it removes nothing. Counted: given, kept, not in the passage, no year."""
+    from tools.measure import periods
+    if not isinstance(given, str) or not _bare(given) or _bare(given).casefold() == "none":
+        return {}
+    r.item_when["given"] += 1
+    at = place_words(_bare(given), text)
+    if at is None:
+        r.item_when["not_in_passage"] += 1
+        return {}
+    ys = periods.years_in(text[at[0]:at[1]])
+    if not ys:
+        r.item_when["no_year"] += 1
+        return {}
+    r.item_when["kept"] += 1
+    return {"when_given": {"words": text[at[0]:at[1]], "years": [min(ys), max(ys)]}}
+
+
+def _in_passage(v, text: str) -> bool:
+    """`v`'s words are the passage's (whole words, quotes stripped, case ignored)."""
+    return place_words(_bare(str(v)), text) is not None
+
+
 def _bare(v: str) -> str:
     """A literal without the quotes a model wraps it in."""
     return str(v).strip().strip("'\"«»“”‘’ ").strip()
@@ -851,13 +917,48 @@ def _quote_literals(text: str, r: ChunkResult, items: dict[str, dict], *, ask) -
                 st["from_statement"] = index[st["from_statement"]]
 
 
+#: A SENTENCE ENDS where the legal chunker's version 4 ends one (app/chunking_legal.py
+#: `_sentences_v4`, the 24 EU languages): white space after a full stop, a
+#: semicolon or a colon, before a capital, a digit or an opening quote or bracket,
+#: and never after an abbreviation (`after_abbreviation_v4`), with "?" and "!"
+#: added for prose. A LINE BREAK IS NO END (the operator, 2026-12-02: "Sentence
+#: cut must be fixed first"): Gutenberg's text is wrapped, and «Il Bascapè, nella
+#: / vita di San Carlo» was cut in two, Bascapè's sentence the fragment «Il
+#: Bascapè, nella»
+def _sentence_end():
+    from app import chunking_legal as cl
+    return re.compile("(?<=[.;:!?])\\s+(?=[" + cl.CAPITALS_V4 + "0-9«\"„(])")
+
+
+_SENTENCE_END = None
+
+
+@functools.lru_cache(maxsize=16)
+def sentence_bounds(text: str) -> tuple[tuple[int, int], ...]:
+    """Every sentence of `text`, as (start, end) offsets, in order."""
+    global _SENTENCE_END
+    from app import chunking_legal as cl
+    if _SENTENCE_END is None:
+        _SENTENCE_END = _sentence_end()
+    out: list[tuple[int, int]] = []
+    start = 0
+    for m in _SENTENCE_END.finditer(text):
+        if cl.after_abbreviation_v4(text, start, m):
+            continue
+        out.append((start, m.start()))
+        start = m.end()
+    out.append((start, len(text)))
+    return tuple(out)
+
+
 def _sentence(text: str, at: int) -> list[int]:
-    """The offsets of the sentence of `text` around `at`."""
-    starts = [m.end() for m in re.finditer(r"[.;!?\n]\s*", text[:at])]
-    lo = starts[-1] if starts else 0
-    m = re.search(r"[.;!?\n]", text[at:])
-    hi = at + m.end() if m else len(text)
-    return [lo, hi]
+    """The offsets of the sentence of `text` around `at` (`sentence_bounds`);
+    an offset in the white space between two is the next one's."""
+    bounds = sentence_bounds(text)
+    i = max(0, bisect.bisect_right([a for a, _ in bounds], at) - 1)
+    if at >= bounds[i][1] and i + 1 < len(bounds):
+        i += 1
+    return [bounds[i][0], bounds[i][1]]
 
 
 def _when(st: dict) -> dict[str, str]:
@@ -879,7 +980,7 @@ def _check_qualifiers(st: dict) -> None:
     bad = {p: v for p, v in q.items() if not wc._DATE.search(v)}
     if bad:
         st["qualifiers"] = {p: v for p, v in q.items() if p not in bad}
-        st["qualifiers_dropped"] = [f"{p}: {v[:60]!r} reads as no date" for p, v in bad.items()]
+        st.setdefault("qualifiers_dropped", []).extend(f"{p}: {v[:60]!r} reads as no date" for p, v in bad.items())
         if not st["qualifiers"]:
             del st["qualifiers"]
 
@@ -1178,12 +1279,15 @@ def _flag(text: str, r: ChunkResult, items: dict[str, dict], *, lang, entity, re
             flags["wikidata"] = d
         from tools.measure import periods, pilot_clock, pilot_lifetime
         years = [y for v in (st.get("qualifiers") or {}).values() for y in periods.years_in(str(v))]
-        when = (periods.Period(min(years), max(years), "the statement") if years else
-                pilot_clock.at(r.timeline, ev[0], ev[1], (st.get("evidence_ends") or [[ev[0]]])[0][0], r.clock_start)
-                if ev is not None else r.clock_start)
+        own_when = periods.Period(min(years), max(years), "the statement") if years else None
+        when = (own_when or (pilot_clock.at(r.timeline, ev[0], ev[1], (st.get("evidence_ends") or [[ev[0]]])[0][0],
+                                            r.clock_start) if ev is not None else r.clock_start))
         if when is not None:
             st["judged_by"] = {"years": when.said(), "source": when.source}
-        life = pilot_lifetime.flag(st, items, entity, when) if entity is not None else []
+        # THE LIFETIME FLAG ON THE STATEMENT'S OWN DATE ONLY, as A + B removes (the
+        # 33335d85 rerun: on the clock's date, 83 flags, 64 of them the sentence's own
+        # facts); the clock's date stays said (`judged_by`) and flags nothing
+        life = pilot_lifetime.flag(st, items, entity, None) if entity is not None and own_when else []
         if life:
             flags["lifetime"] = life
         st["flags"] = flags
@@ -1945,6 +2049,7 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
                      "ids_in_values": r.ids_in_values, "dates_as_values": r.dates_as_values,
                      "literals": r.literals, "dropped_literals": r.dropped_literals,
                      "period_removed": r.period_removed, "type_removed": r.type_removed,
+                     "self_statements": r.self_statements, "item_when": r.item_when,
                      "passage_period": stated,
                      "leaked": r.leaked,
                      "calls": r.calls, "search_s": round(r.search_s, 3), "error": r.error}, r)
@@ -2367,7 +2472,9 @@ def report(out: Path) -> str:
                 v = verdict_at.get(id(s))
                 mark = (f" [dropped by A: {v['why'][0]}]" if v and v["verdict"] == "dropped" and v["why"] else "")
                 examples.append(f"- {b['lang']} {b['uid']}: {subj[0]} ({subj[1] or '—'}) — "
-                                f"{s.get('property_label')} ({s['property']}) — {obj[0]} ({obj[1] or '—'}){mark}")
+                                f"{s.get('property_label') or s.get('relation') or '—'}"
+                                + (f" ({s['property']})" if s.get("property") else " (a new relationship)")
+                                + f" — {obj[0]} ({obj[1] or '—'}){mark}")
             if len([e for e in examples if f" {b['uid']}:" in e]) >= 6:
                 break
     read, total = sum(r["chunks"] for r in rows), sum(r["chunks_total"] for r in rows)
@@ -2422,6 +2529,19 @@ def report(out: Path) -> str:
                   f"{lit['quoted']:,}, dropped {lit['dropped']:,}. Years given as items, made time values: "
                   f"{sum(ch.get('dates_as_values') or 0 for ch in chs):,}. Literals holding an item id: "
                   f"{sum(ch.get('ids_in_values') or 0 for ch in chs):,}."]
+        iw = {k: sum((ch.get("item_when") or {}).get(k, 0) for ch in chs)
+              for k in ("given", "kept", "not_in_passage", "no_year")}
+        by = {"a statement's date": 0, "the item's own year": 0, "ordering only": 0}
+        for ch in chs:
+            for it in ch.get("items") or []:
+                per = it.get("period") or {}
+                if per:
+                    by["ordering only" if not per.get("removes") else
+                       "the item's own year" if per.get("source") == "the item's year in the passage"
+                       else "a statement's date"] += 1
+        lines += ["", "Dates that remove (A + B): " + ", ".join(f"{k} {n:,}" for k, n in by.items())
+                  + f". Items' own years given {iw['given']:,}: kept {iw['kept']:,}, not in the passage "
+                    f"{iw['not_in_passage']:,}, stating no year {iw['no_year']:,}."]
         judged: dict[str, int] = {}
         for ch in chs:
             for it in ch.get("items") or []:

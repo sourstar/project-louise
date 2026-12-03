@@ -84,6 +84,13 @@ class UnitFetcher(Protocol):
     knowing what it lists and what it has to fetch, and `close()` after it;
     it may answer the held files the bulk shows the origin revised in place
     (the same path, new content), which the engine adds to the pass.
+    Optional: `held_is_current` (a class attribute, True) — a unit whose
+    completion mark is ON DISK is current unless `prepare` names it revised:
+    the engine ADOPTS it (recorded, verified, nothing asked of the origin)
+    where its ledger holds no done row — a collection re-created, a ledger
+    lost — instead of asking the origin for it again (the Met, 2026-12-03:
+    held objects re-fetched after a re-create). Not for a fetcher that judges
+    a held unit itself (Cellar: its listing's date, its asked-first ledger).
     Optional: `reports() -> list[str]` — what the fetcher counted since it was
     last asked (Cellar: units, where their trees came from, what the Data Dump
     gave), said as events by the engine's recording thread every

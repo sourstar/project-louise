@@ -41,7 +41,7 @@ def test_P1_env_unset_with_the_dump_stamped_holds_the_pass_back(tmp_path, monkey
 def _sparql(n, last, pages):
     asked = []
 
-    def sparql(client, base, query, *, what="", charge=None):
+    def sparql(client, base, query, *, what="", charge=None, **kw):
         asked.append(what)
         if "COUNT(*)" in query:
             return [{"n": {"value": str(n)}, **({"max": {"value": last}} if last else {})}]
@@ -95,7 +95,7 @@ def test_P4_a_stop_mid_listing_keeps_what_was_listed_and_the_next_pass_resumes(t
     base, corpus = _setup(tmp_path, monkeypatch)
     calls = []
 
-    def sparql(client, base_, query, *, what="", charge=None):
+    def sparql(client, base_, query, *, what="", charge=None, **kw):
         calls.append(what)
         if "1973" in what:
             raise cellar.TransferAborted("cellar: stopped between requests")
@@ -262,7 +262,7 @@ def test_Y2_a_cellar_episode_keeps_its_backoff_when_another_window_is_listed(tmp
                         at=max(created + 10, time.time() - 60))
     _defer(corpus, CELEX, 4, time.time() - 7200)
 
-    def sparql(client, base_, query, *, what="", charge=None):
+    def sparql(client, base_, query, *, what="", charge=None, **kw):
         return [{"n": {"value": "0"}}] if "COUNT(*)" in query else []
     monkeypatch.setattr(cellar, "sparql", sparql)
     cellar.TreeUnits()._prepare_bulk(base, corpus, ["it"], [_unit(), _unit(OTHER)], "eu", URL)
@@ -307,7 +307,7 @@ def test_an_aged_window_is_asked_again_inline_once_and_its_units_take_the_bulk(t
     monkeypatch.setattr(time, "time", lambda: t0 + 30 * 3600)
     asked = []
 
-    def sparql(client, base_, query, *, what="", charge=None):
+    def sparql(client, base_, query, *, what="", charge=None, **kw):
         asked.append(what)
         return [{"n": {"value": "2"}}]                            # the fingerprint holds
     monkeypatch.setattr(cellar, "sparql", sparql)

@@ -315,7 +315,7 @@ def test_the_pass_asks_a_work_s_tree_once_for_its_units(tmp_path, monkeypatch):
         served[it.uri] = (CONS[2] / it.name).read_bytes()
     asked = []
 
-    def get(client, url, headers, what, *, charge, ok=(200,)):
+    def get(client, url, headers, what, *, charge, ok=(200,), **kw):
         asked.append(url)
         return SimpleNamespace(content=served[url], headers={})
     monkeypatch.setattr(cellar, "_get", get)

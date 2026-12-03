@@ -191,3 +191,48 @@ def test_any_other_failure_of_prepare_still_leaves_the_pass_to_the_transport(tmp
     units = PreparingUnits(raises=RuntimeError("an index that did not open"))
     con, out = _pass(tmp_path, units)
     assert units.fetched == ["a/1/mark.xml"] and out["fetched"] == 1
+
+
+# ---- a held unit is adopted where its fetcher says held is current -------------------------
+# (München, 2026-12-03: the Met's ledger restarted with its re-create, and objects already on
+# disk were fetched again, ~700 every 10 minutes)
+
+class HeldCurrentUnits(PreparingUnits):
+    held_is_current = True
+
+    def __init__(self, revised=()):
+        super().__init__()
+        self.revised = list(revised)
+
+    def prepare(self, files, pending, collection, endpoint):
+        return self.revised
+
+
+def _held_pass(tmp_path, units):
+    files = [RemoteFile(rel_path="a/1/mark.xml", remote="unit:1"),
+             RemoteFile(rel_path="a/2/mark.xml", remote="unit:2"),
+             RemoteFile(rel_path="a/3/mark.xml", remote="unit:3")]
+    spec = _spec(FakeInventory(files), units)
+    _manager(workers=1)
+    collection = _collection(tmp_path, plugin="fake")
+    for n in (1, 2):                                       # held, the ledger empty: a re-create
+        p = collection.corpus_dir / f"a/{n}/mark.xml"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"<held/>")
+    con = db.connect(collection)
+    return con, engine.run_acquisition(con, collection, spec, "demo")
+
+
+def test_a_held_unit_is_adopted_not_asked_again_and_a_revised_one_is_fetched(tmp_path):
+    units = HeldCurrentUnits(revised=["a/2/mark.xml"])
+    con, out = _held_pass(tmp_path, units)
+    assert sorted(units.fetched) == ["a/2/mark.xml", "a/3/mark.xml"], \
+        "1 held: adopted; 2 held and revised: fetched; 3 not held: fetched"
+    done = [r[0] for r in con.execute("SELECT rel_path FROM fetch_files WHERE fetch_done=1 ORDER BY rel_path")]
+    assert done == ["a/1/mark.xml", "a/2/mark.xml", "a/3/mark.xml"], "the adopted one recorded too"
+
+
+def test_without_held_is_current_a_held_unit_is_the_fetchers_to_judge(tmp_path):
+    units = PreparingUnits()
+    con, out = _held_pass(tmp_path, units)
+    assert sorted(units.fetched) == ["a/1/mark.xml", "a/2/mark.xml", "a/3/mark.xml"], "as before (Cellar)"

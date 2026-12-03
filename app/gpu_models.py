@@ -15,7 +15,7 @@ the operator's own. What the card counts and no loaded model holds is
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from urllib.parse import urlsplit
 
 #: per LocalAI asked; the panel reloads every 5 s
@@ -31,6 +31,13 @@ class ModelRow:
     #: its backend's pid as LocalAI gives it (its own namespace's): the GPU
     #: probe's `ns_pid` places it on a card (`by_card`); None not given
     pid: int | None = None
+    #: bytes of it PAGED to the host's RAM (operator, 2026-12-03: "Models
+    #: loaded: show also the paged ones"): a parked model's `size_host`
+    #: (`/system`'s "state": "parked"), else what the GPU probe reads its
+    #: process holding in system memory (`by_card`)
+    paged: int = 0
+    #: LocalAI says it is PARKED: its weights in host memory, its process kept
+    parked: bool = False
 
     @property
     def louise(self) -> bool:
@@ -106,10 +113,14 @@ def rows_from(system: dict, uses: dict[str, list[str]], seen: set | None = None)
             continue
         seen.add(key)
         pid = proc.get("pid")
+        park = m.get("parked") if m.get("state") == "parked" and isinstance(m.get("parked"), dict) else None
+        host = park.get("size_host") if park else 0
         rows.append(ModelRow(model=str(m.get("id") or "?"), backend=str(m.get("backend") or ""),
                              vram=int(m.get("size_vram") or 0),
                              uses=tuple(uses.get(str(m.get("id")), ())),
-                             pid=pid if isinstance(pid, int) and not isinstance(pid, bool) else None))
+                             pid=pid if isinstance(pid, int) and not isinstance(pid, bool) else None,
+                             paged=host if isinstance(host, int) and not isinstance(host, bool) and host > 0 else 0,
+                             parked=park is not None))
     return rows
 
 
@@ -149,6 +160,8 @@ def by_card(models: dict, devices) -> dict:
       card runs on the processor."""
     rows = list(models.get("rows") or [])
     held: dict[int, tuple[int, str]] = {}
+    #: pid -> bytes its process (or a child) holds in SYSTEM RAM for a card: paged
+    host_of: dict[int, int] = {}
     # A MODEL'S PID MAY BE ITS WRAPPER'S (VeGa: run.sh, then python, then
     # the backend that holds the card; München, 2026-11-11): a process
     # holding memory counts for each of its ancestors too, its own pid first
@@ -156,6 +169,10 @@ def by_card(models: dict, devices) -> dict:
     for d in devices or ():
         for p in getattr(d, "processes", ()) or ():
             size = int(getattr(p, "vram", 0) or 0) + int(getattr(p, "host", 0) or 0)
+            host = int(getattr(p, "host", 0) or 0)
+            for who in ((p.ns_pid,) if getattr(p, "ns_pid", None) is not None else ()) + \
+                    tuple(getattr(p, "ns_ancestors", ()) or ()):
+                host_of[who] = host_of.get(who, 0) + host
             if getattr(p, "ns_pid", None) is not None:
                 if p.ns_pid not in held or size > held[p.ns_pid][0]:
                     held[p.ns_pid] = (size, d.pdev)
@@ -170,9 +187,11 @@ def by_card(models: dict, devices) -> dict:
     cpu: list[ModelRow] = []
     unplaced: list[ModelRow] = []
     for r in rows:
+        if r.pid is not None and host_of.get(r.pid, 0) > r.paged:
+            r = replace(r, paged=host_of[r.pid])
         card = held[r.pid][1] if r.pid is not None and r.pid in held else None
-        if card is None and r.vram == 0:
-            cpu.append(r)
+        if card is None and r.vram == 0 and not r.paged and not r.parked:
+            cpu.append(r)            # no memory on any card, none paged from one: the processor's
             continue
         card = card or only
         if card is not None:

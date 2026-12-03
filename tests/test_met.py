@@ -314,6 +314,22 @@ def test_prepare_answers_the_held_objects_whose_csv_row_changed(tmp_path):
     assert units.fetch(ep, csv_file, tmp_path / "MetObjects.csv") == 0
 
 
+def test_prepare_names_a_revised_object_the_ledger_lost(tmp_path):
+    """A re-create empties the ledger: every held object is pending AND held.
+    The engine adopts a held unit it is not told is revised (`held_is_current`),
+    so an edited one must be named even though it is pending (2026-12-03)."""
+    ep = ACQUIRE_REGISTRY["met"].endpoints[0]
+    a, b = _held(tmp_path, 436535), _held(tmp_path, 45734)
+    (tmp_path / "MetObjects.csv").write_text(
+        _HEADER + "1,436535,Wheat Field,8/14/2024 4:52:51 AM\n2,45734,Quail,8/14/2024 4:52:51 AM\n",
+        encoding="utf-8")
+    csv_file = RemoteFile(rel_path="MetObjects.csv")
+    units = acquire_met.MetUnits(transport=_csv_transport(
+        "1,436535,Wheat Field,11/20/2025 9:51:44 AM\n2,45734,Quail,8/14/2024 4:52:51 AM\n"))
+    revised = units.prepare([csv_file, a, b], [csv_file, a, b], _Collection(tmp_path), ep)
+    assert revised == [a.rel_path], "the edited one, though pending; the unchanged one is adopted"
+
+
 def test_prepare_on_the_first_pass_answers_nothing(tmp_path):
     ep = ACQUIRE_REGISTRY["met"].endpoints[0]
     csv_file = RemoteFile(rel_path="MetObjects.csv")

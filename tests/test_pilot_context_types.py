@@ -295,7 +295,9 @@ def test_bug_4_relative_years_centuries_and_the_same_year():
     assert pilot_clock.walk("sette anni prima", None) == [], "no clock yet: a relative phrase moves nothing"
 
 
-def test_bug_4_a_chunk_with_no_year_after_a_1661_chunk_takes_the_clock():
+def test_bug_4_a_chunk_with_no_year_after_a_1661_chunk_is_ordered_by_the_clock_never_cut():
+    """A + B (the operator, 2026-12-02): the clock's date orders the candidates
+    and removes none."""
     from tools.measure import periods, pilot_clock
     ents = {"QF": {"claims": {"P571": [_t(481)]}}, "QK": {"claims": {"P571": [_t(987)], "P576": [_t(1791)]}},
             "QR": {"claims": {"P571": [_t(1958)]}}}
@@ -315,8 +317,9 @@ def test_bug_4_a_chunk_with_no_year_after_a_1661_chunk_takes_the_clock():
                         book=periods.Period(1500, 1999, "the book's catalogue"), narrative=narrative)
     it = r.items[0]
     assert it["period"]["source"] == "the narrative clock from chunk 0" and it["period"]["years"] == "1661"
-    assert it["period"]["removed"] == [{"qid": "QR", "dates": "1958–"}] and r.period_removed == 1
-    assert shown[-1].index('"QK"') < shown[-1].index('"QF"'), "the Kingdom (987) before France (481)"
+    assert it["period"]["removes"] is False and "removed" not in it["period"] and r.period_removed == 0
+    assert shown[-1].index('"QK"') < shown[-1].index('"QF"') < shown[-1].index('"QR"'), \
+        "the Kingdom (987) before France (481); the Republic (1958), outside 1661, offered last"
     assert it["qid"] == "QK" and r.passage_period is None
 
 
@@ -424,10 +427,14 @@ def _named(qid, words=1):
     return {"qid": qid, "via": "name", "name_words": words}
 
 
+def _human():
+    return [{"mainsnak": {"datavalue": {"value": {"id": "Q5"}}}, "rank": "normal"}]
+
+
 def _lookup_ents():
-    return {"Q2": {"claims": {"P569": [_t(1495)], "P570": [_t(1535)]}},
-            "Q1": {"claims": {"P569": [_t(1401)], "P570": [_t(1466)]}},
-            "Q3": {"claims": {"P569": [_t(1500)], "P570": [_t(1560)]}},
+    return {"Q2": {"claims": {"P31": _human(), "P569": [_t(1495)], "P570": [_t(1535)]}},
+            "Q1": {"claims": {"P31": _human(), "P569": [_t(1401)], "P570": [_t(1466)]}},
+            "Q3": {"claims": {"P31": _human(), "P569": [_t(1500)], "P570": [_t(1560)]}},
             "Qcity": {"claims": {"P571": [_t(-50)]}}, "Qprov": {"claims": {"P571": [_t(1859)]}}}
 
 
@@ -469,7 +476,8 @@ def test_one_chunk_links_by_the_rule_and_records_what_the_model_said():
     from tools.measure import periods
     ents = _lookup_ents()
     text = "Nel 1525 Sforza tornò."
-    answers = iter([pilot.Call(json.dumps({"items": [{"id": "e1", "label": "Sforza", "type": "person"}],
+    answers = iter([pilot.Call(json.dumps({"items": [{"id": "e1", "label": "Sforza", "type": "person",
+                                                      "when": "Nel 1525"}],
                                            "statements": []}), 1.0, 1, 1),
                     pilot.Call('{"e1": "none"}', 1.0, 1, 1)])
     r = pilot.one_chunk(text, ask=lambda m: next(answers), search=lambda q, d=None: [_named("Q1"), _named("Q2")],
@@ -485,3 +493,186 @@ def test_one_chunk_links_by_the_rule_and_records_what_the_model_said():
 def pilot_lookup_summary(books):
     from tools.measure import pilot_lookup
     return pilot_lookup.summary(books)
+
+
+def test_a_statement_whose_object_is_its_own_subject_is_dropped_and_counted():
+    """München, the 9ce2bb44 rerun: "Prospero Colonna — None — Prospero Colonna"."""
+    text = "Prospero Colonna difese Milano."
+    answers = iter([pilot.Call(json.dumps({
+        "items": [{"id": "e1", "label": "Prospero Colonna", "type": "person"},
+                  {"id": "e2", "label": "Milano", "type": "place"}],
+        "statements": [{"subject": "e1", "property": "P1", "property_label": "is", "object": "e1"},
+                       {"subject": "e1", "property": "P2", "property_label": "defended", "object": "e2"}]}),
+        1.0, 1, 1)])
+    r = pilot.one_chunk(text, ask=lambda m: next(answers), search=lambda q, d=None: [],
+                        prop_ok=lambda p, label: (p, "id and label"))
+    assert [st["property"] for st in r.statements] == ["P2"] and r.self_statements == 1
+
+
+def test_a_candidate_whose_record_names_no_kind_is_not_of_another_kind():
+    """München, the 9ce2bb44 rerun: "Gastone di Foix" → Q299276, its record
+    naming no P31, was removed as of another kind; nothing says its kind."""
+    from tools.measure import wikidata_constraints as wc
+    ents = {"Qnone": {"claims": {}}, "Qcity": {"claims": {wc.INSTANCE_OF: [
+        {"mainsnak": {"datavalue": {"value": {"id": "Q515"}}}, "rank": "normal"}]}}}
+    walk_says_no = lambda q, classes, rel: False  # noqa: E731
+    got, said = pilot_types.by_type([{"qid": "Qnone"}, {"qid": "Qcity"}], "person", walk_says_no, ents.get)
+    assert [c["qid"] for c in got] == ["Qnone"] and said["removed"] == ["Qcity"] and said["unknown"] == 1
+
+
+# ---- the sentence cut (the operator, 2026-12-02: "Sentence cut must be fixed first") ----
+
+def test_a_line_break_ends_no_sentence():
+    """Chunk 13: «Il Bascapè, nella / vita di San Carlo» was cut in two."""
+    text = ("Il Sepulveda asserisce che più di cinquantamila uomini vi perirono[49]. Il Bascapè, nella\n\n"
+            "vita di San Carlo, dice:[50] _Ut amplius quinquaginta millia hominum in urbe interirent_[51].")
+    at = text.index("Bascapè")
+    lo, hi = pilot._sentence(text, at)
+    assert text[lo:hi] == ("Il Bascapè, nella\n\nvita di San Carlo, dice:[50] _Ut amplius quinquaginta millia "
+                           "hominum in urbe interirent_[51].")
+    assert pilot._sentence(text, text.index("San Carlo")) == [lo, hi]
+
+
+def test_a_sentence_ends_at_a_stop_a_question_or_an_exclamation_before_a_capital():
+    text = "Lodovico tornò. Poi entrò in Milano? Sì! Ma; e poi tacque. Fine"
+    said = [text[a:b] for a, b in pilot.sentence_bounds(text)]
+    assert said == ["Lodovico tornò.", "Poi entrò in Milano?", "Sì!", "Ma; e poi tacque.", "Fine"]
+    assert pilot._sentence(text, text.index(" Poi")) == list(pilot.sentence_bounds(text)[1]), \
+        "the space between two: the next one's"
+
+
+def test_an_abbreviation_ends_no_sentence():
+    text = "Lo dice l'art. 5 della legge. Il duca partì."
+    assert [text[a:b] for a, b in pilot.sentence_bounds(text)] == ["Lo dice l'art. 5 della legge.", "Il duca partì."]
+
+
+def test_a_hedge_scope_runs_across_a_wrapped_line():
+    from tools.measure import pilot_context as ctx
+    s = "il duca non\nprese Milano"
+    assert ctx.hedged(s, _span(s, "Milano"), "it") == ["negation: non"]
+
+
+# ---- the clock's two defects of the 9ce2bb44 rerun ---------------------------------
+
+def test_a_name_before_any_date_never_takes_a_later_one():
+    """Chunk 0: the title page's «PIETRO VERRI» was judged by a 1044 further down."""
+    from tools.measure import pilot_clock
+    text = "PIETRO VERRI\n\nSTORIA DI MILANO. Nel 1044 i cittadini si sollevarono."
+    pts = pilot_clock.walk(text, None)
+    lo, hi = pilot._sentence(text, 0)
+    assert pilot_clock.at(pts, lo, hi, 0, None) is None, "the book's catalogue, not 1044"
+
+
+def test_the_same_year_phrase_giving_its_year_moves_nothing():
+    """Chunk 13: «sette anni prima; indi, in questo stesso anno 1523» read 1516, then 1523."""
+    from tools.measure import periods, pilot_clock
+    pts = pilot_clock.walk("sette anni prima; indi, in questo stesso anno 1523, col carattere di luogotenente",
+                           periods.Period(1523, 1523, "the narrative clock from chunk 12"))
+    assert [(p.lo, p.how.split(":")[0]) for p in pts] == [(1516, "relative"), (1523, "absolute")]
+
+
+# ---- A + B: only a date the text ties to the item removes (the operator, 2026-12-02) ----
+
+def _ab_chunk(text, item, cands, ents):
+    from tools.measure import periods
+    answers = iter([pilot.Call(json.dumps({"items": [item], "statements": []}), 1.0, 1, 1),
+                    pilot.Call('{"e1": "none"}', 1.0, 1, 1)])
+    shown = []
+
+    def ask(m):
+        shown.append(m[-1]["content"])
+        return next(answers)
+    r = pilot.one_chunk(text, ask=ask, search=lambda q, d=None: [{"qid": q_} for q_ in cands],
+                        prop_ok=lambda p, label: (p, "id and label"), entity=ents.get,
+                        book=periods.Period(1500, 1899, "the book's catalogue"))
+    return r, shown
+
+
+def test_a_year_near_a_name_orders_its_candidates_and_removes_none():
+    """Chunk 106: «… un teatro in corte, che durò fino al 1708 …» removed Charles V,
+    named in «Francesco Legnano, milanese, fu stipendiato da Carlo V e da Filippo II»."""
+    ents = _lookup_ents()
+    text = ("Il contestabile fece fabbricare un teatro in corte, che durò fino al 1708, nel quale anno rimase "
+            "distrutto da un incendio. Francesco Legnano, milanese, fu stipendiato da Carlo V e da Filippo II.")
+    r, shown = _ab_chunk(text, {"id": "e1", "label": "Carlo V", "type": "person"}, ["Q2"], ents)
+    per = r.items[0]["period"]
+    assert per["years"] == "1708" and per["removes"] is False and r.period_removed == 0
+    assert '"Q2"' in shown[-1], "Charles V (here 1495–1535) still offered"
+
+
+def test_the_items_own_year_removes():
+    """«nel 1524 il duca Francesco II entrò»: the passage places Francesco in 1524."""
+    ents = _lookup_ents()
+    text = "Nel 1524 il duca Francesco Sforza entrò in Milano."
+    r, shown = _ab_chunk(text, {"id": "e1", "label": "Francesco Sforza", "type": "person", "when": "Nel 1524"},
+                         ["Q1", "Q2"], ents)
+    per = r.items[0]["period"]
+    assert per["source"] == "the item's year in the passage" and per["removes"] is True
+    assert per["removed"] == [{"qid": "Q1", "dates": "1401–1466"}] and '"Q1"' not in shown[-1]
+    assert r.item_when == {"given": 1, "kept": 1, "not_in_passage": 0, "no_year": 0}
+
+
+def test_an_items_year_not_in_the_passage_or_only_relative_removes_nothing():
+    """Chunk 133: «Due anni dopo morì … Francesco de Oronco»: a relative phrase states no year."""
+    ents = _lookup_ents()
+    text = "Due anni dopo morì il governatore Ponze di Leon, e morì pure Francesco Sforza."
+    r, _ = _ab_chunk(text, {"id": "e1", "label": "Francesco Sforza", "type": "person", "when": "Due anni dopo"},
+                     ["Q1", "Q2"], ents)
+    assert r.items[0]["period"]["removes"] is False and r.item_when["no_year"] == 1
+    r, _ = _ab_chunk(text, {"id": "e1", "label": "Francesco Sforza", "type": "person", "when": "nel 1668"},
+                     ["Q1", "Q2"], ents)
+    assert r.items[0]["period"]["removes"] is False and r.item_when["not_in_passage"] == 1, \
+        "words the passage does not hold are never a date"
+
+
+# ---- the 33335d85 rerun's follow-ups ------------------------------------------------
+
+def test_a_statement_date_the_passage_does_not_state_neither_removes_nor_qualifies():
+    """Chunk 133: «Due anni dopo morì … Francesco de Oronco» — the model wrote
+    "1670" (1668 + two), a year the passage never states; Orozco was removed by it."""
+    from tools.measure import periods
+    ents = _lookup_ents()
+    text = "Due anni dopo morì il governatore Ponze di Leon, e morì pure Francesco Sforza."
+    answers = iter([pilot.Call(json.dumps({
+        "items": [{"id": "e1", "label": "Francesco Sforza", "type": "person"},
+                  {"id": "e2", "label": "Ponze di Leon", "type": "person"}],
+        "statements": [{"subject": "e1", "property": "P570", "property_label": "date of death", "value": "morì",
+                        "when": {"point": "1670"}}]}), 1.0, 1, 1),
+        pilot.Call('{"e1": "none", "e2": "none"}', 1.0, 1, 1)])
+    r = pilot.one_chunk(text, ask=lambda m: next(answers),
+                        search=lambda q, d=None: [{"qid": "Q1"}, {"qid": "Q2"}] if q == "Francesco Sforza" else [],
+                        prop_ok=lambda p, label: (p, "id and label"), entity=ents.get,
+                        narrative=periods.Period(1668, 1668, "the narrative clock from chunk 132"))
+    it = next(i for i in r.items if i["id"] == "e1")
+    assert it["period"]["removes"] is False and r.period_removed == 0, "no removal by a computed year"
+    st = r.statements[0]
+    assert "qualifiers" not in st and st["qualifiers_dropped"] == ["P585: '1670' is not in the passage"]
+
+
+def test_the_lifetime_flag_reads_the_statements_own_date_never_the_clock():
+    """The 33335d85 rerun: 83 lifetime flags on the clock's dates, 64 of them the
+    sentence's own facts read again "yes"."""
+    from tools.measure import periods
+    ents = _lookup_ents()
+    text = "Sforza difese il castello."
+    answers = iter([pilot.Call(json.dumps({
+        "items": [{"id": "e1", "label": "Sforza", "type": "person"}, {"id": "e2", "label": "castello", "type": "place"}],
+        "statements": [{"subject": "e1", "property": "P1", "property_label": "defended", "object": "e2"}]}), 1.0, 1, 1),
+        pilot.Call('{"e1": "Q1", "e2": "none"}', 1.0, 1, 1)])
+    r = pilot.one_chunk(text, ask=lambda m: next(answers),
+                        search=lambda q, d=None: [{"qid": "Q1"}] if q == "Sforza" else [],
+                        prop_ok=lambda p, label: (p, "id and label"), entity=ents.get,
+                        narrative=periods.Period(1600, 1600, "the narrative clock from chunk 9"))
+    st = r.statements[0]
+    assert st["judged_by"]["source"] == "the narrative clock from chunk 9", "the clock's date said"
+    assert "lifetime" not in st["flags"], "Q1 (1401–1466) is outside 1600, but the clock's date flags nothing"
+
+
+def test_a_family_is_of_the_organizations_and_the_persons_kinds():
+    """The 33335d85 rerun: «Vistarini», a family, removed as of another kind."""
+    assert "Q8436" in pilot_types.ROOTS["organization"] and "Q8436" in pilot_types.ROOTS["person"]
+
+
+def test_the_lookup_section_says_when_no_rule_decided():
+    from tools.measure import pilot_lookup
+    assert "No item was decided by either rule" in "\n".join(pilot_lookup.summary([{"chunks": [{"items": []}]}]))
