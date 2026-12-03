@@ -986,6 +986,48 @@ def _write_report(dump: Path, d: Path, con: sqlite3.Connection, fmap: families.F
         for code, f in enumerate(fmap.families, 1)) + f"; report {report_path(d, fmap.sha256).name}")
 
 
+#: WHAT ONE PACK CHILD HOLDS while it computes (2026-12-03, the third worker
+#: hold, 10:41Z: eleven louise-wd-pack children held 4.04 GiB — 0.37 each —
+#: rounded up). Each slice or chunk file a child is handed reserves this from
+#: the worker's parse budget (`parallel.reserve`) until it is answered: the
+#: pass ran in the worker's cgroup beside the parse pool and asked nothing of
+#: its admission, which had granted eleven parts at the resume.
+CHILD_BYTES = int(0.4 * 2 ** 30)
+#: one wait for room, while nothing of the pass computes: a stop is seen
+#: within it
+ROOM_WAIT_S = 5.0
+#: the longest a pass waits for room with nothing of it computing: then it
+#: ends as a stop does, resumable at its chunk (a pipeline thread never waits
+#: without a bound)
+ROOM_WAIT_MAX_S = 600.0
+
+
+def _room(computing: bool, stop: Callable[[], bool] | None, say: Callable[[str], None],
+          what: str) -> Callable[[], None] | None:
+    """One child's memory (`CHILD_BYTES`) from the worker's parse budget.
+    With something of the pass computing: asked once (None: the caller waits
+    for what computes, whose answers give room back). With nothing computing:
+    waited for at this boundary in bounded slices, said once, until `stop`
+    asks or ROOM_WAIT_MAX_S has passed (None: the pass ends as a stop does,
+    resumable). With no limit to read, granted at once."""
+    give = parallel.reserve(CHILD_BYTES)
+    if give is not None or computing:
+        return give
+    say(f"[wikidata] pack: {what}: waiting for room in the worker's memory for one more child "
+        f"({CHILD_BYTES / 2 ** 30:.1f} GiB; {parallel.reserved() / 2 ** 30:.1f} GiB reserved by the parse "
+        f"pool and this pass)")
+    until = time.monotonic() + ROOM_WAIT_MAX_S
+    while not (stop is not None and stop()):
+        if time.monotonic() >= until:
+            say(f"[wikidata] pack: {what}: no room for a child in {ROOM_WAIT_MAX_S:.0f} s: the pass stops "
+                f"here, resumable at its chunk")
+            return None
+        give = parallel.reserve(CHILD_BYTES, wait_s=ROOM_WAIT_S)
+        if give is not None:
+            return give
+    return None
+
+
 def _lines_pass(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Connection, *, what: str,
                 job: Callable[[str], Any], insert: str | Callable[[sqlite3.Connection, int, Any], None],
                 say: Callable[[str], None], stop: Callable[[], bool] | None, workers: int,
@@ -1042,16 +1084,30 @@ def _lines_pass(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Connecti
         pending: deque = deque()
         lim = watch.limit()
 
-        def fill() -> None:
+        def fill() -> bool:
             # computing (not merely answered and waiting for its turn to
-            # commit) below the profile's cores; the parent holds at most
-            # n + 2 results either way
+            # commit) below the profile's cores, and each one with its
+            # child's memory reserved (`_room`); the parent holds at most
+            # n + 2 results either way. False: stopped while waiting for room
             nonlocal nxt
             while nxt < len(files) and len(pending) < n + 2 and lim.cores != 0 \
                     and sum(1 for _k, f in pending if not f.done()) < cpu_limit.cap(n + 2, lim):
-                pending.append((nxt, ex.submit(job, files[nxt])))
+                # pending — computing, or answered and waiting for its commit —
+                # gives room back on its own: ask once; with nothing pending, wait
+                give = _room(bool(pending), stop, say, f"{dump.name}: {what}")
+                if give is None:
+                    return bool(pending)
+                try:
+                    fut = ex.submit(job, files[nxt])
+                except BaseException:
+                    give()
+                    raise
+                fut.add_done_callback(lambda _f, g=give: g())
+                pending.append((nxt, fut))
                 nxt += 1
-        fill()
+            return True
+        if not fill():
+            return False
         while True:
             if not pending:
                 if nxt >= len(files):
@@ -1060,13 +1116,15 @@ def _lines_pass(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Connecti
                 if not cpu_limit.wait_while_paused(stop, watch):
                     return False
                 lim = watch.limit()
-                fill()
+                if not fill():
+                    return False
                 continue
             k, fut = pending.popleft()
             if not commit(k, fut.result(timeout=CHUNK_TIMEOUT_S)):
                 return False
             lim = watch.limit()                  # a chunk's commit: the unit boundary
-            fill()
+            if not fill():
+                return False
     except (BrokenProcessPool, TimeoutError) as e:
         _parallel_failed = True
         hung = isinstance(e, TimeoutError)
@@ -1413,10 +1471,38 @@ def _build_parallel(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Conn
                 continue
             running = computing()
             if len(running) < cpu_limit.cap(workers, lim):
-                return True
+                # and the child's memory (`_room`): with slices computing,
+                # one of them answering gives room back
+                give = _room(bool(running), stop, say, dump.name)
+                if give is not None:
+                    room.append(give)
+                    return True
+                if not running:
+                    # stopped, or no room in ROOM_WAIT_MAX_S, with nothing
+                    # computing: every complete chunk is written and
+                    # committed first, as at a pause; resumable at its chunk
+                    while closed:
+                        if not write_head():
+                            return False
+                    if writing:
+                        commit_written()
+                    return False
             done_, _ = wait_futures(running, timeout=CHUNK_TIMEOUT_S, return_when=FIRST_COMPLETED)
             if not done_:
                 raise TimeoutError(f"no slice answered for {CHUNK_TIMEOUT_S:.0f} s")
+
+    #: the room `admit` took, handed to the slice submitted next
+    room: list[Callable[[], None]] = []
+
+    def submit(lines: list[bytes], line_start: int) -> Future:
+        give = room.pop()
+        try:
+            fut = ex.submit(_rows_job, lines, line_start, languages)
+        except BaseException:
+            give()
+            raise
+        fut.add_done_callback(lambda _f: give())
+        return fut
 
     def write_meta() -> None:
         _write_meta(d, meta)
@@ -1482,7 +1568,7 @@ def _build_parallel(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Conn
                     continue
                 if not admit():
                     return meta
-                current.append(ex.submit(_rows_job, lines, line_start, languages))
+                current.append(submit(lines, line_start))
                 line_start += len(lines)
                 lines = []
                 if in_chunk >= chunk:
@@ -1511,7 +1597,7 @@ def _build_parallel(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Conn
         if lines:
             if not admit():
                 return meta
-            current.append(ex.submit(_rows_job, lines, line_start, languages))
+            current.append(submit(lines, line_start))
         if current:
             closed.append((chunk_no, current))
             current = []

@@ -706,3 +706,139 @@ def test_parse_adds_a_history_section_after_the_language_s_text(tmp_path):
     assert "Les autres déclarations incluent:\n" in doc.sections[3][1], "French: its own connective"
     assert [h for h, _ in src.parse(src.fetch(refs["2711"])).sections] == ["en", "fr"], \
         "nothing dropped by the rank filter: no history section"
+
+
+# -- THE PACK PASS'S CHILDREN ASK THE WORKER'S MEMORY (2026-12-03, the third worker hold,
+# 10:41Z: eleven louise-wd-pack children, 4.04 GiB, beside eleven parse parts the admission
+# had granted at the resume; the pass asked nothing of it) -------------------------------------
+
+class _Room:
+    """`parallel.reserve` as the pack pass sees it: what it asks, what is
+    out, who asked (`_room`'s caller). `refusals`: the first asks refused;
+    `grants`: refused once that many were granted; `real`: the admission's
+    own call behind the count."""
+
+    def __init__(self, *, refusals: int = 0, grants: int | None = None, real=None):
+        import threading as _t
+        self.lock = _t.Lock()
+        self.refusals, self.grants, self.real = refusals, grants, real
+        self.asked: list[int] = []
+        self.callers: set[str] = set()
+        self.out = self.granted = 0
+
+    def __call__(self, need, *, wait_s=0.0):
+        import sys
+        import time as _time
+        self.callers.add(sys._getframe(2).f_code.co_name)
+        with self.lock:
+            self.asked.append(need)
+            refuse = len(self.asked) <= self.refusals or (self.grants is not None and self.granted >= self.grants)
+        real = None
+        if not refuse and self.real is not None:
+            real = self.real(need, wait_s=wait_s)
+            refuse = real is None
+        if refuse:
+            _time.sleep(min(wait_s, 0.01))
+            return None
+        with self.lock:
+            self.out += 1
+            self.granted += 1
+        given = []
+
+        def give(_f=None):
+            with self.lock:
+                if not given:
+                    given.append(True)
+                    self.out -= 1
+            if real is not None:
+                real()
+        return give
+
+
+class _Sending(_CountingPool):
+    sent = 0
+
+    def submit(self, fn, *args):
+        type(self).sent += 1
+        return super().submit(fn, *args)
+
+
+def test_every_pack_child_reserves_its_memory_from_the_parse_budget_and_gives_it_back(tmp_path, monkeypatch):
+    """The entity pass and the passes over the chunk files: each slice or
+    file handed to a child holds CHILD_BYTES of the worker's admission until
+    it is answered; the pack is the serial one."""
+    from app import scheduled_checks
+    serial = a_dump(tmp_path / "serial")
+    pooled = a_dump(tmp_path / "pooled")
+    pack.build(serial, languages=("en", "fr"), chunk=2, workers=1)
+    monkeypatch.setattr(pack, "SUB", 1)
+    monkeypatch.setattr(pack, "ProcessPoolExecutor", _Sending)
+    monkeypatch.setattr(pack, "_child_nice", lambda: None)
+    _profile(monkeypatch, None)
+    _Sending.sent = 0
+    monkeypatch.setattr(scheduled_checks, "cgroup_memory", lambda cgroup=None: (24 * 2 ** 30, 6 * 2 ** 30))
+    monkeypatch.setattr(parallel, "pool_memory", lambda: None)
+    room = _Room(real=parallel.reserve)
+    monkeypatch.setattr(parallel, "reserve", room)
+    assert pack.build(pooled, languages=("en", "fr"), chunk=2, workers=4)["complete"]
+    assert room.granted == _Sending.sent > 0, "every child's job reserved, and nothing else"
+    assert set(room.asked) == {pack.CHILD_BYTES}
+    assert {"admit", "fill"} <= room.callers, "the entity pass and the passes over its files"
+    assert room.out == 0 and parallel.reserved() == 0, "every reservation given back"
+    assert _pack_bytes(pooled) == _pack_bytes(serial)
+
+
+def test_a_pack_pass_with_no_room_for_a_child_waits_says_so_and_stops_resumable(tmp_path, monkeypatch):
+    """Four children fit, then the worker is full: the pass waits for room
+    with nothing of it computing — said once, bounded — and ends as a stop
+    does, every complete chunk committed first; the next pass completes it
+    to the serial bytes."""
+    serial = a_dump(tmp_path / "serial")
+    held = a_dump(tmp_path / "held")
+    pack.build(serial, languages=("en",), chunk=2, workers=1)
+    monkeypatch.setattr(pack, "SUB", 1)
+    monkeypatch.setattr(pack, "ROOM_WAIT_S", 0.01)
+    monkeypatch.setattr(pack, "ROOM_WAIT_MAX_S", 0.2)
+    room = _Room(grants=4)
+    monkeypatch.setattr(parallel, "reserve", room)
+    said: list[str] = []
+    meta = pack.build(held, languages=("en",), chunk=2, workers=2, log=said.append)
+    assert not meta["complete"] and meta["chunks"] == 2 and meta["entities"] == 4, meta
+    assert sum("waiting for room in the worker's memory for one more child" in m for m in said) == 1, said
+    assert any("no room for a child in 0 s: the pass stops here, resumable" in m for m in said), said
+    assert room.out == 0
+    assert not list(pack.pack_dir(held).glob("*.tmp")), "no uncommitted file left"
+    monkeypatch.setattr(parallel, "reserve", _Room())
+    assert pack.build(held, languages=("en",), chunk=2, workers=2)["complete"]
+    assert _pack_bytes(held) == _pack_bytes(serial)
+
+
+def test_room_for_a_child_is_asked_once_while_the_pass_computes(monkeypatch):
+    """Something of the pass computing: refused at once, nothing said — its
+    answer gives room back and the caller waits for that."""
+    room = _Room(grants=0)
+    monkeypatch.setattr(parallel, "reserve", room)
+    said: list[str] = []
+    assert pack._room(True, None, said.append, "d") is None
+    assert said == [] and len(room.asked) == 1
+
+
+def test_room_given_back_during_the_wait_lets_the_pass_go_on(monkeypatch):
+    monkeypatch.setattr(pack, "ROOM_WAIT_S", 0.01)
+    room = _Room(refusals=3)
+    monkeypatch.setattr(parallel, "reserve", room)
+    said: list[str] = []
+    give = pack._room(False, lambda: False, said.append, "d")
+    assert give is not None and room.out == 1 and len(room.asked) == 4
+    assert len(said) == 1 and "d: waiting for room" in said[0]
+    give()
+    assert room.out == 0
+
+
+def test_a_stop_ends_the_wait_for_room(monkeypatch):
+    monkeypatch.setattr(pack, "ROOM_WAIT_S", 0.01)
+    monkeypatch.setattr(parallel, "reserve", _Room(grants=0))
+    stops = iter([False, False, True])
+    said: list[str] = []
+    assert pack._room(False, lambda: next(stops), said.append, "d") is None
+    assert len(said) == 1, "a stop is not a timeout: nothing more said"

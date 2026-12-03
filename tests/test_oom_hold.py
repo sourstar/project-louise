@@ -364,3 +364,39 @@ def test_a_kill_nobody_could_read_says_so_on_every_row():
     e = parallel.MemoryKilled(4, 5, "fts of eurlex5")
     assert e.victim is None and "the process killed" not in str(e)
     assert e.role_of("any") == "which document the killed process held is not known"
+
+
+def test_each_sample_says_what_the_kernel_counts_and_what_the_pool_reserved(tmp_path, monkeypatch):
+    """The third hold (2026-12-03): the memory watcher, reading `anon`, said
+    nothing in the 15 minutes before the kill. Each 5 s sample now keeps the
+    cgroup's memory.current and memory.stat (dirty and writeback pages, the
+    kernel's own) and the parse pool's reservations and parts in flight, so
+    the next hold says which filled the cap."""
+    from app import parallel
+    cg = _cgroup(tmp_path)
+    (cg / "memory.current").write_text(f"{24 * 2 ** 30}\n")
+    (cg / "memory.stat").write_text("anon 21000\nfile 3000\nfile_dirty 700\nfile_writeback 50\n"
+                                    "kernel 400\nshmem 0\npgfault 99\n")
+    got = oom_hold.memory_stat(str(cg))
+    assert got == {"current": 24 * 2 ** 30, "anon": 21000, "file": 3000, "file_dirty": 700,
+                   "file_writeback": 50, "kernel": 400, "shmem": 0}, "only the counted lines"
+    assert oom_hold.memory_stat(str(tmp_path / "none")) == {}
+    monkeypatch.setattr(oom_hold, "CGROUP_DIR", str(cg))
+    monkeypatch.setattr(oom_hold, "processes", lambda cgroup=None: [])
+    monkeypatch.setattr(parallel, "reserved", lambda: 5 * 2 ** 30)
+    monkeypatch.setattr(parallel, "in_flight", lambda: [
+        {"collection": "pubmed", "kind": "prepare"}, {"collection": "eurlex5", "kind": "fts"},
+        {"collection": "eurlex5", "kind": "fts"}])
+    oom_hold._sample.clear()
+    stop = threading.Event()
+    t = threading.Thread(target=oom_hold.watch, args=(stop, lambda b, a: None), kwargs={"every_s": 0.01})
+    t.start()
+    end = time.monotonic() + 5
+    while not oom_hold.last_sample() and time.monotonic() < end:
+        time.sleep(0.01)
+    stop.set()
+    t.join(5)
+    sample = oom_hold.last_sample()
+    assert sample["memory"]["file_dirty"] == 700 and sample["memory"]["current"] == 24 * 2 ** 30
+    assert sample["pool"] == {"reserved": 5 * 2 ** 30, "in_flight": 3,
+                              "in_flight_by": {"pubmed:prepare": 1, "eurlex5:fts": 2}}
