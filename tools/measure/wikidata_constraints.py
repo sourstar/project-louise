@@ -36,6 +36,13 @@ constraint passed now says so in `Verdict.via`: the class path the walk took
 or the exception it is. A walk cut short or through a class not held was, and
 stays, "unchecked" — it never reads "ok".
 
+  * PROPERTY SCOPE (Q53869507, its scopes in P5314): a property whose own
+    record allows it only as a qualifier or a reference ("start time", "end
+    time", …) is no main statement (München's hand judgment of the ab2e08de
+    rerun, 2026-12-03: «Beltrame Cristiani assumed office» → P580 kept as a
+    statement). Checked on what the pilot keeps — main statements — and in the
+    pick's filter (`type_fit`).
+
 THE STANDARD, written down: Wikibase's own WikibaseQualityConstraints
 extension (the `wbcheckconstraints` API) runs these and the rest of the
 constraint types against live Wikidata — an outside source, which a
@@ -50,14 +57,17 @@ from collections import OrderedDict, deque
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
-#: this check's version, in the pilot's constraints file
-RULE_VERSION = 1
+#: this check's version, in the pilot's constraints file (2: property scope)
+RULE_VERSION = 2
 
 CONSTRAINT, CLASS, RELATION, EXCEPTIONS = "P2302", "P2308", "P2309", "P2303"
 INSTANCE_OF, SUBCLASS_OF = "P31", "P279"
 #: a property's "inverse property" (P1696), on the property's own record
 INVERSE = "P1696"
 VALUE_TYPE, SUBJECT_TYPE = "Q21510865", "Q21503250"
+#: the property scope constraint, its qualifier, and its scopes
+SCOPE, SCOPE_OF = "Q53869507", "P5314"
+AS_MAIN, AS_QUALIFIER, AS_REFERENCE = "Q54828448", "Q54828449", "Q54828450"
 REL_INSTANCE, REL_SUBCLASS, REL_EITHER = "Q21503252", "Q21514624", "Q30208840"
 #: the classes one type check walks at most
 MAX_CLASSES = 3000
@@ -199,6 +209,14 @@ class Checker:
             out.append(TypeConstraint(kind, classes, rel, frozenset(_qualifier_items(st, EXCEPTIONS))))
         return out
 
+    def scope_of(self, prop: dict) -> frozenset[str] | None:
+        """The scopes the property's own constraint allows (AS_MAIN, AS_QUALIFIER,
+        AS_REFERENCE), or None: it states none."""
+        for st in _best((prop.get("claims") or {}).get(CONSTRAINT)):
+            if _item(st.get("mainsnak")) == SCOPE and (got := _qualifier_items(st, SCOPE_OF)):
+                return frozenset(got)
+        return None
+
     def reaches(self, qid: str, classes: frozenset[str], relation: str) -> bool | None:
         """`qid` reaches one of `classes` by `relation`: True, False (the walk
         exhausted), or None (cut short, or through an entity not held)."""
@@ -293,6 +311,11 @@ class Checker:
         prop = self.entity(pid)
         if prop is None:
             return Verdict(None, [f"{pid}'s record is not held"])
+        scope = self.scope_of(prop)
+        if scope is not None and AS_MAIN not in scope:
+            only = " or ".join(w for q, w in ((AS_QUALIFIER, "a qualifier"), (AS_REFERENCE, "a reference"))
+                               if q in scope) or "no main value"
+            return Verdict(False, [f"property scope: {pid} is used only as {only} ({pid}'s constraint)"])
         failed, unchecked, via = [], [], []
         for c in self.type_constraints(prop):
             if c.kind == SUBJECT_TYPE:
@@ -341,5 +364,6 @@ def _rel_word(rel: str) -> str:
 
 
 def kind_of_reason(why: str) -> str:
-    """A reason's kind, for counting: "datatype", "subject type", "value type"."""
+    """A reason's kind, for counting: "datatype", "property scope", "subject
+    type", "value type"."""
     return why.split(":", 1)[0]

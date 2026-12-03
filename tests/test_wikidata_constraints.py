@@ -211,3 +211,26 @@ def test_a_failed_walk_has_no_path_and_the_memo_keeps_the_path():
     n = c.reads
     assert first == (True, ("P31", "Q515", "Q486972", GEO))
     assert c.walk("Q490", frozenset({GEO}), wc.REL_INSTANCE) == first and c.reads == n
+
+
+# ---- PROPERTY SCOPE (München, 2026-12-03: «Beltrame Cristiani assumed office»
+# ---- → P580 "start time" kept as a main statement) ----------------------------
+
+def _scope(*scopes):
+    return {"mainsnak": {"datavalue": {"value": {"id": wc.SCOPE}}},
+            "qualifiers": {wc.SCOPE_OF: [{"datavalue": {"value": {"id": q}}} for q in scopes]}, "rank": "normal"}
+
+
+def test_a_qualifier_only_property_is_no_main_statement():
+    ents = dict(ENTITIES, P580=_prop("time", _scope(wc.AS_QUALIFIER, wc.AS_REFERENCE)),
+                P585=_prop("time", _scope(wc.AS_MAIN, wc.AS_QUALIFIER)), P1=_prop("time", _scope(wc.AS_QUALIFIER)))
+    c = wc.Checker(ents.get)
+    v = c.check("P580", subject="Q1", obj=None, has_object=False, value="1535")
+    assert v.word == "dropped" and v.why == [("property scope: P580 is used only as a qualifier or a reference "
+                                              "(P580's constraint)")]
+    assert wc.kind_of_reason(v.why[0]) == "property scope"
+    assert c.check("P1", subject="Q1", obj=None, has_object=False, value="1535").why == \
+        ["property scope: P1 is used only as a qualifier (P1's constraint)"]
+    assert c.check("P585", subject="Q1", obj=None, has_object=False, value="1535").ok is True, "a main value too"
+    assert c.check("P570", subject="Q1", obj=None, has_object=False, value="1535").ok is True, "no scope stated"
+    assert c.type_fit("P580", subject="Q1", obj=None, has_object=False).ok is False, "the pick's filter too"
