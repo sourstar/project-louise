@@ -73,6 +73,11 @@ say "1. stage $COMMIT beside the live tree (live: $(cat $ROOT/src/.deployed-comm
 test -s "$TGZ" || { echo "no $TGZ"; exit 1; }
 rm -rf "$ROOT/src.new"; mkdir -p "$ROOT/src.new"
 tar -xzf "$TGZ" -C "$ROOT/src.new"
+# >>> STAGED TREE — the staged bytes, hashed before anything runs in them (a test, the
+# config load and python's caches all write under src.new): what PROVED below compares
+STAGED_TREE=$(cd "$ROOT/src.new" && { find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum
+  find . -type l -printf '%p -> %l\n' | LC_ALL=C sort; } | sha256sum | cut -d' ' -f1)
+# <<< STAGED TREE
 grep -q "^REPLACED_VERSION = -1" "$ROOT/src.new/app/embeddings.py"            # 77148be
 grep -q "def _current_holders" "$ROOT/src.new/app/embeddings.py"              # 77148be
 grep -q "^def fit_to_window" "$ROOT/src.new/app/retrieval.py"                # 6f00cfa
@@ -346,6 +351,23 @@ else:   # annotations collections are not pipeline collections
 print('kept on purpose:', [r.name for r in c.refusals() if r.kept])
 assert not c.faults(), c.faults()
 "
+# >>> PROVED CHECK — NO TEST RUNS TWICE ON THE SAME BYTES (RULE 1; München, 2026-12-03: the
+# driver's UNTIL=3 run and the full run after it ran the same tests on the same commit, twice
+# 72 min). A run whose tests all pass writes $ROOT/.proved: the commit, the staged tree's
+# bytes (STAGED TREE, above), the staged image's id and the tests asked (this script's own
+# bytes, ONLY_EXTRA, TESTS_EXTRA's list). A later run whose four are the same runs no test
+# below; anything else (a rebuilt image, another list, an edited script) runs them all. The
+# config load above runs every time: the live config is read again. A script read from
+# stdin (`bash -s`) has no bytes to name, so it proves nothing and skips nothing
+STAGED_IMAGE=$(docker image inspect -f '{{.Id}}' louise-rag:staged)
+SCRIPT_SUM=$(sha256sum "${BASH_SOURCE[0]:-}" 2>/dev/null | cut -d' ' -f1 || true)
+TESTS_SAID=$({ echo "$SCRIPT_SUM"; echo "ONLY_EXTRA=$ONLY_EXTRA"
+  if [ -f "${TESTS_EXTRA:-}" ]; then cat "$TESTS_EXTRA"; else echo "${TESTS_EXTRA:-}"; fi; } | sha256sum | cut -d' ' -f1)
+PROOF="$COMMIT $STAGED_TREE $STAGED_IMAGE $TESTS_SAID"
+if [ -n "$SCRIPT_SUM" ] && [ "$(cat "$ROOT/.proved" 2>/dev/null || true)" = "$PROOF" ]; then
+  say "3a. PROVED before on these bytes (commit, staged tree, image, tests: $ROOT/.proved): no test runs twice"
+else
+# <<< PROVED CHECK
 # >>> FIXED TESTS (skipped under ONLY_EXTRA=1)
 if [ "$ONLY_EXTRA" != 1 ]; then
 docker run --rm --cpu-shares "$TEST_CPU_SHARES" -v "$ROOT/src.new:/srv" -w /srv -e PYTHONPATH=/srv \
@@ -422,6 +444,10 @@ if [ -n "${TESTS_EXTRA:-}" ]; then
     louise-rag:staged timeout -s KILL "$TEST_BOUND" python -m pytest -q -p no:cacheprovider $EXTRA
 fi
 # <<< TESTS_EXTRA
+# >>> PROVED MARK — every test above passed (set -e stops at the first that does not)
+[ -z "$SCRIPT_SUM" ] || echo "$PROOF" > "$ROOT/.proved"
+fi
+# <<< PROVED MARK
 find "$ROOT/src.new" -name '__pycache__' -type d -prune -exec rm -rf {} +
 rm -rf "$ROOT/src.new/tests/fixtures/pubmed-mini/.pack"
 
