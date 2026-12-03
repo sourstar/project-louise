@@ -338,7 +338,7 @@ def test_a_known_total_is_shown_as_a_fetch_bar_whoever_fetches(client):
     con = db.connect(c)
     db.set_control(con, engine.LISTING_KEY, json.dumps({
         "files_total": 503_521, "bytes_total": 0, "docs_total": 503_521, "layout": "one-dir-per-doc",
-        "extra_files_total": 0, "extra_bytes_total": 0, "profile": c.profile, "ts": int(time.time())}))
+        "extra_files_total": 0, "extra_bytes_total": 0, "profile": "full", "ts": int(time.time())}))
     con.commit()
     con.close()
     web._fetch_cache.clear()
@@ -346,6 +346,7 @@ def test_a_known_total_is_shown_as_a_fetch_bar_whoever_fetches(client):
     assert "fetch stage: off" not in text and ">fetched (" in text
     i = text.index(">fetched (")
     assert "/ 503.521" in text[i:i + 600], text[i:i + 600]
+    assert "(hand-populated)" not in text, "the profile the pass recorded names it (2026-12-03)"
 
 
 def test_network_page_honest_empty_state(client):
