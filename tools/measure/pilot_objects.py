@@ -126,6 +126,9 @@ def resolve(text: str, statements: list[dict], items: dict[str, dict], *,
     calls.append({"step": "name objects", "s": got.seconds, "prompt": got.prompt_tokens,
                   "generated": got.completion_tokens, "objects": len(todo), "statements": asked})
     chosen = parse(got.text)
+    # each object with the answer it got, so a wait can be read for its cause
+    # (München's partial of 1faf1b61: 74 of 78 still waiting, names among them)
+    calls[-1]["answers"] = [[items[oid]["surface"], str(chosen.get(o) or "")] for o, oid in ids.items()]
     for o, oid in ids.items():
         ans = str(chosen.get(o) or "").strip()
         was = items[oid]["surface"]
