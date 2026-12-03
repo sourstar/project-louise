@@ -266,7 +266,10 @@ def context_for(collection, *, log=print, stop=None) -> FamilyContext | None:
     from app import derived
     try:
         done = pack.ensure_codes(dump, raw, log=log, stop=(stop.is_set if stop is not None else None))
-    except derived.Busy as e:              # the pack's other writer: this build waits for its next run
+    except (derived.Busy, pack.NotYet) as e:
+        # the pack's other writer, or a part of the pack its own pass has not
+        # written yet (a pack pass stopped before its class tree): this waits
+        # for the next scan, a deferral and never an error
         raise ContextUnavailable(f"{collection.name}: {e}") from None
     if not done:
         raise ContextUnavailable(f"{collection.name}: the family codes of {dump.name} under {sha[:23]}… "

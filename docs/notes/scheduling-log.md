@@ -3687,3 +3687,27 @@ nothing.
 largest, the line "THE CARD IS OVER-COMMITTED" if it still is), and after
 the node's next load of the 35B under the worker's eyes (a mode switch) its
 at-rest size as the load left it.
+
+## 2026-12-03 — a wikidata pack pass that stops on its own is asked again at the next round
+
+**BEFORE.** München's reading of the live node, 2026-12-03:
+- **The pass.** The wikidata scan's pack pass ran 17:10:38–17:26:28Z (949.7 s). It then stopped: "container not enumerable: pack build stopped before the end; resumes next scan".
+- **No reason was given.** The scan's own stop had not fired; any of its stops would have left a line. The pack writes a line when it stops on its own (no room within `ROOM_WAIT_MAX_S` = 600 s, or its pool failed), but the scan passed it no log, so every pack line was dropped. That includes its position: for 16 minutes the scan said only "still walking; 0 units taken so far".
+- **When it would resume.** The scan interval was stamped 17:10Z, so the next ask was due about 23:10Z (`DISCOVER_INTERVAL_MIN` = 360). Only the 18:17Z restart for the live patch started the pass again earlier.
+- **A false error.** The slice scope's `ensure_codes` raised "no class tree yet" as a PackError, and the scan logged it as "scan failed" with a traceback.
+
+**THE SCENARIO.** Main c5078f0 (= 7b8e0a42) went live at 17:10Z. The worker was at 4–7 GiB, wikidata and pubmed were embedding, and legi_F's parts held the parse pool. The pack pass and the embed stage's preparation were both asking the parse budget for room.
+
+**THE CHANGE.**
+- **The pack's lines reach the collection's log.** Lines saying where the pass is (`pack.Position`) keep the scan's pace of one line a minute (`DiscoverState.say`). Lines saying why it waits or stops are written every time (`DiscoverState.log`, `_Progress.always`).
+- **A pass that ends short on its own asks to be scanned again.** The source sets `DiscoverState.again`, and `_scan_only` owes the scan, so it runs at the next round.
+- **A pack not built yet is a deferral.** `pack.NotYet` becomes `slicing.ContextUnavailable`, so the slice scope says it waits instead of logging an error.
+
+**WHAT IT COSTS.**
+- A round pays nothing: one dictionary lookup per finished scan.
+- It cannot spin. A pass that ends on its own has first waited out its own bound (600 s for room with nothing computing), or its pool failed and the next pass of the process runs serial. A pass that its scan's stop ended, or that another writer holds (`derived.Busy`), is not asked again this way.
+
+**AFTER.** Owed after the deploy:
+- the pack pass's own lines in wikidata's log: its position about once a minute, and why it stopped if it stops;
+- if it stops on its own, its next "corpus scan (asked again: …)" within a round;
+- no "scan failed" after a stopped pass.

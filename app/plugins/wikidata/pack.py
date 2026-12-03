@@ -152,6 +152,24 @@ class PackError(RuntimeError):
     """The pack cannot be built or read as the dump stands."""
 
 
+class NotYet(PackError):
+    """The pack lacks a part its own pass has not written YET: the class
+    tree, the family codes under the dump's own map. A deferral, never a
+    failure: the worker's next scan of the collection builds it
+    (`slicing.context_for` defers on it). 2026-12-03, live 17:26Z: a pack
+    pass stopped before its class tree, and the slice scope right after it
+    raised this as a plain PackError, which the scan logged as "scan
+    failed" with a traceback."""
+
+
+class Position(str):
+    """A line that says WHERE a pass is ("23 chunk files, 2,300,000
+    entities"), as against one that says why it waits or stops. A caller
+    keeping one line a minute keeps these to its pace and says every other
+    line (`source.WikidataSource.discover`); anything else prints it as the
+    str it is."""
+
+
 #: the pack's LABEL TABLE (module docstring): its file, and its kind on the fast
 #: cache when the node names the two caches apart (`labels_path`)
 LABELS = "labels.sqlite"
@@ -755,8 +773,8 @@ def _build(dump: Path, d: Path, *, languages: tuple[str, ...], say: Callable[[st
             if len(rows) >= chunk:
                 flush_chunk(chunk_no, complete=False)
                 chunk_no += 1
-                say(f"[wikidata] pack: {dump.name}: {skip + count} entities, {chunk_no} chunk file(s), "
-                    f"{time.monotonic() - t0:.0f} s")
+                say(Position(f"[wikidata] pack: {dump.name}: {skip + count} entities, {chunk_no} chunk file(s), "
+                             f"{time.monotonic() - t0:.0f} s"))
                 if stop is not None and stop():
                     con.close()
                     return meta
@@ -1117,8 +1135,8 @@ def _lines_pass(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Connecti
         meta[key] = k + 1
         _write_meta(d, meta)
         if (k + 1) % 50 == 0 or k + 1 == len(files):
-            say(f"[wikidata] pack: {dump.name}: {what}, {k + 1} of {len(files)} chunk files, "
-                f"{time.monotonic() - t0:.0f} s")
+            say(Position(f"[wikidata] pack: {dump.name}: {what}, {k + 1} of {len(files)} chunk files, "
+                         f"{time.monotonic() - t0:.0f} s"))
         return not (stop is not None and stop()) or k + 1 == len(files)
 
     # THE NODE PROFILE'S CORES (app/cpu_limit.py, operator 2026-10-27): at
@@ -1435,13 +1453,13 @@ def ensure_codes(dump: Path, raw_map: bytes, *, log: Callable[[str], None] | Non
     if (meta.get("families_codes") or {}).get(fmap.sha256):
         return True
     if not meta.get("subclass_done"):
-        raise PackError(f"the pack of {Path(dump).name} has no class tree yet (version {meta.get('pack_version')}): "
+        raise NotYet(f"the pack of {Path(dump).name} has no class tree yet (version {meta.get('pack_version')}): "
                         f"the worker's next scan builds it")
     if meta.get("families_map") == fmap.sha256 and not meta.get("families_done"):
         # the pack's OWN pass computes these codes (`_finish`, in the
         # worker's scan): a second pass beside it would race it for the
         # meta, so this one waits for it instead
-        raise PackError(f"the family codes of {Path(dump).name} under its own map are being computed by the "
+        raise NotYet(f"the family codes of {Path(dump).name} under its own map are being computed by the "
                         f"pack's pass (the worker's scan of the collection): the build runs once it is done")
     n = processes() if workers is None else max(1, int(workers))
     with derived.writing(d / WRITER, f"the family codes of {Path(dump).name}"):
@@ -1607,8 +1625,8 @@ def _build_parallel(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Conn
                         complete=False)
         write_meta()
         if not final:
-            say(f"[wikidata] pack: {dump.name}: {state['next'] * chunk} entities, "
-                f"{state['next']} chunk file(s), {time.monotonic() - t0:.0f} s")
+            say(Position(f"[wikidata] pack: {dump.name}: {state['next'] * chunk} entities, "
+                         f"{state['next']} chunk file(s), {time.monotonic() - t0:.0f} s"))
             if stop is not None and stop():          # as the serial pass: after each chunk
                 state["stopped"] = True
 
