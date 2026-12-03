@@ -2272,6 +2272,27 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
             return {}
         return {r["uid"]: v for r, (ok, v) in zip(short, got) if ok}
 
+    # A LONG DOCUMENT THAT DECLARES ITS PEAK IS CUT UNDER THE ADMISSION
+    # (2026-12-03, the fourth worker hold: the kernel killed the MAIN process
+    # at 15.4 GiB). A document past EMBED_PREPARE_MAX_CHUNKS was cut by its
+    # own thread here, in the worker's process, whatever its parse holds:
+    # EUR-Lex declares 26 bytes per byte, and its 236-chunk act was cut here
+    # 18 s before the kill. Every other parse that carries an estimate goes
+    # through the pool's admission, "never into the main process unmeasured"
+    # (2026-11-20, app/parallel.py `compute`). So does this one now: its peak
+    # at IN_PROCESS_PEAK_BYTES or more, it is cut in a child (the large lane
+    # where it is large), and deferred where there is no room — never here.
+    peak_k: list[float] = []
+
+    def heavy(row) -> bool:
+        if not peak_k:
+            peak_k.append(parallel.peak_per_byte(collection))
+        if not peak_k[0]:
+            return False
+        r = dict(row)
+        parallel.learn_parse_sizes(collection, [r])
+        return parallel.peak_of(peak_k[0], r) >= parallel.IN_PROCESS_PEAK_BYTES
+
     def work(row, held, cut=None):
         if _stop.is_set():
             return (row, None, "stopped", False)
@@ -2282,6 +2303,15 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
             # process default
             with dispatch.working_as(Level.CORPUS, collection.name), \
                     embeddings.coalescing(co):
+                if cut is None and heavy(row):
+                    ok, got = parallel.chunks_for_rows(collection, [row])[0]
+                    if not ok:
+                        if _deferred_row(got):
+                            why_deferred(f"its cut waits for room in the parse pool: {got.get('msg', '')}")
+                            return (row, None, DEFERRED, False)
+                        return (row, None, (f"{got.get('type')}: {got.get('msg')}" if isinstance(got, dict)
+                                            else str(got))[:400], False)
+                    cut = got
                 chunks = cut if cut is not None else _load_chunks(row, collection)   # PREPARED
                 tcon = borrow()
                 try:
@@ -8034,6 +8064,11 @@ def run_forever():
     from . import deadman, parse_journal
     deadman.arm(who="the worker")
     parse_journal.start(config.louise_root() / "state")
+    # ...and its OWN MEMORY, every second, where its guard reads it when the
+    # kernel has killed it (app/memory_trace.py; the fourth hold, 13:48:21Z)
+    from . import memory_trace
+    threading.Thread(target=memory_trace.watch, args=(_stop, config.louise_root() / "state"),
+                     name="memory-trace", daemon=True).start()
     _start_stop_watch()
     _start_oom_watch()
     from . import jobs, run_check
@@ -8454,8 +8489,10 @@ def _on_oom_kill(before: int, after: int) -> None:
     hold written with what the parse pool had in flight — the parts, their
     collections, uids and sizes — and the cgroup's peak, then the worker
     stops at its units like a SIGTERM and its guard keeps it down."""
-    from . import oom_hold, parallel
+    from . import memory_trace, oom_hold, parallel
     rec = oom_hold.hold("cgroup", {"oom_kill": [before, after], "memory_peak": oom_hold.memory_peak(),
+                                   # what the main process's memory did, and on what (app/memory_trace.py)
+                                   "main_trace": memory_trace.snapshot(),
                                    # WHICH process, and what it held (the lessons' A5):
                                    # read by `oom_hold.killed` before this handler ran
                                    "killed": oom_hold.victim_seen(),

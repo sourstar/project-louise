@@ -1,0 +1,121 @@
+"""THE MAIN PROCESS'S CLIMB, WRITTEN DOWN (app/memory_trace.py; 2026-12-03,
+the fourth worker hold: the kernel killed the worker's MAIN process at 15.4
+GiB, and nothing said what in it had climbed). Every second its memory; at
+each 256 MiB of growth its busy threads and glibc's heap; read by its guard
+when it is gone and kept in the hold."""
+import json
+import threading
+import time
+from types import SimpleNamespace
+
+from app import memory_trace as mt
+from app import oom_hold, worker_guard
+
+MiB = 2 ** 20
+
+
+def _frame(filename, name, line, back=None):
+    return SimpleNamespace(f_code=SimpleNamespace(co_filename=filename, co_name=name), f_lineno=line, f_back=back)
+
+
+def test_rss_anon_is_read_from_the_process_status(tmp_path):
+    st = tmp_path / "status"
+    st.write_text("Name:\tpython\nVmRSS:\t 900 kB\nRssAnon:\t  2048 kB\nRssFile:\t 10 kB\n")
+    assert mt.rss_anon(str(st)) == 2048 * 1024
+    assert mt.rss_anon(str(tmp_path / "none")) is None
+    assert isinstance(mt.rss_anon(), int), "this process's own reads"
+
+
+def test_a_waiting_thread_is_counted_a_busy_one_named_with_its_app_frames():
+    outer = _frame("/srv/app/worker.py", "_embed_parallel", 2290)
+    mid = _frame("/srv/app/worker.py", "work", 2310, outer)
+    busy = _frame("/srv/app/record_source.py", "title_sections_and_source", 250, mid)
+    lib = _frame("/usr/lib/python3.12/json/decoder.py", "raw_decode", 353, busy)
+    waits = _frame("/usr/lib/python3.12/threading.py", "wait", 359, _frame("/srv/app/worker.py", "loop", 10))
+    got, waiting = mt.busy_threads(frames={1: lib, 2: waits}, names={1: "embed-EUR-Lex5_0", 2: "round"})
+    assert waiting == 1
+    assert got == [{"thread": "embed-EUR-Lex5_0", "at": "decoder.py:353 raw_decode",
+                    "app": ["app/worker.py:2290 _embed_parallel", "app/worker.py:2310 work",
+                            "app/record_source.py:250 title_sections_and_source"]}]
+
+
+def test_a_sample_is_written_each_second_and_a_step_at_each_256_mib(tmp_path, monkeypatch):
+    mt._forget(tmp_path)
+    monkeypatch.setattr(mt, "busy_threads", lambda: ([{"thread": "t", "at": "x", "app": []}], 7))
+    assert mt.sample(tmp_path, rss=10_000 * MiB, at="13:43:55") is None
+    assert mt.sample(tmp_path, rss=10_200 * MiB, at="13:43:56") is None, "under a step"
+    assert not (tmp_path / mt.STEPS_FILE).exists()
+    step = mt.sample(tmp_path, rss=10_300 * MiB, at="13:43:57")
+    assert step and step["from"] == 10_000 * MiB and step["waiting"] == 7 and step["busy"][0]["thread"] == "t"
+    assert mt.sample(tmp_path, rss=10_500 * MiB, at="13:43:58") is None, "256 MiB above the LAST step"
+    assert mt.sample(tmp_path, rss=9_000 * MiB, at="13:43:59") is None
+    assert mt.sample(tmp_path, rss=9_300 * MiB, at="13:44:00")["from"] == 9_000 * MiB, "from its lowest since"
+    got = mt.read(tmp_path)
+    assert [s[1] for s in got["trace"]["samples"]][-2:] == [9_000 * MiB, 9_300 * MiB]
+    assert len(got["steps"]["steps"]) == 2 and got == mt.snapshot()
+    mt._forget(tmp_path)
+    assert mt.read(tmp_path) is None, "a new process starts its own trace"
+
+
+def test_the_samples_are_bounded(tmp_path, monkeypatch):
+    mt._forget(tmp_path)
+    monkeypatch.setattr(mt, "STEP_BYTES", 10 ** 15)
+    for i in range(mt.KEEP + 50):
+        mt.sample(tmp_path, rss=i * MiB, at=str(i))
+    assert len(mt.read(tmp_path)["trace"]["samples"]) == mt.KEEP
+    mt._forget(tmp_path)
+
+
+def test_the_watch_samples_this_process_and_ends_at_its_stop(tmp_path):
+    stop = threading.Event()
+    t = threading.Thread(target=mt.watch, args=(stop, tmp_path), kwargs={"every_s": 0.01}, daemon=True)
+    t.start()
+    end = time.monotonic() + 5
+    while not (tmp_path / mt.TRACE_FILE).exists() and time.monotonic() < end:
+        time.sleep(0.01)
+    stop.set()
+    t.join(5)
+    assert not t.is_alive() and mt.read(tmp_path)["trace"]["samples"][-1][1] > 0
+    mt._forget(tmp_path)
+
+
+def test_the_heap_says_what_is_in_use_and_what_is_free_but_held():
+    h = mt.heap()
+    assert h is None or (h["in_use"] > 0 and h["free_held"] >= 0)
+
+
+def test_a_trace_in_words():
+    got = {"trace": {"samples": [["13:47:40", 11_021 * MiB], ["13:48:04", 14_718 * MiB], ["13:48:20", 14_000 * MiB]]},
+           "steps": {"steps": [{"at": "13:48:04", "from": 11_021 * MiB, "rss_anon": 14_718 * MiB,
+                                "heap": {"in_use": 3_000 * MiB, "free_held": 9_000 * MiB},
+                                "busy": [{"thread": "embed-EUR-Lex5_0", "at": "x",
+                                          "app": ["app/worker.py:2310 work", "app/record_source.py:250 t"]}]}]}}
+    words = mt.said(got)
+    assert words.startswith("the main process 11,021 MiB at 13:47:40 → 14,000 MiB at 13:48:20 "
+                            "(highest 14,718 MiB at 13:48:04)")
+    assert ("13:48:04: 11,021 MiB → 14,718 MiB; heap 3,000 MiB in use, 9,000 MiB free but held — "
+            "embed-EUR-Lex5_0 at app/record_source.py:250 t") in words
+    assert mt.said(None) == ""
+
+
+def test_the_guard_keeps_the_killed_main_process_trace_in_the_hold(tmp_path, monkeypatch):
+    """The kernel kills the main process; it writes nothing more. What it
+    wrote every second is read by its guard into the hold, and said."""
+    from tests.test_oom_hold import _guard, _when_held
+    state = oom_hold.state_dir()
+    state.mkdir(parents=True, exist_ok=True)
+    mt._forget(state)
+    for i, rss in enumerate((11_021, 11_100, 14_718)):
+        mt.sample(state, rss=rss * MiB, at=f"13:48:{i:02d}")
+    seen: list[dict] = []
+    stop = threading.Event()
+    _guard(tmp_path, monkeypatch, "oom,0",
+                      then=_when_held(lambda: (seen.append(dict(oom_hold.held())), stop.set())), stopping=stop)
+    (rec,) = seen
+    assert rec["kind"] == "worker" and [s[1] for s in rec["main_trace"]["trace"]["samples"]] == \
+        [11_021 * MiB, 11_100 * MiB, 14_718 * MiB]
+    assert rec["main_trace"]["steps"]["steps"][-1]["rss_anon"] == 14_718 * MiB
+    assert "Its memory: the main process 11,021 MiB at 13:48:00 → 14,718 MiB at 13:48:02" in oom_hold.describe(rec)
+    assert json.loads(oom_hold.path().read_text())["main_trace"] == rec["main_trace"]
+    mt._forget(state)
+    assert worker_guard.memory_trace is mt
