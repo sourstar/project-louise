@@ -63,6 +63,26 @@ def test_a_backward_trigger_and_the_conditional_both_ways():
     assert [h.said() for h in ctx.triggers("si dice che il duca", "it")] == ["hearsay: si dice"]
 
 
+def test_an_event_the_passage_says_is_coming_is_hedged():
+    """München's hand judgment of #1179 (2026-12-03): «la prossima estinzione»
+    of the Farnese and the Medici became "Farnesi extinct 1729"."""
+    s = "si trattò della prossima estinzione delle case Farnese e Medici nel 1729"
+    assert ctx.hedged(s, _span(s, "Farnese"), "it") == ["imminent: prossima"]
+    s = "il duca stava per prendere Milano"
+    assert ctx.hedged(s, _span(s, "Milano"), "it") == ["imminent: stava per"]
+    s = "the impending extinction of the house of Farnese"
+    assert ctx.hedged(s, _span(s, "Farnese"), "en") == ["imminent: impending"]
+    s = "he was about to take Milan"
+    assert ctx.hedged(s, _span(s, "Milan"), "en") == ["imminent: about to"]
+
+
+def test_the_next_year_and_a_close_relative_are_no_imminent_event():
+    s = "l'anno prossimo morì il duca a Pavia"
+    assert ctx.hedged(s, _span(s, "Pavia"), "it") == [], "the next year came: it happened"
+    s = "il parente prossimo del duca prese Milano"
+    assert ctx.hedged(s, _span(s, "Milano"), "it") == []
+
+
 def test_every_trigger_word_of_the_old_flag_is_still_a_trigger():
     for lang, classes in pilot.HEDGES.items():
         for cls, words in classes.items():

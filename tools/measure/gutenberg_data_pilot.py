@@ -282,13 +282,21 @@ BEFORE_ITEMS = 12
 #: offer, a condition, a negation, hearsay, an attempt, a doubt, the
 #: conditional — by language; «gli offerse la libertà mediante il pagamento di
 #: ventimila ducati» is no "Morone paid ransom". A flag, never a removal.
+#: IMMINENT (München's hand judgment of #1179, 2026-12-03): an event the
+#: passage says is coming has not happened — «la prossima estinzione» of the
+#: Farnese and the Medici, negotiated in 1729, became "Farnesi extinct 1729"
+#: (the lines ended in 1731 and 1737); `pilot_context.PSEUDO` keeps "l'anno
+#: prossimo" (the next year: it did happen) and "parente prossimo" out.
 HEDGES: dict[str, dict[str, tuple[str, ...]]] = {
     "it": {"offer": ("offerse", "offrì", "offrirono", "offerto", "propose", "proposero", "proposta"),
            "condition": ("se", "qualora", "mediante", "purché", "a patto che", "a condizione che"),
            "negation": ("non", "né", "mai", "nessuno"),
            "hearsay": ("si disse", "dicesi", "si dice", "si narra", "pare", "sembra", "dicono", "corse voce"),
            "attempt": ("voleva", "volle", "tentò", "tentarono", "cercò di", "cercarono di"),
-           "doubt": ("forse", "probabilmente", "verosimilmente")},
+           "doubt": ("forse", "probabilmente", "verosimilmente"),
+           "imminent": ("prossimo", "prossima", "prossimi", "prossime", "imminente", "imminenti",
+                        "stava per", "stavano per", "in procinto di", "sul punto di",
+                        "futuro", "futura", "futuri", "future")},
     "en": {"offer": ("offered", "offers", "proposed", "proposes"),
            "condition": ("if", "unless", "provided that", "on condition", "in exchange for"),
            "negation": ("not", "never", "nor", "no"),
@@ -296,7 +304,9 @@ HEDGES: dict[str, dict[str, tuple[str, ...]]] = {
                        "allegedly", "seems", "seemed", "appears", "appeared"),
            "attempt": ("tried", "attempted", "sought to", "wanted to", "intended to"),
            "doubt": ("perhaps", "probably", "possibly", "maybe"),
-           "conditional": ("would", "could", "might")}}
+           "conditional": ("would", "could", "might"),
+           "imminent": ("imminent", "impending", "about to", "on the point of", "on the verge of",
+                        "forthcoming", "future")}}
 #: the conditional mood by its ending, where a language marks it so (avrebbe, sarebbero)
 CONDITIONAL = {"it": re.compile(r"\b\w+(?:rebbe|rebbero)\b", re.I)}
 #: a property Wikidata says takes one value (single-value, single-best-value):
