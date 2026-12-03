@@ -1,8 +1,9 @@
 """AN UNLINKED OBJECT (tools/measure/pilot_objects.py; the operator,
 2026-12-03, "I agree, do it", fix 2, on München's #216 of the ab2e08de
 rerun: «… per l'imperatore» kept as P1393 "proxy" → "imperatore", linked to
-nothing): named from the passage, or the statement waits — never a bare
-noun, never dropped."""
+nothing): a title named from the passage, or the statement waits — never a
+bare noun, never dropped. Refined the same day ("Refine or discard unlinked
+objects fix", München: REFINE): a proper name is a new entity, not a wait."""
 from __future__ import annotations
 
 import json
@@ -44,19 +45,20 @@ def test_an_unlinked_object_is_named_from_the_passage_or_the_statement_waits():
     calls: list = []
     got = pilot_objects.resolve(TEXT, sts, items, ask=_ask({"o1": "e1", "o2": "none"}, asked), calls=calls,
                                 sentence=pilot._sentence, parse=pilot.parse_json)
-    assert got == {"asked": 2, "named": 1, "waits": 2}
+    assert got == {"asked": 2, "named": 1, "new": 0, "waits": 2}
     assert sts[0]["object"] == "e1" and sts[0]["object_named"] == {"was": "imperatore", "item": "e1",
                                                                    "label": "Carlo V"}
     assert sts[1]["object"] == "e4" and sts[1]["waits"]["why"] == pilot_objects.NOT_NAMED, "kept, never dropped"
     assert sts[4]["waits"]["why"] == pilot_objects.NOT_PLACED, "an implied class waits without a question"
     assert not any(k in st for st in (sts[2], sts[3], sts[5]) for k in ("waits", "object_named"))
     shown = asked[0][-1]["content"]
-    statements = json.loads(shown.split("Statements:\n", 1)[1])
-    assert statements["o1"] == {"subject": "Morone", "relation": "proxy", "object": "imperatore",
-                                "sentence": "Il Morone trattò per l'imperatore con il papa, e ne ebbe la città in pegno."}
-    listed = json.loads(shown.split("Items:\n", 1)[1].split("\n\nStatements:", 1)[0])
+    objects = json.loads(shown.split("Objects:\n", 1)[1])
+    assert objects["o1"] == {"object": "imperatore",
+                             "sentence": "Il Morone trattò per l'imperatore con il papa, e ne ebbe la città in pegno.",
+                             "statements": [{"subject": "Morone", "relation": "proxy", "object": "imperatore"}]}
+    listed = json.loads(shown.split("Items:\n", 1)[1].split("\n\nObjects:", 1)[0])
     assert set(listed) == {"e1", "e2"}, "only the linked items may answer"
-    assert calls[0]["step"] == "name objects" and calls[0]["statements"] == 2
+    assert calls[0]["step"] == "name objects" and calls[0]["statements"] == 2 and calls[0]["objects"] == 2
 
 
 def test_the_object_a_reversed_pick_moved_to_the_subject_is_the_one_named():
@@ -78,13 +80,24 @@ def test_an_answer_that_is_the_other_end_or_not_linked_waits():
     assert [st["object"] for st in sts] == ["e3", "e4"], "as the passage wrote them"
 
 
-def test_with_no_linked_item_nothing_is_asked_and_a_refused_question_waits():
+def test_a_proper_name_is_a_new_entity_and_is_asked_once_with_no_linked_item():
+    """d34c673c's rerun: 95 of 97 waited, most of them names the linker had
+    searched and linked to nothing. A name is kept as a new entity; one
+    question per object, every statement that has it answered alike."""
     items = {k: {**v, "qid": None} for k, v in _items().items()}
-    st = {"subject": "e2", "property_label": "proxy", "object": "e3"}
+    sts = [{"subject": "e2", "property_label": "proxy", "object": "e3"},
+           {"subject": "e2", "property_label": "met", "object": "e3"},
+           {"subject": "e2", "property_label": "negotiated with", "object": "e4"}]
     asked: list = []
-    assert pilot_objects.resolve(TEXT, [st], items, ask=_ask({}, asked), calls=[], sentence=pilot._sentence,
-                                 parse=pilot.parse_json) == {"asked": 0, "named": 0, "waits": 1}
-    assert not asked and st["waits"]["why"] == pilot_objects.NOT_NAMED
+    got = pilot_objects.resolve(TEXT, sts, items, ask=_ask({"o1": "Name", "o2": "e1"}, asked), calls=[],
+                                sentence=pilot._sentence, parse=pilot.parse_json)
+    assert got == {"asked": 3, "named": 0, "new": 2, "waits": 1}
+    assert len(asked) == 1, "asked though nothing is linked: a name needs no item"
+    objects = json.loads(asked[0][-1]["content"].split("Objects:\n", 1)[1])
+    assert list(objects) == ["o1", "o2"] and len(objects["o1"]["statements"]) == 2, "one question per object"
+    assert sts[0]["new_entity"] == sts[1]["new_entity"] == {"object": "imperatore", "item": "e3"}
+    assert "waits" not in sts[0] and sts[0]["object"] == "e3", "kept as the passage wrote it, not waiting"
+    assert sts[2]["waits"]["why"] == pilot_objects.NOT_NAMED, "an item not linked cannot name a title"
 
     def refused(messages):
         raise pilot.ChatRefused(400, "too long")
@@ -93,6 +106,25 @@ def test_with_no_linked_item_nothing_is_asked_and_a_refused_question_waits():
     pilot_objects.resolve(TEXT, [st], _items(), ask=refused, calls=calls, sentence=pilot._sentence,
                           parse=pilot.parse_json)
     assert st["waits"]["why"] == pilot_objects.REFUSED and calls[0]["refused"] == 1
+
+
+def test_the_report_counts_titles_names_and_waits_apart():
+    its = [{"id": "e1", "surface": "Ludovico", "qid": "Q1"}, {"id": "e2", "surface": "Milano", "qid": "Q490"},
+           {"id": "e3", "surface": "città"}, {"id": "e4", "surface": "Bernabò"}, {"id": "e5", "surface": "re"},
+           {"id": "k1", "surface": "siege"}]
+    sts = [{"subject": "e1", "property_resolved": "P1", "object": "e2",
+            "object_named": {"was": "città", "item": "e2", "label": "Milano"}},
+           {"subject": "e1", "property_resolved": "P2", "object": "e4", "new_entity": {"object": "Bernabò", "item": "e4"}},
+           {"subject": "e1", "property_resolved": "P3", "object": "e5",
+            "waits": {"object": "re", "why": pilot_objects.NOT_NAMED}},
+           {"subject": "e1", "property_resolved": "P31", "object": "k1",
+            "waits": {"object": "siege", "why": pilot_objects.NOT_PLACED}}]
+    text = "\n".join(pilot_objects.summary([{"chunks": [{"items": its, "statements": sts,
+                                                         "objects": {"asked": 3}}]}]))
+    assert ("Asked: 3. Titles named from the passage: 1. Titles waiting: 1. "
+            "New entities (proper names nothing links): 1. Not in the passage, waiting: 1.") in text
+    assert "Refused" not in text and "Names linked again: none sought." in text
+    assert "| Ludovico (Q1) | P2 | Bernabò |" in text and "| Ludovico (Q1) | P3 | re |" in text
 
 
 def test_one_chunk_names_objects_before_the_verdict_and_counts_them():
@@ -143,9 +175,9 @@ def test_one_chunk_names_objects_before_the_verdict_and_counts_them():
     st = r.statements[0]
     assert asked[3] == pilot_objects.OBJECT_OF and st["object"] == "e2" and st["object_named"]["was"] == "città"
     assert ("P1", "Q1", "Q490") in c.seen, "the verdict reads the end as named"
-    assert r.objects == {"asked": 1, "named": 1, "waits": 0}
+    assert r.objects == {"asked": 1, "named": 1, "new": 0, "waits": 0}
     book = {"chunks": [{"items": r.items, "statements": r.statements, "objects": r.objects}]}
     text_r = "\n".join(pilot_objects.summary([book]))
-    assert "Asked: 1. Named from the passage: 1. Waiting: 0." in text_r
+    assert "Asked: 1. Titles named from the passage: 1. Titles waiting: 0." in text_r
     assert "| Ludovico (Q1) | P1 | città | Milano (Q490) |" in text_r
     assert pilot_objects.summary([{"chunks": [{"statements": [{}]}]}]) == []

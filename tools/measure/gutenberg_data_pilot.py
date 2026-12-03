@@ -448,9 +448,9 @@ class ChunkResult:
     search_s: float = 0.0
     #: the type order's seconds (tools/measure/pilot_types.py)
     type_s: float = 0.0
-    #: AN UNLINKED OBJECT (tools/measure/pilot_objects.py): asked, named from
-    #: the passage, waiting
-    objects: dict = field(default_factory=lambda: {"asked": 0, "named": 0, "waits": 0})
+    #: AN UNLINKED OBJECT (tools/measure/pilot_objects.py): asked, titles named
+    #: from the passage, proper names kept as new entities, waiting
+    objects: dict = field(default_factory=lambda: {"asked": 0, "named": 0, "new": 0, "waits": 0})
     error: str | None = None
 
 
@@ -746,9 +746,10 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
     if quote:
         _quote_literals(text, r, items, ask=ask)
     if constraints is not None:
-        # AN UNLINKED OBJECT (the operator, 2026-12-03, "I agree, do it", fix 2):
-        # named from the passage, or the statement waits — before its flags and
-        # its verdict, which read its ends as named
+        # AN UNLINKED OBJECT (the operator, 2026-12-03, "I agree, do it", fix 2,
+        # refined the same day): a title named from the passage or waiting, a
+        # proper name a new entity — before its flags and its verdict, which
+        # read its ends as named
         from tools.measure import pilot_objects
         r.objects = pilot_objects.resolve(text, r.statements, items, ask=ask, calls=r.calls, sentence=_sentence,
                                           parse=parse_json)
@@ -772,16 +773,23 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
         if b is not None and constraints is not None:
             _retry_refused(text, b, r, items, ask=ask, check=check, constraints=constraints, lang=lang)
     if constraints is not None:
-        # the text of the property each statement took, kept: what the pick was
-        # told, and what the second reading is asked with (pilot_props 6.)
-        from tools.measure import pilot_props
-        for st in r.statements:
-            pid = st.get("property_resolved")
-            if pid:
-                label = getattr(constraints, "label_of", lambda p: None)(pid) or st.get("property_label")
-                st["property_text"] = {"pid": pid, **({"label": label} if label else {}),
-                                       **pilot_props.text_of(constraints, pid)}
+        _property_texts(r.statements, constraints)
     return r
+
+
+def _property_texts(statements: list[dict], constraints) -> None:
+    """The text of the property each statement took, kept: what the pick was
+    told, and what the second reading is asked with (pilot_props 6.). Not on a
+    form's statement: it was not picked, its property is the form's own, and
+    its text would only judge a choice nobody made (München's check of
+    d34c673c: two event-form P31 read "no" against their sentence)."""
+    from tools.measure import pilot_props
+    for st in statements:
+        pid = st.get("property_resolved")
+        if pid and not st.get("form"):
+            label = getattr(constraints, "label_of", lambda p: None)(pid) or st.get("property_label")
+            st["property_text"] = {"pid": pid, **({"label": label} if label else {}),
+                                   **pilot_props.text_of(constraints, pid)}
 
 
 def _resolve_leaks(text: str, got: dict, items: dict[str, dict], *, ask, r: ChunkResult) -> set[str]:
@@ -1644,10 +1652,10 @@ def _merged_call(text: str, shown_items: dict, shown_sts: dict, tail: str, *, as
         sts = {k: v for kind, k, v in group if kind == "st"}
         content = (f"Passage:\n{text}"
                    + (f"\n\nItems:\n{json.dumps(its, ensure_ascii=False)}" if its else "")
-                   + (f"\n\nStatements:\n{json.dumps(sts, ensure_ascii=False)}" if sts else "")
-                   + (f"\n\n{tail}" if sts and tail else ""))
+                   + (f"\n\nStatements:\n{json.dumps(sts, ensure_ascii=False)}" if sts else ""))
         try:
-            got = ask([{"role": "system", "content": MERGED}, {"role": "user", "content": content}])
+            got = ask([{"role": "system", "content": with_tail(MERGED, tail if sts else "")},
+                       {"role": "user", "content": content}])
         except ChatRefused as e:
             if e.status != 400 or len(group) == 1:
                 raise
@@ -1698,6 +1706,16 @@ def verdict_of(st: dict, items: dict[str, dict], check) -> dict:
     return {"verdict": v.word, "why": v.why, "via": v.via}
 
 
+def with_tail(prompt: str, tail: str) -> str:
+    """A pick's system prompt with the core properties after it. WHY THERE, not
+    after the passage (München, 2026-12-03: a pick call's prompt 5,620 ->
+    11,100 tokens once each core property came with its text): the tail is the
+    same for every call of a run, and the chat server keeps the longest prefix
+    a call shares with the one before (llama.cpp's prompt cache,
+    `cache_prompt`), so it is read once per run instead of once per call."""
+    return f"{prompt}\n\n{tail}" if tail else prompt
+
+
 def link(text: str, shown: dict[str, dict], *, ask: Callable[[list[dict]], "Call"],
          calls: list[dict], prompt: str = LINK, step: str = "link", heading: str = "Items",
          tail: str = "") -> dict:
@@ -1712,9 +1730,8 @@ def link(text: str, shown: dict[str, dict], *, ask: Callable[[list[dict]], "Call
         group = todo.pop(0)
         part = {iid: shown[iid] for iid in group}
         try:
-            got = ask([{"role": "system", "content": prompt},
-                       {"role": "user", "content": f"Passage:\n{text}\n\n{heading}:\n{json.dumps(part, ensure_ascii=False)}"
-                                                   + (f"\n\n{tail}" if tail else "")}])
+            got = ask([{"role": "system", "content": with_tail(prompt, tail)},
+                       {"role": "user", "content": f"Passage:\n{text}\n\n{heading}:\n{json.dumps(part, ensure_ascii=False)}"}])
         except ChatRefused as e:
             if e.status != 400 or len(group) == 1:
                 raise

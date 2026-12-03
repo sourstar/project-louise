@@ -391,7 +391,7 @@ def test_the_pick_reads_each_property_s_text_and_the_statement_keeps_what_it_too
 
 def test_the_core_tail_and_the_kept_statement_carry_the_text():
     c = Texted()
-    calls: list[str] = []
+    calls: list[list[dict]] = []
 
     class Find:
         def __call__(self, phrase):
@@ -406,15 +406,16 @@ def test_the_core_tail_and_the_kept_statement_carry_the_text():
                     pilot.Call('{"s1": "P19"}', 1.0, 100, 10)])
 
     def ask(m):
-        calls.append(m[-1]["content"])
+        calls.append(m)
         return next(answers)
     qids = {"Ludovico": "Q1", "Milano": "Q490"}
     r = pilot.one_chunk(TEXT, ask=ask, search=lambda q, d=None: [{"qid": v} for k, v in qids.items() if k in q][:1],
                         prop_ok=lambda p, l: (None, "unknown"), find_props=Find(), check=c.check, lang="it",
                         constraints=c)
-    pick = calls[2]
+    system, pick = calls[2][0]["content"], calls[2][-1]["content"]
     assert TEXTS["P19"]["reads"] in pick and "Douglas Adams → Cambridge" in pick, "its own candidate's text"
-    tail = json.loads(pick.split("Core properties, which any statement may take:\n", 1)[1])
+    assert "Core properties" not in pick
+    tail = json.loads(system.split("Core properties, which any statement may take:\n", 1)[1])
     assert tail == [{"pid": "P31", "label": "instance of", **TEXTS["P31"], "takes": "wikibase-item"}]
     st = r.statements[0]
     assert st["property_text"] == {"pid": "P19", "label": "p19", **TEXTS["P19"]}, "kept: what the pick was told"
@@ -422,3 +423,17 @@ def test_the_core_tail_and_the_kept_statement_carry_the_text():
     assert pilot.reading_ends(st, items_by) == {"SUBJECT": "Ludovico", "VALUE": "Milano",
                                                  "property": st["property_text"]}
     assert pilot.reading_ends({"subject": "e1", "value": "x"}, items_by) == {}, "no text kept: read as before"
+
+
+def test_a_form_s_statement_carries_no_property_text():
+    """München's check of d34c673c: #405 and #553, event-form P31, read "no"
+    against their sentence once the reading was given P31's text. A form's
+    statement was not picked: the reading reads it as before, with no text."""
+    sts = [{"property_resolved": "P31", "property_label": "instance of", "form": "event"},
+           {"property_resolved": "P19", "property_label": "place of birth"}, {"property_resolved": None}]
+    pilot._property_texts(sts, Texted())
+    assert "property_text" not in sts[0] and "property_text" not in sts[2]
+    assert sts[1]["property_text"] == {"pid": "P19", "label": "p19", **TEXTS["P19"]}
+    items = {"e1": {"surface": "Ludovico"}, "e2": {"surface": "Milano"}}
+    assert pilot.reading_ends({**sts[0], "subject": "e1", "object": "e2"}, items) == {}
+
