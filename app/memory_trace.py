@@ -20,6 +20,16 @@ and copies into the hold:
   FREE BUT HELD — a peak freed and kept by the allocator is not the same
   defect as memory still in use. The last STEPS_KEPT steps, written only when
   one is taken.
+- AND THE ALLOCATORS glibc does not see (2026-12-03, the fifth climb: +4.8
+  GiB in 22 s with glibc's heap flat at 6.1-6.4 GiB, read at first as native
+  memory; it was a wikidata part's records decoded whole into small Python
+  objects). CPython's small-object allocator (objects of 512 bytes or less)
+  maps its own arenas, outside malloc — measured: 400,000 small JSON records,
+  RssAnon +690 MiB, mallinfo2 +3 MiB — so a step also counts its blocks
+  (`sys.getallocatedblocks`, ~2 ms over 15 M blocks); and pyarrow's default
+  pool (mimalloc in pyarrow 25) is outside it too, so a step counts its bytes
+  (`pyarrow.total_allocated_bytes`, where pyarrow is loaded). Lance's Rust
+  allocates through libc's malloc: glibc's count holds it.
 
 THE STANDARD, written down: a sampling profiler (py-spy's `dump`, austin)
 reads the same stacks from outside the process without touching it; neither
@@ -98,6 +108,21 @@ def heap() -> dict[str, int] | None:
     return {"in_use": int(m.uordblks + m.hblkhd), "free_held": int(m.fordblks), "arena": int(m.arena)}
 
 
+def allocators() -> dict[str, Any]:
+    """What the allocators glibc's count misses hold: Python's small objects
+    (`py_blocks`, blocks of 512 bytes or less in use) and Arrow's pool
+    (`arrow`, bytes, with its backend) where pyarrow is loaded."""
+    out: dict[str, Any] = {"py_blocks": sys.getallocatedblocks()}
+    pa = sys.modules.get("pyarrow")
+    if pa is not None:
+        try:
+            out["arrow"] = int(pa.total_allocated_bytes())
+            out["arrow_pool"] = pa.default_memory_pool().backend_name
+        except Exception as e:   # noqa: BLE001 — a half-loaded pyarrow: its count is absent, not the step
+            out["arrow"] = f"unread: {type(e).__name__}"
+    return out
+
+
 def _short(filename: str, name: str, line: int) -> str:
     at = filename.rfind(_APP)
     where = filename[at + 1:] if at >= 0 else os.path.basename(filename)
@@ -160,7 +185,8 @@ def sample(state_dir: Path, *, rss: int | None = None, at: str | None = None) ->
         _state["low"] = low
         if rss - low >= STEP_BYTES:
             busy, waiting = busy_threads()
-            step = {"at": at, "rss_anon": rss, "from": low, "heap": heap(), "busy": busy, "waiting": waiting}
+            step = {"at": at, "rss_anon": rss, "from": low, "heap": heap(), **allocators(), "busy": busy,
+                    "waiting": waiting}
             _steps.append(step)
             _state["low"] = rss
         doc = {"pid": os.getpid(), "every_s": EVERY_S, "samples": list(_samples)}
@@ -235,10 +261,17 @@ def said(got: dict[str, Any] | None, *, last: int = 4) -> str:
         top = max(samples, key=lambda s: s[1])
         parts.append(f"the main process {_mib(first[1])} at {first[0]} → {_mib(end[1])} at {end[0]}"
                      + (f" (highest {_mib(top[1])} at {top[0]})" if top is not end else ""))
-    for st in (((got.get("steps") or {}).get("steps")) or [])[-last:]:
+    steps = ((got.get("steps") or {}).get("steps")) or []
+    for i, st in enumerate(steps[-last:], start=max(0, len(steps) - last)):
         h = st.get("heap") or {}
+        before = steps[i - 1].get("py_blocks") if i > 0 else None
         heap_words = (f"; heap {_mib(h.get('in_use'))} in use, {_mib(h.get('free_held'))} free but held"
                       if h else "")
+        if isinstance(st.get("py_blocks"), int):
+            heap_words += (f"; Python objects {st['py_blocks'] / 1e6:,.1f} M blocks"
+                           + (f" ({(st['py_blocks'] - before) / 1e6:+,.1f} M)" if isinstance(before, int) else ""))
+        if isinstance(st.get("arrow"), int):
+            heap_words += f"; Arrow {_mib(st['arrow'])}"
         threads = "; ".join(f"{b.get('thread')} at {(b.get('app') or [b.get('at')])[-1]}"
                             for b in st.get("busy") or []) or "no thread busy"
         parts.append(f"{st.get('at')}: {_mib(st.get('from'))} → {_mib(st.get('rss_anon'))}{heap_words} — "

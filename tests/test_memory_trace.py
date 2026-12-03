@@ -119,3 +119,43 @@ def test_the_guard_keeps_the_killed_main_process_trace_in_the_hold(tmp_path, mon
     assert json.loads(oom_hold.path().read_text())["main_trace"] == rec["main_trace"]
     mt._forget(state)
     assert worker_guard.memory_trace is mt
+
+
+def test_a_step_counts_what_glibc_does_not_see(tmp_path, monkeypatch):
+    """The fifth climb (2026-12-03): +4.8 GiB with glibc's heap flat — a
+    wikidata part's records as small Python objects, which live in CPython's
+    own arenas, outside malloc. A step counts Python's blocks, and Arrow's
+    pool where pyarrow is loaded (mimalloc, also outside malloc)."""
+    import json as json_mod
+
+    import pyarrow  # noqa: F401 — loaded, as in the worker
+    before = mt.allocators()
+    h0 = mt.heap()
+    held = [json_mod.loads(f'{{"uid": "wikidata:Q{i}", "claims": {{"P31": ["Q5"]}}}}') for i in range(200_000)]
+    after = mt.allocators()
+    assert after["py_blocks"] - before["py_blocks"] > 1_000_000, "Python's objects counted"
+    if h0 is not None:
+        assert mt.heap()["in_use"] - h0["in_use"] < 64 * MiB, "and glibc's count barely moves: why the step needs both"
+    assert isinstance(after["arrow"], int) and after["arrow_pool"]
+    mt._forget(tmp_path)
+    monkeypatch.setattr(mt, "busy_threads", lambda: ([], 0))
+    mt.sample(tmp_path, rss=1_000 * MiB, at="a")
+    step = mt.sample(tmp_path, rss=1_300 * MiB, at="b")
+    assert isinstance(step["py_blocks"], int) and "arrow" in step
+    del held
+    mt._forget(tmp_path)
+
+
+def test_the_words_say_each_allocator_and_the_blocks_a_step_added():
+    got = {"steps": {"steps": [
+        {"at": "15:20:25", "from": 13_000 * MiB, "rss_anon": 13_640 * MiB, "py_blocks": 40_000_000,
+         "heap": {"in_use": 6_110 * MiB, "free_held": 510 * MiB}, "arrow": 12 * MiB, "busy": []},
+        {"at": "15:20:28", "from": 13_640 * MiB, "rss_anon": 14_300 * MiB, "py_blocks": 52_500_000,
+         "heap": {"in_use": 6_150 * MiB, "free_held": 520 * MiB}, "arrow": 12 * MiB,
+         "busy": [{"thread": "publisher", "at": "decoder.py:354 raw_decode",
+                   "app": ["app/hold/land.py:106 <genexpr>", "app/pack/records.py:575 iter_records"]}]}]}}
+    words = mt.said(got)
+    assert "15:20:25: 13,000 MiB → 13,640 MiB; heap 6,110 MiB in use, 510 MiB free but held; " \
+           "Python objects 40.0 M blocks; Arrow 12 MiB — no thread busy" in words
+    assert "Python objects 52.5 M blocks (+12.5 M); Arrow 12 MiB — publisher at app/pack/records.py:575 iter_records" \
+        in words
