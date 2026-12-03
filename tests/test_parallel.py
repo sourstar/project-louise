@@ -1116,21 +1116,23 @@ def test_under_pressure_a_pool_nobody_is_inside_is_released_and_its_childrens_me
     monkeypatch.setattr(parallel, "_pool_size", 11)
     parallel.forget_users()
     quiet = time.monotonic() + parallel.PRESSURE_QUIET_S + 1
+    # met's batch only WAITS for room (2026-12-03, 12:15Z): it is inside
+    # `compute`, holds no part, and does not keep the children's keep
     parallel._want("met", 1)
-    assert parallel.release_unused(now=quiet) == (0, 0, "a batch is inside the pool (met)")
-    parallel._want("met", -1)
     parallel._occupy("eurlex", 1)
-    assert parallel.release_unused(now=quiet) == (0, 0, "a batch is inside the pool (eurlex)"), \
-        "a slot held is use"
+    assert parallel.release_unused(now=quiet) == (0, 0, "a part is in the pool (eurlex)"), \
+        "a slot held is use; a batch waiting is not"
     parallel._occupy("eurlex", -1)
     n, kept, why = parallel.release_unused(now=time.monotonic() + 5)
     assert (n, kept) == (0, 0) and why.startswith("the pool was used ") and why.endswith(" s ago"), \
-        "a batch between its pool() and its entry is never cut"
+        "a part between its submission and its entry in flight is never cut"
     assert stopped == []
     n, kept, why = parallel.release_unused(now=quiet)
     me = parallel._anon_of(os.getpid())
-    assert n == 11 and why == "" and stopped == [True] and parallel._pool is None
+    assert n == 11 and why == "" and stopped == [True] and parallel._pool is None, \
+        "met still waits for room: the keep it waits behind is given back under it"
     assert me and kept >= me, "each child's RssAnon, read before it is stopped"
+    parallel._want("met", -1)
 
 
 def test_under_pressure_a_real_idle_pool_ends_its_children(isolated_config, tmp_path, corpus_dir, two_processes):
