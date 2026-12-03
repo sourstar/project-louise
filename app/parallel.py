@@ -63,6 +63,12 @@ _disabled_times = 0
 #: when a caller last asked for the pool or left it (monotonic): the
 #: start of its idleness for `release_idle`. Under `_held_lock`.
 _last_active = time.monotonic()
+#: when a part was last submitted to the shared pool, or a slot taken or given
+#: back (monotonic; 0: never): the quiet `release_unused` waits for under
+#: pressure. NOT `_last_active` — a batch that only WAITS for room enters and
+#: leaves `compute` every round, and four of them kept that clock from ever
+#: going quiet (2026-12-03, 12:15Z). Under `_held_lock`.
+_last_part = 0.0
 #: executors this process has thrown away: a failure surfacing from one of
 #: them later is not a new failure of the pool (`_note_failure`)
 _discarded: "weakref.WeakSet[ProcessPoolExecutor]" = weakref.WeakSet()
@@ -537,20 +543,65 @@ def release_idle(idle_s: float, *, now: float | None = None) -> int:
     return n
 
 
-#: UNDER PRESSURE, an idle pool is released once nobody has entered it for
-#: this long (`release_unused`): the few milliseconds between a batch's
-#: `pool()` and its `_want` are covered many times over, and a pool in steady
-#: use is never stopped between two of its batches
+def _in_use() -> list[str]:
+    """Who uses the shared pool's children NOW, by collection: a slot held,
+    or a part in flight in it (a preparation included; a large part runs in
+    a process of its own and is not the pool's). A batch only WAITING for
+    room is not: it holds no part, and submits to whichever pool there is
+    once its room comes (`_submit_live`)."""
+    with _in_flight_lock:
+        flying = {str(v.get("collection")) for v in _in_flight.values() if not v.get("large")}
+    with _held_lock:
+        held = {str(k) for k, v in _held.items() if v}
+    return sorted(flying | held)
+
+
+def _submit_live(ex, fn, *args):
+    """`ex.submit(fn, *args)` — or, where `ex` was stopped meanwhile to give
+    its children's keep back (`release_unused`, `recycle_for_room`: a batch
+    waiting for room holds no part, so the pool may be stopped under it), the
+    same to the pool that replaces it. Returns (the future, the executor it
+    went to). Any other failure raises, as `ex.submit` does."""
+    global _last_part
+    with _held_lock:
+        _last_part = time.monotonic()       # a part on its way: the pool is in use
+    try:
+        return ex.submit(fn, *args), ex
+    except RuntimeError:
+        if ex not in _discarded:
+            raise
+        fresh = pool()
+        if fresh is None or fresh is ex:
+            raise
+        return fresh.submit(fn, *args), fresh
+
+
+#: UNDER PRESSURE, an idle pool is released once no part has been submitted
+#: to it and no slot taken or given back for this long (`release_unused`,
+#: `_last_part`): the moment between a part's submission and its entry in
+#: flight is covered many times over, and a pool in steady use is never
+#: stopped between two of its parts
 PRESSURE_QUIET_S = 30.0
 
 
 def release_unused(quiet_s: float = PRESSURE_QUIET_S, *,
                    now: float | None = None) -> tuple[int, int, str]:
     """The pool stopped (`discard`) NOW because the worker's memory is over
-    its line (app/memory_yield.py) and nobody is inside it: no batch in
-    `compute`/`compute_pages`, no slot held, no `pool()` call for `quiet_s`.
+    its line (app/memory_yield.py) and nobody USES its children: no part in
+    flight in it, no slot held, no part submitted or slot taken for
+    `quiet_s`. A batch only WAITING for room does not count (`_in_use`).
     Returns (children, the anonymous memory they held in bytes, read just
     before they were stopped; why not, "" when released).
+
+    WAITING IS NOT USING (2026-12-03, 12:15Z, after the deploy of #1178): the
+    worker at 21,929 MiB anonymous, nothing in flight, eleven idle children
+    holding 11.9 GiB — and nothing released, because four collections'
+    batches (legi_F, met, pubmed, wikidata) were waiting in the admission for
+    the room those very children held, and a waiting batch counted as
+    "inside". The keep was given back by nobody while the node climbed; the
+    operator's agent paused it. A waiting batch holds no part: it submits to
+    whichever pool there is once its room comes (`_submit_live`), so the
+    children it waits behind are given back under it.
 
     WHY (2026-12-03, the second worker hold): eleven IDLE parse children held
     9.0 GiB beside the main process's 8.37, the memory watcher read the worker
@@ -570,13 +621,13 @@ def release_unused(quiet_s: float = PRESSURE_QUIET_S, *,
     pool's keep, not an idle one's, is ever what the kernel kills for."""
     global _pool, _pool_size
     with _lock:
+        inside = _in_use()
         with _held_lock:
-            inside = sorted(set(_wanting) | {k for k, v in _held.items() if v})
-            quiet_for = (time.monotonic() if now is None else now) - _last_active
+            quiet_for = (time.monotonic() if now is None else now) - _last_part
         if _pool is None:
             return 0, 0, "the pool has no children"
         if inside:
-            return 0, 0, f"a batch is inside the pool ({', '.join(str(k) for k in inside)})"
+            return 0, 0, f"a part is in the pool ({', '.join(inside)})"
         if quiet_for < quiet_s:
             return 0, 0, f"the pool was used {quiet_for:.0f} s ago"
         ex, n, _pool, _pool_size = _pool, _pool_size, None, 0
@@ -760,12 +811,17 @@ def recycle_for_room(name: str | None, own_slots: int = 0) -> int:
     the pool or holds a slot, another collection's or another stage's of the
     same one (the caller's own `own_slots` aside), since stopping it under
     them would send their parts in-process. The next `pool()` starts fresh
-    children. Returns how many it had (0: nothing stopped)."""
+    children. Returns how many it had (0: nothing stopped).
+
+    A batch only WAITING for room is not inside (2026-12-03, 12:15Z, as
+    `release_unused`): four collections' batches, each waiting for the room
+    the idle children held, each kept the others from giving it back."""
     global _pool, _pool_size
     with _lock:
         with _held_lock:
-            others = (any(k != name for k in _wanting) or _wanting.get(name, 0) > 1
-                      or any(v for k, v in _held.items() if k != name) or _held.get(name, 0) > own_slots)
+            others = any(v for k, v in _held.items() if k != name) or _held.get(name, 0) > own_slots
+        with _in_flight_lock:
+            others = others or any(not v.get("large") for v in _in_flight.values())
         if _pool is None or others:
             return 0
         ex, n, _pool, _pool_size = _pool, _pool_size, None, 0
@@ -1173,9 +1229,10 @@ def occupancy(reset: bool = True) -> dict:
 
 
 def _occupy(name: str | None, delta: int) -> None:
-    global _busy_slots
+    global _busy_slots, _last_part
     n = processes()
     with _held_lock:
+        _last_part = time.monotonic()
         _advance(time.monotonic(), n)
         _busy_slots = max(0, _busy_slots + delta)
         got = _held.get(name, 0) + delta
@@ -2574,8 +2631,12 @@ def compute(kind: str, collection, rows) -> list[tuple[bool, object]]:
                 try:
                     # a LARGE part in a process of its own, bounded by the room
                     # granted; every other part in the shared pool
-                    f = (_LaneTask(kind, collection, part, _allowance(need)) if peak else
-                         ex.submit(_compute_heavy, kind, collection, part))
+                    # (a pool stopped for room while this batch waited is
+                    # replaced, `_submit_live`: never a failure of the batch)
+                    if peak:
+                        f = _LaneTask(kind, collection, part, _allowance(need))
+                    else:
+                        f, ex = _submit_live(ex, _compute_heavy, kind, collection, part)
                 except BaseException:
                     for give in gives:
                         give()
@@ -2754,10 +2815,11 @@ class Interrupted(Exception):
 
 
 def _submit(ex, kind, collection, part):
-    """A part to the pool, or None — broken, or stopped by another caller
-    meanwhile — and then it is computed in-process."""
+    """(a part's future, the executor it went to), or None — broken, or
+    stopped by another caller meanwhile for a reason other than room
+    (`_submit_live`) — and then it is computed in-process."""
     try:
-        return ex.submit(_compute_heavy, kind, collection, part)
+        return _submit_live(ex, _compute_heavy, kind, collection, part)
     except RuntimeError as e:
         _note_failure(e, ex, where=f" in {kind} of {getattr(collection, 'name', collection)}")
         return None
@@ -2818,9 +2880,10 @@ def compute_pages(kind: str, collection, pages, *, stop=None, say=None):
         nonlocal mine
         while queued and (ex is None or _running(inflight) < cap):
             page_no, i, part = queued.popleft()
-            fut = _submit(ex, kind, collection, part) if ex is not None else None
-            if fut is not None:
-                owner[fut] = ex
+            got = _submit(ex, kind, collection, part) if ex is not None else None
+            fut = got[0] if got is not None else None
+            if got is not None:
+                owner[fut] = got[1]
                 mine += 1
                 _occupy(name, 1)
             inflight.append((page_no, i, part, fut))
@@ -3041,7 +3104,7 @@ def prefetch(collection, rows) -> list[str]:
                 _prefetched.pop(memo_key, None)
             break
         try:
-            f = ex.submit(_compute_heavy, "prepare", collection, [row])
+            f, ex = _submit_live(ex, _compute_heavy, "prepare", collection, [row])
         except Exception:   # noqa: BLE001 — a broken pool is handled by the next compute()
             give()
             with _lock:
