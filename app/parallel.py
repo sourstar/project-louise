@@ -2101,8 +2101,10 @@ def forget_deferred() -> None:
         _deferred_rows.clear()
 
 
-def _waited(again: bool) -> str:
+def _waited(again: bool, wait: bool = True) -> str:
     """How long a deferred part was waited for, for its message."""
+    if not wait:
+        return "now (asked without waiting: its caller does the work itself)"
     return "now (deferred before: asked again, not waited for)" if again else f"within {LARGE_WAIT_S:.0f} s"
 
 
@@ -2445,11 +2447,18 @@ def _watchdog(progress: float, futures, ext: dict[int, float]) -> float:
     return bound
 
 
-def compute(kind: str, collection, rows) -> list[tuple[bool, object]]:
+def compute(kind: str, collection, rows, *, wait: bool = True) -> list[tuple[bool, object]]:
     """chunks | metadata | record for every row, in order. `rows` may be
     sqlite3.Row objects (converted; only plain fields travel). The calling
     thread's stop and heartbeat (`controlled`) are honoured at part
-    boundaries: a row not computed by then is answered `Stopped`."""
+    boundaries: a row not computed by then is answered `Stopped`.
+
+    `wait=False` is an OPTIMISATION'S ask (2026-12-03, live 17:21Z: the embed
+    stage's preparation of 128 pubmed and 130 wikidata documents waited ~5
+    min for the pool's room, longer than its stream, which then sent
+    nothing): a part the lane or the memory cannot take at once is deferred
+    at once (MemoryWait), without being noted as deferred and without
+    stopping the children's keep — the caller does that work itself."""
     plain = [dict(r) if not isinstance(r, dict) else r for r in rows]
     if not plain:
         return []
@@ -2460,7 +2469,7 @@ def compute(kind: str, collection, rows) -> list[tuple[bool, object]]:
         # answered as it was then: not asked of the pool again, and never
         # computed here — where one light row would be (below)
         known = [gone_alone(collection, r) for r in plain]
-        rest = iter(compute(kind, collection, [r for r, g in zip(plain, known) if not g]))
+        rest = iter(compute(kind, collection, [r for r, g in zip(plain, known) if not g], wait=wait))
         bound = float(config.PARSE_TIMEOUT_S) + ISOLATE_START_S
         return [_no_answer(bound) if g else next(rest) for g in known]
     from . import parse_journal
@@ -2478,7 +2487,7 @@ def compute(kind: str, collection, rows) -> list[tuple[bool, object]]:
             alone, _failed = _isolated(kind, collection, [[r] for r, s in zip(plain, sus) if s], 0.0,
                                        were="were in progress in the worker's own process when it last ended")
             alone_it = iter(alone)
-            rest = iter(compute(kind, collection, [r for r, s in zip(plain, sus) if not s]))
+            rest = iter(compute(kind, collection, [r for r, s in zip(plain, sus) if not s], wait=wait))
             out_s: list[tuple[bool, object]] = []
             for r, s in zip(plain, sus):
                 if not s:
@@ -2585,6 +2594,7 @@ def compute(kind: str, collection, rows) -> list[tuple[bool, object]]:
                 # a part the pool deferred before is asked, never waited for
                 # again (`deferred_before`; defect 3 of the EUR-Lex5 review)
                 again = bool(k) and deferred_before(collection, part)
+                ask = wait and not again          # waited for, where nothing is in flight (below)
                 if peak and larges >= LARGE_LANES and not _stopped():
                     # A BATCH PUTS AT MOST A LANE'S WORTH OF LARGE UNITS, and
                     # does not queue the others behind them (2026-11-25,
@@ -2607,14 +2617,15 @@ def compute(kind: str, collection, rows) -> list[tuple[bool, object]]:
                 if peak:
                     # a lane, with room for its peak: wait for it only when
                     # nothing else is in flight here to drain meanwhile
-                    if not _take_lane(peak, wait=not futures and not again,
+                    if not _take_lane(peak, wait=ask and not futures,
                                       until=time.monotonic() + LARGE_WAIT_S):
                         if futures or _stopped():
                             break
-                        _note_deferred(collection, part)
+                        if wait:
+                            _note_deferred(collection, part)
                         futures.append((part, _deferred(kind, collection, part,
                                                         f"no room for a {peak / 2 ** 30:.1f} GB parse "
-                                                        f"{_waited(again)}")))
+                                                        f"{_waited(again, wait)}")))
                         nxt += 1
                         continue
                     gives.append(_lane_releaser())
@@ -2624,19 +2635,20 @@ def compute(kind: str, collection, rows) -> list[tuple[bool, object]]:
                 if need:
                     # THE POOL'S MEMORY: the estimates of every part in flight
                     # within the budget, waited for as the lane is
-                    if not _reserve(need, wait=not futures and not again,
+                    if not _reserve(need, wait=ask and not futures,
                                     until=time.monotonic() + LARGE_WAIT_S):
                         for give in gives:
                             give()
                         if futures or _stopped():
                             break
-                        # deferred with nothing of its batch in flight: where the
-                        # cgroup has no room, the children's keep is what holds it
-                        short_of_room = short_of_room or not _measured_room(need)
-                        _note_deferred(collection, part)
+                        if wait:
+                            # deferred with nothing of its batch in flight: where the
+                            # cgroup has no room, the children's keep is what holds it
+                            short_of_room = short_of_room or not _measured_room(need)
+                            _note_deferred(collection, part)
                         futures.append((part, _deferred(kind, collection, part,
                                                         f"no room in the parse pool's memory for a part estimated "
-                                                        f"at {need / 2 ** 30:.1f} GB {_waited(again)}")))
+                                                        f"at {need / 2 ** 30:.1f} GB {_waited(again, wait)}")))
                         nxt += 1
                         continue
                     gives.append(_reservation_releaser(need))
@@ -3036,8 +3048,8 @@ def compute_pages(kind: str, collection, pages, *, stop=None, say=None):
         _want(name, -1)
 
 
-def chunks_for_rows(collection, rows) -> list[tuple[bool, object]]:
-    return compute("chunks", collection, rows)
+def chunks_for_rows(collection, rows, *, wait: bool = True) -> list[tuple[bool, object]]:
+    return compute("chunks", collection, rows, wait=wait)
 
 
 def chunks_names_for_rows(collection, rows) -> list[tuple[bool, object]]:

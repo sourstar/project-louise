@@ -2267,7 +2267,11 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
         if not short:
             return {}
         try:
-            got = parallel.chunks_for_rows(collection, short)
+            # ASKED WITHOUT WAITING (2026-12-03, live 17:21Z): what the pool
+            # cannot take at once, each thread cuts itself, as before the pool
+            # cut anything. Waited for, the preparation of 128 pubmed and 130
+            # wikidata documents sat ~5 min behind the pool's room
+            got = parallel.chunks_for_rows(collection, short, wait=False)
         except Exception:   # noqa: BLE001 — each thread cuts its own, as before
             return {}
         return {r["uid"]: v for r, (ok, v) in zip(short, got) if ok}
@@ -2442,12 +2446,16 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
     # about the requests changes: one document per worker, one text per
     # request (the batch gate's rule), document-serial inside a worker.
     from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-    deadline = time.time() + getattr(config, "EMBED_STREAM_S", 120.0)
     in_flight: dict = {}          # future -> uid
     seen: set[str] = {r["uid"] for r in rows}
     first_held = read_held(rows)
     first_cut = prepared(rows)
     queue: list = [(r, first_held, first_cut.get(r["uid"])) for r in rows]
+    # THE STREAM IS COUNTED FROM ITS FIRST GROUP READY (2026-12-03, live
+    # 17:21Z): counted from before it, a preparation longer than the stream
+    # left `refill` nothing to submit — "0 texts in 0 request(s)", no line of
+    # what became of the documents, and the same batch asked again
+    deadline = time.time() + getattr(config, "EMBED_STREAM_S", 120.0)
     awaiting: dict[int, str] = {}   # book_id -> uid: embedded, its batch not yet committed
     waiting_since = 0.0
     done = deferred = 0
