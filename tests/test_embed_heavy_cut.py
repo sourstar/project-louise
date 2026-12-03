@@ -23,7 +23,7 @@ def _heavy_one(tmp_path, monkeypatch, answer):
     pooled: list[list[str]] = []
     monkeypatch.setattr(worker, "_load_chunks", lambda row, collection: here.append(row["uid"]) or [{"text": "x"}])
 
-    def chunks_for_rows(collection, rows_):
+    def chunks_for_rows(collection, rows_, **_kw):
         pooled.append([r["uid"] for r in rows_])
         return [answer] * len(rows_)
     monkeypatch.setattr(parallel, "chunks_for_rows", chunks_for_rows)

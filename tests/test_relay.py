@@ -304,3 +304,43 @@ def test_quick_text_search_reaches_the_language_plan(isolated_config, monkeypatc
     web._ask_result(web.AskQueryBody(query="balene", quick=True))
     web._ask_result(web.AskQueryBody(query="balene"))
     assert seen == [True, False] and language_plan._quick.get() is False
+
+
+def test_a_probe_holds_the_claim_while_it_runs_and_does_not_linger(isolated_config, monkeypatch):
+    """2026-12-03, 17:10:11–17:15:58Z: the deploy's proof query (one search
+    through the relay) lingered QUESTION_LINGER_S like a person's, and every
+    collection's embedding stood aside for those 5 min after every deploy. A
+    probe is held as a question while it runs, and lingers 0."""
+    from contextlib import contextmanager
+    from app.api import app
+    from app.rage import dispatch
+    monkeypatch.setattr(web, "_ask_result", lambda body: {"hits": [], "timings": {}})
+    held: list = []
+
+    @contextmanager
+    def question(linger=None):
+        held.append(linger)
+        yield
+    monkeypatch.setattr(dispatch, "question", question)
+    c = TestClient(app)
+    for probe, want in ((True, 0.0), (False, None)):
+        held.clear()
+        r = c.post("/ask/relay", json={"kind": "search", "search": {"query": "balene"}, "probe": probe})
+        job = relay.get(r.json()["id"], "guest:None")
+        _wait(lambda j=job: j.state == relay.DONE)
+        assert held == [want], (probe, held)
+
+
+def test_a_probes_leave_keeps_a_persons_linger_and_writes_none_of_its_own(monkeypatch):
+    from app.rage import dispatch
+    written: list[float] = []
+    monkeypatch.setattr(dispatch, "_write_claim", lambda until: written.append(until))
+    board = dispatch._Board()
+    board.enter()
+    board.leave(linger=0.0)
+    assert written[-1] == 0.0, "a probe alone: no claim after it"
+    board.enter()
+    board.leave(linger=300.0)                         # a person's question
+    board.enter()
+    board.leave(linger=0.0)                           # then a probe
+    assert written[-1] > dispatch.time.time() + 200, "the person's linger stands"
