@@ -90,8 +90,49 @@ def test_one_light_row_is_still_computed_here(monkeypatch):
 # --- which pool a process is ------------------------------------------------------
 
 def test_every_pools_name_is_known_to_the_hold_and_fits_the_kernels_name():
-    for comm in (parallel.PARSE_COMM, parallel.LANE_COMM, parallel.PASS_COMM, parallel.LANCE_COMM):
-        assert comm in oom_hold.POOL_OF_COMM and len(comm.encode()) <= 15
+    names = {k: v for k, v in vars(parallel).items() if k.endswith("_COMM") and isinstance(v, str)}
+    assert len(names) >= 13 and len(set(names.values())) == len(names), names
+    for comm in names.values():
+        assert comm in oom_hold.POOL_OF_COMM and len(comm.encode()) <= 15, comm
+    assert set(oom_hold.POOL_OF_COMM) == set(names.values()), "the hold knows no name nobody gives"
+
+
+def test_a_child_no_pool_named_is_named_by_its_parent_watch_and_a_named_one_keeps_its_name():
+    """EVERY CHILD NAMED (2026-12-03: eleven processes at 4.51 GiB read "not
+    named by a pool"). In a process of its own, as a child is."""
+    code = ("import sys\n"
+            "from app import parallel\n"
+            "def comm(): return open('/proc/self/comm').read().strip()\n"
+            "parallel.watch_parent(); a = comm()\n"
+            "parallel.child_start(parallel.name_process, parallel.WRITE_COMM); b = comm()\n"
+            "parallel.watch_parent(); c = comm()\n"
+            "print(a, b, c)")
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60, check=False)
+    assert r.stdout.split() == [parallel.CHILD_COMM, parallel.WRITE_COMM, parallel.WRITE_COMM], r.stderr
+
+
+def test_every_process_pool_in_the_app_names_its_children():
+    """Each executor of processes the app makes is given an initializer — the
+    child names itself there (`name_process`, or `watch_parent`'s own name) —
+    and each child a pool's initializer does not reach names itself first."""
+    import ast
+    from pathlib import Path
+    root = Path(parallel.__file__).parent
+    bare = []
+    for f in sorted(root.rglob("*.py")):
+        tree = ast.parse(f.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            fn = node.func
+            name = fn.attr if isinstance(fn, ast.Attribute) else getattr(fn, "id", "")
+            if name in ("ProcessPoolExecutor", "_Executor") and not any(k.arg == "initializer" for k in node.keywords):
+                bare.append(f"{f.relative_to(root.parent)}:{node.lineno}")
+    assert bare == [], f"an executor of processes whose children are not named: {bare}"
+    for mod, comm in (("app/hold/claim_index.py", "CLAIMS_COMM"), ("app/hold/annotation_methods.py", "METHOD_COMM"),
+                      ("app/hold/relocate.py", "RELOCATE_COMM"), ("app/ask/preview_child.py", "PREVIEW_COMM")):
+        src = (root.parent / mod).read_text(encoding="utf-8")
+        assert src.count("parallel.watch_parent()") == src.count(f"parallel.name_process(parallel.{comm})"), mod
 
 
 def test_each_pools_child_names_itself():

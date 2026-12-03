@@ -347,6 +347,15 @@ POOL_OF_COMM = {
     "louise-lane": "a large part's own process",
     "louise-pass": "a pass's pool",
     "louise-lance": "a Lance child",
+    "louise-write": "a records build's part writers",
+    "louise-wd-pack": "a wikidata pack pass",
+    "louise-index": "a reading's year index",
+    "louise-count": "Wikisource readings' counts",
+    "louise-relocate": "a relocation's pool",
+    "louise-claims": "a claim index's child",
+    "louise-method": "an annotation method's child",
+    "louise-preview": "a figure preview's child",
+    "louise-child": "a child no pool named (it watches its parent)",
 }
 
 

@@ -233,6 +233,7 @@ def _bound_myself(seconds: int) -> None:
     signal.alarm(max(1, seconds))           # SIGALRM ends it: the parent's own clock is shorter
     try:
         from app import parallel
+        parallel.name_process(parallel.PREVIEW_COMM)
         parallel.watch_parent()             # its parent gone, it ends: nobody is left to watch it
     except ImportError:
         pass                                # `main` says it, as "now"

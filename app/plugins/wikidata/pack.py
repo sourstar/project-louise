@@ -541,6 +541,8 @@ def _rows_job(lines: list[bytes], start: int,
 
 
 def _child_nice() -> None:
+    """A pack child: named (the hold's table places it), and nice."""
+    parallel.name_process(parallel.PACK_COMM)
     try:
         os.nice(10)
     except (AttributeError, OSError):

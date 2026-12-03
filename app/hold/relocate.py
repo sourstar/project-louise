@@ -67,6 +67,7 @@ _child: dict = {}
 def _init(name: str, plugin_id: str, corpus: str, manifest: str, record_line: int,
           parser_version: int | None = None) -> None:
     from app import collections as collections_mod, parallel
+    parallel.name_process(parallel.RELOCATE_COMM)
     parallel.watch_parent()                  # the parent decides, while it lives
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, signal.SIG_IGN)   # the parent decides (module docstring)
