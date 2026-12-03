@@ -225,3 +225,26 @@ def test_apply_moves_the_table_where_the_state_says(node, monkeypatch, capsys): 
     assert louise.main(["hold", "collection", "state", "gutenberg", "ready", "--apply"]) == 0
     assert moved == [("gutenberg", "hot")], "ready is the Lance root"
     assert collections_mod._load_one(path).state == "ready"
+
+
+@pytest.mark.parametrize("extra", ['state = "shelved"\n', 'state = "boxed"\n', "locked = true\n"])
+def test_a_collection_kept_on_purpose_is_said_and_is_no_fault(node, extra):  # noqa: F811
+    """A deploy's staging asserts `faults()` empty, never `refusals()`: a
+    shelved or boxed collection is the operator's act (Normattiva-DAR boxed,
+    2026-12-03, stopped 4989962c's staging at step 3)."""
+    _, path, write = node
+    write(extra)
+    collections_mod.load_all()
+    (r,) = collections_mod.refusals()
+    assert r.kept and collections_mod.faults() == ()
+    (path.parent / "nocodex.toml").write_text('title = "no Codex named"\n', encoding="utf-8")
+    collections_mod.load_all()
+    assert {x.name for x in collections_mod.refusals()} == {"gutenberg", "nocodex"}
+    assert [x.name for x in collections_mod.faults()] == ["nocodex"], "a file naming no Codex is a fault"
+
+
+def test_the_staging_check_asserts_faults_not_refusals():
+    from pathlib import Path
+    script = (Path(__file__).resolve().parents[1] / "deploy" / "16f" / "deploy-louise-madlad-t5.sh").read_text()
+    step3 = script[script.index('say "3. the live config loads'):script.index('say "4')]
+    assert "assert not c.faults(), c.faults()" in step3 and "assert not c.refusals()" not in step3
