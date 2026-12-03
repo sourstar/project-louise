@@ -109,6 +109,15 @@ louise hold
                  side, calibration set, reference and tolerance, carried, nothing embedded; her endpoint and model
                  C's file's; her manifest and text index S's, her manifest copied and her text index S's OWN, read where it lies (`state/text-index.json` names `S/index`; never copied nor hard-linked; it moves nothing, so no node stop: routed; the static share, 2026-11-27), one index identity, so she reads S's
                  (docs/notes/sister-shared-index.md); her slices S's. gutenberg-nemo, 2026-11-27)
+              new <plugin> --name N --sister-of S --truncate D [--dry-run]
+                (a TRUNCATED SISTER, 02 §2.7, added 2026-12-03, normattiva-nemo-1024: S's space at D dimensions,
+                 `derivation` {from: S's space_id, kind: truncate, params: {keep: D}} (09 §9.3); her calibration
+                 member S's, cut by the same function; every answer of her encoder cut to D before it is
+                 normalised; the CPU reference read cut. Refused beside any other change to the space or layers.
+                 Case J: carry — her text index COPIED, never read from S's by path, so shelving S takes nothing
+                 she reads — then her vectors cut from S's (book_id windows on threads, re-normalised, each window
+                 marked in the same transaction, resumable), nothing embedded; then her CPU reference and gate.
+                 `node pause S` first)
                                                                        case J, a SISTER INTO A HELD SPACE (added 2026-11-08, normattiva-nemo): `derive` of her sister S
                                                                        into C's space and layers; carry — her parts seeded from S's snapshot, S's manifest and text index
                                                                        copied with nothing of S's vectors said held (A1i); where S cuts by other layers, RELAYERED: the

@@ -36,11 +36,12 @@ they do not (local evidence, 03 §3.3).
 """
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from app.hold import cpu_reference as files
+from app.hold import codex as codex_mod, cpu_reference as files
 
 #: the CPU twin of an encoder is served under the encoder's own name with
 #: this suffix (vega-nemotron-3-embed-1b-cpu, vega-qwen3-embedding-4b-cpu,
@@ -78,7 +79,17 @@ def resolve(codex, role: str, weights: str, count: int) -> files.CpuReference | 
     if not d.is_dir():
         return None
     got = files.node_find(d, set_id=codex.space.calibration.set, count=count)
-    return got if got is not None and got.weights == str(weights) else None
+    if got is None or got.weights != str(weights):
+        return None
+    # A DERIVED SPACE'S REFERENCE IS ITS SOURCE'S, DERIVED (03 §3.3; 02 §2.7):
+    # the store keeps the twin's answers at the encoder's width — its key
+    # names no dim, one reference for every width of these weights — and a
+    # truncated space's gate holds its cut answers to the same cut of them
+    # (cosines are blind to the norm the cut changes)
+    keep = codex_mod.truncated_to(codex)
+    if keep is None:
+        return got
+    return dataclasses.replace(got, vectors=[list(v[:keep]) for v in got.vectors])
 
 
 def put(codex, role: str, *, run_id: str, run: dict[str, Any], vectors: Sequence[Sequence[float]],
