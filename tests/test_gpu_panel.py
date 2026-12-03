@@ -294,7 +294,7 @@ def test_a_second_bar_shows_the_cards_paging_in_system_ram(client, monkeypatch, 
     paged = (4103064 + 423928) * 1024
     assert '<div class="gpu-bar whose paging"' in html
     # compact (operator, 2026-12-03: "RAM 0.94/12 GiB"): paged against the floor, the rest in its title
-    ram = f">RAM {gpu.gib_of(paged, 12 << 30)}</div>"
+    ram = f">RAM {gpu.gib_of(paged, 64000000 * 1024 - (12 << 30))}</div>"
     assert ram in html and f"system RAM {gpu.size(64000000 * 1024)}, {gpu.size(40000000 * 1024)} available" in html
     # the bar comes BELOW the card's VRAM bar
     assert html.index("VRAM 23.96/31.89 GiB") < html.index(ram)
@@ -308,14 +308,13 @@ def test_a_second_bar_shows_the_cards_paging_in_system_ram(client, monkeypatch, 
     assert f"available {gpu.size(40000000 * 1024)}" in legend and 'swatch paged' in legend
 
 
-def test_the_ram_lines_scale_is_the_floor_or_less_where_less_ram_is_there():
-    """Operator, 2026-12-03: "Adapt the floor size to the current ram
-    available for paging (if there are not 12 GB available, shrink it)"."""
-    floor, paged = 12 << 30, ARC.paged                     # 4.32 GiB paged on the fixture's card
-    assert gpu.paging(ARC, {"total": 64 << 30, "available": 28 << 30}, floor)["scale"] == floor
-    assert gpu.paging(ARC, {"total": 64 << 30, "available": 5 << 30}, floor)["scale"] == paged + (5 << 30), \
-        "what is paged and what is available: what paging can reach, under the 12 GiB"
-    assert gpu.paging(ARC, {"total": 64 << 30, "available": 5 << 30}, None)["scale"] == paged + (5 << 30)
+def test_the_ram_lines_scale_is_the_hosts_ram_less_the_floor():
+    """Operator, 2026-12-03: "Use total RAM - floor: RAM 0.94/49.89 GiB"."""
+    floor = 12 << 30
+    host = {"total": int(61.89 * (1 << 30)), "available": 28 << 30}
+    assert gpu.paging(ARC, host, floor)["scale"] == host["total"] - floor
+    assert gpu.gib_of(943 * (1 << 20) + 20 * (1 << 20), host["total"] - floor) == "0.94/49.89 GiB"
+    assert gpu.paging(ARC, host, None)["scale"] == host["total"], "no floor: the whole RAM"
 
 
 def test_the_compact_figure():
