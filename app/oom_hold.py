@@ -186,7 +186,7 @@ def victim(details: dict[str, Any]) -> dict[str, Any] | None:
     part = next((p for p in parts if p.get("pid") is not None and p.get("pid") == dead.get("pid")), None)
     return {"certain": False, "pid": dead.get("pid"), "rss_anon": dead.get("rss_anon"),
             "sampled_at": before.get("at"), "part": _part_of(part) if part else None,
-            "in_flight": len(parts)}
+            "in_flight": len(parts), "pool": dead.get("pool")}
 
 
 def _part_of(part: dict[str, Any]) -> dict[str, Any]:
@@ -216,6 +216,10 @@ def said(v: dict[str, Any] | None) -> str:
     was = f"pid {v.get('pid')}, {_mib(v.get('rss_anon'))} anonymous at the last sample ({v.get('sampled_at')})"
     if part:
         return f"the process killed is most likely {was}, the large part's own ({held})"
+    pool = v.get("pool")
+    if pool and pool != "the parse pool":
+        # named by its pool (or by none): not assumed to be the shared pool's
+        return f"the process killed is most likely {was}, {pool}"
     return (f"the process killed is most likely {was}, a child of the shared pool: which of the "
             f"{v.get('in_flight')} part(s) in flight it held is not known")
 
@@ -325,9 +329,33 @@ def processes(cgroup: str | None = None, *, proc: str = "/proc") -> list[dict[st
             cmd = Path(proc, str(pid), "cmdline").read_bytes().split(b"\0")
         except (OSError, ValueError):
             continue                        # gone meanwhile
+        try:
+            comm = Path(proc, str(pid), "comm").read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            comm = ""
         out.append({"pid": pid, "rss_anon": anon, "oom_score_adj": adj,
-                    "cmd": " ".join(c.decode("utf-8", "replace") for c in cmd[:4] if c)[:120]})
+                    "cmd": " ".join(c.decode("utf-8", "replace") for c in cmd[:4] if c)[:120],
+                    "comm": comm, "pool": pool_of(pid, comm)})
     return sorted(out, key=lambda p: -(p["rss_anon"] or 0))
+
+
+#: WHICH POOL A PROCESS IS, by the name its pool gave it (`parallel.name_process`;
+#: 2026-12-03: at the 05:31Z kill ten children at 0.44-0.58 GB could not be
+#: placed). The kernel's own OOM table prints the same name for every task.
+POOL_OF_COMM = {
+    "louise-parse": "the parse pool",
+    "louise-lane": "a large part's own process",
+    "louise-pass": "a pass's pool",
+    "louise-lance": "a Lance child",
+}
+
+
+def pool_of(pid: int, comm: str) -> str:
+    """The pool a process of the cgroup is: by its name; "the main process"
+    for this one; "not named by a pool (<comm>)" otherwise."""
+    if pid == os.getpid():
+        return "the main process"
+    return POOL_OF_COMM.get(comm) or f"not named by a pool ({comm or 'name not read'})"
 
 
 def last_sample() -> dict[str, Any]:

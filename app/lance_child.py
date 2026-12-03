@@ -100,7 +100,7 @@ def _call(op: str, ds, kw: dict[str, Any]):
     caches = embeddings._budget(config.WORKER_LANCE_CACHE_BYTES)
     try:
         ex = ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn"),
-                                 initializer=parallel.watch_parent)
+                                 initializer=parallel.lance_child_init)
     except OSError:
         return _here(op, ds, kw)                # no child to be had: here, leak and all
     try:
@@ -177,7 +177,7 @@ def create_index(tbl, column: str, kind: str, options: dict[str, Any]):
     caches = embeddings._budget(config.WORKER_LANCE_CACHE_BYTES)
     try:
         ex = ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn"),
-                                 initializer=parallel.watch_parent)
+                                 initializer=parallel.lance_child_init)
     except OSError:
         return here()
     try:
