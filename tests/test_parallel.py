@@ -437,6 +437,9 @@ def test_a_pool_that_does_not_answer_never_blocks_the_caller(isolated_config, tm
         def cancel(self):
             return True
 
+        def add_done_callback(self, fn):
+            pass                    # never done: what it reserved is given back by the batch
+
     class DeadPool:
         def submit(self, *a, **k):
             return DeadFuture()
@@ -447,6 +450,7 @@ def test_a_pool_that_does_not_answer_never_blocks_the_caller(isolated_config, tm
     got = parallel.compute("chunks", c, rows)
     assert got == expected, "the batch is answered without the pool, correctly"
     assert parallel.health()["failures"] == 1
+    assert parallel.reserved() == 0, "every part's reservation given back (2026-12-03: each part reserves)"
 
     # it keeps working, and after PARSE_MAX_FAILURES it stops trying children
     monkeypatch.setattr(config, "PARSE_MAX_FAILURES", 2)

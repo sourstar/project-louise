@@ -1020,6 +1020,11 @@ def _refused(endpoint, f: RemoteFile, spec: AcquisitionSpec, manager, endpoint_k
                        error=f"Refused ({status}): {error}"[:300])
 
 
+#: corpus dir -> the units this pass's `prepare` named revised (held, changed
+#: at the origin): never adopted by `_unit_fetch`, whatever is on disk
+_revised_in_pass: dict[str, frozenset] = {}
+
+
 def _unit_fetch(endpoint, f: RemoteFile, collection, spec: AcquisitionSpec,
                 manager, endpoint_key: str) -> _FileResult:
     """A unit the spec's UnitFetcher serves (spec.UnitFetcher): landed whole,
@@ -1027,6 +1032,16 @@ def _unit_fetch(endpoint, f: RemoteFile, collection, spec: AcquisitionSpec,
     records the mark's row and digest; the listing's date is what the next
     pass compares (`_is_pending`). Raises as the normal path raises."""
     dest = collection.corpus_dir / f.rel_path
+    # A HELD UNIT IS ADOPTED, NOT ASKED AGAIN, where its fetcher says a held
+    # unit is current (spec.UnitFetcher `held_is_current`) and this pass's
+    # `prepare` did not name it revised: the Met, 2026-12-03 (München) — its
+    # ledger restarted with the collection's re-create, and ~700 objects
+    # every 10 min already on disk were fetched again
+    if (getattr(spec.unit_fetcher, "held_is_current", False) and dest.is_file()
+            and f.rel_path not in _revised_in_pass.get(str(collection.corpus_dir), frozenset())):
+        adopted = _adopt_one_file(f, collection, spec)
+        if adopted is not None:
+            return adopted
     started = time.monotonic()
     try:
         moved = int(spec.unit_fetcher.fetch(endpoint, f, dest) or 0)
@@ -1613,6 +1628,7 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
     # end the pass before the origin is asked anything. It runs under the
     # pass's stop, bound as a listing's is, so a long build reads it (Q7)
     prepare = getattr(spec.unit_fetcher, "prepare", None) if spec.unit_fetcher is not None else None
+    _revised_in_pass[str(collection.corpus_dir)] = frozenset()      # this pass's own, below
     if prepare is not None:
         try:
             # its answer: held files the bulk shows the origin revised in place
@@ -1620,6 +1636,8 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
             with _listing_bound(stop, priority):
                 revised = prepare(files, [f for f in files if f.rel_path in pending], collection, endpoints[0])
             listed = {f.rel_path for f in files}
+            # the units the origin revised: fetched again, never adopted (`_unit_fetch`)
+            _revised_in_pass[str(collection.corpus_dir)] = frozenset(p for p in (revised or ()) if p in listed)
             more = {p for p in (revised or ()) if p in listed} - pending
             if more:
                 pending |= more
