@@ -1,0 +1,318 @@
+"""PROPERTY MATCHING, the gutenberg-data pilot's step of 2026-12-03 (the
+operator, own word "Do it", then "One retry and flag it, both if 2nd try is
+accepted or not, for next improvement" and "The refused property might also
+be the only option we had, flag it as well"). Measured on gdata-147c7687's
+Italian book: 266 statements with a property, 91 kept, 92 refused by
+Wikidata's constraints (subject type 38, value type 33, datatype 21).
+
+1. CONSTRAINTS BEFORE THE PICK (`offers`). Where a statement's ends are
+   linked, each candidate — its own and the core's — is set against the
+   property's subject-type and value-type constraints with the checker the
+   verdict uses (tools/measure/wikidata_constraints.py `type_fit`), before
+   the pick. One that fails is not offered (`filtered`); an end not linked
+   is not judged, so the candidate is offered as before. A statement left
+   with nothing it may take is "none", a new relationship, never a
+   constraint failure. The datatype stays the pick's own "takes".
+2. DIRECTION. A candidate that fails on (subject, object) and fits on
+   (object, subject) is offered the other way: as its inverse property
+   (P1696) where its record names one that fits, else marked "reversed",
+   the ends swapped when it is picked (`reversed` on the statement).
+3. NUMBER WORDS (`read_number`). A quantity property's literal written in
+   words ("centomila") is read as a number in the book's language,
+   kept in `value` as the passage writes it and given in `quantity`; a
+   fraction or a vague quantity ("metà delle persone", "migliaia") stays a
+   quote, flagged, never a number.
+4. ONE RETRY (gutenberg_data_pilot `_retry_refused`): a statement whose
+   property is refused goes back to the pick once, that property removed;
+   every retried statement is flagged `retried`, and one whose refused
+   property was its only own candidate is flagged `refused_only_option`
+   and not retried (the core is not counted: it is offered to every
+   statement, so counting it would hide the thin searches the flag shows).
+
+THE STANDARD, written down: Wikibase's WikibaseQualityConstraints runs the
+type checks live against Wikidata, an outside source (see
+wikidata_constraints.py); the number words are read with the word lists
+num2words (pinned in requirements.txt) writes for the language — the reverse
+of the job it was built for. text2num (`text_to_num.text2num`) reads number
+words directly for a dozen languages and would replace `read_number`; it is
+a new dependency, not worth it for one quantity property in one pilot.
+"""
+from __future__ import annotations
+
+import re
+import unicodedata
+from collections.abc import Callable
+from functools import cache
+
+#: whole words that join the parts of a number, dropped before it is read
+_JOINERS = {"it": {"e"}, "en": {"and"}, "es": {"y"}, "pt": {"e"}, "fr": {"et"}, "ca": {"i"}, "de": {"und"},
+            "nl": {"en"}, "da": {"og"}, "sv": {"och"}}
+#: fractions a number word may be followed by: the number then is no count
+_HALVES = {"it": {"mezzo", "mezza", "metà"}, "en": {"half", "halves", "quarter", "quarters"},
+           "es": {"medio", "media", "mitad"}, "fr": {"demi", "demie", "moitié", "quart", "quarts"},
+           "pt": {"meio", "meia", "metade"}, "de": {"halb", "halbe", "hälfte", "viertel"}}
+_SCALES = (1000, 10 ** 6, 10 ** 9)
+
+
+def _norm(text: str) -> str:
+    return unicodedata.normalize("NFC", text).casefold()
+
+
+def _squash(words: list[str], lang: str) -> str:
+    joiners = _JOINERS.get(lang, set())
+    return "".join(w for w in words if w not in joiners)
+
+
+def _words(text: str) -> list[str]:
+    return [w for w in re.split(r"[\s,\-‐]+", _norm(text)) if w]
+
+
+@cache
+def _atoms(lang: str) -> dict[str, tuple[int, bool]] | None:
+    """The language's number atoms, squashed: every number under a thousand
+    as num2words writes it -> (value, False), and each scale word — its
+    singular ("mille", "un milione") and the word after two ("mila",
+    "milioni") -> (scale, True). None where num2words has no such language."""
+    try:
+        from num2words import num2words
+        num2words(2, lang=lang)
+    except (NotImplementedError, ImportError, OverflowError, KeyError):
+        return None
+    atoms: dict[str, tuple[int, bool]] = {}
+    for n in range(1000):
+        atoms.setdefault(_squash(_words(num2words(n, lang=lang)), lang), (n, False))
+    two = _squash(_words(num2words(2, lang=lang)), lang)
+    for s in _SCALES:
+        atoms[_squash(_words(num2words(s, lang=lang)), lang)] = (s, True)
+        plural = _squash(_words(num2words(2 * s, lang=lang)), lang)
+        if plural.startswith(two) and len(plural) > len(two):
+            atoms.setdefault(plural[len(two):], (s, True))
+    return atoms
+
+
+def _read_squashed(word: str, atoms: dict[str, tuple[int, bool]]) -> int | None:
+    """One squashed run of number words, cut into atoms (fewest pieces) and
+    added up the usual way: a scale multiplies what came before it."""
+    best: dict[int, list | None] = {len(word): []}
+    for i in range(len(word) - 1, -1, -1):
+        ways = [[atoms[word[i:j]], *best[j]] for j in range(len(word), i, -1)
+                if word[i:j] in atoms and best.get(j) is not None]
+        best[i] = min(ways, key=len) if ways else None
+    pieces = best[0]
+    if not pieces:
+        return None
+    total = current = 0
+    last: int | None = None
+    for value, scale in pieces:
+        if scale:
+            total += (current or 1) * value
+            current, last = 0, None
+            continue
+        if last is not None and not value < _place(last):
+            return None                      # "two eight" is no number; "cento venti" is
+        current += value
+        last = value
+    return total + current
+
+
+def _place(n: int) -> int:
+    """The largest power of ten dividing n: what may follow it in a number."""
+    p = 1
+    while n and n % (p * 10) == 0:
+        p *= 10
+    return p
+
+
+def read_number(text: str, lang: str | None) -> tuple[int | None, str]:
+    """A literal written in words, read as a number: (the number, "") where
+    its leading words are one and no fraction follows; (None, why) else —
+    "no number words for <lang>", "a fraction or a vague quantity"."""
+    atoms = _atoms(lang or "")
+    if atoms is None:
+        return None, f"no number words for {lang or 'this language'}"
+    words = _words(text)
+    if words and words[0] in _HALVES.get(lang or "", set()):
+        return None, "a fraction or a vague quantity"           # "metà delle persone", "mezzo milione"
+    for k in range(len(words), 0, -1):
+        n = _read_squashed(_squash(words[:k], lang or ""), atoms)
+        if n is None:
+            continue
+        rest = words[k:]
+        if rest and (rest[0] in _HALVES.get(lang or "", set()) or _ordinal_stem(rest[0], lang or "")):
+            return None, "a fraction or a vague quantity"
+        return n, ""
+    return None, "not a count: a vague quantity or no number words"
+
+
+@cache
+def _ordinals(lang: str) -> tuple[str, ...]:
+    try:
+        from num2words import num2words
+        return tuple({_norm(num2words(n, lang=lang, to="ordinal"))[:-1] for n in range(3, 13)})
+    except (NotImplementedError, ImportError, OverflowError, KeyError, TypeError):
+        return ()
+
+
+def _ordinal_stem(word: str, lang: str) -> bool:
+    """"tre quarti", "two thirds": a count followed by an ordinal is a fraction."""
+    return any(len(s) >= 4 and word.startswith(s) for s in _ordinals(lang))
+
+
+def read_numbers(statements: list[dict], lang: str | None, datatype_of: Callable[[str], str | None]) -> None:
+    """3: each statement whose property takes a quantity and whose literal
+    holds no digit is read for number words — `quantity` the number,
+    `number_words` what was read; or `quantity_quote` (kept as the passage
+    writes it, never a number) with why. Read again on each pick (a retry)."""
+    for st in statements:
+        for k in ("quantity", "number_words", "quantity_quote"):
+            st.pop(k, None)
+        pid, value = st.get("property_resolved"), st.get("value")
+        if not pid or value is None or re.search(r"\d", str(value)):
+            continue
+        if datatype_of(pid) != "quantity":
+            continue
+        n, why = read_number(str(value), lang)
+        if n is not None:
+            st["quantity"] = str(n)
+            st["number_words"] = {"said": str(value), "number": n}
+        else:
+            st["quantity_quote"] = {"said": str(value), "why": why}
+
+
+# ---- 1 and 2: what the pick is offered ---------------------------------------
+
+def offers(st: dict, cands: list[dict], core: list[dict], items: dict[str, dict],
+           constraints) -> tuple[list[dict], set[str], dict]:
+    """A statement's candidates after its property's type constraints, judged
+    only where every item end is linked (its subject, and its object where it
+    has one; an unknown value is an end not linked): (its own offers — a
+    reversed or inverse one among them, a core property moved there when only
+    the other way fits —, the core properties it cannot take, what was
+    filtered). Elsewhere every candidate is offered as before."""
+    if constraints is None:
+        return cands, set(), {}
+    subj = (items.get(st.get("subject")) or {}).get("qid")
+    obj_id = st.get("object")
+    obj = (items.get(obj_id) or {}).get("qid") if obj_id is not None else None
+    if subj is None or st.get("somevalue") or (obj_id is not None and obj is None):
+        return cands, set(), {}
+    has_object = obj_id is not None
+
+    def fits(pid: str, s: str | None, o: str | None) -> bool | None:
+        try:
+            return constraints.type_fit(pid, subject=s, obj=o, has_object=has_object).ok
+        except Exception:   # noqa: BLE001 — a record not to be read judges nothing
+            return None
+
+    def judged(c: dict) -> dict | None:
+        """The candidate as offered (itself, its inverse, or itself reversed),
+        or None: it fits neither way. Unchecked (None) is no failure."""
+        pid = c["pid"]
+        if fits(pid, subj, obj) is not False:
+            return c
+        if has_object and fits(pid, obj, subj) is True:
+            inv = constraints.inverse_of(pid)
+            if inv and fits(inv, subj, obj) is True:
+                dt = constraints.datatype_of(inv)
+                return {"pid": inv, "label": constraints.label_of(inv), "inverse_of": pid,
+                        **({"datatype": dt} if dt else {})}
+            return {**c, "reversed": True}
+        return None
+    out: list[dict] = []
+    removed: list[str] = []
+    for c in cands:
+        j = judged(c)
+        if j is None:
+            removed.append(c["pid"])
+        elif all(o["pid"] != j["pid"] for o in out):
+            out.append(j)
+    excluded: set[str] = set()
+    for c in core:
+        j = judged(c)
+        if j is c:
+            continue
+        excluded.add(c["pid"])
+        if j is not None and all(o["pid"] != j["pid"] for o in out):
+            out.append(j)                    # only the other way fits: offered so, among its own
+    moved = {o.get("inverse_of") or o["pid"] for o in out}
+    filtered = {k: v for k, v in (("candidates", removed),
+                                  ("core", sorted(p for p in excluded if p not in moved))) if v}
+    return out, excluded, filtered
+
+
+def offer_shown(c: dict) -> dict:
+    """A candidate as the pick reads it."""
+    return {"pid": c["pid"], "label": c.get("label"), "description": c.get("description"),
+            **({"takes": c["datatype"]} if c.get("datatype") else {}),
+            **({"reversed": True} if c.get("reversed") else {}),
+            **({"inverse_of": c["inverse_of"]} if c.get("inverse_of") else {})}
+
+
+# ---- the counts -----------------------------------------------------------------
+
+def counts(statements: list[dict], chunks: list[dict] | None = None) -> dict:
+    """What the four did in a book: filtered before the pick (statements,
+    candidates, core), reversed (swapped, inverse), number words (converted,
+    kept as a quote), retried (accepted on the 2nd try, refused again, became
+    none), refused only option, and the retry's seconds a chunk."""
+    f = [st.get("filtered") or {} for st in statements]
+    rv = [st.get("reversed") or {} for st in statements]
+    rt = [st.get("retried") for st in statements if st.get("retried")]
+    retry_s = [sum(c.get("s", 0.0) for c in ch.get("calls") or [] if c.get("step") == "retry")
+               for ch in chunks or []]
+    return {"filtered": [sum(1 for x in f if x), sum(len(x.get("candidates") or ()) for x in f),
+                         sum(len(x.get("core") or ()) for x in f)],
+            "reversed": [sum(1 for x in rv if x.get("how") == "swapped"), sum(1 for x in rv if x.get("how") == "inverse")],
+            "numbers": [sum(1 for st in statements if st.get("number_words")),
+                        sum(1 for st in statements if st.get("quantity_quote"))],
+            "retried": [len(rt), sum(1 for x in rt if x["second_verdict"] in ("ok", "unchecked")),
+                        sum(1 for x in rt if x["second_verdict"] == "dropped"),
+                        sum(1 for x in rt if x["second"] == "none")],
+            "only_option": sum(1 for st in statements if st.get("refused_only_option")),
+            "retry_s_chunk": (sum(retry_s) / len(retry_s)) if retry_s else 0.0}
+
+
+def compare_lines(rows: list[tuple[str, dict, dict]]) -> list[str]:
+    """compare.md's section: per book (title, before's counts, after's)."""
+    if not rows:
+        return []
+    out = ["", "## Property matching (2026-12-03)", "",
+           ("| book | filtered before the pick: statements (candidates / core) | reversed: swapped / inverse "
+            "| number words: converted / kept as a quote | retried → accepted on the 2nd try / refused again "
+            "/ became none | refused, the only option | retry s/chunk |"), "|" + "---|" * 7]
+    for title, _b, a in rows:
+        f, rv, nw, rt = a["filtered"], a["reversed"], a["numbers"], a["retried"]
+        out.append(f"| {title} | {f[0]} ({f[1]} / {f[2]}) | {rv[0]} / {rv[1]} | {nw[0]} / {nw[1]} | "
+                   f"{rt[0]} → {rt[1]} / {rt[2]} / {rt[3]} | {a['only_option']} | {a['retry_s_chunk']:.1f} |")
+    return out
+
+
+def summary(books: list[dict]) -> list[str]:
+    """report.md's section: the counts, then every retried statement (its
+    phrase, the first property and why it was refused, the second and its
+    verdict) and every refused only option, for the next improvement."""
+    sts = [st for b in books for ch in b.get("chunks") or [] for st in ch.get("statements") or []]
+    c = counts(sts, [ch for b in books for ch in b.get("chunks") or []])
+    rt = [st for st in sts if st.get("retried")]
+    only = [st for st in sts if st.get("refused_only_option")]
+    if not (any(c["filtered"]) or any(c["reversed"]) or any(c["numbers"]) or rt or only):
+        return []
+    f, rv, nw, r = c["filtered"], c["reversed"], c["numbers"], c["retried"]
+    lines = ["", "## Property matching (2026-12-03)", "",
+             (f"Filtered before the pick: {f[0]:,} statements ({f[1]:,} of their own candidates, {f[2]:,} core "
+              f"properties). Reversed: {rv[0]:,} swapped, {rv[1]:,} by the inverse property. Number words: "
+              f"{nw[0]:,} converted, {nw[1]:,} kept as a quote. Retried: {r[0]:,} — accepted on the 2nd try "
+              f"{r[1]:,}, refused again {r[2]:,}, became none {r[3]:,}. Refused, the only option: "
+              f"{c['only_option']:,}. Retry {c['retry_s_chunk']:.1f} s a chunk.")]
+    if rt:
+        lines += ["", "| phrase | first (why refused) | second | its verdict |", "|---|---|---|---|"]
+        for st in rt:
+            x = st["retried"]
+            lines.append(f"| {st.get('relation')} | {x['first']} ({'; '.join(x.get('first_why') or [])[:160]}) | "
+                         f"{x['second']} | {x['second_verdict']} |")
+    if only:
+        lines += ["", "| phrase | the only option, refused | why |", "|---|---|---|"]
+        for st in only:
+            x = st["refused_only_option"]
+            lines.append(f"| {x['phrase']} | {x['property']} | {'; '.join(x.get('why') or [])[:160]} |")
+    return lines

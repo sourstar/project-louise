@@ -104,3 +104,43 @@ def test_each_entity_is_read_once():
     for _ in range(3):
         c.check("P19", subject="Q1", obj="Q490", has_object=True)
     assert len(reads) == len(set(reads))
+
+
+# ---- PROPERTY MATCHING (2026-12-03): the type constraints alone, the inverse ---
+
+def test_type_fit_judges_the_ends_both_ways_and_says_what_is_not_linked():
+    c = wc.Checker(lambda eid: ENTITIES.get(eid))
+    assert c.type_fit("P19", subject="Q1", obj="Q490", has_object=True).ok is True
+    back = c.type_fit("P19", subject="Q490", obj="Q1", has_object=True)
+    assert back.ok is False and any(w.startswith("subject type") for w in back.why) \
+        and any(w.startswith("value type") for w in back.why)
+    assert c.type_fit("P19", subject="Q1", obj=None, has_object=True).ok is None, "an end not linked: unchecked"
+    assert c.type_fit("P9999", subject="Q1", obj="Q490", has_object=True).ok is None, "a record not held"
+    # the datatype is the check's, never the type filter's
+    assert c.type_fit("P1082", subject="Q1", obj=None, has_object=False).ok is True
+    assert c.check("P1082", subject="Q1", obj=None, has_object=False, value="centomila").ok is False
+
+
+def test_the_inverse_label_and_datatype_are_the_property_records_own():
+    ents = {"P36": {"datatype": "wikibase-item", "labels": {"en": {"value": "capital"}},
+                    "claims": {wc.INVERSE: [{"mainsnak": {"datavalue": {"value": {"id": "P1376"}}}, "rank": "normal"}]}},
+            "P1376": {"datatype": "wikibase-item", "labels": {"en": {"value": "capital of"}}}}
+    c = wc.Checker(ents.get)
+    assert c.inverse_of("P36") == "P1376" and c.inverse_of("P1376") is None and c.inverse_of("P0") is None
+    assert c.label_of("P1376") == "capital of" and c.label_of("P0") is None
+    assert c.datatype_of("P36") == "wikibase-item" and c.datatype_of("P0") is None
+
+
+def test_a_class_walk_is_asked_once():
+    asked: list[str] = []
+
+    def record(eid):
+        asked.append(eid)
+        return ENTITIES.get(eid)
+    c = wc.Checker(record)
+    c._cache = {}                                        # entity reads counted, not cached
+    c.entity = lambda eid: record(eid)                   # type: ignore[method-assign]
+    first = c.reaches("Q490", frozenset({GEO}), wc.REL_INSTANCE)
+    n = len(asked)
+    assert first is True and n > 0
+    assert c.reaches("Q490", frozenset({GEO}), wc.REL_INSTANCE) is True and len(asked) == n, "memoized"
