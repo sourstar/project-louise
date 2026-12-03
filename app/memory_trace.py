@@ -140,6 +140,22 @@ def allocators() -> dict[str, Any]:
     return out
 
 
+def reserved() -> int | str | None:
+    """What the worker's parse budget counts as reserved now
+    (`parallel.reserved`: the parts in flight, a pass's children, what a pass
+    holds), beside the memory the step climbed to: how much of the climb the
+    budget knew of. None where the pool's module is not loaded. Asked for by
+    München (2026-12-03, 18:31Z): the steps of the first pack pass after the
+    sixth kill could not say it."""
+    par = sys.modules.get("app.parallel")
+    if par is None:
+        return None
+    try:
+        return int(par.reserved())
+    except Exception as e:   # noqa: BLE001 — an unread count is absent, never the step
+        return f"unread: {type(e).__name__}"
+
+
 def _short(filename: str, name: str, line: int) -> str:
     at = filename.rfind(_APP)
     where = filename[at + 1:] if at >= 0 else os.path.basename(filename)
@@ -208,8 +224,8 @@ def sample(state_dir: Path, *, rss: int | None = None, at: str | None = None) ->
         _state["low"] = low
         if rss - low >= STEP_BYTES:
             busy, waiting = busy_threads()
-            step = {"at": at, "rss_anon": rss, "from": low, "heap": heap(), **allocators(), "busy": busy,
-                    "waiting": waiting}
+            step = {"at": at, "rss_anon": rss, "from": low, "heap": heap(), **allocators(),
+                    "reserved": reserved(), "busy": busy, "waiting": waiting}
             _steps.append(step)
             _state["low"] = rss
         steps = {"pid": os.getpid(), "step_bytes": STEP_BYTES, "steps": list(_steps)} if step else None
@@ -239,7 +255,7 @@ def sample(state_dir: Path, *, rss: int | None = None, at: str | None = None) ->
 
 
 def _short_step(st: dict[str, Any]) -> dict[str, Any]:
-    return {k: st.get(k) for k in ("at", "rss_anon", "from", "py_blocks", "arrow")} | {
+    return {k: st.get(k) for k in ("at", "rss_anon", "from", "py_blocks", "arrow", "reserved")} | {
         "busy": [b.get("thread") for b in st.get("busy") or []]}
 
 
@@ -316,6 +332,8 @@ def said(got: dict[str, Any] | None, *, last: int = 4) -> str:
                            + (f" ({(st['py_blocks'] - before) / 1e6:+,.1f} M)" if isinstance(before, int) else ""))
         if isinstance(st.get("arrow"), int):
             heap_words += f"; Arrow {_mib(st['arrow'])}"
+        if isinstance(st.get("reserved"), int):
+            heap_words += f"; the parse budget reserved {_mib(st['reserved'])}"
         threads = "; ".join(f"{b.get('thread')} at {(b.get('app') or [b.get('at')])[-1]}"
                             for b in st.get("busy") or []) or "no thread busy"
         parts.append(f"{st.get('at')}: {_mib(st.get('from'))} → {_mib(st.get('rss_anon'))}{heap_words} — "
