@@ -45,7 +45,8 @@ def test_the_panel_shows_the_card_its_memory_and_each_model(client, monkeypatch)
     assert asked == ["http://gpu-probe:8080/gpu"]
     assert "Battlemage G31 [Arc Pro B70]" in html and "Intel Corporation" in html
     # the node's figures, 2026-09-18: the driver's own used, and free from it
-    assert "VRAM 31.89 GiB · used 23.96 GiB" in html and "free 7.93 GiB" in html
+    # compact (operator, 2026-12-03): used/total; the free is in the legend
+    assert "VRAM 23.96/31.89 GiB" in html and "free 7.93 GiB" in html
     assert "sum of the models" not in html
     # what the models hold, and what the driver counts and no process shown holds
     assert f"models {gpu.size((9586248 + 416) * 1024)}" in html
@@ -64,7 +65,7 @@ def test_without_the_drivers_count_used_is_the_processes_sum(client, monkeypatch
     html = client.get("/admin/system/gpu").text
     assert "sum of the models" in html and "CAP_PERFMON" in html
     assert '<span class="swatch unattributed"></span>no model shown' not in html
-    assert f"used {gpu.size((9586248 + 416) * 1024)}" in html
+    assert f"VRAM {gpu.gib_of((9586248 + 416) * 1024, ARC.vram_total)}" in html
 
 
 def test_a_card_whose_memory_is_not_read_says_so(client, monkeypatch):
@@ -292,18 +293,34 @@ def test_a_second_bar_shows_the_cards_paging_in_system_ram(client, monkeypatch, 
     html = client.get("/admin/system/gpu").text
     paged = (4103064 + 423928) * 1024
     assert '<div class="gpu-bar whose paging"' in html
-    assert f"Paged to system RAM {gpu.size(paged)}" in html
-    assert f"system RAM {gpu.size(64000000 * 1024)}, {gpu.size(40000000 * 1024)} available" in html
+    # compact (operator, 2026-12-03: "RAM 0.94/12 GiB"): paged against the floor, the rest in its title
+    ram = f">RAM {gpu.gib_of(paged, 64000000 * 1024 - (12 << 30))}</div>"
+    assert ram in html and f"system RAM {gpu.size(64000000 * 1024)}, {gpu.size(40000000 * 1024)} available" in html
     # the bar comes BELOW the card's VRAM bar
-    assert html.index("VRAM 31.89 GiB") < html.index("Paged to system RAM")
+    assert html.index("VRAM 23.96/31.89 GiB") < html.index(ram)
     # tagged as the card is, with the host's CPU, and with the VRAM bar's
     # legend below it (operator, 2026-12-01)
     tag = f"<b>Paging RAM [{gpu.cpu_model() or 'CPU'}]</b>"
     assert tag in html and html.index(tag) < html.index('<div class="gpu-bar whose paging"')
     legend = html[html.index('<div class="gpu-bar whose paging"'):]
-    legend = legend[legend.index('<div class="legend note">'):legend.index("Paged to system RAM")]
+    legend = legend[legend.index('<div class="legend note">'):legend.index(ram)]
     assert f"paged from the card {gpu.size(paged)}" in legend and "the rest in use" in legend
     assert f"available {gpu.size(40000000 * 1024)}" in legend and 'swatch paged' in legend
+
+
+def test_the_ram_lines_scale_is_the_hosts_ram_less_the_floor():
+    """Operator, 2026-12-03: "Use total RAM - floor: RAM 0.94/49.89 GiB"."""
+    floor = 12 << 30
+    host = {"total": int(61.89 * (1 << 30)), "available": 28 << 30}
+    assert gpu.paging(ARC, host, floor)["scale"] == host["total"] - floor
+    assert gpu.gib_of(943 * (1 << 20) + 20 * (1 << 20), host["total"] - floor) == "0.94/49.89 GiB"
+    assert gpu.paging(ARC, host, None)["scale"] == host["total"], "no floor: the whole RAM"
+
+
+def test_the_compact_figure():
+    assert gpu.gib_of(943 << 20, 12 << 30) == "0.92/12 GiB"
+    assert gpu.gib_of(int(26.36 * (1 << 30)), int(31.89 * (1 << 30))) == "26.36/31.89 GiB"
+    assert gpu.gib_of(None, 12 << 30) == "—/12 GiB" and gpu.gib_of(0, 1 << 30) == "0/1 GiB"
 
 
 def test_the_cpu_model_is_read_from_cpuinfo(tmp_path):

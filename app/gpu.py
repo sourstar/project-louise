@@ -267,6 +267,15 @@ def size(n: int | None) -> str:
     return f"{n} B"
 
 
+def gib_of(used: int | None, total: int | None) -> str:
+    """THE COMPACT FIGURE (operator, 2026-12-03: "VRAM 26.36/31.89 GiB",
+    "RAM 0.94/12 GiB"): `used/total` in GiB, two decimals, trailing zeros
+    dropped; "—" for a side not read."""
+    def g(n: int | None) -> str:
+        return "—" if n is None else (f"{n / (1 << 30):.2f}".rstrip("0").rstrip(".") or "0")
+    return f"{g(used)}/{g(total)} GiB"
+
+
 def _get_json(url: str) -> dict:
     """Split out so tests stub the network without patching httpx, which
     TestClient itself runs on."""
@@ -347,6 +356,11 @@ def paging(device: GpuDevice, host: dict[str, int] | None, floor: int | None = N
     in_use = max(0, total - available)
     return {"paged": paged, "total": total, "available": available, "floor": floor,
             "other": max(0, in_use - paged), "cpu": cpu_model(),
+            # THE LINE'S SCALE (operator, 2026-12-03: "Use total RAM - floor:
+            # RAM 0.94/49.89 GiB"): the host's RAM less the keeper's floor —
+            # what paging may ever take. For the line only: the keeper's floor
+            # rule is unchanged
+            "scale": max(0, total - (floor or 0)),
             "paged_pct": 100.0 * paged / total,
             "other_pct": 100.0 * max(0, in_use - paged) / total}
 

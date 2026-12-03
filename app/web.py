@@ -153,6 +153,7 @@ def _share(done, total) -> str:
 
 TEMPLATES.env.filters["share"] = _share
 TEMPLATES.env.filters["size"] = gpu.size
+TEMPLATES.env.globals["gib_of"] = gpu.gib_of
 
 
 #: THE BEST ETA's speed (operator, 2026-11-11: "best calculated on the work
