@@ -40,6 +40,8 @@ class Worker:
         #: what `parallel.release_unused` answers: (children, bytes they held, why not)
         self.pool: tuple[int, int, str] = (0, 0, "the pool has no children")
         self.releases = 0
+        #: the cgroup's processes, as `oom_hold.processes` lists them
+        self.table: list[dict] = []
 
     def release(self) -> tuple[int, int, str]:
         self.releases += 1
@@ -51,7 +53,8 @@ class Worker:
             self.anon = int(anon_gib * GIB)
         self.t += after
         return my.look(memory=lambda: (self.anon, LIMIT), in_flight=lambda: list(self.parts),
-                       say=self.said.append, now=self.t, release=self.release)
+                       say=self.said.append, now=self.t, release=self.release,
+                       processes=lambda: list(self.table))
 
 
 @pytest.fixture
@@ -159,10 +162,57 @@ def test_nothing_to_yield_the_idle_childrens_memory_is_given_back_and_said(w):
     assert len(w.said) == n, "once an episode"
 
 
-def test_a_pool_with_a_batch_inside_is_not_released_and_the_line_says_why(w):
-    w.pool = (0, 0, "a batch is inside the pool (met)")
+def test_a_pool_with_a_part_in_it_is_not_released_and_the_line_says_why(w):
+    w.pool = (0, 0, "a part is in the pool (met)")
     w.look(22.5)
-    assert "no idle child stopped (a batch is inside the pool (met))" in w.said[-1], w.said[-1]
+    assert "no idle child stopped (a part is in the pool (met))" in w.said[-1], w.said[-1]
+
+
+# --- who holds it, said at the line (2026-12-03, 12:15Z) ---
+#
+# The line said "nothing is in the parse pool" and named nobody; only the
+# operator's `docker top` could say that eleven idle children held 11.9 GiB
+# beside a 7.4 GiB main process and a wikidata pack pass's 0.8 GiB.
+
+def _proc(pool: str, mib: int) -> dict:
+    return {"pid": 1, "rss_anon": mib << 20, "oom_score_adj": 0, "cmd": "", "comm": "", "pool": pool}
+
+
+TABLE_1215Z = ([_proc("the main process", 7_577)]
+               + [_proc("the parse pool", m) for m in (1_013, 1_126) + (1_105,) * 9]
+               + [_proc("a wikidata pack pass", 410), _proc("a wikidata pack pass", 409)])
+
+
+def test_who_holds_it_groups_the_cgroups_processes_by_pool_largest_first():
+    assert my.who(TABLE_1215Z) == ("the parse pool 11 x 1,013-1,126 = 12,084 MiB; the main process 7,577 MiB; "
+                                   "a wikidata pack pass 2 x 409-410 = 819 MiB")
+    assert my.who([]) == ""
+
+
+def test_every_line_over_the_line_names_who_holds_the_memory(w):
+    w.table = TABLE_1215Z
+    w.look(22.5)
+    assert "nothing is in the parse pool" in w.said[-1]
+    assert w.said[-1].endswith(" Held by: the parse pool 11 x 1,013-1,126 = 12,084 MiB; the main process "
+                               "7,577 MiB; a wikidata pack pass 2 x 409-410 = 819 MiB."), w.said[-1]
+    my.reset()
+    w.pool = (11, 12_084 << 20, "")
+    w.look(22.5)
+    assert "its 11 idle children are stopped" in w.said[-1] and "Held by: the parse pool 11 x" in w.said[-1], \
+        "read before the release: what was held"
+    my.reset()
+    w.parts = [_part("eurlex", peak=6 * GIB)]
+    w.look(22.5)
+    assert "eurlex yields" in w.said[-1] and "Held by: the parse pool" in w.said[-1], w.said[-1]
+
+
+def test_a_table_that_does_not_read_names_nobody_and_the_look_goes_on(w):
+    def broken():
+        raise OSError("cgroup.procs")
+    got = my.look(memory=lambda: (int(22.5 * GIB), LIMIT), in_flight=list, say=w.said.append,
+                  now=1.0, release=w.release, processes=broken)
+    assert got["anon"] == int(22.5 * GIB) and "nothing is in the parse pool" in w.said[-1]
+    assert "Held by" not in w.said[-1]
 
 
 def test_a_part_in_flight_yields_its_collection_and_the_pool_is_not_asked(w):

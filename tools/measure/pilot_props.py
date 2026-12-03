@@ -29,6 +29,18 @@ Wikidata's constraints (subject type 38, value type 33, datatype 21).
    and not retried (the core is not counted: it is offered to every
    statement, so counting it would hide the thin searches the flag shows).
 
+5. DEPTH (the operator, 2026-12-03, "B", after the Italian retest: the
+   filter cut the 10 found to ~5 and 84 statements more ended with no
+   property, 3 more with the right one). The search goes PROP_DEPTH (30)
+   deep and the filter walks it in rank order until PROP_K (10) fit — the
+   filter before the cut, as a filtered vector search does (Lance's
+   prefilter, Elasticsearch's filtered kNN). A core property that fits
+   counts among the 10, as it did in the top 10; a statement whose ends are
+   not linked is offered its top 10, as before. Each offer from beyond the
+   10th rank is flagged (`filtered.deeper`), a pick of one too
+   (`picked_deeper`: the property and its rank), and the report lists those
+   picks for the hand judgment.
+
 THE STANDARD, written down: Wikibase's WikibaseQualityConstraints runs the
 type checks live against Wikidata, an outside source (see
 wikidata_constraints.py); the number words are read with the word lists
@@ -182,20 +194,30 @@ def read_numbers(statements: list[dict], lang: str | None, datatype_of: Callable
 # ---- 1 and 2: what the pick is offered ---------------------------------------
 
 def offers(st: dict, cands: list[dict], core: list[dict], items: dict[str, dict],
-           constraints) -> tuple[list[dict], set[str], dict]:
+           constraints, *, k: int | None = None,
+           order: Callable[[list[dict]], list[dict]] | None = None) -> tuple[list[dict], set[str], dict]:
     """A statement's candidates after its property's type constraints, judged
     only where every item end is linked (its subject, and its object where it
     has one; an unknown value is an end not linked): (its own offers — a
     reversed or inverse one among them, a core property moved there when only
     the other way fits —, the core properties it cannot take, what was
-    filtered). Elsewhere every candidate is offered as before."""
+    filtered). Elsewhere the first `k` candidates are offered as before.
+
+    `cands` is the search's ranked list, core properties among them; `k`: the
+    candidates that FIT counted along it, a core one included (DEPTH, 5.),
+    every one where None; `order`: how the offers are arranged (the pilot's
+    `by_datatype`), the ranked order where None. A candidate with a `rank`
+    past `k` that is offered is named in `filtered["deeper"]`."""
+    core_ids = {c["pid"] for c in core}
+    order = order or (lambda cs: cs)
+    top = cands[:k] if k is not None else cands
     if constraints is None:
-        return cands, set(), {}
+        return order([c for c in top if c["pid"] not in core_ids]), set(), {}
     subj = (items.get(st.get("subject")) or {}).get("qid")
     obj_id = st.get("object")
     obj = (items.get(obj_id) or {}).get("qid") if obj_id is not None else None
     if subj is None or st.get("somevalue") or (obj_id is not None and obj is None):
-        return cands, set(), {}
+        return order([c for c in top if c["pid"] not in core_ids]), set(), {}
     has_object = obj_id is not None
 
     def fits(pid: str, s: str | None, o: str | None) -> bool | None:
@@ -215,17 +237,34 @@ def offers(st: dict, cands: list[dict], core: list[dict], items: dict[str, dict]
             if inv and fits(inv, subj, obj) is True:
                 dt = constraints.datatype_of(inv)
                 return {"pid": inv, "label": constraints.label_of(inv), "inverse_of": pid,
-                        **({"datatype": dt} if dt else {})}
+                        **({"datatype": dt} if dt else {}), **({"rank": c["rank"]} if c.get("rank") else {})}
             return {**c, "reversed": True}
         return None
-    out: list[dict] = []
+    # walked in rank order until `k` candidates fit (a core one counted, as it
+    # was in the top `k`; it is offered by the core's list): with nothing
+    # failing, the top `k` as before. What fails on the way is filtered
+    kept: list[dict] = []
+    as_offered: dict[int, dict] = {}
+    n_fit = 0
     removed: list[str] = []
     for c in cands:
+        if k is not None and n_fit >= k:
+            break
         j = judged(c)
         if j is None:
-            removed.append(c["pid"])
-        elif all(o["pid"] != j["pid"] for o in out):
+            if c["pid"] not in core_ids:
+                removed.append(c["pid"])
+            continue
+        n_fit += 1
+        if c["pid"] not in core_ids:
+            kept.append(c)
+            as_offered[id(c)] = j
+    out: list[dict] = []
+    for c in order(kept):
+        j = as_offered[id(c)]
+        if all(o["pid"] != j["pid"] for o in out):
             out.append(j)
+    deeper = [o["pid"] for o in out if k is not None and int(o.get("rank") or 0) > k]
     excluded: set[str] = set()
     for c in core:
         j = judged(c)
@@ -235,8 +274,9 @@ def offers(st: dict, cands: list[dict], core: list[dict], items: dict[str, dict]
         if j is not None and all(o["pid"] != j["pid"] for o in out):
             out.append(j)                    # only the other way fits: offered so, among its own
     moved = {o.get("inverse_of") or o["pid"] for o in out}
-    filtered = {k: v for k, v in (("candidates", removed),
-                                  ("core", sorted(p for p in excluded if p not in moved))) if v}
+    filtered = {key: v for key, v in (("candidates", removed),
+                                      ("core", sorted(p for p in excluded if p not in moved)),
+                                      ("deeper", deeper)) if v}
     return out, excluded, filtered
 
 
@@ -251,10 +291,12 @@ def offer_shown(c: dict) -> dict:
 # ---- the counts -----------------------------------------------------------------
 
 def counts(statements: list[dict], chunks: list[dict] | None = None) -> dict:
-    """What the four did in a book: filtered before the pick (statements,
+    """What the five did in a book: filtered before the pick (statements,
     candidates, core), reversed (swapped, inverse), number words (converted,
     kept as a quote), retried (accepted on the 2nd try, refused again, became
-    none), refused only option, and the retry's seconds a chunk."""
+    none), refused only option, the retry's seconds a chunk, and the depth
+    (statements offered a candidate from beyond the top 10, those offers,
+    the picks of one)."""
     f = [st.get("filtered") or {} for st in statements]
     rv = [st.get("reversed") or {} for st in statements]
     rt = [st.get("retried") for st in statements if st.get("retried")]
@@ -269,7 +311,9 @@ def counts(statements: list[dict], chunks: list[dict] | None = None) -> dict:
                         sum(1 for x in rt if x["second_verdict"] == "dropped"),
                         sum(1 for x in rt if x["second"] == "none")],
             "only_option": sum(1 for st in statements if st.get("refused_only_option")),
-            "retry_s_chunk": (sum(retry_s) / len(retry_s)) if retry_s else 0.0}
+            "retry_s_chunk": (sum(retry_s) / len(retry_s)) if retry_s else 0.0,
+            "deeper": [sum(1 for x in f if x.get("deeper")), sum(len(x.get("deeper") or ()) for x in f),
+                       sum(1 for st in statements if st.get("picked_deeper"))]}
 
 
 def compare_lines(rows: list[tuple[str, dict, dict]]) -> list[str]:
@@ -279,11 +323,14 @@ def compare_lines(rows: list[tuple[str, dict, dict]]) -> list[str]:
     out = ["", "## Property matching (2026-12-03)", "",
            ("| book | filtered before the pick: statements (candidates / core) | reversed: swapped / inverse "
             "| number words: converted / kept as a quote | retried → accepted on the 2nd try / refused again "
-            "/ became none | refused, the only option | retry s/chunk |"), "|" + "---|" * 7]
+            "/ became none | refused, the only option | retry s/chunk "
+            "| offered from beyond the top 10: statements / offers / picked |"), "|" + "---|" * 8]
     for title, _b, a in rows:
         f, rv, nw, rt = a["filtered"], a["reversed"], a["numbers"], a["retried"]
+        d = a.get("deeper") or [0, 0, 0]
         out.append(f"| {title} | {f[0]} ({f[1]} / {f[2]}) | {rv[0]} / {rv[1]} | {nw[0]} / {nw[1]} | "
-                   f"{rt[0]} → {rt[1]} / {rt[2]} / {rt[3]} | {a['only_option']} | {a['retry_s_chunk']:.1f} |")
+                   f"{rt[0]} → {rt[1]} / {rt[2]} / {rt[3]} | {a['only_option']} | {a['retry_s_chunk']:.1f} | "
+                   f"{d[0]} / {d[1]} / {d[2]} |")
     return out
 
 
@@ -295,21 +342,38 @@ def summary(books: list[dict]) -> list[str]:
     c = counts(sts, [ch for b in books for ch in b.get("chunks") or []])
     rt = [st for st in sts if st.get("retried")]
     only = [st for st in sts if st.get("refused_only_option")]
-    if not (any(c["filtered"]) or any(c["reversed"]) or any(c["numbers"]) or rt or only):
+    # each deeper pick with its chunk's items, so the hand judgment reads the ends by name
+    deep = [(st, {str(it.get("id")): it for it in ch.get("items") or []})
+            for b in books for ch in b.get("chunks") or [] for st in ch.get("statements") or []
+            if st.get("picked_deeper")]
+    if not (any(c["filtered"]) or any(c["reversed"]) or any(c["numbers"]) or rt or only or deep):
         return []
-    f, rv, nw, r = c["filtered"], c["reversed"], c["numbers"], c["retried"]
+    f, rv, nw, r, d = c["filtered"], c["reversed"], c["numbers"], c["retried"], c["deeper"]
     lines = ["", "## Property matching (2026-12-03)", "",
              (f"Filtered before the pick: {f[0]:,} statements ({f[1]:,} of their own candidates, {f[2]:,} core "
               f"properties). Reversed: {rv[0]:,} swapped, {rv[1]:,} by the inverse property. Number words: "
               f"{nw[0]:,} converted, {nw[1]:,} kept as a quote. Retried: {r[0]:,} — accepted on the 2nd try "
               f"{r[1]:,}, refused again {r[2]:,}, became none {r[3]:,}. Refused, the only option: "
-              f"{c['only_option']:,}. Retry {c['retry_s_chunk']:.1f} s a chunk.")]
+              f"{c['only_option']:,}. Retry {c['retry_s_chunk']:.1f} s a chunk. Offered from beyond the "
+              f"top 10: {d[0]:,} statements, {d[1]:,} offers, {d[2]:,} picked.")]
     if rt:
         lines += ["", "| phrase | first (why refused) | second | its verdict |", "|---|---|---|---|"]
         for st in rt:
             x = st["retried"]
             lines.append(f"| {st.get('relation')} | {x['first']} ({'; '.join(x.get('first_why') or [])[:160]}) | "
                          f"{x['second']} | {x['second_verdict']} |")
+    if deep:
+        # the hand judgment's list (the operator's "B"): is the deeper pick the right property?
+        lines += ["", "| phrase | subject | picked from beyond the top 10 (rank) | object or value | its verdict |",
+                  "|---|---|---|---|---|"]
+        def end(i, items: dict) -> str:
+            it = items.get(str(i)) or {}
+            return f"{it.get('surface') or i}" + (f" ({it['qid']})" if it.get("qid") else "")
+        for st, items in deep:
+            x = st["picked_deeper"]
+            other = end(st["object"], items) if st.get("object") is not None else st.get("value")
+            lines.append(f"| {st.get('relation')} | {end(st.get('subject'), items)} | {x['property']} "
+                         f"(rank {x['rank']}) | {other} | {(st.get('constraints') or {}).get('verdict')} |")
     if only:
         lines += ["", "| phrase | the only option, refused | why |", "|---|---|---|"]
         for st in only:
