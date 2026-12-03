@@ -159,3 +159,57 @@ def test_the_words_say_each_allocator_and_the_blocks_a_step_added():
            "Python objects 40.0 M blocks; Arrow 12 MiB — no thread busy" in words
     assert "Python objects 52.5 M blocks (+12.5 M); Arrow 12 MiB — publisher at app/pack/records.py:575 iter_records" \
         in words
+
+
+def test_a_steps_file_that_cannot_be_written_is_said_in_the_trace(tmp_path, monkeypatch):
+    """The sixth kill (2026-12-03): the samples went on to 16:22:57 while the
+    steps stopped at :53, and nothing said why — a failed write was dropped
+    in silence. The steps are written first; a failure is kept in the trace,
+    with the last steps in short, and said."""
+    mt._forget(tmp_path)
+    monkeypatch.setattr(mt, "busy_threads", lambda: ([{"thread": "wikidata-pack-writer_0", "at": "x", "app": []}], 3))
+    real = mt._write
+
+    def write(path, doc):
+        if path.name == mt.STEPS_FILE and len(doc["steps"]) > 1:
+            return f"{path.name}: OSError: [Errno 28] No space left on device"
+        return real(path, doc)
+    monkeypatch.setattr(mt, "_write", write)
+    for i, mib in enumerate((11_000, 11_500, 12_000, 12_500)):
+        mt.sample(tmp_path, rss=mib * MiB, at=f"16:22:5{i}")
+    got = mt.read(tmp_path)
+    assert [x["at"] for x in got["steps"]["steps"]] == ["16:22:51"], "the file kept what it could"
+    assert got["trace"]["steps_failed"] == "16:22:53: memory-steps.json: OSError: [Errno 28] No space left on device"
+    assert [x["at"] for x in got["trace"]["last_steps"]] == ["16:22:51", "16:22:52", "16:22:53"]
+    words = mt.said(got)
+    assert "its steps could not be written: 16:22:53: memory-steps.json: OSError" in words
+    assert "its last steps, in short: 16:22:51 11,500 MiB, wikidata-pack-writer_0" in words
+    monkeypatch.setattr(mt, "_write", real)
+    mt.sample(tmp_path, rss=13_000 * MiB, at="16:22:54")
+    got = mt.read(tmp_path)
+    assert "steps_failed" not in got["trace"] and len(got["steps"]["steps"]) == 4, "written again: said no more"
+    mt._forget(tmp_path)
+
+
+def test_a_write_that_raises_anything_never_reaches_the_worker(tmp_path):
+    assert mt._write(tmp_path / "x.json", {"a": object()}) is None, "an odd value is written in words"
+    (tmp_path / "dir.json").mkdir()
+    (tmp_path / "dir.json.tmp").mkdir()
+    assert "dir.json:" in mt._write(tmp_path / "dir.json", {"a": 1})
+
+
+def test_a_slow_heap_reading_is_not_taken_again_for_a_while(monkeypatch):
+    """`mallinfo2` holds glibc's arena locks while it walks every free chunk
+    (227 ms over 1.5 M of them, measured): a reading slower than HEAP_SLOW_S
+    is not taken again for HEAP_BACKOFF_S, and the step says why."""
+    mt._state.pop("heap_after", None)
+    if mt.heap() is None:
+        return                                          # not glibc
+    monkeypatch.setattr(mt, "HEAP_SLOW_S", -1.0)
+    first = mt.heap()
+    assert "in_use" in first and first["took_ms"] >= 0
+    second = mt.heap()
+    assert "holding glibc's arena locks" in second["skipped"]
+    words = mt.said({"steps": {"steps": [{"at": "t", "from": 1, "rss_anon": 2, "heap": second, "busy": []}]}})
+    assert "heap not read (the last reading took" in words
+    mt._state.pop("heap_after", None)

@@ -95,17 +95,34 @@ class _Mallinfo2(ctypes.Structure):
                                                  "fsmblks", "uordblks", "fordblks", "keepcost")]
 
 
-def heap() -> dict[str, int] | None:
+#: `mallinfo2` walks every free chunk of every arena HOLDING its lock: 227 ms
+#: over 1.5 M free chunks measured here, and every allocation of the worker in
+#: that arena waits meanwhile. A reading slower than this is not taken again
+#: for HEAP_BACKOFF_S; the step says so
+HEAP_SLOW_S = 0.1
+HEAP_BACKOFF_S = 60.0
+
+
+def heap() -> dict[str, Any] | None:
     """glibc's count of the heap (`mallinfo2`, glibc 2.33): `in_use` (the
     arenas' blocks in use and the mmapped ones), `free_held` (free blocks the
-    arenas keep); None where it is not glibc."""
+    arenas keep), `took_ms`; None where it is not glibc. Within
+    HEAP_BACKOFF_S of a reading slower than HEAP_SLOW_S: `{"skipped": why}`."""
+    now = time.monotonic()
+    if now < _state.get("heap_after", 0.0):
+        return {"skipped": _state.get("heap_why", "")}
     try:
         fn = ctypes.CDLL("libc.so.6").mallinfo2
         fn.restype = _Mallinfo2
         m = fn()
     except (OSError, AttributeError):
         return None
-    return {"in_use": int(m.uordblks + m.hblkhd), "free_held": int(m.fordblks), "arena": int(m.arena)}
+    took = time.monotonic() - now
+    if took > HEAP_SLOW_S:
+        _state["heap_after"] = time.monotonic() + HEAP_BACKOFF_S
+        _state["heap_why"] = f"the last reading took {took * 1e3:.0f} ms, holding glibc's arena locks"
+    return {"in_use": int(m.uordblks + m.hblkhd), "free_held": int(m.fordblks), "arena": int(m.arena),
+            "took_ms": round(took * 1e3, 1)}
 
 
 def allocators() -> dict[str, Any]:
@@ -162,13 +179,18 @@ def _now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
-def _write(path: Path, doc: dict[str, Any]) -> None:
+def _write(path: Path, doc: dict[str, Any]) -> str | None:
+    """`doc` written in place (a temporary file and a rename); what failed, in
+    words, or None. A failure never stops the worker for a trace, and is never
+    silent either (2026-12-03, the sixth kill: the steps stopped at 16:22:53
+    while the samples went on to :57, and nothing said why)."""
     tmp = path.with_suffix(".json.tmp")
     try:
-        tmp.write_text(json.dumps(doc, separators=(",", ":")), encoding="utf-8")
+        tmp.write_text(json.dumps(doc, separators=(",", ":"), default=str), encoding="utf-8")
         os.replace(tmp, path)
-    except OSError:
-        pass                                # a full disk never stops the worker for a trace
+    except Exception as e:   # noqa: BLE001 — said in the trace, never raised into the worker
+        return f"{path.name}: {type(e).__name__}: {e}"[:300]
+    return None
 
 
 def sample(state_dir: Path, *, rss: int | None = None, at: str | None = None) -> dict[str, Any] | None:
@@ -189,14 +211,35 @@ def sample(state_dir: Path, *, rss: int | None = None, at: str | None = None) ->
                     "waiting": waiting}
             _steps.append(step)
             _state["low"] = rss
-        doc = {"pid": os.getpid(), "every_s": EVERY_S, "samples": list(_samples)}
-        if _state.get("failed"):
-            doc["failed"] = _state["failed"]
         steps = {"pid": os.getpid(), "step_bytes": STEP_BYTES, "steps": list(_steps)} if step else None
-    _write(state_dir / TRACE_FILE, doc)
+    # the steps first: they say what climbed, the samples only how much
     if steps is not None:
-        _write(state_dir / STEPS_FILE, steps)
+        why = _write(state_dir / STEPS_FILE, steps)
+        with _lock:
+            if why:
+                _state["steps_failed"] = f"{at}: {why}"
+            else:
+                _state.pop("steps_failed", None)
+    with _lock:
+        doc = {"pid": os.getpid(), "every_s": EVERY_S, "samples": list(_samples)}
+        for key in ("failed", "steps_failed", "trace_failed"):
+            if _state.get(key):
+                doc[key] = _state[key]
+        if _state.get("steps_failed") and _steps:
+            # what the steps file could not keep, in short, where it is read
+            doc["last_steps"] = [_short_step(x) for x in list(_steps)[-4:]]
+    why = _write(state_dir / TRACE_FILE, doc)
+    with _lock:
+        if why:
+            _state["trace_failed"] = f"{at}: {why}"
+        else:
+            _state.pop("trace_failed", None)
     return step
+
+
+def _short_step(st: dict[str, Any]) -> dict[str, Any]:
+    return {k: st.get(k) for k in ("at", "rss_anon", "from", "py_blocks", "arrow")} | {
+        "busy": [b.get("thread") for b in st.get("busy") or []]}
 
 
 def watch(stop: threading.Event, state_dir: Path, *, every_s: float = EVERY_S) -> None:
@@ -265,8 +308,8 @@ def said(got: dict[str, Any] | None, *, last: int = 4) -> str:
     for i, st in enumerate(steps[-last:], start=max(0, len(steps) - last)):
         h = st.get("heap") or {}
         before = steps[i - 1].get("py_blocks") if i > 0 else None
-        heap_words = (f"; heap {_mib(h.get('in_use'))} in use, {_mib(h.get('free_held'))} free but held"
-                      if h else "")
+        heap_words = ("" if not h else f"; heap not read ({h['skipped']})" if "skipped" in h else
+                      f"; heap {_mib(h.get('in_use'))} in use, {_mib(h.get('free_held'))} free but held")
         if isinstance(st.get("py_blocks"), int):
             heap_words += (f"; Python objects {st['py_blocks'] / 1e6:,.1f} M blocks"
                            + (f" ({(st['py_blocks'] - before) / 1e6:+,.1f} M)" if isinstance(before, int) else ""))
@@ -276,4 +319,13 @@ def said(got: dict[str, Any] | None, *, last: int = 4) -> str:
                             for b in st.get("busy") or []) or "no thread busy"
         parts.append(f"{st.get('at')}: {_mib(st.get('from'))} → {_mib(st.get('rss_anon'))}{heap_words} — "
                      f"{threads}")
+    trace = got.get("trace") or {}
+    for key, what in (("steps_failed", "its steps could not be written"),
+                      ("trace_failed", "its samples could not be written"), ("failed", "a sample failed")):
+        if trace.get(key):
+            parts.append(f"{what}: {trace[key]}")
+    if trace.get("steps_failed") and trace.get("last_steps"):
+        parts.append("its last steps, in short: " + "; ".join(
+            f"{x.get('at')} {_mib(x.get('rss_anon'))}, {', '.join(x.get('busy') or []) or 'no thread busy'}"
+            for x in trace["last_steps"]))
     return ". ".join(parts)
