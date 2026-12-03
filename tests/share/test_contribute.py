@@ -589,6 +589,49 @@ def test_the_held_path_chunks_only_the_documents_it_holds_vectors_for_and_stops_
     assert cov.rows(kw["con"]) == []
 
 
+def test_the_held_path_reads_a_part_streamed_and_keeps_three_fields_a_record(ready, monkeypatch):
+    """The fifth worker climb (2026-12-03): the publisher decoded a WHOLE
+    wikidata part into the main process to read three fields of it — +4.8
+    GiB in 22 s, outside glibc's count (Python's small objects). The held
+    path reads the part streamed, a record at a time, and keeps uid,
+    native_id and content_hash."""
+    from app import embeddings
+    from app.hold import land as landing
+    from app.hold import records as rec
+    from app.hold import vectors_build as vb
+    root, snapshot, codex, kw = ready
+    for check, key in (("roots", OURS), ("chunks", OURS), ("records-vs-origin", PEER)):
+        attested(root, codex, snapshot, check=check, key=key)
+    local = rec.local_collection(root, "gutenberg", codex)
+    held_sid = f"{snapshot.shards[0].slice}/{snapshot.shards[0].n:05d}"
+    whole = landing.records_for(root, "gutenberg", snapshot, held_sid, None)
+    vb.build(codex, shards=[snapshot.shards[0]], records_for=lambda s: whole[:1],
+             vectors_for=kw["vectors_for"], embed=kw["embed"], write=kw["write"], batch=2)
+    real_records_for, real_claimed = landing.records_for, contribute.claimed_uids
+    whole_reads: list[str] = []
+    seen: list[list[dict]] = []
+
+    def records_for(root_, name, snap, sid, uids, *, stream=False):
+        if uids is None and not stream:
+            whole_reads.append(sid)
+        return real_records_for(root_, name, snap, sid, uids, stream=stream)
+
+    def claimed_uids(*a, records=None, **k):
+        if records is not None:
+            seen.append(list(records))
+        return real_claimed(*a, records=records, **k)
+    monkeypatch.setattr(landing, "records_for", records_for)
+    monkeypatch.setattr(contribute, "claimed_uids", claimed_uids)
+    out = contribute.once(root, "gutenberg", codex, live=[rendezvous.Peer(OUR_KEY, 1000.0),
+                                                         rendezvous.Peer(PEER_KEY, 1e12)],
+                          held_books=lambda ids: embeddings.books_with_vectors(ids, collection=local), **kw)
+    assert out["held"] == [held_sid], "the held part is bundled as before"
+    assert whole_reads == [], "no part decoded whole on the held path"
+    assert seen and all(set(r) == set(contribute.KEY_FIELDS) for rs in seen for r in rs)
+    first = next(rs for rs in seen if rs and rs[0]["uid"] == whole[0]["uid"])
+    assert first == [{k: r.get(k) for k in contribute.KEY_FIELDS} for r in whole]
+
+
 def test_a_publish_only_pass_bundles_the_led_shards_it_holds_and_builds_nothing(ready):
     """The worker's publisher (07 §7.8 "all p2p", 2026-10-19): under `embed =
     "p2p"` the embed stage writes the led shards' vectors; a pass with
