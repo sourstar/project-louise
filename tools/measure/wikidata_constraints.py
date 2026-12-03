@@ -71,6 +71,10 @@ AS_MAIN, AS_QUALIFIER, AS_REFERENCE = "Q54828448", "Q54828449", "Q54828450"
 REL_INSTANCE, REL_SUBCLASS, REL_EITHER = "Q21503252", "Q21514624", "Q30208840"
 #: the classes one type check walks at most
 MAX_CLASSES = 3000
+#: "Wikidata property example" (P1855), on the property's own record
+EXAMPLE = "P1855"
+#: the classes one end of a property's text names at most, the rest counted
+TEXT_CLASSES = 4
 #: how many WHOLE entity records one checker holds at most (the items, the
 #: properties and the candidates a chunk asks about), the oldest let go
 #: first. The class walk keeps none: only each class's P279 (`_up`). WHY
@@ -158,6 +162,8 @@ class Checker:
         # same walks for every candidate of every statement (2026-12-03);
         # each with the path that answered True, else ()
         self._walks: dict[tuple, tuple[bool | None, tuple[str, ...]]] = {}
+        #: a property -> what the pick is told of it (`text_of`)
+        self._texts: dict[str, dict] = {}
 
     def entity(self, eid: str) -> dict | None:
         """The entity's whole record, ENTITIES_HELD of them kept (the least
@@ -342,6 +348,55 @@ class Checker:
             return Verdict(False, failed, via)
         return Verdict(None, unchecked, via) if unchecked else Verdict(True, [], via)
 
+    def text_of(self, pid: str) -> dict:
+        """What the pick and the second reading are told of a property besides
+        its label (the operator, 2026-12-03, "I agree, do it", fixes 1 and 2):
+        which way it reads with its description in it (`reads`), the classes
+        its subject and its value must belong to (`subject`, `value`: its type
+        constraints' classes, labelled), and Wikidata's own example
+        (`example`, P1855), all from its record in the dump held; {} where the
+        record is not held. Read once per property."""
+        if pid in self._texts:
+            return self._texts[pid]
+        prop = self.entity(pid)
+        out: dict = {}
+        if prop is not None:
+            desc = _en(prop, "descriptions")
+            out["reads"] = reads(desc)
+            for kind, key in ((SUBJECT_TYPE, "subject"), (VALUE_TYPE, "value")):
+                classes = sorted({q for c in self.type_constraints(prop) if c.kind == kind for q in c.classes},
+                                 key=_qid_order)
+                if classes:
+                    named = [self._class_name(q) for q in classes[:TEXT_CLASSES]]
+                    more = len(classes) - TEXT_CLASSES
+                    out[key] = named + ([f"+{more} more"] if more > 0 else [])
+            ex = self._example(prop, pid)
+            if ex:
+                out["example"] = ex
+        self._texts[pid] = out
+        return out
+
+    def _class_name(self, qid: str) -> str:
+        """A class's label (its QID where the record is not held), read as the
+        walk reads a class: its parents and its name kept, never its record."""
+        self._parents(qid)
+        return self._names.get(qid) or qid
+
+    def _example(self, prop: dict, pid: str) -> str | None:
+        """Wikidata's own example of the property (P1855 on its record: the
+        example's subject the main value, the property's own value its
+        qualifier), "SUBJECT → VALUE" by their labels; the first whose ends
+        both read."""
+        for st in _best((prop.get("claims") or {}).get(EXAMPLE)):
+            subj = _item(st.get("mainsnak"))
+            vals = (st.get("qualifiers") or {}).get(pid) or ()
+            if not subj or not vals:
+                continue
+            value = _snak_words(vals[0], self._class_name)
+            if value:
+                return f"{self._class_name(subj)} → {value}"
+        return None
+
     def inverse_of(self, pid: str) -> str | None:
         """The property's "inverse property" (P1696), as its own record names
         it, or None."""
@@ -356,6 +411,51 @@ class Checker:
     def datatype_of(self, pid: str) -> str | None:
         prop = self.entity(pid)
         return str(prop.get("datatype") or "") or None if prop else None
+
+
+def _en(entity: dict | None, key: str) -> str | None:
+    v = (((entity or {}).get(key) or {}).get("en") or {}).get("value")
+    return v if isinstance(v, str) and v else None
+
+
+def _qid_order(qid: str) -> tuple[int, str]:
+    return (int(qid[1:]), qid) if qid[1:].isdigit() else (1 << 62, qid)
+
+
+_SUBJECT_WORD = re.compile(r"\bsubject\b", re.IGNORECASE)
+_OBJECT_WORD = re.compile(r"\bobject\b", re.IGNORECASE)
+
+
+def reads(description: str | None) -> str:
+    """Which way a property reads, its description in it: "SUBJECT → VALUE: …".
+    Wikidata's descriptions describe the VALUE, as it stands to the subject
+    ("person authorized to act for another", P1393; "date on which the subject
+    was born", P569), or say both ends by the words "subject" and "object"
+    ("subject currently or formerly holds the object position", P39). Those
+    words become SUBJECT and VALUE; a description that does not name the
+    object describes the VALUE, and says so."""
+    if not description:
+        return "SUBJECT → VALUE"
+    said = _OBJECT_WORD.sub("VALUE", _SUBJECT_WORD.sub("SUBJECT", description))
+    return f"SUBJECT → VALUE: {said}" if _OBJECT_WORD.search(description) else \
+        f"SUBJECT → VALUE: the VALUE is {said}"
+
+
+def _snak_words(snak: dict, name: Callable[[str], str]) -> str | None:
+    """A snak's value as words: an item by its label, a date by its day, an
+    amount by its number, a string or a text as it is."""
+    v = ((snak or {}).get("datavalue") or {}).get("value")
+    if isinstance(v, dict):
+        if isinstance(v.get("id"), str):
+            return name(v["id"])
+        if isinstance(v.get("time"), str):
+            return v["time"].lstrip("+")[:10]
+        if v.get("amount") is not None:
+            return str(v["amount"]).lstrip("+")
+        if isinstance(v.get("text"), str):
+            return v["text"]
+        return None
+    return str(v) if isinstance(v, str) and v else None
 
 
 def _rel_word(rel: str) -> str:
