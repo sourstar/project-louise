@@ -1143,7 +1143,7 @@ def _list_annotations(out: list, left: list, held: list) -> None:
             # LOCKED (07 §7.8 `locked`) or OFFLINE (`state`): not read at a
             # question, no method re-run — held all the same
             # (`share.offer.held_ids`); an offline one still seeds
-            left.append(Refusal(c.name, p, locked_says(c.name)))
+            left.append(Refusal(c.name, p, locked_says(c.name), kept=True))
             held.append(c)
             continue
         # NOT SERVED MID-REFIT (invariant 1; the fourth read of caa9fd8f, 4):
@@ -1594,6 +1594,9 @@ class Refusal:
     name: str
     path: Path
     reason: str
+    # KEPT ON PURPOSE — locked, or offline (07 §7.8: a state, not a fault):
+    # the operator's act, said like any refusal and never a fault (`faults`)
+    kept: bool = False
 
 
 _REFUSALS: tuple[Refusal, ...] = ()
@@ -1603,6 +1606,15 @@ def refusals() -> tuple[Refusal, ...]:
     """What the last `load_all()` refused to serve. Recomputed by every
     `load_all()`, so it is as fresh as the listing beside it."""
     return _REFUSALS
+
+
+def faults() -> tuple[Refusal, ...]:
+    """The refusals of the last `load_all()` that are FAULTS: every one but
+    a collection kept on purpose (locked or offline, `Refusal.kept`). What a
+    deploy's staging asserts empty (deploy/16f, step 3): a shelved or boxed
+    collection is the operator's act, not a reason to refuse a deploy
+    (Normattiva-DAR boxed, 2026-12-03, stopped 4989962c's staging)."""
+    return tuple(r for r in _REFUSALS if not r.kept)
 
 
 def load_locked() -> list:
@@ -1738,7 +1750,7 @@ def load_all(*, skip_unreadable: bool = False):
             # worker, a search, sharing, the model keeper) leaves it out by
             # the one rule; `load_locked` is the listing of what is held so
             # (docs/notes/collection-lock.md)
-            refused.append(Refusal(name, p, locked_says(name)))
+            refused.append(Refusal(name, p, locked_says(name), kept=True))
             locked.append(c)
             continue
         if c.embed is None:
