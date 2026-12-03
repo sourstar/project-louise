@@ -38,6 +38,15 @@
 <div class="gpu-card">
   <div><b>{{ d.name or (d.vendor_id ~ ':' ~ d.device_id) }}</b>
     <span class="note">{{ d.vendor or '' }} · {{ d.driver }} · {{ d.pdev }}</span></div>
+  {# ITS STATE FIRST, then its memory (operator, 2026-12-03: "Show the gpu
+     status before the vram bar (fan, power, ..)") #}
+  {% if d.sensors %}{% set s = d.sensors %}
+  <div>{% if s.fans %}fan {{ s.fans|join(' / ') }} RPM{% endif %}
+    {% for label, t in s.temps %} · {{ label }} {{ '%.0f'|format(t) }} °C{% endfor %}
+    {% if s.power_w is not none %} · {{ '%.0f'|format(s.power_w) }} W{% if s.power_cap_w %} of {{ '%.0f'|format(s.power_cap_w) }} W cap{% endif %}{% endif %}
+    {% if s.clock_mhz is not none %} · clock {% if s.clock_mhz %}{{ s.clock_mhz }}{% if s.clock_max_mhz %} of {{ s.clock_max_mhz }}{% endif %} MHz{% else %}idle{% endif %}{% endif %}</div>
+  {% endif %}
+  {% if governor and d is sameas gov_card %}{{ governor_block() }}{% set ns.gov_shown = true %}{% endif %}
   {% set main_card = devices|selectattr('vram_total')|list|sort(attribute='vram_total')|last %}
   {# each model on its own card (app/gpu_models.py `by_card`); without
      `cards`, the whole breakdown is the largest card's, as before #}
@@ -72,13 +81,6 @@
      available are in the bar and legend #}
   <div title="paged from the card {{ pg.paged|size }}; system RAM {{ pg.total|size }}, {{ pg.available|size }} available{% if pg.floor %}; floor {{ pg.floor|size }}{% endif %}">RAM {{ gib_of(pg.paged, pg.scale) }}</div>
   {% endif %}
-  {% if d.sensors %}{% set s = d.sensors %}
-  <div>{% if s.fans %}fan {{ s.fans|join(' / ') }} RPM{% endif %}
-    {% for label, t in s.temps %} · {{ label }} {{ '%.0f'|format(t) }} °C{% endfor %}
-    {% if s.power_w is not none %} · {{ '%.0f'|format(s.power_w) }} W{% if s.power_cap_w %} of {{ '%.0f'|format(s.power_cap_w) }} W cap{% endif %}{% endif %}
-    {% if s.clock_mhz is not none %} · clock {% if s.clock_mhz %}{{ s.clock_mhz }}{% if s.clock_max_mhz %} of {{ s.clock_max_mhz }}{% endif %} MHz{% else %}idle{% endif %}{% endif %}</div>
-  {% endif %}
-  {% if governor and d is sameas gov_card %}{{ governor_block() }}{% set ns.gov_shown = true %}{% endif %}
   {# COLLAPSED (operator, 2026-11-11: "in a GPU card collapse all the models
      under 'models'"; "collapse all what it makes sense to be collapsed"):
      the card's figures in sight, its models one click away.
