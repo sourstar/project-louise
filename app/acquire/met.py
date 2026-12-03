@@ -255,6 +255,11 @@ class MetListing:
 class MetUnits:
     """One object, whole: its images first, its API JSON last."""
 
+    #: a held object is current unless `prepare` names it revised (its CSV
+    #: row moved): the engine adopts it where the ledger lost it
+    #: (spec.UnitFetcher `held_is_current`; the Met, 2026-12-03)
+    held_is_current = True
+
     def __init__(self, transport=None) -> None:
         self._transport = transport
 
@@ -283,13 +288,16 @@ class MetUnits:
         # the token a degraded unit is judged against (app/rage/degraded.py)
         self._rows = after
         self._csv_landed = held        # this pass's CSV fetch moves nothing more
-        waiting = {f.rel_path for f in pending}
         listed = {f.rel_path for f in files}
         revised = []
+        # EVERY held object whose row moved, pending or not (2026-12-03): a
+        # held object the ledger lost (a re-create) is pending AND held, and
+        # since the engine ADOPTS a held unit it is not told is revised
+        # (`held_is_current`), leaving the pending ones out would adopt the
+        # Met's edits as current. The engine adds only those not yet pending
         for oid, digest in after.items():
             rel = unit_path(oid)
-            if (oid in before and before[oid] != digest and rel in listed and rel not in waiting
-                    and (corpus / rel).is_file()):
+            if oid in before and before[oid] != digest and rel in listed and (corpus / rel).is_file():
                 revised.append(rel)
         return revised
 
