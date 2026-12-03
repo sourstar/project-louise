@@ -47,6 +47,8 @@ RULE_VERSION = 1
 
 CONSTRAINT, CLASS, RELATION, EXCEPTIONS = "P2302", "P2308", "P2309", "P2303"
 INSTANCE_OF, SUBCLASS_OF = "P31", "P279"
+#: a property's "inverse property" (P1696), on the property's own record
+INVERSE = "P1696"
 VALUE_TYPE, SUBJECT_TYPE = "Q21510865", "Q21503250"
 REL_INSTANCE, REL_SUBCLASS, REL_EITHER = "Q21503252", "Q21514624", "Q30208840"
 #: the classes one type check walks at most
@@ -107,6 +109,9 @@ class Checker:
         self._record = record
         self._max = max_classes
         self._cache: dict[str, dict | None] = {}
+        # one walk per (item, classes, relation): the pick's filter asks the
+        # same walks for every candidate of every statement (2026-12-03)
+        self._walks: dict[tuple, bool | None] = {}
 
     def entity(self, eid: str) -> dict | None:
         if eid not in self._cache:
@@ -132,6 +137,12 @@ class Checker:
     def reaches(self, qid: str, classes: frozenset[str], relation: str) -> bool | None:
         """`qid` reaches one of `classes` by `relation`: True, False (the walk
         exhausted), or None (cut short, or through an entity not held)."""
+        key = (qid, classes, relation)
+        if key not in self._walks:
+            self._walks[key] = self._reaches(qid, classes, relation)
+        return self._walks[key]
+
+    def _reaches(self, qid: str, classes: frozenset[str], relation: str) -> bool | None:
         me = self.entity(qid)
         if me is None:
             return None
@@ -176,6 +187,16 @@ class Checker:
             return Verdict(False, [f"datatype: {pid} takes a date, {text[:60]!r} reads as none"])
         if dt == "quantity" and not _NUMBER.search(text):
             return Verdict(False, [f"datatype: {pid} takes a quantity, {text[:60]!r} holds no number"])
+        return self.type_fit(pid, subject=subject, obj=obj, has_object=has_object)
+
+    def type_fit(self, pid: str, *, subject: str | None, obj: str | None, has_object: bool) -> Verdict:
+        """The TYPE constraints alone — subject type, value type — on the
+        linked ends (None: not linked, unchecked): what the pick's filter asks
+        of every candidate before the pick (2026-12-03), and the verdict after
+        its datatype check."""
+        prop = self.entity(pid)
+        if prop is None:
+            return Verdict(None, [f"{pid}'s record is not held"])
         failed, unchecked = [], []
         for c in self.type_constraints(prop):
             if c.kind == SUBJECT_TYPE:
@@ -198,6 +219,21 @@ class Checker:
         if failed:
             return Verdict(False, failed)
         return Verdict(None, unchecked) if unchecked else Verdict(True)
+
+    def inverse_of(self, pid: str) -> str | None:
+        """The property's "inverse property" (P1696), as its own record names
+        it, or None."""
+        prop = self.entity(pid)
+        got = [q for q in _values(prop, INVERSE) if q.startswith("P")] if prop else []
+        return got[0] if got else None
+
+    def label_of(self, pid: str) -> str | None:
+        prop = self.entity(pid) or {}
+        return ((prop.get("labels") or {}).get("en") or {}).get("value")
+
+    def datatype_of(self, pid: str) -> str | None:
+        prop = self.entity(pid)
+        return str(prop.get("datatype") or "") or None if prop else None
 
 
 def _rel_word(rel: str) -> str:
