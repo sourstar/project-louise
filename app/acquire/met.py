@@ -255,6 +255,11 @@ class MetListing:
 class MetUnits:
     """One object, whole: its images first, its API JSON last."""
 
+    #: a held object is current unless `prepare` names it revised (its CSV
+    #: row moved): the engine adopts it where the ledger lost it
+    #: (spec.UnitFetcher `held_is_current`; the Met, 2026-12-03)
+    held_is_current = True
+
     def __init__(self, transport=None) -> None:
         self._transport = transport
 
