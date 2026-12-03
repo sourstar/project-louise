@@ -224,19 +224,48 @@ def lane_threads() -> int:
     return max(1, min(LANE_TOKENIZER_THREADS, cores if cores is not None else processes()))
 
 
+#: WHICH POOL A PROCESS IS (2026-12-03: at the 05:31Z kill, which pool ten
+#: of the children at 0.44-0.58 GB belonged to could not be told). Each pool's
+#: child names itself (`name_process`): the kernel's own OOM table prints
+#: that name for every task, and the hold's table carries it
+#: (`oom_hold.processes`, `oom_hold.POOL_OF_COMM`). At most 15 bytes (comm).
+PARSE_COMM = "louise-parse"         # the worker's shared parse pool (`pool`)
+LANE_COMM = "louise-lane"           # a large part's own process (`_LaneTask`)
+PASS_COMM = "louise-pass"           # a pass's own pool (`each_part`, `compute_parts`)
+LANCE_COMM = "louise-lance"         # a Lance call in a child (app/lance_child.py)
+
+
+def name_process(name: str) -> None:
+    """This process's name as the kernel shows it (`/proc/self/comm`, the
+    same as prctl(PR_SET_NAME) for the main thread, proc(5)); best effort."""
+    try:
+        with open("/proc/self/comm", "w", encoding="ascii") as f:
+            f.write(name[:15])
+    except OSError:
+        pass
+
+
 def _pass_child_init() -> None:
     """A child of an operator's pass (`each_part`, `compute_parts`): it
     stops when its parent is gone, and its tokenizer has one thread."""
+    name_process(PASS_COMM)
     watch_parent()
     tokenizer_threads(1)
 
 
-def _child_init(knobs: dict, base: int | None = None, threads: int = 1) -> None:
+def lance_child_init() -> None:
+    """A Lance call's child (app/lance_child.py): named, and gone with its parent."""
+    name_process(LANCE_COMM)
+    watch_parent()
+
+
+def _child_init(knobs: dict, base: int | None = None, threads: int = 1, comm: str = PARSE_COMM) -> None:
     """A child sits at the WORKER's base nice + 10, whichever thread started
     the pool. A child inherits its starter's nice, and since the pipeline
     threads lower themselves (docs/notes/scheduling.md §12) a relative
     `nice(10)` landed at 15 (live, 2026-09-20) — below the index
     maintainer, whose rule is that it yields to parsing, not the reverse."""
+    name_process(comm)
     watch_parent()
     tokenizer_threads(threads)
     try:
@@ -578,7 +607,7 @@ def _lane_executor() -> ProcessPoolExecutor:
     minutes, one a large part, in a slice of packages of figures. `_Executor`
     leaves an executor that is shut down alone, as 3.13 does."""
     return _Executor(max_workers=1, mp_context=multiprocessing.get_context("spawn"),
-                     initializer=_child_init, initargs=(_knobs(), _base_nice(), lane_threads()),
+                     initializer=_child_init, initargs=(_knobs(), _base_nice(), lane_threads(), LANE_COMM),
                      max_tasks_per_child=1)
 
 
@@ -1639,8 +1668,10 @@ LARGE_PEAK_NOTE = "the plugin's PARSE_PEAK_PER_BYTE times its size"
 #     waits for the parts in flight to finish — at once where its batch has
 #     some, bounded by LARGE_WAIT_S where it has none — and is then deferred
 #     (MemoryWait), never parsed in the main process.
-# A plugin that declares no peak reserves nothing and is cut as before; with
-# no cgroup limit to read there is no budget (the lane's rules still hold).
+# A plugin that declares no peak is cut as before, and each of its parts
+# reserves UNDECLARED_PART_PEAK_BYTES (2026-12-03: it used to reserve
+# nothing, and was admitted unchecked); with no cgroup limit to read there
+# is no budget (the lane's rules still hold).
 # Measured before it, not assumed: glibc gives lxml's memory back after a
 # 64 MB parse (RssAnon 391 MB at the peak, 73 MB after, with or without
 # malloc_trim), so a child's high-water is not what is kept: what it holds
@@ -1706,6 +1737,19 @@ def _cut_by_peak(k: float, parts: list[list[dict]]) -> list[list[dict]]:
 #: them already resident twice: the safe side, and its cost is fewer heavy
 #: parts at once when the children are large.
 ADMIT_FRACTION = 0.85
+#: A PART THAT SAYS NOTHING OF ITS SIZE (2026-12-03, the OOM hold of 05:31Z;
+#: operator's choice A, "Fix first, then release"): a plugin that declares no
+#: PARSE_PEAK_PER_BYTE gave its parts an estimate of 0, and a part of 0 was
+#: admitted with no memory check at all — neither the budget nor the measured
+#: room. 88 s after a resume every collection's parts started at once: eleven
+#: children at 1.0-1.06 GB, ten more at 0.44-0.58 GB, beside a 7.6 GB main
+#: process, and the kernel killed a child parsing wikidata chunks at the 24 GiB
+#: cap (München's table). Such a part now reserves this — the largest child
+#: measured at that kill, 1.06 GB, rounded up — and passes `_reserve` like any
+#: other: within the budget, and within the measured room under
+#: ADMIT_FRACTION. Kubernetes' standard for the same gap: a LimitRange's
+#: `defaultRequest`, the request a container that names none is given.
+UNDECLARED_PART_PEAK_BYTES = int(1.1 * 2 ** 30)
 #: a batch of ONE row is computed in the main process (no pickling) only
 #: below this estimate; above it, it is admitted like any part
 IN_PROCESS_PEAK_BYTES = 256 * 2 ** 20
@@ -2404,7 +2448,9 @@ def compute(kind: str, collection, rows) -> list[tuple[bool, object]]:
                         nxt += 1
                         continue
                     gives.append(_lane_releaser())
-                need = max(part_peak(k, part), peak)
+                # a part with no estimate reserves the measured default
+                # (UNDECLARED_PART_PEAK_BYTES): never admitted unchecked
+                need = max(part_peak(k, part), peak) or UNDECLARED_PART_PEAK_BYTES
                 if need:
                     # THE POOL'S MEMORY: the estimates of every part in flight
                     # within the budget, waited for as the lane is
