@@ -995,7 +995,11 @@ def index_digest(root: Path, name: str) -> dict[str, Any]:
     its own `<name>/index` with its language groups taken from where its
     placement says they are — `recreate.tree_digest`'s lines over that view,
     so two collections with one digest search the same bytes whether either
-    shares its index or not (the sister carry's proof)."""
+    shares its index or not (the sister carry's proof). Tantivy's lock files
+    are not in it: they are no bytes a search reads, tantivy leaves them on
+    disk after its writer is gone, and `copy_tree` never carries them — so
+    counting them failed every copy of a real index (normattiva-nemo-1024's
+    carry, 2026-12-04: the two `.tantivy-*.lock` of the source's group)."""
     from .hold import recreate
     own = Path(root) / name / "index"
     groups_at = base(own)
@@ -1012,7 +1016,8 @@ def index_digest(root: Path, name: str) -> dict[str, Any]:
             for nm in sorted(names):
                 p = Path(b) / nm
                 rel = p.relative_to(top).as_posix()
-                if not keep(rel) or rel in seen or p.is_symlink() or not p.is_file():
+                if (not keep(rel) or rel in seen or nm.endswith(LOCK_SUFFIX) or p.is_symlink()
+                        or not p.is_file()):
                     continue
                 seen.add(rel)
                 files.append((rel, p))
