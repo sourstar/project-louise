@@ -18,6 +18,15 @@ build at 12 cores, the GPU uncapped. The card's noise (operator): 0.2 sone
 idle, 3.1 sone at full load, coil whine ~0.9 sone; its fan range is being
 measured (published figures disagree).
 
+### 2026-12-04
+
+- **QWEN4-35B-A3B STAGED ON THE UPSTREAM-CHAIN CANDIDATE** (the operator: "Add them to the upstream-chain candidate";
+  qwen4.md). 0044 carries llama.cpp 7dca4a8d and 74e7f446 (#33626) unchanged; `engine-qwen4.series` (`790799dea196`) =
+  engine-vision + 0044. Not in LocalAI's gallery yet. On SYCL the fused top-k mask has no kernel: llama.cpp builds the
+  mask from ops SYCL has, about 15 more kernels per sparse-attention layer, an estimated 10–25 % of decode. vLLM runs
+  Qwen4 on CUDA and ROCm only. The kernel WRITTEN (the operator: "Write it"): 0045, test-backend-ops TOP_K_MASK 38/38
+  against the CPU on the SYCL CPU device; `GGML_SYCL_DISABLE_TOP_K_MASK=1` for the A/B on the card. Candidate now `790799dea196`.
+
 ### 2026-12-01
 
 - **THE RELEVANT TESTS ONLY BEFORE A DEPLOY** (operator, 2026-12-01, to München, verbatim: "only the relevant tests
@@ -49,6 +58,7 @@ measured (published figures disagree).
   `gt-c6-residency`, which takes no forcewake. CONFIRMED on the node (06:52–06:55Z): RC6 0 % and 92 W with the
   probe up, 100 % and 7 W with it stopped. Live 08:56Z (28fcdcb), it FLAPPED: the second after each close was
   judged a wake (RC6 1 %, 59 W). Second cut: that second is a baseline, a GT wakes the counters only once seen asleep.
+  The second cut LIVE since 14:32Z (1ba2f96): idle with 9 models loaded, RC6 97 %, 8 W, 0 MHz; the operator's idle test.
 - **LIVE: engine `ab5574b6d386` (`engine-host.series`: engine-memory + 0038) WITH LOCALAI 0039, NOTHING PAGES PAST THE
   HOST'S FLOOR** (paging-bounded.md, "The live engine"; the operator: "Do it", after the global OOM of 2026-11-30 22:04Z).
   - The three card checks passed (23:54–23:57Z): a paging load at a floor of 8 GiB went ahead; at 60 GiB it was refused 503
