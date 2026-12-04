@@ -2738,6 +2738,58 @@ def second_reading(out: Path, *, ask_for: Callable[[str], Callable[[list[dict]],
     return doc
 
 
+OBJECTS_FILE = "objects-again.json"
+
+
+def objects_again(out: Path, root: Path, name: str, *, ask_for: Callable[[str], Callable[[list[dict]], Call]],
+                  say=print) -> dict:
+    """THE UNLINKED-OBJECTS STEP ASKED AGAIN on a saved run (the operator,
+    2026-12-04, "A": a fix is tried on saved chunks first, no extraction).
+    Each chunk's text is cut again from the collection, checked against the
+    hash the run saved; its statements are put back as they were before the
+    step (`pilot_objects.undo`) and the step is asked again. Written to
+    OUT/objects-again.json — each book's counts, the calls with their
+    answers, and the section report.md would show; the books stay as they
+    were."""
+    from app.embeddings import chunk_text_hash
+    from app.hold import annotations
+    from app.hold import collection as col
+    from app.pack import records as pack_records
+    from tools.measure import pilot_objects
+    codex = col.read(root, name)
+    parts = {b["uid"]: b["part"] for bs in books(root, name).values() for b in bs}
+    doc: dict = {"books": {}}
+    redone = []
+    for p in _book_paths(out):
+        rel = str(p.relative_to(out))
+        b = json.loads(p.read_text(encoding="utf-8"))
+        if b["uid"] not in parts:
+            say(f"{rel}: {b['uid']} is not among the picked books, not asked")
+            continue
+        record = pack_records.read_fields(Path(parts[b["uid"]]), b["uid"], ("uid", "native_id", "sections", "lang"))
+        cut = list(annotations.chunks_of(codex, record).items())
+        ask, counts, calls = ask_for(b["lang"]), {"asked": 0, "named": 0, "new": 0, "waits": 0}, []
+        for ch in b["chunks"]:
+            i = ch.get("index")
+            if not isinstance(i, int) or i >= len(cut) or chunk_text_hash(cut[i][1]).hex() != ch.get("text_hash"):
+                say(f"{rel}: chunk {i} is not the cut's own any more, not asked")
+                continue
+            items = {it["id"]: it for it in ch["items"]}
+            pilot_objects.undo(ch["statements"], items)
+            ch["objects"] = pilot_objects.resolve(cut[i][1], ch["statements"], items, ask=ask, calls=calls,
+                                                  sentence=_sentence, parse=parse_json)
+            for k, v in ch["objects"].items():
+                counts[k] += v
+        doc["books"][rel] = {"counts": counts, "calls": calls}
+        redone.append(b)
+        say(f"{rel}: {counts}")
+    doc["report"] = pilot_objects.summary(redone)
+    tmp = out / (OBJECTS_FILE + ".part")
+    tmp.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, out / OBJECTS_FILE)
+    return doc
+
+
 def every_summary(out: Path) -> list[str]:
     """The report's section for `--second-reading --every`: what the reading
     said of each statement, by A's verdict, and what it cost."""
@@ -3040,6 +3092,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--tail-in-system", action="store_true",
                    help="the core properties in the system message (the prompt cache's variant, 1faf1b61), "
                         "not after the passage")
+    p.add_argument("--objects-again", action="store_true",
+                   help="ask the unlinked-objects step again on --out's saved books (no extraction): "
+                        "OUT/objects-again.json, and stop")
     p.add_argument("--compare", type=Path, default=None, metavar="BEFORE",
                    help="compare --out's books with BEFORE's, the same books and chunks: OUT/compare.md, and stop")
     a = p.parse_args(argv)
@@ -3064,17 +3119,20 @@ def main(argv: list[str] | None = None) -> int:
     if a.report:
         print(report(a.out))
         return 0
-    if a.second_reading:
-        current: dict = {}
+    current: dict = {}
 
-        def ask_for(lang: str):
-            model = MODEL_27B if lang in LANGS_27B else MODEL_35B
-            if current.get("model") != model:
-                _load(model)
-                current.update(model=model, ask=_chat(model))
-            return current["ask"]
+    def ask_for(lang: str):
+        model = MODEL_27B if lang in LANGS_27B else MODEL_35B
+        if current.get("model") != model:
+            _load(model)
+            current.update(model=model, ask=_chat(model))
+        return current["ask"]
+    if a.second_reading:
         second_reading(a.out, ask_for=ask_for, every=a.every)
         print(report(a.out))
+        return 0
+    if a.objects_again:
+        print("\n".join(objects_again(a.out, root, a.collection, ask_for=ask_for)["report"]))
         return 0
     run(root, a.collection, a.out, langs=[x for x in a.langs.split(",") if x], cap=a.max_chunks,
         method=a.method, only=[x for x in (a.books or "").split(",") if x] or None,

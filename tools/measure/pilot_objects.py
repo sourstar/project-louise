@@ -22,6 +22,14 @@ question now says what each object IS:
 report.md counts the outcomes apart: titles named, titles waiting, new
 entities, and the objects not in the passage.
 
+THE KIND AND THE ITEM, TWO ANSWERS (the operator, 2026-12-04, "A", on
+München's 8-chunk run of ffb09ddf: 13 of the 15 proper names asked were
+answered "none" and waited). One word had to say both what the object is
+and which item it is, and "none" — no listed item — won over "name". Each
+object is now answered twice: its KIND (a name, or a title or common noun)
+and its ITEM (a listed id, or "none"). A listed item names it whatever its
+kind; a name with no item is a new entity; a title with no item waits.
+
 What is asked about: the object as the passage gave it. That is the
 statement's object, or its subject where a reversed pick swapped the ends,
 whose item has no QID. One question per OBJECT, with every statement that
@@ -49,18 +57,45 @@ import json
 from collections.abc import Callable
 
 OBJECT_OF = (
-    "Some statements have an object that no item was linked to. For each object, say what it is, from the "
-    "passage: the id of the listed item it refers to, where it is a common noun, a title or another name of that "
-    "item (\"l'imperatore\" for the emperor the passage names); \"name\" where it is a proper name of its own that "
-    "no listed item is (a person, a place, a work called by its name); \"none\" where it is a common noun or a "
-    "title and the passage does not say who or what it is. Answer with one JSON object mapping each object id to "
-    'an item id, "name" or "none": {"o1": "e3", "o2": "name", "o3": "none"}.')
+    "Some statements have an object that no item was linked to. For each object, give two answers from the "
+    "passage. \"kind\": \"name\" where the passage calls it by a proper name (a person, a place, a work called by "
+    "its own name), \"title\" where it calls it by a title or a common noun (\"l'imperatore\", \"la città\"). "
+    "\"item\": the id of the listed item it is, where the passage says so (\"l'imperatore\" for the emperor the "
+    "passage names, or another name of a listed item), else \"none\"; a proper name no listed item is takes "
+    "\"none\". Answer with one JSON object mapping each object id to its two answers: "
+    '{"o1": {"kind": "title", "item": "e3"}, "o2": {"kind": "name", "item": "none"}, '
+    '"o3": {"kind": "title", "item": "none"}}.')
 #: the answer for a proper name of its own
 NAME = "name"
 #: why a statement waits
 NOT_NAMED = "its object is linked to nothing and the passage names no item it is"
 NOT_PLACED = "its object is linked to nothing and is not in the passage to be named from it"
 REFUSED = "its object is linked to nothing and the question was refused"
+
+
+def answer_of(got) -> tuple[str, str]:
+    """(kind, item) of one object's answer: {"kind", "item"}, or one word as
+    the first form asked it (an item id, "name" or "none")."""
+    if isinstance(got, dict):
+        return str(got.get("kind") or "").strip().casefold(), str(got.get("item") or "").strip()
+    word = str(got or "").strip()
+    return (NAME, "none") if word.casefold() == NAME else ("", word)
+
+
+def undo(statements: list[dict], items: dict[str, dict]) -> None:
+    """A saved chunk's statements as they were before this step: each named
+    object back to the unlinked item the passage wrote, each new entity and
+    each wait unmarked — so the step can be asked again on a saved run with
+    no extraction (`gutenberg_data_pilot.objects_again`)."""
+    for st in statements:
+        st.pop("waits", None)
+        st.pop("new_entity", None)
+        x = st.pop("object_named", None)
+        if x:
+            was = next((iid for iid, it in items.items() if not it.get("qid") and it.get("surface") == x["was"]),
+                       None)
+            if was is not None:
+                st[end_of(st)] = was
 
 
 def end_of(st: dict) -> str:
@@ -126,18 +161,19 @@ def resolve(text: str, statements: list[dict], items: dict[str, dict], *,
     calls.append({"step": "name objects", "s": got.seconds, "prompt": got.prompt_tokens,
                   "generated": got.completion_tokens, "objects": len(todo), "statements": asked})
     chosen = parse(got.text)
-    # each object with the answer it got, so a wait can be read for its cause
+    said = {o: answer_of(chosen.get(o)) for o in ids}
+    # each object with the answers it got, so a wait can be read for its cause
     # (München's partial of 1faf1b61: 74 of 78 still waiting, names among them)
-    calls[-1]["answers"] = [[items[oid]["surface"], str(chosen.get(o) or "")] for o, oid in ids.items()]
+    calls[-1]["answers"] = [[items[oid]["surface"], *said[o]] for o, oid in ids.items()]
     for o, oid in ids.items():
-        ans = str(chosen.get(o) or "").strip()
+        kind, ans = said[o]
         was = items[oid]["surface"]
         for st, key in todo[oid]:
             if ans in linked and ans != st.get(other[key]):
                 st[key] = ans
                 st["object_named"] = {"was": was, "item": ans, "label": items[ans]["surface"]}
                 counts["named"] += 1
-            elif ans.casefold() == NAME:
+            elif kind == NAME and ans not in linked:   # a name said to be the other end: it waits
                 st["new_entity"] = {"object": was, "item": oid}
                 counts["new"] += 1
             else:
