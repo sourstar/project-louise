@@ -120,3 +120,31 @@ python3 tools/qwen4_hc16.py --gguf-py <llama.cpp at 74e7f446 or later>/gguf-py \
 
 The comparison shows what the 16-bit hyper-connections cost in speed. The default stays arm 1 until the operator
 decides.
+
+## The quick test (the operator, 2026-12-04: "1. Paused node 2. Warm load 3. Same workload for each one, keep them busy for 5 min, monitor that the GPU load in both cases is comparable. 4. Report time to first to token and overall tok/s")
+
+Tool: `tools/measure/chat_speed_ab.py`. `chat_eval` times whole Ask answers and has no time to first token, so this
+replays Ask's own prompts directly.
+- **Record, once:** `python -m tools.measure.chat_speed_ab record --out DIR`.
+  - It runs Ask's loop at production settings on the first two questions in each of the operator's five languages,
+    and writes every model round's messages to `DIR/prompts.jsonl`.
+  - That gives real production shapes: system prompt, sources, question, tool rounds.
+- **Run, node paused:** `python -m tools.measure.chat_speed_ab run --out DIR --models <arm 1>,<arm 2> --seconds 300 --max-tokens 256`.
+  - It refuses a node that isn't paused.
+  - For each arm, pinned, it does one load request and one warm replay, both left out of the timing.
+  - Then 5 minutes of the recorded prompts round robin, one at a time, streamed and greedy, with the same
+    `max_tokens` and `ignore_eos`, so both arms decode the same tokens for the same prompts.
+  - `cache_prompt` is false, as the describer's: no prefix the prompts share is reused from the slot, so each
+    time to first token is its whole prompt's prefill.
+  - Tools are not sent on replay.
+  - It records per request: time to first token, tokens, and decode time.
+  - It also takes the probe's GPU busy share over each window.
+- **Report:** `DIR/report.md` gives per arm:
+  - time to first token, median and p90;
+  - overall tok/s (all output tokens over the window);
+  - decode and prefill tok/s;
+  - load time;
+  - GPU busy share, with "comparable" when the two arms are within 5 points on the busiest card.
+
+**On the node:** the arms run on a build of `engine-qwen4` beside the live engine, through twins that name that
+backend. The live engine and the live models are untouched; this is a test, not a swap, so there are no gates.

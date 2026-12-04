@@ -163,6 +163,7 @@ def test_the_tool_end_to_end_keeps_every_key_and_byte_but_the_hc_tensors(tmp_pat
 @pytest.mark.parametrize("said", [
     "1 as default and prepare 2 for speed comparison", "33a60f7aedffa60a622991c2356900ca24506920",
     "louise-chat-qwen4-35b-a3b-hc16", "tools/qwen4_hc16.py", "about 1.1 GB",
+    "tools/measure/chat_speed_ab.py", "keep them busy for 5 min",
 ])
 def test_the_note_says_the_two_arms_and_how_arm_2_is_made(said):
     assert said in NOTE, said
