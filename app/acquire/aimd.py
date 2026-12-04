@@ -107,8 +107,11 @@ def _key(url: str) -> str:
     return f"{CONTROL_KEY}:{url}"
 
 
-def load(url: str) -> float | None:
-    """The last good rate the NODE kept for this endpoint, or None."""
+def load(url: str, maximum: float | None = None) -> float | None:
+    """The last good rate the NODE kept for this endpoint, or None — and,
+    given `maximum`, only one kept under that same ceiling: a rate found
+    under another pin (the Met's 0.5 before a trial's 12.5, 2026-12-04) is
+    not this one's to start from."""
     from contextlib import closing
     from app import db
     try:
@@ -118,7 +121,11 @@ def load(url: str) -> float | None:
         return None
     try:
         got = json.loads(raw) if raw else None
-        return float(got["rate"]) if isinstance(got, dict) and got.get("rate") else None
+        if not (isinstance(got, dict) and got.get("rate")):
+            return None
+        if maximum is not None and got.get("maximum") != round(float(maximum), 3):
+            return None
+        return float(got["rate"])
     except (ValueError, TypeError, KeyError):
         return None
 
@@ -130,6 +137,7 @@ def save(url: str, ctl: Aimd) -> None:
     try:
         with closing(db.control()) as con:
             db.set_control(con, _key(url), json.dumps({"rate": round(ctl.current(), 3),
+                                                        "maximum": round(ctl.maximum, 3),
                                                         "refusals": ctl.refusals, "ts": int(time.time())}))
     except Exception:   # noqa: BLE001 — not kept: the next process starts at the spec's rate
         pass

@@ -436,7 +436,7 @@ def plan_acquisition(con, collection, spec: AcquisitionSpec, profile: str,
     """Read-only: list, filter, gate-check (but never refuse) — the
     --dry-run / status half. Never raises on a missing license ack; reports
     license_state instead so an operator can see what's blocking them."""
-    spec = fetch_settings.effective_spec(spec, getattr(collection, "fetch", None))
+    spec = fetch_settings.effective_spec(spec, fetch_settings.applied(collection))
     if _license_state(spec, collection) == "missing":
         # invariant 9, "before the first byte moves": a dry run LISTS the
         # origin, and for a peer source resolves an index torrent from the
@@ -1027,6 +1027,15 @@ def _refused(endpoint, f: RemoteFile, spec: AcquisitionSpec, manager, endpoint_k
     else:
         cool = max(float(asked or 0.0), float(getattr(spec.etiquette, "refusal_cool_s", 0.0) or 0.0))
     manager.cool_down(endpoint_key, cool, f"the origin answered {status}")
+    before = getattr(spec.etiquette, "before_trial", None)
+    if before is not None:
+        # A TRIAL ENDS AT ITS FIRST REFUSAL (operator, 2026-12-04: "After the
+        # first refusal report and revert to the working logic"): the
+        # endpoint's rate back to the working spec's at once — the in-flight
+        # pass's next starts follow it — and the trial no longer applied
+        _end_trial(collection, spec, before, manager, endpoint_key, status)
+        return _FileResult(remote=f, endpoint_url=endpoint.url, status="deferred",
+                           error=f"Refused ({status}): {error}"[:300])
     # AIMD's multiplicative decrease (app/acquire/aimd.py): the rate halved
     rate_of = getattr(manager, "rate_of", None)
     ctl = rate_of(endpoint_key, spec) if rate_of is not None else None
@@ -1038,6 +1047,27 @@ def _refused(endpoint, f: RemoteFile, spec: AcquisitionSpec, manager, endpoint_k
         aimd_mod.save(endpoint_key, ctl)
     return _FileResult(remote=f, endpoint_url=endpoint.url, status="deferred",
                        error=f"Refused ({status}): {error}"[:300])
+
+
+def _end_trial(collection, spec: AcquisitionSpec, before, manager, endpoint_key: str, status: int) -> None:
+    """A trial's first refusal: reverted and reported (fetch_settings)."""
+    from dataclasses import replace as _replace
+    reset = getattr(manager, "reset_rate", None)
+    working = _replace(spec, etiquette=before)
+    ctl = reset(endpoint_key, working) if reset is not None else None
+    if ctl is not None:
+        ctl.restart()
+    state = fetch_settings.end_trial(collection, endpoint_key, status) if collection is not None else None
+    if state is None or state.get("reported"):
+        return
+    name = getattr(collection, "name", None) or spec.source_id
+    ran = f" after {state['ran_s']} s" if state.get("ran_s") is not None else ""
+    print(f"[{name} warn:acquire] FETCH TRIAL ENDED: the origin refused us ({status}) on "
+          f"{endpoint_key}{ran} under {state.get('tried')}; reverted to the working logic "
+          f"({ctl.current() if ctl is not None else 'the spec'}/s, the node's connections). "
+          f"State other [fetch] values to try again",
+          file=sys.stderr, flush=True)
+    fetch_settings.mark_reported(collection)
 
 
 #: corpus dir -> the units this pass's `prepare` named revised (held, changed
@@ -1397,6 +1427,8 @@ def _own_connections(collection, ranked, stop):
     False when a stop came first. One semaphore across the collection's
     ranked endpoints: its key is the first's, so a mirror switch cannot
     give it more."""
+    # the file's (read per unit, so never the node store): a trial a refusal
+    # ended is bounded by the endpoint's slots, which follow `applied`
     n = getattr(getattr(collection, "fetch", None), "connections", None)
     if not n or not ranked:
         return None
@@ -1454,8 +1486,11 @@ def run_acquisition(con, collection, spec: AcquisitionSpec, profile: str,
     """
     _require_license_ack(spec, collection)
     # THE COLLECTION'S OWN [fetch] (app/acquire/fetch_settings.py): its
-    # connections (never above the origin's) and its retry delay
-    spec = fetch_settings.effective_spec(spec, getattr(collection, "fetch", None))
+    # connections (never above the origin's), its rate, its retry delay — a
+    # trial a refusal already ended applies without its values
+    applied = fetch_settings.applied(collection)
+    spec = fetch_settings.effective_spec(spec, applied)
+    fetch_settings.trial_started(collection, applied)
     # BULK FIRST (CLAUDE.md): an inventory may hold a collection's per-unit
     # pass back while its units come from a bulk another pass builds
     # (eurlex on parser 4: the Data Dump, `louise dev eurlex-dump`); said,
@@ -1779,7 +1814,10 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
     # counts from this pass's start, never over the idle time before it
     from . import aimd as aimd_mod
     for e in endpoints:
-        ctl = manager.rate_of(e.url, spec)
+        # made again where this pass's pin differs (a collection's
+        # `[fetch] requests_per_second` set, changed or its trial ended)
+        reset = getattr(manager, "reset_rate", None)
+        ctl = reset(e.url, spec) if reset is not None else manager.rate_of(e.url, spec)
         if ctl is not None:
             ctl.restart()
     counters = {"fetched": 0, "failed": 0, "aborted": 0, "adopted": 0, "deferred": 0}
@@ -1857,7 +1895,10 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
 
     last_report = [time.monotonic()]
     last_progress = [time.monotonic()]
-    workers = min(manager.platform.transfer.workers, max(1, len(items)))
+    # a collection's own `[fetch] connections` may ask more than the node's
+    # pool: as many workers as its connections (the endpoint's slots still bound them)
+    own = int(getattr(spec.etiquette, "connections", None) or 0) if spec.etiquette is not None else 0
+    workers = min(max(manager.platform.transfer.workers, own), max(1, len(items)))
     pass_held = getattr(spec.unit_fetcher, "pass_held", None) if spec.unit_fetcher is not None else None
     # the claim is already held by run_acquisition, covering the whole pass
     try:

@@ -96,6 +96,27 @@ def _acquisition(collection) -> dict[str, Any]:
             "profile": _v(profile, FILES)}
 
 
+def _fetch(collection) -> dict[str, Any]:
+    """The file's `[fetch]` as the engine applies it (app/acquire/
+    fetch_settings.py `applied`): a trial a refusal ended shows what ended
+    it, and applies without its values."""
+    from app.acquire import fetch_settings
+    stated = getattr(collection, "fetch", None)
+    if stated is None:
+        return _v(None, FILES)
+    applied = fetch_settings.applied(collection)
+    state = fetch_settings.trial_state(collection) if stated.trial else None
+    note = {}
+    if state and state.get("tried") == stated.tried():
+        if state.get("ended"):
+            note = {"note": f"trial ended: refused ({state.get('status')}) on {state.get('endpoint')}"
+                            + (f" after {state['ran_s']} s" if state.get("ran_s") is not None else "")
+                            + "; the working logic applies until other values are stated"}
+        else:
+            note = {"note": "trial running: the first refusal reverts it"}
+    return _v(applied.stated() if applied is not None else None, FILES, stated=stated.stated(), **note)
+
+
 def of(collection) -> dict[str, Any]:
     """One collection's effective configuration."""
     from app import collections as collections_mod
@@ -109,6 +130,7 @@ def of(collection) -> dict[str, Any]:
         values[key] = _v(list(v) if isinstance(v, tuple) else v, FILES)
     values["corpus_dir"] = _v(str(collection.corpus_dir) if collection.corpus_dir else None, FILES)
     values.update(_acquisition(collection))
+    values["fetch"] = _fetch(collection)
     return {"name": collection.name,
             "collection_id": codex.collection_id if codex is not None else None,
             "file": str(collections_mod.config_toml_path(collection.name)),
