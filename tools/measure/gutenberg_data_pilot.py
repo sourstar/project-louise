@@ -2790,6 +2790,47 @@ def objects_again(out: Path, root: Path, name: str, *, ask_for: Callable[[str], 
     return doc
 
 
+def form_again(out: Path, *, ask_for: Callable[[str], Callable[[list[dict]], Call]], constraints,
+               card: list[dict] | None = None, say=print) -> dict:
+    """THE FORM ASKED on a saved run (the operator, 2026-12-04, "Try the form
+    as a measurement on the 8 chunks"; tools/measure/pilot_form.py): each
+    statement the pick chose for, its sentence and its candidates, one call
+    a statement; the script decides. Written to OUT/form.json with the
+    report's section; the books stay as they were."""
+    from tools.measure import pilot_form
+    prompt = pilot_form.FORM + READS
+    doc: dict = {"books": {}}
+    for p in _book_paths(out):
+        rel = str(p.relative_to(out))
+        b = json.loads(p.read_text(encoding="utf-8"))
+        ask, rows, calls = ask_for(b["lang"]), [], []
+        for ch in b["chunks"]:
+            items = {i["id"]: i for i in ch["items"]}
+            for n, saved in enumerate(ch["statements"]):
+                if not pilot_form.pickable(saved):
+                    continue
+                st = pilot_form.as_extracted(saved)
+                subject, value = pilot_form.names(st, items)
+                row = {"chunk": ch.get("index"), "n": n, "subject": subject, "value": value,
+                       "relation": st["relation"], "pick": pilot_form.picked(saved)}
+                rows.append(row)
+                if not st.get("evidence_text"):
+                    continue
+                cands = pilot_form.candidates(st, items, constraints, CORE_PROPERTIES)
+                got = ask([{"role": "system", "content": prompt},
+                           {"role": "user", "content": json.dumps(
+                               pilot_form.question(st, items, cands, constraints), ensure_ascii=False)}])
+                calls.append({"s": got.seconds, "prompt": got.prompt_tokens, "generated": got.completion_tokens})
+                row.update(asked=[c["pid"] for c in cands], form=pilot_form.decide(parse_json(got.text), cands))
+        doc["books"][rel] = {"rows": rows, "calls": calls}
+        say(f"{rel}: {sum(1 for r in rows if 'form' in r)} statement(s) asked in {len(calls)} call(s)")
+    doc["report"] = pilot_form.summary(doc, card)
+    tmp = out / (pilot_form.FORM_FILE + ".part")
+    tmp.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, out / pilot_form.FORM_FILE)
+    return doc
+
+
 def every_summary(out: Path) -> list[str]:
     """The report's section for `--second-reading --every`: what the reading
     said of each statement, by A's verdict, and what it cost."""
@@ -3095,6 +3136,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--objects-again", action="store_true",
                    help="ask the unlinked-objects step again on --out's saved books (no extraction): "
                         "OUT/objects-again.json, and stop")
+    p.add_argument("--form", action="store_true",
+                   help="ask the property pick as a form decided by a script on --out's saved books (no "
+                        "extraction, the books unchanged): OUT/form.json, scored on --scorecard, and stop")
+    p.add_argument("--scorecard", type=Path, default=None, metavar="FILE",
+                   help="with --form: the hand-checked statements (default tools/measure/gdata_scorecard.json)")
     p.add_argument("--compare", type=Path, default=None, metavar="BEFORE",
                    help="compare --out's books with BEFORE's, the same books and chunks: OUT/compare.md, and stop")
     a = p.parse_args(argv)
@@ -3133,6 +3179,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if a.objects_again:
         print("\n".join(objects_again(a.out, root, a.collection, ask_for=ask_for)["report"]))
+        return 0
+    if a.form:
+        from tools.measure import pilot_form
+        print("\n".join(form_again(a.out, ask_for=ask_for, constraints=_checker(root),
+                                   card=pilot_form.load_card(a.scorecard))["report"]))
         return 0
     run(root, a.collection, a.out, langs=[x for x in a.langs.split(",") if x], cap=a.max_chunks,
         method=a.method, only=[x for x in (a.books or "").split(",") if x] or None,

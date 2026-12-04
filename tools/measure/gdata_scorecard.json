@@ -1,0 +1,15 @@
+{
+  "about": "THE SCORECARD (the operator, 2026-12-04, 'Ok for 1'): the hand-checked statements of the gutenberg-data pilot's 8 saved chunks (Italian book, chunks 13,27,40,53,66,80,119,146; run gdata-ffb0-after), every change scored against them and kept only if the wrong go down without losing the right. A statement is found by its pick's property and its ends' names (part of a name, case aside, either way round; an empty object matches any). 'wrong value': the property is not the fault, the linked value is; shown, not scored. Extend it with each hand check, never shrink it.",
+  "statements": [
+    {"subject": "clero", "property": "P921", "object": "celibat", "verdict": "wrong"},
+    {"subject": "Pescara", "property": "P2283", "object": "Morone", "verdict": "wrong"},
+    {"subject": "capitano generale", "property": "P1393", "object": "imperatore", "verdict": "wrong"},
+    {"subject": "Leyva", "property": "P3093", "object": "Pavia", "verdict": "wrong"},
+    {"subject": "Sforza", "property": "P1542", "object": "prigion", "verdict": "wrong"},
+    {"subject": "Gottardo", "property": "P155", "object": "", "verdict": "wrong"},
+    {"subject": "Lannoy", "property": "P1366", "object": "Colonna", "verdict": "wrong"},
+    {"subject": "guerra", "property": "P31", "object": "", "verdict": "wrong value"},
+    {"subject": "Morone", "property": "P800", "object": "apologia", "verdict": "right"},
+    {"subject": "Svizzeri", "property": "P108", "object": "", "verdict": "right"}
+  ]
+}
