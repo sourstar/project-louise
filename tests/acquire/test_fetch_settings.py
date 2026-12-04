@@ -232,5 +232,9 @@ def test_the_first_refusal_ends_the_trial_reverts_at_once_and_says_so(tmp_path, 
     assert _manager(per_endpoint=4).endpoint_slots(None, eff) == 4, "the node's connections again"
     rows = con.execute("SELECT COUNT(*) FROM fetch_files WHERE error IS NOT NULL").fetchone()[0]
     assert rows == 0, "deferred, never an error"
+    from app import effective_config
+    shown = effective_config._fetch(collection)
+    assert shown["value"] == {} and shown["stated"]["requests_per_second"] == 12.5
+    assert "trial ended: refused (403)" in shown["note"], "hold config show says it"
     other = replace(collection, fetch=fs.FetchSettings(connections=3, requests_per_second=8, trial=True))
     assert fs.applied(other).requests_per_second == 8, "other values: another trial"
