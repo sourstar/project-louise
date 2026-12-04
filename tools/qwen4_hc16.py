@@ -137,7 +137,7 @@ def remote_reader(gguf: Any, url: str, cache: Path, wanted: re.Pattern[str], hea
             try:
                 reader = gguf.GGUFReader(path)
                 break
-            except Exception:                                # noqa: BLE001 — the header is longer: fetch more
+            except Exception:                                # the header is longer: fetch more
                 if n == size:
                     raise
                 head *= 2
