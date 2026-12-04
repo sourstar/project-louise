@@ -20,6 +20,11 @@ measured (published figures disagree).
 
 ### 2026-12-04
 
+- **QWEN4 QUICK TEST, FIRST RESULTS** (München, node paused, engine-qwen4; qwen4.md):
+  - Arm 1 (Q4_K_M): TTFT median 5.31 s (p90 6.77), overall 29.98 tok/s, decode 75.8, prefill 807, GPU 95 %.
+  - Arm 3 (MTP): half on every figure (TTFT 10.81 s, overall 12.25 tok/s), with no acceptance rate logged.
+  - Arm 2 (hc16): its load was refused because arm 1 was still loaded under its pin. `chat_speed_ab` now unloads the
+    other arms before each arm and the arm after it; arm 2 runs alone next.
 - **QWEN4 ARM 3: ITS OWN MTP DRAFTING** (the operator, on "our model files don't use it": "why?"; qwen4.md). There was
   no reason but scope: arms 1 and 2 copy the 35B's file, which drafts nothing. `louise-chat-qwen4-35b-a3b-mtp` is arm
   1 plus `spec_type:draft-mtp`, drafting on the file's own MTP block, with no draft file. It runs in the same quick
