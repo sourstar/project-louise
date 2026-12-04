@@ -57,6 +57,7 @@ def test_one_streamed_request_s_first_token_tokens_and_decode_time():
     (body,) = sent
     assert body["stream"] is True and body["ignore_eos"] is True and body["max_tokens"] == 11
     assert (body["temperature"], body["seed"]) == (0, 0), "greedy: the same work for every arm"
+    assert body["cache_prompt"] is False, "no shared prefix reused: TTFT is the whole prompt's prefill"
 
 
 def test_an_arm_s_window_leaves_out_the_load_and_the_warm_replay():

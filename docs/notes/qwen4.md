@@ -134,6 +134,8 @@ replays Ask's own prompts directly.
   - For each arm, pinned, it does one load request and one warm replay, both left out of the timing.
   - Then 5 minutes of the recorded prompts round robin, one at a time, streamed and greedy, with the same
     `max_tokens` and `ignore_eos`, so both arms decode the same tokens for the same prompts.
+  - `cache_prompt` is false, as the describer's: no prefix the prompts share is reused from the slot, so each
+    time to first token is its whole prompt's prefill.
   - Tools are not sent on replay.
   - It records per request: time to first token, tokens, and decode time.
   - It also takes the probe's GPU busy share over each window.

@@ -14,7 +14,9 @@ RUN, the node PAUSED (refused otherwise): for each arm in turn, pinned for its r
 - the warm load: one request that pays the load, timed and left out; then one replay, left out;
 - the window: the recorded prompts round robin, one request at a time (Ask's `parallel:1`), streamed, greedy
   (temperature 0, seed 0), `max_tokens` with `ignore_eos`, so every arm decodes the same number of tokens for the
-  same prompts; the window closes at the first request ending after `--seconds`;
+  same prompts; `cache_prompt` false (as the describer's), so no prefix the round-robin prompts share is reused
+  from the slot and every time to first token is its whole prompt's prefill; the window closes at the first
+  request ending after `--seconds`;
 - per request: the time to the first streamed token, the output tokens (the server's usage, else the pieces),
   the decode time after the first token;
 - the GPU: the probe's busy samples over the window (`GET /busy`, app/gpu_busy.py), averaged per card.
@@ -79,7 +81,7 @@ def stream_once(client: Any, url: str, model: str, messages: list[dict[str, Any]
     """One streamed request: its times and its tokens. The stream is read with Ask's own parser (llm._piece)."""
     from app import llm
     body = {"model": model, "messages": messages, "stream": True, "max_tokens": max_tokens, "ignore_eos": True,
-            "temperature": 0, "seed": 0, "stream_options": {"include_usage": True}}
+            "temperature": 0, "seed": 0, "cache_prompt": False, "stream_options": {"include_usage": True}}
     t0 = clock()
     first: float | None = None
     pieces = 0
