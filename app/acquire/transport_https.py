@@ -216,6 +216,24 @@ class HttpsTransport:
 
     def fetch_one(self, endpoint: Endpoint, remote: RemoteFile, dest: Path,
                   resume_from: int) -> int:
+        size, _ = self._get(endpoint, remote, dest, resume_from, None)
+        if size is None:                           # no validator sent: never a 304
+            raise TransportError(f"{_url(endpoint, remote)}: 304 to a request without a validator")
+        return size
+
+    def fetch_if_changed(self, endpoint: Endpoint, remote: RemoteFile, dest: Path,
+                         etag: str | None) -> tuple[int | None, str | None]:
+        """THE CONDITIONAL GET (RFC 9110 §13.1.2 If-None-Match): the whole file
+        into `dest` unless the origin answers 304 Not Modified for `etag`, the
+        validator it gave with the copy held. Answers (bytes landed, or None on
+        a 304 with `dest` untouched; the ETag the origin states, or None). An
+        origin that ignores the header answers 200, and the file lands as
+        `fetch_one` lands it. The Met's 341 MB CSV, asked whole every pass
+        until 2026-12-04, moves 0 bytes while the Met has not changed it."""
+        return self._get(endpoint, remote, dest, 0, etag)
+
+    def _get(self, endpoint: Endpoint, remote: RemoteFile, dest: Path, resume_from: int,
+             etag: str | None) -> tuple[int | None, str | None]:
         part = dest.with_name(dest.name + ".part")
         part.parent.mkdir(parents=True, exist_ok=True)
         url = _url(endpoint, remote)
@@ -229,6 +247,8 @@ class HttpsTransport:
         if endpoint.auth_token_path is not None:
             token = endpoint.auth_token_path.read_text().strip()
             headers["Authorization"] = f"Bearer {token}"
+        if etag:
+            headers["If-None-Match"] = etag
         try:
             # follow_redirects: Hugging Face /resolve/ URLs 302 to their CDN
             # (observed live: every wikivec shard failed with "Redirect
@@ -240,6 +260,9 @@ class HttpsTransport:
             with contextlib.nullcontext(_client_for(
                     url, bulk=resume_from > 0 or (remote.size or 0) >= origin_client.BULK_BYTES)) as client:
                 with client.stream("GET", url, headers=headers, timeout=60) as r:
+                    if etag and r.status_code == 304:
+                        return None, r.headers.get("etag") or etag
+                    stated = r.headers.get("etag")
                     if resume_from > 0 and r.status_code == 200:
                         # server ignored Range -> must restart from scratch
                         mode = "wb"
@@ -261,7 +284,7 @@ class HttpsTransport:
             raise TransportError(f"{url}: {type(e).__name__}: {e}") from e
         size = part.stat().st_size
         os.replace(part, dest)
-        return size
+        return size, stated
 
 
 # ---------------- a directory's own index page (an Inventory: HtmlIndex) ----------------
