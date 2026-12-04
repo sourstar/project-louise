@@ -224,3 +224,28 @@ recorded prompts of ~4,300 tokens, card 0000:03:00.0. Each arm ran alone, the ot
 
 **On the node:** the arms run on a build of `engine-qwen4` beside the live engine, through twins that name that
 backend. The live engine and the live models are untouched; this is a test, not a swap, so there are no gates.
+
+## Card check 1a stopped the swap (München, 2026-12-04, 22:12Z)
+
+`test-backend-ops test -o FLASH_ATTN_EXT -b SYCL0`, built from the engine-qwen4 tree: 4,224 OK, 0 FAIL, then exit
+139 at `fattn-tile.hpp:1228` (GGML_ABORT), no summary. Nothing was swapped.
+
+**The shape.** MLA, D 576 for K and 512 for V, at a GQA ratio of 2 or 3: llama.cpp 8e23278c's eval added those ratios
+("MLA with a GQA ratio below 4"). The first such case is `hsk=576, hsv=512, nh=1, nr23=[2,1], kv=512, nb=1, mask=1,
+sinks=1, max_bias=0, F16`. The dispatch (`fattn.cpp`) sends 576/512 to TILE whenever the GQA optimization applies, i.e.
+at any ratio of 2 or more. TILE has that shape only at ncols2 = 4, 8 and 16, so at 2 or 3 its ncols2 switch ends in
+GGML_ABORT. VEC takes no D above 512.
+
+**Older than the test.** 78e0529 (the live engine ab5574's llama.cpp) and upstream master dispatch the same way. 78e0529's
+eval had no such ratio, so its test-backend-ops would not show it. Building it proves nothing more. No model of ours is
+MLA: the 11-21 fp8 abort (backend-qualification-2026-11-21.md) is another case.
+
+**What the abort hid.** The cases after the loop never ran, 0040's five eval cases among them (the encoder on MKL).
+
+**The fix, staged 0046 (inner 0034).** The 576/512 case also refuses a ratio that is not a multiple of 4. The shape
+is then "not supported", like any shape no SYCL kernel has. A ratio of 16, 20 or 128 takes the same kernel as before.
+The series is `engine-qwen4-fa.series` = engine-qwen4 + 0046, name `b243d7915ac2`. The hunk applies with `patch -p1`
+after 0030 (fattn.cpp's blob d7b4d90). It was not built here.
+
+**Owed from the B70:** card check 1a again on b243d7915ac2. Every case must print OK or "not supported" and the run
+must end with its summary. Then 1b–1d, 2 and 3 as planned.
