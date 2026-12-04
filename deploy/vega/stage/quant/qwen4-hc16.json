@@ -1,0 +1,35 @@
+{
+ "_comment": "Arm 2's inputs (docs/notes/qwen4.md): arm 1's file and bartowski's BF16 shards, all at one Hub commit. tools/qwen4_hc16.py fetches only each shard's header and its hc tensors' bytes (about 1.1 GB): a range cannot be checked against these sha256, which hold for whole files; its manifest records each swapped tensor's sha256.",
+ "commit": "33a60f7aedffa60a622991c2356900ca24506920",
+ "base": {
+  "filename": "llama-cpp/models/Qwen4-35B-A3B-GGUF/Qwen4-35B-A3B-Q4_K_M.gguf",
+  "sha256": "e460b427a02773d2efb8f7c267460763333991ef46fb7e6db632894f7a2da3e7"
+ },
+ "out": "llama-cpp/models/Qwen4-35B-A3B-GGUF/Qwen4-35B-A3B-Q4_K_M-hc16.gguf",
+ "bf16": [
+  {
+   "uri": "https://huggingface.co/bartowski/Qwen4-35B-A3B-GGUF/resolve/33a60f7aedffa60a622991c2356900ca24506920/Qwen4-35B-A3B-bf16/Qwen4-35B-A3B-bf16-00001-of-00004.gguf",
+   "bytes": 1084722912,
+   "sha256": "ef38ff9a8adafc2b1b06f91af3d68e0eb4e34cd2617ddb36711d6bb382ac1ea9"
+  },
+  {
+   "uri": "https://huggingface.co/bartowski/Qwen4-35B-A3B-GGUF/resolve/33a60f7aedffa60a622991c2356900ca24506920/Qwen4-35B-A3B-bf16/Qwen4-35B-A3B-bf16-00002-of-00004.gguf",
+   "bytes": 40960917696,
+   "sha256": "1b0ffec2a3834628fe7affc5d265c4692a005dc460998d1bfe788513ce1df7d3"
+  },
+  {
+   "uri": "https://huggingface.co/bartowski/Qwen4-35B-A3B-GGUF/resolve/33a60f7aedffa60a622991c2356900ca24506920/Qwen4-35B-A3B-bf16/Qwen4-35B-A3B-bf16-00003-of-00004.gguf",
+   "bytes": 39734908640,
+   "sha256": "833703883a1b3140cb9bf9335b97101cf5520cde0df8894b243bd69b4d4640f5"
+  },
+  {
+   "uri": "https://huggingface.co/bartowski/Qwen4-35B-A3B-GGUF/resolve/33a60f7aedffa60a622991c2356900ca24506920/Qwen4-35B-A3B-bf16/Qwen4-35B-A3B-bf16-00004-of-00004.gguf",
+   "bytes": 31030438816,
+   "sha256": "a36bb141378ca8f0fe5dbb43fff6ebb74e8abc6c6dc8a4513d4cba70cb6397a6"
+  }
+ ],
+ "tensor_types": {
+  "uri": "https://huggingface.co/bartowski/Qwen4-35B-A3B-GGUF/resolve/33a60f7aedffa60a622991c2356900ca24506920/layouts/Qwen4-35B-A3B-Q4_K_M.tensor-types.txt",
+  "git_blob": "f849e4189d524ae562e3d42b082336e6cb2d128a"
+ }
+}

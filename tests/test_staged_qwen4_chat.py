@@ -1,0 +1,225 @@
+"""Qwen4-35B-A3B's two chat arms (the operator, 2026-12-04: "1 as default and prepare 2 for speed comparison";
+docs/notes/qwen4.md).
+
+Held here: both arms are the 35B's own file but for their name and their weights file; arm 1's install pins
+bartowski's Q4_K_M to one Hub commit with its sha256; arm 2's inputs are pinned at the same commit; the tool's
+pattern takes exactly the 160 hyper-connection tensors bartowski's own tensor list holds at Q8_0, and nothing else;
+BF16 -> F16 is exact in F16's normal range and refuses a value over it; and, where gguf-py can be imported
+(installed, or a llama.cpp checkout's gguf-py named by LLAMA_GGUF_PY), the tool run end to end on two small GGUFs:
+every metadata key and every other tensor's bytes kept, the hc tensors at F16 with the BF16 source's values."""
+import importlib
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from tools import qwen4_hc16 as hc
+
+ROOT = Path(__file__).resolve().parents[1]
+MODELS = ROOT / "deploy" / "vega" / "stage" / "models"
+INSTALL = ROOT / "deploy" / "vega" / "stage" / "gallery" / "louise-chat-qwen4-35b-a3b.json"
+INPUTS = ROOT / "deploy" / "vega" / "stage" / "quant" / "qwen4-hc16.json"
+TYPES = ROOT / "tests" / "fixtures" / "qwen4" / "bartowski-Qwen4-35B-A3B-Q4_K_M.tensor-types.txt"
+NOTE = " ".join((ROOT / "docs" / "notes" / "qwen4.md").read_text(encoding="utf-8").split())
+COMMIT = "33a60f7aedffa60a622991c2356900ca24506920"
+
+
+def _read(path: Path) -> dict:
+    text = path.read_text(encoding="utf-8")
+    return json.loads(text[text.index("{"):])
+
+
+THE_35B = _read(MODELS / "louise-chat-qwen3.6-35b-a3b.yaml")
+ARM1 = _read(MODELS / "louise-chat-qwen4-35b-a3b.yaml")
+ARM2 = _read(MODELS / "louise-chat-qwen4-35b-a3b-hc16.yaml")
+
+
+@pytest.mark.parametrize(("arm", "name", "file"), [
+    (ARM1, "louise-chat-qwen4-35b-a3b", "Qwen4-35B-A3B-Q4_K_M.gguf"),
+    (ARM2, "louise-chat-qwen4-35b-a3b-hc16", "Qwen4-35B-A3B-Q4_K_M-hc16.gguf"),
+])
+def test_each_arm_is_the_35b_s_file_but_for_its_name_and_weights(arm, name, file):
+    assert arm["name"] == name
+    assert arm["parameters"]["model"] == "llama-cpp/models/Qwen4-35B-A3B-GGUF/" + file
+    rest = lambda a: {**{k: v for k, v in a.items() if k not in ("name", "parameters")},
+                      "parameters": {k: v for k, v in a["parameters"].items() if k != "model"}}
+    assert rest(arm) == rest(THE_35B)
+    assert arm["concurrency_groups"] == ["louise-large-chat"] and arm["chat_template_kwargs"] == {"enable_thinking": False}
+
+
+def test_arm_1_s_install_pins_bartowski_s_file_and_loads_exactly_it():
+    body = json.loads(INSTALL.read_text(encoding="utf-8"))
+    (f,) = body["files"]
+    assert f["uri"] == f"https://huggingface.co/bartowski/Qwen4-35B-A3B-GGUF/resolve/{COMMIT}/Qwen4-35B-A3B-Q4_K_M.gguf"
+    assert f["sha256"] == "e460b427a02773d2efb8f7c267460763333991ef46fb7e6db632894f7a2da3e7"
+    assert f["filename"] == ARM1["parameters"]["model"]
+    assert body["overrides"] == {k: v for k, v in ARM1.items() if k != "name"}
+
+
+def test_arm_2_s_inputs_are_pinned_at_the_same_commit():
+    body = json.loads(INPUTS.read_text(encoding="utf-8"))
+    assert body["commit"] == COMMIT and body["base"]["filename"] == ARM1["parameters"]["model"]
+    assert body["out"] == ARM2["parameters"]["model"]
+    assert [b["uri"].rsplit("-", 3)[-3:] for b in body["bf16"]] == [
+        [f"0000{i}", "of", "00004.gguf"] for i in range(1, 5)]
+    assert all(f"/resolve/{COMMIT}/" in b["uri"] and re.fullmatch(r"[0-9a-f]{64}", b["sha256"]) for b in body["bf16"])
+
+
+def _pinned() -> dict[str, str]:
+    out = {}
+    for item in TYPES.read_text(encoding="utf-8").split():
+        pattern, typ = item.rsplit("=", 1)
+        if pattern.startswith("^") and pattern.endswith("$"):
+            out[pattern[1:-1].replace("\\.", ".")] = typ
+    return out
+
+
+def test_the_pattern_takes_exactly_the_160_hyper_connections_bartowski_holds_at_q8_0():
+    pinned = _pinned()
+    taken = hc.hc_names(pinned)
+    assert len(taken) == hc.HC_COUNT == 160
+    assert {pinned[n] for n in taken} == {"q8_0"}
+    assert {n.split(".")[2] for n in taken} == {"hc_attn_up", "hc_attn_down_inject", "hc_ffn_up", "hc_ffn_down_inject"}
+    assert not any(hc.HC.match(n) for n in pinned if n not in taken)
+
+
+def test_bf16_to_f16_is_exact_in_f16_s_normal_range_and_refuses_over_it():
+    vals = np.array([0.0, 1.0, -2.5, 1e-3, 3.0e4, hc.F16_MIN_NORMAL, -0.123456], dtype=np.float32)
+    raw = (vals.view(np.uint32) >> 16).astype(np.uint16)          # truncated to BF16
+    bf16_vals = (raw.astype(np.uint32) << 16).view(np.float32)
+    f16, max_abs, inexact = hc.bf16_to_f16(raw)
+    assert inexact == 0 and np.array_equal(f16.astype(np.float32), bf16_vals)
+    assert max_abs == pytest.approx(float(np.max(np.abs(bf16_vals))))
+    tiny = (np.array([1e-9], dtype=np.float32).view(np.uint32) >> 16).astype(np.uint16)
+    assert hc.bf16_to_f16(tiny)[2] == 1, "under F16's range: counted"
+    huge = (np.array([1e6], dtype=np.float32).view(np.uint32) >> 16).astype(np.uint16)
+    with pytest.raises(ValueError, match="over F16's range"):
+        hc.bf16_to_f16(huge)
+
+
+def _gguf():
+    path = os.environ.get("LLAMA_GGUF_PY")
+    if path:
+        sys.path.insert(0, path)
+    try:
+        return importlib.import_module("gguf")
+    except ImportError:
+        return None
+
+
+GGUF = _gguf()
+
+
+@pytest.mark.skipif(GGUF is None, reason="gguf-py not importable (install gguf, or set LLAMA_GGUF_PY)")
+def test_the_tool_end_to_end_keeps_every_key_and_byte_but_the_hc_tensors(tmp_path):
+    g = GGUF
+    rng = np.random.default_rng(0)
+    names = ["token_embd.weight", "blk.0.attn_qkv_gate.weight", "blk.0.hc_attn_up.weight", "blk.0.hc_ffn_up.weight",
+             "blk.1.hc_attn_down_inject.weight", "blk.1.ffn_up_shexp.weight"]
+    weights = {n: (rng.standard_normal((8, 64)) * 0.05).astype(np.float32) for n in names}
+
+    def write(path, typ_of):
+        w = g.GGUFWriter(path, arch="qwen4exp")
+        w.add_block_count(2)
+        w.add_string("general.name", "tiny")
+        for n in names:
+            t = typ_of(n)
+            if t == g.GGMLQuantizationType.F32:
+                w.add_tensor(n, weights[n])
+            else:
+                w.add_tensor(n, g.quants.quantize(weights[n], t), raw_dtype=t)
+        w.write_header_to_file()
+        w.write_kv_data_to_file()
+        w.write_tensors_to_file()
+        w.close()
+
+    base, src, out = tmp_path / "base.gguf", tmp_path / "bf16.gguf", tmp_path / "out.gguf"
+    write(base, lambda n: g.GGMLQuantizationType.Q8_0 if hc.HC.match(n) or n.endswith("gate.weight")
+          else g.GGMLQuantizationType.F32)
+    write(src, lambda n: g.GGMLQuantizationType.BF16)
+    assert hc.main([str(base), str(out), "--bf16", str(src), "--expected", "3"]) == 0
+
+    b, o, s = g.GGUFReader(base), g.GGUFReader(out), g.GGUFReader(src)
+    assert {k: f.contents() for k, f in b.fields.items() if not k.startswith("GGUF.")} == \
+           {k: f.contents() for k, f in o.fields.items() if not k.startswith("GGUF.")}
+    bt, ot, st = ({t.name: t for t in r.tensors} for r in (b, o, s))
+    assert list(bt) == list(ot), "the same tensors in the same order"
+    for n in names:
+        if hc.HC.match(n):
+            assert ot[n].tensor_type == g.GGMLQuantizationType.F16
+            want = g.quants.dequantize(st[n].data, g.GGMLQuantizationType.BF16)
+            assert np.array_equal(np.asarray(ot[n].data, dtype=np.float32), want)
+        else:
+            assert ot[n].tensor_type == bt[n].tensor_type
+            assert bytes(ot[n].data) == bytes(bt[n].data), f"{n}: the base's bytes"
+    manifest = json.loads(Path(str(out) + ".json").read_text(encoding="utf-8"))
+    assert len(manifest["swapped"]) == 3 and manifest["inexact"] == 0
+
+
+@pytest.mark.parametrize("said", [
+    "1 as default and prepare 2 for speed comparison", "33a60f7aedffa60a622991c2356900ca24506920",
+    "louise-chat-qwen4-35b-a3b-hc16", "tools/qwen4_hc16.py", "about 1.1 GB",
+])
+def test_the_note_says_the_two_arms_and_how_arm_2_is_made(said):
+    assert said in NOTE, said
+
+
+@pytest.mark.skipif(GGUF is None, reason="gguf-py not importable (install gguf, or set LLAMA_GGUF_PY)")
+def test_the_remote_source_fetches_only_the_header_and_the_hc_tensors(tmp_path, monkeypatch):
+    """--bf16-url: a sparse file with the shard's header and its hc tensors' bytes, every other byte a hole."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    g = GGUF
+    rng = np.random.default_rng(1)
+    names = ["blk.0.attn_qkv_gate.weight", "blk.0.hc_attn_up.weight", "blk.0.ffn_up_exps.weight"]
+    src = tmp_path / "bf16.gguf"
+    w = g.GGUFWriter(src, arch="qwen4exp")
+    for n in names:
+        w.add_tensor(n, g.quants.quantize((rng.standard_normal((16, 256)) * 0.1).astype(np.float32),
+                                          g.GGMLQuantizationType.BF16), raw_dtype=g.GGMLQuantizationType.BF16)
+    w.write_header_to_file()
+    w.write_kv_data_to_file()
+    w.write_tensors_to_file()
+    w.close()
+    blob = src.read_bytes()
+    served: list[tuple[int, int]] = []
+
+    class Ranges(BaseHTTPRequestHandler):
+        def do_HEAD(self):                               # http.server's name
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(blob)))
+            self.end_headers()
+
+        def do_GET(self):
+            a, b = (int(x) for x in self.headers["Range"].removeprefix("bytes=").split("-"))
+            served.append((a, b + 1))
+            self.send_response(206)
+            self.send_header("Content-Length", str(b + 1 - a))
+            self.end_headers()
+            self.wfile.write(blob[a:b + 1])
+
+        def log_message(self, *a):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Ranges)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        monkeypatch.setattr(hc, "_range", lambda url, a, b: hc.urllib.request.urlopen(hc.urllib.request.Request(
+            url, headers={"Range": f"bytes={a}-{b - 1}"})).read())
+        url = f"http://127.0.0.1:{server.server_address[1]}/bf16.gguf"
+        reader = hc.remote_reader(g, url, tmp_path / "cache", hc.HC, head=256)   # grown until it parses
+    finally:
+        server.shutdown()
+    want = {t.name: t for t in g.GGUFReader(src).tensors}
+    got = {t.name: t for t in reader.tensors}
+    assert bytes(got["blk.0.hc_attn_up.weight"].data) == bytes(want["blk.0.hc_attn_up.weight"].data)
+    assert not any(bytes(got["blk.0.ffn_up_exps.weight"].data)), "a tensor not wanted is a hole: zeros"
+    fetched = sum(b - a for a, b in served)
+    assert fetched < len(blob), "less than the whole file was fetched"
+    t = want["blk.0.hc_attn_up.weight"]
+    assert (t.data_offset, t.data_offset + t.n_bytes) in served
