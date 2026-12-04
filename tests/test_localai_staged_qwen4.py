@@ -60,7 +60,7 @@ def test_the_candidate_is_engine_vision_plus_0044_and_its_name_is_held():
 
 @pytest.mark.parametrize("said", [
     "74e7f446", "7dca4a8d", NAME, "GGML_OP_TOP_K_MASK", "llm_fused_op_top_k_mask_probe",
-    "Qwen4Exp currently supports CUDA and ROCm only", "GGML_SYCL_DISABLE_TOP_K_MASK", "estimated, not measured",
+    "Qwen4Exp currently supports CUDA and ROCm only", "GGML_SYCL_DISABLE_TOP_K_MASK", "estimated, not measured", "All tests passed!",
 ])
 def test_the_note_says_what_is_staged_and_what_the_kernel_would_buy(said):
     assert said in NOTE, said

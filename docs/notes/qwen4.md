@@ -30,8 +30,8 @@ LocalAI's gallery has no entry yet (2026-12-04). Its master already pins a llama
 |---|---|
 | both commits on top of every inner patch of the upstream chain | apply cleanly |
 | applied with `patch -p1`, as LocalAI's `prepare.sh` does | the same 10 files, +462/−37, as the two commits |
-| a CPU build | see below |
-| `test-chat`, with the Qwen4 template's new cases | see below |
+| a CPU build of that llama.cpp | compiles: `llama-server`, `llama-quantize`, `test-chat`, 4 min 05 s on 8 threads |
+| `test-chat`, with the Qwen4 template's new cases | "All tests passed!" |
 
 **The fused top-k mask on SYCL (the operator: "evaluate writing the missing kernel").**
 
