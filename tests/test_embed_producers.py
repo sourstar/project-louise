@@ -432,3 +432,23 @@ def test_every_refusal_on_the_producers_path_names_itself(tmp_path, monkeypatch)
                 if isinstance(n, ast.Return) and isinstance(n.value, ast.Constant) and n.value.value is False]
         allowed = 1 if fn is worker._producer_step else 0      # the one after `_embedding_allowed`, which names its own
         assert len(bare) == allowed, f"{fn.__name__}: a bare `return False` at line(s) {bare}"
+
+
+def test_a_producer_held_by_its_tables_first_index_build_says_so(tmp_path, monkeypatch):
+    """München, 2026-12-04: pubmed allowed, 1,014 candidates, nothing embedded
+    and nothing said — its first vector index build stood writers down (by
+    design). The idle line names it."""
+    from app import vector_index
+    c, con = _collection(tmp_path)
+    monkeypatch.setattr(db, "get_scope", lambda c: {"embed_mode": "all"})
+    monkeypatch.setattr(worker, "_license_allows", lambda *a, **k: True)
+    worker._idle_said.pop(c.name, None)
+    vector_index._rewriting.add(str(c.lance_dir))
+    try:
+        worker._idle_local.why = None
+        assert worker._producer_step(con, c) is False
+        worker._say_idle(con, c)
+    finally:
+        vector_index._rewriting.discard(str(c.lance_dir))
+    assert _idle_lines(con) == ["embedding idle: its vector table is being rewritten (a compaction, "
+                                "or its first index build): writers stand down until it ends"]

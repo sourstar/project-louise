@@ -6388,8 +6388,10 @@ def _producer_step(con, collection) -> bool:
     if not _license_allows(con, collection, "embedding"):
         return _idle("its licence terms are not acknowledged")
     if not _vector_writes_allowed(collection, con):
-        return _idle("its vector table takes no writes now (a compaction, a first "
-                     "index build, or the disk floor)")
+        from . import vector_index
+        return _idle("its vector table is being rewritten (a compaction, or its first index "
+                     "build): writers stand down until it ends" if vector_index.rewriting(collection)
+                     else "its vector store is below the disk floor (said where it was measured)")
     if not _embedding_allowed(con, collection):
         return False                    # `_embedding_allowed` named why
     from . import run_check
