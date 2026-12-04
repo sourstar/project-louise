@@ -21,10 +21,11 @@ measured (published figures disagree).
 ### 2026-12-04
 
 - **QWEN4-35B-A3B STAGED ON THE UPSTREAM-CHAIN CANDIDATE** (the operator: "Add them to the upstream-chain candidate";
-  qwen4.md). 0044 carries llama.cpp 7dca4a8d and 74e7f446 (#33626) unchanged; `engine-qwen4.series` (`5d52518231d8`) =
+  qwen4.md). 0044 carries llama.cpp 7dca4a8d and 74e7f446 (#33626) unchanged; `engine-qwen4.series` (`790799dea196`) =
   engine-vision + 0044. Not in LocalAI's gallery yet. On SYCL the fused top-k mask has no kernel: llama.cpp builds the
   mask from ops SYCL has, about 15 more kernels per sparse-attention layer, an estimated 10–25 % of decode. vLLM runs
-  Qwen4 on CUDA and ROCm only. The kernel, a port of CUDA's 141 lines, is evaluated, not written.
+  Qwen4 on CUDA and ROCm only. The kernel WRITTEN (the operator: "Write it"): 0045, test-backend-ops TOP_K_MASK 38/38
+  against the CPU on the SYCL CPU device; `GGML_SYCL_DISABLE_TOP_K_MASK=1` for the A/B on the card. Candidate now `790799dea196`.
 
 ### 2026-12-01
 

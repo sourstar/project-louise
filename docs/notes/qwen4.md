@@ -21,8 +21,8 @@ LocalAI's gallery has no entry yet (2026-12-04). Its master already pins a llama
 | | |
 |---|---|
 | patch | 0044 (inner 0032): the two commits unchanged, as their own mails with their authors |
-| series | `engine-qwen4.series` = `engine-vision.series` (54eb61d89066) + 0044 |
-| name | `5d52518231d8` |
+| series | `engine-qwen4.series` = `engine-vision.series` (54eb61d89066) + 0044 + 0045 (the SYCL kernel, below) |
+| name | `790799dea196` |
 
 **Checked here.**
 
@@ -57,11 +57,25 @@ them alone, in fused CuTe-DSL, FlashInfer and Triton kernels. Its attention cost
 (2048 tokens), where llama.cpp's follows the whole context. Nothing in vLLM ports to our engine. It does show the
 larger lever for long contexts: a sparse gather attention, a much bigger job than this kernel.
 
-The kernel, if written:
-- ggml-sycl's port of CUDA's `top_k_mask_kernel`: one work-group per row fills −inf with 16-byte stores, then
-  one work-item per pick (or tail cell) copies its cells. About 150 lines and a `supports_op` case.
-- A switch, `GGML_SYCL_DISABLE_TOP_K_MASK=1`, makes the probe fall back, so one engine measures both on the card.
-- Checked by test-backend-ops' TOP_K_MASK cases (seven per mask type) against the CPU, on the SYCL CPU device
-  as 0040 was.
-- Then, on the B70: the probe says the fused mask is supported, and decode and prefill are timed with and
-  without the switch.
+**The kernel, written (the operator: "Write it"; staged 0045, inner 0033).**
+- `ggml-sycl/top-k-mask.cpp` ports CUDA's `top_k_mask_kernel`. One work-group per row fills it with −inf, using
+  16-byte stores where every row is aligned. A work-group barrier follows, then one work-item per pick or extra
+  cell copies its cells. F16 and F32 masks.
+- The `supports_op` case states the types the kernel takes.
+- `GGML_SYCL_DISABLE_TOP_K_MASK=1` reports the op unsupported, so llama.cpp's probe falls back to the generic ops.
+  One engine therefore measures both on the card.
+
+| check | result |
+|---|---|
+| test-backend-ops `-o TOP_K_MASK`, SYCL backend (spir64) on the OpenCL CPU device, against the CPU | **38/38 OK**: 19 cases each for F16 and F32 masks, broadcast included |
+| the same with `GGML_SYCL_DISABLE_TOP_K_MASK=1` | every case "not supported" |
+| 0032 then 0033 with `patch -p1` on the upstream chain | apply; the same bytes as the tested tree |
+
+The test machine has no GPU platform, so ggml-sycl's device manager was taught locally to take the CPU device.
+That workaround is in no patch, as for 0040.
+
+**On the B70, before it goes live**, with the candidate's other checks:
+1. The log says `fused top-k mask: supported`.
+2. Qwen4's decode and prefill are timed with and without `GGML_SYCL_DISABLE_TOP_K_MASK=1`, at 8k and 32k of
+   context.
+3. The same prompt gives the same tokens both ways, under greedy decoding.

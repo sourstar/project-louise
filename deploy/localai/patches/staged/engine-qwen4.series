@@ -4,6 +4,8 @@
 #         unchanged, as their own mails: Qwen4-35B-A3B (qwen4_moe) on the qwen4exp architecture - its tokenizer,
 #         chat template and parser, the converter, the graph's changes. On SYCL the fused top-k mask has no kernel:
 #         llama.cpp builds the same mask from ops SYCL has (docs/notes/qwen4.md).
+#   0045  SYCL's fused top-k mask (the operator: "Write it"): one kernel instead of llama.cpp's ~15 generic ops per
+#         sparse-attention layer; GGML_SYCL_DISABLE_TOP_K_MASK=1 falls back, for the measurement on the card.
 #   SERIES_FILE=deploy/localai/patches/staged/engine-qwen4.series \
 #     sh deploy/localai/llama-cpp/build.sh sycl_f16 <out dir>
 # ANOTHER ENGINE: engine-vision's card checks (vision-encoder-sycl.md, out-of-memory-refusal.md, paging-bounded.md),
@@ -42,3 +44,4 @@ staged/0038-llama-cpp-sycl-paging-bounded-by-the-host.patch
 staged/0040-llama-cpp-sycl-fa-encoder-on-mkl.patch
 staged/0042-llama-cpp-sycl-out-of-memory-is-a-refusal-upstream.patch
 staged/0044-llama-cpp-model-qwen4.patch
+staged/0045-llama-cpp-sycl-top-k-mask.patch
