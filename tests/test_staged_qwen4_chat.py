@@ -49,10 +49,53 @@ ARM3 = _read(MODELS / "louise-chat-qwen4-35b-a3b-mtp.yaml")
 def test_each_arm_is_the_35b_s_file_but_for_its_name_and_weights(arm, name, file):
     assert arm["name"] == name
     assert arm["parameters"]["model"] == "llama-cpp/models/Qwen4-35B-A3B-GGUF/" + file
-    rest = lambda a: {**{k: v for k, v in a.items() if k not in ("name", "parameters")},
+    rest = lambda a: {**{k: v for k, v in a.items() if k not in ("name", "parameters", "reasoning_effort")},
                       "parameters": {k: v for k, v in a["parameters"].items() if k != "model"}}
     assert rest(arm) == rest(THE_35B)
+    assert (THE_35B["reasoning_effort"], arm["reasoning_effort"]) == ("none", "off"), "each template's word for no thinking"
     assert arm["concurrency_groups"] == ["louise-large-chat"] and arm["chat_template_kwargs"] == {"enable_thinking": False}
+
+
+TEMPLATE = (ROOT / "tests" / "fixtures" / "qwen4" / "chat_template.jinja").read_text(encoding="utf-8")
+
+
+def _render(**kwargs) -> str:
+    """Qwen4's chat template, as the pinned file carries it, rendered for one question: jinja2's sandbox, with the
+    `generation` block (HF's assistant mask) rendering its body, as llama.cpp's engine does."""
+    from jinja2 import nodes
+    from jinja2.ext import Extension
+    from jinja2.sandbox import ImmutableSandboxedEnvironment
+
+    class Generation(Extension):
+        tags = frozenset({"generation"})
+
+        def parse(self, parser):
+            lineno = next(parser.stream).lineno
+            body = parser.parse_statements(("name:endgeneration",), drop_needle=True)
+            return nodes.CallBlock(self.call_method("_body"), [], [], body).set_lineno(lineno)
+
+        def _body(self, caller):
+            return caller()
+
+    def raise_exception(message):
+        raise ValueError(message)
+
+    env = ImmutableSandboxedEnvironment(trim_blocks=True, lstrip_blocks=True,
+                                        extensions=[Generation, "jinja2.ext.loopcontrols"])
+    env.globals["raise_exception"] = raise_exception
+    return env.from_string(TEMPLATE).render(messages=[{"role": "user", "content": "q"}], add_generation_prompt=True,
+                                            **kwargs)
+
+
+@pytest.mark.parametrize("arm", [ARM1, ARM2, ARM3], ids=["arm1", "arm2", "arm3"])
+def test_each_arm_s_thinking_settings_are_words_qwen4_s_template_takes_and_turn_thinking_off(arm):
+    """The node's first run: HTTP 500, "Unexpected reasoning effort none. Supported efforts are xhigh, high, low and
+    off" - the 35B's `none` copied into Qwen4's files. Qwen4's word for no thinking is "off": an empty think block."""
+    prompt = _render(**arm["chat_template_kwargs"], reasoning_effort=arm["reasoning_effort"])
+    assert prompt.endswith("<|im_start|>assistant\n<think></think>")
+    with pytest.raises(ValueError, match="Unexpected reasoning effort none"):
+        _render(enable_thinking=False, reasoning_effort="none")
+    assert _render(enable_thinking=False) == prompt, "the same as leaving the effort out"
 
 
 def test_arm_3_is_arm_1_with_its_own_mtp_head_and_no_draft_file():
