@@ -822,8 +822,15 @@ def test_an_rdf_commit_hands_its_rows_to_the_look_ahead_at_once(
         added.append(_chain(c).held() - held)
         held = _chain(c).held()
     assert added == [4, 4]
-    # the next fts batch is those ten, every one of them parsed ahead
+    # the next fts batch is those ten, every one of them parsed ahead — on the
+    # look-ahead's own threads, which run when scheduled: waited for, bounded
+    # (a busy test process ran the assertion before the last link's thread,
+    # 2026-12-03); a parse by the stage itself would be on this thread instead
     assert worker._next_book(con, db.get_scope(con), embed_allowed=False, collection=c)[0] == "fts"
+    until = time.monotonic() + 10
+    while (sorted(n for rows in _ahead_calls(parse) for n in rows) != list(range(11, 21))
+           and time.monotonic() < until):
+        time.sleep(0.01)
     assert sorted(n for rows in _ahead_calls(parse) for n in rows) == list(range(11, 21))
 
 

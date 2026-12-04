@@ -335,9 +335,15 @@ def no_real_memory_counter(tmp_path_factory, monkeypatch):
     """No test reads the cgroup the suite runs in (app/oom_hold.py): a pool
     test whose child dies would otherwise ask the real `memory.events`, and a
     kill the kernel made elsewhere in the container would read as its own.
-    The baseline, the handler and the kill seen are per test."""
-    from app import oom_hold
-    monkeypatch.setattr(oom_hold, "CGROUP_DIR", str(tmp_path_factory.mktemp("no-cgroup") / "absent"))
+    The baseline, the handler and the kill seen are per test. Nor the
+    pool's admission (`scheduled_checks.cgroup_memory`): since every part
+    reserves (2026-12-03, `parallel.UNDECLARED_PART_PEAK_BYTES`), a suite run
+    in a full container would defer a test's parts; a test of the room sets
+    its own reading."""
+    from app import oom_hold, scheduled_checks
+    absent = str(tmp_path_factory.mktemp("no-cgroup") / "absent")
+    monkeypatch.setattr(oom_hold, "CGROUP_DIR", absent)
+    monkeypatch.setattr(scheduled_checks, "CGROUP_DIR", absent)
     oom_hold._reset()
     yield
     oom_hold._reset()

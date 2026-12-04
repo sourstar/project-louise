@@ -147,6 +147,28 @@ def find_dumps(corpus_root: Path, snapshot: str | None = None) -> list[Path]:
     return [p for _, p in found]
 
 
+def _pack_lines(state):
+    """The pack pass's lines into the collection's log: where it is at the
+    scan's pace (`DiscoverState.say`, one a minute: `pack.Position`), why it
+    waits or stops every time (`DiscoverState.log`). None where the state
+    has neither. Until 2026-12-03 the scan gave the pack no log at all: a
+    16-minute pass said only "still walking; 0 units taken", and its stop
+    at 17:26:28Z — no room in its bound, or its pool failed — named
+    nothing (München's reading)."""
+    say, log = getattr(state, "say", None), getattr(state, "log", None)
+    if say is None and log is None:
+        return None
+
+    def line(message: str) -> None:
+        if isinstance(message, pack.Position) and say is not None:
+            say(message)
+        elif log is not None:
+            log(message)
+        else:
+            say(message)
+    return line
+
+
 class WikidataSource:
     source_id = "wikidata"
     license_class = LicenseClass.GREEN          # CC0
@@ -388,9 +410,14 @@ class WikidataSource:
             try:
                 if not pack.is_complete(dump, self.languages):
                     stop = getattr(state, "stop", None)
-                    meta = pack.build(dump, languages=self.languages,
+                    meta = pack.build(dump, languages=self.languages, log=_pack_lines(state),
                                       stop=stop.is_set if stop is not None else None)
                     if not meta.get("complete"):
+                        if stop is None or not stop.is_set():
+                            # ENDED ON ITS OWN (no room in its bound, its
+                            # pool failed — its line says which): asked again
+                            # at the worker's next round, not the interval's
+                            state.again = f"the pack build of {dump.name} stopped before the end on its own"
                         yield DocRef(source_id=self.source_id, native_id=dump.name, locator=str(dump),
                                      scope="container", error="pack build stopped before the end; resumes next scan")
                         continue

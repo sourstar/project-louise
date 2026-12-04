@@ -563,6 +563,20 @@ def _predecessor_hashes(root: Path, pid: str, sid: str, records: Sequence[dict])
     return out
 
 
+#: the fields of a part's records the held path reads (`part_keys`)
+KEY_FIELDS = ("uid", "native_id", "content_hash")
+
+
+def part_keys(root: Path, name: str, snapshot: sn.Snapshot, sid: str) -> list[dict[str, Any]]:
+    """A part's records as KEY_FIELDS alone, streamed (`records_for(...,
+    stream=True)`): one record decoded at a time, never the part whole —
+    a wikidata part decoded whole was +4.8 GiB of the worker's main process
+    (2026-12-03). Python's small objects live outside glibc's malloc, so no
+    heap count showed it (app/memory_trace.py)."""
+    return [{k: r.get(k) for k in KEY_FIELDS}
+            for r in landing.records_for(root, name, snapshot, sid, None, stream=True)]
+
+
 def claimed_uids(root: Path, name: str, codex, con, sid: str, *, own_key: str | None = None,
                  records: Sequence[dict] | None = None) -> frozenset[str]:
     """The uids EVERY accepted bundle held here for the shard already claims
@@ -690,9 +704,15 @@ def _bundle_shard(root: Path, name: str, codex, snapshot: sn.Snapshot, shard: sn
             f"— the vectors stay here for `vectors check`")
         return "refused"
     # the part's records, where the claim needs them (the predecessors' rows,
-    # by content hash) or the held path does; read once
+    # by content hash) or the held path does; read once, and STREAMED, three
+    # fields a record (2026-12-03, the fifth worker climb: decoded whole, a
+    # wikidata part held the main process +4.8 GiB in 22 s, 13.6 -> 18.4 GiB,
+    # paused at 22.1 GiB before the kernel's kill — the defect 2026-11-08
+    # fixed in `possession.part_records` and left here). Nothing below reads
+    # another field: `claimed_uids` the uid and content hash, `_book` the
+    # native id
     preds = predecessors(root, name)
-    records = (landing.records_for(root, name, snapshot, sid, None)
+    records = (part_keys(root, name, snapshot, sid)
                if held_books is not None or preds else None)
     claimed = claimed_uids(root, name, codex, con, sid, own_key=own_key, records=records)
     only = None

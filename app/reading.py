@@ -493,8 +493,12 @@ def _index_off_process(col, bound_s: float) -> None:
         return
     import concurrent.futures as cf
     import multiprocessing
+
+    from . import parallel
     try:
-        with cf.ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn")) as ex:
+        with cf.ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn"),
+                                    initializer=parallel.child_start,
+                                    initargs=(parallel.name_process, parallel.INDEX_COMM)) as ex:
             got = ex.submit(_index_in_child, col.name, bound_s).result(timeout=bound_s + 60)
     except Exception:   # noqa: BLE001 — a child that cannot run: built here, as before
         index_years(col, time.monotonic() + bound_s)

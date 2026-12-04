@@ -217,3 +217,42 @@ def test_a_forget_hands_its_acknowledgement_to_a_collection_that_relied_on_it(ye
     assert out["ack_carried_to"] == ["pubmed2"]
     assert (root / "pubmed2" / "state" / "ack.json").read_bytes() == record, "the same record, byte for byte"
     assert not (root / "pubmed").exists()
+
+
+# ---- a sister's terms and her ack (München, 2026-12-04, case J) -------------
+
+@pytest.mark.parametrize("how", ["truncate", "update"])
+def test_a_sister_holds_her_terms_and_this_peer_s_ack_of_them(isolated_config, tmp_path, how):
+    """`normattiva-nemo-1024`, a sister of yellow-class Normattiva: `derive`
+    wrote her Codex and no LICENSE-TERMS, so `hold collection ack` refused
+    her, and the carry brought no ack since her sister held none of her own.
+    She gets the member at her making — from a collection holding the very
+    bytes, else her plugin's file — and the carry brings this peer's record
+    of the very text she pins, under any held collection (04 §4.4: an
+    acknowledgement is of a text), never a record of another text."""
+    import hashlib
+
+    from app.hold import recreate
+    from tests.hold.conftest import a_root
+    root = tmp_path / "collections"
+    her_sister = a_root(root, pubmed())
+    hers = col.name_of(root, her_sister.collection_id)
+    (col.shard_dir_of(root, hers) / "LICENSE-TERMS").unlink(missing_ok=True)   # Normattiva held none
+    sister = (col.derive(root, her_sister.collection_id, truncate=256, key=KEY, now=NOW, name="half")
+              if how == "truncate" else
+              col.derive(root, her_sister.collection_id, update=cx.Update("weekly", 1, 0), name="half"))
+    terms = col.shard_dir_of(root, "half") / "LICENSE-TERMS"
+    assert "sha256:" + hashlib.sha256(terms.read_bytes()).hexdigest() == sister.license.terms_sha256 == TERMS
+    assert louise.main(["hold", "collection", "ack", "half", "--root", str(root), "--yes"]) == 0, \
+        "her own ack is recordable now"
+    (root / "half" / "state" / "ack.json").unlink()
+    assert recreate.carry_ack(root, hers, "half", sister) == "none held"
+    other = root / "other" / "state"
+    other.mkdir(parents=True)
+    (other / "ack.json").write_text(json.dumps({"terms_sha256": "sha256:" + "cd" * 32, "time": NOW}))
+    assert "holds no acknowledgement" in recreate.ack_not_carried(root, hers, "half", sister), \
+        "a record of another text is no acknowledgement of hers"
+    (other / "ack.json").write_text(json.dumps({"terms_sha256": sister.license.terms_sha256, "time": NOW}))
+    assert recreate.ack_not_carried(root, hers, "half", sister) is None
+    assert recreate.carry_ack(root, hers, "half", sister) == "carried from other"
+    assert (root / "half" / "state" / "ack.json").read_bytes() == (other / "ack.json").read_bytes()

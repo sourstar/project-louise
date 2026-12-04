@@ -331,6 +331,16 @@ class DiscoverState:       # not frozen: received/committed advance during the s
     #: (`discovery.SAY_EVERY_S`) and says "still walking" by itself for a
     #: source that never calls it. None: nothing is said (tests, ad-hoc calls).
     say: Any = None
+    #: `log("no room for a child in 600 s: the pass stops here")`: a line
+    #: the platform writes EVERY time, beside `say`'s one a minute — why a
+    #: source's own long work waits or stops, which a minute's pace would
+    #: drop. None: nothing is said.
+    log: Any = None
+    #: the reason, set by a source whose walk ended SHORT OF ITS OWN ACCORD —
+    #: its own bounded wait ran out, its pool failed — and not by `stop`: the
+    #: worker asks the scan again at its next round, where the interval
+    #: (DISCOVER_INTERVAL_MIN, 360 min) would leave the rest for hours.
+    again: str | None = None
 
 
 class UnindexableDocument(RuntimeError):

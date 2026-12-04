@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 from tools.measure import reading_blind_judge as bj
@@ -38,6 +39,9 @@ def test_the_page_never_names_the_arms():
 
 
 def test_make_writes_the_page_and_the_key_apart_and_refuses_under_30(monkeypatch, tmp_path, capsys):
+    # the commit as the node's archive names it (COMMIT_ENV): never this tree's
+    # own .git, which a staged image does not have (staging of 6d3ab6b4)
+    monkeypatch.setattr(bj, "commit_of", lambda: ("a" * 40, "env"))
     from app import collections as collections_mod
     from app import llm, reading
     from tools.measure import reading_known_items as ki
@@ -64,7 +68,7 @@ def test_make_writes_the_page_and_the_key_apart_and_refuses_under_30(monkeypatch
     key = json.loads((out / "key.json").read_text(encoding="utf-8"))
     page = (out / "judge.html").read_text(encoding="utf-8")
     assert len(key["items"]) == 3 and "tlio 3" in key["reading_tables"]
-    assert len(key["commit"].split("+")[0]) == 40 and key["commit_source"] == "checkout"
+    assert key["commit"] == "a" * 40 and key["commit_source"] == "env"
     assert key["items_with_a_tell"] == 3 and all(it["tell"] for it in key["items"])
     assert "tlio" not in page.lower()                                     # the key stays out of the page
     for k, it in enumerate(key["items"]):
@@ -110,10 +114,26 @@ def test_a_bracketed_lemma_in_an_answer_is_a_tell_and_scored_apart():
     assert got["judged"] == 30 and got["without_a_tell"]["judged"] == 20
 
 
+def _tracked_here() -> bool:
+    """This tree is a git checkout that tracks the tool (a staged image is a
+    `git archive`: no .git — the staging of 6d3ab6b4 failed on it)."""
+    import subprocess
+    me = Path(bj.__file__).resolve()
+    try:
+        return subprocess.run(["git", "ls-files", "--error-unmatch", me.name], cwd=me.parent,
+                              capture_output=True, timeout=10, check=False).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def test_the_commit_from_the_checkout_the_env_or_nothing(monkeypatch):
     import subprocess
+    monkeypatch.delenv(bj.COMMIT_ENV, raising=False)
     sha, source = bj.commit_of()
-    assert source == "checkout" and len(sha.split("+")[0]) == 40
+    if _tracked_here():
+        assert source == "checkout" and len(sha.split("+")[0]) == 40
+    else:
+        assert (sha, source) == ("", ""), "no checkout and no env: nothing known"
 
     def no_git(*a, **k):
         raise FileNotFoundError("git")

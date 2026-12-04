@@ -72,6 +72,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import itertools
 import json
 import multiprocessing
 import os
@@ -79,6 +80,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import sys
 import threading
 import time
 from collections import OrderedDict
@@ -148,6 +150,24 @@ NAMED_UNLESS = ("en", "mul")
 
 class PackError(RuntimeError):
     """The pack cannot be built or read as the dump stands."""
+
+
+class NotYet(PackError):
+    """The pack lacks a part its own pass has not written YET: the class
+    tree, the family codes under the dump's own map. A deferral, never a
+    failure: the worker's next scan of the collection builds it
+    (`slicing.context_for` defers on it). 2026-12-03, live 17:26Z: a pack
+    pass stopped before its class tree, and the slice scope right after it
+    raised this as a plain PackError, which the scan logged as "scan
+    failed" with a traceback."""
+
+
+class Position(str):
+    """A line that says WHERE a pass is ("23 chunk files, 2,300,000
+    entities"), as against one that says why it waits or stops. A caller
+    keeping one line a minute keeps these to its pace and says every other
+    line (`source.WikidataSource.discover`); anything else prints it as the
+    str it is."""
 
 
 #: the pack's LABEL TABLE (module docstring): its file, and its kind on the fast
@@ -502,8 +522,65 @@ def _as_serial_table(tables: list[pa.Table], limit: int = _BINARY_LIMIT) -> pa.T
     return pa.Table.from_arrays(cols, schema=SCHEMA)
 
 
-def _write_slices(tables: list[pa.Table], tmp: Path) -> None:
-    _write_chunk(_as_serial_table(tables), tmp)
+#: rows per window of `_write_slices`: a multiple of ROW_GROUP, so every
+#: row group the writer forms is the one the whole table gives; ~40 MB of the
+#: `line` column copied at a time (a chunk's row is ~20 KB of JSON)
+WRITE_WINDOW = ROW_GROUP * 32
+
+
+def _write_slices(tables: list[pa.Table], tmp: Path, *, limit: int = _BINARY_LIMIT,
+                  window: int = WRITE_WINDOW) -> None:
+    """The file `_write_chunk(_as_serial_table(tables))` writes, BYTE FOR BYTE,
+    without the chunk's second copy (2026-12-03, the sixth worker kill: this
+    writer, a thread of the worker's MAIN process, took Arrow's pool 2.2 ->
+    4.3 GB in one second in `_as_serial_table`'s `combine_chunks`, and the
+    kernel killed the process at 17.0 GB five seconds later). One
+    ParquetWriter — what `pq.write_table` itself opens — is handed the chunk
+    a window of rows at a time: each window's columns cut exactly as the
+    serial table's are (one chunk; `line` at `_split_points`), and a window
+    is a multiple of ROW_GROUP, so the row groups, pages and statistics are
+    the same. What is copied at once is one window."""
+    import pyarrow.compute as pc
+
+    t = pa.concat_tables(tables)
+    n = len(t)
+    if not n or window % ROW_GROUP:
+        _write_chunk(_as_serial_table(tables, limit), tmp)
+        return
+    line = t.column("line")
+    cuts = _split_points(pc.binary_length(line).to_pylist(), limit)
+    with pq.ParquetWriter(tmp, SCHEMA, compression="zstd", compression_level=3) as w:
+        for a in range(0, n, window):
+            b = min(a + window, n)
+            bounds = [a, *(c for c in cuts if a < c < b), b]
+            cols = []
+            for name in t.column_names:
+                if name == "line":
+                    cols.append(pa.chunked_array([line.slice(x, y - x).combine_chunks()
+                                                  for x, y in itertools.pairwise(bounds)], type=pa.binary()))
+                else:
+                    cols.append(t.column(name).slice(a, b - a).combine_chunks())
+            w.write_table(pa.Table.from_arrays(cols, schema=SCHEMA), row_group_size=ROW_GROUP)
+
+
+def _nothing(_f=None) -> None:
+    return None
+
+
+def _lines_bytes(lines: list[bytes]) -> int:
+    """What a slice's lines hold in this process: their bytes and each bytes
+    object's header (`sys.getsizeof`)."""
+    return sum(map(sys.getsizeof, lines))
+
+
+def _result_bytes(result: tuple[int, list, list, pa.Table]) -> int:
+    """What a slice's answer holds in this process until its chunk is
+    written: its table (`nbytes`, Arrow's pool) and its label and language
+    rows (`sys.getsizeof` of each tuple and its strings, Python's own
+    allocator — a shared string counted twice: the safe side)."""
+    _pruned, labels, codes, table = result
+    py = sum(sys.getsizeof(t) + sum(map(sys.getsizeof, t)) for rows in (labels, codes) for t in rows)
+    return int(table.nbytes) + py
 
 
 #: entities per child task: a chunk is cut into these so a task is ~1/10 of
@@ -541,6 +618,8 @@ def _rows_job(lines: list[bytes], start: int,
 
 
 def _child_nice() -> None:
+    """A pack child: named (the hold's table places it), and nice."""
+    parallel.name_process(parallel.PACK_COMM)
     try:
         os.nice(10)
     except (AttributeError, OSError):
@@ -694,8 +773,8 @@ def _build(dump: Path, d: Path, *, languages: tuple[str, ...], say: Callable[[st
             if len(rows) >= chunk:
                 flush_chunk(chunk_no, complete=False)
                 chunk_no += 1
-                say(f"[wikidata] pack: {dump.name}: {skip + count} entities, {chunk_no} chunk file(s), "
-                    f"{time.monotonic() - t0:.0f} s")
+                say(Position(f"[wikidata] pack: {dump.name}: {skip + count} entities, {chunk_no} chunk file(s), "
+                             f"{time.monotonic() - t0:.0f} s"))
                 if stop is not None and stop():
                     con.close()
                     return meta
@@ -984,6 +1063,50 @@ def _write_report(dump: Path, d: Path, con: sqlite3.Connection, fmap: families.F
         for code, f in enumerate(fmap.families, 1)) + f"; report {report_path(d, fmap.sha256).name}")
 
 
+#: WHAT ONE PACK CHILD HOLDS while it computes. Each slice or chunk file a
+#: child is handed reserves this from the worker's parse budget
+#: (`parallel.reserve`) until it is answered: the pass ran in the worker's
+#: cgroup beside the parse pool and asked nothing of its admission, which had
+#: granted eleven parts at the resume. MEASURED: 0.37 GiB each at the third
+#: worker hold (10:41Z), then 549-1,112 MiB each at the fourth (13:43:55-
+#: 13:48:21Z, eleven children, 9.0-9.7 GiB in all; München's "Held by"
+#: lines): the largest, rounded up, as the parse pool's undeclared part is.
+CHILD_BYTES = int(1.1 * 2 ** 30)
+#: one wait for room, while nothing of the pass computes: a stop is seen
+#: within it
+ROOM_WAIT_S = 5.0
+#: the longest a pass waits for room with nothing of it computing: then it
+#: ends as a stop does, resumable at its chunk (a pipeline thread never waits
+#: without a bound)
+ROOM_WAIT_MAX_S = 600.0
+
+
+def _room(computing: bool, stop: Callable[[], bool] | None, say: Callable[[str], None],
+          what: str) -> Callable[[], None] | None:
+    """One child's memory (`CHILD_BYTES`) from the worker's parse budget.
+    With something of the pass computing: asked once (None: the caller waits
+    for what computes, whose answers give room back). With nothing computing:
+    waited for at this boundary in bounded slices, said once, until `stop`
+    asks or ROOM_WAIT_MAX_S has passed (None: the pass ends as a stop does,
+    resumable). With no limit to read, granted at once."""
+    give = parallel.reserve(CHILD_BYTES)
+    if give is not None or computing:
+        return give
+    say(f"[wikidata] pack: {what}: waiting for room in the worker's memory for one more child "
+        f"({CHILD_BYTES / 2 ** 30:.1f} GiB; {parallel.reserved() / 2 ** 30:.1f} GiB reserved by the parse "
+        f"pool and this pass)")
+    until = time.monotonic() + ROOM_WAIT_MAX_S
+    while not (stop is not None and stop()):
+        if time.monotonic() >= until:
+            say(f"[wikidata] pack: {what}: no room for a child in {ROOM_WAIT_MAX_S:.0f} s: the pass stops "
+                f"here, resumable at its chunk")
+            return None
+        give = parallel.reserve(CHILD_BYTES, wait_s=ROOM_WAIT_S)
+        if give is not None:
+            return give
+    return None
+
+
 def _lines_pass(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Connection, *, what: str,
                 job: Callable[[str], Any], insert: str | Callable[[sqlite3.Connection, int, Any], None],
                 say: Callable[[str], None], stop: Callable[[], bool] | None, workers: int,
@@ -1012,8 +1135,8 @@ def _lines_pass(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Connecti
         meta[key] = k + 1
         _write_meta(d, meta)
         if (k + 1) % 50 == 0 or k + 1 == len(files):
-            say(f"[wikidata] pack: {dump.name}: {what}, {k + 1} of {len(files)} chunk files, "
-                f"{time.monotonic() - t0:.0f} s")
+            say(Position(f"[wikidata] pack: {dump.name}: {what}, {k + 1} of {len(files)} chunk files, "
+                         f"{time.monotonic() - t0:.0f} s"))
         return not (stop is not None and stop()) or k + 1 == len(files)
 
     # THE NODE PROFILE'S CORES (app/cpu_limit.py, operator 2026-10-27): at
@@ -1040,16 +1163,30 @@ def _lines_pass(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Connecti
         pending: deque = deque()
         lim = watch.limit()
 
-        def fill() -> None:
+        def fill() -> bool:
             # computing (not merely answered and waiting for its turn to
-            # commit) below the profile's cores; the parent holds at most
-            # n + 2 results either way
+            # commit) below the profile's cores, and each one with its
+            # child's memory reserved (`_room`); the parent holds at most
+            # n + 2 results either way. False: stopped while waiting for room
             nonlocal nxt
             while nxt < len(files) and len(pending) < n + 2 and lim.cores != 0 \
                     and sum(1 for _k, f in pending if not f.done()) < cpu_limit.cap(n + 2, lim):
-                pending.append((nxt, ex.submit(job, files[nxt])))
+                # pending — computing, or answered and waiting for its commit —
+                # gives room back on its own: ask once; with nothing pending, wait
+                give = _room(bool(pending), stop, say, f"{dump.name}: {what}")
+                if give is None:
+                    return bool(pending)
+                try:
+                    fut = ex.submit(job, files[nxt])
+                except BaseException:
+                    give()
+                    raise
+                fut.add_done_callback(lambda _f, g=give: g())
+                pending.append((nxt, fut))
                 nxt += 1
-        fill()
+            return True
+        if not fill():
+            return False
         while True:
             if not pending:
                 if nxt >= len(files):
@@ -1058,13 +1195,15 @@ def _lines_pass(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Connecti
                 if not cpu_limit.wait_while_paused(stop, watch):
                     return False
                 lim = watch.limit()
-                fill()
+                if not fill():
+                    return False
                 continue
             k, fut = pending.popleft()
             if not commit(k, fut.result(timeout=CHUNK_TIMEOUT_S)):
                 return False
             lim = watch.limit()                  # a chunk's commit: the unit boundary
-            fill()
+            if not fill():
+                return False
     except (BrokenProcessPool, TimeoutError) as e:
         _parallel_failed = True
         hung = isinstance(e, TimeoutError)
@@ -1314,13 +1453,13 @@ def ensure_codes(dump: Path, raw_map: bytes, *, log: Callable[[str], None] | Non
     if (meta.get("families_codes") or {}).get(fmap.sha256):
         return True
     if not meta.get("subclass_done"):
-        raise PackError(f"the pack of {Path(dump).name} has no class tree yet (version {meta.get('pack_version')}): "
+        raise NotYet(f"the pack of {Path(dump).name} has no class tree yet (version {meta.get('pack_version')}): "
                         f"the worker's next scan builds it")
     if meta.get("families_map") == fmap.sha256 and not meta.get("families_done"):
         # the pack's OWN pass computes these codes (`_finish`, in the
         # worker's scan): a second pass beside it would race it for the
         # meta, so this one waits for it instead
-        raise PackError(f"the family codes of {Path(dump).name} under its own map are being computed by the "
+        raise NotYet(f"the family codes of {Path(dump).name} under its own map are being computed by the "
                         f"pack's pass (the worker's scan of the collection): the build runs once it is done")
     n = processes() if workers is None else max(1, int(workers))
     with derived.writing(d / WRITER, f"the family codes of {Path(dump).name}"):
@@ -1371,7 +1510,7 @@ def _build_parallel(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Conn
     ex = ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context("spawn"),
                              initializer=parallel.child_start, initargs=(_child_nice,))
     writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="wikidata-pack-writer")
-    writing: list[tuple[int, Future, int, list, list, bool]] = []   # at most one chunk being written
+    writing: list[tuple[int, Future, int, list, list, bool, list]] = []   # at most one chunk being written
     hung = False
 
     def in_flight() -> int:
@@ -1411,23 +1550,72 @@ def _build_parallel(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Conn
                 continue
             running = computing()
             if len(running) < cpu_limit.cap(workers, lim):
-                return True
+                # and the child's memory (`_room`): with slices computing,
+                # one of them answering gives room back
+                give = _room(bool(running), stop, say, dump.name)
+                if give is not None:
+                    room.append(give)
+                    return True
+                if not running:
+                    # stopped, or no room in ROOM_WAIT_MAX_S, with nothing
+                    # computing: every complete chunk is written and
+                    # committed first, as at a pause; resumable at its chunk
+                    while closed:
+                        if not write_head():
+                            return False
+                    if writing:
+                        commit_written()
+                    return False
             done_, _ = wait_futures(running, timeout=CHUNK_TIMEOUT_S, return_when=FIRST_COMPLETED)
             if not done_:
                 raise TimeoutError(f"no slice answered for {CHUNK_TIMEOUT_S:.0f} s")
+
+    #: the room `admit` took, handed to the slice submitted next
+    room: list[Callable[[], None]] = []
+
+    # WHAT THIS PROCESS HOLDS OF THE PASS IS COUNTED (2026-12-03, the sixth
+    # worker kill: the main process held a chunk's slices, 2.2 GB of Arrow,
+    # and 40 M Python objects, outside every reservation). A slice's lines
+    # are counted from its submission to its child's answer; its result from
+    # that answer to its chunk's commit (`parallel.hold`: resident already,
+    # nothing to refuse — the budget and the next admissions see them). The
+    # child's own room (`_room`) is given back at the answer, as before.
+    kept: dict[Future, Callable[[], None]] = {}
+
+    def answered(f: Future, give: Callable[[], None], lines_held: Callable[[], None]) -> None:
+        try:
+            if not f.cancelled() and f.exception() is None:
+                kept[f] = parallel.hold(_result_bytes(f.result()))
+        finally:
+            give()
+            lines_held()
+
+    def submit(lines: list[bytes], line_start: int) -> Future:
+        give = room.pop()
+        lines_held = parallel.hold(_lines_bytes(lines))
+        try:
+            fut = ex.submit(_rows_job, lines, line_start, languages)
+        except BaseException:
+            give()
+            lines_held()
+            raise
+        fut.add_done_callback(lambda f: answered(f, give, lines_held))
+        return fut
 
     def write_meta() -> None:
         _write_meta(d, meta)
 
     def commit_written() -> None:
         """The chunk the writer finished: labels, rename, meta — in order."""
-        chunk_no, fut, pruned, labels, codes, final = writing.pop()
+        chunk_no, fut, pruned, labels, codes, final, futs = writing.pop()
         fut.result(timeout=CHUNK_TIMEOUT_S)
         con.execute("BEGIN IMMEDIATE")
         con.executemany("INSERT OR REPLACE INTO label (id, lang, label) VALUES (?, ?, ?)", labels)
         con.executemany("INSERT OR REPLACE INTO language (id, code) VALUES (?, ?)", codes)
         con.execute("COMMIT")
         os.replace(_tmp_path(d, chunk_no, token), chunk_path(d, chunk_no))
+        for f in futs:                      # the chunk is on disk: its slices are given back
+            kept.pop(f, _nothing)()
         state["pruned"] += pruned
         state["next"] = chunk_no + 1
         if final:
@@ -1437,8 +1625,8 @@ def _build_parallel(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Conn
                         complete=False)
         write_meta()
         if not final:
-            say(f"[wikidata] pack: {dump.name}: {state['next'] * chunk} entities, "
-                f"{state['next']} chunk file(s), {time.monotonic() - t0:.0f} s")
+            say(Position(f"[wikidata] pack: {dump.name}: {state['next'] * chunk} entities, "
+                         f"{state['next']} chunk file(s), {time.monotonic() - t0:.0f} s"))
             if stop is not None and stop():          # as the serial pass: after each chunk
                 state["stopped"] = True
 
@@ -1463,7 +1651,7 @@ def _build_parallel(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Conn
             closed.appendleft((chunk_no, futs))
             raise
         writing.append((chunk_no, writer.submit(_write_slices, tables, _tmp_path(d, chunk_no, token)),
-                        pruned_n, labels, codes, final))
+                        pruned_n, labels, codes, final, futs))
         return True
 
     try:
@@ -1480,7 +1668,7 @@ def _build_parallel(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Conn
                     continue
                 if not admit():
                     return meta
-                current.append(ex.submit(_rows_job, lines, line_start, languages))
+                current.append(submit(lines, line_start))
                 line_start += len(lines)
                 lines = []
                 if in_chunk >= chunk:
@@ -1509,7 +1697,7 @@ def _build_parallel(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Conn
         if lines:
             if not admit():
                 return meta
-            current.append(ex.submit(_rows_job, lines, line_start, languages))
+            current.append(submit(lines, line_start))
         if current:
             closed.append((chunk_no, current))
             current = []
@@ -1536,6 +1724,9 @@ def _build_parallel(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Conn
         else:
             ex.shutdown(wait=True, cancel_futures=True)
         writer.shutdown(wait=True)
+        for release in list(kept.values()):    # a pass that ends drops what it held
+            release()
+        kept.clear()
         for chunk_no, *_ in writing:
             _tmp_path(d, chunk_no, token).unlink(missing_ok=True)
         for chunk_no, _ in closed:

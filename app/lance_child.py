@@ -100,7 +100,7 @@ def _call(op: str, ds, kw: dict[str, Any]):
     caches = embeddings._budget(config.WORKER_LANCE_CACHE_BYTES)
     try:
         ex = ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn"),
-                                 initializer=parallel.watch_parent)
+                                 initializer=parallel.lance_child_init)
     except OSError:
         return _here(op, ds, kw)                # no child to be had: here, leak and all
     try:
@@ -113,6 +113,83 @@ def _call(op: str, ds, kw: dict[str, Any]):
         except BrokenProcessPool as e:
             raise ChildLost(f"the process running Lance's {op} on {uri} died before it "
                             f"answered; asked again later") from e
+    finally:
+        ex.shutdown(wait=True, cancel_futures=True)
+
+
+def _peak_rss_bytes() -> int:
+    """This process's peak resident memory (Linux reports kilobytes): its own
+    pages, never the file cache its reads went through."""
+    import resource
+    return int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss) * 1024
+
+
+def _index_config(kind: str, options: dict[str, Any]):
+    from lancedb.index import IvfFlat, IvfPq
+    return (IvfFlat if kind == "ivf_flat" else IvfPq)(**options)
+
+
+def _build(uri: str, column: str, kind: str, options: dict[str, Any], caches: tuple[int, int]) -> dict[str, Any]:
+    """In the child: the table reopened through LanceDB by its directory and
+    name (`<db>/<name>.lance`), its caches bounded as the worker's, and the
+    index built as `tbl.create_index` builds it in the worker — the same
+    call, the same configuration. Its peak memory is the build's own."""
+    import time
+    from pathlib import Path
+
+    import lancedb
+    index, metadata = caches
+    path = Path(uri)
+    db = lancedb.connect(str(path.parent), session=lancedb.Session(
+        index_cache_size_bytes=index, metadata_cache_size_bytes=metadata))
+    tbl = db.open_table(path.name[:-len(".lance")] if path.name.endswith(".lance") else path.name)
+    t0 = time.monotonic()
+    tbl.create_index(column, config=_index_config(kind, options), replace=True)
+    return {"seconds": time.monotonic() - t0, "peak_rss_bytes": _peak_rss_bytes()}
+
+
+def create_index(tbl, column: str, kind: str, options: dict[str, Any]):
+    """A VECTOR INDEX BUILT IN A SINGLE-USE CHILD (München, 2026-12-01:
+    gutenberg's retrain in the worker, 10.5M rows of 2,560 dimensions,
+    left the worker's cgroup at a 19.8 GB peak of its 24 GiB cap; the file
+    cache it read through and the build's own memory cannot be told apart
+    after the fact, and wikidata's, alone in a container, peaked at 3.17
+    GB). In the child, the build's peak is its own (`peak_rss_bytes`), and
+    a memory kill takes the child, the largest process in the cgroup, never
+    the worker: it raises ChildLost. `options`: the IvfFlat/IvfPq keywords.
+    Without a child (LANCE_CHILD=0, or none to be had) the build runs here,
+    as before, its peak not known (None)."""
+    import time
+    ds = None
+    try:
+        ds = tbl.to_lance()
+    except Exception:   # noqa: BLE001 — no pylance: no URI to reopen by
+        ds = None
+
+    def here():
+        t0 = time.monotonic()
+        tbl.create_index(column, config=_index_config(kind, options), replace=True)
+        return SimpleNamespace(seconds=time.monotonic() - t0, peak_rss_bytes=None)
+    if not config.LANCE_CHILD or ds is None:
+        return here()
+    from . import embeddings, parallel
+    uri = str(ds.uri)
+    caches = embeddings._budget(config.WORKER_LANCE_CACHE_BYTES)
+    try:
+        ex = ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn"),
+                                 initializer=parallel.lance_child_init)
+    except OSError:
+        return here()
+    try:
+        try:
+            fut = ex.submit(_build, uri, column, kind, options, caches)
+        except (OSError, BrokenProcessPool):
+            return here()
+        try:
+            return SimpleNamespace(**fut.result())
+        except BrokenProcessPool as e:
+            raise ChildLost(f"the process building the vector index of {uri} died before it "
+                            f"answered (a memory kill, most likely)") from e
     finally:
         ex.shutdown(wait=True, cancel_futures=True)
 

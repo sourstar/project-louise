@@ -13,6 +13,16 @@ a backend whose files were lost (09 §9.3 keeps a Codex's engine for its
 life), and the operator chose "B: re-create normattiva with a Codex naming
 the archived current engine, and carry its vectors over unchanged".
 
+NEW RECORDS where the predecessor holds no vector (the operator, 2026-12-02,
+"A": the Met at record_line 3, 8,811 records at line 2, not one vector): the
+recipe may change what decides a record byte (`rebuilt`) only when the
+predecessor is PROVEN vector-free (`vectorless`), since nothing is then
+carried. The carry step shares the origin and copies nothing else, so the
+re-created collection discovers, parses and builds its own records from the
+same corpus, never fetched again. The swap is the same, and the forget keeps
+the corpus, which the new collection's origin now links (hold/forget.py
+`shared_folders`).
+
 What this module gives the workflow's two steps of its own:
 
   carry  `seed_parts` (the predecessor's parts, COPIED and checked against
@@ -198,18 +208,23 @@ def differences(pred: Codex, new: Codex) -> dict[str, list[str]]:
     return {"space": space, "records": record_differences(pred, new), "changed": changed}
 
 
-def refusal(pred_name: str, pred: Codex, new: Codex) -> str | None:
-    """Why the recipe cannot re-create `pred_name`, or None."""
+def refusal(pred_name: str, pred: Codex, new: Codex, *, vectorless: bool = False) -> str | None:
+    """Why the recipe cannot re-create `pred_name`, or None. `vectorless`:
+    the predecessor is PROVEN to hold no vector (no row, no document marked
+    embedded: carry.py `unembedded_why_not`) — then its records may differ
+    (`rebuilt`): nothing of them is carried, and the re-created collection
+    builds its own from the origin it shares (the operator, 2026-12-02, "A":
+    the Met at record_line 3, 8,811 records at line 2 and not one vector)."""
     d = differences(pred, new)
     if d["space"]:
         return (f"the recipe's space is not {pred_name}'s: it differs in {', '.join(d['space'])}. A "
                 f"re-creation keeps the space (02 §2.4) — its vectors are carried, and in another "
                 f"space they would be another function's. A new space is case A, under another name")
-    if d["records"]:
+    if d["records"] and not vectorless:
         return (f"the recipe's records are not {pred_name}'s: they differ in {', '.join(d['records'])} "
-                f"(02 §2.7). Case F carries the same records' parts, chunks and vectors; a "
-                f"re-creation that moves records is not built in the workflow yet (`dev carry "
-                f"--rebuilt` is its hand route, A1c)")
+                f"(02 §2.7). Case F carries the same records' parts, chunks and vectors; new records "
+                f"are admitted only where {pred_name} holds no vector, none being carried (`dev carry "
+                f"--rebuilt` is the hand route for one that holds them, A1c)")
     if not d["changed"]:
         return (f"the recipe makes {pred_name} itself ({pred.collection_id[:23]}…): nothing differs "
                 f"but what its engine's run computes, so there is nothing to re-create")
@@ -217,6 +232,20 @@ def refusal(pred_name: str, pred: Codex, new: Codex) -> str | None:
 
 
 # ---- carry ------------------------------------------------------------------
+
+def rebuilt(pred: Codex, new: Codex) -> list[str]:
+    """The fields that make `new`'s records other than `pred`'s: `[]` where
+    the re-creation carries them, else the ones it rebuilds from the origin."""
+    return differences(pred, new)["records"]
+
+
+def vectorless(root: Path, name: str) -> str | None:
+    """Why `name` holds vectors, or None where it is proven to hold none (no
+    row in its table, no document marked embedded; read-only)."""
+    from .carry import _paths, unembedded_why_not
+    sp = _paths(Path(root), name)
+    return unembedded_why_not(sp["lance"], sp["manifest"])
+
 
 def seed_parts(root: Path, pred_name: str, name: str, *, now: str,
                log: Callable[[str], None]) -> dict[str, Any]:
@@ -710,47 +739,66 @@ def prove_copy(root: Path, pred_name: str, name: str, *, vectors: bool = True,
     return out
 
 
-def ack_not_carried(root: Path, pred_name: str, name: str, codex: Codex) -> str | None:
-    """Why `carry_ack` would NOT carry the predecessor's acknowledgement to
-    `codex`, or None when it would — said without writing: `carry
-    --rechunked --dry-run` reads its target under the ack its --yes carries
-    before the re-key, and stops where the --yes would (invariant 9)."""
-    src = Path(root) / pred_name / "state" / "ack.json"
+def _ack_record(root: Path, pred_name: str, name: str, codex: Codex) -> tuple[Path | None, str | None]:
+    """The record `carry_ack` would carry to `codex`, or (None, why not).
+
+    Its predecessor's own first; else THIS PEER'S record of the same text
+    under any held collection (04 §4.4: "an acknowledgement is of a text,
+    identified by its hash"; 09 §9.13; München, 2026-12-04, case J: Normattiva
+    holds no ack.json of its own, and her sister's carry refused). Only a
+    record of the very terms the Codex pins is ever carried."""
     want = getattr(codex.license, "terms_sha256", None)
-    if not src.is_file():
-        return f"{pred_name} holds no acknowledgement — `louise hold collection ack {name}`"
-    try:
-        body = json.loads(src.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return f"{src} does not read"
-    if not want or body.get("terms_sha256") != want:
-        return (f"it acknowledges {str(body.get('terms_sha256'))[:23]}…, the Codex pins "
-                f"{str(want)[:23]}… — `louise hold collection ack {name}`")
-    return None
+    if not want:
+        return None, f"{name}'s Codex pins no terms text"
+    own = Path(root) / pred_name / "state" / "ack.json"
+    why = None
+    for src in [own] + sorted(p for p in Path(root).glob("*/state/ack.json")
+                              if p.parent.parent.name not in (pred_name, name)):
+        if not src.is_file():
+            continue
+        try:
+            body = json.loads(src.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            why = why or f"{src} does not read"
+            continue
+        if body.get("terms_sha256") == want:
+            return src, None
+        if src == own:
+            why = (f"it acknowledges {str(body.get('terms_sha256'))[:23]}…, the Codex pins "
+                   f"{str(want)[:23]}… — `louise hold collection ack {name}`")
+    return None, why or (f"{pred_name} holds no acknowledgement, nor does any collection held here of "
+                         f"the terms {str(want)[:23]}… — `louise hold collection ack {name}`")
+
+
+def ack_not_carried(root: Path, pred_name: str, name: str, codex: Codex) -> str | None:
+    """Why `carry_ack` would NOT carry an acknowledgement to `codex`, or None
+    when it would — said without writing: `carry --rechunked --dry-run` reads
+    its target under the ack its --yes carries before the re-key, and stops
+    where the --yes would (invariant 9)."""
+    return _ack_record(root, pred_name, name, codex)[1]
 
 
 def carry_ack(root: Path, pred_name: str, name: str, codex: Codex) -> str:
     """This peer's acknowledgement of the terms, kept for the re-created
-    collection when it pins the very terms text its predecessor's ack
-    records (09 §9.13; invariant 9: "one ack covers corpus, pre-embeddings
-    and SHARD"). Copied byte for byte — it says when, and for which Codex,
-    the operator acknowledged those bytes on this peer — so the record
-    outlives the predecessor's forget. Another terms text is acknowledged
-    again by the operator (`hold collection ack`), never carried."""
-    src = Path(root) / pred_name / "state" / "ack.json"
+    collection or the sister when it pins the very terms text the record
+    acknowledges (09 §9.13; invariant 9: "one ack covers corpus,
+    pre-embeddings and SHARD"): her predecessor's own, else this peer's under
+    any held collection (`_ack_record`). Copied byte for byte — it says when,
+    and for which Codex, the operator acknowledged those bytes on this peer —
+    so the record outlives the collection it came from. Another terms text is
+    acknowledged again by the operator (`hold collection ack`), never carried."""
     dst = Path(root) / name / "state" / "ack.json"
-    if not src.is_file():
-        return "none held"
-    why = ack_not_carried(root, pred_name, name, codex)
-    if why:
-        return f"not carried: {why}"
+    src, why = _ack_record(root, pred_name, name, codex)
+    if src is None:
+        return "none held" if not (Path(root) / pred_name / "state" / "ack.json").is_file() \
+            else f"not carried: {why}"
     if dst.is_file() and dst.read_bytes() == src.read_bytes():
         return "present"
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_suffix(".json.tmp")
     tmp.write_bytes(src.read_bytes())
     os.replace(tmp, dst)
-    return "carried"
+    return "carried" if src.parent.parent.name == pred_name else f"carried from {src.parent.parent.name}"
 
 
 # ---- swap -------------------------------------------------------------------
@@ -771,8 +819,13 @@ def forget_plan(root: Path, name: str) -> dict[str, Any]:
     carry hard-linked (before 2026-11-27; never since: app/file_copy.py)
     stays on disk — and never what its forget hands over to the collection
     that reads it: its origin directory (`forget.handed_inodes`)."""
-    from .forget import forget, handed_inodes
-    plan = forget(Path(root), name, dry_run=True)
+    from .forget import CorpusInside, forget, handed_inodes
+    # a corpus inside the predecessor, nobody else reading it, goes only with
+    # --with-corpus (2026-12-02): the plan says so, for the operator's yes
+    try:
+        plan, with_corpus = forget(Path(root), name, dry_run=True), False
+    except CorpusInside:
+        plan, with_corpus = forget(Path(root), name, dry_run=True, with_corpus=True), True
     handed = handed_inodes(Path(root), name)
     seen: dict[tuple[int, int], list[int]] = {}
     for p in plan.get("would_remove") or ():
@@ -796,6 +849,7 @@ def forget_plan(root: Path, name: str) -> dict[str, Any]:
     total = sum(v[0] for v in seen.values())
     freed = sum(v[0] for v in seen.values() if v[2] >= v[1])
     return {"would_remove": list(plan.get("would_remove") or ()), "kept": list(plan.get("kept") or ()),
+            "corpus_kept": [c["path"] for c in plan.get("corpus_kept") or ()], "with_corpus": with_corpus,
             "files": len(seen), "bytes": total, "freed": freed}
 
 

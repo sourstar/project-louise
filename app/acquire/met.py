@@ -26,10 +26,17 @@ keeps to 4 connections and 0.05 s between request starts per endpoint
 THE MET'S EDITS (operator, 2026-11-28, "Option 1"). The listing gives no size
 or date per object, so the engine's delta gate alone would never fetch a held
 object again. `MetUnits.prepare` runs before each pass:
-- it lands the CURRENT CSV (the bulk, so first);
+- it lands the CURRENT CSV (the bulk, so first), asked at most ONCE A DAY
+  (the operator, 2026-12-04: "Check the csv changes once a day only";
+  `CSV_ASK_S`) and with the ETag of the copy held (RFC 9110 §13.1.2,
+  If-None-Match), so a CSV the Met has not
+  changed moves 0 bytes and no row is compared (2026-12-04: 341 MB asked
+  whole every pass; the pass's planning took 9.5 minutes, the other planning
+  steps ~10 s at the Met's size here);
 - it compares each object's row with the row in the CSV held before;
 - it answers the held objects whose row changed, for the engine to re-fetch
-  in this pass.
+  in this pass, and keeps them OWED (`CSV_OWED`) until each one's JSON lands
+  again: a pass stopped before it fetched them forgets none.
 
 The row is compared whole (BLAKE2b-128 of its bytes), "Metadata Date"
 included, so any edit the CSV shows is caught. An edit the CSV cannot show
@@ -58,11 +65,14 @@ whole, the mark is cleared. A held image the Met now answers 404 for is kept
 """
 from __future__ import annotations
 
+import contextlib
 import csv
 import hashlib
 import json
 import os
 import re
+import threading
+import time
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
@@ -197,6 +207,90 @@ def row_digests(path: Path) -> dict[int, bytes]:
     return out
 
 
+#: the validator the CSV's host gave with the copy held (RFC 9110 §8.8.3,
+#: ETag), beside it with that copy's size and mtime: trusted only while the
+#: held file is that very copy (bookkeeping keys on physical identity)
+CSV_VALIDATOR = f".{CSV_PATH}.etag.json"
+#: the held objects the CSV showed revised and no pass has landed again yet
+CSV_OWED = f".{CSV_PATH}.revised.json"
+#: ONCE A DAY (the operator, 2026-12-04: "Check the csv changes once a day
+#: only"): the CSV is asked at most every CSV_ASK_S, the last answer's time
+#: recorded beside it (CSV_ASKED), as NeuRIS's snapshot link is read
+#: (neuris_snapshot.LINK_READ_S); never held, it is asked at once (bulk first)
+CSV_ASK_S = 86400
+CSV_ASKED = f".{CSV_PATH}.asked.json"
+
+
+def csv_ask_due(held: Path, *, now: float | None = None) -> bool:
+    """No CSV held, or the last answer about it CSV_ASK_S ago or more."""
+    if not held.is_file():
+        return True
+    try:
+        at = float(json.loads((held.parent / CSV_ASKED).read_text(encoding="utf-8"))["at"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return True
+    return (time.time() if now is None else now) - at >= CSV_ASK_S
+
+
+def held_validator(held: Path) -> str | None:
+    """The ETag to send with the CSV's request: the one stored with the held
+    copy, while the held file is still that copy; otherwise none (asked whole)."""
+    try:
+        st = held.stat()
+        v = json.loads((held.parent / CSV_VALIDATOR).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(v, dict) or v.get("size") != st.st_size or v.get("mtime_ns") != st.st_mtime_ns:
+        return None
+    etag = v.get("etag")
+    return etag if isinstance(etag, str) and etag else None
+
+
+def write_validator(held: Path, etag: str | None) -> None:
+    path = held.parent / CSV_VALIDATOR
+    if not etag:
+        path.unlink(missing_ok=True)           # a copy without one: asked whole next time
+        return
+    st = held.stat()
+    _write_json(path, {"etag": etag, "size": st.st_size, "mtime_ns": st.st_mtime_ns})
+
+
+def still_owed(corpus: Path) -> set[str]:
+    """The revisions a stopped pass left: every unit named in CSV_OWED whose
+    JSON (the completion mark, replaced last) has not landed since the list
+    was written — compared on the file system's own clock, the list's mtime."""
+    path = corpus / CSV_OWED
+    try:
+        since = path.stat().st_mtime_ns
+    except FileNotFoundError:
+        return set()
+    # unreadable: raised, never read as nothing — prepare then fails before
+    # the CSV moves, and its diff still holds every revision
+    units = json.loads(path.read_text(encoding="utf-8"))["units"]
+    out = set()
+    for rel in units:
+        try:
+            if (corpus / rel).stat().st_mtime_ns <= since:
+                out.add(rel)
+        except FileNotFoundError:
+            continue                           # no longer held: nothing to revise
+    return out
+
+
+def write_owed(corpus: Path, units: list[str]) -> None:
+    path = corpus / CSV_OWED
+    if not units:
+        path.unlink(missing_ok=True)
+        return
+    _write_json(path, {"units": units})
+
+
+def _write_json(path: Path, doc: dict) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(doc), encoding="utf-8")
+    os.replace(tmp, path)
+
+
 class MetListing:
     """Every object id the API lists, in one answer, after the CSV — the
     whole listing or a raise, never truncated (the listing contract)."""
@@ -207,10 +301,11 @@ class MetListing:
         # which answers httpx's default "python-httpx/…" with 403 (München,
         # measured from the node 2026-11-30; this session the same day: the
         # project's string gets 200 from the API and the image host)
-        from .transport_https import _USER_AGENT
+        # THE ORIGIN'S ONE CLIENT (app/rage/origin_client.py, operator
+        # 2026-12-01): the listing shares the objects' connections and cookies
+        from app.rage import origin_client
         self._client_factory = client_factory or (
-            lambda: httpx.Client(timeout=HTTP_TIMEOUT_S, follow_redirects=True,
-                                 headers={"Accept": "application/json", "User-Agent": _USER_AGENT}))
+            lambda: contextlib.nullcontext(origin_client.client_for(API_URL)))
         self._reports: list[str] = []
 
     def list(self, endpoint: Endpoint, spec: AcquisitionSpec, profile_filter=None):
@@ -219,7 +314,8 @@ class MetListing:
         with self._client_factory() as client:
             for _ in range(ATTEMPTS):
                 try:
-                    r = client.get(f"{base}/{OBJECTS}")
+                    r = client.get(f"{base}/{OBJECTS}", headers={"Accept": "application/json"},
+                                   timeout=HTTP_TIMEOUT_S)
                 except httpx.TransportError as e:
                     last = f"{type(e).__name__}: {e}"
                     continue
@@ -252,8 +348,16 @@ class MetListing:
 class MetUnits:
     """One object, whole: its images first, its API JSON last."""
 
+    #: a held object is current unless `prepare` names it revised (its CSV
+    #: row moved): the engine adopts it where the ledger lost it
+    #: (spec.UnitFetcher `held_is_current`; the Met, 2026-12-03)
+    held_is_current = True
+
     def __init__(self, transport=None) -> None:
         self._transport = transport
+        self._rows: dict[int, bytes] | None = None
+        self._rows_from: Path | None = None
+        self._rows_lock = threading.Lock()
 
     def _t(self):
         if self._transport is None:
@@ -267,28 +371,62 @@ class MetUnits:
     def prepare(self, files: list[RemoteFile], pending: list[RemoteFile], collection,
                 endpoint: Endpoint) -> list[str]:
         """The bulk first, then the Met's edits (module docstring): the
-        current CSV is landed, and each held object whose CSV row changed is
+        current CSV is landed — asked at most once a day — and each held
+        object whose CSV row changed, or a stopped pass still owes, is
         answered for the engine to re-fetch in this pass."""
         corpus = Path(collection.corpus_dir)
         held = corpus / CSV_PATH
         nxt = corpus / (CSV_PATH + ".next")
         self._csv_landed = None
-        self._land_csv(nxt)
-        before = row_digests(held) if held.is_file() else {}
-        after = row_digests(nxt)
-        os.replace(nxt, held)
-        # the token a degraded unit is judged against (app/rage/degraded.py)
-        self._rows = after
-        self._csv_landed = held        # this pass's CSV fetch moves nothing more
-        waiting = {f.rel_path for f in pending}
         listed = {f.rel_path for f in files}
-        revised = []
-        for oid, digest in after.items():
-            rel = unit_path(oid)
-            if (oid in before and before[oid] != digest and rel in listed and rel not in waiting
-                    and (corpus / rel).is_file()):
-                revised.append(rel)
+        owed = still_owed(corpus)
+        moved: int | None = None
+        etag: str | None = None
+        changed: list[str] = []
+        asked = csv_ask_due(held)
+        if asked:
+            # THE CONDITIONAL GET (RFC 9110 §13.1.2; 2026-12-04: the 341 MB CSV
+            # asked whole every pass, whose planning took 9.5 minutes): a 304
+            # says the held CSV is the Met's current one, so no row moved
+            moved, etag = self._t().fetch_if_changed(
+                Endpoint(transport=Transport.HTTPS, url=CSV_URL),
+                RemoteFile(rel_path=CSV_PATH, remote=CSV_REMOTE), nxt, held_validator(held))
+        if moved is None:
+            nxt.unlink(missing_ok=True)            # a stopped pass's leftover, never this copy
+            # the token a degraded unit is judged against (app/rage/degraded.py),
+            # read only if a unit needs it: most passes need none
+            self._rows, self._rows_from = None, held
+        else:
+            before = row_digests(held) if held.is_file() else {}
+            after = row_digests(nxt)
+            # EVERY held object whose row moved, pending or not (2026-12-03): a
+            # held object the ledger lost (a re-create) is pending AND held, and
+            # since the engine ADOPTS a held unit it is not told is revised
+            # (`held_is_current`), leaving the pending ones out would adopt the
+            # Met's edits as current. The engine adds only those not yet pending
+            changed = [unit_path(oid) for oid, digest in after.items()
+                       if oid in before and before[oid] != digest]
+            self._rows, self._rows_from = after, None
+        revised = sorted({rel for rel in (*changed, *owed) if rel in listed and (corpus / rel).is_file()})
+        # OWED BEFORE THE CSV MOVES (2026-12-04): a pass is stopped long before
+        # its end (the Met's runs for days), and the CSV it landed would be the
+        # next pass's "before" — the revisions it had not fetched yet would be
+        # forgotten, their stale objects adopted as current for ever
+        write_owed(corpus, revised)
+        if moved is not None:
+            os.replace(nxt, held)
+            write_validator(held, etag)
+        if asked:
+            _write_json(corpus / CSV_ASKED, {"at": time.time()})   # answered: 304 or landed
+        self._csv_landed = held        # this pass's CSV fetch moves nothing more
         return revised
+
+    def _row_of(self, oid: int) -> bytes | None:
+        """The object's CSV row digest, the held CSV read once, on first need."""
+        with self._rows_lock:
+            if self._rows is None and self._rows_from is not None:
+                self._rows = row_digests(self._rows_from)
+            return (self._rows or {}).get(oid)
 
     def _land_csv(self, dest: Path) -> int:
         csv_ep = Endpoint(transport=Transport.HTTPS, url=CSV_URL)
@@ -340,7 +478,7 @@ class MetUnits:
                 if not target.is_file():           # a held image is kept: never less than it gave
                     lacks.append({"part": name, "url": url, "status": status})
         if lacks:
-            row = (getattr(self, "_rows", None) or {}).get(oid)
+            row = self._row_of(oid)
             degraded.mark(dest, why=f"the Met answers {', '.join(sorted({str(d['status']) for d in lacks}))} "
                                     f"for {len(lacks)} image(s) its JSON names",
                           lacks=lacks, origin_modified=row.hex() if row else None)

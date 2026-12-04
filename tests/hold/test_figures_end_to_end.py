@@ -358,3 +358,36 @@ def test_the_cap_admits_the_most_illustrated_real_book_and_the_document_says_the
     assert fig.MAX_PER_RECORD == 65_536
     doc = (Path(__file__).resolve().parents[2] / "docs" / "08-adversarial.md").read_text(encoding="utf-8")
     assert f"at most {fig.MAX_PER_RECORD:,} figures per record" in doc
+
+
+def test_the_containers_are_written_beside_the_parsing_and_the_check_passes(
+        isolated_config, tmp_path, plates_corpus, monkeypatch):
+    """München, 2026-12-02: met.next's plates were read on the build's own
+    thread at each part's commit, the parse pool idle meanwhile. The
+    figures writer writes them beside the parsing; each part is still
+    recorded once its file and its container are whole, and checks."""
+    import threading
+
+    from app.pack import build as pack_build
+    monkeypatch.delenv("EMBED_URL", raising=False)
+    where: list[str] = []
+    real = pack_build._write_figures
+
+    def spy(*a, **kw):
+        where.append(threading.current_thread().name)
+        return real(*a, **kw)
+    monkeypatch.setattr(pack_build, "_write_figures", spy)
+    root = tmp_path / "collections"
+    col.create_from_recipe(root, "gutenberg", _recipe_2(),
+                           platform_image=PLATFORM, embed=fake_embed, embed_query=fake_query_embed,
+                           name="plates", key=KEY, now=NOW)
+    rec.build(root, "plates", corpus_dir=plates_corpus, log=lambda *_: None, records_per_shard=1)
+    assert len(where) == 2 and all(w.startswith("figures-writer") for w in where), where
+    rec.write_validation(root, "plates")
+    snapshot = snap.create(root, "plates", log=lambda *_: None)
+    assert len(snapshot.shards) == 2
+    for s in snapshot.shards:
+        assert (root / "plates" / "shard" / shard_mod.figures_path(s.slice, s.n)).is_file()
+    out = chk.check_figures(_ctx(root, col.read(root, "plates"), snapshot))
+    assert out.result == chk.PASS, out.why
+    assert out.detail["named"] == out.detail["held"] == 3

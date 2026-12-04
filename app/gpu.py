@@ -8,6 +8,7 @@ figures the page derives from it, and the web's bounded fetch.
 """
 from __future__ import annotations
 
+import re
 from contextlib import closing
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
@@ -266,6 +267,15 @@ def size(n: int | None) -> str:
     return f"{n} B"
 
 
+def gib_of(used: int | None, total: int | None) -> str:
+    """THE COMPACT FIGURE (operator, 2026-12-03: "VRAM 26.36/31.89 GiB",
+    "RAM 0.94/12 GiB"): `used/total` in GiB, two decimals, trailing zeros
+    dropped; "—" for a side not read."""
+    def g(n: int | None) -> str:
+        return "—" if n is None else (f"{n / (1 << 30):.2f}".rstrip("0").rstrip(".") or "0")
+    return f"{g(used)}/{g(total)} GiB"
+
+
 def _get_json(url: str) -> dict:
     """Split out so tests stub the network without patching httpx, which
     TestClient itself runs on."""
@@ -299,6 +309,39 @@ def host_memory(meminfo: str = "/proc/meminfo") -> dict[str, int] | None:
     return {"total": got["MemTotal"], "available": got.get("MemAvailable", 0)}
 
 
+_cpu_model: dict[str, str | None] = {}
+
+
+def short_cpu(name: str) -> str:
+    """The CPU's name without its trailing description (operator,
+    2026-12-03: "AMD Ryzen 5 7600 6-Core Processor" is "AMD Ryzen 5 7600"):
+    the core count, "Processor", the clock, the trademark marks."""
+    n = re.sub(r"\((?:R|TM|tm|r)\)", "", name)
+    n = re.sub(r"\s+@\s*[\d.]+\s*[GM]Hz\b", "", n)
+    n = re.sub(r"\s+(?:\d+|Dual|Quad|Six|Eight|Twelve|Sixteen)-Core(?:\s+Processor)?\s*$", "", n, flags=re.I)
+    n = re.sub(r"\s+(?:CPU|Processor)\s*$", "", n, flags=re.I)
+    return " ".join(n.split())
+
+
+def cpu_model(cpuinfo: str = "/proc/cpuinfo") -> str | None:
+    """The host's CPU, as /proc/cpuinfo names it (`model name`; an ARM's
+    `Hardware`/`Model`), read once; None where it names none. The paging
+    bar's tag, "Paging RAM [<CPU model>]" (operator, 2026-12-01)."""
+    if cpuinfo not in _cpu_model:
+        name = None
+        try:
+            with open(cpuinfo, encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    key, _, value = line.partition(":")
+                    if key.strip() in ("model name", "Hardware", "Model") and value.strip():
+                        name = short_cpu(value)
+                        break
+        except OSError:
+            name = None
+        _cpu_model[cpuinfo] = name
+    return _cpu_model[cpuinfo]
+
+
 def paging(device: GpuDevice, host: dict[str, int] | None, floor: int | None = None) -> dict | None:
     """THE SECOND BAR (operator, 2026-12-01: "below the bar with the actual
     memory of the GPU, I want a second bar showing the paging in the system
@@ -312,6 +355,12 @@ def paging(device: GpuDevice, host: dict[str, int] | None, floor: int | None = N
     paged = min(device.paged, total)
     in_use = max(0, total - available)
     return {"paged": paged, "total": total, "available": available, "floor": floor,
+            "other": max(0, in_use - paged), "cpu": cpu_model(),
+            # THE LINE'S SCALE (operator, 2026-12-03: "Use total RAM - floor:
+            # RAM 0.94/49.89 GiB"): the host's RAM less the keeper's floor —
+            # what paging may ever take. For the line only: the keeper's floor
+            # rule is unchanged
+            "scale": max(0, total - (floor or 0)),
             "paged_pct": 100.0 * paged / total,
             "other_pct": 100.0 * max(0, in_use - paged) / total}
 

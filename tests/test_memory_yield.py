@@ -37,17 +37,29 @@ class Worker:
         self.parts: list[dict] = []
         self.said: list[str] = []
         self.t = 1000.0
+        #: what `parallel.release_unused` answers: (children, bytes they held, why not)
+        self.pool: tuple[int, int, str] = (0, 0, "the pool has no children")
+        self.releases = 0
+        #: the cgroup's processes, as `oom_hold.processes` lists them
+        self.table: list[dict] = []
+
+    def release(self) -> tuple[int, int, str]:
+        self.releases += 1
+        got, self.pool = self.pool, (0, 0, "the pool has no children")
+        return got
 
     def look(self, anon_gib: float | None = None, *, after: float = 10.0) -> dict:
         if anon_gib is not None:
             self.anon = int(anon_gib * GIB)
         self.t += after
         return my.look(memory=lambda: (self.anon, LIMIT), in_flight=lambda: list(self.parts),
-                       say=self.said.append, now=self.t)
+                       say=self.said.append, now=self.t, release=self.release,
+                       processes=lambda: list(self.table))
 
 
 @pytest.fixture
 def w():
+    my.reset()
     return Worker()
 
 
@@ -129,9 +141,117 @@ def test_nothing_in_the_pool_and_the_memory_over_the_line_is_said_once(w):
     assert len(w.said) == n, "once an episode"
 
 
+# --- the idle pool given back at the line (2026-12-03, the second worker hold) ---
+#
+# Eleven IDLE parse children held 9.0 GiB beside the main process's 8.37 GiB;
+# the look read the worker over its line with nothing in flight, said "the
+# memory is not a part's", and released nothing — the idle release waits
+# 600 s, and the kernel came first.
+
+def test_nothing_to_yield_the_idle_childrens_memory_is_given_back_and_said(w):
+    w.pool = (11, int(9.0 * GIB), "")
+    got = w.look(22.5)
+    assert got["released"] == 11 and got["yielded"] == [] and w.releases == 1
+    assert "its 11 idle children are stopped — they held 9,216 MiB" in w.said[-1], w.said[-1]
+    assert "the next parse starts fresh ones" in w.said[-1]
+    # the pool is gone: the next look says, once, that nothing could be stopped and why
+    w.look(22.4)
+    assert "no idle child stopped (the pool has no children)" in w.said[-1], w.said[-1]
+    n = len(w.said)
+    w.look(22.4)
+    assert len(w.said) == n, "once an episode"
+
+
+def test_a_pool_with_a_part_in_it_is_not_released_and_the_line_says_why(w):
+    w.pool = (0, 0, "a part is in the pool (met)")
+    w.look(22.5)
+    assert "no idle child stopped (a part is in the pool (met))" in w.said[-1], w.said[-1]
+
+
+# --- who holds it, said at the line (2026-12-03, 12:15Z) ---
+#
+# The line said "nothing is in the parse pool" and named nobody; only the
+# operator's `docker top` could say that eleven idle children held 11.9 GiB
+# beside a 7.4 GiB main process and a wikidata pack pass's 0.8 GiB.
+
+def _proc(pool: str, mib: int) -> dict:
+    return {"pid": 1, "rss_anon": mib << 20, "oom_score_adj": 0, "cmd": "", "comm": "", "pool": pool}
+
+
+TABLE_1215Z = ([_proc("the main process", 7_577)]
+               + [_proc("the parse pool", m) for m in (1_013, 1_126) + (1_105,) * 9]
+               + [_proc("a wikidata pack pass", 410), _proc("a wikidata pack pass", 409)])
+
+
+def test_who_holds_it_groups_the_cgroups_processes_by_pool_largest_first():
+    assert my.who(TABLE_1215Z) == ("the parse pool 11 x 1,013-1,126 = 12,084 MiB; the main process 7,577 MiB; "
+                                   "a wikidata pack pass 2 x 409-410 = 819 MiB")
+    assert my.who([]) == ""
+
+
+def test_every_line_over_the_line_names_who_holds_the_memory(w):
+    w.table = TABLE_1215Z
+    w.look(22.5)
+    assert "nothing is in the parse pool" in w.said[-1]
+    assert w.said[-1].endswith(" Held by: the parse pool 11 x 1,013-1,126 = 12,084 MiB; the main process "
+                               "7,577 MiB; a wikidata pack pass 2 x 409-410 = 819 MiB."), w.said[-1]
+    my.reset()
+    w.pool = (11, 12_084 << 20, "")
+    w.look(22.5)
+    assert "its 11 idle children are stopped" in w.said[-1] and "Held by: the parse pool 11 x" in w.said[-1], \
+        "read before the release: what was held"
+    my.reset()
+    w.parts = [_part("eurlex", peak=6 * GIB)]
+    w.look(22.5)
+    assert "eurlex yields" in w.said[-1] and "Held by: the parse pool" in w.said[-1], w.said[-1]
+
+
+def test_a_table_that_does_not_read_names_nobody_and_the_look_goes_on(w):
+    def broken():
+        raise OSError("cgroup.procs")
+    got = my.look(memory=lambda: (int(22.5 * GIB), LIMIT), in_flight=list, say=w.said.append,
+                  now=1.0, release=w.release, processes=broken)
+    assert got["anon"] == int(22.5 * GIB) and "nothing is in the parse pool" in w.said[-1]
+    assert "Held by" not in w.said[-1]
+
+
+def test_a_part_in_flight_yields_its_collection_and_the_pool_is_not_asked(w):
+    w.parts = [_part("met", parse=GIB)]
+    w.pool = (11, 9 * GIB, "")
+    assert w.look(22.5)["yielded"] == ["met"] and w.releases == 0, "the pool is in use: a yield, not a release"
+
+
+def test_under_the_line_nothing_is_released(w):
+    w.pool = (11, 9 * GIB, "")
+    w.look(20.9)
+    assert w.releases == 0 and w.said == []
+
+
+def test_a_yield_in_force_with_its_parts_done_lets_the_idle_pool_go(w):
+    w.parts = [_part("met", parse=GIB)]
+    w.look(22.5)                                   # met yields
+    w.parts = []                                   # its parts finished; the memory is still over
+    w.pool = (11, 9 * GIB, "")
+    got = w.look(22.5, after=my.ESCALATE_S + 1)
+    assert got["released"] == 11 and my.yields("met"), "the yield stays until the memory is under the low line"
+
+
+def test_a_release_that_fails_is_said_and_the_look_goes_on(w):
+    def boom():
+        raise OSError("no /proc")
+    got = my.look(memory=lambda: (int(22.5 * GIB), LIMIT), in_flight=list, say=w.said.append,
+                  now=1.0, release=boom)
+    assert got["released"] == 0 and "the release failed: OSError: no /proc" in w.said[-1], w.said
+
+
+def test_the_real_release_is_the_pools_own():
+    import inspect
+    assert "parallel.release_unused" in inspect.getsource(my.look)
+
+
 def test_no_limit_to_read_does_nothing(w):
     assert my.look(memory=lambda: None, in_flight=lambda: [_part("a", peak=GIB)], say=w.said.append) == \
-        {"anon": None, "limit": None, "yielded": [], "resumed": []}
+        {"anon": None, "limit": None, "yielded": [], "resumed": [], "released": 0}
     assert w.said == []
 
 

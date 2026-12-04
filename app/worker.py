@@ -29,6 +29,7 @@ import sqlite3
 # collection, not the node) raised NameError and crash-looped the worker.
 import sys
 import threading
+from collections import Counter
 import time
 import traceback
 from collections import deque
@@ -2224,6 +2225,15 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
     if not rows:
         return False
     sink = embeddings.PendingWrites()
+    # WHY each document was deferred, counted by reason (München, 2026-12-02:
+    # "65 document(s) deferred" every 6 s named six possible causes, not
+    # which); the warning says the commonest, with its count
+    deferred_why: Counter = Counter()
+    deferred_why_lock = threading.Lock()
+
+    def why_deferred(why: str, n: int = 1) -> None:
+        with deferred_why_lock:
+            deferred_why[" ".join(str(why).split())[:200]] += n
     co = None                       # the stream's Coalescer, made with the pool below
     # chunks embedded vs kept, for the call's log line (RULE 1's numbers)
     tally = embeddings.EmbedCounts()
@@ -2257,10 +2267,35 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
         if not short:
             return {}
         try:
-            got = parallel.chunks_for_rows(collection, short)
+            # ASKED WITHOUT WAITING (2026-12-03, live 17:21Z): what the pool
+            # cannot take at once, each thread cuts itself, as before the pool
+            # cut anything. Waited for, the preparation of 128 pubmed and 130
+            # wikidata documents sat ~5 min behind the pool's room
+            got = parallel.chunks_for_rows(collection, short, wait_for_room=False)
         except Exception:   # noqa: BLE001 — each thread cuts its own, as before
             return {}
         return {r["uid"]: v for r, (ok, v) in zip(short, got) if ok}
+
+    # A LONG DOCUMENT THAT DECLARES ITS PEAK IS CUT UNDER THE ADMISSION
+    # (2026-12-03, the fourth worker hold: the kernel killed the MAIN process
+    # at 15.4 GiB). A document past EMBED_PREPARE_MAX_CHUNKS was cut by its
+    # own thread here, in the worker's process, whatever its parse holds:
+    # EUR-Lex declares 26 bytes per byte, and its 236-chunk act was cut here
+    # 18 s before the kill. Every other parse that carries an estimate goes
+    # through the pool's admission, "never into the main process unmeasured"
+    # (2026-11-20, app/parallel.py `compute`). So does this one now: its peak
+    # at IN_PROCESS_PEAK_BYTES or more, it is cut in a child (the large lane
+    # where it is large), and deferred where there is no room — never here.
+    peak_k: list[float] = []
+
+    def heavy(row) -> bool:
+        if not peak_k:
+            peak_k.append(parallel.peak_per_byte(collection))
+        if not peak_k[0]:
+            return False
+        r = dict(row)
+        parallel.learn_parse_sizes(collection, [r])
+        return parallel.peak_of(peak_k[0], r) >= parallel.IN_PROCESS_PEAK_BYTES
 
     def work(row, held, cut=None):
         if _stop.is_set():
@@ -2272,6 +2307,15 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
             # process default
             with dispatch.working_as(Level.CORPUS, collection.name), \
                     embeddings.coalescing(co):
+                if cut is None and heavy(row):
+                    ok, got = parallel.chunks_for_rows(collection, [row])[0]
+                    if not ok:
+                        if _deferred_row(got):
+                            why_deferred(f"its cut waits for room in the parse pool: {got.get('msg', '')}")
+                            return (row, None, DEFERRED, False)
+                        return (row, None, (f"{got.get('type')}: {got.get('msg')}" if isinstance(got, dict)
+                                            else str(got))[:400], False)
+                    cut = got
                 chunks = cut if cut is not None else _load_chunks(row, collection)   # PREPARED
                 tcon = borrow()
                 try:
@@ -2332,6 +2376,7 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
             # SIGTERM between two slices of a long document: what is written
             # stays, the document is NOT done, and resumes from it — never
             # an error, which would take it out of every selection
+            why_deferred("stopped between two slices of it")
             return (row, None, DEFERRED, False)
         except Exception as e:  # noqa: BLE001 — isolated per document
             timeout = endpoint_timed_out(e)
@@ -2343,6 +2388,7 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
                 if n >= encoder_timeouts.BLAME_AFTER:
                     return (row, None, _timeout_blame(timeout, n), False)
                 timed_out.append(timeout)       # the hold is made on this thread's caller
+                why_deferred(f"timed out: {timeout}")
                 return (row, None, DEFERRED, False)
             if platform_missing(e):
                 # THE DOCUMENT waits for a file the platform must carry (a pack
@@ -2359,6 +2405,7 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
                     wrong_endpoint.append(e)    # the pause is made on this thread's caller
                 if resources_exhausted(e):
                     exhausted.append(e)         # said on this thread's caller, with the census
+                why_deferred(f"{type(e).__name__}: {e}")
                 return (row, None, DEFERRED, False)
             return (row, None, f"{type(e).__name__}: {e}"[:400], False)
 
@@ -2399,12 +2446,16 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
     # about the requests changes: one document per worker, one text per
     # request (the batch gate's rule), document-serial inside a worker.
     from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-    deadline = time.time() + getattr(config, "EMBED_STREAM_S", 120.0)
     in_flight: dict = {}          # future -> uid
     seen: set[str] = {r["uid"] for r in rows}
     first_held = read_held(rows)
     first_cut = prepared(rows)
     queue: list = [(r, first_held, first_cut.get(r["uid"])) for r in rows]
+    # THE STREAM IS COUNTED FROM ITS FIRST GROUP READY (2026-12-03, live
+    # 17:21Z): counted from before it, a preparation longer than the stream
+    # left `refill` nothing to submit — "0 texts in 0 request(s)", no line of
+    # what became of the documents, and the same batch asked again
+    deadline = time.time() + getattr(config, "EMBED_STREAM_S", 120.0)
     awaiting: dict[int, str] = {}   # book_id -> uid: embedded, its batch not yet committed
     waiting_since = 0.0
     done = deferred = 0
@@ -2481,6 +2532,7 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
         except Exception as e:  # noqa: BLE001
             if transient_failure(e):
                 deferred += len(uids)       # nothing marked: embedded again later
+                why_deferred(f"the write: {type(e).__name__}: {e}", len(uids))
                 return
         # not the moment's fault: one document at a time, so that only the
         # one at fault is recorded as such
@@ -2493,6 +2545,7 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
             except Exception as e:  # noqa: BLE001
                 if transient_failure(e):
                     deferred += 1
+                    why_deferred(f"the write: {type(e).__name__}: {e}")
                 else:
                     record_error(uid, f"{type(e).__name__}: {e}"[:400])
 
@@ -2622,13 +2675,13 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
         # the serial path's one line, not "encoder unreachable" every round
         _say_platform_missing(con, collection, "embed", platform_waits[-1])
     if deferred:
+        said = "; ".join(f"{n} × {why}" for why, n in deferred_why.most_common(3))
+        more = len(deferred_why) - 3
         db.log_event(con, "warn", "embed",
-                     f"{deferred} document(s) deferred — encoder unreachable, busy, "
-                     f"timed out or the wrong endpoint, "
-                     f"the store held by another writer, an answer from a run not "
-                     f"yet validated (03 §3.3), or the node's mode no longer running "
-                     f"this; "
-                     f"untouched, and retried when it answers again")
+                     f"{deferred} document(s) deferred: "
+                     + (said + (f"; {more} other reason(s)" if more > 0 else "") if said
+                        else "no reason recorded")
+                     + "; untouched, and retried when it answers again")
     # Nothing embedded and something deferred means the endpoint is down:
     # report no work so the caller yields the round rather than spinning
     # through the rest of the corpus against a dead encoder.
@@ -4458,6 +4511,14 @@ def _scan_only(con, collection, reason: str, stop=None) -> None:
         held = _AnyStop(stop, _parse_held, frozen) if stop is not None else _AnyStop(_parse_held, frozen)
         db.log_event(con, "info", "discover", f"corpus scan ({reason})")
         stats = discovery.sync_collection(con, collection, stop=held)
+        if stats.get("again") and held.fired is None:
+            # A WALK THAT ENDED SHORT ON ITS OWN (DiscoverState.again: wikidata's
+            # pack pass out of room in its bound, or its pool failed) is asked
+            # again at the next round. Left to the interval, the rest waited
+            # DISCOVER_INTERVAL_MIN: stopped at 17:26:28Z on 2026-12-03, next
+            # asked ~23:10Z. Each such pass first waits its own bound (600 s
+            # for room) or turns serial, so the ask does not spin
+            _owe_scan(collection.name, f"asked again: {stats['again']}"[:200])
     if not held.is_set():
         # WHAT THE NODE HOLDS IS WHAT IT PROCESSES (app/slice_scope.py): a
         # collection whose one origin holds every slice is narrowed to the
@@ -6197,6 +6258,22 @@ def producers_enabled(pipeline: bool) -> bool:
     return bool(pipeline and config.WORKER_EMBED_PRODUCERS)
 
 
+def _embedding_stands_down() -> bool:
+    """THE NODE'S MODE, READ BY THE PRODUCER ITSELF (München, 2026-12-02:
+    the node paused, wikidata's producer selected 130 documents and deferred
+    65 every 6 s, 73+ times, "0 texts in 0 request(s)"). `_paused` and
+    `_acquire_only` are set by the main loop's round, which a long round
+    holds back; the producer asks the one table every gate asks
+    (node_state.runs: the run mode, the network choice, the profile).
+    Unreadable: it stands down, as everywhere."""
+    if _paused.is_set() or _acquire_only.is_set():
+        return True
+    try:
+        return not node_state.runs(node_state.worker_state(), node_state.EMBED)
+    except Exception:   # noqa: BLE001 — an unreadable state runs nothing
+        return True
+
+
 def _producer_step(con, collection) -> bool:
     """One stream of this collection's embedding, or False when it has
     none to do now — switched off, unlicensed, its encoder failing its
@@ -6220,7 +6297,7 @@ def _producer_step(con, collection) -> bool:
         # gate ends (app/run_check.py `gating_elsewhere`; München, 2026-11-11)
         return _embed_parallel(
             con, collection, recipe, slots=slots,
-            keep_going=lambda: not (_paused.is_set() or _acquire_only.is_set())
+            keep_going=lambda: not _embedding_stands_down()
             and run_check.gating_elsewhere(collection) is None)
 
 
@@ -6230,7 +6307,7 @@ def _embed_producer(collection, gone: threading.Event) -> None:
                  f"embed producer started for {collection.name!r}")
     try:
         while not _stop.is_set() and not gone.is_set():
-            if _paused.is_set() or _acquire_only.is_set():
+            if _embedding_stands_down():
                 stats.recorder().set_backlog(collection.name, False)
                 time.sleep(2)
                 continue
@@ -8003,6 +8080,11 @@ def run_forever():
     from . import deadman, parse_journal
     deadman.arm(who="the worker")
     parse_journal.start(config.louise_root() / "state")
+    # ...and its OWN MEMORY, every second, where its guard reads it when the
+    # kernel has killed it (app/memory_trace.py; the fourth hold, 13:48:21Z)
+    from . import memory_trace
+    threading.Thread(target=memory_trace.watch, args=(_stop, config.louise_root() / "state"),
+                     name="memory-trace", daemon=True).start()
     _start_stop_watch()
     _start_oom_watch()
     from . import jobs, run_check
@@ -8423,8 +8505,10 @@ def _on_oom_kill(before: int, after: int) -> None:
     hold written with what the parse pool had in flight — the parts, their
     collections, uids and sizes — and the cgroup's peak, then the worker
     stops at its units like a SIGTERM and its guard keeps it down."""
-    from . import oom_hold, parallel
+    from . import memory_trace, oom_hold, parallel
     rec = oom_hold.hold("cgroup", {"oom_kill": [before, after], "memory_peak": oom_hold.memory_peak(),
+                                   # what the main process's memory did, and on what (app/memory_trace.py)
+                                   "main_trace": memory_trace.snapshot(),
                                    # WHICH process, and what it held (the lessons' A5):
                                    # read by `oom_hold.killed` before this handler ran
                                    "killed": oom_hold.victim_seen(),

@@ -73,3 +73,45 @@ def test_a_share_tree_of_a_seeded_sister_survives_her_sister_s_forget(tmp_path, 
     forget_mod.forget(root, "old")
     assert not (root / "old").exists() and placed.read_bytes() == data
     assert placed.resolve() == (mine / rel).resolve()
+
+
+def test_a_sliced_member_is_the_snapshots_torrent_and_libtorrent_finds_and_verifies_it(tmp_path):
+    """München, 2026-12-02: wikidata's 4,009 sliced members were refused,
+    bytes matching. A member named "records-family=astronomy/range=0" holds a
+    "/", which no torrent libtorrent builds can carry, so its own torrent's
+    infohash was never the snapshot's. Now the torrent written IS the
+    snapshot's info dict, and the file is linked where libtorrent looks."""
+    import time
+    lt = pytest.importorskip("libtorrent")
+    from app.share import members as mem
+    rel = "records/family=astronomy/range=0/00001.jsonl.zst"
+    f = tmp_path / "SHARD" / rel
+    f.parent.mkdir(parents=True)
+    f.write_bytes(bytes(range(256)) * 900)                  # several pieces: the piece layers matter
+    name = "records-family=astronomy/range=0"
+    member = Member(name, (shard_mod.MemberFile(rel, shard_mod.pieces_root_of(f), f.stat().st_size),))
+    (t,) = member.torrents()
+    assert t.infohash == mem.infohash(mem.info_dict(name, rel, t.length, t.root))
+    share = tmp_path / "share"
+    member_dir = seeder._place(share, "snap1", name, rel, f)
+    out = seeder.build_torrent(member_dir, t, tmp_path / "torrents")
+    assert out is not None, "the snapshot's infohash, though the name holds a '/'"
+    ti = lt.torrent_info(str(out))
+    assert str(ti.info_hashes().v2) == t.infohash[7:]
+    root = seeder.seed_root(share, "snap1", name, rel, out, f)
+    # what libtorrent reads, served from the root's parent: every byte checked
+    ses = lt.session({"listen_interfaces": "127.0.0.1:0", "enable_dht": False, "enable_lsd": False,
+                      "enable_upnp": False, "enable_natpmp": False})
+    params = lt.add_torrent_params()
+    params.ti = ti
+    params.save_path = str(root.parent)
+    h = ses.add_torrent(params)
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline and not h.status().is_seeding:
+        time.sleep(0.05)
+    assert h.status().is_seeding and h.status().progress == 1.0, "libtorrent found the file and every piece checks"
+    # a changed byte: refused
+    data = bytearray(f.read_bytes())
+    data[1000] ^= 1
+    f.write_bytes(bytes(data))
+    assert seeder.build_torrent(member_dir, t, tmp_path / "torrents2") is None

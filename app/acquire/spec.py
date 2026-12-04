@@ -84,6 +84,13 @@ class UnitFetcher(Protocol):
     knowing what it lists and what it has to fetch, and `close()` after it;
     it may answer the held files the bulk shows the origin revised in place
     (the same path, new content), which the engine adds to the pass.
+    Optional: `held_is_current` (a class attribute, True) — a unit whose
+    completion mark is ON DISK is current unless `prepare` names it revised:
+    the engine ADOPTS it (recorded, verified, nothing asked of the origin)
+    where its ledger holds no done row — a collection re-created, a ledger
+    lost — instead of asking the origin for it again (the Met, 2026-12-03:
+    held objects re-fetched after a re-create). Not for a fetcher that judges
+    a held unit itself (Cellar: its listing's date, its asked-first ledger).
     Optional: `reports() -> list[str]` — what the fetcher counted since it was
     last asked (Cellar: units, where their trees came from, what the Data Dump
     gave), said as events by the engine's recording thread every
@@ -157,6 +164,14 @@ class RateLimit:
     #: written as errors in 40 minutes)
     refusal_statuses: tuple[int, ...] = ()
     refusal_cool_s: float = 1800.0
+    #: A REFUSAL RETRIED SOON, THEN LESS OFTEN (operator, 2026-12-01: "After a
+    #: refusal stop 10 seconds before a retry, then double at each refusal
+    #: until a top of 5 minutes, then keep trying every 5 minutes"): where set,
+    #: it replaces `refusal_cool_s` — the k-th refusal in a row cools the
+    #: endpoint min(cap, base * 2^(k-1)); a unit landed resets k. The binary
+    #: exponential backoff of RFC 6298 §5.5 / Ethernet, capped. None: off
+    refusal_backoff_base_s: float | None = None
+    refusal_backoff_cap_s: float = 300.0
     #: THE RATE FOUND, NOT GUESSED (app/acquire/aimd.py; Architecture,
     #: 2026-11-30): additive increase of `aimd_step_rps` every `aimd_every_s`
     #: without a refusal, halved on one, never above `aimd_max_rps` (the

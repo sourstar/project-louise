@@ -109,6 +109,15 @@ louise hold
                  side, calibration set, reference and tolerance, carried, nothing embedded; her endpoint and model
                  C's file's; her manifest and text index S's, her manifest copied and her text index S's OWN, read where it lies (`state/text-index.json` names `S/index`; never copied nor hard-linked; it moves nothing, so no node stop: routed; the static share, 2026-11-27), one index identity, so she reads S's
                  (docs/notes/sister-shared-index.md); her slices S's. gutenberg-nemo, 2026-11-27)
+              new <plugin> --name N --sister-of S --truncate D [--dry-run]
+                (a TRUNCATED SISTER, 02 §2.7, added 2026-12-03, normattiva-nemo-1024: S's space at D dimensions,
+                 `derivation` {from: S's space_id, kind: truncate, params: {keep: D}} (09 §9.3); her calibration
+                 member S's, cut by the same function; every answer of her encoder cut to D before it is
+                 normalised; the CPU reference read cut. Refused beside any other change to the space or layers.
+                 Case J: carry — her text index COPIED, never read from S's by path, so shelving S takes nothing
+                 she reads — then her vectors cut from S's (book_id windows on threads, re-normalised, each window
+                 marked in the same transaction, resumable), nothing embedded; then her CPU reference and gate.
+                 `node pause S` first)
                                                                        case J, a SISTER INTO A HELD SPACE (added 2026-11-08, normattiva-nemo): `derive` of her sister S
                                                                        into C's space and layers; carry — her parts seeded from S's snapshot, S's manifest and text index
                                                                        copied with nothing of S's vectors said held (A1i); where S cuts by other layers, RELAYERED: the
@@ -241,7 +250,11 @@ louise hold
               ack <collection> --origin-unchecked [--yes]              print what passed and what could not run; record the decision to use a copy whose origin could not be checked (03 §3.6)
               ack --web-sources [--yes]                                print the web-sources disclaimer; record this node's acceptance, once (04 §4.4)
               certify <collection> <snapshot>                          sign a snapshot as this collection's certifier
-              forget <collection> [--kinds …] [--yes] [--dry-run] [--here]  stop holding: remove this peer's copy and its state; --here when no worker runs
+              forget <collection> [--kinds …] [--yes] [--dry-run] [--here] [--with-corpus]
+                                                                       stop holding: remove this peer's copy and its state; --here when no worker runs.
+                                                                       Its CORPUS (the origin folder) is kept and named with its size unless
+                                                                       --with-corpus (operator, 2026-12-02); one inside the collection is refused
+                                                                       without it; a deposit's documents go with it (02 §2.9)
               unshare <collection>                                read no sister's text index any more: an empty index of its own, its fts marks reset, indexed again (its lock: `node pause` it first; 2026-11-27)
               rename <collection> <new-name> [--dry-run]               the same collection under another local name; nothing recomputed
               lock <collection> | unlock <collection>                 kept as it is / served again: the file's `locked` (§7.8; added 2026-11-27)
@@ -610,6 +623,13 @@ louise dev                                                             operator 
                                                                        one over each index, on the parse pool; read-only, writes nothing (added 2026-11-17)
   unindexable <collection> <uid> [--yes]                               a document the plugin now refuses: out of every index, its error written at once; writes
   mark-embedded <collection>                                           documents whose every chunk has a vector here and whose row says embed_done = 0, marked; writes
+  embed-first <collection> (--native-range LO:HI | --ids FILE)         these documents embedded before the rest (operator, 2026-12-02: wikidata's property records):
+                                                                       each held and not yet embedded one queued in the worker's embed queue, which every embed
+                                                                       selection reads before its rowid order — the worker embeds them under its own gates; one
+                                                                       embedded or declined (-1) is counted and left. --native-range: numeric native ids, read
+                                                                       as primary-key ranges (one per digit count), so give it tight (wikidata's properties:
+                                                                       1000000000:1000099999); --ids: uids or native ids, one a line. Writes the queue only, in
+                                                                       short windows; nothing to stop (app/embed_first.py)
   cache-evict [--idle-hours H] [--dry-run]                             the packs built from the source downloads idle H hours (default 24), removed and built again
                                                                        upon need — what the worker does once an hour (operator, 2026-11-14: "only upon need");
                                                                        never one being built, nor one a reader asked for; writes

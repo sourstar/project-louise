@@ -208,28 +208,76 @@ def bundles_fingerprint(state_dir: Path, space: "str | tuple[str, ...] | None") 
 
 
 def build_torrent(member_dir: Path, torrent: mem.Torrent, out_dir: Path) -> Path | None:
-    """libtorrent's torrent of the member's one file, written beside the
-    others; None when its infohash is not the one the snapshot's (path,
-    length, root) give — the file is not what the snapshot says."""
+    """THE SNAPSHOT'S OWN TORRENT of the member's one file, written beside
+    the others; None when the file is not what the snapshot says (its
+    length, or its pieces root, differs).
+
+    libtorrent hashes the file (its pieces root and piece layers, which do
+    not depend on the torrent's name), and the torrent written is the
+    snapshot's info dictionary (09 §9.16, `torrent.info`) with those layers —
+    never one libtorrent names itself. Until 2026-12-02 the torrent was
+    libtorrent's own, named after the member's last directory: a SLICED
+    member's name holds a "/" ("records-family=astronomy/range=0"), which no
+    torrent libtorrent builds can carry, so every sliced member's infohash
+    differed and all 4,009 of wikidata's were refused, bytes matching
+    (München, 2026-12-02)."""
     lt = _lt()
+    file = member_dir / torrent.path
+    size = file.stat().st_size
+    if size != torrent.length:
+        return None                    # grown or cut since: not the snapshot's file
     fs = lt.file_storage()
-    # this ONE file, by its path under the member's directory: a member of
-    # several files is that many torrents (09 §9.16), all laid out under
-    # one `<share>/<snapshot>/<member>/` and served from one save path
-    # the file's REAL size, not the snapshot's: a file grown or cut since
-    # hashes to another infohash and is refused below like a changed byte
-    fs.add_file(f"{member_dir.name}/{torrent.path}",
-                (member_dir / torrent.path).stat().st_size)
+    fs.add_file(f"{member_dir.name}/{torrent.path}", size)
     t = lt.create_torrent(fs, mem.PIECE_LENGTH, flags=lt.create_torrent_flags_t.v2_only)
     lt.set_piece_hashes(t, str(member_dir.parent))
-    gen = t.generate()
-    theirs = str(lt.torrent_info(gen).info_hashes().v2)
+    made = lt.bdecode(lt.bencode(t.generate()))
+    if _pieces_root(made, torrent.path) != mem.raw_digest(torrent.root):
+        return None                    # a changed byte: not the snapshot's file
+    data = mem.bencode({"info": torrent.info,
+                        **({"piece layers": made[b"piece layers"]} if made.get(b"piece layers") else {})})
+    theirs = str(lt.torrent_info(lt.bdecode(data)).info_hashes().v2)
     if theirs != torrent.infohash[7:]:
-        return None
+        return None                    # the snapshot's info dict is not its infohash
     out_dir.mkdir(parents=True, exist_ok=True)
     out = out_dir / f"{theirs}.torrent"
-    out.write_bytes(lt.bencode(gen))
+    out.write_bytes(data)
     return out
+
+
+def _pieces_root(made: dict, path: str) -> bytes | None:
+    """The pieces root libtorrent gave the file at `path` of its file tree."""
+    node = (made.get(b"info") or {}).get(b"file tree") or {}
+    for part in path.split("/"):
+        node = node.get(part.encode("utf-8")) if isinstance(node, dict) else None
+        if node is None:
+            return None
+    leaf = node.get(b"") if isinstance(node, dict) else None
+    return leaf.get(b"pieces root") if isinstance(leaf, dict) else None
+
+
+def seed_root(share_root: Path, snapshot_id: str, member: str, path: str, torrent_path: Path,
+              target: Path) -> Path:
+    """The `root` a seed is served from (`torrent_publish.seed`: its save path
+    is the root's parent), where libtorrent will look for the file: under the
+    torrent's NAME as libtorrent stores it, which for a sliced member is not
+    the member's (libtorrent drops the "/" of "records-family=astronomy/range=0").
+    A file libtorrent lays out at another path than `_place`'s gets a link of
+    its own there, to the same SHARD file."""
+    from app.share import transport
+    lt = _lt()
+    _index, at = transport._locate(lt.torrent_info(str(torrent_path)), member, path)
+    snap = share_root / snapshot_id
+    if "/" not in at:
+        # a one-file tree at its root: a single-file torrent named after the
+        # file, served from `<member>/<file>` (`_place`'s link)
+        return snap / member / path
+    link = snap / at
+    if link != snap / member / path:
+        link.parent.mkdir(parents=True, exist_ok=True)
+        if link.exists() or link.is_symlink():
+            link.unlink()
+        link.symlink_to(Path(target).resolve())
+    return snap / at.split("/", 1)[0]
 
 
 def selection(collection) -> dict[str, Any]:
@@ -329,7 +377,8 @@ def publish(collection, snapshot: sn.Snapshot, shard_dir: Path, state_dir: Path,
                 # published under another snapshot (a twin's first publish):
                 # the same torrent, its link placed anew — no hash pass
                 member_dir = _place(share_root, snapshot.snapshot_id, member.name, t.path, base / t.path)
-                root = member_dir / t.path if "/" not in t.path else member_dir
+                root = seed_root(share_root, snapshot.snapshot_id, member.name, t.path,
+                                 Path(str(old.get("torrent_path"))), base / t.path)
                 entries.append({**old, "root": str(root), "snapshot_id": snapshot.snapshot_id,
                                 "collection_id": snapshot.collection_id, "member_root": member.root})
                 kept += 1
@@ -347,7 +396,7 @@ def publish(collection, snapshot: sn.Snapshot, shard_dir: Path, state_dir: Path,
             # takes the save path as the parent of `root`, so a flat file's
             # root is the file itself and a nested one's the member directory
             # (found 2026-10-07: a fetcher got the metadata and no piece ever)
-            root = member_dir / t.path if "/" not in t.path else member_dir
+            root = seed_root(share_root, snapshot.snapshot_id, member.name, t.path, torrent_path, base / t.path)
             entries.append({
                 "name": member.name, "torrent_path": str(torrent_path),
                 "root": str(root), "info_hash": t.infohash[7:],

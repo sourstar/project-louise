@@ -14,10 +14,12 @@ import json
 import os
 import re
 import shutil
+import sys
 import zipfile
 import sqlite3
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -956,6 +958,25 @@ def _unit_reports(con, spec: AcquisitionSpec, last: list[float], *, final: bool 
         db.log_event(con, "info", "acquire", str(note)[:400])
 
 
+#: how often a pass says how far it is (`_pass_progress`)
+PASS_PROGRESS_S = UNIT_REPORT_S
+
+
+def _pass_progress(con, counters: dict, total: int, last: list[float]) -> None:
+    """THE PASS SAYS HOW FAR IT IS, at most every PASS_PROGRESS_S (München,
+    2026-12-04: 36 minutes of the Met's pass said nothing after its listing,
+    while it adopted a held unit every 2 s): its units done of those it
+    planned, adopted from disk apart from fetched."""
+    if time.monotonic() - last[0] < PASS_PROGRESS_S:
+        return
+    last[0] = time.monotonic()
+    done = counters["fetched"] + counters["failed"] + counters["aborted"] + counters["deferred"]
+    db.log_event(con, "info", "acquire",
+                 f"pass: {done:,} of {total:,} planned — {counters['adopted']:,} adopted from disk "
+                 f"(nothing asked), {counters['fetched'] - counters['adopted']:,} fetched, "
+                 f"{counters['failed']:,} failed")
+
+
 #: an HTTP status as httpx and our transports word it: "Client error '403
 #: Forbidden'" (raise_for_status), "met: 403 to <url>" (our own)
 _STATUS_IN = re.compile(r"'(\d{3}) [A-Za-z]|\b(\d{3}) to ")
@@ -978,18 +999,33 @@ def refusal_status(spec: AcquisitionSpec, error: BaseException | str) -> int | N
 
 
 def _refused(endpoint, f: RemoteFile, spec: AcquisitionSpec, manager, endpoint_key: str,
-             status: int, error: BaseException) -> _FileResult:
+             status: int, error: BaseException, collection=None) -> _FileResult:
     """A unit the origin refused: DEFERRED (deferral is not failure), the
     endpoint cooled down for every worker sharing it — the spec's
     `refusal_cool_s`, or the Retry-After where the origin gave one — so no
     further unit starts on it this pass (`pool._acquire_slot` defers them,
     nothing written)."""
     asked = getattr(error, "retry_after_s", None)
-    cool = max(float(asked or 0.0), float(getattr(spec.etiquette, "refusal_cool_s", 0.0) or 0.0))
     # ONE DECREASE PER EPISODE (NewReno, RFC 6582; Architecture, #1086): the
     # refusals of the requests already in flight when the first came are the
     # same episode — only a refusal on an endpoint NOT already cooling halves
     episode_new = manager.cooled_for(endpoint_key) <= 0
+    base = getattr(spec.etiquette, "refusal_backoff_base_s", None)
+    backoff = getattr(manager, "refusal_backoff", None)
+    if base and backoff is not None:
+        # the operator's retry rule (spec.RateLimit.refusal_backoff_base_s): a
+        # refusal of the same episode does not double it again
+        own = (backoff(endpoint_key, float(base), float(spec.etiquette.refusal_backoff_cap_s))
+               if episode_new else 0.0)
+        cool = max(float(asked or 0.0), own)
+        if episode_new:
+            # every log line names its collection (CLAUDE.md)
+            name = getattr(collection, "name", None) or spec.source_id
+            print(f"[{name} warn:acquire] the origin refused us ({status}) on {endpoint_key}: "
+                  f"next try in {cool:.0f} s",
+                  file=sys.stderr, flush=True)
+    else:
+        cool = max(float(asked or 0.0), float(getattr(spec.etiquette, "refusal_cool_s", 0.0) or 0.0))
     manager.cool_down(endpoint_key, cool, f"the origin answered {status}")
     # AIMD's multiplicative decrease (app/acquire/aimd.py): the rate halved
     rate_of = getattr(manager, "rate_of", None)
@@ -1004,6 +1040,74 @@ def _refused(endpoint, f: RemoteFile, spec: AcquisitionSpec, manager, endpoint_k
                        error=f"Refused ({status}): {error}"[:300])
 
 
+#: corpus dir -> the units this pass's `prepare` named revised (held, changed
+#: at the origin): never adopted by `_unit_fetch`, whatever is on disk
+_revised_in_pass: dict[str, frozenset] = {}
+
+
+def _adopt_held_unit(f: RemoteFile, collection, spec: AcquisitionSpec) -> _FileResult | None:
+    """A HELD UNIT IS ADOPTED, NOT ASKED AGAIN, where its fetcher says a held
+    unit is current (spec.UnitFetcher `held_is_current`), its completion mark
+    is on disk and this pass's `prepare` did not name it revised (the Met,
+    2026-12-03, München: its ledger restarted with the collection's
+    re-create, and ~700 objects every 10 min already on disk were fetched
+    again). Verified and recorded as `_adopt_one_file` does; None where it is
+    not one, or its bytes do not verify (then it is fetched)."""
+    uf = spec.unit_fetcher
+    if uf is None or not getattr(uf, "held_is_current", False) or not uf.handles(f):
+        return None
+    if f.rel_path in _revised_in_pass.get(str(collection.corpus_dir), frozenset()):
+        return None
+    if not (collection.corpus_dir / f.rel_path).is_file():
+        return None
+    return _adopt_one_file(f, collection, spec)
+
+
+def _adopt_lane(items: list[_WorkItem], collection, spec: AcquisitionSpec, workers: int,
+                stop, apply: Callable[[list[_FileResult]], None]) -> list[_WorkItem]:
+    """THE HELD UNITS ARE ADOPTED IN THEIR OWN LANE, BEFORE ANY UNIT ASKS THE
+    NETWORK (München, 2026-12-04: after a first burst the Met's pass adopted
+    ~150 held units a minute — 2,775 adopted and 45 fetched in 18.9 min, ~100k
+    held left, ~11 h). In the one pool every thread was soon held by a unit
+    that needs the origin: downloading, or waiting for its slot. A held unit
+    was adopted only when one of them let go, ~62 behind each fetch: the
+    counted ratio. A larger pool moves that stall, it does not remove it.
+
+    Here nothing waits on the network: each unit `_adopt_held_unit` could take
+    is tried on the pass's threads (a stat and a digest of its mark on disk)
+    and recorded by `apply` as the pool records any result. What is left —
+    units it could not adopt (not held, or bytes that do not verify, which
+    are then fetched) and every other unit — goes on, in the pass's own
+    order, to the pool that asks the origin. Where the fetcher does not say
+    a held unit is current, nothing is tried: the items go on unchanged."""
+    uf = spec.unit_fetcher
+    if uf is None or not getattr(uf, "held_is_current", False):
+        return items
+    revised = _revised_in_pass.get(str(collection.corpus_dir), frozenset())
+    lane = [it for it in items if it.sidecar is None and it.data is not None
+            and it.data.rel_path not in revised and uf.handles(it.data)]
+    if not lane:
+        return items
+    pass_held = getattr(uf, "pass_held", None)
+    adopted: set[int] = set()
+
+    def _try(it: _WorkItem) -> tuple[_WorkItem, _FileResult | None]:
+        if pass_held is not None and pass_held(collection):
+            return it, None             # held back: the pool says so, as for every unit
+        try:
+            return it, _adopt_held_unit(it.data, collection, spec)
+        except Exception:   # noqa: BLE001 — never the pass's end: the pool tries it again
+            return it, None
+
+    def _took(got: tuple[_WorkItem, _FileResult | None]) -> None:
+        it, r = got
+        if r is not None:
+            adopted.add(id(it))
+            apply([r])
+    transfer_pool.run_pool(lane, _try, _took, max_workers=workers, stop=stop)
+    return [it for it in items if id(it) not in adopted]
+
+
 def _unit_fetch(endpoint, f: RemoteFile, collection, spec: AcquisitionSpec,
                 manager, endpoint_key: str) -> _FileResult:
     """A unit the spec's UnitFetcher serves (spec.UnitFetcher): landed whole,
@@ -1011,6 +1115,11 @@ def _unit_fetch(endpoint, f: RemoteFile, collection, spec: AcquisitionSpec,
     records the mark's row and digest; the listing's date is what the next
     pass compares (`_is_pending`). Raises as the normal path raises."""
     dest = collection.corpus_dir / f.rel_path
+    # a held unit is adopted (`_adopt_held_unit`); the worker asks it before
+    # the origin's slot, so this one is reached on a mirror's retry alone
+    adopted = _adopt_held_unit(f, collection, spec)
+    if adopted is not None:
+        return adopted
     started = time.monotonic()
     try:
         moved = int(spec.unit_fetcher.fetch(endpoint, f, dest) or 0)
@@ -1021,9 +1130,12 @@ def _unit_fetch(endpoint, f: RemoteFile, collection, spec: AcquisitionSpec,
         status = refusal_status(spec, e)
         if status is None:
             raise
-        return _refused(endpoint, f, spec, manager, endpoint_key, status, e)
+        return _refused(endpoint, f, spec, manager, endpoint_key, status, e, collection)
     elapsed = time.monotonic() - started
     manager.record_throughput(endpoint_key, moved, elapsed)
+    cleared = getattr(manager, "refusal_cleared", None)
+    if cleared is not None:
+        cleared(endpoint_key)
     digest = checksum.digest_and_verify(dest, spec.checksums)
     return _FileResult(remote=f, endpoint_url=endpoint.url, status="fetched",
                         size=dest.stat().st_size, digest=digest, moved=moved, seconds=elapsed)
@@ -1184,6 +1296,15 @@ def _make_worker(transport, collection, spec, manager, ranked, stop, priority):
     def _work(item: _WorkItem) -> list[_FileResult]:
         if pass_held is not None and pass_held(collection):
             return []                   # the pass is held back: nothing more is asked, nothing recorded
+        # A HELD UNIT IS ADOPTED BEFORE THE ORIGIN'S SLOT (München, 2026-12-04:
+        # the Met's held objects were adopted one every 2.0 s — each took the
+        # slot and waited out the origin's `min_interval_s` before
+        # `_unit_fetch` adopted it, asking nothing: ~115k held units, ~70 h).
+        # Nothing crosses the network, so no slot, no pace, no budget
+        if item.sidecar is None and item.data is not None:
+            adopted = _adopt_held_unit(item.data, collection, spec)
+            if adopted is not None:
+                return [adopted]
         if ready is not None and item.data is not None:
             # what the unit needs first, waited for WITHOUT a slot (eurlex's
             # pipeline: its listing window); bounded and stop-aware by contract
@@ -1521,6 +1642,7 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
                              extras_selected=getattr(collection, "extras", ()),
                              stop=stop, priority=priority, until=until)
     _stop_check(stop, "after listing")
+    planning_from = time.monotonic()
     # what the inventory found worth saying (spec.Inventory `reports`: an
     # expression the origin's changelog reports deleted, never removed here)
     # — said as events, with the collection's name
@@ -1594,6 +1716,8 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
     # end the pass before the origin is asked anything. It runs under the
     # pass's stop, bound as a listing's is, so a long build reads it (Q7)
     prepare = getattr(spec.unit_fetcher, "prepare", None) if spec.unit_fetcher is not None else None
+    _revised_in_pass[str(collection.corpus_dir)] = frozenset()      # this pass's own, below
+    prepare_from = time.monotonic()
     if prepare is not None:
         try:
             # its answer: held files the bulk shows the origin revised in place
@@ -1601,6 +1725,8 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
             with _listing_bound(stop, priority):
                 revised = prepare(files, [f for f in files if f.rel_path in pending], collection, endpoints[0])
             listed = {f.rel_path for f in files}
+            # the units the origin revised: fetched again, never adopted (`_unit_fetch`)
+            _revised_in_pass[str(collection.corpus_dir)] = frozenset(p for p in (revised or ()) if p in listed)
             more = {p for p in (revised or ()) if p in listed} - pending
             if more:
                 pending |= more
@@ -1610,6 +1736,15 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
             raise
         except Exception as e:   # noqa: BLE001 — an optimisation of the pass, never its failure
             db.log_event(con, "warn", "acquire", f"bulk transport not prepared: {type(e).__name__}: {e}"[:400])
+    # THE PLANNING SAYS WHAT IT TOOK (2026-12-04, the Met: 9.5 minutes between
+    # its listing and its pool, said by nothing): the per-file passes and the
+    # fetcher's preparation, timed apart
+    revised_n = len(_revised_in_pass.get(str(collection.corpus_dir), ()))
+    db.log_event(con, "info", "acquire",
+                 f"planned: {len(files):,} listed — {len(pending):,} to fetch ({revised_n:,} revised by the "
+                 f"origin), {len(waiting):,} waiting out a backoff, {skipped:,} current; the per-file checks "
+                 f"{prepare_from - planning_from:.1f} s"
+                 + (f", the fetcher's preparation {time.monotonic() - prepare_from:.1f} s" if prepare else ""))
     items = _build_work_items(files, pending, spec)
     # THE DAILY CAP (the collection's [fetch] max_requests_per_day): the pass
     # takes what is left of today's requests; the rest stays pending for the
@@ -1718,14 +1853,17 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
         while _zip_delta_fallbacks:
             db.log_event(con, "warn", "acquire", "zip delta: " + _zip_delta_fallbacks.pop(0))
         _unit_reports(con, spec, last_report)
+        _pass_progress(con, counters, len(items), last_progress)
 
     last_report = [time.monotonic()]
+    last_progress = [time.monotonic()]
     workers = min(manager.platform.transfer.workers, max(1, len(items)))
     pass_held = getattr(spec.unit_fetcher, "pass_held", None) if spec.unit_fetcher is not None else None
     # the claim is already held by run_acquisition, covering the whole pass
     try:
+        asked = _adopt_lane(items, collection, spec, workers, stop, _apply)
         transfer_pool.run_pool(
-            items,
+            asked,
             _make_worker(transport, collection, spec, manager, ranked, stop, priority),
             _apply, max_workers=workers, stop=stop)
     except sqlite3.OperationalError as e:

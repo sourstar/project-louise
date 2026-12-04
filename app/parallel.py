@@ -63,6 +63,12 @@ _disabled_times = 0
 #: when a caller last asked for the pool or left it (monotonic): the
 #: start of its idleness for `release_idle`. Under `_held_lock`.
 _last_active = time.monotonic()
+#: when a part was last submitted to the shared pool, or a slot taken or given
+#: back (monotonic; 0: never): the quiet `release_unused` waits for under
+#: pressure. NOT `_last_active` — a batch that only WAITS for room enters and
+#: leaves `compute` every round, and four of them kept that clock from ever
+#: going quiet (2026-12-03, 12:15Z). Under `_held_lock`.
+_last_part = 0.0
 #: executors this process has thrown away: a failure surfacing from one of
 #: them later is not a new failure of the pool (`_note_failure`)
 _discarded: "weakref.WeakSet[ProcessPoolExecutor]" = weakref.WeakSet()
@@ -173,6 +179,12 @@ def watch_parent() -> None:
     the THREAD that started the child exits, and the worker starts its pools
     from pipeline threads; polling getppid is its usual fallback."""
     parent = os.getppid()
+    # EVERY CHILD IS NAMED (2026-12-03, the second worker hold: eleven
+    # processes at 4.51 GiB read "not named by a pool"): a child whose own
+    # initializer gave it no name is "louise-child" — not placed, but told
+    # apart from the interpreter's name, which the main process also has
+    if _comm().startswith("python"):
+        name_process(CHILD_COMM)
 
     def watch() -> None:
         while True:
@@ -224,19 +236,66 @@ def lane_threads() -> int:
     return max(1, min(LANE_TOKENIZER_THREADS, cores if cores is not None else processes()))
 
 
+#: WHICH POOL A PROCESS IS (2026-12-03: at the 05:31Z kill, which pool ten
+#: of the children at 0.44-0.58 GB belonged to could not be told). Each pool's
+#: child names itself (`name_process`): the kernel's own OOM table prints
+#: that name for every task, and the hold's table carries it
+#: (`oom_hold.processes`, `oom_hold.POOL_OF_COMM`). At most 15 bytes (comm).
+PARSE_COMM = "louise-parse"         # the worker's shared parse pool (`pool`)
+LANE_COMM = "louise-lane"           # a large part's own process (`_LaneTask`)
+PASS_COMM = "louise-pass"           # a pass's own pool (`each_part`, `compute_parts`)
+LANCE_COMM = "louise-lance"         # a Lance call in a child (app/lance_child.py)
+WRITE_COMM = "louise-write"         # a records build's part writers (app/pack/build.py)
+PACK_COMM = "louise-wd-pack"        # a wikidata pack pass's children (app/plugins/wikidata/pack.py)
+INDEX_COMM = "louise-index"         # a reading's year index, built in a child (app/reading.py)
+COUNT_COMM = "louise-count"         # Wikisource readings' counts (app/refs/wikisource_readings.py)
+RELOCATE_COMM = "louise-relocate"   # a relocation's children (app/hold/relocate.py)
+CLAIMS_COMM = "louise-claims"       # a claim index's child (app/hold/claim_index.py)
+METHOD_COMM = "louise-method"       # an annotation method's child (app/hold/annotation_methods.py)
+PREVIEW_COMM = "louise-preview"     # a figure preview's child (app/ask/preview_child.py)
+#: any other child that watches its parent (`watch_parent`): named, not placed
+CHILD_COMM = "louise-child"
+
+
+def name_process(name: str) -> None:
+    """This process's name as the kernel shows it (`/proc/self/comm`, the
+    same as prctl(PR_SET_NAME) for the main thread, proc(5)); best effort."""
+    try:
+        with open("/proc/self/comm", "w", encoding="ascii") as f:
+            f.write(name[:15])
+    except OSError:
+        pass
+
+
+def _comm() -> str:
+    try:
+        with open("/proc/self/comm", encoding="ascii", errors="replace") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
 def _pass_child_init() -> None:
     """A child of an operator's pass (`each_part`, `compute_parts`): it
     stops when its parent is gone, and its tokenizer has one thread."""
+    name_process(PASS_COMM)
     watch_parent()
     tokenizer_threads(1)
 
 
-def _child_init(knobs: dict, base: int | None = None, threads: int = 1) -> None:
+def lance_child_init() -> None:
+    """A Lance call's child (app/lance_child.py): named, and gone with its parent."""
+    name_process(LANCE_COMM)
+    watch_parent()
+
+
+def _child_init(knobs: dict, base: int | None = None, threads: int = 1, comm: str = PARSE_COMM) -> None:
     """A child sits at the WORKER's base nice + 10, whichever thread started
     the pool. A child inherits its starter's nice, and since the pipeline
     threads lower themselves (docs/notes/scheduling.md §12) a relative
     `nice(10)` landed at 15 (live, 2026-09-20) — below the index
     maintainer, whose rule is that it yields to parsing, not the reverse."""
+    name_process(comm)
     watch_parent()
     tokenizer_threads(threads)
     try:
@@ -484,6 +543,99 @@ def release_idle(idle_s: float, *, now: float | None = None) -> int:
     return n
 
 
+def _in_use() -> list[str]:
+    """Who uses the shared pool's children NOW, by collection: a slot held,
+    or a part in flight in it (a preparation included; a large part runs in
+    a process of its own and is not the pool's). A batch only WAITING for
+    room is not: it holds no part, and submits to whichever pool there is
+    once its room comes (`_submit_live`)."""
+    with _in_flight_lock:
+        flying = {str(v.get("collection")) for v in _in_flight.values() if not v.get("large")}
+    with _held_lock:
+        held = {str(k) for k, v in _held.items() if v}
+    return sorted(flying | held)
+
+
+def _submit_live(ex, fn, *args):
+    """`ex.submit(fn, *args)` — or, where `ex` was stopped meanwhile to give
+    its children's keep back (`release_unused`, `recycle_for_room`: a batch
+    waiting for room holds no part, so the pool may be stopped under it), the
+    same to the pool that replaces it. Returns (the future, the executor it
+    went to). Any other failure raises, as `ex.submit` does."""
+    global _last_part
+    with _held_lock:
+        _last_part = time.monotonic()       # a part on its way: the pool is in use
+    try:
+        return ex.submit(fn, *args), ex
+    except RuntimeError:
+        if ex not in _discarded:
+            raise
+        fresh = pool()
+        if fresh is None or fresh is ex:
+            raise
+        return fresh.submit(fn, *args), fresh
+
+
+#: UNDER PRESSURE, an idle pool is released once no part has been submitted
+#: to it and no slot taken or given back for this long (`release_unused`,
+#: `_last_part`): the moment between a part's submission and its entry in
+#: flight is covered many times over, and a pool in steady use is never
+#: stopped between two of its parts
+PRESSURE_QUIET_S = 30.0
+
+
+def release_unused(quiet_s: float = PRESSURE_QUIET_S, *,
+                   now: float | None = None) -> tuple[int, int, str]:
+    """The pool stopped (`discard`) NOW because the worker's memory is over
+    its line (app/memory_yield.py) and nobody USES its children: no part in
+    flight in it, no slot held, no part submitted or slot taken for
+    `quiet_s`. A batch only WAITING for room does not count (`_in_use`).
+    Returns (children, the anonymous memory they held in bytes, read just
+    before they were stopped; why not, "" when released).
+
+    WAITING IS NOT USING (2026-12-03, 12:15Z, after the deploy of #1178): the
+    worker at 21,929 MiB anonymous, nothing in flight, eleven idle children
+    holding 11.9 GiB — and nothing released, because four collections'
+    batches (legi_F, met, pubmed, wikidata) were waiting in the admission for
+    the room those very children held, and a waiting batch counted as
+    "inside". The keep was given back by nobody while the node climbed; the
+    operator's agent paused it. A waiting batch holds no part: it submits to
+    whichever pool there is once its room comes (`_submit_live`), so the
+    children it waits behind are given back under it.
+
+    WHY (2026-12-03, the second worker hold): eleven IDLE parse children held
+    9.0 GiB beside the main process's 8.37, the memory watcher read the worker
+    over its line with nothing in flight and said "the memory is not a
+    part's" — and released nothing, because `release_idle` waits
+    PARSE_IDLE_RELEASE_S (600 s) and the kernel came first. What the idle
+    children keep is the one memory the worker can give back without losing
+    any work, so it is given back at the line, not at the clock.
+
+    Standardised alternative, not taken: a per-child memory bound that
+    replaces one child after a task (Celery's `worker_max_memory_per_child`,
+    on billiard's pool). The standard library's executor can retire a child
+    only by `max_tasks_per_child` (already set, PARSE_TASKS_PER_CHILD); a
+    child leaving on its own breaks the pool. Adopting it means billiard or
+    loky (whose reusable executor also stops idle workers, its `timeout`) in
+    place of the standard executor: a new dependency, worth it if a busy
+    pool's keep, not an idle one's, is ever what the kernel kills for."""
+    global _pool, _pool_size
+    with _lock:
+        inside = _in_use()
+        with _held_lock:
+            quiet_for = (time.monotonic() if now is None else now) - _last_part
+        if _pool is None:
+            return 0, 0, "the pool has no children"
+        if inside:
+            return 0, 0, f"a part is in the pool ({', '.join(inside)})"
+        if quiet_for < quiet_s:
+            return 0, 0, f"the pool was used {quiet_for:.0f} s ago"
+        ex, n, _pool, _pool_size = _pool, _pool_size, None, 0
+    kept = sum(_anon_of(p.pid) or 0 for p in list((getattr(ex, "_processes", None) or {}).values()))
+    discard(ex)
+    return n, kept, ""
+
+
 # THE LANE'S OWN PROCESS (2026-11-20, after the second OOM hold): an
 # estimate is not a bound — 32018R0688 el's fts held 11.18 GB against 3.25
 # estimated, and the kernel killed it inside the worker's cgroup. A large
@@ -578,7 +730,7 @@ def _lane_executor() -> ProcessPoolExecutor:
     minutes, one a large part, in a slice of packages of figures. `_Executor`
     leaves an executor that is shut down alone, as 3.13 does."""
     return _Executor(max_workers=1, mp_context=multiprocessing.get_context("spawn"),
-                     initializer=_child_init, initargs=(_knobs(), _base_nice(), lane_threads()),
+                     initializer=_child_init, initargs=(_knobs(), _base_nice(), lane_threads(), LANE_COMM),
                      max_tasks_per_child=1)
 
 
@@ -659,12 +811,17 @@ def recycle_for_room(name: str | None, own_slots: int = 0) -> int:
     the pool or holds a slot, another collection's or another stage's of the
     same one (the caller's own `own_slots` aside), since stopping it under
     them would send their parts in-process. The next `pool()` starts fresh
-    children. Returns how many it had (0: nothing stopped)."""
+    children. Returns how many it had (0: nothing stopped).
+
+    A batch only WAITING for room is not inside (2026-12-03, 12:15Z, as
+    `release_unused`): four collections' batches, each waiting for the room
+    the idle children held, each kept the others from giving it back."""
     global _pool, _pool_size
     with _lock:
         with _held_lock:
-            others = (any(k != name for k in _wanting) or _wanting.get(name, 0) > 1
-                      or any(v for k, v in _held.items() if k != name) or _held.get(name, 0) > own_slots)
+            others = any(v for k, v in _held.items() if k != name) or _held.get(name, 0) > own_slots
+        with _in_flight_lock:
+            others = others or any(not v.get("large") for v in _in_flight.values())
         if _pool is None or others:
             return 0
         ex, n, _pool, _pool_size = _pool, _pool_size, None, 0
@@ -1072,9 +1229,10 @@ def occupancy(reset: bool = True) -> dict:
 
 
 def _occupy(name: str | None, delta: int) -> None:
-    global _busy_slots
+    global _busy_slots, _last_part
     n = processes()
     with _held_lock:
+        _last_part = time.monotonic()
         _advance(time.monotonic(), n)
         _busy_slots = max(0, _busy_slots + delta)
         got = _held.get(name, 0) + delta
@@ -1639,8 +1797,10 @@ LARGE_PEAK_NOTE = "the plugin's PARSE_PEAK_PER_BYTE times its size"
 #     waits for the parts in flight to finish — at once where its batch has
 #     some, bounded by LARGE_WAIT_S where it has none — and is then deferred
 #     (MemoryWait), never parsed in the main process.
-# A plugin that declares no peak reserves nothing and is cut as before; with
-# no cgroup limit to read there is no budget (the lane's rules still hold).
+# A plugin that declares no peak is cut as before, and each of its parts
+# reserves UNDECLARED_PART_PEAK_BYTES (2026-12-03: it used to reserve
+# nothing, and was admitted unchecked); with no cgroup limit to read there
+# is no budget (the lane's rules still hold).
 # Measured before it, not assumed: glibc gives lxml's memory back after a
 # 64 MB parse (RssAnon 391 MB at the peak, 73 MB after, with or without
 # malloc_trim), so a child's high-water is not what is kept: what it holds
@@ -1706,6 +1866,19 @@ def _cut_by_peak(k: float, parts: list[list[dict]]) -> list[list[dict]]:
 #: them already resident twice: the safe side, and its cost is fewer heavy
 #: parts at once when the children are large.
 ADMIT_FRACTION = 0.85
+#: A PART THAT SAYS NOTHING OF ITS SIZE (2026-12-03, the OOM hold of 05:31Z;
+#: operator's choice A, "Fix first, then release"): a plugin that declares no
+#: PARSE_PEAK_PER_BYTE gave its parts an estimate of 0, and a part of 0 was
+#: admitted with no memory check at all — neither the budget nor the measured
+#: room. 88 s after a resume every collection's parts started at once: eleven
+#: children at 1.0-1.06 GB, ten more at 0.44-0.58 GB, beside a 7.6 GB main
+#: process, and the kernel killed a child parsing wikidata chunks at the 24 GiB
+#: cap (München's table). Such a part now reserves this — the largest child
+#: measured at that kill, 1.06 GB, rounded up — and passes `_reserve` like any
+#: other: within the budget, and within the measured room under
+#: ADMIT_FRACTION. Kubernetes' standard for the same gap: a LimitRange's
+#: `defaultRequest`, the request a container that names none is given.
+UNDECLARED_PART_PEAK_BYTES = int(1.1 * 2 ** 30)
 #: a batch of ONE row is computed in the main process (no pickling) only
 #: below this estimate; above it, it is admitted like any part
 IN_PROCESS_PEAK_BYTES = 256 * 2 ** 20
@@ -1753,8 +1926,13 @@ TRIM_SAY_BYTES = 64 * 2 ** 20
 
 
 def _rss_anon() -> int | None:
+    return _anon_of("self")
+
+
+def _anon_of(pid: int | str) -> int | None:
+    """A process's anonymous resident memory, in bytes (proc(5) RssAnon)."""
     try:
-        with open("/proc/self/status", encoding="ascii") as f:
+        with open(f"/proc/{pid}/status", encoding="ascii") as f:
             for line in f:
                 if line.startswith("RssAnon:"):
                     return int(line.split()[1]) * 1024
@@ -1836,6 +2014,42 @@ def reserved() -> int:
         return _reserved
 
 
+def reserve(need: int, *, wait_s: float = 0.0) -> Callable[[], None] | None:
+    """`need` bytes of the pool's memory for work in the worker's cgroup that
+    is NOT one of `compute`'s parts — a pass with children of its own (the
+    wikidata pack's), a prefetch — through the same admission (`_reserve`:
+    the budget and the cgroup's measured room under ADMIT_FRACTION), within
+    `wait_s`. Returns the one-shot release, or None when it is not to be had.
+
+    WHY (2026-12-03, the third worker hold, 10:41Z): at the resume the
+    admission granted eleven parts at ~6 GiB held — right by its rule — and
+    then the wikidata pack pass's eleven children (4.04 GiB) and the main
+    process's growth took memory nobody had asked it for; nothing the
+    admission did not see could be held back. What runs beside the parts now
+    asks the same budget, so each side sees the other's reservations."""
+    if need <= 0:
+        return lambda _f=None: None
+    if not _reserve(need, wait=wait_s > 0, until=time.monotonic() + max(0.0, wait_s)):
+        return None
+    return _reservation_releaser(need)
+
+
+def hold(n: int) -> Callable[[], None]:
+    """Count `n` bytes the caller ALREADY holds as reserved, with no
+    admission: they are resident, there is nothing to refuse; the one-shot
+    release gives them back. For what a pass keeps after the work that made
+    it was admitted and has ended — the wikidata pack's slices, from the
+    child's answer to their chunk's commit (2026-12-03, the sixth worker
+    kill: 2.2 GB of them in the main process, counted nowhere), so the
+    budget and every later admission see them."""
+    global _reserved
+    if n <= 0:
+        return lambda _f=None: None
+    with _reserved_cv:
+        _reserved += n
+    return _reservation_releaser(n)
+
+
 # A ROW DEFERRED IS ASKED AGAIN, NEVER WAITED FOR AGAIN (2026-11-23, defect 3
 # of the EUR-Lex5 review). A row the lane or the pool's memory deferred stays
 # pending and untouched, so the next round selects it FIRST again
@@ -1887,8 +2101,10 @@ def forget_deferred() -> None:
         _deferred_rows.clear()
 
 
-def _waited(again: bool) -> str:
+def _waited(again: bool, wait: bool = True) -> str:
     """How long a deferred part was waited for, for its message."""
+    if not wait:
+        return "now (asked without waiting: its caller does the work itself)"
     return "now (deferred before: asked again, not waited for)" if again else f"within {LARGE_WAIT_S:.0f} s"
 
 
@@ -2231,11 +2447,18 @@ def _watchdog(progress: float, futures, ext: dict[int, float]) -> float:
     return bound
 
 
-def compute(kind: str, collection, rows) -> list[tuple[bool, object]]:
+def compute(kind: str, collection, rows, *, wait_for_room: bool = True) -> list[tuple[bool, object]]:
     """chunks | metadata | record for every row, in order. `rows` may be
     sqlite3.Row objects (converted; only plain fields travel). The calling
     thread's stop and heartbeat (`controlled`) are honoured at part
-    boundaries: a row not computed by then is answered `Stopped`."""
+    boundaries: a row not computed by then is answered `Stopped`.
+
+    `wait_for_room=False` is an OPTIMISATION'S ask (2026-12-03, live 17:21Z: the embed
+    stage's preparation of 128 pubmed and 130 wikidata documents waited ~5
+    min for the pool's room, longer than its stream, which then sent
+    nothing): a part the lane or the memory cannot take at once is deferred
+    at once (MemoryWait), without being noted as deferred and without
+    stopping the children's keep — the caller does that work itself."""
     plain = [dict(r) if not isinstance(r, dict) else r for r in rows]
     if not plain:
         return []
@@ -2246,7 +2469,7 @@ def compute(kind: str, collection, rows) -> list[tuple[bool, object]]:
         # answered as it was then: not asked of the pool again, and never
         # computed here — where one light row would be (below)
         known = [gone_alone(collection, r) for r in plain]
-        rest = iter(compute(kind, collection, [r for r, g in zip(plain, known) if not g]))
+        rest = iter(compute(kind, collection, [r for r, g in zip(plain, known) if not g], wait_for_room=wait_for_room))
         bound = float(config.PARSE_TIMEOUT_S) + ISOLATE_START_S
         return [_no_answer(bound) if g else next(rest) for g in known]
     from . import parse_journal
@@ -2264,7 +2487,7 @@ def compute(kind: str, collection, rows) -> list[tuple[bool, object]]:
             alone, _failed = _isolated(kind, collection, [[r] for r, s in zip(plain, sus) if s], 0.0,
                                        were="were in progress in the worker's own process when it last ended")
             alone_it = iter(alone)
-            rest = iter(compute(kind, collection, [r for r, s in zip(plain, sus) if not s]))
+            rest = iter(compute(kind, collection, [r for r, s in zip(plain, sus) if not s], wait_for_room=wait_for_room))
             out_s: list[tuple[bool, object]] = []
             for r, s in zip(plain, sus):
                 if not s:
@@ -2371,6 +2594,7 @@ def compute(kind: str, collection, rows) -> list[tuple[bool, object]]:
                 # a part the pool deferred before is asked, never waited for
                 # again (`deferred_before`; defect 3 of the EUR-Lex5 review)
                 again = bool(k) and deferred_before(collection, part)
+                ask = wait_for_room and not again  # waited for, where nothing is in flight (below)
                 if peak and larges >= LARGE_LANES and not _stopped():
                     # A BATCH PUTS AT MOST A LANE'S WORTH OF LARGE UNITS, and
                     # does not queue the others behind them (2026-11-25,
@@ -2393,34 +2617,38 @@ def compute(kind: str, collection, rows) -> list[tuple[bool, object]]:
                 if peak:
                     # a lane, with room for its peak: wait for it only when
                     # nothing else is in flight here to drain meanwhile
-                    if not _take_lane(peak, wait=not futures and not again,
+                    if not _take_lane(peak, wait=ask and not futures,
                                       until=time.monotonic() + LARGE_WAIT_S):
                         if futures or _stopped():
                             break
-                        _note_deferred(collection, part)
+                        if wait_for_room:
+                            _note_deferred(collection, part)
                         futures.append((part, _deferred(kind, collection, part,
                                                         f"no room for a {peak / 2 ** 30:.1f} GB parse "
-                                                        f"{_waited(again)}")))
+                                                        f"{_waited(again, wait_for_room)}")))
                         nxt += 1
                         continue
                     gives.append(_lane_releaser())
-                need = max(part_peak(k, part), peak)
+                # a part with no estimate reserves the measured default
+                # (UNDECLARED_PART_PEAK_BYTES): never admitted unchecked
+                need = max(part_peak(k, part), peak) or UNDECLARED_PART_PEAK_BYTES
                 if need:
                     # THE POOL'S MEMORY: the estimates of every part in flight
                     # within the budget, waited for as the lane is
-                    if not _reserve(need, wait=not futures and not again,
+                    if not _reserve(need, wait=ask and not futures,
                                     until=time.monotonic() + LARGE_WAIT_S):
                         for give in gives:
                             give()
                         if futures or _stopped():
                             break
-                        # deferred with nothing of its batch in flight: where the
-                        # cgroup has no room, the children's keep is what holds it
-                        short_of_room = short_of_room or not _measured_room(need)
-                        _note_deferred(collection, part)
+                        if wait_for_room:
+                            # deferred with nothing of its batch in flight: where the
+                            # cgroup has no room, the children's keep is what holds it
+                            short_of_room = short_of_room or not _measured_room(need)
+                            _note_deferred(collection, part)
                         futures.append((part, _deferred(kind, collection, part,
                                                         f"no room in the parse pool's memory for a part estimated "
-                                                        f"at {need / 2 ** 30:.1f} GB {_waited(again)}")))
+                                                        f"at {need / 2 ** 30:.1f} GB {_waited(again, wait_for_room)}")))
                         nxt += 1
                         continue
                     gives.append(_reservation_releaser(need))
@@ -2431,14 +2659,23 @@ def compute(kind: str, collection, rows) -> list[tuple[bool, object]]:
                 try:
                     # a LARGE part in a process of its own, bounded by the room
                     # granted; every other part in the shared pool
-                    f = (_LaneTask(kind, collection, part, _allowance(need)) if peak else
-                         ex.submit(_compute_heavy, kind, collection, part))
+                    # (a pool stopped for room while this batch waited is
+                    # replaced, `_submit_live`: never a failure of the batch)
+                    if peak:
+                        f = _LaneTask(kind, collection, part, _allowance(need))
+                    else:
+                        f, ex = _submit_live(ex, _compute_heavy, kind, collection, part)
                 except BaseException:
                     for give in gives:
                         give()
                     raise
-                for give in gives:
-                    f.add_done_callback(give)
+                # given back when the part is done (its future's callback), and
+                # again — one-shot, so harmlessly — when its answer is taken: a
+                # stand-in future with no callbacks still gives its room back
+                add_done = getattr(f, "add_done_callback", None)
+                if add_done is not None:
+                    for give in gives:
+                        add_done(give)
                 gives_of[id(f)] = gives
                 if peak:
                     ext[id(f)] = (time.monotonic() + config.PARSE_TIMEOUT_S
@@ -2483,7 +2720,8 @@ def compute(kind: str, collection, rows) -> list[tuple[bool, object]]:
             out.extend(got)
             _leave(id(oldest))
             ext.pop(id(oldest), None)
-            gives_of.pop(id(oldest), None)
+            for give in gives_of.pop(id(oldest), ()):
+                give()
             w = weight_of.pop(id(oldest), 1)
             mine -= w
             _occupy(name, -w)
@@ -2500,9 +2738,9 @@ def compute(kind: str, collection, rows) -> list[tuple[bool, object]]:
                 got = _answered(f)
                 if got is None:
                     f.cancel()
-                    if isinstance(f, _LaneTask):
-                        for give in gives_of.get(id(f), ()):
-                            give()
+                if got is not None or isinstance(f, _LaneTask) or not hasattr(f, "add_done_callback"):
+                    for give in gives_of.get(id(f), ()):
+                        give()
                 _leave(id(f))
                 out.extend(got if got is not None else _stopped_rows(part))
             futures.clear()
@@ -2605,10 +2843,11 @@ class Interrupted(Exception):
 
 
 def _submit(ex, kind, collection, part):
-    """A part to the pool, or None — broken, or stopped by another caller
-    meanwhile — and then it is computed in-process."""
+    """(a part's future, the executor it went to), or None — broken, or
+    stopped by another caller meanwhile for a reason other than room
+    (`_submit_live`) — and then it is computed in-process."""
     try:
-        return ex.submit(_compute_heavy, kind, collection, part)
+        return _submit_live(ex, _compute_heavy, kind, collection, part)
     except RuntimeError as e:
         _note_failure(e, ex, where=f" in {kind} of {getattr(collection, 'name', collection)}")
         return None
@@ -2669,9 +2908,10 @@ def compute_pages(kind: str, collection, pages, *, stop=None, say=None):
         nonlocal mine
         while queued and (ex is None or _running(inflight) < cap):
             page_no, i, part = queued.popleft()
-            fut = _submit(ex, kind, collection, part) if ex is not None else None
-            if fut is not None:
-                owner[fut] = ex
+            got = _submit(ex, kind, collection, part) if ex is not None else None
+            fut = got[0] if got is not None else None
+            if got is not None:
+                owner[fut] = got[1]
                 mine += 1
                 _occupy(name, 1)
             inflight.append((page_no, i, part, fut))
@@ -2808,8 +3048,8 @@ def compute_pages(kind: str, collection, pages, *, stop=None, say=None):
         _want(name, -1)
 
 
-def chunks_for_rows(collection, rows) -> list[tuple[bool, object]]:
-    return compute("chunks", collection, rows)
+def chunks_for_rows(collection, rows, *, wait_for_room: bool = True) -> list[tuple[bool, object]]:
+    return compute("chunks", collection, rows, wait_for_room=wait_for_room)
 
 
 def chunks_names_for_rows(collection, rows) -> list[tuple[bool, object]]:
@@ -2835,10 +3075,10 @@ _MAX_PREFETCH_MEMO = 512
 
 def prefetch_allowed() -> bool:
     """A pool, and no node-profile limit below its size. A prefetch is fired
-    and forgotten, outside any window, so it is not counted in flight: under
-    a limit it is not sent, and the stage that needs the preparation pays
-    for it inside its own limited window, as it did before prefetch existed
-    (app/cpu_limit.py)."""
+    and forgotten, outside any window (in flight and reserved since
+    2026-12-03, but in no stage's window): under a limit it is not sent, and
+    the stage that needs the preparation pays for it inside its own limited
+    window, as it did before prefetch existed (app/cpu_limit.py)."""
     if pool() is None:
         return False
     cores = cpu_limit.current().cores
@@ -2879,12 +3119,32 @@ def prefetch(collection, rows) -> list[str]:
             _prefetched[memo_key] = True
             while len(_prefetched) > _MAX_PREFETCH_MEMO:
                 _prefetched.popitem(last=False)
-        try:
-            ex.submit(_compute, "prepare", collection, [row])
-        except Exception:   # noqa: BLE001 — a broken pool is handled by the next compute()
+        # A PREPARATION IS ADMITTED LIKE A PART (2026-12-03, the third worker
+        # hold): it ran in the pool's children with no reservation and no
+        # entry in flight — pubmed's is a streaming parse of a ~280 MB
+        # container — so neither the admission, the memory's yield nor the
+        # hold saw it. It reserves the undeclared part's default, never waits
+        # (refused: not sent, and the stage pays for it later, as before
+        # prefetch existed), is in flight until done, and gives back its heap
+        give = reserve(UNDECLARED_PART_PEAK_BYTES)
+        if give is None:
             with _lock:
                 _prefetched.pop(memo_key, None)
             break
+        try:
+            f, ex = _submit_live(ex, _compute_heavy, "prepare", collection, [row])
+        except Exception:   # noqa: BLE001 — a broken pool is handled by the next compute()
+            give()
+            with _lock:
+                _prefetched.pop(memo_key, None)
+            break
+        key_in_flight = id(f)
+        _enter(key_in_flight, "prepare", collection, [row], peak=UNDECLARED_PART_PEAK_BYTES)
+
+        def done(_f, k=key_in_flight, g=give) -> None:
+            g()
+            _leave(k)
+        f.add_done_callback(done)
         submitted.append(key)
     return submitted
 

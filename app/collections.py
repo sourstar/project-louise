@@ -102,6 +102,14 @@ class EmbedRecipe:
     # Codex changes its function, and its references no longer reproduce
     # (rollout of 2026-10-18: gutenberg's re-check failed on the first try).
     cut: str = "characters"
+    # A DERIVED SPACE'S CUT (02 §2.7, 09 §9.3 `derivation`, kind "truncate"):
+    # every answer of this encoder is cut to its first `keep` dimensions
+    # BEFORE it is unit-normalised (`embeddings._embed_batch`) — documents,
+    # questions, the gate's and the checks' texts alike, so a 2,048-wide
+    # Matryoshka encoder is this 1,024 space's function and nothing else can
+    # write or search it at another width. None for every other space. From
+    # the Codex only, like the instructions: `_codex_encoder` fills it.
+    keep: int | None = None
     # Documents embedded concurrently by the worker (thread pool of whole
     # documents, each a single-text request). NOT part of the space identity
     # — it changes no vector, like EMBED_BATCH. >1 belongs to CPU encoders
@@ -1143,7 +1151,7 @@ def _list_annotations(out: list, left: list, held: list) -> None:
             # LOCKED (07 §7.8 `locked`) or OFFLINE (`state`): not read at a
             # question, no method re-run — held all the same
             # (`share.offer.held_ids`); an offline one still seeds
-            left.append(Refusal(c.name, p, locked_says(c.name)))
+            left.append(Refusal(c.name, p, locked_says(c.name), kept=True))
             held.append(c)
             continue
         # NOT SERVED MID-REFIT (invariant 1; the fourth read of caa9fd8f, 4):
@@ -1462,7 +1470,15 @@ def _codex_encoder(raw: Any, codex, where: str) -> EmbedRecipe | None:
     # and the cut, the space's when it declares one (no live Codex does)
     return replace(recipe, query_instruction=space.query.instruction or None,
                    document_instruction=getattr(space, "document_instruction", None) or None,
-                   cut=getattr(space, "cut", None) or "characters")
+                   cut=getattr(space, "cut", None) or "characters",
+                   keep=derived_keep(codex))
+
+
+def derived_keep(codex) -> int | None:
+    """The width a DERIVED space cuts its encoder's answers to, or None
+    (`codex.truncated_to`)."""
+    from app.hold import codex as cx
+    return cx.truncated_to(codex)
 
 
 def _stated_snapshot(stated: str, current: str | None, codex, where: str) -> str | None:
@@ -1594,6 +1610,9 @@ class Refusal:
     name: str
     path: Path
     reason: str
+    # KEPT ON PURPOSE — locked, or offline (07 §7.8: a state, not a fault):
+    # the operator's act, said like any refusal and never a fault (`faults`)
+    kept: bool = False
 
 
 _REFUSALS: tuple[Refusal, ...] = ()
@@ -1603,6 +1622,15 @@ def refusals() -> tuple[Refusal, ...]:
     """What the last `load_all()` refused to serve. Recomputed by every
     `load_all()`, so it is as fresh as the listing beside it."""
     return _REFUSALS
+
+
+def faults() -> tuple[Refusal, ...]:
+    """The refusals of the last `load_all()` that are FAULTS: every one but
+    a collection kept on purpose (locked or offline, `Refusal.kept`). What a
+    deploy's staging asserts empty (deploy/16f, step 3): a shelved or boxed
+    collection is the operator's act, not a reason to refuse a deploy
+    (Normattiva-DAR boxed, 2026-12-03, stopped 4989962c's staging)."""
+    return tuple(r for r in _REFUSALS if not r.kept)
 
 
 def load_locked() -> list:
@@ -1738,7 +1766,7 @@ def load_all(*, skip_unreadable: bool = False):
             # worker, a search, sharing, the model keeper) leaves it out by
             # the one rule; `load_locked` is the listing of what is held so
             # (docs/notes/collection-lock.md)
-            refused.append(Refusal(name, p, locked_says(name)))
+            refused.append(Refusal(name, p, locked_says(name), kept=True))
             locked.append(c)
             continue
         if c.embed is None:

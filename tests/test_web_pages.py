@@ -325,6 +325,29 @@ def test_library_page_renders_shelf_card(client):
     assert "grow profile" in r.text
 
 
+def test_a_known_total_is_shown_as_a_fetch_bar_whoever_fetches(client):
+    """Operator, 2026-12-03: "The Met collection: if the total number of the
+    entries is known, it shall be shown in a fetch bar" — "Make it part of
+    RAGE API" (app/rage/fetch_progress.py). The Met is fetched by an operator
+    pass, its file states no acquire_enabled: the card showed no bar though
+    the listing's 503,521 objects were recorded."""
+    import json
+    from app import collections as collections_mod
+    from app.acquire import engine
+    c = collections_mod.load_all()[0]
+    con = db.connect(c)
+    db.set_control(con, engine.LISTING_KEY, json.dumps({
+        "files_total": 503_521, "bytes_total": 0, "docs_total": 503_521, "layout": "one-dir-per-doc",
+        "extra_files_total": 0, "extra_bytes_total": 0, "profile": c.profile, "ts": int(time.time())}))
+    con.commit()
+    con.close()
+    web._fetch_cache.clear()
+    text = client.get("/admin/library", headers={"X-Admin-Token": "sekrit"}).text
+    assert "fetch stage: off" not in text and ">fetched (" in text
+    i = text.index(">fetched (")
+    assert "/ 503.521" in text[i:i + 600], text[i:i + 600]
+
+
 def test_network_page_honest_empty_state(client):
     r = client.get("/admin/network", headers={"X-Admin-Token": "sekrit"})
     assert r.status_code == 200
@@ -1634,6 +1657,12 @@ def test_the_system_page_shows_the_mode_and_what_each_of_the_three_sets(models_p
     html = client.get("/admin/system", headers={"X-Admin-Token": "sekrit"}).text
     assert 'id="sys-mode"' in html and "the node is in <b>custom mode</b>" in html, "a node never switched"
     assert html.index('id="sys-mode"') < html.index('id="sys-models"'), "above the models it chooses between"
+    # ON TOP, the selection in sight, the per-mode settings collapsed (operator, 2026-12-01)
+    assert html.index('id="sys-mode"') < html.index('id="gpu"'), "the first panel"
+    head = html[html.index('id="sys-mode"'):html.index('<details class="more" id="sys-mode-settings"')]
+    assert 'action="/admin/system/mode"' in head and "<details" not in head, "the mode buttons are not collapsed"
+    settings = html[html.index('<details class="more" id="sys-mode-settings">'):]
+    assert settings.index('action="/admin/system/modes"') < settings.index("</details>"), "the settings are"
     assert "every mode answers with" not in html
     embed, query, custom = _mode_row(html, "embed"), _mode_row(html, "query"), _mode_row(html, "custom")
     assert "chat-9b" in embed and "run everything" in embed, "embed mode switches to run all"

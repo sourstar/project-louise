@@ -104,6 +104,20 @@ TIMEOUT_S = 120.0
 #: The wait honours a stop every second (`_answer_of`), so a long query never
 #: delays a SIGTERM or a `node pause` (invariant 2: bounded in time)
 SPARQL_TIMEOUT_S = 900.0
+#: THE BOUND OF EACH KIND OF REQUEST (the operator, 2026-12-02: "Use a proper
+#: timeout according to the request then"): ~3x its measured p95, the
+#: measurement beside it.
+#: - a window's COUNT (the typed-literal form, `_window`): 2004 it/fr/nl/pt
+#:   0.7-0.9 s (München, 2026-12-02) -> 5 s
+COUNT_TIMEOUT_S = 5.0
+#: - a window's PAGE of 5,000 rows: 1993 nl, 5,397 rows in two pages, 8.3 s
+#:   all told; 2021 nl 2.8 s -> 30 s
+PAGE_TIMEOUT_S = 30.0
+#: - a unit's TREE: "asking: trees 3 s" a unit in the pass lines -> 10 s
+TREE_TIMEOUT_S = 10.0
+#: - an ITEM: a READ bound — no byte for this long — not a total, so a 9 GB
+#:   package streams as long as it flows; items ~1 s a unit -> 5 s
+ITEM_READ_TIMEOUT_S = 5.0
 _CHUNK = 1 << 16
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.()\-]*$")
 _LINK = re.compile(r"""<a\b[^>]*\bhref\s*=\s*["'](?P<href>[^"']+?/DOC_\d+)["'][^>]*>(?P<text>.*?)</a>""",
@@ -187,7 +201,8 @@ def _policy():
 
 
 def _get(client: httpx.Client, url: str, headers: dict, what: str, *,
-         charge: Callable[[int], None], ok=(200,), follow: bool = True) -> httpx.Response:
+         charge: Callable[[int], None], ok=(200,), follow: bool = True,
+         bound_s: float | None = None) -> httpx.Response:
     """One GET, its body read in chunks charged to the budget, retried on
     the origin's episode (backoff.py: a 5xx, 408, 429, a timeout, a drop,
     Retry-After honoured) — then raised in words the engine's `transient`
@@ -197,7 +212,8 @@ def _get(client: httpx.Client, url: str, headers: dict, what: str, *,
     def once(hdrs: dict):
         """(status, retry-after, None) for an episode's status, else
         (None, None, the response); a non-ok status raises."""
-        with client.stream("GET", url, headers=hdrs, follow_redirects=follow) as r:
+        kw = {"timeout": httpx.Timeout(bound_s, connect=min(TIMEOUT_S, bound_s))} if bound_s is not None else {}
+        with client.stream("GET", url, headers=hdrs, follow_redirects=follow, **kw) as r:
             if backoff.retryable_status(r.status_code):
                 return r.status_code, r.headers.get("retry-after"), None
             body = bytearray()
@@ -246,7 +262,8 @@ def _get(client: httpx.Client, url: str, headers: dict, what: str, *,
 # ---- the inventory --------------------------------------------------------------------------
 
 _PREFIXES = ("PREFIX cdm: <http://publications.europa.eu/ontology/cdm#>\n"
-             "PREFIX cmr: <http://publications.europa.eu/ontology/cdm/cmr#>\n")
+             "PREFIX cmr: <http://publications.europa.eu/ontology/cdm/cmr#>\n"
+             "PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>\n")
 _LANGUAGE_URI = "http://publications.europa.eu/resource/authority/language/"
 
 
@@ -255,11 +272,26 @@ def _window(year: int, languages: tuple[str, ...]) -> str:
     act of sector 3) or `0<year>` (its consolidated versions), each with a
     manifestation in one of FORMS of an expression in one of `languages`
     (parser 3: before it fmx4 alone, which left out every act Cellar holds
-    in XHTML, HTML or PDF only)."""
+    in XHTML, HTML or PDF only).
+
+    BY CELLAR'S OWN TYPED LITERALS, NOT A STRING SCAN (2026-12-02, the
+    operator's "a proper timeout according to the request"; München's
+    probes, /root/measure/cellar-probe4..6.out): `FILTER(STRSTARTS(STR(
+    ?celex), …))` made Virtuoso scan every work's CELEX — a count took
+    124–328 s whatever its size (n=0 in 293 s), and failed at Cellar's own
+    340 s cut, so the 2004 windows never answered. The work's
+    `resource_legal_year` ("2004"^^xsd:gYear — the CELEX's year, for a
+    consolidation and a corrigendum too) and `resource_legal_id_sector`
+    ("3"/"0"^^xsd:string) answer from the index: 2004 it/fr/nl/pt counted in
+    0.7–0.9 s. The SAME rows: 1993 nl 5,397/5,397 identical; 2021 nl the
+    kept 3,060 plus the 3 consolidations Cellar added since (the 11-27
+    re-count's 3,063), nothing only in the old form."""
     from ..plugins.eurlex.source import LANGUAGES
     values = " ".join(f"<{_LANGUAGE_URI}{LANGUAGES[lang]}>" for lang in languages)
-    return (f"  ?work cdm:resource_legal_id_celex ?celex .\n"
-            f"  FILTER(STRSTARTS(STR(?celex), \"3{year:04d}\") || STRSTARTS(STR(?celex), \"0{year:04d}\"))\n"
+    return (f"  ?work cdm:resource_legal_year \"{year:04d}\"^^xsd:gYear ;\n"
+            f"        cdm:resource_legal_id_sector ?sector ;\n"
+            f"        cdm:resource_legal_id_celex ?celex .\n"
+            f"  VALUES ?sector {{ \"3\"^^xsd:string \"0\"^^xsd:string }}\n"
             f"  ?expr cdm:expression_belongs_to_work ?work ; cdm:expression_uses_language ?language .\n"
             f"  VALUES ?language {{ {values} }}\n"
             f"  ?manif cdm:manifestation_manifests_expression ?expr ; cdm:manifestation_type ?type .\n"
@@ -371,14 +403,15 @@ def _thread_client(client) -> tuple[Any, bool]:
 
 
 def sparql(client: httpx.Client, base: str, query: str, *, what: str = "the SPARQL query",
-           charge: Callable[[int], None] = budget.acquire_bytes) -> list[dict]:
+           charge: Callable[[int], None] = budget.acquire_bytes, bound_s: float | None = None) -> list[dict]:
     """The SPARQL 1.1 Protocol: the query POSTed as a form field, the JSON
     results format back (`results.bindings`), every byte charged. `what`
     names the query in an error ("the count of 1990"), so the slow window is
     said, not guessed."""
     from . import backoff
     url = base.rstrip("/") + SPARQL_PATH
-    timeout = httpx.Timeout(SPARQL_TIMEOUT_S, connect=min(TIMEOUT_S, SPARQL_TIMEOUT_S))
+    bound = float(bound_s) if bound_s is not None else SPARQL_TIMEOUT_S
+    timeout = httpx.Timeout(bound, connect=min(TIMEOUT_S, bound))
 
     def once() -> tuple[int, bytes]:
         # run in `_answer_of`'s thread, which a stop abandons: its own client
@@ -418,7 +451,7 @@ def sparql(client: httpx.Client, base: str, query: str, *, what: str = "the SPAR
             # split (`_window_files`), not Cellar asking to wait: it cools no
             # listing thread (review of 8a31ed06, B2(1))
             r_.episode(f"connection timed out on {what}: {type(e).__name__} after "
-                       f"{time.monotonic() - t0:.0f} s (bound {SPARQL_TIMEOUT_S:.0f} s)", cause=e,
+                       f"{time.monotonic() - t0:.0f} s (bound {bound:.0f} s)", cause=e,
                        cool=not _listing_thread())
             continue
         except httpx.TransportError as e:
@@ -576,7 +609,7 @@ def _window_files(client, base: str, year: int, languages: tuple[str, ...], code
     try:
         t_q = time.monotonic()
         counted = sparql(client, base, fingerprint_query(year, languages),
-                         what=f"the count of {year} ({lang_text})", charge=charge)
+                         what=f"the count of {year} ({lang_text})", charge=charge, bound_s=COUNT_TIMEOUT_S)
         _took(learned, f"the count of {year} ({lang_text})", t_q)
     except TransportError as e:
         if len(languages) > 1 and _timed_out(e):
@@ -611,7 +644,7 @@ def _window_files(client, base: str, year: int, languages: tuple[str, ...], code
         starts.append(len(listed))
         t_q = time.monotonic()
         rows = sparql(client, base, page_query(year, languages, got, force),
-                      what=f"the {year} page at offset {got} ({lang_text})", charge=charge)
+                      what=f"the {year} page at offset {got} ({lang_text})", charge=charge, bound_s=PAGE_TIMEOUT_S)
         _took(learned, f"the {year} page at offset {got} ({lang_text}): {len(rows)} rows", t_q)
         if not rows:
             break
@@ -661,7 +694,7 @@ def _window_files(client, base: str, year: int, languages: tuple[str, ...], code
         # fingerprint matching, the row never re-read); otherwise said as what
         # it is, an episode (Deferred: read as one, never "timed out")
         recount = sparql(client, base, fingerprint_query(year, languages),
-                         what=f"the re-count of {year} ({lang_text})", charge=charge)
+                         what=f"the re-count of {year} ({lang_text})", charge=charge, bound_s=COUNT_TIMEOUT_S)
         try:
             n2 = int(recount[0]["n"]["value"]) if recount else 0
         except (KeyError, ValueError, IndexError):
@@ -1029,7 +1062,8 @@ def fetch_unit_from_tree(base: str, celex: str, lang: str, dest: Path, *,
                 if it.name in files or it.name in (NOTICE, rdf.TREE_FILE):
                     raise TransportError(f"cellar: two items of {celex} ({code}) named {it.name}")
                 files[it.name] = _get(client, it.uri, _headers({"Accept-Language": code.lower()}),
-                                      f"{it.name} of {celex} ({code})", charge=count).content
+                                      f"{it.name} of {celex} ({code})", charge=count,
+                                      bound_s=ITEM_READ_TIMEOUT_S).content
             if form == "fmx4":
                 try:
                     view = formex.unpack(files)[0]          # a package read through
@@ -1045,7 +1079,8 @@ def fetch_unit_from_tree(base: str, celex: str, lang: str, dest: Path, *,
                         if it.name in files or it.name in (NOTICE, rdf.TREE_FILE):
                             raise TransportError(f"cellar: two items of {celex} ({code}) named {it.name}")
                         files[it.name] = _get(client, it.uri, _headers({"Accept-Language": code.lower()}),
-                                              f"{it.name} of {celex} ({code})", charge=count).content
+                                              f"{it.name} of {celex} ({code})", charge=count,
+                                      bound_s=ITEM_READ_TIMEOUT_S).content
                 # a text in another language under this one's expression lands as
                 # the origin files it; the parser labels it (operator, 2026-11-16, B)
         except TransportError as e:
@@ -1178,7 +1213,7 @@ def _work_of(note) -> str | None:
 
 def _tree(client: httpx.Client, url: str, celex: str, count) -> bytes:
     return _get(client, url, _headers({"Accept": RDF_ACCEPT}), f"the non-inferred tree of {celex}",
-                charge=count).content
+                charge=count, bound_s=TREE_TIMEOUT_S).content
 
 
 def _read_tree(data: bytes, celex: str) -> dict:
@@ -1319,6 +1354,7 @@ class CellarUnits:
         self._base_url: dict[str, str | None] = {}  # corpus root → Cellar's base, for a window asked again
         self._window_locks: dict[tuple, Any] = {}   # (root, year, lang) → one refresher at a time
         self._window_failed: dict[tuple, float] = {}  # (root, year, lang) → when its re-ask failed
+        self._unlisted: dict[str, set] = {}         # corpus root → {(year, lang)} whose listing FAILED this pass
         self._runs: dict[str, tuple] = {}           # corpus root → (the listing thread, {(year, lang): Event})
         self._order: dict[str, dict] = {}           # corpus root → {(year, lang): its place in the listing}
         self._held: dict[str, str] = {}             # corpus root → why the pass is held back mid-pass
@@ -1345,7 +1381,9 @@ class CellarUnits:
         rate = c["units"] / elapsed * 3600 if elapsed > 0 else 0.0
         return [f"cellar: {c['units']} units in {elapsed / 60:.0f} min ({rate:.0f}/h); trees "
                 f"{c['tree:cellar']} from Cellar, {c['tree:kept']} kept, {c['tree:dump']} from the dump"
-                + (f", {c['tree:held']} held and current" if c["tree:held"] else "") + "; "
+                + (f", {c['tree:held']} held and current" if c["tree:held"] else "")
+                + (f"; {c['window_unlisted']} units took Cellar's tree, their window not listed"
+                   if c["window_unlisted"] else "") + "; "
                 f"{c['bytes_moved'] >> 20} MiB moved, {c['bytes_from_dump'] >> 20} MiB from the dump"
                 + (f"; asking: trees {c['tree_ms'] / 1000:.0f} s, items {c['items_ms'] / 1000:.0f} s"
                    if c["tree_ms"] or c["items_ms"] else "")]
@@ -1651,6 +1689,8 @@ class TreeUnits(CellarUnits):
         if year is None or after is None:
             return None, None
         at = cover.get((year, unit["lang"]))
+        if at is None and self._listing_failed(key, year, unit["lang"]):
+            return self._cellar_tree_unlisted()
         if at is None:
             raise WindowNotListed(f"cellar: {unit['celex']} ({unit['lang']}): its {year} window is not "
                                   f"known whole since the dump was cut; nothing asked, it waits for the listing")
@@ -1673,6 +1713,8 @@ class TreeUnits(CellarUnits):
             with self._lock:
                 when = (self._dates.get(key) or {}).get((unit["celex"], unit["lang"]))
                 at = (self._cover.get(key) or {}).get((year, unit["lang"]))
+            if (at is None or time.time() - at > WINDOW_REFRESH_S) and self._listing_failed(key, year, unit["lang"]):
+                return self._cellar_tree_unlisted()
             if at is None or time.time() - at > WINDOW_REFRESH_S:
                 raise WindowNotListed(f"cellar: {unit['celex']} ({unit['lang']}): its {year} window was known "
                                       f"whole more than a day ago and could not be asked again; it waits")
@@ -1681,6 +1723,31 @@ class TreeUnits(CellarUnits):
             if when > after:
                 return None, when
         return bulk, when
+
+    def _listing_failed(self, key: str, year: int, lang: str) -> bool:
+        """Did this (year, language) window's listing FAIL this pass — the
+        pass's listing gave up on it (an episode, the cool-down), or its
+        re-ask at fetch time failed? Never true for a window still being
+        listed or not asked yet: its units wait for it (architecture,
+        2026-12-02, condition 1)."""
+        with self._lock:
+            failed = self._window_failed.get((key, year, lang))
+            # a LOCAL fault (inf: the listing not written, ENOSPC) is no failure
+            # of the window: it holds the pass back (review of 556d3a15, N1)
+            return (year, lang) in self._unlisted.get(key, ()) or (failed is not None and failed != float("inf"))
+
+    def _cellar_tree_unlisted(self):
+        """A UNIT ASKED FIRST WHOSE WINDOW COULD NOT BE LISTED THIS PASS takes
+        Cellar's tree (architecture, 2026-12-02, "A", amending its 11-26
+        decision): it is a unit the Data Dump lacks whole, so the API is
+        asked for it anyway (bulk first); with its window unlisted nothing
+        says the bulk's tree is current, and Cellar's is never staler. It
+        records `tree_from` "cellar" (`work_trees.record_source`), and the
+        pass counts it ("N units took Cellar's tree, their window not
+        listed", `reports`)."""
+        with self._lock:
+            self._counts["window_unlisted"] += 1
+        return None, None
 
     def _refresh_window(self, key: str, year: int, lang: str) -> None:
         """The (year, language) window asked again — its fingerprint, its
@@ -1858,6 +1925,7 @@ class TreeUnits(CellarUnits):
         with self._lock:
             for k in [k for k in self._window_failed if k[0] == key]:
                 del self._window_failed[k]          # a new prepare asks every window afresh
+            self._unlisted.pop(key, None)
         events = {(y, l): threading.Event() for y, ls in missing.items() for l in ls} if missing else {}
         # THE LISTING'S OWN STOP, here so `close` can end it with the pass
         # (review of b797db0e): set by the pass's stop, a local fault, or close
@@ -2056,12 +2124,18 @@ class TreeUnits(CellarUnits):
                     raise ended
                 for year, window, why in failed:
                     unlisted |= {(year, l) for l in window}
-                    say(f"cellar: the {year} window ({', '.join(window)}) is not listed ({why}): its units wait")
+                    say(f"cellar: the {year} window ({', '.join(window)}) is not listed ({why}): its units take "
+                        f"Cellar's tree")
                 if cooled_out:
                     for year, window in cooled_out:
                         unlisted |= {(year, l) for l in window}
                     say(f"cellar: the listing is cooled {gave_up_why[0] if gave_up_why else '?'} s more after Cellar's overload answers: "
-                        f"the {len(cooled_out)} window(s) left wait for the next pass")
+                        f"the {len(cooled_out)} window(s) left are not listed this pass; their units asked first take "
+                        f"Cellar's tree")
+                # THE WINDOWS THAT FAILED THIS PASS (architecture, 2026-12-02, "A"):
+                # their units asked first take Cellar's tree (`_bulk_of`)
+                with self._lock:
+                    self._unlisted[key] = set(unlisted)
                 dates, cover = cellar_listing.coverage(due, after, base_url)
                 # only the windows LISTED this pass end their units' wait (review
                 # of d863230c, Y1: a re-listing that failed reset it; Y2: every

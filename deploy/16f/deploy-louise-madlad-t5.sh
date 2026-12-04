@@ -58,11 +58,26 @@ TEST_CPU_SHARES=${TEST_CPU_SHARES:-8192}
 TEST_BOUND=${TEST_BOUND:-1800}
 say() { printf '\n=== %s %s\n' "$(date -u +%H:%M:%SZ)" "$*"; }
 [ ! -e "$HOLD" ] || { echo "$HOLD exists: Louise is held by the operator; no deploy begins (rm it to deploy)"; exit 1; }
+# >>> ONLY_EXTRA — THE RELEVANT TESTS ALONE (operator, 2026-12-01, to München: "only the relevant
+# tests are run before deployment; in case the deployment has subsequently an issue in an
+# untested area, a full testing is done"). ONLY_EXTRA=1 skips the fixed lists below and runs
+# TESTS_EXTRA alone — the list tools/relevant_tests.py writes, each test with the rule that
+# picked it. The image build, its import checks, the config reads and the pinned-tokenizer
+# check stay. Without TESTS_EXTRA it would test nothing: said and stopped
+ONLY_EXTRA=${ONLY_EXTRA:-0}
+[ "$ONLY_EXTRA" != 1 ] || [ -n "${TESTS_EXTRA:-}" ] || {
+  echo "ONLY_EXTRA=1 needs TESTS_EXTRA (python -m tools.relevant_tests --base <live> --out <file>)"; exit 1; }
+# <<< ONLY_EXTRA
 
 say "1. stage $COMMIT beside the live tree (live: $(cat $ROOT/src/.deployed-commit))"
 test -s "$TGZ" || { echo "no $TGZ"; exit 1; }
 rm -rf "$ROOT/src.new"; mkdir -p "$ROOT/src.new"
 tar -xzf "$TGZ" -C "$ROOT/src.new"
+# >>> STAGED TREE — the staged bytes, hashed before anything runs in them (a test, the
+# config load and python's caches all write under src.new): what PROVED below compares
+STAGED_TREE=$(cd "$ROOT/src.new" && { find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum
+  find . -type l -printf '%p -> %l\n' | LC_ALL=C sort; } | sha256sum | cut -d' ' -f1)
+# <<< STAGED TREE
 grep -q "^REPLACED_VERSION = -1" "$ROOT/src.new/app/embeddings.py"            # 77148be
 grep -q "def _current_holders" "$ROOT/src.new/app/embeddings.py"              # 77148be
 grep -q "^def fit_to_window" "$ROOT/src.new/app/retrieval.py"                # 6f00cfa
@@ -331,8 +346,30 @@ else:   # annotations collections are not pipeline collections
     low = {x.lower() for x in names}
     for n in ('gutenberg', 'normattiva', 'pubmed', 'wikidata', 'wikipedia'):
         assert n in low or n + '.next' in low, (n, names)
-assert not c.refusals(), c.refusals()
+# a collection KEPT on purpose (locked, or offline: shelved, boxed) is the
+# operator's act, said and not asserted (07 §7.8; Normattiva-DAR boxed, 2026-12-03)
+print('kept on purpose:', [r.name for r in c.refusals() if r.kept])
+assert not c.faults(), c.faults()
 "
+# >>> PROVED CHECK — NO TEST RUNS TWICE ON THE SAME BYTES (RULE 1; München, 2026-12-03: the
+# driver's UNTIL=3 run and the full run after it ran the same tests on the same commit, twice
+# 72 min). A run whose tests all pass writes $ROOT/.proved: the commit, the staged tree's
+# bytes (STAGED TREE, above), the staged image's id and the tests asked (this script's own
+# bytes, ONLY_EXTRA, TESTS_EXTRA's list). A later run whose four are the same runs no test
+# below; anything else (a rebuilt image, another list, an edited script) runs them all. The
+# config load above runs every time: the live config is read again. A script read from
+# stdin (`bash -s`) has no bytes to name, so it proves nothing and skips nothing
+STAGED_IMAGE=$(docker image inspect -f '{{.Id}}' louise-rag:staged)
+SCRIPT_SUM=$(sha256sum "${BASH_SOURCE[0]:-}" 2>/dev/null | cut -d' ' -f1 || true)
+TESTS_SAID=$({ echo "$SCRIPT_SUM"; echo "ONLY_EXTRA=$ONLY_EXTRA"
+  if [ -f "${TESTS_EXTRA:-}" ]; then cat "$TESTS_EXTRA"; else echo "${TESTS_EXTRA:-}"; fi; } | sha256sum | cut -d' ' -f1)
+PROOF="$COMMIT $STAGED_TREE $STAGED_IMAGE $TESTS_SAID"
+if [ -n "$SCRIPT_SUM" ] && [ "$(cat "$ROOT/.proved" 2>/dev/null || true)" = "$PROOF" ]; then
+  say "3a. PROVED before on these bytes (commit, staged tree, image, tests: $ROOT/.proved): no test runs twice"
+else
+# <<< PROVED CHECK
+# >>> FIXED TESTS (skipped under ONLY_EXTRA=1)
+if [ "$ONLY_EXTRA" != 1 ]; then
 docker run --rm --cpu-shares "$TEST_CPU_SHARES" -v "$ROOT/src.new:/srv" -w /srv -e PYTHONPATH=/srv \
   louise-rag:staged timeout -s KILL "$TEST_BOUND" python -m pytest -q -p no:cacheprovider \
     tests/hold/test_carry.py tests/ask/ tests/test_annotations_from_titles.py tests/test_gutenberg_broken_encoding.py tests/test_unindexable_stability.py tests/test_catalog_index.py tests/share/test_contribute.py tests/share/test_remint_end_to_end.py tests/share/test_accept.py tests/test_gutenberg_scan_signature.py tests/test_users.py tests/deposit/test_openai_stores.py tests/share/test_predecessors_lock.py tests/test_invariant_guards.py tests/test_image_constraints.py tests/test_model_pins.py tests/test_rewrite_drain.py tests/test_model_load.py tests/test_rerank_reasons.py tests/test_dispatch.py tests/test_louise_level.py tests/test_rerank_per_collection.py tests/share/test_possession_part_cache.py \
@@ -357,13 +394,19 @@ docker run --rm --cpu-shares "$TEST_CPU_SHARES" -v "$ROOT/src.new:/srv" -w /srv 
 docker run --rm --cpu-shares "$TEST_CPU_SHARES" -v "$ROOT/src.new:/srv" -w /srv -e PYTHONPATH=/srv \
   louise-rag:staged timeout -s KILL "$TEST_BOUND" python -m pytest -q -p no:cacheprovider \
     tests/hold/test_codex.py tests/hold/test_codex_document_instruction.py
+else
+  say "3b. ONLY_EXTRA=1: the fixed lists skipped; the relevant tests run below (TESTS_EXTRA)"
+fi
 docker run --rm --cpu-shares "$TEST_CPU_SHARES" -v "$ROOT/src.new:/srv" -w /srv -e PYTHONPATH=/srv -v "$ROOT/config:/config:ro" \
   -e CONFIG_DIR=/config louise-rag:staged python -c "
 from app import node_profile as np
 print('the live platform.toml, read by the staged code: profile now', np.active())"
+if [ "$ONLY_EXTRA" != 1 ]; then
 docker run --rm --cpu-shares "$TEST_CPU_SHARES" -v "$ROOT/src.new:/srv" -w /srv -e PYTHONPATH=/srv \
   louise-rag:staged timeout -s KILL "$TEST_BOUND" python -m pytest -q -p no:cacheprovider \
     tests/vega/ tests/test_localai_backends.py
+fi
+# <<< FIXED TESTS
 # the legal chunker's bounded encode, byte for byte the whole one, against the image's OWN pinned
 # tokenizer (2026-11-20, the second OOM hold): required here, never skipped
 docker run --rm --cpu-shares "$TEST_CPU_SHARES" -v "$ROOT/src.new:/srv" -w /srv -e PYTHONPATH=/srv -e LOUISE_REQUIRE_PINNED_TOKENIZER=1 \
@@ -401,6 +444,10 @@ if [ -n "${TESTS_EXTRA:-}" ]; then
     louise-rag:staged timeout -s KILL "$TEST_BOUND" python -m pytest -q -p no:cacheprovider $EXTRA
 fi
 # <<< TESTS_EXTRA
+# >>> PROVED MARK — every test above passed (set -e stops at the first that does not)
+[ -z "$SCRIPT_SUM" ] || echo "$PROOF" > "$ROOT/.proved"
+fi
+# <<< PROVED MARK
 find "$ROOT/src.new" -name '__pycache__' -type d -prune -exec rm -rf {} +
 rm -rf "$ROOT/src.new/tests/fixtures/pubmed-mini/.pack"
 

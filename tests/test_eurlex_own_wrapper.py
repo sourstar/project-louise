@@ -278,7 +278,7 @@ def test_cellar_lands_the_next_form_beside_the_formex(tmp_path, monkeypatch):
                  if p.name not in ("notice.xml", "tree.json", OWN) and not p.name.startswith("LEG_MTD")}}
     tree_bytes = (FORMEX[2] / rdf.TREE_FILE).read_bytes()
 
-    def get(client, url, headers, what, *, charge, ok=(200,)):
+    def get(client, url, headers, what, *, charge, ok=(200,), **kw):
         name = url.rsplit("/", 1)[-1]
         data = tree_bytes if name == FORMEX[0] or url.endswith(FORMEX[0]) else served.get(name)
         if data is None:

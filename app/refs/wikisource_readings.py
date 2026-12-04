@@ -218,7 +218,10 @@ def count_stream(dated: Iterator[tuple[int, str]], procs: int, chunk: int = 500)
         return total
     import multiprocessing
     from collections import deque
-    with ProcessPoolExecutor(max_workers=procs, mp_context=multiprocessing.get_context("spawn")) as ex:
+    from app import parallel
+    with ProcessPoolExecutor(max_workers=procs, mp_context=multiprocessing.get_context("spawn"),
+                             initializer=parallel.child_start,
+                             initargs=(parallel.name_process, parallel.COUNT_COMM)) as ex:
         window: deque = deque()
         for ch in chunks:
             window.append(ex.submit(count_texts, ch))

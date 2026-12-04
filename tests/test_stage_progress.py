@@ -10,7 +10,6 @@ import threading
 
 import pytest
 
-from tests.conftest import *  # noqa: F401,F403 — the suite's fixtures
 from tests.test_worker_memory_deferral import DEFER, _patch, _setup
 
 from app import stage_progress as sp, worker

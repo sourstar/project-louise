@@ -125,7 +125,14 @@ def test_in_query_mode_the_keeper_turns_it_off_and_on_again_when_the_mode_is_lef
     la.settings["memory_reclaimer_enabled"] = True
     resident._threshold(SERVER)
     assert resident._reclaimer_follows([SERVER]) == [SERVER] and la.settings["memory_reclaimer_enabled"] is False
+    # EMBED MODE pages too (operator, 2026-12-02: "C but unload upon need if the
+    # model has not been used in the last 30 minutes, page it otherwise"): off still
     node_mode.switch("embed", by="test")
+    resident._threshold(SERVER)
+    gets = la.gets
+    assert resident._reclaimer_follows([SERVER]) == [] and la.gets == gets
+    assert la.settings["memory_reclaimer_enabled"] is False, "embed mode pages: the reclaimer stays off"
+    node_mode.switch("custom", by="test")
     resident._threshold(SERVER)
     assert resident._reclaimer_follows([SERVER]) == [SERVER]
     assert la.settings["memory_reclaimer_enabled"] is True, "the rule unloads for room again: the reclaimer is its net"

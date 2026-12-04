@@ -388,16 +388,21 @@ def test_a_stop_request_ends_the_scan_with_progress_committed(corpus, tmp_path, 
     db.connect(c).close()
     gone = threading.Event()
     monkeypatch.setattr(worker, "_acquire", lambda *a, **k: None)
-    # make every ref slow enough that `gone` lands mid-scan
+    # the stop lands MID-SCAN every time: the source gives two refs, then waits
+    # for the stop before the third. It was a 0.12 s sleep, and under the
+    # staged full suite's load (c08910d6) the stop came before any ref did
     real_discover = EmbeddedSource.discover
+    reached = threading.Event()
 
-    def slow_discover(self, state):
-        for ref in real_discover(self, state):
-            time.sleep(0.05)
+    def gated_discover(self, state):
+        for i, ref in enumerate(real_discover(self, state)):
+            if i == 2:
+                reached.set()
+                gone.wait(10)
             yield ref
-    monkeypatch.setattr(EmbeddedSource, "discover", slow_discover)
+    monkeypatch.setattr(EmbeddedSource, "discover", gated_discover)
     assert worker._start_scan(c, "test", False, gone)
-    time.sleep(0.12)
+    assert reached.wait(20), "the scan never asked for its third ref"
     gone.set()
     worker._scan_threads[c.name].join(10)
     con = db.connect(c)

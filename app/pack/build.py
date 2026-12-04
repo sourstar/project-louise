@@ -542,7 +542,8 @@ def part_writer_pool():
     if parallel.processes() <= 1:
         return ThreadPoolExecutor(max_workers=part_writers(), thread_name_prefix="part-writer")
     return ProcessPoolExecutor(max_workers=part_writers(), mp_context=multiprocessing.get_context("spawn"),
-                               initializer=parallel.watch_parent)
+                               initializer=parallel.child_start,
+                               initargs=(parallel.name_process, parallel.WRITE_COMM))
 
 
 #: THE LINE TRAVELS COMPRESSED (München's profile of wikidata's held build,
@@ -811,12 +812,20 @@ def compute_records(kind: str, collection, rows: list[dict]) -> list[tuple[bool,
     except Exception:   # noqa: BLE001 — each row resolves, and fails, on its own
         resolved = None
     make = held_or_parsed if kind == "held-record" else _record_of
+    # THE PLATES READ ONCE (app/pack/plate_cache.py): a parsed record's plates,
+    # just read by its fetch, kept on the fast cache for its shard's container
+    from . import plate_cache
+    keep = (plate_cache.place(collection)
+            if kind == "record" and getattr(plugin, "PLATE_CACHE", False) else None)
     out: list[tuple[bool, object]] = []
     token = _task_layers.set(resolved)
     try:
         for row in rows:
             try:
-                out.append((True, with_line(collection, make(collection, plugin, row))))
+                value = with_line(collection, make(collection, plugin, row))
+                out.append((True, value))
+                if keep is not None:
+                    plate_cache.keep_record(plugin, row, value[3], keep)
             except Exception as e:   # noqa: BLE001 — recorded per document by the build
                 out.append((False, {"type": type(e).__name__, "msg": str(e)[:500]}))
     finally:
@@ -925,8 +934,65 @@ def _refuse_too_many_figures(record: dict) -> None:
                          f"{figures_mod.MAX_PER_RECORD:,} per record; not packed")
 
 
+def _unreadable(uid: str, wanted: dict, e: Exception) -> ValueError:
+    return ValueError(
+        f"{uid}: the record names {len(wanted)} plate(s) and they "
+        f"could not be read ({type(e).__name__}: {e}). A record line "
+        f"may not name a plate its container cannot carry (09 §9.5); "
+        f"fix the plugin, do not pack.")
+
+
+def _spool_in_threads(plugin, by_record: dict, spool, readers: int, cache: Path | None = None) -> None:
+    """THE PLATES READ IN THREADS, ONE PLATE A READ (München, 2026-12-02:
+    met.next's plates read one at a time, ~20 MB/s from an HDD pool that
+    serves several streams): a plugin whose plates are separate files says
+    how many to read at once (`PLATE_READERS`); a bounded window of single
+    plates is in flight — `readers` plates in memory at most, never a whole
+    record's — and the spool takes them on this thread in the records' order.
+    A plugin reading a container (gutenberg's epub: one open a book) or
+    streaming its plates (`iter_figures`) stays on the serial path."""
+    from collections import deque
+    tasks = iter([(uid, row, {h: href}) for uid, (row, wanted) in by_record.items() for h, href in wanted.items()])
+    wanted_of = {uid: wanted for uid, (_row, wanted) in by_record.items()}
+
+    from . import plate_cache
+
+    def read(row, one) -> list:
+        (h,) = one
+        kept = plate_cache.get(cache, h)         # read once: the parse kept it (plate_cache)
+        return [(h, kept)] if kept is not None else list(plugin_io.figure_items(plugin, row, one))
+    with ThreadPoolExecutor(max_workers=readers, thread_name_prefix="plate-read") as ex:
+        ahead: deque = deque()
+
+        def submit() -> bool:
+            t = next(tasks, None)
+            if t is None:
+                return False
+            ahead.append((t[0], ex.submit(read, t[1], t[2])))
+            return True
+        while len(ahead) < readers and submit():
+            pass
+        while ahead:
+            uid, fut = ahead.popleft()
+            try:
+                got = fut.result()
+            except Exception as e:
+                for _u, f in ahead:
+                    f.cancel()
+                raise _unreadable(uid, wanted_of[uid], e) from e
+            submit()
+            for figure_hash, plate in got:
+                spool.add(figure_hash, plate)
+
+
+def _figures_done(part: dict) -> bool:
+    """A part's container, written by the figures writer, is whole (or none is due)."""
+    f = part.get("figures")
+    return f is None or f.done()
+
+
 def _write_figures(plugin, pack_dir: Path, slice_name: str, shard_n: int,
-                   plates: dict, log) -> None:
+                   plates: dict, log, cache: Path | None = None) -> None:
     """The shard's figures container (09 §9.5), read back from the origin.
 
     THE SECOND PASS the format asks for. Every plate the shard's records
@@ -961,18 +1027,29 @@ def _write_figures(plugin, pack_dir: Path, slice_name: str, shard_n: int,
     # (an unnamed file beside the container it becomes: on the pack's own
     # disk, never a tmpfs, and nothing left behind whatever ends the pass)
     spool = figures_mod.FrameSpool(figures_mod.container_dir(pack_dir, slice_name))
-    for uid, (row, wanted) in by_record.items():
-        try:
-            for figure_hash, plate in plugin_io.figure_items(plugin, row, wanted):
-                spool.add(figure_hash, plate)
-        except Exception as e:
-            spool.close()
-            raise ValueError(
-                f"{uid}: the record names {len(wanted)} plate(s) and they "
-                f"could not be read ({type(e).__name__}: {e}). A record line "
-                f"may not name a plate its container cannot carry (09 §9.5); "
-                f"fix the plugin, do not pack."
-            ) from e
+
+    from . import plate_cache
+    readers = int(getattr(plugin, "PLATE_READERS", 1) or 1)
+    try:
+        if readers > 1 and not hasattr(plugin, "iter_figures"):
+            _spool_in_threads(plugin, by_record, spool, readers, cache)
+        else:
+            for uid, (row, wanted) in by_record.items():
+                rest = {}
+                for h, href in wanted.items():
+                    kept = plate_cache.get(cache, h)
+                    if kept is not None:
+                        spool.add(h, kept)
+                    else:
+                        rest[h] = href
+                try:
+                    for figure_hash, plate in (plugin_io.figure_items(plugin, row, rest) if rest else ()):
+                        spool.add(figure_hash, plate)
+                except Exception as e:
+                    raise _unreadable(uid, wanted, e) from e
+    except Exception:
+        spool.close()
+        raise
     missing = sorted(h for h in plates if h not in spool)
     if missing:
         spool.close()
@@ -985,6 +1062,7 @@ def _write_figures(plugin, pack_dir: Path, slice_name: str, shard_n: int,
             f"{missing[0][:19]}… (09 §9.5)")
     path = figures_mod.path_for(pack_dir, slice_name, shard_n)
     info = spool.write(path)
+    plate_cache.drop(cache, plates)          # the container holds them now
     log(f"[pack build] {slice_name}: shard {shard_n} carries {info.figures} "
         f"plate(s), {info.bytes / 1e6:.1f} MB")
 
@@ -994,18 +1072,26 @@ def pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_s
                 closed: dict[str, dict[int, tuple[str, str]]] | None = None,
                 held: HeldRecords | None = None
                 ) -> tuple[int, int, int, int, bool]:
-    """Pass 2 (`_pack_slices`), with the part writers made once for every
-    slice and stopped after the last, whatever ends it."""
-    with part_writer_pool() as part_pool:
-        return _pack_slices(collection, con_src, con_build, pack_dir, records_per_shard=records_per_shard,
-                            until=until, log=log, stop=stop, closed=closed, held=held,
-                            part_pool=part_pool)
+    """Pass 2 (`_pack_slices`), with the part writers and the figures
+    writer made once for every slice and stopped after the last, whatever
+    ends it."""
+    with part_writer_pool() as part_pool, \
+            ThreadPoolExecutor(max_workers=1, thread_name_prefix="figures-writer") as figures_pool:
+        got = _pack_slices(collection, con_src, con_build, pack_dir, records_per_shard=records_per_shard,
+                           until=until, log=log, stop=stop, closed=closed, held=held,
+                           part_pool=part_pool, figures_pool=figures_pool)
+    if not got[4]:
+        # a whole pass: the plates the parse kept and no container took
+        # (app/pack/plate_cache.py) go; a stopped one keeps them for its resume
+        from . import plate_cache
+        plate_cache.clear(plate_cache.place(collection))
+    return got
 
 
 def _pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_shard: int,
                  until: str | None = None, log=print, stop=None,
                  closed: dict[str, dict[int, tuple[str, str]]] | None = None,
-                 held: HeldRecords | None = None, part_pool
+                 held: HeldRecords | None = None, part_pool, figures_pool=None
                  ) -> tuple[int, int, int, int, bool]:
     """Pass 2. Returns (shards written, records, chunks, skipped, interrupted).
     `until`: the snapshot cutoff (cutoff.py) — records outside it are
@@ -1032,6 +1118,8 @@ def _pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_
     content_rule = slicing.parts_rule_of(getattr(getattr(collection, "codex", None), "slicing", None))
     closed = {} if content_rule is not None else (closed or {})
     plugin = collection.plugin_instance()
+    from . import plate_cache
+    plates_kept = plate_cache.place(collection) if getattr(plugin, "PLATE_CACHE", False) else None
     origin = _origin_plugin(collection)
     # THE SHARD'S SHAPE, from the Codex and never from a record (09 §9.5):
     # `record_line` 2 writes the `figures` key on every line, `[]` included,
@@ -1119,16 +1207,21 @@ def _pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_
 
         def commit_written(*, every: bool = False) -> None:
             nonlocal written, n_records, n_chunks
-            while writing and (every or writing[0][0].done() or len(writing) > 2 * part_writers()):
+            while writing and (every or (writing[0][0].done() and _figures_done(writing[0][1]))
+                               or len(writing) > 2 * part_writers()):
                 fut, part = writing.popleft()
                 info, root, records_root, chunks_root = fut.result()
                 # 09 §9.5's figures container, `figures/<slice>/<NNNNN>.fig.zst`,
                 # BEFORE the shard is recorded: the two are re-issued together
                 # because a plate arriving rewrites a record line and so moves
                 # the shard's own root, and a shard recorded without its
-                # container would be served naming plates nothing holds.
-                if int(record_line) >= 2 and part["plates"]:
-                    _write_figures(plugin, pack_dir, slice_name, part["n"], part["plates"], log)
+                # container would be served naming plates nothing holds. Written
+                # by the figures writer since the part closed (`close_shard`),
+                # waited for here
+                if part.get("figures") is not None:
+                    part["figures"].result()
+                elif int(record_line) >= 2 and part["plates"]:
+                    _write_figures(plugin, pack_dir, slice_name, part["n"], part["plates"], log, plates_kept)
                 # 09 §9.4's shard entry. Three roots, and each answers a
                 # different question: `root` is what the transport and the
                 # `roots` check compare (it depends on the compressor, which the
@@ -1194,8 +1287,17 @@ def _pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_
             else:
                 fut = part_pool.submit(_write_part, pack_dir / rel, buf, None if None in lines else lines,
                                        record_line, chunk_blobs)
+            # THE FIGURES WRITER (München, 2026-12-02: met.next's plates were
+            # read on this thread at each part's commit, the parse pool idle
+            # meanwhile — the window refills only while this loop pulls
+            # pages): the container is written beside the next pages' parsing,
+            # and the part is recorded once both its file and its container are
+            # whole, in order, as before
+            figures = (figures_pool.submit(_write_figures, plugin, pack_dir, slice_name, next_n, shard_plates, log,
+                                           plates_kept)
+                       if figures_pool is not None and int(record_line) >= 2 and shard_plates else None)
             writing.append((fut, {"n": next_n, "rel": rel, "buf": buf, "last_ord": int(last_row["ord"]),
-                                  "layers": layer_counts, "plates": shard_plates}))
+                                  "layers": layer_counts, "plates": shard_plates, "figures": figures}))
             next_n += 1
             buf, layer_counts, chunk_blobs, shard_plates = [], {}, [], {}
             commit_written()

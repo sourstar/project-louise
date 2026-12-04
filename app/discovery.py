@@ -154,6 +154,13 @@ class _Progress:
         self._line(str(message)[:300])
         return True
 
+    def always(self, message: Any) -> None:
+        """`DiscoverState.log`: a line the source must not lose to the
+        pace — why it waits or stops. Said now, and counted as said, so the
+        heartbeat stays quiet behind it."""
+        self.last = time.monotonic()
+        self._line(str(message)[:300])
+
     def refs(self, taken: int, counts: dict) -> None:
         self.taken = taken
         if taken % 512 == 0 and self._due():
@@ -251,6 +258,7 @@ def sync_collection(con, collection, *, stop=None, adopt: bool = False) -> dict:
     batch_uids: set[str] = set()
     with _Progress(con) as progress:
         state.say = progress.source
+        state.log = progress.always
         refs = plugin.discover(state)
         for ref in refs:
             if stop is not None and stop.is_set():
@@ -305,6 +313,8 @@ def sync_collection(con, collection, *, stop=None, adopt: bool = False) -> dict:
         stats["superseded"] = counts["superseded"]
     if counts["withdrawn"]:
         stats["withdrawn"] = counts["withdrawn"]
+    if state.again and not interrupted:
+        stats["again"] = str(state.again)[:200]
     if interrupted:
         stats["interrupted"] = True
         db.log_event(con, "info", "discover",
