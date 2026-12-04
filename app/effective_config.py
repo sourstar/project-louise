@@ -77,6 +77,25 @@ def _reranker(collection) -> dict[str, Any]:
     return _v({"url": r.url, "api": r.api, "rerank_model": r.model, "window": r.window}, tier)
 
 
+def _acquisition(collection) -> dict[str, Any]:
+    """Whether the node fetches this collection's origin, and what: the value
+    the worker uses — the file's, or the Codex's default where the file states
+    none, through ONE ACQUIRER A FOLDER (02 §2.7, `collections._one_acquirer`,
+    applied by `load_all`). `hold config show` printed neither, so who fetched
+    the legal sisters' folders could not be read (München, 2026-12-04)."""
+    on = bool(getattr(collection, "acquire_enabled", False))
+    by = getattr(collection, "acquire_by", None)
+    profile = getattr(collection, "profile", None)
+    note = {}
+    if by:
+        note = {"note": f"off: {by} fetches the origin folder it reads (one acquirer a folder, 02 §2.7)"}
+    elif on and not profile:
+        note = {"note": "nothing to fetch: no profile (no slice the origin delivers whole)"}
+    return {"acquire_enabled": _v(on, FILES, stated=bool(getattr(collection, "acquire_stated", False)),
+                                  **note),
+            "profile": _v(profile, FILES)}
+
+
 def of(collection) -> dict[str, Any]:
     """One collection's effective configuration."""
     from app import collections as collections_mod
@@ -89,6 +108,7 @@ def of(collection) -> dict[str, Any]:
         v = getattr(collection, key, None)
         values[key] = _v(list(v) if isinstance(v, tuple) else v, FILES)
     values["corpus_dir"] = _v(str(collection.corpus_dir) if collection.corpus_dir else None, FILES)
+    values.update(_acquisition(collection))
     return {"name": collection.name,
             "collection_id": codex.collection_id if codex is not None else None,
             "file": str(collections_mod.config_toml_path(collection.name)),
