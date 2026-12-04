@@ -418,8 +418,8 @@ def test_a_refusal_for_room_makes_room_and_asks_once_more_never_twice(monkeypatc
 def test_any_other_answer_is_returned_as_it_came(monkeypatch):
     monkeypatch.setattr(model_evict, "room_for_refused", lambda *a, **k: pytest.fail("no room asked"))
     busy = SimpleNamespace(status_code=503, headers={}, json=lambda: {"error": {"type": "busy"}}, text="busy")
-    for answer in (_ok(), busy, SimpleNamespace(status_code=500, headers={}, json=lambda: {}, text="")):
-        assert model_evict.ask_once_more(S, "m", lambda: answer) is answer
+    for answer in (_ok(), busy, SimpleNamespace(status_code=500, headers={}, json=dict, text="")):
+        assert model_evict.ask_once_more(S, "m", lambda a=answer: a) is answer
 
 
 def test_every_model_a_question_or_a_pass_asks_goes_through_it():
@@ -456,7 +456,7 @@ def test_the_refused_response_is_closed_before_it_is_asked_once_more(monkeypatch
     refused = _no_room()
     refused.close = lambda: said.append("closed")
     monkeypatch.setattr(model_evict, "room_for_refused", lambda *a, **k: SimpleNamespace(fits=True))
-    monkeypatch.setattr(model_evict, "question_models", lambda: [])
+    monkeypatch.setattr(model_evict, "question_models", list)
     answers = iter([refused, _ok()])
 
     def call():

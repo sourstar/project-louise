@@ -160,6 +160,7 @@ def warm(server: str, model: str, *, post=None) -> None:
     wrong. An injected `post` (a test's endpoint) has no runner to ask."""
     if post is None:
         from app import httpc, model_load
+
         from .describer import warm_through_room
         post = httpc.post
         try:
