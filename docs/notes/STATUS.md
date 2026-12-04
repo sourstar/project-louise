@@ -25,7 +25,10 @@ measured (published figures disagree).
   it and finished with aria2c from a copy of the 9.4 GB already held: ~32 MiB/s, done in 1,603 s, sha256 OK. Arm 2's
   first run failed when the CDN dropped a 64 MB range after 9.4 MB, with nothing kept. `tools/qwen4_hc16.py` now asks
   in 8 MiB pieces, eight in flight, each resumed from its first missing byte, with a ledger so a rerun asks only for
-  the rest (qwen4.md).
+  the rest (qwen4.md). Its second run fetched everything (917 s), then refused: 246 hc tensors, not 160. The count had
+  been read from bartowski's recipe, not the file. It now swaps the hc tensors held at Q8_0, which are exactly the 160
+  matrices of the 40 layers. The 82 F32 norms and the MTP block's Q4_0 ones are kept. Tested on the pinned file's own
+  header.
 - **QWEN4'S TWO ARMS PREPARED** (the operator: "1 as default and prepare 2 for speed comparison"; qwen4.md, "The two
   arms"). Arm 1, the default: bartowski's Q4_K_M pinned to commit 33a60f7a with its sha256. Arm 2: the same bytes but
   its 160 hyper-connection tensors at F16, made on the node by `tools/qwen4_hc16.py` from bartowski's BF16 (about
