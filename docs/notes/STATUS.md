@@ -20,6 +20,15 @@ measured (published figures disagree).
 
 ### 2026-12-04
 
+- **AN IDLE EMBED PRODUCER SAYS WHY** (app/worker.py `_say_idle`, app/run_check.py `why_not`). After the 20:29Z
+  restart every producer slept at "no work" for 9+ minutes, the card at 6 W and Met's documents ready, and no line
+  said which refusal held them. Four of `run_check.embed_allowed`'s refusals log nothing, by design, since they
+  repeat every round: retired, a look of this collection still running, another look holding the model's lock,
+  and a cached refusal. Neither did the empty candidate set. Now each refusal on the producer's path names itself
+  on the producer's own thread. The producer writes `embedding idle: <why>` once per change, and again every
+  10 min while that reason holds, except "nothing to embed", which is said once. A test fails on any bare
+  `return False` left on that path.
+
 - **EVERY ORIGIN ON HTTP/1.1, ONE KEPT-ALIVE CONNECTION PER PARALLEL FETCH** (the operator, "A";
   app/rage/origin_client.py). The Met ran at 1.25 MB/s (0.35 objects/s) with its trial's 30 connections, because
   since 12-01 every request to a host went over ONE HTTP/2 connection. The worker's stack dumps showed ~21 threads

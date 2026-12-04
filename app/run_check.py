@@ -2512,6 +2512,9 @@ class _Look:
         self.allowed = False
         self.error: BaseException | None = None
         self.thread: threading.Thread | None = None
+        #: when it started (epoch seconds): an idle producer says how long its
+        #: look has run (`why_not`)
+        self.started = time.time()
 
     def write(self, fn: Callable, *args) -> None:
         """`fn(con, *args)`, on the right connection; a status write never
@@ -2732,16 +2735,62 @@ def join_gates(timeout: float) -> bool:
     return not any(t.is_alive() for t in threads)
 
 
+#: WHY `embed_allowed` LAST SAID NO, for its caller's thread (2026-12-04,
+#: live: after a restart every producer slept at "no work" for nine minutes,
+#: the card at 6 W, and nothing said which of this function's refusals held
+#: them — four of them log nothing, by design, since they repeat every round).
+#: The worker's producer reads it (`why_not`) and says it once per change.
+_why_local = threading.local()
+
+
+def why_not() -> str | None:
+    """The reason the calling thread's last `embed_allowed` answered False,
+    in words; None after a True, or where it gave none."""
+    return getattr(_why_local, "why", None)
+
+
+def _no(why: str) -> bool:
+    _why_local.why = why
+    return False
+
+
+def _look_running(where: str, flying: _Look | None = None) -> str:
+    look = flying if flying is not None else _in_flight.get(where)
+    if look is None:
+        return "its look has just ended: the next round reads its verdict"
+    since = time.strftime("%H:%M:%SZ", time.gmtime(look.started))
+    return (f"a look of this collection runs since {since}: "
+            f"it embeds once that look gives its verdict")
+
+
+def _holder_of(key: str) -> str:
+    """Which collection's look holds model `key`, as far as this process knows."""
+    with _guard:
+        looks = list(_in_flight.values())
+    for look in looks:
+        try:
+            mine = key in _flights(look.collection)
+        except Exception:                               # noqa: BLE001 — a reason, never a fault
+            mine = False
+        if mine:
+            since = time.strftime("%H:%M:%SZ", time.gmtime(look.started))
+            return f"the look of {getattr(look.collection, 'name', '?')} (since {since})"
+    return "a gate outside the worker's looks (a manual check, or a twin's claim)"
+
+
 def embed_allowed(con, collection, *, stop: Callable[[], bool] | None = None) -> bool:
     """THE WORKER, before the embed stage of a version-3 collection. Cached,
     logs its transitions where the backend gate logs its own, never raises."""
     from . import db
 
     where = _where(collection)
+    _why_local.why = None
     # RETIRED (paused, forgotten, renamed) and not taken again, or a node whose
     # mode embeds nothing: no look starts, no probe is sent
-    if where in _retired or _held():
-        return False
+    if where in _retired:
+        return _no("retired (paused, forgotten or renamed) and not taken again")
+    if _held():
+        return _no("the node's mode embeds nothing now")
     # ANOTHER COLLECTION'S GATE RUNS ON THIS MODEL: this one stands aside
     # until it ends, validated or not — its requests would be counted in the
     # gate's passes and defer them (München, 2026-11-11)
@@ -2752,7 +2801,7 @@ def embed_allowed(con, collection, *, stop: Callable[[], bool] | None = None) ->
             db.log_event(con, "info", "run-check",
                          f"[{collection.name}] embedding stands aside while the gate of "
                          f"{other} runs on the same model"[:500])
-        return False
+        return _no(f"the gate of {other} runs on the same model")
     _aside_said.pop(where, None)
     now = time.time()
     cached = _verdicts.get(where)
@@ -2772,14 +2821,15 @@ def embed_allowed(con, collection, *, stop: Callable[[], bool] | None = None) ->
             now_answering is None or cached[3] == now_answering) \
             and _query_kept(collection, cached[5], heard_now.get("query") if _asymmetric(collection) else None, now) \
             and not _suspect_since(collection, cached) and not _suspect_since(collection, cached, "query"):
-        return cached[0]
+        return cached[0] or _no(f"its run's verdict: {cached[1]}"[:400])
     # ONE LOOK OF A COLLECTION AT A TIME, beside its caller (`_Look`): one runs
     # now — its gate, perhaps — and this caller does not look again, no probe
     # beside the measurement and no role deferred behind its own sibling
     with _guard:
         flying = _in_flight.get(where)
     if flying is not None:
-        return _beside_a_look(collection, cached, now_answering, stamp)
+        return (_beside_a_look(collection, cached, now_answering, stamp)
+                or _no(_look_running(where, flying)))
     with _guard:
         keys = _flights(collection)
         locks = [_looking.setdefault(k, threading.Lock()) for k in keys]
@@ -2796,7 +2846,7 @@ def embed_allowed(con, collection, *, stop: Callable[[], bool] | None = None) ->
             # next asks
             for h in reversed(held):
                 h.release()
-            return False
+            return _no(f"model {key} is being looked at by {_holder_of(key)}")
         held.append(lock)
     look = _Look(where, collection)
     with _guard:
@@ -2808,7 +2858,11 @@ def embed_allowed(con, collection, *, stop: Callable[[], bool] | None = None) ->
     if raced:
         for h in reversed(held):
             h.release()
-        return _beside_a_look(collection, cached, now_answering, stamp)
+        allowed = _beside_a_look(collection, cached, now_answering, stamp)
+        if not allowed:
+            _no("retired (paused, forgotten or renamed) and not taken again"
+                if where in _retired else _look_running(where))
+        return allowed
     def stopping() -> bool:
         # the worker's stop, this collection's retirement (`retire`), or a
         # node whose mode embeds nothing now
@@ -2827,7 +2881,13 @@ def embed_allowed(con, collection, *, stop: Callable[[], bool] | None = None) ->
         for h in reversed(held):
             h.release()
         raise
-    return look.wait(con, GATE_WAIT_S, lambda: _beside_a_look(collection, cached, now_answering, stamp))
+    allowed = look.wait(con, GATE_WAIT_S, lambda: _beside_a_look(collection, cached, now_answering, stamp))
+    if not allowed:
+        verdict = _verdicts.get(where)
+        _no(_look_running(where, look) if not look.done.is_set()
+            else f"its run's verdict: {verdict[1]}"[:400] if verdict is not None
+            else "its look ended with no verdict kept")
+    return allowed
 
 
 def _given_up(look: "_Look") -> bool:

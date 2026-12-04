@@ -1435,3 +1435,51 @@ def test_the_keeps_canary_line_says_how_many_were_discarded():
             "not reproduce its canary (2 since this worker started, 53 created and used): each request")
     assert rage_keep.discarded_in(line) == 2
     assert rage_keep.discarded_in("the keep of m was raised to 90 s") == 0
+
+
+def test_each_silent_refusal_names_why_for_the_callers_thread(node, endpoint):
+    """2026-12-04, live: after a restart every producer slept at "no work"
+    nine minutes, the card at 6 W, and none of `embed_allowed`'s silent
+    refusals said which held them. Each now names itself (`why_not`), for
+    the caller's thread only; a True leaves no reason behind."""
+    import threading
+    root, collection, codex = node
+    con = db.connect(collection)
+    where = run_check._where(collection)
+    # another holds the model: no look of this process holds it
+    lock = run_check._looking.setdefault(run_check._flight(collection), threading.Lock())
+    assert lock.acquire(blocking=False)
+    try:
+        assert run_check.embed_allowed(con, collection) is False
+        assert run_check.why_not().startswith(f"model {run_check._flight(collection)} is being looked at by a gate outside")
+        seen: list = []
+        t = threading.Thread(target=lambda: seen.append(run_check.why_not()))
+        t.start()
+        t.join()
+        assert seen == [None], "a reason belongs to the thread that was refused"
+        # ...and a look of this collection running names its start
+        look = run_check._Look(where, collection)
+        run_check._in_flight[where] = look
+        try:
+            assert run_check.embed_allowed(con, collection) is False
+            assert run_check.why_not().startswith("a look of this collection runs since ")
+        finally:
+            run_check._in_flight.pop(where, None)
+    finally:
+        lock.release()
+    # retired
+    run_check._retired.add(where)
+    try:
+        assert run_check.embed_allowed(con, collection) is False
+        assert run_check.why_not() == "retired (paused, forgotten or renamed) and not taken again"
+    finally:
+        run_check._retired.discard(where)
+    # validated: no reason left behind
+    assert run_check.embed_allowed(con, collection) is True
+    assert run_check.why_not() is None
+    # a cached refusal names its verdict
+    endpoint.run = None
+    run_check.reset_cache()
+    assert run_check.embed_allowed(con, collection) is False
+    reason = run_check.why_not()
+    assert reason and (reason.startswith("its run's verdict: ") or "look" in reason), reason
