@@ -228,9 +228,8 @@ class HttpsTransport:
         validator it gave with the copy held. Answers (bytes landed, or None on
         a 304 with `dest` untouched; the ETag the origin states, or None). An
         origin that ignores the header answers 200, and the file lands as
-        `fetch_one` lands it. The Met's 341 MB CSV, asked every pass
-        (2026-12-04: 9.5 silent minutes of each pass's planning), moves 0
-        bytes while the Met has not changed it."""
+        `fetch_one` lands it. The Met's 341 MB CSV, asked whole every pass
+        until 2026-12-04, moves 0 bytes while the Met has not changed it."""
         return self._get(endpoint, remote, dest, 0, etag)
 
     def _get(self, endpoint: Endpoint, remote: RemoteFile, dest: Path, resume_from: int,

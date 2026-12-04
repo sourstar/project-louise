@@ -29,7 +29,8 @@ object again. `MetUnits.prepare` runs before each pass:
 - it lands the CURRENT CSV (the bulk, so first) — asked with the ETag of the
   copy held (RFC 9110 §13.1.2, If-None-Match), so a CSV the Met has not
   changed moves 0 bytes and no row is compared (2026-12-04: 341 MB asked
-  whole every pass, 9.5 minutes of its planning);
+  whole every pass; the pass's planning took 9.5 minutes, the other planning
+  steps ~10 s at the Met's size here);
 - it compares each object's row with the row in the CSV held before;
 - it answers the held objects whose row changed, for the engine to re-fetch
   in this pass, and keeps them OWED (`CSV_OWED`) until each one's JSON lands
@@ -354,10 +355,9 @@ class MetUnits:
         self._csv_landed = None
         listed = {f.rel_path for f in files}
         owed = still_owed(corpus)
-        # THE CONDITIONAL GET (RFC 9110 §13.1.2; 2026-12-04, München: each
-        # pass's planning sat 9.5 minutes, the 341 MB CSV asked whole every
-        # pass): a 304 says the held CSV is the Met's current one, so no row
-        # moved and nothing is read twice
+        # THE CONDITIONAL GET (RFC 9110 §13.1.2; 2026-12-04: the 341 MB CSV
+        # asked whole every pass, whose planning took 9.5 minutes): a 304 says
+        # the held CSV is the Met's current one, so no row moved
         moved, etag = self._t().fetch_if_changed(
             Endpoint(transport=Transport.HTTPS, url=CSV_URL), RemoteFile(rel_path=CSV_PATH, remote=CSV_REMOTE),
             nxt, held_validator(held))
