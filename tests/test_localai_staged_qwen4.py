@@ -14,11 +14,12 @@ ROOT = Path(__file__).resolve().parents[1]
 STAGED = ROOT / "deploy" / "localai" / "patches" / "staged"
 OUTER = STAGED / "0044-llama-cpp-model-qwen4.patch"
 KERNEL = STAGED / "0045-llama-cpp-sycl-top-k-mask.patch"
+FA576 = STAGED / "0046-llama-cpp-sycl-fa-576-gqa-not-multiple-of-4.patch"
 SERIES = STAGED / "engine-qwen4.series"
 BASE = STAGED / "engine-vision.series"
 BUILD = ROOT / "deploy" / "localai" / "llama-cpp" / "build.sh"
 NOTE = " ".join((ROOT / "docs" / "notes" / "qwen4.md").read_text(encoding="utf-8").split())
-NAME = "790799dea196"
+NAME = "405662ffa9d3"
 INNER = "backend/cpp/llama-cpp/patches/0032-model-qwen4.patch"
 TEXT = OUTER.read_text(encoding="utf-8")
 
@@ -50,9 +51,9 @@ def test_the_inner_patch_is_upstream_s_two_commits_with_their_authors():
     assert "models/templates/Qwen4-35B-A3B.jinja" in touched
 
 
-def test_the_candidate_is_engine_vision_plus_0044_and_0045_and_its_name_is_held():
+def test_the_candidate_is_engine_vision_plus_0044_0045_and_0046_and_its_name_is_held():
     lines = lambda p: [l.strip() for l in p.read_text(encoding="utf-8").splitlines() if l.strip() and not l.startswith("#")]
-    assert lines(SERIES) == lines(BASE) + ["staged/" + OUTER.name, "staged/" + KERNEL.name]
+    assert lines(SERIES) == lines(BASE) + ["staged/" + OUTER.name, "staged/" + KERNEL.name, "staged/" + FA576.name]
     done = subprocess.run(["sh", str(BUILD), "sycl_f16", "/nonexistent"], capture_output=True, text=True, check=False,
                           env=dict(os.environ, SERIES_FILE=str(SERIES), NAME_ONLY="1"), cwd=ROOT)
     assert done.returncode == 0, done.stderr
@@ -92,3 +93,26 @@ def test_the_kernel_is_a_port_of_cuda_s_with_its_switch_and_its_case():
     assert 'ggml_sycl_get_env("GGML_SYCL_DISABLE_TOP_K_MASK", 0)' in added
     assert "sycl::group_barrier(item.get_group());" in added, "the fill is seen before a kept cell is written"
     assert "TOP_K_MASK 38/38 against the CPU" in inner
+
+
+def test_0046_reports_mla_576_at_a_gqa_ratio_the_tile_kernel_lacks_unsupported_as_cuda_does():
+    """The B70's card check 1a (2026-12-04): test-backend-ops FLASH_ATTN_EXT aborted
+    at fattn-tile.hpp:1228 on 576/512 at a GQA ratio of 2 or 3 (#33045's cases).
+    The fix is in the selection only, as CUDA's: one file, one condition."""
+    text = FA576.read_text(encoding="utf-8")
+    message = text[:text.index("\n---\n")]
+    assert text.startswith("From 0000000000000000000000000000000000000000 ")
+    assert re.search(r"^Assisted-by: ", message, re.MULTILINE)
+    assert not re.search(r"^(Signed-off-by|Co-Authored-By):", message, re.MULTILINE | re.IGNORECASE)
+    parts = re.split(r"(?m)^(?=diff --git a/)", text[text.index("\n---\n"):])
+    files = {re.match(r"diff --git a/(\S+)", p).group(1): p for p in parts if p.startswith("diff --git")}
+    assert sorted(files) == ["backend/cpp/llama-cpp/patches/0034-sycl-fa-576-gqa-not-multiple-of-4.patch"]
+    inner = "\n".join(l[1:] for l in next(iter(files.values())).splitlines()
+                      if l.startswith("+") and not l.startswith("+++ b/backend/")) + "\n"
+    assert re.findall(r"(?m)^diff --git a/(\S+)", inner) == ["ggml/src/ggml-sycl/fattn.cpp"]
+    diff = inner[inner.index("\ndiff --git "):].splitlines()
+    added = [l[1:].strip() for l in diff if l.startswith("+") and not l.startswith("+++ ")]
+    removed = [l[1:].strip() for l in diff if l.startswith("-") and not l.startswith("--- ")]
+    assert removed == ["if (!gqa_opt_applies) {"]
+    assert "if (!gqa_opt_applies || gqa_ratio % 4 != 0) {" in added
+    assert "#33045" in inner and "fattn-tile.hpp:1228" in inner

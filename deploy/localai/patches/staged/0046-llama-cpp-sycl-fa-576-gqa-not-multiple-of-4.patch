@@ -1,0 +1,71 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 4 Dec 2026 22:18:27 +0000
+Subject: [PATCH] fix(llama-cpp): SYCL flash attention for DKQ 576 with a GQA
+ ratio not divisible by 4 is unsupported, not an abort
+
+Carried as a llama.cpp patch beside the others
+(patches/0034-sycl-fa-576-gqa-not-multiple-of-4.patch), after 0033.
+
+SYCL's flash-attention selection took DKQ 576 / DV 512 (DeepSeek MLA) at
+any GQA ratio from 2, but its tile kernel has the ratio 4, 8 and 16
+variants only: a ratio of 2 or 3 reached the GGML_ABORT at the end of
+launch_fattn_tile_switch_ncols2 and ended the process. test-backend-ops
+covers those ratios since ggml-org/llama.cpp#33045, which fixed CUDA's
+selection the same way; SYCL's is unchanged in 8e23278c and in today's
+master. The selection now reports them unsupported, as CUDA does.
+
+Found on an Arc Pro B70: test-backend-ops -o FLASH_ATTN_EXT aborted
+(exit 139) after 4,224 cases, at fattn-tile.hpp:1228.
+
+Assisted-by: Claude Code
+---
+ .../0034-sycl-fa-576-gqa-not-multiple-of-4.patch  | 39 ++++++++++++++++++
+ 1 file changed, 39 insertions(+)
+ create mode 100644 backend/cpp/llama-cpp/patches/0034-sycl-fa-576-gqa-not-multiple-of-4.patch
+
+diff --git a/backend/cpp/llama-cpp/patches/0034-sycl-fa-576-gqa-not-multiple-of-4.patch b/backend/cpp/llama-cpp/patches/0034-sycl-fa-576-gqa-not-multiple-of-4.patch
+new file mode 100644
+index 0000000..2aeeb06
+--- /dev/null
++++ b/backend/cpp/llama-cpp/patches/0034-sycl-fa-576-gqa-not-multiple-of-4.patch
+@@ -0,0 +1,39 @@
++From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
++From: Claude <noreply@anthropic.com>
++Date: Fri, 4 Dec 2026 22:18:27 +0000
++Subject: [PATCH] ggml-sycl: flash attention for DKQ 576 with a GQA ratio not
++ divisible by 4 is unsupported, not an abort
++
++The tile kernel for 576/512 (DeepSeek MLA) has the ncols2 = 4, 8 and 16
++variants only, while the selection took 576 at any GQA ratio from 2: a
++ratio of 2 or 3 reached the GGML_ABORT at the end of
++launch_fattn_tile_switch_ncols2 and ended the process. test-backend-ops
++covers those ratios since #33045, which fixed CUDA's selection the same
++way ("only pick the tile kernel for 576/512 when the GQA ratio is a
++multiple of 4"); SYCL's was left as it was, in 8e23278c and in today's
++master. The selection now reports them unsupported, as CUDA does; MKL
++still takes 576 at a ratio of 20 (GLM's MLA shape), and nothing else
++changes kernel.
++
++Found on the B70: test-backend-ops -o FLASH_ATTN_EXT aborted (exit 139)
++after 4,224 cases, at fattn-tile.hpp:1228.
++---
++ ggml/src/ggml-sycl/fattn.cpp | 5 ++++-
++ 1 file changed, 4 insertions(+), 1 deletion(-)
++
++diff --git a/ggml/src/ggml-sycl/fattn.cpp b/ggml/src/ggml-sycl/fattn.cpp
++index d7b4d902..029a5a9d 100644
++--- a/ggml/src/ggml-sycl/fattn.cpp
+++++ b/ggml/src/ggml-sycl/fattn.cpp
++@@ -226,7 +226,10 @@ static best_fattn_kernel ggml_sycl_get_best_fattn_kernel(const int device, const
++             if (V->ne[0] != 512) {
++                 return BEST_FATTN_KERNEL_NONE;
++             }
++-            if (!gqa_opt_applies) {
+++            // the tile kernel for DKQ=576 only has the ncols2 = 4, 8 and 16 variants: a GQA ratio
+++            // that is not a multiple of 4 reached its GGML_ABORT. As CUDA since #33045, the
+++            // selection reports it unsupported (MKL takes 576 at a ratio of 20 only, above).
+++            if (!gqa_opt_applies || gqa_ratio % 4 != 0) {
++                 return BEST_FATTN_KERNEL_NONE;
++             }
++             break;

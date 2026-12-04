@@ -21,8 +21,8 @@ LocalAI's gallery has no entry yet (2026-12-04). Its master already pins a llama
 | | |
 |---|---|
 | patch | 0044 (inner 0032): the two commits unchanged, as their own mails with their authors |
-| series | `engine-qwen4.series` = `engine-vision.series` (54eb61d89066) + 0044 + 0045 (the SYCL kernel, below) |
-| name | `790799dea196` |
+| series | `engine-qwen4.series` = `engine-vision.series` (54eb61d89066) + 0044 + 0045 (the SYCL kernel, below) + 0046 (the card check, below) |
+| name | `405662ffa9d3`; `790799dea196` before 0046 |
 
 **Checked here.**
 
@@ -106,7 +106,7 @@ That workaround is in no patch, as for 0040.
   - Tested on the template the pinned file carries (`tests/fixtures/qwen4/chat_template.jinja`).
 - Both arms are the 35B's file but for their name and weights: 16k context, the SYCL set, thinking off, Qwen4's
   non-thinking sampling.
-- Both load only on `engine-qwen4` (`790799dea196`) or later.
+- Both load only on `engine-qwen4` (`790799dea196`, now `405662ffa9d3`) or later.
 - The hyper-connections at 16-bit are the measured quality win: −25–29 % KL divergence for ggml-org, with the gates
   and the PLE conv.
 
@@ -224,3 +224,36 @@ recorded prompts of ~4,300 tokens, card 0000:03:00.0. Each arm ran alone, the ot
 
 **On the node:** the arms run on a build of `engine-qwen4` beside the live engine, through twins that name that
 backend. The live engine and the live models are untouched; this is a test, not a swap, so there are no gates.
+
+## The card check that stopped the swap (2026-12-04, 0046)
+
+The operator ordered the swap of every model to engine-qwen4 ahead of the Qwen4 against 35B comparison. München ran
+engine-vision's card checks on the B70 first (vision-encoder-sycl.md). Check 1a,
+`test-backend-ops test -o FLASH_ATTN_EXT -b SYCL0` with the deployed env, ended the process: exit 139 after 4,224 OK
+cases, `GGML_ABORT` at `fattn-tile.hpp:1228`. Nothing was swapped, and the node kept running.
+
+**The shape:** DKQ 576 / DV 512 (DeepSeek's MLA) with a mask and a GQA ratio of 2 or 3. test-backend-ops covers it
+since llama.cpp #33045.
+- SYCL's selection takes 576 at any GQA ratio from 2.
+- Its tile kernel has only the ratio 4, 8 and 16 variants, so a ratio of 2 or 3 falls through
+  `launch_fattn_tile_switch_ncols2` to the abort.
+- #33045 fixed CUDA's selection; SYCL's is unchanged in 8e23278c and in today's master.
+- 0040 has no part in it: it moves only unmasked GQA-1 shapes.
+
+We run no MLA model. A shape that ends the process is still a defect, and a gate stops on it.
+
+**The fix, 0046 (inner 0034):** as CUDA's, in the selection: 576 with a GQA ratio not divisible by 4 is reported
+unsupported, so the graph sends it elsewhere and the process lives. MKL still takes 576 at a ratio of 20 (GLM's MLA),
+and no other shape changes kernel. The engine's name is now `405662ffa9d3`.
+
+**Checked here** (the OpenCL CPU device, deployed env, the local CPU-device workaround in no patch):
+| check | result |
+|---|---|
+| `-p hsk=576`, the 576/512 cases at GQA ratios 2 and 3 (#33045's) | all 32 "not supported", where `790799dea196` took them and aborted |
+| the next case, 576 at a ratio of 4, on the tile kernel | SIGFPE in the host's launch setup, `launch_fattn_tile_switch_ncols2<576, 512>` |
+| the same check on another tile shape, 128/128 at a ratio of 4 | the same SIGFPE |
+
+The SIGFPE is the CPU device's, not the patch's. Any tile launch fails there, so the tile kernel cannot be checked
+here at all; on the B70, 1a passed 4,224 cases, tile ones among them, before the abort. On the B70 the 576 cases at
+ratios 4 and 20 have never run: the abort came first. 1a on `405662ffa9d3` is their first run, then the rest of the
+card checks, then the swap.

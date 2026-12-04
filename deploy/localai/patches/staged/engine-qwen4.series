@@ -6,6 +6,9 @@
 #         llama.cpp builds the same mask from ops SYCL has (docs/notes/qwen4.md).
 #   0045  SYCL's fused top-k mask (the operator: "Write it"): one kernel instead of llama.cpp's ~15 generic ops per
 #         sparse-attention layer; GGML_SYCL_DISABLE_TOP_K_MASK=1 falls back, for the measurement on the card.
+#   0046  SYCL's flash-attention selection reports DKQ 576 with a GQA ratio not divisible by 4 unsupported, as CUDA's
+#         since #33045: the tile kernel has no variant for it and aborted the process (the B70's card check 1a,
+#         2026-12-04, test-backend-ops FLASH_ATTN_EXT exit 139 after 4,224 cases; docs/notes/qwen4.md).
 #   SERIES_FILE=deploy/localai/patches/staged/engine-qwen4.series \
 #     sh deploy/localai/llama-cpp/build.sh sycl_f16 <out dir>
 # ANOTHER ENGINE: engine-vision's card checks (vision-encoder-sycl.md, out-of-memory-refusal.md, paging-bounded.md),
@@ -45,3 +48,4 @@ staged/0040-llama-cpp-sycl-fa-encoder-on-mkl.patch
 staged/0042-llama-cpp-sycl-out-of-memory-is-a-refusal-upstream.patch
 staged/0044-llama-cpp-model-qwen4.patch
 staged/0045-llama-cpp-sycl-top-k-mask.patch
+staged/0046-llama-cpp-sycl-fa-576-gqa-not-multiple-of-4.patch
