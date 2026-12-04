@@ -427,7 +427,7 @@ def test_a_pick_from_the_core_is_taken_and_the_core_is_shown_once_a_call():
         pilot.Call('{"s1": "P39", "s2": "P9999"}', 1.0, 1, 1)])
 
     def ask(messages):
-        prompts.append(messages[-1]["content"])
+        prompts.append("\n\n".join(m["content"] for m in messages))
         return next(answers)
 
     class Props:
@@ -1009,7 +1009,7 @@ def test_the_link_and_the_pick_in_one_call_choose_as_two_calls_do():
     content = prompts[1][1]["content"]
     assert prompts[1][0]["content"] == pilot.MERGED
     assert content.startswith("Passage:\n") and "\n\nItems:\n" in content and "\n\nStatements:\n" in content
-    assert content.count("Core properties") == 1
+    assert content.count("Core properties") == 1, "after the passage, as every run read it until 1faf1b61"
     pick = lambda r: [(s["subject"], s["property"], s["object"]) for s in r.statements]  # noqa: E731
     assert pick(one) == pick(two) == [("e1", "P39", "e2"), ("e1", "P20", "e3")]
     assert [i["qid"] for i in one.items] == [i["qid"] for i in two.items] == ["Q1", "Q490", "Q142"]
@@ -1023,6 +1023,19 @@ def test_a_merged_call_the_server_refuses_is_halved():
     assert steps[0]["refused"] == 5 and [c.get("items") for c in steps[1:]] == [2, 1]
     assert [(s["property"], s["object"]) for s in r.statements] == [("P39", "e2"), ("P20", "e3")]
     assert "Statements" not in prompts[2][1]["content"] and "Core properties" in prompts[3][1]["content"]
+
+
+def test_the_core_tail_in_the_system_message_is_a_switch(monkeypatch):
+    """1faf1b61 moved the core properties into the system message for the
+    prompt cache, with the reads change in the same sha; München's partial
+    (2026-12-04): constraint ok 94 -> 71. Back after the passage by default;
+    the cache's variant is measured on its own (--tail-in-system)."""
+    monkeypatch.setattr(pilot, "TAIL_IN_SYSTEM", True)
+    _, prompts = _merged_case(True)
+    system, content = prompts[1][0]["content"], prompts[1][1]["content"]
+    assert system.startswith(pilot.MERGED) and system.count("Core properties") == 1
+    assert "Core properties" not in content
+    assert pilot.tail_messages("P", "C", "") == [{"role": "system", "content": "P"}, {"role": "user", "content": "C"}]
 
 
 # ---- disputed claims (the operator, 2026-12-02, "Italian only") ---------------
@@ -1129,6 +1142,72 @@ def test_a_book_cut_short_resumes_from_the_chunks_it_had_read(tmp_path):
     asked.clear()
     pilot.read_chunks(cut, range(4), process=process, saved=saved)
     assert asked == [0]
+
+
+def test_chosen_chunks_are_read_alone_with_an_earlier_run_s_context(tmp_path):
+    """The operator, 2026-12-04: "stop whole-book reruns" — a fix is tried on
+    the problem chunks first. --chunks reads those indexes alone; a chunk
+    whose previous one is not read takes it from --context-from's run, so it
+    reads as it did there."""
+    from app.embeddings import chunk_text_hash
+    assert pilot.chunk_indices(10, 3, 1, [7, 2, 12]) == ([7, 2], [12])
+    assert pilot.chunk_indices(10, 3, 1, None) == (pilot.spread(10, 3, 1), [])
+    cut = [(f"c{i}", f"Testo {i} di Milano.") for i in range(6)]
+    run = tmp_path / "ab2e"
+    (run / "it").mkdir(parents=True)
+
+    def saved(i, label, text=None):
+        return {"chunk_id": f"c{i}", "index": i, "text_hash": chunk_text_hash(text or cut[i][1]).hex(),
+                "items": [{"id": "e1", "surface": label, "start": 0, "type": "person", "qid": "Q1"}]}
+    lines = [saved(1, "Morone"), saved(3, "de Leyva", "another text"), saved(4, "Lannoy")]
+    (run / "it" / "7.chunks.jsonl").write_text("".join(json.dumps(c) + "\n" for c in lines) + '{"index": 5,',
+                                               encoding="utf-8")
+    prior = pilot.saved_chunks(run, "it", "7")
+    assert sorted(prior) == [1, 3, 4], "a partial's chunks, the cut line left out"
+    befores = {}
+
+    def process(i, cid, text, before):
+        befores[i] = before
+        r = pilot.ChunkResult(items=[{"id": "e1", "surface": f"X{i}", "start": 0, "type": "place", "qid": None}])
+        return {"chunk_id": cid, "index": i, "text_hash": chunk_text_hash(text).hex(), "items": r.items}, r
+    pilot.read_chunks(cut, [2, 4, 5], process=process, saved=tmp_path / "new" / "7.chunks.jsonl", prior=prior)
+    assert befores[2][0]["label"] == "Morone", "chunk 1 not read here: the earlier run's"
+    assert befores[4] is None, "chunk 3 of the earlier run is not this cut's: no context"
+    assert befores[5][0]["label"] == "X4", "read here just before: its own"
+
+
+def test_a_comparison_counts_the_chunks_both_runs_read_a_partial_included(tmp_path):
+    """München's partial of 1faf1b61: 12 of 20 chunks, compared by hand. A
+    stopped run's chunks file is a book for the comparison, and each side
+    is counted on the chunks both read."""
+    def chunk(i, n):
+        return {"chunk_id": f"c{i}", "index": i, "items": [{"id": "e1", "surface": "Lodovico", "qid": "Q1"}],
+                "statements": [{"subject": "e1", "relation": "r", "property": None,
+                                "constraints": {"verdict": "unchecked", "why": []}}] * n,
+                "calls": [{"step": "extract", "s": 1.0}], "search_s": 0.1}
+    before = tmp_path / "before" / "it"
+    before.mkdir(parents=True)
+    (before / "7.json").write_text(json.dumps({"uid": "gutenberg:7", "title": "Storia", "lang": "it",
+                                               "chunks": [chunk(0, 1), chunk(1, 2), chunk(2, 4)]}), encoding="utf-8")
+    after = tmp_path / "after" / "it"
+    after.mkdir(parents=True)
+    (after / "7.chunks.jsonl").write_text(json.dumps(chunk(1, 3)) + "\n" + json.dumps(chunk(9, 5)) + "\n",
+                                          encoding="utf-8")
+    text = pilot.compare(before.parent, after.parent)
+    row = next(line for line in text.splitlines() if line.startswith("| 7 |"))
+    cells = [c.strip() for c in row.strip("|").split("|")]
+    assert cells[2] == "1" and cells[5] == "2" and cells[7] == "3", "chunk 1 alone: 2 statements before, 3 after"
+
+
+def test_main_passes_the_chosen_chunks_the_context_run_and_the_tail_s_place(tmp_path, monkeypatch):
+    got = {}
+    monkeypatch.setattr(pilot, "run", lambda *a, **k: got.update(k))
+    monkeypatch.setattr(pilot, "report", lambda out: "")
+    pilot.main(["--out", str(tmp_path), "--root", str(tmp_path), "--books", "gutenberg:7", "--chunks", "41,7",
+                "--context-from", str(tmp_path / "ab2e"), "--tail-in-system"])
+    assert got["chunks"] == [41, 7] and got["context_from"] == tmp_path / "ab2e" and got["tail_in_system"]
+    pilot.main(["--out", str(tmp_path), "--root", str(tmp_path)])
+    assert got["chunks"] is None and got["context_from"] is None and not got["tail_in_system"]
 
 
 def test_an_example_names_a_new_relationship_by_its_phrase_never_none(tmp_path):

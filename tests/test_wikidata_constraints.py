@@ -234,3 +234,72 @@ def test_a_qualifier_only_property_is_no_main_statement():
     assert c.check("P585", subject="Q1", obj=None, has_object=False, value="1535").ok is True, "a main value too"
     assert c.check("P570", subject="Q1", obj=None, has_object=False, value="1535").ok is True, "no scope stated"
     assert c.type_fit("P580", subject="Q1", obj=None, has_object=False).ok is False, "the pick's filter too"
+
+
+# ---- what a property means and which way it reads (the operator, 2026-12-03, "I agree, do it") ----
+
+def _named(entity: dict, en: str, description: str | None = None) -> dict:
+    return {**entity, "labels": {"en": {"value": en}},
+            **({"descriptions": {"en": {"value": description}}} if description else {})}
+
+
+def _example(pid: str, subject: str, value: dict) -> dict:
+    return {"mainsnak": {"datavalue": {"value": {"id": subject}}}, "rank": "normal",
+            "qualifiers": {pid: [{"datavalue": {"value": value}}]}}
+
+
+def test_a_property_s_text_says_which_way_it_reads_its_classes_and_wikidata_s_example():
+    """#216 of the ab2e08de rerun: «per l'imperatore» stated as P1393 "proxy"
+    the wrong way round. The text says the VALUE is the proxy, the one who acts."""
+    proxy = _named(_prop("wikibase-item", _type(wc.SUBJECT_TYPE, [HUMAN]), _type(wc.VALUE_TYPE, [HUMAN, "Q43229"])),
+                      "proxy", "person authorized to act for another")
+    proxy["claims"][wc.EXAMPLE] = [_example("P1393", "Q1", {"id": "Q3"})]
+    held = {"P1393": proxy, HUMAN: _named(_claims(), "human"), "Q43229": _named(_claims(), "organization"),
+            "Q1": _named(_claims(P31=[HUMAN]), "Ludovico"), "Q3": _named(_claims(P31=[HUMAN]), "Galeazzo")}
+    c = wc.Checker(lambda eid: held.get(eid))
+    assert c.text_of("P1393") == {"reads": "SUBJECT → VALUE: the VALUE is person authorized to act for another",
+                                  "subject": ["human"], "value": ["human", "organization"],
+                                  "example": "Ludovico → Galeazzo"}
+    reads = c.reads
+    assert c.text_of("P1393") is c.text_of("P1393") and c.reads == reads, "read once per property"
+    assert c.text_of("P404") == {}, "a property not held tells nothing"
+    assert c.held()["entities"] <= 2, "a class or an example's end is read as the walk reads a class, not kept whole"
+
+
+@pytest.mark.parametrize("description, reads", [
+    # a sentence about the subject says both ends itself: kept as written
+    ("subject currently or formerly holds the object position or public office",
+     "SUBJECT → VALUE: subject currently or formerly holds the object position or public office"),
+    ("the subject has the object as their spouse (husband, wife, partner, etc.)",
+     "SUBJECT → VALUE: the subject has the object as their spouse (husband, wife, partner, etc.)"),
+    # a noun phrase describes the VALUE, and no word in it is replaced: P276's
+    # "object" is the thing located, not the VALUE (#342, #548 of d34c673c)
+    ("location of the object, structure or event",
+     "SUBJECT → VALUE: the VALUE is location of the object, structure or event"),
+    ("immediately prior item in a series of which the subject is a part",
+     "SUBJECT → VALUE: the VALUE is immediately prior item in a series of which the subject is a part"),
+    # the definition only: usage advice after ";" or after a sentence is not read
+    ("that class of which this subject is a particular example and member; different from P279",
+     "SUBJECT → VALUE: the VALUE is that class of which this subject is a particular example and member"),
+    ("type to which this subject corresponds/belongs. Different from P279 (subclass of)",
+     "SUBJECT → VALUE: the VALUE is type to which this subject corresponds/belongs"),
+    ("primary topic of a work", "SUBJECT → VALUE: the VALUE is primary topic of a work"),
+    (None, "SUBJECT → VALUE"),
+    ("; advice only", "SUBJECT → VALUE"),
+])
+def test_a_description_becomes_the_way_round(description, reads):
+    assert wc.reads(description) == reads
+
+
+def test_an_example_s_literal_value_reads_as_words_and_a_constraint_s_classes_are_capped():
+    born = _named(_prop("time", _type(wc.SUBJECT_TYPE, [f"Q{n}" for n in range(10, 16)])),
+                     "date of birth", "date on which the subject was born")
+    born["claims"][wc.EXAMPLE] = [
+        {"mainsnak": {"datavalue": {"value": {"id": "Q1"}}}, "rank": "deprecated",
+         "qualifiers": {"P569": [{"datavalue": {"value": {"time": "+1900-01-01T00:00:00Z"}}}]}},
+        _example("P569", "Q1", {"time": "+1452-04-15T00:00:00Z", "precision": 11})]
+    held = {"P569": born, "Q1": _named(_claims(), "Leonardo")}
+    text = wc.Checker(lambda eid: held.get(eid)).text_of("P569")
+    assert text["example"] == "Leonardo → 1452-04-15", "a deprecated example is not Wikidata's word"
+    assert text["subject"] == ["Q10", "Q11", "Q12", "Q13", "+2 more"], "a class not held by its QID; the rest counted"
+    assert "value" not in text, "no value type: nothing said"

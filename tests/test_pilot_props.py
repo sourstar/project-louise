@@ -359,3 +359,80 @@ def test_the_counts_reach_compare_and_the_report(tmp_path):
     assert "| had as lord | P1037 director / manager (single value) | P35 | ok |" in text
     assert "| was ruled by | P1037 | single value |" in text
     assert pilot_props.summary([{"chunks": [{"statements": [{}], "calls": []}]}]) == []
+
+
+# ---- 6: what a property means and which way it reads (the operator, 2026-12-03, "I agree, do it") ----
+
+TEXTS = {"P19": {"reads": "SUBJECT → VALUE: the VALUE is most specific known birth location of a person",
+                 "subject": ["person"], "value": ["place"], "example": "Douglas Adams → Cambridge"},
+         "P31": {"reads": "SUBJECT → VALUE: the VALUE is that class of which this SUBJECT is a particular example"}}
+
+
+class Texted(Constraints):
+    """The checker with its property texts (wikidata_constraints `text_of`)."""
+
+    def text_of(self, pid):
+        return TEXTS.get(pid, {})
+
+
+def test_the_pick_reads_each_property_s_text_and_the_statement_keeps_what_it_took():
+    """#51 P921, #135 P2283, #403 P155: picked by a label that sounded right;
+    #216 P1393 the wrong way round. Every candidate, its own and the core's,
+    comes with which way it reads, its ends' classes and Wikidata's example."""
+    cands = _cands("P19")
+    cands[0]["description"] = "most specific known birth location of a person"
+    shown = pilot_props.offer_shown(cands[0], Texted())
+    assert shown == {"pid": "P19", "label": "p19", **TEXTS["P19"], "takes": "wikibase-item"}, \
+        "the description said once, in `reads`"
+    assert pilot_props.offer_shown(cands[0])["description"] == "most specific known birth location of a person", \
+        "a checker without texts: as before"
+    assert pilot.READS in pilot.PICK and pilot.READS in pilot.MERGED and pilot.READS in pilot.SECOND
+
+
+def test_the_core_tail_and_the_kept_statement_carry_the_text():
+    c = Texted()
+    calls: list[list[dict]] = []
+
+    class Find:
+        def __call__(self, phrase):
+            return _cands("P19")
+
+        def core(self):
+            return _cands("P31")
+    items = [{"id": "e1", "label": "Ludovico", "type": "person"}, {"id": "e2", "label": "Milano", "type": "place"}]
+    answers = iter([pilot.Call(json.dumps({"items": items, "statements": [
+                        {"subject": "e1", "relation": "was born in", "object": "e2"}]}), 2.0, 300, 120),
+                    pilot.Call('{"e1": "Q1", "e2": "Q490"}', 1.0, 100, 10),
+                    pilot.Call('{"s1": "P19"}', 1.0, 100, 10)])
+
+    def ask(m):
+        calls.append(m)
+        return next(answers)
+    qids = {"Ludovico": "Q1", "Milano": "Q490"}
+    r = pilot.one_chunk(TEXT, ask=ask, search=lambda q, d=None: [{"qid": v} for k, v in qids.items() if k in q][:1],
+                        prop_ok=lambda p, l: (None, "unknown"), find_props=Find(), check=c.check, lang="it",
+                        constraints=c)
+    pick = calls[2][-1]["content"]
+    assert TEXTS["P19"]["reads"] in pick and "Douglas Adams → Cambridge" in pick, "its own candidate's text"
+    tail = json.loads(pick.split("Core properties, which any statement may take:\n", 1)[1])
+    assert tail == [{"pid": "P31", "label": "instance of", **TEXTS["P31"], "takes": "wikibase-item"}]
+    st = r.statements[0]
+    assert st["property_text"] == {"pid": "P19", "label": "p19", **TEXTS["P19"]}, "kept: what the pick was told"
+    items_by = {i["id"]: i for i in r.items}
+    assert pilot.reading_ends(st, items_by) == {"SUBJECT": "Ludovico", "VALUE": "Milano",
+                                                 "property": st["property_text"]}
+    assert pilot.reading_ends({"subject": "e1", "value": "x"}, items_by) == {}, "no text kept: read as before"
+
+
+def test_a_form_s_statement_carries_no_property_text():
+    """München's check of d34c673c: #405 and #553, event-form P31, read "no"
+    against their sentence once the reading was given P31's text. A form's
+    statement was not picked: the reading reads it as before, with no text."""
+    sts = [{"property_resolved": "P31", "property_label": "instance of", "form": "event"},
+           {"property_resolved": "P19", "property_label": "place of birth"}, {"property_resolved": None}]
+    pilot._property_texts(sts, Texted())
+    assert "property_text" not in sts[0] and "property_text" not in sts[2]
+    assert sts[1]["property_text"] == {"pid": "P19", "label": "place of birth", **TEXTS["P19"]}
+    items = {"e1": {"surface": "Ludovico"}, "e2": {"surface": "Milano"}}
+    assert pilot.reading_ends({**sts[0], "subject": "e1", "object": "e2"}, items) == {}
+

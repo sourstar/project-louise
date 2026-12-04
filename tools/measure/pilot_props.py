@@ -41,6 +41,17 @@ Wikidata's constraints (subject type 38, value type 33, datatype 21).
    (`picked_deeper`: the property and its rank), and the report lists those
    picks for the hand judgment.
 
+6. WHAT A PROPERTY MEANS AND WHICH WAY IT READS (the operator, 2026-12-03,
+   "I agree, do it", on München's hand judgment of the ab2e08de rerun: #51
+   P921, #135 P2283, #403 P155 picked by a label that sounded right; #216
+   P1393 "proxy" stated the wrong way round). Every candidate the pick reads
+   — its own and the core's — comes with its text from the dump held
+   (wikidata_constraints `text_of`): `reads`, "SUBJECT → VALUE: …" with the
+   property's description in it; `subject` and `value`, the classes its type
+   constraints name; `example`, Wikidata's own (P1855). Each statement
+   keeps the text of the property it took (`property_text`), and the second
+   reading is asked with it, its ends named SUBJECT and VALUE.
+
 THE STANDARD, written down: Wikibase's WikibaseQualityConstraints runs the
 type checks live against Wikidata, an outside source (see
 wikidata_constraints.py); the number words are read with the word lists
@@ -280,9 +291,25 @@ def offers(st: dict, cands: list[dict], core: list[dict], items: dict[str, dict]
     return out, excluded, filtered
 
 
-def offer_shown(c: dict) -> dict:
-    """A candidate as the pick reads it."""
-    return {"pid": c["pid"], "label": c.get("label"), "description": c.get("description"),
+def text_of(constraints, pid: str) -> dict:
+    """What the pick is told of a property besides its label (the checker's
+    `text_of`: `reads`, `subject`, `value`, `example`), {} from a checker
+    without it."""
+    got = getattr(constraints, "text_of", None)
+    try:
+        return dict(got(pid)) if got is not None else {}
+    except Exception:   # noqa: BLE001 — a record not to be read tells nothing
+        return {}
+
+
+def offer_shown(c: dict, constraints=None) -> dict:
+    """A candidate as the pick reads it: with the property's text where the
+    checker gives one (6., the operator's "I agree, do it": which way it
+    reads, its description in it, its ends' classes, Wikidata's example) —
+    `reads` holds the description then, said once."""
+    text = text_of(constraints, c["pid"]) if constraints is not None else {}
+    return {"pid": c["pid"], "label": c.get("label"),
+            **(text if text.get("reads") else {"description": c.get("description"), **text}),
             **({"takes": c["datatype"]} if c.get("datatype") else {}),
             **({"reversed": True} if c.get("reversed") else {}),
             **({"inverse_of": c["inverse_of"]} if c.get("inverse_of") else {})}
