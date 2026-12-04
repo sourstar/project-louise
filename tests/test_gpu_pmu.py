@@ -353,7 +353,7 @@ def test_the_probes_sample_says_the_gt_sleeps():
 
         def sample(self):
             return {"ccs": 0.0}
-    s = gb.BusySampler(lambda: [], lambda: [PDEV], devices=lambda: ({PDEV: Asleep()}, {}))
+    s = gb.BusySampler(list, lambda: [PDEV], devices=lambda: ({PDEV: Asleep()}, {}))
     s.sample()
     got = s.since()["cards"][PDEV][-1]
     assert got["state"] == "c6" and got["busy"] == 0.0 and got["source"] == "pmu"
