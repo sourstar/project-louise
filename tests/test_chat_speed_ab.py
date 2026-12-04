@@ -108,3 +108,43 @@ def test_the_report_names_the_time_to_first_token_and_the_overall_rate():
               "gpu": {"card": "b70", "comparable": True, "spread": 0.0}}
     md = ab.markdown(report)
     assert "TTFT median s" in md and "overall tok/s" in md and "| a | 1 | 9.1 | 0.5 |" in md and "90%" in md
+
+
+def test_each_arm_runs_alone_the_others_unloaded_before_it_and_it_after(tmp_path, monkeypatch):
+    """The node, 2026-12-04: arm 2's load was refused (no_room_on_device) with arm 1 still loaded under its pin."""
+    import contextlib
+
+    from app import model_load, model_pins, node_state
+    (tmp_path / "prompts.jsonl").write_text(json.dumps({"messages": [{"role": "user", "content": "q"}]}) + "\n",
+                                            encoding="utf-8")
+    events: list[tuple[str, str]] = []
+    loaded = {"embedder", "a"}
+    monkeypatch.setattr(node_state, "peek_worker_state", lambda: "paused")
+    monkeypatch.setattr(config, "GPU_PROBE_URL", "")
+
+    def unload(url, m):
+        events.append(("unload", m))
+        loaded.discard(m)
+        return True
+
+    @contextlib.contextmanager
+    def holding(url, m, holder):
+        events.append(("pin", m))
+        yield
+
+    def run_arm(client, url, m, prompts, seconds, max_tokens):
+        events.append(("run", m))
+        loaded.add(m)
+        return {"model": m, "load_s": 1.0, "start": 0.0, "end": 1.0, "rows": [],
+                "summary": ab.summary([{"ttft_s": 0.5, "decode_s": 1.0, "tokens": 10, "prompt_tokens": 100}], 1.5)}
+    monkeypatch.setattr(model_load, "unload", unload)
+    monkeypatch.setattr(model_load, "loaded_models", lambda server, max_age_s=None: frozenset(loaded))
+    monkeypatch.setattr(model_pins, "holding", holding)
+    monkeypatch.setattr(ab, "run_arm", run_arm)
+    assert ab.run(tmp_path, ["a", "b"], 1.0, 10, 0.05) == 0
+    assert events == [("unload", "b"), ("pin", "a"), ("run", "a"), ("unload", "a"),
+                      ("unload", "a"), ("pin", "b"), ("run", "b"), ("unload", "b")]
+    report = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
+    assert report["arms"]["a"]["loaded_beside"] == ["embedder"], "what else held the card is said"
+    assert report["arms"]["b"]["loaded_beside"] == ["embedder"]
+    assert "Loaded beside each arm: a: embedder; b: embedder." in (tmp_path / "report.md").read_text(encoding="utf-8")

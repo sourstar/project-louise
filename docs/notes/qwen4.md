@@ -162,6 +162,9 @@ replays Ask's own prompts directly.
   - That gives real production shapes: system prompt, sources, question, tool rounds.
 - **Run, node paused:** `python -m tools.measure.chat_speed_ab run --out DIR --models <arm 1>,<arm 2>,<arm 3> --seconds 300 --max-tokens 256`.
   - It refuses a node that isn't paused.
+  - Each arm runs alone. The other arms are unloaded before it and it is unloaded after; what else held the card
+    is said ("loaded beside"). The first run had arm 2's load refused (`no_room_on_device`) because arm 1 was still
+    loaded under its pin.
   - For each arm, pinned, it does one load request and one warm replay, both left out of the timing.
   - Then 5 minutes of the recorded prompts round robin, one at a time, streamed and greedy, with the same
     `max_tokens` and `ignore_eos`, so both arms decode the same tokens for the same prompts.
@@ -176,6 +179,21 @@ replays Ask's own prompts directly.
   - decode and prefill tok/s;
   - load time;
   - GPU busy share, with "comparable" when the two arms are within 5 points on the busiest card.
+
+**First results (München, 2026-12-04, node paused, engine-qwen4, 300 s per arm, 256 tokens with ignore_eos, 10
+recorded prompts of ~4,300 tokens):**
+
+| arm | requests | TTFT median s | TTFT p90 s | overall tok/s | decode tok/s | prefill tok/s | GPU busy |
+|---|---|---|---|---|---|---|---|
+| 1, Q4_K_M | 36 | 5.308 | 6.774 | 29.98 | 75.81 | 806.9 | 95.2 % |
+| 3, MTP | 15 | 10.812 | 14.715 | 12.25 | 34.37 | 400.9 | 90 % |
+| 2, hc16 | load refused: arm 1 still on the card (fixed in the tool) | | | | | | |
+
+- Overall tok/s is mostly prefill: at ~807 tok/s a ~4,300-token prompt takes 5.3 s before the first of 256 tokens.
+- MTP halves every figure, prefill included. With MTP, llama.cpp computes the MTP block's hidden state at every
+  prompt position, and the drafts cost more than they save here.
+- No acceptance rate was logged: LocalAI's log has no "draft acceptance rate" line. Without one, arm 3 stays off;
+  its Q4_0 MTP block is the first suspect if it is measured again.
 
 **On the node:** the arms run on a build of `engine-qwen4` beside the live engine, through twins that name that
 backend. The live engine and the live models are untouched; this is a test, not a swap, so there are no gates.
