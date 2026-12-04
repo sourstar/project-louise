@@ -422,6 +422,51 @@ def _documents(manifest: Path) -> int | None:
         con.close()
 
 
+def _open_elsewhere(manifest: Path) -> bool:
+    """Whether another connection holds this WAL manifest open, in any
+    process — SQLite's own answer, not ours: an open WAL connection keeps a
+    SHARED lock on the database file, and a database leaves WAL mode only
+    under an EXCLUSIVE one (sqlite.org/wal.html), so `journal_mode=DELETE`
+    asked with no busy wait is refused ("database is locked") while any other
+    is open. Asked of a stray about to be removed only: alone, the switch
+    checkpoints its -wal and removes it and the -shm, which go with it anyway.
+
+    WHY IT MATTERS (München, 2026-12-04, neuris-nemo-1024): a stray removed
+    under an open connection leaves that connection's -wal and -shm at the
+    path, and the copy put in its place is read through them — 0 documents
+    (sqlite.org/howtocorrupt.html §2.4)."""
+    try:
+        con = sqlite3.connect(manifest.resolve().as_uri() + "?mode=rw", uri=True, timeout=0,
+                              isolation_level=None)
+    except sqlite3.Error:
+        return False                                # gone, or no database: nobody reads it as one
+    try:
+        con.execute("PRAGMA busy_timeout=0")
+        return str(con.execute("PRAGMA journal_mode=DELETE").fetchone()[0]).lower() != "delete"
+    except sqlite3.OperationalError as e:
+        return "locked" in str(e) or "busy" in str(e)
+    except sqlite3.DatabaseError:
+        return False
+    finally:
+        con.close()
+
+
+def _remove_target_manifest(manifest: Path, to_name: str) -> None:
+    """The target's own manifest removed with its companions — refused,
+    nothing removed, while another connection holds it open: a manifest
+    replaced under an open connection is read through that connection's -wal
+    and -shm, and that connection writes on into a deleted file (marks lost,
+    as 2026-10-13's were). The worker keeps a held collection's manifest open,
+    paused or not; RULE 1: a tool that needs its writers asks for a stop."""
+    if manifest.is_file() and _open_elsewhere(manifest):
+        raise CodexError(
+            f"carry: {to_name}: its manifest ({_documents(manifest) or 0} document(s)) is held open by "
+            f"another process (the worker keeps a held collection's manifest open, paused or not); "
+            f"nothing was removed. Stop the node (`louise node stop`; RULE 1) and run this again")
+    for suffix in ("", *_COMPANIONS):
+        Path(f"{manifest}{suffix}").unlink(missing_ok=True)
+
+
 def _pin(manifest: Path) -> tuple[str | None, int | None]:
     con = sqlite3.connect(f"file:{manifest.as_posix()}?mode=ro", uri=True)
     try:
@@ -1056,8 +1101,7 @@ def carry(root, from_ref: str, to_ref: str, *, copy: bool = False, apply: bool =
                 + f", and re-pin to {to.space_id[:23]}…; nothing written (--yes)")
             return plan
         _checkpoint(sp["manifest"])
-        for suffix in ("", *_COMPANIONS):            # an empty target's own manifest goes
-            Path(f"{tp['manifest']}{suffix}").unlink(missing_ok=True)
+        _remove_target_manifest(tp["manifest"], to_name)   # an empty target's own manifest goes
         tp["state"].mkdir(parents=True, exist_ok=True)
         marker.write_text(json.dumps(claim, sort_keys=True), encoding="utf-8")
     elif not apply:
@@ -1128,10 +1172,10 @@ def carry(root, from_ref: str, to_ref: str, *, copy: bool = False, apply: bool =
             f"opener?); removed, the move stands")
         src_docs = None
     if src_docs and tp["manifest"].is_file() and (_documents(tp["manifest"]) or 0) < src_docs:
-        log(f"[carry] {to_name}: a manifest of {_documents(tp['manifest']) or 0} document(s) "
-            f"appeared at the target meanwhile (another writer?); replaced by {from_name}'s")
-        for suffix in ("", *_COMPANIONS):
-            Path(f"{tp['manifest']}{suffix}").unlink(missing_ok=True)
+        stray = _documents(tp["manifest"]) or 0
+        _remove_target_manifest(tp["manifest"], to_name)
+        log(f"[carry] {to_name}: a manifest of {stray} document(s) appeared at the target meanwhile "
+            f"(another writer?); replaced by {from_name}'s")
     done["manifest"] = _transfer(sp["manifest"], tp["manifest"], copy=copy)
     if not tp["manifest"].is_file():
         raise CodexError(f"carry: {tp['manifest']} is missing after the transfer")

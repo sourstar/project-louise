@@ -6712,7 +6712,11 @@ def _sync_collections(all_collections, cons, last_discover, pipeline: bool = Fal
         _leave(name, cons, current, previous_by_name, last_discover, "replaced by another collection")
     known -= replaced
 
-    for added in [c for c in current if c.name not in known]:
+    joining = [c for c in current if c.name not in known]
+    # read AFTER the files: her pause is written before her file appears
+    unborn = _unborn_paused(joining, node_state.peek(node_state.paused_collections, set(), error=None)
+                            if joining else set())
+    for added in joining:
         # A re-added collection must not inherit a set stop event, or its
         # acquire/archive threads return "stopped" instantly and silently
         # forever — `_archive_worker` logs nothing on an empty fetch, so it
@@ -6733,6 +6737,13 @@ def _sync_collections(all_collections, cons, last_discover, pipeline: bool = Fal
                 db.log_event(next(iter(cons.values())), "info", "worker",
                              f"new collection {added.name!r} not opened this round: "
                              f"{held_by.get('what') or 'another writer'} holds it")
+            continue
+        if added.name in unborn:
+            if _lock_nagged.get(added.name) != "unborn" and cons:
+                _lock_nagged[added.name] = "unborn"
+                db.log_event(next(iter(cons.values())), "info", "worker",
+                             f"new collection {added.name!r} not opened: paused, and no manifest "
+                             f"yet (opened once it is resumed)")
             continue
         try:
             spaces.validate_boot([added])
@@ -6766,6 +6777,22 @@ def _sync_collections(all_collections, cons, last_discover, pipeline: bool = Fal
     # looked at by the claim index keeper now, not at its next interval
     _poke_claim_index()
     return [c for c in current if c.name in cons]
+
+
+def _unborn_paused(collections, paused: set[str] | None) -> set[str]:
+    """The collections NOT OPENED: paused, with no manifest yet (München,
+    2026-12-04, case J's neuris-nemo-1024). `db.connect` CREATES a manifest,
+    and a paused collection is one the node is not running (07 §7.7): a
+    sister's `new` pauses her before her file appears and carries her
+    sister's manifest in while she is paused. The worker opened her anyway,
+    made an empty manifest and kept it open; the carry replaced that stray
+    under the open connection, and its copy read 0 documents through the
+    stray's -wal and -shm (sqlite.org/howtocorrupt.html §2.4: a database
+    file unlinked while in use). Opened once she is resumed, as one another
+    writer holds is once it lets go. `paused` None (the node's store did not
+    read): every collection with no manifest waits a round."""
+    return {c.name for c in collections
+            if (paused is None or c.name in paused) and not Path(c.manifest_path).exists()}
 
 
 def _identity(c) -> str:
@@ -7866,8 +7893,10 @@ def _stats_publisher() -> None:
             # uploaded bytes to the UP bucket, publish the table) and the
             # pipeline threads never touch it — per-collection connections
             # are this thread's own (SQLite is thread-affine).
+            unborn = _unborn_paused([c for c in collections if c.name not in seed_cons],
+                                    node_state.peek(node_state.paused_collections, set(), error=None))
             for c in collections:
-                if c.name not in seed_cons:
+                if c.name not in seed_cons and c.name not in unborn:
                     seed_cons[c.name] = db.connect(c)
             if node_con is None:
                 node_con = node_state.connect()
@@ -8097,6 +8126,12 @@ def run_forever():
     # Before anything reads it: the node state leaves the manifests for
     # state/node.sqlite, from the UNFILTERED list the web wrote to.
     node_con = node_state.connect()
+    # a paused collection with no manifest yet is not opened (`_unborn_paused`)
+    unborn = _unborn_paused(all_collections, node_state.paused_collections(node_con))
+    for name in sorted(unborn):
+        print(f"[info:worker] {name}: paused, and no manifest yet: not opened until it is resumed",
+              flush=True)
+    all_collections = [c for c in all_collections if c.name not in unborn]
     _move_node_control(node_con, all_collections)
     # no encoder check runs before this worker does: one a killed worker
     # left published is not shown as running (app/run_check.py `_announce`)
