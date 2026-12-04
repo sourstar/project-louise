@@ -1736,6 +1736,10 @@ def _sister_new(a, say) -> int:
                         + ("; her parts built from her sister's lines, the worker indexes them"
                            if done.get("recut") else ""))
     else:
+        # PAUSED FOR THE WHOLE CARRY, a rerun's too (München, 2026-12-04,
+        # neuris-nemo-1024): her make pauses her, but a rerun finds her as an
+        # earlier run or the operator left her; `_sister_finish` resumes her
+        _hold_off_worker(root, name, by)
         locks = []
         try:
             for n in sorted({her_sister_name, name}):
@@ -1750,9 +1754,13 @@ def _sister_new(a, say) -> int:
             run.at("carry", f"from {her_sister_name}: its parts, then its manifest and text index, none of "
                             f"its vectors")
             _whole_quota()
-            # her origin and licence ack first: a records build reads her
-            # corpus beside the lines and is gated on her ack (invariant 9)
+            # her origin and licence ack first: her parts' seeding and a records
+            # build read her through THE gate (invariant 9; `seed_shards`, the
+            # build's scan). Carried after the seeding, a yellow sister was
+            # refused there with her sister's ack of the very terms held
+            # (München, 2026-12-04: eurlex5-nemo-1024, legi_f-nemo-1024)
             origin = recreate.share_origin(root, her_sister_name, name)
+            ack = recreate.carry_ack(root, her_sister_name, name, sister)
             if recut:
                 # her records are her sister's, her chunks are not (A1i
                 # relayered): her manifest is carried with its index marks
@@ -1772,7 +1780,6 @@ def _sister_new(a, say) -> int:
                     raise recreate.CopyMismatch(f"carry: {name} holds {counts['documents']} documents and "
                                                 f"{her_sister_name} "
                                                 f"{recreate.counts(root, her_sister_name)['documents']}")
-                ack = recreate.carry_ack(root, her_sister_name, name, sister)
                 # Invariant 2: a stop finishes the part in hand and exits 130;
                 # the next run resumes the build (2026-11-08: exit 143)
                 with _graceful_stop() as stop:
@@ -1843,7 +1850,6 @@ def _sister_new(a, say) -> int:
                 if a_idx != b_idx:
                     raise recreate.CopyMismatch(f"carry: {name}'s text index is not {her_sister_name}'s "
                                                 f"({b_idx['sha256']} against {a_idx['sha256']})")
-                ack = recreate.carry_ack(root, her_sister_name, name, sister)
                 run.record("carry", {"from": {"name": her_sister_name, "collection_id": her_sister.collection_id},
                                      "parts": parts, "origin": origin, "carried": out.get("done"),
                                      "reset": out.get("reset"), "counts": counts, "index": b_idx, "ack": ack})

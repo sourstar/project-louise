@@ -181,6 +181,20 @@ class RateLimit:
     aimd_step_rps: float = 1.0
     aimd_every_s: float = 600.0
     aimd_min_rps: float = 0.25
+    #: the origin's OWN stated request rate, a ceiling no collection's
+    #: `[fetch] requests_per_second` passes (the Met: "Please limit request
+    #: rate to 80 requests per second"); None: none stated
+    origin_max_rps: float | None = None
+    #: the COLLECTION's own connection count on each endpoint, its `[fetch]
+    #: connections` (app/acquire/fetch_settings.py): in place of the node's
+    #: `[transfer] per_endpoint`, never above `max_conns` nor the endpoint's
+    #: (operator, 2026-12-04: the Met at 30). None: the node's
+    connections: int | None = None
+    #: the etiquette before a TRIAL's values (`[fetch] trial = true`): what
+    #: the first refusal reverts to, at once (operator, 2026-12-04: "After
+    #: the first refusal report and revert to the working logic"). None: no
+    #: trial
+    before_trial: "RateLimit | None" = None
 
 
 @dataclass(frozen=True)

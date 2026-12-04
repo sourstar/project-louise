@@ -1,0 +1,156 @@
+# Qwen4-35B-A3B on our engine (2026-12-04)
+
+**The model.** `Qwen/Qwen4-35B-A3B`, released 2026-12-03, Apache-2.0. A 40-layer hybrid MoE:
+- 35B parameters, 3B active;
+- 256 experts, 8 routed plus 1 shared;
+- 30 Gated DeltaNet layers and 10 Qwen Sparse Attention (QSA) layers;
+- 4-branch hyper-connections;
+- a 20B per-layer n-gram table (the "engram");
+- one MTP layer and a vision tower.
+
+llama.cpp runs it as the `qwen4exp` architecture, which both our engine bases already have. GGUFs converted for
+Qwen4 need two later upstream commits:
+- `7dca4a8d`, the PLE conv graph (#33380);
+- `74e7f446`, "model: qwen4" (#33626, merged 2026-12-03): the tokenizer, chat template and parser, converter, and
+  graph changes.
+
+LocalAI's gallery has no entry yet (2026-12-04). Its master already pins a llama.cpp (`a4e5552d`) that has both.
+
+**Staged** (the operator: "Add them to the upstream-chain candidate").
+
+| | |
+|---|---|
+| patch | 0044 (inner 0032): the two commits unchanged, as their own mails with their authors |
+| series | `engine-qwen4.series` = `engine-vision.series` (54eb61d89066) + 0044 + 0045 (the SYCL kernel, below) |
+| name | `790799dea196` |
+
+**Checked here.**
+
+| check | result |
+|---|---|
+| both commits on top of every inner patch of the upstream chain | apply cleanly |
+| applied with `patch -p1`, as LocalAI's `prepare.sh` does | the same 10 files, +462/−37, as the two commits |
+| a CPU build of that llama.cpp | compiles: `llama-server`, `llama-quantize`, `test-chat`, 4 min 05 s on 8 threads |
+| `test-chat`, with the Qwen4 template's new cases | "All tests passed!" |
+
+**The fused top-k mask on SYCL (the operator: "evaluate writing the missing kernel").**
+
+What the op does. `GGML_OP_TOP_K_MASK` builds a QSA layer's attention mask: each row filled with −inf, then
+the cells of the live picked pools and of the tail copied from the mask. CPU, CUDA (141 lines), OpenCL, Vulkan and
+Metal implement it. SYCL does not, in 8e23278c or in today's master.
+
+What happens without it. At context creation llama.cpp probes the fused op (`llama-context.cpp`,
+`llm_fused_op_top_k_mask_probe`). Where a backend lacks it, `build_qsa_sel` builds the same mask from generic ops:
+fill, repeat, get_rows, clamp, scale, F32↔I32 casts, concat, cumsum, sub, mul, add, and set_rows with I32
+indices. SYCL has every one of them (`supports_op`, 8e23278c), so nothing runs on the CPU.
+
+What it costs (estimated, not measured):
+- about 15 more kernels for each of the 10 QSA layers;
+- for decoding, about 150 more launches per token. At 10–20 µs a launch on SYCL that is 1.5–3 ms, or about
+  10–25 % of a token at 70–100 tok/s;
+- a larger compute buffer, (n_kv + n_sel) × n_ubatch × 2 bytes, about twice over. That is about 70 MB at 32k of
+  context and 0.3 GB at 128k, for 512-token ubatches. Upstream marks it "TODO: … reduce the large compute buffer".
+
+vLLM (`34ea0d5`, 2026-12-04) runs Qwen4 on CUDA and ROCm only. It raises "Qwen4Exp currently supports CUDA and
+ROCm only" on XPU and TPU. Its QSA does not mask a dense attention: it gathers the selected blocks and attends to
+them alone, in fused CuTe-DSL, FlashInfer and Triton kernels. Its attention cost therefore follows the budget
+(2048 tokens), where llama.cpp's follows the whole context. Nothing in vLLM ports to our engine. It does show the
+larger lever for long contexts: a sparse gather attention, a much bigger job than this kernel.
+
+**The kernel, written (the operator: "Write it"; staged 0045, inner 0033).**
+- `ggml-sycl/top-k-mask.cpp` ports CUDA's `top_k_mask_kernel`. One work-group per row fills it with −inf, using
+  16-byte stores where every row is aligned. A work-group barrier follows, then one work-item per pick or extra
+  cell copies its cells. F16 and F32 masks.
+- The `supports_op` case states the types the kernel takes.
+- `GGML_SYCL_DISABLE_TOP_K_MASK=1` reports the op unsupported, so llama.cpp's probe falls back to the generic ops.
+  One engine therefore measures both on the card.
+
+| check | result |
+|---|---|
+| test-backend-ops `-o TOP_K_MASK`, SYCL backend (spir64) on the OpenCL CPU device, against the CPU | **38/38 OK**: 19 cases each for F16 and F32 masks, broadcast included |
+| the same with `GGML_SYCL_DISABLE_TOP_K_MASK=1` | every case "not supported" |
+| 0032 then 0033 with `patch -p1` on the upstream chain | apply; the same bytes as the tested tree |
+
+The test machine has no GPU platform, so ggml-sycl's device manager was taught locally to take the CPU device.
+That workaround is in no patch, as for 0040.
+
+**On the B70, before it goes live**, with the candidate's other checks:
+1. The log says `fused top-k mask: supported`.
+2. Qwen4's decode and prefill are timed with and without `GGML_SYCL_DISABLE_TOP_K_MASK=1`, at 8k and 32k of
+   context.
+3. The same prompt gives the same tokens both ways, under greedy decoding.
+
+## The two arms (the operator, 2026-12-04: "1 as default and prepare 2 for speed comparison")
+
+| arm | model file | weights | on the card (estimated) |
+|---|---|---|---|
+| 1, the default | `louise-chat-qwen4-35b-a3b` | bartowski's Q4_K_M (37.3 GB with its n-gram table), pinned to Hub commit `33a60f7aedffa60a622991c2356900ca24506920` with its sha256 (`deploy/vega/stage/gallery/louise-chat-qwen4-35b-a3b.json`) | ~23 GB |
+| 2, the comparison | `louise-chat-qwen4-35b-a3b-hc16` | arm 1's file byte for byte, but its 160 hyper-connection tensors at F16 instead of Q8_0 | ~23.6 GB |
+
+- Both arms are the 35B's file but for their name and weights: 16k context, the SYCL set, thinking off, Qwen4's
+  non-thinking sampling.
+- Both load only on `engine-qwen4` (`790799dea196`) or later.
+- The hyper-connections at 16-bit are the measured quality win: −25–29 % KL divergence for ggml-org, with the gates
+  and the PLE conv.
+
+**How arm 2 is made: `tools/qwen4_hc16.py`, on the node.**
+- Inputs, pinned in `deploy/vega/stage/quant/qwen4-hc16.json`: arm 1's file, and bartowski's own BF16 conversion at
+  the same commit, four shards, 113 GB.
+- With `--bf16-url` only each shard's header and the hc tensors' bytes are fetched, with HTTP ranges into sparse
+  files: **about 1.1 GB**.
+- The ranges go in pieces of 8 MiB, eight in flight (`--workers`). A dropped connection is asked again from the
+  first missing byte, and a ledger beside each sparse file (`<shard>.pieces`) lets a rerun ask only for the rest.
+  - Why: the first run on the node (2026-12-04) failed after 584 s. Hugging Face's CDN dropped its single 64 MB
+    header range after 9.4 MB, and nothing was kept.
+  - Measured the same day: one connection ~3 MiB/s, eight ~16 MiB/s together.
+  - Checked from the cloud against the real shard 4: its header and one hc tensor in 2.2 s.
+- BF16 → F16 is exact for every value in F16's normal range. A value under it is counted as inexact; one over it
+  stops the tool.
+- Every other tensor keeps its bytes, and every metadata key is copied by gguf-py's own `copy_with_new_metadata`.
+- The manifest `…-hc16.gguf.json` gives the base's and the output's sha256, and each swapped tensor's.
+- A range cannot be checked against the shard's whole-file sha256; the manifest is what makes the result
+  reproducible.
+
+```
+python3 tools/qwen4_hc16.py --gguf-py <llama.cpp at 74e7f446 or later>/gguf-py \
+  <models>/llama-cpp/models/Qwen4-35B-A3B-GGUF/Qwen4-35B-A3B-Q4_K_M.gguf \
+  <models>/llama-cpp/models/Qwen4-35B-A3B-GGUF/Qwen4-35B-A3B-Q4_K_M-hc16.gguf \
+  --bf16-url <the four "bf16" uris of qwen4-hc16.json> --cache /data/louise-cache/qwen4-bf16-ranges
+```
+
+**The speed comparison, on the B70, engine-qwen4.** Each arm is loaded alone, the node paused.
+1. Decode and prefill, in tok/s, for the same fixed prompts at 8k and 32k of context, three runs each.
+2. Memory on the card for each arm.
+3. The same prompts' greedy answers side by side. This is not a quality verdict: the hc16 arm is the more precise by
+   construction.
+
+The comparison shows what the 16-bit hyper-connections cost in speed. The default stays arm 1 until the operator
+decides.
+
+## The quick test (the operator, 2026-12-04: "1. Paused node 2. Warm load 3. Same workload for each one, keep them busy for 5 min, monitor that the GPU load in both cases is comparable. 4. Report time to first to token and overall tok/s")
+
+Tool: `tools/measure/chat_speed_ab.py`. `chat_eval` times whole Ask answers and has no time to first token, so this
+replays Ask's own prompts directly.
+- **Record, once:** `python -m tools.measure.chat_speed_ab record --out DIR`.
+  - It runs Ask's loop at production settings on the first two questions in each of the operator's five languages,
+    and writes every model round's messages to `DIR/prompts.jsonl`.
+  - That gives real production shapes: system prompt, sources, question, tool rounds.
+- **Run, node paused:** `python -m tools.measure.chat_speed_ab run --out DIR --models <arm 1>,<arm 2> --seconds 300 --max-tokens 256`.
+  - It refuses a node that isn't paused.
+  - For each arm, pinned, it does one load request and one warm replay, both left out of the timing.
+  - Then 5 minutes of the recorded prompts round robin, one at a time, streamed and greedy, with the same
+    `max_tokens` and `ignore_eos`, so both arms decode the same tokens for the same prompts.
+  - `cache_prompt` is false, as the describer's: no prefix the prompts share is reused from the slot, so each
+    time to first token is its whole prompt's prefill.
+  - Tools are not sent on replay.
+  - It records per request: time to first token, tokens, and decode time.
+  - It also takes the probe's GPU busy share over each window.
+- **Report:** `DIR/report.md` gives per arm:
+  - time to first token, median and p90;
+  - overall tok/s (all output tokens over the window);
+  - decode and prefill tok/s;
+  - load time;
+  - GPU busy share, with "comparable" when the two arms are within 5 points on the busiest card.
+
+**On the node:** the arms run on a build of `engine-qwen4` beside the live engine, through twins that name that
+backend. The live engine and the live models are untouched; this is a test, not a swap, so there are no gates.

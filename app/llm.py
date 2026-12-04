@@ -419,7 +419,6 @@ def chat_stream(messages: list[dict], temperature: float = 0.3,
         2026-11-29 "B", extended 2026-11-30; architecture's review of #1090:
         LocalAI says `no_room_on_device` INSIDE the stream, after a 200): the
         oldest idle model unloaded, the question's own kept. Never raises."""
-        from . import model_evict
         try:
             return bool(model_evict.room_for_refused(config.CHAT_URL, config.CHAT_MODEL,
                                                      protect=model_evict.question_models()).fits)

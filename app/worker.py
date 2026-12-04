@@ -2758,6 +2758,45 @@ def _acquire_off_event(name: str) -> threading.Event:
         return _acquire_off_events.setdefault(name, threading.Event())
 
 
+#: A `[fetch]` EDIT REACHES THE FETCH IN FLIGHT (app/acquire/fetch_settings.py).
+#: Per collection: set when its file's `[fetch]` changes while its corpus fetch
+#: runs (`_apply_fetch_change`), so that fetch ends at its next unit and starts
+#: again under the new values (`_acquire_worker`'s re-arm). A pass fixes its
+#: connections, workers and rate at its start, and the hot reload did not
+#: count `fetch` as a change: the Met's trial (2026-12-04, München), applied a
+#: minute after the worker's restart, never reached the pass that had begun —
+#: 458k units, days at the old pace.
+_fetch_changed_events: dict[str, threading.Event] = {}
+FETCH_CHANGED_REASON = "its [fetch] changed"
+
+
+def _fetch_changed_event(name: str) -> threading.Event:
+    with _acquire_off_lock:
+        return _fetch_changed_events.setdefault(name, threading.Event())
+
+
+def _apply_fetch_change(con, prev, kept) -> None:
+    """The collection's file changed its `[fetch]`: the corpus fetch in flight
+    ends at its unit, what landed kept, nothing marked failed, and starts
+    again under the new values; said once. Nothing running: the next fetch
+    reads them."""
+    before, after = getattr(prev, "fetch", None), getattr(kept, "fetch", None)
+    if before == after:
+        return
+    with _acquire_lock:
+        t = _acquire_threads.get(kept.name)
+        running = t is not None and t.is_alive()
+        if running:
+            _fetch_changed_event(kept.name).set()
+    was = before.stated() if before is not None else "none"
+    now = after.stated() if after is not None else "none"
+    db.log_event(con, "info", "acquire",
+                 f"{kept.name}: its [fetch] changed ({was} -> {now}): "
+                 + ("the corpus fetch in flight ends at its next unit and starts again under the new "
+                    "values — what landed is kept, nothing is marked failed" if running
+                    else "the next corpus fetch applies it"))
+
+
 def _apply_acquire_switch(con, prev, kept) -> None:
     """The collection's file turned its acquisition off (or on): published to
     the fetch in flight. Off: its corpus fetch and its archive fetch end at
@@ -2808,6 +2847,7 @@ def _acquire_worker(collection, spec, profile: str, reason: str) -> None:
     _background_priority()
     con = db.connect(collection)
     fetched_any = False
+    restart: str | None = None
     stop: _AnyStop | None = None
     own_pause: threading.Event | None = None
     try:
@@ -2839,11 +2879,18 @@ def _acquire_worker(collection, spec, profile: str, reason: str) -> None:
         # ...AND SO IS ITS FILE TURNING ACQUISITION OFF (`_acquire_off_event`)
         # its own pause BEFORE the retirement it causes: `fired` names the first set
         own_pause = _own_pause_event(collection.name)
+        # ...AND ITS FILE'S `[fetch]` CHANGING (`_fetch_changed_event`): started
+        # again below, under the new values
         stop = _AnyStop(_stop, own_pause, _gone_event(collection.name), _paused,
-                        _frozen_event(collection.name), _acquire_off_event(collection.name))
+                        _frozen_event(collection.name), _acquire_off_event(collection.name),
+                        _fetch_changed_event(collection.name))
         result = acquire_engine.run_acquisition(
             con, collection, spec, profile, stop=stop)
         fetched_any = bool(result.get("fetched"))
+        # A PASS THAT ASKS TO BE STARTED AGAIN (a fetch trial's first refusal
+        # ended it: app/acquire/engine.py `_end_trial`), so the next one
+        # applies what the file and the trial's outcome now say
+        restart = result.get("restart")
         try:
             db.log_event(con, "info", "acquire", f"corpus fetch ({reason}): {result}")
         except sqlite3.OperationalError:
@@ -2909,6 +2956,11 @@ def _acquire_worker(collection, spec, profile: str, reason: str) -> None:
     finally:
         con.close()
         with _acquire_lock:
+            # a `[fetch]` edit during this pass (`_apply_fetch_change`): taken
+            # here, under the lock it is set under, whatever stopped the pass
+            changed_ev = _fetch_changed_event(collection.name)
+            changed = changed_ev.is_set()
+            changed_ev.clear()
             # only a fetch that actually LANDED files needs a rescan; a
             # no-op fetch requesting one is how the acquire/discover loop
             # sustained itself
@@ -2942,6 +2994,15 @@ def _acquire_worker(collection, spec, profile: str, reason: str) -> None:
                     and not _stop.is_set():
                 _paused_aborts.add(collection.name)
                 _rearm_reason[collection.name] = "the collection resumed"
+            # ...AND ONE ITS `[fetch]` CHANGED UNDER, OR A TRIAL'S END ASKED
+            # AGAIN: started again at once, under the values the file and the
+            # trial's outcome now give (the re-arm waits for this thread to go)
+            if changed and not _stop.is_set() and collection.name not in _paused_aborts:
+                _paused_aborts.add(collection.name)
+                _rearm_reason[collection.name] = FETCH_CHANGED_REASON
+            elif restart and not _stop.is_set() and collection.name not in _paused_aborts:
+                _paused_aborts.add(collection.name)
+                _rearm_reason[collection.name] = restart
 
 
 # ---- frozen collections (07 §7.3 `node freeze`; docs/notes/collection-freeze.md) ----
@@ -6672,6 +6733,8 @@ def _sync_collections(all_collections, cons, last_discover, pipeline: bool = Fal
             _release_embedder(kept, cons[kept.name], "the switch")
         if prev.acquire_enabled != kept.acquire_enabled:
             _apply_acquire_switch(cons[kept.name], prev, kept)     # a fetch in flight ends at its unit
+        if getattr(prev, "fetch", None) != getattr(kept, "fetch", None):
+            _apply_fetch_change(cons[kept.name], prev, kept)       # ...and starts again under the new values
         if prev != kept:
             _recheck_shares(prev, kept, current)
         if (prev.acquire_enabled, prev.license_ack, prev.profile,
@@ -6712,7 +6775,11 @@ def _sync_collections(all_collections, cons, last_discover, pipeline: bool = Fal
         _leave(name, cons, current, previous_by_name, last_discover, "replaced by another collection")
     known -= replaced
 
-    for added in [c for c in current if c.name not in known]:
+    joining = [c for c in current if c.name not in known]
+    # read AFTER the files: her pause is written before her file appears
+    unborn = _unborn_paused(joining, node_state.peek(node_state.paused_collections, set(), error=None)
+                            if joining else set())
+    for added in joining:
         # A re-added collection must not inherit a set stop event, or its
         # acquire/archive threads return "stopped" instantly and silently
         # forever — `_archive_worker` logs nothing on an empty fetch, so it
@@ -6733,6 +6800,13 @@ def _sync_collections(all_collections, cons, last_discover, pipeline: bool = Fal
                 db.log_event(next(iter(cons.values())), "info", "worker",
                              f"new collection {added.name!r} not opened this round: "
                              f"{held_by.get('what') or 'another writer'} holds it")
+            continue
+        if added.name in unborn:
+            if _lock_nagged.get(added.name) != "unborn" and cons:
+                _lock_nagged[added.name] = "unborn"
+                db.log_event(next(iter(cons.values())), "info", "worker",
+                             f"new collection {added.name!r} not opened: paused, and no manifest "
+                             f"yet (opened once it is resumed)")
             continue
         try:
             spaces.validate_boot([added])
@@ -6766,6 +6840,22 @@ def _sync_collections(all_collections, cons, last_discover, pipeline: bool = Fal
     # looked at by the claim index keeper now, not at its next interval
     _poke_claim_index()
     return [c for c in current if c.name in cons]
+
+
+def _unborn_paused(collections, paused: set[str] | None) -> set[str]:
+    """The collections NOT OPENED: paused, with no manifest yet (München,
+    2026-12-04, case J's neuris-nemo-1024). `db.connect` CREATES a manifest,
+    and a paused collection is one the node is not running (07 §7.7): a
+    sister's `new` pauses her before her file appears and carries her
+    sister's manifest in while she is paused. The worker opened her anyway,
+    made an empty manifest and kept it open; the carry replaced that stray
+    under the open connection, and its copy read 0 documents through the
+    stray's -wal and -shm (sqlite.org/howtocorrupt.html §2.4: a database
+    file unlinked while in use). Opened once she is resumed, as one another
+    writer holds is once it lets go. `paused` None (the node's store did not
+    read): every collection with no manifest waits a round."""
+    return {c.name for c in collections
+            if (paused is None or c.name in paused) and not Path(c.manifest_path).exists()}
 
 
 def _identity(c) -> str:
@@ -7866,8 +7956,10 @@ def _stats_publisher() -> None:
             # uploaded bytes to the UP bucket, publish the table) and the
             # pipeline threads never touch it — per-collection connections
             # are this thread's own (SQLite is thread-affine).
+            unborn = _unborn_paused([c for c in collections if c.name not in seed_cons],
+                                    node_state.peek(node_state.paused_collections, set(), error=None))
             for c in collections:
-                if c.name not in seed_cons:
+                if c.name not in seed_cons and c.name not in unborn:
                     seed_cons[c.name] = db.connect(c)
             if node_con is None:
                 node_con = node_state.connect()
@@ -8097,6 +8189,12 @@ def run_forever():
     # Before anything reads it: the node state leaves the manifests for
     # state/node.sqlite, from the UNFILTERED list the web wrote to.
     node_con = node_state.connect()
+    # a paused collection with no manifest yet is not opened (`_unborn_paused`)
+    unborn = _unborn_paused(all_collections, node_state.paused_collections(node_con))
+    for name in sorted(unborn):
+        print(f"[info:worker] {name}: paused, and no manifest yet: not opened until it is resumed",
+              flush=True)
+    all_collections = [c for c in all_collections if c.name not in unborn]
     _move_node_control(node_con, all_collections)
     # no encoder check runs before this worker does: one a killed worker
     # left published is not shown as running (app/run_check.py `_announce`)

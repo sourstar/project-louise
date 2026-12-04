@@ -870,6 +870,76 @@ def test_an_empty_manifest_another_writer_made_meanwhile_is_replaced_not_taken(p
 
 
 
+def test_a_target_manifest_another_connection_holds_open_is_never_removed(pair, monkeypatch):
+    """München, 2026-12-04 (neuris-nemo-1024): the worker held the target's
+    manifest open; the carry removed it and copied the source's into place,
+    and the copy read 0 documents through that connection's -wal and -shm
+    (sqlite.org/howtocorrupt.html §2.4) — while the connection would write on
+    into the deleted file. Held open at the start, or made and held meanwhile
+    (2026-10-13's stray), the carry refuses and removes nothing; once nobody
+    holds it, it is replaced as before."""
+    root, old, _new = pair
+    _seeded(root)
+    uids, _ids = _vectors(root, old)
+    target = root / "new" / "state" / "manifest.sqlite"
+    held = db.connect(_local(root, "new"))                 # the worker's, kept open
+    try:
+        with pytest.raises(CodexError, match="held open by another process.*louise node stop"):
+            carry.carry(root, "old", "new", copy=True, apply=True, log=quiet)
+        assert held.execute("SELECT COUNT(*) FROM documents").fetchone()[0] == 0
+        assert target.is_file() and not (root / "new" / "state" / carry.MARKER).exists(), "nothing begun"
+    finally:
+        held.close()
+    target.unlink()
+    opened: list = []
+    real = carry._transfer
+
+    def racing(src, dst, *, copy):
+        if dst.name == "lance":                            # the first transfer: the worker strikes
+            opened.append(db.connect(_local(root, "new")))
+        return real(src, dst, copy=copy)
+    monkeypatch.setattr(carry, "_transfer", racing)
+    try:
+        with pytest.raises(CodexError, match="held open by another process"):
+            carry.carry(root, "old", "new", copy=True, apply=True, log=quiet)
+        assert opened[0].execute("SELECT COUNT(*) FROM documents").fetchone()[0] == 0, "its file, untouched"
+    finally:
+        for c in opened:
+            c.close()
+    monkeypatch.setattr(carry, "_transfer", real)
+    out = carry.carry(root, "old", "new", copy=True, apply=True, log=quiet)
+    assert out["done"]["manifest"] == "copied" and out["documents"] == len(uids) > 0
+    assert carry._documents(target) == len(uids)
+
+
+def test_the_open_check_is_sqlite_s_own_lock(tmp_path):
+    """`_open_elsewhere` asks SQLite: another connection open, in this process
+    or another, refuses the switch out of WAL; alone, it is taken and the
+    file left as found, in WAL (invariant 6)."""
+    import subprocess
+    import sys
+    m = tmp_path / "m.sqlite"
+    con = sqlite3.connect(m, isolation_level=None)
+    con.execute("PRAGMA journal_mode=WAL")
+    con.execute("CREATE TABLE documents(uid)")
+    assert carry._open_elsewhere(m), "open in this process"
+    holder = ("import sqlite3,sys,time; c=sqlite3.connect(sys.argv[1]);"
+              "c.execute('SELECT 1 FROM documents').fetchall(); print('open', flush=True); time.sleep(30)")
+    child = subprocess.Popen([sys.executable, "-c", holder, str(m)], stdout=subprocess.PIPE, text=True)
+    try:
+        assert child.stdout.readline().strip() == "open"
+        con.close()
+        assert carry._open_elsewhere(m), "open in another process"
+    finally:
+        child.kill()
+        child.wait()
+    assert not carry._open_elsewhere(m), "nobody holds it"
+    with sqlite3.connect(m) as after:
+        assert after.execute("PRAGMA journal_mode").fetchone()[0] == "wal", "left as found"
+        assert after.execute("SELECT count(*) FROM documents").fetchone()[0] == 0
+    assert not carry._open_elsewhere(tmp_path / "absent.sqlite")
+
+
 def test_a_moved_sources_empty_manifest_does_not_undo_the_move(pair):
     """2026-10-19, pubmed → pubmed-v8: after the move a restart opened the
     source, whose file still names it, and `db.connect` made it an empty

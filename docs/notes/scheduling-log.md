@@ -3711,3 +3711,34 @@ at-rest size as the load left it.
 - the pack pass's own lines in wikidata's log: its position about once a minute, and why it stopped if it stops;
 - if it stops on its own, its next "corpus scan (asked again: …)" within a round;
 - no "scan failed" after a stopped pass.
+
+## 2026-12-04 — the Met's held units are adopted in their own lane, before any unit asks the origin
+
+**BEFORE.** München's counts from the live node, main c68ae494:
+- 13:02Z: 12,215 adopted and 97 fetched.
+- 13:07Z: 12,815 adopted and 104 fetched.
+- 13:25:56Z: 15,590 adopted and 149 fetched, 0 failed.
+
+After the first burst the pass adopted 2,775 held units and fetched 45 in 18.9 min. That is ~147 adoptions a minute, ~62 for each unit fetched. About 100k held units were left, so ~11 h at that pace.
+
+**THE SCENARIO.**
+- The Met's first pass after its re-create: the ledger was empty and ~115k objects were already on disk.
+- `held_is_current` adopts a held unit without asking the origin, and since #1196 it takes no slot.
+- The pool is transfer.workers (8 by default). The Met keeps 4 connections, and a fetched unit is its object plus its images, at the budget's rate.
+
+**WHY.** Adoption was bound neither by the disk nor by the pool's size.
+- Every pool thread was soon held by a unit that asks the origin: downloading, or waiting for a slot.
+- A held unit was adopted only when one of those threads let go, so ~62 adoptions came per fetch. That is exactly the counted ratio.
+- A larger pool moves the stall but does not remove it.
+
+**THE CHANGE.** `engine._adopt_lane` runs before the pool that asks the origin.
+- Each unit `_adopt_held_unit` could take is tried on the pass's threads: a stat and a digest of its mark on disk.
+- It is recorded as the pool records any result, with no slot, pace or budget.
+- The rest go on to the pool in the pass's own order. That covers units not held, units revised in this pass, units whose bytes do not verify (fetched, as before), and every other unit.
+- A fetcher that does not declare `held_is_current` is untouched.
+
+**WHAT IT COSTS.** The lane costs what adoption already cost: one stat and one digest per held unit, now on all the pass's threads at once. A held unit whose bytes do not verify is digested twice: once in the lane, once when its fetch is tried. New objects are asked only after the lane ends. At the disk's pace that is minutes for 100k units, against the hours they waited before.
+
+**AFTER.** Owed after the deploy:
+- the next Met pass's "pass:" lines, with the adoptions per minute until the held units are done;
+- the time from the planning line to the first fetched unit.

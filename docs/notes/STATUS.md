@@ -18,6 +18,26 @@ build at 12 cores, the GPU uncapped. The card's noise (operator): 0.2 sone
 idle, 3.1 sone at full load, coil whine ~0.9 sone; its fan range is being
 measured (published figures disagree).
 
+### 2026-12-04
+
+- **ARM 1 IN PLACE; ARM 2'S FETCH RESUMES** (the operator: "Check if the model's download is stuck or running"). Arm
+  1's single-connection gallery download ran at ~3 MiB/s. Eight connections measured ~16 MiB/s, so München cancelled
+  it and finished with aria2c from a copy of the 9.4 GB already held: ~32 MiB/s, done in 1,603 s, sha256 OK. Arm 2's
+  first run failed when the CDN dropped a 64 MB range after 9.4 MB, with nothing kept. `tools/qwen4_hc16.py` now asks
+  in 8 MiB pieces, eight in flight, each resumed from its first missing byte, with a ledger so a rerun asks only for
+  the rest (qwen4.md).
+- **QWEN4'S TWO ARMS PREPARED** (the operator: "1 as default and prepare 2 for speed comparison"; qwen4.md, "The two
+  arms"). Arm 1, the default: bartowski's Q4_K_M pinned to commit 33a60f7a with its sha256. Arm 2: the same bytes but
+  its 160 hyper-connection tensors at F16, made on the node by `tools/qwen4_hc16.py` from bartowski's BF16 (about
+  1.1 GB of HTTP ranges, not 113 GB; exact in F16's normal range). Both load on engine-qwen4 or later; the speed
+  comparison runs on the B70 once that engine is live.
+- **QWEN4-35B-A3B STAGED ON THE UPSTREAM-CHAIN CANDIDATE** (the operator: "Add them to the upstream-chain candidate";
+  qwen4.md). 0044 carries llama.cpp 7dca4a8d and 74e7f446 (#33626) unchanged; `engine-qwen4.series` (`790799dea196`) =
+  engine-vision + 0044. Not in LocalAI's gallery yet. On SYCL the fused top-k mask has no kernel: llama.cpp builds the
+  mask from ops SYCL has, about 15 more kernels per sparse-attention layer, an estimated 10–25 % of decode. vLLM runs
+  Qwen4 on CUDA and ROCm only. The kernel WRITTEN (the operator: "Write it"): 0045, test-backend-ops TOP_K_MASK 38/38
+  against the CPU on the SYCL CPU device; `GGML_SYCL_DISABLE_TOP_K_MASK=1` for the A/B on the card. Candidate now `790799dea196`.
+
 ### 2026-12-01
 
 - **THE RELEVANT TESTS ONLY BEFORE A DEPLOY** (operator, 2026-12-01, to München, verbatim: "only the relevant tests
@@ -49,6 +69,7 @@ measured (published figures disagree).
   `gt-c6-residency`, which takes no forcewake. CONFIRMED on the node (06:52–06:55Z): RC6 0 % and 92 W with the
   probe up, 100 % and 7 W with it stopped. Live 08:56Z (28fcdcb), it FLAPPED: the second after each close was
   judged a wake (RC6 1 %, 59 W). Second cut: that second is a baseline, a GT wakes the counters only once seen asleep.
+  The second cut LIVE since 14:32Z (1ba2f96): idle with 9 models loaded, RC6 97 %, 8 W, 0 MHz; the operator's idle test.
 - **LIVE: engine `ab5574b6d386` (`engine-host.series`: engine-memory + 0038) WITH LOCALAI 0039, NOTHING PAGES PAST THE
   HOST'S FLOOR** (paging-bounded.md, "The live engine"; the operator: "Do it", after the global OOM of 2026-11-30 22:04Z).
   - The three card checks passed (23:54–23:57Z): a paging load at a floor of 8 GiB went ahead; at 60 GiB it was refused 503

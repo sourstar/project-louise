@@ -24,7 +24,7 @@ def test_the_live_engine_plus_0038_and_its_name_are_held():
         "staged/0038-llama-cpp-sycl-paging-bounded-by-the-host.patch"]
     done = subprocess.run(["sh", str(BUILD), "sycl_f16", "/nonexistent"], capture_output=True, text=True,
                           env=dict(os.environ, SERIES_FILE=str(STAGED / "engine-host.series"), NAME_ONLY="1"),
-                          cwd=ROOT)
+                          cwd=ROOT, check=False)
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip() == NAME
 

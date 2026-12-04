@@ -256,6 +256,57 @@ def test_a_held_unit_is_adopted_before_the_origin_s_slot_and_its_pace(tmp_path, 
     assert len(taken) == 2, "the adopted unit took no slot, so it paid no pace"
 
 
+def test_no_held_unit_waits_behind_a_unit_that_asks_the_origin(tmp_path, monkeypatch):
+    """München, 2026-12-04: after a first burst the Met adopted ~150 held
+    units a minute — 2,775 adopted, 45 fetched in 18.9 min — because every
+    pool thread was soon held by a unit asking the origin, and a held unit
+    was adopted only when one let go (~62 per fetch). COST: when the origin
+    is first asked, every held unit is already adopted, whatever the order
+    of the listing and with a pool of two; one whose bytes do not verify is
+    fetched, once."""
+    from app.acquire import checksum
+    n_held = 40
+    files = [RemoteFile(rel_path=f"a/{n}/mark.xml", remote=f"unit:{n}") for n in range(n_held + 3)]
+    adopted_when_asked: list[int] = []
+    adopted: list[str] = []
+    real = engine._adopt_one_file
+
+    def counting(f, collection, spec):
+        r = real(f, collection, spec)
+        if r is not None:
+            adopted.append(f.rel_path)
+        return r
+    monkeypatch.setattr(engine, "_adopt_one_file", counting)
+
+    class Asked(HeldCurrentUnits):
+        def fetch(self, endpoint, remote, dest):
+            adopted_when_asked.append(len(adopted))
+            return super().fetch(endpoint, remote, dest)
+    units = Asked()
+    spec = _spec(FakeInventory(files), units)
+    _manager(workers=2)
+    collection = _collection(tmp_path, plugin="fake")
+    for n in range(2, n_held + 3):                         # 0 and 1, first listed: not held
+        p = collection.corpus_dir / f"a/{n}/mark.xml"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"<held/>")
+    bad = f"a/{n_held + 2}/mark.xml"
+    real_verify = checksum.digest_and_verify
+
+    def verify(path, checksums):
+        if str(path).endswith(bad) and Path(path).read_bytes() == b"<held/>":
+            raise ValueError("does not verify")
+        return real_verify(path, checksums)
+    monkeypatch.setattr(checksum, "digest_and_verify", verify)
+    con = db.connect(collection)
+    out = engine.run_acquisition(con, collection, spec, "demo")
+    assert sorted(units.fetched) == sorted(["a/0/mark.xml", "a/1/mark.xml", bad]), "each asked once"
+    assert out["adopted"] == n_held and len(adopted) == n_held
+    assert adopted_when_asked and min(adopted_when_asked) == n_held, \
+        f"the origin was asked before every held unit was adopted: {adopted_when_asked}"
+    assert con.execute("SELECT COUNT(*) FROM fetch_files WHERE fetch_done=1").fetchone()[0] == n_held + 3
+
+
 def test_a_pass_says_how_far_it_is_adopted_apart_from_fetched(tmp_path, monkeypatch):
     """München, 2026-12-04: 36 minutes of the Met's pass said nothing after
     its listing."""

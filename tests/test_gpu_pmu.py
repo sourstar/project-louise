@@ -353,14 +353,15 @@ def test_the_probes_sample_says_the_gt_sleeps():
 
         def sample(self):
             return {"ccs": 0.0}
-    s = gb.BusySampler(lambda: [], lambda: [PDEV], devices=lambda: ({PDEV: Asleep()}, {}))
+    s = gb.BusySampler(list, lambda: [PDEV], devices=lambda: ({PDEV: Asleep()}, {}))
     s.sample()
     got = s.since()["cards"][PDEV][-1]
     assert got["state"] == "c6" and got["busy"] == 0.0 and got["source"] == "pmu"
 
 
 @pytest.mark.parametrize("said", ["event_gt_forcewake", "14\nperf_event fds", "| B, gpu-probe stopped | 100 % | 7 W |",
-                                  "85 W are saved at idle", "Live, and it flapped", "The second after the close is a baseline only"])
+                                  "85 W are saved at idle", "Live, and it flapped", "The second after the close is a baseline only",
+                                  "RC6 97 %, 8 W and 0 MHz"])
 def test_the_note_says_the_cause_and_the_nodes_numbers(said):
     note = (Path(__file__).resolve().parents[1] / "docs" / "notes" / "gpu-idle.md").read_text(encoding="utf-8")
     assert said in note, said

@@ -353,7 +353,7 @@ def test_any_other_error_before_a_token_is_carried_as_before(monkeypatch):
     asked = _answers(monkeypatch, (200, _sse({"error": {"message": "slot unavailable", "code": 503}},
                                              done=False), {}), (200, WHOLE, {}))
     made = _room(monkeypatch)
-    pieces, end = _run()
+    _, end = _run()
     assert len(asked) == 1 and made == [] and end.error == "slot unavailable"
 
 

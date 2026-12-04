@@ -279,24 +279,26 @@ class XePmu:
         before, before_ns = self._c6_last, self._c6_ns
         self._c6_last, self._c6_ns = now, now_ns
         if now is None:
-            return self._wake()
+            self._wake()
+            return None
         if before is None or before_ns is None or now_ns <= before_ns:
             return None                       # the baseline after the close
         span_ms = (now_ns - before_ns) / 1e6
         asleep = {g for g in now if now[g] - before.get(g, now[g]) >= (1.0 - WAKE_SHARE) * span_ms}
         if any(g in self._slept and g not in asleep for g in now):
-            return self._wake()
+            self._wake()
+            return None
         self._slept |= asleep
         if not self._slept:
             if self._closed_ns is not None and now_ns - self._closed_ns >= NEVER_SLEPT_S * 1e9:
-                return self._wake()
+                self._wake()
             return None
         return {name: 0.0 for gt, name, _, _ in self._configs if gt in self._slept}
 
     def _wake(self) -> None:
+        """Reopen the engine counters; the second it woke has no figure (a baseline)."""
         if self._reopen_engines():
             self.state = "engines"
-        return None                           # the second it woke: no figure, a baseline
 
     def _sample_engines(self) -> dict[str, float] | None:
         now: dict[str, tuple[int, int]] = {}
