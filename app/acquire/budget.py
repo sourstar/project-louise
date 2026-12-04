@@ -6,11 +6,13 @@ once per chunk; rsync — a subprocess we cannot meter per byte — takes a rate
 lease instead. Keeping this module's signatures unchanged is what let P0.7 be
 a swap-in rather than a transport rewrite.
 
-WHY acquire_bytes IS CALLED AFTER THE WRITE, not before: transports write,
-flush and fsync the chunk, and only then charge for it. That ordering is what
-makes the abort path truthful — at the moment TransferAborted is raised, every
-counted byte is already durable in the .part file and part.stat().st_size is
-exactly what the manifest will record. The cost is that accounting is
+WHY acquire_bytes IS CALLED AFTER THE WRITE, not before: transports write
+and flush the chunk, and only then charge for it. That ordering is what makes
+the abort path truthful — at the moment TransferAborted is raised, every
+counted byte is already in the .part file and part.stat().st_size is exactly
+what the manifest will record. (HttpsTransport.fetch_one fsyncs every 8 MiB
+and on its way out, a stop included, not per chunk: transport_https.py
+FSYNC_EVERY_BYTES, 2026-12-04.) The cost is that accounting is
 pay-after, so the budget guarantee is a long-run average rather than an
 instantaneous ceiling (the first chunk of each in-flight file is unmetered, and
 kernel socket buffers are invisible to any userspace shaper).

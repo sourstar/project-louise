@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+import pytest
+
 from app import db
 from app.acquire import engine
 from app.acquire.spec import RateLimit, RemoteFile, TransportError
@@ -113,6 +115,7 @@ def test_the_met_retries_a_refusal_on_the_operators_backoff():
 
 def test_the_refusal_line_names_its_collection(capsys):
     from types import SimpleNamespace
+
     from app.transfer.clock import FakeClock
     from tests.transfer.test_manager import _manager as _tm
     m = _tm(clock=FakeClock())
@@ -121,3 +124,103 @@ def test_the_refusal_line_names_its_collection(capsys):
     engine._refused(SimpleNamespace(url="https://origin.invalid"), f, spec, m, "https://origin.invalid", 403,
                     TransportError("403"), SimpleNamespace(name="met-next"))
     assert "[met-next warn:acquire] the origin refused us (403)" in capsys.readouterr().err
+
+
+# ---- a pass's LISTING the origin refused (München, 2026-12-04 22:00Z: the Met's trial ended
+# on a 403; the restarted pass asked the listing 5 s later, inside the cool-down, met Imperva's
+# block page, and was logged "failed" with nothing to ask it again for six hours) ----
+
+class RefusingInventory(FakeInventory):
+    def __init__(self, files, status=403):
+        super().__init__(files)
+        self.status = status
+
+    def list(self, endpoint, spec, profile_filter):
+        self.asked.append(profile_filter)
+        raise TransportError(f"met: {self.status} to https://origin.invalid/objects: <html>ROBOTS NOINDEX</html>")
+
+
+@pytest.fixture
+def fake_clock_manager():
+    """A manager on a fake clock, the one before it put back after the test:
+    its cool-downs never reach another test."""
+    from app.transfer import manager as manager_mod
+    from app.transfer.clock import FakeClock
+    from tests.transfer.test_manager import _manager as _tm
+    before = manager_mod._manager
+    clock = FakeClock()
+    m = _tm(clock=clock)
+    manager_mod.set_manager(m)
+    yield m, clock
+    manager_mod.set_manager(before)
+
+
+def test_a_refused_listing_defers_the_pass_and_the_endpoint_is_not_asked_while_it_cools(
+        tmp_path, fake_clock_manager):
+    import threading
+    inv = RefusingInventory(_files(5))
+    spec = replace(_spec(inv, FakeUnits()),
+                   etiquette=RateLimit(max_conns=1, refusal_statuses=(403, 429), refusal_cool_s=1800.0))
+    _m, clock = fake_clock_manager
+    collection = _collection(tmp_path, plugin="fake")
+    con = db.connect(collection)
+    stop = threading.Event()
+    with pytest.raises(engine.ListingDeferred) as first:
+        engine.run_acquisition(con, collection, spec, "demo", stop=stop)
+    assert first.value.status == 403 and first.value.retry_in == 1800.0
+    clock.advance(600)
+    with pytest.raises(engine.ListingDeferred) as cooling:
+        engine.run_acquisition(con, collection, spec, "demo", stop=stop)
+    assert len(inv.asked) == 1, "not asked while the endpoint cools down"
+    assert cooling.value.status is None and cooling.value.retry_in == 1200.0
+    clock.advance(1200)
+    with pytest.raises(engine.ListingDeferred):
+        engine.run_acquisition(con, collection, spec, "demo", stop=stop)
+    assert len(inv.asked) == 2, "asked again once the cool-down ended"
+    errors = con.execute("SELECT COUNT(*) FROM events WHERE level = 'error'").fetchone()[0]
+    assert errors == 0
+
+
+def test_a_refused_listing_follows_the_operators_backoff_as_a_unit_does(tmp_path, fake_clock_manager):
+    import threading
+    inv = RefusingInventory(_files(5))
+    spec = replace(_spec(inv, FakeUnits()),
+                   etiquette=RateLimit(max_conns=1, refusal_statuses=(403, 429),
+                                       refusal_backoff_base_s=10.0, refusal_backoff_cap_s=300.0))
+    _m, clock = fake_clock_manager
+    collection = _collection(tmp_path, plugin="fake")
+    con = db.connect(collection)
+    waits = []
+    for _ in range(7):
+        with pytest.raises(engine.ListingDeferred) as e:
+            engine.run_acquisition(con, collection, spec, "demo", stop=threading.Event())
+        waits.append(e.value.retry_in)
+        clock.advance(e.value.retry_in)
+    assert waits == [10, 20, 40, 80, 160, 300, 300]
+
+
+def test_a_listing_status_the_spec_does_not_declare_raises_as_before(tmp_path, fake_clock_manager):
+    import threading
+    inv = RefusingInventory(_files(5), status=404)
+    spec = replace(_spec(inv, FakeUnits()), etiquette=RateLimit(max_conns=1, refusal_statuses=(403, 429)))
+    collection = _collection(tmp_path, plugin="fake")
+    con = db.connect(collection)
+    with pytest.raises(TransportError) as e:
+        engine.run_acquisition(con, collection, spec, "demo", stop=threading.Event())
+    assert not isinstance(e.value, engine.ListingDeferred)
+
+
+def test_records_fetch_says_a_deferred_listing_and_exits_3(monkeypatch, capsys):
+    from types import SimpleNamespace
+
+    from app.hold import records_fetch
+
+    def deferred(*a, **k):
+        raise engine.ListingDeferred("the origin refused the listing (403): met: 403 to x", retry_in=20.0,
+                                     status=403)
+    monkeypatch.setattr(engine, "run_acquisition", deferred)
+    monkeypatch.setattr(records_fetch, "route_stop_signals", lambda: None)
+    rc = records_fetch.fetch(SimpleNamespace(name="met", plugin="met"), None, "full")
+    assert rc == 3
+    assert "deferred — the origin refused the listing (403): met: 403 to x; re-run in 20 s" \
+        in capsys.readouterr().err

@@ -35,6 +35,20 @@ from .spec import (AcquisitionSpec, Endpoint, RemoteFile, TransferAborted,
 # resumable downloader (wget --continue, aria2, ...) makes.
 _CHUNK_SIZE = 1 << 16
 
+# ONE FSYNC PER 8 MiB, NOT PER CHUNK (2026-12-04, the Met: 30 slots fetching
+# ~0.8 MB images moved ~1.25 MB/s together while the same 30 streams outside
+# the worker moved >= 12.5 MB/s; each 64 KiB chunk was flushed AND fsynced
+# before it was charged, ~128 fsyncs per 8 MiB on one ZFS dataset). A chunk is
+# still flushed to the kernel before it is charged, so a stop, a kill or a
+# fault leaves a `.part` whose size is exactly its bytes, and the next pass
+# resumes it by Range from `part.stat().st_size` (invariant 2, unchanged: the
+# page cache outlives the process). The fsync bounds what a POWER LOSS can
+# cost: at most the last 8 MiB, which ZFS and ext4 (data=ordered) never
+# expose as garbage, only as a shorter `.part`. A file is fsynced once more
+# before its rename, so a landed file is whole; a stream that fails is
+# fsynced on its way out. A file under 8 MiB is fsynced once.
+FSYNC_EVERY_BYTES = 8 << 20
+
 # Wikimedia's User-Agent policy (meta.wikimedia.org/wiki/Policy:User-Agent_policy)
 # returns 403 Forbidden to generic library UAs like httpx's default — observed
 # live against dumps.wikimedia.org. The policy asks for a descriptive product
@@ -274,11 +288,27 @@ class HttpsTransport:
                             say_refused(url, r, peek)
                         r.raise_for_status()
                     with open(part, mode) as f:
-                        for chunk in r.iter_bytes(_CHUNK_SIZE):
-                            f.write(chunk)
-                            f.flush()
-                            os.fsync(f.fileno())
-                            budget.acquire_bytes(len(chunk))
+                        unsynced, whole = 0, False
+                        try:
+                            for chunk in r.iter_bytes(_CHUNK_SIZE):
+                                f.write(chunk)
+                                f.flush()
+                                unsynced += len(chunk)
+                                if unsynced >= FSYNC_EVERY_BYTES:
+                                    os.fsync(f.fileno())
+                                    unsynced = 0
+                                budget.acquire_bytes(len(chunk))
+                            whole = True
+                        finally:
+                            # whole before its rename; a partial durable at its size,
+                            # its own fault never hiding the one that ended the stream
+                            if unsynced:
+                                try:
+                                    f.flush()
+                                    os.fsync(f.fileno())
+                                except OSError:
+                                    if whole:
+                                        raise
         except httpx.HTTPError as e:
             # the class named: a ReadTimeout or a RemoteProtocolError is the
             # origin's episode, and engine.transient reads it by its name

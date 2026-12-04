@@ -614,3 +614,100 @@ def test_the_csv_is_asked_at_most_once_a_day(tmp_path):
     with pytest.raises(TransportError):
         acquire_met.MetUnits(transport=failing).prepare([csv_file, a], [csv_file], _Collection(tmp_path), ep)
     assert acquire_met.csv_ask_due(tmp_path / "MetObjects.csv"), "a failed ask is no answer: asked again"
+
+
+# A UNIT'S IMAGES IN PARALLEL (the operator, 2026-12-04: "Fix the met download
+# by tonight"): up to IMAGES_IN_FLIGHT at once, IMAGE_CONNECTIONS across the
+# units, each under the unit's own transfer handle (invariant 5)
+
+class _Together(_Transport):
+    """Every image GET waits until `n` are in flight at once: a unit asking
+    them one after another never gets there and fails. Counts the most in
+    flight and the transfer handle each GET runs under."""
+
+    def __init__(self, n, **kw):
+        import threading
+        super().__init__(**kw)
+        self.n, self.now, self.most, self.handles = n, 0, 0, []
+        self.lock, self.all_in = threading.Lock(), threading.Event()
+
+    def fetch_one(self, endpoint, remote, dest, resume_from):
+        from app.transfer.manager import current_handle
+        if f"{endpoint.url}/{remote.remote}".startswith(acquire_met.API_URL):
+            return super().fetch_one(endpoint, remote, dest, resume_from)
+        with self.lock:
+            self.now += 1
+            self.most = max(self.most, self.now)
+            self.handles.append(current_handle())
+            if self.now >= self.n:
+                self.all_in.set()
+        try:
+            assert self.all_in.wait(10), f"never {self.n} images in flight at once"
+            return super().fetch_one(endpoint, remote, dest, resume_from)
+        finally:
+            with self.lock:
+                self.now -= 1
+
+
+def _unit_436535(tmp_path):
+    ep = ACQUIRE_REGISTRY["met"].endpoints[0]
+    remote = RemoteFile(rel_path=acquire_met.unit_path(436535), remote="public/collection/v1/objects/436535")
+    return ep, remote, tmp_path / remote.rel_path
+
+
+def test_a_units_images_are_fetched_together_up_to_its_bound(tmp_path):
+    from app.transfer.bucket import Priority
+    from app.transfer.manager import get_manager
+    ep, remote, dest = _unit_436535(tmp_path)             # six images
+    t = _Together(acquire_met.IMAGES_IN_FLIGHT)
+    with get_manager().bind(Priority.BACKFILL) as handle:
+        moved = acquire_met.MetUnits(transport=t).fetch(ep, remote, dest)
+    unit = CORPUS / "objects/0436/436535"
+    assert t.most == acquire_met.IMAGES_IN_FLIGHT, "together, and never more than the unit's bound"
+    assert len(t.handles) == 6 and all(h is handle for h in t.handles), \
+        "each image draws from the budget under the unit's own handle"
+    assert moved == sum(p.stat().st_size for p in unit.iterdir())
+    for p in unit.iterdir():
+        assert (dest.parent / p.name).read_bytes() == p.read_bytes()
+
+
+def test_the_image_connections_across_units_are_bounded(tmp_path, monkeypatch):
+    import threading
+    monkeypatch.setattr(acquire_met, "_image_slots", threading.BoundedSemaphore(2))
+    ep, remote, dest = _unit_436535(tmp_path)
+    t = _Together(2)
+    acquire_met.MetUnits(transport=t).fetch(ep, remote, dest)
+    assert t.most == 2 and dest.is_file()
+
+
+def test_the_lacks_of_images_fetched_together_keep_the_jsons_order(tmp_path):
+    """Two images the Met does not serve: the first named answers last."""
+    import time
+
+    from app.rage import degraded
+    ep, remote, dest = _unit_436535(tmp_path)
+
+    class _SlowGone(_Transport):
+        def fetch_one(self, endpoint, remote, dest, resume_from):
+            name = Path(remote.remote).name
+            if name == "LC-EP_1993_132_suppl_CH-001.jpg":
+                time.sleep(0.3)                    # named first, answers last
+            if name in ("LC-EP_1993_132_suppl_CH-001.jpg", "LC-EP_1993_132_suppl_CH-003.jpg"):
+                return _Gone(name).fetch_one(endpoint, remote, dest, resume_from)
+            return super().fetch_one(endpoint, remote, dest, resume_from)
+
+    acquire_met.MetUnits(transport=_SlowGone()).fetch(ep, remote, dest)
+    lacks = [d["part"] for d in degraded.get(dest)["lacks"]]
+    assert lacks == ["LC-EP_1993_132_suppl_CH-001.jpg", "LC-EP_1993_132_suppl_CH-003.jpg"]
+
+
+def test_a_fault_among_images_in_flight_ends_the_unit_and_keeps_what_landed(tmp_path):
+    ep, remote, dest = _unit_436535(tmp_path)
+    with pytest.raises(TransportError):
+        acquire_met.MetUnits(transport=_Transport(fail_on="suppl_CH-002")).fetch(ep, remote, dest)
+    assert not dest.exists(), "no completion mark"
+    t = _Transport()
+    acquire_met.MetUnits(transport=t).fetch(ep, remote, dest)
+    landed_before = 6 - (len(t.calls) - 1)
+    assert dest.is_file() and landed_before >= 1, "what landed is not asked again"
+    assert any("suppl_CH-002" in c for c in t.calls)
