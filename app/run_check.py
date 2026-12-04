@@ -2187,8 +2187,17 @@ def _look(collection, stop: Callable[[], bool] | None,
         return False, str(e), run_id, not isinstance(e, (emb.GateDeferred, embeddings.ReceiptRefused))
     except Exception as e:                              # noqa: BLE001
         # the endpoint away: a deferral, retried — less often each time it
-        # fails again (`embed_allowed`'s backoff); nothing is flagged
+        # fails again (`embed_allowed`'s backoff); nothing is flagged, and it is
+        # SAID as a wait (2026-12-04, live: "embedding PAUSED: the encoder could
+        # not be asked: EndpointBusy …" at error, on every Nemotron collection,
+        # read as a verdict that needed a restart while it was retried every 5 min)
         _look_state.timed_out = _timed_out(e)
+        # ...where it is one: busy, timed out, unreachable. A wrong endpoint
+        # (a 404, a model it does not serve) stays PAUSED, as the worker's own
+        # endpoint pause says it (`worker._pause_embedding`)
+        _look_state.encoder_away = (
+            isinstance(e, (embeddings.EndpointBusy, ConnectionError, TimeoutError, httpx.TransportError))
+            and not isinstance(e, embeddings.EndpointMisconfigured))
         return False, f"the encoder could not be asked: {type(e).__name__}: {e}", run_id, False
 
 
@@ -2935,6 +2944,7 @@ def _look_and_keep(look: "_Look", collection, stop: Callable[[], bool] | None,
         slow_n = gate_was[0] if gate_was is not None else 0
         same_run = cached is not None and (now_answering is None or cached[3] == now_answering)
         gate_deferred = False
+        encoder_away = False            # the encoder could not be asked: a wait too
         if slow_until is not None and not _suspect_since(collection, cached) and (
                 cached is None or same_run or gate_was is not None):
             # (a run heard since — some process had an answer — is looked at: the
@@ -2951,6 +2961,7 @@ def _look_and_keep(look: "_Look", collection, stop: Callable[[], bool] | None,
                 allowed, settled = False, False
                 # the GATE's backoff follows a gate that deferred: a wait too
                 gate_deferred = gate_was is not None and gate_was[1] >= slow_until
+                encoder_away = not gate_deferred
                 who = (f"the gate of run {str(now_answering)[:23]}…" if gate_deferred else "the encoder")
                 reason = (f"{who} held its last look {SLOW_LOOK_S:.0f} s or more "
                           f"({slow_n if gate_was is not None and gate_was[1] >= slow_until else enc_n} in a row); "
@@ -2960,8 +2971,10 @@ def _look_and_keep(look: "_Look", collection, stop: Callable[[], bool] | None,
             t_look = _look_clock()
             _look_state.timed_out = False
             _look_state.gate_deferred = False
+            _look_state.encoder_away = False
             allowed, reason, run_id, settled = _look(collection, stop, log)
             gate_deferred = bool(getattr(_look_state, "gate_deferred", False))
+            encoder_away = bool(getattr(_look_state, "encoder_away", False))
             if _given_up(look):
                 return _retired_look(where)
             took = _look_clock() - t_look
@@ -3076,10 +3089,10 @@ def _look_and_keep(look: "_Look", collection, stop: Callable[[], bool] | None,
             # not failure"): said at info, as a wait — a room short, a twin another
             # gate holds, a node stopping, the gate's own backoff after one. An
             # error is a verdict: a run refused, failed, a rule in the way
-            waits = not allowed and not settled and gate_deferred
+            waits = not allowed and not settled and (gate_deferred or encoder_away)
             look.write(db.log_event, "info" if allowed or waits else "error", "run-check",
                        (f"[{collection.name}] embedding "
-                        f"{'enabled' if allowed else 'waits for its gate' if waits else 'PAUSED'}: "
+                        f"{'enabled' if allowed else 'PAUSED' if not waits else 'waits for its gate' if gate_deferred else 'waits for its encoder'}: "
                         f"{reason}")[:500])
             look.write(_set_gate_state, json.dumps(
                 {"allowed": allowed, "reason": reason[:400], "ts": int(now)}))

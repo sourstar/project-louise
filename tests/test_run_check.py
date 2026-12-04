@@ -1483,3 +1483,29 @@ def test_each_silent_refusal_names_why_for_the_callers_thread(node, endpoint):
     assert run_check.embed_allowed(con, collection) is False
     reason = run_check.why_not()
     assert reason and (reason.startswith("its run's verdict: ") or "look" in reason), reason
+
+
+@pytest.mark.parametrize("exc, said, level", [
+    (embeddings.EndpointBusy("embed server HTTP 500: VeGa: its tokens could not be counted at load", 500),
+     "embedding waits for its encoder: the encoder could not be asked: EndpointBusy", "info"),
+    (httpx.ConnectError("connection refused"),
+     "embedding waits for its encoder: the encoder could not be asked: ConnectError", "info"),
+    (embeddings.EndpointMisconfigured("embed server HTTP 404: model not found", 404),
+     "embedding PAUSED: the encoder could not be asked: EndpointMisconfigured", "error"),
+])
+def test_an_encoder_that_could_not_be_asked_is_a_wait_not_a_pause(node, endpoint, monkeypatch, exc, said, level):
+    """2026-12-04, live: "embedding PAUSED: the encoder could not be asked:
+    EndpointBusy …" at error on every Nemotron collection, read as a verdict
+    that needed a restart, while it was retried every FAIL_TTL_S. Busy,
+    timed out or unreachable is a wait, said at info; a wrong endpoint stays
+    PAUSED, as the worker's own endpoint pause says it."""
+    root, collection, codex = node
+    con = db.connect(collection)
+
+    def away(*a, **k):
+        raise exc
+    monkeypatch.setattr(run_check, "answering_run", away)
+    assert run_check.embed_allowed(con, collection) is False
+    rows = con.execute("SELECT level, message FROM events WHERE stage='run-check' "
+                       "AND message LIKE '%could not be asked%'").fetchall()
+    assert [(r[0], r[1].split("] ", 1)[1][:len(said)]) for r in rows] == [(level, said)], rows
