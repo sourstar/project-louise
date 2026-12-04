@@ -180,20 +180,35 @@ replays Ask's own prompts directly.
   - load time;
   - GPU busy share, with "comparable" when the two arms are within 5 points on the busiest card.
 
-**First results (München, 2026-12-04, node paused, engine-qwen4, 300 s per arm, 256 tokens with ignore_eos, 10
-recorded prompts of ~4,300 tokens):**
+**Results (München, 2026-12-04):** engine-qwen4, node paused, 300 s per arm, 256 tokens with ignore_eos, 10
+recorded prompts of ~4,300 tokens, card 0000:03:00.0. Each arm ran alone, the other twins shut down. Reports:
+`/root/measure/qwen4-ab*/report.md` on the node.
 
-| arm | requests | TTFT median s | TTFT p90 s | overall tok/s | decode tok/s | prefill tok/s | GPU busy |
-|---|---|---|---|---|---|---|---|
-| 1, Q4_K_M | 36 | 5.308 | 6.774 | 29.98 | 75.81 | 806.9 | 95.2 % |
-| 3, MTP | 15 | 10.812 | 14.715 | 12.25 | 34.37 | 400.9 | 90 % |
-| 2, hc16 | load refused: arm 1 still on the card (fixed in the tool) | | | | | | |
+| arm | requests | load s | TTFT median s | TTFT p90 s | overall tok/s | decode tok/s | prefill tok/s | GPU busy |
+|---|---|---|---|---|---|---|---|---|
+| 1, Q4_K_M | 36 | — | 5.308 | 6.774 | 29.98 | 75.81 | 806.9 | 95.2 % |
+| 2, hc16 | 34 | 13.25 | 4.992 | 6.630 | 28.69 | 63.06 | 825.4 | 97 % |
+| 3, MTP | 15 | 18.86 | 10.812 | 14.715 | 12.25 | 34.37 | 400.9 | 90 % |
 
-- Overall tok/s is mostly prefill: at ~807 tok/s a ~4,300-token prompt takes 5.3 s before the first of 256 tokens.
-- MTP halves every figure, prefill included. With MTP, llama.cpp computes the MTP block's hidden state at every
-  prompt position, and the drafts cost more than they save here.
-- No acceptance rate was logged: LocalAI's log has no "draft acceptance rate" line. Without one, arm 3 stays off;
-  its Q4_0 MTP block is the first suspect if it is measured again.
+- **Arm 2 against arm 1:**
+  - decode −17 %;
+  - time to first token and prefill about equal (−6 % and +2 %, within run to run);
+  - overall −4 %, because at Ask's prompt sizes prefill takes ~60 % of each request;
+  - busy shares within 2 points: comparable.
+- **Why the 17 %:**
+  - The hc matrices are dense in every layer, so every token reads all of them: ~645 MiB at F16 against ~343 MiB at
+    Q8_0.
+  - Decode is bound by memory bandwidth, and ~300 MB more per token is about the share lost.
+- **Arm 2's quality is not measured here.** ggml-org's −25–29 % KL divergence was for the hc tensors together with
+  the gates and the PLE conv, so the hc tensors' own share is unknown.
+- **Arm 3 halves every figure, prefill included.**
+  - With MTP, llama.cpp computes the MTP block's hidden state at every prompt position, and the drafts cost more
+    than they save.
+  - LocalAI's log has no "draft acceptance rate" line. The server logs it at INFO; the streamed answer's final
+    `timings` (`draft_n`, `draft_n_accepted`) would carry it.
+  - Arm 3 stays off. Its Q4_0 MTP block is the first suspect if it is measured again.
+- The default stays arm 1 until the operator decides. Neither arm is live: Ask uses the 35B, and engine-qwen4 is not
+  the live engine.
 
 **On the node:** the arms run on a build of `engine-qwen4` beside the live engine, through twins that name that
 backend. The live engine and the live models are untouched; this is a test, not a swap, so there are no gates.
