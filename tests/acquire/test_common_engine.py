@@ -236,3 +236,30 @@ def test_without_held_is_current_a_held_unit_is_the_fetchers_to_judge(tmp_path):
     units = PreparingUnits()
     con, out = _held_pass(tmp_path, units)
     assert sorted(units.fetched) == ["a/1/mark.xml", "a/2/mark.xml", "a/3/mark.xml"], "as before (Cellar)"
+
+
+def test_a_held_unit_is_adopted_before_the_origin_s_slot_and_its_pace(tmp_path, monkeypatch):
+    """München, 2026-12-04: the Met's held objects were adopted one every
+    2.0 s — each took the origin's slot and waited out its `min_interval_s`
+    first, asking nothing. A held unit takes no slot; the two fetched do."""
+    from app.transfer import pool
+    taken = []
+    real = pool.acquire_endpoint_slot
+
+    def counted(*a, **k):
+        taken.append(1)
+        return real(*a, **k)
+    monkeypatch.setattr(pool, "acquire_endpoint_slot", counted)
+    units = HeldCurrentUnits(revised=["a/2/mark.xml"])
+    _con, out = _held_pass(tmp_path, units)
+    assert sorted(units.fetched) == ["a/2/mark.xml", "a/3/mark.xml"] and out["adopted"] == 1
+    assert len(taken) == 2, "the adopted unit took no slot, so it paid no pace"
+
+
+def test_a_pass_says_how_far_it_is_adopted_apart_from_fetched(tmp_path, monkeypatch):
+    """München, 2026-12-04: 36 minutes of the Met's pass said nothing after
+    its listing."""
+    monkeypatch.setattr(engine, "PASS_PROGRESS_S", 0.0)
+    con, _out = _held_pass(tmp_path, HeldCurrentUnits(revised=["a/2/mark.xml"]))
+    said = [r["message"] for r in con.execute("SELECT message FROM events") if r["message"].startswith("pass: ")]
+    assert said and said[-1] == "pass: 3 of 3 planned — 1 adopted from disk (nothing asked), 2 fetched, 0 failed"
