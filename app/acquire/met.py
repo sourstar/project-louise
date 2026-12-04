@@ -105,9 +105,11 @@ ATTEMPTS = 4
 IMAGES_IN_FLIGHT = 4
 #: and never more than this many image GETs in flight across the units: the
 #: images host was measured at 30 parallel streams, >= 12.5 MB/s with no
-#: refusal (München's h2ab2, 2026-12-04); 48 is that and half again, a 403 the
-#: unit's deferral as any other refusal
-IMAGE_CONNECTIONS = 48
+#: refusal (München's h2ab2, 2026-12-04), and no more is asked. It is an
+#: Imperva site of its own (incap 1661977; the API's is 1662004, the one that
+#: refused the node at 22:00Z the same day), a 403 the unit's deferral as any
+#: other refusal
+IMAGE_CONNECTIONS = 30
 _image_slots = threading.BoundedSemaphore(IMAGE_CONNECTIONS)
 
 _UNIT = re.compile(r"^objects/(\d{4})/(\d+)/object\.json$")
