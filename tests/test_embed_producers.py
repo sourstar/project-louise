@@ -450,5 +450,5 @@ def test_a_producer_held_by_its_tables_first_index_build_says_so(tmp_path, monke
         worker._say_idle(con, c)
     finally:
         vector_index._rewriting.discard(str(c.lance_dir))
-    assert _idle_lines(con) == ["embedding idle: its vector table is being rewritten (a compaction, "
-                                "or its first index build): writers stand down until it ends"]
+    assert _idle_lines(con) == [("embedding idle: its vector table is being rewritten (a compaction, "
+                                 "or its first index build): writers stand down until it ends")]
