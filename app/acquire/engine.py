@@ -19,6 +19,7 @@ import zipfile
 import sqlite3
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -1062,6 +1063,51 @@ def _adopt_held_unit(f: RemoteFile, collection, spec: AcquisitionSpec) -> _FileR
     return _adopt_one_file(f, collection, spec)
 
 
+def _adopt_lane(items: list[_WorkItem], collection, spec: AcquisitionSpec, workers: int,
+                stop, apply: Callable[[list[_FileResult]], None]) -> list[_WorkItem]:
+    """THE HELD UNITS ARE ADOPTED IN THEIR OWN LANE, BEFORE ANY UNIT ASKS THE
+    NETWORK (München, 2026-12-04: after a first burst the Met's pass adopted
+    ~150 held units a minute — 2,775 adopted and 45 fetched in 18.9 min, ~100k
+    held left, ~11 h). In the one pool every thread was soon held by a unit
+    that needs the origin: downloading, or waiting for its slot. A held unit
+    was adopted only when one of them let go, ~62 behind each fetch: the
+    counted ratio. A larger pool moves that stall, it does not remove it.
+
+    Here nothing waits on the network: each unit `_adopt_held_unit` could take
+    is tried on the pass's threads (a stat and a digest of its mark on disk)
+    and recorded by `apply` as the pool records any result. What is left —
+    units it could not adopt (not held, or bytes that do not verify, which
+    are then fetched) and every other unit — goes on, in the pass's own
+    order, to the pool that asks the origin. Where the fetcher does not say
+    a held unit is current, nothing is tried: the items go on unchanged."""
+    uf = spec.unit_fetcher
+    if uf is None or not getattr(uf, "held_is_current", False):
+        return items
+    revised = _revised_in_pass.get(str(collection.corpus_dir), frozenset())
+    lane = [it for it in items if it.sidecar is None and it.data is not None
+            and it.data.rel_path not in revised and uf.handles(it.data)]
+    if not lane:
+        return items
+    pass_held = getattr(uf, "pass_held", None)
+    adopted: set[int] = set()
+
+    def _try(it: _WorkItem) -> tuple[_WorkItem, _FileResult | None]:
+        if pass_held is not None and pass_held(collection):
+            return it, None             # held back: the pool says so, as for every unit
+        try:
+            return it, _adopt_held_unit(it.data, collection, spec)
+        except Exception:   # noqa: BLE001 — never the pass's end: the pool tries it again
+            return it, None
+
+    def _took(got: tuple[_WorkItem, _FileResult | None]) -> None:
+        it, r = got
+        if r is not None:
+            adopted.add(id(it))
+            apply([r])
+    transfer_pool.run_pool(lane, _try, _took, max_workers=workers, stop=stop)
+    return [it for it in items if id(it) not in adopted]
+
+
 def _unit_fetch(endpoint, f: RemoteFile, collection, spec: AcquisitionSpec,
                 manager, endpoint_key: str) -> _FileResult:
     """A unit the spec's UnitFetcher serves (spec.UnitFetcher): landed whole,
@@ -1815,8 +1861,9 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
     pass_held = getattr(spec.unit_fetcher, "pass_held", None) if spec.unit_fetcher is not None else None
     # the claim is already held by run_acquisition, covering the whole pass
     try:
+        asked = _adopt_lane(items, collection, spec, workers, stop, _apply)
         transfer_pool.run_pool(
-            items,
+            asked,
             _make_worker(transport, collection, spec, manager, ranked, stop, priority),
             _apply, max_workers=workers, stop=stop)
     except sqlite3.OperationalError as e:
