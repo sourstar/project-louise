@@ -50,7 +50,9 @@ from .rage import keep as rage_keep
 from .rage.dispatch import Level
 from .acquire import engine as acquire_engine
 from .acquire import claim as acquire_claim
+from .acquire import backoff as acquire_backoff
 from .acquire.spec import DiskPreflightError, LicenseAckRequiredError
+from .acquire.spec import TransportError as AcquireTransportError
 from .acquire.specs import ACQUIRE_REGISTRY
 from .bundles import genesis as bundle_genesis
 from .bundles import genesis_fetch as bundle_genesis_fetch
@@ -2732,6 +2734,35 @@ _paused_aborts: set[str] = set()
 #: name -> when to ask again a fetch another writer's claim refused (`_acquire_worker`,
 #: `_rearm_paused_aborts`). Guarded by `_acquire_lock`.
 _claim_retries: dict[str, float] = {}
+#: THE ORIGIN'S EPISODE ASKED AGAIN (München, 2026-12-04, D132:
+#: eurlex5-nemo-1024's startup fetch met Cellar's 500 on a listing page after
+#: its four attempts, was logged "failed", and nothing asked it again until
+#: the discovery 360 minutes away; the node's resume asks only what a pause
+#: stopped). A pass the origin's episode ended is a DEFERRAL (CLAUDE.md:
+#: deferral is not failure), asked again by `_claim_retries` in
+#: `_episode_retry_s(k)`: 5, 10, 20, 40, then every 60 minutes while the
+#: episodes follow one another. app/acquire/backoff.py's doubling, without its
+#: jitter: one client per collection, and the wait is said in the line.
+#: name -> the episodes in a row that ended its passes. Guarded by `_acquire_lock`.
+_episodes: dict[str, int] = {}
+EPISODE_RETRY_BASE_S = 300.0
+EPISODE_RETRY_CAP_S = 3600.0
+
+
+def _episode_retry_s(k: int) -> float:
+    """The wait before asking again a fetch the origin's episode ended,
+    the `k`-th in a row (k >= 1)."""
+    policy = acquire_backoff.Policy(base_s=EPISODE_RETRY_BASE_S, cap_s=EPISODE_RETRY_CAP_S)
+    return acquire_backoff.wait_s(k, policy, draw=lambda _lo, hi: hi)
+
+
+def _origins_episode(e: BaseException) -> bool:
+    """Did the origin end this pass — a timeout, a dropped connection, its
+    5xx after the attempts — rather than the request or our code? Read as the
+    engine reads a file's fault (`engine.transient`)."""
+    if isinstance(e, httpx.TransportError):
+        return True
+    return isinstance(e, AcquireTransportError) and acquire_engine.transient(f"{type(e).__name__}: {e}")
 #: re-arms whose collection the node holds and does not run this round (paused
 #: on its own, another writer's lock): asked once it runs again. Guarded by
 #: `_acquire_lock`.
@@ -2894,6 +2925,8 @@ def _acquire_worker(collection, spec, profile: str, reason: str) -> None:
         # ended it: app/acquire/engine.py `_end_trial`), so the next one
         # applies what the file and the trial's outcome now say
         restart = result.get("restart")
+        with _acquire_lock:
+            _episodes.pop(collection.name, None)        # the origin answered this pass
         try:
             db.log_event(con, "info", "acquire", f"corpus fetch ({reason}): {result}")
         except sqlite3.OperationalError:
@@ -2943,16 +2976,49 @@ def _acquire_worker(collection, spec, profile: str, reason: str) -> None:
                          f"({e}); retrying in {CLAIM_READ_AGAIN_S:.0f} s")
         except sqlite3.OperationalError:
             pass                    # the retry is armed: the line is a courtesy
-    except httpx.TransportError as e:
+    except acquire_engine.ListingDeferred as e:
+        # THE ORIGIN REFUSED THE LISTING, or it was not asked while the endpoint
+        # cools down after a refusal (the engine's `_list_once`): asked again
+        # when the endpoint may be, by the spec's own refusal rule (the Met:
+        # 10 s doubling to 5 min, then every 5 min; operator 2026-12-01)
+        wait = max(1.0, float(e.retry_in or 0.0))
+        with _acquire_lock:
+            _claim_retries[collection.name] = time.time() + wait
+            _retry_reason[collection.name] = "the origin's refusal"
+        at = time.strftime("%H:%M:%SZ", time.gmtime(time.time() + wait))
+        try:
+            db.log_event(con, "warn", "acquire",
+                         f"corpus fetch ({reason}) deferred — {e}; asked again in {wait:.0f} s, at {at}"[:400])
+        except sqlite3.OperationalError:
+            pass                    # the retry is armed: the line is a courtesy
+    except (httpx.TransportError, AcquireTransportError) as e:
+        if not _origins_episode(e):
+            # the request's own fault or ours (a 4xx, a parse): said as a
+            # failure, and left to a person, as before
+            db.log_event(con, "error", "acquire",
+                         f"corpus fetch ({reason}) failed: {type(e).__name__}: {e}"[:400])
+            return
         # THE ORIGIN DID NOT ANSWER — a timeout, a reset, a refused
-        # connection: the origin's state, not the collection's (CLAUDE.md:
-        # deferral is not failure). What landed is kept and checkpointed; the
-        # next discovery starts the fetch again, which is the backoff — a
-        # retry every round would hammer an origin that is down. Logged as an
-        # ERROR until 2026-10-13 (normattiva: one ReadTimeout).
-        db.log_event(con, "warn", "acquire",
-                     f"corpus fetch ({reason}) deferred — the origin did not answer "
-                     f"({type(e).__name__}: {e}); the next discovery retries it"[:400])
+        # connection, its 5xx after the attempts: the origin's state, not the
+        # collection's (CLAUDE.md: deferral is not failure). What landed is
+        # kept and checkpointed. Asked again in `_episode_retry_s` — never
+        # every round, which would hammer an origin that is down, and never
+        # left to the discovery 360 minutes away (D132, `_episodes`). Logged
+        # as an ERROR until 2026-10-13 (normattiva: one ReadTimeout); the
+        # app's TransportError until 2026-12-04 (eurlex5-nemo-1024: Cellar's 500)
+        with _acquire_lock:
+            k = _episodes[collection.name] = _episodes.get(collection.name, 0) + 1
+            wait = _episode_retry_s(k)
+            _claim_retries[collection.name] = time.time() + wait
+            _retry_reason[collection.name] = "the origin's episode"
+        at = time.strftime("%H:%MZ", time.gmtime(time.time() + wait))
+        try:
+            db.log_event(con, "warn", "acquire",
+                         f"corpus fetch ({reason}) deferred — the origin did not answer; asked again "
+                         f"in {wait / 60:.0f} min, at {at} (episode {k} in a row): "
+                         f"{type(e).__name__}: {e}"[:400])
+        except sqlite3.OperationalError:
+            pass                    # the retry is armed: the line is a courtesy
     except Exception as e:   # noqa: BLE001 — a fetch must never kill its thread silently
         db.log_event(con, "error", "acquire",
                      f"corpus fetch ({reason}) failed: {type(e).__name__}: {e}"[:400])
@@ -6938,7 +7004,7 @@ def _leave(gone: str, cons, current, previous_by_name, last_discover, why: str) 
     # ...and what waited to fetch it again: a collection made again under this
     # name owes none of it (`_gone.pop` at re-add, the same lesson)
     with _acquire_lock:
-        for table in (_claim_retries, _rearm_reason, _retry_reason):
+        for table in (_claim_retries, _rearm_reason, _retry_reason, _episodes):
             table.pop(gone, None)
         _paused_waiting.discard(gone)
         _paused_aborts.discard(gone)

@@ -247,6 +247,11 @@ def fetch(collection, con, profile: str, *, dry_run: bool = False,
     except (LicenseAckRequiredError, DiskPreflightError) as e:
         print(f"REFUSED: {e}", file=sys.stderr)
         return 2
+    except engine.ListingDeferred as e:
+        # the origin refused the listing, or the endpoint still cools down after
+        # a refusal: deferred, exit 3 as a pass the origin refused (`_report`)
+        print(f"deferred — {e}; re-run in {e.retry_in:.0f} s or later", file=sys.stderr)
+        return 3
     rc = _report(result)
     complete = rc == 0 and not result.get("stopped") and not result.get("aborted")
     if complete and record is not None:
