@@ -6,18 +6,28 @@ documented limit 80 req/s — as a bot protection scoring per client does —
 while every file opened an httpx client of its own: a new connection, no
 cookie kept (München, 2026-12-01). The rule, for every collection:
 
-  * ONE CLIENT per scheme and host for the process (`client_for`): its
-    connections reused (keep-alive), HTTP/2 where the origin offers it (the
-    `h2` package: one connection, requests multiplexed; HTTP/1.1 otherwise);
-  * BULK TRANSFERS ride HTTP/1.1 (`bulk=True`: a file of BULK_BYTES or more,
-    a resumed one, a Range segment), on a second client of the same origin
-    that shares its cookie jar. HTTP/2 multiplexes every request to a host
-    over ONE connection, framed by the pure-Python `h2` (16 KiB DATA frames):
-    the engine's segmented download (several Range requests, several
-    connections) would fold into one, and a multi-GB dump pay Python's
-    framing per frame. Many small requests are what HTTP/2 is for (the
-    Met's objects); a bulk file's speed is measured on HTTP/1.1 today, and
-    moves to HTTP/2 only once measured there;
+  * ONE CLIENT per scheme and host for the process (`client_for`), every
+    transfer on it, large or small;
+  * HTTP/1.1, ONE KEPT-ALIVE CONNECTION PER PARALLEL FETCH (operator,
+    2026-12-04, "A"): httpx's pool keeps each connection between its
+    requests (`KEEPALIVE_S`) and opens as many at once as the engine lets
+    run — its endpoint slots: the collection's `[fetch] connections`, the
+    node's per_endpoint, the origin's max_conns (app/transfer/pool.py). The
+    pool sets NO BOUND OF ITS OWN (`LIMITS`): a second, hidden cap would make
+    the setting a lie again, and a request over it would wait in httpx's
+    pool and fail with PoolTimeout. Measured on the Met (München,
+    2026-12-04, the worker image, 30 at once for 45 s): HTTP/1.1, 12.45 MB/s
+    or more, first byte after 0.16 s; HTTP/2, which carried every request to
+    a host on ONE connection from 12-01 to 12-04, 3.1 MB/s, first byte after
+    5.3 s, and the server dropped the connection at 17 s. httpcore reads an
+    HTTP/2 connection under one lock — one thread at the socket, ~21 queued
+    in the worker's stack dumps — and the live Met ran at 1.25 MB/s, its 30
+    "connections" being 30 streams of one connection.
+    THE STANDARD NOT ADOPTED: HTTP/2 (RFC 9113) over several connections
+    per origin. httpx keeps one HTTP/2 connection per origin and offers no
+    pool of them; it would pay only where an origin limits connections
+    rather than requests, which none of ours has been measured to do. `h2`
+    stays installed (requirements.txt) to measure it again;
   * its COOKIE JAR keeps what the origin sets — a protection's session
     cookies — and sends it back, as any browser does;
   * one honest product string (`USER_AGENT`): the project and its library,
@@ -31,14 +41,13 @@ disguising the client. That would evade the origin's protection.
 
 A client is NEVER CLOSED while the process runs: a client closed under a
 thread still reading it is how EUR-Lex5.next's manifest was overwritten
-(app/acquire/cellar.py, the SPARQL thread). Its pool's limits are httpx's.
+(app/acquire/cellar.py, the SPARQL thread).
 """
 from __future__ import annotations
 
 import re
 import threading
 import time
-from http.cookiejar import CookieJar
 from urllib.parse import urlsplit
 
 import httpx
@@ -49,37 +58,35 @@ import httpx
 USER_AGENT = (f"louise-rag/0.1 (+https://github.com/sourstar/project-louise) "
               f"httpx/{httpx.__version__}")
 
-#: a transfer of this many bytes or more is BULK: HTTP/1.1
+#: a transfer of this many bytes or more is BULK (the transport's word for a
+#: large or resumed file); it rides the same client as every other request
 BULK_BYTES = 8 * 2**20
 
-_clients: dict[str, httpx.Client] = {}       # origin (and origin + BULK_KEY) -> its client
-_jars: dict[str, CookieJar] = {}             # origin -> the cookie jar its two clients share
+#: how long a connection is kept idle for its next request: past a pacing
+#: gap, not past an origin's own idle timeout by much (nginx's default 75 s)
+KEEPALIVE_S = 30.0
+
+#: no bound of the pool's own: the engine's endpoint slots are the bound
+#: (module docstring); every connection that ran is kept alive
+LIMITS = httpx.Limits(max_connections=None, max_keepalive_connections=None, keepalive_expiry=KEEPALIVE_S)
+
+_clients: dict[str, httpx.Client] = {}       # origin -> its client
 _lock = threading.Lock()
-BULK_KEY = "#bulk"
-
-
-def _http2() -> bool:
-    try:
-        import h2  # noqa: F401 — httpx speaks HTTP/2 only with it
-        return True
-    except ImportError:
-        return False
 
 
 def client_for(url: str, *, bulk: bool = False) -> httpx.Client:
-    """The process's one client for `url`'s scheme and host (case-folded);
-    `bulk`: its HTTP/1.1 twin for a large transfer, the same cookie jar (an
-    `http.cookiejar.CookieJar` given to httpx is kept, not copied)."""
+    """The process's one client for `url`'s scheme and host (case-folded):
+    HTTP/1.1, a kept-alive connection per request running at once, its own
+    cookie jar. `bulk` names a large or resumed transfer and is the same
+    client: until 2026-12-04 it was an HTTP/1.1 twin of an HTTP/2 client."""
     parts = urlsplit(url)
     origin = f"{parts.scheme}://{parts.netloc}".lower()
-    key = origin + (BULK_KEY if bulk else "")
     with _lock:
-        c = _clients.get(key)
+        c = _clients.get(origin)
         if c is None:
-            jar = _jars.setdefault(origin, CookieJar())
-            c = httpx.Client(follow_redirects=True, http2=_http2() and not bulk,
-                             headers={"User-Agent": USER_AGENT}, cookies=jar)
-            _clients[key] = c
+            c = httpx.Client(follow_redirects=True, http2=False, limits=LIMITS,
+                             headers={"User-Agent": USER_AGENT})
+            _clients[origin] = c
         return c
 
 

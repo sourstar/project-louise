@@ -1,9 +1,11 @@
 fastapi>=0.115
 uvicorn[standard]>=0.30
 httpx>=0.27
-# HTTP/2 FOR httpx (operator, 2026-12-01, "Do it, as part of RAGE API"): one
-# steady client per origin (app/rage/origin_client.py) speaks HTTP/2 where the
-# origin offers it — one connection, its requests multiplexed
+# HTTP/2 FOR httpx: installed, not used. The one client per origin
+# (app/rage/origin_client.py) spoke HTTP/2 from 2026-12-01 and HTTP/1.1 since
+# 2026-12-04 (operator, "A"; the Met, 30 at once: 3.1 MB/s on HTTP/2, 12.45 on
+# HTTP/1.1). Kept to measure HTTP/2 again (the standard not adopted, named
+# there)
 h2==4.4.1
 pydantic>=2.7
 jinja2>=3.1
