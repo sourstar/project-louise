@@ -124,6 +124,10 @@ def test_a_right_pick_the_form_keeps_and_one_it_loses_are_told_apart():
             {"subject": "Svizzeri", "property": "P108", "object": "", "verdict": "right"},
             {"subject": "Lannoy", "property": "P1366", "object": "Francia", "verdict": "wrong"}]
     assert pilot_form.score(card, rows)[0] == "kept 1, lost 1, not repeated 1", "either way round"
+    linked = [{"subject": "guerra", "property": "P31", "object": "", "verdict": "wrong value"}]
+    lines = pilot_form.score(linked, rows)
+    assert lines[0] == "not scored 1" and "not picked" in lines[-1], \
+        "a wrong link the event form wrote is no pick: said so, never 'not found'"
 
 
 def test_the_scorecard_kept_with_the_tool_reads():

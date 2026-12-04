@@ -1061,6 +1061,7 @@ def derive(root: Path, sister_id: str, *,
             return sister
         require_signer(key, now)          # before the Codex is written
         shard_dir_path = write(root, sister, her_sister, name=name)
+        complete_terms(root, sister, shard_dir_path)
         vectors, envelope, extra = derived
         write_calibration(shard_dir_path, sister, vectors, envelope, key=key, now=now, **extra)
         return sister
@@ -1090,6 +1091,7 @@ def derive(root: Path, sister_id: str, *,
                                  query_vectors=got_q)))
         own = (vectors, envelope, query_vectors)
     shard_dir_path = write(root, sister, her_sister, name=name)
+    complete_terms(root, sister, shard_dir_path)
     if any(_same_reference(sister, s) for s in sources):
         carry_calibration(root, sister, shard_dir_path, *sources)
     elif own is not None:
@@ -1212,6 +1214,32 @@ def _write_own_calibration(codex: Codex, shard_dir_path: Path, embed,
                       query_vectors=query_vectors, pairs=pairs)
 
 
+def complete_terms(root: Path, codex: Codex, d: Path) -> str | None:
+    """`LICENSE-TERMS` for a Codex that pins terms and whose SHARD lacks the
+    member: copied from a held collection holding the very bytes (RULE 1),
+    else from its plugin's own file, either one checked against the pin
+    (`write_terms`). Where it came from, or None when nothing was written.
+
+    A SISTER TOO (München, 2026-12-04, case J: `normattiva-nemo-1024`, a
+    sister of yellow-class Normattiva): `derive` wrote her Codex and no
+    terms, so `hold collection ack` refused her for want of them, and the
+    carry that was to bring her sister's ack refused her for want of an ack.
+    Her sister is not asked to hold the member: Normattiva held none."""
+    import hashlib
+    want = codex.license.terms_sha256
+    if not want or (d / "LICENSE-TERMS").is_file():
+        return None
+    for n, held in _held(root):
+        if held.collection_id == codex.collection_id:
+            continue
+        t = shard_dir_of(root, n) / "LICENSE-TERMS"
+        if t.is_file() and "sha256:" + hashlib.sha256(t.read_bytes()).hexdigest() == want:
+            write_terms(d, codex, codex.plugin, terms_path=t)
+            return n
+    write_terms(d, codex, codex.plugin)
+    return f"the {codex.plugin} plugin"
+
+
 def complete_members(root: Path, codex: Codex) -> list[tuple[str, str]]:
     """The SHARD members a whole Codex names, for one written as it is
     (`hold collection create --recipe codex.json`, 2026-11-08: pubmed's
@@ -1222,7 +1250,6 @@ def complete_members(root: Path, codex: Codex) -> list[tuple[str, str]]:
     checked against the pin) and the slicing map (`write_slicing_map`).
     A member already there is left. [(member, from)] for what was written;
     CodexError where a member is named and no held collection holds it."""
-    import hashlib
     from app.pack import slicing
     from . import shard as shard_mod
     d = shard_dir_of(root, name_of(root, codex.collection_id))
@@ -1236,17 +1263,9 @@ def complete_members(root: Path, codex: Codex) -> list[tuple[str, str]]:
                     and _same_reference(codex, h)), None)
         carry_calibration(root, codex, d, *([src] if src is not None else []))
         done.append(("calibration", name_of(root, src.collection_id)))
-    want = codex.license.terms_sha256
-    if want and not (d / "LICENSE-TERMS").is_file():
-        for n, _h in others:
-            t = shard_dir_of(root, n) / "LICENSE-TERMS"
-            if t.is_file() and "sha256:" + hashlib.sha256(t.read_bytes()).hexdigest() == want:
-                write_terms(d, codex, codex.plugin, terms_path=t)
-                done.append(("LICENSE-TERMS", n))
-                break
-        else:
-            write_terms(d, codex, codex.plugin)
-            done.append(("LICENSE-TERMS", f"the {codex.plugin} plugin"))
+    terms_from = complete_terms(root, codex, d)
+    if terms_from:
+        done.append(("LICENSE-TERMS", terms_from))
     fam = slicing.family_map_of(codex.slicing)
     if fam and not (d / slicing.map_member(fam)).is_file():
         src = next((n for n, _h in others if (shard_dir_of(root, n) / slicing.map_member(fam)).is_file()), None)
