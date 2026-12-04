@@ -1596,6 +1596,7 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
                              extras_selected=getattr(collection, "extras", ()),
                              stop=stop, priority=priority, until=until)
     _stop_check(stop, "after listing")
+    planning_from = time.monotonic()
     # what the inventory found worth saying (spec.Inventory `reports`: an
     # expression the origin's changelog reports deleted, never removed here)
     # — said as events, with the collection's name
@@ -1670,6 +1671,7 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
     # pass's stop, bound as a listing's is, so a long build reads it (Q7)
     prepare = getattr(spec.unit_fetcher, "prepare", None) if spec.unit_fetcher is not None else None
     _revised_in_pass[str(collection.corpus_dir)] = frozenset()      # this pass's own, below
+    prepare_from = time.monotonic()
     if prepare is not None:
         try:
             # its answer: held files the bulk shows the origin revised in place
@@ -1688,6 +1690,15 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
             raise
         except Exception as e:   # noqa: BLE001 — an optimisation of the pass, never its failure
             db.log_event(con, "warn", "acquire", f"bulk transport not prepared: {type(e).__name__}: {e}"[:400])
+    # THE PLANNING SAYS WHAT IT TOOK (2026-12-04, the Met: 9.5 minutes between
+    # its listing and its pool, said by nothing): the per-file passes and the
+    # fetcher's preparation, timed apart
+    revised_n = len(_revised_in_pass.get(str(collection.corpus_dir), ()))
+    db.log_event(con, "info", "acquire",
+                 f"planned: {len(files):,} listed — {len(pending):,} to fetch ({revised_n:,} revised by the "
+                 f"origin), {len(waiting):,} waiting out a backoff, {skipped:,} current; the per-file checks "
+                 f"{prepare_from - planning_from:.1f} s"
+                 + (f", the fetcher's preparation {time.monotonic() - prepare_from:.1f} s" if prepare else ""))
     items = _build_work_items(files, pending, spec)
     # THE DAILY CAP (the collection's [fetch] max_requests_per_day): the pass
     # takes what is left of today's requests; the rest stays pending for the

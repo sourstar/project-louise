@@ -263,3 +263,14 @@ def test_a_pass_says_how_far_it_is_adopted_apart_from_fetched(tmp_path, monkeypa
     con, _out = _held_pass(tmp_path, HeldCurrentUnits(revised=["a/2/mark.xml"]))
     said = [r["message"] for r in con.execute("SELECT message FROM events") if r["message"].startswith("pass: ")]
     assert said and said[-1] == "pass: 3 of 3 planned — 1 adopted from disk (nothing asked), 2 fetched, 0 failed"
+
+
+def test_the_planning_says_what_it_took(tmp_path):
+    """2026-12-04, the Met: 9.5 minutes between its listing and its pool, said
+    by nothing. The per-file checks and the fetcher's preparation, timed apart."""
+    con, _out = _held_pass(tmp_path, HeldCurrentUnits(revised=["a/1/mark.xml"]))
+    said = [r["message"] for r in con.execute("SELECT message FROM events") if r["message"].startswith("planned: ")]
+    assert len(said) == 1, said
+    assert said[0].startswith("planned: 3 listed — 3 to fetch (1 revised by the origin), 0 waiting out a "
+                              "backoff, 0 current; the per-file checks "), said[0]
+    assert ", the fetcher's preparation " in said[0] and said[0].endswith(" s")

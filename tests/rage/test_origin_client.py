@@ -111,3 +111,26 @@ def test_the_range_segments_take_the_bulk_client():
     import inspect
     for fn in (th._stream_range, th._fetch_range):
         assert "_client_for(url, bulk=True)" in inspect.getsource(fn), fn.__name__
+
+
+def test_the_conditional_get_lands_nothing_on_a_304_and_the_file_on_a_200(monkeypatch, tmp_path):
+    """RFC 9110 §13.1.2 If-None-Match (the Met's CSV, 2026-12-04): the ETag is
+    sent; a 304 leaves `dest` untouched and moves no byte; a 200 lands the file
+    and answers the ETag the origin states."""
+    sent = []
+
+    def handler(request):
+        sent.append(request.headers.get("if-none-match"))
+        if request.headers.get("if-none-match") == '"e1"':
+            return httpx.Response(304, headers={"ETag": '"e1"'})
+        return httpx.Response(200, content=b"rows", headers={"ETag": '"e2"'})
+    mock = httpx.Client(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(th, "_client_for", lambda url, bulk=False: mock)
+    ep = Endpoint(transport=Transport.HTTPS, url=URL)
+    t = th.HttpsTransport()
+    assert t.fetch_if_changed(ep, RemoteFile(rel_path="f", remote="f"), tmp_path / "f", '"e1"') == (None, '"e1"')
+    assert not (tmp_path / "f").exists() and not (tmp_path / "f.part").exists()
+    assert t.fetch_if_changed(ep, RemoteFile(rel_path="f", remote="f"), tmp_path / "f", '"e0"') == (4, '"e2"')
+    assert (tmp_path / "f").read_bytes() == b"rows"
+    assert t.fetch_one(ep, RemoteFile(rel_path="g", remote="g"), tmp_path / "g", 0) == 4
+    assert sent == ['"e1"', '"e0"', None], "fetch_one sends no validator"
