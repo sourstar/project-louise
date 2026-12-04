@@ -957,6 +957,25 @@ def _unit_reports(con, spec: AcquisitionSpec, last: list[float], *, final: bool 
         db.log_event(con, "info", "acquire", str(note)[:400])
 
 
+#: how often a pass says how far it is (`_pass_progress`)
+PASS_PROGRESS_S = UNIT_REPORT_S
+
+
+def _pass_progress(con, counters: dict, total: int, last: list[float]) -> None:
+    """THE PASS SAYS HOW FAR IT IS, at most every PASS_PROGRESS_S (München,
+    2026-12-04: 36 minutes of the Met's pass said nothing after its listing,
+    while it adopted a held unit every 2 s): its units done of those it
+    planned, adopted from disk apart from fetched."""
+    if time.monotonic() - last[0] < PASS_PROGRESS_S:
+        return
+    last[0] = time.monotonic()
+    done = counters["fetched"] + counters["failed"] + counters["aborted"] + counters["deferred"]
+    db.log_event(con, "info", "acquire",
+                 f"pass: {done:,} of {total:,} planned — {counters['adopted']:,} adopted from disk "
+                 f"(nothing asked), {counters['fetched'] - counters['adopted']:,} fetched, "
+                 f"{counters['failed']:,} failed")
+
+
 #: an HTTP status as httpx and our transports word it: "Client error '403
 #: Forbidden'" (raise_for_status), "met: 403 to <url>" (our own)
 _STATUS_IN = re.compile(r"'(\d{3}) [A-Za-z]|\b(\d{3}) to ")
@@ -1025,6 +1044,24 @@ def _refused(endpoint, f: RemoteFile, spec: AcquisitionSpec, manager, endpoint_k
 _revised_in_pass: dict[str, frozenset] = {}
 
 
+def _adopt_held_unit(f: RemoteFile, collection, spec: AcquisitionSpec) -> _FileResult | None:
+    """A HELD UNIT IS ADOPTED, NOT ASKED AGAIN, where its fetcher says a held
+    unit is current (spec.UnitFetcher `held_is_current`), its completion mark
+    is on disk and this pass's `prepare` did not name it revised (the Met,
+    2026-12-03, München: its ledger restarted with the collection's
+    re-create, and ~700 objects every 10 min already on disk were fetched
+    again). Verified and recorded as `_adopt_one_file` does; None where it is
+    not one, or its bytes do not verify (then it is fetched)."""
+    uf = spec.unit_fetcher
+    if uf is None or not getattr(uf, "held_is_current", False) or not uf.handles(f):
+        return None
+    if f.rel_path in _revised_in_pass.get(str(collection.corpus_dir), frozenset()):
+        return None
+    if not (collection.corpus_dir / f.rel_path).is_file():
+        return None
+    return _adopt_one_file(f, collection, spec)
+
+
 def _unit_fetch(endpoint, f: RemoteFile, collection, spec: AcquisitionSpec,
                 manager, endpoint_key: str) -> _FileResult:
     """A unit the spec's UnitFetcher serves (spec.UnitFetcher): landed whole,
@@ -1032,16 +1069,11 @@ def _unit_fetch(endpoint, f: RemoteFile, collection, spec: AcquisitionSpec,
     records the mark's row and digest; the listing's date is what the next
     pass compares (`_is_pending`). Raises as the normal path raises."""
     dest = collection.corpus_dir / f.rel_path
-    # A HELD UNIT IS ADOPTED, NOT ASKED AGAIN, where its fetcher says a held
-    # unit is current (spec.UnitFetcher `held_is_current`) and this pass's
-    # `prepare` did not name it revised: the Met, 2026-12-03 (München) — its
-    # ledger restarted with the collection's re-create, and ~700 objects
-    # every 10 min already on disk were fetched again
-    if (getattr(spec.unit_fetcher, "held_is_current", False) and dest.is_file()
-            and f.rel_path not in _revised_in_pass.get(str(collection.corpus_dir), frozenset())):
-        adopted = _adopt_one_file(f, collection, spec)
-        if adopted is not None:
-            return adopted
+    # a held unit is adopted (`_adopt_held_unit`); the worker asks it before
+    # the origin's slot, so this one is reached on a mirror's retry alone
+    adopted = _adopt_held_unit(f, collection, spec)
+    if adopted is not None:
+        return adopted
     started = time.monotonic()
     try:
         moved = int(spec.unit_fetcher.fetch(endpoint, f, dest) or 0)
@@ -1218,6 +1250,15 @@ def _make_worker(transport, collection, spec, manager, ranked, stop, priority):
     def _work(item: _WorkItem) -> list[_FileResult]:
         if pass_held is not None and pass_held(collection):
             return []                   # the pass is held back: nothing more is asked, nothing recorded
+        # A HELD UNIT IS ADOPTED BEFORE THE ORIGIN'S SLOT (München, 2026-12-04:
+        # the Met's held objects were adopted one every 2.0 s — each took the
+        # slot and waited out the origin's `min_interval_s` before
+        # `_unit_fetch` adopted it, asking nothing: ~115k held units, ~70 h).
+        # Nothing crosses the network, so no slot, no pace, no budget
+        if item.sidecar is None and item.data is not None:
+            adopted = _adopt_held_unit(item.data, collection, spec)
+            if adopted is not None:
+                return [adopted]
         if ready is not None and item.data is not None:
             # what the unit needs first, waited for WITHOUT a slot (eurlex's
             # pipeline: its listing window); bounded and stop-aware by contract
@@ -1755,8 +1796,10 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
         while _zip_delta_fallbacks:
             db.log_event(con, "warn", "acquire", "zip delta: " + _zip_delta_fallbacks.pop(0))
         _unit_reports(con, spec, last_report)
+        _pass_progress(con, counters, len(items), last_progress)
 
     last_report = [time.monotonic()]
+    last_progress = [time.monotonic()]
     workers = min(manager.platform.transfer.workers, max(1, len(items)))
     pass_held = getattr(spec.unit_fetcher, "pass_held", None) if spec.unit_fetcher is not None else None
     # the claim is already held by run_acquisition, covering the whole pass
