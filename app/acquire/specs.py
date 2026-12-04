@@ -752,7 +752,7 @@ MET_SPEC = AcquisitionSpec(
         # the collection API: no key; "Please limit request rate to 80
         # requests per second" (metmuseum.github.io). The rate between unit
         # starts is FOUND by AIMD (etiquette below), from 4 a second
-        Endpoint(transport=Transport.HTTPS, url=met.API_URL, max_conns=8),
+        Endpoint(transport=Transport.HTTPS, url=met.API_URL, max_conns=80),
     ),
     # the bulk (MetObjects.csv) first, then every object the API lists
     inventory=met.LISTING,
@@ -778,7 +778,15 @@ MET_SPEC = AcquisitionSpec(
     # cool-down); one steady client at 0.5 a second, 600 GETs then 60 s, ran
     # 2,400 of 2,400 answered 200 in 80 minutes. The rate is pinned there,
     # start and ceiling both, until a faster one is measured the same way
-    etiquette=RateLimit(max_conns=8, refusal_statuses=(403, 429), refusal_cool_s=1800.0,
+    # CONNECTIONS (operator, 2026-12-04: "increase the number of connections
+    # so to have 45 requests per second (30 connections?)"): the Met states a
+    # rate, 80 a second, and no connection count, so the origin's bound is
+    # one socket per request a second it allows. Without a collection's
+    # `[fetch] connections` the node's per_endpoint (4) stands, as before;
+    # with one, the file's — as a `trial` first (fetch_settings.py), the
+    # first refusal reverting to the 0.5 below
+    etiquette=RateLimit(max_conns=80, origin_max_rps=80.0,
+                        refusal_statuses=(403, 429), refusal_cool_s=1800.0,
                         # a refusal retried in 10 s, doubling to 5 minutes, then every
                         # 5 minutes; the pace never below 0.5 (operator, 2026-12-01)
                         refusal_backoff_base_s=10.0, refusal_backoff_cap_s=300.0, aimd_min_rps=0.5,

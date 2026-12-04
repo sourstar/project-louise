@@ -229,16 +229,21 @@ class TransferManager:
     # ---------------- per-endpoint etiquette ----------------
 
     def endpoint_slots(self, endpoint, spec=None) -> int:
-        """min(global per_endpoint, Endpoint.max_conns, RateLimit.max_conns).
+        """min(global per_endpoint — or the collection's own `connections`
+        (RateLimit.connections) in its place —, Endpoint.max_conns,
+        RateLimit.max_conns).
 
         Both max_conns fields exist and default to 4; honoring only one would
         be exactly the "etiquette as folklore" failure §5.2 names.
         """
-        limits = [self._platform.transfer.per_endpoint]
+        etiquette = getattr(spec, "etiquette", None) if spec is not None else None
+        # a collection's own `[fetch] connections` in place of the node's
+        # per_endpoint, under the origin's two (app/acquire/fetch_settings.py)
+        own = getattr(etiquette, "connections", None)
+        limits = [int(own) if own else self._platform.transfer.per_endpoint]
         endpoint_max = getattr(endpoint, "max_conns", None)
         if endpoint_max:
             limits.append(int(endpoint_max))
-        etiquette = getattr(spec, "etiquette", None) if spec is not None else None
         etiquette_max = getattr(etiquette, "max_conns", None)
         if etiquette_max:
             limits.append(int(etiquette_max))
@@ -359,11 +364,34 @@ class TransferManager:
             return None
         # the last good rate THE NODE kept for this endpoint, whatever
         # collection learned it (Architecture, reviewing #1086)
-        kept = aimd.load(key)
+        kept = aimd.load(key, made.maximum)
         if kept is not None:
             made.seed(kept)
         with self._lock:
             return self._aimd.setdefault(key, made)
+
+    def reset_rate(self, key: str, spec):
+        """`key`'s controller made again from `spec` where its pin differs
+        from the one held — a pass whose collection's `[fetch]
+        requests_per_second` changed, or a TRIAL's first refusal reverting
+        to the working spec (app/acquire/fetch_settings.py), which the
+        in-flight pass's next starts then follow. The same pin keeps the
+        controller and what it has found."""
+        from app.acquire import aimd
+        made = aimd.of_spec(spec)
+        with self._lock:
+            got = self._aimd.get(key)
+            if made is None:
+                self._aimd.pop(key, None)
+                return None
+            if got is not None and (got.start, got.maximum) == (made.start, made.maximum):
+                return got
+        kept = aimd.load(key, made.maximum)
+        if kept is not None:
+            made.seed(kept)
+        with self._lock:
+            self._aimd[key] = made
+        return made
 
     def pace(self, key: str, min_interval_s: float | None) -> float:
         """Seconds to wait before a request may start on `key`: what is left
