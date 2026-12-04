@@ -104,6 +104,14 @@ That workaround is in no patch, as for 0040.
     header range after 9.4 MB, and nothing was kept.
   - Measured the same day: one connection ~3 MiB/s, eight ~16 MiB/s together.
   - Checked from the cloud against the real shard 4: its header and one hc tensor in 2.2 s.
+- What is swapped: the hc tensors the base holds at Q8_0, which are the four hc matrices of each of the 40 layers,
+  160 tensors, 645 MiB in BF16. Read from the pinned file's own header
+  (`tests/fixtures/qwen4/bartowski-Qwen4-35B-A3B-Q4_K_M.tensors.tsv`, 912 tensors). Left as bartowski made them:
+  - the 82 hc norms, at F32: F16 would lose precision;
+  - the MTP block's hc tensors (blk.40 and `nextn.hc_head_*`, Q4_0): only llama.cpp's MTP graph reads them, and our
+    model files don't ask for it.
+  - The first count was taken from bartowski's recipe, which sets blk.40 by a prefix and leaves 1-D norms at F32 by
+    default. The node's run refused: 246, not 160. Nothing was written.
 - BF16 → F16 is exact for every value in F16's normal range. A value under it is counted as inexact; one over it
   stops the tool.
 - Every other tensor keeps its bytes, and every metadata key is copied by gguf-py's own `copy_with_new_metadata`.

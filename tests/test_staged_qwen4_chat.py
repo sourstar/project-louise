@@ -72,22 +72,39 @@ def test_arm_2_s_inputs_are_pinned_at_the_same_commit():
     assert all(f"/resolve/{COMMIT}/" in b["uri"] and re.fullmatch(r"[0-9a-f]{64}", b["sha256"]) for b in body["bf16"])
 
 
-def _pinned() -> dict[str, str]:
-    out = {}
-    for item in TYPES.read_text(encoding="utf-8").split():
-        pattern, typ = item.rsplit("=", 1)
-        if pattern.startswith("^") and pattern.endswith("$"):
-            out[pattern[1:-1].replace("\\.", ".")] = typ
-    return out
+HEADER = TYPES.with_name("bartowski-Qwen4-35B-A3B-Q4_K_M.tensors.tsv")
 
 
-def test_the_pattern_takes_exactly_the_160_hyper_connections_bartowski_holds_at_q8_0():
-    pinned = _pinned()
-    taken = hc.hc_names(pinned)
+def _header() -> list[tuple[str, str, str]]:
+    return [tuple(line.split("\t")) for line in HEADER.read_text(encoding="utf-8").splitlines()
+            if line and not line.startswith("#")]
+
+
+def test_the_swap_takes_exactly_the_160_hc_matrices_the_pinned_file_holds_at_q8_0():
+    """Read on the pinned file's own header, not on bartowski's recipe: the recipe's `^blk\\.40\\.=q4_0` and the
+    1-D norms it leaves at F32 by default were missed by a first count, and the node's run refused (246, not 160)."""
+    header = _header()
+    assert len(header) == 912
+    types = {n: t for n, t, _ in header}
+    taken = hc.to_swap((n, t) for n, t, _ in header)
     assert len(taken) == hc.HC_COUNT == 160
-    assert {pinned[n] for n in taken} == {"q8_0"}
+    assert {types[n] for n in taken} == {"Q8_0"}
+    assert {int(n.split(".")[1]) for n in taken} == set(range(40)), "the 40 layers; not the MTP block, blk.40"
     assert {n.split(".")[2] for n in taken} == {"hc_attn_up", "hc_attn_down_inject", "hc_ffn_up", "hc_ffn_down_inject"}
-    assert not any(hc.HC.match(n) for n in pinned if n not in taken)
+    left = sorted(n for n, _, _ in header if hc.HC.match(n) and n not in taken)
+    assert len(left) == 86
+    assert {types[n] for n in left if n.split(".")[2].endswith("_norm")} == {"F32"}, "82 norms stay F32"
+    assert {types[n] for n in left if not n.split(".")[2].endswith("_norm")} == {"Q4_0"}
+    assert {n.split(".")[1] for n in left if types[n] == "Q4_0"} == {"40"}, "the MTP block's, as bartowski made them"
+
+
+def test_the_header_fixture_is_the_one_bartowski_s_recipe_describes():
+    recipe = TYPES.read_text(encoding="utf-8").split()
+    exact = {p[1:-1].replace("\\.", "."): t for p, t in (i.rsplit("=", 1) for i in recipe)
+             if p.startswith("^") and p.endswith("$")}
+    types = {n: t for n, t, _ in _header()}
+    assert all(types[n].lower() == t for n, t in exact.items() if n in types)
+    assert {n for n in exact if hc.HC.match(n)} == set(hc.to_swap(types.items()))
 
 
 def test_bf16_to_f16_is_exact_in_f16_s_normal_range_and_refuses_over_it():
@@ -122,8 +139,12 @@ def test_the_tool_end_to_end_keeps_every_key_and_byte_but_the_hc_tensors(tmp_pat
     g = GGUF
     rng = np.random.default_rng(0)
     names = ["token_embd.weight", "blk.0.attn_qkv_gate.weight", "blk.0.hc_attn_up.weight", "blk.0.hc_ffn_up.weight",
-             "blk.1.hc_attn_down_inject.weight", "blk.1.ffn_up_shexp.weight"]
-    weights = {n: (rng.standard_normal((8, 64)) * 0.05).astype(np.float32) for n in names}
+             "blk.0.hc_attn_norm.weight", "blk.1.hc_attn_down_inject.weight", "blk.1.ffn_up_shexp.weight",
+             "blk.2.hc_attn_up.weight"]
+    weights = {n: (rng.standard_normal((64,) if n.endswith("_norm.weight") else (8, 64)) * 0.05).astype(np.float32)
+               for n in names}
+    kept = {"blk.0.hc_attn_norm.weight": g.GGMLQuantizationType.F32,     # a norm: F32 in both, stays F32
+            "blk.2.hc_attn_up.weight": g.GGMLQuantizationType.Q4_0}       # as the MTP block's: not at Q8_0, kept
 
     def write(path, typ_of):
         w = g.GGUFWriter(path, arch="qwen4exp")
@@ -141,9 +162,9 @@ def test_the_tool_end_to_end_keeps_every_key_and_byte_but_the_hc_tensors(tmp_pat
         w.close()
 
     base, src, out = tmp_path / "base.gguf", tmp_path / "bf16.gguf", tmp_path / "out.gguf"
-    write(base, lambda n: g.GGMLQuantizationType.Q8_0 if hc.HC.match(n) or n.endswith("gate.weight")
-          else g.GGMLQuantizationType.F32)
-    write(src, lambda n: g.GGMLQuantizationType.BF16)
+    write(base, lambda n: kept[n] if n in kept else (     # F32 is 0: not `or`
+        g.GGMLQuantizationType.Q8_0 if hc.HC.match(n) or n.endswith("gate.weight") else g.GGMLQuantizationType.F32))
+    write(src, lambda n: g.GGMLQuantizationType.F32 if n.endswith("_norm.weight") else g.GGMLQuantizationType.BF16)
     assert hc.main([str(base), str(out), "--bf16", str(src), "--expected", "3"]) == 0
 
     b, o, s = g.GGUFReader(base), g.GGUFReader(out), g.GGUFReader(src)
@@ -152,7 +173,7 @@ def test_the_tool_end_to_end_keeps_every_key_and_byte_but_the_hc_tensors(tmp_pat
     bt, ot, st = ({t.name: t for t in r.tensors} for r in (b, o, s))
     assert list(bt) == list(ot), "the same tensors in the same order"
     for n in names:
-        if hc.HC.match(n):
+        if hc.HC.match(n) and n not in kept:
             assert ot[n].tensor_type == g.GGMLQuantizationType.F16
             want = g.quants.dequantize(st[n].data, g.GGMLQuantizationType.BF16)
             assert np.array_equal(np.asarray(ot[n].data, dtype=np.float32), want)

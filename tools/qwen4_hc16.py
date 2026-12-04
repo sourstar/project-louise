@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Qwen4-35B-A3B's comparison arm (the operator, 2026-12-04: "1 as default and prepare 2 for speed comparison";
-docs/notes/qwen4.md): bartowski's Q4_K_M, byte for byte, but for its 160 hyper-connection tensors (`blk.N.hc_*`),
-which it holds at Q8_0, here at F16 from bartowski's own BF16 conversion of Qwen's weights.
+docs/notes/qwen4.md): bartowski's Q4_K_M, byte for byte, but for its 160 hyper-connection matrices (`blk.N.hc_*`),
+which it holds at Q8_0, here at F16 from bartowski's own BF16 conversion of Qwen's weights. Its hc norms stay F32.
 
 The two arms then differ in nothing but the hyper-connections' precision: the speed comparison measures that alone.
 Every other tensor keeps its type and its bytes; every metadata key is copied by gguf-py's own copier
@@ -47,9 +47,14 @@ from typing import Any
 
 import numpy as np
 
-#: the hyper-connection tensors: blk.N.hc_attn_up, hc_attn_down_inject, hc_ffn_up, hc_ffn_down_inject
+#: the hyper-connection tensors of a block: hc_attn_up, hc_attn_down_inject, hc_ffn_up, hc_ffn_down_inject, and
+#: the 1-D hc_attn_norm, hc_ffn_norm
 HC = re.compile(r"^blk\.\d+\.hc_[a-z_]+\.weight$")
-#: Qwen4-35B-A3B: four hc tensors in each of its 40 layers (the MTP block, blk.40, has none)
+#: what is swapped: the hc tensors the base holds at this type. In bartowski's file (its own header,
+#: tests/fixtures/qwen4/...tensors.tsv) that is the four hc matrices of each of the 40 layers. Left as they are: the
+#: 82 hc norms, at F32 (F16 would lose precision), and the MTP block's (blk.40, Q4_0), which only llama.cpp's MTP
+#: graph reads and our model files do not ask for.
+SWAP_FROM = "Q8_0"
 HC_COUNT = 160
 F16_MAX = 65504.0
 F16_MIN_NORMAL = 2.0 ** -14
@@ -82,8 +87,9 @@ def bf16_to_f16(raw: np.ndarray) -> tuple[np.ndarray, float, int]:
     return f16, max_abs, inexact
 
 
-def hc_names(names: Iterable[str]) -> list[str]:
-    return sorted(n for n in names if HC.match(n))
+def to_swap(tensors: Iterable[tuple[str, str]]) -> list[str]:
+    """Of (name, type name) pairs, the hc tensors held at SWAP_FROM: the ones that become F16."""
+    return sorted(n for n, typ in tensors if HC.match(n) and typ == SWAP_FROM)
 
 
 class SwappedReader:
@@ -290,16 +296,17 @@ def remote_reader(gguf: Any, url: str, cache: Path, wanted: re.Pattern[str], hea
 
 
 def collect_swaps(gguf: Any, base: Any, sources: Sequence[tuple[str, Any]], expected: int = HC_COUNT) -> dict[str, Swap]:
-    """Each hc tensor of `base`, from the BF16 source that holds it, as F16 - checked: the same shape, BF16 at the
-    source, every one found, and as many as expected."""
-    want = hc_names(t.name for t in base.tensors)
+    """Each hc tensor `base` holds at SWAP_FROM, from the BF16 source that holds it, as F16 - checked: the same
+    shape, BF16 at the source, every one found, and as many as expected."""
+    want = to_swap((t.name, t.tensor_type.name) for t in base.tensors)
     if len(want) != expected:
-        raise SystemExit(f"the base holds {len(want)} hc tensors, not {expected}")
-    shapes = {t.name: [int(d) for d in t.shape] for t in base.tensors}
+        raise SystemExit(f"the base holds {len(want)} hc tensors at {SWAP_FROM}, not {expected}")
+    wanted = set(want)
+    shapes = {t.name: [int(d) for d in t.shape] for t in base.tensors if t.name in wanted}
     swaps: dict[str, Swap] = {}
     for label, reader in sources:
         for t in reader.tensors:
-            if t.name not in shapes or not HC.match(t.name):
+            if t.name not in shapes:
                 continue
             if t.tensor_type != gguf.GGMLQuantizationType.BF16:
                 raise SystemExit(f"{t.name} is {t.tensor_type.name} in {label}, not BF16")
