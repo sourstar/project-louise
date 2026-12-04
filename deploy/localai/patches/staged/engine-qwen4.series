@@ -1,0 +1,44 @@
+# THE UPSTREAM-CHAIN CANDIDATE WITH QWEN4 (2026-12-04; the operator: "Add them to the upstream-chain candidate").
+# engine-vision.series (54eb61d89066, = engine-bounded + 0040 + 0042) line for line, then:
+#   0044  llama.cpp 7dca4a8d (#33380, the PLE conv graph) and 74e7f446 (#33626, "model: qwen4", merged 2026-12-03),
+#         unchanged, as their own mails: Qwen4-35B-A3B (qwen4_moe) on the qwen4exp architecture - its tokenizer,
+#         chat template and parser, the converter, the graph's changes. On SYCL the fused top-k mask has no kernel:
+#         llama.cpp builds the same mask from ops SYCL has (docs/notes/qwen4.md).
+#   SERIES_FILE=deploy/localai/patches/staged/engine-qwen4.series \
+#     sh deploy/localai/llama-cpp/build.sh sycl_f16 <out dir>
+# ANOTHER ENGINE: engine-vision's card checks (vision-encoder-sycl.md, out-of-memory-refusal.md, paging-bounded.md),
+# a Qwen4 run (docs/notes/qwen4.md), then every gate.
+base dd5780aa904d132c784867d37fc713df8d984c8a
+0001-system-list-load-options.patch
+0002-llama-cpp-embed-token-ids.patch
+0003-llama-cpp-encoder-decoder.patch
+0004-llama-cpp-encoder-decoder-waves.patch
+0005-llama-cpp-sycl-batched-mul-mat-src1.patch
+0006-llama-cpp-chat-cohere-command3.patch
+0007-llama-cpp-nemotron-rerank.patch
+0008-llama-cpp-context-on-demand.patch
+staged/0009-llama-cpp-omnivoice.patch
+staged/0010-llama-cpp-tts-voice-modes.patch
+staged/0012-llama-cpp-sycl-reorder-experts-switch.patch
+staged/0013-llama-cpp-sycl-pool-refusal.patch
+staged/0014-llama-cpp-second-signal-exit.patch
+staged/0015-llama-cpp-park-weights.patch
+staged/0016-llama-cpp-sycl-pool-refuse-switch.patch
+staged/0017-llama-cpp-moe-record.patch
+staged/0018-llama-cpp-sycl-pool-refusal-reaches-the-graph.patch
+staged/0020-llama-cpp-omnivoice-nothing-kept-between-requests.patch
+staged/0021-llama-cpp-sycl-paging-is-the-default.patch
+staged/0022-llama-cpp-omnivoice-language-tag.patch
+staged/0025-llama-cpp-stream-fails-after-its-first-chunk.patch
+staged/0026-llama-cpp-sycl-graph-refuse-switch.patch
+staged/0023-llama-cpp-park-when-told.patch
+staged/0030-llama-cpp-omnivoice-fade-out-ends-with-the-kept-silence.patch
+staged/0033-llama-cpp-sycl-park-paced-by-the-host-reserve.patch
+staged/0034-llama-cpp-bert-text-pairs.patch
+staged/0035-llama-cpp-speech-refusal-says-why.patch
+staged/0036-llama-cpp-sycl-op-refusal-fails-the-request.patch
+staged/0037-llama-cpp-upstream-8e23278c.patch
+staged/0038-llama-cpp-sycl-paging-bounded-by-the-host.patch
+staged/0040-llama-cpp-sycl-fa-encoder-on-mkl.patch
+staged/0042-llama-cpp-sycl-out-of-memory-is-a-refusal-upstream.patch
+staged/0044-llama-cpp-model-qwen4.patch
