@@ -259,3 +259,49 @@ def test_a_pass_killed_between_its_write_and_its_cursor_is_undone_and_resumed(pa
             lk.release()
     assert got["done"] and got["rows"] == len(ids) == got["vectors"]
     assert _table(root, "half")[0] == sorted(ids)
+
+
+def test_her_ack_is_carried_before_anything_of_hers_is_read_through_the_gate(pair, card, monkeypatch):  # noqa: F811
+    """München, 2026-12-04 (eurlex5-nemo-1024, legi_f-nemo-1024): yellow-class
+    sisters refused at the carry, "no acknowledgement recorded", with their
+    sisters' acks of the very terms they pin held — her parts' seeding read
+    her through THE gate (invariant 9, `seed_shards`) before `carry_ack` ran.
+    Her ack comes with her origin, before any use of her data."""
+    from app.hold import records as rec_mod
+    from app.hold import recreate
+    root, old, _ = pair
+    _ready_old(root, old, card, monkeypatch)
+    order: list[tuple[str, str]] = []
+    carry_ack, gate = recreate.carry_ack, rec_mod.local_collection
+    monkeypatch.setattr(recreate, "carry_ack",
+                        lambda r, p, n, c: order.append(("ack", n)) or carry_ack(r, p, n, c))
+    monkeypatch.setattr(rec_mod, "local_collection",
+                        lambda r, n, c, **kw: order.append(("gate", n)) or gate(r, n, c, **kw))
+    assert _new_half(root) == 0
+    assert ("gate", "half") in order, "her parts are read through the gate"
+    assert order.index(("ack", "half")) < order.index(("gate", "half")), order
+
+
+def test_a_rerun_keeps_her_paused_for_the_whole_carry(pair, card, monkeypatch):  # noqa: F811
+    """München, 2026-12-04 (neuris-nemo-1024): her make pauses her until the
+    carry, but a rerun found her as an earlier run (or the operator) left her —
+    resumed — and the worker opened her while the carry wrote. The carry runs
+    with her paused, a rerun's too; her finish resumes her."""
+    from app import node_state
+    from app.hold import carry as carry_mod
+    from app.hold import recreate
+    root, old, _ = pair
+    _ready_old(root, old, card, monkeypatch)
+    real_room = recreate.room
+    monkeypatch.setattr(recreate, "room", lambda *a, **k: (2, 1))
+    assert _new_half(root) != 0, "no room: refused at the carry, after her make"
+    assert "half" in node_state.paused_collections(), "paused since her make"
+    node_state.set_paused("half", False, by="test: resumed by hand")
+    monkeypatch.setattr(recreate, "room", real_room)
+    seen: list[bool] = []
+    real_carry = carry_mod.carry
+    monkeypatch.setattr(carry_mod, "carry", lambda *a, **k: seen.append(
+        "half" in node_state.paused_collections()) or real_carry(*a, **k))
+    assert _new_half(root) == 0
+    assert seen == [True], "paused while her manifest is carried in"
+    assert "half" not in node_state.paused_collections(), "resumed by her finish"

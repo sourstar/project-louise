@@ -366,3 +366,40 @@ def test_an_identity_edit_re_checks_the_placements_at_once(isolated_config, conf
     _write_toml(config_dir, "pm", extra='acquire_enabled = true\n')
     worker._sync_collections(result, cons, last_discover)
     assert checked and "pm" in checked[0]
+
+
+def test_a_paused_collection_with_no_manifest_is_not_opened_until_resumed(isolated_config, config_dir,
+                                                                          quiet_discover, monkeypatch):
+    """München, 2026-12-04 (neuris-nemo-1024): a sister paused since her make
+    was opened anyway, `db.connect` made her an empty manifest and kept it
+    open, and the carry's copy read 0 documents through that connection's
+    -wal and -shm. A paused collection with no manifest is not opened — not
+    created — until it is resumed; one paused WITH a manifest is opened as
+    before."""
+    from pathlib import Path
+
+    from app import node_state
+    monkeypatch.setattr(spaces, "resolve_embed_model_hash", lambda *a: ("abc", False))
+    start = collections_mod.load_all()
+    cons = {c.name: db.connect(c) for c in start}
+    last_discover = {c.name: 0.0 for c in start}
+    node_state.set_paused("newone", True, by="test: her make")
+    _write_toml(config_dir, "newone")
+    manifest = Path(next(c for c in collections_mod.load_all() if c.name == "newone").manifest_path)
+    for _ in range(2):
+        start = worker._sync_collections(start, cons, last_discover)
+        assert "newone" not in cons and "newone" not in [c.name for c in start]
+        assert not manifest.exists(), "nothing made at her manifest's path"
+    assert worker._unborn_paused(collections_mod.load_all(), None) >= {"newone"}, \
+        "the pause unread: no manifest-less collection opened that round"
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    db.connect(next(c for c in collections_mod.load_all() if c.name == "newone")).close()   # carried in
+    assert worker._unborn_paused(collections_mod.load_all(), {"newone"}) == set()
+    node_state.set_paused("newone", False, by="test: her finish")
+    manifest.unlink()
+    start = worker._sync_collections(start, cons, last_discover)
+    assert "newone" in cons and manifest.exists(), "resumed: opened, as any new collection is"
+    events = next(iter(cons.values())).execute(      # where the worker says it
+        "SELECT message FROM events WHERE stage='worker'").fetchall()
+    assert sum("not opened: paused, and no manifest yet" in e["message"] for e in events) == 1, \
+        "said once, not every round"
