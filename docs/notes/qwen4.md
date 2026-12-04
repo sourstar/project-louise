@@ -98,6 +98,12 @@ That workaround is in no patch, as for 0040.
   the same commit, four shards, 113 GB.
 - With `--bf16-url` only each shard's header and the hc tensors' bytes are fetched, with HTTP ranges into sparse
   files: **about 1.1 GB**.
+- The ranges go in pieces of 8 MiB, eight in flight (`--workers`). A dropped connection is asked again from the
+  first missing byte, and a ledger beside each sparse file (`<shard>.pieces`) lets a rerun ask only for the rest.
+  - Why: the first run on the node (2026-12-04) failed after 584 s. Hugging Face's CDN dropped its single 64 MB
+    header range after 9.4 MB, and nothing was kept.
+  - Measured the same day: one connection ~3 MiB/s, eight ~16 MiB/s together.
+  - Checked from the cloud against the real shard 4: its header and one hc tensor in 2.2 s.
 - BF16 → F16 is exact for every value in F16's normal range. A value under it is counted as inexact; one over it
   stops the tool.
 - Every other tensor keeps its bytes, and every metadata key is copied by gguf-py's own `copy_with_new_metadata`.
