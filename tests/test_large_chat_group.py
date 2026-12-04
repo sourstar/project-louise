@@ -16,7 +16,8 @@ GALLERY = ROOT / "deploy" / "vega" / "stage" / "gallery"
 GROUP = ["louise-large-chat"]
 LARGE = ["louise-chat-qwen3.6-35b-a3b", "louise-chat-nemotron-lightning-q4", "louise-chat-nemotron-lightning-q4-mtp",
          "louise-chat-nemotron-lightning-q4-dflash", "louise-chat-nemotron-lightning-q4-dspark",
-         "louise-chat-qwen4-35b-a3b", "louise-chat-qwen4-35b-a3b-hc16"]
+         "louise-chat-qwen4-35b-a3b", "louise-chat-qwen4-35b-a3b-hc16",
+         "louise-chat-qwen4-35b-a3b-mtp"]
 
 
 def _read(path: Path) -> dict:

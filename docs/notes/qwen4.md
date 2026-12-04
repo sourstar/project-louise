@@ -86,7 +86,19 @@ That workaround is in no patch, as for 0040.
 |---|---|---|---|
 | 1, the default | `louise-chat-qwen4-35b-a3b` | bartowski's Q4_K_M (37.3 GB with its n-gram table), pinned to Hub commit `33a60f7aedffa60a622991c2356900ca24506920` with its sha256 (`deploy/vega/stage/gallery/louise-chat-qwen4-35b-a3b.json`) | ~23 GB |
 | 2, the comparison | `louise-chat-qwen4-35b-a3b-hc16` | arm 1's file byte for byte, but its 160 hyper-connection tensors at F16 instead of Q8_0 | ~23.6 GB |
+| 3, drafting | `louise-chat-qwen4-35b-a3b-mtp` | arm 1's file and settings, plus `spec_type:draft-mtp`: Qwen4's own MTP block drafts tokens and the model verifies them in one batch | ~23 GB + one QSA layer's KV |
 
+- **Why arm 3** (the operator, 2026-12-04, on "our model files don't use it": "why?"):
+  - No reason but scope. Arms 1 and 2 copied the 35B's model file, which drafts nothing, so that their quick test
+    measures the hyper-connections' precision alone.
+  - MTP needs nothing new. llama.cpp's qwen4exp has the MTP graph, bartowski's file carries the block (blk.40), and
+    the server builds the MTP context on the main model's weights (`draft_model` stays empty): no draft file, no
+    download.
+  - The project's earlier MTP arm (Lightning's, 2026-11-28, a separate 2.2 GB head) was installed for the operator to
+    try, never measured.
+  - Its MTP block is Q4_0, as bartowski made it; a low acceptance would point there first.
+  - Measured in the same quick test as a third arm. Drafting changes the GPU's work per token, so its busy share is
+    reported, not required to match.
 - Both arms are the 35B's file but for their name and weights: 16k context, the SYCL set, thinking off, Qwen4's
   non-thinking sampling.
 - Both load only on `engine-qwen4` (`790799dea196`) or later.
@@ -143,7 +155,7 @@ replays Ask's own prompts directly.
   - It runs Ask's loop at production settings on the first two questions in each of the operator's five languages,
     and writes every model round's messages to `DIR/prompts.jsonl`.
   - That gives real production shapes: system prompt, sources, question, tool rounds.
-- **Run, node paused:** `python -m tools.measure.chat_speed_ab run --out DIR --models <arm 1>,<arm 2> --seconds 300 --max-tokens 256`.
+- **Run, node paused:** `python -m tools.measure.chat_speed_ab run --out DIR --models <arm 1>,<arm 2>,<arm 3> --seconds 300 --max-tokens 256`.
   - It refuses a node that isn't paused.
   - For each arm, pinned, it does one load request and one warm replay, both left out of the timing.
   - Then 5 minutes of the recorded prompts round robin, one at a time, streamed and greedy, with the same

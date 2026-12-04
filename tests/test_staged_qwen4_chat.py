@@ -39,6 +39,7 @@ def _read(path: Path) -> dict:
 THE_35B = _read(MODELS / "louise-chat-qwen3.6-35b-a3b.yaml")
 ARM1 = _read(MODELS / "louise-chat-qwen4-35b-a3b.yaml")
 ARM2 = _read(MODELS / "louise-chat-qwen4-35b-a3b-hc16.yaml")
+ARM3 = _read(MODELS / "louise-chat-qwen4-35b-a3b-mtp.yaml")
 
 
 @pytest.mark.parametrize(("arm", "name", "file"), [
@@ -52,6 +53,14 @@ def test_each_arm_is_the_35b_s_file_but_for_its_name_and_weights(arm, name, file
                       "parameters": {k: v for k, v in a["parameters"].items() if k != "model"}}
     assert rest(arm) == rest(THE_35B)
     assert arm["concurrency_groups"] == ["louise-large-chat"] and arm["chat_template_kwargs"] == {"enable_thinking": False}
+
+
+def test_arm_3_is_arm_1_with_its_own_mtp_head_and_no_draft_file():
+    assert ARM3["name"] == "louise-chat-qwen4-35b-a3b-mtp"
+    assert ARM3["options"] == ARM1["options"] + ["spec_type:draft-mtp"]
+    assert ARM3["draft_model"] == "", "the MTP block is in arm 1's file: llama.cpp drafts on the main model's weights"
+    assert {k: v for k, v in ARM3.items() if k not in ("name", "options")} == \
+           {k: v for k, v in ARM1.items() if k not in ("name", "options")}
 
 
 def test_arm_1_s_install_pins_bartowski_s_file_and_loads_exactly_it():
