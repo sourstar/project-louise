@@ -68,7 +68,7 @@ def test_the_candidate_is_engine_qwen4_plus_0046_and_its_name_is_held():
 
 @pytest.mark.parametrize("said", [
     "fattn-tile.hpp:1228", "4,224 OK", "MLA with a GQA ratio below 4", "78e0529", NAME,
-    "0040's five eval cases", "no model of ours is MLA",
+    "0040's five eval cases", "No model of ours is MLA",
 ])
 def test_the_note_says_what_card_check_1a_found(said):
     assert said in NOTE, said
