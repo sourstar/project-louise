@@ -28,6 +28,10 @@ measured (published figures disagree).
   - Arm 3 (MTP): half on every figure, stays off.
   - `chat_speed_ab` now runs each arm alone; arm 2's first load had been refused with arm 1 still loaded.
   - Default arm 1 until the operator decides.
+  - OUR 35B IN THE SAME CONTEXT (the operator: "Compare our 35B in the same context"): on engine-qwen4, TTFT 4.94 s,
+    overall 34.81 tok/s, decode 102.5, prefill 894, busy 100 %. Qwen4 arm 1 is slower on every figure: decode −26 %,
+    overall −14 %, TTFT +8 %. On the live engine the 35B decodes 95.9 tok/s, so engine-qwen4 gives it +7 % decode and
+    +2 % overall.
 - **QWEN4 ARM 3: ITS OWN MTP DRAFTING** (the operator, on "our model files don't use it": "why?"; qwen4.md). There was
   no reason but scope: arms 1 and 2 copy the 35B's file, which drafts nothing. `louise-chat-qwen4-35b-a3b-mtp` is arm
   1 plus `spec_type:draft-mtp`, drafting on the file's own MTP block, with no draft file. It runs in the same quick
