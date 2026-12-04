@@ -45,7 +45,8 @@ _USER_AGENT = origin_client.USER_AGENT
 
 # ONE STEADY CLIENT PER ORIGIN, RAGE's (app/rage/origin_client.py): every GET
 # and HEAD of this transport goes through the process's one client for its
-# scheme and host — connections reused, HTTP/2 where offered, cookies kept
+# scheme and host — HTTP/1.1, a kept-alive connection per request running at
+# once (as many as the engine's endpoint slots let run), cookies kept
 _client_for = origin_client.client_for
 say_refused = origin_client.say_refused
 

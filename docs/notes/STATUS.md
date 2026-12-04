@@ -20,6 +20,14 @@ measured (published figures disagree).
 
 ### 2026-12-04
 
+- **EVERY ORIGIN ON HTTP/1.1, ONE KEPT-ALIVE CONNECTION PER PARALLEL FETCH** (the operator, "A";
+  app/rage/origin_client.py). The Met ran at 1.25 MB/s (0.35 objects/s) with its trial's 30 connections, because
+  since 12-01 every request to a host went over ONE HTTP/2 connection. The worker's stack dumps showed ~21 threads
+  queued on httpcore's HTTP/2 read lock. Measured in the worker image (München, 30 at once, 45 s):
+  - HTTP/2: 3.1 MB/s, first byte after 5.3 s, the connection dropped by the server at 17 s;
+  - HTTP/1.1: 12.45 MB/s or more, first byte after 0.16 s.
+  The client's pool now sets no bound of its own; the engine's endpoint slots (the collection's `connections`, the
+  origin's max_conns) are the bound.
 - **QWEN4 QUICK TEST DONE** (the operator's "Paused node, warm load, same workload, 5 min, GPU load comparable";
   München, engine-qwen4; qwen4.md):
   - Arm 1 (Q4_K_M): TTFT median 5.31 s (p90 6.77), overall 29.98 tok/s, decode 75.8.
