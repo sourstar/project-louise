@@ -10215,6 +10215,9 @@ def main(argv=None) -> int:
             faulthandler.register(signal.SIGUSR1, all_threads=True, chain=False)
         except (ValueError, OSError, AttributeError, RuntimeError):
             pass
+    # ...and SIGUSR2 every thread by name, no cap (app/stack_dump.py)
+    from app import stack_dump
+    stack_dump.register()
     from app import fdlimit
     fdlimit.raise_soft()                 # every command: the soft open-files limit to the hard one
     argv = list(sys.argv[1:] if argv is None else argv)

@@ -8189,6 +8189,10 @@ def _register_stack_dump() -> bool:
     KILLED it (Perugia, 2026-10-20; no py-spy in the image). `chain=False`:
     chained, the default action ran after the dump and terminated the
     process (exit 138; Perugia, 2026-10-19). Never a reason not to start."""
+    # ...and SIGUSR2 prints EVERY thread by name, no cap (app/stack_dump.py:
+    # faulthandler prints 100, and the worker ran 408 threads, 2026-12-04)
+    from . import stack_dump
+    stack_dump.register()
     if not hasattr(signal, "SIGUSR1"):
         return False
     try:
