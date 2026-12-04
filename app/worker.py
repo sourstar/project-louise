@@ -2758,6 +2758,45 @@ def _acquire_off_event(name: str) -> threading.Event:
         return _acquire_off_events.setdefault(name, threading.Event())
 
 
+#: A `[fetch]` EDIT REACHES THE FETCH IN FLIGHT (app/acquire/fetch_settings.py).
+#: Per collection: set when its file's `[fetch]` changes while its corpus fetch
+#: runs (`_apply_fetch_change`), so that fetch ends at its next unit and starts
+#: again under the new values (`_acquire_worker`'s re-arm). A pass fixes its
+#: connections, workers and rate at its start, and the hot reload did not
+#: count `fetch` as a change: the Met's trial (2026-12-04, München), applied a
+#: minute after the worker's restart, never reached the pass that had begun —
+#: 458k units, days at the old pace.
+_fetch_changed_events: dict[str, threading.Event] = {}
+FETCH_CHANGED_REASON = "its [fetch] changed"
+
+
+def _fetch_changed_event(name: str) -> threading.Event:
+    with _acquire_off_lock:
+        return _fetch_changed_events.setdefault(name, threading.Event())
+
+
+def _apply_fetch_change(con, prev, kept) -> None:
+    """The collection's file changed its `[fetch]`: the corpus fetch in flight
+    ends at its unit, what landed kept, nothing marked failed, and starts
+    again under the new values; said once. Nothing running: the next fetch
+    reads them."""
+    before, after = getattr(prev, "fetch", None), getattr(kept, "fetch", None)
+    if before == after:
+        return
+    with _acquire_lock:
+        t = _acquire_threads.get(kept.name)
+        running = t is not None and t.is_alive()
+        if running:
+            _fetch_changed_event(kept.name).set()
+    was = before.stated() if before is not None else "none"
+    now = after.stated() if after is not None else "none"
+    db.log_event(con, "info", "acquire",
+                 f"{kept.name}: its [fetch] changed ({was} -> {now}): "
+                 + ("the corpus fetch in flight ends at its next unit and starts again under the new "
+                    "values — what landed is kept, nothing is marked failed" if running
+                    else "the next corpus fetch applies it"))
+
+
 def _apply_acquire_switch(con, prev, kept) -> None:
     """The collection's file turned its acquisition off (or on): published to
     the fetch in flight. Off: its corpus fetch and its archive fetch end at
@@ -2808,6 +2847,7 @@ def _acquire_worker(collection, spec, profile: str, reason: str) -> None:
     _background_priority()
     con = db.connect(collection)
     fetched_any = False
+    restart: str | None = None
     stop: _AnyStop | None = None
     own_pause: threading.Event | None = None
     try:
@@ -2839,11 +2879,18 @@ def _acquire_worker(collection, spec, profile: str, reason: str) -> None:
         # ...AND SO IS ITS FILE TURNING ACQUISITION OFF (`_acquire_off_event`)
         # its own pause BEFORE the retirement it causes: `fired` names the first set
         own_pause = _own_pause_event(collection.name)
+        # ...AND ITS FILE'S `[fetch]` CHANGING (`_fetch_changed_event`): started
+        # again below, under the new values
         stop = _AnyStop(_stop, own_pause, _gone_event(collection.name), _paused,
-                        _frozen_event(collection.name), _acquire_off_event(collection.name))
+                        _frozen_event(collection.name), _acquire_off_event(collection.name),
+                        _fetch_changed_event(collection.name))
         result = acquire_engine.run_acquisition(
             con, collection, spec, profile, stop=stop)
         fetched_any = bool(result.get("fetched"))
+        # A PASS THAT ASKS TO BE STARTED AGAIN (a fetch trial's first refusal
+        # ended it: app/acquire/engine.py `_end_trial`), so the next one
+        # applies what the file and the trial's outcome now say
+        restart = result.get("restart")
         try:
             db.log_event(con, "info", "acquire", f"corpus fetch ({reason}): {result}")
         except sqlite3.OperationalError:
@@ -2909,6 +2956,11 @@ def _acquire_worker(collection, spec, profile: str, reason: str) -> None:
     finally:
         con.close()
         with _acquire_lock:
+            # a `[fetch]` edit during this pass (`_apply_fetch_change`): taken
+            # here, under the lock it is set under, whatever stopped the pass
+            changed_ev = _fetch_changed_event(collection.name)
+            changed = changed_ev.is_set()
+            changed_ev.clear()
             # only a fetch that actually LANDED files needs a rescan; a
             # no-op fetch requesting one is how the acquire/discover loop
             # sustained itself
@@ -2942,6 +2994,15 @@ def _acquire_worker(collection, spec, profile: str, reason: str) -> None:
                     and not _stop.is_set():
                 _paused_aborts.add(collection.name)
                 _rearm_reason[collection.name] = "the collection resumed"
+            # ...AND ONE ITS `[fetch]` CHANGED UNDER, OR A TRIAL'S END ASKED
+            # AGAIN: started again at once, under the values the file and the
+            # trial's outcome now give (the re-arm waits for this thread to go)
+            if changed and not _stop.is_set() and collection.name not in _paused_aborts:
+                _paused_aborts.add(collection.name)
+                _rearm_reason[collection.name] = FETCH_CHANGED_REASON
+            elif restart and not _stop.is_set() and collection.name not in _paused_aborts:
+                _paused_aborts.add(collection.name)
+                _rearm_reason[collection.name] = restart
 
 
 # ---- frozen collections (07 §7.3 `node freeze`; docs/notes/collection-freeze.md) ----
@@ -6672,6 +6733,8 @@ def _sync_collections(all_collections, cons, last_discover, pipeline: bool = Fal
             _release_embedder(kept, cons[kept.name], "the switch")
         if prev.acquire_enabled != kept.acquire_enabled:
             _apply_acquire_switch(cons[kept.name], prev, kept)     # a fetch in flight ends at its unit
+        if getattr(prev, "fetch", None) != getattr(kept, "fetch", None):
+            _apply_fetch_change(cons[kept.name], prev, kept)       # ...and starts again under the new values
         if prev != kept:
             _recheck_shares(prev, kept, current)
         if (prev.acquire_enabled, prev.license_ack, prev.profile,
