@@ -36,6 +36,11 @@ correctly for english, italian, german, french and spanish I am good with it.
 Other users can use another chat model to fit their needs"): en it de fr es;
 the others show what happens outside them. `--per-lang` takes the first N of
 each language, `--langs` keeps only those named: a deterministic subset.
+CHINESE (2026-12-04, the operator: "all the main 5 eu languages plus
+chinese"; the labelled set holds 2 zh questions): `--queries
+tools/measure/zh_queries.tsv` is those 2, hand-written, then the first 48
+English questions put into Chinese by the Qwen4 session, not by hand: the
+same works, so `score --works` knows them.
 
 WHAT IS SCORED, DETERMINISTICALLY (no LLM judge, as the legal pilot):
 - tool use: calls per answer, calls that failed (unknown tool, refused
@@ -138,8 +143,10 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
-from tools.measure import sampling_probe
-from tools.measure import jsonl  # noqa: E402
+from tools.measure import (
+    jsonl,
+    sampling_probe,
+)
 
 DEFAULT_QUERIES = Path(__file__).with_name("one_language_queries.tsv")
 #: a citation by uid or canonical id in brackets ([pubmed:37000021]); Ask's own

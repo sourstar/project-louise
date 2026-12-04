@@ -27,6 +27,24 @@ def test_queries_are_read_with_a_deterministic_per_language_cut(tmp_path):
     assert [r["key"] for r in ev.read_queries(_queries(tmp_path), per_lang=1)] == ["W1:en", "W1:it", "W3:el"]
 
 
+
+def test_the_chinese_set_is_fifty_labelled_works_the_node_tells_as_chinese():
+    """tools/measure/zh_queries.tsv (2026-12-04, the operator: compare "on
+    all the main 5 eu languages plus chinese"; the labelled set has 2 zh
+    questions): the 2 hand-written, then the first 48 English questions in
+    Chinese. Every row is a work of the labelled set, so `score --works`
+    knows it, and `query_language.guess` names it zh."""
+    from app.query_language import guess, guessable
+    root = Path(__file__).resolve().parents[1] / "tools" / "measure"
+    rows = ev.read_queries(root / "zh_queries.tsv", per_lang=50, langs=frozenset({"zh"}))
+    labelled = ev.read_queries(root / "one_language_queries.tsv")
+    assert len(rows) == 50 and len({r["qid"] for r in rows}) == 50
+    assert {r["qid"] for r in rows} <= {r["qid"] for r in labelled}
+    assert [r["key"] for r in rows[:2]] == [r["key"] for r in labelled if r["lang"] == "zh"]
+    english = [r["qid"] for r in labelled if r["lang"] == "en"][:48]
+    assert [r["qid"] for r in rows[2:]] == english
+    assert all(guess(r["query"], guessable()) == "zh" for r in rows)
+
 def _fake_ask(answers):
     def ask(query, collections=None):
         a = answers[query]
