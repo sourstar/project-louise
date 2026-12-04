@@ -189,7 +189,19 @@ recorded prompts of ~4,300 tokens, card 0000:03:00.0. Each arm ran alone, the ot
 | 1, Q4_K_M | 36 | — | 5.308 | 6.774 | 29.98 | 75.81 | 806.9 | 95.2 % |
 | 2, hc16 | 34 | 13.25 | 4.992 | 6.630 | 28.69 | 63.06 | 825.4 | 97 % |
 | 3, MTP | 15 | 18.86 | 10.812 | 14.715 | 12.25 | 34.37 | 400.9 | 90 % |
+| the 35B (Qwen3.6-35B-A3B), twin on engine-qwen4 | 41 | 11.43 | 4.939 | 6.074 | 34.81 | 102.52 | 893.6 | 100 % |
+| the 35B, live, on the live engine (control) | 41 | 58.07 | 4.956 | 6.104 | 33.99 | 95.87 | 889.3 | 100 % |
 
+- **Our 35B against Qwen4 arm 1, on the same engine** (the operator, the same day: "Compare our 35B in the same
+  context"):
+  - Qwen4 is slower on every figure: time to first token +8 % (5.31 s against 4.94), overall −14 % (29.98 tok/s against
+    34.81), decode −26 % (75.8 against 102.5), prefill −10 % (807 against 894).
+  - Qwen4 kept the GPU 95 % busy against the 35B's 100 %. Part of each token's time is off the card: its n-gram table
+    is read from the host on demand, an untested guess.
+  - Quality is not compared here.
+- **engine-qwen4 itself gives the 35B +7 % decode and +2 % overall** over the live engine (95.9 → 102.5 tok/s). It
+  carries a newer upstream llama.cpp (0037) and the staged chain after the live one. The 35B rows had loaded beside
+  them silero-vad, qwen3.5-9b, parakeet, bge-m3, both medcpt, nemotron-3-embed-1b and qwen3-embedding-4b, all idle.
 - **Arm 2 against arm 1:**
   - decode −17 %;
   - time to first token and prefill about equal (−6 % and +2 %, within run to run);
