@@ -739,47 +739,66 @@ def prove_copy(root: Path, pred_name: str, name: str, *, vectors: bool = True,
     return out
 
 
-def ack_not_carried(root: Path, pred_name: str, name: str, codex: Codex) -> str | None:
-    """Why `carry_ack` would NOT carry the predecessor's acknowledgement to
-    `codex`, or None when it would — said without writing: `carry
-    --rechunked --dry-run` reads its target under the ack its --yes carries
-    before the re-key, and stops where the --yes would (invariant 9)."""
-    src = Path(root) / pred_name / "state" / "ack.json"
+def _ack_record(root: Path, pred_name: str, name: str, codex: Codex) -> tuple[Path | None, str | None]:
+    """The record `carry_ack` would carry to `codex`, or (None, why not).
+
+    Its predecessor's own first; else THIS PEER'S record of the same text
+    under any held collection (04 §4.4: "an acknowledgement is of a text,
+    identified by its hash"; 09 §9.13; München, 2026-12-04, case J: Normattiva
+    holds no ack.json of its own, and her sister's carry refused). Only a
+    record of the very terms the Codex pins is ever carried."""
     want = getattr(codex.license, "terms_sha256", None)
-    if not src.is_file():
-        return f"{pred_name} holds no acknowledgement — `louise hold collection ack {name}`"
-    try:
-        body = json.loads(src.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return f"{src} does not read"
-    if not want or body.get("terms_sha256") != want:
-        return (f"it acknowledges {str(body.get('terms_sha256'))[:23]}…, the Codex pins "
-                f"{str(want)[:23]}… — `louise hold collection ack {name}`")
-    return None
+    if not want:
+        return None, f"{name}'s Codex pins no terms text"
+    own = Path(root) / pred_name / "state" / "ack.json"
+    why = None
+    for src in [own] + sorted(p for p in Path(root).glob("*/state/ack.json")
+                              if p.parent.parent.name not in (pred_name, name)):
+        if not src.is_file():
+            continue
+        try:
+            body = json.loads(src.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            why = why or f"{src} does not read"
+            continue
+        if body.get("terms_sha256") == want:
+            return src, None
+        if src == own:
+            why = (f"it acknowledges {str(body.get('terms_sha256'))[:23]}…, the Codex pins "
+                   f"{str(want)[:23]}… — `louise hold collection ack {name}`")
+    return None, why or (f"{pred_name} holds no acknowledgement, nor does any collection held here of "
+                         f"the terms {str(want)[:23]}… — `louise hold collection ack {name}`")
+
+
+def ack_not_carried(root: Path, pred_name: str, name: str, codex: Codex) -> str | None:
+    """Why `carry_ack` would NOT carry an acknowledgement to `codex`, or None
+    when it would — said without writing: `carry --rechunked --dry-run` reads
+    its target under the ack its --yes carries before the re-key, and stops
+    where the --yes would (invariant 9)."""
+    return _ack_record(root, pred_name, name, codex)[1]
 
 
 def carry_ack(root: Path, pred_name: str, name: str, codex: Codex) -> str:
     """This peer's acknowledgement of the terms, kept for the re-created
-    collection when it pins the very terms text its predecessor's ack
-    records (09 §9.13; invariant 9: "one ack covers corpus, pre-embeddings
-    and SHARD"). Copied byte for byte — it says when, and for which Codex,
-    the operator acknowledged those bytes on this peer — so the record
-    outlives the predecessor's forget. Another terms text is acknowledged
-    again by the operator (`hold collection ack`), never carried."""
-    src = Path(root) / pred_name / "state" / "ack.json"
+    collection or the sister when it pins the very terms text the record
+    acknowledges (09 §9.13; invariant 9: "one ack covers corpus,
+    pre-embeddings and SHARD"): her predecessor's own, else this peer's under
+    any held collection (`_ack_record`). Copied byte for byte — it says when,
+    and for which Codex, the operator acknowledged those bytes on this peer —
+    so the record outlives the collection it came from. Another terms text is
+    acknowledged again by the operator (`hold collection ack`), never carried."""
     dst = Path(root) / name / "state" / "ack.json"
-    if not src.is_file():
-        return "none held"
-    why = ack_not_carried(root, pred_name, name, codex)
-    if why:
-        return f"not carried: {why}"
+    src, why = _ack_record(root, pred_name, name, codex)
+    if src is None:
+        return "none held" if not (Path(root) / pred_name / "state" / "ack.json").is_file() \
+            else f"not carried: {why}"
     if dst.is_file() and dst.read_bytes() == src.read_bytes():
         return "present"
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_suffix(".json.tmp")
     tmp.write_bytes(src.read_bytes())
     os.replace(tmp, dst)
-    return "carried"
+    return "carried" if src.parent.parent.name == pred_name else f"carried from {src.parent.parent.name}"
 
 
 # ---- swap -------------------------------------------------------------------
