@@ -1058,16 +1058,65 @@ def _end_trial(collection, spec: AcquisitionSpec, before, manager, endpoint_key:
     if ctl is not None:
         ctl.restart()
     state = fetch_settings.end_trial(collection, endpoint_key, status) if collection is not None else None
+    # THE PASS ENDS AT ITS UNIT, so the next one applies the working logic
+    # WHOLE: a pass's connections and workers are fixed at its start, and the
+    # rate alone came back — the Met's pass, 458k units, ran on at the trial's
+    # 30 connections for days (2026-12-04)
+    ended = _trial_passes.get(fetch_settings.trial_key(collection)) if collection is not None else None
+    if ended is not None:
+        ended.set()
     if state is None or state.get("reported"):
         return
     name = getattr(collection, "name", None) or spec.source_id
     ran = f" after {state['ran_s']} s" if state.get("ran_s") is not None else ""
     print(f"[{name} warn:acquire] FETCH TRIAL ENDED: the origin refused us ({status}) on "
-          f"{endpoint_key}{ran} under {state.get('tried')}; reverted to the working logic "
-          f"({ctl.current() if ctl is not None else 'the spec'}/s, the node's connections). "
+          f"{endpoint_key}{ran} under {state.get('tried')}; reverted to the working logic: "
+          f"{ctl.current() if ctl is not None else 'the spec'}/s at once, and this pass ends at "
+          f"its unit, the next one on the node's connections. "
           f"State other [fetch] values to try again",
           file=sys.stderr, flush=True)
     fetch_settings.mark_reported(collection)
+
+
+#: the pass each running trial runs in, by the trial's key
+#: (`fetch_settings.trial_key`): its first refusal sets it, and the pass ends
+#: at its unit (`_end_trial`)
+_trial_passes: dict[str, threading.Event] = {}
+_trial_passes_lock = threading.Lock()
+
+#: what a pass a trial's refusal ended answers its caller, as `restart`: the
+#: worker starts the fetch again (app/worker.py `_acquire_worker`)
+TRIAL_ENDED_RESTART = "the fetch trial ended"
+
+
+class _StopOr:
+    """is_set() when the caller's stop or the pass's own event is. The
+    caller's first: the worker's `_AnyStop` records which of ITS events
+    stopped the fetch (`fired`), and a pause that came too is still read."""
+
+    def __init__(self, stop, own: threading.Event) -> None:
+        self._stop, self._own = stop, own
+
+    def is_set(self) -> bool:
+        return (self._stop is not None and self._stop.is_set()) or self._own.is_set()
+
+
+def _trial_pass(collection, applied) -> threading.Event | None:
+    """The event a trial's first refusal ends this pass by; None where no
+    trial runs."""
+    if collection is None or applied is None or not applied.tried():
+        return None
+    ev = threading.Event()
+    with _trial_passes_lock:
+        _trial_passes[fetch_settings.trial_key(collection)] = ev
+    return ev
+
+
+def _trial_pass_done(collection, ev: threading.Event) -> None:
+    with _trial_passes_lock:
+        key = fetch_settings.trial_key(collection)
+        if _trial_passes.get(key) is ev:
+            del _trial_passes[key]
 
 
 #: corpus dir -> the units this pass's `prepare` named revised (held, changed
@@ -1491,6 +1540,23 @@ def run_acquisition(con, collection, spec: AcquisitionSpec, profile: str,
     applied = fetch_settings.applied(collection)
     spec = fetch_settings.effective_spec(spec, applied)
     fetch_settings.trial_started(collection, applied)
+    # a TRIAL's first refusal ends this pass at its unit (`_end_trial`): the
+    # result says `restart`, and the next pass applies the working logic whole
+    ended = _trial_pass(collection, applied)
+    try:
+        result = _run_applied(con, collection, spec, profile,
+                              _StopOr(stop, ended) if ended is not None else stop, priority, until)
+    finally:
+        if ended is not None:
+            _trial_pass_done(collection, ended)
+    if ended is not None and ended.is_set():
+        result = {**result, "restart": TRIAL_ENDED_RESTART}
+    return result
+
+
+def _run_applied(con, collection, spec: AcquisitionSpec, profile: str, stop,
+                 priority: Priority, until: float | None) -> dict:
+    """`run_acquisition` with the collection's [fetch] applied to `spec`."""
     # BULK FIRST (CLAUDE.md): an inventory may hold a collection's per-unit
     # pass back while its units come from a bulk another pass builds
     # (eurlex on parser 4: the Data Dump, `louise dev eurlex-dump`); said,

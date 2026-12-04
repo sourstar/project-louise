@@ -238,3 +238,46 @@ def test_the_first_refusal_ends_the_trial_reverts_at_once_and_says_so(tmp_path, 
     assert "trial ended: refused (403)" in shown["note"], "hold config show says it"
     other = replace(collection, fetch=fs.FetchSettings(connections=3, requests_per_second=8, trial=True))
     assert fs.applied(other).requests_per_second == 8, "other values: another trial"
+
+
+class _FirstRefused(FakeUnits):
+    """The first unit asked is refused (403); every other lands."""
+
+    def __init__(self):
+        super().__init__()
+        self.asked = 0
+
+    def fetch(self, endpoint, remote, dest):
+        from app.acquire.spec import TransportError
+        self.asked += 1
+        if self.asked == 1:
+            raise TransportError("https://origin.invalid/x: HTTPStatusError: Client error "
+                                 "'403 Forbidden' for url 'https://origin.invalid/x'")
+        return super().fetch(endpoint, remote, dest)
+
+
+def test_a_trials_first_refusal_ends_its_pass_at_the_unit_and_asks_another(tmp_path, capsys):
+    """The rate alone came back at a trial's end, the pass keeping its
+    connections and workers for the rest of it (the Met's: 458k units). The
+    pass ends at its unit; the next applies the working logic whole."""
+    working = RateLimit(max_conns=80, refusal_statuses=(403,), refusal_cool_s=0.0, aimd_start_rps=20.0,
+                        aimd_max_rps=20.0, aimd_min_rps=20.0)   # no cool-down: only the trial stops it
+    _manager(workers=1)
+    plain = replace(_collection(tmp_path, plugin="fake"), fetch=fs.FetchSettings(requests_per_second=12.5))
+    units = _FirstRefused()
+    out = engine.run_acquisition(db.connect(plain), plain, replace(_spec(FakeInventory(_files(4)), units),
+                                                                   etiquette=working), "demo")
+    assert len(units.fetched) == 3 and "restart" not in out, "no trial: the pass goes on after a refusal"
+
+    tried = replace(_collection(tmp_path / "t", plugin="fake"),
+                    fetch=fs.FetchSettings(connections=3, requests_per_second=12.5, trial=True))
+    units = _FirstRefused()
+    spec = replace(_spec(FakeInventory(_files(4)), units), etiquette=working)
+    out = engine.run_acquisition(db.connect(tried), tried, spec, "demo")
+    assert units.asked == 1 and units.fetched == [], "the pass ended at its unit"
+    assert out["restart"] == engine.TRIAL_ENDED_RESTART and engine._trial_passes == {}
+    assert "this pass ends at its unit, the next one on the node's connections" in capsys.readouterr().err
+    units2 = _FirstRefused()
+    units2.asked = 1                                            # the origin answers again
+    again = engine.run_acquisition(db.connect(tried), tried, replace(spec, unit_fetcher=units2), "demo")
+    assert "restart" not in again and len(units2.fetched) == 4, "the next pass: no trial, no restart"

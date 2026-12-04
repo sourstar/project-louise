@@ -136,7 +136,10 @@ def effective_spec(spec, settings: FetchSettings | None):
     return replace(spec, etiquette=replace(et, **changes)) if changes else spec
 
 
-def _trial_key(collection) -> str:
+def trial_key(collection) -> str:
+    """The trial's key: its collection's manifest path (its physical
+    identity, CLAUDE.md) — in the node store, and for the pass it runs in
+    (app/acquire/engine.py `_trial_pass`)."""
     return f"{TRIAL_KEY}:{getattr(collection, 'manifest_path', '')}"
 
 
@@ -147,7 +150,7 @@ def trial_state(collection) -> dict[str, Any] | None:
     from app import db
     try:
         with closing(db.control()) as con:
-            raw = db.get_control(con, _trial_key(collection))
+            raw = db.get_control(con, trial_key(collection))
         got = json.loads(raw) if raw else None
     except Exception:   # noqa: BLE001 — no node store readable: no outcome known
         return None
@@ -211,7 +214,7 @@ def _keep(collection, state: dict[str, Any]) -> None:
     from app import db
     try:
         with closing(db.control()) as con:
-            db.set_control(con, _trial_key(collection), json.dumps(state, sort_keys=True))
+            db.set_control(con, trial_key(collection), json.dumps(state, sort_keys=True))
     except Exception:   # noqa: BLE001, S110 — not kept: the caller's line says the trial ended
         pass
 
