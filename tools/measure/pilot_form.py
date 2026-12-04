@@ -199,6 +199,13 @@ def score(card: list[dict], rows: list[dict]) -> list[str]:
     for e in card:
         found = [r for r in rows if _hit(e, r)]
         what = f"{e['subject']} {e['property']} {e.get('object') or '…'}"
+        if not found and e["verdict"] == "wrong value":
+            # a wrong LINK the event form wrote (guerra P31 battle): no pick
+            # made it, so the form is never asked about it
+            lines.append(f"| {what} | {e['verdict']} | not picked | — | the value is wrong, not the property: "
+                         "not scored |")
+            tally["not scored"] += 1
+            continue
         if not found:
             lines.append(f"| {what} | {e['verdict']} | not found | — | the card names no statement of this run |")
             tally["not found"] += 1
@@ -207,7 +214,11 @@ def score(card: list[dict], rows: list[dict]) -> list[str]:
             f = r["form"]
             got = f.get("pid") if f.get("decision") == "property" else f.get("decision")
             if e["verdict"] == "wrong value":
-                res = "the value is wrong, not the property: not scored"
+                res = "not scored"
+                lines.append(f"| {what} | {e['verdict']} | {r['pick']} | {got} ({f.get('kind')}) | the value is "
+                             "wrong, not the property: not scored |")
+                tally[res] += 1
+                continue
             elif e["verdict"] == "wrong":
                 res = "repeated" if got == e["property"] else "not repeated"
             else:
