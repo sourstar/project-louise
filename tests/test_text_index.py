@@ -284,6 +284,34 @@ def test_the_index_digest_is_the_index_as_read_shared_or_not(tmp_path):
     assert text_index.index_digest(root, "alpha") == text_index.index_digest(root, "beta")
 
 
+def test_the_digest_of_a_carried_copy_is_its_source_s_whatever_locks_tantivy_left(tmp_path):
+    """normattiva-nemo-1024's carry, 2026-12-04: the copy is made without
+    tantivy's lock files (a copy's locks are its own writer's), and tantivy
+    leaves them on disk after its writer is gone — a digest that counted
+    them failed the copy of every real index. A changed byte still fails."""
+    import tantivy
+
+    from app.hold import carry
+    root, [(a, _), (b, _)] = _discovered(tmp_path)
+    sb = tantivy.SchemaBuilder()
+    sb.add_text_field("t", stored=True)
+    g = a.fts_dir / "it"
+    g.mkdir(parents=True)
+    w = tantivy.Index(sb.build(), path=str(g)).writer()
+    w.add_document(tantivy.Document(t="legge"))
+    w.commit()
+    w.wait_merging_threads()
+    assert {p.name for p in g.glob(f"*{text_index.LOCK_SUFFIX}")}, "tantivy left its locks"
+    shutil.rmtree(b.fts_dir, ignore_errors=True)
+    assert carry._sister_index(a.fts_dir, b.fts_dir) == "copied (1 language group(s))"
+    assert not list((b.fts_dir / "it").glob(f"*{text_index.LOCK_SUFFIX}")), "no lock carried"
+    da, db_ = text_index.index_digest(root, "alpha"), text_index.index_digest(root, "beta")
+    assert da == db_ and da["files"] >= 3
+    seg = next(p for p in (b.fts_dir / "it").iterdir() if p.suffix == ".store")
+    seg.write_bytes(seg.read_bytes() + b"x")
+    assert text_index.index_digest(root, "beta")["sha256"] != da["sha256"], "a changed byte still fails"
+
+
 def test_describe_says_who_writes(tmp_path):
     root, [(a, _), (b, _)] = _discovered(tmp_path)
     assert text_index.describe(root, "alpha")["shared"] is None
