@@ -2223,7 +2223,7 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
     # once the selection runs dry or the encoder defers
     stats.recorder().set_backlog(collection.name, bool(rows))
     if not rows:
-        return False
+        return _idle(NO_CANDIDATES, repeat=False)
     sink = embeddings.PendingWrites()
     # WHY each document was deferred, counted by reason (München, 2026-12-02:
     # "65 document(s) deferred" every 6 s named six possible causes, not
@@ -2685,6 +2685,9 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
     # Nothing embedded and something deferred means the endpoint is down:
     # report no work so the caller yields the round rather than spinning
     # through the rest of the corpus against a dead encoder.
+    if not done:
+        _idle(f"{len(rows)} candidate(s) selected, none embedded"
+              + (": each deferred (the line above says why)" if deferred else ""))
     return bool(done)
 
 # Acquisition runs in a BACKGROUND THREAD per collection (§5.2's "download ∥
@@ -4732,16 +4735,21 @@ def _embedding_allowed(con, collection) -> bool:
     that is in one; asking in the other order would leave an untested run
     untested for ever."""
     if _integrity_halts(con, collection):
-        return False
+        return _idle("an integrity check halts it")
     if _endpoint_pause_holds(con, collection):
-        return False        # a wrong endpoint (404, 401, …): asked again on a bound
+        # a wrong endpoint (404, 401, …): asked again on a bound
+        return _idle("its endpoint answered wrongly (404, 401, …): asked again on a bound")
     if _endpoint_busy_holds(collection):
-        return False        # it timed out answering nobody: asked again on a bound
+        # it timed out answering nobody: asked again on a bound
+        return _idle("its endpoint timed out: asked again on a bound")
     if _preload_holds(con, collection):
-        return False        # the keeper is still loading after a start: bounded, and said
+        # the keeper is still loading after a start: bounded, and said
+        return _idle("the keeper is still loading after a start")
     if not backend_gate.embed_allowed(con, collection, stop=_stop.is_set):
-        return False
-    return _quarantine_allows(con, collection, "embedding")
+        from . import run_check
+        return _idle(run_check.why_not() or "its encoder's gate holds it (the gate's own lines say why)")
+    return (_quarantine_allows(con, collection, "embedding")
+            or _idle("its quarantine holds embedding"))
 
 
 #: when (monotonic) this worker process started: what "after a start" is
@@ -6335,19 +6343,57 @@ def _embedding_stands_down() -> bool:
         return True
 
 
+#: WHY A PRODUCER HAS NO STREAM (2026-12-04, live: after a restart every
+#: producer slept at "no work" for nine minutes, the card at 6 W, work ready,
+#: and not one line said which of a dozen refusals held them). Each refusal on
+#: the producer's path names itself here, on the producer's own thread;
+#: `_say_idle` says it once per change, again every IDLE_SAY_EVERY_S while it
+#: holds — but "nothing to embed" only once, since it is the resting state.
+_idle_local = threading.local()
+#: collection -> (the reason last said, when, monotonic)
+_idle_said: dict[str, tuple[str, float]] = {}
+IDLE_SAY_EVERY_S = 600.0
+NO_CANDIDATES = ("no document waits for embedding (each in scope is embedded, "
+                 "errored, or not yet through rdf and fts)")
+
+
+def _idle(why: str, *, repeat: bool = True) -> bool:
+    """False, with its reason kept for the calling producer (`_say_idle`)."""
+    _idle_local.why = (why, repeat)
+    return False
+
+
+def _say_idle(con, collection) -> None:
+    """The producer's one line on why it has no stream: on change, and again
+    every IDLE_SAY_EVERY_S while the reason holds (unless it is the resting
+    "nothing to embed")."""
+    why, repeat = getattr(_idle_local, "why", None) or (
+        "no stream, and no reason given (a defect: name it)", True)
+    now = time.monotonic()
+    last = _idle_said.get(collection.name)
+    if last is not None and last[0] == why and (
+            not repeat or now - last[1] < IDLE_SAY_EVERY_S):
+        return
+    _idle_said[collection.name] = (why, now)
+    db.log_event(con, "info", "embed", f"embedding idle: {why}"[:500])
+
+
 def _producer_step(con, collection) -> bool:
     """One stream of this collection's embedding, or False when it has
     none to do now — switched off, unlicensed, its encoder failing its
     baseline, or its vector table under maintenance: each a deferral."""
     scope = db.get_scope(con)
     if scope["embed_mode"] not in collections_mod.EMBEDDING_MODES:
-        return False
+        return _idle(f"embedding is off for it (embed_mode {scope['embed_mode']!r})", repeat=False)
     if not _license_allows(con, collection, "embedding"):
-        return False
+        return _idle("its licence terms are not acknowledged")
     if not _vector_writes_allowed(collection, con):
-        return False
+        from . import vector_index
+        return _idle("its vector table is being rewritten (a compaction, or its first index "
+                     "build): writers stand down until it ends" if vector_index.rewriting(collection)
+                     else "its vector store is below the disk floor (said where it was measured)")
     if not _embedding_allowed(con, collection):
-        return False
+        return False                    # `_embedding_allowed` named why
     from . import run_check
     recipe = collections_mod.recipe_for(collection)
     slots = max(config.EMBED_PLUGIN_SLOTS, recipe.concurrency)
@@ -6374,9 +6420,13 @@ def _embed_producer(collection, gone: threading.Event) -> None:
                 continue
             collection = _live_collection(collection)
             try:
+                _idle_local.why = None
                 if not _producer_step(con, collection):
                     stats.recorder().set_backlog(collection.name, False)
+                    _say_idle(con, collection)
                     time.sleep(config.WORKER_IDLE_SLEEP)
+                else:
+                    _idle_said.pop(collection.name, None)   # the next idle is said afresh
             except Exception as e:   # noqa: BLE001 — a producer must outlive any stream
                 stats.recorder().set_backlog(collection.name, False)
                 if manifest_contended(e):
@@ -8139,6 +8189,10 @@ def _register_stack_dump() -> bool:
     KILLED it (Perugia, 2026-10-20; no py-spy in the image). `chain=False`:
     chained, the default action ran after the dump and terminated the
     process (exit 138; Perugia, 2026-10-19). Never a reason not to start."""
+    # ...and SIGUSR2 prints EVERY thread by name, no cap (app/stack_dump.py:
+    # faulthandler prints 100, and the worker ran 408 threads, 2026-12-04)
+    from . import stack_dump
+    stack_dump.register()
     if not hasattr(signal, "SIGUSR1"):
         return False
     try:

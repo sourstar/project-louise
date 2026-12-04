@@ -369,3 +369,86 @@ def test_the_deferral_warning_names_its_reasons_with_their_counts(tmp_path, monk
     (msg,) = [r[0] for r in con.execute("SELECT message FROM events WHERE stage='embed' AND level='warn'")]
     assert msg.startswith("3 document(s) deferred: 3 × EndpointBusy: the encoder answered 503 no_room_on_device"), msg
     assert "or the node's mode no longer running" not in msg
+
+
+def _idle_lines(con) -> list[str]:
+    return [r[0] for r in con.execute(
+        "SELECT message FROM events WHERE stage='embed' AND message LIKE 'embedding idle:%' ORDER BY id")]
+
+
+def test_an_idle_producer_says_why_once_per_change(tmp_path, monkeypatch):
+    """2026-12-04, live: after a restart every producer slept at "no work"
+    nine minutes, the card at 6 W, work ready, and not one line said which
+    refusal held them. The producer names it: once per change, again every
+    IDLE_SAY_EVERY_S while it holds — but "nothing to embed" only once."""
+    from app import run_check
+    c, con = _collection(tmp_path)
+    monkeypatch.setattr(db, "get_scope", lambda c: {"embed_mode": "all"})
+    for name in ("_license_allows", "_vector_writes_allowed"):
+        monkeypatch.setattr(worker, name, lambda *a, **k: True)
+    for name in ("_integrity_halts", "_endpoint_pause_holds", "_endpoint_busy_holds", "_preload_holds"):
+        monkeypatch.setattr(worker, name, lambda *a, **k: False)
+    held = {"why": "model http://gpu-enc m is being looked at by the look of beta (since 20:29:40Z)"}
+
+    def gate(con, collection, *, stop=None):
+        run_check._why_local.why = held["why"]
+        return held["why"] is None
+    monkeypatch.setattr(worker.backend_gate, "embed_allowed", gate)
+    monkeypatch.setattr(worker, "_quarantine_allows", lambda *a, **k: True)
+    worker._idle_said.pop(c.name, None)
+
+    def step():
+        worker._idle_local.why = None
+        if not worker._producer_step(con, c):
+            worker._say_idle(con, c)
+
+    step(); step(); step()
+    assert _idle_lines(con) == [f"embedding idle: {held['why']}"], "said once while it holds"
+    clock = {"t": time.monotonic() + worker.IDLE_SAY_EVERY_S + 1}
+    monkeypatch.setattr(worker.time, "monotonic", lambda: clock["t"])
+    step()
+    assert len(_idle_lines(con)) == 2, "said again after IDLE_SAY_EVERY_S"
+    # the gate lets it through; nothing waits: the resting state, said once
+    held["why"] = None
+    monkeypatch.setattr(worker, "_embed_candidates", lambda *a, **k: [])
+    step()
+    clock["t"] += worker.IDLE_SAY_EVERY_S + 1
+    step()
+    assert _idle_lines(con)[2:] == [f"embedding idle: {worker.NO_CANDIDATES}"]
+    # embedding switched off names its mode
+    monkeypatch.setattr(db, "get_scope", lambda c: {"embed_mode": "none"})
+    step()
+    assert _idle_lines(con)[-1] == "embedding idle: embedding is off for it (embed_mode 'none')"
+
+
+def test_every_refusal_on_the_producers_path_names_itself(tmp_path, monkeypatch):
+    """No `return False` on the producer's path is silent: each sets the
+    reason `_say_idle` reads, so "no reason given" is a defect."""
+    import ast
+    import inspect
+    for fn in (worker._producer_step, worker._embedding_allowed):
+        tree = ast.parse(inspect.cleandoc("\n" + inspect.getsource(fn)))
+        bare = [n.lineno for n in ast.walk(tree)
+                if isinstance(n, ast.Return) and isinstance(n.value, ast.Constant) and n.value.value is False]
+        allowed = 1 if fn is worker._producer_step else 0      # the one after `_embedding_allowed`, which names its own
+        assert len(bare) == allowed, f"{fn.__name__}: a bare `return False` at line(s) {bare}"
+
+
+def test_a_producer_held_by_its_tables_first_index_build_says_so(tmp_path, monkeypatch):
+    """München, 2026-12-04: pubmed allowed, 1,014 candidates, nothing embedded
+    and nothing said — its first vector index build stood writers down (by
+    design). The idle line names it."""
+    from app import vector_index
+    c, con = _collection(tmp_path)
+    monkeypatch.setattr(db, "get_scope", lambda c: {"embed_mode": "all"})
+    monkeypatch.setattr(worker, "_license_allows", lambda *a, **k: True)
+    worker._idle_said.pop(c.name, None)
+    vector_index._rewriting.add(str(c.lance_dir))
+    try:
+        worker._idle_local.why = None
+        assert worker._producer_step(con, c) is False
+        worker._say_idle(con, c)
+    finally:
+        vector_index._rewriting.discard(str(c.lance_dir))
+    assert _idle_lines(con) == [("embedding idle: its vector table is being rewritten (a compaction, "
+                                 "or its first index build): writers stand down until it ends")]
