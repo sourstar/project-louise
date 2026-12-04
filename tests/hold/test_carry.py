@@ -914,7 +914,8 @@ def test_a_target_manifest_another_connection_holds_open_is_never_removed(pair, 
 
 def test_the_open_check_is_sqlite_s_own_lock(tmp_path):
     """`_open_elsewhere` asks SQLite: another connection open, in this process
-    or another, refuses the switch out of WAL; alone, it is taken."""
+    or another, refuses the switch out of WAL; alone, it is taken and the
+    file left as found, in WAL (invariant 6)."""
     import subprocess
     import sys
     m = tmp_path / "m.sqlite"
@@ -933,6 +934,9 @@ def test_the_open_check_is_sqlite_s_own_lock(tmp_path):
         child.kill()
         child.wait()
     assert not carry._open_elsewhere(m), "nobody holds it"
+    with sqlite3.connect(m) as after:
+        assert after.execute("PRAGMA journal_mode").fetchone()[0] == "wal", "left as found"
+        assert after.execute("SELECT count(*) FROM documents").fetchone()[0] == 0
     assert not carry._open_elsewhere(tmp_path / "absent.sqlite")
 
 

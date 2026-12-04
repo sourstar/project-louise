@@ -428,8 +428,8 @@ def _open_elsewhere(manifest: Path) -> bool:
     SHARED lock on the database file, and a database leaves WAL mode only
     under an EXCLUSIVE one (sqlite.org/wal.html), so `journal_mode=DELETE`
     asked with no busy wait is refused ("database is locked") while any other
-    is open. Asked of a stray about to be removed only: alone, the switch
-    checkpoints its -wal and removes it and the -shm, which go with it anyway.
+    is open. Alone, the switch checkpoints its -wal and removes it and the
+    -shm; the file is then put back in WAL, left as found (invariant 6).
 
     WHY IT MATTERS (München, 2026-12-04, neuris-nemo-1024): a stray removed
     under an open connection leaves that connection's -wal and -shm at the
@@ -442,7 +442,10 @@ def _open_elsewhere(manifest: Path) -> bool:
         return False                                # gone, or no database: nobody reads it as one
     try:
         con.execute("PRAGMA busy_timeout=0")
-        return str(con.execute("PRAGMA journal_mode=DELETE").fetchone()[0]).lower() != "delete"
+        if str(con.execute("PRAGMA journal_mode=DELETE").fetchone()[0]).lower() != "delete":
+            return True
+        con.execute("PRAGMA journal_mode=WAL")       # as found: a manifest is WAL (invariant 6)
+        return False
     except sqlite3.OperationalError as e:
         return "locked" in str(e) or "busy" in str(e)
     except sqlite3.DatabaseError:
