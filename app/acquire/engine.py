@@ -787,7 +787,7 @@ def _staging_target(collection, f: RemoteFile, dest: Path) -> Path:
     room for this file, else the destination itself. A download arrives as
     a sequential stream either way; what staging buys is that the corpus
     volume (an HDD pool) sees one sequential copy per file instead of the
-    transport's chunk-by-chunk fsync'd writes, and the `.part` of an
+    transport's chunk-by-chunk writes, and the `.part` of an
     interrupted file resumes from the staging area."""
     base = config.ACQUIRE_STAGING_DIR
     if base is None:

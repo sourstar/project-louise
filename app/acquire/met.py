@@ -66,6 +66,7 @@ whole, the mark is cleared. A held image the Met now answers 404 for is kept
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import csv
 import hashlib
 import json
@@ -73,6 +74,7 @@ import os
 import re
 import threading
 import time
+from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
@@ -95,6 +97,18 @@ MARK = "object.json"
 GONE_STATUSES = (404, 410)
 HTTP_TIMEOUT_S = 60
 ATTEMPTS = 4
+#: A UNIT'S IMAGES IN PARALLEL (the operator, 2026-12-04: "Fix the met
+#: download by tonight"). 30 slots moved ~1.25 MB/s together, each fetching its
+#: object's images one after another. Now up to this many at once per unit, on
+#: the images host (not the API's paced endpoint), each chunk still drawn from
+#: the budget under the unit's own transfer handle (invariant 5)
+IMAGES_IN_FLIGHT = 4
+#: and never more than this many image GETs in flight across the units: the
+#: images host was measured at 30 parallel streams, >= 12.5 MB/s with no
+#: refusal (München's h2ab2, 2026-12-04); 48 is that and half again, a 403 the
+#: unit's deferral as any other refusal
+IMAGE_CONNECTIONS = 48
+_image_slots = threading.BoundedSemaphore(IMAGE_CONNECTIONS)
 
 _UNIT = re.compile(r"^objects/(\d{4})/(\d+)/object\.json$")
 
@@ -461,22 +475,10 @@ class MetUnits:
         # again and replace the held ones; otherwise a stopped pass resumes
         revision = dest.is_file()
         names = image_names(obj)
-        lacks: list[dict] = []
-        for url, name in names:
-            target = dest.parent / name
-            if target.is_file() and not revision:   # landed by an earlier, stopped pass
-                continue
-            ep, path = _endpoint_for(url)
-            into = target.with_name(target.name + ".staged") if revision else target
-            try:
-                moved += self._t().fetch_one(ep, RemoteFile(rel_path=name, remote=path), into, 0)
-            except TransportError as e:
-                status = gone_status(e)
-                if status is None:
-                    raise                          # the origin's episode: deferred, as before
-                into.unlink(missing_ok=True)
-                if not target.is_file():           # a held image is kept: never less than it gave
-                    lacks.append({"part": name, "url": url, "status": status})
+        todo = [(url, name) for url, name in names
+                if revision or not (dest.parent / name).is_file()]   # else landed by an earlier, stopped pass
+        got, lacks = self._images(oid, todo, dest.parent, revision)
+        moved += got
         if lacks:
             row = self._row_of(oid)
             degraded.mark(dest, why=f"the Met answers {', '.join(sorted({str(d['status']) for d in lacks}))} "
@@ -494,6 +496,53 @@ class MetUnits:
                     p.unlink()            # an image the Met no longer names: replaced in place
         os.replace(staged, dest)          # the completion mark, last
         return moved
+
+    def _image(self, url: str, name: str, folder: Path, revision: bool) -> tuple[int, dict | None]:
+        """One image the JSON names: (bytes moved, its lack where the Met
+        does not serve it and none is held). A held image is fetched again
+        beside itself (`.staged`) for a revision."""
+        target = folder / name
+        ep, path = _endpoint_for(url)
+        into = target.with_name(target.name + ".staged") if revision else target
+        try:
+            with _image_slots:
+                return self._t().fetch_one(ep, RemoteFile(rel_path=name, remote=path), into, 0), None
+        except TransportError as e:
+            status = gone_status(e)
+            if status is None:
+                raise                          # the origin's episode: deferred, as before
+            into.unlink(missing_ok=True)
+            if not target.is_file():           # a held image is kept: never less than it gave
+                return 0, {"part": name, "url": url, "status": status}
+            return 0, None
+
+    def _images(self, oid: int, todo: list[tuple[str, str]], folder: Path,
+                revision: bool) -> tuple[int, list[dict]]:
+        """The unit's images, up to IMAGES_IN_FLIGHT at once (module
+        constants). Each runs in a COPY of the caller's context, so its
+        chunks draw from the budget under the unit's own handle, priority and
+        stop (app/transfer/manager.py binds it in a ContextVar). The lacks
+        come back in the JSON's order whatever finished first. The first
+        fault ends the unit as one image's fault did before: the images not
+        started are not asked, the ones in flight finish (landed, kept for
+        the resume as an earlier image's were; a stop ends them at their next
+        chunk), and that fault is raised."""
+        if len(todo) <= 1:
+            got = [self._image(url, name, folder, revision) for url, name in todo]
+            return sum(n for n, _ in got), [lack for _, lack in got if lack]
+        with ThreadPoolExecutor(max_workers=min(IMAGES_IN_FLIGHT, len(todo)),
+                                thread_name_prefix=f"met-images-{oid}") as pool:
+            futures = [pool.submit(contextvars.copy_context().run, self._image, url, name, folder, revision)
+                       for url, name in todo]
+            done, _ = wait(futures, return_when=FIRST_EXCEPTION)
+            fault = next((f.exception() for f in futures if f in done and f.exception() is not None), None)
+            if fault is not None:
+                for f in futures:
+                    f.cancel()
+                wait(futures)
+                raise fault
+        got = [f.result() for f in futures]
+        return sum(n for n, _ in got), [lack for _, lack in got if lack]
 
     def refetch(self, spec: AcquisitionSpec, locator: str, base: Path, *,
                 parser: int | None = None) -> tuple[Path, int]:
