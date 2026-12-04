@@ -20,6 +20,11 @@ measured (published figures disagree).
 
 ### 2026-12-04
 
+- **QWEN4'S TWO ARMS PREPARED** (the operator: "1 as default and prepare 2 for speed comparison"; qwen4.md, "The two
+  arms"). Arm 1, the default: bartowski's Q4_K_M pinned to commit 33a60f7a with its sha256. Arm 2: the same bytes but
+  its 160 hyper-connection tensors at F16, made on the node by `tools/qwen4_hc16.py` from bartowski's BF16 (about
+  1.1 GB of HTTP ranges, not 113 GB; exact in F16's normal range). Both load on engine-qwen4 or later; the speed
+  comparison runs on the B70 once that engine is live.
 - **QWEN4-35B-A3B STAGED ON THE UPSTREAM-CHAIN CANDIDATE** (the operator: "Add them to the upstream-chain candidate";
   qwen4.md). 0044 carries llama.cpp 7dca4a8d and 74e7f446 (#33626) unchanged; `engine-qwen4.series` (`790799dea196`) =
   engine-vision + 0044. Not in LocalAI's gallery yet. On SYCL the fused top-k mask has no kernel: llama.cpp builds the

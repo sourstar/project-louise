@@ -1,0 +1,59 @@
+# Qwen4-35B-A3B as a CHAT candidate, ARM 2 of 2: THE SPEED COMPARISON (the operator, 2026-12-04: "1 as default and
+# prepare 2 for speed comparison"; docs/notes/qwen4.md). Arm 1's file byte for byte but for its 160 hyper-connection
+# tensors (blk.N.hc_*), Q8_0 there, F16 here from bartowski's own BF16 (exact in F16's normal range), made on the
+# node by tools/qwen4_hc16.py from arm 1's file; its manifest (…-hc16.gguf.json) names every swapped tensor's
+# sha256. Arm 1's settings line for line; the two arms differ in the hyper-connections' precision alone.
+# LOADS ONLY ON engine-qwen4 (790799dea196) OR LATER.
+{
+  "name": "louise-chat-qwen4-35b-a3b-hc16",
+  "concurrency_groups": [
+    "louise-large-chat"
+  ],
+  "backend": "vega-louise-llama-cpp",
+  "context_size": 16384,
+  "env": {
+    "GGML_SYCL_ENABLE_DNN": "0",
+    "GGML_SYCL_FA_ONEDNN": "0",
+    "LLAMA_MOE_RECORD_DIR": "/data/louise-cache/moe-record",
+    "NEO_CACHE_DIR": "/data/louise-cache/neo-cache"
+  },
+  "flash_attention": "on",
+  "draft_model": "",
+  "function": {
+    "automatic_tool_parsing_fallback": true,
+    "grammar": {
+      "disable": true
+    }
+  },
+  "gpu_layers": 999,
+  "known_usecases": [
+    "chat"
+  ],
+  "mmap": true,
+  "mmproj": "",
+  "options": [
+    "use_jinja:true",
+    "parallel:1",
+    "cache_ram:0",
+    "ubatch:512"
+  ],
+  "parameters": {
+    "seed": 0,
+    "batch": 2048,
+    "temperature": 0.7,
+    "top_p": 0.8,
+    "top_k": 20,
+    "min_p": 0,
+    "presence_penalty": 1.5,
+    "repeat_penalty": 1,
+    "model": "llama-cpp/models/Qwen4-35B-A3B-GGUF/Qwen4-35B-A3B-Q4_K_M-hc16.gguf"
+  },
+  "reasoning_effort": "none",
+  "chat_template_kwargs": {
+    "enable_thinking": false
+  },
+  "template": {
+    "use_tokenizer_template": true
+  },
+  "threads": 6
+}

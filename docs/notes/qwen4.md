@@ -79,3 +79,44 @@ That workaround is in no patch, as for 0040.
 2. Qwen4's decode and prefill are timed with and without `GGML_SYCL_DISABLE_TOP_K_MASK=1`, at 8k and 32k of
    context.
 3. The same prompt gives the same tokens both ways, under greedy decoding.
+
+## The two arms (the operator, 2026-12-04: "1 as default and prepare 2 for speed comparison")
+
+| arm | model file | weights | on the card (estimated) |
+|---|---|---|---|
+| 1, the default | `louise-chat-qwen4-35b-a3b` | bartowski's Q4_K_M (37.3 GB with its n-gram table), pinned to Hub commit `33a60f7aedffa60a622991c2356900ca24506920` with its sha256 (`deploy/vega/stage/gallery/louise-chat-qwen4-35b-a3b.json`) | ~23 GB |
+| 2, the comparison | `louise-chat-qwen4-35b-a3b-hc16` | arm 1's file byte for byte, but its 160 hyper-connection tensors at F16 instead of Q8_0 | ~23.6 GB |
+
+- Both arms are the 35B's file but for their name and weights: 16k context, the SYCL set, thinking off, Qwen4's
+  non-thinking sampling.
+- Both load only on `engine-qwen4` (`790799dea196`) or later.
+- The hyper-connections at 16-bit are the measured quality win: −25–29 % KL divergence for ggml-org, with the gates
+  and the PLE conv.
+
+**How arm 2 is made: `tools/qwen4_hc16.py`, on the node.**
+- Inputs, pinned in `deploy/vega/stage/quant/qwen4-hc16.json`: arm 1's file, and bartowski's own BF16 conversion at
+  the same commit, four shards, 113 GB.
+- With `--bf16-url` only each shard's header and the hc tensors' bytes are fetched, with HTTP ranges into sparse
+  files: **about 1.1 GB**.
+- BF16 → F16 is exact for every value in F16's normal range. A value under it is counted as inexact; one over it
+  stops the tool.
+- Every other tensor keeps its bytes, and every metadata key is copied by gguf-py's own `copy_with_new_metadata`.
+- The manifest `…-hc16.gguf.json` gives the base's and the output's sha256, and each swapped tensor's.
+- A range cannot be checked against the shard's whole-file sha256; the manifest is what makes the result
+  reproducible.
+
+```
+python3 tools/qwen4_hc16.py --gguf-py <llama.cpp at 74e7f446 or later>/gguf-py \
+  <models>/llama-cpp/models/Qwen4-35B-A3B-GGUF/Qwen4-35B-A3B-Q4_K_M.gguf \
+  <models>/llama-cpp/models/Qwen4-35B-A3B-GGUF/Qwen4-35B-A3B-Q4_K_M-hc16.gguf \
+  --bf16-url <the four "bf16" uris of qwen4-hc16.json> --cache /data/louise-cache/qwen4-bf16-ranges
+```
+
+**The speed comparison, on the B70, engine-qwen4.** Each arm is loaded alone, the node paused.
+1. Decode and prefill, in tok/s, for the same fixed prompts at 8k and 32k of context, three runs each.
+2. Memory on the card for each arm.
+3. The same prompts' greedy answers side by side. This is not a quality verdict: the hc16 arm is the more precise by
+   construction.
+
+The comparison shows what the 16-bit hyper-connections cost in speed. The default stays arm 1 until the operator
+decides.
