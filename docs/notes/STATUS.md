@@ -23,7 +23,9 @@ measured (published figures disagree).
 - **QWEN4 ARM 3: ITS OWN MTP DRAFTING** (the operator, on "our model files don't use it": "why?"; qwen4.md). There was
   no reason but scope: arms 1 and 2 copy the 35B's file, which drafts nothing. `louise-chat-qwen4-35b-a3b-mtp` is arm
   1 plus `spec_type:draft-mtp`, drafting on the file's own MTP block, with no draft file. It runs in the same quick
-  test as a third arm.
+  test as a third arm. All three arms now say `reasoning_effort: "off"`. The 35B's `"none"`, copied in, made Qwen4's
+  template refuse the first quick-test request (HTTP 500). "off" is the template's own word for no thinking, an empty
+  think block, and is tested on the pinned file's template.
 - **ARM 1 IN PLACE; ARM 2'S FETCH RESUMES** (the operator: "Check if the model's download is stuck or running"). Arm
   1's single-connection gallery download ran at ~3 MiB/s. Eight connections measured ~16 MiB/s, so München cancelled
   it and finished with aria2c from a copy of the 9.4 GB already held: ~32 MiB/s, done in 1,603 s, sha256 OK. Arm 2's

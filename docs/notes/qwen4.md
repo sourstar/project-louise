@@ -99,6 +99,11 @@ That workaround is in no patch, as for 0040.
   - Its MTP block is Q4_0, as bartowski made it; a low acceptance would point there first.
   - Measured in the same quick test as a third arm. Drafting changes the GPU's work per token, so its busy share is
     reported, not required to match.
+- **Thinking off is `reasoning_effort: "off"`, not the 35B's `"none"`.** The node's first quick-test run failed with
+  HTTP 500: "Unexpected reasoning effort none. Supported efforts are xhigh, high, low and off".
+  - With `enable_thinking: false`, Qwen4's template takes "off" or no effort at all. Either gives an empty think block,
+    `<think></think>`.
+  - Tested on the template the pinned file carries (`tests/fixtures/qwen4/chat_template.jinja`).
 - Both arms are the 35B's file but for their name and weights: 16k context, the SYCL set, thinking off, Qwen4's
   non-thinking sampling.
 - Both load only on `engine-qwen4` (`790799dea196`) or later.
