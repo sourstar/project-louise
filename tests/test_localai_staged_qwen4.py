@@ -34,8 +34,8 @@ def _inner() -> str:
 def test_it_is_a_mail_under_localai_s_policy():
     assert TEXT.startswith("From 0000000000000000000000000000000000000000 ")
     message = TEXT[:TEXT.index("\n---\n")]
-    assert re.search(r"^Assisted-by: ", message, re.M)
-    assert not re.search(r"^(Signed-off-by|Co-Authored-By):", message, re.M | re.I)
+    assert re.search(r"^Assisted-by: ", message, re.MULTILINE)
+    assert not re.search(r"^(Signed-off-by|Co-Authored-By):", message, re.MULTILINE | re.IGNORECASE)
 
 
 def test_the_inner_patch_is_upstream_s_two_commits_with_their_authors():
@@ -53,7 +53,7 @@ def test_the_inner_patch_is_upstream_s_two_commits_with_their_authors():
 def test_the_candidate_is_engine_vision_plus_0044_and_0045_and_its_name_is_held():
     lines = lambda p: [l.strip() for l in p.read_text(encoding="utf-8").splitlines() if l.strip() and not l.startswith("#")]
     assert lines(SERIES) == lines(BASE) + ["staged/" + OUTER.name, "staged/" + KERNEL.name]
-    done = subprocess.run(["sh", str(BUILD), "sycl_f16", "/nonexistent"], capture_output=True, text=True,
+    done = subprocess.run(["sh", str(BUILD), "sycl_f16", "/nonexistent"], capture_output=True, text=True, check=False,
                           env=dict(os.environ, SERIES_FILE=str(SERIES), NAME_ONLY="1"), cwd=ROOT)
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip() == NAME
@@ -72,8 +72,8 @@ def _kernel_inner() -> str:
     text = KERNEL.read_text(encoding="utf-8")
     message = text[:text.index("\n---\n")]
     assert text.startswith("From 0000000000000000000000000000000000000000 ")
-    assert re.search(r"^Assisted-by: ", message, re.M)
-    assert not re.search(r"^(Signed-off-by|Co-Authored-By):", message, re.M | re.I)
+    assert re.search(r"^Assisted-by: ", message, re.MULTILINE)
+    assert not re.search(r"^(Signed-off-by|Co-Authored-By):", message, re.MULTILINE | re.IGNORECASE)
     parts = re.split(r"(?m)^(?=diff --git a/)", text[text.index("\n---\n"):])
     files = {re.match(r"diff --git a/(\S+)", p).group(1): p for p in parts if p.startswith("diff --git")}
     assert sorted(files) == ["backend/cpp/llama-cpp/patches/0033-sycl-top-k-mask.patch"]
