@@ -59,7 +59,7 @@ def test_an_unlinked_object_is_named_from_the_passage_or_the_statement_waits():
     listed = json.loads(shown.split("Items:\n", 1)[1].split("\n\nObjects:", 1)[0])
     assert set(listed) == {"e1", "e2"}, "only the linked items may answer"
     assert calls[0]["step"] == "name objects" and calls[0]["statements"] == 2 and calls[0]["objects"] == 2
-    assert calls[0]["answers"] == [["imperatore", "e1"], ["papa", "none"]], "each wait readable for its cause"
+    assert calls[0]["answers"] == [["imperatore", "", "e1"], ["papa", "", "none"]], "each wait readable for its cause"
 
 
 def test_the_object_a_reversed_pick_moved_to_the_subject_is_the_one_named():
@@ -107,6 +107,65 @@ def test_a_proper_name_is_a_new_entity_and_is_asked_once_with_no_linked_item():
     pilot_objects.resolve(TEXT, [st], _items(), ask=refused, calls=calls, sentence=pilot._sentence,
                           parse=pilot.parse_json)
     assert st["waits"]["why"] == pilot_objects.REFUSED and calls[0]["refused"] == 1
+
+
+def test_the_kind_and_the_item_are_two_answers():
+    """München's 8-chunk run of ffb09ddf: 13 of 15 proper names answered
+    "none" — one word had to say both what the object is and which item it
+    is. Two answers now: a listed item names it whatever its kind, a name
+    with no item is a new entity, a title with no item waits."""
+    items = {**_items(), "e6": {"id": "e6", "surface": "Bernabò", "start": 0, "end": 7, "qid": None},
+             "e7": {"id": "e7", "surface": "Ludovico il Moro", "start": 0, "end": 7, "qid": None}}
+    sts = [{"subject": "e2", "property_label": "proxy", "object": "e3"},      # a title, no item: waits
+           {"subject": "e2", "property_label": "met", "object": "e6"},        # a name, no item: new
+           {"subject": "e2", "property_label": "served", "object": "e7"},     # a name of a listed item: named
+           {"subject": "e1", "property_label": "met", "object": "e4"}]        # a name said to be the subject: waits
+    asked: list = []
+    answer = {"o1": {"kind": "title", "item": "none"}, "o2": {"kind": "name", "item": "none"},
+              "o3": {"kind": "name", "item": "e1"}, "o4": {"kind": "name", "item": "e1"}}
+    calls: list = []
+    got = pilot_objects.resolve(TEXT, sts, items, ask=_ask(answer, asked), calls=calls, sentence=pilot._sentence,
+                                parse=pilot.parse_json)
+    assert got == {"asked": 4, "named": 1, "new": 1, "waits": 2}
+    assert sts[0]["waits"]["why"] == pilot_objects.NOT_NAMED and sts[1]["new_entity"]["object"] == "Bernabò"
+    assert sts[2]["object"] == "e1" and sts[3]["waits"]["why"] == pilot_objects.NOT_NAMED
+    assert calls[0]["answers"][1] == ["Bernabò", "name", "none"]
+    assert '"kind"' in pilot_objects.OBJECT_OF and '"item"' in pilot_objects.OBJECT_OF
+    assert pilot_objects.answer_of("Name") == ("name", "none") and pilot_objects.answer_of(None) == ("", "")
+
+
+def test_the_step_is_asked_again_on_a_saved_run_with_no_extraction(tmp_path, monkeypatch):
+    """The operator, 2026-12-04, "A": the names fix tried on the 8 saved
+    chunks. Each statement goes back as it was before the step; the books on
+    disk stay as they were; OUT/objects-again.json holds the new answers."""
+    from app.embeddings import chunk_text_hash
+    from app.hold import annotations
+    from app.hold import collection as col
+    from app.pack import records as pack_records
+    its = [{**v} for v in _items().values()] + [{"id": "e6", "surface": "Bernabò", "start": 0, "end": 7, "qid": None}]
+    sts = [{"subject": "e2", "property_label": "proxy", "object": "e1",
+            "object_named": {"was": "imperatore", "item": "e1", "label": "Carlo V"}},
+           {"subject": "e2", "property_label": "met", "object": "e6",
+            "waits": {"object": "Bernabò", "why": pilot_objects.NOT_NAMED}}]
+    book = {"uid": "gutenberg:7", "lang": "it", "chunks": [
+        {"chunk_id": "c3", "index": 3, "text_hash": chunk_text_hash(TEXT).hex(), "items": its, "statements": sts}]}
+    (tmp_path / "it").mkdir()
+    (tmp_path / "it" / "7.json").write_text(json.dumps(book), encoding="utf-8")
+    on_disk = (tmp_path / "it" / "7.json").read_text(encoding="utf-8")
+    monkeypatch.setattr(pilot, "books", lambda root, name: {"it": [{"uid": "gutenberg:7", "part": "p"}]})
+    monkeypatch.setattr(col, "read", lambda root, name: {})
+    monkeypatch.setattr(pack_records, "read_fields", lambda part, uid, fields: {"uid": uid})
+    monkeypatch.setattr(annotations, "chunks_of", lambda codex, rec: {f"c{i}": "x" if i != 3 else TEXT
+                                                                     for i in range(5)})
+    asked: list = []
+    answer = {"o1": {"kind": "title", "item": "e1"}, "o2": {"kind": "name", "item": "none"}}
+    doc = pilot.objects_again(tmp_path, tmp_path, "gutenberg", ask_for=lambda lang: _ask(answer, asked), say=lambda m: None)
+    objects = json.loads(asked[0][-1]["content"].split("Objects:\n", 1)[1])
+    assert [o["object"] for o in objects.values()] == ["imperatore", "Bernabò"], "back to what the passage wrote"
+    assert doc["books"]["it/7.json"]["counts"] == {"asked": 2, "named": 1, "new": 1, "waits": 0}
+    assert "New entities (proper names nothing links): 1." in "\n".join(doc["report"])
+    assert json.loads((tmp_path / pilot.OBJECTS_FILE).read_text(encoding="utf-8"))["books"]
+    assert (tmp_path / "it" / "7.json").read_text(encoding="utf-8") == on_disk, "the books stay as they were"
 
 
 def test_the_report_counts_titles_names_and_waits_apart():
