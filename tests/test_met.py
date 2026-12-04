@@ -314,6 +314,13 @@ class _Csv:
         return len(_HEADER + self.rows), self.etag
 
 
+def _a_day_later(corpus):
+    """The CSV's last answer a day old: the next prepare asks it again."""
+    mark = corpus / acquire_met.CSV_ASKED
+    at = json.loads(mark.read_text())["at"]
+    mark.write_text(json.dumps({"at": at - acquire_met.CSV_ASK_S}))
+
+
 def _held(tmp_path, oid):
     rel = acquire_met.unit_path(oid)
     (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -499,7 +506,8 @@ def test_a_degraded_object_is_asked_again_only_when_its_csv_row_changes(tmp_path
     # the same row: not asked again, however long ago it was judged
     same = acquire_met.MetUnits(transport=_csv_transport("2,45734,Quail,a\n"))
     assert same.prepare([csv_file, remote], [csv_file], _Collection(tmp_path), ep) == []
-    # the Met moves the row: asked again, and given whole the mark is cleared
+    # the Met moves the row: asked again the next day, and given whole the mark is cleared
+    _a_day_later(tmp_path)
     moved = acquire_met.MetUnits(transport=_csv_transport("2,45734,Quail,b\n"))
     assert moved.prepare([csv_file, remote], [csv_file], _Collection(tmp_path), ep) == [remote.rel_path]
     moved.fetch(ep, remote, dest)
@@ -531,14 +539,17 @@ def test_a_csv_the_met_has_not_changed_moves_nothing_and_reads_no_row_twice(tmp_
     held = tmp_path / "MetObjects.csv"
     landed = held.stat()
     assert host.sent == [None], "no copy held: asked whole"
+    _a_day_later(tmp_path)
     again = acquire_met.MetUnits(transport=host)
     assert again.prepare([csv_file, a], [csv_file], _Collection(tmp_path), ep) == []
     assert host.sent[-1] == '"e1"', "asked with the held copy's ETag"
     assert held.stat().st_mtime_ns == landed.st_mtime_ns, "a 304: the held copy is untouched"
-    assert again._rows == acquire_met.row_digests(held), "a degraded unit is still judged against its row"
+    assert again._row_of(436535) == acquire_met.row_digests(held)[436535], \
+        "a degraded unit is still judged against its row"
     assert again.fetch(ep, csv_file, held) == 0, "the engine's own CSV fetch moves nothing"
-    # the Met publishes another CSV: asked with the old ETag, landed whole
+    # the Met publishes another CSV: asked with the old ETag the next day, landed whole
     host.rows, host.etag = "1,436535,Wheat Field,b\n", '"e2"'
+    _a_day_later(tmp_path)
     assert acquire_met.MetUnits(transport=host).prepare([csv_file, a], [csv_file], _Collection(tmp_path), ep) \
         == [a.rel_path]
     assert host.sent[-1] == '"e1"' and ",b" in held.read_text()
@@ -550,6 +561,7 @@ def test_a_held_csv_that_is_not_the_validated_copy_is_asked_whole(tmp_path):
     host = _Csv("1,436535,Wheat Field,a\n", '"e1"')
     acquire_met.MetUnits(transport=host).prepare([csv_file], [csv_file], _Collection(tmp_path), ep)
     (tmp_path / "MetObjects.csv").write_text(_HEADER + "1,436535,Wheat Field,hand\n", encoding="utf-8")
+    _a_day_later(tmp_path)
     acquire_met.MetUnits(transport=host).prepare([csv_file], [csv_file], _Collection(tmp_path), ep)
     assert host.sent[-1] is None, "the ETag belongs to the copy it came with, never to its name"
     assert ",a" in (tmp_path / "MetObjects.csv").read_text()
@@ -575,3 +587,30 @@ def test_a_revision_a_stopped_pass_did_not_fetch_is_owed_until_its_object_lands(
     acquire_met.MetUnits(transport=_Transport()).fetch(ep, a, tmp_path / a.rel_path)
     assert acquire_met.MetUnits(transport=host).prepare(files, [csv_file], _Collection(tmp_path), ep) == []
     assert not owed.exists(), "nothing owed, nothing kept"
+
+
+def test_the_csv_is_asked_at_most_once_a_day(tmp_path):
+    """The operator, 2026-12-04: "Check the csv changes once a day only". A
+    pass within the day asks nothing and reads no row; never held, it is
+    asked at once (bulk first); a failed ask is asked again by the next pass."""
+    ep = ACQUIRE_REGISTRY["met"].endpoints[0]
+    a = _held(tmp_path, 436535)
+    csv_file = RemoteFile(rel_path="MetObjects.csv")
+    host = _Csv("1,436535,Wheat Field,a\n", '"e1"')
+    assert acquire_met.csv_ask_due(tmp_path / "MetObjects.csv"), "never held: asked at once"
+    acquire_met.MetUnits(transport=host).prepare([csv_file, a], [csv_file], _Collection(tmp_path), ep)
+    host.rows, host.etag = "1,436535,Wheat Field,b\n", '"e2"'      # the Met edits within the day
+    within = acquire_met.MetUnits(transport=host)
+    assert within.prepare([csv_file, a], [csv_file], _Collection(tmp_path), ep) == []
+    assert host.sent == [None], "asked once in the day"
+    assert within._rows is None, "no row read where no unit needs one"
+    assert within.fetch(ep, csv_file, tmp_path / "MetObjects.csv") == 0, "nor by the engine's CSV item"
+    _a_day_later(tmp_path)
+    assert acquire_met.MetUnits(transport=host).prepare([csv_file, a], [csv_file], _Collection(tmp_path), ep) \
+        == [a.rel_path], "the next day's ask finds the edit"
+    _a_day_later(tmp_path)
+    failing = _Csv("", '"e3"')
+    failing.fetch_if_changed = lambda *a, **k: (_ for _ in ()).throw(TransportError("ReadTimeout"))
+    with pytest.raises(TransportError):
+        acquire_met.MetUnits(transport=failing).prepare([csv_file, a], [csv_file], _Collection(tmp_path), ep)
+    assert acquire_met.csv_ask_due(tmp_path / "MetObjects.csv"), "a failed ask is no answer: asked again"
