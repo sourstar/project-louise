@@ -20,6 +20,12 @@ measured (published figures disagree).
 
 ### 2026-12-04
 
+- **ARM 1 IN PLACE; ARM 2'S FETCH RESUMES** (the operator: "Check if the model's download is stuck or running"). Arm
+  1's single-connection gallery download ran at ~3 MiB/s. Eight connections measured ~16 MiB/s, so München cancelled
+  it and finished with aria2c from a copy of the 9.4 GB already held: ~32 MiB/s, done in 1,603 s, sha256 OK. Arm 2's
+  first run failed when the CDN dropped a 64 MB range after 9.4 MB, with nothing kept. `tools/qwen4_hc16.py` now asks
+  in 8 MiB pieces, eight in flight, each resumed from its first missing byte, with a ledger so a rerun asks only for
+  the rest (qwen4.md).
 - **QWEN4'S TWO ARMS PREPARED** (the operator: "1 as default and prepare 2 for speed comparison"; qwen4.md, "The two
   arms"). Arm 1, the default: bartowski's Q4_K_M pinned to commit 33a60f7a with its sha256. Arm 2: the same bytes but
   its 160 hyper-connection tensors at F16, made on the node by `tools/qwen4_hc16.py` from bartowski's BF16 (about

@@ -7,11 +7,14 @@ pattern takes exactly the 160 hyper-connection tensors bartowski's own tensor li
 BF16 -> F16 is exact in F16's normal range and refuses a value over it; and, where gguf-py can be imported
 (installed, or a llama.cpp checkout's gguf-py named by LLAMA_GGUF_PY), the tool run end to end on two small GGUFs:
 every metadata key and every other tensor's bytes kept, the hc tensors at F16 with the BF16 source's values."""
+import http.client
 import importlib
+import io
 import json
 import os
 import re
 import sys
+import urllib.error
 from pathlib import Path
 
 import numpy as np
@@ -188,7 +191,11 @@ def test_the_remote_source_fetches_only_the_header_and_the_hc_tensors(tmp_path, 
     w.write_tensors_to_file()
     w.close()
     blob = src.read_bytes()
+    want = {t.name: t for t in g.GGUFReader(src).tensors}
+    t = want["blk.0.hc_attn_up.weight"]
+    half = t.n_bytes // 2
     served: list[tuple[int, int]] = []
+    dropped: list[int] = []
 
     class Ranges(BaseHTTPRequestHandler):
         def do_HEAD(self):                               # http.server's name
@@ -202,6 +209,11 @@ def test_the_remote_source_fetches_only_the_header_and_the_hc_tensors(tmp_path, 
             self.send_response(206)
             self.send_header("Content-Length", str(b + 1 - a))
             self.end_headers()
+            if a == t.data_offset and not dropped:       # the CDN's drop: half the answer, then the connection goes
+                dropped.append(a)
+                self.wfile.write(blob[a:a + half])
+                self.close_connection = True
+                return
             self.wfile.write(blob[a:b + 1])
 
         def log_message(self, *a):
@@ -209,18 +221,125 @@ def test_the_remote_source_fetches_only_the_header_and_the_hc_tensors(tmp_path, 
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Ranges)
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(hc, "_sleep", lambda s: None)
     try:
-        monkeypatch.setattr(hc, "_range", lambda url, a, b: hc.urllib.request.urlopen(hc.urllib.request.Request(
-            url, headers={"Range": f"bytes={a}-{b - 1}"})).read())
         url = f"http://127.0.0.1:{server.server_address[1]}/bf16.gguf"
         reader = hc.remote_reader(g, url, tmp_path / "cache", hc.HC, head=256)   # grown until it parses
     finally:
         server.shutdown()
-    want = {t.name: t for t in g.GGUFReader(src).tensors}
     got = {t.name: t for t in reader.tensors}
     assert bytes(got["blk.0.hc_attn_up.weight"].data) == bytes(want["blk.0.hc_attn_up.weight"].data)
     assert not any(bytes(got["blk.0.ffn_up_exps.weight"].data)), "a tensor not wanted is a hole: zeros"
     fetched = sum(b - a for a, b in served)
     assert fetched < len(blob), "less than the whole file was fetched"
-    t = want["blk.0.hc_attn_up.weight"]
-    assert (t.data_offset, t.data_offset + t.n_bytes) in served
+    end = t.data_offset + t.n_bytes
+    assert dropped and (t.data_offset, end) in served and (t.data_offset + half, end) in served, \
+        "the dropped answer asked again from its first missing byte"
+    assert (tmp_path / "cache" / "bf16.gguf.fetched").exists()
+
+
+class _Answer(io.BytesIO):
+    status = 206
+
+
+class _Dropping(_Answer):
+    """An answer whose connection drops once its bytes are read: what Hugging Face's CDN did to a 64 MB range."""
+
+    def read(self, n=-1):
+        chunk = super().read(n)
+        if not chunk:
+            raise http.client.IncompleteRead(b"", 1)
+        return chunk
+
+
+def _fake(blob, script, calls):
+    """`_open_range`'s stand-in: each request takes the next behaviour of `script`; the whole answer after it."""
+    def open_range(url, a, b):
+        calls.append((a, b))
+        how = script.pop(0) if script else "whole"
+        if how == "refuse":
+            raise hc.RangeRefused(f"{url}: HTTP 200 for a range, not 206")
+        if how == "404":
+            raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+        if how == "reset":
+            raise ConnectionResetError("reset by peer")
+        if how == "short":
+            return _Answer(blob[a:a + (b - a) // 2])
+        if how == "incomplete":
+            return _Dropping(blob[a:a + (b - a) // 3])
+        return _Answer(blob[a:b])
+    return open_range
+
+
+BLOB = bytes((i * 7) % 251 for i in range(10_000))
+
+
+def _piece(tmp_path, monkeypatch, script, start, end, **kw):
+    calls, slept = [], []
+    monkeypatch.setattr(hc, "_open_range", _fake(BLOB, script, calls))
+    monkeypatch.setattr(hc, "_sleep", slept.append)
+    path = tmp_path / "f"
+    path.write_bytes(bytes(len(BLOB)))
+    fd = os.open(path, os.O_RDWR)
+    try:
+        hc.fetch_piece("u", fd, start, end, **kw)
+    finally:
+        os.close(fd)
+        got = path.read_bytes()
+    return got, calls, slept
+
+
+def test_a_dropped_answer_is_asked_again_from_its_first_missing_byte(tmp_path, monkeypatch):
+    got, calls, slept = _piece(tmp_path, monkeypatch, ["short", "incomplete", "reset", "whole"], 1000, 9000)
+    assert got[1000:9000] == BLOB[1000:9000] and not any(got[:1000]) and not any(got[9000:])
+    assert calls == [(1000, 9000), (5000, 9000), (6333, 9000), (6333, 9000)]
+    assert slept == [1.0, 1.0, 2.0], "a try that wrote something starts the count again"
+
+
+def test_a_piece_that_writes_nothing_in_six_tries_fails_and_a_refusal_fails_at_once(tmp_path, monkeypatch):
+    with pytest.raises(OSError, match="nothing written in 6 tries in a row .*ConnectionResetError"):
+        _piece(tmp_path, monkeypatch, ["reset"] * 10, 0, 100)
+    for final in ("refuse", "404"):
+        calls: list = []
+        monkeypatch.setattr(hc, "_open_range", _fake(BLOB, [final], calls))
+        fd = os.open(tmp_path / "f", os.O_RDWR)
+        try:
+            with pytest.raises(OSError):
+                hc.fetch_piece("u", fd, 0, 100)
+        finally:
+            os.close(fd)
+        assert len(calls) == 1, f"{final}: another try cannot help"
+
+
+def test_a_rerun_asks_only_for_the_pieces_not_yet_on_disk(tmp_path, monkeypatch):
+    monkeypatch.setattr(hc, "PIECE", 1000)
+    monkeypatch.setattr(hc, "_sleep", lambda s: None)
+    path = tmp_path / "shard.gguf"
+
+    def run(script_for, ranges, url="u"):
+        calls: list = []
+
+        def open_range(u, a, b):
+            calls.append((a, b))
+            if script_for(a):
+                raise hc.RangeRefused("refused")
+            return _Answer(BLOB[a:b])
+        monkeypatch.setattr(hc, "_open_range", open_range)
+        ledger = hc.Ledger(path, url, len(BLOB))
+        fd = os.open(path, os.O_RDWR)
+        try:
+            hc.fetch(url, fd, ledger, ranges, workers=3)
+        finally:
+            os.close(fd)
+        return set(calls)
+
+    with pytest.raises(hc.RangeRefused):
+        run(lambda a: a == 3000, [(0, 5000)])
+    assert path.stat().st_size == len(BLOB)
+    with open(Path(str(path) + ".pieces"), "a", encoding="utf-8") as f:
+        f.write("6000 70")                                   # a line the crash cut short
+    assert run(lambda a: False, [(0, 7000)]) == {(3000, 4000), (5000, 6000), (6000, 7000)}
+    assert path.read_bytes()[:7000] == BLOB[:7000]
+    assert run(lambda a: False, [(0, 7000)]) == set(), "every piece on disk: nothing asked"
+    assert run(lambda a: False, [(0, 1000)], url="another") == {(0, 1000)}, "another URL starts again"
+    assert not any(path.read_bytes()[1000:])
