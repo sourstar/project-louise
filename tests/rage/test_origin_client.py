@@ -91,6 +91,30 @@ def test_a_bulk_transfer_takes_the_same_client_its_cookies_one_jar(monkeypatch):
     assert origin_client.client_for("https://DUMPS.example/big.zip", bulk=True) is small
 
 
+def test_the_mets_hosts_speak_http2_their_bulk_on_an_http1_twin_one_jar(monkeypatch):
+    """The operator, 2026-12-05: "Restore the logic proven to work": the Met's
+    API and images host on HTTP/2, as from 12-01 to 12-04 (2,400 of 2,400
+    objects answered at 0.5 a second); a bulk transfer on an HTTP/1.1 twin
+    sharing the origin's cookie jar. Every other origin stays HTTP/1.1."""
+    from app.acquire import met
+    monkeypatch.setattr(origin_client, "_clients", {})
+    monkeypatch.setattr(origin_client, "_jars", {})
+    assert origin_client.HTTP2_ORIGINS == {met.API_URL, f"https://{met.IMAGES_HOST}"}
+    for origin in sorted(origin_client.HTTP2_ORIGINS):
+        small = origin_client.client_for(origin + "/a")
+        bulk = origin_client.client_for(origin.upper().replace("HTTPS", "https") + "/big.tif", bulk=True)
+        assert small is not bulk and bulk is origin_client.client_for(origin + "/x", bulk=True)
+        assert small is origin_client.client_for(origin + "/b") is th._client_for(origin + "/c")
+        assert small._transport._pool._http2 is True, "h2 installed: HTTP/2 offered (ALPN)"
+        assert bulk._transport._pool._http2 is False
+        host = origin.split("://")[1]
+        small.cookies.set("incap_ses_1", "a", domain=host)
+        assert bulk.cookies.get("incap_ses_1", domain=host) == "a", "one jar for the origin"
+    other = origin_client.client_for("https://dumps.example/listing")
+    assert other._transport._pool._http2 is False
+    assert origin_client.client_for("https://dumps.example/big.zip", bulk=True) is other
+
+
 def _keepalive_server(n: int, refuse: bool = False):
     """A local HTTP/1.1 origin that answers only once `n` requests are in it
     at once (a barrier), and records each request's client port: one TCP
