@@ -20,15 +20,6 @@ measured (published figures disagree).
 
 ### 2026-12-04
 
-- **THE ENGINE SWAP STOPPED AT ITS FIRST CARD CHECK; 0046 STAGED** (the operator: "Do the swap before, compare qwen3.6
-  and qwen4 ... qualify the embedders, then restore embed mode"; qwen4.md, "The card check that stopped the swap").
-  On engine-qwen4 `790799dea196`, test-backend-ops FLASH_ATTN_EXT aborted the process (exit 139, `fattn-tile.hpp:1228`)
-  on DKQ 576 / DV 512 at a GQA ratio of 2 or 3. These are upstream's cases since #33045, which fixed CUDA's selection
-  but not SYCL's (unchanged on today's master). Nothing was swapped. 0046 reports the shape unsupported, as CUDA does;
-  the candidate is now `405662ffa9d3`. Checked on the SYCL CPU device: the 32 cases are "not supported". The tile
-  kernel cannot run there at all, so its 576 cases at ratios 4 and 20 run first on the B70. The Qwen4 against 35B
-  comparison follows the swap: en it de fr es (50 each, it 41, es 30) and zh (`tools/measure/zh_queries.tsv`, PR #1221).
-
 - **AN IDLE EMBED PRODUCER SAYS WHY** (app/worker.py `_say_idle`, app/run_check.py `why_not`). After the 20:29Z
   restart every producer slept at "no work" for 9+ minutes, the card at 6 W and Met's documents ready, and no line
   said which refusal held them. Four of `run_check.embed_allowed`'s refusals log nothing, by design, since they
