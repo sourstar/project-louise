@@ -132,6 +132,8 @@ def test_the_candidate_is_engine_qwen4_fa_plus_0047_and_its_name_is_held():
 @pytest.mark.parametrize("said", [
     NAME, "HC_POST_GATE", "QWEN4_HC_SUBLAYER", "GGML_SYCL_ENABLE_FUSION=0", "320 launches",
     "The mat-vec retune is dropped.",
+    # the 35B's evaluation (the operator, 2026-12-05): the levers that apply to it, upstream's where it has one
+    "Qwen4's own levers do not apply.", "`n_fuse`", "`multi_add`", "`mmvf`", "`concat_T_sycl`", "Open: the copies.",
 ])
 def test_the_note_says_what_the_patch_does_and_what_is_left(said):
     assert said in NOTE, said

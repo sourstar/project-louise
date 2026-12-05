@@ -400,3 +400,25 @@ inner patch 0035, after 0034).
   `perf` with `GGML_SYCL_ENABLE_FUSION=1` and `=0`; llama-bench `-p 512 -n 128 -d 4096 -lzm off` (as deployed) against
   b243d7915ac2; llama-perplexity, the same text, b243d7915ac2 against 10308a786ff6, once at the default batch (the
   post gate in prefill) and once at `-b 1 -ub 1` (both fusions, decode shapes).
+
+**Would the same levers speed up the 35B?** (the operator, 2026-12-05: "Evaluate if the same improvements would
+speed up our qwen3.6 35B, then report to me before taking any decision".) From München's VTune table of the 35B
+(`llama-bench -p 0 -n 512 -d 0 -r 1`, 513 tokens, the run behind the 1,469 launches above; per token = total / 513).
+- **Qwen4's own levers do not apply.** The 35B has no table (its largest tensor, `token_embd`, is 540 MB, under
+  `auto`'s 4 GiB), no hyper-connections, and its LM head is already Q6_K.
+- **SYCL graphs apply:** 0.39 ms in R4 (+4.2 %), not yet confirmed to have run; blocked as for Qwen4.
+- **The 35B's own small kernels**, by the same method, with upstream's answer where it has one:
+
+  | kernel, per token | costs | what it is | the lever | saves, est. |
+  |---|---|---|---|---|
+  | `launch_bin_bcast3`, 160 × 1.99 µs | 0.32 ms | the MoE's chain of adds (the 8 experts, the shared expert), fused two at a time | an n-way add, upstream's: CUDA's bin-bcast `n_fuse` (≤ 8), Vulkan's `multi_add` | ~0.35 ms; bit-identical (the same left-to-right sums) |
+  | oneMKL `sgemm_nocopy` + `level1_reduction`, 60 × 4.6 + 40 × 6.6 + 40 × 2.0 µs | 0.62 ms | the F32 mat-vecs: DeltaNet's alpha and beta (2048×32), the router (2048×256), the shared-expert gate (2048×1) | a mat-vec kernel for small F32/BF16 matrices, upstream's CUDA `mmvf` | ~0.3 ms; a new reduction order for the router (an expert can change on a near tie) |
+  | `concat_T_sycl`, 30 × 7.7 µs | 0.23 ms | DeltaNet's conv state plus the new token, 4 × 8,192 floats, launched as 8,192 work-groups of 256 for 4 useful lanes each | a launch sized to its output | ~0.18 ms; bit-identical (a copy) |
+  | `launch_topk_moe`, 40 × 6.1 µs | 0.24 ms | the router's top 8 of 256, on one subgroup | a faster selection | ~0.1 ms; uncertain |
+
+  Together ~0.9–1.0 ms of the 35B's 9.61: 104 → ~114–116 t/s, before graphs. Qwen4 has the same MoE, DeltaNet layers
+  and router, so it takes the same ~1 ms, and `mmvf` also covers its 0.24 ms of BF16 mat-vecs: these move both
+  models, not the gap. Each costs engine work, a rebuild, and every qualification on the engine redone.
+- **Open: the copies.** `zeCommandListAppendMemoryCopy`, 15.6 a token at ~108 µs, 1.69 ms a token under VTune, as
+  much as every small kernel together. Kernels (8.27 ms) plus copies exceed the measured 9.61 ms, so they overlap or
+  VTune inflates them; their direction, size and memory kind are asked of München before anything is proposed.
