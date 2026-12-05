@@ -33,10 +33,10 @@ def model(monkeypatch):
     """The chat client's calls, answered without a model; no search allowed."""
     seen: list[dict] = []
 
-    def chat(messages, temperature=0.3, max_tokens=1500, num_ctx=16384, *, sampling=None, **k):
+    def chat_ended(messages, temperature=0.3, max_tokens=1500, num_ctx=16384, *, sampling=None, **k):
         seen.append({"messages": messages, "temperature": temperature, "max_tokens": max_tokens,
                      "sampling": sampling, "model": config.CHAT_MODEL})
-        return f"answered by {config.CHAT_MODEL}"
+        return f"answered by {config.CHAT_MODEL}", "stop"
 
     def chat_stream(messages, temperature=0.3, max_tokens=None, num_ctx=16384, *, sampling=None, **k):
         seen.append({"messages": messages, "temperature": temperature, "max_tokens": max_tokens,
@@ -47,7 +47,7 @@ def model(monkeypatch):
 
     def no_search(*a, **k):
         raise AssertionError("louise-chat searched")
-    monkeypatch.setattr(llm, "chat", chat)
+    monkeypatch.setattr(llm, "chat_ended", chat_ended)
     monkeypatch.setattr(llm, "chat_stream", chat_stream)
     monkeypatch.setattr(api, "_run_search", no_search)
     return seen
@@ -105,27 +105,45 @@ def test_a_stream_is_openais_and_names_the_model(client, model):
     assert model[-1]["stream"] and model[-1]["temperature"] == 0
 
 
-def test_a_cut_stream_says_so(client, monkeypatch):
+def _streamed(client, monkeypatch, end):
     def chat_stream(messages, *a, **k):
         yield "Bene"
-        return llm.StreamEnd("length", True, None)
+        return end
     monkeypatch.setattr(llm, "chat_stream", chat_stream)
     r = client.post("/v1/chat/completions", headers=ADMIN,
-                    json={"model": "louise-chat", "messages": CONVERSATION, "stream": True})
+                    json={"model": "louise-chat", "messages": CONVERSATION, "stream": True, "max_tokens": 1})
     events = _events(r.text)
-    text = "".join(e["choices"][0]["delta"].get("content", "") for e in events)
-    assert text == "Bene\n[answer cut: the token limit was reached]"
-    assert events[-1]["choices"][0]["finish_reason"] == "length"
+    return "".join(e["choices"][0]["delta"].get("content", "") for e in events), \
+        events[-1]["choices"][0]["finish_reason"]
+
+
+def test_a_capped_answer_ends_as_openai_says_with_nothing_added(client, monkeypatch):
+    """2026-12-05, live: a stream capped at the client's max_tokens carried
+    "[answer cut: …]" in its text — in an Open WebUI title, say. The cap is
+    `finish_reason` "length", the text the model's alone; streamed or whole."""
+    assert _streamed(client, monkeypatch, llm.StreamEnd("length", True, None)) == ("Bene", "length")
+    monkeypatch.setattr(llm, "chat_ended", lambda *a, **k: ("Bene", "length"))
+    r = client.post("/v1/chat/completions", headers=ADMIN,
+                    json={"model": "louise-chat", "messages": CONVERSATION, "max_tokens": 1})
+    choice = r.json()["choices"][0]
+    assert (choice["message"]["content"], choice["finish_reason"]) == ("Bene", "length")
+
+
+@pytest.mark.parametrize(("end", "why"), [
+    (llm.StreamEnd(None, False, None), "the stream closed before its end marker"),
+    (llm.StreamEnd(None, True, "out of memory"), "the endpoint reported an error: out of memory")])
+def test_a_broken_stream_says_so_in_its_text(client, monkeypatch, end, why):
+    assert _streamed(client, monkeypatch, end) == (f"Bene\n[answer cut: {why}]", "stop")
 
 
 def test_a_conversation_over_the_context_is_the_clients_error(client, monkeypatch):
     import httpx
 
-    def chat(*a, **k):
+    def chat_ended(*a, **k):
         req = httpx.Request("POST", "http://gpu:8080/v1/chat/completions")
         raise llm.ContextExceeded("400 Bad Request", request=req, response=httpx.Response(400, request=req),
                                   requested=40_000, available=32_768)
-    monkeypatch.setattr(llm, "chat", chat)
+    monkeypatch.setattr(llm, "chat_ended", chat_ended)
     r = client.post("/v1/chat/completions", headers=ADMIN, json={"model": "louise-chat", "messages": CONVERSATION})
     assert r.status_code == 400 and r.json()["error"]["code"] == "context_length_exceeded"
     assert "40,000 of 32,768" in r.json()["error"]["message"]
@@ -194,3 +212,25 @@ def test_a_requests_log_connection_is_written_from_another_thread(isolated_confi
     with ThreadPoolExecutor(1) as pool:
         pool.submit(db.log_event, con, "info", "chat", "answer: from another thread").result()
     assert con.execute("SELECT COUNT(*) FROM events WHERE message = 'answer: from another thread'").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize(("dialect", "answer", "ended"), [
+    ("openai", {"choices": [{"message": {"content": "Be"}, "finish_reason": "length"}]}, "length"),
+    ("openai", {"choices": [{"message": {"content": "Be"}}]}, None),
+    ("ollama", {"message": {"content": "Be"}, "done_reason": "length"}, "length")])
+def test_the_client_reads_how_the_answer_ended(isolated_config, monkeypatch, dialect, answer, ended):
+    monkeypatch.setattr(config, "CHAT_API", dialect)
+    monkeypatch.setattr(config, "CHAT_URL", "http://gpu:8080")
+    monkeypatch.setattr(llm, "warm", lambda level=None: None)
+
+    class Answer:
+        status_code = 200
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return answer
+    monkeypatch.setattr(llm, "_post_with_room", lambda post, answer: Answer())
+    assert llm.chat_ended([{"role": "user", "content": "x"}], max_tokens=1) == ("Be", ended)
+    assert llm.chat([{"role": "user", "content": "x"}], max_tokens=1) == "Be"

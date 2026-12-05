@@ -16,6 +16,11 @@ system message included), its temperature and other sampling values, its
 `max_tokens`; whatever it leaves out, the model's own file decides
 (`llm._request`). The answer's `model` names the model that answered — the
 mode's when the request came — as OpenAI names the snapshot behind an alias.
+An answer the token cap ended says so as OpenAI does, by `finish_reason`
+"length" and nothing else: a client that asked for 20 tokens (Open WebUI's
+titles and tags) gets 20 tokens of the model's, never a note of ours in
+them. A stream that broke (an error, no end) is the one that says so in its
+text, since the protocol has no other way to.
 
 Not passed: `tools` (a client's NATIVE function calling; Open WebUI's
 default, prompt-based mode works, since it is plain chat). Nothing of the
@@ -87,23 +92,31 @@ def complete(messages: list[dict], fields: dict[str, Any], con) -> tuple[int, di
     model = answered_by()
     t0 = time.time()
     try:
-        text = llm.chat(messages, temperature=temperature, max_tokens=max_tokens, sampling=other or None)
+        text, finish = llm.chat_ended(messages, temperature=temperature, max_tokens=max_tokens,
+                                      sampling=other or None)
     except (llm.ChatRefused, httpx.HTTPError) as e:
         _said(con, "warn", f"{MODEL_ID}: refused after {time.time() - t0:.1f} s by {model}: {e}")
         return refused(e)
-    _said(con, "info", f"{MODEL_ID}: {len(text)} chars in {time.time() - t0:.1f} s by {model}")
+    finish = finish or "stop"
+    _said(con, "info", f"{MODEL_ID}: {len(text)} chars in {time.time() - t0:.1f} s by {model}{_ending(finish)}")
     return 200, {"id": f"chatcmpl-{uuid.uuid4().hex[:12]}", "object": "chat.completion",
                  "created": int(time.time()), "model": model,
-                 "choices": [{"index": 0, "finish_reason": "stop",
+                 "choices": [{"index": 0, "finish_reason": finish,
                               "message": {"role": "assistant", "content": text}}]}
+
+
+def _ending(finish: str) -> str:
+    return "" if finish == "stop" else f", ended by finish_reason={finish}" + (
+        " (the token limit)" if finish == "length" else "")
 
 
 def parts(messages: list[dict], fields: dict[str, Any], con) -> Iterator[tuple[str, Any]]:
     """The answer as it comes: ("delta", text), ("keepalive", None) while
-    nothing has arrived for KEEPALIVE_S, then ("end", finish_reason) — or
-    ("cut", why) first when the stream ended short. The model runs in a
-    thread, so a keepalive can go out while it loads; closing this generator
-    stops it writing."""
+    nothing has arrived for KEEPALIVE_S, then ("end", finish_reason) — the
+    endpoint's, "length" for a cap — or ("cut", why) first when the stream
+    BROKE (an error, no end marker). The model runs in a thread, so a
+    keepalive can go out while it loads; closing this generator stops it
+    writing."""
     temperature, max_tokens, other = sampling_of(fields)
     model = answered_by()
     q: queue.Queue = queue.Queue()
@@ -144,9 +157,12 @@ def parts(messages: list[dict], fields: dict[str, Any], con) -> Iterator[tuple[s
                 why = (refused(value)[1]["error"]["message"]
                        if isinstance(value, (llm.ChatRefused, httpx.HTTPError))
                        else f"{type(value).__name__}: {value}")
-            elif value is None or not value.whole:
-                why = value.why() if value is not None else "the stream said no end"
-                finish = (value.finish_reason if value is not None and value.finish_reason else "stop")
+            elif value is None:
+                why = "the stream said no end"
+            elif value.error is not None or (value.finish_reason is None and not value.done):
+                why = value.why()            # broke: said in the text, the protocol has no other way
+            else:
+                finish = value.finish_reason or "stop"   # the endpoint's own end, a cap included
             break
     except GeneratorExit:
         stop.set()
@@ -157,7 +173,7 @@ def parts(messages: list[dict], fields: dict[str, Any], con) -> Iterator[tuple[s
         yield ("cut", why)
     else:
         lead = f", first word at {first:.1f} s" if first is not None else ""
-        _said(con, "info", f"{MODEL_ID}: {chars} chars in {secs:.1f} s{lead} by {model}")
+        _said(con, "info", f"{MODEL_ID}: {chars} chars in {secs:.1f} s{lead} by {model}{_ending(finish)}")
     yield ("end", finish)
 
 

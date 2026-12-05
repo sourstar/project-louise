@@ -88,7 +88,7 @@ def test_another_refusal_carries_at_most_its_bound_of_the_body():
 
 
 def test_no_chat_call_raises_a_bare_status():
-    for fn in (llm.chat, llm.chat_tools, llm.chat_stream):
+    for fn in (llm.chat_ended, llm.chat_tools, llm.chat_stream):   # llm.chat is chat_ended
         src = inspect.getsource(fn)
         assert "raise_for_status" not in src and "refuse_on_error(r)" in src
 
