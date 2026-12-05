@@ -91,6 +91,13 @@ class UnitFetcher(Protocol):
     lost — instead of asking the origin for it again (the Met, 2026-12-03:
     held objects re-fetched after a re-create). Not for a fetcher that judges
     a held unit itself (Cellar: its listing's date, its asked-first ledger).
+    Optional: `unserved(files, collection) -> set[str]` — after `prepare`,
+    the units, of the pending ones given, that the origin said it does NOT
+    serve (the Met: its API's 404 for an object it lists) and that nothing
+    the fetcher has seen since shows changed: left out of the pass, counted,
+    nothing asked of the origin (the operator, 2026-12-05: "apply the retry
+    logic for an object not available only when there is an update of the
+    csv"). A unit `prepare` named revised is fetched whatever it answers.
     Optional: `reports() -> list[str]` — what the fetcher counted since it was
     last asked (Cellar: units, where their trees came from, what the Data Dump
     gave), said as events by the engine's recording thread every

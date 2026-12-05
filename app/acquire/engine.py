@@ -1885,13 +1885,35 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
             raise
         except Exception as e:   # noqa: BLE001 — an optimisation of the pass, never its failure
             db.log_event(con, "warn", "acquire", f"bulk transport not prepared: {type(e).__name__}: {e}"[:400])
+    # WHAT THE ORIGIN SAID IT DOES NOT SERVE (spec.UnitFetcher `unserved`,
+    # optional; the operator, 2026-12-05: the Met's objects its API answers
+    # 404 for are asked again only when its CSV shows them changed): left out
+    # of the pass, counted. Its failure asks them again — never a stop
+    unserved_fn = getattr(spec.unit_fetcher, "unserved", None) if spec.unit_fetcher is not None else None
+    unserved_n = 0
+    if unserved_fn is not None:
+        try:
+            out = set(unserved_fn([f for f in files if f.rel_path in pending or f.rel_path in waiting],
+                                  collection) or ())
+            out -= _revised_in_pass.get(str(collection.corpus_dir), frozenset())
+            out &= pending | waiting
+            pending -= out
+            waiting -= out
+            unserved_n = len(out)
+        except Exception as e:   # noqa: BLE001 — asked again is the safe side
+            db.log_event(con, "warn", "acquire",
+                         f"what the origin does not serve not read: {type(e).__name__}: {e} — "
+                         f"asked again in this pass"[:400])
     # THE PLANNING SAYS WHAT IT TOOK (2026-12-04, the Met: 9.5 minutes between
     # its listing and its pool, said by nothing): the per-file passes and the
     # fetcher's preparation, timed apart
     revised_n = len(_revised_in_pass.get(str(collection.corpus_dir), ()))
     db.log_event(con, "info", "acquire",
                  f"planned: {len(files):,} listed — {len(pending):,} to fetch ({revised_n:,} revised by the "
-                 f"origin), {len(waiting):,} waiting out a backoff, {skipped:,} current; the per-file checks "
+                 f"origin), {len(waiting):,} waiting out a backoff, "
+                 + (f"{unserved_n:,} the origin does not serve (asked again when its bulk shows them "
+                    f"changed), " if unserved_fn is not None else "")
+                 + f"{skipped:,} current; the per-file checks "
                  f"{prepare_from - planning_from:.1f} s"
                  + (f", the fetcher's preparation {time.monotonic() - prepare_from:.1f} s" if prepare else ""))
     items = _build_work_items(files, pending, spec)
