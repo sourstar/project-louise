@@ -43,6 +43,14 @@ measured (published figures disagree).
   its set against its reference, its sixteen (the run's bytes, or the run is gated here in full), its batching,
   the CPU reference. Exact measurements only; `hold embedder check --remeasure` carries nothing. Applies from
   the next run change after the deploy; the pass running at 11:04Z (gate eurlex5-nemo-1024) continued.
+- **A STOP IS A ROLLBACK** (München, 11:54Z): the qwen4 swap pass (`trap finish EXIT`), stopped with `systemctl
+  stop`, left the VeGa package live on b243, gutenberg paused and the web down until rolled back by hand at
+  11:56Z. bash does run an EXIT trap on SIGTERM; nothing protected the rollback from `set -e`, a second signal or
+  systemd's SIGKILL at TimeoutStopSec. `deploy/engine-swap/undo.sh`: an undo journal (each change writes the
+  command that puts it back), replayed newest first on any exit not committed — failure, TERM/INT/HUP, a second
+  stop ignored — and by `--replay` as the unit's `ExecStopPost=` after a SIGKILL; a running child gets the stop
+  at once (`undo_run`); a failed step stays and the next pass refuses (exit 2) until it is replayed. Run the
+  pass with `KillMode=mixed`, a long `TimeoutStopSec` and that `ExecStopPost=`.
 
 ### 2026-12-04
 
