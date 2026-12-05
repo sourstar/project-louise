@@ -16,8 +16,15 @@ loop) and is never the kernel's choice beside the worker.
     process of the cgroup killed for memory) and stays down;
   - any other end: the guard exits with the worker's code, and the restart
     policy acts as before — every other crash restarts on its own.
-A SIGTERM or SIGINT is passed to the worker, which ends its unit (07 §7.7);
-a stop while held ends the guard at once.
+A SIGTERM, SIGINT or SIGHUP is passed to the worker, which ends its unit
+(07 §7.7); a stop while held ends the guard at once. SIGUSR1 and SIGUSR2 are
+passed to the worker too, which prints its stacks and goes on (app/worker.py
+`_register_stack_dump`): the guard sits between the container's init and the
+worker, so `docker kill -s USR2 <worker container>` reaches it here — and
+before 2026-12-05 the guard died of it, by the signal's default action, and
+took the container down (München, 09:58Z: exit 140, the worker down 11
+minutes; `docker kill` counts as a manual stop, so the restart policy did
+not act).
 """
 from __future__ import annotations
 
@@ -37,6 +44,12 @@ HOLD_SAY_S = 600.0
 TAIL = 60
 
 
+#: passed to the worker, which ends its unit — and the guard with it
+STOPS = tuple(getattr(signal, n) for n in ("SIGTERM", "SIGINT", "SIGHUP") if hasattr(signal, n))
+#: passed to the worker, which prints its stacks and goes on — and so does the guard
+DUMPS = tuple(getattr(signal, n) for n in ("SIGUSR1", "SIGUSR2") if hasattr(signal, n))
+
+
 def run(argv: list[str] | None = None, *, command: list[str] | None = None,
         poll_s: float = HOLD_POLL_S, say_s: float = HOLD_SAY_S,
         stopping: threading.Event | None = None) -> int:
@@ -44,11 +57,12 @@ def run(argv: list[str] | None = None, *, command: list[str] | None = None,
     child: list[subprocess.Popen] = []
 
     def on_signal(signum, _frame):
-        stopping.set()
+        if signum in STOPS:
+            stopping.set()
         for c in child:
             if c.poll() is None:
                 c.send_signal(signum)
-    old = {s: signal.signal(s, on_signal) for s in (signal.SIGTERM, signal.SIGINT)}
+    old = {s: signal.signal(s, on_signal) for s in (*STOPS, *DUMPS)}
     if oom_hold.oom_kills() is None:
         print(f"[worker-guard] {oom_hold.CGROUP_DIR}/memory.events does not read here (no cgroup v2): a "
               "memory kill cannot be told from another crash, and is restarted like one",
