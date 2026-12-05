@@ -439,14 +439,21 @@ class Carried:
 
 
 def carrier(root: Path, name: str, codex: Codex, role: str, run_id: str, *,
-            signer: str | None, loads_wanted: int) -> Carried | None:
+            signer: str | Callable[[], str | None] | None, loads_wanted: int) -> Carried | None:
     """The run's measurements this collection's gate may carry (see
     CARRIED_FILE), or None: the gate measures them itself. `loads_wanted`:
     the fresh loads this collection's own gate would make (NEAR_LOADS where
     its runner can reload the model, else 1). One with counted park cycles is
-    preferred."""
+    preferred. `signer` may be a callable, asked only once a statement of
+    the run is found in another collection."""
     if signer is None:
         return None
+    who: list[str | None] = []
+
+    def key() -> str | None:
+        if not who:
+            who.append(signer() if callable(signer) else signer)
+        return who[0]
     from . import codex as cx
     from . import collection as col
     found: list[Carried] = []
@@ -456,7 +463,7 @@ def carrier(root: Path, name: str, codex: Codex, role: str, run_id: str, *,
             continue
         try:
             body = emb.read_statement(json.loads(p.read_bytes()))
-            if (body.get("key") != signer or body.get("run") != run_id
+            if (key() is None or body.get("key") != key() or body.get("run") != run_id
                     or body.get("role", "document") != role or int(body.get("version", 1)) < 5
                     or body.get("set") != codex.space.calibration.set
                     or int(body["max_input_tokens"]) < int(codex.space.ctx)

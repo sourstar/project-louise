@@ -1151,7 +1151,7 @@ def _validate(root: Path, name: str, codex: Codex, recipe, *, role: str = "docum
         # collection's exact statement of this run, are carried, and this pass
         # asks none of them — the set against this space's own reference, the
         # sixteen and the batching are still measured here (`runs.carrier`)
-        carried = (runs_mod.carrier(root, name, codex, role, stated.run_id, signer=signer(key),
+        carried = (runs_mod.carrier(root, name, codex, role, stated.run_id, signer=lambda: signer(key),
                                     loads_wanted=emb.NEAR_LOADS if reload is not None else 1)
                    if carry else None)
         if carried is not None:
