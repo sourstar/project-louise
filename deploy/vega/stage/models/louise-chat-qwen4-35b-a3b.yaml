@@ -1,10 +1,14 @@
 # Qwen4-35B-A3B as a CHAT candidate, ARM 1 of 2: THE DEFAULT (the operator, 2026-12-04: "1 as default and prepare 2
 # for speed comparison"; docs/notes/qwen4.md). bartowski's Q4_K_M (37.3 GB, imatrix, the always-active tensors at
-# Q8_0, its 20B n-gram table at Q5_0 read from disk on demand), pinned to the Hub commit
-# 33a60f7aedffa60a622991c2356900ca24506920 by louise-chat-qwen4-35b-a3b.json. The 35B's own settings, line for line
-# (16k context, parallel 1, FA on, ubatch 512, the measured SYCL set, seed 0, thinking off through the template's
-# `enable_thinking`, the instruct sampling 0.7 / 0.8 / 20 / presence 1.5, which Qwen4's card recommends for
-# non-thinking too). LOADS ONLY ON engine-qwen4 (790799dea196) OR LATER: the qwen4 tokenizer and graph (0044).
+# Q8_0, its 20B n-gram table at Q5_0), pinned to the Hub commit
+# 33a60f7aedffa60a622991c2356900ca24506920 by louise-chat-qwen4-35b-a3b.json. THE TABLE (14 GB) IS HELD IN HOST RAM
+# (the operator, 2026-12-05: "Load it into RAM, our file (14 GB)"): `--lazy-mode:off`, upstream's own flag, which
+# LocalAI passes to llama.cpp's parser as any option starting with '-'. llama.cpp's default (auto) reads a table
+# over 4 GiB from disk on demand: R2, prefill 938 -> 1126 t/s and decode 77.5 -> 80.3 t/s (docs/notes/qwen4.md).
+# The 35B's own settings, line for line but for that flag (16k context, parallel 1, FA on, ubatch 512, the measured
+# SYCL set, seed 0, thinking off through the template's `enable_thinking`, the instruct sampling 0.7 / 0.8 / 20 /
+# presence 1.5, which Qwen4's card recommends for non-thinking too). LOADS ONLY ON engine-qwen4 (790799dea196) OR
+# LATER: the qwen4 tokenizer and graph (0044).
 # ONE LARGE CHAT MODEL ON THE CARD AT A TIME: `concurrency_groups`, as the 35B.
 {
   "name": "louise-chat-qwen4-35b-a3b",
@@ -37,7 +41,8 @@
     "use_jinja:true",
     "parallel:1",
     "cache_ram:0",
-    "ubatch:512"
+    "ubatch:512",
+    "--lazy-mode:off"
   ],
   "parameters": {
     "seed": 0,

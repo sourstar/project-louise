@@ -37,6 +37,7 @@
     "parallel:1",
     "cache_ram:0",
     "ubatch:512",
+    "--lazy-mode:off",
     "spec_type:draft-mtp"
   ],
   "parameters": {

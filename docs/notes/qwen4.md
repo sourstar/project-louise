@@ -355,7 +355,7 @@ launches.
 
 | lever | saves | costs |
 |---|---|---|
-| the table in RAM (`lazy_mode:off`, LocalAI master's option, absent from v5.0.1) | 0.4–0.6 ms; prefill +20–28 % | 14 GB of host RAM (11.5 GB with unsloth's IQ4_NL table) |
+| the table in RAM (`--lazy-mode:off`; **in force**, below) | 0.4–0.6 ms; prefill +20–28 % | 14 GB of host RAM (11.5 GB with unsloth's IQ4_NL table) |
 | an ESIMD Q8_0 mat-vec sized for 2.2 MB matrices (latency, not bandwidth) | ~0.3 ms | engine work, a rebuild |
 | fusing the hc's small ops (the 1/hc scale into the mat-vec, silu into the next one's input, 2·sigmoid into hc_post) | ~0.25 ms | engine work, a rebuild |
 | the LM head at Q6_K, as the 35B has it | 0.21 ms | precision |
@@ -363,6 +363,15 @@ launches.
 
 The first four together bring Qwen4 from 76.5 to ~85 t/s, against the 35B's 104. The rest, ~15 %, is the architecture: 21 % more
 weights read per token and 58 % more launches.
+
+**The table in RAM, in force** (the operator, 2026-12-05: "Load it into RAM, our file (14 GB)"). The three arms and
+arm 1's install carry `--lazy-mode:off`, upstream's own flag: LocalAI v5.0.1 has no option of its own for it (master's
+`lazy_mode` came later, and v5.0.1 drops an option it does not know without a word), but it forwards any option whose
+name starts with `-` to llama.cpp's parser, the value after the first `:` as its argument. With `off` the mapping is
+made with `MAP_POPULATE`, the table included, so it is read once at load and stays in the page cache: 14 GB of the
+host's 63.4 GB while Qwen4 is loaded. Those pages are the file's, clean, never locked: under host memory pressure the
+kernel drops them and they fault back in from disk, the speed of `auto`, not an OOM. Nothing to build; it takes
+effect at Qwen4's next load (R2: prefill 938 → 1126 t/s, decode 77.5 → 80.3).
 
 **The engine fixes: staged 0047, candidate `10308a786ff6`** (`engine-qwen4-hc.series` = `engine-qwen4-fa` + 0047;
 inner patch 0035, after 0034).
@@ -384,8 +393,10 @@ inner patch 0035, after 0034).
 - **Checked here:** the inner patch applies with `patch -p1` on the 0034 tree; the four files and test-backend-ops
   build with icpx 2025.3 (spir64, JIT). test-backend-ops `QWEN4_HC_SUBLAYER` holds the model's own sublayer
   (merged and separate down/inject tensors; Q8_0, which the first fusion takes, and Q4_0, which it does not; one
-  token and seven), compared whole; the existing gated `DSV4_HC_POST` cases now take the second fusion.
+  token and seven), compared whole; the existing gated `DSV4_HC_POST` cases now take the second fusion. The cases
+  could not run on SYCL's OpenCL CPU device: there the one-column DMMV path and the unmodified f32 SiLU kernel fail to
+  link (`UR_RESULT_ERROR_PROGRAM_LINK_FAILURE`; the f16 SiLU cases pass), so the eval is the card's.
 - **For the card** (München): `test-backend-ops -b SYCL0 -o QWEN4_HC_SUBLAYER,DSV4_HC_POST` (eval), the same in
-  `perf` with `GGML_SYCL_ENABLE_FUSION=1` and `=0`; llama-bench `-p 512 -n 128 -d 4096` (and `-lzm off`) against
+  `perf` with `GGML_SYCL_ENABLE_FUSION=1` and `=0`; llama-bench `-p 512 -n 128 -d 4096 -lzm off` (as deployed) against
   b243d7915ac2; llama-perplexity, the same text, b243d7915ac2 against 10308a786ff6, once at the default batch (the
   post gate in prefill) and once at `-b 1 -ub 1` (both fusions, decode shapes).

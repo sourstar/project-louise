@@ -40,6 +40,7 @@ THE_35B = _read(MODELS / "louise-chat-qwen3.6-35b-a3b.yaml")
 ARM1 = _read(MODELS / "louise-chat-qwen4-35b-a3b.yaml")
 ARM2 = _read(MODELS / "louise-chat-qwen4-35b-a3b-hc16.yaml")
 ARM3 = _read(MODELS / "louise-chat-qwen4-35b-a3b-mtp.yaml")
+TABLE_IN_RAM = "--lazy-mode:off"
 
 
 @pytest.mark.parametrize(("arm", "name", "file"), [
@@ -49,9 +50,10 @@ ARM3 = _read(MODELS / "louise-chat-qwen4-35b-a3b-mtp.yaml")
 def test_each_arm_is_the_35b_s_file_but_for_its_name_and_weights(arm, name, file):
     assert arm["name"] == name
     assert arm["parameters"]["model"] == "llama-cpp/models/Qwen4-35B-A3B-GGUF/" + file
-    rest = lambda a: {**{k: v for k, v in a.items() if k not in ("name", "parameters", "reasoning_effort")},
+    rest = lambda a: {**{k: v for k, v in a.items() if k not in ("name", "parameters", "reasoning_effort", "options")},
                       "parameters": {k: v for k, v in a["parameters"].items() if k != "model"}}
     assert rest(arm) == rest(THE_35B)
+    assert arm["options"] == THE_35B["options"] + [TABLE_IN_RAM], "and the flag that holds Qwen4's table in RAM"
     assert (THE_35B["reasoning_effort"], arm["reasoning_effort"]) == ("none", "off"), "each template's word for no thinking"
     assert arm["concurrency_groups"] == ["louise-large-chat"] and arm["chat_template_kwargs"] == {"enable_thinking": False}
 
@@ -96,6 +98,20 @@ def test_each_arm_s_thinking_settings_are_words_qwen4_s_template_takes_and_turn_
     with pytest.raises(ValueError, match="Unexpected reasoning effort none"):
         _render(enable_thinking=False, reasoning_effort="none")
     assert _render(enable_thinking=False) == prompt, "the same as leaving the effort out"
+
+
+@pytest.mark.parametrize("arm", [ARM1, ARM2, ARM3], ids=["arm1", "arm2", "arm3"])
+def test_qwen4_s_n_gram_table_is_held_in_host_ram_by_upstream_s_own_flag(arm):
+    """The operator, 2026-12-05: "Load it into RAM, our file (14 GB)". llama.cpp's default (`-lzm auto`) reads a
+    marked tensor over 4 GiB from disk on demand; `off` keeps it resident (R2: prefill 938 -> 1126 t/s, decode
+    77.5 -> 80.3). LocalAI v5.0.1 has no option of its own for it (master's `lazy_mode` is later, and v5.0.1 drops
+    an option it does not know without a word), but forwards any option whose name starts with '-' to llama.cpp's
+    parser, the value after the first ':' as its argument: `--lazy-mode off`."""
+    lazy = [o for o in arm["options"] if "lazy" in o or o.split(":", 1)[0] == "-lzm"]
+    assert lazy == [TABLE_IN_RAM]
+    flag, value = TABLE_IN_RAM.split(":", 1)
+    assert flag.startswith("-") and (flag, value) == ("--lazy-mode", "off")
+    assert not [o for o in THE_35B["options"] if "lazy" in o], "the 35B has no such table"
 
 
 def test_arm_3_is_arm_1_with_its_own_mtp_head_and_no_draft_file():
@@ -240,6 +256,7 @@ def test_the_tool_end_to_end_keeps_every_key_and_byte_but_the_hc_tensors(tmp_pat
     "1 as default and prepare 2 for speed comparison", "33a60f7aedffa60a622991c2356900ca24506920",
     "louise-chat-qwen4-35b-a3b-hc16", "tools/qwen4_hc16.py", "about 1.1 GB",
     "tools/measure/chat_speed_ab.py", "keep them busy for 5 min",
+    "Load it into RAM, our file (14 GB)", "`--lazy-mode:off`", "`MAP_POPULATE`", "not an OOM",
 ])
 def test_the_note_says_the_two_arms_and_how_arm_2_is_made(said):
     assert said in NOTE, said
