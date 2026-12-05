@@ -18,6 +18,25 @@ build at 12 cores, the GPU uncapped. The card's noise (operator): 0.2 sone
 idle, 3.1 sone at full load, coil whine ~0.9 sone; its fan range is being
 measured (published figures disagree).
 
+### 2026-12-05
+
+- **THE MET: 12-01'S FETCH LOGIC, WITH THE OPERATOR'S RULES** ("Restore the logic proven to work"; then "restore
+  one connection with 0.5 requests per second, signal if a request is refused and apply the retry logic for an
+  object not available only when there is an update of the csv, that you will check once a day"):
+  - the Met's two hosts speak HTTP/2 again (`origin_client.HTTP2_ORIGINS`), every request to a host over one
+    connection, the API paced at the spec's pinned 0.5/s; every other origin stays on HTTP/1.1 (#1219);
+  - a unit's images are fetched one after another, in its JSON's order (no images in parallel, #1222 undone);
+  - a refusal (403, 429) is said once per episode (`warn:acquire`) and as one event row per pass, the endpoint
+    cooled down and backed off 10 → 300 s, as before;
+  - an object the API does not serve (404 or 410 for its JSON, or a message in its place) is recorded with its
+    CSV row (`.met-unserved.jsonl`) and left out of every pass until an update of the CSV changes, adds or
+    removes that row — the rule its images already follow (degraded.py). The planning line counts them. The
+    engine's hook is `UnitFetcher.unserved`, optional. Before this, such an object was asked every two hours forever;
+  - the CSV is still asked at most once a day with its ETag (If-None-Match), so an unchanged CSV moves 0 bytes (#1198).
+- **`docker kill -s USR2` ENDED THE WORKER** (München, 09:58Z: exit 140, down 11 minutes, not restarted, since
+  docker counts a kill as a manual stop). tini passes signals to app/worker_guard.py, which handled TERM and INT
+  only. The guard now passes USR1/USR2 (the worker dumps its stacks and both go on) and HUP (a stop) (#1224).
+
 ### 2026-12-04
 
 - **AN IDLE EMBED PRODUCER SAYS WHY** (app/worker.py `_say_idle`, app/run_check.py `why_not`). After the 20:29Z

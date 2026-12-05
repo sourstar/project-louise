@@ -20,8 +20,10 @@ Corpus layout, relative to the corpus root:
 EVERY BYTE FROM THE BUDGET (invariant 5): the listing's answer through
 `budget.acquire_bytes`, every file through `HttpsTransport.fetch_one`, which
 draws per chunk. The Met asks for at most 80 requests a second; this spec
-keeps to 4 connections and 0.05 s between request starts per endpoint
-(`MET_SPEC.etiquette`, specs.py), at most 20 a second.
+starts units at 0.5 a second, pinned (`MET_SPEC.etiquette`, specs.py,
+measured 2026-12-01), on the node's endpoint slots (4) unless the
+collection's `[fetch] connections` says otherwise; every request to one of
+the Met's hosts rides one HTTP/2 connection (`origin_client.HTTP2_ORIGINS`).
 
 THE MET'S EDITS (operator, 2026-11-28, "Option 1"). The listing gives no size
 or date per object, so the engine's delta gate alone would never fetch a held
@@ -49,9 +51,17 @@ place (invariant 11, "dropped where it replaces in place"):
 - a file the new JSON no longer names is removed;
 - the JSON lands last, as always.
 
-A 5xx or a transport fault is a `TransportError` (the engine's deferral);
-an object the API no longer serves (404) is a `TransportError` too, never a
-document error: the listing that named it is older than the answer.
+A 5xx, a transport fault or a page that is not JSON is a `TransportError`:
+the origin's episode, asked again on the engine's backoff. AN OBJECT THE API
+DOES NOT SERVE — 404 or 410 for its JSON, or a JSON that is a message or
+another object — is a `TransportError` too, never a document error, and is
+recorded (`UNSERVED`, with its CSV row): it is asked again only when an
+update of the CSV changes, adds or removes its row (the operator,
+2026-12-05: "apply the retry logic for an object not available only when
+there is an update of the csv, that you will check once a day"), the rule
+its images already follow (below). Until then `MetUnits.unserved` leaves it
+out of every pass, counted in the planning line; before, it was asked every
+two hours for ever.
 
 AN IMAGE THE JSON NAMES AND THE MET ANSWERS 404 OR 410 FOR (München,
 2026-11-30: object 4839's `ad/original/7853.jpg`, retried every two hours
@@ -285,6 +295,41 @@ def write_owed(corpus: Path, units: list[str]) -> None:
     _write_json(path, {"units": units})
 
 
+#: THE OBJECTS THE API SAYS IT DOES NOT SERVE (module docstring): one JSON
+#: line per answer — the object, the status, its CSV row digest and the held
+#: CSV's physical identity at that answer — appended by the fetching threads,
+#: rewritten only by `MetUnits.unserved` before a pass. The last line of an
+#: object wins; a torn line is that answer lost, and the object asked again
+UNSERVED = ".met-unserved.jsonl"
+
+
+def csv_identity(held: Path) -> list[int] | None:
+    """The held CSV as a file (size, mtime_ns): a CSV landed since — an
+    update — is another file. Bookkeeping keys on physical identity."""
+    try:
+        st = held.stat()
+    except FileNotFoundError:
+        return None
+    return [st.st_size, st.st_mtime_ns]
+
+
+def read_unserved(corpus: Path) -> tuple[dict[int, dict], bool]:
+    """The ledger, the last line of each object, and whether a line was torn."""
+    try:
+        text = (corpus / UNSERVED).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}, False
+    out: dict[int, dict] = {}
+    torn = False
+    for line in text.splitlines():
+        try:
+            entry = json.loads(line)
+            out[int(entry["oid"])] = entry
+        except (ValueError, KeyError, TypeError):
+            torn = True
+    return out, torn
+
+
 def _write_json(path: Path, doc: dict) -> None:
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(doc), encoding="utf-8")
@@ -358,6 +403,7 @@ class MetUnits:
         self._rows: dict[int, bytes] | None = None
         self._rows_from: Path | None = None
         self._rows_lock = threading.Lock()
+        self._unserved_lock = threading.Lock()
 
     def _t(self):
         if self._transport is None:
@@ -421,6 +467,49 @@ class MetUnits:
         self._csv_landed = held        # this pass's CSV fetch moves nothing more
         return revised
 
+    def unserved(self, files: list[RemoteFile], collection) -> set[str]:
+        """Of the pending units given, the objects the API said it does not
+        serve and no update of the CSV has moved since (`UNSERVED`; spec.
+        UnitFetcher `unserved`): left out of the pass. The ledger is judged
+        here, after `prepare` landed the day's CSV: an object held since is
+        dropped from it; an object recorded against another CSV than the one
+        held is asked again where its row changed, appeared or went, and kept
+        (against this CSV) where it did not."""
+        corpus = Path(collection.corpus_dir)
+        with self._unserved_lock:
+            ledger, torn = read_unserved(corpus)
+            if not ledger and not torn:
+                return set()
+            now = csv_identity(corpus / CSV_PATH)
+            keep: dict[int, dict] = {}
+            changed = torn
+            for oid, entry in ledger.items():
+                if (corpus / unit_path(oid)).is_file():
+                    changed = True                 # served since: nothing to leave out
+                    continue
+                if entry.get("csv") != now:
+                    row = self._row_of(oid)
+                    changed = True
+                    if (row.hex() if row else None) != entry.get("row"):
+                        continue                   # the update moved its row: asked again
+                    entry = {**entry, "csv": now}
+                keep[oid] = entry
+            if changed:
+                path = corpus / UNSERVED
+                tmp = path.with_name(path.name + ".tmp")
+                tmp.write_text("".join(json.dumps(e) + "\n" for e in keep.values()), encoding="utf-8")
+                os.replace(tmp, path)
+        given = {f.rel_path for f in files}
+        return {rel for rel in (unit_path(oid) for oid in keep) if rel in given}
+
+    def _record_unserved(self, corpus: Path, oid: int, status: int, why: str) -> None:
+        """One answer saying the API does not serve the object, appended."""
+        row = self._row_of(oid)
+        line = json.dumps({"oid": oid, "status": status, "why": why, "row": row.hex() if row else None,
+                           "csv": csv_identity(corpus / CSV_PATH), "at": int(time.time())})
+        with self._unserved_lock, open(corpus / UNSERVED, "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+
     def _row_of(self, oid: int) -> bytes | None:
         """The object's CSV row digest, the held CSV read once, on first need."""
         with self._rows_lock:
@@ -442,20 +531,31 @@ class MetUnits:
         oid = object_id_of(remote.rel_path)
         if oid is None:
             raise TransportError(f"met: {remote.rel_path}: not an object unit")
-        return self._unit(endpoint, oid, dest)
+        # the corpus root, where the ledger of what the API does not serve is kept
+        at = str(dest)
+        corpus = Path(at[:-len(remote.rel_path)]) if at.endswith(remote.rel_path) else None
+        return self._unit(endpoint, oid, dest, corpus=corpus)
 
-    def _unit(self, endpoint: Endpoint, oid: int, dest: Path) -> int:
+    def _unit(self, endpoint: Endpoint, oid: int, dest: Path, *, corpus: Path | None = None) -> int:
         dest.parent.mkdir(parents=True, exist_ok=True)
         staged = dest.with_name(dest.name + ".staged")
-        moved = self._t().fetch_one(endpoint, RemoteFile(rel_path=unit_path(oid), remote=f"{OBJECTS}/{oid}"),
-                                    staged, 0)
+        try:
+            moved = self._t().fetch_one(endpoint, RemoteFile(rel_path=unit_path(oid), remote=f"{OBJECTS}/{oid}"),
+                                        staged, 0)
+        except TransportError as e:
+            status = gone_status(e)
+            if status is not None and corpus is not None:
+                self._record_unserved(corpus, oid, status, f"the API answers {status}")
+            raise
         try:
             obj = json.loads(staged.read_bytes())
         except ValueError as e:
-            staged.unlink(missing_ok=True)
+            staged.unlink(missing_ok=True)       # Imperva's page, say: the origin's episode
             raise TransportError(f"met: object {oid}: the API answered no JSON ({e})") from e
         if not isinstance(obj, dict) or int(obj.get("objectID") or -1) != oid:
             staged.unlink(missing_ok=True)
+            if corpus is not None:
+                self._record_unserved(corpus, oid, 200, "the API answered another object or a message")
             raise TransportError(f"met: object {oid}: the API answered another object or a message")
         # a held object (its mark there) is a REVISION: its images are fetched
         # again and replace the held ones; otherwise a stopped pass resumes

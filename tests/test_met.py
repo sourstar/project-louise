@@ -649,3 +649,121 @@ def test_the_csv_is_asked_at_most_once_a_day(tmp_path):
     with pytest.raises(TransportError):
         acquire_met.MetUnits(transport=failing).prepare([csv_file, a], [csv_file], _Collection(tmp_path), ep)
     assert acquire_met.csv_ask_due(tmp_path / "MetObjects.csv"), "a failed ask is no answer: asked again"
+
+
+# AN OBJECT THE API DOES NOT SERVE (the operator, 2026-12-05: "apply the retry
+# logic for an object not available only when there is an update of the csv,
+# that you will check once a day"): recorded with its CSV row, left out of
+# every pass until an update of the CSV moves that row
+
+class _Message(_Transport):
+    """The API's 200 with a message where the object's JSON should be."""
+
+    def __init__(self, oid, body=b'{"message": "Not a valid object"}'):
+        super().__init__()
+        self.oid, self.body = oid, body
+
+    def fetch_one(self, endpoint, remote, dest, resume_from):
+        if remote.remote.endswith(f"/objects/{self.oid}"):
+            self.calls.append(f"{endpoint.url}/{remote.remote}")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(self.body)
+            return len(self.body)
+        return super().fetch_one(endpoint, remote, dest, resume_from)
+
+
+def _ledger(corpus):
+    return acquire_met.read_unserved(corpus)[0]
+
+
+@pytest.mark.parametrize("answer,status", [
+    (lambda: _Gone("objects/45734"), 404),
+    (lambda: _Gone("objects/45734", status=410), 410),
+    (lambda: _Message(45734), 200),
+    (lambda: _Message(45734, body=json.dumps({"objectID": 1}).encode()), 200),
+])
+def test_an_object_the_api_does_not_serve_is_left_out_until_an_update_of_the_csv_moves_its_row(
+        tmp_path, answer, status):
+    ep, remote, dest = _unit_45734(tmp_path)
+    coll = _Collection(tmp_path)
+    csv_file = RemoteFile(rel_path="MetObjects.csv")
+    first = acquire_met.MetUnits(transport=_csv_transport("2,45734,Quail,a\n"))
+    assert first.prepare([csv_file, remote], [csv_file, remote], coll, ep) == []
+    units = acquire_met.MetUnits(transport=answer())
+    units._rows, units._rows_from = first._rows, first._rows_from
+    with pytest.raises(TransportError):
+        units.fetch(ep, remote, dest)
+    assert not dest.exists()
+    entry = _ledger(tmp_path)[45734]
+    assert entry["status"] == status and entry["row"] == acquire_met.row_digests(
+        tmp_path / "MetObjects.csv")[45734].hex()
+    # the next pass, the CSV not asked again (once a day): left out, no row read
+    same = acquire_met.MetUnits(transport=_csv_transport("2,45734,Quail,a\n"))
+    assert same.prepare([csv_file, remote], [remote], coll, ep) == []
+    assert same.unserved([remote], coll) == {remote.rel_path}
+    assert same._rows is None, "the CSV is read only to judge an update"
+    # a day later the Met's CSV is updated, this row unchanged: still left out
+    _a_day_later(tmp_path)
+    other = acquire_met.MetUnits(transport=_csv_transport("2,45734,Quail,a\n3,45735,Owl,x\n"))
+    assert other.prepare([csv_file, remote], [remote], coll, ep) == []
+    assert other.unserved([remote], coll) == {remote.rel_path}
+    assert _ledger(tmp_path)[45734]["csv"] == acquire_met.csv_identity(tmp_path / "MetObjects.csv"), \
+        "judged against the CSV held now"
+    # an update that moves its row: asked again, and served it lands
+    _a_day_later(tmp_path)
+    moved = acquire_met.MetUnits(transport=_csv_transport("2,45734,Quail,b\n3,45735,Owl,x\n"))
+    assert moved.prepare([csv_file, remote], [remote], coll, ep) == []
+    assert moved.unserved([remote], coll) == set()
+    assert 45734 not in _ledger(tmp_path)
+    moved.fetch(ep, remote, dest)
+    assert dest.is_file()
+
+
+def test_an_object_with_no_csv_row_is_asked_again_when_an_update_adds_one(tmp_path):
+    ep, remote, dest = _unit_45734(tmp_path)
+    coll = _Collection(tmp_path)
+    csv_file = RemoteFile(rel_path="MetObjects.csv")
+    first = acquire_met.MetUnits(transport=_csv_transport("1,436535,Wheat Field,a\n"))
+    first.prepare([csv_file, remote], [csv_file, remote], coll, ep)
+    units = acquire_met.MetUnits(transport=_Gone("objects/45734"))
+    units._rows, units._rows_from = first._rows, first._rows_from
+    with pytest.raises(TransportError):
+        units.fetch(ep, remote, dest)
+    assert _ledger(tmp_path)[45734]["row"] is None
+    _a_day_later(tmp_path)
+    added = acquire_met.MetUnits(transport=_csv_transport("1,436535,Wheat Field,a\n2,45734,Quail,a\n"))
+    added.prepare([csv_file, remote], [remote], coll, ep)
+    assert added.unserved([remote], coll) == set()
+
+
+@pytest.mark.parametrize("answer", [
+    lambda: _Gone("objects/45734", status=503),              # the origin's episode
+    lambda: _Transport(fail_on="objects/45734"),             # a timeout
+    lambda: _Message(45734, body=b"<html>Incapsula</html>"),  # a page, not the API's JSON
+])
+def test_a_5xx_a_timeout_or_a_page_that_is_not_json_is_not_recorded(tmp_path, answer):
+    ep, remote, dest = _unit_45734(tmp_path)
+    with pytest.raises(TransportError):
+        acquire_met.MetUnits(transport=answer()).fetch(ep, remote, dest)
+    assert _ledger(tmp_path) == {}, "asked again on the engine's backoff, as before"
+
+
+def test_an_object_held_since_leaves_the_ledger_and_a_torn_line_is_dropped(tmp_path):
+    ep, remote, dest = _unit_45734(tmp_path)
+    coll = _Collection(tmp_path)
+    with pytest.raises(TransportError):
+        acquire_met.MetUnits(transport=_Gone("objects/45734")).fetch(ep, remote, dest)
+    with open(tmp_path / acquire_met.UNSERVED, "a", encoding="utf-8") as fh:
+        fh.write('{"oid": 7, "sta')                  # a stop mid-line
+    assert acquire_met.read_unserved(tmp_path)[1] is True
+    held = _held(tmp_path, 45734)                   # landed since (a refetch, say)
+    assert acquire_met.MetUnits().unserved([held], coll) == set()
+    assert acquire_met.read_unserved(tmp_path) == ({}, False), "rewritten: nothing left out"
+
+
+def test_a_refetch_records_nothing_in_the_corpus(tmp_path):
+    """records-vs-origin fetches under its own base: no ledger is written there."""
+    with pytest.raises(FileNotFoundError):
+        acquire_met.MetUnits(transport=_Gone("objects/45734")).refetch(
+            ACQUIRE_REGISTRY["met"], acquire_met.unit_path(45734), tmp_path)
+    assert not (tmp_path / acquire_met.UNSERVED).exists()

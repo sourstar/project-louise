@@ -325,3 +325,45 @@ def test_the_planning_says_what_it_took(tmp_path):
     assert said[0].startswith("planned: 3 listed — 3 to fetch (1 revised by the origin), 0 waiting out a "
                               "backoff, 0 current; the per-file checks "), said[0]
     assert ", the fetcher's preparation " in said[0] and said[0].endswith(" s")
+
+
+class UnservedUnits(HeldCurrentUnits):
+    """A fetcher whose origin said it does not serve some units (the Met's
+    404s, spec.UnitFetcher `unserved`; the operator, 2026-12-05)."""
+
+    def __init__(self, unserved=(), revised=(), fails=False):
+        super().__init__(revised=revised)
+        self.not_served, self.fails, self.asked_with = list(unserved), fails, []
+
+    def unserved(self, files, collection):
+        self.asked_with.append(sorted(f.rel_path for f in files))
+        if self.fails:
+            raise OSError("the ledger does not read")
+        return set(self.not_served)
+
+
+def test_what_the_origin_does_not_serve_is_left_out_of_the_pass_and_counted(tmp_path):
+    units = UnservedUnits(unserved=["a/3/mark.xml"])
+    con, _out = _held_pass(tmp_path, units)
+    assert units.asked_with == [["a/1/mark.xml", "a/2/mark.xml", "a/3/mark.xml"]], \
+        "asked once, after prepare, of the pending units (the held ones too: no ledger row yet)"
+    assert sorted(units.fetched) == [], "1 and 2 held and current: adopted; 3 not served: not asked"
+    assert con.execute("SELECT COUNT(*) FROM fetch_files WHERE rel_path='a/3/mark.xml'").fetchone()[0] == 0
+    said = [r["message"] for r in con.execute("SELECT message FROM events") if r["message"].startswith("planned: ")]
+    assert said[0].startswith("planned: 3 listed — 2 to fetch (0 revised by the origin), 0 waiting out a "
+                              "backoff, 1 the origin does not serve (asked again when its bulk shows them "
+                              "changed), 0 current; "), said[0]
+
+
+def test_a_unit_prepare_names_revised_is_fetched_whatever_unserved_answers(tmp_path):
+    units = UnservedUnits(unserved=["a/2/mark.xml", "a/3/mark.xml"], revised=["a/2/mark.xml"])
+    _con, _out = _held_pass(tmp_path, units)
+    assert sorted(units.fetched) == ["a/2/mark.xml"]
+
+
+def test_an_unserved_hook_that_fails_asks_every_unit_and_says_so(tmp_path):
+    units = UnservedUnits(unserved=["a/3/mark.xml"], fails=True)
+    con, _out = _held_pass(tmp_path, units)
+    assert sorted(units.fetched) == ["a/3/mark.xml"], "the safe side: asked"
+    assert any("what the origin does not serve not read: OSError" in r["message"]
+               for r in con.execute("SELECT message FROM events"))
