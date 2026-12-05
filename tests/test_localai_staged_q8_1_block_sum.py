@@ -68,6 +68,8 @@ def test_the_sum_is_d_times_that_of_the_rounded_values():
     whole = "\n".join(l[1:] for l in QUANT.splitlines() if l[:1] in " +" and not l.startswith("+++ "))
     assert whole.index("d = amax == 0 ? 0 : d;") < whole.index("qsum += quantized_values[i];")
     assert "quantize_row_q8_1_ref: s = sum(q) * d" in added
+    # the change is upstream CUDA's, ported: named in the code, not claimed as CUDA's opposite
+    assert "ggml-org/llama.cpp#31247" in added and "Upstream (and CUDA)" not in added
 
 
 def test_both_quantizers_take_it_and_upstream_s_sum_stays_behind_the_switch():
@@ -94,7 +96,8 @@ def test_the_series_carries_it_after_0049():
 
 @pytest.mark.parametrize("said", [
     "The q8_1 block sum", "GGML_SYCL_Q8_1_INPUT_SUM=1", "16 of 210", "the same rate before 0047 and 0048",
-    "quantize_row_q8_1_ref", "PRIORITIZE_DMMV=1", "never deployed",
+    "quantize_row_q8_1_ref", "PRIORITIZE_DMMV=1", "never deployed", "ggml-org/llama.cpp#31247",
+    "#31247 ported to SYCL", "#33418", "#33155",
 ])
 def test_the_note_says_what_the_card_found_and_what_the_patch_does(said):
     assert said in NOTE, said

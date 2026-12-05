@@ -428,7 +428,7 @@ speed up our qwen3.6 35B, then report to me before taking any decision".) From M
   `GGML_SYCL_ENABLE_GRAPH=1 -v` the 35B logs "enabling SYCL graphs" and no exception (München); Qwen4's R5 logs the
   caught refusal of an update, and finalizes again (below, "Qwen4's graphs").
   A runtime switch, no rebuild; its correctness and its interplay with parking are not yet checked.
-  **Decided** (the operator, 2026-12-05: "A"): checked in `d7b8b630f740`'s card pass (the same tokens and perplexity
+  **Decided** (the operator, 2026-12-05: "A"): checked in `bc9b80c11219`'s card pass (the same tokens and perplexity
   as without graphs, a park and unpark under graphs), then `GGML_SYCL_ENABLE_GRAPH=1` in the 35B's model env if
   clean.
 - **The 35B's own small kernels**, by the same method, with upstream's answer where it has one:
@@ -447,7 +447,7 @@ speed up our qwen3.6 35B, then report to me before taking any decision".) From M
   included; in the decode window a token moves ~5.5 copies to the card (~180 KB) and 1.5 back, ≈ 0.05 ms (Qwen4:
   ≈ 0.08 ms). Not a lever.
 
-**The 35B's small launches: staged 0048, candidate `d7b8b630f740`** (the operator, 2026-12-05: "C": the two
+**The 35B's small launches: staged 0048, candidate `bc9b80c11219`** (the operator, 2026-12-05: "C": the two
 bit-identical changes and the F32 mat-vec, in the same rebuild as 0047, one requalification; then "Write the Qwen4
 graphs fix and the BF16 mat-vec": BF16 into 0048, the graphs into 0049, the same rebuild;
 `engine-qwen4-launches.series` = `engine-qwen4-hc` + 0048 + 0049 + 0050; inner patches 0036 to 0038, after 0035).
@@ -525,18 +525,24 @@ passing. München's diagnosis (one window, no rebuild): the case fails 16 of 210
 (default, fusion off, mat-vec off, reorder off, and `b243d7915ac2`'s tree): the same rate before 0047 and 0048. Only
 `GGML_SYCL_PRIORITIZE_DMMV=1` (F16 activations) gives 0/30. Its two q4_0 mul-mats take MMVQ, which rounds the column to
 q8_1; the six F32 ones take 0048's mat-vec.
-- **The cause, upstream's.** q4_0's dot is d4·(d8·Σ nibble·q8 − 8·s), s the q8_1 block's sum. The format's reference
-  (`ggml-quants.c`, `quantize_row_q8_1_ref`) stores s = d8·Σq, the rounded values; SYCL's quantizer, like CUDA's, the
-  sum of the unrounded inputs. The −8 then no longer cancels: the rounding errors enter weighted by the unsigned
+- **The cause, SYCL's: a fix upstream made for CUDA only.** q4_0's dot is d4·(d8·Σ nibble·q8 − 8·s), s the q8_1
+  block's sum. The format's reference (`ggml-quants.c`, `quantize_row_q8_1_ref`) stores s = d8·Σq, the rounded
+  values; so do CUDA's quantizers since ggml-org/llama.cpp#31247 ("cuda: potential fix for Q8_1 correction sum",
+  merged 2026-11-03, found from an intermittent Q4_1 `MUL_MAT` failure on a T4) and Vulkan's `quantize_q8_1.comp`.
+  SYCL's still stores the sum of the unrounded inputs; no upstream SYCL PR or issue was found. The −8 then no longer
+  cancels: the rounding errors enter weighted by the unsigned
   nibbles (mean 7.5) instead of by the weights. Measured here on the CPU, the chain with the card's arithmetic
   emulated, 1,000 inputs: against the exact product the card is at NMSE 3.0e-4 (median), the CPU at 8.4e-5; against
   the CPU the card fails 6.8 % of runs (München: 16 of 210, 7.6 %). With s from the rounded values: 8.5e-5 against the
   exact product, 6.4e-6 against the CPU, none over 5e-4. Everything else in the chain (0047's gate, 0048's mat-vec,
   the hc ops), run on SYCL's CPU device with F32 weights, equals the CPU backend to NMSE 2e-10.
-- **The change.** s = d·Σq, a sub-group sum of the rounded ints, in both quantizers (plain and the reorder layout):
-  one reduction a block, as before. `GGML_SYCL_Q8_1_INPUT_SUM=1` stores upstream's. Flash attention's own quantizer
-  has the same sum and is not changed: it is read only by q4_0, q4_1, q5_0 and q5_1 K caches, never deployed (the
-  caches are F16 or q8_0, whose dot reads only d).
+- **The change: #31247 ported to SYCL.** s = d·Σq, a sub-group sum of the rounded ints, in both quantizers (plain
+  and the reorder layout): one reduction a block, as before. `GGML_SYCL_Q8_1_INPUT_SUM=1` stores the inputs' sum, as
+  before. Flash attention's own quantizer has the same sum and is not changed: it is read only by q4_0, q4_1, q5_0
+  and q5_1 K caches, never deployed (the caches are F16 or q8_0, whose dot reads only d). CUDA's has it too: issue
+  #33418 and PR #33425, both open.
+- **Not addressed, open upstream:** s is stored as F16, so a block whose sum passes 65,504 overflows, before and after
+  this change (Vulkan's #33155, store it unscaled; #21652; #22571, BF16 activations; all open).
 - **What it moves.** Every product that reads s: the offset types q4_0, q4_1, q5_0, q5_1 and q2_0 (MMVQ, 1–8
   columns; MMQ, 9–32) and the minimums of q4_K and q5_K in MMQ. The K-quants' MMVQ already sums the rounded values
   (dp4a against ones), the XMX kernels ignore s, q8_0 and the IQ types read only d. A product closer to the exact

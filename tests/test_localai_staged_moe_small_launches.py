@@ -24,7 +24,7 @@ SERIES = STAGED / "engine-qwen4-launches.series"
 BASE = STAGED / "engine-qwen4-hc.series"
 BUILD = ROOT / "deploy" / "localai" / "llama-cpp" / "build.sh"
 NOTE = " ".join((ROOT / "docs" / "notes" / "qwen4.md").read_text(encoding="utf-8").split())
-NAME = "d7b8b630f740"
+NAME = "bc9b80c11219"
 INNER = "backend/cpp/llama-cpp/patches/0036-sycl-moe-small-launches.patch"
 
 

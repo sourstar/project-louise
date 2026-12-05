@@ -7,9 +7,10 @@ Subject: [PATCH] fix(llama-cpp): SYCL q8_1 block sum of the rounded values, as
 Carried as a llama.cpp patch beside the others
 (patches/0038-sycl-q8-1-block-sum.patch), after 0037.
 
-SYCL's q8_1 quantizer, like CUDA's, stores the block sum of the unrounded
-inputs, while the format's reference (ggml-quants.c) stores d times the
-sum of the rounded values. q4_0's -8 offset then no longer cancels and
+SYCL's q8_1 quantizer stores the block sum of the unrounded inputs, while
+the format's reference (ggml-quants.c) stores d times the sum of the
+rounded values, as CUDA's has since ggml-org/llama.cpp#31247 (merged
+2026-11-03) and Vulkan's does: this ports #31247 to SYCL. q4_0's -8 offset then no longer cancels and
 the card's q4_0 products carry ~3.5x the CPU's rounding error energy:
 test-backend-ops' DSV4_HC_POST q4_0 chain fails ~7 % of its random runs
 on a B70 (16 of 210). Both quantizers now store the reference's sum;
@@ -26,25 +27,28 @@ and runs only on a card.
 
 Assisted-by: Claude Code
 ---
- .../patches/0038-sycl-q8-1-block-sum.patch    | 170 ++++++++++++++++++
- 1 file changed, 170 insertions(+)
+ .../patches/0038-sycl-q8-1-block-sum.patch    | 176 ++++++++++++++++++
+ 1 file changed, 176 insertions(+)
  create mode 100644 backend/cpp/llama-cpp/patches/0038-sycl-q8-1-block-sum.patch
 
 diff --git a/backend/cpp/llama-cpp/patches/0038-sycl-q8-1-block-sum.patch b/backend/cpp/llama-cpp/patches/0038-sycl-q8-1-block-sum.patch
 new file mode 100644
-index 0000000..07a3bb6
+index 0000000..d3e239b
 --- /dev/null
 +++ b/backend/cpp/llama-cpp/patches/0038-sycl-q8-1-block-sum.patch
-@@ -0,0 +1,170 @@
+@@ -0,0 +1,176 @@
 +ggml-sycl: q8_1 - the block sum of the rounded values, as the reference
 +
 +The q8_1 block sum s (ds.y) is what the offset of q4_0, q4_1, q5_0, q5_1
 +and q2_0, and the minimums of MMQ's q4_K and q5_K, multiply. The format's
 +reference (ggml-quants.c, quantize_row_q8_1_ref) stores s = d * sum(q),
-+the rounded values; SYCL's quantizer, like CUDA's, stores the sum of the
++the rounded values, and so do CUDA's quantizers since ggml-org/llama.cpp
++#31247 ("cuda: potential fix for Q8_1 correction sum", merged 2026-11-03)
++and Vulkan's quantize_q8_1.comp; SYCL's still stores the sum of the
 +unrounded inputs. Then q4_0's -8 no longer cancels against the dot
 +product: d4 * (d8 * sum(nibble * q) - 8 * s) carries the rounding errors
 +weighted by the unsigned nibbles (mean 7.5) instead of by the weights.
++This ports #31247 to SYCL.
 +
 +Measured on the CPU with the card's arithmetic emulated (test-backend-ops'
 +DSV4_HC_POST q4_0 chain, n_embd 256, one token, 1,000 random inputs):
@@ -58,7 +62,8 @@ index 0000000..07a3bb6
 +sub-group sum of the rounded ints: one reduction a block, as before.
 +GGML_SYCL_Q8_1_INPUT_SUM=1 stores the sum of the inputs, as before.
 +Flash attention's own quantizer (fattn-common.hpp) has the same sum and is
-+not changed: only q4_0, q4_1, q5_0 and q5_1 K caches read it.
++not changed: only q4_0, q4_1, q5_0 and q5_1 K caches read it (CUDA's:
++issue #33418, PR #33425, open).
 +
 +Checked: builds with icpx 2025.3 (spir64, JIT). On SYCL's OpenCL CPU
 +device: one q4_0 MUL_MAT (256 x 256, two columns, 10 inputs) equals the
@@ -102,22 +107,24 @@ index 0000000..07a3bb6
 +         GGML_LOG_INFO("  GGML_SYCL_ENABLE_GRAPH: graph disabled by compile flag\n");
 + #endif
 +diff --git a/ggml/src/ggml-sycl/quantize.hpp b/ggml/src/ggml-sycl/quantize.hpp
-+index b5c7a54b..fda08522 100644
++index b5c7a54b..436b4add 100644
 +--- a/ggml/src/ggml-sycl/quantize.hpp
 ++++ b/ggml/src/ggml-sycl/quantize.hpp
-+@@ -23,10 +23,21 @@
++@@ -23,10 +23,23 @@
 + 
 + #include "ggml-sycl/dpct/helper.hpp"
 + 
 ++// The block sum s of q8_1 (its ds.y) is what the offset term of q4_0, q4_1, q5_0, q5_1 and q2_0, and the minimums of
 ++// MMQ's q4_K and q5_K, multiply. By default it is d times the sum of the ROUNDED values, as the format's reference
 ++// defines it (ggml-quants.c, quantize_row_q8_1_ref: s = sum(q) * d), so the offset term and the dot product read
-++// the same activations and their rounding errors enter weighted by the weights, as on the CPU. Upstream (and CUDA)
-++// store the sum of the unrounded inputs: q4_0's -8 offset then no longer cancels, the rounding errors enter weighted
-++// by the unsigned nibbles (mean 7.5), ~3.5x the error energy against the exact product, and test-backend-ops'
-++// DSV4_HC_POST q4_0 chain fails ~7 % of its random runs on any card that takes MMVQ. GGML_SYCL_Q8_1_INPUT_SUM=1
-++// stores upstream's. Flash attention's own quantizer (fattn-common.hpp, quantize_q8_1_to_shared) is not changed: its
-++// sum is read only by q4_0/q4_1/q5_0/q5_1 K caches.
+++// the same activations and their rounding errors enter weighted by the weights, as on the CPU. This is CUDA's change
+++// in ggml-org/llama.cpp#31247 ("cuda: potential fix for Q8_1 correction sum", merged 2026-11-03), and what Vulkan's
+++// quantize_q8_1.comp stores; SYCL kept the sum of the unrounded inputs: q4_0's -8 offset then no longer cancels, the
+++// rounding errors enter weighted by the unsigned nibbles (mean 7.5), ~3.5x the error energy against the exact product,
+++// and test-backend-ops' DSV4_HC_POST q4_0 chain fails ~7 % of its random runs on a card that takes MMVQ.
+++// GGML_SYCL_Q8_1_INPUT_SUM=1 stores the inputs' sum, as before. Flash attention's own quantizer (fattn-common.hpp,
+++// quantize_q8_1_to_shared) is not changed: its sum is read only by q4_0/q4_1/q5_0/q5_1 K caches (CUDA's: issue
+++// ggml-org/llama.cpp#33418, PR #33425, open).
 ++extern int g_ggml_sycl_q8_1_input_sum;
 ++
 + template <int ElementsPerWI>
@@ -128,7 +135,7 @@ index 0000000..07a3bb6
 +     auto subgroup_id = it.get_group(0);
 +     auto wi_id       = it.get_local_id(0);
 + 
-+@@ -43,7 +54,9 @@ __dpct_inline__ static void quantize_q8_1_impl(const float * __restrict__ x,
++@@ -43,7 +56,9 @@ __dpct_inline__ static void quantize_q8_1_impl(const float * __restrict__ x,
 +         amax                = sycl::fmax(amax, sycl::fabs(wi_f32_vals[i]));
 +         quantized_values[i] = 0;
 +     }
@@ -139,7 +146,7 @@ index 0000000..07a3bb6
 +     amax = sycl::reduce_over_group(it.get_sub_group(), amax, sycl::maximum<float>());
 +     d    = amax == 0 ? 1 : amax / 127;
 + 
-+@@ -53,16 +66,25 @@ __dpct_inline__ static void quantize_q8_1_impl(const float * __restrict__ x,
++@@ -53,16 +68,25 @@ __dpct_inline__ static void quantize_q8_1_impl(const float * __restrict__ x,
 +     }
 + 
 +     d = amax == 0 ? 0 : d;
@@ -167,7 +174,7 @@ index 0000000..07a3bb6
 +         /*
 +         Quantizes and reorders the resultant q8 tensor in a per row fashion
 +         Each sub-group calculates one quant block. i.e. QK8_1 quant values and the d and sum values
-+@@ -73,7 +95,7 @@ template <int ElementsPerWI> struct quantize_and_reorder_q8_1_soa {
++@@ -73,7 +97,7 @@ template <int ElementsPerWI> struct quantize_and_reorder_q8_1_soa {
 +         sycl::vec<int8_t, ElementsPerWI> quantized_values;
 +         float                            d   = 0.0f;
 +         float                            sum = 0.0f;
@@ -176,7 +183,7 @@ index 0000000..07a3bb6
 + 
 +         const int num_blocks_per_row = kx / QK8_1;
 +         auto      row                = subgroup_id / num_blocks_per_row;
-+@@ -93,7 +115,7 @@ template <int ElementsPerWI> struct quantize_and_reorder_q8_1_soa {
++@@ -93,7 +117,7 @@ template <int ElementsPerWI> struct quantize_and_reorder_q8_1_soa {
 + 
 + template <int ElementsPerWI> struct quantize_q8_1 {
 +     __dpct_inline__ void operator()(const float * __restrict__ x, void * q8_tensor, const int kx, const int kx_padded,
@@ -185,7 +192,7 @@ index 0000000..07a3bb6
 +         auto subgroup_id = it.get_group(0);
 +         auto wi_id       = it.get_local_id(0);
 + 
-+@@ -104,7 +126,7 @@ template <int ElementsPerWI> struct quantize_q8_1 {
++@@ -104,7 +128,7 @@ template <int ElementsPerWI> struct quantize_q8_1 {
 +         sycl::vec<int8_t, ElementsPerWI> quantized_values;
 +         float                            d   = 0.0f;
 +         float                            sum = 0.0f;
@@ -194,7 +201,7 @@ index 0000000..07a3bb6
 + 
 +         block_q8_1 * quant_ptr = (block_q8_1 *) q8_tensor;
 +         auto         block_id  = subgroup_id % num_blocks_per_row + row * pitch;
-+@@ -125,9 +147,10 @@ void quantize_row_q8_1_sycl(const float * x, void * vy, const int kx, const int
++@@ -125,9 +149,10 @@ void quantize_row_q8_1_sycl(const float * x, void * vy, const int kx, const int
 +     auto num_quant_blocks = ky * (kx / QK8_1);
 +     auto global_range     = num_quant_blocks * local_range;
 +     dpct::has_capability_or_fail(stream->get_device(), { sycl::aspect::fp16 });
