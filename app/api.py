@@ -41,7 +41,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from . import auth, cancel, collections as collections_mod, query_service, web
 from . import config, db, discovery, retrieval, llm, summarize, embeddings, fts, spaces
-from . import idle_trim, node_state, speech
+from . import idle_trim, node_state, plain_chat, speech
 
 STATIC = Path(__file__).parent / "static"
 
@@ -1292,6 +1292,20 @@ class ChatBody(BaseModel):
     # named, its spelling modernised for the model, its translation pointed
     # at (app/historical.py; operator, 2026-11-16); Speed skips it
     speed: bool = False
+    # `louise-chat` (app/plain_chat.py, operator 2026-12-05): the client's own
+    # sampling, passed to the chat model as sent; a search's answer ignores them
+    max_tokens: int | None = None
+    max_completion_tokens: int | None = None
+    top_p: float | None = None
+    top_k: int | None = None
+    min_p: float | None = None
+    presence_penalty: float | None = None
+    frequency_penalty: float | None = None
+    repeat_penalty: float | None = None
+    seed: int | None = None
+
+#: what `louise-chat` passes on of a body, when the client sent it
+_PLAIN_FIELDS = frozenset(llm.SAMPLING_KEYS | {"max_tokens", "max_completion_tokens"})
 
 def _text_of(content) -> str:
     """A message's text: a string, or OpenAI's list of parts (Open WebUI
@@ -1304,6 +1318,8 @@ def _text_of(content) -> str:
 
 @app.post("/v1/chat/completions")
 async def chat_completions(body: ChatBody, request: Request):
+    if body.model == plain_chat.MODEL_ID:
+        return await _plain_chat(body)
     user_msgs = [m for m in body.messages if m.get("role") == "user"]
     if not user_msgs:
         raise HTTPException(400, "no user message")
@@ -1347,6 +1363,19 @@ async def chat_completions(body: ChatBody, request: Request):
             trace.end(error=f"{type(e).__name__}: {e}")
         raise
     return await run_in_threadpool(_chat_answer_traced, body, query, result, t0, trace, False)
+
+
+async def _plain_chat(body: ChatBody):
+    """`louise-chat`: the conversation to the chat model of the node's mode,
+    no search, through Louise's own client (app/plain_chat.py)."""
+    if not body.messages:
+        raise HTTPException(400, "no message")
+    fields = {k: getattr(body, k) for k in body.model_fields_set if k in _PLAIN_FIELDS}
+    con = _log_con()
+    if body.stream:
+        return StreamingResponse(plain_chat.chunks(body.messages, fields, con), media_type="text/event-stream")
+    status, out = await run_in_threadpool(plain_chat.complete, body.messages, fields, con)
+    return JSONResponse(out, status_code=status)
 
 
 def _chat_answer_traced(body: "ChatBody", query: str, result: dict, t0: float, trace, reused: bool):

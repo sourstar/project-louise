@@ -328,7 +328,8 @@ exists — keep the app on LAN/Tailscale; don't tunnel it to the internet.
   = skipped, and the answer says so.
 - **Open WebUI**: add an OpenAI connection to `http://<host>:<port>/v1`; the
   `louise` model (every collection) or `louise/<collection>` does full
-  retrieval per chat message.
+  retrieval per chat message; `louise-chat` is a plain chat with the chat
+  model of the node's mode, no search.
 
 ## Resume / re-run semantics
 
