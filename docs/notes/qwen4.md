@@ -276,8 +276,8 @@ rebuild voids qualifications, so every engine change it calls for goes into one 
 its last gate and rolled the node back to ab5574 by hand. The pass's EXIT trap did not run under `systemctl stop`, a
 defect of the pass reported to architecture.
 
-**Measured (München; qwen4fa-test-tree, patches 0001, 0003–0005, 0008, 0010–0034; icx, `GGML_SYCL_F16=ON`, JIT with
-no AOT arch, unlike the deployed engine; `GGML_SYCL_ENABLE_DNN=0 GGML_SYCL_FA_ONEDNN=0`; node paused, the card's only
+**Measured (München; qwen4fa-test-tree, patches 0001, 0003–0005, 0008, 0010–0034; icx, `GGML_SYCL_F16=ON`, JIT (no AOT arch),
+as the deployed engine is: approved-encoders.md records the AOT build failing; `GGML_SYCL_ENABLE_DNN=0 GGML_SYCL_FA_ONEDNN=0`; node paused, the card's only
 job; `llama-bench -fa 1 -b 2048 -ub 512 -t 6 -ngl 99 -p 4096 -n 128 -d 4096 -r 3`, f16 KV).**
 
 | run | prefill t/s (pp4096 at d4096) | decode t/s (tg128 at d4096) | ms per decoded token |
@@ -325,8 +325,9 @@ beside them) and recommend `-ot per_layer_token_embd=CPU`, which is where llama.
 
 **Large mat-vecs stream at the card's peak; Qwen4's small ones do not** (München, the same tree and env).
 `test-backend-ops perf` with the LM head's shape, far beyond L2: Q8_0 540 MB in 916 µs = **590 GB/s**, Q6_K 417 MB
-in 729 µs = **572 GB/s** (the B70: 608 GB/s). Q4_K took 59.8 ms (17 GFLOPS): a slow path, checked on an AOT build
-before anything else (below).
+in 729 µs = **572 GB/s** (the B70: 608 GB/s). Q4_K's 59.8 ms is the first Q4_K ESIMD launch of the
+process JIT-compiling into a scratch NEO cache, not a slow path: every such case totals the same ~5.7–5.9 s whatever
+its size, and the same case run a second time in one process took 6.86 µs (m=4096, k=4096).
 
 **A decoded token, kernel by kernel** (VTune 2025.10 `gpu-offload`, `llama-bench -p 0 -n 512 -d 0 -r 1`, 513 tokens;
 Qwen4 with `-lzm off`; per token = total / 513; VTune slows the host, not the kernels: its LM-head row, 0.912 ms, is
