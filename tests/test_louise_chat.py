@@ -1,0 +1,173 @@
+"""`louise-chat` (app/plain_chat.py; operator, 2026-12-05: "Build louise-chat"):
+the node's chat model itself on Louise's `/v1`, with no search. One model name
+whatever the node's mode — the mode's chat model answers — through Louise's
+own client (so its memory management), the client's messages and sampling
+passed as sent, the answer naming the model that wrote it."""
+from __future__ import annotations
+
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import api, config, llm, node_mode, plain_chat
+from tests.test_mode_of_use import platform  # noqa: F401
+
+CONVERSATION = [{"role": "system", "content": "Be brief."}, {"role": "user", "content": "Ciao"},
+                {"role": "assistant", "content": "Ciao!"}, {"role": "user", "content": "Come stai?"}]
+
+
+@pytest.fixture
+def client(isolated_config, platform, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(config, "ADMIN_TOKEN", "sekrit")
+    platform('[models]\nchat_large = "chat-35b"\nchat_small = "chat-9b"\n')
+    with TestClient(api.app) as c:
+        yield c
+
+
+ADMIN = {"X-Admin-Token": "sekrit"}
+
+
+@pytest.fixture
+def model(monkeypatch):
+    """The chat client's calls, answered without a model; no search allowed."""
+    seen: list[dict] = []
+
+    def chat(messages, temperature=0.3, max_tokens=1500, num_ctx=16384, *, sampling=None, **k):
+        seen.append({"messages": messages, "temperature": temperature, "max_tokens": max_tokens,
+                     "sampling": sampling, "model": config.CHAT_MODEL})
+        return f"answered by {config.CHAT_MODEL}"
+
+    def chat_stream(messages, temperature=0.3, max_tokens=None, num_ctx=16384, *, sampling=None, **k):
+        seen.append({"messages": messages, "temperature": temperature, "max_tokens": max_tokens,
+                     "sampling": sampling, "model": config.CHAT_MODEL, "stream": True})
+        yield "Bene, "
+        yield "grazie."
+        return llm.StreamEnd("stop", True, None)
+
+    def no_search(*a, **k):
+        raise AssertionError("louise-chat searched")
+    monkeypatch.setattr(llm, "chat", chat)
+    monkeypatch.setattr(llm, "chat_stream", chat_stream)
+    monkeypatch.setattr(api, "_run_search", no_search)
+    return seen
+
+
+def _events(text: str) -> list:
+    return [json.loads(line[6:]) for line in text.splitlines()
+            if line.startswith("data: ") and line != "data: [DONE]"]
+
+
+def test_it_is_listed_beside_the_searches(client):
+    ids = [m["id"] for m in client.get("/v1/models", headers=ADMIN).json()["data"]]
+    assert ids[:2] == ["louise", plain_chat.MODEL_ID]
+
+
+@pytest.mark.parametrize(("mode", "answers"), [("query", "chat-35b"), ("embed", "chat-9b")])
+def test_one_name_whatever_the_mode_the_modes_model_answers(client, model, mode, answers):
+    node_mode.switch(mode, by="test")
+    r = client.post("/v1/chat/completions", headers=ADMIN,
+                    json={"model": "louise-chat", "messages": CONVERSATION})
+    assert r.status_code == 200
+    got = r.json()
+    assert got["model"] == answers and got["choices"][0]["message"]["content"] == f"answered by {answers}"
+    assert model[-1]["model"] == answers
+
+
+def test_the_conversation_and_the_clients_sampling_go_as_sent(client, model):
+    client.post("/v1/chat/completions", headers=ADMIN,
+                json={"model": "louise-chat", "messages": CONVERSATION, "temperature": 0.8, "top_p": 0.9,
+                      "max_tokens": 200, "seed": 7})
+    call = model[-1]
+    assert call["messages"] == CONVERSATION, "the system message and every turn, unchanged"
+    assert (call["temperature"], call["max_tokens"]) == (0.8, 200)
+    assert call["sampling"] == {"top_p": 0.9, "seed": 7}
+
+
+def test_what_the_client_leaves_out_the_models_file_decides(client, model):
+    client.post("/v1/chat/completions", headers=ADMIN, json={"model": "louise-chat", "messages": CONVERSATION})
+    call = model[-1]
+    assert (call["temperature"], call["max_tokens"], call["sampling"]) == (None, None, None), \
+        "not Louise's 0.3: a regular chat runs at its own model's sampling"
+
+
+def test_a_stream_is_openais_and_names_the_model(client, model):
+    node_mode.switch("query", by="test")
+    r = client.post("/v1/chat/completions", headers=ADMIN,
+                    json={"model": "louise-chat", "messages": CONVERSATION, "stream": True, "temperature": 0})
+    events = _events(r.text)
+    assert r.text.rstrip().endswith("data: [DONE]")
+    assert {e["model"] for e in events} == {"chat-35b"}
+    assert events[0]["choices"][0]["delta"]["role"] == "assistant"
+    text = "".join(e["choices"][0]["delta"].get("content", "") for e in events)
+    assert text == "Bene, grazie."
+    assert events[-1]["choices"][0]["finish_reason"] == "stop"
+    assert model[-1]["stream"] and model[-1]["temperature"] == 0
+
+
+def test_a_cut_stream_says_so(client, monkeypatch):
+    def chat_stream(messages, *a, **k):
+        yield "Bene"
+        return llm.StreamEnd("length", True, None)
+    monkeypatch.setattr(llm, "chat_stream", chat_stream)
+    r = client.post("/v1/chat/completions", headers=ADMIN,
+                    json={"model": "louise-chat", "messages": CONVERSATION, "stream": True})
+    events = _events(r.text)
+    text = "".join(e["choices"][0]["delta"].get("content", "") for e in events)
+    assert text == "Bene\n[answer cut: the token limit was reached]"
+    assert events[-1]["choices"][0]["finish_reason"] == "length"
+
+
+def test_a_conversation_over_the_context_is_the_clients_error(client, monkeypatch):
+    import httpx
+
+    def chat(*a, **k):
+        req = httpx.Request("POST", "http://gpu:8080/v1/chat/completions")
+        raise llm.ContextExceeded("400 Bad Request", request=req, response=httpx.Response(400, request=req),
+                                  requested=40_000, available=32_768)
+    monkeypatch.setattr(llm, "chat", chat)
+    r = client.post("/v1/chat/completions", headers=ADMIN, json={"model": "louise-chat", "messages": CONVERSATION})
+    assert r.status_code == 400 and r.json()["error"]["code"] == "context_length_exceeded"
+    assert "40,000 of 32,768" in r.json()["error"]["message"]
+
+
+def test_it_goes_through_louises_own_client(client, monkeypatch, platform):  # noqa: F811
+    """The real `llm.chat`: loaded first by `warm` (the node's memory
+    management), the mode's model in the body, the client's sampling in it,
+    nothing of Louise's own (no 0.3, no 1500-token cap)."""
+    sent: list = []
+    monkeypatch.setattr(config, "CHAT_API", "openai")
+    monkeypatch.setattr(config, "CHAT_URL", "http://gpu:8080")
+    monkeypatch.setattr(llm, "warm", lambda level=None: sent.append(("warm", config.CHAT_MODEL)))
+
+    class Answer:
+        status_code = 200
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"choices": [{"message": {"content": "ok"}}]}
+    monkeypatch.setattr(llm, "_post_with_room", lambda post, answer: Answer())
+    monkeypatch.setattr(llm.httpx.Client, "post", lambda self, url, json=None, **k: sent.append(("post", json)))
+    node_mode.switch("embed", by="test")
+    calls = []
+    real = llm._request
+
+    def request(*a, **k):
+        url, body = real(*a, **k)
+        calls.append(body)
+        return url, body
+    monkeypatch.setattr(llm, "_request", request)
+    r = client.post("/v1/chat/completions", headers=ADMIN,
+                    json={"model": "louise-chat", "messages": CONVERSATION, "top_k": 20})
+    assert r.status_code == 200 and r.json()["model"] == "chat-9b"
+    assert sent[0] == ("warm", "chat-9b"), "loaded through Louise before the request"
+    body = calls[-1]
+    assert body["model"] == "chat-9b" and body["messages"] == CONVERSATION and body["top_k"] == 20
+    assert "temperature" not in body and "max_tokens" not in body
+
+
+def test_a_search_model_still_searches(client, model):
+    with pytest.raises(AssertionError, match="searched"):
+        client.post("/v1/chat/completions", headers=ADMIN, json={"model": "louise", "messages": CONVERSATION})

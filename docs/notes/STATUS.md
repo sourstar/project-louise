@@ -51,6 +51,11 @@ measured (published figures disagree).
   stop ignored — and by `--replay` as the unit's `ExecStopPost=` after a SIGKILL; a running child gets the stop
   at once (`undo_run`); a failed step stays and the next pass refuses (exit 2) until it is replayed. Run the
   pass with `KillMode=mixed`, a long `TimeoutStopSec` and that `ExecStopPost=`.
+- **`louise-chat`** (operator: "Build louise-chat"; 07 §7.4 amended): the node's chat model on Louise's `/v1`,
+  no search. One name in Open WebUI whatever the mode — the mode's model answers (`chat_large` in query mode,
+  `chat_small` in embed mode) through Louise's own client, so its memory management; the client's messages and
+  sampling as sent (none: the model file's own, not a search's 0.3); the answer's `model` names who answered.
+  Before it, a plain chat went to LocalAI directly and bypassed the keeper. app/plain_chat.py.
 
 ### 2026-12-04
 

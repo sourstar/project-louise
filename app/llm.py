@@ -294,19 +294,21 @@ def _delta(line: str) -> tuple[str, bool]:
     return p.text, p.over
 
 
-def chat(messages: list[dict], temperature: float = 0.3, max_tokens: int = 1500,
+def chat(messages: list[dict], temperature: float | None = 0.3, max_tokens: int | None = 1500,
          num_ctx: int = 16384, *, level: Level = Level.CHAT,
-         timeout: float | None = None) -> str:
+         timeout: float | None = None, sampling: dict | None = None) -> str:
     """`level`: CHAT, or TRANSLATE when the chat model stands in for the
     translation model — the two meet at CHAT_URL's gate, where chat goes
     first (docs/notes/scheduling.md §12). `timeout`: the answer's bound,
     `LLM_TIMEOUT` unless the caller sits on a search's path and needs a
-    shorter one (a cold model's load is bounded apart, by `warm`)."""
+    shorter one (a cold model's load is bounded apart, by `warm`).
+    `temperature` or `max_tokens` None sends none (the model file's own);
+    `sampling`: this request's other sampling values (`_request`)."""
     warm(level)
     short = timeout is not None                   # a call on a search's path: once more at most
     timeout = config.LLM_TIMEOUT if timeout is None else timeout
     url, body = _request(messages, stream=False, temperature=temperature,
-                         max_tokens=max_tokens, num_ctx=num_ctx)
+                         max_tokens=max_tokens, num_ctx=num_ctx, sampling=sampling)
     with dispatch.call(config.CHAT_URL, level, timeout=timeout), \
             httpx.Client(timeout=timeout) as client:
         # the card refused the chat its memory: room made, asked again — an
@@ -387,9 +389,9 @@ def tool_message(call: ToolCall, content: str) -> dict:
     return {"role": "tool", "content": content, "tool_name": call.name}
 
 
-def chat_stream(messages: list[dict], temperature: float = 0.3,
+def chat_stream(messages: list[dict], temperature: float | None = 0.3,
                 max_tokens: int | None = None, num_ctx: int = 16384, *,
-                level: Level = Level.CHAT):
+                level: Level = Level.CHAT, sampling: dict | None = None):
     """Yield content deltas; RETURN a `StreamEnd` saying how the answer
     ended (`end = yield from chat_stream(...)`): a caller that shows the
     answer can tell a whole one from one the endpoint capped, failed or
@@ -399,7 +401,7 @@ def chat_stream(messages: list[dict], temperature: float = 0.3,
     warm(level)
     t_warm = time.monotonic()
     url, body = _request(messages, stream=True, temperature=temperature,
-                         max_tokens=max_tokens, num_ctx=num_ctx)
+                         max_tokens=max_tokens, num_ctx=num_ctx, sampling=sampling)
     finish: str | None = None
     said: dict = {}
     clock: dict = {}
