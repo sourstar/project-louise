@@ -657,8 +657,12 @@ memcpy nodes.
 
   - An update costs 4–8 ms; a finalize costs 11–49 ms.
   - In a lone decode the second topology comes once and does not return, so the kept executables are not used.
-  - The 35B's 101.6 against 116.2 is one run each. Recordings cost ~0.1 s of the decode's ~40 s either way, so the
-    gap is not the setting. It is asked again in the window.
+  - The 35B's 101.6 against 116.2 was the first run of the window, not the setting. Six runs alternating
+    `EXECS` 1, 4, 1, 4, 1, 4 (window 2, 23:31–23:39Z): 101.64, 116.41, 117.12, 116.39, 117.10, 116.43 t/s, each 2
+    finalized and 15 updated.
+  - Greedy 2,048 tokens on the 35B, graphs on against off: identical (8,194 bytes). Qwen4's greedy run, perplexity on
+    both models and parking were not run: the window stopped at the host-memory gate (MemAvailable 25,825 MiB
+    against 28,672 needed, with the worker's embedding and parsing running). They will run with the worker stopped.
   - Parking: München's test YAML had the three park lines but not context on demand, so the 412 was the expected
     refusal. The re-run adds `fit: off`, `context_on_demand` and `context_canary: true`.
 - **For the card,** on `54b5ded537bc`. Outside a recording the engine runs as `01650f1089cd` (the same memcpy), so
