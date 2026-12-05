@@ -3,12 +3,17 @@
 # GGML_SYCL_FA_ONEDNN=1: the operator, 2026-11-08 (C for chat; determinism for
 # embedders only) — the same text over 3 fresh loads, prompt +3.5 %
 # (approved-encoders.md "oneDNN switched on, measured"; tests/vega/test_engine_settings.py).
+# CONTEXT 32,768 (operator, 2026-12-05, "B"; it was 16,384): Open WebUI's "Chat" read a web page in embed
+# mode and the conversation came to 18,760 tokens of 16,384. The model's own maximum is 262,144 (config.json
+# max_position_embeddings). Only 8 of its 32 layers keep a KV cache (full_attention_interval 4; 4 KV heads
+# of 256, f16): 32 KiB a token, so +512 MiB on the card for the 16,384 added - estimated, the node measures.
+# Ask's own budget stays 16,384 (app/llm.py CONTEXT_TOKENS): its answers are unchanged.
 {
   "backend": "vega-louise-llama-cpp",
   "chat_template_kwargs": {
     "enable_thinking": false
   },
-  "context_size": 16384,
+  "context_size": 32768,
   "draft_model": "",
   "env": {
     "GGML_SYCL_ENABLE_DNN": "0",

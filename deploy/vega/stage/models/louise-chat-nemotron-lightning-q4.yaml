@@ -2,7 +2,7 @@
 # Lightning Q4_0 against the 35B with the prediction branch and all that jazz"; docs/notes/nemotron-embed.md).
 # ggml-org's Q4_0 (18.9 GB), pinned to the Hub commit ba87dd8ac28f400a9be28f6ab7f9a51e984180b8 by louise-chat-nemotron-lightning-q4.json:
 # LocalAI's gallery entry `nemotron-3.5-lightning-30b-a3b-q4` names a Q4_K_M that repository does not hold
-# (stat 2026-11-28: missing), so it cannot install. The 35B's own settings, line for line (16k context,
+# (stat 2026-11-28: missing), so it cannot install. The 35B's own settings, line for line (32k context since 2026-12-05,
 # parallel 1, FA on, ubatch 512, the measured SYCL set, seed 0, thinking off through the template's
 # `enable_thinking`), but the card's recommended sampling (1.0 / 0.95; Ask sends its own temperature per
 # request). THE EXPERTS' RECORD IS ON, as for every MoE model (the operator, 2026-11-25):
@@ -17,7 +17,7 @@
   "name": "louise-chat-nemotron-lightning-q4",
   "concurrency_groups": ["louise-large-chat"],
   "backend": "vega-louise-llama-cpp",
-  "context_size": 16384,
+  "context_size": 32768,
   "env": {
     "GGML_SYCL_ENABLE_DNN": "0",
     "GGML_SYCL_FA_ONEDNN": "0",

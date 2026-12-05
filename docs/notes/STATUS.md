@@ -61,6 +61,11 @@ measured (published figures disagree).
   (operator "B"): the client's `tools` as sent, the calls back as OpenAI's `tool_calls`, streamed as the
   endpoint's own deltas (`llm.ToolDeltas`, `llm.chat_reply`). Owed: one Native-mode tool round in Open WebUI on
   the node — the engine must stream `delta.tool_calls` (LocalAI's tools path), which only the node can show.
+  CONTEXT 32,768 for both mode models (operator "B", 2026-12-05): Open WebUI's "Chat" read a web page in embed
+  mode and asked 18,760 tokens of the 9B's 16,384. The 9B and the 35B (and the 35B's candidate arms, held to its
+  file) went to 32,768 of their 262,144; Ask's own budget stays 16,384 (`llm.CONTEXT_TOKENS`, guarded by
+  tests/test_answer_context.py). Owed from the node: each model's card size at load before and after (estimated
+  +512 MiB for the 9B, +320 MiB for the 35B: only every fourth layer keeps a KV cache) and one 25k-token request.
 
 ### 2026-12-04
 
