@@ -268,3 +268,61 @@ every inner patch in `ls` order with `patch -p1`. A test tree is made as convert
 series, then llama.cpp at the Makefile's LLAMA_VERSION with every inner patch.
 
 **Next:** 1c, 1d, 2 and 3, then the pass and step 5 on b243d7915ac2.
+
+## Why Qwen4 is slower (2026-12-05; the operator: "Focus on the qwen4 performance gap analysis")
+
+The operator suspended the swap's qualifications and the six-language comparison until this is concluded: a backend
+rebuild voids qualifications, so every engine change it calls for goes into one rebuild. München stopped the swap at
+its last gate and rolled the node back to ab5574 by hand. The pass's EXIT trap did not run under `systemctl stop`, a
+defect of the pass reported to architecture.
+
+**Measured (München; qwen4fa-test-tree, patches 0001, 0003–0005, 0008, 0010–0034; icx, `GGML_SYCL_F16=ON`, JIT with
+no AOT arch, unlike the deployed engine; `GGML_SYCL_ENABLE_DNN=0 GGML_SYCL_FA_ONEDNN=0`; node paused, the card's only
+job; `llama-bench -fa 1 -b 2048 -ub 512 -t 6 -ngl 99 -p 4096 -n 128 -d 4096 -r 3`, f16 KV).**
+
+| run | prefill t/s (pp4096 at d4096) | decode t/s (tg128 at d4096) | ms per decoded token |
+|---|---|---|---|
+| R1, the 35B (unsloth UD-Q4_K_M) | 994.1 ± 2.1 | 104.1 ± 3.2 | 9.61 |
+| R2, Qwen4 arm 1 (bartowski Q4_K_M) | 879.2 ± 34.1 | 76.5 ± 1.2 | 13.08 |
+| R2 again, `-lzm auto` (the default) | 937.7 ± 30.1 | 77.5 ± 0.6 | 12.90 |
+| R2, `-lzm off`: the n-gram table read into host RAM at load | **1126.2 ± 4.8** | **80.3 ± 0.1** | 12.46 |
+| R3, Qwen4 with `GGML_SYCL_DISABLE_TOP_K_MASK=1` | 884.0 ± 25.5 | 75.7 ± 0.1 | 13.21 |
+| R4, the 35B with `GGML_SYCL_ENABLE_GRAPH=1` | 991.3 ± 1.9 | 108.5 ± 2.6 | 9.22 |
+| R5, Qwen4 with `GGML_SYCL_ENABLE_GRAPH=1` | 962.9 ± 8.9 | 81.1 ± 1.9 | 12.34 |
+
+- `-lzm auto`: 1,603,437 major page faults; `off`: 5,936. MemAvailable was 37,888 MiB before `off` and 52,826 after;
+  the container has no memory limit.
+- R4/R5: llama-bench silences INFO, so "enabling SYCL graphs" was not seen. That graphs ran is still to be confirmed.
+- The hc mat-vecs in `test-backend-ops perf` (8192×260 and 256×8192, Q8_0): 2.92 and 2.93 µs, the same as a
+  well-shaped matrix of the same bytes (3.07 µs). At 2.2 MB in 2.9 µs the weights sat in L2, so this rules out the
+  shape, not the bandwidth.
+
+**The causes.**
+1. **Prefill: the n-gram table, entirely.** `per_layer_token_embd` (20.5 B values, Q5_0, 14 GB in bartowski's file)
+   is over 4 GiB, so llama.cpp reads it lazily: mapped from the file, each ubatch's rows `madvise(WILLNEED)`ed and
+   faulted in (`llama_prefetch_rows`; on the CPU, `dequantize_row_q5_0` takes the faults). With the table in RAM,
+   Qwen4 prefills 13 % faster than the 35B.
+2. **Decode: the bytes.** From the GGUF headers (the tensor tables of both files), per decoded token:
+
+   | | the 35B | Qwen4 |
+   |---|---|---|
+   | attention, DeltaNet, shared expert, router, norms | 1,597 MB | 1,597 MB |
+   | experts, 8 of 256 | 612 MB | 614 MB |
+   | LM head | 417 MB (Q6_K) | 540 MB (Q8_0) |
+   | hyper-connections (160 matrices) | — | 362 MB |
+   | QSA indexer, PLE, output hc | — | 57 MB |
+   | **total** | **2,626 MB** | **3,170 MB** |
+
+   With the table in RAM, the +544 MB and ~600 more small kernels cost 2.85 ms. R3 puts a small kernel at ~1 µs
+   (≈150 more kernels, +0.13 ms), so the kernels are ~0.6 ms. The bytes are then ~2.2 ms, a marginal ~250 GB/s
+   against the B70's 608 GB/s.
+3. **Decode: the table**, 0.4–0.6 ms per token (R2 against `-lzm off`).
+4. **SYCL graphs** take 0.74 ms off Qwen4 and 0.39 ms off the 35B, if they ran (above).
+
+unsloth's quants are no lever. Their UD-Q4_K_M and UD-Q4_K_XL hold the hc tensors at Q8_0 like bartowski's and read
+3.11–3.19 GB per token. They ship the table as its own file (IQ4_NL 11.5 GB with the Q4 quants; Q5_1, Q8_0 and BF16
+beside them) and recommend `-ot per_layer_token_embd=CPU`, which is where llama.cpp puts it anyway (LAYER_INPUT).
+
+**Open.** Does a mat-vec reach ~250 GB/s only on small matrices, or on every size? `test-backend-ops perf` with the
+LM head's shape (248320×2048 at Q8_0, Q6_K and Q4_K, 0.4–0.54 GB, far beyond L2) answers it, and a decode-only VTune
+(`-p 0 -n 512 -d 0`) gives the per-kernel costs of a token. Both run next.
