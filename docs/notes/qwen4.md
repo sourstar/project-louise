@@ -323,6 +323,42 @@ unsloth's quants are no lever. Their UD-Q4_K_M and UD-Q4_K_XL hold the hc tensor
 3.11–3.19 GB per token. They ship the table as its own file (IQ4_NL 11.5 GB with the Q4 quants; Q5_1, Q8_0 and BF16
 beside them) and recommend `-ot per_layer_token_embd=CPU`, which is where llama.cpp puts it anyway (LAYER_INPUT).
 
-**Open.** Does a mat-vec reach ~250 GB/s only on small matrices, or on every size? `test-backend-ops perf` with the
-LM head's shape (248320×2048 at Q8_0, Q6_K and Q4_K, 0.4–0.54 GB, far beyond L2) answers it, and a decode-only VTune
-(`-p 0 -n 512 -d 0`) gives the per-kernel costs of a token. Both run next.
+**Large mat-vecs stream at the card's peak; Qwen4's small ones do not** (München, the same tree and env).
+`test-backend-ops perf` with the LM head's shape, far beyond L2: Q8_0 540 MB in 916 µs = **590 GB/s**, Q6_K 417 MB
+in 729 µs = **572 GB/s** (the B70: 608 GB/s). Q4_K took 59.8 ms (17 GFLOPS): a slow path, checked on an AOT build
+before anything else (below).
+
+**A decoded token, kernel by kernel** (VTune 2025.10 `gpu-offload`, `llama-bench -p 0 -n 512 -d 0 -r 1`, 513 tokens;
+Qwen4 with `-lzm off`; per token = total / 513; VTune slows the host, not the kernels: its LM-head row, 0.912 ms, is
+M1's 0.916):
+
+| | the 35B | Qwen4 | Qwen4 − 35B |
+|---|---|---|---|
+| kernel time per token | 8.29 ms | 10.66 ms | +2.37 ms |
+| launches per token | 1,469 | 2,316 | +847 |
+| of which ≤ 3 µs: time, launches | 1.48 ms, 918 | 2.33 ms, 1,615 | +0.85 ms, +697 |
+
+Where the +2.37 ms goes:
+- the 160 hc mat-vecs: 8192×260 at 6.05 µs and 256×8192 at 5.71 µs, 80 of each, **0.94 ms**. That is ~380 GB/s;
+  at M1's 590 GB/s each would take ~3.8 µs;
+- the hc's small ops: `dsv4_hc_pre` and `dsv4_hc_post` (80 each, ~1.8 µs), the 1/hc scales, silu, and twice the
+  rms_norms, **~0.39 ms**;
+- BF16 mat-vecs (the QSA indexer's projections, the output hc): **0.24 ms**;
+- QSA's selection (lightning indexer, top-k, the mask, its gathers and casts): **~0.25 ms**;
+- the LM head at Q8_0 against the 35B's Q6_K: **0.21 ms**.
+
+Not in kernel time: the lazy table (0.4–0.6 ms, R2 against `-lzm off`), and the host's cost of submitting 847 more
+launches.
+
+**The levers, estimated per decoded token.**
+
+| lever | saves | costs |
+|---|---|---|
+| the table in RAM (`lazy_mode:off`, LocalAI master's option, absent from v5.0.1) | 0.4–0.6 ms; prefill +20–28 % | 14 GB of host RAM (11.5 GB with unsloth's IQ4_NL table) |
+| an ESIMD Q8_0 mat-vec sized for 2.2 MB matrices (latency, not bandwidth) | ~0.3 ms | engine work, a rebuild |
+| fusing the hc's small ops (the 1/hc scale into the mat-vec, silu into the next one's input, 2·sigmoid into hc_post) | ~0.25 ms | engine work, a rebuild |
+| the LM head at Q6_K, as the 35B has it | 0.21 ms | precision |
+| SYCL graphs | 0.74 ms in R5 | not usable yet: "Cannot update using a graph with a different topology" (R5 with `GGML_SYCL_DEBUG=1`) |
+
+The first four together bring Qwen4 from 76.5 to ~85 t/s, against the 35B's 104. The rest, ~15 %, is the architecture: 21 % more
+weights read per token and 58 % more launches.
