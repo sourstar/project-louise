@@ -1,0 +1,333 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 5 Dec 2026 23:30:00 +0000
+Subject: [PATCH] fix(llama-cpp): SYCL graphs - a recording's copies are
+ kernels, so update() takes it
+
+Carried as a llama.cpp patch beside the others
+(patches/0040-sycl-graph-updatable-copies.patch), after 0039.
+
+With GGML_SYCL_ENABLE_GRAPH=1 no recording of the 35B or of Qwen4 was
+ever updated in place: a 4,096-token decode on a B70 logged 17 finalized
+and 0 updated, with one executable kept and with four. Whole-graph update
+takes kernel, host-task, barrier and empty nodes only (sycl_ext_oneapi_graph,
+"Whole Graph Update"), and every DeltaNet layer stores its state with a
+same-type copy that SYCL records as a memcpy. While the queue records,
+CPY, SET, ROLL and concat on dim 3 now copy with a kernel (the same
+bytes); outside a recording they use memcpy as before. A recording that
+still holds a node update cannot take is finalized without trying, and
+-v says why.
+
+Checked: builds with icpx 2025.3 (spir64, JIT). On SYCL's OpenCL CPU
+device with graphs on, recorded copies in every unit width give the CPU
+backend's bytes, a recording of copies holds no node update cannot take,
+and -v counts a cross-entropy loss's two memcpys. Update itself is the
+card's to run.
+The inner patch applies with patch -p1 after 0039.
+
+Assisted-by: Claude Code
+---
+ .../0040-sycl-graph-updatable-copies.patch    | 291 ++++++++++++++++++
+ 1 file changed, 291 insertions(+)
+ create mode 100644 backend/cpp/llama-cpp/patches/0040-sycl-graph-updatable-copies.patch
+
+diff --git a/backend/cpp/llama-cpp/patches/0040-sycl-graph-updatable-copies.patch b/backend/cpp/llama-cpp/patches/0040-sycl-graph-updatable-copies.patch
+new file mode 100644
+index 0000000..14db338
+--- /dev/null
++++ b/backend/cpp/llama-cpp/patches/0040-sycl-graph-updatable-copies.patch
+@@ -0,0 +1,291 @@
++ggml-sycl: graphs - a recording's device copies are kernels, so update() can take it
++
++Whole-graph update (command_graph::update) takes kernel, host-task,
++barrier and empty nodes only: sycl_ext_oneapi_graph, "Whole Graph
++Update", whose open issue "Update More Command Types" leaves memory copies
++out, and DPC++ 2025.3 throws "... nodes are not supported for update" on
++a recording that holds one. ggml_sycl_cpy records a same-type contiguous
++copy as a memcpy, and every DeltaNet layer stores its state that way
++(delta-net-base.cpp, ggml_cpy(new_state, a view of the states)). So on
++the 35B and on Qwen4 no recording was ever updated: each one finalized
++afresh. On a B70 with GGML_SYCL_ENABLE_GRAPH=1, a 4,096-token Qwen4
++decode logs 17 finalized and 0 updated with one executable kept, and the
++same with four (0037's executables per topology, the same fingerprint
++finalized again).
++
++ggml_sycl_memcpy_d2d() is the queue's memcpy, as before, except while the
++queue records: then the copy is a kernel (16-byte units where both
++pointers and the size allow, else 4-byte, else bytes; one launch
++whatever the size), which update() takes. The bytes copied are the same.
++CPY, SET, ROLL and concat on dim 3 use it. (CUDA needs no such thing:
++cudaGraphExecUpdate takes memcpy nodes.)
++
++A recording that still holds a node update cannot take is finalized
++without trying, and -v counts them on each recording's line ("N nodes
++update cannot take (M memcpy, K memset)"), with what update() threw when
++it refuses ("update refused: ...").
++
++Checked: builds with icpx 2025.3 (spir64, JIT). On SYCL's OpenCL CPU
++device (limited graphs: recording, no update), with
++GGML_SYCL_ENABLE_GRAPH=1, a cgraph of copies (two state stores, one at
++an offset of 4 bytes, an F16 copy of 510 bytes, concat on dim 3, a roll
++by zero, a SET) and the same with a cross-entropy loss run A,A,A,B,B,B
++twice with new input every call: the copies' bytes equal the CPU
++backend's in every step, the recording of copies holds no node update
++cannot take, and -v counts the loss's two memcpys; the same with
++GGML_SYCL_GRAPH_EXECS=1. Update itself is the card's to run.
++The inner patch applies with patch -p1 after 0039.
++---
++diff --git a/ggml/src/ggml-sycl/common.cpp b/ggml/src/ggml-sycl/common.cpp
++index 66959999..ef119440 100644
++--- a/ggml/src/ggml-sycl/common.cpp
+++++ b/ggml/src/ggml-sycl/common.cpp
++@@ -252,6 +252,35 @@ void ggml_sycl_free_device(void *ptr, sycl::queue &q) {
++     SYCL_CHECK(CHECK_TRY_ERROR(sycl::free(ptr, q)));
++ }
++ 
+++// The kernel ggml_sycl_memcpy_d2d() records in place of a memcpy: units of U, a grid-stride loop over a capped
+++// range (a launch's range must fit in int), and always one launch, so the node count does not depend on the size.
+++template <typename U> static void ggml_sycl_copy_kernel(queue_ptr stream, void * dst, const void * src, size_t n) {
+++    constexpr size_t block  = 256;
+++    const size_t     groups = std::max<size_t>(1, std::min<size_t>((n + block - 1) / block, 65536));
+++    U *              d      = (U *) dst;
+++    const U *        s      = (const U *) src;
+++    stream->parallel_for(sycl::nd_range<1>(groups * block, block), [=](sycl::nd_item<1> it) {
+++        for (size_t i = it.get_global_id(0); i < n; i += it.get_global_range(0)) {
+++            d[i] = s[i];
+++        }
+++    });
+++}
+++
+++void ggml_sycl_memcpy_d2d(queue_ptr stream, void * dst, const void * src, size_t size) {
+++    if (stream->ext_oneapi_get_state() != sycl::ext::oneapi::experimental::queue_state::recording) {
+++        SYCL_CHECK(CHECK_TRY_ERROR(stream->memcpy(dst, src, size)));
+++        return;
+++    }
+++    const uintptr_t align = (uintptr_t) dst | (uintptr_t) src | (uintptr_t) size;
+++    if (align % 16 == 0) {
+++        ggml_sycl_copy_kernel<sycl::uint4>(stream, dst, src, size / 16);
+++    } else if (align % 4 == 0) {
+++        ggml_sycl_copy_kernel<uint32_t>(stream, dst, src, size / 4);
+++    } else {
+++        ggml_sycl_copy_kernel<uint8_t>(stream, dst, src, size);
+++    }
+++}
+++
++ void release_extra_gpu(ggml_tensor_extra_gpu * extra, std::vector<queue_ptr> streams) {
++     for (int i = 0; i < ggml_sycl_info().device_count; ++i) {
++         for (int64_t is = 0; is < GGML_SYCL_MAX_STREAMS; ++is) {
++diff --git a/ggml/src/ggml-sycl/common.hpp b/ggml/src/ggml-sycl/common.hpp
++index adf10888..99e4e1df 100644
++--- a/ggml/src/ggml-sycl/common.hpp
+++++ b/ggml/src/ggml-sycl/common.hpp
++@@ -220,6 +220,14 @@ void ggml_sycl_refusal_from(const std::exception & e, const char * file, int lin
++ 
++ typedef sycl::queue *queue_ptr;
++ 
+++// A device-to-device copy that a SYCL graph can update. Whole-graph update takes kernel, host-task, barrier and
+++// empty nodes only (sycl_ext_oneapi_graph, "Whole Graph Update"; updating memory copies is the extension's open
+++// issue "Update More Command Types"), and DPC++ throws on a recording that holds a memcpy node - so a recording
+++// with one is finalized afresh every time. While the queue records, the copy is therefore a kernel; otherwise it
+++// is the queue's memcpy, as before. The bytes copied are the same. (CUDA needs no such thing: cudaGraphExecUpdate
+++// takes memcpy nodes.)
+++void ggml_sycl_memcpy_d2d(queue_ptr stream, void * dst, const void * src, size_t size);
+++
++ enum ggml_sycl_backend_gpu_mode {
++   SYCL_UNSET_GPU_MODE = -1,
++   SYCL_SINGLE_GPU_MODE = 0,
++diff --git a/ggml/src/ggml-sycl/concat.cpp b/ggml/src/ggml-sycl/concat.cpp
++index af03ff54..8c8c57e7 100644
++--- a/ggml/src/ggml-sycl/concat.cpp
+++++ b/ggml/src/ggml-sycl/concat.cpp
++@@ -294,8 +294,8 @@ void concat_impl_sycl(ggml_backend_sycl_context & ctx, ggml_tensor *dst) {
++         const size_t size0 = ggml_nbytes(src0);
++         const size_t size1 = ggml_nbytes(src1);
++ 
++-        SYCL_CHECK(CHECK_TRY_ERROR(stream->memcpy(dst->data, src0->data, size0)));
++-        SYCL_CHECK(CHECK_TRY_ERROR(stream->memcpy((char *) dst->data + size0, src1->data, size1)));
+++        ggml_sycl_memcpy_d2d(stream, dst->data, src0->data, size0);
+++        ggml_sycl_memcpy_d2d(stream, (char *) dst->data + size0, src1->data, size1);
++     } else {
++         concat_T_sycl_non_cont<T>(stream, (const char *) src0->data, (const char *) src1->data, (char *) dst->data,
++                                  src0->ne[0], src0->ne[1], src0->ne[2], src0->ne[3], src0->nb[0], src0->nb[1],
++@@ -331,8 +331,8 @@ static void concat_impl_q_sycl(ggml_backend_sycl_context & ctx, ggml_tensor * ds
++         const size_t size0 = ggml_nbytes(src0);
++         const size_t size1 = ggml_nbytes(src1);
++ 
++-        SYCL_CHECK(CHECK_TRY_ERROR(stream->memcpy(dst->data, src0->data, size0)));
++-        SYCL_CHECK(CHECK_TRY_ERROR(stream->memcpy((char *) dst->data + size0, src1->data, size1)));
+++        ggml_sycl_memcpy_d2d(stream, dst->data, src0->data, size0);
+++        ggml_sycl_memcpy_d2d(stream, (char *) dst->data + size0, src1->data, size1);
++     } else {
++         concat_T_sycl_non_cont<block_t>(
++             stream, (const char *) src0->data, (const char *) src1->data,
++diff --git a/ggml/src/ggml-sycl/cpy.cpp b/ggml/src/ggml-sycl/cpy.cpp
++index ee86e966..864d9c9a 100644
++--- a/ggml/src/ggml-sycl/cpy.cpp
+++++ b/ggml/src/ggml-sycl/cpy.cpp
++@@ -1429,7 +1429,7 @@ void ggml_sycl_cpy(ggml_backend_sycl_context & ctx, const ggml_tensor * src0, co
++     char * src1_ddc = (char *) src1->data;
++     if ((src0->type == src1->type) && (ggml_is_contiguous(src0) && ggml_is_contiguous(src1))) {
++         GGML_SYCL_DEBUG("%s: memcpy path\n", __func__);
++-        main_stream->memcpy(src1_ddc, src0_ddc, ggml_nbytes(src0));
+++        ggml_sycl_memcpy_d2d(main_stream, src1_ddc, src0_ddc, ggml_nbytes(src0));
++     } else if (src0->type == GGML_TYPE_F32 && ggml_sycl_is_quantized_type(src1->type)) {
++         GGML_ASSERT(ggml_sycl_can_quantize_rows_sycl(src1->type));
++         ggml_sycl_quantize_rows_sycl<float>(src0_ddc, src1_ddc, src0, src1, ne, ne00, ne01, ne02, nb00, nb01,
++diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
++index 3b34527f..324635bf 100644
++--- a/ggml/src/ggml-sycl/ggml-sycl.cpp
+++++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
++@@ -7465,11 +7465,26 @@ static const void * ggml_sycl_graph_get_key(ggml_cgraph * cgraph) {
++     return cgraph->nodes[0];
++ }
++ 
++-// What whole-graph update requires to be equal, short of the kernels themselves (which the public API does not
++-// show): the node count, and each node's type and number of predecessors, in recording order; hashed with FNV-1a.
++-// A fingerprint that matches a graph update() then refuses (a different kernel at a node, a collision) costs a
++-// finalize, never a wrong replay: update() checks the nodes, edges, types and kernels and throws.
++-static uint64_t ggml_sycl_graph_topology(const sycl_ex::command_graph<sycl_ex::graph_state::modifiable> & g) {
+++// A recording's topology and the nodes whole-graph update cannot take.
+++//
+++// The topology is what whole-graph update requires to be equal, short of the kernels themselves (which the public
+++// API does not show): the node count, and each node's type and number of predecessors, in recording order; hashed
+++// with FNV-1a. A fingerprint that matches a graph update() then refuses (a different kernel at a node, a collision)
+++// costs a finalize, never a wrong replay: update() checks the nodes, edges, types and kernels and throws.
+++//
+++// Update takes kernel, host-task, barrier and empty nodes only; DPC++ throws on any other ("... nodes are not
+++// supported for update"). A recording that holds one is finalized without trying (ggml_sycl_memcpy_d2d() keeps a
+++// recording's copies kernels), and -v counts them.
+++struct ggml_sycl_graph_shape {
+++    uint64_t topology = 0;
+++    int      n_fixed  = 0;  // nodes update cannot take
+++    int      n_memcpy = 0;  // of which memcpy
+++    int      n_memset = 0;  // of which memset or memfill
+++};
+++
+++static ggml_sycl_graph_shape ggml_sycl_graph_shape_of(
+++    const sycl_ex::command_graph<sycl_ex::graph_state::modifiable> & g) {
+++    ggml_sycl_graph_shape shape;
++     uint64_t   h   = 14695981039346656037ULL;
++     const auto mix = [&h](uint64_t v) {
++         for (int i = 0; i < 8; ++i) {
++@@ -7480,10 +7495,31 @@ static uint64_t ggml_sycl_graph_topology(const sycl_ex::command_graph<sycl_ex::g
++     const std::vector<sycl_ex::node> nodes = g.get_nodes();
++     mix(nodes.size());
++     for (const sycl_ex::node & n : nodes) {
++-        mix((uint64_t) n.get_type());
+++        const sycl_ex::node_type type = n.get_type();
+++        mix((uint64_t) type);
++         mix(n.get_predecessors().size());
+++        switch (type) {
+++            case sycl_ex::node_type::kernel:
+++            case sycl_ex::node_type::host_task:
+++            case sycl_ex::node_type::ext_oneapi_barrier:
+++            case sycl_ex::node_type::empty:
+++                break;
+++            case sycl_ex::node_type::memcpy:
+++                shape.n_memcpy++;
+++                shape.n_fixed++;
+++                break;
+++            case sycl_ex::node_type::memset:
+++            case sycl_ex::node_type::memfill:
+++                shape.n_memset++;
+++                shape.n_fixed++;
+++                break;
+++            default:
+++                shape.n_fixed++;
+++                break;
+++        }
++     }
++-    return h;
+++    shape.topology = h;
+++    return shape;
++ }
++ 
++ // Makes the kept executable of this topology the one in use, the one in use going to the front of the kept ones;
++@@ -7870,15 +7906,21 @@ static ggml_status ggml_backend_sycl_graph_compute(ggml_backend_t backend, ggml_
++                 ggml_backend_sycl_graph_compute_impl(sycl_ctx, cgraph);
++                 model_sycl_graph.end_recording();
++ 
++-                const int64_t  t_build0 = ggml_time_us();
++-                const uint64_t topology = ggml_sycl_graph_topology(model_sycl_graph);
+++                const int64_t               t_build0 = ggml_time_us();
+++                const ggml_sycl_graph_shape shape    = ggml_sycl_graph_shape_of(model_sycl_graph);
+++                const uint64_t              topology = shape.topology;
++                 if (graph->exec_graph && graph_update_support && topology != graph->exec_topology) {
++                     ggml_sycl_graph_switch_exec(graph, topology);
++                 }
++                 graph->exec_topology = topology;
++                 const void * exec_before = graph->exec_graph.get();
+++                std::string  refused;  // what update() threw, for -v
++ 
++-                if (!graph->exec_graph || !graph_update_support) {
+++                // update() would throw: finalize without trying (the kept executable is replaced, not reset
+++                // first, so that the new one cannot take its address and count as an update)
+++                const bool skip_update = graph->exec_graph && graph_update_support && shape.n_fixed > 0;
+++
+++                if (!graph->exec_graph || !graph_update_support || skip_update) {
++                     auto exec_graph = graph_update_support ? model_sycl_graph.finalize(sycl_ex::property::graph::updatable{}) :
++                                                              model_sycl_graph.finalize();
++                     graph->exec_graph = std::make_unique<
++@@ -7891,20 +7933,30 @@ static ggml_status ggml_backend_sycl_graph_compute(ggml_backend_t backend, ggml_
++                         // the executable graph cannot be updated due to violated constraints,
++                         // so finalize the recorded graph again
++                         GGML_SYCL_DEBUG("[SYCL-GRAPH] Exception when updating graph, %s\n", e.what());
+++                        refused = e.what();
++                         auto exec_graph = model_sycl_graph.finalize({sycl_ex::property::graph::updatable{}});
++                         graph->exec_graph = std::make_unique<
++                             sycl_ex::command_graph<sycl_ex::graph_state::executable>>(exec_graph);
++                     }
++                 }
++ 
++-                // what a recording cost, with -v: a finalize for each topology met, an update afterwards
+++                // what a recording cost, with -v: a finalize for each topology met, an update afterwards; the
+++                // nodes update cannot take, and what update() threw, when there are
++                 const bool finalized = exec_before != graph->exec_graph.get();
++                 (finalized ? graph->n_finalized : graph->n_updated)++;
+++                std::string why;
+++                if (shape.n_fixed > 0) {
+++                    why += "; " + std::to_string(shape.n_fixed) + " nodes update cannot take (" +
+++                           std::to_string(shape.n_memcpy) + " memcpy, " + std::to_string(shape.n_memset) + " memset)";
+++                }
+++                if (!refused.empty()) {
+++                    why += "; update refused: " + refused;
+++                }
++                 GGML_LOG_DEBUG("%s: SYCL graph %s in %.2f ms: %d nodes, topology %016" PRIx64
++-                               ", %" PRIu64 " finalized, %" PRIu64 " updated, %zu kept\n",
+++                               ", %" PRIu64 " finalized, %" PRIu64 " updated, %zu kept%s\n",
++                                __func__, finalized ? "finalized" : "updated", (ggml_time_us() - t_build0) / 1000.0,
++                                cgraph->n_nodes, topology, graph->n_finalized, graph->n_updated,
++-                               graph->exec_cache.size() + 1);
+++                               graph->exec_cache.size() + 1, why.c_str());
++             }
++ 
++             sycl_ctx->stream()->ext_oneapi_graph(*(graph->exec_graph));
++diff --git a/ggml/src/ggml-sycl/roll.cpp b/ggml/src/ggml-sycl/roll.cpp
++index 0f327d31..1d400ce6 100644
++--- a/ggml/src/ggml-sycl/roll.cpp
+++++ b/ggml/src/ggml-sycl/roll.cpp
++@@ -95,7 +95,7 @@ void ggml_sycl_roll(ggml_backend_sycl_context & ctx, ggml_tensor *dst) {
++     if ((shift0 | shift1 | shift2 | shift3) == 0 && ggml_is_contiguous(src)) {
++         const size_t nb = ggml_nbytes(src);
++         queue *q = ctx.stream();
++-        SYCL_CHECK(CHECK_TRY_ERROR(q->memcpy(dst->data, src->data, nb)));
+++        ggml_sycl_memcpy_d2d(q, dst->data, src->data, nb);
++         return;
++     }
++ 
++diff --git a/ggml/src/ggml-sycl/set.cpp b/ggml/src/ggml-sycl/set.cpp
++index 381326d2..43be0169 100644
++--- a/ggml/src/ggml-sycl/set.cpp
+++++ b/ggml/src/ggml-sycl/set.cpp
++@@ -54,7 +54,7 @@ void ggml_sycl_op_set(ggml_backend_sycl_context& ctx, ggml_tensor* dst) {
++ 
++     // Copy src0 to dst if not inplace
++     if (!inplace)
++-        stream->memcpy(dst_ptr, src0_ptr, ggml_nbytes(dst));
+++        ggml_sycl_memcpy_d2d(stream, dst_ptr, src0_ptr, ggml_nbytes(dst));
++ 
++     const int64_t ne[4] = {src1->ne[0], src1->ne[1], src1->ne[2], src1->ne[3]};
++     const int64_t src_nb[3] = {src1->nb[1]/sizeof(float), src1->nb[2]/sizeof(float), src1->nb[3]/sizeof(float)};
+-- 
+2.43.0
+
