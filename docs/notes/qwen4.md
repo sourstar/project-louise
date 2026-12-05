@@ -428,7 +428,7 @@ speed up our qwen3.6 35B, then report to me before taking any decision".) From M
   `GGML_SYCL_ENABLE_GRAPH=1 -v` the 35B logs "enabling SYCL graphs" and no exception (München); Qwen4's R5 logs the
   caught refusal of an update, and finalizes again (below, "Qwen4's graphs").
   A runtime switch, no rebuild; its correctness and its interplay with parking are not yet checked.
-  **Decided** (the operator, 2026-12-05: "A"): checked in `bc9b80c11219`'s card pass (the same tokens and perplexity
+  **Decided** (the operator, 2026-12-05: "A"): checked in `01650f1089cd`'s card pass (the same tokens and perplexity
   as without graphs, a park and unpark under graphs), then `GGML_SYCL_ENABLE_GRAPH=1` in the 35B's model env if
   clean.
 - **The 35B's own small kernels**, by the same method, with upstream's answer where it has one:
@@ -447,20 +447,27 @@ speed up our qwen3.6 35B, then report to me before taking any decision".) From M
   included; in the decode window a token moves ~5.5 copies to the card (~180 KB) and 1.5 back, ≈ 0.05 ms (Qwen4:
   ≈ 0.08 ms). Not a lever.
 
-**The 35B's small launches: staged 0048, candidate `bc9b80c11219`** (the operator, 2026-12-05: "C": the two
+**The 35B's small launches: staged 0048, candidate `01650f1089cd`** (the operator, 2026-12-05: "C": the two
 bit-identical changes and the F32 mat-vec, in the same rebuild as 0047, one requalification; then "Write the Qwen4
 graphs fix and the BF16 mat-vec": BF16 into 0048, the graphs into 0049, the same rebuild;
-`engine-qwen4-launches.series` = `engine-qwen4-hc` + 0048 + 0049 + 0050; inner patches 0036 to 0038, after 0035).
+`engine-qwen4-launches.series` = `engine-qwen4-hc` + 0048 to 0051; inner patches 0036 to 0039, after 0035).
 The first cut, `8967ead52d0d`, was never built for a card: München stopped before any card window. The second,
-`a0e316bb4c8f` (0048 and 0049), stopped at the card's check 1 on upstream's q8_1 sum: 0050, below.
+`a0e316bb4c8f` (0048 and 0049), stopped at the card's check 1 on upstream's q8_1 sum: 0050, below; its ADD run
+ended on an abort of upstream's: 0051, below. `bc9b80c11219` (with 0050) was not built for a card either: this one
+replaces it with CUDA's concat in 0048 (the operator's "A"), flash attention's quantizer in 0050, and 0051.
 - **The expert sum in one launch.** A chain of 3 to 8 equal-shape F32 ADDs, each the src0 of the next (upstream
   orders the expert views before the adds for this), runs as one kernel: CUDA's n-way fused add, Vulkan's
   `multi_add`. It sums in the chain's order and stores F32: the unfused bytes. A pair stays with ADD+ADD, a chain's
   last ADD goes to ADD+RMS_NORM+MUL where that takes it, an operand that shares the output's memory other than
   element for element declines it. `GGML_SYCL_ENABLE_FUSION=0` turns it off. k = 8: 7 ADDs, 4 launches → 1.
-- **The concat sized to its output.** Rows shorter than a work-group take one work-item an element over the whole
-  output, with the row kernels' index maps: the same bytes. DeltaNet's conv input at one token is contiguous (its
-  transposed token has one column), so it takes this path.
+- **The concat, CUDA's** (the operator, 2026-12-05: "A", in place of our own kernel for contiguous rows under 256,
+  launched once per `i3`). Contiguous sources (dims 0–2, `ggml_is_contiguous_to_3`) take one flat walk over each outer
+  slice whatever the row length, every outer slice in the same launch (#33463); non-contiguous rows of at most 128
+  take a flat walk over the whole output with fast division (#33389); longer non-contiguous rows keep the row kernel.
+  Each output element is copied from the same source element: the same bytes. DeltaNet's conv input at one token is
+  contiguous (its transposed token has one column), so it takes the first. Unlike CUDA's grid, the range is held
+  within an int, as DPC++ assumes by default (`-fsycl-id-queries-fit-in-int`): fewer slices at once when a slice is
+  large.
 - **The F32 and BF16 mat-vec.** One column against F32 weights (the router, DeltaNet's alpha and beta, the
   shared-expert gate) in upstream CUDA's `mmvf` kernel: one work-group a row, pair reads, one group reduction, F32
   sums. It takes BF16 weights too (Qwen4's lightning indexer and output hc, 0.24 ms a token): a BF16 pair is one 32-bit
@@ -474,7 +481,7 @@ The first cut, `8967ead52d0d`, was never built for a card: München stopped befo
   from 7.7 µs to ~1.5 µs): ≈ 0.75 ms, **113 → ~123 t/s**. Qwen4 has the same MoE, DeltaNet and router. To be
   measured.
 - **Checked here:** the inner patch applies with `patch -p1` after 0035 and builds with icpx 2025.3 (spir64, JIT).
-  On SYCL's OpenCL CPU device: `CONCAT` 278/278; `MUL_MAT` F32 one-column 33/33 with and without
+  On SYCL's OpenCL CPU device: `CONCAT` 278/278 (285/285 with CUDA's concat, below); `MUL_MAT` F32 one-column 33/33 with and without
   `GGML_SYCL_DISABLE_MMVF=1` (the 256 × 2048, 32 × 2048 and strided cases take the new kernel, the odd k, the misaligned
   view and the batch do not); `ADD` F32 68/68, `ADD_CHAIN_RMS_NORM_MUL` 7/7, `MOE_REDUCE` 11/11, `ADD_RMS_NORM_MUL`
   28/28, each with fusion on and off (`MOE_REDUCE` at one token: four chain launches, 9 ADDs as 8 + 1). binbcast.cpp's
@@ -538,9 +545,10 @@ q8_1; the six F32 ones take 0048's mat-vec.
   the hc ops), run on SYCL's CPU device with F32 weights, equals the CPU backend to NMSE 2e-10.
 - **The change: #31247 ported to SYCL.** s = d·Σq, a sub-group sum of the rounded ints, in both quantizers (plain
   and the reorder layout): one reduction a block, as before. `GGML_SYCL_Q8_1_INPUT_SUM=1` stores the inputs' sum, as
-  before. Flash attention's own quantizer has the same sum and is not changed: it is read only by q4_0, q4_1, q5_0
-  and q5_1 K caches, never deployed (the caches are F16 or q8_0, whose dot reads only d). CUDA's has it too: issue
-  #33418 and PR #33425, both open.
+  before. Flash attention's own quantizer (`quantize_q8_1_to_shared`) had the same sum and takes the rounded one too,
+  unconditionally: CUDA's fix for it (issue #33418, PR #33425, both open), ported with its test
+  (`test_flash_attn_ext_q_sum`). It is read only by q4_0, q4_1, q5_0 and q5_1 K caches, never deployed (the caches are
+  F16 or q8_0, whose dot reads only d); `GGML_SYCL_Q8_1_INPUT_SUM` does not reach it (device code).
 - **Not addressed, open upstream:** s is stored as F16, so a block whose sum passes 65,504 overflows, before and after
   this change (Vulkan's #33155, store it unscaled; #21652; #22571, BF16 activations; all open).
 - **What it moves.** Every product that reads s: the offset types q4_0, q4_1, q5_0, q5_1 and q2_0 (MMVQ, 1–8
@@ -560,6 +568,22 @@ q8_1; the six F32 ones take 0048's mat-vec.
   `GGML_SYCL_Q8_1_INPUT_SUM=1` (expected 0/30 and 2–3/30); `MUL_MAT` eval of q4_0, q4_1, q5_0, q5_1, q4_K and q5_K
   (the MMQ batches included) both ways.
 
+**The ADD abort: staged 0051, in the same candidate.** München's check 1c on `a0e316bb4c8f` (ADD eval, unfiltered)
+ended at `binbcast.cpp:319`, "unsupported types": test-backend-ops' `ggml_add_cast` case, F16 plus F32 into F32,
+added upstream by ggml-org/llama.cpp#32582 (2026-11-25). Every ADD case after it went unchecked, 0048's chains among
+them. Upstream's and older than our patches: SYCL's `supports_op` says yes to ADD, SUB, MUL and DIV of any types,
+and its dispatch has no kernel for this combination; CUDA's runs it.
+- **The change.** The kernel takes F16 with F32 into F32, as CUDA's `ggml_cuda_op_bin_bcast` does; `supports_op`
+  answers the four ops with `ggml_sycl_bin_bcast_supports` (the `add()` kernel's set, F8 E4M3 with F32, and this
+  one), so any other combination goes to another backend instead of the abort: the rule upstream applied to CUDA's
+  and the CPU's `supports_op` in #33190. The fusions that take these ops check types inside that set, so none is
+  declined by it.
+- **Checked here:** on SYCL's OpenCL CPU device the `ggml_add_cast` case passes; F32 `ADD` 68/68, `SUB` 47/47,
+  `MUL` 48/48, `DIV` 47/47; test-backend-ops' support mode offers all 615 ADD, SUB, MUL and DIV cases, none declined.
+  On the final tree (0048 with CUDA's concat to 0051): `CONCAT` 285/285 (the 7 new cases with it; upstream's new perf
+  shapes run); the four inner patches apply with `patch -p1` in order on the 0047 tree and give the tree built.
+- **For the card:** ADD eval unfiltered, whole (the add_cast case passing), and SUB, MUL and DIV eval.
+
 **Our fixes since Qwen4 against upstream** (checked 2026-12-05 against master `7f6ead10`, our base `8e23278c` of
 2026-11-27, and the open PRs). Upstream's SYCL backend has five commits since our base, none in these areas.
 | ours | upstream | same or different |
@@ -570,10 +594,14 @@ q8_1; the six F32 ones take 0048's mat-vec.
 | 0047 `{mul_mat, scale, silu}` on ESIMD DMMV | no backend has it | ours alone |
 | 0048 chain of 3–8 ADDs | CUDA's n-way fused add and Vulkan's `multi_add`, unchanged; Metal fixed its own chain (#33217: packed addends reordered nodes by batch size), which ours does not do | same |
 | 0048 F32/BF16 mat-vec | a port of CUDA's `mmvf`; its only change since is a HIP reduction path (#32215) | same |
-| 0048 concat sized to its output | **different.** CUDA's contiguous concat was already one thread an element for every row length at our base; since #33463 (2026-12-04) its `i3` slices go in one launch; since #33389 (2026-12-03) non-contiguous rows of `ne0` ≤ 128 take a flat kernel with fast division. Ours: contiguous rows under 256 only, the host loop over `i3` kept, 64-bit division. The same bytes (a copy); ours is narrower and our own design | different |
+| 0048 concat | CUDA's contiguous concat was already one thread an element for every row length at our base; since #33463 (2026-12-04) its `i3` slices go in one launch; since #33389 (2026-12-03) non-contiguous rows of `ne0` ≤ 128 take a flat kernel with fast division. Ours was contiguous rows under 256 only, the host loop over `i3` kept, 64-bit division: replaced by a port of CUDA's (the operator's "A", 2026-12-05), its tests with it | same, since the port |
 | 0049 executables kept per topology | **different, no equivalent.** CUDA splits a graph into chunks of 512 nodes (`GGML_CUDA_GRAPH_CHUNK_SIZE`), one executable each, and re-instantiates a chunk whose update fails; neither CUDA nor SYCL keeps more than one per chunk or graph. Both share the warmup rule (no recording while the node properties hold) | ours alone |
 | 0050 q8_1 sum | #31247 (CUDA, merged) ported; flash attention's from open PR #33425; open SYCL PR #33717 (Q2_0 MoE kernels) reads the same sum and is covered by it | same |
 | 0051 binary ops offered for their types | the rule #33190 (2026-12-02) applied to CUDA's and the CPU's `supports_op` for BF16, not to SYCL | same rule |
-- Our builds do not set `GGML_SYCL_FA_ALL_QUANTS`, so SYCL's vec flash attention takes q4_0 and q8_0 K caches only:
-  0050's flash attention change reaches q4_0 K caches, and #33425's test cases of q4_1, q5_0 and q5_1 report "not
-  supported" on SYCL. Upstream's c7a9208f (since our base) applies the same type check to V and before the MKL path.
+- SYCL's `common.hpp` defines `GGML_SYCL_FA_ALL_QUANTS` (upstream's, at our base and on master), so the vec flash
+  attention takes q4_0, q4_1, q5_0, q5_1 and q8_0 K caches: 0050's flash attention change reaches the four that read
+  the sum, and #33425's five test cases run on SYCL (on a card: flash attention does not run on the OpenCL CPU device,
+  an integer division by zero in `launch_fattn`'s host code, F16 too). On the B70, q4_0 and q8_0 K caches go to the
+  DPAS kernel instead (Xe2, `GGML_SYCL_FA_DPAS`, default on), which does not use this quantizer: the card runs the
+  cases also with `GGML_SYCL_FA_DPAS=0`. Corrected 2026-12-05: this line first said q4_1, q5_0 and q5_1 were not
+  supported. Upstream's c7a9208f (since our base) applies the type check to V too, and before the MKL path.

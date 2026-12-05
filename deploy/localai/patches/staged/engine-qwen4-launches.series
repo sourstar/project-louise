@@ -1,16 +1,22 @@
 # THE QWEN4 CANDIDATE WITH THE 35B'S SMALL DECODE LAUNCHES TRIMMED TOO (2026-12-05, the operator: "C";
 # docs/notes/qwen4.md, "Would the same levers speed up the 35B?"). One engine rebuild, one requalification.
 # engine-qwen4-hc.series line for line, then:
-#   0048  SYCL: a chain of 3-8 equal-shape F32 ADDs (the MoE expert sum) in one launch; concat rows shorter than a
-#         work-group one work-item an element; one-column F32 mat-vecs (router, DeltaNet alpha/beta, shared-expert
-#         gate) and BF16 ones (Qwen4's indexer, output hc) in CUDA's mmvf kernel instead of oneMKL and DMMV.
+#   0048  SYCL: a chain of 3-8 equal-shape F32 ADDs (the MoE expert sum) in one launch; concat as CUDA's (a flat walk
+#         for contiguous sources whatever the row length, the outer slices in one launch, and for non-contiguous rows
+#         of at most 128; ggml-org/llama.cpp #33463, #33389); one-column F32 mat-vecs (router, DeltaNet alpha/beta,
+#         shared-expert gate) and BF16 ones (Qwen4's indexer, output hc) in CUDA's mmvf kernel instead of oneMKL and
+#         DMMV.
 #         GGML_SYCL_ENABLE_FUSION=0 turns the chain off, GGML_SYCL_DISABLE_MMVF=1 the mat-vec.
 #   0049  SYCL graphs keep one executable per launch topology (Qwen4's launches change with the KV length), updated in
 #         place; only a new topology is finalized. GGML_SYCL_GRAPH_EXECS=1 keeps one, as upstream. (The operator,
 #         2026-12-05: "Write the Qwen4 graphs fix and the BF16 mat-vec".)
 #   0050  SYCL's q8_1 block sum is d times the sum of the rounded values, as the format's reference (ggml-quants.c):
 #         upstream's sum of the inputs left q4_0's offset uncancelled (a0e316bb4c8f's card pass: DSV4_HC_POST q4_0 failed
-#         16 of 210 runs, the same before 0047/0048). GGML_SYCL_Q8_1_INPUT_SUM=1 stores upstream's.
+#         16 of 210 runs, the same before 0047/0048). GGML_SYCL_Q8_1_INPUT_SUM=1 stores upstream's. Flash attention's
+#         quantizer takes the rounded sum too, as CUDA's open fix (ggml-org/llama.cpp #33425).
+#   0051  SYCL's ADD, SUB, MUL and DIV are offered only for the type combinations their kernel runs, F16 with F32 into
+#         F32 among them as CUDA's: upstream offered any and aborted on the rest (test-backend-ops' ggml_add_cast case,
+#         a0e316bb4c8f's card pass, ended the ADD run before 0048's chain cases).
 #   SERIES_FILE=deploy/localai/patches/staged/engine-qwen4-launches.series \
 #     sh deploy/localai/llama-cpp/build.sh sycl_f16 <out dir>
 # Card checks: test-backend-ops -o ADD,ADD_CHAIN_RMS_NORM_MUL,MOE_REDUCE,CONCAT,MUL_MAT -b SYCL0 (and with each
@@ -57,3 +63,4 @@ staged/0047-llama-cpp-sycl-qwen4-hc-fusions.patch
 staged/0048-llama-cpp-sycl-moe-small-launches.patch
 staged/0049-llama-cpp-sycl-graph-execs-per-topology.patch
 staged/0050-llama-cpp-sycl-q8-1-block-sum.patch
+staged/0051-llama-cpp-sycl-bin-bcast-types.patch

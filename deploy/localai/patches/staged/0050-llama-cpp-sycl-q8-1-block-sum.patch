@@ -16,27 +16,29 @@ test-backend-ops' DSV4_HC_POST q4_0 chain fails ~7 % of its random runs
 on a B70 (16 of 210). Both quantizers now store the reference's sum;
 GGML_SYCL_Q8_1_INPUT_SUM=1 restores the old one. It moves every product
 that reads the sum: q4_0, q4_1, q5_0, q5_1, q2_0, and MMQ's q4_K and q5_K
-minimums.
+minimums. Flash attention's own quantizer takes the rounded sum too,
+unconditionally (CUDA's open ggml-org/llama.cpp#33425, ported with its
+test); only q4_0, q4_1, q5_0 and q5_1 K caches read it.
 
 Checked: builds with icpx 2025.3; on SYCL's OpenCL CPU device the
 kernel equals the emulated arithmetic of either sum (NMSE 1.5e-14), the
 q4_0 chain at two tokens drops from 3.0e-4 to 6.7e-6 against the CPU,
 and MUL_MAT and MUL_MAT_ID of the affected types pass both ways. The
 reorder layout's quantizer (a card's one-column q4_0) shares the change
-and runs only on a card.
+and runs only on a card, as does flash attention (not on that device).
 
 Assisted-by: Claude Code
 ---
- .../patches/0038-sycl-q8-1-block-sum.patch    | 176 ++++++++++++++++++
- 1 file changed, 176 insertions(+)
+ .../patches/0038-sycl-q8-1-block-sum.patch    | 277 ++++++++++++++++++
+ 1 file changed, 277 insertions(+)
  create mode 100644 backend/cpp/llama-cpp/patches/0038-sycl-q8-1-block-sum.patch
 
 diff --git a/backend/cpp/llama-cpp/patches/0038-sycl-q8-1-block-sum.patch b/backend/cpp/llama-cpp/patches/0038-sycl-q8-1-block-sum.patch
 new file mode 100644
-index 0000000..d3e239b
+index 0000000..fc58900
 --- /dev/null
 +++ b/backend/cpp/llama-cpp/patches/0038-sycl-q8-1-block-sum.patch
-@@ -0,0 +1,176 @@
+@@ -0,0 +1,277 @@
 +ggml-sycl: q8_1 - the block sum of the rounded values, as the reference
 +
 +The q8_1 block sum s (ds.y) is what the offset of q4_0, q4_1, q5_0, q5_1
@@ -61,9 +63,13 @@ index 0000000..d3e239b
 +So both quantizers (plain and the reorder layout) store d times the
 +sub-group sum of the rounded ints: one reduction a block, as before.
 +GGML_SYCL_Q8_1_INPUT_SUM=1 stores the sum of the inputs, as before.
-+Flash attention's own quantizer (fattn-common.hpp) has the same sum and is
-+not changed: only q4_0, q4_1, q5_0 and q5_1 K caches read it (CUDA's:
-+issue #33418, PR #33425, open).
++Flash attention's own quantizer (fattn-common.hpp,
++quantize_q8_1_to_shared) had the same sum: it takes the rounded one too,
++unconditionally, as CUDA's fix for it does (ggml-org/llama.cpp PR #33425,
++issue #33418, open), ported with its test (test_flash_attn_ext_q_sum:
++q8_0, q4_0, q4_1, q5_0 and q5_1 K caches). Only q4_0, q4_1, q5_0 and
++q5_1 K caches read it; GGML_SYCL_Q8_1_INPUT_SUM does not reach it (device
++code).
 +
 +Checked: builds with icpx 2025.3 (spir64, JIT). On SYCL's OpenCL CPU
 +device: one q4_0 MUL_MAT (256 x 256, two columns, 10 inputs) equals the
@@ -76,8 +82,37 @@ index 0000000..d3e239b
 +columns 187/187; q4_K and q5_K at 2-8 columns 122/122; MUL_MAT_ID of the
 +four 193/193. On that device one column takes DMMV, so the reorder
 +layout's quantizer (a card's one-column q4_0) runs only on a card; it
-+shares the changed function.
++shares the changed function. test_flash_attn_ext_q_sum is a card's too:
++flash attention does not run on that device (an integer division by zero
++in launch_fattn's host code, F16 as well). On Xe2, q4_0 and q8_0 K caches
++take the DPAS kernel, which does not use this quantizer
++(GGML_SYCL_FA_DPAS=0 sends them to it).
 +---
++diff --git a/ggml/src/ggml-sycl/fattn-common.hpp b/ggml/src/ggml-sycl/fattn-common.hpp
++index c3732633..ffc04906 100644
++--- a/ggml/src/ggml-sycl/fattn-common.hpp
+++++ b/ggml/src/ggml-sycl/fattn-common.hpp
++@@ -333,6 +333,20 @@ static __dpct_inline__ void quantize_q8_1_to_shared(const float * __restrict__ x
++         }
++     }
++ 
+++    // The block sum of the rounded values times d, as quantize_row_q8_1_ref and quantize.hpp's quantizers store it:
+++    // ggml-org/llama.cpp PR #33425 ("CUDA: fix Q8_1 correction sum in FlashAttention", issue #33418), ported.
+++    // Read only by q4_0, q4_1, q5_0 and q5_1 K caches. GGML_SYCL_Q8_1_INPUT_SUM does not reach it (device code).
+++    int sum_q = 0;
+++#pragma unroll
+++    for (int l = 0; l < int(sizeof(int)); ++l) {
+++        sum_q += q8[l];
+++    }
+++#pragma unroll
+++    for (int mask = QI8_1/2; mask > 0; mask >>= 1) {
+++        sum_q += dpct::permute_sub_group_by_xor(sycl::ext::oneapi::this_work_item::get_sub_group(), sum_q, mask);
+++    }
+++    sum = d * sum_q;
+++
++     yq32[item_ct1.get_local_id(2)] = q32;
++     if (item_ct1.get_local_id(2) % QI8_1 == 0 && (ni == warp_size || item_ct1.get_local_id(2) < ni)) {
++         if (std::is_same<Tds, sycl::half2>::value) {
 +diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
 +index 029c600c..34ec4427 100644
 +--- a/ggml/src/ggml-sycl/ggml-sycl.cpp
@@ -107,7 +142,7 @@ index 0000000..d3e239b
 +         GGML_LOG_INFO("  GGML_SYCL_ENABLE_GRAPH: graph disabled by compile flag\n");
 + #endif
 +diff --git a/ggml/src/ggml-sycl/quantize.hpp b/ggml/src/ggml-sycl/quantize.hpp
-+index b5c7a54b..436b4add 100644
++index b5c7a54b..a51d7f2d 100644
 +--- a/ggml/src/ggml-sycl/quantize.hpp
 ++++ b/ggml/src/ggml-sycl/quantize.hpp
 +@@ -23,10 +23,23 @@
@@ -123,8 +158,8 @@ index 0000000..d3e239b
 ++// rounding errors enter weighted by the unsigned nibbles (mean 7.5), ~3.5x the error energy against the exact product,
 ++// and test-backend-ops' DSV4_HC_POST q4_0 chain fails ~7 % of its random runs on a card that takes MMVQ.
 ++// GGML_SYCL_Q8_1_INPUT_SUM=1 stores the inputs' sum, as before. Flash attention's own quantizer (fattn-common.hpp,
-++// quantize_q8_1_to_shared) is not changed: its sum is read only by q4_0/q4_1/q5_0/q5_1 K caches (CUDA's: issue
-++// ggml-org/llama.cpp#33418, PR #33425, open).
+++// quantize_q8_1_to_shared; read only by q4_0/q4_1/q5_0/q5_1 K caches) takes the rounded sum too, unconditionally:
+++// CUDA's ggml-org/llama.cpp PR #33425 for issue #33418 (open), ported there.
 ++extern int g_ggml_sycl_q8_1_input_sum;
 ++
 + template <int ElementsPerWI>
@@ -213,6 +248,74 @@ index 0000000..d3e239b
 ++                             quantize_f<QK8_1 / WARP_SIZE>()(x, vy, kx, kx_padded, input_sum, it);
 +                          });
 + }
++diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
++index 3fcb6ab0..89d524d5 100644
++--- a/tests/test-backend-ops.cpp
+++++ b/tests/test-backend-ops.cpp
++@@ -10486,6 +10486,52 @@ struct test_flash_attn_ext : public test_case {
++     }
++ };
++ 
+++// FLASH_ATTN_EXT with quantized K whose block offset (q4_0, q4_1, q5_0, q5_1) meets a query whose quantized sum differs from its original sum
+++// the exact scores are all 0, so the result must be the mean of V
+++struct test_flash_attn_ext_q_sum : public test_flash_attn_ext {
+++    test_flash_attn_ext_q_sum(ggml_type type_KV)
+++        : test_flash_attn_ext(128, 128, 1, {1, 1}, 256, 1, false, false, 0.0f, 0.0f, GGML_PREC_F32, type_KV, type_KV, {0, 1, 2, 3}, false) {}
+++
+++    void initialize_tensors(ggml_context * ctx) override {
+++        for (ggml_tensor * t = ggml_get_first_tensor(ctx); t != NULL; t = ggml_get_next_tensor(ctx, t)) {
+++            const bool is_q = strcmp(t->name, "q") == 0;
+++            const bool is_k = strcmp(t->name, "k") == 0;
+++            const bool is_v = strcmp(t->name, "v") == 0;
+++            if (!is_q && !is_k && !is_v) {
+++                init_tensor_uniform(t);
+++                continue;
+++            }
+++            const int64_t ne0 = t->ne[0];
+++            const int64_t nr  = ggml_nrows(t);
+++            std::vector<float> data(ne0*nr);
+++            for (int64_t r = 0; r < nr; ++r) {
+++                for (int64_t i = 0; i < ne0; ++i) {
+++                    const int64_t j = i % 32;
+++                    float x;
+++                    if (is_q) {
+++                        // q8_1 scale 8/127, small quantized sum, every value rounded down by 0.49 steps
+++                        const float d = 8.0f/127.0f;
+++                        x = j == 0 ? 8.0f : j == 1 ? 0.0f : j == 2 ? -8.0f : j % 2 == 0 ? (j % 3 + 0.49f)*d : -(j % 3 + 0.51f)*d;
+++                    } else if (is_k) {
+++                        // one value per block where q is 0, block offset varies per row
+++                        x = j == 1 ? -0.75f*(r % 16) : 0.0f;
+++                    } else {
+++                        x = (r % 16 - 8)/8.0f;
+++                    }
+++                    data[r*ne0 + i] = x;
+++                }
+++            }
+++            if (t->type == GGML_TYPE_F32) {
+++                ggml_backend_tensor_set(t, data.data(), 0, data.size()*sizeof(float));
+++            } else {
+++                std::vector<uint8_t> dataq(ggml_row_size(t->type, ne0)*nr);
+++                ggml_quantize_chunk(t->type, data.data(), dataq.data(), 0, nr, ne0, nullptr);
+++                ggml_backend_tensor_set(t, dataq.data(), 0, dataq.size());
+++            }
+++        }
+++    }
+++};
+++
++ // large Q values, so the online softmax has to rescale the partial results
++ struct test_flash_attn_ext_large_logits : public test_flash_attn_ext {
++     static constexpr int q_range = 20;
++@@ -14986,6 +15032,10 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
++         }
++     }
++ 
+++    for (ggml_type type_KV : { GGML_TYPE_Q8_0, GGML_TYPE_Q4_0, GGML_TYPE_Q4_1, GGML_TYPE_Q5_0, GGML_TYPE_Q5_1, }) {
+++        test_cases.emplace_back(new test_flash_attn_ext_q_sum(type_KV));
+++    }
+++
++     // prefill-shaped cases with long KV (nb >= 32, kv >= 1024): covers the
++     // XMX/GEMM-accelerated SYCL FA path which only activates for these shapes.
++     for (int kv : { 1024, 2048, }) {
 -- 
 2.43.0
 

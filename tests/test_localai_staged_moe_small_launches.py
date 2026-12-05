@@ -3,11 +3,11 @@ operator, 2026-12-05: "C"; docs/notes/qwen4.md, "Would the same levers
 speed up the 35B?" and "The 35B's small launches").
 
 Held here: the outer patch is a mail under LocalAI's policy carrying the
-inner one only; the inner patch is the ADD chain, the short-row concat and
+inner one only; the inner patch is the ADD chain, CUDA's concat and
 the F32/BF16 mat-vec (BF16 added on 2026-12-05, the operator: "Write the
 Qwen4 graphs fix and the BF16 mat-vec"), each with its switch or its
 decline, and test-backend-ops cases at the models' shapes and the edges;
-the candidate is engine-qwen4-hc plus 0048 to 0050 (test_localai_staged_
+the candidate is engine-qwen4-hc plus 0048 to 0051 (test_localai_staged_
 sycl_graph_execs.py), and its name; the note says what was found and what
 is left."""
 import os
@@ -24,7 +24,7 @@ SERIES = STAGED / "engine-qwen4-launches.series"
 BASE = STAGED / "engine-qwen4-hc.series"
 BUILD = ROOT / "deploy" / "localai" / "llama-cpp" / "build.sh"
 NOTE = " ".join((ROOT / "docs" / "notes" / "qwen4.md").read_text(encoding="utf-8").split())
-NAME = "bc9b80c11219"
+NAME = "01650f1089cd"
 INNER = "backend/cpp/llama-cpp/patches/0036-sycl-moe-small-launches.patch"
 
 
@@ -60,10 +60,11 @@ def test_the_inner_patch_only_adds_to_the_sycl_backend_and_its_test():
         "ggml/src/ggml-sycl/ggml-sycl.cpp", "ggml/src/ggml-sycl/mmvf.cpp", "ggml/src/ggml-sycl/mmvf.hpp",
         "tests/test-backend-ops.cpp",
     ]
-    # nothing upstream is removed, and the local trick that ran SYCL on the OpenCL CPU device is not in it
+    # nothing upstream is removed but the concat, replaced by CUDA's; the local trick that ran SYCL on the OpenCL CPU
+    # device is not in it
     for name, section in INNER_FILES.items():
         removed = [l for l in section.splitlines() if l.startswith("-") and not l.startswith("--- ")]
-        assert removed == [], name
+        assert removed == [] or name == "ggml/src/ggml-sycl/concat.cpp", name
     assert "LOCAL-CPU-TEST-HACK" not in INNER_TEXT and "dpct/helper.hpp" not in INNER_TEXT
 
 
@@ -86,13 +87,27 @@ def test_the_add_chain_sums_in_the_chain_s_order_and_declines_what_it_cannot_do_
     assert "i += n_add - 1;" in sycl
 
 
-def test_the_short_row_concat_keeps_the_row_kernels_index_maps():
-    concat = _added(INNER_FILES["ggml/src/ggml-sycl/concat.cpp"])
-    assert "if (ne0 < SYCL_CONCAT_BLOCK_SIZE) {" in concat
-    assert "x[i0 + i1 * ne00 + i2 * ne00 * ne1]" in concat
-    assert "y[(i0 - ne00) + i1 * (ne0 - ne00) + i2 * (ne0 - ne00) * ne1]" in concat
-    assert "y[i0 + (i1 - ne01) * ne0 + i2 * ne0 * (ne1 - ne01)]" in concat
-    assert "y[i0 + i1 * ne0 + (i2 - ne02) * ne0 * ne1]" in concat
+def test_the_concat_is_cuda_s_flat_kernels_with_their_index_maps():
+    """The operator, 2026-12-05: "A" - CUDA's concat ported in place of our short-row kernel."""
+    section = INNER_FILES["ggml/src/ggml-sycl/concat.cpp"]
+    concat = _added(section)
+    assert "#33463" in concat and "#33389" in concat and "concat_non_cont_copy_elem" in concat
+    # contiguous to dim 3: one flat walk a slice, whatever the row length, every slice in the one launch
+    assert concat.count("if (dim != 3 && ggml_is_contiguous_to_3(src0) && ggml_is_contiguous_to_3(src1)) {") == 2
+    assert "for (int64_t i3 = item_ct1.get_group(0); i3 < ne3; i3 += item_ct1.get_group_range(0)) {" in concat
+    assert "dst_slice[i] = x_slice[row * ne00 + i0];" in concat
+    assert "dst_slice[i] = y_slice[row * (ne0 - ne00) + (i0 - ne00)];" in concat
+    assert "dst_slice[i] = y_slice[i2 * src1_plane + (i01 - src0_plane)];" in concat
+    assert "dst_slice[i] = y_slice[i - src0_size];" in concat
+    removed = [l[1:] for l in section.splitlines() if l.startswith("-") and not l.startswith("--- ")]
+    assert any("for (int i3 = 0; i3 < dst->ne[3]; i3++) {" in l for l in removed)
+    # the whole range within an int, as DPC++ assumes by default
+    assert "const int64_t max_groups = INT32_MAX / SYCL_CONCAT_BLOCK_SIZE;" in concat
+    # non-contiguous: short rows flat with fast division, longer ones keep the row kernel
+    assert "if (ne0 <= SYCL_CONCAT_BLOCK_SIZE / 2 && total > 0 && total <= INT32_MAX) {" in concat
+    assert "const sycl::uint2 dm0 = fast_div_modulo(idx, ne0_fd);" in concat
+    assert "dm0.y(), dm1.y(), dm2.y(), dm2.x()" in concat
+    assert not any("sycl::range<3> gridDim(ne3, ne2, ne1);" in l for l in removed)
 
 
 def test_the_f32_and_bf16_mat_vec_is_cuda_s_mmvf_tried_before_dmmv_with_a_switch_back():
@@ -124,6 +139,11 @@ def test_test_backend_ops_holds_the_model_s_shapes_and_the_edges():
     assert "for (int64_t k : { 4, 8, 9, 10 }) {" in tests and "new test_moe_reduce(2048, k, 1)" in tests
     assert "new test_concat(type, {3, 8192, 1, 1}, 1, 0, 16)" in tests
     assert "new test_concat(type, {3, 8192, 1, 1}, 7, 0, 16)" in tests
+    # the flat kernels' limits, and upstream's cases for them (#33463, #33389)
+    assert "for (int64_t ne0_b : { 63, 64, 65 }) {" in tests
+    assert "new test_concat(GGML_TYPE_F32, {4, 2, 1, 70000}, 2, 2, 0)" in tests
+    assert "new test_concat(GGML_TYPE_Q8_0, {512, 1, 2, 1024}, 5, 2, 0)" in tests
+    assert "new test_concat(GGML_TYPE_F32, {3, 8192, 4, 1}, 1, 0, 1)" in tests
     assert "{1, 2048}, {32, 2048}, {256, 2048}" in tests and "{5, 129}" in tests
     # the perf list at the 35B's decode shapes
     assert "new test_moe_reduce(2048, 8, 1)" in tests
@@ -134,11 +154,12 @@ def test_test_backend_ops_holds_the_model_s_shapes_and_the_edges():
     assert "// Qwen4's BF16 mat-vecs at decode" in tests
 
 
-def test_the_candidate_is_engine_qwen4_hc_plus_0048_to_0050_and_its_name_is_held():
+def test_the_candidate_is_engine_qwen4_hc_plus_0048_to_0051_and_its_name_is_held():
     lines = lambda p: [l.strip() for l in p.read_text(encoding="utf-8").splitlines() if l.strip() and not l.startswith("#")]
     assert lines(SERIES) == lines(BASE) + ["staged/" + OUTER.name,
                                            "staged/0049-llama-cpp-sycl-graph-execs-per-topology.patch",
-                                           "staged/0050-llama-cpp-sycl-q8-1-block-sum.patch"]
+                                           "staged/0050-llama-cpp-sycl-q8-1-block-sum.patch",
+                                           "staged/0051-llama-cpp-sycl-bin-bcast-types.patch"]
     done = subprocess.run(["sh", str(BUILD), "sycl_f16", "/nonexistent"], capture_output=True, text=True,
                           check=False, env=dict(os.environ, SERIES_FILE=str(SERIES), NAME_ONLY="1"), cwd=ROOT)
     assert done.returncode == 0, done.stderr
@@ -152,6 +173,8 @@ def test_the_candidate_is_engine_qwen4_hc_plus_0048_to_0050_and_its_name_is_held
     'the operator, 2026-12-05: "A"', "a park and unpark under graphs",
     # BF16 folded in before any card had built 8967ead52d0d
     "takes BF16 weights too", "was never built for a card",
+    # the concat: CUDA's, the operator's "A"
+    "The concat, CUDA's", "same, since the port",
 ])
 def test_the_note_says_what_the_patch_does_and_what_is_left(said):
     assert said in NOTE, said

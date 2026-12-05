@@ -7,10 +7,12 @@ failures, the same rate before 0047 and 0048; the two q4_0 mul-mats take
 MMVQ's q8_1. Upstream's quantizer stores the sum of the unrounded inputs,
 so q4_0's offset term and its dot product read different activations.
 Held here: the outer patch is a mail under LocalAI's policy carrying the
-inner one only; the inner patch touches the quantizer and its switch only;
-the sum is the rounded values' times d (ggml-quants.c's definition), both
-quantizers take it, upstream's stays behind GGML_SYCL_Q8_1_INPUT_SUM=1;
-the series and the note."""
+inner one only; the inner patch touches the quantizers, the switch and
+the test only; the sum is the rounded values' times d (ggml-quants.c's
+definition), both quantizers take it, upstream's stays behind
+GGML_SYCL_Q8_1_INPUT_SUM=1; flash attention's quantizer takes it too,
+unconditionally, as CUDA's open PR #33425 does, with its test; the series
+and the note."""
 import re
 from pathlib import Path
 
@@ -40,6 +42,8 @@ INNER_TEXT = "\n".join(line[1:] for line in FILES[INNER].splitlines()
                        if line.startswith("+") and not line.startswith("+++ b/backend/")) + "\n"
 INNER_FILES = _sections(INNER_TEXT)
 QUANT = INNER_FILES["ggml/src/ggml-sycl/quantize.hpp"]
+FATTN = _lines(INNER_FILES["ggml/src/ggml-sycl/fattn-common.hpp"], "+")
+TESTS = _lines(INNER_FILES["tests/test-backend-ops.cpp"], "+")
 SYCL = _lines(INNER_FILES["ggml/src/ggml-sycl/ggml-sycl.cpp"], "+")
 
 
@@ -52,12 +56,28 @@ def test_it_is_a_mail_under_localai_s_policy():
     assert "(patches/0038-sycl-q8-1-block-sum.patch), after 0037." in message
 
 
-def test_the_inner_patch_touches_the_quantizer_and_its_switch_only():
-    assert sorted(INNER_FILES) == ["ggml/src/ggml-sycl/ggml-sycl.cpp", "ggml/src/ggml-sycl/quantize.hpp"]
-    assert _lines(INNER_FILES["ggml/src/ggml-sycl/ggml-sycl.cpp"], "-") == ""
+def test_the_inner_patch_touches_the_quantizers_their_switch_and_the_test_only():
+    assert sorted(INNER_FILES) == ["ggml/src/ggml-sycl/fattn-common.hpp", "ggml/src/ggml-sycl/ggml-sycl.cpp",
+                                   "ggml/src/ggml-sycl/quantize.hpp", "tests/test-backend-ops.cpp"]
+    for name in ("ggml/src/ggml-sycl/ggml-sycl.cpp", "ggml/src/ggml-sycl/fattn-common.hpp",
+                 "tests/test-backend-ops.cpp"):
+        assert _lines(INNER_FILES[name], "-") == "", name
+    # the local trick that ran SYCL on the OpenCL CPU device (in dpct/helper.hpp, not a file of the patch) is not in it
     assert "LOCAL-CPU-TEST-HACK" not in INNER_TEXT
-    # flash attention's own quantizer is left as it is (its sum is read only by q4/q5 K caches)
-    assert "fattn" not in "".join(INNER_FILES)
+
+
+def test_flash_attention_s_quantizer_takes_the_rounded_sum_as_cuda_s_open_fix_with_its_test():
+    # ggml-org/llama.cpp PR #33425 (issue #33418), ported: unconditional, no switch reaches device code
+    assert "PR #33425" in FATTN and "#33418" in FATTN
+    assert "for (int l = 0; l < int(sizeof(int)); ++l) {\n        sum_q += q8[l];\n    }" in FATTN
+    assert "sum_q += dpct::permute_sub_group_by_xor(" in FATTN
+    assert "sum = d * sum_q;" in FATTN and "g_ggml_sycl_q8_1_input_sum" not in FATTN
+    # whole = the context and the additions: the sum is taken after the rounding, before it is stored
+    whole = "\n".join(l[1:] for l in INNER_FILES["ggml/src/ggml-sycl/fattn-common.hpp"].splitlines()
+                      if l[:1] in " +" and not l.startswith("+++ "))
+    assert whole.index("sum = d * sum_q;") < whole.index("yq32[")
+    assert "struct test_flash_attn_ext_q_sum : public test_flash_attn_ext {" in TESTS
+    assert "GGML_TYPE_Q8_0, GGML_TYPE_Q4_0, GGML_TYPE_Q4_1, GGML_TYPE_Q5_0, GGML_TYPE_Q5_1" in TESTS
 
 
 def test_the_sum_is_d_times_that_of_the_rounded_values():
@@ -90,14 +110,17 @@ def test_the_switch_its_default_and_its_report():
 
 def test_the_series_carries_it_after_0049():
     lines = [l.strip() for l in SERIES.read_text(encoding="utf-8").splitlines() if l.strip() and not l.startswith("#")]
-    assert lines[-3:] == ["staged/0048-llama-cpp-sycl-moe-small-launches.patch",
-                          "staged/0049-llama-cpp-sycl-graph-execs-per-topology.patch", "staged/" + OUTER.name]
+    at = lines.index("staged/" + OUTER.name)
+    assert lines[at - 2:at] == ["staged/0048-llama-cpp-sycl-moe-small-launches.patch",
+                                "staged/0049-llama-cpp-sycl-graph-execs-per-topology.patch"]
 
 
 @pytest.mark.parametrize("said", [
     "The q8_1 block sum", "GGML_SYCL_Q8_1_INPUT_SUM=1", "16 of 210", "the same rate before 0047 and 0048",
     "quantize_row_q8_1_ref", "PRIORITIZE_DMMV=1", "never deployed", "ggml-org/llama.cpp#31247",
     "#31247 ported to SYCL", "#33418", "#33155",
+    # flash attention's quantizer: CUDA's open fix, ported in this candidate
+    "flash attention's from open PR #33425", "GGML_SYCL_FA_ALL_QUANTS",
 ])
 def test_the_note_says_what_the_card_found_and_what_the_patch_does(said):
     assert said in NOTE, said

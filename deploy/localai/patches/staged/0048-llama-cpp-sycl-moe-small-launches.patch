@@ -11,9 +11,11 @@ Decoding Qwen3.6-35B-A3B on a B70, 908 of the 1,469 kernels a token take
 3 us or less. Three SYCL changes:
 - a chain of 3 to 8 equal-shape F32 ADDs, the MoE expert sum, in one launch
   (CUDA's n-way fused add, Vulkan's multi_add); the same bytes;
-- concat_T_sycl gives rows shorter than a work-group one work-item an
-  element instead of a 256-wide group a row (DeltaNet's conv input: 8,192
-  groups for 32,768 elements); the same bytes;
+- concat as CUDA's (ggml-org/llama.cpp #33463, #33389): a flat walk for
+  contiguous sources whatever the row length, the outer slices in one
+  launch, and for non-contiguous rows of at most 128, instead of a
+  256-wide group a row (DeltaNet's conv input: 8,192 groups for 32,768
+  elements); the same bytes;
 - one-column F32 mat-vecs (a router, DeltaNet's alpha and beta, a shared
   expert's gate) and BF16 ones (Qwen4's indexer and output hc) in upstream
   CUDA's mmvf kernel instead of oneMKL's sgemm and DMMV's F16 conversion
@@ -25,22 +27,22 @@ edges where it declines.
 
 Checked: the inner patch applies with patch -p1 on llama.cpp 8e23278c
 after 0035, builds with icpx 2025.3 (spir64, JIT), and its new cases pass
-on SYCL's OpenCL CPU device (CONCAT, MUL_MAT F32 and BF16, ADD, MOE_REDUCE and the
+on SYCL's OpenCL CPU device (CONCAT 285/285, MUL_MAT F32 and BF16, ADD, MOE_REDUCE and the
 chain meeting ADD+RMS_NORM+MUL; with fusion and the new mat-vec on and
 off). Not run on a card.
 
 Assisted-by: Claude Code
 ---
- .../0036-sycl-moe-small-launches.patch        | 742 ++++++++++++++++++
- 1 file changed, 742 insertions(+)
+ .../0036-sycl-moe-small-launches.patch        | 1128 +++++++++++++++++
+ 1 file changed, 1128 insertions(+)
  create mode 100644 backend/cpp/llama-cpp/patches/0036-sycl-moe-small-launches.patch
 
 diff --git a/backend/cpp/llama-cpp/patches/0036-sycl-moe-small-launches.patch b/backend/cpp/llama-cpp/patches/0036-sycl-moe-small-launches.patch
 new file mode 100644
-index 0000000..72df103
+index 0000000..d683b0f
 --- /dev/null
 +++ b/backend/cpp/llama-cpp/patches/0036-sycl-moe-small-launches.patch
-@@ -0,0 +1,742 @@
+@@ -0,0 +1,1128 @@
 +ggml-sycl: a hybrid MoE's small decode launches - a chain of ADDs in one, a short-row concat, an F32/BF16 mat-vec
 +
 +Decoding Qwen3.6-35B-A3B on a B70, 908 of the 1,469 kernels a token
@@ -58,11 +60,17 @@ index 0000000..72df103
 +  ADD+RMS_NORM+MUL where that fusion takes it; a pair stays with
 +  ADD+ADD; an operand that shares dst's memory other than element for
 +  element declines it.
-+- The concat. concat_T_sycl gives every row a work-group of 256: DeltaNet's
-+  conv input at one token has rows of 4, so 8,192 work-groups for 32,768
-+  elements, 7.7 us a launch. Rows shorter than a work-group now take one
-+  work-item an element over the whole output, with the dim0/1/2 kernels'
-+  own index maps: the same bytes.
++- The concat. concat_T_sycl gives every row a work-group of 256 and is
++  launched once per i3: DeltaNet's conv input at one token has rows of 4,
++  so 8,192 work-groups for 32,768 elements, 7.7 us a launch. CUDA's concat
++  is ported in its place: contiguous sources (dims 0-2) take one flat walk
++  over each outer slice whatever the row length, every outer slice in the
++  same launch (#33463); non-contiguous ones with rows of at most 128 take
++  a flat walk over the whole output (#33389); longer non-contiguous rows
++  keep the row kernel. Every output element is copied from the same
++  source element: the same bytes. Unlike CUDA's grid, the range is held
++  within an int, as DPC++ assumes by default (fewer slices at once when a
++  slice is large).
 +- The F32 and BF16 mat-vecs. A MoE router, DeltaNet's alpha and beta and
 +  a shared expert's gate are F32 weights against one column. DMMV is no
 +  home for them (in a GGML_SYCL_F16 build it converts the column to F16
@@ -83,14 +91,17 @@ index 0000000..72df103
 +test-backend-ops: ADD chains of 3, 7, 8, 9 and 10 at equal shapes;
 +ADD_CHAIN_RMS_NORM_MUL (a chain meeting ADD+RMS_NORM+MUL); MOE_REDUCE at
 +one token for 3, 7, 8 and 9 ADDs; DeltaNet's conv input concat at one token
-+(contiguous) and seven (a view) and rows of 255 to 257; F32 and BF16
++(contiguous) and seven (a view), contiguous rows of 255 to 257 and
++non-contiguous ones of 127 to 129, and upstream's concat cases (a
++contiguous ne[3] of 70,000; its perf shapes); F32 and BF16
 +mat-vecs at the models' shapes, odd rows, a k DMMV could not take, an odd
 +k, a row stride past k, one not a pair, a misaligned view and a batch (the
 +odd k, the stride not a pair, the misaligned view and the batch declined);
 +perf cases at the 35B's and Qwen4's decode shapes.
 +
 +Checked: test-backend-ops on the SYCL backend (spir64), on the OpenCL
-+CPU device: CONCAT 278/278; MUL_MAT F32 one-column 164/164, with and
++CPU device: CONCAT 285/285 (with CUDA's concat; its new perf shapes run
++too); MUL_MAT F32 one-column 164/164, with and
 +without GGML_SYCL_DISABLE_MMVF=1 (the 256 x 2048, 32 x 2048 and strided
 +cases take the new kernel; the odd k, the misaligned view and the batch
 +do not); MUL_MAT BF16 one-column: the 10 cases the new kernel takes pass
@@ -217,57 +228,402 @@ index 0000000..72df103
 + extern int g_ggml_sycl_memtrace;
 + extern int g_ggml_sycl_memtrace_step;
 +diff --git a/ggml/src/ggml-sycl/concat.cpp b/ggml/src/ggml-sycl/concat.cpp
-+index 77a17412..1268c5ab 100644
++index 77a17412..af03ff54 100644
 +--- a/ggml/src/ggml-sycl/concat.cpp
 ++++ b/ggml/src/ggml-sycl/concat.cpp
-+@@ -90,10 +90,47 @@ static void concat_T_dim2(const T *x, const T *y, T *dst,
-+   }
++@@ -14,106 +14,198 @@
++ 
++ #include "concat.hpp"
++ 
++-static inline size_t elem_size(ggml_type t) {
++-    return ggml_type_size(t) / ggml_blck_size(t);
+++// Contiguous sources (dims 0-2; ggml_is_contiguous_to_3): one flat walk over each outer slice's elements, whatever
+++// the row length, and every outer slice (i3) in the same launch. CUDA's concat_cont (ggml-cuda/concat.cu), ported:
+++// ggml-org/llama.cpp #33463. The kernel it replaces gave every row a work-group of SYCL_CONCAT_BLOCK_SIZE (a row of
+++// ne0 = 4, DeltaNet's conv state, left 252 of 256 lanes idle) and was launched once per i3.
+++template <typename T, int dim>
+++static void concat_cont(const T * x, const T * y, T * dst, const int64_t ne00, const int64_t ne01, const int64_t ne02,
+++                        const int64_t ne0, const int64_t ne1, const int64_t ne2, const int64_t ne3,
+++                        const size_t stride_x, const size_t stride_y, const size_t stride_dst,
+++                        const sycl::nd_item<2> & item_ct1) {
+++    static_assert(dim >= 0 && dim <= 2, "dim must be in [0, 2]");
+++
+++    const int64_t n = ne0 * ne1 * ne2;
+++
+++    for (int64_t i3 = item_ct1.get_group(0); i3 < ne3; i3 += item_ct1.get_group_range(0)) {
+++        const T * x_slice   = x + i3 * stride_x;
+++        const T * y_slice   = y + i3 * stride_y;
+++        T *       dst_slice = dst + i3 * stride_dst;
+++
+++        for (int64_t i = (int64_t) item_ct1.get_group(1) * item_ct1.get_local_range(1) + item_ct1.get_local_id(1);
+++             i < n; i += (int64_t) item_ct1.get_local_range(1) * item_ct1.get_group_range(1)) {
+++            if constexpr (dim == 0) {
+++                const int64_t row = i / ne0;
+++                const int64_t i0  = i - row * ne0;
+++
+++                if (i0 < ne00) {
+++                    dst_slice[i] = x_slice[row * ne00 + i0];
+++                } else {
+++                    dst_slice[i] = y_slice[row * (ne0 - ne00) + (i0 - ne00)];
+++                }
+++            } else if constexpr (dim == 1) {
+++                const int64_t dst_plane  = ne0 * ne1;
+++                const int64_t src0_plane = ne0 * ne01;
+++                const int64_t src1_plane = dst_plane - src0_plane;
+++                const int64_t i2         = i / dst_plane;
+++                const int64_t i01        = i - i2 * dst_plane;
+++
+++                if (i01 < src0_plane) {
+++                    dst_slice[i] = x_slice[i2 * src0_plane + i01];
+++                } else {
+++                    dst_slice[i] = y_slice[i2 * src1_plane + (i01 - src0_plane)];
+++                }
+++            } else {
+++                const int64_t src0_size = ne0 * ne1 * ne02;
+++
+++                if (i < src0_size) {
+++                    dst_slice[i] = x_slice[i];
+++                } else {
+++                    dst_slice[i] = y_slice[i - src0_size];
+++                }
+++            }
+++        }
+++    }
 + }
 + 
-++// One work-item per element of the whole output, for rows shorter than a work-group: the launch below gives every
-++// row a work-group of SYCL_CONCAT_BLOCK_SIZE, so a row of ne0 < SYCL_CONCAT_BLOCK_SIZE leaves the rest of its lanes
-++// idle (DeltaNet's conv state, ne0 = 4: 8,192 work-groups of 256 for 32,768 elements, 7.7 us a launch on the B70).
-++// The same element-to-source map as concat_T_dim0/1/2, so the same bytes.
-++template <typename T>
-++static void concat_T_flat(const T * x, const T * y, T * dst, const int ne00, const int ne01, const int ne02,
-++                          const int ne0, const int ne1, const int dim, const int64_t n,
-++                          const sycl::nd_item<1> & item_ct1) {
-++    const int64_t idx = item_ct1.get_global_id(0);
-++    if (idx >= n) {
+++// ne00 and ne0 in units of T: elements, or blocks of a quantized type
++ template <typename T>
++-static void concat_T_dim0(const T *x, const T *y, T *dst,
++-                            const int ne0, const int ne00,
++-                            const sycl::nd_item<3> &item_ct1) {
++-  int nidx = item_ct1.get_local_id(2) +
++-             item_ct1.get_group(2) * item_ct1.get_local_range(2);
++-  if (nidx >= ne0) {
++-    return;
++-  }
++-  // operation
++-  int offset_dst = nidx + item_ct1.get_group(1) * ne0 +
++-                   item_ct1.get_group(0) * ne0 * item_ct1.get_group_range(1);
++-  if (nidx < ne00) { // src0
++-    int offset_src = nidx + item_ct1.get_group(1) * ne00 +
++-                     item_ct1.get_group(0) * ne00 * item_ct1.get_group_range(1);
++-    dst[offset_dst] = x[offset_src];
++-  } else {
++-    int offset_src =
++-        nidx - ne00 + item_ct1.get_group(1) * (ne0 - ne00) +
++-        item_ct1.get_group(0) * (ne0 - ne00) * item_ct1.get_group_range(1);
++-    dst[offset_dst] = y[offset_src];
++-  }
+++static void concat_cont_sycl(const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst, const int64_t ne00,
+++                             const int64_t ne0, const int dim, queue_ptr stream) {
+++    const T * x     = (const T *) src0->data;
+++    const T * y     = (const T *) src1->data;
+++    T *       dst_d = (T *) dst->data;
+++
+++    const int64_t ne01 = src0->ne[1];
+++    const int64_t ne02 = src0->ne[2];
+++    const int64_t ne1  = dst->ne[1];
+++    const int64_t ne2  = dst->ne[2];
+++    const int64_t ne3  = dst->ne[3];
+++
+++    const size_t  stride_x   = src0->nb[3] / sizeof(T);
+++    const size_t  stride_y   = src1->nb[3] / sizeof(T);
+++    const size_t  stride_dst = dst->nb[3] / sizeof(T);
+++    const int64_t n          = ne0 * ne1 * ne2;
+++    if (n == 0 || ne3 == 0) {
 ++        return;
 ++    }
-++    const int64_t i0 = idx % ne0;
-++    const int64_t r  = idx / ne0;
-++    const int64_t i1 = r % ne1;
-++    const int64_t i2 = r / ne1;
-++    if (dim == 0) {
-++        dst[idx] = i0 < ne00 ? x[i0 + i1 * ne00 + i2 * ne00 * ne1] :
-++                               y[(i0 - ne00) + i1 * (ne0 - ne00) + i2 * (ne0 - ne00) * ne1];
-++    } else if (dim == 1) {
-++        dst[idx] = i1 < ne01 ? x[i0 + i1 * ne0 + i2 * ne0 * ne01] :
-++                               y[i0 + (i1 - ne01) * ne0 + i2 * ne0 * (ne1 - ne01)];
-++    } else {
-++        dst[idx] = i2 < ne02 ? x[i0 + i1 * ne0 + i2 * ne0 * ne1] : y[i0 + i1 * ne0 + (i2 - ne02) * ne0 * ne1];
-++    }
-++}
+++    // CUDA's grid: enough work-groups for a slice, and the slices across the second dimension up to 65535, each
+++    // work-group striding over the rest. Here the whole range must also fit in an int: DPC++ assumes it
+++    // (-fsycl-id-queries-fit-in-int, its default; the runtime refuses a larger range), so the slices taken at once
+++    // are fewer when a slice is large, and the work-groups stride over the rest of a slice past INT32_MAX elements.
+++    const int64_t max_groups = INT32_MAX / SYCL_CONCAT_BLOCK_SIZE;
+++    const int64_t blocks_x   = std::min<int64_t>((n + SYCL_CONCAT_BLOCK_SIZE - 1) / SYCL_CONCAT_BLOCK_SIZE, max_groups);
+++    const int64_t blocks_y   = std::min<int64_t>(std::min<int64_t>(ne3, 65535), std::max<int64_t>(1, max_groups / blocks_x));
 ++
-+ template <typename T>
-+ static void concat_T_sycl(const T *x, const T *y, T *dst,
-+                             int ne00, int ne01, int ne02, int ne0, int ne1,
-+                             int ne2, int dim, queue_ptr stream) {
-++  if (ne0 < SYCL_CONCAT_BLOCK_SIZE) {
-++      const int64_t n        = (int64_t) ne0 * ne1 * ne2;
-++      const int64_t n_blocks = (n + SYCL_CONCAT_BLOCK_SIZE - 1) / SYCL_CONCAT_BLOCK_SIZE;
-++      stream->parallel_for(sycl::nd_range<1>(sycl::range<1>(n_blocks * SYCL_CONCAT_BLOCK_SIZE),
-++                                             sycl::range<1>(SYCL_CONCAT_BLOCK_SIZE)),
-++                           [=](sycl::nd_item<1> item_ct1) {
-++                               concat_T_flat<T>(x, y, dst, ne00, ne01, ne02, ne0, ne1, dim, n, item_ct1);
-++                           });
+++    const sycl::range<2> block(1, SYCL_CONCAT_BLOCK_SIZE);
+++    const sycl::range<2> grid(blocks_y, blocks_x);
+++
+++    switch (dim) {
+++        case 0:
+++            stream->parallel_for(sycl::nd_range<2>(grid * block, block), [=](sycl::nd_item<2> item_ct1) {
+++                concat_cont<T, 0>(x, y, dst_d, ne00, ne01, ne02, ne0, ne1, ne2, ne3, stride_x, stride_y, stride_dst,
+++                                  item_ct1);
+++            });
+++            break;
+++        case 1:
+++            stream->parallel_for(sycl::nd_range<2>(grid * block, block), [=](sycl::nd_item<2> item_ct1) {
+++                concat_cont<T, 1>(x, y, dst_d, ne00, ne01, ne02, ne0, ne1, ne2, ne3, stride_x, stride_y, stride_dst,
+++                                  item_ct1);
+++            });
+++            break;
+++        default:
+++            stream->parallel_for(sycl::nd_range<2>(grid * block, block), [=](sycl::nd_item<2> item_ct1) {
+++                concat_cont<T, 2>(x, y, dst_d, ne00, ne01, ne02, ne0, ne1, ne2, ne3, stride_x, stride_y, stride_dst,
+++                                  item_ct1);
+++            });
+++            break;
+++    }
++ }
++ 
++-template <typename T>
++-static void concat_T_dim1(const T *x, const T *y, T *dst,
++-                            const int ne0, const int ne01,
++-                            const sycl::nd_item<3> &item_ct1) {
++-  int nidx = item_ct1.get_local_id(2) +
++-             item_ct1.get_group(2) * item_ct1.get_local_range(2);
++-  if (nidx >= ne0) {
++-    return;
++-  }
++-  // operation
++-  int offset_dst = nidx + item_ct1.get_group(1) * ne0 +
++-                   item_ct1.get_group(0) * ne0 * item_ct1.get_group_range(1);
++-  if (item_ct1.get_group(1) < (size_t) ne01) { // src0
++-    int offset_src =
++-        nidx + item_ct1.get_group(1) * ne0 + item_ct1.get_group(0) * ne0 * ne01;
++-    dst[offset_dst] = x[offset_src];
++-  } else {
++-    int offset_src =
++-        nidx + (item_ct1.get_group(1) - ne01) * ne0 +
++-        item_ct1.get_group(0) * ne0 * (item_ct1.get_group_range(1) - ne01);
++-    dst[offset_dst] = y[offset_src];
++-  }
+++// One element of a non-contiguous concat: from src0 or src1 by the concat dimension alone (CUDA's
+++// concat_non_cont_copy_elem)
+++template <typename T, int dim>
+++static __dpct_inline__ void concat_non_cont_copy_elem(const char * src0, const char * src1, char * dst,
+++                                                      const int64_t ne00, const int64_t ne01, const int64_t ne02,
+++                                                      const int64_t ne03, const uint64_t nb00, const uint64_t nb01,
+++                                                      const uint64_t nb02, const uint64_t nb03, const uint64_t nb10,
+++                                                      const uint64_t nb11, const uint64_t nb12, const uint64_t nb13,
+++                                                      const uint64_t nb0, const uint64_t nb1, const uint64_t nb2,
+++                                                      const uint64_t nb3, const int64_t i0, const int64_t i1,
+++                                                      const int64_t i2, const int64_t i3) {
+++    static_assert(dim >= 0 && dim <= 3, "dim must be in [0, 3]");
+++
+++    bool is_src0 = false;
+++    if constexpr (dim == 0) {
+++        is_src0 = i0 < ne00;
+++    } else if constexpr (dim == 1) {
+++        is_src0 = i1 < ne01;
+++    } else if constexpr (dim == 2) {
+++        is_src0 = i2 < ne02;
+++    } else {
+++        is_src0 = i3 < ne03;
+++    }
+++
+++    const T * x;
+++    if (is_src0) {
+++        x = (const T *) (src0 + i3 * nb03 + i2 * nb02 + i1 * nb01 + i0 * nb00);
+++    } else {
+++        if constexpr (dim == 0) {
+++            x = (const T *) (src1 + i3 * nb13 + i2 * nb12 + i1 * nb11 + (i0 - ne00) * nb10);
+++        } else if constexpr (dim == 1) {
+++            x = (const T *) (src1 + i3 * nb13 + i2 * nb12 + (i1 - ne01) * nb11 + i0 * nb10);
+++        } else if constexpr (dim == 2) {
+++            x = (const T *) (src1 + i3 * nb13 + (i2 - ne02) * nb12 + i1 * nb11 + i0 * nb10);
+++        } else {
+++            x = (const T *) (src1 + (i3 - ne03) * nb13 + i2 * nb12 + i1 * nb11 + i0 * nb10);
+++        }
+++    }
+++
+++    T * y = (T *) (dst + i3 * nb3 + i2 * nb2 + i1 * nb1 + i0 * nb0);
+++    *y    = *x;
++ }
++ 
++-template <typename T>
++-static void concat_T_dim2(const T *x, const T *y, T *dst,
++-                            const int ne0, const int ne02,
++-                            const sycl::nd_item<3> &item_ct1) {
++-  int nidx = item_ct1.get_local_id(2) +
++-             item_ct1.get_group(2) * item_ct1.get_local_range(2);
++-  if (nidx >= ne0) {
++-    return;
++-  }
++-  // operation
++-  int offset_dst = nidx + item_ct1.get_group(1) * ne0 +
++-                   item_ct1.get_group(0) * ne0 * item_ct1.get_group_range(1);
++-  if (item_ct1.get_group(0) < (size_t) ne02) { // src0
++-    int offset_src = nidx + item_ct1.get_group(1) * ne0 +
++-                     item_ct1.get_group(0) * ne0 * item_ct1.get_group_range(1);
++-    dst[offset_dst] = x[offset_src];
++-  } else {
++-    int offset_src =
++-        nidx + item_ct1.get_group(1) * ne0 +
++-        (item_ct1.get_group(0) - ne02) * ne0 * item_ct1.get_group_range(1);
++-    dst[offset_dst] = y[offset_src];
++-  }
+++// Non-contiguous sources with short output rows (ne0 <= SYCL_CONCAT_BLOCK_SIZE / 2): one flat walk over the whole
+++// output, so that no work-group is mostly idle. CUDA's concat_non_cont_flat, ported: ggml-org/llama.cpp #33389.
+++template <typename T, int dim>
+++static void concat_non_cont_flat(const char * src0, const char * src1, char * dst, const int64_t ne00,
+++                                 const int64_t ne01, const int64_t ne02, const int64_t ne03, const uint64_t nb00,
+++                                 const uint64_t nb01, const uint64_t nb02, const uint64_t nb03, const uint64_t nb10,
+++                                 const uint64_t nb11, const uint64_t nb12, const uint64_t nb13, const uint32_t total,
+++                                 const sycl::uint3 ne0_fd, const sycl::uint3 ne1_fd, const sycl::uint3 ne2_fd,
+++                                 const uint64_t nb0, const uint64_t nb1, const uint64_t nb2, const uint64_t nb3,
+++                                 const sycl::nd_item<1> & item_ct1) {
+++    for (uint32_t idx = (uint32_t) item_ct1.get_group(0) * item_ct1.get_local_range(0) + item_ct1.get_local_id(0);
+++         idx < total; idx += (uint32_t) item_ct1.get_local_range(0) * item_ct1.get_group_range(0)) {
+++        const sycl::uint2 dm0 = fast_div_modulo(idx, ne0_fd);
+++        const sycl::uint2 dm1 = fast_div_modulo(dm0.x(), ne1_fd);
+++        const sycl::uint2 dm2 = fast_div_modulo(dm1.x(), ne2_fd);
+++
+++        concat_non_cont_copy_elem<T, dim>(src0, src1, dst, ne00, ne01, ne02, ne03, nb00, nb01, nb02, nb03, nb10, nb11,
+++                                          nb12, nb13, nb0, nb1, nb2, nb3, dm0.y(), dm1.y(), dm2.y(), dm2.x());
+++    }
++ }
++ 
++-template <typename T>
++-static void concat_T_sycl(const T *x, const T *y, T *dst,
++-                            int ne00, int ne01, int ne02, int ne0, int ne1,
++-                            int ne2, int dim, queue_ptr stream) {
++-  int num_blocks = (ne0 + SYCL_CONCAT_BLOCK_SIZE - 1) / SYCL_CONCAT_BLOCK_SIZE;
++-  sycl::range<3> gridDim(ne2, ne1, num_blocks);
++-  switch (dim) {
++-  case 0:
++-      stream->parallel_for(sycl::nd_range<3>(gridDim * sycl::range<3>(1, 1, SYCL_CONCAT_BLOCK_SIZE),
++-                                          sycl::range<3>(1, 1, SYCL_CONCAT_BLOCK_SIZE)),
++-                        [=](sycl::nd_item<3> item_ct1) { concat_T_dim0<T>(x, y, dst, ne0, ne00, item_ct1); });
++-      break;
++-  case 1:
++-      stream->parallel_for(sycl::nd_range<3>(gridDim * sycl::range<3>(1, 1, SYCL_CONCAT_BLOCK_SIZE),
++-                                          sycl::range<3>(1, 1, SYCL_CONCAT_BLOCK_SIZE)),
++-                        [=](sycl::nd_item<3> item_ct1) { concat_T_dim1<T>(x, y, dst, ne0, ne01, item_ct1); });
++-      break;
++-  // dim >=2 will be dispatched to the default path
++-  default:
++-      stream->parallel_for(sycl::nd_range<3>(gridDim * sycl::range<3>(1, 1, SYCL_CONCAT_BLOCK_SIZE),
++-                                          sycl::range<3>(1, 1, SYCL_CONCAT_BLOCK_SIZE)),
++-                        [=](sycl::nd_item<3> item_ct1) { concat_T_dim2<T>(x, y, dst, ne0, ne02, item_ct1); });
++-      break;
++-  }
+++template <typename T, int dim>
+++static void concat_non_cont_flat_sycl(queue_ptr stream, const char * src0, const char * src1, char * dst,
+++                                      const int64_t ne00, const int64_t ne01, const int64_t ne02, const int64_t ne03,
+++                                      const uint64_t nb00, const uint64_t nb01, const uint64_t nb02,
+++                                      const uint64_t nb03, const uint64_t nb10, const uint64_t nb11,
+++                                      const uint64_t nb12, const uint64_t nb13, const int64_t ne0, const int64_t ne1,
+++                                      const int64_t ne2, const int64_t total, const uint64_t nb0, const uint64_t nb1,
+++                                      const uint64_t nb2, const uint64_t nb3) {
+++    const sycl::uint3 ne0_fd      = init_fastdiv_values((uint64_t) ne0);
+++    const sycl::uint3 ne1_fd      = init_fastdiv_values((uint64_t) ne1);
+++    const sycl::uint3 ne2_fd      = init_fastdiv_values((uint64_t) ne2);
+++    const int64_t     flat_blocks = std::min<int64_t>((total + SYCL_CONCAT_BLOCK_SIZE - 1) / SYCL_CONCAT_BLOCK_SIZE, 65535);
+++    const uint32_t    total_u     = (uint32_t) total;
+++
+++    stream->parallel_for(
+++        sycl::nd_range<1>(sycl::range<1>(flat_blocks * SYCL_CONCAT_BLOCK_SIZE), sycl::range<1>(SYCL_CONCAT_BLOCK_SIZE)),
+++        [=](sycl::nd_item<1> item_ct1) {
+++            concat_non_cont_flat<T, dim>(src0, src1, dst, ne00, ne01, ne02, ne03, nb00, nb01, nb02, nb03, nb10, nb11,
+++                                         nb12, nb13, total_u, ne0_fd, ne1_fd, ne2_fd, nb0, nb1, nb2, nb3, item_ct1);
+++        });
++ }
++ 
++ // non-contiguous kernel (slow)
++@@ -126,6 +218,32 @@ static void concat_T_sycl_non_cont(
++     uint64_t nb11, uint64_t nb12, uint64_t nb13, int64_t ne0, int64_t ne1,
++     int64_t ne2, int64_t ne3, uint64_t nb0, uint64_t nb1, uint64_t nb2,
++     uint64_t nb3, int32_t dim) {
+++  // short rows: the flat walk, as CUDA's concat_cuda chooses it (its index fits in 32 bits)
+++  const int64_t total = ne0 * ne1 * ne2 * ne3;
+++  if (ne0 <= SYCL_CONCAT_BLOCK_SIZE / 2 && total > 0 && total <= INT32_MAX) {
+++      switch (dim) {
+++          case 0:
+++              concat_non_cont_flat_sycl<T, 0>(stream, src0, src1, dst, ne00, ne01, ne02, ne03, nb00, nb01, nb02, nb03,
+++                                              nb10, nb11, nb12, nb13, ne0, ne1, ne2, total, nb0, nb1, nb2, nb3);
+++              break;
+++          case 1:
+++              concat_non_cont_flat_sycl<T, 1>(stream, src0, src1, dst, ne00, ne01, ne02, ne03, nb00, nb01, nb02, nb03,
+++                                              nb10, nb11, nb12, nb13, ne0, ne1, ne2, total, nb0, nb1, nb2, nb3);
+++              break;
+++          case 2:
+++              concat_non_cont_flat_sycl<T, 2>(stream, src0, src1, dst, ne00, ne01, ne02, ne03, nb00, nb01, nb02, nb03,
+++                                              nb10, nb11, nb12, nb13, ne0, ne1, ne2, total, nb0, nb1, nb2, nb3);
+++              break;
+++          case 3:
+++              concat_non_cont_flat_sycl<T, 3>(stream, src0, src1, dst, ne00, ne01, ne02, ne03, nb00, nb01, nb02, nb03,
+++                                              nb10, nb11, nb12, nb13, ne0, ne1, ne2, total, nb0, nb1, nb2, nb3);
+++              break;
+++          default:
+++              GGML_ABORT("Invalid dim: %d", dim);
+++      }
 ++      return;
 ++  }
-+   int num_blocks = (ne0 + SYCL_CONCAT_BLOCK_SIZE - 1) / SYCL_CONCAT_BLOCK_SIZE;
-+   sycl::range<3> gridDim(ne2, ne1, num_blocks);
-+   switch (dim) {
+++
++   sycl::range<3> gridDim(ne3, ne2, ne1);
++ 
++   // Avoid oversubscribing device when there is not enough elements along the innermost dim to
++@@ -169,24 +287,15 @@ void concat_impl_sycl(ggml_backend_sycl_context & ctx, ggml_tensor *dst) {
++ 
++     const int32_t dim = ((int32_t *) dst->op_params)[0];
++ 
++-    if (ggml_is_contiguous(src0) && ggml_is_contiguous(src1)) {
++-        const T * src0_d = (const T *) src0->data;
++-        const T * src1_d = (const T *) src1->data;
++-        T * dst_d = (T *) dst->data;
++-        size_t type_size = elem_size(dst->type);
++-        if (dim != 3) {
++-            for (int i3 = 0; i3 < dst->ne[3]; i3++) {
++-                concat_T_sycl<T>(src0_d + i3 * (src0->nb[3] / type_size), src1_d + i3 * (src1->nb[3] / type_size),
++-                                dst_d + i3 * (dst->nb[3] / type_size), src0->ne[0], src0->ne[1], src0->ne[2], dst->ne[0],
++-                                dst->ne[1], dst->ne[2], dim, stream);
++-            }
++-        } else {
++-            const size_t size0 = ggml_nbytes(src0);
++-            const size_t size1 = ggml_nbytes(src1);
+++    // the choice of CUDA's concat_cuda
+++    if (dim != 3 && ggml_is_contiguous_to_3(src0) && ggml_is_contiguous_to_3(src1)) {
+++        concat_cont_sycl<T>(src0, src1, dst, src0->ne[0], dst->ne[0], dim, stream);
+++    } else if (dim == 3 && ggml_is_contiguous(src0) && ggml_is_contiguous(src1)) {
+++        const size_t size0 = ggml_nbytes(src0);
+++        const size_t size1 = ggml_nbytes(src1);
++ 
++-            SYCL_CHECK(CHECK_TRY_ERROR(stream->memcpy(dst_d, src0_d, size0)));
++-            SYCL_CHECK(CHECK_TRY_ERROR(stream->memcpy(dst_d + size0 / type_size, src1_d, size1)));
++-        }
+++        SYCL_CHECK(CHECK_TRY_ERROR(stream->memcpy(dst->data, src0->data, size0)));
+++        SYCL_CHECK(CHECK_TRY_ERROR(stream->memcpy((char *) dst->data + size0, src1->data, size1)));
++     } else {
++         concat_T_sycl_non_cont<T>(stream, (const char *) src0->data, (const char *) src1->data, (char *) dst->data,
++                                  src0->ne[0], src0->ne[1], src0->ne[2], src0->ne[3], src0->nb[0], src0->nb[1],
++@@ -215,28 +324,15 @@ static void concat_impl_q_sycl(ggml_backend_sycl_context & ctx, ggml_tensor * ds
++     const int ne00_blk = src0->ne[0] / qk;
++     const int ne0_blk  = dst->ne[0] / qk;
++ 
++-    if (ggml_is_contiguous(src0) && ggml_is_contiguous(src1)) {
++-        const block_t * src0_d = (const block_t *) src0->data;
++-        const block_t * src1_d = (const block_t *) src1->data;
++-        block_t * dst_d        = (block_t *) dst->data;
++-        const size_t type_size = sizeof(block_t);
++-
++-        if (dim != 3) {
++-            for (int i3 = 0; i3 < dst->ne[3]; i3++) {
++-                concat_T_sycl<block_t>(
++-                    src0_d + i3 * (src0->nb[3] / type_size),
++-                    src1_d + i3 * (src1->nb[3] / type_size),
++-                    dst_d + i3 * (dst->nb[3] / type_size),
++-                    ne00_blk, src0->ne[1], src0->ne[2], ne0_blk,
++-                    dst->ne[1], dst->ne[2], dim, stream);
++-            }
++-        } else {
++-            const size_t size0 = ggml_nbytes(src0);
++-            const size_t size1 = ggml_nbytes(src1);
+++    // the choice of CUDA's concat_cuda, in blocks
+++    if (dim != 3 && ggml_is_contiguous_to_3(src0) && ggml_is_contiguous_to_3(src1)) {
+++        concat_cont_sycl<block_t>(src0, src1, dst, ne00_blk, ne0_blk, dim, stream);
+++    } else if (dim == 3 && ggml_is_contiguous(src0) && ggml_is_contiguous(src1)) {
+++        const size_t size0 = ggml_nbytes(src0);
+++        const size_t size1 = ggml_nbytes(src1);
++ 
++-            SYCL_CHECK(CHECK_TRY_ERROR(stream->memcpy(dst_d, src0_d, size0)));
++-            SYCL_CHECK(CHECK_TRY_ERROR(stream->memcpy((char *) dst_d + size0, src1_d, size1)));
++-        }
+++        SYCL_CHECK(CHECK_TRY_ERROR(stream->memcpy(dst->data, src0->data, size0)));
+++        SYCL_CHECK(CHECK_TRY_ERROR(stream->memcpy((char *) dst->data + size0, src1->data, size1)));
++     } else {
++         concat_T_sycl_non_cont<block_t>(
++             stream, (const char *) src0->data, (const char *) src1->data,
 +diff --git a/ggml/src/ggml-sycl/fusion.cpp b/ggml/src/ggml-sycl/fusion.cpp
 +index e098a0a4..dae10740 100644
 +--- a/ggml/src/ggml-sycl/fusion.cpp
@@ -624,7 +980,7 @@ index 0000000..72df103
 ++
 ++#endif  // GGML_SYCL_MMVF_HPP
 +diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-+index 3a399c43..2cc530c7 100644
++index 3a399c43..3fcb6ab0 100644
 +--- a/tests/test-backend-ops.cpp
 ++++ b/tests/test-backend-ops.cpp
 +@@ -4490,6 +4490,53 @@ struct test_add_rms_norm_mul : public test_case {
@@ -729,7 +1085,7 @@ index 0000000..72df103
 +     test_cases.emplace_back(new test_mul_mat(GGML_TYPE_F16, GGML_TYPE_F32, 1, 512, 2048, {1, 1}, {1, 1}));
 +     test_cases.emplace_back(new test_mul_mat(GGML_TYPE_F16, GGML_TYPE_F16, 1, 512, 2048, {1, 1}, {1, 1}));
 +     test_cases.emplace_back(new test_mul_mat(GGML_TYPE_F16, GGML_TYPE_F32, 1, 509, 2051, {1, 1}, {1, 1}));
-+@@ -14556,6 +14637,19 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
++@@ -14556,6 +14637,27 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
 +         test_cases.emplace_back(new test_concat(GGML_TYPE_Q8_0, {8192, 2, 1, 1}, dim == 0 ? 4096 : 1, dim, 0));
 +     }
 + 
@@ -739,17 +1095,25 @@ index 0000000..72df103
 ++        test_cases.emplace_back(new test_concat(type, {3, 8192, 1, 1}, 7, 0, 16));
 ++        test_cases.emplace_back(new test_concat(type, {3, 8192, 1, 1}, 1, 0, 0));
 ++    }
-++    // rows just under, at and over 256 elements (one work-group a row from 256 on)
+++    // contiguous rows just under, at and over 256 elements (the work-group of the row kernel the flat one replaced)
 ++    for (int64_t ne0_b : { 127, 128, 129 }) {
 ++        test_cases.emplace_back(new test_concat(GGML_TYPE_F32, {128, 3, 2, 1}, ne0_b, 0, 0));
+++    }
+++    // non-contiguous rows just under, at and over 128 elements (the flat kernel's limit, the row kernel's from 129)
+++    for (int64_t ne0_b : { 63, 64, 65 }) {
+++        test_cases.emplace_back(new test_concat(GGML_TYPE_F32, {64, 3, 2, 1}, ne0_b, 0, 1));
+++        test_cases.emplace_back(new test_concat(GGML_TYPE_F32, {64, 3, 2, 3}, ne0_b, 0, 2));
 ++    }
 ++    test_cases.emplace_back(new test_concat(GGML_TYPE_F32, {4, 3000, 5, 2}, 3, 1, 0));
 ++    test_cases.emplace_back(new test_concat(GGML_TYPE_F32, {4, 300, 5, 2}, 3, 2, 0));
 ++
+++    // contiguous with ne[3] > 65535 (CUDA grid y limit)
+++    test_cases.emplace_back(new test_concat(GGML_TYPE_F32, {4, 2, 1, 70000}, 2, 2, 0));
+++
 +     // non-contiguous with ne[2] or ne[3] > 65535 (CUDA grid y/z limit)
 +     test_cases.emplace_back(new test_concat(GGML_TYPE_F32, {4, 2, 70000, 1}, 4, 0, 1));
 +     test_cases.emplace_back(new test_concat(GGML_TYPE_F32, {4, 2, 40000, 1}, 30000, 2, 1));
-+@@ -15415,6 +15509,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
++@@ -15415,6 +15517,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
 +     test_cases.emplace_back(new test_moe_reduce(63,   12, 33, true,  true, true));
 +     test_cases.emplace_back(new test_moe_reduce(2048, 15, 40, false, true));
 +     test_cases.emplace_back(new test_moe_reduce(2048, 16, 32, false, true));
@@ -761,7 +1125,7 @@ index 0000000..72df103
 + 
 +     test_cases.emplace_back(new test_gated_delta_net(GGML_TYPE_F32, 32, 128, 1, 1));
 +     for (bool keep : { true, false }) {
-+@@ -15623,6 +15722,21 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
++@@ -15623,6 +15730,21 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
 +         }
 +     }
 + 
@@ -783,6 +1147,30 @@ index 0000000..72df103
 +     // GDN conv_input shapes
 +     for (int64_t channels : {8192, 10240}) {
 +         for (int64_t n_tokens : {512, 2048, 4096}) {
++@@ -15630,6 +15752,10 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
++         }
++     }
++ 
+++    // small-ne0 non-contiguous shapes
+++    test_cases.emplace_back(new test_concat(GGML_TYPE_F32, {3, 8192, 4, 1}, 1, 0, 1));
+++    test_cases.emplace_back(new test_concat(GGML_TYPE_F32, {3, 8192, 1, 1}, 61, 0, 16));
+++
++     for (ggml_type type : { GGML_TYPE_F32, GGML_TYPE_F16 }) {
++         for (int64_t ne0 : { 64, 1024, 4096, 16384 }) {
++             test_cases.emplace_back(new test_concat(type, {ne0, 8, 256, 1}, 256, 2, 0));
++@@ -15643,6 +15769,12 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
++         test_cases.emplace_back(new test_concat(type, {2050, 8, 256, 1}, 255, 0, 0));
++     }
++ 
+++    for (int64_t ne3 : { 1, 128, 1024 }) {
+++        test_cases.emplace_back(new test_concat(GGML_TYPE_F32, {32, 18, 2, ne3}, 5, 2, 0));
+++    }
+++    test_cases.emplace_back(new test_concat(GGML_TYPE_F32, {64, 36, 2, 128}, 5, 2, 0));
+++    test_cases.emplace_back(new test_concat(GGML_TYPE_Q8_0, {512, 1, 2, 1024}, 5, 2, 0));
+++
++     // CONT of a 0<->2 permute at DeepSeek-V4 lightning-indexer shapes:
++     // indexer_kq is [n_kv, n_tokens, n_head=64] and gets ggml_cont(ggml_permute(.., 2,1,0,3)).
++     for (int64_t n_kv : { 1024, 1280, 2048, 2304 }) {
 -- 
 2.43.0
 
