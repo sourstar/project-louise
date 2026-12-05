@@ -1,0 +1,211 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 5 Dec 2026 21:00:00 +0000
+Subject: [PATCH] fix(llama-cpp): SYCL q8_1 block sum of the rounded values, as
+ the CPU's
+
+Carried as a llama.cpp patch beside the others
+(patches/0038-sycl-q8-1-block-sum.patch), after 0037.
+
+SYCL's q8_1 quantizer, like CUDA's, stores the block sum of the unrounded
+inputs, while the format's reference (ggml-quants.c) stores d times the
+sum of the rounded values. q4_0's -8 offset then no longer cancels and
+the card's q4_0 products carry ~3.5x the CPU's rounding error energy:
+test-backend-ops' DSV4_HC_POST q4_0 chain fails ~7 % of its random runs
+on a B70 (16 of 210). Both quantizers now store the reference's sum;
+GGML_SYCL_Q8_1_INPUT_SUM=1 restores the old one. It moves every product
+that reads the sum: q4_0, q4_1, q5_0, q5_1, q2_0, and MMQ's q4_K and q5_K
+minimums.
+
+Checked: builds with icpx 2025.3; on SYCL's OpenCL CPU device the
+kernel equals the emulated arithmetic of either sum (NMSE 1.5e-14), the
+q4_0 chain at two tokens drops from 3.0e-4 to 6.7e-6 against the CPU,
+and MUL_MAT and MUL_MAT_ID of the affected types pass both ways. The
+reorder layout's quantizer (a card's one-column q4_0) shares the change
+and runs only on a card.
+
+Assisted-by: Claude Code
+---
+ .../patches/0038-sycl-q8-1-block-sum.patch    | 170 ++++++++++++++++++
+ 1 file changed, 170 insertions(+)
+ create mode 100644 backend/cpp/llama-cpp/patches/0038-sycl-q8-1-block-sum.patch
+
+diff --git a/backend/cpp/llama-cpp/patches/0038-sycl-q8-1-block-sum.patch b/backend/cpp/llama-cpp/patches/0038-sycl-q8-1-block-sum.patch
+new file mode 100644
+index 0000000..07a3bb6
+--- /dev/null
++++ b/backend/cpp/llama-cpp/patches/0038-sycl-q8-1-block-sum.patch
+@@ -0,0 +1,170 @@
++ggml-sycl: q8_1 - the block sum of the rounded values, as the reference
++
++The q8_1 block sum s (ds.y) is what the offset of q4_0, q4_1, q5_0, q5_1
++and q2_0, and the minimums of MMQ's q4_K and q5_K, multiply. The format's
++reference (ggml-quants.c, quantize_row_q8_1_ref) stores s = d * sum(q),
++the rounded values; SYCL's quantizer, like CUDA's, stores the sum of the
++unrounded inputs. Then q4_0's -8 no longer cancels against the dot
++product: d4 * (d8 * sum(nibble * q) - 8 * s) carries the rounding errors
++weighted by the unsigned nibbles (mean 7.5) instead of by the weights.
++
++Measured on the CPU with the card's arithmetic emulated (test-backend-ops'
++DSV4_HC_POST q4_0 chain, n_embd 256, one token, 1,000 random inputs):
++against the exact product the q8_1 path is at NMSE 3.0e-4 (median), the
++CPU's q8_0 at 8.4e-5; against the CPU it exceeds the test's 5e-4 in 6.8 %
++of runs, and on a B70 the case failed 16 of 210 runs. With s from the
++rounded values: 8.5e-5 against the exact product, 6.4e-6 against the CPU,
++none over.
++
++So both quantizers (plain and the reorder layout) store d times the
++sub-group sum of the rounded ints: one reduction a block, as before.
++GGML_SYCL_Q8_1_INPUT_SUM=1 stores the sum of the inputs, as before.
++Flash attention's own quantizer (fattn-common.hpp) has the same sum and is
++not changed: only q4_0, q4_1, q5_0 and q5_1 K caches read it.
++
++Checked: builds with icpx 2025.3 (spir64, JIT). On SYCL's OpenCL CPU
++device: one q4_0 MUL_MAT (256 x 256, two columns, 10 inputs) equals the
++CPU emulation of either sum to NMSE 1.5e-14; the DSV4_HC_POST q4_0 chain
++at two tokens (n_embd 256, 40 inputs) is at median NMSE 6.7e-6 against
++the CPU with an F32 token table and 2.2e-5 with the q4_0 one (this build
++dequantizes q4_0 rows in half; llama.cpp keeps token tables on the CPU),
++against 3.0e-4 with GGML_SYCL_Q8_1_INPUT_SUM=1. MUL_MAT q4_0, q4_1, q5_0
++and q5_1 at 2-8 columns 164/164 both ways; with q4_K and q5_K at 9-32
++columns 187/187; q4_K and q5_K at 2-8 columns 122/122; MUL_MAT_ID of the
++four 193/193. On that device one column takes DMMV, so the reorder
++layout's quantizer (a card's one-column q4_0) runs only on a card; it
++shares the changed function.
++---
++diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
++index 029c600c..34ec4427 100644
++--- a/ggml/src/ggml-sycl/ggml-sycl.cpp
+++++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
++@@ -187,6 +187,7 @@ int g_ggml_sycl_debug_sparse_fa = 0;
++ int g_ggml_sycl_sparse_fa_margin = 256;
++ int g_ggml_sycl_graph_eviction_timeout = 10;
++ int g_ggml_sycl_graph_execs = 4;  // executable graphs kept per cgraph, one per launch topology; 1: one, as upstream
+++int g_ggml_sycl_q8_1_input_sum = 0;  // q8_1's block sum: 0 that of the rounded values (the CPU's), 1 of the inputs (upstream's)
++ 
++ #if GGML_SYCL_DNNL
++ // ask oneDNN which matmul it picks for a small f16 problem
++@@ -497,6 +498,7 @@ static void ggml_check_sycl() try {
++         g_ggml_sycl_prioritize_dmmv = ggml_sycl_get_env("GGML_SYCL_PRIORITIZE_DMMV", 0);
++         g_ggml_sycl_graph_eviction_timeout = ggml_sycl_get_env("GGML_SYCL_GRAPH_EVICTION_TIMEOUT", 10);
++         g_ggml_sycl_graph_execs = std::max(1, ggml_sycl_get_env("GGML_SYCL_GRAPH_EXECS", 4));
+++        g_ggml_sycl_q8_1_input_sum = ggml_sycl_get_env("GGML_SYCL_Q8_1_INPUT_SUM", 0);
++         g_ggml_sycl_xmx_gather_types = ggml_sycl_get_env("GGML_SYCL_XMX_GATHER_TYPES", GGML_SYCL_XMX_GATHER_TYPES_DEFAULT);
++         g_ggml_sycl_mmid_sched = ggml_sycl_get_env("GGML_SYCL_MMID_SCHED", GGML_SYCL_MMID_SCHED_DEVICE) & 3;
++         g_ggml_sycl_xmx_gather_shapes = ggml_sycl_get_env("GGML_SYCL_XMX_GATHER_SHAPES", GGML_SYCL_XMX_GATHER_SHAPES_DEFAULT);
++@@ -632,6 +634,7 @@ static void ggml_check_sycl() try {
++         GGML_LOG_INFO("  GGML_SYCL_ENABLE_GRAPH: %d\n", g_ggml_sycl_enable_graph);
++         GGML_LOG_INFO("  GGML_SYCL_GRAPH_EVICTION_TIMEOUT: %d\n", g_ggml_sycl_graph_eviction_timeout);
++         GGML_LOG_INFO("  GGML_SYCL_GRAPH_EXECS: %d\n", g_ggml_sycl_graph_execs);
+++        GGML_LOG_INFO("  GGML_SYCL_Q8_1_INPUT_SUM: %d\n", g_ggml_sycl_q8_1_input_sum);
++ #else
++         GGML_LOG_INFO("  GGML_SYCL_ENABLE_GRAPH: graph disabled by compile flag\n");
++ #endif
++diff --git a/ggml/src/ggml-sycl/quantize.hpp b/ggml/src/ggml-sycl/quantize.hpp
++index b5c7a54b..fda08522 100644
++--- a/ggml/src/ggml-sycl/quantize.hpp
+++++ b/ggml/src/ggml-sycl/quantize.hpp
++@@ -23,10 +23,21 @@
++ 
++ #include "ggml-sycl/dpct/helper.hpp"
++ 
+++// The block sum s of q8_1 (its ds.y) is what the offset term of q4_0, q4_1, q5_0, q5_1 and q2_0, and the minimums of
+++// MMQ's q4_K and q5_K, multiply. By default it is d times the sum of the ROUNDED values, as the format's reference
+++// defines it (ggml-quants.c, quantize_row_q8_1_ref: s = sum(q) * d), so the offset term and the dot product read
+++// the same activations and their rounding errors enter weighted by the weights, as on the CPU. Upstream (and CUDA)
+++// store the sum of the unrounded inputs: q4_0's -8 offset then no longer cancels, the rounding errors enter weighted
+++// by the unsigned nibbles (mean 7.5), ~3.5x the error energy against the exact product, and test-backend-ops'
+++// DSV4_HC_POST q4_0 chain fails ~7 % of its random runs on any card that takes MMVQ. GGML_SYCL_Q8_1_INPUT_SUM=1
+++// stores upstream's. Flash attention's own quantizer (fattn-common.hpp, quantize_q8_1_to_shared) is not changed: its
+++// sum is read only by q4_0/q4_1/q5_0/q5_1 K caches.
+++extern int g_ggml_sycl_q8_1_input_sum;
+++
++ template <int ElementsPerWI>
++ __dpct_inline__ static void quantize_q8_1_impl(const float * __restrict__ x,
++                                                sycl::vec<int8_t, ElementsPerWI> & quantized_values, float & d,
++-                                               float & sum, const sycl::nd_item<1> & it) {
+++                                               float & sum, const bool input_sum, const sycl::nd_item<1> & it) {
++     auto subgroup_id = it.get_group(0);
++     auto wi_id       = it.get_local_id(0);
++ 
++@@ -43,7 +54,9 @@ __dpct_inline__ static void quantize_q8_1_impl(const float * __restrict__ x,
++         amax                = sycl::fmax(amax, sycl::fabs(wi_f32_vals[i]));
++         quantized_values[i] = 0;
++     }
++-    sum  = sycl::reduce_over_group(it.get_sub_group(), sum, sycl::plus<float>());
+++    if (input_sum) {
+++        sum = sycl::reduce_over_group(it.get_sub_group(), sum, sycl::plus<float>());
+++    }
++     amax = sycl::reduce_over_group(it.get_sub_group(), amax, sycl::maximum<float>());
++     d    = amax == 0 ? 1 : amax / 127;
++ 
++@@ -53,16 +66,25 @@ __dpct_inline__ static void quantize_q8_1_impl(const float * __restrict__ x,
++     }
++ 
++     d = amax == 0 ? 0 : d;
+++
+++    if (!input_sum) {
+++        int qsum = 0;
+++#pragma unroll(ElementsPerWI)
+++        for (int i = 0; i < ElementsPerWI; i++) {
+++            qsum += quantized_values[i];
+++        }
+++        sum = sycl::reduce_over_group(it.get_sub_group(), qsum, sycl::plus<int>()) * d;
+++    }
++ }
++ 
++ // No op to control codepath in ggml_sycl_op_mul_mat
++ template <int ElementsPerWI> struct no_quantize_q8_1 {
++-    void operator()(const float *, void *, int, int, const sycl::nd_item<1> &) const {}
+++    void operator()(const float *, void *, int, int, bool, const sycl::nd_item<1> &) const {}
++ };
++ 
++ template <int ElementsPerWI> struct quantize_and_reorder_q8_1_soa {
++     __dpct_inline__ void operator()(const float * __restrict__ x, void * reordered_q8_tensor, const int kx,
++-                                    const int kx_padded, const sycl::nd_item<1> & it) const {
+++                                    const int kx_padded, const bool input_sum, const sycl::nd_item<1> & it) const {
++         /*
++         Quantizes and reorders the resultant q8 tensor in a per row fashion
++         Each sub-group calculates one quant block. i.e. QK8_1 quant values and the d and sum values
++@@ -73,7 +95,7 @@ template <int ElementsPerWI> struct quantize_and_reorder_q8_1_soa {
++         sycl::vec<int8_t, ElementsPerWI> quantized_values;
++         float                            d   = 0.0f;
++         float                            sum = 0.0f;
++-        quantize_q8_1_impl<ElementsPerWI>(x, quantized_values, d, sum, it);
+++        quantize_q8_1_impl<ElementsPerWI>(x, quantized_values, d, sum, input_sum, it);
++ 
++         const int num_blocks_per_row = kx / QK8_1;
++         auto      row                = subgroup_id / num_blocks_per_row;
++@@ -93,7 +115,7 @@ template <int ElementsPerWI> struct quantize_and_reorder_q8_1_soa {
++ 
++ template <int ElementsPerWI> struct quantize_q8_1 {
++     __dpct_inline__ void operator()(const float * __restrict__ x, void * q8_tensor, const int kx, const int kx_padded,
++-                                    const sycl::nd_item<1> & it) const {
+++                                    const bool input_sum, const sycl::nd_item<1> & it) const {
++         auto subgroup_id = it.get_group(0);
++         auto wi_id       = it.get_local_id(0);
++ 
++@@ -104,7 +126,7 @@ template <int ElementsPerWI> struct quantize_q8_1 {
++         sycl::vec<int8_t, ElementsPerWI> quantized_values;
++         float                            d   = 0.0f;
++         float                            sum = 0.0f;
++-        quantize_q8_1_impl<ElementsPerWI>(x, quantized_values, d, sum, it);
+++        quantize_q8_1_impl<ElementsPerWI>(x, quantized_values, d, sum, input_sum, it);
++ 
++         block_q8_1 * quant_ptr = (block_q8_1 *) q8_tensor;
++         auto         block_id  = subgroup_id % num_blocks_per_row + row * pitch;
++@@ -125,9 +147,10 @@ void quantize_row_q8_1_sycl(const float * x, void * vy, const int kx, const int
++     auto num_quant_blocks = ky * (kx / QK8_1);
++     auto global_range     = num_quant_blocks * local_range;
++     dpct::has_capability_or_fail(stream->get_device(), { sycl::aspect::fp16 });
+++    const bool input_sum = g_ggml_sycl_q8_1_input_sum != 0;
++ 
++     stream->parallel_for(sycl::nd_range<1>({ global_range }, { local_range }),
++                          [=](sycl::nd_item<1> it) [[sycl::reqd_sub_group_size(WARP_SIZE)]] {
++-                             quantize_f<QK8_1 / WARP_SIZE>()(x, vy, kx, kx_padded, it);
+++                             quantize_f<QK8_1 / WARP_SIZE>()(x, vy, kx, kx_padded, input_sum, it);
++                          });
++ }
+-- 
+2.43.0
+

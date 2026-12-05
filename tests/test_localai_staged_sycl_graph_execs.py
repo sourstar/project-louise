@@ -90,7 +90,8 @@ def test_the_switch_its_default_and_what_v_logs():
 
 def test_the_series_carries_it_after_0048():
     lines = [l.strip() for l in SERIES.read_text(encoding="utf-8").splitlines() if l.strip() and not l.startswith("#")]
-    assert lines[-2:] == ["staged/0048-llama-cpp-sycl-moe-small-launches.patch", "staged/" + OUTER.name]
+    at = lines.index("staged/" + OUTER.name)
+    assert lines[at - 1] == "staged/0048-llama-cpp-sycl-moe-small-launches.patch"
 
 
 @pytest.mark.parametrize("said", [

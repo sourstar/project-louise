@@ -428,7 +428,7 @@ speed up our qwen3.6 35B, then report to me before taking any decision".) From M
   `GGML_SYCL_ENABLE_GRAPH=1 -v` the 35B logs "enabling SYCL graphs" and no exception (München); Qwen4's R5 logs the
   caught refusal of an update, and finalizes again (below, "Qwen4's graphs").
   A runtime switch, no rebuild; its correctness and its interplay with parking are not yet checked.
-  **Decided** (the operator, 2026-12-05: "A"): checked in `8967ead52d0d`'s card pass (the same tokens and perplexity
+  **Decided** (the operator, 2026-12-05: "A"): checked in `d7b8b630f740`'s card pass (the same tokens and perplexity
   as without graphs, a park and unpark under graphs), then `GGML_SYCL_ENABLE_GRAPH=1` in the 35B's model env if
   clean.
 - **The 35B's own small kernels**, by the same method, with upstream's answer where it has one:
@@ -447,11 +447,12 @@ speed up our qwen3.6 35B, then report to me before taking any decision".) From M
   included; in the decode window a token moves ~5.5 copies to the card (~180 KB) and 1.5 back, ≈ 0.05 ms (Qwen4:
   ≈ 0.08 ms). Not a lever.
 
-**The 35B's small launches: staged 0048, candidate `a0e316bb4c8f`** (the operator, 2026-12-05: "C": the two
+**The 35B's small launches: staged 0048, candidate `d7b8b630f740`** (the operator, 2026-12-05: "C": the two
 bit-identical changes and the F32 mat-vec, in the same rebuild as 0047, one requalification; then "Write the Qwen4
 graphs fix and the BF16 mat-vec": BF16 into 0048, the graphs into 0049, the same rebuild;
-`engine-qwen4-launches.series` = `engine-qwen4-hc` + 0048 + 0049; inner patches 0036 and 0037, after 0035). The first
-cut, `8967ead52d0d`, was never built for a card: München stopped before any card window.
+`engine-qwen4-launches.series` = `engine-qwen4-hc` + 0048 + 0049 + 0050; inner patches 0036 to 0038, after 0035).
+The first cut, `8967ead52d0d`, was never built for a card: München stopped before any card window. The second,
+`a0e316bb4c8f` (0048 and 0049), stopped at the card's check 1 on upstream's q8_1 sum: 0050, below.
 - **The expert sum in one launch.** A chain of 3 to 8 equal-shape F32 ADDs, each the src0 of the next (upstream
   orders the expert views before the adds for this), runs as one kernel: CUDA's n-way fused add, Vulkan's
   `multi_add`. It sums in the chain's order and stores F32: the unfused bytes. A pair stays with ADD+ADD, a chain's
@@ -517,3 +518,38 @@ lengths in turn, comes back to the same few topologies again and again.
   graphs, a park and unpark under graphs), the same for Qwen4, and: a decode of 4,096 tokens from a short prompt
   with `-v`, `GGML_SYCL_ENABLE_GRAPH=1`, once with `GGML_SYCL_GRAPH_EXECS=1` and once with the default, counting the
   finalized and updated lines and their times and the decode speed; the card's memory with 4 kept against 1.
+
+**The q8_1 block sum: staged 0050, in the same candidate.** `a0e316bb4c8f`'s card pass stopped at check 1:
+`DSV4_HC_POST(wtype=q4_0,n_embd=256,n_tokens=1,gated_pre=0,identity_post=0)`, ERR 5.27e-4 against 5e-4, all else
+passing. München's diagnosis (one window, no rebuild): the case fails 16 of 210 runs, 1 to 3 of 30 in every arm
+(default, fusion off, mat-vec off, reorder off, and `b243d7915ac2`'s tree): the same rate before 0047 and 0048. Only
+`GGML_SYCL_PRIORITIZE_DMMV=1` (F16 activations) gives 0/30. Its two q4_0 mul-mats take MMVQ, which rounds the column to
+q8_1; the six F32 ones take 0048's mat-vec.
+- **The cause, upstream's.** q4_0's dot is d4·(d8·Σ nibble·q8 − 8·s), s the q8_1 block's sum. The format's reference
+  (`ggml-quants.c`, `quantize_row_q8_1_ref`) stores s = d8·Σq, the rounded values; SYCL's quantizer, like CUDA's, the
+  sum of the unrounded inputs. The −8 then no longer cancels: the rounding errors enter weighted by the unsigned
+  nibbles (mean 7.5) instead of by the weights. Measured here on the CPU, the chain with the card's arithmetic
+  emulated, 1,000 inputs: against the exact product the card is at NMSE 3.0e-4 (median), the CPU at 8.4e-5; against
+  the CPU the card fails 6.8 % of runs (München: 16 of 210, 7.6 %). With s from the rounded values: 8.5e-5 against the
+  exact product, 6.4e-6 against the CPU, none over 5e-4. Everything else in the chain (0047's gate, 0048's mat-vec,
+  the hc ops), run on SYCL's CPU device with F32 weights, equals the CPU backend to NMSE 2e-10.
+- **The change.** s = d·Σq, a sub-group sum of the rounded ints, in both quantizers (plain and the reorder layout):
+  one reduction a block, as before. `GGML_SYCL_Q8_1_INPUT_SUM=1` stores upstream's. Flash attention's own quantizer
+  has the same sum and is not changed: it is read only by q4_0, q4_1, q5_0 and q5_1 K caches, never deployed (the
+  caches are F16 or q8_0, whose dot reads only d).
+- **What it moves.** Every product that reads s: the offset types q4_0, q4_1, q5_0, q5_1 and q2_0 (MMVQ, 1–8
+  columns; MMQ, 9–32) and the minimums of q4_K and q5_K in MMQ. The K-quants' MMVQ already sums the rounded values
+  (dp4a against ones), the XMX kernels ignore s, q8_0 and the IQ types read only d. A product closer to the exact
+  one and to the CPU's, not the same bytes: requalified with the rest of the candidate.
+- **Checked here:** builds with icpx 2025.3; the four inner patches apply with `patch -p1` in order on the 0034
+  tree. On SYCL's OpenCL CPU device one q4_0 `MUL_MAT` (256 × 256, two columns) equals the emulated arithmetic of
+  either sum to NMSE 1.5e-14. The chain at two tokens (one column takes DMMV on that device), 40 inputs: 6.7e-6
+  against the CPU (median) with an F32 token table, as emulated; 2.2e-5 with the q4_0 one, because this F16 build
+  dequantizes q4_0 rows in half (`dequantize_q4_0`'s `dfloat2`), which no deployed model does on the card
+  (llama.cpp keeps token tables on the CPU, `llama-model.cpp`: "always keep it on the CPU"); 3.0e-4 with
+  `GGML_SYCL_Q8_1_INPUT_SUM=1`. `MUL_MAT` q4_0, q4_1, q5_0, q5_1 at 2–8 columns 164/164 both ways; with q4_K and q5_K
+  at 9–32 columns 187/187; q4_K and q5_K at 2–8 columns 122/122; `MUL_MAT_ID` of the four 193/193. The reorder
+  layout's quantizer (the card's one-column q4_0) shares the changed function and runs only on a card.
+- **For the card:** check 1 again, whole; `DSV4_HC_POST` 30 times with the default and with
+  `GGML_SYCL_Q8_1_INPUT_SUM=1` (expected 0/30 and 2–3/30); `MUL_MAT` eval of q4_0, q4_1, q5_0, q5_1, q4_K and q5_K
+  (the MMQ batches included) both ways.

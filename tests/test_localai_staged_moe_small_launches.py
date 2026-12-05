@@ -7,7 +7,7 @@ inner one only; the inner patch is the ADD chain, the short-row concat and
 the F32/BF16 mat-vec (BF16 added on 2026-12-05, the operator: "Write the
 Qwen4 graphs fix and the BF16 mat-vec"), each with its switch or its
 decline, and test-backend-ops cases at the models' shapes and the edges;
-the candidate is engine-qwen4-hc plus 0048 and 0049 (test_localai_staged_
+the candidate is engine-qwen4-hc plus 0048 to 0050 (test_localai_staged_
 sycl_graph_execs.py), and its name; the note says what was found and what
 is left."""
 import os
@@ -24,7 +24,7 @@ SERIES = STAGED / "engine-qwen4-launches.series"
 BASE = STAGED / "engine-qwen4-hc.series"
 BUILD = ROOT / "deploy" / "localai" / "llama-cpp" / "build.sh"
 NOTE = " ".join((ROOT / "docs" / "notes" / "qwen4.md").read_text(encoding="utf-8").split())
-NAME = "a0e316bb4c8f"
+NAME = "d7b8b630f740"
 INNER = "backend/cpp/llama-cpp/patches/0036-sycl-moe-small-launches.patch"
 
 
@@ -134,10 +134,11 @@ def test_test_backend_ops_holds_the_model_s_shapes_and_the_edges():
     assert "// Qwen4's BF16 mat-vecs at decode" in tests
 
 
-def test_the_candidate_is_engine_qwen4_hc_plus_0048_and_0049_and_its_name_is_held():
+def test_the_candidate_is_engine_qwen4_hc_plus_0048_to_0050_and_its_name_is_held():
     lines = lambda p: [l.strip() for l in p.read_text(encoding="utf-8").splitlines() if l.strip() and not l.startswith("#")]
     assert lines(SERIES) == lines(BASE) + ["staged/" + OUTER.name,
-                                           "staged/0049-llama-cpp-sycl-graph-execs-per-topology.patch"]
+                                           "staged/0049-llama-cpp-sycl-graph-execs-per-topology.patch",
+                                           "staged/0050-llama-cpp-sycl-q8-1-block-sum.patch"]
     done = subprocess.run(["sh", str(BUILD), "sycl_f16", "/nonexistent"], capture_output=True, text=True,
                           check=False, env=dict(os.environ, SERIES_FILE=str(SERIES), NAME_ONLY="1"), cwd=ROOT)
     assert done.returncode == 0, done.stderr

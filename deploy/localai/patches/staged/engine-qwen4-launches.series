@@ -8,6 +8,9 @@
 #   0049  SYCL graphs keep one executable per launch topology (Qwen4's launches change with the KV length), updated in
 #         place; only a new topology is finalized. GGML_SYCL_GRAPH_EXECS=1 keeps one, as upstream. (The operator,
 #         2026-12-05: "Write the Qwen4 graphs fix and the BF16 mat-vec".)
+#   0050  SYCL's q8_1 block sum is d times the sum of the rounded values, as the format's reference (ggml-quants.c):
+#         upstream's sum of the inputs left q4_0's offset uncancelled (a0e316bb4c8f's card pass: DSV4_HC_POST q4_0 failed
+#         16 of 210 runs, the same before 0047/0048). GGML_SYCL_Q8_1_INPUT_SUM=1 stores upstream's.
 #   SERIES_FILE=deploy/localai/patches/staged/engine-qwen4-launches.series \
 #     sh deploy/localai/llama-cpp/build.sh sycl_f16 <out dir>
 # Card checks: test-backend-ops -o ADD,ADD_CHAIN_RMS_NORM_MUL,MOE_REDUCE,CONCAT,MUL_MAT -b SYCL0 (and with each
@@ -53,3 +56,4 @@ staged/0046-llama-cpp-sycl-fa-mla-gqa-below-4.patch
 staged/0047-llama-cpp-sycl-qwen4-hc-fusions.patch
 staged/0048-llama-cpp-sycl-moe-small-launches.patch
 staged/0049-llama-cpp-sycl-graph-execs-per-topology.patch
+staged/0050-llama-cpp-sycl-q8-1-block-sum.patch
