@@ -36,8 +36,8 @@ from .rage import keep as rage_keep
 from .rage.dispatch import Level
 
 #: ASK'S BUDGET for one request, AT MOST the chat model's context (every
-#: louise-chat-* model file's context_size: 16,384 until 2026-12-05, 32,768 for
-#: the 9B and the 35B since, operator "B", so that a client such as Open WebUI
+#: louise-chat-* model file's context_size: 16,384 until 2026-12-05, 131,072 for
+#: the 9B and the 35B since, operator "Go 131072 for both", so that a client such as Open WebUI
 #: can send a whole web page; Ask's own requests kept their size, so its
 #: answers did not change — tests/test_answer_context.py), the
 #: room kept for the answer and for the template's own tokens, and the
