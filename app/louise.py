@@ -7756,7 +7756,8 @@ def _embedder_check_runs(a, name, codex) -> int:
                 if not getattr(a, "remeasure", False):
                     taken = _space_statement(a.root, name, codex, recipe, role)
                 body = taken or run_check.validate(a.root, name, codex, recipe, role=role,
-                                                   on_run=passes.append)
+                                                   on_run=passes.append,
+                                                   carry=not getattr(a, "remeasure", False))
         except emb.GateDeferred as e:
             print(f"louise: deferred: {role}: {e}", file=sys.stderr)
             return 3
@@ -7780,6 +7781,15 @@ def _embedder_check_runs(a, name, codex) -> int:
         if "exactness" in body:
             print(f"  exactness   {body['exactness']}, {body['loads']} fresh load(s), "
                   f"closest answers {body['load_variation']}")
+        # THE GATE PER EMBEDDER (operator, 2026-12-05): the run's own
+        # measurements carried from another collection's full gate of it
+        carried = None if taken is not None else hold_runs.carried_measured(a.root, name, role, body["run"])
+        if carried and carried.get("from"):
+            print(f"  carried     the run's {carried.get('loads')} fresh load(s), "
+                  f"{carried.get('contexts')} fresh context(s)"
+                  + (f" and {carried['parks']} park cycles" if carried.get("parks") else "")
+                  + f" from {carried['from']}'s full gate of this run (the gate per embedder, "
+                  f"03 §3.3); `--remeasure` measures them here")
         # the fresh contexts, counted by the engine: the signed statement's
         # (version 6), else the pass's own; a report that carries neither says none
         n, closest = body.get("contexts"), body.get("context_variation")

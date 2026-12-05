@@ -36,6 +36,13 @@ measured (published figures disagree).
 - **`docker kill -s USR2` ENDED THE WORKER** (München, 09:58Z: exit 140, down 11 minutes, not restarted, since
   docker counts a kill as a manual stop). tini passes signals to app/worker_guard.py, which handled TERM and INT
   only. The guard now passes USR1/USR2 (the worker dumps its stacks and both go on) and HUP (a stop) (#1224).
+- **THE GATE IS PER EMBEDDER, NOT PER COLLECTION** (operator, verbatim, during the engine-qwen4 swap, which
+  gated the same Nemotron run in full once per collection, the truncated sisters included; 03 §3.3 amended).
+  The run's fresh loads, fresh contexts and park cycles are measured once per run and role and carried into
+  every other space on the run (`runs.carrier`, `runs.validate(carried=)`); each collection makes a light pass:
+  its set against its reference, its sixteen (the run's bytes, or the run is gated here in full), its batching,
+  the CPU reference. Exact measurements only; `hold embedder check --remeasure` carries nothing. Applies from
+  the next run change after the deploy; the pass running at 11:04Z (gate eurlex5-nemo-1024) continued.
 
 ### 2026-12-04
 

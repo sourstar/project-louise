@@ -814,17 +814,23 @@ def no_cpu_reference(name: str, role: str, stated) -> str:
 def validate(root: Path, name: str, codex: Codex, recipe, *, role: str = "document",
              key=None, now: str | None = None,
              stop: Callable[[], bool] | None = None,
-             on_run: Callable[[Any], None] | None = None) -> dict[str, Any]:
+             on_run: Callable[[Any], None] | None = None,
+             carry: bool = True) -> dict[str, Any]:
     """The gate against the run that answers now (03 §3.3), measured on the
     model's GATE TWIN where it can be had (app/gate_twin.py: the same run on
     a load of its own, so the collections embedding on the model keep their
     load), else on the shared load with them standing aside — said, never
-    silent."""
+    silent.
+
+    `carry`: the run's fresh loads, contexts and park cycles are taken from
+    another collection's exact statement of the run where one qualifies (the
+    gate per embedder, `runs.carrier`); False measures them here
+    (`hold embedder check --remeasure`)."""
     server, model = _who(recipe, role == "query")
     _park_refused_lately(recipe, role, root, name, codex)
     try:
         return _validate_on_twin_or_shared(root, name, codex, recipe, role=role, key=key, now=now,
-                                           stop=stop, on_run=on_run)
+                                           stop=stop, on_run=on_run, carry=carry)
     except emb.ParkRefused as e:
         _remember_park_refusal(server, model, root, name, role, str(e))
         # ...and what an earlier gate counted for this run no longer admits
@@ -901,7 +907,8 @@ def _park_refused_lately(recipe, role: str, root, name: str, codex) -> None:
 def _validate_on_twin_or_shared(root: Path, name: str, codex: Codex, recipe, *, role: str = "document",
                                 key=None, now: str | None = None,
                                 stop: Callable[[], bool] | None = None,
-                                on_run: Callable[[Any], None] | None = None) -> dict[str, Any]:
+                                on_run: Callable[[Any], None] | None = None,
+                                carry: bool = True) -> dict[str, Any]:
     from . import gate_twin
     server, model = _who(recipe, role == "query")
     # A NODE THAT IS STOPPING STARTS NO GATE: no claim, no twin made, loaded or
@@ -936,7 +943,7 @@ def _validate_on_twin_or_shared(root: Path, name: str, codex: Codex, recipe, *, 
         let_go_of_the_claim()
         with _pinned(recipe, role, "gate", name), _gate_running(recipe, role, root, name):
             return _validate(root, name, codex, recipe, role=role, key=key, now=now,
-                             stop=stop, on_run=on_run)
+                             stop=stop, on_run=on_run, carry=carry)
     gate_recipe, server, twin_model = twin
     main_key = f"{server} {model}"
     _twin_busy.add(main_key)
@@ -953,7 +960,7 @@ def _validate_on_twin_or_shared(root: Path, name: str, codex: Codex, recipe, *, 
                 _pinned(gate_recipe, role, "gate", name), \
                 _gate_running(recipe, role, root, name, alone=False):
             return _validate(root, name, codex, gate_recipe, role=role, key=key, now=now,
-                             stop=stop, on_run=on_run)
+                             stop=stop, on_run=on_run, carry=carry)
     finally:
         _twin_busy.discard(main_key)
         # stopped BEFORE the claim goes: the next gate's twin is never this one's
@@ -1093,7 +1100,8 @@ def _let_go(server: str, twin_model: str) -> None:
 def _validate(root: Path, name: str, codex: Codex, recipe, *, role: str = "document",
               key=None, now: str | None = None,
               stop: Callable[[], bool] | None = None,
-              on_run: Callable[[Any], None] | None = None) -> dict[str, Any]:
+              on_run: Callable[[Any], None] | None = None,
+              carry: bool = True) -> dict[str, Any]:
     """The gate against the run that answers now, and its statement KEPT,
     pass or fail. Returns the statement's body.
 
@@ -1137,26 +1145,53 @@ def _validate(root: Path, name: str, codex: Codex, recipe, *, role: str = "docum
         # kind: nothing to hold it to.
         if cpu is None and stated.driver != "cpu":
             raise emb.GateError(no_cpu_reference(name, role, stated))
-        body = runs_mod.validate(
-            root, name, codex, role=role,
-            reference=reference_vectors,
-            embed=answers(recipe, **kw),
-            embed_one=answers(recipe, how="one", **kw),
-            contribute=answers(recipe, how="contribute", **kw),
-            stated=stated, key=key, now=now or _now(), items=items,
-            on_run=_said(name, role, stated.run_id, on_run),
-            cpu_reference=None if cpu is None else (cpu.run_id, cpu.vectors),
-            reload=_reloader(recipe, query=query, stop=stop, name=name),
-            fresh=fresh_contexts(recipe, stated=stated,
-                                 probe_item=probe_for(codex, role), **kw),
-            park=Parker(recipe, answers(recipe, how="one", **kw), query=query, stop=stop, name=name,
-                        stated=stated),
-            # the Codex's requirement wins over the node's setting: a node may
-            # be stricter than its collection, never looser (09 §9.3)
-            exactness=(emb.EXACT if runs_mod.requires_exact(codex)
-                       else getattr(recipe, "exactness", emb.EXACT)),
-            # a look whose collection was retired meanwhile keeps nothing
-            refuse=_keep_refused)
+        reload = _reloader(recipe, query=query, stop=stop, name=name)
+        # THE GATE PER EMBEDDER (operator, 2026-12-05): the run's fresh loads,
+        # fresh contexts and park cycles, measured in full under another
+        # collection's exact statement of this run, are carried, and this pass
+        # asks none of them — the set against this space's own reference, the
+        # sixteen and the batching are still measured here (`runs.carrier`)
+        carried = (runs_mod.carrier(root, name, codex, role, stated.run_id, signer=lambda: signer(key),
+                                    loads_wanted=emb.NEAR_LOADS if reload is not None else 1)
+                   if carry else None)
+        if carried is not None:
+            log.info("%s: %s run %s… was measured in full under %s's statement: its %d fresh load(s), "
+                     "%d fresh context(s) and %s carried (the gate per embedder); this pass measures the "
+                     "set against this space's reference, the sixteen and the batching",
+                     name, role, stated.run_id[:23], carried.collection, carried.loads, carried.contexts,
+                     "its park cycles" if carried.parks is not None else "no park cycles")
+
+        def measure(carried) -> dict[str, Any]:
+            return runs_mod.validate(
+                root, name, codex, role=role,
+                reference=reference_vectors,
+                embed=answers(recipe, **kw),
+                embed_one=answers(recipe, how="one", **kw),
+                contribute=answers(recipe, how="contribute", **kw),
+                stated=stated, key=key, now=now or _now(), items=items,
+                on_run=_said(name, role, stated.run_id, on_run),
+                cpu_reference=None if cpu is None else (cpu.run_id, cpu.vectors),
+                reload=None if carried is not None else reload,
+                fresh=None if carried is not None else fresh_contexts(recipe, stated=stated,
+                                                                      probe_item=probe_for(codex, role), **kw),
+                park=(None if carried is not None and carried.parks is not None else
+                      Parker(recipe, answers(recipe, how="one", **kw), query=query, stop=stop, name=name,
+                             stated=stated)),
+                carried=carried,
+                # the Codex's requirement wins over the node's setting: a node may
+                # be stricter than its collection, never looser (09 §9.3)
+                exactness=(emb.EXACT if runs_mod.requires_exact(codex)
+                           else getattr(recipe, "exactness", emb.EXACT)),
+                # a look whose collection was retired meanwhile keeps nothing
+                refuse=_keep_refused)
+        try:
+            body = measure(carried)
+        except runs_mod.CarryRefused as e:
+            # this space's own answers were not the run's bytes: nothing carried
+            # describes them, and the run is measured here in full
+            log.warning("%s: %s; the run is measured here in full", name, e)
+            _stopping(stop, name)
+            body = measure(None)
         _mark(codex, role, body["run"], body)      # measured now: nothing to re-check
         measured = contributing(recipe)
         if measured is not None:
