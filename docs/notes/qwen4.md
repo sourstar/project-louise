@@ -367,11 +367,20 @@ weights read per token and 58 % more launches.
 **The table in RAM, in force** (the operator, 2026-12-05: "Load it into RAM, our file (14 GB)"). The three arms and
 arm 1's install carry `--lazy-mode:off`, upstream's own flag: LocalAI v5.0.1 has no option of its own for it (master's
 `lazy_mode` came later, and v5.0.1 drops an option it does not know without a word), but it forwards any option whose
-name starts with `-` to llama.cpp's parser, the value after the first `:` as its argument. With `off` the mapping is
-made with `MAP_POPULATE`, the table included, so it is read once at load and stays in the page cache: 14 GB of the
-host's 63.4 GB while Qwen4 is loaded. Those pages are the file's, clean, never locked: under host memory pressure the
-kernel drops them and they fault back in from disk, the speed of `auto`, not an OOM. Nothing to build; it takes
-effect at Qwen4's next load (R2: prefill 938 → 1126 t/s, decode 77.5 → 80.3).
+name starts with `-` to llama.cpp's parser, the value after the first `:` as its argument. It takes effect at Qwen4's
+next load; nothing to build.
+- **On the node there is no mmap.** LocalAI turns it off for any backend whose name holds "sycl" or "intel"
+  (`core/backend/options.go`, LocalAI #9012: "Auto-disabling mmap for Intel SYCL backend"). llama.cpp's `auto` falls
+  back to `off` without mmap only for a device that has no mmap support, and SYCL has it, so before the flag the table
+  was still mapped and read on demand, as in R2's `auto`.
+- **With `off` the table is read at load into the card's host buffer**: `sycl::malloc_host`, pinned
+  (`GGML_SYCL_ENABLE_HOST_PINNED_MEM`, default 1), a plain allocation where pinning fails. 14 GB of the host's 63.4 GB
+  while Qwen4 is loaded, which the kernel cannot reclaim under pressure. (An earlier version of this paragraph said a
+  populated mapping, clean and reclaimable: that is what R2 measured with llama-bench's mmap, not what the node runs.)
+- **Measured on R2's mapping, not on this buffer**: prefill 938 → 1126 t/s, decode 77.5 → 80.3. The first load
+  (München, 15:31Z) answered; whether the table is in the buffer is checked from llama.cpp's own log
+  (`GET /api/backend-logs/{modelId}`: no "lazy read enabled", a ~14,000 MiB host buffer) and the backend's `RssAnon`.
+  MemAvailable cannot tell: another model's host copy can go in the same minute.
 
 **The engine fixes: staged 0047, candidate `10308a786ff6`** (`engine-qwen4-hc.series` = `engine-qwen4-fa` + 0047;
 inner patch 0035, after 0034).
