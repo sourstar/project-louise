@@ -56,6 +56,7 @@ import hashlib
 import json
 import os
 import threading
+from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Callable
@@ -71,6 +72,13 @@ class RunRefused(CodexError):
     """The endpoint states no run: nothing is written through it (03 §3.3).
     A refusal — exit 2 — and never a deferral: waiting does not change what
     the endpoint is."""
+
+
+class CarryRefused(Exception):
+    """A light pass that carried the run's measurements (`carrier`) found its
+    own answers not the run's bytes — the sixteen reversed, or a batch within
+    the near-exact bound — so nothing carried describes them. Nothing is
+    kept; the caller measures the run in full for this collection."""
 
 
 class RunUnvalidated(CodexError):
@@ -159,7 +167,7 @@ def _contexts_file(root: Path, name: str) -> Path:
 
 
 def record_contexts(root: Path, name: str, role: str, run_id: str, *, contexts: int,
-                    closest: float, at: str) -> None:
+                    closest: float, at: str, origin: dict[str, Any] | None = None) -> None:
     """THE FRESH-CONTEXT PASS, COUNTED (München, 2026-11-11: "I can't confirm
     that the 300-fresh-context pass ran"). How many contexts of their own the
     gate's probes were asked on — every one the engine's own count of a
@@ -169,9 +177,12 @@ def record_contexts(root: Path, name: str, role: str, run_id: str, *, contexts: 
     change): the statement says only how far apart the run's answers came,
     loads and contexts together (`load_variation`). Read by `hold embedder
     check`'s report and `contexts_measured`. `/vega/keeps` cannot answer it
-    afterwards: its counts start again at every load, and the gate reloads."""
+    afterwards: its counts start again at every load, and the gate reloads.
+    `origin`: the collection whose gate counted them, when they were carried
+    (`carrier`)."""
     _record(_contexts_file(root, name), f"{role}:{run_id}",
-            {"contexts": int(contexts), "closest": float(closest), "at": at})
+            {"contexts": int(contexts), "closest": float(closest), "at": at,
+             **({} if origin is None else {"from": origin})})
 
 
 def contexts_measured(root: Path, name: str, role: str, run_id: str) -> dict[str, Any] | None:
@@ -218,7 +229,8 @@ def statement_digest(body: dict[str, Any]) -> str:
 
 
 def record_parks(root: Path, name: str, role: str, run_id: str, *, cycles: int, closest: float,
-                 park_s: float | None, return_s: float | None, at: str, statement: str) -> None:
+                 park_s: float | None, return_s: float | None, at: str, statement: str,
+                 origin: dict[str, Any] | None = None) -> None:
     """THE PARK CYCLES, COUNTED (`embedder.park_cycles`): how many
     park-and-return cycles the gate asked `run_id` after, each one the
     engine's own count, the closest an answer after a return came to the same
@@ -234,10 +246,15 @@ def record_parks(root: Path, name: str, role: str, run_id: str, *, cycles: int, 
     pass made — its own older one, or a sibling collection's (the review of
     2026-11-26, both reproduced). Read by `check` — a model that parks NOW is
     written from only where the statement it is admitted by is the one its
-    cycles were counted for — and by `hold embedder check`'s report."""
+    cycles were counted for — and by `hold embedder check`'s report.
+
+    `origin`: the collection whose gate counted them, when they were carried
+    into this statement (`carrier`): such a record lends to no sibling, and
+    a refusal of the run marks it with its origin's (`refuse_parks`)."""
     _record(_parks_file(root, name), f"{role}:{run_id}",
             {"cycles": int(cycles), "closest": float(closest), "at": at,
-             "park_s": park_s, "return_s": return_s, "statement": statement})
+             "park_s": park_s, "return_s": return_s, "statement": statement,
+             **({} if origin is None else {"from": origin})})
 
 
 def parks_measured(root: Path, name: str, role: str, run_id: str) -> dict[str, Any] | None:
@@ -285,6 +302,21 @@ def refuse_parks(root: Path, name: str, codex: Codex, role: str, run_id: str, *,
             continue                    # another space's record of a run with the same id: not ours to mark
         _record(_parks_file(root, who), key, {**got, "refused": {"at": at, "why": str(why)[:300]}})
         marked.append(who)
+    # ...and every record CARRIED from a marked one into another space's statement
+    # (`carrier`, the gate per embedder): its cycles were those, and the run that
+    # returned wrong is the same run there
+    grew = True
+    while grew:
+        grew = False
+        for who in [name, *_others(root, name)]:
+            got = parks_measured(root, who, role, run_id)
+            src = (got or {}).get("from") or {}
+            if (who in marked or got is None or got.get("refused") or not src.get("carried")
+                    or src.get("collection") not in marked):
+                continue
+            _record(_parks_file(root, who), key, {**got, "refused": {"at": at, "why": str(why)[:300]}})
+            marked.append(who)
+            grew = True
     return marked
 
 
@@ -348,6 +380,118 @@ def parks_counted(root: Path, name: str, codex: Codex, role: str, run_id: str,
     """Were PARK_CYCLES park cycles counted for this statement of the run —
     here, or byte-exact under a sibling's passing statement of it?"""
     return _parks_counted(parks_for_space(root, name, codex, role, run_id, body, signer=signer), body)
+
+
+# ---- the gate per embedder: the run's own measurements, carried across spaces ----
+
+#: THE GATE IS PER EMBEDDER, NOT PER COLLECTION (operator, 2026-12-05,
+#: verbatim: "The gate is per embedder, not per collection"; 03 §3.3 as
+#: amended that day). A gate's time goes almost all to what it asks of the RUN
+#: — the fresh loads and their sweep, the fresh contexts, the park cycles —
+#: and those answer the same whichever collection asks: one run (its weights,
+#: engine, options and driver, 09 §9.12) on one card. An engine swap gated
+#: them in full once per collection on the run: the same Nemotron run five
+#: times or more, the truncated sisters included, whose vectors are the full
+#: run's, cut. So they are measured ONCE per run and role on this node and
+#: CARRIED into every other collection's statement of that run. What each
+#: collection measures itself is unchanged and cheap: the set once against its
+#: own reference (its sample at its own tolerance, its CPU comparison over all
+#: 512), the sixteen one at a time and reversed, and its own batching — the
+#: same split `parks_for_space` makes within a space ("the EVIDENCE ABOUT THE
+#: RUN, never a verdict").
+#:
+#: WHAT IS CARRIED, AND FROM WHAT (`carrier`): another collection's statement
+#: of the same run and role, signed by this node, PASSING in its own space; on
+#: the same calibration set; over a window (`max_input_tokens`) at least this
+#: space's, so the sweep reached every length this space asks; and EXACT —
+#: every fresh load, fresh context and park return the same bytes. Only bytes
+#: are carried: a cut of byte-equal answers is byte-equal (a truncated sister,
+#: 02 §2.7), a cut of answers within a near-exact bound is not that bound. A
+#: near-exact run is gated in full per collection, as before. A park record is
+#: carried only where it was COUNTED for that statement (not lent, not since
+#: refused); a refusal of the run later marks the carried records too
+#: (`refuse_parks`). `hold embedder check --remeasure` carries nothing.
+#:
+#: LOCAL, like the batching, contexts and parks records (no wire change): the
+#: statement has the fields it always had, and `gate-carried.json` beside it
+#: says where its run's measurements were made.
+CARRIED_FILE = "gate-carried.json"
+
+
+@dataclass(frozen=True)
+class Carried:
+    """The run's own measurements made under another collection's statement."""
+    collection: str                     # where the run was measured in full
+    statement: str                      # that statement's digest (`statement_digest`)
+    loads: int
+    contexts: int
+    parks: dict[str, Any] | None        # its counted park record, or None: the light pass asks
+
+    def apply(self, run: emb.Run) -> emb.Run:
+        """The light pass's Run with the run's measurements carried in. Every
+        carried one is bytes (1.0): the pass's own variation stands as it is."""
+        out = replace(run, loads=self.loads, contexts=self.contexts,
+                      context_variation=1.0 if self.contexts else run.context_variation)
+        if self.parks is not None:
+            out = replace(out, park_cycles=int(self.parks["cycles"]), park_variation=1.0,
+                          park_s=self.parks.get("park_s"), return_s=self.parks.get("return_s"))
+        return out
+
+
+def carrier(root: Path, name: str, codex: Codex, role: str, run_id: str, *,
+            signer: str | None, loads_wanted: int) -> Carried | None:
+    """The run's measurements this collection's gate may carry (see
+    CARRIED_FILE), or None: the gate measures them itself. `loads_wanted`:
+    the fresh loads this collection's own gate would make (NEAR_LOADS where
+    its runner can reload the model, else 1). One with counted park cycles is
+    preferred."""
+    if signer is None:
+        return None
+    from . import codex as cx
+    from . import collection as col
+    found: list[Carried] = []
+    for other in _others(root, name):
+        p = path_for(root, other, run_id, role)
+        if not p.is_file():
+            continue
+        try:
+            body = emb.read_statement(json.loads(p.read_bytes()))
+            if (body.get("key") != signer or body.get("run") != run_id
+                    or body.get("role", "document") != role or int(body.get("version", 1)) < 5
+                    or body.get("set") != codex.space.calibration.set
+                    or int(body["max_input_tokens"]) < int(codex.space.ctx)
+                    or body.get("exactness") != emb.EXACT
+                    or Decimal(body["load_variation"]) != 1
+                    or int(body["loads"]) < loads_wanted):
+                continue
+            contexts = int(body.get("contexts") or 0)
+            if emb.on_demand(body.get("engine")) and (
+                    int(body["version"]) < emb.CONTEXTS_VERSION or contexts < emb.FRESH_CONTEXTS
+                    or Decimal(body["context_variation"]) != 1):
+                continue
+            theirs = cx.loads((col.shard_dir_of(root, other) / col.CODEX_FILE).read_bytes())
+            if not passing(body, theirs):
+                continue
+        except (OSError, ValueError, KeyError, TypeError, InvalidOperation):  # not one to carry from
+            continue
+        digest = statement_digest(body)
+        parks = parks_measured(root, other, role, run_id)
+        counted = (parks is not None and _parks_counted(parks, body) and not parks.get("from")
+                   and float(parks.get("closest", 0.0)) == 1.0)
+        found.append(Carried(collection=other, statement=digest, loads=int(body["loads"]),
+                             contexts=contexts, parks=parks if counted else None))
+    return next((c for c in found if c.parks is not None), found[0] if found else None)
+
+
+def carried_measured(root: Path, name: str, role: str, run_id: str) -> dict[str, Any] | None:
+    """Where `run_id`'s measurements in this collection's last gate on `role`
+    were made, when they were carried; None when it measured them itself."""
+    try:
+        got = json.loads((directory(root, name).parent / CARRIED_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    got = got.get(f"{role}:{run_id}")
+    return got if isinstance(got, dict) else None
 
 
 def keep(root: Path, name: str, statement: dict[str, Any], *,
@@ -829,7 +973,8 @@ def validate(root: Path, name: str, codex: Codex, *, role: str, reference,
              on_run: Callable[[emb.Run], None] | None = None,
              cpu_reference=None, reload=None, exactness: str = emb.EXACT,
              fresh=None, park=None,
-             refuse: Callable[[], str | None] | None = None) -> dict[str, Any]:
+             refuse: Callable[[], str | None] | None = None,
+             carried: Carried | None = None) -> dict[str, Any]:
     """Run the gate against one stated run and KEEP the statement — pass or
     fail: "a failure is kept too, so the run is not retried against the same
     set" (07 §7.3). Returns the statement's body. Embedding is the caller's:
@@ -838,7 +983,13 @@ def validate(root: Path, name: str, codex: Codex, *, role: str, reference,
     the space's encoder is fed it (a pair space's, from its member).
     `on_run` is given the pass itself once its statement is kept — the
     cosines of all 512 texts, which the statement does not carry (the
-    operator's cross-vendor reference reads them, approved-encoders.md)."""
+    operator's cross-vendor reference reads them, approved-encoders.md).
+
+    `carried`: the run's fresh loads, fresh contexts and park cycles measured
+    under another collection's statement of it (`carrier`, the gate per
+    embedder): the caller asks this pass none of them, and they are put in
+    its Run before it is signed. Where they were made is recorded beside the
+    statement (CARRIED_FILE), its contexts and parks records naming it too."""
     run = emb.run_gate(codex, reference=reference, embed=embed, role=role,
                        stated=stated, embed_one=embed_one, contribute=contribute,
                        items=items, cpu_reference=cpu_reference, reload=reload,
@@ -856,17 +1007,35 @@ def validate(root: Path, name: str, codex: Codex, *, role: str, reference,
                 f"{name}: the pass was for run {stated.run_id[:23]}… and answers came "
                 f"from {others or 'an endpoint that stated none'} too; it is "
                 f"inconclusive, nothing is kept, and it is tried again")
+    if carried is not None:
+        if run.reproducible is False or run.load_variation < 1.0:
+            raise CarryRefused(
+                f"run {stated.run_id[:23]}…: its answers to this space's sixteen were not one byte "
+                f"string each (closest {run.load_variation:.7f}), while {carried.collection}'s full "
+                f"measurement carried was bytes")
+        run = carried.apply(run)
     statement = emb.statement(run, codex, key, now=now)
     keep(root, name, statement, refuse=refuse)
+    origin = (None if carried is None else
+              {"collection": carried.collection, "statement": carried.statement, "carried": True})
     if run.contexts:
         record_contexts(root, name, role, stated.run_id, contexts=run.contexts,
-                        closest=run.context_variation, at=now)
+                        closest=run.context_variation, at=now, origin=origin)
     if run.park_cycles:
         # for THIS statement: what `check` holds the record to (a pass that
         # could not count its cycles kept no statement at all, `ParkRefused`)
         record_parks(root, name, role, stated.run_id, cycles=run.park_cycles,
                      closest=run.park_variation, park_s=run.park_s, return_s=run.return_s, at=now,
-                     statement=statement_digest(statement["body"]))
+                     statement=statement_digest(statement["body"]),
+                     origin=origin if carried is not None and carried.parks is not None else None)
+    if carried is not None:
+        _record(directory(root, name).parent / CARRIED_FILE, f"{role}:{stated.run_id}",
+                {"from": carried.collection, "statement": carried.statement, "loads": carried.loads,
+                 "contexts": carried.contexts,
+                 "parks": None if carried.parks is None else int(carried.parks["cycles"]), "at": now})
+    elif carried_measured(root, name, role, stated.run_id):
+        # measured here this time: an earlier carry of the same run no longer describes the statement
+        _record(directory(root, name).parent / CARRIED_FILE, f"{role}:{stated.run_id}", {})
     if on_run is not None:
         on_run(run)
     return statement["body"]

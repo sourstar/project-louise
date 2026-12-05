@@ -251,6 +251,26 @@ digest publishes and what 04 §4.5 weights. A run that fails writes
 nothing for the collection — a deferral, never an error on a document —
 and `hold collection show` says so.
 
+**The gate is per embedder, not per collection** (*amended 2026-12-05*,
+operator, verbatim: "The gate is per embedder, not per collection"). What a
+gate measures of the RUN — its fresh loads, its fresh contexts, its park
+cycles, nearly all of a gate's time — is measured once per run and role on
+this node and carried into every other space on the same run: a sister of
+another cut, another plugin's collection on the same encoder. Each
+collection still measures what its space changes: the set against its own
+reference, its own sixteen one at a time and reversed (they must be the
+run's bytes, or nothing is carried and the run is gated here in full), its
+batching, and the CPU reference. Only an EXACT measurement is carried, from
+a statement this node signed for the same run and role, on the same
+calibration set, over a window at least as long, passing for its own Codex,
+with every load (and, on an on-demand engine, every fresh context) giving
+the same bytes; park cycles go only from where they were counted, never
+from a copy. The statement is the one a full gate writes, key for key (no
+wire change); where its measurements were made is recorded beside it on
+the node (`state/gate-carried.json`) and said by `hold embedder check`.
+A later refusal of the run's cycles withdraws what was carried from them.
+`hold embedder check --remeasure` carries nothing.
+
 **A peer that DERIVES rather than embeds passes no gate, because there
 is no encoder to gate.** Where a space declares a `derivation` (02
 §2.7), its vectors are a pure function of another space's, computed by
