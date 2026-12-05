@@ -70,7 +70,10 @@ measured (published figures disagree).
   takes 9,679 MiB whole (estimate 9,420), loaded beside the embed-mode encoders with no eviction or refusal; a
   ~100k-token request answered 200 in 132 s; at 32,768 Qwen4 took ~25k tokens in 28 s and refused 52,035 by
   the server's count. Open WebUI v0.13.5 caps a fetched page at 100,000 characters (#1236, set and read back).
-  Owed: Qwen4's size at 131,072, at the operator's next switch to query mode.
+  Qwen4 (query mode's chat_large, `louise-chat-qwen4-35b-a3b--qwen4`) at 131,072, steady card: 25,158 MiB whole,
+  weights 21,162 (bench -v), so context and buffers ~4.0 GB — above the 2.5 GiB KV estimated from the 35B's
+  layout (its indexer, MTP layer and hyper-connections are not in that estimate). The card read 29,387 of
+  32,656 MiB with it loaded beside four small models; no eviction or refusal.
 
 ### 2026-12-04
 
