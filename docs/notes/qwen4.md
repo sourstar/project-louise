@@ -559,3 +559,21 @@ q8_1; the six F32 ones take 0048's mat-vec.
 - **For the card:** check 1 again, whole; `DSV4_HC_POST` 30 times with the default and with
   `GGML_SYCL_Q8_1_INPUT_SUM=1` (expected 0/30 and 2–3/30); `MUL_MAT` eval of q4_0, q4_1, q5_0, q5_1, q4_K and q5_K
   (the MMQ batches included) both ways.
+
+**Our fixes since Qwen4 against upstream** (checked 2026-12-05 against master `7f6ead10`, our base `8e23278c` of
+2026-11-27, and the open PRs). Upstream's SYCL backend has five commits since our base, none in these areas.
+| ours | upstream | same or different |
+|---|---|---|
+| 0045 fused top-k mask | a port of CUDA's `top-k-mask.cu`, which has not changed since | same |
+| 0046 FA refuses DKQ 576 at a GQA ratio not a multiple of 4 | open SYCL PR #33323 (2026-11-30): the same condition, word for word; CUDA master refuses the same shape | same: drop ours when #33323 merges |
+| 0047 `{[scale,] sigmoid, scale, dsv4_hc_post}` | a port of Vulkan's `HC_POST_GATE`, unchanged since | same |
+| 0047 `{mul_mat, scale, silu}` on ESIMD DMMV | no backend has it | ours alone |
+| 0048 chain of 3–8 ADDs | CUDA's n-way fused add and Vulkan's `multi_add`, unchanged; Metal fixed its own chain (#33217: packed addends reordered nodes by batch size), which ours does not do | same |
+| 0048 F32/BF16 mat-vec | a port of CUDA's `mmvf`; its only change since is a HIP reduction path (#32215) | same |
+| 0048 concat sized to its output | **different.** CUDA's contiguous concat was already one thread an element for every row length at our base; since #33463 (2026-12-04) its `i3` slices go in one launch; since #33389 (2026-12-03) non-contiguous rows of `ne0` ≤ 128 take a flat kernel with fast division. Ours: contiguous rows under 256 only, the host loop over `i3` kept, 64-bit division. The same bytes (a copy); ours is narrower and our own design | different |
+| 0049 executables kept per topology | **different, no equivalent.** CUDA splits a graph into chunks of 512 nodes (`GGML_CUDA_GRAPH_CHUNK_SIZE`), one executable each, and re-instantiates a chunk whose update fails; neither CUDA nor SYCL keeps more than one per chunk or graph. Both share the warmup rule (no recording while the node properties hold) | ours alone |
+| 0050 q8_1 sum | #31247 (CUDA, merged) ported; flash attention's from open PR #33425; open SYCL PR #33717 (Q2_0 MoE kernels) reads the same sum and is covered by it | same |
+| 0051 binary ops offered for their types | the rule #33190 (2026-12-02) applied to CUDA's and the CPU's `supports_op` for BF16, not to SYCL | same rule |
+- Our builds do not set `GGML_SYCL_FA_ALL_QUANTS`, so SYCL's vec flash attention takes q4_0 and q8_0 K caches only:
+  0050's flash attention change reaches q4_0 K caches, and #33425's test cases of q4_1, q5_0 and q5_1 report "not
+  supported" on SYCL. Upstream's c7a9208f (since our base) applies the same type check to V and before the MKL path.
