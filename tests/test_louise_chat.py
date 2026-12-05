@@ -10,7 +10,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from app import api, config, llm, node_mode, plain_chat
+from app import api, config, db, llm, node_mode, plain_chat
 from tests.test_mode_of_use import platform  # noqa: F401
 
 CONVERSATION = [{"role": "system", "content": "Be brief."}, {"role": "user", "content": "Ciao"},
@@ -171,3 +171,26 @@ def test_it_goes_through_louises_own_client(client, monkeypatch, platform):  # n
 def test_a_search_model_still_searches(client, model):
     with pytest.raises(AssertionError, match="searched"):
         client.post("/v1/chat/completions", headers=ADMIN, json={"model": "louise", "messages": CONVERSATION})
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_each_answer_says_its_line_in_the_nodes_event_log(client, model, stream):
+    """The line is WRITTEN, not only attempted: the route opens the log
+    connection, the threadpool or the stream's iterations write it (2026-12-05,
+    live: every line refused, "SQLite objects created in a thread can only be
+    used in that same thread")."""
+    node_mode.switch("embed", by="test")
+    client.post("/v1/chat/completions", headers=ADMIN,
+                json={"model": "louise-chat", "messages": CONVERSATION, "stream": stream})
+    lines = [r[0] for r in db.control().execute("SELECT message FROM events WHERE stage = 'chat'")]
+    assert any(m.startswith("louise-chat: ") and m.endswith(" by chat-9b") for m in lines), lines
+
+
+def test_a_requests_log_connection_is_written_from_another_thread(isolated_config):
+    """Louise's own answer stream too: `answer_parts` writes its lines from
+    whichever thread runs each iteration, on the connection its route opened."""
+    from concurrent.futures import ThreadPoolExecutor
+    con = api._log_con()
+    with ThreadPoolExecutor(1) as pool:
+        pool.submit(db.log_event, con, "info", "chat", "answer: from another thread").result()
+    assert con.execute("SELECT COUNT(*) FROM events WHERE message = 'answer: from another thread'").fetchone()[0] == 1
