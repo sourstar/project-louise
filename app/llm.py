@@ -304,6 +304,17 @@ def chat(messages: list[dict], temperature: float | None = 0.3, max_tokens: int 
     shorter one (a cold model's load is bounded apart, by `warm`).
     `temperature` or `max_tokens` None sends none (the model file's own);
     `sampling`: this request's other sampling values (`_request`)."""
+    return chat_ended(messages, temperature, max_tokens, num_ctx, level=level, timeout=timeout,
+                      sampling=sampling)[0]
+
+
+def chat_ended(messages: list[dict], temperature: float | None = 0.3, max_tokens: int | None = 1500,
+               num_ctx: int = 16384, *, level: Level = Level.CHAT,
+               timeout: float | None = None, sampling: dict | None = None) -> tuple[str, str | None]:
+    """`chat`, and how the answer ended: the endpoint's own word for it
+    (OpenAI's `finish_reason`, Ollama's `done_reason`) — "stop" whole,
+    "length" a token cap — None where it said none. `louise-chat` hands it
+    to its client, as OpenAI does (app/plain_chat.py)."""
     warm(level)
     short = timeout is not None                   # a call on a search's path: once more at most
     timeout = config.LLM_TIMEOUT if timeout is None else timeout
@@ -319,8 +330,9 @@ def chat(messages: list[dict], temperature: float | None = 0.3, max_tokens: int 
         got = r.json()
         model_use.touch(config.CHAT_URL, config.CHAT_MODEL)       # a real answer (app/model_use.py)
         if config.CHAT_API == "openai":
-            return strip_think(got["choices"][0]["message"]["content"] or "")
-        return strip_think(got["message"]["content"])
+            choice = got["choices"][0]
+            return strip_think(choice["message"]["content"] or ""), choice.get("finish_reason")
+        return strip_think(got["message"]["content"]), got.get("done_reason")
 
 @dataclass(frozen=True)
 class ToolCall:
