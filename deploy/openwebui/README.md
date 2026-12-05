@@ -9,7 +9,8 @@ the node shows the first two filled in for the person reading it.
    plain chat with the node's chat model, no search: the large model in
    query mode, the small one in embed mode, whichever is current, loaded by
    Louise. Its temperature is the one set in Open WebUI, else the model's
-   own.
+   own. Function calling works in both of Open WebUI's modes, Default and
+   Native (the model calls Open WebUI's tools itself; streamed).
 2. **As a tool (MCP).** Admin Settings → External Tools → `+`. Type MCP
    (Streamable HTTP), URL `<louise>/api/ask/mcp`, Bearer with a Louise
    key. The chat's own model decides when to search.

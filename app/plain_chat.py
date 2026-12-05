@@ -22,9 +22,15 @@ titles and tags) gets 20 tokens of the model's, never a note of ours in
 them. A stream that broke (an error, no end) is the one that says so in its
 text, since the protocol has no other way to.
 
-Not passed: `tools` (a client's NATIVE function calling; Open WebUI's
-default, prompt-based mode works, since it is plain chat). Nothing of the
-conversation is logged: one line per answer with its size, time and model.
+NATIVE FUNCTION CALLING (operator, 2026-12-05, "B": passed, and streamed
+word by word): the client's `tools`, `tool_choice` and
+`parallel_tool_calls` go to the model as sent; the calls it asks for come
+back as OpenAI's `tool_calls` — in a stream as the endpoint's own
+`delta.tool_calls`, relayed as they come — ended by `finish_reason`
+"tool_calls"; the client runs its tools and sends their results as `tool`
+messages, which go as sent like every other turn. Nothing of the
+conversation is logged: one line per answer with its size, time, model and
+how many tool calls it asked for.
 """
 from __future__ import annotations
 
@@ -62,6 +68,15 @@ def sampling_of(fields: dict[str, Any]) -> tuple[float | None, int | None, dict[
     return temperature, max_tokens, other
 
 
+#: the protocol fields of a client's function calling, sent as given
+TOOL_FIELDS = frozenset({"tools", "tool_choice", "parallel_tool_calls"})
+
+
+def tools_of(fields: dict[str, Any]) -> dict[str, Any] | None:
+    """The function-calling fields the client SENT, or None."""
+    return {k: v for k, v in fields.items() if k in TOOL_FIELDS and v is not None} or None
+
+
 def answered_by() -> str:
     """The chat model the node's mode names now (config.CHAT_MODEL)."""
     return str(config.CHAT_MODEL or "")
@@ -92,26 +107,36 @@ def complete(messages: list[dict], fields: dict[str, Any], con) -> tuple[int, di
     model = answered_by()
     t0 = time.time()
     try:
-        text, finish = llm.chat_ended(messages, temperature=temperature, max_tokens=max_tokens,
-                                      sampling=other or None)
+        reply = llm.chat_reply(messages, temperature=temperature, max_tokens=max_tokens,
+                               sampling=other or None, fields=tools_of(fields))
     except (llm.ChatRefused, httpx.HTTPError) as e:
         _said(con, "warn", f"{MODEL_ID}: refused after {time.time() - t0:.1f} s by {model}: {e}")
         return refused(e)
-    finish = finish or "stop"
-    _said(con, "info", f"{MODEL_ID}: {len(text)} chars in {time.time() - t0:.1f} s by {model}{_ending(finish)}")
+    calls = reply.tool_calls
+    finish = reply.finish_reason or ("tool_calls" if calls else "stop")
+    message: dict[str, Any] = {"role": "assistant", "content": reply.text}
+    if calls:
+        message["tool_calls"] = calls
+        message["content"] = reply.text or None          # OpenAI's null beside the calls
+    _said(con, "info", f"{MODEL_ID}: {len(reply.text)} chars in {time.time() - t0:.1f} s by {model}"
+                       f"{_calls(len(calls))}{_ending(finish)}")
     return 200, {"id": f"chatcmpl-{uuid.uuid4().hex[:12]}", "object": "chat.completion",
                  "created": int(time.time()), "model": model,
-                 "choices": [{"index": 0, "finish_reason": finish,
-                              "message": {"role": "assistant", "content": text}}]}
+                 "choices": [{"index": 0, "finish_reason": finish, "message": message}]}
 
 
 def _ending(finish: str) -> str:
-    return "" if finish == "stop" else f", ended by finish_reason={finish}" + (
+    return "" if finish in ("stop", "tool_calls") else f", ended by finish_reason={finish}" + (
         " (the token limit)" if finish == "length" else "")
 
 
+def _calls(n: int) -> str:
+    return f", {n} tool call{'s' if n != 1 else ''}" if n else ""
+
+
 def parts(messages: list[dict], fields: dict[str, Any], con) -> Iterator[tuple[str, Any]]:
-    """The answer as it comes: ("delta", text), ("keepalive", None) while
+    """The answer as it comes: ("delta", text), ("tools", the endpoint's
+    `delta.tool_calls`), ("keepalive", None) while
     nothing has arrived for KEEPALIVE_S, then ("end", finish_reason) — the
     endpoint's, "length" for a cap — or ("cut", why) first when the stream
     BROKE (an error, no end marker). The model runs in a thread, so a
@@ -124,11 +149,12 @@ def parts(messages: list[dict], fields: dict[str, Any], con) -> Iterator[tuple[s
 
     def pump() -> None:
         it = llm.chat_stream(messages, temperature=temperature, max_tokens=max_tokens,
-                             sampling=other or None)
+                             sampling=other or None, fields=tools_of(fields))
         try:
             while not stop.is_set():
                 try:
-                    q.put(("delta", next(it)))
+                    got = next(it)
+                    q.put(("tools", got.calls) if isinstance(got, llm.ToolDeltas) else ("delta", got))
                 except StopIteration as s:
                     q.put(("end", s.value))
                     return
@@ -140,6 +166,7 @@ def parts(messages: list[dict], fields: dict[str, Any], con) -> Iterator[tuple[s
     threading.Thread(target=pump, name="louise-chat", daemon=True).start()
     t0 = time.time()
     chars, first, why, finish = 0, None, None, "stop"
+    called: set = set()                      # the tool calls asked for, by their index
     try:
         while True:
             try:
@@ -153,6 +180,12 @@ def parts(messages: list[dict], fields: dict[str, Any], con) -> Iterator[tuple[s
                 chars += len(value)
                 yield ("delta", value)
                 continue
+            if kind == "tools":
+                if first is None:
+                    first = time.time() - t0
+                called.update(c.get("index", i) for i, c in enumerate(value) if isinstance(c, dict))
+                yield ("tools", value)
+                continue
             if kind == "error":
                 why = (refused(value)[1]["error"]["message"]
                        if isinstance(value, (llm.ChatRefused, httpx.HTTPError))
@@ -161,19 +194,21 @@ def parts(messages: list[dict], fields: dict[str, Any], con) -> Iterator[tuple[s
                 why = "the stream said no end"
             elif value.error is not None or (value.finish_reason is None and not value.done):
                 why = value.why()            # broke: said in the text, the protocol has no other way
-            else:
-                finish = value.finish_reason or "stop"   # the endpoint's own end, a cap included
+            else:   # the endpoint's own end, a cap included
+                finish = value.finish_reason or ("tool_calls" if called else "stop")
             break
     except GeneratorExit:
         stop.set()
         raise
     secs = time.time() - t0
     if why is not None:
-        _said(con, "warn", f"{MODEL_ID}: answer cut after {chars} chars, {secs:.1f} s, by {model}: {why}")
+        _said(con, "warn", f"{MODEL_ID}: answer cut after {chars} chars{_calls(len(called))}, {secs:.1f} s, "
+                           f"by {model}: {why}")
         yield ("cut", why)
     else:
         lead = f", first word at {first:.1f} s" if first is not None else ""
-        _said(con, "info", f"{MODEL_ID}: {chars} chars in {secs:.1f} s{lead} by {model}{_ending(finish)}")
+        _said(con, "info", f"{MODEL_ID}: {chars} chars in {secs:.1f} s{lead} by {model}"
+                           f"{_calls(len(called))}{_ending(finish)}")
     yield ("end", finish)
 
 
@@ -196,6 +231,8 @@ def chunks(messages: list[dict], fields: dict[str, Any], con) -> Iterator[str]:
                 yield ": keepalive\n\n"
             elif kind == "delta":
                 yield chunk({"content": value})
+            elif kind == "tools":
+                yield chunk({"tool_calls": value})     # the endpoint's own deltas, as they came
             elif kind == "cut":
                 yield chunk({"content": f"\n[answer cut: {value}]"})
             elif kind == "end":
