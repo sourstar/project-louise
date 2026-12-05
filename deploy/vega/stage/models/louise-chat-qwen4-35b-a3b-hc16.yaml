@@ -4,13 +4,15 @@
 # node by tools/qwen4_hc16.py from arm 1's file; its manifest (…-hc16.gguf.json) names every swapped tensor's
 # sha256. Arm 1's settings line for line; the two arms differ in the hyper-connections' precision alone.
 # LOADS ONLY ON engine-qwen4 (790799dea196) OR LATER.
+# THE EXPERTS' RECORD (LLAMA_MOE_RECORD_DIR, the 35B's env line): this file loads the model WHOLE on the
+# card, so there is no cache and the line is inert (tests/test_localai_staged_moe_record.py).
 {
   "name": "louise-chat-qwen4-35b-a3b-hc16",
   "concurrency_groups": [
     "louise-large-chat"
   ],
   "backend": "vega-louise-llama-cpp",
-  "context_size": 16384,
+  "context_size": 32768,
   "env": {
     "GGML_SYCL_ENABLE_DNN": "0",
     "GGML_SYCL_FA_ONEDNN": "0",

@@ -5,13 +5,15 @@
 # there is no draft file and no download. It drafts tokens that the model verifies in one batch: greedy answers are
 # the model's own, and the speed depends on how many drafts are accepted. Not yet run on SYCL here.
 # LOADS ONLY ON engine-qwen4 (790799dea196) OR LATER. ONE LARGE CHAT MODEL ON THE CARD AT A TIME: `concurrency_groups`.
+# THE EXPERTS' RECORD (LLAMA_MOE_RECORD_DIR, the 35B's env line): this file loads the model WHOLE on the
+# card, so there is no cache and the line is inert (tests/test_localai_staged_moe_record.py).
 {
   "name": "louise-chat-qwen4-35b-a3b-mtp",
   "concurrency_groups": [
     "louise-large-chat"
   ],
   "backend": "vega-louise-llama-cpp",
-  "context_size": 16384,
+  "context_size": 32768,
   "env": {
     "GGML_SYCL_ENABLE_DNN": "0",
     "GGML_SYCL_FA_ONEDNN": "0",
