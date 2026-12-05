@@ -101,7 +101,7 @@ def test_the_mcp_loop_sizes_with_the_same_numbers():
 
 def test_ask_never_sizes_a_request_beyond_a_chat_model_s_context():
     """Ask's budget is at most every staged chat model's context (operator, 2026-12-05,
-    "B": the 9B and the 35B went to 32,768 for Open WebUI's web pages; Ask's stayed)."""
+    "B", then "Go 131072 for both": the 9B and the 35B went to 131,072 for Open WebUI's web pages; Ask's stayed)."""
     import json
     from pathlib import Path
     models = Path(__file__).resolve().parents[1] / "deploy" / "vega" / "stage" / "models"
@@ -110,7 +110,7 @@ def test_ask_never_sizes_a_request_beyond_a_chat_model_s_context():
         text = f.read_text(encoding="utf-8")
         sizes[f.stem] = json.loads(text[text.index("{"):])["context_size"]
     assert sizes and min(sizes.values()) >= llm.CONTEXT_TOKENS == 16384
-    assert sizes["louise-chat-qwen3.5-9b-q4-p0"] == sizes["louise-chat-qwen3.6-35b-a3b"] == 32768
+    assert sizes["louise-chat-qwen3.5-9b-q4-p0"] == sizes["louise-chat-qwen3.6-35b-a3b"] == 131072
 
 
 # --- defect 1: the prompt is sized before the call -----------------------------

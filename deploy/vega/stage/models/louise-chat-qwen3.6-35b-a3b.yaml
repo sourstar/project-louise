@@ -5,7 +5,7 @@
 # louise-sum-qwen3.6-35b-a3b already installed for the summaries; nothing new
 # is downloaded. Outside the "under 9 B" focus by the operator's own choice.
 # Ours on top, as for the other Qwen candidates: our llama.cpp package and the
-# measured SYCL set, parallel 1, a 32k context (below), seed 0, no drafter, no vision
+# measured SYCL set, parallel 1, a 128k context (below), seed 0, no drafter, no vision
 # projector, thinking off; the card's instruct sampling (0.7 / 0.8 / 20 /
 # presence 1.5; Ask sends its own temperature per request).
 # FIT: ~20 GB loaded; checked beside the embedder and the reranker before the
@@ -22,16 +22,17 @@
 # `concurrency_groups` — a model of the group is never loaded beside another of it; the other is
 # unloaded first, whoever asks (Louise, LocalAI's page, a script). 2026-11-29 11:05Z: the 35B and a
 # Lightning arm loaded by hand filled the card; the encoder's pool was refused five times.
-# CONTEXT 32,768 (operator, 2026-12-05, "B"; it was 16,384): Open WebUI's "Chat" reads whole web pages,
-# and one page outgrew 16,384. The model's own maximum is 262,144 (config.json max_position_embeddings).
-# Only 10 of its 40 layers keep a KV cache (full_attention_interval 4; 2 KV heads of 256, f16): 20 KiB a
-# token, so +320 MiB on the card for the 16,384 added - estimated, the node measures. Ask's own budget
+# CONTEXT 131,072 (operator, 2026-12-05: "B", then "Go 131072 for both"; it was 16,384): Open WebUI's
+# "Chat" reads whole web pages, and one page outgrew 16,384. Half the model's own maximum, 262,144 (config.json
+# max_position_embeddings). Only 10 of its 40 layers keep a KV cache (full_attention_interval 4; 2 KV heads of
+# 256, f16): 20 KiB a token, 2.5 GiB at 131,072 (+2.2 GiB over 16,384) - estimated, the node measures. The arms'
+# own maxima: Qwen4 1,048,576, Lightning 262,144 (their config.json). Ask's own budget
 # stays 16,384 (app/llm.py CONTEXT_TOKENS). Its candidate arms (qwen4, Lightning) follow this file.
 {
   "name": "louise-chat-qwen3.6-35b-a3b",
   "concurrency_groups": ["louise-large-chat"],
   "backend": "vega-louise-llama-cpp",
-  "context_size": 32768,
+  "context_size": 131072,
   "env": {
     "GGML_SYCL_ENABLE_DNN": "0",
     "GGML_SYCL_FA_ONEDNN": "0",
