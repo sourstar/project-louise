@@ -11,6 +11,14 @@ the node shows the first two filled in for the person reading it.
    Louise. Its temperature is the one set in Open WebUI, else the model's
    own. Function calling works in both of Open WebUI's modes, Default and
    Native (the model calls Open WebUI's tools itself; streamed).
+   **Speech** (Admin Settings → Audio; operator, 2026-12-05): STT and TTS
+   engine OpenAI, URL `<louise>/v1`, the same Louise key, model and voice
+   left BLANK, so Louise uses the node's STT and TTS models and picks the
+   voice: the key's account's own, else the synthetic voice of each
+   sentence's language, among the voices its Users tab allows. Louise's VAD
+   trims only a 16-bit 16 kHz mono WAV (the Ask page's form); Open WebUI
+   sends MP3, which goes to the STT model whole (operator's choice "C": no
+   decoder added; miniaudio, ~1 MB, would read MP3/FLAC/Ogg if wanted).
 2. **As a tool (MCP).** Admin Settings → External Tools → `+`. Type MCP
    (Streamable HTTP), URL `<louise>/api/ask/mcp`, Bearer with a Louise
    key. The chat's own model decides when to search.
