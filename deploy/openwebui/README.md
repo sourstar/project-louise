@@ -19,6 +19,11 @@ the node shows the first two filled in for the person reading it.
    trims only a 16-bit 16 kHz mono WAV (the Ask page's form); Open WebUI
    sends MP3, which goes to the STT model whole (operator's choice "C": no
    decoder added; miniaudio, ~1 MB, would read MP3/FLAC/Ogg if wanted).
+   **Web pages** (operator, 2026-12-05, "A"): Open WebUI's `fetch_url` tool cuts each page at
+   100,000 characters (`web.fetch.max_content_length`, env `WEB_FETCH_MAX_CONTENT_LENGTH`; stored in
+   Open WebUI's database, which wins over the env), about 25–33k tokens, so three pages and the
+   conversation fit the chat models' 131,072-token context (#1235). A page that reads 18,760 tokens no
+   longer fills a 16,384 context: both limits went up together.
 2. **As a tool (MCP).** Admin Settings → External Tools → `+`. Type MCP
    (Streamable HTTP), URL `<louise>/api/ask/mcp`, Bearer with a Louise
    key. The chat's own model decides when to search.
