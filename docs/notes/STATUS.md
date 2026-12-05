@@ -55,7 +55,12 @@ measured (published figures disagree).
   no search. One name in Open WebUI whatever the mode — the mode's model answers (`chat_large` in query mode,
   `chat_small` in embed mode) through Louise's own client, so its memory management; the client's messages and
   sampling as sent (none: the model file's own, not a search's 0.3); the answer's `model` names who answered.
-  Before it, a plain chat went to LocalAI directly and bypassed the keeper. app/plain_chat.py.
+  Before it, a plain chat went to LocalAI directly and bypassed the keeper. app/plain_chat.py. Then, the same
+  day: the request's log connection shared across threads (#1230, its line was refused live); a cap is
+  `finish_reason` "length" with nothing added to the text (#1231, Open WebUI's titles); NATIVE FUNCTION CALLING
+  (operator "B"): the client's `tools` as sent, the calls back as OpenAI's `tool_calls`, streamed as the
+  endpoint's own deltas (`llm.ToolDeltas`, `llm.chat_reply`). Owed: one Native-mode tool round in Open WebUI on
+  the node — the engine must stream `delta.tool_calls` (LocalAI's tools path), which only the node can show.
 
 ### 2026-12-04
 

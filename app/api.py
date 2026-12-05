@@ -1306,9 +1306,14 @@ class ChatBody(BaseModel):
     frequency_penalty: float | None = None
     repeat_penalty: float | None = None
     seed: int | None = None
+    # and its native function calling (operator, 2026-12-05, "B"): the
+    # client's tools, sent as given; the calls come back as OpenAI's
+    tools: list[dict] | None = None
+    tool_choice: str | dict | None = None
+    parallel_tool_calls: bool | None = None
 
 #: what `louise-chat` passes on of a body, when the client sent it
-_PLAIN_FIELDS = frozenset(llm.SAMPLING_KEYS | {"max_tokens", "max_completion_tokens"})
+_PLAIN_FIELDS = frozenset(llm.SAMPLING_KEYS | {"max_tokens", "max_completion_tokens"} | plain_chat.TOOL_FIELDS)
 
 def _text_of(content) -> str:
     """A message's text: a string, or OpenAI's list of parts (Open WebUI

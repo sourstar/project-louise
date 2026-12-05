@@ -166,6 +166,51 @@ class Piece:
     error: str | None = None
     #: what the server said of its own work on this request (`_server_said`), where a line says it
     usage: dict | None = None
+    #: the tool calls this line carries, OpenAI's delta form (`index`, `id`,
+    #: `function.name`, `function.arguments` in pieces): only where the
+    #: request declared tools (`louise-chat`'s client's own, app/plain_chat.py)
+    tool_calls: list | None = None
+
+
+@dataclass(frozen=True)
+class ToolDeltas:
+    """What `chat_stream` yields beside text when the endpoint streams tool
+    calls: OpenAI's `delta.tool_calls`, as the endpoint sent them. Only a
+    request that declared tools gets one; Louise's own answers never do."""
+    calls: list
+
+
+@dataclass(frozen=True)
+class Reply:
+    """A whole answer (`chat_reply`): its text, the endpoint's own word for
+    how it ended (`finish_reason`, Ollama's `done_reason`; None where it
+    said none) and the tool calls it asked for, in OpenAI's form."""
+    text: str
+    finish_reason: str | None = None
+    tool_calls: list = field(default_factory=list)
+
+
+def openai_calls(raw: list | None, *, delta: bool = False) -> list:
+    """Tool calls in OpenAI's form, whichever dialect gave them: OpenAI's as
+    they came; Ollama's (`function.arguments` an object, no id) given an id
+    and their arguments as the JSON text OpenAI carries — and, for a stream,
+    each its `index`, since Ollama sends a call whole in one line."""
+    out = []
+    for i, tc in enumerate(raw or []):
+        if not isinstance(tc, dict):
+            continue
+        fn = tc.get("function")
+        if config.CHAT_API == "openai" or not isinstance(fn, dict):
+            out.append(tc)
+            continue
+        args = fn.get("arguments")
+        call = {"id": tc.get("id") or f"call_{i}", "type": "function",
+                "function": {"name": fn.get("name"),
+                             "arguments": args if isinstance(args, str) else json.dumps(args or {})}}
+        if delta:
+            call["index"] = i
+        out.append(call)
+    return out
 
 
 def _server_said(obj: dict) -> dict | None:
@@ -272,8 +317,10 @@ def _piece(line: str) -> Piece:
             msg = err.get("message") if isinstance(err, dict) else err
             return Piece(error=str(msg)[:300])
         choice = (obj.get("choices") or [{}])[0]
-        return Piece(text=(choice.get("delta") or {}).get("content") or "",
-                     finish_reason=choice.get("finish_reason") or None, usage=_server_said(obj))
+        delta = choice.get("delta") or {}
+        return Piece(text=delta.get("content") or "",
+                     finish_reason=choice.get("finish_reason") or None, usage=_server_said(obj),
+                     tool_calls=delta.get("tool_calls") or None)
     try:
         obj = json.loads(line)
     except json.JSONDecodeError:
@@ -283,9 +330,11 @@ def _piece(line: str) -> Piece:
     if obj.get("error") is not None:
         return Piece(error=str(obj["error"])[:300])
     done = bool(obj.get("done"))
-    return Piece(text=obj.get("message", {}).get("content", ""), over=done,
+    message = obj.get("message", {})
+    return Piece(text=message.get("content", ""), over=done,
                  finish_reason=(obj.get("done_reason") or None) if done else None,
-                 usage=_server_said(obj) if done else None)
+                 usage=_server_said(obj) if done else None,
+                 tool_calls=openai_calls(message.get("tool_calls"), delta=True) or None)
 
 
 def _delta(line: str) -> tuple[str, bool]:
@@ -304,22 +353,25 @@ def chat(messages: list[dict], temperature: float | None = 0.3, max_tokens: int 
     shorter one (a cold model's load is bounded apart, by `warm`).
     `temperature` or `max_tokens` None sends none (the model file's own);
     `sampling`: this request's other sampling values (`_request`)."""
-    return chat_ended(messages, temperature, max_tokens, num_ctx, level=level, timeout=timeout,
-                      sampling=sampling)[0]
+    return chat_reply(messages, temperature, max_tokens, num_ctx, level=level, timeout=timeout,
+                      sampling=sampling).text
 
 
-def chat_ended(messages: list[dict], temperature: float | None = 0.3, max_tokens: int | None = 1500,
-               num_ctx: int = 16384, *, level: Level = Level.CHAT,
-               timeout: float | None = None, sampling: dict | None = None) -> tuple[str, str | None]:
-    """`chat`, and how the answer ended: the endpoint's own word for it
-    (OpenAI's `finish_reason`, Ollama's `done_reason`) — "stop" whole,
-    "length" a token cap — None where it said none. `louise-chat` hands it
-    to its client, as OpenAI does (app/plain_chat.py)."""
+def chat_reply(messages: list[dict], temperature: float | None = 0.3, max_tokens: int | None = 1500,
+               num_ctx: int = 16384, *, level: Level = Level.CHAT, timeout: float | None = None,
+               sampling: dict | None = None, fields: dict | None = None) -> Reply:
+    """`chat`, whole: the text, how it ended — the endpoint's own word for
+    it (OpenAI's `finish_reason`, Ollama's `done_reason`): "stop" whole,
+    "length" a token cap, "tool_calls" — and the tool calls it asked for.
+    `fields`: this request's protocol fields beyond the sampling (`tools`,
+    `tool_choice`, `parallel_tool_calls`: `louise-chat`'s client's own,
+    app/plain_chat.py), sent as given."""
     warm(level)
     short = timeout is not None                   # a call on a search's path: once more at most
     timeout = config.LLM_TIMEOUT if timeout is None else timeout
     url, body = _request(messages, stream=False, temperature=temperature,
                          max_tokens=max_tokens, num_ctx=num_ctx, sampling=sampling)
+    body.update(fields or {})
     with dispatch.call(config.CHAT_URL, level, timeout=timeout), \
             httpx.Client(timeout=timeout) as client:
         # the card refused the chat its memory: room made, asked again — an
@@ -331,8 +383,12 @@ def chat_ended(messages: list[dict], temperature: float | None = 0.3, max_tokens
         model_use.touch(config.CHAT_URL, config.CHAT_MODEL)       # a real answer (app/model_use.py)
         if config.CHAT_API == "openai":
             choice = got["choices"][0]
-            return strip_think(choice["message"]["content"] or ""), choice.get("finish_reason")
-        return strip_think(got["message"]["content"]), got.get("done_reason")
+            msg = choice["message"]
+            return Reply(strip_think(msg.get("content") or ""), choice.get("finish_reason"),
+                         openai_calls(msg.get("tool_calls")))
+        msg = got["message"]
+        return Reply(strip_think(msg.get("content") or ""), got.get("done_reason"),
+                     openai_calls(msg.get("tool_calls")))
 
 @dataclass(frozen=True)
 class ToolCall:
@@ -403,17 +459,19 @@ def tool_message(call: ToolCall, content: str) -> dict:
 
 def chat_stream(messages: list[dict], temperature: float | None = 0.3,
                 max_tokens: int | None = None, num_ctx: int = 16384, *,
-                level: Level = Level.CHAT, sampling: dict | None = None):
+                level: Level = Level.CHAT, sampling: dict | None = None, fields: dict | None = None):
     """Yield content deltas; RETURN a `StreamEnd` saying how the answer
     ended (`end = yield from chat_stream(...)`): a caller that shows the
     answer can tell a whole one from one the endpoint capped, failed or
     closed early. The claim and the gate are held for the whole stream:
-    the model is working until the last token."""
+    the model is working until the last token. `fields` as `chat_reply`'s;
+    a request that declared tools also gets `ToolDeltas`, as they come."""
     t_call = time.monotonic()
     warm(level)
     t_warm = time.monotonic()
     url, body = _request(messages, stream=True, temperature=temperature,
                          max_tokens=max_tokens, num_ctx=num_ctx, sampling=sampling)
+    body.update(fields or {})
     finish: str | None = None
     said: dict = {}
     clock: dict = {}
@@ -484,6 +542,9 @@ def chat_stream(messages: list[dict], temperature: float | None = 0.3,
                         if piece.text:
                             clock.setdefault("first", time.monotonic())
                             yield piece.text
+                        if piece.tool_calls:
+                            clock.setdefault("first", time.monotonic())
+                            yield ToolDeltas(piece.tool_calls)
                         if piece.over:
                             return StreamEnd(finish, True, None, times())
                     if not again:

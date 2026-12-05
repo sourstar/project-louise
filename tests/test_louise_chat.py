@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -33,21 +34,23 @@ def model(monkeypatch):
     """The chat client's calls, answered without a model; no search allowed."""
     seen: list[dict] = []
 
-    def chat_ended(messages, temperature=0.3, max_tokens=1500, num_ctx=16384, *, sampling=None, **k):
+    def chat_reply(messages, temperature=0.3, max_tokens=1500, num_ctx=16384, *, sampling=None,
+                   fields=None, **k):
         seen.append({"messages": messages, "temperature": temperature, "max_tokens": max_tokens,
-                     "sampling": sampling, "model": config.CHAT_MODEL})
-        return f"answered by {config.CHAT_MODEL}", "stop"
+                     "sampling": sampling, "fields": fields, "model": config.CHAT_MODEL})
+        return llm.Reply(f"answered by {config.CHAT_MODEL}", "stop")
 
-    def chat_stream(messages, temperature=0.3, max_tokens=None, num_ctx=16384, *, sampling=None, **k):
+    def chat_stream(messages, temperature=0.3, max_tokens=None, num_ctx=16384, *, sampling=None,
+                    fields=None, **k):
         seen.append({"messages": messages, "temperature": temperature, "max_tokens": max_tokens,
-                     "sampling": sampling, "model": config.CHAT_MODEL, "stream": True})
+                     "sampling": sampling, "fields": fields, "model": config.CHAT_MODEL, "stream": True})
         yield "Bene, "
         yield "grazie."
         return llm.StreamEnd("stop", True, None)
 
     def no_search(*a, **k):
         raise AssertionError("louise-chat searched")
-    monkeypatch.setattr(llm, "chat_ended", chat_ended)
+    monkeypatch.setattr(llm, "chat_reply", chat_reply)
     monkeypatch.setattr(llm, "chat_stream", chat_stream)
     monkeypatch.setattr(api, "_run_search", no_search)
     return seen
@@ -87,7 +90,7 @@ def test_the_conversation_and_the_clients_sampling_go_as_sent(client, model):
 def test_what_the_client_leaves_out_the_models_file_decides(client, model):
     client.post("/v1/chat/completions", headers=ADMIN, json={"model": "louise-chat", "messages": CONVERSATION})
     call = model[-1]
-    assert (call["temperature"], call["max_tokens"], call["sampling"]) == (None, None, None), \
+    assert (call["temperature"], call["max_tokens"], call["sampling"], call["fields"]) == (None, None, None, None), \
         "not Louise's 0.3: a regular chat runs at its own model's sampling"
 
 
@@ -122,7 +125,7 @@ def test_a_capped_answer_ends_as_openai_says_with_nothing_added(client, monkeypa
     "[answer cut: …]" in its text — in an Open WebUI title, say. The cap is
     `finish_reason` "length", the text the model's alone; streamed or whole."""
     assert _streamed(client, monkeypatch, llm.StreamEnd("length", True, None)) == ("Bene", "length")
-    monkeypatch.setattr(llm, "chat_ended", lambda *a, **k: ("Bene", "length"))
+    monkeypatch.setattr(llm, "chat_reply", lambda *a, **k: llm.Reply("Bene", "length"))
     r = client.post("/v1/chat/completions", headers=ADMIN,
                     json={"model": "louise-chat", "messages": CONVERSATION, "max_tokens": 1})
     choice = r.json()["choices"][0]
@@ -137,13 +140,12 @@ def test_a_broken_stream_says_so_in_its_text(client, monkeypatch, end, why):
 
 
 def test_a_conversation_over_the_context_is_the_clients_error(client, monkeypatch):
-    import httpx
 
-    def chat_ended(*a, **k):
+    def chat_reply(*a, **k):
         req = httpx.Request("POST", "http://gpu:8080/v1/chat/completions")
         raise llm.ContextExceeded("400 Bad Request", request=req, response=httpx.Response(400, request=req),
                                   requested=40_000, available=32_768)
-    monkeypatch.setattr(llm, "chat_ended", chat_ended)
+    monkeypatch.setattr(llm, "chat_reply", chat_reply)
     r = client.post("/v1/chat/completions", headers=ADMIN, json={"model": "louise-chat", "messages": CONVERSATION})
     assert r.status_code == 400 and r.json()["error"]["code"] == "context_length_exceeded"
     assert "40,000 of 32,768" in r.json()["error"]["message"]
@@ -232,5 +234,104 @@ def test_the_client_reads_how_the_answer_ended(isolated_config, monkeypatch, dia
         def json(self):
             return answer
     monkeypatch.setattr(llm, "_post_with_room", lambda post, answer: Answer())
-    assert llm.chat_ended([{"role": "user", "content": "x"}], max_tokens=1) == ("Be", ended)
+    reply = llm.chat_reply([{"role": "user", "content": "x"}], max_tokens=1)
+    assert (reply.text, reply.finish_reason, reply.tool_calls) == ("Be", ended, [])
     assert llm.chat([{"role": "user", "content": "x"}], max_tokens=1) == "Be"
+
+
+
+# --- native function calling (operator, 2026-12-05, "B": passed, streamed word by word) ---
+
+TOOLS = [{"type": "function", "function": {"name": "web_search", "description": "Search the web",
+                                           "parameters": {"type": "object",
+                                                          "properties": {"query": {"type": "string"}}}}}]
+CALL = {"id": "call_1", "type": "function", "function": {"name": "web_search", "arguments": '{"query": "meteo"}'}}
+WITH_RESULT = CONVERSATION + [{"role": "assistant", "content": None, "tool_calls": [CALL]},
+                              {"role": "tool", "tool_call_id": "call_1", "content": "Sole, 12 gradi"}]
+
+
+def test_the_clients_tools_go_as_sent_and_its_tool_turns_too(client, model):
+    for stream in (False, True):
+        client.post("/v1/chat/completions", headers=ADMIN,
+                    json={"model": "louise-chat", "messages": WITH_RESULT, "stream": stream, "tools": TOOLS,
+                          "tool_choice": "auto", "parallel_tool_calls": False})
+        call = model[-1]
+        assert call["fields"] == {"tools": TOOLS, "tool_choice": "auto", "parallel_tool_calls": False}
+        assert call["messages"] == WITH_RESULT, "the call and its result, as the client sent them"
+
+
+def test_a_whole_answer_gives_back_the_calls_the_model_asked_for(client, model, monkeypatch):
+    monkeypatch.setattr(llm, "chat_reply", lambda *a, **k: llm.Reply("", "tool_calls", [CALL]))
+    r = client.post("/v1/chat/completions", headers=ADMIN,
+                    json={"model": "louise-chat", "messages": CONVERSATION, "tools": TOOLS})
+    choice = r.json()["choices"][0]
+    assert choice["finish_reason"] == "tool_calls"
+    assert choice["message"] == {"role": "assistant", "content": None, "tool_calls": [CALL]}
+
+
+def test_a_stream_relays_the_calls_as_they_come_and_ends_tool_calls(client, model, monkeypatch):
+    deltas = [[{"index": 0, "id": "call_1", "type": "function",
+                "function": {"name": "web_search", "arguments": ""}}],
+              [{"index": 0, "function": {"arguments": '{"query": '}}],
+              [{"index": 0, "function": {"arguments": '"meteo"}'}}]]
+
+    def chat_stream(messages, *a, **k):
+        yield "Cerco. "
+        for d in deltas:
+            yield llm.ToolDeltas(d)
+        return llm.StreamEnd("tool_calls", True, None)
+    monkeypatch.setattr(llm, "chat_stream", chat_stream)
+    r = client.post("/v1/chat/completions", headers=ADMIN,
+                    json={"model": "louise-chat", "messages": CONVERSATION, "stream": True, "tools": TOOLS})
+    events = _events(r.text)
+    assert r.text.rstrip().endswith("data: [DONE]")
+    assert "".join(e["choices"][0]["delta"].get("content") or "" for e in events) == "Cerco. "
+    assert [e["choices"][0]["delta"]["tool_calls"] for e in events if "tool_calls" in e["choices"][0]["delta"]] \
+        == deltas, "the endpoint's own deltas, one chunk each, in order"
+    assert events[-1]["choices"][0]["finish_reason"] == "tool_calls"
+    lines = [m[0] for m in db.control().execute("SELECT message FROM events WHERE stage = 'chat'")]
+    assert any("1 tool call" in m and "finish_reason" not in m for m in lines), lines
+
+
+def test_the_streaming_client_yields_the_endpoints_tool_deltas(isolated_config, monkeypatch):
+    """The real `llm.chat_stream` against an OpenAI stream: the tools in the
+    body, the deltas yielded as `ToolDeltas`, the end the endpoint's."""
+    from tests.test_chat_stream_end import _openai, _sse
+    _openai(monkeypatch)
+    sent: list = []
+
+    def handler(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=_sse(
+            {"choices": [{"delta": {"role": "assistant", "content": None,
+                                    "tool_calls": [{"index": 0, "id": "call_1", "type": "function",
+                                                    "function": {"name": "web_search", "arguments": ""}}]},
+                          "finish_reason": None}]},
+            {"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": "{}"}}]},
+                          "finish_reason": None}]},
+            {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}))
+    real = httpx.Client
+    monkeypatch.setattr(llm.httpx, "Client", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    monkeypatch.setattr(llm, "warm", lambda level=None: None)
+    ends: list = []
+
+    def run():
+        ends.append((yield from llm.chat_stream(CONVERSATION, temperature=None,
+                                                fields={"tools": TOOLS, "tool_choice": "auto"})))
+    got = list(run())
+    assert sent[0]["tools"] == TOOLS and sent[0]["tool_choice"] == "auto"
+    assert [type(g) for g in got] == [llm.ToolDeltas, llm.ToolDeltas]
+    assert got[1].calls == [{"index": 0, "function": {"arguments": "{}"}}]
+    assert ends[0].finish_reason == "tool_calls" and ends[0].whole is False and ends[0].done
+    # Louise's own answers declare no tools: the body carries none, no delta is ever a ToolDeltas
+    sent.clear()
+    list(llm.chat_stream(CONVERSATION))
+    assert "tools" not in sent[0] and "tool_choice" not in sent[0]
+
+
+def test_ollamas_whole_calls_become_openais(isolated_config, monkeypatch):
+    monkeypatch.setattr(config, "CHAT_API", "ollama")
+    line = json.dumps({"message": {"content": "", "tool_calls": [
+        {"function": {"name": "web_search", "arguments": {"query": "meteo"}}}]}, "done": False})
+    assert llm._piece(line).tool_calls == [{"id": "call_0", "type": "function", "index": 0, "function": {
+        "name": "web_search", "arguments": '{"query": "meteo"}'}}]

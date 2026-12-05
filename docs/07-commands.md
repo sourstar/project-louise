@@ -1908,8 +1908,13 @@ counted). The messages go as the client sent them, a system message
 included; its `temperature`, `top_p`, `top_k`, `min_p`, the penalties,
 `seed` and `max_tokens` (or `max_completion_tokens`) go as sent, and what
 it leaves out the model's own file decides — never the 0.3 of a search's
-answer. The answer's `model` names the model that wrote it. `tools` are
-not passed. A conversation over the model's context is a 400
+answer. The answer's `model` names the model that wrote it. NATIVE
+FUNCTION CALLING (*amended 2026-12-05, operator: "B"*): the client's
+`tools`, `tool_choice` and `parallel_tool_calls` go to the model as sent;
+the calls it asks for come back as OpenAI's `tool_calls` — in a stream as
+the endpoint's own `delta.tool_calls`, relayed as they come, word by word —
+with `finish_reason` "tool_calls"; the client runs its tools and sends their
+results as `tool` messages, which go as sent. A conversation over the model's context is a 400
 `context_length_exceeded`. An answer the token cap ended says so as
 OpenAI does, by `finish_reason` "length" alone, streamed or whole, its text
 the model's only (*amended 2026-12-05*: a client's own short cap, an Open
