@@ -435,8 +435,8 @@ speed up our qwen3.6 35B, then report to me before taking any decision".) From M
   | `launch_topk_moe`, 40 × 6.1 µs | 0.24 ms | the router's top 8 of 256, on one subgroup | a faster selection | ~0.1 ms; uncertain |
 
   Together ~0.9–1.0 ms of the 35B's 9.61: 104 → ~114–116 t/s, before graphs. Qwen4 has the same MoE, DeltaNet layers
-  and router, so it takes the same ~1 ms, and `mmvf` also covers its 0.24 ms of BF16 mat-vecs: these move both
-  models, not the gap. Each costs engine work, a rebuild, and every qualification on the engine redone.
+  and router, so it takes the same ~1 ms: these move both models, not the gap. (Staged 0048's mat-vec takes F32
+  only; Qwen4's 0.24 ms of BF16 mat-vecs are not covered, a BF16 variant is open.) Each costs engine work, a rebuild, and every qualification on the engine redone.
 - **The copies are load time.** VTune's 1.69 ms a token is the whole run's, the weights' upload and reorder
   included; in the decode window a token moves ~5.5 copies to the card (~180 KB) and 1.5 back, ≈ 0.05 ms (Qwen4:
   ≈ 0.08 ms). Not a lever.
