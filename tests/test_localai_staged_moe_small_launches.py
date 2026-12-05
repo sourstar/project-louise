@@ -24,7 +24,7 @@ SERIES = STAGED / "engine-qwen4-launches.series"
 BASE = STAGED / "engine-qwen4-hc.series"
 BUILD = ROOT / "deploy" / "localai" / "llama-cpp" / "build.sh"
 NOTE = " ".join((ROOT / "docs" / "notes" / "qwen4.md").read_text(encoding="utf-8").split())
-NAME = "01650f1089cd"
+NAME = "54b5ded537bc"
 INNER = "backend/cpp/llama-cpp/patches/0036-sycl-moe-small-launches.patch"
 
 
@@ -154,12 +154,13 @@ def test_test_backend_ops_holds_the_model_s_shapes_and_the_edges():
     assert "// Qwen4's BF16 mat-vecs at decode" in tests
 
 
-def test_the_candidate_is_engine_qwen4_hc_plus_0048_to_0051_and_its_name_is_held():
+def test_the_candidate_is_engine_qwen4_hc_plus_0048_to_0052_and_its_name_is_held():
     lines = lambda p: [l.strip() for l in p.read_text(encoding="utf-8").splitlines() if l.strip() and not l.startswith("#")]
     assert lines(SERIES) == lines(BASE) + ["staged/" + OUTER.name,
                                            "staged/0049-llama-cpp-sycl-graph-execs-per-topology.patch",
                                            "staged/0050-llama-cpp-sycl-q8-1-block-sum.patch",
-                                           "staged/0051-llama-cpp-sycl-bin-bcast-types.patch"]
+                                           "staged/0051-llama-cpp-sycl-bin-bcast-types.patch",
+                                           "staged/0052-llama-cpp-sycl-graph-updatable-copies.patch"]
     done = subprocess.run(["sh", str(BUILD), "sycl_f16", "/nonexistent"], capture_output=True, text=True,
                           check=False, env=dict(os.environ, SERIES_FILE=str(SERIES), NAME_ONLY="1"), cwd=ROOT)
     assert done.returncode == 0, done.stderr

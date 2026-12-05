@@ -430,7 +430,8 @@ speed up our qwen3.6 35B, then report to me before taking any decision".) From M
   A runtime switch, no rebuild; its correctness and its interplay with parking are not yet checked.
   **Decided** (the operator, 2026-12-05: "A"): checked in `01650f1089cd`'s card pass (the same tokens and perplexity
   as without graphs, a park and unpark under graphs), then `GGML_SYCL_ENABLE_GRAPH=1` in the 35B's model env if
-  clean.
+  clean. That pass: the same tokens and perplexity, but no update ever ran (0052) and parking was not run; both
+  again on `54b5ded537bc` before the switch.
 - **The 35B's own small kernels**, by the same method, with upstream's answer where it has one:
 
   | kernel, per token | costs | what it is | the lever | saves, est. |
@@ -584,6 +585,72 @@ and its dispatch has no kernel for this combination; CUDA's runs it.
   shapes run); the four inner patches apply with `patch -p1` in order on the 0047 tree and give the tree built.
 - **For the card:** ADD eval unfiltered, whole (the add_cast case passing), and SUB, MUL and DIV eval.
 
+**`01650f1089cd` on the card** (München, 2026-12-05, 19:23–20:35Z; logs on the node in
+`/root/measure/engine-0165/card/`). Against R1–R5's `b243d7915ac2`:
+- **Correct.** Eval identical as is, with `GGML_SYCL_ENABLE_FUSION=0` and with `GGML_SYCL_DISABLE_MMVF=1`: ADD 190/190,
+  ADD_CHAIN_RMS_NORM_MUL 7/7, ADD_RMS_NORM_MUL 28/28, MOE_REDUCE 11/11, CONCAT 285/285, MUL_MAT 2506/2506, MUL_MAT_ID
+  1116/1116, QWEN4_HC_SUBLAYER 12/12, DSV4_HC_POST 19/19. The q8_1 case 0/30 failing (2/30 with
+  `GGML_SYCL_Q8_1_INPUT_SUM=1`); ADD 196/196, SUB 148/148, MUL 149/149, DIV 148/148 unfiltered, no abort; flash
+  attention 5/5, with `GGML_SYCL_FA_DPAS=0` too. Perplexity: the 35B 1.2705 and Qwen4 2.0975 for all three engines
+  (with graphs too); at `-b 1` the 35B 2.6016 against 2.5903 (±0.07) and Qwen4 6.5679 against 6.6017 (±0.26).
+- **Faster:** decode +10 % on the 35B (tg128 112.70 → 123.98 t/s) and +11 % on Qwen4 (85.41 → 94.86); prefill
+  unchanged (±1 %). The concat at {3,8192}: 2.43 µs.
+
+  | arm | pp4096 | tg128 | pp@d4096 | tg@d4096 |
+  |---|---|---|---|---|
+  | 35B, live `ab5574` | 1013.15 | 102.72 | 971.59 | 97.98 |
+  | 35B, `b243d7915ac2` | 1025.69 | 112.70 | 985.43 | 92.74 ± 21.12 |
+  | 35B, `01650f1089cd` | 1019.59 | 123.98 | 978.66 | 100.49 ± 24.71 |
+  | 35B, `01650f1089cd` + graphs | 1022.23 | 122.64 | 983.33 | 115.03 ± 3.01 |
+  | Qwen4, `b243d7915ac2` | 1153.61 | 85.41 | 1115.73 | 79.38 |
+  | Qwen4, `01650f1089cd` | 1143.06 | 94.86 | 1118.76 | 88.41 |
+  | Qwen4, `01650f1089cd` + graphs | 1143.81 | 94.25 | 1112.50 | 90.11 |
+
+  (`GGML_SYCL_DISABLE_MMVF=1`: 35B 116.89, Qwen4 90.15; `GGML_SYCL_ENABLE_FUSION=0`: 105.38 and 81.29.)
+- **Graphs:** the same 512 greedy tokens with and without, on both models, and the same perplexity. But **0049 never
+  updated**: a 4,096-token Qwen4 decode with `-v` logged 17 finalized, 0 updated with `GGML_SYCL_GRAPH_EXECS=1`,
+  and the same with 4 (the same fingerprint finalized again at recordings 2 and 3), +20 MiB. Below, 0052.
+- **Parking under graphs: not run.** The test model was refused with 412 `cannot_park` "its backend does not park".
+  The series carries the parking patches (0015, 0023, 0033); the engine answers a park only for a model whose env
+  says `GGML_SYCL_PARKABLE: "1"` and that runs on context on demand (`vega-bge-m3.yaml`'s three lines), and the
+  refusal is what a model without them gets. To be run again with them, on `54b5ded537bc`.
+
+**The graphs that never updated: staged 0052, candidate `54b5ded537bc`.** The cause is in SYCL's graph extension,
+and upstream has it too. Whole-graph `update()` takes kernel, host-task, barrier and empty nodes only
+(sycl_ext_oneapi_graph, "Whole Graph Update"; updating memory copies is the extension's open issue "Update More
+Command Types"), and DPC++ 2025.3 throws "… nodes are not supported for update" on any other. `ggml_sycl_cpy` records a
+same-type contiguous copy as a memcpy, and every DeltaNet layer of both models stores its state that way
+(`delta-net-base.cpp`, `ggml_cpy(new_state, …)`). So every update threw, was caught and finalized. R5's "different
+topology" refusal was the other case, the one 0049 handles. CUDA has no such limit: `cudaGraphExecUpdate` takes
+memcpy nodes.
+- **The change.** `ggml_sycl_memcpy_d2d()` is the queue's memcpy as before, except while the queue records: then
+  the copy is a kernel (16-byte units where both pointers and the size allow, else 4-byte, else bytes; one launch
+  whatever the size). The bytes are the same. CPY, SET, ROLL and concat on dim 3 go through it. A recording that
+  still holds a node update cannot take is finalized without trying. -v counts those nodes on each recording's line
+  ("N nodes update cannot take (M memcpy, K memset)") and adds what `update()` threw when it refuses ("update
+  refused: …"). The copies left are outside inference graphs: cross-entropy loss (training), and MUL_MAT_ID's
+  fallback, which turns graphs off.
+- **What it is worth.** Not measured: an update against a finalize, on each recording. Recordings come every
+  256 tokens of KV (17 in 4,096) and on every change of request. -v will give both times.
+- **Risk.** An update that leaves a stale value would replay wrong. So the card compares graphs on against off
+  over a decode that spans many updates, not 512 tokens.
+- **Checked here:** builds with icpx 2025.3; the inner patch applies with `patch -p1` after 0039. On SYCL's OpenCL
+  CPU device (recording, no update), with `GGML_SYCL_ENABLE_GRAPH=1`, a cgraph of copies and the same with a
+  cross-entropy loss run A,A,A,B,B,B twice with new input every call. The cgraph of copies has two state stores,
+  one 4 bytes off the 16-byte alignment, an F16 copy of 510 bytes, a concat on dim 3, a roll by zero and a SET.
+  - Every step's copied bytes equal the CPU backend's.
+  - The recording of copies holds no node update cannot take.
+  - -v counts the loss's 2 memcpys.
+  - The same results with `GGML_SYCL_GRAPH_EXECS=1`.
+  - Outside graphs: SET 6/6, ROLL 8/8, CONCAT 285/285, CPY 430/430.
+- **For the card,** on `54b5ded537bc`. Outside a recording the engine runs as `01650f1089cd` (the same memcpy), so
+  `01650f1089cd`'s rows stand for it (RULE 1); a short eval confirms the build.
+  1. Graphs on, `-v`, 4,096-token decodes of both models: "updated" lines, no "nodes update cannot take", the times of
+     an update against a finalize, `GGML_SYCL_GRAPH_EXECS=1` against 4, and tg@d4096.
+  2. Greedy 2,048 tokens with graphs on against off, both models: the same tokens.
+  3. Perplexity with graphs on: 1.2705 and 2.0975.
+  4. Park and unpark under graphs with the three park lines, then decode again: the same tokens.
+
 **Our fixes since Qwen4 against upstream** (checked 2026-12-05 against master `7f6ead10`, our base `8e23278c` of
 2026-11-27, and the open PRs). Upstream's SYCL backend has five commits since our base, none in these areas.
 | ours | upstream | same or different |
@@ -598,6 +665,7 @@ and its dispatch has no kernel for this combination; CUDA's runs it.
 | 0049 executables kept per topology | **different, no equivalent.** CUDA splits a graph into chunks of 512 nodes (`GGML_CUDA_GRAPH_CHUNK_SIZE`), one executable each, and re-instantiates a chunk whose update fails; neither CUDA nor SYCL keeps more than one per chunk or graph. Both share the warmup rule (no recording while the node properties hold) | ours alone |
 | 0050 q8_1 sum | #31247 (CUDA, merged) ported; flash attention's from open PR #33425; open SYCL PR #33717 (Q2_0 MoE kernels) reads the same sum and is covered by it | same |
 | 0051 binary ops offered for their types | the rule #33190 (2026-12-02) applied to CUDA's and the CPU's `supports_op` for BF16, not to SYCL | same rule |
+| 0052 a recording's copies as kernels | **upstream has the defect.** SYCL's `ggml_sycl_cpy` records a memcpy, which whole-graph update refuses (sycl_ext_oneapi_graph, "Update More Command Types", open); no upstream PR or issue found (searched 2026-12-05). CUDA's `cudaGraphExecUpdate` takes memcpy nodes | ours alone |
 - SYCL's `common.hpp` defines `GGML_SYCL_FA_ALL_QUANTS` (upstream's, at our base and on master), so the vec flash
   attention takes q4_0, q4_1, q5_0, q5_1 and q8_0 K caches: 0050's flash attention change reaches the four that read
   the sum, and #33425's five test cases run on SYCL (on a card: flash attention does not run on the OpenCL CPU device,

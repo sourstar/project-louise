@@ -17,12 +17,15 @@
 #   0051  SYCL's ADD, SUB, MUL and DIV are offered only for the type combinations their kernel runs, F16 with F32 into
 #         F32 among them as CUDA's: upstream offered any and aborted on the rest (test-backend-ops' ggml_add_cast case,
 #         a0e316bb4c8f's card pass, ended the ADD run before 0048's chain cases).
+#   0052  SYCL graphs: while the queue records, CPY, SET, ROLL and concat on dim 3 copy with a kernel, which
+#         whole-graph update takes; a memcpy node it refuses, and every DeltaNet layer's state store was one
+#         (01650f1089cd's card pass: 17 finalized, 0 updated). -v counts the nodes update cannot take.
 #   SERIES_FILE=deploy/localai/patches/staged/engine-qwen4-launches.series \
 #     sh deploy/localai/llama-cpp/build.sh sycl_f16 <out dir>
 # Card checks: test-backend-ops -o ADD,ADD_CHAIN_RMS_NORM_MUL,MOE_REDUCE,CONCAT,MUL_MAT -b SYCL0 (and with each
 # switch); perf of the same; llama-bench of both models and llama-perplexity against b243d7915ac2; both models under
-# GGML_SYCL_ENABLE_GRAPH=1 (same text and perplexity, a park and unpark, Qwen4's finalize/update log with -v; the
-# note's list).
+# GGML_SYCL_ENABLE_GRAPH=1 (same text and perplexity, a park and unpark, Qwen4's finalize/update log with -v: updates
+# now, and no "nodes update cannot take"; the note's list).
 base dd5780aa904d132c784867d37fc713df8d984c8a
 0001-system-list-load-options.patch
 0002-llama-cpp-embed-token-ids.patch
@@ -64,3 +67,4 @@ staged/0048-llama-cpp-sycl-moe-small-launches.patch
 staged/0049-llama-cpp-sycl-graph-execs-per-topology.patch
 staged/0050-llama-cpp-sycl-q8-1-block-sum.patch
 staged/0051-llama-cpp-sycl-bin-bcast-types.patch
+staged/0052-llama-cpp-sycl-graph-updatable-copies.patch

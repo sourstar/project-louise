@@ -87,7 +87,8 @@ def test_supports_op_answers_with_the_kernel_s_own_list():
 
 def test_the_series_carries_it_after_0050():
     lines = [l.strip() for l in SERIES.read_text(encoding="utf-8").splitlines() if l.strip() and not l.startswith("#")]
-    assert lines[-2:] == ["staged/0050-llama-cpp-sycl-q8-1-block-sum.patch", "staged/" + OUTER.name]
+    at = lines.index("staged/" + OUTER.name)
+    assert lines[at - 1] == "staged/0050-llama-cpp-sycl-q8-1-block-sum.patch"
 
 
 @pytest.mark.parametrize("said", [
