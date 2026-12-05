@@ -643,6 +643,24 @@ memcpy nodes.
   - -v counts the loss's 2 memcpys.
   - The same results with `GGML_SYCL_GRAPH_EXECS=1`.
   - Outside graphs: SET 6/6, ROLL 8/8, CONCAT 285/285, CPY 430/430.
+- **On the card** (München, 2026-12-05, items 1–2; 3–5 after ~23:41Z):
+  - Eval passes: CPY 392/392, SET 6/6, ROLL 8/8, CONCAT 285/285, and check 1's list as `01650f1089cd`'s.
+  - **Updates now happen.** A 4,096-token decode with `GGML_SYCL_ENABLE_GRAPH=1 -v` logs 2 finalized and
+    15 updated on both models. No "nodes update cannot take" and no "update refused" appears.
+
+    | model, `GGML_SYCL_GRAPH_EXECS` | finalizes (ms) | updates (ms each, total) | tg | peak |
+    |---|---|---|---|---|
+    | 35B, 1 | 26.78, 11.39 | 4.03–4.72, ~64 | 101.60 | 22,057 MiB |
+    | 35B, 4 | 23.25, 34.70 | 4.01–5.25, ~64 | 116.20 | 22,074 MiB |
+    | Qwen4, 1 | 46.04, 17.05 | 6.18–8.14, ~102 | 92.94 | 22,526 MiB |
+    | Qwen4, 4 | 34.48, 48.72 | 6.03–7.22, ~95 | 92.47 | 22,546 MiB |
+
+  - An update costs 4–8 ms; a finalize costs 11–49 ms.
+  - In a lone decode the second topology comes once and does not return, so the kept executables are not used.
+  - The 35B's 101.6 against 116.2 is one run each. Recordings cost ~0.1 s of the decode's ~40 s either way, so the
+    gap is not the setting. It is asked again in the window.
+  - Parking: München's test YAML had the three park lines but not context on demand, so the 412 was the expected
+    refusal. The re-run adds `fit: off`, `context_on_demand` and `context_canary: true`.
 - **For the card,** on `54b5ded537bc`. Outside a recording the engine runs as `01650f1089cd` (the same memcpy), so
   `01650f1089cd`'s rows stand for it (RULE 1); a short eval confirms the build.
   1. Graphs on, `-v`, 4,096-token decodes of both models: "updated" lines, no "nodes update cannot take", the times of
