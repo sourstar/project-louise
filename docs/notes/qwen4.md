@@ -249,3 +249,22 @@ after 0030 (fattn.cpp's blob d7b4d90). It was not built here.
 
 **Owed from the B70:** card check 1a again on b243d7915ac2. Every case must print OK or "not supported" and the run
 must end with its summary. Then 1b–1d, 2 and 3 as planned.
+
+## Card check 1a passed (München, 2026-12-05)
+
+`test-backend-ops test -o FLASH_ATTN_EXT -b SYCL0 -p "^(?!.*f8_e4m3)"`: exit 0, **4,357/4,357 passed**, 2/2 backends,
+0 FAIL, 394 `hsk=576` lines, the summary printed (log `/root/measure/engine-qwen4/cards/1a-v4.log` on the node).
+
+**What `-p` leaves out.** The five fp8 FA cases of 8e23278c's eval (head sizes 64, 128 and 256; F8/F8, F8/F16,
+F16/F8) end in the SYCL fp8 abort that backend-qualification-2026-11-21.md accepted ("not ours, not new"; no model of
+ours uses fp8). They are recorded as that abort, not as a pass. `-p` is `std::regex_search` (ECMAScript), so the
+lookahead excludes them.
+
+**The test tree.** The first rerun aborted again at `nr23=[2,1]`: its tree was LocalAI's at the series with `git am`,
+but without the step that applies `backend/cpp/llama-cpp/patches/` to llama.cpp, so inner 0033 and 0034 were missing.
+The passing run used that tree with 0034 applied by hand, which is equivalent for FLASH_ATTN_EXT. The engine was not
+affected: `NAME_ONLY=1` build.sh names `engine-qwen4-fa.series` `b243d7915ac2`, and LocalAI's `prepare.sh` applies
+every inner patch in `ls` order with `patch -p1`. A test tree is made as convert.sh makes it (its lines 83–99): the
+series, then llama.cpp at the Makefile's LLAMA_VERSION with every inner patch.
+
+**Next:** 1c, 1d, 2 and 3, then the pass and step 5 on b243d7915ac2.
