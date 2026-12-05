@@ -377,10 +377,17 @@ next load; nothing to build.
   (`GGML_SYCL_ENABLE_HOST_PINNED_MEM`, default 1), a plain allocation where pinning fails. 14 GB of the host's 63.4 GB
   while Qwen4 is loaded, which the kernel cannot reclaim under pressure. (An earlier version of this paragraph said a
   populated mapping, clean and reclaimable: that is what R2 measured with llama-bench's mmap, not what the node runs.)
-- **Measured on R2's mapping, not on this buffer**: prefill 938 → 1126 t/s, decode 77.5 → 80.3. The first load
-  (München, 15:31Z) answered; whether the table is in the buffer is checked from llama.cpp's own log
-  (`GET /api/backend-logs/{modelId}`: no "lazy read enabled", a ~14,000 MiB host buffer) and the backend's `RssAnon`.
-  MemAvailable cannot tell: another model's host copy can go in the same minute.
+- **Held, measured on the node** (München, 15:42Z, after `POST /models/reload`: LocalAI v5.0.1 reads a model's YAML
+  only at start, on a gallery install or on that call, so the first load after the edit still ran the old options).
+  The load took 12.6 s against 7.3 s; MemAvailable fell by 11.2 GB (the earlier loads: 0.7 GB) and the page cache by
+  10.2 GB, while the backend's `RssAnon` (524 MB), `VmPin` and `Mlocked` did not move: Level Zero's host allocation is
+  the xe driver's memory, charged to no process. So the check is MemAvailable around a load with nothing else
+  loading, not the process's RSS. llama.cpp's own buffer lines sit below LocalAI's log level.
+- **Speed on this buffer, measured** (München, the node's B70, llama-bench `-lm none` = no mmap as on the node,
+  `-p 512 -n 128 -r 3`, the deployed env): `-lzm auto` prefill 710 ± 29, decode 79.98 ± 0.38 t/s (the table
+  `CPU_Mapped`, 13,428 MiB, "lazy read enabled"); `-lzm off` **prefill 1118 ± 14 (+57 %), decode 85.25 ± 0.09
+  (+6.6 %)**, the table in a 13,943 MiB `SYCL_Host` buffer. Without mmap the lazy table costs more than R2's mapping
+  showed (R2: prefill 938 → 1126, decode 77.5 → 80.3).
 
 **The engine fixes: staged 0047, candidate `10308a786ff6`** (`engine-qwen4-hc.series` = `engine-qwen4-fa` + 0047;
 inner patch 0035, after 0034).
@@ -415,7 +422,9 @@ speed up our qwen3.6 35B, then report to me before taking any decision".) From M
 (`llama-bench -p 0 -n 512 -d 0 -r 1`, 513 tokens, the run behind the 1,469 launches above; per token = total / 513).
 - **Qwen4's own levers do not apply.** The 35B has no table (its largest tensor, `token_embd`, is 540 MB, under
   `auto`'s 4 GiB), no hyper-connections, and its LM head is already Q6_K.
-- **SYCL graphs apply:** 0.39 ms in R4 (+4.2 %), not yet confirmed to have run; blocked as for Qwen4.
+- **SYCL graphs apply, and run on the 35B:** 0.39 ms in R4 (+4.2 %, 104.1 → 108.5 t/s at d4096); with
+  `GGML_SYCL_ENABLE_GRAPH=1 -v` the 35B logs "enabling SYCL graphs" and no exception (München), unlike Qwen4's R5.
+  A runtime switch, no rebuild; its correctness and its interplay with parking are not yet checked.
 - **The 35B's own small kernels**, by the same method, with upstream's answer where it has one:
 
   | kernel, per token | costs | what it is | the lever | saves, est. |
@@ -428,6 +437,35 @@ speed up our qwen3.6 35B, then report to me before taking any decision".) From M
   Together ~0.9–1.0 ms of the 35B's 9.61: 104 → ~114–116 t/s, before graphs. Qwen4 has the same MoE, DeltaNet layers
   and router, so it takes the same ~1 ms, and `mmvf` also covers its 0.24 ms of BF16 mat-vecs: these move both
   models, not the gap. Each costs engine work, a rebuild, and every qualification on the engine redone.
-- **Open: the copies.** `zeCommandListAppendMemoryCopy`, 15.6 a token at ~108 µs, 1.69 ms a token under VTune, as
-  much as every small kernel together. Kernels (8.27 ms) plus copies exceed the measured 9.61 ms, so they overlap or
-  VTune inflates them; their direction, size and memory kind are asked of München before anything is proposed.
+- **The copies are load time.** VTune's 1.69 ms a token is the whole run's, the weights' upload and reorder
+  included; in the decode window a token moves ~5.5 copies to the card (~180 KB) and 1.5 back, ≈ 0.05 ms (Qwen4:
+  ≈ 0.08 ms). Not a lever.
+
+**The 35B's small launches: staged 0048, candidate `8967ead52d0d`** (the operator, 2026-12-05: "C": the two
+bit-identical changes and the F32 mat-vec, in the same rebuild as 0047, one requalification;
+`engine-qwen4-launches.series` = `engine-qwen4-hc` + 0048; inner patch 0036, after 0035).
+- **The expert sum in one launch.** A chain of 3 to 8 equal-shape F32 ADDs, each the src0 of the next (upstream
+  orders the expert views before the adds for this), runs as one kernel: CUDA's n-way fused add, Vulkan's
+  `multi_add`. It sums in the chain's order and stores F32: the unfused bytes. A pair stays with ADD+ADD, a chain's
+  last ADD goes to ADD+RMS_NORM+MUL where that takes it, an operand that shares the output's memory other than
+  element for element declines it. `GGML_SYCL_ENABLE_FUSION=0` turns it off. k = 8: 7 ADDs, 4 launches → 1.
+- **The concat sized to its output.** Rows shorter than a work-group take one work-item an element over the whole
+  output, with the row kernels' index maps: the same bytes. DeltaNet's conv input at one token is contiguous (its
+  transposed token has one column), so it takes this path.
+- **The F32 mat-vec.** One column against F32 weights (the router, DeltaNet's alpha and beta, the shared-expert gate)
+  in upstream CUDA's `mmvf` kernel: one work-group a row, float2 reads, one group reduction. Deterministic, but not
+  oneMKL's bytes. `GGML_SYCL_DISABLE_MMVF=1` sends them back to oneMKL. An odd row length, a misaligned view or a
+  batch is declined.
+- **Expected, with the 35B's measured d0 (113.06 t/s, 8.85 ms; ~0.4 µs between kernels):** the chain ~0.23 ms
+  (120 launches fewer), the mat-vec ~0.32 ms (140 launches from ~5 µs to ~2 µs), the concat ~0.19 ms (30 launches
+  from 7.7 µs to ~1.5 µs): ≈ 0.75 ms, **113 → ~123 t/s**. Qwen4 has the same MoE, DeltaNet and router. To be
+  measured.
+- **Checked here:** the inner patch applies with `patch -p1` after 0035 and builds with icpx 2025.3 (spir64, JIT).
+  On SYCL's OpenCL CPU device: `CONCAT` 278/278; `MUL_MAT` F32 one-column 33/33 with and without
+  `GGML_SYCL_DISABLE_MMVF=1` (the 256 × 2048, 32 × 2048 and strided cases take the new kernel, the odd k, the misaligned
+  view and the batch do not); `ADD` F32 68/68, `ADD_CHAIN_RMS_NORM_MUL` 7/7, `MOE_REDUCE` 11/11, `ADD_RMS_NORM_MUL`
+  28/28, each with fusion on and off (`MOE_REDUCE` at one token: four chain launches, 9 ADDs as 8 + 1). binbcast.cpp's
+  kernels link on that device only with `-fsycl-device-code-split=per_kernel`, a local link flag, not in the patch.
+- **For the card:** test-backend-ops eval of `ADD`, `ADD_CHAIN_RMS_NORM_MUL`, `MOE_REDUCE`, `CONCAT` and `MUL_MAT`,
+  also with `GGML_SYCL_ENABLE_FUSION=0` and `GGML_SYCL_DISABLE_MMVF=1`; their perf; llama-bench of both models (d0,
+  d4096) and llama-perplexity against `10308a786ff6`.

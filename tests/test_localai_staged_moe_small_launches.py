@@ -1,0 +1,135 @@
+"""Staged 0048: the 35B's small decode launches, fewer and shorter (the
+operator, 2026-12-05: "C"; docs/notes/qwen4.md, "Would the same levers
+speed up the 35B?" and "The 35B's small launches").
+
+Held here: the outer patch is a mail under LocalAI's policy carrying the
+inner one only; the inner patch is the ADD chain, the short-row concat and
+the F32 mat-vec, each with its switch or its decline, and test-backend-ops
+cases at the model's shapes and the edges; the candidate is engine-qwen4-hc
+plus 0048, and its name; the note says what was found and what is left."""
+import os
+import re
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+STAGED = ROOT / "deploy" / "localai" / "patches" / "staged"
+OUTER = STAGED / "0048-llama-cpp-sycl-moe-small-launches.patch"
+SERIES = STAGED / "engine-qwen4-launches.series"
+BASE = STAGED / "engine-qwen4-hc.series"
+BUILD = ROOT / "deploy" / "localai" / "llama-cpp" / "build.sh"
+NOTE = " ".join((ROOT / "docs" / "notes" / "qwen4.md").read_text(encoding="utf-8").split())
+NAME = "8967ead52d0d"
+INNER = "backend/cpp/llama-cpp/patches/0036-sycl-moe-small-launches.patch"
+
+
+def _sections(patch: str) -> dict[str, str]:
+    parts = re.split(r"(?m)^(?=diff --git a/)", patch[patch.index("\n---\n"):])
+    return {re.match(r"diff --git a/(\S+)", p).group(1): p for p in parts if p.startswith("diff --git")}
+
+
+def _added(section: str) -> str:
+    return "\n".join(l[1:] for l in section.splitlines() if l.startswith("+") and not l.startswith("+++ "))
+
+
+TEXT = OUTER.read_text(encoding="utf-8")
+FILES = _sections(TEXT)
+INNER_TEXT = "\n".join(line[1:] for line in FILES[INNER].splitlines()
+                       if line.startswith("+") and not line.startswith("+++ b/backend/")) + "\n"
+INNER_FILES = _sections(INNER_TEXT)
+
+
+def test_it_is_a_mail_under_localai_s_policy():
+    assert TEXT.startswith("From 0000000000000000000000000000000000000000 ")
+    message = TEXT[:TEXT.index("\n---\n")]
+    assert re.search(r"^Assisted-by: ", message, re.MULTILINE)
+    assert not re.search(r"^(Signed-off-by|Co-Authored-By):", message, re.MULTILINE | re.IGNORECASE)
+    assert sorted(FILES) == [INNER], "the outer patch carries the inner one only"
+
+
+def test_the_inner_patch_only_adds_to_the_sycl_backend_and_its_test():
+    assert sorted(INNER_FILES) == [
+        "ggml/src/ggml-sycl/binbcast.cpp", "ggml/src/ggml-sycl/binbcast.hpp",
+        "ggml/src/ggml-sycl/common.hpp", "ggml/src/ggml-sycl/concat.cpp",
+        "ggml/src/ggml-sycl/fusion.cpp", "ggml/src/ggml-sycl/fusion.hpp",
+        "ggml/src/ggml-sycl/ggml-sycl.cpp", "ggml/src/ggml-sycl/mmvf.cpp", "ggml/src/ggml-sycl/mmvf.hpp",
+        "tests/test-backend-ops.cpp",
+    ]
+    # nothing upstream is removed, and the local trick that ran SYCL on the OpenCL CPU device is not in it
+    for name, section in INNER_FILES.items():
+        removed = [l for l in section.splitlines() if l.startswith("-") and not l.startswith("--- ")]
+        assert removed == [], name
+    assert "LOCAL-CPU-TEST-HACK" not in INNER_TEXT and "dpct/helper.hpp" not in INNER_TEXT
+
+
+def test_the_add_chain_sums_in_the_chain_s_order_and_declines_what_it_cannot_do_bytewise():
+    kernel = _added(INNER_FILES["ggml/src/ggml-sycl/binbcast.cpp"])
+    assert "acc = acc + addends.b[j][ib];" in kernel
+    assert "#define GGML_SYCL_MAX_FUSED_ADDS 8" in _added(INNER_FILES["ggml/src/ggml-sycl/binbcast.hpp"])
+    fusion = _added(INNER_FILES["ggml/src/ggml-sycl/fusion.cpp"])
+    assert "if (!g_ggml_sycl_enable_fusion) {" in fusion
+    # CUDA's rule for the chain, a pair left to ADD+ADD, the last ADD left to ADD+RMS_NORM+MUL
+    assert "next->src[0] != cgraph->nodes[node_idx + n - 1]" in fusion
+    assert "!ggml_are_same_layout(first->src[1], next->src[1])" in fusion
+    assert "return 0;  // a pair keeps the ADD+ADD fusion" in fusion
+    assert "ggml_sycl_can_fuse(cgraph, node_idx + n - 1, { GGML_OP_ADD, GGML_OP_RMS_NORM, GGML_OP_MUL }, {})" in fusion
+    # F32, no broadcast, and an operand may share dst's memory only element for element
+    assert "!ggml_are_same_shape(src0, dst)" in fusion and "!ggml_are_same_shape(b, dst)" in fusion
+    assert "return t1 <= d0 || d1 <= t0;" in fusion
+    sycl = _added(INNER_FILES["ggml/src/ggml-sycl/ggml-sycl.cpp"])
+    assert "ggml_sycl_op_add_chain_fused(*sycl_ctx, cgraph, i, n_add);" in sycl
+    assert "i += n_add - 1;" in sycl
+
+
+def test_the_short_row_concat_keeps_the_row_kernels_index_maps():
+    concat = _added(INNER_FILES["ggml/src/ggml-sycl/concat.cpp"])
+    assert "if (ne0 < SYCL_CONCAT_BLOCK_SIZE) {" in concat
+    assert "x[i0 + i1 * ne00 + i2 * ne00 * ne1]" in concat
+    assert "y[(i0 - ne00) + i1 * (ne0 - ne00) + i2 * (ne0 - ne00) * ne1]" in concat
+    assert "y[i0 + (i1 - ne01) * ne0 + i2 * ne0 * (ne1 - ne01)]" in concat
+    assert "y[i0 + i1 * ne0 + (i2 - ne02) * ne0 * ne1]" in concat
+
+
+def test_the_f32_mat_vec_is_cuda_s_mmvf_with_a_switch_back_to_onemkl():
+    mmvf = _added(INNER_FILES["ggml/src/ggml-sycl/mmvf.cpp"])
+    assert "sycl::reduce_over_group(item.get_group(), sum, sycl::plus<float>())" in mmvf
+    # one column, F32 throughout, float2 reads: what it cannot read that way goes to oneMKL as before
+    assert "src0->ne[0] % 2 != 0" in mmvf and "(uintptr_t) src0->data % (2 * sizeof(float)) != 0" in mmvf
+    assert "src1->ne[1] != 1" in mmvf
+    assert "mmvf.cu" in _added(INNER_FILES["ggml/src/ggml-sycl/mmvf.hpp"])
+    sycl = _added(INNER_FILES["ggml/src/ggml-sycl/ggml-sycl.cpp"])
+    assert 'ggml_sycl_get_env("GGML_SYCL_DISABLE_MMVF", 0)' in sycl
+    assert ("} else if (!split && !g_ggml_sycl_disable_mmvf && ggml_sycl_mul_mat_vec_f32_supported(src0, src1, dst)) {"
+            in sycl)
+
+
+def test_test_backend_ops_holds_the_model_s_shapes_and_the_edges():
+    tests = _added(INNER_FILES["tests/test-backend-ops.cpp"])
+    assert "struct test_add_chain_rms_norm_mul : public test_case {" in tests
+    assert "for (int nf : { 3, 7, 8, 9, 10 }) {" in tests
+    assert "for (int64_t k : { 4, 8, 9, 10 }) {" in tests and "new test_moe_reduce(2048, k, 1)" in tests
+    assert "new test_concat(type, {3, 8192, 1, 1}, 1, 0, 16)" in tests
+    assert "new test_concat(type, {3, 8192, 1, 1}, 7, 0, 16)" in tests
+    assert "{1, 2048}, {32, 2048}, {256, 2048}" in tests and "{5, 129}" in tests
+    # the perf list at the 35B's decode shapes
+    assert "new test_moe_reduce(2048, 8, 1)" in tests
+    assert "new test_mul_mat(GGML_TYPE_F32, GGML_TYPE_F32, m, 1, 2048, {1, 1}, {1, 1})" in tests
+
+
+def test_the_candidate_is_engine_qwen4_hc_plus_0048_and_its_name_is_held():
+    lines = lambda p: [l.strip() for l in p.read_text(encoding="utf-8").splitlines() if l.strip() and not l.startswith("#")]
+    assert lines(SERIES) == lines(BASE) + ["staged/" + OUTER.name]
+    done = subprocess.run(["sh", str(BUILD), "sycl_f16", "/nonexistent"], capture_output=True, text=True,
+                          check=False, env=dict(os.environ, SERIES_FILE=str(SERIES), NAME_ONLY="1"), cwd=ROOT)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == NAME
+
+
+@pytest.mark.parametrize("said", [
+    NAME, "The 35B's small launches", "GGML_SYCL_DISABLE_MMVF=1", "GGML_SYCL_ENABLE_FUSION=0",
+    "ADD_CHAIN_RMS_NORM_MUL", "MOE_REDUCE", "not oneMKL's bytes", "113 → ~123 t/s",
+])
+def test_the_note_says_what_the_patch_does_and_what_is_left(said):
+    assert said in NOTE, said

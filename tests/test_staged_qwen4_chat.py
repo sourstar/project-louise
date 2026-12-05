@@ -258,6 +258,9 @@ def test_the_tool_end_to_end_keeps_every_key_and_byte_but_the_hc_tensors(tmp_pat
     "tools/measure/chat_speed_ab.py", "keep them busy for 5 min",
     "Load it into RAM, our file (14 GB)", "`--lazy-mode:off`", "On the node there is no mmap.",
     "`sycl::malloc_host`, pinned", "which the kernel cannot reclaim under pressure",
+    # held on the node (a reload was needed) and measured there without mmap
+    "only at start, on a gallery install or on that call", "MemAvailable fell by 11.2 GB",
+    "prefill 1118 ± 14 (+57 %), decode 85.25 ± 0.09 (+6.6 %)",
 ])
 def test_the_note_says_the_two_arms_and_how_arm_2_is_made(said):
     assert said in NOTE, said

@@ -1,0 +1,706 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 5 Dec 2026 18:00:00 +0000
+Subject: [PATCH] perf(llama-cpp): SYCL - a hybrid MoE's small decode launches,
+ fewer and shorter
+
+Carried as a llama.cpp patch beside the others
+(patches/0036-sycl-moe-small-launches.patch), after 0035.
+
+Decoding Qwen3.6-35B-A3B on a B70, 908 of the 1,469 kernels a token take
+3 us or less. Three SYCL changes:
+- a chain of 3 to 8 equal-shape F32 ADDs, the MoE expert sum, in one launch
+  (CUDA's n-way fused add, Vulkan's multi_add); the same bytes;
+- concat_T_sycl gives rows shorter than a work-group one work-item an
+  element instead of a 256-wide group a row (DeltaNet's conv input: 8,192
+  groups for 32,768 elements); the same bytes;
+- one-column F32 mat-vecs (a router, DeltaNet's alpha and beta, a shared
+  expert's gate) in upstream CUDA's mmvf kernel instead of oneMKL's sgemm;
+  deterministic, not oneMKL's bytes. GGML_SYCL_DISABLE_MMVF=1 restores
+  oneMKL.
+
+test-backend-ops cases cover each one at the model's shapes and at the
+edges where it declines.
+
+Checked: the inner patch applies with patch -p1 on llama.cpp 8e23278c
+after 0035, builds with icpx 2025.3 (spir64, JIT), and its new cases pass
+on SYCL's OpenCL CPU device (CONCAT, MUL_MAT F32, ADD, MOE_REDUCE and the
+chain meeting ADD+RMS_NORM+MUL; with fusion and the new mat-vec on and
+off). Not run on a card.
+
+Assisted-by: Claude Code
+---
+ .../0036-sycl-moe-small-launches.patch        | 661 ++++++++++++++++++
+ 1 file changed, 661 insertions(+)
+ create mode 100644 backend/cpp/llama-cpp/patches/0036-sycl-moe-small-launches.patch
+
+diff --git a/backend/cpp/llama-cpp/patches/0036-sycl-moe-small-launches.patch b/backend/cpp/llama-cpp/patches/0036-sycl-moe-small-launches.patch
+new file mode 100644
+index 0000000..4017830
+--- /dev/null
++++ b/backend/cpp/llama-cpp/patches/0036-sycl-moe-small-launches.patch
+@@ -0,0 +1,661 @@
++ggml-sycl: a hybrid MoE's small decode launches - a chain of ADDs in one, a short-row concat, an F32 mat-vec
++
++Decoding Qwen3.6-35B-A3B on a B70, 908 of the 1,469 kernels a token
++take 3 us or less (VTune gpu-offload), and every one also pays the gap
++between kernels. Three kinds of them are larger or more numerous than
++they need to be:
++
++- The expert sum. build_moe_ffn adds the n_expert_used expert outputs
++  with a chain of ADDs, ordered after their views so a backend can fuse
++  them; SYCL fuses pairs only (launch_bin_bcast3), so k = 8 takes four
++  launches. A chain of 3 to GGML_SYCL_MAX_FUSED_ADDS (8) equal-shape F32
++  ADDs, each the src0 of the next, now runs in one launch: CUDA's n-way
++  fused add, Vulkan's multi_add. It sums in the chain's order and stores
++  F32, so the bytes are the unfused ones. A chain's last ADD is left to
++  ADD+RMS_NORM+MUL where that fusion takes it; a pair stays with
++  ADD+ADD; an operand that shares dst's memory other than element for
++  element declines it.
++- The concat. concat_T_sycl gives every row a work-group of 256: DeltaNet's
++  conv input at one token has rows of 4, so 8,192 work-groups for 32,768
++  elements, 7.7 us a launch. Rows shorter than a work-group now take one
++  work-item an element over the whole output, with the dim0/1/2 kernels'
++  own index maps: the same bytes.
++- The F32 mat-vec. A MoE router, DeltaNet's alpha and beta and a shared
++  expert's gate are F32 weights against one column. DMMV is no home for
++  them (in a GGML_SYCL_F16 build it converts the column to F16 and sums
++  in half2), so they reach oneMKL's sgemm, 4.6 to 6.6 us a launch for a
++  few hundred KB to 2 MB. A one-work-group-a-row kernel now takes them,
++  upstream CUDA's mmvf (mul_mat_vec_f): float2 loads, one group
++  reduction, a fixed order, so every run gives the same bytes - but not
++  oneMKL's. GGML_SYCL_DISABLE_MMVF=1 sends them back to oneMKL.
++
++GGML_SYCL_ENABLE_FUSION=0 turns the chain off, as every other fusion.
++
++test-backend-ops: ADD chains of 3, 7, 8, 9 and 10 at equal shapes;
++ADD_CHAIN_RMS_NORM_MUL (a chain meeting ADD+RMS_NORM+MUL); MOE_REDUCE at
++one token for 3, 7, 8 and 9 ADDs; DeltaNet's conv input concat at one token
++(contiguous) and seven (a view) and rows of 255 to 257; F32 mat-vecs at the
++model's shapes, odd rows, an odd k, a row stride past k, a misaligned view
++and a batch (the last three declined); perf cases at the 35B's decode shapes.
++
++Checked: test-backend-ops on the SYCL backend (spir64), on the OpenCL
++CPU device: CONCAT 278/278; MUL_MAT F32 one-column 33/33, with and
++without GGML_SYCL_DISABLE_MMVF=1 (the 256 x 2048, 32 x 2048 and strided
++cases take the new kernel; the odd k, the misaligned view and the batch
++do not); ADD F32 68/68, ADD_CHAIN_RMS_NORM_MUL 7/7, MOE_REDUCE 11/11 and
++ADD_RMS_NORM_MUL 28/28, each with fusion on and off (MOE_REDUCE at one
++token: four chain launches, 9 ADDs as 8 + 1). binbcast.cpp's kernels link
++on that device only with -fsycl-device-code-split=per_kernel, used for
++these runs and not part of the patch. Not run on a card.
++---
++diff --git a/ggml/src/ggml-sycl/binbcast.cpp b/ggml/src/ggml-sycl/binbcast.cpp
++index e8f40d20..837ef6ad 100644
++--- a/ggml/src/ggml-sycl/binbcast.cpp
+++++ b/ggml/src/ggml-sycl/binbcast.cpp
++@@ -666,3 +666,77 @@ void ggml_sycl_op_add_add_fused(ggml_backend_sycl_context & ctx, ggml_tensor * a
++         GGML_ABORT("fatal error");
++     }
++ }
+++
+++// up to GGML_SYCL_MAX_FUSED_ADDS addends, passed by value
+++struct sycl_add_chain_addends {
+++    const float * b[GGML_SYCL_MAX_FUSED_ADDS];
+++};
+++
+++static void k_add_chain_f32(const float * src0, const sycl_add_chain_addends addends, const int n_add,
+++                            float * dst, const int64_t ne0, const int64_t ne1, const int64_t ne2, const int64_t n,
+++                            const int64_t s00, const int64_t s01, const int64_t s02, const int64_t s03,
+++                            const int64_t s10, const int64_t s11, const int64_t s12, const int64_t s13,
+++                            const int64_t s0, const int64_t s1, const int64_t s2, const int64_t s3,
+++                            const sycl::nd_item<1> & item) {
+++    const int64_t i = item.get_global_id(0);
+++    if (i >= n) {
+++        return;
+++    }
+++    const int64_t i0 = i % ne0;
+++    int64_t       r  = i / ne0;
+++    const int64_t i1 = r % ne1;
+++    r /= ne1;
+++    const int64_t i2 = r % ne2;
+++    const int64_t i3 = r / ne2;
+++
+++    // the chain's order: ((src0 + b0) + b1) + ..., every partial sum an F32 as the unfused ADDs store it
+++    float         acc = src0[i0 * s00 + i1 * s01 + i2 * s02 + i3 * s03];
+++    const int64_t ib  = i0 * s10 + i1 * s11 + i2 * s12 + i3 * s13;
+++    for (int j = 0; j < n_add; ++j) {
+++        acc = acc + addends.b[j][ib];
+++    }
+++    dst[i0 * s0 + i1 * s1 + i2 * s2 + i3 * s3] = acc;
+++}
+++
+++void ggml_sycl_op_add_chain_fused(ggml_backend_sycl_context & ctx, ggml_cgraph * cgraph, int node_idx, int n_add) {
+++    GGML_ASSERT(2 <= n_add && n_add <= GGML_SYCL_MAX_FUSED_ADDS);
+++    const ggml_tensor * first = cgraph->nodes[node_idx];
+++    ggml_tensor *       dst   = cgraph->nodes[node_idx + n_add - 1];
+++    const ggml_tensor * src0  = first->src[0];
+++    const ggml_tensor * b0    = first->src[1];
+++
+++    scope_op_debug_print scope_dbg_print(__func__, dst, /*num_src=*/2, " : a chain of ADDs in one launch");
+++
+++    dpct::queue_ptr stream = ctx.stream();
+++    SYCL_CHECK(ggml_sycl_set_device(ctx.device));
+++
+++    sycl_add_chain_addends addends = {};
+++    for (int j = 0; j < n_add; ++j) {
+++        const ggml_tensor * add = cgraph->nodes[node_idx + j];
+++        GGML_ASSERT(add->op == GGML_OP_ADD && add->src[1]->type == GGML_TYPE_F32);
+++        GGML_ASSERT(j == 0 || add->src[0] == cgraph->nodes[node_idx + j - 1]);
+++        addends.b[j] = (const float *) add->src[1]->data;
+++    }
+++
+++    const int64_t ne0 = dst->ne[0];
+++    const int64_t ne1 = dst->ne[1];
+++    const int64_t ne2 = dst->ne[2];
+++    const int64_t n   = ggml_nelements(dst);
+++
+++    // every addend has the first one's layout (fusion.cpp), so one set of strides serves them all
+++    const int64_t f = (int64_t) sizeof(float);
+++    const int64_t block_size = 256;
+++    const int64_t n_blocks   = (n + block_size - 1) / block_size;
+++
+++    const float * s0p = (const float *) src0->data;
+++    float *       dp  = (float *) dst->data;
+++    const int64_t s00 = src0->nb[0] / f, s01 = src0->nb[1] / f, s02 = src0->nb[2] / f, s03 = src0->nb[3] / f;
+++    const int64_t s10 = b0->nb[0] / f,   s11 = b0->nb[1] / f,   s12 = b0->nb[2] / f,   s13 = b0->nb[3] / f;
+++    const int64_t s0  = dst->nb[0] / f,  s1  = dst->nb[1] / f,  s2  = dst->nb[2] / f,  s3  = dst->nb[3] / f;
+++
+++    stream->parallel_for(sycl::nd_range<1>(sycl::range<1>(n_blocks * block_size), sycl::range<1>(block_size)),
+++                         [=](sycl::nd_item<1> item) {
+++                             k_add_chain_f32(s0p, addends, n_add, dp, ne0, ne1, ne2, n, s00, s01, s02, s03, s10, s11,
+++                                             s12, s13, s0, s1, s2, s3, item);
+++                         });
+++}
++diff --git a/ggml/src/ggml-sycl/binbcast.hpp b/ggml/src/ggml-sycl/binbcast.hpp
++index 0e5a5ca1..ced6dbdb 100644
++--- a/ggml/src/ggml-sycl/binbcast.hpp
+++++ b/ggml/src/ggml-sycl/binbcast.hpp
++@@ -36,6 +36,13 @@ void ggml_sycl_repeat(ggml_backend_sycl_context & ctx, ggml_tensor * dst);
++ 
++ void ggml_sycl_op_add_add_fused(ggml_backend_sycl_context & ctx, ggml_tensor * add0, ggml_tensor * add1);
++ 
+++// A chain of F32 ADDs in one launch: nodes[node_idx .. node_idx + n_add - 1], each the sum of the one before it and
+++// one more addend, as llama-graph.cpp sums a MoE's experts (7 ADDs for 8). Upstream's answer, ported: CUDA's fused
+++// add (ggml-cuda/binbcast.cu, n_fuse <= 8) and Vulkan's multi_add. The sums are the chain's own, in its order, in
+++// F32, so the bytes are those of the unfused launches. ggml_sycl_add_chain_length() (fusion.cpp) says when.
+++#define GGML_SYCL_MAX_FUSED_ADDS 8
+++void ggml_sycl_op_add_chain_fused(ggml_backend_sycl_context & ctx, ggml_cgraph * cgraph, int node_idx, int n_add);
+++
++ // Type combinations the standalone SYCL add() kernel can run. Fused ADD+ADD
++ // uses the same set; anything else falls back to two add() launches.
++ inline bool ggml_sycl_add_kernel_supports(enum ggml_type src0, enum ggml_type src1, enum ggml_type dst) {
++diff --git a/ggml/src/ggml-sycl/common.hpp b/ggml/src/ggml-sycl/common.hpp
++index 7145001d..12992fea 100644
++--- a/ggml/src/ggml-sycl/common.hpp
+++++ b/ggml/src/ggml-sycl/common.hpp
++@@ -149,6 +149,7 @@ extern int g_ggml_sycl_fa_onednn;
++ extern int g_ggml_sycl_fa_onednn_max_kv;
++ extern int g_ggml_sycl_enable_mkl_fa;
++ extern int g_ggml_sycl_disable_top_k_mask;
+++extern int g_ggml_sycl_disable_mmvf;
++ extern int g_ggml_sycl_fa_dpas;
++ extern int g_ggml_sycl_memtrace;
++ extern int g_ggml_sycl_memtrace_step;
++diff --git a/ggml/src/ggml-sycl/concat.cpp b/ggml/src/ggml-sycl/concat.cpp
++index 77a17412..1268c5ab 100644
++--- a/ggml/src/ggml-sycl/concat.cpp
+++++ b/ggml/src/ggml-sycl/concat.cpp
++@@ -90,10 +90,47 @@ static void concat_T_dim2(const T *x, const T *y, T *dst,
++   }
++ }
++ 
+++// One work-item per element of the whole output, for rows shorter than a work-group: the launch below gives every
+++// row a work-group of SYCL_CONCAT_BLOCK_SIZE, so a row of ne0 < SYCL_CONCAT_BLOCK_SIZE leaves the rest of its lanes
+++// idle (DeltaNet's conv state, ne0 = 4: 8,192 work-groups of 256 for 32,768 elements, 7.7 us a launch on the B70).
+++// The same element-to-source map as concat_T_dim0/1/2, so the same bytes.
+++template <typename T>
+++static void concat_T_flat(const T * x, const T * y, T * dst, const int ne00, const int ne01, const int ne02,
+++                          const int ne0, const int ne1, const int dim, const int64_t n,
+++                          const sycl::nd_item<1> & item_ct1) {
+++    const int64_t idx = item_ct1.get_global_id(0);
+++    if (idx >= n) {
+++        return;
+++    }
+++    const int64_t i0 = idx % ne0;
+++    const int64_t r  = idx / ne0;
+++    const int64_t i1 = r % ne1;
+++    const int64_t i2 = r / ne1;
+++    if (dim == 0) {
+++        dst[idx] = i0 < ne00 ? x[i0 + i1 * ne00 + i2 * ne00 * ne1] :
+++                               y[(i0 - ne00) + i1 * (ne0 - ne00) + i2 * (ne0 - ne00) * ne1];
+++    } else if (dim == 1) {
+++        dst[idx] = i1 < ne01 ? x[i0 + i1 * ne0 + i2 * ne0 * ne01] :
+++                               y[i0 + (i1 - ne01) * ne0 + i2 * ne0 * (ne1 - ne01)];
+++    } else {
+++        dst[idx] = i2 < ne02 ? x[i0 + i1 * ne0 + i2 * ne0 * ne1] : y[i0 + i1 * ne0 + (i2 - ne02) * ne0 * ne1];
+++    }
+++}
+++
++ template <typename T>
++ static void concat_T_sycl(const T *x, const T *y, T *dst,
++                             int ne00, int ne01, int ne02, int ne0, int ne1,
++                             int ne2, int dim, queue_ptr stream) {
+++  if (ne0 < SYCL_CONCAT_BLOCK_SIZE) {
+++      const int64_t n        = (int64_t) ne0 * ne1 * ne2;
+++      const int64_t n_blocks = (n + SYCL_CONCAT_BLOCK_SIZE - 1) / SYCL_CONCAT_BLOCK_SIZE;
+++      stream->parallel_for(sycl::nd_range<1>(sycl::range<1>(n_blocks * SYCL_CONCAT_BLOCK_SIZE),
+++                                             sycl::range<1>(SYCL_CONCAT_BLOCK_SIZE)),
+++                           [=](sycl::nd_item<1> item_ct1) {
+++                               concat_T_flat<T>(x, y, dst, ne00, ne01, ne02, ne0, ne1, dim, n, item_ct1);
+++                           });
+++      return;
+++  }
++   int num_blocks = (ne0 + SYCL_CONCAT_BLOCK_SIZE - 1) / SYCL_CONCAT_BLOCK_SIZE;
++   sycl::range<3> gridDim(ne2, ne1, num_blocks);
++   switch (dim) {
++diff --git a/ggml/src/ggml-sycl/fusion.cpp b/ggml/src/ggml-sycl/fusion.cpp
++index e098a0a4..dae10740 100644
++--- a/ggml/src/ggml-sycl/fusion.cpp
+++++ b/ggml/src/ggml-sycl/fusion.cpp
++@@ -2,6 +2,7 @@
++ #include "binbcast.hpp"
++ 
++ #include <algorithm>
+++#include <cstdint>
++ 
++ // mul_mat(gate) + mul_mat(up) + GLU: graph shape and tensor properties only. Backend state
++ // (weight layout, split buffers, DMMV) is checked by ggml_sycl_op_mul_mat_glu_fused().
++@@ -434,3 +435,79 @@ bool ggml_sycl_can_fuse(const ggml_cgraph * cgraph, int node_idx, std::initializ
++     }
++     return false;
++ }
+++
+++// [first, last) byte range of a tensor's elements
+++static void ggml_sycl_byte_range(const ggml_tensor * t, uintptr_t & first, uintptr_t & last) {
+++    first = (uintptr_t) t->data;
+++    last  = first + ggml_nbytes(t);
+++}
+++
+++// a work-item of the chain kernel reads operand element i and writes dst element i: an operand may share dst's memory
+++// only element for element (the same address and strides); any other overlap is a different element order
+++static bool ggml_sycl_add_chain_operand_ok(const ggml_tensor * t, const ggml_tensor * dst) {
+++    if (t->data == dst->data) {
+++        return t->nb[0] == dst->nb[0] && t->nb[1] == dst->nb[1] && t->nb[2] == dst->nb[2] && t->nb[3] == dst->nb[3];
+++    }
+++    uintptr_t t0, t1, d0, d1;
+++    ggml_sycl_byte_range(t, t0, t1);
+++    ggml_sycl_byte_range(dst, d0, d1);
+++    return t1 <= d0 || d1 <= t0;
+++}
+++
+++int ggml_sycl_add_chain_length(const ggml_cgraph * cgraph, int node_idx) {
+++    if (!g_ggml_sycl_enable_fusion) {
+++        return 0;
+++    }
+++    const ggml_tensor * first = cgraph->nodes[node_idx];
+++    if (first->op != GGML_OP_ADD) {
+++        return 0;
+++    }
+++
+++    // the longest run of ADDs, each the src0 of the next, its addend laid out as the first one's (CUDA's own rule)
+++    ggml_op ops[GGML_SYCL_MAX_FUSED_ADDS];
+++    std::fill(ops, ops + GGML_SYCL_MAX_FUSED_ADDS, GGML_OP_ADD);
+++    int n = 1;
+++    while (n < GGML_SYCL_MAX_FUSED_ADDS && node_idx + n < cgraph->n_nodes) {
+++        const ggml_tensor * next = cgraph->nodes[node_idx + n];
+++        if (next->op != GGML_OP_ADD || next->src[0] != cgraph->nodes[node_idx + n - 1] ||
+++            !ggml_are_same_layout(first->src[1], next->src[1]) || !ggml_can_fuse(cgraph, node_idx, ops, n + 1)) {
+++            break;
+++        }
+++        n++;
+++    }
+++    if (n < 3) {
+++        return 0;  // a pair keeps the ADD+ADD fusion
+++    }
+++    // the last ADD goes to ADD+RMS_NORM+MUL when that takes it, as it does unfused
+++    if (ggml_sycl_can_fuse(cgraph, node_idx + n - 1, { GGML_OP_ADD, GGML_OP_RMS_NORM, GGML_OP_MUL }, {})) {
+++        n--;
+++        if (n < 3) {
+++            return 0;
+++        }
+++    }
+++
+++    // F32 throughout and no broadcast: the kernel's sums are then the unfused ones, bit for bit
+++    const ggml_tensor * dst  = cgraph->nodes[node_idx + n - 1];
+++    const ggml_tensor * src0 = first->src[0];
+++    if (dst->type != GGML_TYPE_F32 || src0->type != GGML_TYPE_F32 || !ggml_are_same_shape(src0, dst)) {
+++        return 0;
+++    }
+++    for (int i = 0; i < 4; ++i) {
+++        if (src0->nb[i] % sizeof(float) != 0 || first->src[1]->nb[i] % sizeof(float) != 0 ||
+++            dst->nb[i] % sizeof(float) != 0) {
+++            return 0;
+++        }
+++    }
+++    if (!ggml_sycl_add_chain_operand_ok(src0, dst)) {
+++        return 0;
+++    }
+++    for (int j = 0; j < n; ++j) {
+++        const ggml_tensor * add = cgraph->nodes[node_idx + j];
+++        const ggml_tensor * b   = add->src[1];
+++        if (add->type != GGML_TYPE_F32 || b->type != GGML_TYPE_F32 || !ggml_are_same_shape(b, dst) ||
+++            !ggml_sycl_add_chain_operand_ok(b, dst)) {
+++            return 0;
+++        }
+++    }
+++    return n;
+++}
++diff --git a/ggml/src/ggml-sycl/fusion.hpp b/ggml/src/ggml-sycl/fusion.hpp
++index 94e74088..6b02aeb9 100644
++--- a/ggml/src/ggml-sycl/fusion.hpp
+++++ b/ggml/src/ggml-sycl/fusion.hpp
++@@ -14,4 +14,9 @@
++ bool ggml_sycl_can_fuse(const ggml_cgraph * cgraph, int node_idx, std::initializer_list<enum ggml_op> ops,
++                         std::initializer_list<enum ggml_unary_op> unary_ops);
++ 
+++// The number of ADD nodes from `node_idx` that ggml_sycl_op_add_chain_fused() (binbcast.cpp) sums in one launch, or 0:
+++// at least 3 (a pair keeps the ADD+ADD fusion), at most GGML_SYCL_MAX_FUSED_ADDS, F32, no broadcast, no operand
+++// overlapping the output out of element order, and the last ADD left to ADD+RMS_NORM+MUL where that takes it.
+++int ggml_sycl_add_chain_length(const ggml_cgraph * cgraph, int node_idx);
+++
++ #endif  // GGML_SYCL_FUSION_HPP
++diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
++index 3a17269e..7a1e967a 100644
++--- a/ggml/src/ggml-sycl/ggml-sycl.cpp
+++++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
++@@ -93,6 +93,7 @@
++ #include "ggml-sycl/opt-step.hpp"
++ #include "ggml-sycl/solve_tri.hpp"
++ #include "ggml-sycl/gated_delta_net.hpp"
+++#include "ggml-sycl/mmvf.hpp"
++ #include "ggml-sycl/pool.hpp"
++ #include "ggml-sycl/cross_entropy_loss.hpp"
++ 
++@@ -110,6 +111,7 @@ int g_ggml_sycl_fa_onednn = 1;
++ int g_ggml_sycl_fa_onednn_max_kv = 0;
++ int g_ggml_sycl_enable_mkl_fa = 1;
++ int g_ggml_sycl_disable_top_k_mask = 0;   // 1: the fused top-k mask is reported unsupported (a measurement)
+++int g_ggml_sycl_disable_mmvf = 0;         // 1: one-column F32 mat-vecs go to oneMKL again (a measurement)
++ int g_ggml_sycl_fa_dpas = 1;
++ int g_ggml_sycl_memtrace = 0;
++ int g_ggml_sycl_memtrace_step = 64;
++@@ -468,6 +470,7 @@ static void ggml_check_sycl() try {
++         g_ggml_sycl_fa_onednn_max_kv = ggml_sycl_get_env("GGML_SYCL_FA_ONEDNN_MAX_KV", 0);
++         g_ggml_sycl_enable_mkl_fa = ggml_sycl_get_env("GGML_SYCL_ENABLE_MKL_FA", 1);
++         g_ggml_sycl_disable_top_k_mask = ggml_sycl_get_env("GGML_SYCL_DISABLE_TOP_K_MASK", 0);
+++        g_ggml_sycl_disable_mmvf = ggml_sycl_get_env("GGML_SYCL_DISABLE_MMVF", 0);
++         g_ggml_sycl_fa_dpas = ggml_sycl_get_env("GGML_SYCL_FA_DPAS", 1);
++         g_ggml_sycl_memtrace = ggml_sycl_get_env("GGML_SYCL_MEMTRACE", 0);
++         g_ggml_sycl_memtrace_step = ggml_sycl_get_env("GGML_SYCL_MEMTRACE_STEP", 64);
++@@ -612,6 +615,7 @@ static void ggml_check_sycl() try {
++         GGML_LOG_INFO("  GGML_SYCL_FA_ONEDNN_MAX_KV: %d\n", g_ggml_sycl_fa_onednn_max_kv);
++         GGML_LOG_INFO("  GGML_SYCL_ENABLE_MKL_FA: %d\n", g_ggml_sycl_enable_mkl_fa);
++         GGML_LOG_INFO("  GGML_SYCL_DISABLE_TOP_K_MASK: %d\n", g_ggml_sycl_disable_top_k_mask);
+++        GGML_LOG_INFO("  GGML_SYCL_DISABLE_MMVF: %d\n", g_ggml_sycl_disable_mmvf);
++         GGML_LOG_INFO("  GGML_SYCL_FA_DPAS: %d\n", g_ggml_sycl_fa_dpas);
++         GGML_LOG_INFO("  GGML_SYCL_MEMTRACE: %d\n", g_ggml_sycl_memtrace);
++         GGML_LOG_INFO("  GGML_SYCL_MEMTRACE_STEP: %d\n", g_ggml_sycl_memtrace_step);
++@@ -5727,6 +5731,9 @@ static void ggml_sycl_mul_mat(ggml_backend_sycl_context & ctx, const ggml_tensor
++         }
++     } else if (use_mul_mat_q) {
++         ggml_sycl_op_mul_mat<quantize_q8_1>(ctx, src0, src1, dst, ggml_sycl_op_mul_mat_q);
+++    } else if (!split && !g_ggml_sycl_disable_mmvf && ggml_sycl_mul_mat_vec_f32_supported(src0, src1, dst)) {
+++        // one column of F32 weights (a router, DeltaNet's alpha and beta): oneMKL's sgemm takes 4.6-6.6 us there
+++        ggml_sycl_mul_mat_vec_f32(ctx, src0, src1, dst);
++     } else {
++         ggml_sycl_op_mul_mat<no_quantize_q8_1>(ctx, src0, src1, dst, ggml_sycl_op_mul_mat_sycl);
++     }
++@@ -7354,6 +7361,15 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
++             i++;
++             continue;
++         }
+++        // a chain of ADDs (a MoE's expert sum) in one launch, before the pairwise fusion below takes it two at a time
+++        if (node->op == GGML_OP_ADD) {
+++            const int n_add = ggml_sycl_add_chain_length(cgraph, i);
+++            if (n_add > 0) {
+++                ggml_sycl_op_add_chain_fused(*sycl_ctx, cgraph, i, n_add);
+++                i += n_add - 1;
+++                continue;
+++            }
+++        }
++         if (node->op == GGML_OP_ADD &&
++             ggml_sycl_can_fuse(cgraph, i, { GGML_OP_ADD, GGML_OP_ADD }, {})) {
++             ggml_sycl_op_add_add_fused(*sycl_ctx, node, cgraph->nodes[i + 1]);
++diff --git a/ggml/src/ggml-sycl/mmvf.cpp b/ggml/src/ggml-sycl/mmvf.cpp
++new file mode 100644
++index 00000000..bc073596
++--- /dev/null
+++++ b/ggml/src/ggml-sycl/mmvf.cpp
++@@ -0,0 +1,99 @@
+++//
+++// MIT license
+++// SPDX-License-Identifier: MIT
+++//
+++
+++#include "mmvf.hpp"
+++
+++#include <climits>
+++#include <cstdint>
+++
+++// one work-group per row; each work-item sums its float2 pairs in column order, then the group reduces
+++template <int block_size>
+++static void mul_mat_vec_f32(const float * __restrict__ x, const float * __restrict__ y, float * __restrict__ dst,
+++                            const int ncols2, const int64_t stride_row, const sycl::nd_item<1> & item) {
+++    const int64_t row = item.get_group(0);
+++    const int     tid = item.get_local_id(0);
+++
+++    const sycl::float2 * x2 = (const sycl::float2 *) (x + row * stride_row);
+++    const sycl::float2 * y2 = (const sycl::float2 *) y;
+++
+++    float sum = 0.0f;
+++    for (int col2 = tid; col2 < ncols2; col2 += block_size) {
+++        const sycl::float2 a = x2[col2];
+++        const sycl::float2 b = y2[col2];
+++        sum += a.x() * b.x();
+++        sum += a.y() * b.y();
+++    }
+++
+++    sum = sycl::reduce_over_group(item.get_group(), sum, sycl::plus<float>());
+++    if (tid == 0) {
+++        dst[row] = sum;
+++    }
+++}
+++
+++template <int block_size>
+++static void launch_mul_mat_vec_f32(const float * x, const float * y, float * dst, const int ncols2,
+++                                   const int64_t stride_row, const int64_t nrows, dpct::queue_ptr stream) {
+++    stream->parallel_for(sycl::nd_range<1>(sycl::range<1>(nrows * block_size), sycl::range<1>(block_size)),
+++                         [=](sycl::nd_item<1> item) {
+++                             mul_mat_vec_f32<block_size>(x, y, dst, ncols2, stride_row, item);
+++                         });
+++}
+++
+++bool ggml_sycl_mul_mat_vec_f32_supported(const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * dst) {
+++    if (src0->type != GGML_TYPE_F32 || src1->type != GGML_TYPE_F32 || dst->type != GGML_TYPE_F32) {
+++        return false;
+++    }
+++    // one activation column, no batch on either side
+++    if (src1->ne[1] != 1 || src1->ne[2] != 1 || src1->ne[3] != 1 || src0->ne[2] != 1 || src0->ne[3] != 1) {
+++        return false;
+++    }
+++    // rows read as float2: an even row, element-contiguous, rows and data on 8 bytes
+++    if (src0->ne[0] % 2 != 0 || src0->ne[0] / 2 > INT_MAX || src0->nb[0] != sizeof(float) ||
+++        src0->nb[1] % (2 * sizeof(float)) != 0 || src1->nb[0] != sizeof(float)) {
+++        return false;
+++    }
+++    if ((uintptr_t) src0->data % (2 * sizeof(float)) != 0 || (uintptr_t) src1->data % (2 * sizeof(float)) != 0) {
+++        return false;
+++    }
+++    return ggml_is_contiguous(dst);
+++}
+++
+++void ggml_sycl_mul_mat_vec_f32(ggml_backend_sycl_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1,
+++                               ggml_tensor * dst) {
+++    scope_op_debug_print scope_dbg_print(__func__, dst, /*num_src=*/2, " : F32 mat-vec");
+++    GGML_ASSERT(ggml_sycl_mul_mat_vec_f32_supported(src0, src1, dst));
+++
+++    dpct::queue_ptr stream = ctx.stream();
+++    SYCL_CHECK(ggml_sycl_set_device(ctx.device));
+++
+++    const int     ncols2     = (int) (src0->ne[0] / 2);
+++    const int64_t stride_row = (int64_t) (src0->nb[1] / sizeof(float));
+++    const int64_t nrows      = src0->ne[1];
+++
+++    const float * x = (const float *) src0->data;
+++    const float * y = (const float *) src1->data;
+++    float *       d = (float *) dst->data;
+++
+++    // about four float2 per work-item: 2048 columns take 256 work-items, 64 columns 32 (CUDA's mmvf sizes its
+++    // blocks to the row the same way)
+++    int block_size = 32;
+++    while (block_size < 256 && block_size * 4 < ncols2) {
+++        block_size *= 2;
+++    }
+++    switch (block_size) {
+++        case 32:
+++            launch_mul_mat_vec_f32<32>(x, y, d, ncols2, stride_row, nrows, stream);
+++            break;
+++        case 64:
+++            launch_mul_mat_vec_f32<64>(x, y, d, ncols2, stride_row, nrows, stream);
+++            break;
+++        case 128:
+++            launch_mul_mat_vec_f32<128>(x, y, d, ncols2, stride_row, nrows, stream);
+++            break;
+++        default:
+++            launch_mul_mat_vec_f32<256>(x, y, d, ncols2, stride_row, nrows, stream);
+++            break;
+++    }
+++}
++diff --git a/ggml/src/ggml-sycl/mmvf.hpp b/ggml/src/ggml-sycl/mmvf.hpp
++new file mode 100644
++index 00000000..6b9b6228
++--- /dev/null
+++++ b/ggml/src/ggml-sycl/mmvf.hpp
++@@ -0,0 +1,24 @@
+++//
+++// MIT license
+++// SPDX-License-Identifier: MIT
+++//
+++
+++#ifndef GGML_SYCL_MMVF_HPP
+++#define GGML_SYCL_MMVF_HPP
+++
+++#include "common.hpp"
+++
+++// One-column mat-vec for F32 weights, summed in F32: dst[r] = sum_c x[r][c] * y[c].
+++//
+++// F32 weights are F32 so as not to be rounded (a MoE router, DeltaNet's alpha and beta, a shared expert's gate), and
+++// the DMMV family is no home for them: in a GGML_SYCL_F16 build it converts the activation to F16 and sums in half2.
+++// Without this they go to oneMKL's sgemm, 4.6-6.6 us a launch at those sizes for a few hundred KB to 2 MB of weights.
+++// The model is upstream CUDA's mmvf (ggml-cuda/mmvf.cu, mul_mat_vec_f): one work-group per row, the row read as
+++// float2, one group reduction. Its fixed order makes every run give the same bytes; they are not oneMKL's bytes.
+++// GGML_SYCL_DISABLE_MMVF=1 sends these back to oneMKL (ggml-sycl.cpp).
+++bool ggml_sycl_mul_mat_vec_f32_supported(const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * dst);
+++
+++void ggml_sycl_mul_mat_vec_f32(ggml_backend_sycl_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1,
+++                               ggml_tensor * dst);
+++
+++#endif  // GGML_SYCL_MMVF_HPP
++diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
++index 3a399c43..4e1850df 100644
++--- a/tests/test-backend-ops.cpp
+++++ b/tests/test-backend-ops.cpp
++@@ -4490,6 +4490,53 @@ struct test_add_rms_norm_mul : public test_case {
++     }
++ };
++ 
+++// a chain of n_add ADDs, each the src0 of the next, then RMS_NORM * w: a backend that fuses the chain in one
+++// launch must leave the last ADD to ADD+RMS_NORM+MUL where that takes it, and give the same sums either way
+++struct test_add_chain_rms_norm_mul : public test_case {
+++    const std::array<int64_t, 4> ne;
+++    const int                    n_add;
+++    const bool                   norm;
+++
+++    ggml_tensor * sum = nullptr;
+++    ggml_tensor * out = nullptr;
+++
+++    std::string op_desc(ggml_tensor * t) override {
+++        GGML_UNUSED(t);
+++        return "ADD_CHAIN_RMS_NORM_MUL";
+++    }
+++
+++    bool run_whole_graph() override { return true; }
+++
+++    std::vector<ggml_tensor *> fusion_test_nodes() override {
+++        return norm ? std::vector<ggml_tensor *>{ sum, out } : std::vector<ggml_tensor *>{ sum };
+++    }
+++
+++    std::string vars() override { return VARS_TO_STR3(ne, n_add, norm); }
+++
+++    test_add_chain_rms_norm_mul(std::array<int64_t, 4> ne = { 2048, 1, 1, 1 }, int n_add = 4, bool norm = true)
+++        : ne(ne), n_add(n_add), norm(norm) {}
+++
+++    ggml_tensor * build_graph(ggml_context * ctx) override {
+++        sum = ggml_new_tensor(ctx, GGML_TYPE_F32, 4, ne.data());
+++        ggml_set_name(sum, "a");
+++        for (int i = 0; i < n_add; ++i) {
+++            ggml_tensor * b = ggml_new_tensor(ctx, GGML_TYPE_F32, 4, ne.data());
+++            ggml_set_name(b, (std::string("b") + std::to_string(i)).c_str());
+++            sum = ggml_add(ctx, sum, b);
+++        }
+++        ggml_set_name(sum, "sum");
+++        if (!norm) {
+++            out = sum;
+++            return out;
+++        }
+++        ggml_tensor * w = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, ne[0]);
+++        ggml_set_name(w, "w");
+++        out = ggml_mul(ctx, ggml_rms_norm(ctx, sum, 1e-6f), w);
+++        ggml_set_name(out, "out");
+++        return out;
+++    }
+++};
+++
++ // GGML_OP_UNARY(RELU) + GGML_OP_SQR (fused operation)
++ struct test_relu_sqr : public test_case {
++     const ggml_type type;
++@@ -13184,6 +13231,17 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
++     test_cases.emplace_back(new test_bin_bcast(ggml_add, GGML_TYPE_F32, {10, 5, 4, 3}, {1, 2, 2, 2}, 7));
++     test_cases.emplace_back(new test_bin_bcast(ggml_add, GGML_TYPE_F32, {16, 5, 4, 3}, {2, 2, 2, 2}, 8));
++     test_cases.emplace_back(new test_bin_bcast(ggml_add, GGML_TYPE_F32, {16, 5, 4, 3}, {1, 1, 1, 1}, 16));
+++    // chains of equal-shape F32 ADDs (one launch for 3..8 on backends that fuse them), around the limit of 8
+++    for (int nf : { 3, 7, 8, 9, 10 }) {
+++        test_cases.emplace_back(new test_bin_bcast(ggml_add, GGML_TYPE_F32, {16, 5, 4, 3}, {1, 1, 1, 1}, nf));
+++        test_cases.emplace_back(new test_bin_bcast(ggml_add, GGML_TYPE_F32, {2048, 1, 1, 1}, {1, 1, 1, 1}, nf));
+++    }
+++    // the chain's last ADD meeting ADD+RMS_NORM+MUL: 3 leaves a pair, 4 and 9 leave a chain before it
+++    for (int n_add : { 3, 4, 9 }) {
+++        test_cases.emplace_back(new test_add_chain_rms_norm_mul({ 2048, 1, 1, 1 }, n_add, true));
+++        test_cases.emplace_back(new test_add_chain_rms_norm_mul({ 64, 3, 2, 1 }, n_add, true));
+++    }
+++    test_cases.emplace_back(new test_add_chain_rms_norm_mul({ 2048, 1, 1, 1 }, 5, false));
++ 
++     test_cases.emplace_back(new test_scale());
++     test_cases.emplace_back(new test_scale(GGML_TYPE_F32, {10, 10, 10, 10}, 2.0f, 1.0f));
++@@ -13687,6 +13745,17 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
++     for (int64_t n : {1, 7, 8, 9, 16, 127, 128, 511, 512}) {
++         test_cases.emplace_back(new test_mul_mat(GGML_TYPE_F32, GGML_TYPE_F32, 1, n, 2048, {1, 1}, {1, 1}));
++     }
+++    // F32 weights times one column: a MoE router (256 x 2048), DeltaNet's alpha and beta (32), a shared expert's gate
+++    // (1); odd row counts, an odd k (declined: read as float2), a row stride past k, and one off 8-byte alignment
+++    for (auto mk : std::vector<std::pair<int64_t, int64_t>>{ {1, 2048}, {32, 2048}, {256, 2048}, {64, 4096}, {7, 130},
+++                                                               {5, 129}, {3, 64}, {1000, 62} }) {
+++        test_cases.emplace_back(new test_mul_mat(GGML_TYPE_F32, GGML_TYPE_F32, mk.first, 1, mk.second, {1, 1}, {1, 1}));
+++    }
+++    test_cases.emplace_back(new test_mul_mat(GGML_TYPE_F32, GGML_TYPE_F32, 32, 1, 2048, {1, 1}, {1, 1}, {0, 1, 2, 3}, 2050));
+++    test_cases.emplace_back(new test_mul_mat(GGML_TYPE_F32, GGML_TYPE_F32, 32, 1, 2048, {1, 1}, {1, 1}, {0, 1, 2, 3}, 2051));
+++    test_cases.emplace_back(new test_mul_mat(GGML_TYPE_F32, GGML_TYPE_F32, 32, 1, 2048, {1, 1}, {1, 1}, {0, 1, 2, 3}, 2050,
+++                                             1, false, 0, 0, sizeof(float)));
+++    test_cases.emplace_back(new test_mul_mat(GGML_TYPE_F32, GGML_TYPE_F32, 32, 1, 2048, {2, 1}, {1, 1}));
++     test_cases.emplace_back(new test_mul_mat(GGML_TYPE_F16, GGML_TYPE_F32, 1, 512, 2048, {1, 1}, {1, 1}));
++     test_cases.emplace_back(new test_mul_mat(GGML_TYPE_F16, GGML_TYPE_F16, 1, 512, 2048, {1, 1}, {1, 1}));
++     test_cases.emplace_back(new test_mul_mat(GGML_TYPE_F16, GGML_TYPE_F32, 1, 509, 2051, {1, 1}, {1, 1}));
++@@ -14556,6 +14625,19 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
++         test_cases.emplace_back(new test_concat(GGML_TYPE_Q8_0, {8192, 2, 1, 1}, dim == 0 ? 4096 : 1, dim, 0));
++     }
++ 
+++    // DeltaNet's conv input: 3 state columns and the token, transposed (contiguous at one token, a view at seven)
+++    for (ggml_type type : { GGML_TYPE_F32, GGML_TYPE_F16 }) {
+++        test_cases.emplace_back(new test_concat(type, {3, 8192, 1, 1}, 1, 0, 16));
+++        test_cases.emplace_back(new test_concat(type, {3, 8192, 1, 1}, 7, 0, 16));
+++        test_cases.emplace_back(new test_concat(type, {3, 8192, 1, 1}, 1, 0, 0));
+++    }
+++    // rows just under, at and over 256 elements (one work-group a row from 256 on)
+++    for (int64_t ne0_b : { 127, 128, 129 }) {
+++        test_cases.emplace_back(new test_concat(GGML_TYPE_F32, {128, 3, 2, 1}, ne0_b, 0, 0));
+++    }
+++    test_cases.emplace_back(new test_concat(GGML_TYPE_F32, {4, 3000, 5, 2}, 3, 1, 0));
+++    test_cases.emplace_back(new test_concat(GGML_TYPE_F32, {4, 300, 5, 2}, 3, 2, 0));
+++
++     // non-contiguous with ne[2] or ne[3] > 65535 (CUDA grid y/z limit)
++     test_cases.emplace_back(new test_concat(GGML_TYPE_F32, {4, 2, 70000, 1}, 4, 0, 1));
++     test_cases.emplace_back(new test_concat(GGML_TYPE_F32, {4, 2, 40000, 1}, 30000, 2, 1));
++@@ -15415,6 +15497,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
++     test_cases.emplace_back(new test_moe_reduce(63,   12, 33, true,  true, true));
++     test_cases.emplace_back(new test_moe_reduce(2048, 15, 40, false, true));
++     test_cases.emplace_back(new test_moe_reduce(2048, 16, 32, false, true));
+++    // one token, as in decode: 3 ADDs (the shortest chain), 7 (Qwen3.6-35B-A3B's k = 8), 8 (the longest), 9 (8 + 1)
+++    for (int64_t k : { 4, 8, 9, 10 }) {
+++        test_cases.emplace_back(new test_moe_reduce(2048, k, 1));
+++    }
+++    test_cases.emplace_back(new test_moe_reduce(2048, 8, 7));
++ 
++     test_cases.emplace_back(new test_gated_delta_net(GGML_TYPE_F32, 32, 128, 1, 1));
++     for (bool keep : { true, false }) {
++@@ -15623,6 +15710,17 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
++         }
++     }
++ 
+++    // decode-shaped small launches of a hybrid MoE (Qwen3.6-35B-A3B): its conv input at one token, its expert sum,
+++    // its F32 router, DeltaNet alpha/beta and shared-expert gate
+++    for (int64_t channels : {8192, 10240}) {
+++        test_cases.emplace_back(new test_concat(GGML_TYPE_F32, {3, channels, 1, 1}, 1, 0, 16));
+++    }
+++    test_cases.emplace_back(new test_moe_reduce(2048, 8, 1));
+++    test_cases.emplace_back(new test_bin_bcast(ggml_add, GGML_TYPE_F32, {2048, 1, 1, 1}, {1, 1, 1, 1}, 7));
+++    for (int64_t m : {256, 32, 1}) {
+++        test_cases.emplace_back(new test_mul_mat(GGML_TYPE_F32, GGML_TYPE_F32, m, 1, 2048, {1, 1}, {1, 1}));
+++    }
+++
++     // GDN conv_input shapes
++     for (int64_t channels : {8192, 10240}) {
++         for (int64_t n_tokens : {512, 2048, 4096}) {
+-- 
+2.43.0
+
