@@ -4,9 +4,12 @@ speed up the 35B?" and "The 35B's small launches").
 
 Held here: the outer patch is a mail under LocalAI's policy carrying the
 inner one only; the inner patch is the ADD chain, the short-row concat and
-the F32 mat-vec, each with its switch or its decline, and test-backend-ops
-cases at the model's shapes and the edges; the candidate is engine-qwen4-hc
-plus 0048, and its name; the note says what was found and what is left."""
+the F32/BF16 mat-vec (BF16 added on 2026-12-05, the operator: "Write the
+Qwen4 graphs fix and the BF16 mat-vec"), each with its switch or its
+decline, and test-backend-ops cases at the models' shapes and the edges;
+the candidate is engine-qwen4-hc plus 0048 and 0049 (test_localai_staged_
+sycl_graph_execs.py), and its name; the note says what was found and what
+is left."""
 import os
 import re
 import subprocess
@@ -21,7 +24,7 @@ SERIES = STAGED / "engine-qwen4-launches.series"
 BASE = STAGED / "engine-qwen4-hc.series"
 BUILD = ROOT / "deploy" / "localai" / "llama-cpp" / "build.sh"
 NOTE = " ".join((ROOT / "docs" / "notes" / "qwen4.md").read_text(encoding="utf-8").split())
-NAME = "8967ead52d0d"
+NAME = "a0e316bb4c8f"
 INNER = "backend/cpp/llama-cpp/patches/0036-sycl-moe-small-launches.patch"
 
 
@@ -92,17 +95,26 @@ def test_the_short_row_concat_keeps_the_row_kernels_index_maps():
     assert "y[i0 + i1 * ne0 + (i2 - ne02) * ne0 * ne1]" in concat
 
 
-def test_the_f32_mat_vec_is_cuda_s_mmvf_with_a_switch_back_to_onemkl():
+def test_the_f32_and_bf16_mat_vec_is_cuda_s_mmvf_tried_before_dmmv_with_a_switch_back():
     mmvf = _added(INNER_FILES["ggml/src/ggml-sycl/mmvf.cpp"])
     assert "sycl::reduce_over_group(item.get_group(), sum, sycl::plus<float>())" in mmvf
-    # one column, F32 throughout, float2 reads: what it cannot read that way goes to oneMKL as before
-    assert "src0->ne[0] % 2 != 0" in mmvf and "(uintptr_t) src0->data % (2 * sizeof(float)) != 0" in mmvf
-    assert "src1->ne[1] != 1" in mmvf
+    # one column, F32 sums, pair reads: what it cannot read that way goes to its old path
+    assert "(src0->type != GGML_TYPE_F32 && src0->type != GGML_TYPE_BF16)" in mmvf
+    assert "src0->ne[0] % 2 != 0" in mmvf and "(uintptr_t) src0->data % (2 * ts) != 0" in mmvf
+    assert "src0->nb[1] % (2 * ts) != 0" in mmvf and "src1->ne[1] != 1" in mmvf
+    # a BF16 pair from one 32-bit word, widened exactly: bf16 is the upper half of an f32
+    assert "sycl::bit_cast<float>(w << 16), sycl::bit_cast<float>(w & 0xFFFF0000u)" in mmvf
     assert "mmvf.cu" in _added(INNER_FILES["ggml/src/ggml-sycl/mmvf.hpp"])
-    sycl = _added(INNER_FILES["ggml/src/ggml-sycl/ggml-sycl.cpp"])
+    section = INNER_FILES["ggml/src/ggml-sycl/ggml-sycl.cpp"]
+    sycl = _added(section)
     assert 'ggml_sycl_get_env("GGML_SYCL_DISABLE_MMVF", 0)' in sycl
-    assert ("} else if (!split && !g_ggml_sycl_disable_mmvf && ggml_sycl_mul_mat_vec_f32_supported(src0, src1, dst)) {"
-            in sycl)
+    # tried before DMMV, so a BF16 column skips DMMV's F16 conversion and half2 sums
+    assert re.search(r"\n\+    \} else if \(!split && !g_ggml_sycl_disable_mmvf && "
+                     r"ggml_sycl_mul_mat_vec_f_supported\(src0, src1, dst\)\) \{\n(\+[^\n]*\n)+"
+                     r" +\} else if \(use_dequantize_mul_mat_vec\) \{", section)
+    # the DMMV question the fusions ask and the oneDNN one graphs ask decline what it takes
+    assert sycl.count("ggml_sycl_mul_mat_vec_f_supported(src0, src1, dst)) {") == 3
+    assert "return false;  // the F32/BF16 mat-vec, which ggml_sycl_mul_mat() tries before DMMV" in sycl
 
 
 def test_test_backend_ops_holds_the_model_s_shapes_and_the_edges():
@@ -116,11 +128,16 @@ def test_test_backend_ops_holds_the_model_s_shapes_and_the_edges():
     # the perf list at the 35B's decode shapes
     assert "new test_moe_reduce(2048, 8, 1)" in tests
     assert "new test_mul_mat(GGML_TYPE_F32, GGML_TYPE_F32, m, 1, 2048, {1, 1}, {1, 1})" in tests
+    # BF16: Qwen4's indexer and output hc, a k DMMV could not take, the declines
+    assert "{128, 2048}, {2048, 2048}, {256, 8192}, {8192, 256}" in tests and "{3, 66}" in tests
+    assert "{0, 1, 2, 3}, 2051));" in tests and "1, false, 0, 0, sizeof(ggml_bf16_t)));" in tests
+    assert "// Qwen4's BF16 mat-vecs at decode" in tests
 
 
-def test_the_candidate_is_engine_qwen4_hc_plus_0048_and_its_name_is_held():
+def test_the_candidate_is_engine_qwen4_hc_plus_0048_and_0049_and_its_name_is_held():
     lines = lambda p: [l.strip() for l in p.read_text(encoding="utf-8").splitlines() if l.strip() and not l.startswith("#")]
-    assert lines(SERIES) == lines(BASE) + ["staged/" + OUTER.name]
+    assert lines(SERIES) == lines(BASE) + ["staged/" + OUTER.name,
+                                           "staged/0049-llama-cpp-sycl-graph-execs-per-topology.patch"]
     done = subprocess.run(["sh", str(BUILD), "sycl_f16", "/nonexistent"], capture_output=True, text=True,
                           check=False, env=dict(os.environ, SERIES_FILE=str(SERIES), NAME_ONLY="1"), cwd=ROOT)
     assert done.returncode == 0, done.stderr
@@ -129,9 +146,11 @@ def test_the_candidate_is_engine_qwen4_hc_plus_0048_and_its_name_is_held():
 
 @pytest.mark.parametrize("said", [
     NAME, "The 35B's small launches", "GGML_SYCL_DISABLE_MMVF=1", "GGML_SYCL_ENABLE_FUSION=0",
-    "ADD_CHAIN_RMS_NORM_MUL", "MOE_REDUCE", "not oneMKL's bytes", "113 → ~123 t/s",
+    "ADD_CHAIN_RMS_NORM_MUL", "MOE_REDUCE", "not oneMKL's or DMMV's bytes", "113 → ~123 t/s",
     # the operator's "A" on SYCL graphs for the 35B: checked in this pass, then on if clean
     'the operator, 2026-12-05: "A"', "a park and unpark under graphs",
+    # BF16 folded in before any card had built 8967ead52d0d
+    "takes BF16 weights too", "was never built for a card",
 ])
 def test_the_note_says_what_the_patch_does_and_what_is_left(said):
     assert said in NOTE, said

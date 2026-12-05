@@ -292,7 +292,9 @@ job; `llama-bench -fa 1 -b 2048 -ub 512 -t 6 -ngl 99 -p 4096 -n 128 -d 4096 -r 3
 
 - `-lzm auto`: 1,603,437 major page faults; `off`: 5,936. MemAvailable was 37,888 MiB before `off` and 52,826 after;
   the container has no memory limit.
-- R4/R5: llama-bench silences INFO, so "enabling SYCL graphs" was not seen. That graphs ran is still to be confirmed.
+- R4/R5: llama-bench silences INFO, so "enabling SYCL graphs" was not seen. R5 again with `GGML_SYCL_DEBUG=1` showed
+  that they ran: its "Cannot update using a graph with a different topology. Mismatch found in the number of nodes"
+  is upstream's caught refusal; the exception is caught and the graph finalized again. Graphs ran in both.
 - The hc mat-vecs in `test-backend-ops perf` (8192×260 and 256×8192, Q8_0): 2.92 and 2.93 µs, the same as a
   well-shaped matrix of the same bytes (3.07 µs). At 2.2 MB in 2.9 µs the weights sat in L2, so this rules out the
   shape, not the bandwidth.
@@ -359,7 +361,7 @@ launches.
 | an ESIMD Q8_0 mat-vec sized for 2.2 MB matrices (latency, not bandwidth) | ~0.3 ms | engine work, a rebuild |
 | fusing the hc's small ops (the 1/hc scale into the mat-vec, silu into the next one's input, 2·sigmoid into hc_post) | ~0.25 ms | engine work, a rebuild |
 | the LM head at Q6_K, as the 35B has it | 0.21 ms | precision |
-| SYCL graphs | 0.74 ms in R5 | not usable yet: "Cannot update using a graph with a different topology" (R5 with `GGML_SYCL_DEBUG=1`) |
+| SYCL graphs | 0.74 ms in R5 | they run; each change of launch topology costs a full finalize (R5 with `GGML_SYCL_DEBUG=1`); staged 0049 keeps one executable per topology (below) |
 
 The first four together bring Qwen4 from 76.5 to ~85 t/s, against the 35B's 104. The rest, ~15 %, is the architecture: 21 % more
 weights read per token and 58 % more launches.
@@ -423,7 +425,8 @@ speed up our qwen3.6 35B, then report to me before taking any decision".) From M
 - **Qwen4's own levers do not apply.** The 35B has no table (its largest tensor, `token_embd`, is 540 MB, under
   `auto`'s 4 GiB), no hyper-connections, and its LM head is already Q6_K.
 - **SYCL graphs apply, and run on the 35B:** 0.39 ms in R4 (+4.2 %, 104.1 → 108.5 t/s at d4096); with
-  `GGML_SYCL_ENABLE_GRAPH=1 -v` the 35B logs "enabling SYCL graphs" and no exception (München), unlike Qwen4's R5.
+  `GGML_SYCL_ENABLE_GRAPH=1 -v` the 35B logs "enabling SYCL graphs" and no exception (München); Qwen4's R5 logs the
+  caught refusal of an update, and finalizes again (below, "Qwen4's graphs").
   A runtime switch, no rebuild; its correctness and its interplay with parking are not yet checked.
   **Decided** (the operator, 2026-12-05: "A"): checked in `8967ead52d0d`'s card pass (the same tokens and perplexity
   as without graphs, a park and unpark under graphs), then `GGML_SYCL_ENABLE_GRAPH=1` in the 35B's model env if
@@ -438,15 +441,17 @@ speed up our qwen3.6 35B, then report to me before taking any decision".) From M
   | `launch_topk_moe`, 40 × 6.1 µs | 0.24 ms | the router's top 8 of 256, on one subgroup | a faster selection | ~0.1 ms; uncertain |
 
   Together ~0.9–1.0 ms of the 35B's 9.61: 104 → ~114–116 t/s, before graphs. Qwen4 has the same MoE, DeltaNet layers
-  and router, so it takes the same ~1 ms: these move both models, not the gap. (Staged 0048's mat-vec takes F32
-  only; Qwen4's 0.24 ms of BF16 mat-vecs are not covered, a BF16 variant is open.) Each costs engine work, a rebuild, and every qualification on the engine redone.
+  and router, so it takes the same ~1 ms: these move both models, not the gap. (Staged 0048's mat-vec
+  takes BF16 weights too: Qwen4's 0.24 ms of BF16 mat-vecs.) Each costs engine work, a rebuild, and every qualification on the engine redone.
 - **The copies are load time.** VTune's 1.69 ms a token is the whole run's, the weights' upload and reorder
   included; in the decode window a token moves ~5.5 copies to the card (~180 KB) and 1.5 back, ≈ 0.05 ms (Qwen4:
   ≈ 0.08 ms). Not a lever.
 
-**The 35B's small launches: staged 0048, candidate `8967ead52d0d`** (the operator, 2026-12-05: "C": the two
-bit-identical changes and the F32 mat-vec, in the same rebuild as 0047, one requalification;
-`engine-qwen4-launches.series` = `engine-qwen4-hc` + 0048; inner patch 0036, after 0035).
+**The 35B's small launches: staged 0048, candidate `a0e316bb4c8f`** (the operator, 2026-12-05: "C": the two
+bit-identical changes and the F32 mat-vec, in the same rebuild as 0047, one requalification; then "Write the Qwen4
+graphs fix and the BF16 mat-vec": BF16 into 0048, the graphs into 0049, the same rebuild;
+`engine-qwen4-launches.series` = `engine-qwen4-hc` + 0048 + 0049; inner patches 0036 and 0037, after 0035). The first
+cut, `8967ead52d0d`, was never built for a card: München stopped before any card window.
 - **The expert sum in one launch.** A chain of 3 to 8 equal-shape F32 ADDs, each the src0 of the next (upstream
   orders the expert views before the adds for this), runs as one kernel: CUDA's n-way fused add, Vulkan's
   `multi_add`. It sums in the chain's order and stores F32: the unfused bytes. A pair stays with ADD+ADD, a chain's
@@ -455,9 +460,13 @@ bit-identical changes and the F32 mat-vec, in the same rebuild as 0047, one requ
 - **The concat sized to its output.** Rows shorter than a work-group take one work-item an element over the whole
   output, with the row kernels' index maps: the same bytes. DeltaNet's conv input at one token is contiguous (its
   transposed token has one column), so it takes this path.
-- **The F32 mat-vec.** One column against F32 weights (the router, DeltaNet's alpha and beta, the shared-expert gate)
-  in upstream CUDA's `mmvf` kernel: one work-group a row, float2 reads, one group reduction. Deterministic, but not
-  oneMKL's bytes. `GGML_SYCL_DISABLE_MMVF=1` sends them back to oneMKL. An odd row length, a misaligned view or a
+- **The F32 and BF16 mat-vec.** One column against F32 weights (the router, DeltaNet's alpha and beta, the
+  shared-expert gate) in upstream CUDA's `mmvf` kernel: one work-group a row, pair reads, one group reduction, F32
+  sums. It takes BF16 weights too (Qwen4's lightning indexer and output hc, 0.24 ms a token): a BF16 pair is one 32-bit
+  word, widened exactly. They went to DMMV, which in our F16 build converts the column to F16 in a launch of its own
+  and sums in half2 (and a row not a multiple of 64 went to oneDNN). It is tried before DMMV; the DMMV question the
+  fusions ask and the oneDNN one graphs ask decline what it takes. Deterministic, but not oneMKL's or DMMV's bytes.
+  `GGML_SYCL_DISABLE_MMVF=1` sends both back. An odd row length, a row stride or view not aligned to a pair, or a
   batch is declined.
 - **Expected, with the 35B's measured d0 (113.06 t/s, 8.85 ms; ~0.4 µs between kernels):** the chain ~0.23 ms
   (120 launches fewer), the mat-vec ~0.32 ms (140 launches from ~5 µs to ~2 µs), the concat ~0.19 ms (30 launches
@@ -469,6 +478,42 @@ bit-identical changes and the F32 mat-vec, in the same rebuild as 0047, one requ
   view and the batch do not); `ADD` F32 68/68, `ADD_CHAIN_RMS_NORM_MUL` 7/7, `MOE_REDUCE` 11/11, `ADD_RMS_NORM_MUL`
   28/28, each with fusion on and off (`MOE_REDUCE` at one token: four chain launches, 9 ADDs as 8 + 1). binbcast.cpp's
   kernels link on that device only with `-fsycl-device-code-split=per_kernel`, a local link flag, not in the patch.
+- **Checked here, BF16** (the same CPU device): the 10 one-column `MUL_MAT` cases the new kernel takes pass (Qwen4's
+  128 and 2048 × 2048, 256 × 8192 and 8192 × 256, k = 64, 66 and 130, a row stride of 2050); the odd k, the stride of
+  2051, the misaligned view and the batch are declined to the old paths, whose BF16 kernels do not link on that device
+  (the card's to run). `MUL_MAT` F32 one-column 164/164 with and without `GGML_SYCL_DISABLE_MMVF=1`; `MUL_MAT_ID` F32
+  100/100 (84 expert mat-vecs on the new kernel), BF16 one-column 7/7. On the final tree (0049 too): `ADD` F32 68/68,
+  `MOE_REDUCE` 11/11, `ADD_CHAIN_RMS_NORM_MUL` 7/7, `CONCAT` F32 53/53. The three inner patches apply with `patch -p1`
+  in order on the 0034 tree.
 - **For the card:** test-backend-ops eval of `ADD`, `ADD_CHAIN_RMS_NORM_MUL`, `MOE_REDUCE`, `CONCAT` and `MUL_MAT`,
-  also with `GGML_SYCL_ENABLE_FUSION=0` and `GGML_SYCL_DISABLE_MMVF=1`; their perf; llama-bench of both models (d0,
-  d4096) and llama-perplexity against `10308a786ff6`.
+  also with `GGML_SYCL_ENABLE_FUSION=0` and `GGML_SYCL_DISABLE_MMVF=1`; their perf; 0047's list above; llama-bench of
+  both models (d0, d4096) and llama-perplexity against R1–R5's engine `b243d7915ac2` (`10308a786ff6` was never built
+  for a card either), at the default batch and at `-b 1 -ub 1`.
+
+**Qwen4's graphs: staged 0049, in the same candidate.** R5 ran Qwen4 with graphs at +6 % (81.1 against 76.5 t/s).
+Its `GGML_SYCL_DEBUG=1` log shows "Cannot update using a graph with a different topology. Mismatch found in the number
+of nodes": the cgraph's nodes stayed, its launches did not (flash attention's combine and stream-k fixup kernels
+follow the KV length, QSA's selection the context), so upstream's `update()` threw, the exception is caught and the
+graph finalized again, rebuilding the command lists of its 2,316 kernels. A long decode, or requests of different
+lengths in turn, comes back to the same few topologies again and again.
+- **The change.** The executables of the topologies met are kept, up to `GGML_SYCL_GRAPH_EXECS` (default 4;
+  `GGML_SYCL_GRAPH_EXECS=1` keeps one, as upstream), the most recently used first. A recording is fingerprinted
+  (FNV-1a over the node count and each node's type and number of predecessors, in recording order, from
+  `command_graph::get_nodes`); the executable of that fingerprint is updated in place, and only a topology not met
+  before is finalized. The kernels themselves are not in the public API: an executable whose fingerprint matches but
+  whose kernels differ is refused by `update()` and finalized, as today. A cost, never a wrong replay. An executable
+  is updated before it is replayed, so a park and unpark (new weight pointers) is an update like any other.
+- **What -v shows.** Each recording logs "SYCL graph finalized" or "updated", its time, the node count, the fingerprint
+  and the counts so far: finalized or updated, and how long, can be read off a long decode.
+- **Not known yet:** what a finalize costs on the B70, so what this saves. If finalizes are rare after the first
+  few, it saves little; the log says which.
+- **Checked here:** builds with icpx 2025.3. SYCL's OpenCL CPU device has limited graphs only (no update): every
+  recording there is finalized, so the switch between kept executables is not reached. On it, with
+  `GGML_SYCL_ENABLE_GRAPH=1`, two cgraphs sharing their first node run A,A,A,B,B,B twice with new input every call:
+  they record, finalize and replay, every result equals the CPU backend's, -v logs each finalize (0.07–0.29 ms for
+  3 and 6 nodes), and each topology's fingerprint is the same each time it returns; the same with
+  `GGML_SYCL_GRAPH_EXECS=1`. The switch itself is the card's to exercise.
+- **For the card**, beside 0048's list and the 35B's graph checks (the same greedy text and perplexity as without
+  graphs, a park and unpark under graphs), the same for Qwen4, and: a decode of 4,096 tokens from a short prompt
+  with `-v`, `GGML_SYCL_ENABLE_GRAPH=1`, once with `GGML_SYCL_GRAPH_EXECS=1` and once with the default, counting the
+  finalized and updated lines and their times and the decode speed; the card's memory with 4 kept against 1.
