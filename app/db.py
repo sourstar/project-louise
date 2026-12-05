@@ -403,17 +403,25 @@ def unreadable(e: BaseException) -> str | None:
     return None
 
 
-def control() -> sqlite3.Connection:
+def control(*, shared: bool = False) -> sqlite3.Connection:
     """THE NODE'S OWN TELEMETRY: `state/node.sqlite` (operator, 2026-11-28,
     choice A) — the query log, the node-wide events, the worker's published
     samples (rates, stats, model pins, the seeding table). Never a
     collection's manifest: they followed the first collection, and EUR-Lex5
     .next's overwritten header failed the System tab with it. A manifest
-    connection's class, so `log_event` says `node`."""
+    connection's class, so `log_event` says `node`.
+
+    `shared`, as `connect`'s: the connection may be handed from one thread
+    to another, never used by two at once — a request's log connection is
+    opened by its route and written by the threadpool or by a stream's
+    iterations, which Starlette runs on no fixed thread (2026-12-05: every
+    `louise-chat` answer's line refused, "SQLite objects created in a thread
+    can only be used in that same thread")."""
     from . import node_state
     p = node_state.path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(p, timeout=60, isolation_level=None, factory=ManifestConnection)
+    con = sqlite3.connect(p, timeout=60, isolation_level=None, factory=ManifestConnection,
+                          check_same_thread=not shared)
     con.collection_name = "node"
     con.row_factory = sqlite3.Row
     wal(con)

@@ -124,8 +124,11 @@ def _con():
 
 def _log_con():
     """state/node.sqlite, where the query log lives (`db.control`; operator,
-    2026-11-28, choice A), whoever asks."""
-    return db.control()
+    2026-11-28, choice A), whoever asks. Shared: an async route opens it and
+    the threadpool writes it, an answer's stream writes it from whichever
+    thread runs each iteration — one at a time, never two at once (the
+    answer's pump thread reads the model, never this)."""
+    return db.control(shared=True)
 
 
 def _collection():
