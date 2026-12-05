@@ -363,3 +363,29 @@ launches.
 
 The first four together bring Qwen4 from 76.5 to ~85 t/s, against the 35B's 104. The rest, ~15 %, is the architecture: 21 % more
 weights read per token and 58 % more launches.
+
+**The engine fixes: staged 0047, candidate `10308a786ff6`** (`engine-qwen4-hc.series` = `engine-qwen4-fa` + 0047;
+inner patch 0035, after 0034).
+- **Two fusions, four launches fewer in each of the 80 sublayers, 320 launches a token.** (1) The hc down projection
+  `{mul_mat, scale, silu}` in one ESIMD DMMV launch: Q8_0, one column, only where the unfused mul-mat takes that
+  kernel (the decision moved, unchanged, into `ggml_sycl_mul_mat_use_dmmv()`); the same dot products in the same
+  order, the scale where it stores, the SiLU of the down rows (the inject rows stay written for the post).
+  (2) The post gate `{[scale,] sigmoid, scale}` inside `dsv4_hc_post`: upstream's Vulkan backend has it as
+  HC_POST_GATE, ported here, plus the form without the leading scale that bartowski's GGUF builds (its merged
+  `hc_*_down_inject` puts the 1/hc scale before the inject rows are split off, so Vulkan's 4-op pattern never fires
+  on it). `graph_optimize` keeps the gate's input allocated until the hc_post reads it. `GGML_SYCL_ENABLE_FUSION=0`
+  turns both off.
+- **Expected:** a small launch costs ~1.44 µs of kernel time (VTune's ≤ 3 µs average) and ~1.04 µs between
+  kernels ((13.08 − 10.66 ms) / 2,316), so 320 fewer save **~0.8 ms**: 13.08 → ~12.3 ms, 76.5 → ~81 t/s; with the
+  table in RAM, ~85 t/s. To be measured.
+- **The mat-vec retune is dropped.** Corrected for that ~1.4 µs floor, the hc mat-vecs move their 2.2 MB in
+  ~4.3–4.6 µs, 490–510 GB/s, within ~15 % of M1's 590: at most ~0.1 ms a token to win, for a new reduction order
+  in every small Q8_0 matrix of every model. Not worth it.
+- **Checked here:** the inner patch applies with `patch -p1` on the 0034 tree; the four files and test-backend-ops
+  build with icpx 2025.3 (spir64, JIT). test-backend-ops `QWEN4_HC_SUBLAYER` holds the model's own sublayer
+  (merged and separate down/inject tensors; Q8_0, which the first fusion takes, and Q4_0, which it does not; one
+  token and seven), compared whole; the existing gated `DSV4_HC_POST` cases now take the second fusion.
+- **For the card** (München): `test-backend-ops -b SYCL0 -o QWEN4_HC_SUBLAYER,DSV4_HC_POST` (eval), the same in
+  `perf` with `GGML_SYCL_ENABLE_FUSION=1` and `=0`; llama-bench `-p 512 -n 128 -d 4096` (and `-lzm off`) against
+  b243d7915ac2; llama-perplexity, the same text, b243d7915ac2 against 10308a786ff6, once at the default batch (the
+  post gate in prefill) and once at `-b 1 -ub 1` (both fusions, decode shapes).
