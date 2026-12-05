@@ -130,6 +130,8 @@ def test_the_candidate_is_engine_qwen4_hc_plus_0048_and_its_name_is_held():
 @pytest.mark.parametrize("said", [
     NAME, "The 35B's small launches", "GGML_SYCL_DISABLE_MMVF=1", "GGML_SYCL_ENABLE_FUSION=0",
     "ADD_CHAIN_RMS_NORM_MUL", "MOE_REDUCE", "not oneMKL's bytes", "113 → ~123 t/s",
+    # the operator's "A" on SYCL graphs for the 35B: checked in this pass, then on if clean
+    'the operator, 2026-12-05: "A"', "a park and unpark under graphs",
 ])
 def test_the_note_says_what_the_patch_does_and_what_is_left(said):
     assert said in NOTE, said

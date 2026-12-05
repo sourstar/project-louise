@@ -425,6 +425,9 @@ speed up our qwen3.6 35B, then report to me before taking any decision".) From M
 - **SYCL graphs apply, and run on the 35B:** 0.39 ms in R4 (+4.2 %, 104.1 → 108.5 t/s at d4096); with
   `GGML_SYCL_ENABLE_GRAPH=1 -v` the 35B logs "enabling SYCL graphs" and no exception (München), unlike Qwen4's R5.
   A runtime switch, no rebuild; its correctness and its interplay with parking are not yet checked.
+  **Decided** (the operator, 2026-12-05: "A"): checked in `8967ead52d0d`'s card pass (the same tokens and perplexity
+  as without graphs, a park and unpark under graphs), then `GGML_SYCL_ENABLE_GRAPH=1` in the 35B's model env if
+  clean.
 - **The 35B's own small kernels**, by the same method, with upstream's answer where it has one:
 
   | kernel, per token | costs | what it is | the lever | saves, est. |
