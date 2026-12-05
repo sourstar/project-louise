@@ -1,0 +1,224 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 5 Dec 2026 20:00:00 +0000
+Subject: [PATCH] perf(llama-cpp): SYCL graphs - one executable kept per launch
+ topology
+
+Carried as a llama.cpp patch beside the others
+(patches/0037-sycl-graph-execs-per-topology.patch), after 0036.
+
+With GGML_SYCL_ENABLE_GRAPH=1, a cgraph whose launches change while its
+nodes do not (flash attention's combine and fixup kernels by KV length,
+Qwen4's sparse attention by context) makes update() throw and the graph
+be finalized afresh, again each time a topology returns. The executables
+of the topologies met are now kept, up to GGML_SYCL_GRAPH_EXECS (default
+4; 1 keeps one, as before), fingerprinted by node count, types and edges;
+a recording updates the one of its topology and finalizes only a new
+one. A refused update is finalized as before. -v logs each recording:
+finalized or updated, and its time.
+
+Checked: builds with icpx 2025.3 (spir64, JIT); on SYCL's OpenCL CPU
+device (limited graphs, no update) two cgraphs in turn record, finalize
+and replay with results equal to the CPU backend's. The switch between
+kept executables needs update support: not run on a card yet.
+
+Assisted-by: Claude Code
+---
+ .../0037-sycl-graph-execs-per-topology.patch  | 185 ++++++++++++++++++
+ 1 file changed, 185 insertions(+)
+ create mode 100644 backend/cpp/llama-cpp/patches/0037-sycl-graph-execs-per-topology.patch
+
+diff --git a/backend/cpp/llama-cpp/patches/0037-sycl-graph-execs-per-topology.patch b/backend/cpp/llama-cpp/patches/0037-sycl-graph-execs-per-topology.patch
+new file mode 100644
+index 0000000..bf1ba7c
+--- /dev/null
++++ b/backend/cpp/llama-cpp/patches/0037-sycl-graph-execs-per-topology.patch
+@@ -0,0 +1,185 @@
++ggml-sycl: graphs - keep one executable graph per launch topology
++
++A SYCL graph is recorded again whenever a cgraph's properties change and
++is then updated in place (command_graph::update), which needs the same
++topology: the same nodes, edges and kernels. A cgraph's launches can
++change while its nodes do not - flash attention adds its combine and
++stream-k fixup kernels by KV length, a sparse attention its selection by
++context - and then update() throws, the exception is caught and the
++recording finalized afresh. Decoding Qwen4 on a B70 with
++GGML_SYCL_ENABLE_GRAPH=1 and GGML_SYCL_DEBUG=1 logs "Cannot update using a
++graph with a different topology. Mismatch found in the number of nodes",
++and a finalize builds the command lists of every kernel again (2,316 a
++token there; its time is not measured yet). A long decode, or requests of different lengths in turn, moves among a
++few such topologies again and again.
++
++So the executables of the topologies met are kept, up to
++GGML_SYCL_GRAPH_EXECS (default 4; 1 keeps one, as before) per cgraph, the
++most recently used first. A recording is fingerprinted with FNV-1a over
++what update() requires short of the kernels, which the public API does
++not show: the node count, and each node's type and number of
++predecessors, in recording order (command_graph::get_nodes). The
++executable of the same fingerprint is updated; only a topology not met
++before is finalized. A fingerprint that matches a graph update() then
++refuses (another kernel at a node, a collision) is caught as today and
++finalized: it costs a finalize, never a wrong replay, because update()
++checks nodes, edges, types and kernels. An executable that is not in use
++is updated before it is replayed, so it never runs with stale pointers.
++Without update support every recording is finalized, as before.
++
++With -v each recording logs whether it was finalized or updated, its
++time, the node count, the fingerprint and the counts so far, so the cost
++can be measured.
++
++Checked: builds with icpx 2025.3 (spir64, JIT). SYCL's OpenCL CPU device
++has limited graphs only (no update), so every recording there is
++finalized and the switch between kept executables is not reached; on it,
++with GGML_SYCL_ENABLE_GRAPH=1, two cgraphs sharing their first node run
++A,A,A,B,B,B twice with new input every call: they record, finalize and
++replay, each result matches the CPU backend's, -v logs each finalize,
++and each topology's fingerprint is the same each time it returns; the
++same with GGML_SYCL_GRAPH_EXECS=1. Not run on a card.
++---
++diff --git a/ggml/src/ggml-sycl/common.hpp b/ggml/src/ggml-sycl/common.hpp
++index 12992fea..adf10888 100644
++--- a/ggml/src/ggml-sycl/common.hpp
+++++ b/ggml/src/ggml-sycl/common.hpp
++@@ -150,6 +150,7 @@ extern int g_ggml_sycl_fa_onednn_max_kv;
++ extern int g_ggml_sycl_enable_mkl_fa;
++ extern int g_ggml_sycl_disable_top_k_mask;
++ extern int g_ggml_sycl_disable_mmvf;
+++extern int g_ggml_sycl_graph_execs;
++ extern int g_ggml_sycl_fa_dpas;
++ extern int g_ggml_sycl_memtrace;
++ extern int g_ggml_sycl_memtrace_step;
++@@ -514,6 +515,21 @@ struct ggml_sycl_graph {
++     // result of check_graph_compatibility() and the uid it was made for
++     bool     compatible     = false;
++     uint64_t compatible_uid = 0;
+++
+++    // A cgraph's launches can change while its nodes do not: flash attention adds its combine and fixup kernels
+++    // by KV length, so a long decode moves between a few launch topologies. Whole-graph update needs the same
+++    // topology, and a finalize builds every kernel's command list again. So the executables of the topologies
+++    // met are kept, exec_graph the one in use (exec_topology its fingerprint) and exec_cache the others, most
+++    // recently used first, up to GGML_SYCL_GRAPH_EXECS in all; a recording updates the one of its topology and
+++    // finalizes only for a topology not met before (ggml_backend_sycl_graph_compute()).
+++    struct exec_entry {
+++        uint64_t topology = 0;
+++        std::unique_ptr<sycl_ex::command_graph<sycl_ex::graph_state::executable>> graph;
+++    };
+++    uint64_t                exec_topology = 0;
+++    std::vector<exec_entry> exec_cache;
+++    uint64_t                n_finalized = 0;
+++    uint64_t                n_updated   = 0;
++ };
++ 
++ static_assert(std::is_trivial<ggml_sycl_graph::node_properties>::value, "node_properties must be trivial");
++diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
++index 42d383c8..029c600c 100644
++--- a/ggml/src/ggml-sycl/ggml-sycl.cpp
+++++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
++@@ -186,6 +186,7 @@ int g_ggml_sycl_enable_sparse_fa = 0;
++ int g_ggml_sycl_debug_sparse_fa = 0;
++ int g_ggml_sycl_sparse_fa_margin = 256;
++ int g_ggml_sycl_graph_eviction_timeout = 10;
+++int g_ggml_sycl_graph_execs = 4;  // executable graphs kept per cgraph, one per launch topology; 1: one, as upstream
++ 
++ #if GGML_SYCL_DNNL
++ // ask oneDNN which matmul it picks for a small f16 problem
++@@ -495,6 +496,7 @@ static void ggml_check_sycl() try {
++             std::clamp(ggml_sycl_get_env("GGML_SYCL_XMX_GLU_MAX_COLS", GGML_SYCL_XMX_GLU_MAX_COLS), 0, GGML_SYCL_XMX_GLU_MAX_COLS);
++         g_ggml_sycl_prioritize_dmmv = ggml_sycl_get_env("GGML_SYCL_PRIORITIZE_DMMV", 0);
++         g_ggml_sycl_graph_eviction_timeout = ggml_sycl_get_env("GGML_SYCL_GRAPH_EVICTION_TIMEOUT", 10);
+++        g_ggml_sycl_graph_execs = std::max(1, ggml_sycl_get_env("GGML_SYCL_GRAPH_EXECS", 4));
++         g_ggml_sycl_xmx_gather_types = ggml_sycl_get_env("GGML_SYCL_XMX_GATHER_TYPES", GGML_SYCL_XMX_GATHER_TYPES_DEFAULT);
++         g_ggml_sycl_mmid_sched = ggml_sycl_get_env("GGML_SYCL_MMID_SCHED", GGML_SYCL_MMID_SCHED_DEVICE) & 3;
++         g_ggml_sycl_xmx_gather_shapes = ggml_sycl_get_env("GGML_SYCL_XMX_GATHER_SHAPES", GGML_SYCL_XMX_GATHER_SHAPES_DEFAULT);
++@@ -629,6 +631,7 @@ static void ggml_check_sycl() try {
++ #ifdef GGML_SYCL_GRAPH
++         GGML_LOG_INFO("  GGML_SYCL_ENABLE_GRAPH: %d\n", g_ggml_sycl_enable_graph);
++         GGML_LOG_INFO("  GGML_SYCL_GRAPH_EVICTION_TIMEOUT: %d\n", g_ggml_sycl_graph_eviction_timeout);
+++        GGML_LOG_INFO("  GGML_SYCL_GRAPH_EXECS: %d\n", g_ggml_sycl_graph_execs);
++ #else
++         GGML_LOG_INFO("  GGML_SYCL_ENABLE_GRAPH: graph disabled by compile flag\n");
++ #endif
++@@ -7459,6 +7462,49 @@ static const void * ggml_sycl_graph_get_key(ggml_cgraph * cgraph) {
++     return cgraph->nodes[0];
++ }
++ 
+++// What whole-graph update requires to be equal, short of the kernels themselves (which the public API does not
+++// show): the node count, and each node's type and number of predecessors, in recording order; hashed with FNV-1a.
+++// A fingerprint that matches a graph update() then refuses (a different kernel at a node, a collision) costs a
+++// finalize, never a wrong replay: update() checks the nodes, edges, types and kernels and throws.
+++static uint64_t ggml_sycl_graph_topology(const sycl_ex::command_graph<sycl_ex::graph_state::modifiable> & g) {
+++    uint64_t   h   = 14695981039346656037ULL;
+++    const auto mix = [&h](uint64_t v) {
+++        for (int i = 0; i < 8; ++i) {
+++            h ^= (v >> (8 * i)) & 0xff;
+++            h *= 1099511628211ULL;
+++        }
+++    };
+++    const std::vector<sycl_ex::node> nodes = g.get_nodes();
+++    mix(nodes.size());
+++    for (const sycl_ex::node & n : nodes) {
+++        mix((uint64_t) n.get_type());
+++        mix(n.get_predecessors().size());
+++    }
+++    return h;
+++}
+++
+++// Makes the kept executable of this topology the one in use, the one in use going to the front of the kept ones;
+++// with none kept for it, leaves none in use, for the caller to finalize. At most g_ggml_sycl_graph_execs in all.
+++static void ggml_sycl_graph_switch_exec(ggml_sycl_graph * graph, uint64_t topology) {
+++    std::unique_ptr<sycl_ex::command_graph<sycl_ex::graph_state::executable>> found;
+++    for (auto it = graph->exec_cache.begin(); it != graph->exec_cache.end(); ++it) {
+++        if (it->topology == topology) {
+++            found = std::move(it->graph);
+++            graph->exec_cache.erase(it);
+++            break;
+++        }
+++    }
+++    if (g_ggml_sycl_graph_execs > 1) {
+++        graph->exec_cache.insert(graph->exec_cache.begin(),
+++                                 ggml_sycl_graph::exec_entry{ graph->exec_topology, std::move(graph->exec_graph) });
+++    }
+++    while ((int) graph->exec_cache.size() > g_ggml_sycl_graph_execs - 1) {
+++        graph->exec_cache.pop_back();
+++    }
+++    graph->exec_graph    = std::move(found);
+++    graph->exec_topology = topology;
+++}
+++
++ static bool ggml_sycl_graph_update_required(ggml_sycl_graph * graph, ggml_cgraph * cgraph) {
++     bool res = false;
++ 
++@@ -7821,6 +7867,14 @@ static ggml_status ggml_backend_sycl_graph_compute(ggml_backend_t backend, ggml_
++                 ggml_backend_sycl_graph_compute_impl(sycl_ctx, cgraph);
++                 model_sycl_graph.end_recording();
++ 
+++                const int64_t  t_build0 = ggml_time_us();
+++                const uint64_t topology = ggml_sycl_graph_topology(model_sycl_graph);
+++                if (graph->exec_graph && graph_update_support && topology != graph->exec_topology) {
+++                    ggml_sycl_graph_switch_exec(graph, topology);
+++                }
+++                graph->exec_topology = topology;
+++                const void * exec_before = graph->exec_graph.get();
+++
++                 if (!graph->exec_graph || !graph_update_support) {
++                     auto exec_graph = graph_update_support ? model_sycl_graph.finalize(sycl_ex::property::graph::updatable{}) :
++                                                              model_sycl_graph.finalize();
++@@ -7839,6 +7893,15 @@ static ggml_status ggml_backend_sycl_graph_compute(ggml_backend_t backend, ggml_
++                             sycl_ex::command_graph<sycl_ex::graph_state::executable>>(exec_graph);
++                     }
++                 }
+++
+++                // what a recording cost, with -v: a finalize for each topology met, an update afterwards
+++                const bool finalized = exec_before != graph->exec_graph.get();
+++                (finalized ? graph->n_finalized : graph->n_updated)++;
+++                GGML_LOG_DEBUG("%s: SYCL graph %s in %.2f ms: %d nodes, topology %016" PRIx64
+++                               ", %" PRIu64 " finalized, %" PRIu64 " updated, %zu kept\n",
+++                               __func__, finalized ? "finalized" : "updated", (ggml_time_us() - t_build0) / 1000.0,
+++                               cgraph->n_nodes, topology, graph->n_finalized, graph->n_updated,
+++                               graph->exec_cache.size() + 1);
++             }
++ 
++             sycl_ctx->stream()->ext_oneapi_graph(*(graph->exec_graph));
+-- 
+2.43.0
+
