@@ -482,6 +482,12 @@ louise node
                                                                        exit 0. At most --wait (default 120 s: the worker's retirement of the collection's threads, 60 s at most, and a round to
                                                                        reach it; 0: not at all, the pause recorded and nothing waited for); past it, exit 3 — the route's 503, a deferral — the
                                                                        pause recorded and still being applied. The node's own pause releases no lock and waits for nothing (amended 2026-11-28)
+  ask-hold --minutes N [--why TEXT] | --off                            ASK ON HOLD (added 2026-12-06, operator: "B it is better for any user trying to connect";
+                                                                       app/ask_hold.py): every question — a POST to an Ask path, its voice included — is answered
+                                                                       503 with a Retry-After and the reason ("the node is measuring an engine; back in about N min"),
+                                                                       and nothing of it runs; every page stays up. Lifted by `--off`, or by itself after N minutes,
+                                                                       so a gate that dies never leaves Ask closed. The engine-swap gate uses it in place of stopping
+                                                                       the web container, which TrueNAS read as the app crashed
   resume [<collection>]                                                the node goes back to what its mode of use runs — everything in embed mode and in custom mode,
                                                                        query mode's own run mode in query mode (amended 2026-11-25) — or one collection
   mode [embed|query|custom]                                            the node's MODE OF USE, read or switched (added 2026-11-25, operator; a third mode and the word
