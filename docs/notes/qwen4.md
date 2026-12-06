@@ -696,6 +696,26 @@ memcpy nodes.
   3. Perplexity with graphs on: 1.2705 and 2.0975.
   4. Park and unpark under graphs with the three park lines, then decode again: the same tokens.
 
+**The swap to `54b5ded537bc`: stopped at the paging check (2026-12-06, München).** Nothing was swapped: the live
+engine is still `ab5574`, and the 35B's YAML has no graph line.
+- **The failure.** In card check 3, a second copy of the 35B that must spill part of itself to host GTT while
+  the first is busy lost the device twice: `UR_RESULT_ERROR_DEVICE_LOST` at 02:20:52Z and 02:21:58Z, with 16 GPU
+  resets each (`guc_exec_queue_timedout_job`). The card came back.
+- **Passed in the same checks:** flash attention's full eval 4367/4367 (twice); vision's same bytes; the pool and park
+  refusals as 503 with the same pid.
+- **Not known yet:** whether this is new. The check has not run on `ab5574` or on any Qwen4 engine.
+- **What changed in the paging path since `ab5574`:**
+  - 0037, the upstream move to `8e23278c`, which brought upstream's async memory ops (`GGML_SYCL_USE_ASYNC_MEM_OP`,
+    default 1; upstream #31547: a hang on Xe3 that goes away with it off);
+  - the new kernels' reads of weights that sit in host memory (0047, 0048).
+  0049–0052 touch no allocation, and graphs are off in the check.
+- **Bisect, one try an arm, worker stopped, stopping if the card does not recover:**
+  1. `ab5574`;
+  2. if `ab5574` passes, `54b5ded537bc` with `GGML_SYCL_USE_ASYNC_MEM_OP=0`;
+  3. if that fails too, `54b5ded537bc` with `GGML_SYCL_DISABLE_MMVF=1` and `GGML_SYCL_ENABLE_FUSION=0`.
+  Each arm records when the device was lost (load or first compute) and which process lost it, dmesg and the
+  devcoredump, the job timeout, and the host memory and GTT.
+
 **Our fixes since Qwen4 against upstream** (checked 2026-12-05 against master `7f6ead10`, our base `8e23278c` of
 2026-11-27, and the open PRs). Upstream's SYCL backend has five commits since our base, none in these areas.
 | ours | upstream | same or different |
