@@ -11,6 +11,15 @@ the node shows the first two filled in for the person reading it.
    Louise. Its temperature is the one set in Open WebUI, else the model's
    own. Function calling works in both of Open WebUI's modes, Default and
    Native (the model calls Open WebUI's tools itself; streamed).
+   **Thinking** (operator, 2026-12-06): `louise-chat` thinks at the level
+   its model's card recommends for common tasks, Qwen4-35B-A3B's `high`,
+   with the card's thinking sampling for every value Open WebUI does not
+   send; the reasoning shows folded above the answer. Open WebUI's
+   **Reasoning Effort** (the model's Advanced Params, or a chat's Controls)
+   sets another: `xhigh`, `high`, `low` or `off` (`medium` is taken as
+   `high`, `minimal` as `low`, `none` as `off`); any other word is refused
+   with the levels named. A model no card is stated for answers as its file
+   says. Louise's own answers never think.
    **Speech** (Admin Settings → Audio; operator, 2026-12-05): STT and TTS
    engine OpenAI, URL `<louise>/v1`, the same Louise key, model and voice
    left BLANK, so Louise uses the node's STT and TTS models and picks the
@@ -57,7 +66,7 @@ One search per question: the pipe asks `/v1/chat/completions` with
 `sources: true`, and Louise returns the hits with the answer.
 
 Set a **Task Model** in Open WebUI (Admin Settings → Interface).
-Otherwise the pipe answers Open WebUI's title, tag and follow-up
+Otherwise `louise-chat` thinks over every title and tag, and the pipe answers Open WebUI's title, tag and follow-up
 requests itself, cheaply, without searching: the title is the
 question's first 60 characters, and there are no tags or follow-ups.
 

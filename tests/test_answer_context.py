@@ -88,7 +88,8 @@ def test_another_refusal_carries_at_most_its_bound_of_the_body():
 
 
 def test_no_chat_call_raises_a_bare_status():
-    for fn in (llm.chat_reply, llm.chat_tools, llm.chat_stream):   # llm.chat is chat_reply
+    # llm.chat is chat_reply; chat_stream's request is made by its protocol half, _stream
+    for fn in (llm.chat_reply, llm.chat_tools, llm._stream):
         src = inspect.getsource(fn)
         assert "raise_for_status" not in src and "refuse_on_error(r)" in src
 

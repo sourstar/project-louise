@@ -31,6 +31,22 @@ back as OpenAI's `tool_calls` — in a stream as the endpoint's own
 messages, which go as sent like every other turn. Nothing of the
 conversation is logged: one line per answer with its size, time, model and
 how many tool calls it asked for.
+
+THINKING (operator, 2026-12-06: "Fix also the reasoning of the louise chat
+through openwebui, and set the reasoning level to the recommended one for
+'chat'"). Louise's own answers think not at all (every chat model file turns
+it off: the hidden reasoning delayed and misled them, STATUS 2026-10). A
+conversation here thinks as the model's own card recommends for common
+tasks: `THINKING`, by the model's name, gives that level, the words its
+template takes and the card's sampling for thinking. The client's
+`reasoning_effort` (Open WebUI's "Reasoning Effort", per model or per chat)
+wins; OpenAI's words a template lacks go to the nearest it takes (`NEAREST`),
+and any other is refused with the levels named. Sampling the client did not
+send is the card's for thinking; "off" keeps the file's. The reasoning comes
+back as `reasoning_content` (in a stream, `delta.reasoning_content`), which
+Open WebUI shows folded above the answer. A model `THINKING` does not name
+answers as before, its file's thinking, and the log line says the client's
+level was not applied.
 """
 from __future__ import annotations
 
@@ -40,6 +56,7 @@ import threading
 import time
 import uuid
 from collections.abc import Iterator
+from dataclasses import dataclass
 from typing import Any
 
 import httpx
@@ -54,6 +71,90 @@ MODEL_ID = "louise-chat"
 #: while nothing has come (a cold load, a long prompt), a comment line goes
 #: out so nothing on the way closes the connection (as `api.answer_parts`)
 KEEPALIVE_S = 5.0
+
+
+@dataclass(frozen=True)
+class Thinking:
+    """A chat model's thinking in a conversation, as its own card states it."""
+    default: str                          # the level the card recommends for common tasks
+    levels: tuple[str, ...]               # the words its template takes
+    sampling: dict[str, float | int]      # the card's sampling for thinking, SAMPLING_KEYS' names
+
+
+#: each chat model's, by its name (Louise names every model file: the plain
+#: file, its engine twins `--qwen4`, the `-hc16` and `-mtp` arms all carry it)
+THINKING: dict[str, Thinking] = {
+    # Qwen/Qwen4-35B-A3B's card, "Thinking Control": "`high`: for common tasks (default)"; the levels xhigh, high,
+    # low, off. "Best Practices": "Thinking Mode: temperature=1.0, top_p=0.95, top_k=20, min_p=0.0,
+    # presence_penalty=0.0, repetition_penalty=1.0" (llama.cpp's name for the last: repeat_penalty).
+    "qwen4-35b-a3b": Thinking("high", ("xhigh", "high", "low", "off"),
+                              {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0,
+                               "presence_penalty": 0.0, "repeat_penalty": 1.0}),
+}
+
+#: OpenAI's level words a template may lack, to the nearest it takes:
+#: medium to the card's "common tasks" level, minimal to its least thinking
+NEAREST = {"none": "off", "minimal": "low", "medium": "high"}
+
+
+class EffortRefused(ValueError):
+    """A `reasoning_effort` the model's template does not take."""
+
+
+def thinking_for(model: str) -> Thinking | None:
+    """The model's `THINKING`, by its name; None where none is stated."""
+    name = model.lower()
+    return next((t for key, t in THINKING.items() if key in name), None)
+
+
+def effort_of(fields: dict[str, Any], model: str) -> str | None:
+    """The level this conversation's model thinks at: the client's, put in the
+    template's words, else its card's for common tasks; None where `THINKING`
+    names no thinking for the model (its file decides, as before)."""
+    thinking = thinking_for(model)
+    if thinking is None:
+        return None
+    asked = fields.get("reasoning_effort")
+    if asked is None:
+        return thinking.default
+    level = NEAREST.get(str(asked).strip().lower(), str(asked).strip().lower())
+    if level not in thinking.levels:
+        raise EffortRefused(f"reasoning_effort {asked!r}: {model} takes {', '.join(thinking.levels)}")
+    return level
+
+
+def refusal(fields: dict[str, Any]) -> tuple[int, dict] | None:
+    """The 400 a request's `reasoning_effort` earns before anything is asked of
+    the model, or None: checked before a stream begins, so it is a status."""
+    try:
+        effort_of(fields, answered_by())
+    except EffortRefused as e:
+        return error(400, str(e), "unsupported_reasoning_effort")
+    return None
+
+
+def asked_of(fields: dict[str, Any]) -> tuple[float | None, int | None, dict[str, Any], str | None]:
+    """(temperature, max_tokens, the other sampling values, the thinking level):
+    what the client sent, the card's sampling for thinking where it sent none."""
+    temperature, max_tokens, other = sampling_of(fields)
+    model = answered_by()
+    think = effort_of(fields, model)
+    thinking = thinking_for(model)
+    if think is not None and think != "off" and thinking is not None:
+        card = dict(thinking.sampling)
+        if temperature is None:
+            temperature = card.get("temperature")
+        other = {**{k: v for k, v in card.items() if k != "temperature" and fields.get(k) is None}, **other}
+    return temperature, max_tokens, other, think
+
+
+def _thought(think: str | None, fields: dict[str, Any], chars: int) -> str:
+    """The log line's word on thinking."""
+    if think is not None:
+        return f", thinking {think}" + (f" ({chars} chars of reasoning)" if chars else "")
+    if fields.get("reasoning_effort") is not None:
+        return f", reasoning_effort {fields['reasoning_effort']!r} not applied (no thinking stated for the model)"
+    return ""
 
 
 def sampling_of(fields: dict[str, Any]) -> tuple[float | None, int | None, dict[str, Any]]:
@@ -103,23 +204,28 @@ def refused(e: Exception) -> tuple[int, dict]:
 
 def complete(messages: list[dict], fields: dict[str, Any], con) -> tuple[int, dict]:
     """One answer, whole: (status, the OpenAI body)."""
-    temperature, max_tokens, other = sampling_of(fields)
+    refused_effort = refusal(fields)
+    if refused_effort is not None:
+        return refused_effort
+    temperature, max_tokens, other, think = asked_of(fields)
     model = answered_by()
     t0 = time.time()
     try:
         reply = llm.chat_reply(messages, temperature=temperature, max_tokens=max_tokens,
-                               sampling=other or None, fields=tools_of(fields))
+                               sampling=other or None, fields=tools_of(fields), think=think)
     except (llm.ChatRefused, httpx.HTTPError) as e:
         _said(con, "warn", f"{MODEL_ID}: refused after {time.time() - t0:.1f} s by {model}: {e}")
         return refused(e)
     calls = reply.tool_calls
     finish = reply.finish_reason or ("tool_calls" if calls else "stop")
     message: dict[str, Any] = {"role": "assistant", "content": reply.text}
+    if reply.reasoning:
+        message["reasoning_content"] = reply.reasoning
     if calls:
         message["tool_calls"] = calls
         message["content"] = reply.text or None          # OpenAI's null beside the calls
     _said(con, "info", f"{MODEL_ID}: {len(reply.text)} chars in {time.time() - t0:.1f} s by {model}"
-                       f"{_calls(len(calls))}{_ending(finish)}")
+                       f"{_thought(think, fields, len(reply.reasoning))}{_calls(len(calls))}{_ending(finish)}")
     return 200, {"id": f"chatcmpl-{uuid.uuid4().hex[:12]}", "object": "chat.completion",
                  "created": int(time.time()), "model": model,
                  "choices": [{"index": 0, "finish_reason": finish, "message": message}]}
@@ -135,26 +241,28 @@ def _calls(n: int) -> str:
 
 
 def parts(messages: list[dict], fields: dict[str, Any], con) -> Iterator[tuple[str, Any]]:
-    """The answer as it comes: ("delta", text), ("tools", the endpoint's
+    """The answer as it comes: ("thought", the model's reasoning, where it
+    thinks), ("delta", text), ("tools", the endpoint's
     `delta.tool_calls`), ("keepalive", None) while
     nothing has arrived for KEEPALIVE_S, then ("end", finish_reason) — the
     endpoint's, "length" for a cap — or ("cut", why) first when the stream
     BROKE (an error, no end marker). The model runs in a thread, so a
     keepalive can go out while it loads; closing this generator stops it
     writing."""
-    temperature, max_tokens, other = sampling_of(fields)
+    temperature, max_tokens, other, think = asked_of(fields)
     model = answered_by()
     q: queue.Queue = queue.Queue()
     stop = threading.Event()
 
     def pump() -> None:
         it = llm.chat_stream(messages, temperature=temperature, max_tokens=max_tokens,
-                             sampling=other or None, fields=tools_of(fields))
+                             sampling=other or None, fields=tools_of(fields), think=think)
         try:
             while not stop.is_set():
                 try:
                     got = next(it)
-                    q.put(("tools", got.calls) if isinstance(got, llm.ToolDeltas) else ("delta", got))
+                    q.put(("tools", got.calls) if isinstance(got, llm.ToolDeltas)
+                          else ("thought", got.text) if isinstance(got, llm.Thought) else ("delta", got))
                 except StopIteration as s:
                     q.put(("end", s.value))
                     return
@@ -165,7 +273,7 @@ def parts(messages: list[dict], fields: dict[str, Any], con) -> Iterator[tuple[s
 
     threading.Thread(target=pump, name="louise-chat", daemon=True).start()
     t0 = time.time()
-    chars, first, why, finish = 0, None, None, "stop"
+    chars, thought, first, why, finish = 0, 0, None, None, "stop"
     called: set = set()                      # the tool calls asked for, by their index
     try:
         while True:
@@ -173,6 +281,12 @@ def parts(messages: list[dict], fields: dict[str, Any], con) -> Iterator[tuple[s
                 kind, value = q.get(timeout=KEEPALIVE_S)
             except queue.Empty:
                 yield ("keepalive", None)
+                continue
+            if kind == "thought":
+                if first is None:
+                    first = time.time() - t0
+                thought += len(value)
+                yield ("thought", value)
                 continue
             if kind == "delta":
                 if first is None:
@@ -202,13 +316,13 @@ def parts(messages: list[dict], fields: dict[str, Any], con) -> Iterator[tuple[s
         raise
     secs = time.time() - t0
     if why is not None:
-        _said(con, "warn", f"{MODEL_ID}: answer cut after {chars} chars{_calls(len(called))}, {secs:.1f} s, "
-                           f"by {model}: {why}")
+        _said(con, "warn", f"{MODEL_ID}: answer cut after {chars} chars{_thought(think, fields, thought)}"
+                           f"{_calls(len(called))}, {secs:.1f} s, by {model}: {why}")
         yield ("cut", why)
     else:
         lead = f", first word at {first:.1f} s" if first is not None else ""
         _said(con, "info", f"{MODEL_ID}: {chars} chars in {secs:.1f} s{lead} by {model}"
-                           f"{_calls(len(called))}{_ending(finish)}")
+                           f"{_thought(think, fields, thought)}{_calls(len(called))}{_ending(finish)}")
     yield ("end", finish)
 
 
@@ -229,6 +343,8 @@ def chunks(messages: list[dict], fields: dict[str, Any], con) -> Iterator[str]:
         for kind, value in it:
             if kind == "keepalive":
                 yield ": keepalive\n\n"
+            elif kind == "thought":
+                yield chunk({"reasoning_content": value})   # Open WebUI folds it above the answer
             elif kind == "delta":
                 yield chunk({"content": value})
             elif kind == "tools":
