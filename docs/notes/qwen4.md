@@ -748,6 +748,33 @@ engine is still `ab5574`, and the 35B's YAML has no graph line.
 - **The swap waits until this is fixed** ("fix it after" is never an option). It is a known defect that loses the
   device for every model on the card, live today, and it is the next work.
 
+**The fix: a load waits for the card (staged 0053), the operator's B (2026-12-06).** The operator's words: "Option B
+and work on the improvement of the paging to allow A keeping the paging".
+- **What it does.** A LocalAI server patch, no engine change. A load waits until no inference call runs on any other
+  model, and calls that arrive meanwhile wait behind it until it is done. A load here is a backend started and its
+  LoadModel, or a parked model's return. A call whose model was parked or stopped while it waited is not sent.
+- **When a load can't get the card.** A load still waiting after `LOCALAI_CARD_LOAD_WAIT` (5m unset) answers
+  `no_room_on_device`, as does a call not sent: 503 with Retry-After, no cooldown. `0` turns the gate off.
+- **How it's built.** It is the readers-writers lock with writer preference, on x/sync's weighted semaphore, and wraps
+  clients the way LocalAI's own in-flight tracker does. Tests and numbers: the staged README's 0053 row.
+- **Not covered**, because the server doesn't see it:
+  - memory a backend allocates during a request: a context made on demand, a growing buffer;
+  - the driver bringing a moved-out model back while another model computes.
+
+  The engine's part closes both.
+- **On the card (München):** card check 3 with 0053 in the node's server: the twin's load waits for the resident's
+  decode, then pages, with no reset. The swap to `54b5ded537bc` (with the 35B's graph line) follows once that passes.
+- **The engine's part: A that keeps paging (next).** The engine puts a buffer that does not fit the card's free memory
+  in host memory itself, so the driver never has to move another process's memory. The difference from A as first
+  offered: it moves the buffer back to the card when room appears, so paging's sharing is kept.
+  - **The addresses stay put.** The weights already sit behind a reserved address range, in 1 GiB pieces (parking,
+    0015/0023). A piece is backed by card memory or, via `ZE_PHYSICAL_MEM_FLAG_ALLOCATE_ON_HOST`, by host memory
+    mapped into the same range. NEO maps it (`mapPhysicalHostMemoryToVirtualMemory`, releases 25.48 and 26.05).
+  - **The move back.** A host piece moves back between two of the model's own computes, once the card's free memory
+    holds it with a margin: a card piece is made, the bytes copied, and the range remapped. Tensors and recorded
+    graphs keep their addresses.
+  - **First to check on the card:** that a range mapped to host memory computes, and at what speed.
+
 **Our fixes since Qwen4 against upstream** (checked 2026-12-05 against master `7f6ead10`, our base `8e23278c` of
 2026-11-27, and the open PRs). Upstream's SYCL backend has five commits since our base, none in these areas.
 | ours | upstream | same or different |
