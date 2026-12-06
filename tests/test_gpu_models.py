@@ -228,3 +228,8 @@ def test_a_paged_model_shows_what_is_paged_and_a_parked_one_is_never_the_cpus():
     assert "models · 2 loaded, 2 paged" in body and "<th>paged</th>" in body
     assert "600 MiB <span class=\"note\">parked</span>" in body
     assert body.index('id="gpu-models-0000:03:00.0"') < body.index("<b>Paging RAM ["), "before the Paging RAM"
+    # and the Paging RAM section lists them (operator, 2026-12-06)
+    paging = body[body.index("<b>Paging RAM ["):]
+    assert "paged models · 2" in paging
+    assert paging.index("vega-qwen3") < paging.index("vega-bge-m3"), "the largest first"
+    assert "2.00 GiB" in paging and "600 MiB" in paging
