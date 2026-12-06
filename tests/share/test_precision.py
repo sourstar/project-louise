@@ -10,14 +10,15 @@ from pathlib import Path
 
 import pytest
 
-from app import collection_file, collections as collections_mod
+from app import collection_file
+from app import collections as collections_mod
 from app.share import accept, fetch, gossip, precision, seeder
+from tests.deposit.test_deposit_identity import node  # noqa: F401
 from tests.hold.conftest import pubmed
 from tests.share.test_fetch import SHARER, fetcher  # noqa: F401
 from tests.share.test_messages import a_shard
 from tests.share.test_seeder import a_shared_collection
-from tests.share.test_share_api import OURS, OUR_KEY
-from tests.deposit.test_deposit_identity import node  # noqa: F401
+from tests.share.test_share_api import OUR_KEY, OURS
 from tests.test_library_embedder_tag import _served_as, client  # noqa: F401
 
 Q4 = "Qwen3-Embedding-4B-Q4_K_M.gguf"
@@ -87,7 +88,7 @@ def test_no_codex_or_no_space_is_never_refused():
 # ---- serving, leading, taking, fetching --------------------------------------------------
 
 def test_the_seeder_does_not_serve_it(node, monkeypatch):  # noqa: F811
-    c, codex, snap, d, files = a_shared_collection(node, monkeypatch)
+    c, *_ = a_shared_collection(node, monkeypatch)
     assert seeder.wants_serving(c) is True and precision.shares(c)
     q4 = replace(c, codex=quantised(c.codex))
     assert q4.share is True, "the file still says share = true: the file is not rewritten"
@@ -95,7 +96,7 @@ def test_the_seeder_does_not_serve_it(node, monkeypatch):  # noqa: F811
 
 
 def test_it_leads_nothing(node, monkeypatch):  # noqa: F811
-    c, codex, snap, d, files = a_shared_collection(node, monkeypatch)
+    c, *_ = a_shared_collection(node, monkeypatch)
     c = replace(c, embed_mode_default="p2p")
     assert gossip.leads(c, frozen=())
     assert not gossip.leads(replace(c, codex=quantised(c.codex)), frozen=())
@@ -109,8 +110,9 @@ def test_a_bundle_of_it_is_never_taken(tmp_path):
 
 def test_it_is_never_fetched_and_no_other_peer_is_asked(node, fetcher, monkeypatch):  # noqa: F811
     from fastapi.testclient import TestClient
+
     from app import api
-    codex, name, d, snap = a_shard(node)
+    codex, *_ = a_shard(node)
     real = fetch.pull_codex
     asked: list[str] = []
 
@@ -195,7 +197,7 @@ def test_nothing_reads_share_for_serving_but_the_resolution():
         if rel == "app/share/precision.py":
             continue
         for line in py.read_text(encoding="utf-8").splitlines():
-            if re.search(r'getattr\([a-z_]+, "share", False\)', line):
-                if not any(rel == f and k in line for f, k in allowed):
-                    found.append(f"{rel}: {line.strip()}")
+            if re.search(r'getattr\([a-z_]+, "share", False\)', line) and \
+                    not any(rel == f and k in line for f, k in allowed):
+                found.append(f"{rel}: {line.strip()}")
     assert found == [], found

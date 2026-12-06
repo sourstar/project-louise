@@ -438,6 +438,23 @@ peers on the local trust list; *never-share* — no `share` at all: not
 announced, not served, not named in any digest. The plugin declares the
 default and a collection may tighten it, never loosen it.
 
+**Below half precision is not shared** (operator, 2026-12-06: "anything
+below half precision is not shareable"). A collection whose space's
+encoder weights — document or query side — are stated below 16 bits
+(Q8_0 and every lower level; F16, BF16 and F32 are shared) is held and
+searched where it was made, as a never-share one is: not seeded, not
+announced, not led (§4.5), no bundle published or taken, never fetched
+from a peer, and `p2p` runs as `all`. Why: for quantized weights the
+CPU twin rounds activations a card does not, so a correct card vector
+sits about 0.009 from its twin (docs/notes/near-exact-runs.md §2) — a
+gap in which numerical verification between peers (03 §3.5) cannot tell
+a right vector from a slightly wrong one. The level is the Codex's: the
+weights file its reference engine loaded (`space.encoder.engine.options
+.Model`), else the encoder's `label`, read by the gate's tag rule; a
+Codex naming neither is full precision. `app/share/precision.py` is the
+one resolution, and the Library shows its words. Re-embedding with a
+16-bit encoder (a new collection, 02 §2.7) makes the content shareable.
+
 **Erasure.** A collection also declares how content may leave it
 (`erasure`, 02 §2.1): *append-only* — nothing leaves without a trace,
 and a removal is a tombstone with a reason; *retractable* — the
