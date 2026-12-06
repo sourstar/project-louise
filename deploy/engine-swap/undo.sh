@@ -33,7 +33,9 @@
 #   # (`louise` is not on the web container's PATH: `python -m app.louise`)
 #   docker exec ix-louise-rag-web-1 python -m app.louise node ask-hold --minutes 90 --why "the node is measuring an engine"
 #   undo_push "docker exec ix-louise-rag-web-1 python -m app.louise node ask-hold --off"
-#   undo_run docker exec louise-worker louise hold embedder check …   # a stop reaches it at once
+#   for m in $(python3 deploy/engine-swap/gates.py list --config … --before … --after …); do
+#     undo_run docker exec ix-louise-rag-worker-1 python -m app.louise hold embedder check "$m"   # ONCE PER EMBEDDER
+#   done                                     # a stop reaches the running gate at once
 #   undo_commit                              # the swap is kept: nothing to undo
 #
 # Started as a unit whose stop leaves the pass time to roll back, and whose
