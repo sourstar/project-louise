@@ -660,9 +660,16 @@ memcpy nodes.
   - The 35B's 101.6 against 116.2 was the first run of the window, not the setting. Six runs alternating
     `EXECS` 1, 4, 1, 4, 1, 4 (window 2, 23:31–23:39Z): 101.64, 116.41, 117.12, 116.39, 117.10, 116.43 t/s, each 2
     finalized and 15 updated.
-  - Greedy 2,048 tokens on the 35B, graphs on against off: identical (8,194 bytes). Qwen4's greedy run, perplexity on
-    both models and parking were not run: the window stopped at the host-memory gate (MemAvailable 25,825 MiB
-    against 28,672 needed, with the worker's embedding and parsing running). They will run with the worker stopped.
+  - Greedy 2,048 tokens, graphs on against off: identical on the 35B (8,194 bytes) and on Qwen4 (8,591 bytes).
+    Perplexity with graphs on: the 35B 1.2705 ± 0.0085, Qwen4 2.0975 ± 0.0266, as without. (Windows 3–4 ran with the
+    worker stopped: window 2 had stopped at the host-memory gate, MemAvailable 25,825 MiB against 28,672.)
+  - Parking: with context on demand the engine takes the 35B as parkable (21,583,194,624 bytes), and the park is
+    refused by the host floor. That is 412 "15871 MiB available … 20583 MiB to park, a floor of 12288 MiB", under
+    LocalAI's 24 GiB cgroup limit, on any engine. The 35B's live YAML does not park either. Graphs with a park are
+    checked on bge-m3 instead: a park cycle with and without `GGML_SYCL_ENABLE_GRAPH=1`, comparing the vectors'
+    bytes before the park and after the unpark.
+  - **Graphs on the 35B** (the operator's "A"): the same tokens and perplexity as without graphs. `GGML_SYCL_ENABLE_GRAPH=1`
+    goes into its model YAML with the swap to this engine, once bge-m3's cycle is clean. The live engine lacks 0052.
   - Parking: München's test YAML had the three park lines but not context on demand, so the 412 was the expected
     refusal. The re-run adds `fit: off`, `context_on_demand` and `context_canary: true`.
 - **For the card,** on `54b5ded537bc`. Outside a recording the engine runs as `01650f1089cd` (the same memcpy), so
