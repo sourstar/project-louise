@@ -1210,9 +1210,11 @@ def _new_reference_and_gate(a, run, name: str, say) -> tuple[int, bool]:
     run.record("cpu-reference")
     run.at("gate", "hold embedder check")
     with _sub_command():
+        # her statement only: the embedder's run is judged against her
+        # reference, from its kept answers where another space gated it
         rc = cmd_embedder_check(argparse.Namespace(root=a.root, collection=name, accept=False,
                                                    model=None, query_model=None,
-                                                   remeasure=False))
+                                                   remeasure=False, only=True))
     run.record("gate", {"rc": rc})
     say(f"{name}: {'the gate PASSED; embedding stays off until the operator turns it on' if rc == 0 else f'the gate exited {rc}: nothing may be embedded'}")
     return rc, False
@@ -7661,19 +7663,105 @@ def _read_member(member):
 
 
 def cmd_embedder_check(a) -> int:
-    """`hold embedder check` — the calibration gate of 03 §3.3.
+    """`hold embedder check <embedder>` — the calibration gate of 03 §3.3,
+    PER EMBEDDER (operator, 2026-12-05: "The gate is per embedder, not per
+    collection"; 2026-12-06: "delete any trace of the per collection
+    gating").
 
-    Exit 0 on a pass, 1 on a fail, 3 when the encoder was unreachable:
-    03 §3.1's third outcome is INCONCLUSIVE, "neither a failure nor a
-    pass", and 07 §7.7 reserves 3 for exactly that. A gate that exited 1
-    on an unreachable endpoint would flag a collection for a network
-    problem.
+    `<embedder>` is the encoder's model as the collection files name it
+    (`embed_model`), or any held collection on it. ONE call gates the
+    embedder for every held collection on it: the run is measured once, on
+    the collection with the longest window (its sweep covers every other's),
+    and every other collection's statement is that run's answers judged
+    against its own reference — the answers kept on the node
+    (app/hold/gate_answers.py), so the encoder is asked only for a request
+    the run never answered. `collection new` gates its one new collection the
+    same way (`only`).
+
+    Exit 0 when every collection passed, 1 when one failed, 2 for a rule in
+    the way, 3 when the encoder could not be asked: 03 §3.1's third outcome
+    is INCONCLUSIVE, "neither a failure nor a pass", and 07 §7.7 reserves 3
+    for exactly that. A deferral ends the call: the next collection would
+    meet the same encoder.
     """
-    from app.hold import collection as col, embedder as emb, runs as hold_runs
-    name, codex = col.resolve(a.root, a.collection)
+    members = _embedder_members(a.root, a.collection, only=bool(getattr(a, "only", False)))
+    if isinstance(members, int):
+        return members
+    worst = 0
+    for i, (name, codex, roles) in enumerate(members):
+        if len(members) > 1:
+            print(f"== {name}" + (f" ({', '.join(roles)})" if roles else "")
+                  + ("" if i else "  — the embedder's gate"))
+        rc = _embedder_check_one(a, name, codex, served=i > 0, roles=roles)
+        worst = max(worst, rc)
+        if rc == 3:
+            break
+    if len(members) > 1:
+        print(f"{'PASS' if worst == 0 else 'NOT ALL PASSED'}  {len(members)} collection(s) on the "
+              f"embedder, one gate of its run")
+    return worst
+
+
+def _embedders_of(name: str, codex) -> dict[str, str]:
+    """{role: model} — the embedder each side of the collection asks, as its
+    file names it (the document side's `embed_model`, the query side's
+    `query_model` where the space has one); empty where the file names none."""
+    from app import embeddings
+    try:
+        recipe = _recipe_for(codex, name)
+    except Exception:       # noqa: BLE001 — no file, no encoder: on no embedder
+        return {}
+    out = {"document": recipe.model} if recipe.model else {}
+    if codex.space.query.encoder is not None:
+        q = embeddings._side(recipe, True).model
+        if q:
+            out["query"] = q
+    return out
+
+
+def _embedder_members(root, arg: str, *, only: bool = False):
+    """The held collections a gate of `arg` covers, each with the sides
+    (roles) that ask the embedder, the run measured on the first: `arg` an
+    embedder's model name (a document or a query model), or a held
+    collection — its embedders, or the collection alone with `only`. Ordered
+    by window, longest first (`runs.carrier` carries a sweep only to windows
+    it reached), then name. An int (exit 2) where nothing is held on it."""
+    from app.hold import collection as col
+    from app.hold import runs as hold_runs
+    root = Path(root) if root else _default_root()
+    try:
+        name, codex = col.resolve(root, arg)
+    except Exception:       # noqa: BLE001 — not a collection: an embedder's name
+        name, codex = None, None
+    if name is not None and (only or not hold_runs.applies(codex)):
+        return [(name, codex, None)]
+    models = set(_embedders_of(name, codex).values()) if name is not None else {arg}
+    if not models:
+        return [(name, codex, None)]         # its own refusal says why (no encoder named)
+    members = []
+    for n, c in col._held(root):
+        if not hold_runs.applies(c):
+            continue
+        roles = [r for r, m in _embedders_of(n, c).items() if m in models]
+        if roles:
+            members.append((n, c, roles))
+    if not members:
+        print(f"louise: no held collection embeds with {arg!r}: name a collection, or a model "
+              f"its file names (`embed_model`, `query_model`)", file=sys.stderr)
+        return 2
+    return sorted(members, key=lambda m: (-int(m[1].space.ctx), m[0]))
+
+
+def _embedder_check_one(a, name: str, codex, *, served: bool = False,
+                        roles: list[str] | None = None) -> int:
+    """One collection of the embedder's gate, on the sides that ask it
+    (`roles`, all where None). `served`: the embedder's run was asked
+    earlier in this call, so what this collection asks of it is taken from
+    the run's kept answers where it is the same request."""
+    from app.hold import embedder as emb, runs as hold_runs
     _take_write_lock(a.root, name, "hold embedder check")     # it writes a statement (07 §7.7)
     if hold_runs.applies(codex):
-        return _embedder_check_runs(a, name, codex)
+        return _embedder_check_runs(a, name, codex, served=served, only_roles=roles)
     if a.model or a.query_model:
         print(f"louise: {name} is a Codex version {codex.version} collection: a candidate "
               f"model is gated as a RUN, and only a version-3 collection states runs",
@@ -7702,7 +7790,7 @@ def cmd_embedder_check(a) -> int:
     return 0
 
 
-def _space_statement(root, name: str, codex, recipe, role: str) -> dict | None:
+def _space_statement(root, name: str, codex, recipe, role: str, *, serve: bool = False) -> dict | None:
     """The space's passing statement for the run answering now, taken as
     the worker takes it (`run_check._look`): this collection's or another's
     of the same space (`runs.statements_for_space`, one borrowed is one
@@ -7722,6 +7810,23 @@ def _space_statement(root, name: str, codex, recipe, role: str) -> dict | None:
         run_id = run_check.answering_run(recipe, query=query,
                                          probe_item=run_check.probe_for(codex, role))
         who = run_check.signer()
+        # `serve`: the embedder's run was asked earlier in this call, so its
+        # sixteen are not asked of it again for this space (gate_answers)
+        from app.hold import gate_answers
+        carried = (hold_runs.carrier(root, name, codex, role, run_id, signer=who, loads_wanted=1)
+                   if serve else None)
+        with gate_answers.session(root, run_id, serve=carried is not None,
+                                  batches=bool(carried is not None and carried.batch_invariant)):
+            return _space_statement_of(root, name, codex, recipe, role, run_id, who)
+    except Exception:                       # noqa: BLE001 — nothing taken: the gate decides
+        return None
+
+
+def _space_statement_of(root, name: str, codex, recipe, role: str, run_id: str, who) -> dict | None:
+    from app import run_check
+    from app.hold import runs as hold_runs
+    query = role == "query"
+    try:
         if query:
             kept = hold_runs.statements_for_space(root, name, codex, role, signer=who)
             if run_id not in kept or not hold_runs.passing(kept[run_id], codex):
@@ -7738,7 +7843,8 @@ def _space_statement(root, name: str, codex, recipe, role: str) -> dict | None:
         return None
 
 
-def _embedder_check_runs(a, name, codex) -> int:
+def _embedder_check_runs(a, name, codex, *, served: bool = False,
+                         only_roles: list[str] | None = None) -> int:
     """`hold embedder check` for a version-3 collection: the gate against
     THE RUN THAT ANSWERS NOW, for the document encoder and — in an
     asymmetric space — the query encoder, each a run of its own (03 §3.3).
@@ -7753,6 +7859,8 @@ def _embedder_check_runs(a, name, codex) -> int:
     from app.hold import embedder as emb, runs as hold_runs
 
     roles = ["document"] + (["query"] if codex.space.query.encoder is not None else [])
+    if only_roles is not None:
+        roles = [r for r in roles if r in only_roles]
     # THE MEMBER FIRST, before the encoder is even looked for: without it
     # there is nothing to compare against, which is a rule in the way (exit
     # 2) and never a deferral. Asked in the other order, a node with no
@@ -7780,7 +7888,7 @@ def _embedder_check_runs(a, name, codex) -> int:
             with encoder_use.held(recipe, query=role == "query", collection=name,
                                   holder=_lease_holder("hold embedder check")):
                 if not getattr(a, "remeasure", False):
-                    taken = _space_statement(a.root, name, codex, recipe, role)
+                    taken = _space_statement(a.root, name, codex, recipe, role, serve=served)
                 body = taken or run_check.validate(a.root, name, codex, recipe, role=role,
                                                    on_run=passes.append,
                                                    carry=not getattr(a, "remeasure", False))
@@ -7811,11 +7919,11 @@ def _embedder_check_runs(a, name, codex) -> int:
         # measurements carried from another collection's full gate of it
         carried = None if taken is not None else hold_runs.carried_measured(a.root, name, role, body["run"])
         if carried and carried.get("from"):
-            print(f"  carried     the run's {carried.get('loads')} fresh load(s), "
-                  f"{carried.get('contexts')} fresh context(s)"
-                  + (f" and {carried['parks']} park cycles" if carried.get("parks") else "")
-                  + f" from {carried['from']}'s full gate of this run (the gate per embedder, "
-                  f"03 §3.3); `--remeasure` measures them here")
+            print(f"  embedder    this run was gated under {carried['from']}: its {carried.get('loads')} "
+                  f"fresh load(s), {carried.get('contexts')} fresh context(s)"
+                  + (f", {carried['parks']} park cycles" if carried.get("parks") else "")
+                  + " and its answers, judged here against this space's reference (the gate per "
+                  "embedder, 03 §3.3); `--remeasure` asks the encoder again")
         # the fresh contexts, counted by the engine: the signed statement's
         # (version 6), else the pass's own; a report that carries neither says none
         n, closest = body.get("contexts"), body.get("context_variation")
@@ -9543,8 +9651,12 @@ def build_parser() -> argparse.ArgumentParser:
     embd = nouns.add_parser("embedder", help="is this peer's encoder the space's?")
     everbs = embd.add_subparsers(dest="verb", required=True)
 
-    p = everbs.add_parser("check", help="the calibration gate (03 §3.3)")
-    root_arg(p); p.add_argument("collection")
+    p = everbs.add_parser("check", help="the calibration gate, per embedder (03 §3.3): one gate of "
+                                         "the run for every held collection on it")
+    root_arg(p)
+    p.add_argument("collection", metavar="EMBEDDER",
+                   help="the encoder's model as a collection file names it (`embed_model`, or "
+                        "`query_model` for a query side), or a held collection: its embedders")
     p.add_argument("--accept", action="store_true",
                    help="record a passing run as this peer's statement (09 §9.12)")
     p.add_argument("--model", metavar="NAME",

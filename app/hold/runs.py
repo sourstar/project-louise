@@ -425,13 +425,18 @@ class Carried:
     statement: str                      # that statement's digest (`statement_digest`)
     loads: int
     contexts: int
-    parks: dict[str, Any] | None        # its counted park record, or None: the light pass asks
+    parks: dict[str, Any] | None        # its counted park record, or None: this gate asks them
+    batch_invariant: bool = False       # its batches answer as one text at a time
+    tokens_per_s: int = 0               # the run's throughput, measured there
 
     def apply(self, run: emb.Run) -> emb.Run:
-        """The light pass's Run with the run's measurements carried in. Every
-        carried one is bytes (1.0): the pass's own variation stands as it is."""
+        """This space's Run with the run's measurements carried in. Every
+        carried one is bytes (1.0): the pass's own variation stands as it is.
+        The throughput is the run's, measured where it was asked: this pass's
+        answers came from the kept ones (app/hold/gate_answers.py)."""
         out = replace(run, loads=self.loads, contexts=self.contexts,
-                      context_variation=1.0 if self.contexts else run.context_variation)
+                      context_variation=1.0 if self.contexts else run.context_variation,
+                      tokens_per_s=self.tokens_per_s or run.tokens_per_s)
         if self.parks is not None:
             out = replace(out, park_cycles=int(self.parks["cycles"]), park_variation=1.0,
                           park_s=self.parks.get("park_s"), return_s=self.parks.get("return_s"))
@@ -454,8 +459,6 @@ def carrier(root: Path, name: str, codex: Codex, role: str, run_id: str, *,
         if not who:
             who.append(signer() if callable(signer) else signer)
         return who[0]
-    from . import codex as cx
-    from . import collection as col
     found: list[Carried] = []
     for other in _others(root, name):
         p = path_for(root, other, run_id, role)
@@ -476,8 +479,10 @@ def carrier(root: Path, name: str, codex: Codex, role: str, run_id: str, *,
                     int(body["version"]) < emb.CONTEXTS_VERSION or contexts < emb.FRESH_CONTEXTS
                     or Decimal(body["context_variation"]) != 1):
                 continue
-            theirs = cx.loads((col.shard_dir_of(root, other) / col.CODEX_FILE).read_bytes())
-            if not passing(body, theirs):
+            # ITS VERDICT IS ITS SPACE'S, NOT THE RUN'S: a statement that failed
+            # against its own reference measured the run's loads, contexts and
+            # parks all the same, and exact — this space judges its own answers
+            if not isinstance(body.get("batch_invariant"), bool):
                 continue
         except (OSError, ValueError, KeyError, TypeError, InvalidOperation):  # not one to carry from
             continue
@@ -486,7 +491,9 @@ def carrier(root: Path, name: str, codex: Codex, role: str, run_id: str, *,
         counted = (parks is not None and _parks_counted(parks, body) and not parks.get("from")
                    and float(parks.get("closest", 0.0)) == 1.0)
         found.append(Carried(collection=other, statement=digest, loads=int(body["loads"]),
-                             contexts=contexts, parks=parks if counted else None))
+                             contexts=contexts, parks=parks if counted else None,
+                             batch_invariant=body["batch_invariant"] is True,
+                             tokens_per_s=int(body.get("tokens_per_s") or 0)))
     return next((c for c in found if c.parks is not None), found[0] if found else None)
 
 
