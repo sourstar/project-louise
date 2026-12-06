@@ -168,8 +168,10 @@ def test_it_goes_through_louises_own_client(client, monkeypatch, platform):  # n
 
         def json(self):
             return {"choices": [{"message": {"content": "ok"}}]}
+    # `_post_with_room` is the only door to the model, so nothing reaches the network. Never patch
+    # httpx.Client.post here: Starlette's TestClient IS an httpx.Client, so the patch also swallowed this
+    # test's own request and `r` came back None (failing since the test was written, 2026-12-05).
     monkeypatch.setattr(llm, "_post_with_room", lambda post, answer: Answer())
-    monkeypatch.setattr(llm.httpx.Client, "post", lambda self, url, json=None, **k: sent.append(("post", json)))
     node_mode.switch("embed", by="test")
     calls = []
     real = llm._request
