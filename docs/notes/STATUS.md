@@ -20,6 +20,13 @@ measured (published figures disagree).
 
 ### 2026-12-06
 
+- **A DESCRIPTION'S MAKER AND DATE ARE CHECKED AGAINST ITS RECORD — BUILT** (operator: "cross check that in
+  the description the name of the author and the date of the artefact, if any, match the metadata,
+  otherwise fix it"; choice "B"). A quoted signature, an authorship phrase or a year that the source
+  record contradicts is put back to the model once, in its own exchange; what still disagrees is cut by
+  the sentence. The first text and what was done are kept (`extra.check`). Catches both misreads of
+  Carpeaux's signature ("A. Cain", "A. Rodin"); Rembrandt's "Rembrandt f." agrees. New step-sisters only
+  (met-described's re-creation takes it). [derived-reading-amendment.md](derived-reading-amendment.md) §11.
 - **A STEP-SISTER IS PUBLISHED UNDER THE ODbL 1.0** (operator: "ODbL 1.0 the seeding of a corrected part is
   the easiest way to comply, in any case some peer will integrate the published fixes anyway"). Her own
   licence's text, byte-exact as opendatacommons.org serves it, is `app/plugins/step/TERMS.txt` and her SHARD's

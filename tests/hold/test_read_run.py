@@ -160,7 +160,7 @@ def test_the_read_needs_a_passing_gate_and_writes_each_figure_once(node, monkeyp
         data = _jpeg(i * 30)
         figs.append(dsc.Figure(f"met:{i}", "e" * 32, "2026-11", hashlib.sha256(data).hexdigest(),
                                (lambda b=data: b)))
-    monkeypatch.setattr(read_run, "source_figures", lambda root, src, snap: iter(figs))
+    monkeypatch.setattr(read_run, "source_figures", lambda root, src, snap, fields=None: iter(figs))
     corpus = tmp_path / "corpus"
     kw = dict(corpus_root=corpus, server="http://m", model="describer", vega_url="http://v",
               get=node["get"], post=node["post"], batch=2)
@@ -180,7 +180,7 @@ def test_a_corrupt_figure_is_named_by_show_and_the_rest_are_read(node, monkeypat
     good = _jpeg(10)
     figs = [dsc.Figure("met:1", "e" * 32, "2026-11", hashlib.sha256(good).hexdigest(), lambda: good),
             dsc.Figure("met:2", "e" * 32, "2026-11", "b" * 64, lambda: b"corrupt")]
-    monkeypatch.setattr(read_run, "source_figures", lambda root, src, snap: iter(figs))
+    monkeypatch.setattr(read_run, "source_figures", lambda root, src, snap, fields=None: iter(figs))
     _gate(node)
     out = read_run.read(node["root"], "met-described", corpus_root=tmp_path / "c", server="http://m",
                         model="describer", vega_url="http://v", get=node["get"], post=node["post"])
@@ -215,7 +215,7 @@ def test_a_whole_pass_prunes_what_the_source_dropped_and_opens_the_gate(node, mo
     data = [_jpeg(i * 40) for i in range(3)]
     figs = [dsc.Figure(f"met:{i}", "e" * 32, "2026-12", hashlib.sha256(b).hexdigest(), (lambda b=b: b))
             for i, b in enumerate(data)]
-    monkeypatch.setattr(read_run, "source_figures", lambda root, src, snap: iter(state["figs"]))
+    monkeypatch.setattr(read_run, "source_figures", lambda root, src, snap, fields=None: iter(state["figs"]))
     state = {"figs": figs}
     corpus = tmp_path / "c"
     kw = dict(corpus_root=corpus, server="http://m", model="describer", vega_url="http://v",
@@ -240,7 +240,7 @@ def test_a_deferred_pass_prunes_nothing(node, monkeypatch, tmp_path):
     data = [_jpeg(i * 40) for i in range(2)]
     figs = [dsc.Figure(f"met:{i}", "e" * 32, "2026-12", hashlib.sha256(b).hexdigest(), (lambda b=b: b))
             for i, b in enumerate(data)]
-    monkeypatch.setattr(read_run, "source_figures", lambda root, src, snap: iter(figs))
+    monkeypatch.setattr(read_run, "source_figures", lambda root, src, snap, fields=None: iter(figs))
     corpus = tmp_path / "c"
     _gate(node)
     read_run.read(node["root"], "met-described", corpus_root=corpus, server="http://m", model="describer",
