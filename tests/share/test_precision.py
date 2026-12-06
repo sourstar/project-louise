@@ -217,3 +217,33 @@ def test_a_pull_of_it_is_answered_with_nothing(node, monkeypatch, what, make):  
     real = col.read
     monkeypatch.setattr(col, "read", lambda root, name: make(real(root, name)))
     assert messages.answer_pull(node, body) == {"items": []}
+
+
+# ---- choice B: the stored vectors count; local stays open ---------------------------------
+
+@pytest.mark.parametrize("dtype", ["i8", "i5", "i4"])
+def test_vectors_stored_below_sixteen_bits_are_refused(dtype):
+    """09 §9.6's integer types (operator, 2026-12-06, B): local only, however
+    the space was derived."""
+    codex = replace(pubmed(), space=replace(pubmed().space, dtype=dtype))
+    assert precision.below_half(codex) == ("vectors", dtype)
+    assert f"its vectors are stored as {dtype}" in precision.refusal(codex)
+
+
+@pytest.mark.parametrize("dtype", ["f16", "f32"])
+def test_vectors_stored_at_sixteen_or_thirty_two_bits_are_shared(dtype):
+    assert precision.refusal(replace(pubmed(), space=replace(pubmed().space, dtype=dtype))) is None
+
+
+def test_only_the_p2p_paths_ask_local_export_import_and_shelving_stay_open():
+    """"Nodes can still export/import selved/boxed collections with any
+    quantization" (operator, 2026-12-06): the resolution is asked by the p2p
+    paths alone — never by the shelf, the bundle export or the hand import."""
+    root = Path(__file__).resolve().parents[2]
+    askers = sorted(py.relative_to(root).as_posix() for py in (root / "app").rglob("*.py")
+                    if re.search(r"\bprecision(_mod)?\b", py.read_text(encoding="utf-8"))
+                    and "from .share import precision" in py.read_text(encoding="utf-8")
+                    or "from app.share import precision" in py.read_text(encoding="utf-8"))
+    assert askers == ["app/collection_file.py", "app/collections.py", "app/share/accept.py",
+                      "app/share/fetch.py", "app/share/gossip.py", "app/share/messages.py",
+                      "app/share/seeder.py", "app/web.py", "app/worker.py"]

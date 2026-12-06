@@ -439,12 +439,18 @@ announced, not served, not named in any digest. The plugin declares the
 default and a collection may tighten it, never loosen it.
 
 **Below half precision is not shared** (operator, 2026-12-06: "anything
-below half precision is not shareable"). A collection whose space's
+below half precision is not shareable"; the same day, B: "anyone if free
+to create a local sister with a lower quantization, but only half
+precision and above can be shared in p2p"). A collection whose space's
 encoder weights — document or query side — are stated below 16 bits
-(Q8_0 and every lower level; F16, BF16 and F32 are shared) is held and
-searched where it was made, as a never-share one is: not seeded, not
-announced, not led (§4.5), no bundle published or taken, never fetched
-from a peer, and `p2p` runs as `all`. Why: for quantized weights the
+(Q8_0 and every lower level; F16, BF16 and F32 are shared), or whose
+vectors are stored below 16 bits (`dtype` i8, i5, i4: 09 §9.6), is held
+and searched where it was made: not seeded, not announced, not led
+(§4.5), no bundle published or taken, never pulled from or by a peer,
+and `p2p` runs as `all`. Local stays open: anyone may make such a sister
+(02 §2.7), and a shelved or boxed collection is exported and imported at
+any precision, as are bundles moved by hand (`hold vectors
+export|import`) — none of that is p2p. Why: for quantized weights the
 CPU twin rounds activations a card does not, so a correct card vector
 sits about 0.009 from its twin (docs/notes/near-exact-runs.md §2) — a
 gap in which numerical verification between peers (03 §3.5) cannot tell

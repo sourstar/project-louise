@@ -36,6 +36,14 @@ measured (published figures disagree).
   if it states neither, the guard misses it and that is a defect).
   The vector-correction draft is simplified to match: only 16- and 32-bit
   spaces are shared, so a canary's line is always 0.995 or stricter.
+  The operator's B, the same day: stored vectors below 16 bits (dtype i8,
+  i5, i4) are local too; a lower-precision sister may be made by anyone, and
+  shelved or boxed collections export and import at any precision (a test
+  names the p2p modules that ask; the shelf, export and hand import do not).
+  Note: the Codex code still refuses dtypes other than f16/f32, so 09 §9.6's
+  integer types are spec'd and unbuilt; the rule covers them for when they are.
+  Also found: the pull answer served never-share collections by id (fixed), and
+  test_library_card_eta was red on main since bb1b0ed2 (expected string updated).
 
 - **CORRECTING A PART'S VECTORS — DRAFT for the operator's review**
   (docs/notes/vector-correction-amendment.md). The operator's design: a peer that finds anomalies re-embeds the whole
