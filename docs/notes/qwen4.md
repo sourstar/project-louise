@@ -882,6 +882,18 @@ and work on the improvement of the paging to allow A keeping the paging".
     driver is never asked for memory the card lacks. München installs it as it installed 54b5. That means a backup
     to roll back to, the env line, the encoders' gates (the env line makes a new run), MADLAD against 54b5's
     reference, and check 3 against live 0053.
+  - **The swap STOPPED, 12:37Z (the operator: "Stop now").** The pass gated per collection again, against "the gate
+    is per embedder, not per collection" (519b7ba9). The undo replayed: `54b5ded537bc` live, no model on
+    `c6d47f77c3ce`, no `GGML_SYCL_HOST_OVERFLOW` line, the node acquire-only. Everything run before the stop
+    passed:
+    - check 3 against live 0053: the twin on 0054 overflowed, did not reset, and moved back;
+    - the bytes: identical;
+    - MADLAD: 379/379, equal to 54b5's reference; groups twice 623/626;
+    - gates passed: EUR-Lex (540 s, worst 1.000000), gutenberg-nemo, legi_f, NeuRIS, Normattiva and wikidata.
+
+    Not reached: the wikipedia, PubMed and Gutenberg gates, the reranker and the 9B. The package is kept, and so is
+    the backout `/mnt/ssd3/apps/localai-backends-bak-0054-202612061252`. München fixed `pass-54b5.sh` to gate once per
+    embedder; `pass-0054.sh` needs the same fix before the next attempt, which waits for the operator.
 
 **Our fixes since Qwen4 against upstream** (checked 2026-12-05 against master `7f6ead10`, our base `8e23278c` of
 2026-11-27, and the open PRs). Upstream's SYCL backend has five commits since our base, none in these areas.
