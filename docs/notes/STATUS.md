@@ -20,6 +20,14 @@ measured (published figures disagree).
 
 ### 2026-12-06
 
+- **CORRECTING A PART'S VECTORS — DRAFT for the operator's review**
+  (docs/notes/vector-correction-amendment.md). The operator's design: a peer that finds anomalies re-embeds the whole
+  part and seeds a CORRECTIVE BUNDLE naming the defective one; every other peer checks it before adopting.
+  - The check is EXACT: compare the two bundles, re-embed only where they disagree.
+  - The notifier first checks itself with a CPU canary judged at the quantization level's line (0.991 at 4-bit),
+    never one constant, so a quantized space does not raise false alarms.
+  - The seeder answers with its own canary.
+  - The burn waits 24 hours, so an unaware producer withdraws unblamed.
 - **THE STEP-SISTER, TIED TO HER EMBEDDER ONLY — DRAFT for the operator's review**
   (docs/notes/step-sister-authors-amendment.md). The operator's words:
   - the step-sister is tied to the model that embeds the description, not to the one that makes it, which may be a
