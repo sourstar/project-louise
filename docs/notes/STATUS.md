@@ -18,6 +18,19 @@ build at 12 cores, the GPU uncapped. The card's noise (operator): 0.2 sone
 idle, 3.1 sone at full load, coil whine ~0.9 sone; its fan range is being
 measured (published figures disagree).
 
+### 2026-12-06
+
+- **THE READ STAGE IS BUILT** (operator: "Implement The met described step sister";
+  docs/notes/step-read-stage.md, AS BUILT). It is one model pass in the worker, met-described's read its
+  first producer:
+  - figures are read one at a time from a cursor, with two checks a figure;
+  - the next figure is prepared while one is read;
+  - a question closes the reading's stream;
+  - the pass idles, saying why, when nothing waits or the node's mode does not keep the describer resident.
+- **OWED before it reads on the node:** a STREAMED read gate (`louise hold collection read met-described --gate`)
+  and §7's numbers. While query mode's chat is Qwen4, the stage says the describer is the chat model of no mode
+  and reads nothing.
+
 ### 2026-12-05
 
 - **THE MET: 12-01'S FETCH LOGIC, WITH THE OPERATOR'S RULES** ("Restore the logic proven to work"; then "restore

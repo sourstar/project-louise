@@ -3742,3 +3742,41 @@ After the first burst the pass adopted 2,775 held units and fetched 45 in 18.9 m
 **AFTER.** Owed after the deploy:
 - the next Met pass's "pass:" lines, with the adoptions per minute until the held units are done;
 - the time from the planning line to the first fetched unit.
+
+## 2026-12-06 — the read stage: a step-sister's figures read by the worker, between questions
+
+**BEFORE.** Nothing ran on its own. met-described's figures were read only by hand
+(`louise hold collection read`), in batches, each batch walking her source's snapshot from its start. No
+numbers have been measured for this stage yet; §7 of docs/notes/step-read-stage.md lists the ones owed.
+
+**THE SCENARIO.** The Met's ~517k figures, read on the 35B's weights (`group:louise-large-chat`), while people
+ask questions on the same card.
+
+**THE CHANGE.** One model pass in the worker (`app/hold/model_pass.py`, a DRR flow per producer on the card's
+group) with met-described's read as its producer (`app/hold/read_stage.py`):
+- one figure is a unit, and it is checked twice: the served file and the load in force, before the turn's
+  first figure and after each;
+- the next figure is prepared on its own thread;
+- a question stops a turn between figures and closes a figure's stream;
+- figures done without the model (carried, faulted, not held yet) are charged their time but teach the floor
+  nothing, at most 2,000 a turn;
+- the walk resumes from the cursor;
+- what is not held waits on a bounded list, tried again only when its container's stamp moves;
+- a turn with nothing to read releases idle.
+
+**WHAT IT COSTS.**
+- A turn costs the figures it reads: one reading-file read each (`carry`), one container index read per part
+  (cached by stamp, 4 kept).
+- When nothing is to read, a probe about once a minute costs a stat per container on the waiting list (at most
+  5,000 entries).
+- Reaching the end costs one walk of the snapshot's record parts, to prune.
+- A deferral waits 60 s, doubling to 900 s.
+
+**AFTER.** Owed after the deploy, the streamed gate and the 100-image test:
+- seconds per figure (median, p90) from the "read … in Ns" lines;
+- the check calls' cost per figure;
+- a question's first-token latency in three cases: idle, reading, and reading with the cancel;
+- the worker's peak RSS;
+- the share of figures refused or empty;
+- the gate's time.
+

@@ -1,8 +1,10 @@
 """The read gate and the read run on a node (app/hold/read_run.py), the node faked."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
+import json as json_mod
 from types import SimpleNamespace
 
 import pytest
@@ -27,6 +29,50 @@ def _load(codex, run_id="sha256:" + "5" * 64):
     return SimpleNamespace(run_id=run_id, weights=m["model"]["weights"], engine=m["engine"], driver="d")
 
 
+class SSE:
+    """A streamed chat answer as LocalAI sends it: `data:` lines, `[DONE]` last."""
+
+    def __init__(self, text: str, *, finish: str = "stop", status: int = 200, pieces: int = 3,
+                 before=None):
+        self.status_code = status
+        self.text = "" if status == 200 else text
+        self.closed = False
+        step = max(1, len(text) // pieces)
+        chunks = [text[i:i + step] for i in range(0, len(text), step)] or [""]
+        self._lines = [f"data: {json_mod.dumps({'choices': [{'delta': {'content': c}}]})}" for c in chunks]
+        self._lines += [f"data: {json_mod.dumps({'choices': [{'delta': {}, 'finish_reason': finish}]})}",
+                        "", "data: [DONE]"]
+        self._before = before
+
+    def read(self) -> bytes:
+        return self.text.encode()
+
+    def json(self):
+        return json_mod.loads(self.text)
+
+    def close(self) -> None:
+        self.closed = True
+
+    def iter_lines(self):
+        for i, line in enumerate(self._lines):
+            if self._before is not None:
+                self._before(i, self)
+            if self.closed:
+                raise RuntimeError("the stream was closed")
+            yield line
+
+
+def sse_stream(text_of, *, sent=None, **kw):
+    """`Describer.stream` over `text_of(body)`."""
+    @contextlib.contextmanager
+    def stream(url, body, timeout):
+        assert body["stream"] is True
+        if sent is not None:
+            sent.append(body)
+        yield SSE(text_of(body), **kw)
+    return stream
+
+
 @pytest.fixture
 def node(monkeypatch, tmp_path):
     base = _codex(_step()["step_of"]["method"]["engine"])
@@ -43,21 +89,43 @@ def node(monkeypatch, tmp_path):
     def post(url, json, timeout):
         return SimpleNamespace(status_code=200, json=lambda: {"choices": [{"message": {
             "content": state["text"](json)}}]})
-    state.update(get=served, post=post, root=tmp_path)
+    state.update(get=served, post=post, root=tmp_path,
+                 stream=sse_stream(lambda body: state["text"](body)))
     return state
 
 
 def _gate(node, **k):
     return read_run.gate(node["root"], "met-described", server="http://m", model="describer",
                          vega_url="http://v", get=node["get"], post=node["post"],
-                         reload=lambda: None, **k)
+                         reload=lambda: None, stream=node["stream"], **k)
 
 
 def test_the_gate_passes_on_stable_bytes_and_is_recorded_for_its_run_and_file(node):
     body = _gate(node)
-    assert body["passed"] and body["figures"] == 16 and body["readings"] == 16 * 2 * 3
-    assert read_run.gate_passed(node["root"], "met-described", "sha256:" + "5" * 64, CONFIG)
+    # streamed, as the stage reads, and one unstreamed reading held to the same bytes
+    assert body["passed"] and body["figures"] == 16 and body["readings"] == 16 * 2 * 3 + 1
+    assert body["stream"] is True
+    assert read_run.gate_passed(node["root"], "met-described", "sha256:" + "5" * 64, CONFIG, stream=True)
     assert not read_run.gate_passed(node["root"], "met-described", "sha256:" + "6" * 64, CONFIG)
+
+
+def test_a_gate_measured_unstreamed_does_not_open_the_stage(node):
+    _gate(node)
+    p = read_run._gate_path(node["root"], "met-described")
+    g = json_mod.loads(p.read_text())
+    g.pop("stream")
+    p.write_text(json_mod.dumps(g))
+    assert read_run.gate_passed(node["root"], "met-described", "sha256:" + "5" * 64, CONFIG)
+    assert not read_run.gate_passed(node["root"], "met-described", "sha256:" + "5" * 64, CONFIG,
+                                    stream=True)
+
+
+def test_a_stream_whose_bytes_differ_from_the_unstreamed_answer_fails_the_gate(node):
+    node["stream"] = sse_stream(lambda body: "streamed words")
+    node["text"] = lambda body: "other words"
+    body = _gate(node)
+    assert not body["passed"]
+    assert [m["how"] for m in body["mismatches"]] == ["once unstreamed"]
 
 
 def test_a_drifting_describer_fails_the_gate(node):

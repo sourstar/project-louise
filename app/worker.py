@@ -6534,6 +6534,124 @@ def _sync_embed_producers(collections) -> None:
             thread.start()
 
 
+# --------------------------------------------------------------------------
+# THE MODEL PASS: a step-sister's figures read between questions
+# (docs/notes/step-read-stage.md; app/hold/model_pass.py, app/hold/read_stage.py)
+
+#: the pass (one, the node's), its thread, and each step-sister's producer by
+#: name: (what the name holds, the describer it asks, the producer)
+_model_pass = None
+_model_pass_thread: threading.Thread | None = None
+_readers: dict[str, tuple[tuple[str, str, str], Any]] = {}
+#: what each flow last said (`_say_read`)
+_read_said: dict[str, str | None] = {}
+_read_logs: dict[str, Any] = {}
+
+
+def _read_log(collection):
+    """The reader's log line on its collection (`db.log_event`, stage `read`):
+    one connection, opened on first use by the pass, shared with its prepare
+    thread under a lock."""
+    lock = threading.Lock()
+    held: dict[str, Any] = {}
+
+    def log(level: str, msg: str) -> None:
+        with lock:
+            con = held.get("con")
+            if con is None:
+                try:
+                    con = held["con"] = db.connect(collection, shared=True)
+                except Exception as e:   # noqa: BLE001 — the line still goes out
+                    print(f"[{collection.name} {level}:read] {msg} (log store: {e})", flush=True)
+                    return
+            db.log_event(con, level, "read", msg[:1500])
+    return log
+
+
+def _say_read(name: str, why: str | None) -> None:
+    """A flow's reason to stand aside, said ONCE per change (and its end)."""
+    if _read_said.get(name) == why:
+        return
+    was = _read_said.get(name)
+    _read_said[name] = why
+    log = _read_logs.get(name)
+    if log is None:
+        print(f"{time.strftime('%H:%M:%S')} [node info:read] {name}: {why}", flush=True)
+        return
+    if why is not None:
+        log("info", f"reader idle: {why}")
+    elif was is not None:
+        log("info", "reader reads again")
+
+
+def _reader_stands_down(collection) -> str | None:
+    """What holds a step-sister's reading beside the mode rule (the producer's
+    own): the run mode — paused and seed-only run nothing; query mode's
+    acquire-only reads, as its chat model is resident there (§3) — the node
+    profile's quiet hours, and her licence (invariant 9)."""
+    from . import licensing
+    try:
+        state = node_state.worker_state()
+    except Exception:   # noqa: BLE001 — an unreadable state runs nothing
+        return "the node's run mode could not be read"
+    if state not in ("running", "acquire-only"):
+        return f"the node's run mode is {state}: no figure is read"
+    if not node_state.profile_runs(node_state.EMBED):
+        return "the node profile in force holds model work now"
+    try:
+        if licensing.state_for(collection) == licensing.MISSING:
+            return "her licence terms are not acknowledged (invariant 9)"
+    except Exception as e:   # noqa: BLE001 — fail closed
+        return f"her licence state cannot be judged ({type(e).__name__}: {e})"
+    return None
+
+
+def _mode_chats() -> tuple[str, dict[str, str]]:
+    """The node's mode of use, and each mode's chat model (`[models]`)."""
+    from . import node_mode
+    return node_mode.current(), {m: config.chat_model_for(m) for m in node_mode.MODES}
+
+
+def _sync_model_pass(collections) -> None:
+    """Offer the pass a READ PRODUCER per step-sister the node runs now (a
+    paused or unlocked one is not in `collections`, so it leaves the pass),
+    and start the pass's thread at the first. No I/O here: the pass resolves
+    each producer's card group on its own thread."""
+    global _model_pass, _model_pass_thread
+    from .hold import codex as cx, model_pass, read_stage
+    steps = [c for c in collections if c.plugin == cx.STEP_PLUGIN]
+    if not steps and _model_pass is None:
+        return
+    describer = config.image_to_text_model() or ""
+    server = config.CHAT_URL.removesuffix("/v1")
+    root = collections_mod.louise_root() / "collections"
+    live: dict[str, tuple[tuple[str, str, str], Any]] = {}
+    for c in steps:
+        if not describer:
+            _say_read(c.name, "no describer is named (platform.toml [models] image_to_text): "
+                              "no figure is read")
+            continue
+        key = (_identity(c), describer, server)
+        held = _readers.get(c.name)
+        if held is None or held[0] != key:
+            _read_logs[c.name] = _read_log(c)
+            held = (key, read_stage.ReadProducer(
+                root, c.name, corpus_root=Path(c.corpus_dir), server=server, model=describer,
+                vega_url=config.VEGA_URL, mode_chat=_mode_chats,
+                stands_down=lambda c=c: _reader_stands_down(c), log=_read_logs[c.name]))
+        live[c.name] = held
+    _readers.clear()
+    _readers.update(live)
+    if _model_pass is None:
+        _model_pass = model_pass.Pass(question=dispatch.interactive_active, stop=_stop.is_set,
+                                      say=_say_read)
+    _model_pass.offer([p for _, p in live.values()])
+    if live and (_model_pass_thread is None or not _model_pass_thread.is_alive()):
+        _model_pass_thread = threading.Thread(target=_model_pass.run, kwargs={"sleep": _stop.wait},
+                                              name="model-pass", daemon=True)
+        _model_pass_thread.start()
+
+
 def _join_pipeline_threads(timeout: float = 90.0) -> None:
     """Shutdown: each thread finishes its current document and exits (the
     stop event is checked between documents). The deadline is shared, and
@@ -6551,6 +6669,10 @@ def _join_pipeline_threads(timeout: float = 90.0) -> None:
     # at its next slice) and is committed before the process exits
     for thread, _ in list(_embed_producers.values()):
         _joined(thread.join, left)
+    # the model pass: a figure in flight finishes and is committed (its rename
+    # is its mark), or, past the deadline, is abandoned unwritten and read again
+    if _model_pass_thread is not None:
+        _joined(_model_pass_thread.join, left)
     # a run check's look runs on a thread of its own (app/run_check.py `_Look`):
     # its gate asks the stop between slices and ends at the next one, keeping
     # nothing, its twin let go and its claim released
@@ -8502,6 +8624,12 @@ def run_forever():
             # paused or another writer holds is not run this round
             active = _hold_locks(all_collections,
                                  node_state.paused_collections(node_con), cons)
+            # the step-sisters' read stage (the model pass), in every run mode:
+            # the pass stands aside by its own rules (`_reader_stands_down`)
+            try:
+                _sync_model_pass(active)
+            except Exception as e:   # noqa: BLE001 — never the round's end
+                print(f"[warn:read] the model pass was not synced: {type(e).__name__}: {e}", flush=True)
             # the frozen set, once a round, as the pause is (07 §7.3 `node freeze`)
             _sync_frozen(node_con)
             _finish_completed_acquires(cons, all_collections, last_discover,
