@@ -51,3 +51,17 @@ def test_the_cli_sets_and_lifts_it(isolated_config, monkeypatch, capsys):
     assert louise.main(["node", "ask-hold", "--off"]) == 0
     assert ask_hold.current() is None
     assert louise.main(["node", "ask-hold"]) == 2
+
+
+def test_a_lift_from_another_process_applies_to_the_next_question(isolated_config, monkeypatch):
+    """München, 2026-12-06: the first request after `--off` still got 503 —
+    the web's cache held the hold for 2 s. Only "no hold" is cached now."""
+    monkeypatch.setattr(ask_hold, "CACHE_S", 3600.0)
+    ask_hold._forget()
+    ask_hold.set_hold(5, "gate", by="test")
+    assert ask_hold.current() is not None
+    from contextlib import closing
+    from app import db, node_state
+    with closing(node_state.connect()) as c:          # the CLI's --off, in another process: no _forget here
+        db.set_control(c, ask_hold.KEY, "")
+    assert ask_hold.current() is None, "the very next question"

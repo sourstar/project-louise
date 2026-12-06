@@ -30,8 +30,9 @@
 #   cp -a "$PKG" "$BAK"; undo_push "rm -rf '$PKG' && cp -a '$BAK' '$PKG'"
 #   # Ask on hold, never the web stopped (operator, 2026-12-06: TrueNAS read the app
 #   # "crashed" while the web was stopped; app/ask_hold.py): questions wait, pages stay up
-#   docker exec louise-web louise node ask-hold --minutes 90 --why "the node is measuring an engine"
-#   undo_push "docker exec louise-web louise node ask-hold --off"
+#   # (`louise` is not on the web container's PATH: `python -m app.louise`)
+#   docker exec ix-louise-rag-web-1 python -m app.louise node ask-hold --minutes 90 --why "the node is measuring an engine"
+#   undo_push "docker exec ix-louise-rag-web-1 python -m app.louise node ask-hold --off"
 #   undo_run docker exec louise-worker louise hold embedder check …   # a stop reaches it at once
 #   undo_commit                              # the swap is kept: nothing to undo
 #

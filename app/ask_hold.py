@@ -18,7 +18,7 @@ engine; back in about N min" — and nothing of it runs: no search, no model.
 Every page stays up: the Library, the System tab, the Ask page itself.
 
 The ASGI middleware is pure, as auth.ViewerGate and idle_trim.IdleClock are;
-the hold is read at most every CACHE_S per process.
+no hold is re-read at most every CACHE_S per process; a hold, at every question.
 """
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ from typing import Any
 KEY = "ask_hold"
 #: the hold is read from the node's store at most this often per process
 CACHE_S = 2.0
-_cache: tuple[float, dict | None] = (0.0, None)
+_cache: tuple[float, dict | None] = (float("-inf"), None)
 _lock = threading.Lock()
 
 
@@ -52,7 +52,10 @@ def current(now: float | None = None) -> dict | None:
     mono = time.monotonic()
     with _lock:
         at, hold = _cache
-        if mono - at >= CACHE_S:
+        # ONLY "NO HOLD" IS CACHED: a hold is read again at every question, so
+        # its lift (`--off`, in another process) applies to the very next one
+        # (München, 2026-12-06: the first request after --off still got 503)
+        if hold is not None or mono - at >= CACHE_S:
             from app import node_state
             hold = node_state.peek(_read, None, error=None)
             _cache = (mono, hold)
@@ -86,7 +89,7 @@ def clear() -> None:
 def _forget() -> None:
     global _cache
     with _lock:
-        _cache = (0.0, None)
+        _cache = (float("-inf"), None)
 
 
 def says(hold: dict, now: float | None = None) -> str:
