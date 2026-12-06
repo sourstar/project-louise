@@ -61,6 +61,10 @@ from .codex import CodexError
 WAITING_KEEP = 5000
 #: the containers' indexes kept (a part's figures are read in a row)
 INDEX_KEEP = 4
+#: a pass read WHOLE asks VeGa for the author in force at most this often (a
+#: new describer begins her pass again): an idle stage costs no request a
+#: round. The model file's own TTL (model_pass.MODEL_FILE_TTL_S)
+PEEK_EVERY_S = 300.0
 
 STAGE = "stage"
 
@@ -101,7 +105,8 @@ class ReadProducer:
                  vega_url: str, mode_chat: Callable[[], tuple[str, dict[str, str]]],
                  stands_down: Callable[[], str | None] = lambda: None,
                  log: Callable[[str, str], None] = lambda level, msg: None,
-                 get=None, post=None, stream=None) -> None:
+                 get=None, post=None, stream=None,
+                 clock: Callable[[], float] = time.monotonic) -> None:
         self.root = Path(root)
         self.name = name
         self.corpus_root = Path(corpus_root)
@@ -114,6 +119,9 @@ class ReadProducer:
         self.get = get
         self.post = post
         self.stream = stream
+        self.clock = clock
+        #: when a whole pass last asked for the author in force (`_peek_due`)
+        self._peeked: float | None = None
         self._state: dict[str, Any] | None = None
         self._walk = None
         self._back: list[Unit] = []
@@ -199,9 +207,12 @@ class ReadProducer:
             return f"her source {self._source} holds no snapshot yet"
         newest = ids[-1]
         s = self._progress()
-        now, self._retag = self._retag or self._peek(), None
-        if (s.get("snapshot") != newest or s.get("source") != self._source
-                or (s.get("by") != STAGE and not s.get("complete"))):
+        fresh = (s.get("snapshot") != newest or s.get("source") != self._source
+                 or (s.get("by") != STAGE and not s.get("complete")))
+        now, self._retag = self._retag, None
+        if now is None and (fresh or not s.get("complete") or self._peek_due()):
+            now = self._peek()
+        if fresh:
             # a new source snapshot, or a hand pass left unfinished: a pass of
             # her own from the start (what is held is carried, not read again)
             self._new_pass(newest, now or s.get("method"))
@@ -248,6 +259,14 @@ class ReadProducer:
         from . import step_create
         return read_run.tags_of(load, step_create.describer_label(self.server, self.model, get=self.get),
                                 self._settings)
+
+    def _peek_due(self) -> bool:
+        """A whole pass asks for the author in force once per PEEK_EVERY_S."""
+        t = self.clock()
+        if self._peeked is not None and t - self._peeked < PEEK_EVERY_S:
+            return False
+        self._peeked = t
+        return True
 
     def _peek(self) -> dict[str, Any] | None:
         """The author in force WITHOUT waking the describer (`/vega/loads`

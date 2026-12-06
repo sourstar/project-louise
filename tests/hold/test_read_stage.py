@@ -327,12 +327,22 @@ def test_a_describer_not_loaded_is_woken_once_to_learn_her_author(stage):
 def test_another_author_in_force_begins_her_pass_again_beside_the_last(stage):
     f = _figs(2)
     stage["src"].put(1, [("met:1", [f[0]]), ("met:2", [f[1]])])
-    p = _producer(stage)
+    t = {"now": 0.0}
+    p = _producer(stage, clock=lambda: t["now"])
     assert _turn(p).asked == 2
     assert _turn(p).idle == "read met 2026-12 whole"
-    # another describer loaded (new weights, a new run): the next turn begins
-    # her pass again under its tags, and what the first described stays
+    # a pass read whole asks VeGa at most once per PEEK_EVERY_S: an idle
+    # stage costs no request a round
+    asked = stage["loads_asked"]
+    for _ in range(3):
+        assert _turn(p) == "read met 2026-12 whole: waits for her source's next snapshot"
+    assert stage["loads_asked"] == asked + 1
+    # another describer loaded (new weights, a new run): once the interval
+    # has passed, her pass begins again under its tags, and what the first
+    # described stays
     stage["run"], stage["weights"] = "sha256:" + "7" * 64, OTHER
+    assert "whole" in _turn(p), "not asked again within the interval"
+    t["now"] += read_stage.PEEK_EVERY_S
     assert _turn(p).asked == 2
     got = {json.dumps(json.loads(x.read_text())["method"], sort_keys=True) for x in _readings(stage)}
     assert len(_readings(stage)) == 4
