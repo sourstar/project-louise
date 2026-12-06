@@ -213,7 +213,7 @@ def test_the_readme_row_says_it(said):
     "The engine's part: A that keeps paging (staged 0054", "GGML_SYCL_HOST_OVERFLOW_MARGIN_MB",
     "a command list collects the memory behind each address", "All 7 pass, no GT reset",
     "a ~13-token prompt's figure, not a defect", "was never measured", "**916.2 pp / 110.92 tg**",
-    "**0054 costs nothing.**", "`GGML_SYCL_ENABLE_VMM=0`",
+    "**0054 costs nothing.**", "`GGML_SYCL_ENABLE_VMM=0`", "**The operator: \"A\" (2026-12-06).**",
 ])
 def test_the_note_says_it(said):
     assert said in NOTE, said

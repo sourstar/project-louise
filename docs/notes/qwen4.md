@@ -876,6 +876,12 @@ and work on the improvement of the paging to allow A keeping the paging".
       the same first-request effect, landing on another request. The texts were identical.
     - **Checks 6 and 7.** Park and unpark, plain and with `GGML_SYCL_PARK_REFUSE=1`: the same bytes. Two 35Bs
       loading at once: both up in about 98 s, the same text.
+  - **The operator: "A" (2026-12-06).** Package `c6d47f77c3ce` goes live for every llama.cpp model, with
+    `GGML_SYCL_HOST_OVERFLOW: "1"` in the env of each model on the card. The trade-off chosen: a model loaded onto a
+    full card runs from host memory until room appears, rather than the driver moving idle models' memory out, and the
+    driver is never asked for memory the card lacks. München installs it as it installed 54b5. That means a backup
+    to roll back to, the env line, the encoders' gates (the env line makes a new run), MADLAD against 54b5's
+    reference, and check 3 against live 0053.
 
 **Our fixes since Qwen4 against upstream** (checked 2026-12-05 against master `7f6ead10`, our base `8e23278c` of
 2026-11-27, and the open PRs). Upstream's SYCL backend has five commits since our base, none in these areas.

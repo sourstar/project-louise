@@ -134,7 +134,8 @@ measured (published figures disagree).
   - The gates passed, exact. MADLAD's reference is now 54b5's output (the operator).
   - Rollback: engine `ab5574b6d386` (`localai-backends-bak-54b5-202612060805`) and server image `…-0039`.
   - 0054 (the engine pages its own overflow) passed its card checks twice, the second cut (`2f16ea32`, package
-    `c6d47f77c3ce`) with the pool under the overflow; no reset, no cost on the card (qwen4.md). Live: the operator's.
+    `c6d47f77c3ce`) with the pool under the overflow; no reset, no cost on the card (qwen4.md). The operator chose A (2026-12-06):
+    `c6d47f77c3ce` live with `GGML_SYCL_HOST_OVERFLOW: "1"` for the card's models; München installs and gates it.
 - **Live until 2026-12-06 08:12:42Z: engine `ab5574b6d386` (`engine-host.series`: engine-memory + 0038) WITH LOCALAI
   0039, NOTHING PAGES PAST THE HOST'S FLOOR** (paging-bounded.md, "The live engine"; the operator: "Do it", after the global OOM of 2026-11-30 22:04Z).
   - The three card checks passed (23:54–23:57Z): a paging load at a floor of 8 GiB went ahead; at 60 GiB it was refused 503
