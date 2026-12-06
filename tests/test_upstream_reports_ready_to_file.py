@@ -15,7 +15,7 @@ REPORTS = ROOT / "docs" / "notes" / "upstream-reports"
 STAGED = ROOT / "deploy" / "localai" / "patches" / "staged"
 LOCALAI = (REPORTS / "mudler-localai.md").read_text(encoding="utf-8")
 LLAMA = (REPORTS / "ggml-llama-cpp-sycl.md").read_text(encoding="utf-8")
-BLOCK = re.compile(r"<!-- issue:(B\d+) -->\n(.*?)\n<!-- /issue -->", re.S)
+BLOCK = re.compile(r"<!-- issue:(B\d+) -->\n(.*?)\n<!-- /issue -->", re.DOTALL)
 ISSUES = dict(BLOCK.findall(LOCALAI)) | dict(BLOCK.findall(LLAMA))
 
 #: nothing of the project, its node or its people in a public issue (CLAUDE.md invariant 8 is about secrets;
@@ -33,7 +33,7 @@ def test_every_unfiled_upstream_defect_after_b14_has_its_issue():
                  "B23 was a defect of our\nown patch, not of LocalAI"):
         assert said in LOCALAI, said
     bugs = (ROOT / "docs" / "notes" / "localai-bugs.md").read_text(encoding="utf-8")
-    rows = {m.group(1) for m in re.finditer(r"^\| (B\d+) \| defect", bugs, re.M)}
+    rows = {m.group(1) for m in re.finditer(r"^\| (B\d+) \| defect", bugs, re.MULTILINE)}
     after_14 = {b for b in rows if int(b[1:]) > 14}
     assert after_14 == set(ISSUES) | {"B15", "B16", "B23"}, "a defect logged since has neither an issue nor a reason"
     assert "B17–B26 written out to\nbe filed as they are" in bugs
@@ -116,7 +116,7 @@ def test_the_omnivoice_fade_is_a_comment_on_the_issue_upstream_already_has():
     """Upstream knows the cut last word (#116, #245) without a fix: what is written is a comment for #245, the same
     care for names, and the same figures as the note's."""
     text = (REPORTS / "k2-fsa-omnivoice.md").read_text(encoding="utf-8")
-    found = re.findall(r"<!-- comment:(k2-fsa/OmniVoice#\d+) -->\n(.*?)\n<!-- /comment -->", text, re.S)
+    found = re.findall(r"<!-- comment:(k2-fsa/OmniVoice#\d+) -->\n(.*?)\n<!-- /comment -->", text, re.DOTALL)
     assert [where for where, _ in found] == ["k2-fsa/OmniVoice#245"]
     body = found[0][1]
     for word in PRIVATE:
@@ -129,3 +129,39 @@ def test_the_omnivoice_fade_is_a_comment_on_the_issue_upstream_already_has():
     readme = (REPORTS / "README.md").read_text(encoding="utf-8")
     assert "| [k2-fsa-omnivoice.md](k2-fsa-omnivoice.md) | k2-fsa/OmniVoice |" in readme
 
+
+
+def test_the_host_physical_memory_request_is_a_comment_on_the_khr_draft_and_an_issue_to_intel_llvm():
+    """SYCL has no host physical memory (docs/notes/qwen4.md, "What upstream has"): a comment on the Khronos draft
+    under review and a feature request to intel/llvm, the same care for names, each naming the three backends' calls
+    and the property asked for, the issue in intel/llvm's feature-request form."""
+    khr = (REPORTS / "khronos-sycl-docs.md").read_text(encoding="utf-8")
+    found = re.findall(r"<!-- comment:(KhronosGroup/SYCL-Docs#\d+) -->\n(.*?)\n<!-- /comment -->", khr, re.DOTALL)
+    assert [where for where, _ in found] == ["KhronosGroup/SYCL-Docs#1092"]
+    comment = found[0][1]
+    llvm = (REPORTS / "intel-llvm.md").read_text(encoding="utf-8")
+    issues = re.findall(r"<!-- issue:(sycl-host-physical-mem) -->\n(.*?)\n<!-- /issue -->", llvm, re.DOTALL)
+    assert len(issues) == 1
+    issue = issues[0][1]
+    title, _, body = issue.partition("\n")
+    assert 40 <= len(title) <= 200 and title.startswith("[SYCL] "), title
+    for heading in ("**Is your feature request related to a problem? Please describe.**",
+                    "**Describe the solution you would like.**", "**Describe alternatives you have considered.**",
+                    "**Additional context.**"):
+        assert heading in body, heading
+    for text in (comment, issue):
+        for word in PRIVATE:
+            assert word not in text, word
+        assert not re.search(r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b", text), "no address"
+        for call in ("ZE_PHYSICAL_MEM_FLAG_ALLOCATE_ON_HOST", "CU_MEM_LOCATION_TYPE_HOST_NUMA", "hipMemLocationTypeHost",
+                     "struct allocate_on_host {", "errc::feature_not_supported", "errc::memory_allocation"):
+            assert call in text, call
+    assert "namespace sycl::khr {" in comment and "namespace sycl::ext::oneapi::experimental {" in issue
+    assert "KhronosGroup/SYCL-Docs#1092" in issue and "UR_PHYSICAL_MEM_FLAG_ALLOCATE_ON_HOST" in issue
+    # the comment goes first, the issue links it; the index says both
+    assert "Post this first" in khr[:khr.index("<!-- comment:")]
+    assert "File the comment on\nKhronosGroup/SYCL-Docs #1092 first" in llvm[:llvm.index("<!-- issue:")]
+    readme = (REPORTS / "README.md").read_text(encoding="utf-8")
+    assert "| [khronos-sycl-docs.md](khronos-sycl-docs.md) | KhronosGroup/SYCL-Docs |" in readme
+    assert "| [intel-llvm.md](intel-llvm.md) | intel/llvm |" in readme
+    assert "**Checked on 2026-12-06, for the host physical memory request**" in readme

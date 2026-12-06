@@ -792,7 +792,9 @@ and work on the improvement of the paging to allow A keeping the paging".
     `physical_mem`'s one property is `enable_ipc` (#22113/#22115, May 2026), Unified Runtime's
     `ur_physical_mem_flag_t` holds `ENABLE_IPC` alone, and its Level Zero adapter creates with no host flag. No PR or
     issue asks for it (intel/llvm, unified-runtime, SYCL-Docs, level-zero-spec, compute-runtime). When a host property
-    lands, a `physical_mem` made with it replaces the class. LocalAI master (`498d0d1e`, after v5.2.0): nothing waits
+    lands, a `physical_mem` made with it replaces the class. The request is drafted for the operator to file
+    (upstream-reports/khronos-sycl-docs.md, a comment on the Khronos draft `sycl_khr_virtual_mem`, #1092, open;
+    upstream-reports/intel-llvm.md, a feature request). LocalAI master (`498d0d1e`, after v5.2.0): nothing waits
     for a busy model before a load. `model_swap` and `concurrency_groups` decide WHETHER a load unloads another model,
     never WHEN it runs. llama.cpp's memory fit, now used when `gpu_layers` is unset (its patches 0060/0061), keeps a
     load inside the card's free memory by leaving layers to the CPU: no paging, and no card compute for those layers.
