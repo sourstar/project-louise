@@ -106,12 +106,23 @@ SAMPLING_KEYS = frozenset({"temperature", "top_p", "top_k", "min_p", "presence_p
 
 def _request(messages: list[dict], *, stream: bool, temperature: float | None,
              max_tokens: int | None, num_ctx: int,
-             sampling: dict | None = None) -> tuple[str, dict]:
+             sampling: dict | None = None, think: str | None = None) -> tuple[str, dict]:
     """(url, body) in the protocol CHAT_URL speaks. `temperature` None sends
     none: the model's own file decides, with the rest of its sampling.
     `sampling` overrides the file's values for this request only (the chat
     benchmark's arms, tools/measure/chat_eval.py), `temperature` included;
-    a key outside SAMPLING_KEYS is refused, never sent to be ignored."""
+    a key outside SAMPLING_KEYS is refused, never sent to be ignored.
+
+    `think` None: the model's file decides, and Louise's own answers think
+    not at all (every chat model file turns it off). A level (`louise-chat`'s
+    client, app/plain_chat.py): the model thinks at it, "off" not at all.
+    LocalAI v4.11.0 takes it from the request's `metadata`, which goes OVER
+    the file's `reasoning.disable` (core/backend/options.go: "Client request
+    metadata overrides the server-derived reasoning levers"); a request's
+    `reasoning_effort` alone would not, since a file's explicit disable wins
+    over it (core/config/model_config.go `ApplyReasoningEffort`), and the
+    template would then refuse enable_thinking=false beside a level.
+    `chat_template_kwargs` says the same for a server that reads them."""
     unknown = set(sampling or ()) - SAMPLING_KEYS
     if unknown:
         raise ValueError(f"sampling: not a sampling value: {', '.join(sorted(unknown))}")
@@ -123,8 +134,15 @@ def _request(messages: list[dict], *, stream: bool, temperature: float | None,
         if max_tokens is not None:
             body["max_tokens"] = max_tokens
         body.update(sampling or {})
-        if model_load.speaks_localai(model_load.server_of(config.CHAT_URL)):
+        localai = model_load.speaks_localai(model_load.server_of(config.CHAT_URL))
+        if localai:
             body.update(rage_keep.one_shot_body())      # the module's docstring
+        if think is not None:
+            on = think != "off"
+            body["chat_template_kwargs"] = {"enable_thinking": on, "reasoning_effort": think}
+            if localai is not False:            # unknown now: the client's level is not left to the file's
+                body["metadata"] = {**body.get("metadata", {}),
+                                    "enable_thinking": "true" if on else "false", "reasoning_effort": think}
         return f"{config.CHAT_URL}/v1/chat/completions", body
     options: dict = {"num_ctx": num_ctx}
     if temperature is not None:
@@ -134,7 +152,8 @@ def _request(messages: list[dict], *, stream: bool, temperature: float | None,
     options.update(sampling or {})
     return f"{config.CHAT_URL}/api/chat", {
         "model": config.CHAT_MODEL, "messages": messages, "stream": stream,
-        "think": False, "keep_alive": config.LLM_KEEP_ALIVE, "options": options}
+        "think": think is not None and think != "off", "keep_alive": config.LLM_KEEP_ALIVE,
+        "options": options}
 
 
 def warm(level: Level = Level.CHAT) -> None:
@@ -174,6 +193,17 @@ class Piece:
     #: `function.name`, `function.arguments` in pieces): only where the
     #: request declared tools (`louise-chat`'s client's own, app/plain_chat.py)
     tool_calls: list | None = None
+    #: the model's reasoning this line carries (`delta.reasoning_content`, LocalAI's `delta.reasoning`,
+    #: Ollama's `message.thinking`): passed on only where the request asked the model to think
+    reasoning: str = ""
+
+
+@dataclass(frozen=True)
+class Thought:
+    """What `chat_stream` yields beside text for the model's reasoning: only a
+    request that asked the model to think (`think`, `louise-chat`'s client,
+    app/plain_chat.py) gets one; Louise's own answers never do."""
+    text: str
 
 
 @dataclass(frozen=True)
@@ -192,6 +222,8 @@ class Reply:
     text: str
     finish_reason: str | None = None
     tool_calls: list = field(default_factory=list)
+    #: the model's reasoning, where the request asked it to think (`think`)
+    reasoning: str = ""
 
 
 def openai_calls(raw: list | None, *, delta: bool = False) -> list:
@@ -324,7 +356,8 @@ def _piece(line: str) -> Piece:
         delta = choice.get("delta") or {}
         return Piece(text=delta.get("content") or "",
                      finish_reason=choice.get("finish_reason") or None, usage=_server_said(obj),
-                     tool_calls=delta.get("tool_calls") or None)
+                     tool_calls=delta.get("tool_calls") or None,
+                     reasoning=delta.get("reasoning_content") or delta.get("reasoning") or "")
     try:
         obj = json.loads(line)
     except json.JSONDecodeError:
@@ -338,7 +371,8 @@ def _piece(line: str) -> Piece:
     return Piece(text=message.get("content", ""), over=done,
                  finish_reason=(obj.get("done_reason") or None) if done else None,
                  usage=_server_said(obj) if done else None,
-                 tool_calls=openai_calls(message.get("tool_calls"), delta=True) or None)
+                 tool_calls=openai_calls(message.get("tool_calls"), delta=True) or None,
+                 reasoning=message.get("thinking") or "")
 
 
 def _delta(line: str) -> tuple[str, bool]:
@@ -363,18 +397,20 @@ def chat(messages: list[dict], temperature: float | None = 0.3, max_tokens: int 
 
 def chat_reply(messages: list[dict], temperature: float | None = 0.3, max_tokens: int | None = 1500,
                num_ctx: int = 16384, *, level: Level = Level.CHAT, timeout: float | None = None,
-               sampling: dict | None = None, fields: dict | None = None) -> Reply:
+               sampling: dict | None = None, fields: dict | None = None,
+               think: str | None = None) -> Reply:
     """`chat`, whole: the text, how it ended — the endpoint's own word for
     it (OpenAI's `finish_reason`, Ollama's `done_reason`): "stop" whole,
     "length" a token cap, "tool_calls" — and the tool calls it asked for.
     `fields`: this request's protocol fields beyond the sampling (`tools`,
     `tool_choice`, `parallel_tool_calls`: `louise-chat`'s client's own,
-    app/plain_chat.py), sent as given."""
+    app/plain_chat.py), sent as given. `think` as `_request`'s: the reply then
+    carries the model's reasoning apart from its text."""
     warm(level)
     short = timeout is not None                   # a call on a search's path: once more at most
     timeout = config.LLM_TIMEOUT if timeout is None else timeout
     url, body = _request(messages, stream=False, temperature=temperature,
-                         max_tokens=max_tokens, num_ctx=num_ctx, sampling=sampling)
+                         max_tokens=max_tokens, num_ctx=num_ctx, sampling=sampling, think=think)
     body.update(fields or {})
     with dispatch.call(config.CHAT_URL, level, timeout=timeout), \
             httpx.Client(timeout=timeout) as client:
@@ -388,11 +424,90 @@ def chat_reply(messages: list[dict], temperature: float | None = 0.3, max_tokens
         if config.CHAT_API == "openai":
             choice = got["choices"][0]
             msg = choice["message"]
-            return Reply(strip_think(msg.get("content") or ""), choice.get("finish_reason"),
-                         openai_calls(msg.get("tool_calls")))
+            text, reasoning = _text_and_reasoning(msg, think, choice.get("finish_reason"))
+            return Reply(text, choice.get("finish_reason"), openai_calls(msg.get("tool_calls")), reasoning)
         msg = got["message"]
-        return Reply(strip_think(msg.get("content") or ""), got.get("done_reason"),
-                     openai_calls(msg.get("tool_calls")))
+        text, reasoning = _text_and_reasoning(msg, think, got.get("done_reason"))
+        return Reply(text, got.get("done_reason"), openai_calls(msg.get("tool_calls")), reasoning)
+
+
+_OPEN, _CLOSE = "<think>", "</think>"
+
+
+def _text_and_reasoning(msg: dict, think: str | None, finish: str | None) -> tuple[str, str]:
+    """A whole answer's (text, reasoning). Asked to think, the reasoning is the
+    field the server put it in, else what its content holds before `</think>`
+    (`InlineThought`'s case: the template opened the block, so only its close is
+    in the content); with no close, all of it where the cap cut the thinking,
+    none of it otherwise (the model did not think)."""
+    content = msg.get("content") or ""
+    said = msg.get("reasoning_content") or msg.get("reasoning") or msg.get("thinking")
+    if think is None or think == "off" or said:
+        return strip_think(content), (str(said) if said and think is not None else "")
+    if _CLOSE in content:
+        head, tail = content.split(_CLOSE, 1)
+        return strip_think(tail), head.replace(_OPEN, "", 1).strip()
+    if finish == "length":
+        return "", content.replace(_OPEN, "", 1).strip()
+    return strip_think(content), ""
+
+
+class InlineThought:
+    """A thinking stream whose server left the reasoning in the content. Qwen's
+    template opens `<think>` in the prompt itself, so the content is the
+    reasoning, `</think>`, then the answer. LocalAI v4.11.0 takes it apart only
+    where the model's file does not disable reasoning (pkg/reasoning
+    `ExtractReasoningWithConfig`), and `louise-chat`'s files do, so the request
+    can turn it on; or where the engine's own parser does (its ChatDeltas, as
+    `reasoning`). This splits it where neither did: `feed` gives `Thought`s up
+    to `</think>`, holding back what may be the start of the tag, then text.
+    A server that sends the reasoning apart (a `Thought` came first) passes
+    through untouched. With no `</think>` by the end, the content was the
+    answer (the model did not think) and `flush` gives all of it again as text,
+    shown twice rather than lost; where the cap cut it, it stays the thought."""
+
+    def __init__(self) -> None:
+        self.apart = False        # the server sends the reasoning in its own field
+        self.begun = False        # the content's lead read: an opening tag dropped
+        self.closed = False
+        self.answered = False     # the answer's first characters given (after the close)
+        self.held = ""
+        self.said = ""            # the reasoning given so far, from the content
+
+    def feed(self, text: str) -> list:
+        if self.closed and not self.answered:
+            text = text.lstrip()                            # the blank line after `</think>`
+            self.answered = bool(text)
+        if self.apart or self.closed:
+            return [text] if text else []
+        self.held += text
+        if not self.begun:
+            lead = self.held.lstrip()
+            if len(lead) < len(_OPEN) and _OPEN.startswith(lead):
+                return []                                   # maybe the opening tag, not whole yet
+            self.begun = True
+            if lead.startswith(_OPEN):
+                self.held = lead[len(_OPEN):]
+        if _CLOSE in self.held:
+            head, tail = self.held.split(_CLOSE, 1)
+            self.closed, self.held = True, ""
+            self.said += head
+            tail = tail.lstrip()
+            self.answered = bool(tail)
+            return ([Thought(head)] if head else []) + ([tail] if tail else [])
+        keep = next((n for n in range(len(_CLOSE) - 1, 0, -1) if self.held.endswith(_CLOSE[:n])), 0)
+        give, self.held = self.held[:len(self.held) - keep], self.held[len(self.held) - keep:]
+        self.said += give
+        return [Thought(give)] if give else []
+
+    def flush(self, finish: str | None) -> list:
+        if self.apart or self.closed:
+            return []
+        rest, self.held = self.held, ""
+        if finish == "length":
+            return [Thought(rest)] if rest else []
+        whole = (self.said + rest).strip()
+        return [whole] if whole else []
 
 @dataclass(frozen=True)
 class ToolCall:
@@ -463,18 +578,48 @@ def tool_message(call: ToolCall, content: str) -> dict:
 
 def chat_stream(messages: list[dict], temperature: float | None = 0.3,
                 max_tokens: int | None = None, num_ctx: int = 16384, *,
-                level: Level = Level.CHAT, sampling: dict | None = None, fields: dict | None = None):
+                level: Level = Level.CHAT, sampling: dict | None = None, fields: dict | None = None,
+                think: str | None = None):
     """Yield content deltas; RETURN a `StreamEnd` saying how the answer
     ended (`end = yield from chat_stream(...)`): a caller that shows the
     answer can tell a whole one from one the endpoint capped, failed or
     closed early. The claim and the gate are held for the whole stream:
     the model is working until the last token. `fields` as `chat_reply`'s;
-    a request that declared tools also gets `ToolDeltas`, as they come."""
+    a request that declared tools also gets `ToolDeltas`, as they come, and
+    one that asked the model to think (`think`, as `_request`'s) its
+    reasoning as `Thought`s, taken out of the content where the server left
+    it there (`InlineThought`)."""
+    inner = _stream(messages, temperature, max_tokens, num_ctx, level=level, sampling=sampling,
+                    fields=fields, think=think)
+    if think is None or think == "off":
+        return (yield from inner)
+    split = InlineThought()
+    try:
+        while True:
+            try:
+                got = next(inner)
+            except StopIteration as s:
+                yield from split.flush(s.value.finish_reason if s.value else None)
+                return s.value
+            if isinstance(got, Thought):
+                split.apart = split.apart or not split.said
+                yield got
+            elif isinstance(got, str):
+                yield from split.feed(got)
+            else:
+                yield got
+    finally:
+        inner.close()                         # a reader that stops early releases the claim now
+
+
+def _stream(messages: list[dict], temperature: float | None, max_tokens: int | None, num_ctx: int, *,
+            level: Level, sampling: dict | None, fields: dict | None, think: str | None):
+    """`chat_stream`'s protocol: the server's deltas as they come."""
     t_call = time.monotonic()
     warm(level)
     t_warm = time.monotonic()
     url, body = _request(messages, stream=True, temperature=temperature,
-                         max_tokens=max_tokens, num_ctx=num_ctx, sampling=sampling)
+                         max_tokens=max_tokens, num_ctx=num_ctx, sampling=sampling, think=think)
     body.update(fields or {})
     finish: str | None = None
     said: dict = {}
@@ -543,6 +688,9 @@ def chat_stream(messages: list[dict], temperature: float | None = 0.3,
                             return StreamEnd(finish, False, piece.error, times())
                         if piece.finish_reason:
                             finish = piece.finish_reason
+                        if piece.reasoning and think is not None:
+                            clock.setdefault("first", time.monotonic())
+                            yield Thought(piece.reasoning)
                         if piece.text:
                             clock.setdefault("first", time.monotonic())
                             yield piece.text
