@@ -21,6 +21,9 @@ makes the engine page its own overflow instead:
 - between two graphs, at most once a second, host pieces move back to the
   card when it has room, at the same addresses, and SYCL graphs are made
   again;
+- the virtual memory pool grows the same way and moves back with the
+  rest, so a prompt's temporaries committed while the card was full do
+  not stay on the host;
 - the processes on a card read and take its free memory one at a time
   (flock on a file in /dev/shm).
 Off by default.
@@ -32,16 +35,16 @@ The inner patch applies with patch -p1 after 0040.
 
 Assisted-by: Claude Code
 ---
- .../patches/0041-sycl-host-overflow.patch     | 1212 +++++++++++++++++
- 1 file changed, 1212 insertions(+)
+ .../patches/0041-sycl-host-overflow.patch     | 1380 +++++++++++++++++
+ 1 file changed, 1380 insertions(+)
  create mode 100644 backend/cpp/llama-cpp/patches/0041-sycl-host-overflow.patch
 
 diff --git a/backend/cpp/llama-cpp/patches/0041-sycl-host-overflow.patch b/backend/cpp/llama-cpp/patches/0041-sycl-host-overflow.patch
 new file mode 100644
-index 0000000..448d139
+index 0000000..e897616
 --- /dev/null
 +++ b/backend/cpp/llama-cpp/patches/0041-sycl-host-overflow.patch
-@@ -0,0 +1,1212 @@
+@@ -0,0 +1,1380 @@
 +ggml-sycl: a buffer's overflow goes in host memory, and back to the card when it has room
 +
 +With paging on, a buffer the card cannot hold is allocated all the same,
@@ -97,9 +100,23 @@ index 0000000..448d139
 +(ggml_sycl_dev_usable, factored out of ggml_sycl_free_mem_enough with
 +the same arithmetic).
 +
++The pool. The virtual memory pool (on by default) grows by committing
++physical memory whenever a graph needs more, and never gives it back.
++Asked of a full card, that is the same eviction. Under
++GGML_SYCL_HOST_OVERFLOW each growth is overflowing memory at the pool's
++end, in the pool's own range. It is on the card as far as the card has
++room and on the host after that, and it moves back between graphs like
++any other buffer, before the weights; the pool is not in use then. A
++growth whose card lock cannot be had within its wait goes on the host
++rather than failing the graph. The pool grows in the middle of a graph,
++perhaps while the device's queue records a SYCL graph, so the overflow's
++own fills and copies go on an in-order queue of their own and are waited
++for there.
++
 +Assumes one thread sends a device's graphs at a time, as llama-server
-+does. Not covered: memory the pool or the driver allocates during a
-+compute beyond the margin, and other programs on the card.
++does. Not covered: memory the driver allocates during a compute beyond
++the margin, a pool that is not the virtual memory pool
++(GGML_SYCL_ENABLE_VMM=0), and other programs on the card.
 +
 +The standards it stands on: SYCL's virtual memory extension and SYCL
 +2020's backend interoperability; Level Zero's reserved virtual memory,
@@ -115,7 +132,7 @@ index 0000000..448d139
 +The inner patch applies with patch -p1 after 0040.
 +---
 +diff --git a/docs/backend/SYCL.md b/docs/backend/SYCL.md
-+index 44e0d701..f0ee1906 100644
++index 44e0d701..aee0ba74 100644
 +--- a/docs/backend/SYCL.md
 ++++ b/docs/backend/SYCL.md
 +@@ -843,6 +843,9 @@ User can use the device management in [docs/multi-gpu.md](https://github.com/ggm
@@ -123,7 +140,7 @@ index 0000000..448d139
 + | GGML_SYCL_USM_SYSTEM | 0 (default) or 1 | Enable experimental support for [USM system allocations](https://github.khronos.org/SYCL_Reference/iface/usm_basic_concept.html#system-allocations) for large GPU buffers. This requires enough host memory for model weights and caches, an Intel Xe2+ GPU such as BMG or newer and supported on Linux only, with CONFIG_DRM_XE_GPUSVM enabled. |
 + | GGML_SYCL_BMG_VRAM_CHECK | 1 (default) or 0 | Workaround for BMG (Arc B-series) GPUs, where the Level Zero driver accepts device allocations beyond VRAM and moves the overflow to system RAM, which can exhaust host memory when a model does not fit (e.g. `-ngl 999`, see https://github.com/intel/compute-runtime/issues/1047). When enabled, a model or split buffer that does not fit in the device's free memory is refused and the model load fails with an error. Set to 0 to disable. |
 ++| GGML_SYCL_HOST_OVERFLOW | 0 (default) or 1 | With 1, a buffer is allocated in pieces behind a reserved virtual range: on the device as far as its free memory goes, less a margin, and in host physical memory after that (SYCL's virtual memory, with Level Zero's `ZE_PHYSICAL_MEM_FLAG_ALLOCATE_ON_HOST` for the host's part, which SYCL does not offer). The device then never has to evict another process's memory to make room. Between two graphs, at most once a second, host pieces move back to the device when it has room; their addresses do not change. Needs virtual memory and a Level Zero driver of API 1.11 or later. The host part stops at the host's floor (`GGML_SYCL_HOST_FLOOR_FILE`). |
-++| GGML_SYCL_HOST_OVERFLOW_MARGIN_MB | 1024 (default) | With `GGML_SYCL_HOST_OVERFLOW`, the device memory left free for what a computing process allocates on its own (its pool, the driver's). |
+++| GGML_SYCL_HOST_OVERFLOW_MARGIN_MB | 1024 (default) | With `GGML_SYCL_HOST_OVERFLOW`, the device memory left free for what a computing process allocates on its own (the driver's, and the pool's where it is not the virtual memory pool: `GGML_SYCL_ENABLE_VMM=0`). The virtual memory pool grows as a buffer is allocated, on the device as far as its room goes and on the host after that, and goes back with the rest. |
 ++| GGML_SYCL_HOST_OVERFLOW_LOCK | a path, or empty | With `GGML_SYCL_HOST_OVERFLOW`, the file whose lock (flock) makes reading the device's free memory and taking it one step for every process on the device. By default, one per device in /dev/shm, named by its UUID. Empty: no lock. |
 + 
 + 1. <a id="sycl-graph-footnote"></a>SYCL Graph support (`GGML_SYCL_ENABLE_GRAPH=1`) is limited to single-GPU workloads and may also depend on the model architecture and kernels in use.
@@ -258,7 +275,7 @@ index 0000000..448d139
 +     uint64_t uid             = 0;
 +     int64_t  last_used_time  = 0;
 +diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-+index 324635bf..aa499743 100644
++index 324635bf..27cb576d 100644
 +--- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 ++++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
 +@@ -49,6 +49,18 @@
@@ -324,7 +341,7 @@ index 0000000..448d139
 +         if (g_ggml_sycl_park_refuse > 0) {
 +             GGML_LOG_WARN("  GGML_SYCL_PARK_REFUSE: %d - the next unparks are REFUSED, for a test\n",
 +                           g_ggml_sycl_park_refuse.load());
-+@@ -807,39 +835,253 @@ inline void free_aligned_mem_host(void * memblock) {
++@@ -807,40 +835,279 @@ inline void free_aligned_mem_host(void * memblock) {
 + #endif
 + }
 + 
@@ -518,6 +535,20 @@ index 0000000..448d139
 ++    sycl::context            ctx;
 ++    ze_physical_mem_handle_t handle = nullptr;
 ++};
+++
+++// The overflow's own copies - a new card piece written once, a piece moved back - go on an in-order queue of their own,
+++// one per device, under g_ggml_sycl_overflow_mutex: the pool grows in the middle of a graph, perhaps while the
+++// device's queue records a SYCL graph, which must not take them in. Each copy is waited for before the memory is
+++// handed out or used. Made once and never destroyed, as the runtime may be gone when static objects are.
+++static sycl::queue * g_ggml_sycl_overflow_queues[GGML_SYCL_MAX_DEVICES] = {};
+++
+++static sycl::queue & ggml_sycl_overflow_queue(int device, const sycl::context & ctx, const sycl::device & dev) {
+++    if (g_ggml_sycl_overflow_queues[device] == nullptr) {
+++        g_ggml_sycl_overflow_queues[device] =
+++            new sycl::queue(ctx, dev, sycl::property_list{ sycl::property::queue::in_order{} });
+++    }
+++    return *g_ggml_sycl_overflow_queues[device];
+++}
 ++#endif // defined(GGML_SYCL_HOST_OVERFLOW_SUPPORTED)
 ++
 + struct ggml_sycl_parkable_mem {
@@ -551,6 +582,9 @@ index 0000000..448d139
 ++    size_t        granularity = 0;
 ++    bool          overflow    = false; // what the card has no room for goes on the host
 ++    bool          weights     = false; // weights: its host pieces go back to the card after the other buffers'
+++    bool          owns_range  = true;  // false: a part of a range reserved by another (the pool's), not freed here
+++    // the card's lock not had: on the host rather than refused (the pool grows in the middle of a graph)
+++    bool          host_if_unlocked = false;
 ++    std::vector<mapping> mappings;     // empty: nothing is committed
 + 
 +     void *   host      = nullptr; // the contents while parked
@@ -559,12 +593,21 @@ index 0000000..448d139
 + 
 +-    ggml_sycl_parkable_mem(queue_ptr qptr, int device, size_t bytes) : ctx(qptr->get_context()), dev(qptr->get_device()) {
 +-        const size_t granularity = ggml_sycl_info().devices[device].vmm_granularity;
-++    ggml_sycl_parkable_mem(queue_ptr qptr, int device, size_t bytes, bool overflow = false, bool weights = false) :
-++        ctx(qptr->get_context()), dev(qptr->get_device()), q(qptr), device(device), overflow(overflow), weights(weights) {
+++    // at: where in a range reserved by the caller the memory goes (0: a range of its own is reserved)
+++    ggml_sycl_parkable_mem(queue_ptr qptr, int device, size_t bytes, bool overflow = false, bool weights = false,
+++                           uintptr_t at = 0) :
+++        ctx(qptr->get_context()),
+++        dev(qptr->get_device()),
+++        q(qptr),
+++        device(device),
+++        overflow(overflow),
+++        weights(weights),
+++        owns_range(at == 0) {
 ++        granularity = ggml_sycl_info().devices[device].vmm_granularity;
 +         GGML_ASSERT(granularity > 0 && PIECE % granularity == 0);
 +         size = GGML_PAD(std::max(bytes, (size_t) 1), granularity);
-+         addr = sycl::ext::oneapi::experimental::reserve_virtual_mem(size, ctx);
++-        addr = sycl::ext::oneapi::experimental::reserve_virtual_mem(size, ctx);
+++        addr = at != 0 ? at : sycl::ext::oneapi::experimental::reserve_virtual_mem(size, ctx);
 ++#if defined(GGML_SYCL_HOST_OVERFLOW_SUPPORTED)
 ++        if (overflow) {
 ++            std::lock_guard<std::mutex> lock(g_ggml_sycl_overflow_mutex);
@@ -575,6 +618,7 @@ index 0000000..448d139
 + 
 +     ~ggml_sycl_parkable_mem() {
 +         release();
++-        if (addr != 0) {
 ++#if defined(GGML_SYCL_HOST_OVERFLOW_SUPPORTED)
 ++        if (overflow) {
 ++            std::lock_guard<std::mutex> lock(g_ggml_sycl_overflow_mutex);
@@ -582,10 +626,11 @@ index 0000000..448d139
 ++            mems.erase(std::remove(mems.begin(), mems.end(), this), mems.end());
 ++        }
 ++#endif
-+         if (addr != 0) {
+++        if (addr != 0 && owns_range) {
 +             SYCL_CHECK(CHECK_TRY_ERROR(sycl::ext::oneapi::experimental::free_virtual_mem(addr, size, ctx)));
 +         }
-+@@ -853,50 +1095,323 @@ struct ggml_sycl_parkable_mem {
++         if (host != nullptr) {
++@@ -853,50 +1120,330 @@ struct ggml_sycl_parkable_mem {
 + 
 +     bool committed() const { return !mappings.empty(); }
 + 
@@ -613,6 +658,12 @@ index 0000000..448d139
 ++        if (overflow) {
 ++            std::lock_guard<std::mutex> lock(g_ggml_sycl_overflow_mutex);
 ++            ggml_sycl_overflow_flock    card(device, dev);
+++            if (!card.held && host_if_unlocked) {
+++                // the room cannot be read safely: the host, which takes nothing of the card, until the move back
+++                GGML_LOG_WARN("%s: SYCL%d: the card's memory lock was not had, %zu MiB go on the host\n", __func__,
+++                              device, size >> 20);
+++                return commit_locked(ggml_sycl_overflow_layout(size, 0, granularity, PIECE));
+++            }
 ++            if (!card.held) {
 ++                // "no_room_on_device: " heads the reason: the load's caller answers it as a refusal of the moment
 ++                GGML_LOG_ERROR("%s: SYCL%d: no_room_on_device: the card's memory lock was not had, %zu MiB not committed\n",
@@ -665,7 +716,7 @@ index 0000000..448d139
 ++            phys.emplace(dev, ctx, m.size);
 ++            scratch = ex::reserve_virtual_mem(m.size, ctx);
 ++            tmp     = phys->map(scratch, m.size, ex::address_access_mode::read_write);
-++            q->memcpy(tmp, m.ptr, m.size).wait_and_throw();
+++            ggml_sycl_overflow_queue(device, ctx, dev).memcpy(tmp, m.ptr, m.size).wait_and_throw();
 ++            ex::unmap(tmp, m.size, ctx);
 ++            tmp = nullptr;
 ++            ex::free_virtual_mem(scratch, m.size, ctx);
@@ -677,12 +728,15 @@ index 0000000..448d139
 ++            try {
 ++                if (tmp != nullptr) {
 ++                    ex::unmap(tmp, m.size, ctx);
-++                }
++                 }
++-                sycl::ext::oneapi::experimental::physical_mem phys(dev, ctx, n);
++-                void * ptr = phys.map(addr + off, n, sycl::ext::oneapi::experimental::address_access_mode::read_write);
++-                mappings.push_back({ std::move(phys), ptr });
 ++                if (scratch != 0) {
 ++                    ex::free_virtual_mem(scratch, m.size, ctx);
 ++                }
 ++            } catch (const sycl::exception &) {
-++            }
++             }
 ++            return false;
 ++        }
 ++
@@ -799,23 +853,21 @@ index 0000000..448d139
 ++                    }
 ++                    g_ggml_sycl_overflow_host_bytes[device] += m.size;
 ++                    host_room -= m.size;
-+                 }
-+-                sycl::ext::oneapi::experimental::physical_mem phys(dev, ctx, n);
-+-                void * ptr = phys.map(addr + off, n, sycl::ext::oneapi::experimental::address_access_mode::read_write);
-+-                mappings.push_back({ std::move(phys), ptr });
+++                }
 ++#endif
 ++                mappings.push_back(std::move(m));
-+             }
+++            }
 ++#if defined(GGML_SYCL_HOST_OVERFLOW_SUPPORTED)
 ++            if (overflow) {
 ++                // the card's pieces written once, under the lock: the card counts them as used before another process
 ++                // on it reads its free memory
+++                sycl::queue & copies = ggml_sycl_overflow_queue(device, ctx, dev);
 ++                for (const auto & m : mappings) {
 ++                    if (!m.on_host()) {
-++                        q->memset(m.ptr, 0, m.size);
+++                        copies.memset(m.ptr, 0, m.size);
 ++                    }
 ++                }
-++                q->wait_and_throw();
+++                copies.wait_and_throw();
 ++            }
 ++#endif
 +         } catch (const sycl::exception & e) {
@@ -935,7 +987,7 @@ index 0000000..448d139
 + #endif // defined(GGML_SYCL_SUPPORT_VMM)
 + 
 + // sycl buffer
-+@@ -1649,16 +2164,21 @@ ggml_backend_sycl_buffer_type_alloc_buffer(ggml_backend_buffer_type_t buft,
++@@ -1649,16 +2196,21 @@ ggml_backend_sycl_buffer_type_alloc_buffer(ggml_backend_buffer_type_t buft,
 +     bool use_usm_system = check_usm_system(buft_ctx->device, aligned_size);
 + 
 + #if defined(GGML_SYCL_SUPPORT_VMM)
@@ -962,7 +1014,7 @@ index 0000000..448d139
 +             } catch (const sycl::exception & e) {
 +                 GGML_LOG_ERROR("%s: can't reserve %zu Bytes of virtual memory: %s\n", __func__, size, e.what());
 +                 return nullptr;
-+@@ -1668,11 +2188,20 @@ ggml_backend_sycl_buffer_type_alloc_buffer(ggml_backend_buffer_type_t buft,
++@@ -1668,11 +2220,20 @@ ggml_backend_sycl_buffer_type_alloc_buffer(ggml_backend_buffer_type_t buft,
 +                 return nullptr;
 +             }
 +             ggml_sycl_memtrace_add(GGML_SYCL_MEM_BUFFER, (void *) mem->addr, mem->size);
@@ -985,7 +1037,126 @@ index 0000000..448d139
 +         }
 +     }
 + #endif
-+@@ -7838,6 +8367,9 @@ static ggml_status ggml_backend_sycl_graph_compute(ggml_backend_t backend, ggml_
++@@ -2508,6 +3069,7 @@ struct ggml_sycl_pool_vmm : public ggml_sycl_pool {
++     int           device;
++     sycl::context ctx;
++     sycl::device  dev;
+++    queue_ptr     qptr;
++ 
++     uintptr_t pool_addr = 0;
++     size_t    pool_used = 0;
++@@ -2521,14 +3083,24 @@ struct ggml_sycl_pool_vmm : public ggml_sycl_pool {
++     };
++     std::vector<mapping> mappings;
++ 
+++    // with GGML_SYCL_HOST_OVERFLOW the pool grows as a buffer is allocated (host-overflow.hpp): each growth a part of
+++    // the pool's range on the card as far as its room goes and on the host after that, back on the card when it has
+++    // room (ggml_sycl_overflow_settle, between two graphs, when the pool is not in use). It never asks the card for
+++    // memory it does not have: the driver would make room by evicting another process's
+++    bool                                                 overflow = false;
+++    std::vector<std::unique_ptr<ggml_sycl_parkable_mem>> overflow_mems;
+++
++     explicit ggml_sycl_pool_vmm(queue_ptr qptr_, int device_) :
++         device(device_),
++         ctx(qptr_->get_context()),
++         dev(qptr_->get_device()),
+++        qptr(qptr_),
++         granularity(ggml_sycl_info().devices[device_].vmm_granularity) {
+++        overflow = ggml_sycl_host_overflow_on(device_, *qptr_);
++     }
++ 
++     ~ggml_sycl_pool_vmm() {
+++        overflow_mems.clear(); // unmapped before the range goes
++         if (pool_addr == 0) {
++             return;
++         }
++@@ -2563,6 +3135,66 @@ struct ggml_sycl_pool_vmm : public ggml_sycl_pool {
++                 ggml_sycl_memtrace_report("before pool_vmm commit");
++             }
++ 
+++            if (overflow) {
+++                grow_with_overflow(reserve_size);
+++            } else {
+++                grow(reserve_size);
+++            }
+++        }
+++
+++        GGML_ASSERT(pool_addr != 0);
+++
+++        void * ptr = reinterpret_cast<void *>(pool_addr + pool_used);
+++        *actual_size = size;
+++        pool_used += size;
+++
+++#ifdef DEBUG_SYCL_MALLOC
+++        GGML_LOG_INFO("sycl pool[%d]: allocated %llu bytes at %p\n", device, (unsigned long long) size, ptr);
+++#endif
+++
+++        return ptr;
+++    }
+++
+++    // the pool's growth by reserve_size at its end, under the overflow: refused as the device's own refusal is
+++    void grow_with_overflow(size_t reserve_size) {
+++        if (pool_size > 0 && g_ggml_sycl_pool_refuse > 0 && g_ggml_sycl_pool_refuse.fetch_sub(1) > 0) {
+++            GGML_LOG_ERROR("%s: the device refused %zu MiB for the pool (%zu MiB committed): GGML_SYCL_POOL_REFUSE, "
+++                           "refused for the test\n",
+++                           __func__, reserve_size / (1024 * 1024), pool_size / (1024 * 1024));
+++            throw ggml_sycl_out_of_device_memory{ "the SYCL pool could not commit device memory" };
+++        }
+++        if (pool_addr == 0) {
+++            SYCL_CHECK(CHECK_TRY_ERROR(
+++                pool_addr = sycl::ext::oneapi::experimental::reserve_virtual_mem(SYCL_POOL_VMM_MAX_SIZE, ctx)));
+++        }
+++        auto mem = std::make_unique<ggml_sycl_parkable_mem>(qptr, device, reserve_size, true, false,
+++                                                            pool_addr + pool_size);
+++        mem->host_if_unlocked = true;
+++        const ggml_backend_park_status status = mem->commit();
+++        if (status == GGML_BACKEND_PARK_NO_MEMORY) {
+++            // the host past its floor as well: this graph fails, and a later one may ask again
+++            GGML_LOG_ERROR("%s: no room for %zu MiB of the pool on the card or the host (%zu MiB committed)\n",
+++                           __func__, reserve_size / (1024 * 1024), pool_size / (1024 * 1024));
+++            throw ggml_sycl_out_of_device_memory{ "the SYCL pool could not commit memory" };
+++        }
+++        if (status != GGML_BACKEND_PARK_OK) {
+++            // the device failed: it leaves as every other exception of the device leaves this backend
+++            throw sycl::exception(sycl::make_error_code(sycl::errc::runtime),
+++                                  "the device FAILED committing memory for the SYCL pool");
+++        }
+++        if (const size_t on_host = mem->host_bytes()) {
+++            GGML_LOG_INFO("%s: SYCL%d: the pool grows by %.2f MiB: %.2f MiB on the card, %.2f MiB on the host\n",
+++                          __func__, device, reserve_size / 1024.0 / 1024.0, (reserve_size - on_host) / 1024.0 / 1024.0,
+++                          on_host / 1024.0 / 1024.0);
+++        }
+++        ggml_sycl_memtrace_add(GGML_SYCL_MEM_POOL_VMM, (void *) mem->addr, reserve_size);
+++        overflow_mems.push_back(std::move(mem));
+++        pool_size += reserve_size;
+++    }
+++
+++    // the pool's growth by reserve_size at its end, device memory as the device gives it
+++    void grow(size_t reserve_size) {
+++        {
++             // allocate more physical memory
++             std::optional<sycl::ext::oneapi::experimental::physical_mem> phys;
++             try {
++@@ -2621,18 +3253,6 @@ struct ggml_sycl_pool_vmm : public ggml_sycl_pool {
++                           (unsigned long long) (reserve_size/1024/1024));
++ #endif
++         }
++-
++-        GGML_ASSERT(pool_addr != 0);
++-
++-        void * ptr = reinterpret_cast<void *>(pool_addr + pool_used);
++-        *actual_size = size;
++-        pool_used += size;
++-
++-#ifdef DEBUG_SYCL_MALLOC
++-        GGML_LOG_INFO("sycl pool[%d]: allocated %llu bytes at %p\n", device, (unsigned long long) size, ptr);
++-#endif
++-
++-        return ptr;
++     }
++ 
++     void free(void * ptr, size_t size) override {
++@@ -7838,6 +8458,9 @@ static ggml_status ggml_backend_sycl_graph_compute(ggml_backend_t backend, ggml_
 +     // ggml_backend_sycl_graph_compute_impl()
 +     ggml_sycl_set_main_device(sycl_ctx->device);
 + 
@@ -995,7 +1166,7 @@ index 0000000..448d139
 + #ifdef GGML_SYCL_GRAPH
 +     bool              use_sycl_graph = false;
 +     ggml_sycl_graph * graph          = nullptr;
-+@@ -7853,6 +8385,15 @@ static ggml_status ggml_backend_sycl_graph_compute(ggml_backend_t backend, ggml_
++@@ -7853,6 +8476,15 @@ static ggml_status ggml_backend_sycl_graph_compute(ggml_backend_t backend, ggml_
 +         } else {
 +             graph = sycl_ctx->sycl_graph(ggml_sycl_graph_get_key(cgraph));
 + 

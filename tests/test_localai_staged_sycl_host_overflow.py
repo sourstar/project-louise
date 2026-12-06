@@ -6,8 +6,10 @@ Held here: the outer patch is a mail under LocalAI's policy carrying the inner o
 memory behind the same reserved range, bounded by the host's floor; SYCL's own calls wherever SYCL has them, Level Zero
 in one class with physical_mem's interface for the host's memory, which SYCL lacks; the move back runs before a graph is sent,
 once a second at most, every queue waited for, a failed swap putting the host piece back, the graphs made again; the
-processes on a card take its memory under one flock, waited for with a bound; it is off unset; the usable reading is
-the paging guard's, moved, not changed; the candidate series is 54b5ded537bc's plus this; the README row and the note."""
+processes on a card take its memory under one flock, waited for with a bound; the virtual memory pool grows under the
+overflow and moves back with the rest, its fills and copies on a queue of the overflow's own (München's first card pass:
+prompt speed stayed low after the move with the pool outside it); it is off unset; the usable reading is the paging
+guard's, moved, not changed; the candidate series is 54b5ded537bc's plus this; the README row and the note."""
 import re
 from pathlib import Path
 
@@ -115,7 +117,8 @@ def test_the_move_back_runs_before_a_graph_once_a_second_with_every_queue_waited
 def test_a_piece_moves_through_a_scratch_range_and_a_failed_swap_puts_the_host_piece_back():
     start = CPP.index("bool move_to_device(mapping & m) {")
     move = CPP[start:CPP.index("  private:", start)]
-    assert move.index("q->memcpy(tmp, m.ptr, m.size).wait_and_throw();") < move.index("ex::unmap(m.ptr, m.size, ctx);")
+    copy = "ggml_sycl_overflow_queue(device, ctx, dev).memcpy(tmp, m.ptr, m.size).wait_and_throw();"
+    assert move.index(copy) < move.index("ex::unmap(m.ptr, m.size, ctx);")
     assert "m.host->map(addr + m.off, m.size, ex::address_access_mode::read_write);" in move
     assert "the buffer has a hole" in move
     # the host piece goes only once the card's is in its place
@@ -144,7 +147,38 @@ def test_the_processes_on_a_card_take_its_memory_one_at_a_time_with_a_bound():
     assert "static constexpr int WAIT_MS = 10000;" in CPP
     assert '"/dev/shm/ggml-sycl-overflow-"' in HPP
     # the card's new pieces written once under the lock, so that the next process reads them as used
-    assert "q->memset(m.ptr, 0, m.size);" in CPP
+    assert "sycl::queue & copies = ggml_sycl_overflow_queue(device, ctx, dev);" in CPP
+    assert "copies.memset(m.ptr, 0, m.size);" in CPP and "copies.wait_and_throw();" in CPP
+
+
+def test_the_pool_grows_under_the_overflow_and_moves_back_with_the_rest():
+    # each growth is overflowing memory in the pool's own range, at its end: not a range of its own, not freed by it
+    assert "overflow = ggml_sycl_host_overflow_on(device_, *qptr_);" in CPP
+    assert re.search(r"if \(overflow\) \{\s+grow_with_overflow\(reserve_size\);\s+\} else \{\s+grow\(reserve_size\);", CPP)
+    assert re.search(r"std::make_unique<ggml_sycl_parkable_mem>\(qptr, device, reserve_size, true, false,\s+"
+                     r"pool_addr \+ pool_size\)", CPP)
+    assert "owns_range(at == 0)" in CPP and "if (addr != 0 && owns_range) {" in CPP
+    assert "addr = at != 0 ? at : sycl::ext::oneapi::experimental::reserve_virtual_mem(size, ctx);" in CPP
+    # unmapped before the pool's range is freed
+    assert "overflow_mems.clear(); // unmapped before the range goes" in CPP
+    # a growth mid-graph without the card's lock goes on the host; a buffer's commit without it is refused as before
+    commit = CPP[CPP.index("if (!card.held && host_if_unlocked) {"):]
+    assert re.search(r"host_if_unlocked\s+= true;", CPP)
+    assert commit.index("return commit_locked(") < commit.index("if (!card.held) {") < commit.index("no_room_on_device")
+    assert "return commit_locked(ggml_sycl_overflow_layout(size, 0, granularity, PIECE));" in commit
+    # the pool's refusal for the test and the growth's report
+    grow = CPP[CPP.index("void grow_with_overflow(size_t reserve_size) {"):]
+    assert "g_ggml_sycl_pool_refuse.fetch_sub(1) > 0" in grow
+    assert "the pool grows by %.2f MiB: %.2f MiB on the card, %.2f MiB on the host" in grow
+    assert "throw ggml_sycl_out_of_device_memory{" in grow
+
+
+def test_the_overflow_s_copies_go_on_a_queue_of_its_own_outside_a_graph_recording():
+    assert "new sycl::queue(ctx, dev, sycl::property_list{ sycl::property::queue::in_order{} });" in CPP
+    assert "static sycl::queue & ggml_sycl_overflow_queue(int device, const sycl::context & ctx, const sycl::device & dev) {" in CPP
+    assert "q->memset(m.ptr" not in CPP and "q->memcpy(tmp, m.ptr" not in CPP
+    doc = ADDED["docs/backend/SYCL.md"]
+    assert "The virtual memory pool grows as a buffer is allocated" in " ".join(doc.split())
 
 
 def test_the_usable_reading_is_the_paging_guard_s_moved_not_changed():
@@ -177,7 +211,8 @@ def test_the_readme_row_says_it(said):
 
 @pytest.mark.parametrize("said", [
     "The engine's part: A that keeps paging (staged 0054", "GGML_SYCL_HOST_OVERFLOW_MARGIN_MB",
-    "a command list collects the memory behind each address", "nothing of it ran",
+    "a command list collects the memory behind each address", "All 7 pass, no GT reset",
+    "**pp stayed slow: 9.6 t/s (7.7 before).**", "the pool was outside the overflow", "`GGML_SYCL_ENABLE_VMM=0`",
 ])
 def test_the_note_says_it(said):
     assert said in NOTE, said

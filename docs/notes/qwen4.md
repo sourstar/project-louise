@@ -825,19 +825,40 @@ and work on the improvement of the paging to allow A keeping the paging".
   - **Two processes, one card.** Reading the card's free memory and taking it is one step for all of them: an flock
     per card in `/dev/shm`, waited for 10 s at most, then a refusal of the moment. New card pieces are written once
     under it, so the card counts them before the next process reads.
-  - **Not covered.** The pool's or the driver's own growth during a compute beyond the margin, and other programs
-    on the card. It assumes one thread sends a device's graphs, as llama-server does.
-  - **Checked here.** The rules' test, 31 cases. It builds with Level Zero 1.27's headers and without Level Zero. No
-    card or Level Zero runtime here, so nothing of it ran.
-  - **On the card, in order:**
-    1. the startup line says it is on;
-    2. with the margin at 31000 MiB, a small model wholly in host memory gives the same text and embeddings, and at
-       what speed;
-    3. the 35B loaded beside a busy model: no reset, and the log's card/host split;
-    4. the other model unloaded: "back on the card from the host", the speed back, the same text;
-    5. graphs on across a move;
-    6. a park and unpark;
-    7. two processes loading at once.
+  - **The pool (the second cut).** The virtual memory pool, on by default, grows by committing card memory whenever
+    a graph needs more, and never gives it back. Asked of a full card, that is the driver's eviction again. Each
+    growth is now overflowing memory at the pool's end, in the pool's own range: on the card as far as its room goes,
+    on the host after that, and back with the rest between graphs, before the weights (the pool is not in use then).
+    A growth whose card lock is not had within its wait goes on the host rather than failing the graph. The pool
+    grows in the middle of a graph, perhaps while the device's queue records a SYCL graph, so the overflow's fills
+    and copies go on an in-order queue of its own.
+  - **Not covered.** The driver's own growth during a compute beyond the margin, a pool that is not the virtual
+    memory pool (`GGML_SYCL_ENABLE_VMM=0`), and other programs on the card. It assumes one thread sends a device's
+    graphs, as llama-server does.
+  - **Checked here.** The rules' test, 31 cases. It builds with Level Zero 1.27's headers and without Level Zero.
+  - **On the card: the first cut (`b5b219f2`, package `80dde8370bd9`, not installed; München, 2026-12-06). All 7
+    pass, no GT reset, no new timeout in dmesg.** Raw llama-server and llama-bench in containers sharing `/dev/shm`,
+    floor 8 GiB; files in `/root/measure/engine-0054/card/`.
+    1. On: "GGML_SYCL_HOST_OVERFLOW: 1 (margin 1024 MiB)". bge-m3's embeddings are the same bytes on and off.
+    2. a. WEAK: at margin 31000 bge-m3 still fit the card (1,350 MiB usable), so its all-host path did not run.
+       b. Qwen4 at margin 31000: 1,350 MiB on the card, the rest on the host, the same text; 4.49 tg / 10.2 pp t/s
+       (11.05 / 64.6 all on the card, low, not investigated).
+    3. The 35B's twin loaded beside the busy resident, with no load wait (0053 off): its first buffer "1578.00 MiB
+       on the card, 432.00 MiB on the host", the rest on the host. The twin ran at 4.61 t/s; the resident's request
+       finished, then ran at 117.48 t/s.
+    4. The resident unloaded: "11526.00 MiB back on the card from the host, 15 pieces in 959.0 ms"; tg 4.61 → 119.41,
+       the same text. **pp stayed slow: 9.6 t/s (7.7 before).** The cause, read from the code and not yet measured:
+       the pool was outside the overflow. Its growths during the first prompts were committed while the card was full
+       and stayed where the driver put them. The second cut puts it under the overflow (above).
+    5. Graphs made again after the move: same topology, the same text.
+    6. Park and unpark, and `GGML_SYCL_PARK_REFUSE=1`: the same bytes; the refused piece came back at the next
+       settle.
+    7. Two 35Bs loading at once on an empty card: one 456 MiB on the card and the rest on the host, the other all on
+       the card; the same text.
+    - Sysman's free memory already excludes what other processes hold.
+  - **Next on the card (the second cut):** check 4 again with `GGML_SYCL_MEMTRACE=1`, pp after the move ("the pool
+    grows by … on the host"); 2a at margin 65536, for an all-host bge-m3; 2b, Qwen4 with `GGML_SYCL_HOST_OVERFLOW`
+    0 and 1 at the same flags; 3, 5, 6 and 7 again briefly, since the pool and the copies' queue changed.
 
 **Our fixes since Qwen4 against upstream** (checked 2026-12-05 against master `7f6ead10`, our base `8e23278c` of
 2026-11-27, and the open PRs). Upstream's SYCL backend has five commits since our base, none in these areas.
