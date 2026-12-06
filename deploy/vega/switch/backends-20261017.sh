@@ -45,7 +45,7 @@ done
 # the calibration gate on the new runs (RULE 1: no re-embedding). Until it
 # passes the worker DEFERS these collections' writes (run_check.check_write)
 # and gates the run itself at its next embed_allowed; this does it now.
-for c in normattiva pubmed; do
-  docker exec ix-louise-rag-worker-1 python -m app.louise hold embedder check $c
+for m in vega-dar-legal-it vega-medcpt-article-ov; do   # ONCE PER EMBEDDER, never per collection
+  docker exec ix-louise-rag-worker-1 python -m app.louise hold embedder check "$m"
 done
 # undo: for f in *.yaml.bak-20261017-backends; do cp -p "$f" "${f%.bak-20261017-backends}"; done; reload; shutdown

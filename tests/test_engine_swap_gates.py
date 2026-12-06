@@ -1,6 +1,7 @@
 """The gates of an engine swap are derived from the collections' TOMLs, never a fixed list
 (deploy/engine-swap/gates.py; architecture, 2026-11-29, after the swap to 2730aa92d06d left five
-Nemotron collections ungated on the new run)."""
+Nemotron collections ungated on the new run), and there is ONE gate per embedder, never one per
+collection (operator, 2026-12-05/06)."""
 import importlib.util
 from pathlib import Path
 
@@ -42,18 +43,24 @@ def node(tmp_path):
     return tmp_path, cfg, before, after
 
 
-def test_every_collection_whose_model_moved_is_gated_and_no_other(node):
+def test_each_embedder_whose_run_moved_is_gated_once_never_per_collection(node):
+    """The gate is per embedder (operator, 2026-12-05/06): two collections on vega-nemotron give ONE gate."""
     _, cfg, before, after = node
-    got = set(gates.gate_list(cfg, gates.read_runs(before), gates.read_runs(after)))
-    assert got == {("wikidata", "doc", "vega-nemotron"), ("wikidata", "query", "vega-nemotron"),
-                   ("Normattiva", "doc", "vega-nemotron"), ("Normattiva", "query", "vega-nemotron"),
-                   ("pubmed", "query", "vega-medcpt-query")}
+    got = gates.gate_list(cfg, gates.read_runs(before), gates.read_runs(after))
+    assert got == ["vega-medcpt-query", "vega-nemotron"]
+    assert len(got) == len(set(got))
+
+
+def test_list_prints_one_embedder_per_line(node, capsys):
+    _, cfg, before, after = node
+    assert gates.main(["list", "--config", str(cfg), "--before", str(before), "--after", str(after)]) == 0
+    assert capsys.readouterr().out.split() == ["vega-medcpt-query", "vega-nemotron"]
 
 
 def test_a_backup_file_or_a_collection_without_an_encoder_is_never_gated(node):
     _, cfg, before, after = node
-    names = {n for n, _, _ in gates.gate_list(cfg, gates.read_runs(before), gates.read_runs(after))}
-    assert "Normattiva-DAR" not in names and "NoEncoder" not in names
+    got = gates.gate_list(cfg, gates.read_runs(before), gates.read_runs(after))
+    assert "vega-dar" not in got and None not in got
 
 
 def test_a_collection_without_a_statement_for_its_new_run_fails_the_pass(node, tmp_path):
