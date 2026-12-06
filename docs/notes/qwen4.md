@@ -671,12 +671,21 @@ memcpy nodes.
   - bge-m3's park cycle on this engine (München, vega-bge-m3.yaml as is): 8 texts byte-identical before the park
     and after the unpark (577 MiB of weights; parked in 298 ms, back in 377 ms). The same with
     `GGML_SYCL_ENABLE_GRAPH=1`, but that run proves no graph replay: 8 texts of 8 lengths are 8 shapes, so the
-    warmup never completes, and LocalAI's log shows no SYCL graph line. The replay after an unpark is asked of the
-    candidate's llama-server directly: one text 4 times, `/park`, `/unpark`, the same text 4 times, with `-v`.
+    warmup never completes, and LocalAI's log shows no SYCL graph line, nor ggml-sycl's init list.
+  - **Graph replay after an unpark: clean.** The run (München, card7) used the candidate's own llama-server, bge-m3
+    FP16 with `--context-on-demand`, `GGML_SYCL_ENABLE_GRAPH=1`, `GGML_SYCL_PARKABLE=1` and `-v`. It embedded one
+    text 4 times, then `/park` (211 ms) and `/unpark` (404 ms), then the same text 4 times.
+    - All 8 vectors are byte-identical (sha256 `a746c8b1…`).
+    - The log shows "enabling SYCL graphs" and a finalize (827 nodes), then replays.
+    - After the unpark the context is made again (context on demand). A fresh finalize follows, with the same
+      topology and the moved weights in it.
   - At LocalAI's new 32 GiB limit the 35B's park is still refused: 24,064 MiB available − 20,583 to park = 3,481,
     under the 12,288 floor.
-  - **Graphs on the 35B** (the operator's "A"): the same tokens and perplexity as without graphs. `GGML_SYCL_ENABLE_GRAPH=1`
-    goes into its model YAML with the swap to this engine, once bge-m3's cycle is clean. The live engine lacks 0052.
+  - **Graphs on the 35B** (the operator's "A"): clean. They give the same tokens and perplexity as without graphs,
+    and a park under graphs replays the same bytes. `"GGML_SYCL_ENABLE_GRAPH": "1"` goes into
+    `louise-chat-qwen3.6-35b-a3b.yaml`'s `env` in the same change as the swap to this engine. The file names the
+    backend `vega-louise-llama-cpp`, not an engine, so the line would reach the live engine too, which lacks
+    0049 and 0052 and whose graphs were never card-checked.
   - Parking: München's test YAML had the three park lines but not context on demand, so the 412 was the expected
     refusal. The re-run adds `fit: off`, `context_on_demand` and `context_canary: true`.
 - **For the card,** on `54b5ded537bc`. Outside a recording the engine runs as `01650f1089cd` (the same memcpy), so
