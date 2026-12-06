@@ -734,6 +734,17 @@ engine is still `ab5574`, and the 35B's YAML has no graph line.
   - the hung job's section of the devcoredump;
   - whether the kernel log shows the timeout outside test windows;
   - the VRAM at the twin's load.
+- **Confirmed** (München, 05:26Z and the journal):
+  - **The trigger is the busy resident.** With it idle, the same twin load passes on live `ab5574`: VRAM full at
+    32,187 MiB, ~14.9 GB paged to GTT, no reset.
+  - **The stuck job** is the driver's own copy on `bcs1` (the migrate queue), "no process", never started.
+  - **No version change:** kernel 6.18.52 since 10-07, GuC 70.72.1 at every boot (the driver asks for 70.49.4).
+  - **Live operation has hit it** (kernel copy job timed out): 09-20, 10-09, 11-30 at a deploy swap, 11-30 at a
+    35B load, and 12-04 at a worker restart while other models worked.
+  - **Room:** the resident 35B at its new 131,072 context takes 24,093 of 32,656 MiB, so most loads beside it page.
+  - **The fault:** when VRAM is overcommitted, the driver evicts another process's buffers. If that process is
+    computing, the eviction never starts and the GT resets: every model on the card loses the device. Paging
+    relies on that eviction.
 - **The swap waits until this is fixed** ("fix it after" is never an option). It is a known defect that loses the
   device for every model on the card, live today, and it is the next work.
 
