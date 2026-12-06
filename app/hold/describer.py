@@ -39,10 +39,12 @@ generative answer; it does not (Tensor, 2026-11-29).
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import io
 import json
 import os
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -64,6 +66,9 @@ FRESH_LOADS = 3
 #: how long one reading may take: a 35B model on a large figure, bounded
 #: (CLAUDE.md: a pipeline thread never waits without a bound)
 CALL_TIMEOUT_S = 600.0
+#: how often a streamed reading asks whether a question came (R1); the claim
+#: it reads is memoised for GATE_POLL_S (0.1 s) in app/rage/dispatch.py
+CANCEL_POLL_S = 0.1
 
 
 class DescribeError(Exception):
@@ -74,6 +79,14 @@ class DescribeError(Exception):
 class ConfigMoved(DescribeError):
     """The describer's model file is not the one the gate passed, before or
     after a batch: the batch is not written and DEFERS (option B)."""
+
+
+class ReadCancelled(Exception):
+    """A person's question took the card while a figure was being read (the
+    read stage's R1, docs/notes/step-read-stage.md §1): the answer's stream
+    was closed, nothing of it is written, and the figure is read again later
+    (a reading is idempotent: greedy, the same carry key). Not a deferral and
+    never an error."""
 
 
 class GateFailed(Exception):
@@ -208,6 +221,9 @@ class Describer:
     #: the cold load's hook, `model_load.ensure_loaded`'s signature; with a
     #: `post` injected and none given, a test's endpoint with no runner to ask
     ensure: Callable[..., Any] | None = None
+    #: the streamed call, `(url, body, timeout) -> context manager of a
+    #: response` (`read_stream`); injected in tests, the process's client otherwise
+    stream: Callable[..., Any] | None = None
 
     def warm(self, post: Callable[..., Any]) -> None:
         """The describer loaded through Louise's room before its request
@@ -245,6 +261,142 @@ class Describer:
             raise DescribeError(f"the describer answered HTTP {r.status_code}: {r.text[:200]}")
         return reading_of(r.json())
 
+    def read_stream(self, prepared: Prepared, cancelled: Callable[[], bool], *,
+                    poll_s: float = CANCEL_POLL_S) -> Reading:
+        """The same reading, STREAMED, so that it can be given up (the read
+        stage's R1): while it runs, `cancelled()` is asked every `poll_s`, and
+        where it says so the answer's stream is CLOSED — the model server sees
+        its client go and llama.cpp stops the slot — and `ReadCancelled` is
+        raised: nothing is written. Asked before the first token too, where
+        the image's prompt is processed and no chunk arrives to look between.
+
+        The text is the concatenation of the stream's `delta.content`, which
+        under greedy decoding is the non-streamed answer's: the read gate
+        reads in this mode and holds it to one non-streamed reading
+        (`read_gate`'s `stream` check, app/hold/read_run.py). A 503
+        `no_room_on_device` before the stream makes room once and asks once
+        more (`model_evict.ask_once_more`'s rule, streamed).
+
+        STANDARD, WRITTEN DOWN: OpenAI's chat-completions streaming, server-sent
+        events (`data: {chunk}` lines, `data: [DONE]` last), as LocalAI serves
+        it; the close is HTTP's own (the connection dropped)."""
+        post = self.post
+        if post is None:
+            from app import httpc
+            post = httpc.post
+        stream = self.stream or _httpx_stream
+        url = f"{self.server.rstrip('/')}/v1/chat/completions"
+        body = self.body(prepared) | {"stream": True}
+        try:
+            self.warm(post)
+        except Exception as e:                           # noqa: BLE001 — unreachable: a deferral
+            raise DescribeError(f"the describer could not be asked: {type(e).__name__}: {e}") from e
+        for attempt in (1, 2):
+            if cancelled():
+                raise ReadCancelled("a question came before the figure was sent")
+            try:
+                with stream(url, body, CALL_TIMEOUT_S) as r:
+                    if r.status_code != 200:
+                        r.read()
+                        if attempt == 1 and _room_made(self.server, self.model, r):
+                            continue
+                        raise DescribeError(f"the describer answered HTTP {r.status_code}: "
+                                            f"{r.text[:200]}")
+                    return _consume(r, cancelled, poll_s)
+            except (DescribeError, ReadCancelled):
+                raise
+            except Exception as e:                       # noqa: BLE001 — unreachable: a deferral
+                raise DescribeError(f"the describer could not be asked: {type(e).__name__}: {e}") from e
+        raise DescribeError("the describer was refused memory twice")   # pragma: no cover — the loop returns
+
+
+
+@contextlib.contextmanager
+def _httpx_stream(url: str, body: dict[str, Any], timeout: float):
+    """The process's client (app/httpc.py), streamed."""
+    from app import httpc
+    with httpc.client().stream("POST", url, json=body, timeout=timeout) as r:
+        yield r
+
+
+def _room_made(server: str, model: str, r: Any) -> bool:
+    """A 503 `no_room_on_device` answered by unloading the oldest idle model
+    (`model_evict.room_for_refused`, the question's models kept): True where
+    room was made and the figure may be sent once more."""
+    from app import httpc, model_evict
+    if httpc.no_room(r) is None:
+        return False
+    try:
+        return bool(model_evict.room_for_refused(server, model,
+                                                 protect=model_evict.question_models()).fits)
+    except Exception:                                    # noqa: BLE001 — no room: the refusal stands
+        return False
+
+
+def _consume(r: Any, cancelled: Callable[[], bool], poll_s: float) -> Reading:
+    """A streamed answer read to its end, or closed where `cancelled()` says
+    so (a watcher thread: a blocked read is woken only by the close)."""
+    done = threading.Event()
+    gave_up = threading.Event()
+
+    def watch() -> None:
+        while not done.wait(poll_s):
+            if cancelled():
+                gave_up.set()
+                try:
+                    r.close()
+                except Exception:                        # noqa: BLE001 — closed or not, the reader stops
+                    pass
+                return
+    watcher = threading.Thread(target=watch, name="read-cancel", daemon=True)
+    watcher.start()
+    text: list[str] = []
+    finish = None
+    refusal = ""
+    try:
+        for line in r.iter_lines():
+            if gave_up.is_set():
+                break
+            if not line or not line.startswith("data:"):
+                continue                                 # a comment, an event name, a blank
+            data = line[5:].strip()
+            if data == "[DONE]":
+                break
+            try:
+                obj = json.loads(data)
+            except ValueError:
+                continue
+            if not isinstance(obj, dict):
+                continue
+            if obj.get("error") is not None:
+                err = obj["error"]
+                raise DescribeError(f"the describer's stream ended in an error: "
+                                    f"{str(err.get('message') if isinstance(err, dict) else err)[:200]}")
+            choice = (obj.get("choices") or [{}])[0]
+            if not isinstance(choice, dict):
+                continue
+            delta = choice.get("delta") or {}
+            if isinstance(delta.get("content"), str):
+                text.append(delta["content"])
+            if isinstance(delta.get("refusal"), str):
+                refusal += delta["refusal"]
+            finish = choice.get("finish_reason") or finish
+    except DescribeError:
+        raise
+    except Exception as e:                               # noqa: BLE001 — closed under us, or cut off
+        if gave_up.is_set():
+            raise ReadCancelled("a question came while the figure was read: its stream was "
+                                "closed") from e
+        raise DescribeError(f"the describer's stream broke: {type(e).__name__}: {e}") from e
+    finally:
+        done.set()
+    if gave_up.is_set():
+        raise ReadCancelled("a question came while the figure was read: its stream was closed")
+    if finish is None:
+        raise DescribeError("the describer's stream ended before its last chunk (no finish_reason)")
+    return reading_of({"choices": [{"finish_reason": finish,
+                                    "message": {"content": "".join(text), "refusal": refusal or None}}]})
+
 
 # --------------------------------------------------------------------------
 # the read gate (03 §3.2 `read-gate`)
@@ -259,20 +411,27 @@ class GateVerdict:
     slots: int
     mismatches: list[dict[str, Any]] = field(default_factory=list)
     texts: dict[str, str] = field(default_factory=dict)   # figure sha256 → output sha256
+    #: the readings were STREAMED, as the read stage reads (`Describer.read_stream`),
+    #: and one unstreamed reading gave the same bytes
+    stream: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         return {"passed": self.passed, "readings": self.readings, "figures": self.figures,
-                "slots": self.slots, "mismatches": self.mismatches, "outputs": self.texts}
+                "slots": self.slots, "mismatches": self.mismatches, "outputs": self.texts,
+                "stream": self.stream}
 
 
 def read_gate(figures: Sequence[tuple[str, Prepared]], read: Callable[[Prepared], Reading],
               reload: Callable[[], None], *, slots: int = 1,
-              loads: int = FRESH_LOADS) -> GateVerdict:
+              loads: int = FRESH_LOADS,
+              unstreamed: Callable[[Prepared], Reading] | None = None) -> GateVerdict:
     """The read set's figures `(figure sha256, prepared)` read one at a time,
     again in reverse order, over `loads` fresh loads (`reload` before each),
     and then all at once over `slots` concurrent requests where the producer
     runs more than one. Every reading must equal the first reading of its
-    figure, byte for byte."""
+    figure, byte for byte. Where `read` streams (the read stage's mode),
+    `unstreamed` reads the first figure once more without a stream: its bytes
+    must be the streamed ones too, so the mode is part of what passed."""
     if not figures:
         raise ValueError("the read gate reads its set's figures; none were given")
     first: dict[str, str] = {}
@@ -298,8 +457,11 @@ def read_gate(figures: Sequence[tuple[str, Prepared]], read: Callable[[Prepared]
         with ThreadPoolExecutor(max_workers=slots) as pool:
             for (sha, _), r in zip(figures, pool.map(lambda fp: read(fp[1]), figures)):
                 note(sha, r, f"{slots} slots at once")
+    if unstreamed is not None:
+        sha, p = figures[0]
+        note(sha, unstreamed(p), "once unstreamed")
     return GateVerdict(passed=not mismatches, readings=count, figures=len(figures), slots=slots,
-                       mismatches=mismatches, texts=dict(first))
+                       mismatches=mismatches, texts=dict(first), stream=unstreamed is not None)
 
 
 # --------------------------------------------------------------------------

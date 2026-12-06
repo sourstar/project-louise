@@ -494,9 +494,8 @@ def _one_step(root: Path, a: str, decl, *, log) -> None:
     (d)): `woken.json` says so, `waiting`, until a read pass reads that
     snapshot whole (app/hold/read_run.py `progress`), then `done`. The read
     itself is NOT run inside this round: over a whole source it is days of a
-    shared card, and where and when it runs is a scheduling decision
-    (docs/notes/scheduling.md) — `louise hold collection read <name>` runs it
-    meanwhile, and the next round sees its progress."""
+    shared card, so it is the worker's READ STAGE (app/hold/read_stage.py, a
+    producer of the model pass), and the next round sees its progress."""
     from . import collection as col, read_run
     srcs = decl.sources.get(a) or {}
     if not srcs:
@@ -517,8 +516,8 @@ def _one_step(root: Path, a: str, decl, *, log) -> None:
                                 "by": {s: newest}, "period": None, "method": "read", "says": None,
                                 "last": _last_of(w)})
         return None
-    says = (f"woken by {s} {newest}: her read pass reads its added and changed figures and carries "
-            f"the rest — `louise hold collection read {a}`"
+    says = (f"woken by {s} {newest}: her read stage (the worker's) reads its added and changed "
+            f"figures and carries the rest"
             + (f"; the last pass: {read_run.ready_to_snapshot(root, a)[1]}" if p is not None else ""))
     if w is not None and w.get("sources") == wanted and w.get("state") == "waiting" and w.get("says") == says:
         return None

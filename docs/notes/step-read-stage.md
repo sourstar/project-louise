@@ -10,6 +10,52 @@ exists, the read runs by hand, for the 100-image test only: no cron and no
 supervised pass. NOTHING HERE IS BUILT until Architecture has reviewed it and
 the numbers exist.*
 
+## AS BUILT (2026-12-06; operator: "Implement The met described step sister")
+
+Built as §9's ONE MODEL PASS (`app/hold/model_pass.py`) with met-described's
+read as its first producer (`app/hold/read_stage.py`), wired in the worker
+(`_sync_model_pass`). Where the build differs from the design above:
+
+- **One pass thread** (`model-pass`) serves each resource in turn. There is
+  one card today. A second card is one thread per resource, the change being
+  where `Pass.run` starts.
+- **R1's question is the node's cross-process claim**
+  (`dispatch.interactive_active`, with its five-minute linger), not
+  `sched.reserve()`: questions run in the web process, which the worker's
+  scheduler cannot see. It is asked before a turn, between figures and every
+  0.1 s while a reading streams. A question closes the stream (llama.cpp stops
+  the slot); the figure is not marked and is read again after.
+- **The gate is measured STREAMED** (`read_gate` reads its 16 figures as the
+  stage does, plus one unstreamed reading held to the same bytes;
+  `gate_passed(..., stream=True)`). A gate recorded before this build does not
+  open the stage: `louise hold collection read met-described --gate` once.
+- **Run modes.** It reads in `running` and `acquire-only` (query mode's run
+  mode). It stands down when paused or seed-only, when the node profile holds
+  model work, or when her licence is not acknowledged.
+- **The mode rule compares weights files** (`parameters.model`) of the
+  describer and of each mode's chat model, as LocalAI serves them
+  (`/api/models/edit`). Model files are read as JSON, or as YAML for those two
+  keys only, so no YAML dependency is added. The standard alternative is
+  PyYAML, worth adopting if a model file ever uses YAML beyond those keys.
+- **Where the reason goes.** The stage writes `read-progress.json` `why`. The
+  completeness gate reads it, so the cascade keeper's `woken.json` says it.
+  The stage never writes `woken.json`.
+- **R2 as built.** Only figures her source does not hold yet go on the
+  waiting list (at most 5,000), each with its container's stamp. A deferral
+  skips nothing: the same figure is asked again after a backoff of 60 s,
+  doubling to 900 s. Past the bound, the oldest waiting figures are dropped
+  and counted, and the pass says it cannot be whole.
+- **Never whole while a figure is out.** No pass is whole while a figure is in
+  flight, prepared ahead or given back, since it may yet defer.
+- **One reader at a time.** The hand command and the stage share a flock on
+  `state/read.lock`.
+- **R6 ON THE NODE TODAY.** query mode's chat model is Qwen4, and the
+  describer has the 3.6-35B's weights. So the stage idles, saying "the
+  describer … is not the chat model of any mode", until a mode's chat model
+  shares the describer's weights.
+- **OWED.** §7's numbers (the 100-image test) and the scheduling-log AFTER
+  row. The stage reads nothing until the streamed gate passes on the node.
+
 ## 0. What it is, in one paragraph
 
 One stage per step-sister held here, the READER. It reads her source's
