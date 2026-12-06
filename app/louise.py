@@ -7713,13 +7713,14 @@ def _embedders_of(name: str, codex) -> dict[str, str]:
     from app import embeddings
     try:
         recipe = _recipe_for(codex, name)
-    except Exception:       # noqa: BLE001 — no file, no encoder: on no embedder
-        return {}
-    out = {"document": recipe.model} if recipe.model else {}
-    if codex.space.query.encoder is not None:
-        q = embeddings._side(recipe, True).model
-        if q:
-            out["query"] = q
+        doc = getattr(recipe, "model", None)
+        out = {"document": doc} if doc else {}
+        if codex.space.query.encoder is not None:
+            q = getattr(embeddings._side(recipe, True), "model", None)
+            if q:
+                out["query"] = q
+    except Exception:       # noqa: BLE001 — no file, no encoder named: on no embedder,
+        return {}           # and the collection is checked alone (its refusal says why)
     return out
 
 
