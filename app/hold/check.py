@@ -581,7 +581,11 @@ def check_chunks(ctx: Ctx) -> Outcome:
 
 def check_license(ctx: Ctx) -> Outcome:
     """"the terms member `LICENSE-TERMS` hashes to the Codex's
-    `license.terms_sha256` (09 §9.13); absent for a green collection\"."""
+    `license.terms_sha256` (09 §9.13); absent for a green collection\".
+    A step-sister's two texts are each checked against their own pin
+    (`_check_step_license`)."""
+    if getattr(ctx.codex.license, "terms", None):
+        return _check_step_license(ctx)
     want = getattr(ctx.codex.license, "terms_sha256", None)
     p = ctx.shard_tree / "LICENSE-TERMS"
     if not want:
@@ -612,6 +616,31 @@ def check_license(ctx: Ctx) -> Outcome:
                            f"and never converted — a CRLF checkout would "
                            f"silently invalidate every recorded ack")
     return Outcome("license", PASS, {}, why="the terms are the Codex's")
+
+
+def _check_step_license(ctx: Ctx) -> Outcome:
+    """A step-sister's terms (09 §9.13, amended 2026-12-06): `LICENSE-TERMS`
+    (her source's) and `LICENSE-TERMS-OWN` (her own, ODbL 1.0), each present
+    exactly where her `license.terms` pins it and hashing to that pin. Her
+    `terms_sha256`, the hash over both pins, is the Codex's own validation."""
+    from . import shard as shard_mod
+    bad: list[str] = []
+    for path, want in shard_mod.terms_members(ctx.codex):
+        p = ctx.shard_tree / path
+        if not want:
+            if p.is_file():
+                bad.append(f"{path} is carried and her license.terms pins none")
+            continue
+        if not p.is_file():
+            bad.append(f"her license.terms pins {path} at {want[:23]}… and the SHARD carries none")
+            continue
+        got = "sha256:" + hashlib.sha256(p.read_bytes()).hexdigest()
+        if got != want:
+            bad.append(f"{path} hashes to {got[:23]}… and her license.terms pins {want[:23]}…")
+    if bad:
+        return Outcome("license", FAIL, {"members": bad},
+                       why="; ".join(bad) + ". Terms are byte-exact and never converted")
+    return Outcome("license", PASS, {}, why="both terms texts are the Codex's")
 
 
 def check_signature(ctx: Ctx) -> Outcome:

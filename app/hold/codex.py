@@ -663,8 +663,10 @@ class Validation:
 class License:
     cls: str                 # "green" | "yellow" | "red"; `class` in the file
     terms_sha256: str | None = None
-    #: a step-sister's two terms texts, `[{of: "source"|"method", sha256}]`
-    #: (09 §9.3, amended 2026-11-29, "Option A"); ABSENT on every other Codex
+    #: a step-sister's two terms texts, `[{of: "source"|"own", sha256}]`
+    #: (09 §9.3, amended 2026-11-29, "Option A", and 2026-12-06: her own is
+    #: ODbL 1.0, docs/notes/step-sister-authors-amendment.md §6); ABSENT on
+    #: every other Codex
     terms: tuple | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -1816,17 +1818,20 @@ def _validate_space(codex: Codex) -> None:
         raise CodexError("space.calibration.quorum: 0 < min_pass <= n")
 
 
-def combined_terms_sha256(source, method) -> str | None:
+def combined_terms_sha256(source, own) -> str | None:
     """ONE acknowledgement over a step-sister's TWO terms texts (operator,
     2026-11-29, "Option A"; 09 §9.3, §9.13): `H` over the canonical JSON
     (§9.1) of the Codex's `license.terms` list,
-    `[{"of": "source", "sha256": …}, {"of": "method", "sha256": …}]`, each
-    sha256 `sha256:<hex>` or null where that text's class is green. Defined
+    `[{"of": "source", "sha256": …}, {"of": "own", "sha256": …}]`, each
+    sha256 `sha256:<hex>` or null where that text's class is green. Her OWN
+    text is the licence she is published under, ODbL 1.0 (operator,
+    2026-12-06; it replaced her method's weights' terms when the method left
+    her Codex, docs/notes/step-sister-authors-amendment.md §6). Defined
     with any mix of nulls; None only where both are null (no ack is owed).
     The Codex's `license.terms_sha256`, the ack record and `state_for` keep
     their one-hash shape, and every ack already written keeps its bytes."""
     terms = []
-    for of, d in (("source", source), ("method", method)):
+    for of, d in (("source", source), ("own", own)):
         if d is None:
             terms.append({"of": of, "sha256": None})
             continue
@@ -1841,14 +1846,14 @@ def combined_terms_sha256(source, method) -> str | None:
 
 def _validate_step_terms(lic: License) -> None:
     """A step-sister's `license.terms` (09 §9.3, "Option A"): her source's
-    terms, then her method's, each `sha256:<hex>` or null, and
-    `terms_sha256` the hash over that list (`combined_terms_sha256` above, the one
-    resolution), null only where both are."""
+    terms, then her own, each `sha256:<hex>` or null, and `terms_sha256` the
+    hash over that list (`combined_terms_sha256` above, the one resolution),
+    null only where both are."""
     t = lic.terms
     if not isinstance(t, tuple) or [x.get("of") if isinstance(x, dict) else None for x in t] != [
-            "source", "method"]:
+            "source", "own"]:
         raise CodexError("a step-sister's license.terms is [{of: \"source\", sha256}, "
-                         "{of: \"method\", sha256}], in that order (09 §9.3)")
+                         "{of: \"own\", sha256}], in that order (09 §9.3)")
     for x in t:
         if set(x) != {"of", "sha256"} or not (x["sha256"] is None or _DIGEST_RE.match(str(x["sha256"]))):
             raise CodexError(f"license.terms entry {x!r}: {{of, sha256}}, sha256:<64 hex> or null")

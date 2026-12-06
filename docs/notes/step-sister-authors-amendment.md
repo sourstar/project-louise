@@ -1,4 +1,4 @@
-# The step-sister, tied to her embedder only — DECIDED 2026-12-06 (her licence's text open)
+# The step-sister, tied to her embedder only — DECIDED 2026-12-06
 
 *The operator, 2026-12-06, verbatim:*
 - *"This kind of step sister is only tied to the model that embeds the
@@ -17,9 +17,8 @@
 This note amends [derived-reading-amendment.md](derived-reading-amendment.md)
 (02 §2.7, 09 §9.3 version 13, 09 §9.5, 09 §9.13, 03, 05) and
 [step-read-stage.md](step-read-stage.md). The operator answered on
-2026-12-06 (§6), and the build follows §8. Only her licence's text is
-still open: the operator chose what it must do, and the standard that does
-it is theirs to pick. München holds steps 3–6 of R6 (no forget, no
+2026-12-06 (§6), and the build follows §8. Her licence is the ODbL 1.0
+(the operator, the same day, §6). München holds steps 3–6 of R6 (no forget, no
 `image_to_text` change, no create) until the build is deployed.
 
 ## 0. What changes, in one table
@@ -32,7 +31,7 @@ it is theirs to pick. München holds steps 3–6 of R6 (no forget, no
 | the gate | the READ gate (the describer's bytes over 16 figures, three loads) plus the EMBEDDER's gate | the embedder's gate alone, as for any collection (invariant 12) |
 | the floor for a model | none beyond the read gate | the platform's admitted describers, measured by the embeddings of their descriptions of 10 sampled figures against corrected references (§4) |
 | search | her source's space, one list, one hit per source record (05 §5.1, §5.6) | unchanged (the operator's "A") |
-| licence | the stricter of the source's and the method's weights', both terms texts in the SHARD | one that makes a commercial user publish their corrections (§6; the text open) |
+| licence | the stricter of the source's and the method's weights', both terms texts in the SHARD | the stricter of the source's and her own, the ODbL 1.0 (yellow); both texts in the SHARD, one ack over both (§6) |
 
 ## 1. 09 §9.3 — the Codex, version 13 redefined in place
 
@@ -175,12 +174,22 @@ The list is checked at two points:
   to publish the corrections making them available for the community. I
   want to cover the case of a company using a step-sister for instance to
   train a model, benefitting from the material without sharing back the
-  corrections they found". Which text does it is the operator's choice. The
-  recommendation is ODbL 1.0: its §4.6 makes anyone who publicly uses a
-  derivative database, or a work produced from one (a model offered as a
-  service), offer "a file containing all of the alterations". It does not
-  reach a model used only inside a company; no standard licence does. Two
-  things hold whatever the text:
+  corrections they found". Then the text, verbatim: "ODbL 1.0 the seeding
+  of a corrected part is the easiest way to comply, in any case some peer
+  will integrate the published fixes anyway". Its §4.6 makes anyone who
+  publicly uses a derivative database, or a work produced from one (a
+  model offered as a service), offer "a file containing all of the
+  alterations"; seeding the corrected part complies. It does not reach a
+  model used only inside a company; no standard licence does. BUILT
+  2026-12-06: the text byte-exact as its publisher serves it
+  (`app/plugins/step/TERMS.txt`, `sha256:607680718977f6f6…`), the member
+  `LICENSE-TERMS-OWN` beside her source's `LICENSE-TERMS`, her
+  `license.terms` entry `{of: "own"}` (it was `method` until the method
+  left her Codex), her class the stricter of her source's and yellow
+  (share-alike, as CC BY-SA) — so a step-sister of the Met, green, is
+  yellow, and holding her asks one acknowledgement, which covers every
+  step-sister of a green source (09 §9.13). Two things hold whatever the
+  text:
   - a describer is admitted only if its weights' licence puts no terms on
     its outputs, so that her descriptions can be licensed at all;
   - a person who describes is told the licence their text is published
@@ -219,8 +228,10 @@ The list is checked at two points:
    write the entry), and the check in `app/hold/check.py`.
 5. `app/ask/pictures.py` and the result shape: `described.by` per record,
    and the `made_by` filter.
-6. `app/licensing.py` and her terms file: her licence, once the operator
-   has chosen its text (§6).
+6. `app/licensing.py` and her terms file: her licence, the ODbL 1.0 (§6).
+   BUILT 2026-12-06: `shard.terms_members` is the one resolution create,
+   `ack`, `check`'s `license`, the snapshot's `files` and the fetch before
+   an acknowledgement read.
 7. A person's description: a command first (`louise hold step describe
    <step-sister> <source uid> --figure <sha256> --text-file F`), the
    Library's page after, in its own short design.

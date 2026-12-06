@@ -11,3 +11,4 @@ app/static/vendor/** -text
 *.png binary
 *.npy binary
 tools/lexicon/*.legalcode.txt -text
+app/plugins/step/TERMS.txt -text

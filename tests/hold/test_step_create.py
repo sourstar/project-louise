@@ -37,11 +37,13 @@ def test_her_codex_is_her_sources_space_and_validates_at_13():
     # two creators of one source stay apart by the nonce
     other = cx.from_dict(sc.codex_dict(src, "2026-11", nonce="1" * 32))
     assert other.collection_id != her.collection_id and other.space_id == her.space_id
-    # the stricter of the two classes; the source's terms carried, the method's none
+    # the stricter of her source's class and her own licence's (ODbL 1.0,
+    # yellow); the source's terms carried, and her own (operator, 2026-12-06)
+    from app.licensing import STEP_TERMS_CLASS, step_terms_sha256, stricter
     lic = her.license.to_dict()
-    assert lic["class"] == src.license.cls
+    assert lic["class"] == stricter(src.license.cls, STEP_TERMS_CLASS)
     assert lic["terms"] == [{"of": "source", "sha256": src.license.terms_sha256},
-                            {"of": "method", "sha256": None}]
+                            {"of": "own", "sha256": step_terms_sha256()}]
 
 
 def test_build_asks_no_describer(tmp_path, monkeypatch):

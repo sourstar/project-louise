@@ -20,6 +20,15 @@ measured (published figures disagree).
 
 ### 2026-12-06
 
+- **A STEP-SISTER IS PUBLISHED UNDER THE ODbL 1.0** (operator: "ODbL 1.0 the seeding of a corrected part is
+  the easiest way to comply, in any case some peer will integrate the published fixes anyway"). Her own
+  licence's text, byte-exact as opendatacommons.org serves it, is `app/plugins/step/TERMS.txt` and her SHARD's
+  `LICENSE-TERMS-OWN`, beside her source's `LICENSE-TERMS`; her class is the stricter of her source's and
+  yellow, so a step-sister of the Met is yellow and holding her asks one acknowledgement over both texts.
+  The two-text path of 11-29 had been specified and never wired: every gate read the one `LICENSE-TERMS`
+  against her one hash meant for two. Now `shard.terms_members` is the one resolution for create, `ack`,
+  `check`'s `license`, the snapshot's `files` and the fetch before an acknowledgement (09 §9.13 amended;
+  tests/hold/test_step_licence.py). [step-sister-authors-amendment.md](step-sister-authors-amendment.md) §6.
 - **A USER'S CHOSEN VOICE NOW READS TO OPEN WEBUI** (operator: "I want to use Philippe voice in openwebui").
   Open WebUI names no voice. Its key belongs to a user account, and `/v1/audio/speech` and the wait phrases read
   the account's chosen voice for an admin only, so a user's choice reached only the Ask page, which names it in

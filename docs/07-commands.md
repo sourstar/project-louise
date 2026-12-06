@@ -787,8 +787,10 @@ reader needs at the command line:
   every relation — a sister's or a corrective sister's from her sister, a
   daughter's from her mother — and the community entry follows `embedding`.
   The defect file is the `replaces.defect` object of 03 §3.6.
-- **`ack`.** Prints `LICENSE-TERMS` from the copy (04 §4.4; 09 §9.13)
-  and, on a terminal, waits for consent; `--yes` records without asking.
+- **`ack`.** Prints `LICENSE-TERMS` from the copy (04 §4.4; 09 §9.13),
+  and a step-sister's `LICENSE-TERMS-OWN` after it (her own licence, the
+  ODbL 1.0; each checked against its own pin, one acknowledgement over
+  both, *amended 2026-12-06*), and, on a terminal, waits for consent; `--yes` records without asking.
   The acknowledgement is written to the collection's state directory
   (§7.8). A yellow or red collection is not fetched, built, embedded,
   indexed, shared or searched until it exists: every such command exits
