@@ -158,7 +158,8 @@ def test_the_record_is_on_by_default_for_every_mixture_of_experts_model_and_says
     assert [f.name for f in moe] == ["louise-chat-nemotron-lightning-q4-dflash.yaml", "louise-chat-nemotron-lightning-q4-dspark.yaml",
                                      "louise-chat-nemotron-lightning-q4-mtp.yaml", "louise-chat-nemotron-lightning-q4.yaml",
                                      "louise-chat-qwen3.6-35b-a3b.yaml", "louise-chat-qwen4-35b-a3b-hc16.yaml",
-                                     "louise-chat-qwen4-35b-a3b-mtp.yaml", "louise-chat-qwen4-35b-a3b.yaml"], \
+                                     "louise-chat-qwen4-35b-a3b-mtp.yaml", "louise-chat-qwen4-35b-a3b.yaml",
+                                     "louise-describe-qwen4-35b-a3b.yaml"], \
         "a new MoE model: give it the line and add it here"
     for f in moe:
         text = f.read_text(encoding="utf-8")

@@ -20,6 +20,11 @@ measured (published figures disagree).
 
 ### 2026-12-06
 
+- **R6: THE DESCRIBER ON QWEN4** (the operator: "Option C"; docs/notes/step-read-stage.md, "R6 DECIDED"). Staged
+  `louise-describe-qwen4-35b-a3b` with Qwen4's projector pinned, so the read stage reads in query mode. Fixed first:
+  a step-sister's label came from a platform constant ("Qwen3.6-35B-A3B"), now from the weights file the describer
+  loads. OWED: the install, met-described re-created (her forget on the operator's yes with her size), the
+  streamed gate, §7's numbers.
 - **THE READ STAGE IS BUILT** (operator: "Implement The met described step sister";
   docs/notes/step-read-stage.md, AS BUILT). It is one model pass in the worker, met-described's read its
   first producer:

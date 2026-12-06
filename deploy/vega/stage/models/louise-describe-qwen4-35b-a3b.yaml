@@ -1,0 +1,70 @@
+# Qwen4-35B-A3B as the DESCRIBER (the operator, 2026-12-06: "Option C", R6 of docs/notes/step-read-stage.md): a
+# step-sister's method on Qwen4's own weights, so the read stage reads in query mode, whose chat model is
+# louise-chat-qwen4-35b-a3b. It loads THE SAME .gguf as that chat file (the mode rule compares `parameters.model`),
+# plus its vision tower: bartowski's mmproj-Qwen4-35B-A3B-f16.gguf (899 MB; Qwen4's tower is an unmodified Qwen3-VL ViT,
+# head dim 72, so 0040's MKL path takes its attention), both pinned to the Hub commit
+# 33a60f7aedffa60a622991c2356900ca24506920 by louise-describe-qwen4-35b-a3b.json.
+# The chat file's settings, line for line, but for: its name; 16,384 of context (a figure at max_side 1024 is at most
+# 1,024 image tokens, the prompt ~90, the answer at most 2,048); vision among its uses; its projector; and GREEDY
+# decoding with no penalty (temperature 0, top_k 1, presence 0), which every reading also sends with seed and
+# cache_prompt false. Its binding settings (derived-reading-amendment.md §9), checked at `create step`: `parallel:1`,
+# the prompt cache off (`cache_ram:0`), GGML_SYCL_ENABLE_DNN=0 (invariant 12). LOADS ONLY ON engine-qwen4
+# (790799dea196) OR LATER.
+# ONE LARGE CHAT MODEL ON THE CARD AT A TIME: `concurrency_groups`, as the chat file. Asking it unloads the chat
+# model and asking the chat model unloads it: the swap is step-read-stage.md §7's case (c), measured on the node.
+# THE EXPERTS' RECORD (LLAMA_MOE_RECORD_DIR, the 35B's env line): this file loads the model WHOLE on the
+# card, so there is no cache and the line is inert (tests/test_localai_staged_moe_record.py).
+{
+  "name": "louise-describe-qwen4-35b-a3b",
+  "concurrency_groups": [
+    "louise-large-chat"
+  ],
+  "backend": "vega-louise-llama-cpp",
+  "context_size": 16384,
+  "env": {
+    "GGML_SYCL_ENABLE_DNN": "0",
+    "GGML_SYCL_FA_ONEDNN": "0",
+    "LLAMA_MOE_RECORD_DIR": "/data/louise-cache/moe-record",
+    "NEO_CACHE_DIR": "/data/louise-cache/neo-cache"
+  },
+  "flash_attention": "on",
+  "draft_model": "",
+  "function": {
+    "automatic_tool_parsing_fallback": true,
+    "grammar": {
+      "disable": true
+    }
+  },
+  "gpu_layers": 999,
+  "known_usecases": [
+    "chat",
+    "vision"
+  ],
+  "mmap": true,
+  "mmproj": "llama-cpp/mmproj/qwen4-35b-a3b/mmproj-Qwen4-35B-A3B-f16.gguf",
+  "options": [
+    "use_jinja:true",
+    "parallel:1",
+    "cache_ram:0",
+    "ubatch:512"
+  ],
+  "parameters": {
+    "seed": 0,
+    "batch": 2048,
+    "temperature": 0,
+    "top_p": 1,
+    "top_k": 1,
+    "min_p": 0,
+    "presence_penalty": 0,
+    "repeat_penalty": 1,
+    "model": "llama-cpp/models/Qwen4-35B-A3B-GGUF/Qwen4-35B-A3B-Q4_K_M.gguf"
+  },
+  "reasoning_effort": "off",
+  "chat_template_kwargs": {
+    "enable_thinking": false
+  },
+  "template": {
+    "use_tokenizer_template": true
+  },
+  "threads": 6
+}

@@ -53,6 +53,34 @@ read as its first producer (`app/hold/read_stage.py`), wired in the worker
   describer has the 3.6-35B's weights. So the stage idles, saying "the
   describer … is not the chat model of any mode", until a mode's chat model
   shares the describer's weights.
+- **R6 DECIDED (the operator, 2026-12-06: "Option C").** The describer moves
+  to Qwen4's own weights: `louise-describe-qwen4-35b-a3b`
+  (deploy/vega/stage/models/), the chat file
+  `louise-chat-qwen4-35b-a3b` but for its name, 16,384 of context, vision
+  among its uses, greedy decoding with no penalty, and its projector,
+  bartowski's `mmproj-Qwen4-35B-A3B-f16.gguf` (899 MB, sha256
+  `96366d80…7bbad`, the chat file's Hub commit 33a60f7). Qwen4's vision tower is
+  an unmodified Qwen3-VL ViT (patch 0044's converter), head dim 72, so 0040's
+  MKL path runs its attention as it runs the 3.6's.
+  - **The mode rule passes in query mode**: both files load the same .gguf.
+    It passes for the chat file's MTP arm too (same .gguf), not for hc16 (its
+    own file).
+  - **Both are in `louise-large-chat`**: asking the describer unloads the chat
+    model and the reverse. That swap is §7's case (c), measured on the node.
+  - **A new step-sister.** Her method pins the describer's load, its model
+    file and its label, so every figure is read again under the new method.
+    Her label is the weights file the describer loads,
+    `Qwen4-35B-A3B-Q4_K_M`, read from the served model file at `create step`.
+    It was the constant "Qwen3.6-35B-A3B" in `describe/method.json`, which
+    would have titled a Qwen4 step-sister "described by Qwen3.6-35B-A3B": a
+    defect, fixed before her creation (app/hold/step_create.py `label_of`).
+  - **The 3.6 met-described** defers for ever once the describer changes (the
+    load in force is not her method's). RULE 1: re-created under the same
+    name, nothing official having been published from her; her forget needs
+    the operator's yes with her size.
+  - **Untested on the card**: whether Qwen4 reads figures well, and whether
+    its readings reproduce themselves. The streamed read gate answers the
+    second before any reading is written.
 - **OWED.** §7's numbers (the 100-image test) and the scheduling-log AFTER
   row. The stage reads nothing until the streamed gate passes on the node.
 

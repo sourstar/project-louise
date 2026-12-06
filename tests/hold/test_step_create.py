@@ -36,11 +36,12 @@ def test_her_codex_is_her_sources_space_and_validates_at_13():
     run = SimpleNamespace(weights="sha256:" + "4" * 64,
                           engine=json.loads(src.canonical())["space"]["encoder"]["engine"])
     settings = sc.defaults()
-    m = sc.method(run, config="sha256:" + "3" * 64, label=settings["label"], set_id=read_set.set_id(),
+    m = sc.method(run, config="sha256:" + "3" * 64, label="Qwen4-35B-A3B-Q4_K_M", set_id=read_set.set_id(),
                   precision=settings["precision"], settings=settings)
     assert "projector" not in m["model"] and m["decoding"]["temperature"] == 0
     assert m["prompt"]["sha256"] == hashlib.sha256(settings["prompt"].encode()).hexdigest()
-    her = cx.from_dict(sc.codex_dict(src, "2026-11", m, label=settings["label"], nonce="0" * 32))
+    her = cx.from_dict(sc.codex_dict(src, "2026-11", m, label="Qwen4-35B-A3B-Q4_K_M", nonce="0" * 32))
+    assert her.descriptive.title.endswith(" — described by Qwen4-35B-A3B-Q4_K_M")
     cx.validate(her)
     assert her.version == cx.STEP_VERSION and her.plugin == "step" and her.space_id == src.space_id
     assert her.step_of["collection_id"] == src.collection_id and her.step_of["snapshot"] == "2026-11"
@@ -124,3 +125,30 @@ def test_the_wake_goes_through_louise_s_room_and_a_deferred_load_is_said_never_s
     monkeypatch.setattr(model_load, "ensure_loaded", lambda *a, **k: asked.append("loaded"))
     sc.warm("http://m", "describer")
     assert asked[-1] == "loaded" and sent == ["http://m/v1/chat/completions"], "then the one-token request, as before"
+
+
+def test_her_label_is_the_weights_file_her_describer_loads_never_a_platform_constant():
+    """The operator's "Option C" (2026-12-06): a describer on Qwen4's weights.
+    The label came from describe/method.json, "Qwen3.6-35B-A3B" whatever model
+    read, so a Qwen4 step-sister would have said she was described by the 3.6."""
+    from app.hold import model_pass
+    assert "label" not in sc.defaults(), "no fixed label left to fall back on"
+    assert sc.label_of("llama-cpp/models/Qwen4-35B-A3B-GGUF/Qwen4-35B-A3B-Q4_K_M.gguf", "d") == "Qwen4-35B-A3B-Q4_K_M"
+    assert sc.label_of("Qwen3.6-35B-A3B-Q4_K_M.GGUF", "d") == "Qwen3.6-35B-A3B-Q4_K_M"
+    for nothing in (None, "", "dir/"):
+        with pytest.raises(CodexError, match="names no weights"):
+            sc.label_of(nothing, "louise-describe-x")
+    served = {"louise-describe-qwen4-35b-a3b": (
+        'name: louise-describe-qwen4-35b-a3b\nmmproj: p.gguf\nparameters:\n'
+        '  model: llama-cpp/models/Qwen4-35B-A3B-GGUF/Qwen4-35B-A3B-Q4_K_M.gguf\n  temperature: 0\n')}
+
+    def get(url, timeout=None, params=None):
+        name = url.rsplit("/", 1)[1]
+        return _R(200, {"config": served[name]}) if name in served else _R(404)
+    model_pass.forget_model_files()
+    try:
+        assert sc.describer_label("http://m", "louise-describe-qwen4-35b-a3b", get=get) == "Qwen4-35B-A3B-Q4_K_M"
+        with pytest.raises(CodexError, match="could not be read"):
+            sc.describer_label("http://m", "gone", get=get)
+    finally:
+        model_pass.forget_model_files()
