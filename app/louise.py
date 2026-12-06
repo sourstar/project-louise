@@ -6309,26 +6309,36 @@ def cmd_collection_ack(a) -> int:
               f"there is nothing to acknowledge (09 §9.13)")
         return 0
 
-    terms = a.root / name / "shard" / "LICENSE-TERMS"
-    if not terms.is_file():
-        raise CodexError(
-            f"{name}: the Codex pins terms {want[:23]}… and this copy has no "
-            f"shard/LICENSE-TERMS. It is one of the three members fetchable "
-            f"BEFORE an acknowledgement (04 §4.4), so a copy without it "
-            f"cannot be acknowledged — fetch it first")
-
+    # every terms text the Codex pins (`shard.terms_members`): one, or a
+    # step-sister's two — her source's and her own, ODbL 1.0 — under ONE
+    # acknowledgement whose hash is the Codex's `terms_sha256` (09 §9.13)
     import hashlib
-    got = "sha256:" + hashlib.sha256(terms.read_bytes()).hexdigest()
-    if got != want:
-        raise CodexError(
-            f"{name}: shard/LICENSE-TERMS hashes to {got[:23]}… and the Codex "
-            f"pins {want[:23]}…. Terms are byte-exact and never converted — a "
-            f"CRLF checkout silently invalidates every recorded ack (09 §9.13). "
-            f"Nothing is recorded")
+    texts: list[tuple[str, Path]] = []
+    for member, pin in shard_mod.terms_members(codex):
+        if not pin:
+            continue
+        terms = a.root / name / "shard" / member
+        if not terms.is_file():
+            raise CodexError(
+                f"{name}: the Codex pins terms {pin[:23]}… and this copy has no "
+                f"shard/{member}. It is one of the members fetchable BEFORE an "
+                f"acknowledgement (04 §4.4), so a copy without it cannot be "
+                f"acknowledged — fetch it first")
+        got = "sha256:" + hashlib.sha256(terms.read_bytes()).hexdigest()
+        if got != pin:
+            raise CodexError(
+                f"{name}: shard/{member} hashes to {got[:23]}… and the Codex "
+                f"pins {pin[:23]}…. Terms are byte-exact and never converted — a "
+                f"CRLF checkout silently invalidates every recorded ack (09 §9.13). "
+                f"Nothing is recorded")
+        texts.append((member, terms))
 
     if not a.yes:
-        print(terms.read_text(encoding="utf-8", errors="replace"))
-        print("-" * 72)
+        for member, terms in texts:
+            if len(texts) > 1:
+                print(f"== {member} " + "=" * max(0, 68 - len(member)))
+            print(terms.read_text(encoding="utf-8", errors="replace"))
+            print("-" * 72)
         reply = _ask(f"Acknowledge these terms for {name}? [y/N] ")
         if reply not in ("y", "yes"):
             print("not acknowledged; nothing was written", file=sys.stderr)

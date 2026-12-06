@@ -333,7 +333,8 @@ _CLASS_ORDER = ("green", "yellow", "red")
 
 def stricter(a: str, b: str) -> str:
     """The stricter of two licence classes (green < yellow < red): a
-    step-sister's class is the stricter of her source's and her model's."""
+    step-sister's class is the stricter of her source's class and her own
+    licence's (`STEP_TERMS_CLASS`)."""
     for c in (a, b):
         if c not in _CLASS_ORDER:
             raise ValueError(f"a licence class is one of {', '.join(_CLASS_ORDER)}, got {c!r}")
@@ -344,13 +345,34 @@ def stricter(a: str, b: str) -> str:
 #: VeGa wrapper's staged package carries codex.py and not this module)
 from .hold.codex import combined_terms_sha256  # noqa: E402
 
+#: A STEP-SISTER'S OWN LICENCE (operator, 2026-12-06: "ODbL 1.0 the seeding
+#: of a corrected part is the easiest way to comply, in any case some peer
+#: will integrate the published fixes anyway"): the Open Data Commons Open
+#: Database License 1.0, byte-exact as its publisher serves it
+#: (https://opendatacommons.org/licenses/odbl/odbl-10.txt). Its §4.6 makes
+#: anyone who publicly uses a database made from her, or a work produced
+#: from one, offer the alterations; its share-alike makes her YELLOW, as CC
+#: BY-SA makes Wikipedia (04 §4.4). docs/notes/step-sister-authors-amendment.md §6.
+STEP_TERMS = Path(__file__).resolve().parent / "plugins" / "step" / "TERMS.txt"
+STEP_TERMS_CLASS = "yellow"
 
-def combined_terms_of(source: Path | None, method: Path | None) -> str | None:
+
+def step_terms_sha256() -> str:
+    """`sha256:<hex>` of her own licence's text (`STEP_TERMS`), byte-exact.
+    Raises FileNotFoundError where the file is missing: no step-sister can
+    be made without the text she is published under."""
+    d = terms_sha256(STEP_TERMS)
+    if d is None:
+        raise FileNotFoundError(f"{STEP_TERMS}: a step-sister's own licence text is missing")
+    return f"sha256:{d}"
+
+
+def combined_terms_of(source: Path | None, own: Path | None) -> str | None:
     """`combined_terms_sha256` of the two terms texts on disk, byte-exact; a
     None path is a green text (null). Raises FileNotFoundError when a named
     text is missing: the ack is then owed and cannot be made."""
     digests = []
-    for p in (source, method):
+    for p in (source, own):
         if p is None:
             digests.append(None)
             continue

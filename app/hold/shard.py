@@ -117,6 +117,9 @@ def origin_member(slice_: str) -> str:
 
 
 TERMS_MEMBER = "terms"
+#: the members fetched before an acknowledgement: the terms, and a
+#: step-sister's own licence beside her source's (09 §9.13, amended 2026-12-06)
+TERMS_MEMBERS = (TERMS_MEMBER, "terms-own")
 VALIDATION_MEMBER = "validation"
 
 
@@ -215,32 +218,51 @@ def trusted_list_path(digest: str) -> str:
 
 CODEX_PATH = "codex.json"
 TERMS_PATH = "LICENSE-TERMS"
+#: a step-sister's own licence, ODbL 1.0, beside her source's terms in
+#: `LICENSE-TERMS` (09 §9.13, amended 2026-12-06; absent on every other
+#: collection)
+TERMS_OWN_PATH = "LICENSE-TERMS-OWN"
 VALIDATION_PATH = "validation.json"
+
+
+def terms_members(codex: Codex) -> tuple[tuple[str, str | None], ...]:
+    """THE terms members a Codex names, `(path, "sha256:<hex>" or None)` in
+    order (09 §9.13): `LICENSE-TERMS` pinned by `license.terms_sha256`; a
+    step-sister's two texts, `LICENSE-TERMS` (her source's) and
+    `LICENSE-TERMS-OWN` (her own, ODbL 1.0), each pinned by its entry of
+    `license.terms`, her `terms_sha256` being the hash over both. A None pin
+    is a green text: no member. Every reader of the terms members — create,
+    `ack`, `check`'s `license`, the snapshot's `files`, the fetch before an
+    acknowledgement — asks this, so a step-sister is never judged by one
+    hash meant for two texts."""
+    terms = getattr(codex.license, "terms", None)
+    if terms:
+        pins = {t["of"]: t["sha256"] for t in terms}
+        return ((TERMS_PATH, pins.get("source")), (TERMS_OWN_PATH, pins.get("own")))
+    return ((TERMS_PATH, codex.license.terms_sha256),)
 
 
 # --------------------------------------------------------------------------
 # what may be fetched before the acknowledgement
 
-#: Exactly these, for a yellow- or red-class collection, until the
-#: acknowledgement of 04 §4.4 is recorded (02 §2.6, 07 §7.3, 09 §9.13).
-#: `validation.json` is NOT among them: it is the Codex's own `validation`
-#: block written out, so a peer holding `codex.json` already has its bytes.
-PRE_ACK_PATHS = (CODEX_PATH, "snapshots/*", TERMS_PATH)
-
-
+# Exactly these, for a yellow- or red-class collection, until the
+# acknowledgement of 04 §4.4 is recorded (02 §2.6, 07 §7.3, 09 §9.13).
+# `validation.json` is NOT among them: it is the Codex's own `validation`
+# block written out, so a peer holding `codex.json` already has its bytes.
 def fetchable_before_ack(codex: Codex) -> tuple[str, ...]:
     """A green collection has no terms to acknowledge and nothing is
-    withheld; every other class is held to `PRE_ACK_PATHS` until the ack
-    exists (invariant 9: however the data arrived)."""
+    withheld; every other class is held, until the ack exists, to its Codex,
+    its snapshots and the terms members it names (`terms_members`: a
+    step-sister's own text too) — invariant 9, however the data arrived."""
     if codex.license.cls == "green":
         return ()          # nothing is gated
-    return PRE_ACK_PATHS
+    return (CODEX_PATH, "snapshots/*", *(path for path, _pin in terms_members(codex)))
 
 
 def gated_before_ack(codex: Codex, path: str) -> bool:
     if codex.license.cls == "green":
         return False
-    if path == CODEX_PATH or path == TERMS_PATH:
+    if path == CODEX_PATH or path in (p for p, _pin in terms_members(codex)):
         return False
     return not path.startswith("snapshots/")
 

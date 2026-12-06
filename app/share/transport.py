@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from app.acquire.spec import TransferAborted as AcquireAborted, TransportError
-from app.hold import collection as col
+from app.hold import collection as col, shard as shard_mod
 from app.share import holdings, members as mem, peers, seeder
 from app.transfer.bucket import Priority, TransferAborted
 
@@ -347,8 +347,8 @@ def fetch_members(root: Path, name: str, codex, *, slices, kinds, ack_missing: b
     out["snapshot_id"] = snap.snapshot_id
     want = holdings.wanted(snap, slices=slices, kinds=kinds)
     out["wanted"] = len(want)
-    if ack_missing and any(m.name != "terms" for m in want):
-        want = [m for m in want if m.name == "terms"]
+    if ack_missing and any(m.name not in shard_mod.TERMS_MEMBERS for m in want):
+        want = [m for m in want if m.name in shard_mod.TERMS_MEMBERS]
         out["waiting"] = "acknowledgement: `hold collection ack` first (04 §4.4)"
     holdings.sweep_marks(con, shard_dir)
     todo = holdings.missing(shard_dir, want, holdings.marks(con))
@@ -604,7 +604,7 @@ def beat(collections, cons: dict, node_con, *, worker_state: str, session_factor
             continue
         want = holdings.wanted(snap, slices=c.slices, kinds=c.kinds)
         if ack_missing:
-            want = [m for m in want if m.name == "terms"]
+            want = [m for m in want if m.name in shard_mod.TERMS_MEMBERS]
         todo = holdings.missing(shard_dir, want, holdings.marks(con))
         if not todo:
             _complete[c.name] = (selection, now)

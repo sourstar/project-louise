@@ -48,7 +48,7 @@ def _step(**method) -> dict:
     m.update(method)
     d["step_of"] = {"collection_id": SOURCE_ID, "snapshot": "2026-11", "method": m}
     d["license"] = {"class": "green", "terms_sha256": None,
-                    "terms": [{"of": "source", "sha256": None}, {"of": "method", "sha256": None}]}
+                    "terms": [{"of": "source", "sha256": None}, {"of": "own", "sha256": None}]}
     return d
 
 
@@ -250,7 +250,7 @@ def test_one_ack_covers_both_terms_texts(tmp_path):
     assert combined == licensing.combined_terms_sha256(a, f"sha256:{b}")
     # 09 §9.3: H over the canonical JSON of the terms list
     assert combined == hashlib.sha256(canonical_json(
-        [{"of": "source", "sha256": f"sha256:{a}"}, {"of": "method", "sha256": f"sha256:{b}"}])).hexdigest()
+        [{"of": "source", "sha256": f"sha256:{a}"}, {"of": "own", "sha256": f"sha256:{b}"}])).hexdigest()
     assert licensing.combined_terms_of(mod, src) != combined, "the order is source, then method"
     mod.write_bytes(b"the model's licence, changed\n")
     assert licensing.combined_terms_of(src, mod) != combined, "a changed text asks again"
@@ -355,7 +355,7 @@ def test_her_license_names_both_terms_in_order_and_their_combined_hash():
     d = _step()
     t = "sha256:" + "2" * 64
     d["license"] = {"class": "yellow", "terms_sha256": "sha256:" + "0" * 64,
-                    "terms": [{"of": "source", "sha256": None}, {"of": "method", "sha256": t}]}
+                    "terms": [{"of": "source", "sha256": None}, {"of": "own", "sha256": t}]}
     with pytest.raises(CodexError, match="H over the canonical"):
         cx.validate(cx.from_dict(d))
     d["license"]["terms_sha256"] = "sha256:" + licensing.combined_terms_sha256(None, t)
