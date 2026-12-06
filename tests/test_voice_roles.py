@@ -1,10 +1,12 @@
-"""A recorded voice is the admin's only (operator, 2026-11-16: "limit the
-cloned voices to the admin account … For the users account allow only
-synthetic voices according to the language spoken"). An admin — the admin
-token, or a user of role admin — chooses among the node's recorded voices;
-every other reader hears the synthetic voice the node names for the
-answer's language (`[speech] synthetic_voices`), chooses none, and is never
-read to in a recorded voice, whatever the request or the account names."""
+"""A reader hears the voices their profile enables (operator, 2026-12-06:
+"Users can use cloned voices now if they are enabled in their profile";
+the Users tab, 2026-11-28; replacing 2026-11-16's "limit the cloned voices
+to the admin account"). An admin — the admin token, or a user of role admin
+— chooses among all the node's voices; every other reader among the voices
+their account or the guests' entry enables, recorded or synthetic alike,
+and hears none the profile does not enable, whatever the request or the
+account names. Where no profile list applies, the synthetic voice of the
+answer's language."""
 from __future__ import annotations
 
 import ast
