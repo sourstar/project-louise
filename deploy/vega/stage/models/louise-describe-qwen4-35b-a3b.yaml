@@ -10,6 +10,10 @@
 # cache_prompt false. Its binding settings (derived-reading-amendment.md §9), checked at `create step`: `parallel:1`,
 # the prompt cache off (`cache_ram:0`), GGML_SYCL_ENABLE_DNN=0 (invariant 12). LOADS ONLY ON engine-qwen4
 # (790799dea196) OR LATER.
+# THINKING OFF IS `reasoning.disable: true` (2026-12-06; docs/notes/qwen4.md). LocalAI v4.11.0 turns only "none"
+# into its own disable; Qwen4's "off" it forwards and leaves thinking unset, its probe then sets it ON from the
+# template, and that goes OVER `chat_template_kwargs`: the template refused every request (enable_thinking=true
+# with reasoning_effort=off). `reasoning_effort` stays "off", the template's word; the kwargs say the same.
 # ONE LARGE CHAT MODEL ON THE CARD AT A TIME: `concurrency_groups`, as the chat file. Asking it unloads the chat
 # model and asking the chat model unloads it: the swap is step-read-stage.md §7's case (c), measured on the node.
 # THE EXPERTS' RECORD (LLAMA_MOE_RECORD_DIR, the 35B's env line): this file loads the model WHOLE on the
@@ -58,6 +62,9 @@
     "presence_penalty": 0,
     "repeat_penalty": 1,
     "model": "llama-cpp/models/Qwen4-35B-A3B-GGUF/Qwen4-35B-A3B-Q4_K_M.gguf"
+  },
+  "reasoning": {
+    "disable": true
   },
   "reasoning_effort": "off",
   "chat_template_kwargs": {

@@ -1315,9 +1315,13 @@ class ChatBody(BaseModel):
     tools: list[dict] | None = None
     tool_choice: str | dict | None = None
     parallel_tool_calls: bool | None = None
+    # and how hard it thinks (operator, 2026-12-06): Open WebUI's "Reasoning
+    # Effort"; none sent, the model's card's level for common tasks (app/plain_chat.py)
+    reasoning_effort: str | None = None
 
 #: what `louise-chat` passes on of a body, when the client sent it
-_PLAIN_FIELDS = frozenset(llm.SAMPLING_KEYS | {"max_tokens", "max_completion_tokens"} | plain_chat.TOOL_FIELDS)
+_PLAIN_FIELDS = frozenset(llm.SAMPLING_KEYS | {"max_tokens", "max_completion_tokens", "reasoning_effort"}
+                          | plain_chat.TOOL_FIELDS)
 
 def _text_of(content) -> str:
     """A message's text: a string, or OpenAI's list of parts (Open WebUI
@@ -1383,6 +1387,9 @@ async def _plain_chat(body: ChatBody):
     if not body.messages:
         raise HTTPException(400, "no message")
     fields = {k: getattr(body, k) for k in body.model_fields_set if k in _PLAIN_FIELDS}
+    refused = plain_chat.refusal(fields)            # before a stream begins: a status, not a text
+    if refused is not None:
+        return JSONResponse(refused[1], status_code=refused[0])
     con = _log_con()
     if body.stream:
         return StreamingResponse(plain_chat.chunks(body.messages, fields, con), media_type="text/event-stream")

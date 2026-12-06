@@ -100,6 +100,25 @@
      host's RAM less the keeper's floor (`scale`); the RAM's total and
      available are in the bar and legend #}
   <div title="paged from the card {{ pg.paged|size }}; system RAM {{ pg.total|size }}, {{ pg.available|size }} available{% if pg.floor %}; floor {{ pg.floor|size }}{% endif %}">RAM {{ gib_of(pg.paged, pg.scale) }}</div>
+  {# ITS MODELS (operator, 2026-12-06: "Paging RAM, the paged models are not
+     listed"): each model with memory paged from the card, largest first, and
+     what the probe counts paged that no model listed holds #}
+  {% set paged_rows = (cm.rows|selectattr('paged')|sort(attribute='paged', reverse=true)|list) if cm else [] %}
+  {% set paged_named = paged_rows|sum(attribute='paged') %}
+  {% if paged_rows or pg.paged %}
+  <details class="more" id="paged-models-{{ d.pdev }}" data-keep-open><summary>paged models · {{ paged_rows|length }}</summary>
+  <table><tr><th>model</th><th>used by</th><th>paged</th></tr>
+    {% for r in paged_rows %}
+    <tr><td>{{ r.model }}{% if r.parked %} <span class="note">parked</span>{% endif %}</td>
+      <td>{% if r.louise %}<span class="swatch louise"></span>{% for u in r.uses %}<div class="use">{{ u }}</div>{% endfor %}{% else %}<span class="swatch others"></span>other{% endif %}</td>
+      <td>{{ r.paged|size }}</td></tr>
+    {% endfor %}
+    {% if pg.paged > paged_named %}
+    <tr class="note"><td>held by no model listed</td><td>the driver, or another program</td><td>{{ (pg.paged - paged_named)|size }}</td></tr>
+    {% endif %}
+  </table>
+  </details>
+  {% endif %}
   {% endif %}
   {# NO "MEMORY BY MODEL" TABLE (operator, 2026-11-11: "Remove the 'memory by
      model' section, it is totally useless"), and no "pushed off the card"
