@@ -1,13 +1,16 @@
-"""`create step` determined by the node (RULE 2; app/hold/step_create.py)."""
+"""`create step` determined by the node (RULE 2; app/hold/step_create.py):
+her source, its snapshot and her mode, and NO describer (the operator,
+2026-12-06, docs/notes/step-sister-authors-amendment.md §1); the read pass's
+helpers (the load in force, the describer's label, its default settings)."""
 from __future__ import annotations
 
 import hashlib
 import json
-from types import SimpleNamespace
 
 import pytest
 
-from app.hold import codex as cx, read_set, step_create as sc
+from app.hold import codex as cx
+from app.hold import step_create as sc
 from app.hold.codex import CodexError, canonical_json
 from tests.hold.conftest import pubmed
 
@@ -24,32 +27,52 @@ def _source():
     return cx.from_dict(d)
 
 
-def test_the_binding_settings_are_read_from_the_stated_run():
-    assert sc.binding_settings_missing(GOOD_ENGINE) == [] and sc.slots_of(GOOD_ENGINE) == 1
-    bad = dict(GOOD_ENGINE, env={}, options={"Options": ["parallel:4"]})
-    words = " ".join(sc.binding_settings_missing(bad))
-    assert "parallel:1" in words and "cache_ram:0" in words and "GGML_SYCL_ENABLE_DNN" in words
-
-
 def test_her_codex_is_her_sources_space_and_validates_at_13():
     src = _source()
-    run = SimpleNamespace(weights="sha256:" + "4" * 64,
-                          engine=json.loads(src.canonical())["space"]["encoder"]["engine"])
-    settings = sc.defaults()
-    m = sc.method(run, config="sha256:" + "3" * 64, label="Qwen4-35B-A3B-Q4_K_M", set_id=read_set.set_id(),
-                  precision=settings["precision"], settings=settings)
-    assert "projector" not in m["model"] and m["decoding"]["temperature"] == 0
-    assert m["prompt"]["sha256"] == hashlib.sha256(settings["prompt"].encode()).hexdigest()
-    her = cx.from_dict(sc.codex_dict(src, "2026-11", m, label="Qwen4-35B-A3B-Q4_K_M", nonce="0" * 32))
-    assert her.descriptive.title.endswith(" — described by Qwen4-35B-A3B-Q4_K_M")
+    her = cx.from_dict(sc.codex_dict(src, "2026-11", nonce="0" * 32))
+    assert her.descriptive.title.endswith(" — described"), "her title names no author"
     cx.validate(her)
     assert her.version == cx.STEP_VERSION and her.plugin == "step" and her.space_id == src.space_id
-    assert her.step_of["collection_id"] == src.collection_id and her.step_of["snapshot"] == "2026-11"
-    # the stricter of the two classes; the source's terms carried, the method's (Apache-2.0) none
+    assert her.step_of == {"collection_id": src.collection_id, "snapshot": "2026-11", "mode": "describe"}
+    # two creators of one source stay apart by the nonce
+    other = cx.from_dict(sc.codex_dict(src, "2026-11", nonce="1" * 32))
+    assert other.collection_id != her.collection_id and other.space_id == her.space_id
+    # the stricter of the two classes; the source's terms carried, the method's none
     lic = her.license.to_dict()
     assert lic["class"] == src.license.cls
     assert lic["terms"] == [{"of": "source", "sha256": src.license.terms_sha256},
                             {"of": "method", "sha256": None}]
+
+
+def test_build_asks_no_describer(tmp_path, monkeypatch):
+    """`create step` takes her source and her name: nothing is asked of a model
+    server or of VeGa (2026-12-06), so a node with no describer configured can
+    create her."""
+    from app import httpc
+    from app.hold import collection as col
+    from app.hold import seed
+    src = _source()
+    monkeypatch.setattr(col, "read", lambda root, ref: src)
+    monkeypatch.setattr(col, "name_of", lambda root, ref: "met")
+    monkeypatch.setattr(seed, "snapshot_ids", lambda root, name: ["2026-10", "2026-11"])
+
+    def never(*a, **k):
+        raise AssertionError("create asked the network")
+    monkeypatch.setattr(httpc, "get", never)
+    monkeypatch.setattr(httpc, "post", never)
+    her = sc.build(tmp_path, "met", nonce="0" * 32)
+    assert her.step_of == {"collection_id": src.collection_id, "snapshot": "2026-11", "mode": "describe"}
+    assert her.space_id == src.space_id
+    monkeypatch.setattr(seed, "snapshot_ids", lambda root, name: [])
+    with pytest.raises(CodexError, match="holds no snapshot yet"):
+        sc.build(tmp_path, "met")
+
+
+def test_the_describers_defaults_are_its_settings_and_name_no_author():
+    d = sc.defaults()
+    assert set(d) == {"prompt", "decoding", "input"}, "no precision, no label: a description's tags say"
+    assert d["decoding"]["seed"] == 0 and "temperature" not in d["decoding"]
+    assert isinstance(d["prompt"], str) and d["prompt"].strip()
 
 
 class _R:

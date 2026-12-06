@@ -43,9 +43,12 @@ def test_a_met_hit_previews_the_mets_small_image_and_downloads_the_full_ones():
     assert "download" not in _q(v["url"])
 
 
-def _her(fig=EXTRA, plate=True, content_hash="c" * 32):
+def _her(fig=EXTRA, plate=True, content_hash="c" * 32, by="Qwen3.6-35B-A3B"):
+    # each description names its author (`extra.method`, 09 §9.5 as amended 2026-12-06)
     return {"uid": "step:5", "extra": {"source": {"uid": "met:9", "content_hash": content_hash,
-                                                  "snapshot": "2026-11"}},
+                                                  "snapshot": "2026-11"},
+                                       "method": {"kind": "model", "id": by, "model": "sha256:" + "5" * 64,
+                                                  "prompt": "sha256:" + "6" * 64}},
             "figures": [{"hash": THUMB, "seq": 0, "bytes": 3, "media_type": "image/png"}] if plate else []}
 
 
@@ -114,7 +117,7 @@ def test_attach_wires_both_collections_and_hides_a_hidden_source(monkeypatch, tm
     met_codex = SimpleNamespace(collection_id="sha256:" + "a" * 64, license=green, step_of=None, plugin="met")
     her_codex = SimpleNamespace(collection_id="sha256:" + "b" * 64, license=green, plugin="step",
                                 step_of={"collection_id": met_codex.collection_id, "snapshot": "2026-11",
-                                         "method": {"model": {"label": "Qwen3.6-35B-A3B"}}})
+                                         "mode": "describe"})
     cols = [SimpleNamespace(name="met", plugin="met", codex=met_codex),
             SimpleNamespace(name="met-described", plugin="step", codex=her_codex)]
     monkeypatch.setattr(collections_mod, "load_all", lambda **k: cols)
@@ -126,6 +129,12 @@ def test_attach_wires_both_collections_and_hides_a_hidden_source(monkeypatch, tm
     pc.attach(result, root=tmp_path, visible={"met", "met-described"})
     [one] = result["hits"]
     assert one["described"]["title"] == "Wheat Field" and one["found_by"] == ["description", "record"]
+    # "described by" is the record's own author, never her Codex's (she names none)
+    assert one["described"]["by"] == "Qwen3.6-35B-A3B"
+    recs[("met-described", "step:5")] = _her(by="Anna")
+    other = {"hits": [{"chunk_id": "step:5:0:1", "uid": "step:5", "source_collection": "met-described"}]}
+    pc.attach(other, root=tmp_path, visible={"met", "met-described"})
+    assert other["hits"][0]["described"]["by"] == "Anna"
     assert one["pictures"]["link"].endswith("/search/9")
     hidden = {"hits": [{"chunk_id": "step:5:0:1", "uid": "step:5", "source_collection": "met-described"}]}
     pc.attach(hidden, root=tmp_path, visible={"met-described"})
@@ -153,7 +162,7 @@ def test_the_api_lists_carry_the_same_and_are_renumbered(monkeypatch, tmp_path):
     met_codex = SimpleNamespace(collection_id="sha256:" + "a" * 64, license=green, step_of=None, plugin="met")
     her_codex = SimpleNamespace(collection_id="sha256:" + "b" * 64, license=green, plugin="step",
                                 step_of={"collection_id": met_codex.collection_id, "snapshot": "2026-11",
-                                         "method": {"model": {"label": "Q"}}})
+                                         "mode": "describe"})
     met_c = SimpleNamespace(name="met", plugin="met", codex=met_codex)
     her_c = SimpleNamespace(name="met-described", plugin="step", codex=her_codex)
     monkeypatch.setattr(collections_mod, "load_all", lambda **k: [met_c, her_c])
@@ -179,7 +188,7 @@ def test_a_hidden_met_reads_exactly_like_one_not_held(monkeypatch, tmp_path):
     met_codex = SimpleNamespace(collection_id="sha256:" + "a" * 64, license=green, step_of=None, plugin="met")
     her_codex = SimpleNamespace(collection_id="sha256:" + "b" * 64, license=green, plugin="step",
                                 step_of={"collection_id": met_codex.collection_id, "snapshot": "2026-11",
-                                         "method": {"model": {"label": "Q"}}})
+                                         "mode": "describe"})
     her_c = SimpleNamespace(name="met-described", plugin="step", codex=her_codex)
     recs = {("met", "met:9"): _met(), ("met-described", "step:5"): _her()}
     monkeypatch.setattr(pc, "_record", lambda root, name, codex, uid: recs.get((name, uid)))

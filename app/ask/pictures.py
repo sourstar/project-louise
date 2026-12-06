@@ -264,7 +264,9 @@ def _attach(hits: list[dict[str, Any]], *, root: Path | None, visible: set[str] 
             shown = src_c is not None and src_name in visible and src_c.codex.license.cls != "red"
             src_uid = ((her.get("extra") or {}).get("source") or {}).get("uid")
             source = _record(root, src_name, src_c.codex, src_uid) if shown and src_uid else None
-            label = codex.step_of["method"]["model"]["label"]
+            # who described it is the RECORD's own author (`extra.method.id`), never
+            # her Codex's: she names none (step-sister-authors-amendment.md §7)
+            label = ((her.get("extra") or {}).get("method") or {}).get("id")
             h["described"] = of_step(c.name, label, her, src_name if shown else None,
                                      _plugin(src_c), source)
             continue

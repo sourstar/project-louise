@@ -1,21 +1,24 @@
-"""A step-sister's READ SET (03 §3.2 `read-gate`; 09 §9.3 `step_of.method.set`).
+"""A step-sister's REFERENCE FIGURES (docs/notes/step-sister-authors-amendment.md
+§4; once the read gate's READ SET, 03 §3.2 `read-gate`, removed 2026-12-06).
 
-The figures the read gate reads before any record is written: 16 fixed
-public-domain figures of the Met's Open Access, one per department where one
-was found (the seal, the helmet, the textile, the painting, the photograph,
-the poster with its text …), in the platform image beside `calibration/`:
+16 fixed public-domain figures of the Met's Open Access, one per department
+where one was found (the seal, the helmet, the textile, the painting, the
+photograph, the poster with its text …), in the platform image beside
+`calibration/`:
 
-    describe/figures.jsonl          one line per figure, in gate order:
+    describe/figures.jsonl          one line per figure, in their order:
                                     {"i", "sha256", "source", "classification", "url"}
     describe/figures/<sha256>.jpg   the figure's bytes, as the Met served them
 
-The set's id is `H(bytes of figures.jsonl)`, as a calibration set's is the
-hash of its file (09 §9.12), and it names every figure by sha256, so the id
-pins the bytes. Picked 2026-11-29 through the Met's API: per department, the
-first public-domain object with a web-size image that `/v1.1/search` lists
-(the v1 search answers 410 since; the acquisition lists `/v1/objects` and is
-untouched). A figure missing or not its sha256 is refused: a gate measured on
-another picture would pass and mean nothing.
+The read gate is gone (her gate is her embedder's), and the files STAY: the
+operator, 2026-12-06, "Use the images we have already sampled", so figures
+i = 0–9 are the ten a describer is measured on (§4: their descriptions'
+embeddings against corrected references). The set's id is `H(bytes of
+figures.jsonl)`, as a calibration set's is the hash of its file (09 §9.12),
+and it names every figure by sha256, so the id pins the bytes. Picked
+2026-11-29 through the Met's API: per department, the first public-domain
+object with a web-size image that `/v1.1/search` lists. A figure missing or
+not its sha256 is refused: a measure on another picture would mean nothing.
 """
 from __future__ import annotations
 
@@ -27,12 +30,12 @@ from pathlib import Path
 SETS_DIR = Path(__file__).resolve().parent.parent.parent / "describe"
 #: the one set today
 NAME = "figures"
-#: 03 §3.2: the read set is 16 figures
+#: the figures the set holds, as picked 2026-11-29
 SIZE = 16
 
 
 class ReadSetError(Exception):
-    """The read set is not what this platform build carries."""
+    """The figure set is not what this platform build carries."""
 
 
 def path_for(name: str = NAME, root: Path | None = None) -> Path:
@@ -45,20 +48,21 @@ def set_id(name: str = NAME, root: Path | None = None) -> str:
 
 def load(want: str | None = None, name: str = NAME, root: Path | None = None
          ) -> list[tuple[str, bytes]]:
-    """The set's figures `(sha256, bytes)` in gate order, each verified; the
-    set's id checked against `want` (the Codex's `step_of.method.set`)."""
+    """The set's figures `(sha256, bytes)` in their order, each verified; the
+    set's id checked against `want` where one is given."""
     base = Path(root or SETS_DIR)
     listing = path_for(name, base)
     try:
         data = listing.read_bytes()
     except OSError as e:
-        raise ReadSetError(f"this platform build carries no read set {listing.name}: {e}") from e
+        raise ReadSetError(f"this platform build carries no figure set {listing.name}: {e}") from e
     got = "sha256:" + hashlib.sha256(data).hexdigest()
     if want is not None and got != want:
-        raise ReadSetError(f"the Codex names read set {want}; this platform build carries {got}")
+        raise ReadSetError(f"asked for the figure set {want}; this platform build carries {got}")
     rows = [json.loads(line) for line in data.decode("utf-8").splitlines() if line.strip()]
     if len(rows) != SIZE or [r.get("i") for r in rows] != list(range(SIZE)):
-        raise ReadSetError(f"a read set is {SIZE} figures numbered 0…{SIZE - 1}; {listing.name} has {len(rows)}")
+        raise ReadSetError(f"the figure set is {SIZE} figures numbered 0…{SIZE - 1}; "
+                           f"{listing.name} has {len(rows)}")
     out = []
     for r in rows:
         sha = r.get("sha256")
@@ -66,10 +70,10 @@ def load(want: str | None = None, name: str = NAME, root: Path | None = None
         try:
             b = f.read_bytes()
         except OSError as e:
-            raise ReadSetError(f"read set figure {r['i']} ({sha}) is missing: {e}") from e
+            raise ReadSetError(f"figure {r['i']} of the set ({sha}) is missing: {e}") from e
         if hashlib.sha256(b).hexdigest() != sha:
-            raise ReadSetError(f"read set figure {r['i']} is not {sha}")
+            raise ReadSetError(f"figure {r['i']} of the set is not {sha}")
         out.append((sha, b))
     if len({s for s, _ in out}) != SIZE:
-        raise ReadSetError("a read set names each figure once")
+        raise ReadSetError("the figure set names each figure once")
     return out

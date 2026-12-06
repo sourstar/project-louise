@@ -40,10 +40,9 @@ EXEMPT: dict[str, str] = {
     "app/spaces.py": f"{MODEL_CALLS} — the encoder's weights digest at boot",
     "app/retrieval.py": f"{MODEL_CALLS} — the reranker and the encoder's tokenizer",
     "app/llm.py": f"{MODEL_CALLS} — the chat model",
-    "app/hold/step_create.py": f"{MODEL_CALLS} — at a step-sister's create: the describer's served file "
-                               f"(/api/models/edit) and its load in force (VeGa's /vega/loads, /vega/runs)",
-    "app/hold/describer.py": f"{MODEL_CALLS} — a step-sister's describer (a figure in, its text out) and "
-                             f"its served model file (/api/models/edit), hashed before and after a batch",
+    "app/hold/step_create.py": f"{MODEL_CALLS} — for a step-sister's read pass: the describer's load in "
+                               f"force (VeGa's /vega/loads, /vega/runs), waking it once with one token",
+    "app/hold/describer.py": f"{MODEL_CALLS} — a step-sister's describer (a figure in, its text out)",
     "app/hold/model_pass.py": f"{MODEL_CALLS} — a producer's served model file (/api/models/edit), read "
                               f"for its weights and concurrency group, kept 5 minutes",
     "app/hold/read_stage.py": f"{MODEL_CALLS} — the describer's load in force (VeGa's /vega/loads), asked "

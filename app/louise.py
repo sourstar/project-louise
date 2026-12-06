@@ -283,30 +283,21 @@ def cmd_create_step(a) -> int:
     """`hold collection create step --of <source> --name <name>`: a STEP-SISTER
     (02 §2.7, 09 §9.3 version 13), every field but her name determined by the
     node (RULE 2; app/hold/step_create.py): her source's latest snapshot and
-    space, the describer `[models] image_to_text` names and the run its load
-    stated, its model file as served, the platform's default method and read
-    set. Her space is her source's, so its calibration member is the source's
-    bytes, copied (RULE 1). Prints her collection_id."""
-    from app import collections as collections_mod, config
+    space, and her mode. NO DESCRIBER is asked or written: each description
+    names its own author (docs/notes/step-sister-authors-amendment.md, the
+    operator, 2026-12-06). Her space is her source's, so its calibration
+    member is the source's bytes, copied (RULE 1). Prints her collection_id."""
+    from app import collections as collections_mod
     from app.hold import step_create
     if a.recipe:
         raise CodexError("create step takes no --recipe: her Codex is determined by the node "
-                         "from --of (her source) and the describer the configuration names")
+                         "from --of (her source)")
     missing = [f for f, v in (("--of", getattr(a, "step_of", None)), ("--name", a.name)) if not v]
     if missing:
-        raise CodexError(f"create step takes {' and '.join(missing)}: the collection she reads, "
-                         f"and her local name")
-    model = config.image_to_text_model()
-    if not model:
-        raise CodexError("no describer is configured: platform.toml [models] image_to_text names "
-                         "the model that says what a picture shows (the System page sets it)")
-    if not config.VEGA_URL:
-        raise CodexError("VEGA_URL is unset: the describer's run is read from VeGa, and without "
-                         "it nothing pins what wrote her records")
-    server = config.CHAT_URL.removesuffix("/v1")
+        raise CodexError(f"create step takes {' and '.join(missing)}: the collection whose figures "
+                         f"she describes, and her local name")
     root = a.root or _default_root()
-    codex = step_create.build(Path(root), a.step_of, server=server, model=model,
-                              vega_url=config.VEGA_URL)
+    codex = step_create.build(Path(root), a.step_of)
     created = col.create(root, codex, name=a.name)
     for member, src in col.complete_members(root, created):
         print(f"member: {member} — from {src}", file=sys.stderr)
@@ -323,9 +314,10 @@ def cmd_create_step(a) -> int:
 
 
 def cmd_collection_read(a) -> int:
-    """`hold collection read <name> [--gate]` (app/hold/read_run.py): exit 0
-    when the gate passed or the pass ended with nothing deferred; 3 when the
-    gate failed or a batch deferred (said why)."""
+    """`hold collection read <name>` (app/hold/read_run.py): exit 0 when the
+    pass ended with nothing deferred; 3 when a batch deferred (said why). The
+    read gate (`--gate`) is gone, 2026-12-06: her gate is her embedder's
+    (docs/notes/step-sister-authors-amendment.md §3)."""
     from app import collections as collections_mod, config
     from app.hold import read_run
     model = config.image_to_text_model()
@@ -334,10 +326,6 @@ def cmd_collection_read(a) -> int:
                          "load read from VeGa (VEGA_URL): both are needed")
     root = Path(a.root or _default_root())
     server = config.CHAT_URL.removesuffix("/v1")
-    if a.gate:
-        body = read_run.gate(root, a.name, server=server, model=model, vega_url=config.VEGA_URL)
-        _print({k: body[k] for k in ("passed", "readings", "figures", "slots", "run_id", "mismatches")})
-        return 0 if body["passed"] else 3
     c = collections_mod.by_name(a.name)
     if c is None:
         raise CodexError(f"no collection named {a.name} is held here")
@@ -5749,8 +5737,8 @@ def cmd_show(a) -> int:
     # "woke 2 annotations (snapshot 2026-11)"; as an annotations collection,
     # "woken by wikipedia 2026-11 — running, started 03:12"
     out["cascade"] = _cascade_state(a.root, name, codex)
-    # a step-sister's method run (app/hold/read_run.py; 2026-11-29): the last
-    # read gate, and each figure recorded as a fault, named
+    # a step-sister's read pass (app/hold/read_run.py; 2026-11-29): each
+    # figure recorded as a fault, named
     if cx.is_step(codex):
         from app.hold import read_run
         out["read"] = read_run.status(Path(a.root or _default_root()), name)
@@ -9013,8 +9001,8 @@ def build_parser() -> argparse.ArgumentParser:
                         "names none; a re-creation <name>.next takes the run <name> holds")
     # `create step` (02 §2.7, version 13): a step-sister over a held collection
     p.add_argument("--of", default=None, dest="step_of", metavar="COLLECTION",
-                   help="create step: the held collection her method reads (its latest snapshot); "
-                        "everything else is the node's (RULE 2)")
+                   help="create step: the held collection whose figures she describes (its latest "
+                        "snapshot); everything else is the node's (RULE 2)")
     # `create annotations` (02 §2.10): claims about another collection's records
     p.add_argument("--annotates", default=None, metavar="COLLECTION", action="append",
                    help="create annotations: the collection the claims are about (id, prefix or name); "
@@ -9051,13 +9039,12 @@ def build_parser() -> argparse.ArgumentParser:
                         "counts; write nothing")
     p.set_defaults(fn=cmd_create)
 
-    p = verbs.add_parser("read", help="a step-sister: run her read gate (--gate), or read her source's "
-                                       "figures with the describer her Codex names (03 §3.2)")
+    p = verbs.add_parser("read", help="a step-sister: describe her source's figures with the describer "
+                                       "platform.toml [models] image_to_text names, each description "
+                                       "tagged with its author (02 §2.7)")
     root_arg(p); p.add_argument("name", help="the step-sister's local name")
-    p.add_argument("--gate", action="store_true",
-                   help="run the read gate over the read set and record its verdict; nothing is written "
-                        "to her corpus")
-    p.add_argument("--batch", type=int, default=16, help="figures per batch (each checked before and after)")
+    p.add_argument("--batch", type=int, default=16,
+                   help="figures per batch (the describer's load checked before and after)")
     p.add_argument("--limit", type=int, default=None, help="read at most this many figures in this pass")
     p.set_defaults(fn=cmd_collection_read)
 

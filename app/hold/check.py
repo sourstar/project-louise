@@ -1498,14 +1498,11 @@ CHECKS: dict[str, Callable[[Ctx], Outcome]] = {
         "model-agreement", "re-runs a `model` method's claims (02 §2.10); "
                            "not built — no collection has a `model` method "
                            "yet, and its floor is measured before the first"),
-    # the step-sister's (02 §2.7, 03 §3.2; amended 2026-11-29): rows of the
-    # table, built with the read run (stage c) — inconclusive until then
-    "consistency": _not_yet(
-        "consistency", "a step-sister's record against its figure and text "
-                       "(02 §2.7); built with the read run, not yet"),
-    "read-gate": _not_yet(
-        "read-gate", "a step-sister's describer reproducing its own bytes on "
-                     "the read set (02 §2.7); built with the read run, not yet"),
+    # the step-sister's `consistency` and `read-gate` rows left 03 §3.2 on
+    # 2026-12-06 with her `extra.consistency` and the read gate
+    # (docs/notes/step-sister-authors-amendment.md §3): her gate is her
+    # embedder's, checked by `vectors-sample` and `calibration` as any
+    # collection's
 }
 
 

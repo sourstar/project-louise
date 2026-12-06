@@ -2,8 +2,9 @@
 method on Qwen4's own weights, so the read stage reads in query mode.
 
 Held here: the describer is the Qwen4 chat file but for its name, context, uses, projector and greedy decoding; it
-loads the chat file's very .gguf (what the mode rule compares) in the chat file's group; it carries the describer's
-binding settings as `create step` checks them; its install pins the projector to the chat file's Hub commit with its
+loads the chat file's very .gguf (what the mode rule compares) in the chat file's group; it carries the platform
+describer's default settings (unchecked since 2026-12-06: docs/notes/step-sister-authors-amendment.md §3); its install
+pins the projector to the chat file's Hub commit with its
 sha256, beside the chat file's own weights entry, unchanged."""
 import json
 from pathlib import Path
@@ -52,10 +53,13 @@ def test_it_loads_the_chat_file_s_weights_in_its_group_so_query_mode_reads():
     assert desc.groups == chat.groups == ("louise-large-chat",), "one large model on the card at a time"
 
 
-def test_it_carries_the_describer_s_binding_settings_as_create_step_checks_them():
-    engine = {"device": "Intel(R) Arc(TM) Pro B70 Graphics", "env": DESCRIBER["env"],
-              "options": {"Options": DESCRIBER["options"]}}
-    assert step_create.binding_settings_missing(engine) == []
+def test_it_carries_the_platform_describer_s_default_settings():
+    """Greedy with a seed (above), one slot, no prompt cache, and the B70's
+    reproducibility mode: DEFAULTS, no longer checked at create (the read gate
+    left 2026-12-06), kept so that its own re-reads are stable and a refusal
+    comes back the same."""
+    assert "parallel:1" in DESCRIBER["options"] and "cache_ram:0" in DESCRIBER["options"]
+    assert DESCRIBER["env"].get("GGML_SYCL_ENABLE_DNN") == "0", "invariant 12, Intel SYCL"
     assert step_create.label_of(DESCRIBER["parameters"]["model"], DESCRIBER["name"]) == "Qwen4-35B-A3B-Q4_K_M"
 
 

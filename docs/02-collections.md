@@ -990,19 +990,21 @@ text a frozen model writes on reading each figure of the Met's collection
 
 | | **step-sister** |
 |---|---|
-| what she is | a collection made by processing another: one record per unit the method read (one per figure) |
-| the corpus | the method's output; nothing of the source's records is inherited |
+| what she is | a collection made by processing another: one record per figure per author (*amended 2026-12-06*) |
+| the corpus | her authors' descriptions, a model's or a person's; nothing of the source's records is inherited |
 | the vectors | her own vectors, in a text space her Codex declares: her own, or a text space copied with `space_from` (*amended 2026-11-29*) |
 | her plates | none: her records carry text, no figure (`record_line` 1). A preview of her source's figure where the source holds no small image is a VIEW the node renders for display (05 §5.3), never hers (*amended 2026-11-30*, the operator: "Under the same condition then the preview thumbnail for the met go in the collection and not in met described") |
-| Codex field | `step_of: {collection_id, snapshot, method}` (09 §9.3, version 13) |
+| Codex field | `step_of: {collection_id, snapshot, mode}` (09 §9.3, version 13, redefined 2026-12-06) |
 
-- **Her origin is the method run**, as an annotations collection's is its
-  annotator (§2.10): the source's `collection_id`, the snapshot read, and
-  the method — the load's weights digest (the projector included, 09 §9.3)
-  and the projector's precision, the ONE engine that writes her records, the prompt
-  byte-exact, greedy decoding, the figure's resize and the read set. All of
-  it is inside `collection_id`; `space_id` is computed as any text space's,
-  since the method is upstream of the space.
+- **Her origin is her authors' descriptions** (*amended 2026-12-06*,
+  docs/notes/step-sister-authors-amendment.md; the operator: "This kind of step sister is only tied to the model
+  that embeds the description, not to the model that makes it, since the
+  description can also be human made"). Her Codex names the source's
+  `collection_id`, the snapshot read and her mode (`describe`), and no
+  author; each record names its own with two tags (09 §9.5 `extra.method`:
+  model- or human-made, and the id of the model or the person). Two creators
+  of one source stay apart by `origin.spec.nonce`; `space_id` is her
+  source's.
 - **She is a root of her own lineage**, kin to her source by `step_of`
   alone; no `continues`, `derived_from` or `replaces`.
 - **Each record names its source record** by uid and `content_hash` in the
@@ -1011,28 +1013,31 @@ text a frozen model writes on reading each figure of the Met's collection
   silently dropped, as an annotation is (§2.10).
 - **A refusal is a result**: under greedy decoding a refusal or an empty
   answer comes back the same every time, so it is recorded (`unread:
-  refused` or `unread: empty`) and not retried until the method changes.
+  refused` or `unread: empty`) and not retried until the describer changes.
   Only an unreachable or crashed engine defers.
-- **The method re-runs on what changed**: a new source snapshot wakes her
-  (docs/notes/collection-updates.md §4); she reads exactly the delta's added
-  and changed figures, tombstones what the source tombstoned and carries the
-  rest by hash. A snapshot of hers is published only when every figure of
+- **The describer in force re-reads what changed**: a new source snapshot
+  wakes her (docs/notes/collection-updates.md §4); she reads exactly the
+  delta's added and changed figures, tombstones what the source tombstoned
+  and carries the rest by (figure sha256, `extra.method`) (*amended
+  2026-12-06*). A snapshot of hers is published only when every figure of
   the pinned source snapshot is read or named unread — never a partial
   reading presented as whole.
 - **She is never presented as her source.** She is searched and ranked as
   her own list (05 §5.6); a hit shows the source record by key, from the
   source's own collection, with her text beside it, labelled "described by
-  <model>" (05 §5.3). Her text never fills a field the source's record
-  lacks, so the fundamental rule — a collection holds only the information
-  in its corpus — holds for both: her corpus is her method's output.
+  <its author>" (05 §5.3; the record's `extra.method.id`). Her text never
+  fills a field the source's record lacks, so the fundamental rule — a
+  collection holds only the information in its corpus — holds for both: her
+  corpus is her authors' descriptions.
 - **Her state is her own** (07 §7.8): when her source goes offline she keeps
   it, and the cascade waits, as for a locked source.
 - **Her licence** is the stricter class of the source's and the method's
   weights', and BOTH terms texts travel in her SHARD, one acknowledgement
   over both (operator, 2026-11-29, "Option A"; 09 §9.13).
-- **Her checks** are consistency, signature and vectors; the match of a
-  text to its picture is qualitative and reported as such (03 §3.2;
-  operator, 2026-11-28).
+- **Her checks** are signature and vectors; the match of a text to its
+  picture is qualitative and reported as such (03 §3.2; operator,
+  2026-11-28). *Amended 2026-12-06*: `consistency` left with its field, and
+  the read gate is gone — her gate is her embedder's (invariant 12).
 
 The vocabulary is Louise's own and stops at its edge. A merkle tree has
 parent nodes and children (09 §9.5), a process pool has children, a

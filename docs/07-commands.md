@@ -194,24 +194,22 @@ louise hold
               create deposit --name N [--encoder URL [--api A] [--embed-model M] [--query-model M]] [--space-from CODEX | --space FILE]
                                                                        a deposit collection (02 §2.9): no recipe; the node's deposit encoder unless one is named
               create step --of C --name N
-                                                                       a step-sister (02 §2.7; amended 2026-11-29): a collection whose corpus is a method's
-                                                                       output over C's records. Everything but her name is the node's (RULE 2; review
-                                                                       2026-11-29): C's latest snapshot and space (copied, so her calibration member is C's
-                                                                       bytes), the describer `[models] image_to_text` names and its load in force as VeGa states
-                                                                       it (`/vega/loads?model=<its LocalAI name>`, then `/vega/runs/<id>`: the engine and the load's weights digest),
-                                                                       its model file as served (`/api/models/edit`, `step_of.method.config`), the platform's
-                                                                       `describe/method.json` and read set. Refused before anything is made where the stated
-                                                                       run lacks `parallel:1`, `cache_ram:0` or its vendor's mode (app/hold/step_create.py)
-              read N [--gate] [--batch K] [--limit L]
-                                                                       a step-sister's method run (03 §3.2): `--gate` reads the read set one at a time, in
-                                                                       reverse, over three fresh loads and at the slots, and records the verdict with the run
-                                                                       and the file; without it, C's snapshot figures in batches, each written only if the
-                                                                       served file and the load in force are the Codex's and the same before and after —
-                                                                       otherwise the batch defers. One figure never stalls the others: one the source does not
-                                                                       hold yet waits; one whose held bytes are not its sha256, or do not decode, is recorded as
-                                                                       that figure's error (`hold collection show` names it, `read` skips it until cleared).
-                                                                       Refused without a passing gate on the load in force. Exit 3 on a failed gate or a
-                                                                       deferral (app/hold/read_run.py)
+                                                                       a step-sister (02 §2.7; amended 2026-11-29): a collection whose corpus is her
+                                                                       authors' descriptions of C's figures. Everything but her name is the node's (RULE 2):
+                                                                       C's latest snapshot and space (copied, so her calibration member is C's bytes) and her
+                                                                       mode. No describer is asked or written (amended 2026-12-06, docs/notes/
+                                                                       step-sister-authors-amendment.md): each description names its own author
+                                                                       (app/hold/step_create.py)
+              read N [--batch K] [--limit L]
+                                                                       a step-sister's read pass (02 §2.7): C's snapshot figures in batches with the describer
+                                                                       `[models] image_to_text` names, each description written with its two tags
+                                                                       (`extra.method`: the model file's label, the load in force's weights digest as VeGa
+                                                                       states it, the prompt's sha256) only if the load is that author's before and after the
+                                                                       batch — otherwise the batch defers. One figure never stalls the others: one the source
+                                                                       does not hold yet waits; one whose held bytes are not its sha256, or do not decode, is
+                                                                       recorded as that figure's error (`hold collection show` names it, `read` skips it until
+                                                                       cleared). `--gate` is gone (amended 2026-12-06: her gate is her embedder's). Exit 3 on
+                                                                       a deferral (app/hold/read_run.py)
               create annotations --claims FILE --name N [--annotates C [--from-snapshot S] [--annotates C2 --from-snapshot S2 …]] [--title T] [--summary S] [--annotator A] [--snapshot ID] [--container jsonl|parquet] [--repin] [--select FILE|- …] [--dry-run]
                                                                        an annotations collection (02 §2.10; amended 2026-10-09): no recipe, no encoder; each claim's
                                                                        target hashes read from C's snapshot S; writes the parts, the relations, the first snapshot
@@ -2756,8 +2754,8 @@ embed_select = "smart"                         # optional (2026-11-02): which do
                                                # longest article in another language when the English one is missing or shorter;
                                                # the rest marked "not embedded here" as above (app/embed_select.py,
                                                # docs/notes/wikipedia-smart-embedding.md); `louise dev embed-select` previews it
-# A STEP-SISTER (02 §2.7, amended 2026-11-29) names no `method` here: her method is in her Codex
-# (`step_of.method`, inside collection_id). Her state (`state`, as it is merged) is her own: when her source is offline she
+# A STEP-SISTER (02 §2.7, amended 2026-11-29) names no `method` here: each of her descriptions names its
+# author in its record (`extra.method`, amended 2026-12-06). Her state (`state`, as it is merged) is her own: when her source is offline she
 # keeps it, and the cascade waits for the source, as for a locked one.
 method = "wikipedia-versions"                  # an ANNOTATIONS collection only (2026-11-12): the method its claims are made by,
                                                # re-run by the worker once the collection annotated holds a newer snapshot,

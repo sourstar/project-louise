@@ -186,24 +186,27 @@ SELECT_VERSION = 12
 
 #: THE STEP-SISTER AMENDMENT (operator, 2026-11-29: "Step sister it is …
 #: Build both met and its step-sister"; docs/notes/derived-reading-amendment.md,
-#: reviewed by Architecture). A STEP-SISTER is a collection whose corpus is a
-#: METHOD's output over another collection's records — a frozen model's
-#: description of each figure. Its Codex carries `step_of`: the source
-#: (`collection_id`, the snapshot read) and the method (the model's weights,
-#: load (its projector a member of the weights digest) and precision; the ONE engine that writes; the prompt, byte-exact
-#: with its sha256; greedy decoding; the input's resize; the read set) — all
-#: inside `collection_id`. Its space is a text space like any other, and the
-#: method is NOT in `space_id`. Written for a step-sister Codex ALONE, so no
-#: Codex, space or `collection_id` already written moves: a version-13 Codex is
-#: version 11 plus `step_of` — by the >= rule its `space.exactness` and
-#: `space.document` are required, its `slicing.container` too — and it carries
-#: no `annotates`.
+#: reviewed by Architecture). A STEP-SISTER is a collection whose corpus is
+#: descriptions of another collection's figures, by a model or a person. Her
+#: Codex carries `step_of`: the source (`collection_id`, the snapshot read)
+#: and her MODE (`"describe"`), inside `collection_id`. Her space is her
+#: source's text space, and `step_of` is NOT in `space_id`. Written for a
+#: step-sister Codex ALONE, so no Codex, space or `collection_id` already
+#: written moves: a version-13 Codex is version 11 plus `step_of` — by the >=
+#: rule its `space.exactness` and `space.document` are required, its
+#: `slicing.container` too — and it carries no `annotates`.
+#: REDEFINED IN PLACE 2026-12-06 (docs/notes/step-sister-authors-amendment.md
+#: §1; RULE 1: no step-sister Codex was ever written): `step_of.method` left
+#: the Codex. She is tied to her embedder alone; each record names its own
+#: author (`extra.method`, app/plugins/step/source.py). Two creators stay
+#: apart by `origin.spec.nonce`.
 STEP_VERSION = 13
 #: The plugin (uid prefix) of every step-sister, as `annotations` is of every
 #: annotations collection; her uids are `step:<n>` (app/plugins/step.py).
 STEP_PLUGIN = "step"
-#: `step_of.method.mode`: a CLOSED enum. "ocr" joins only with
-#: docs/notes/ocr-in-rage.md's own decision and amendment.
+#: `step_of.mode`: a CLOSED enum. "summarize" joins only with §10 of
+#: derived-reading-amendment.md, "ocr" with docs/notes/ocr-in-rage.md, each
+#: by its own decision and amendment.
 STEP_MODES = ("describe",)
 #: The plan checks a step-sister may name. `records-vs-origin` is NOT planned:
 #: reproducing her records would mean re-running the model, and the operator
@@ -938,9 +941,9 @@ class Codex:
     #: changes a byte. A bare `Annotates` is accepted and kept as a 1-tuple,
     #: so every construction written for one target still reads.
     annotates: tuple[Annotates, ...] | None = None
-    #: 09 §9.3's `step_of` (STEP_VERSION): the source and the method, as
-    #: written; present exactly on a step-sister Codex, ABSENT from the object
-    #: everywhere else. `_validate_step` holds its shape.
+    #: 09 §9.3's `step_of` (STEP_VERSION): `{collection_id, snapshot, mode}`,
+    #: as written; present exactly on a step-sister Codex, ABSENT from the
+    #: object everywhere else. `_validate_step` holds its shape.
     step_of: dict[str, Any] | None = None
 
     def __post_init__(self) -> None:
@@ -1244,7 +1247,7 @@ def encoder_field(codex: "Codex", *, query: bool = False) -> tuple[str, str | No
 
 
 def is_step(codex: Any) -> bool:
-    """A step-sister Codex (STEP_VERSION): it names its source and method."""
+    """A step-sister Codex (STEP_VERSION): it names her source and her mode."""
     return getattr(codex, "step_of", None) is not None
 
 
@@ -1383,7 +1386,7 @@ ANNOTATIONS_CHECKS = ("roots", "records", "license", "signature")
 
 def _validate_step(codex: Codex) -> None:
     """The step-sister's fixed fields and `step_of` (STEP_VERSION; 02 §2.7 as
-    amended, docs/notes/derived-reading-amendment.md). The rest of the Codex —
+    amended, docs/notes/step-sister-authors-amendment.md §1). The rest of the Codex —
     layers, space, licence, plan — is validated as any embedded collection's
     by `validate`, after this."""
     if codex.version != STEP_VERSION or not isinstance(codex.step_of, dict):
@@ -1399,7 +1402,7 @@ def _validate_step(codex: Codex) -> None:
             and spec.get("source_id") == STEP_PLUGIN
             and isinstance(spec.get("nonce"), str) and _HEX32_RE.match(spec["nonce"])):
         raise CodexError('origin.spec of a step-sister is {"source_id": "step", "nonce": '
-                         '<32 hex digits>}: her origin is her method')
+                         '<32 hex digits>}: her origin is her authors\' descriptions')
     if codex.origin.unit != "figure" or codex.origin.cutoff_rule != "record-date":
         raise CodexError('a step-sister\'s origin is unit "figure", cutoff_rule "record-date"')
     if codex.record_line != 1:
@@ -1413,84 +1416,23 @@ def _validate_step(codex: Codex) -> None:
     if outside:
         raise CodexError(f"validation.checks: {', '.join(outside)} is not planned for a "
                          f"step-sister; her plan names only {', '.join(STEP_CHECKS)} "
-                         f"(records-vs-origin would re-run the model)")
+                         f"(records-vs-origin would re-run her authors)")
     if any(v is not None for v in (codex.continues, codex.derived_from, codex.replaces,
                                    codex.space_from, codex.derivation)):
         raise CodexError("a step-sister is a root of her own lineage, kin by `step_of` alone")
     so = codex.step_of
-    _only(so, ("collection_id", "snapshot", "method"), "step_of")
+    # exactly the three (09 §9.3, redefined 2026-12-06): who described a
+    # figure is each record's own `extra.method`, never the Codex's
+    _only(so, ("collection_id", "snapshot", "mode"), "step_of")
     if not _DIGEST_RE.match(str(so["collection_id"] or "")):
         raise CodexError(f"step_of.collection_id is the source's collection_id, sha256:<64 hex>; "
                          f"got {so['collection_id']!r}")
     if not _SNAPSHOT_ID_RE.match(str(so["snapshot"] or "")):
         raise CodexError(f"step_of.snapshot is the source snapshot read, YYYY-MM or YYYY-Www; "
                          f"got {so['snapshot']!r}")
-    m = so["method"]
-    if not isinstance(m, dict):
-        raise CodexError("step_of.method is an object")
-    _only(m, ("kind", "mode", "model", "engine", "prompt", "decoding", "input", "set", "config"),
-          "step_of.method")
-    if m["kind"] != "model":
-        raise CodexError(f'step_of.method.kind is "model"; got {m["kind"]!r}')
-    if m["mode"] not in STEP_MODES:
-        raise CodexError(f"step_of.method.mode is one of {', '.join(STEP_MODES)} (a closed enum); "
-                         f"got {m['mode']!r}")
-    mo = m["model"]
-    if not isinstance(mo, dict):
-        raise CodexError("step_of.method.model is an object")
-    # `weights` is the LOAD's digest as VeGa states it (09 §9.3, amended
-    # 2026-10-31): the projector is a `${WEIGHTS:MMProj}` member of it, so it
-    # is covered by construction and never named apart (Architecture,
-    # 2026-11-29, "A")
-    _only(mo, ("weights", "precision", "label"), "step_of.method.model")
-    if not _DIGEST_RE.match(str(mo["weights"] or "")):
-        raise CodexError(f"step_of.method.model.weights is the load's weights digest, "
-                         f"sha256:<64 hex>; got {mo['weights']!r}")
-    if not isinstance(mo["precision"], str) or not mo["precision"].strip():
-        raise CodexError("step_of.method.model.precision is stated, never defaulted "
-                         "(operator, 2026-11-27): e.g. \"F16\"")
-    if not isinstance(mo["label"], str) or not mo["label"].strip():
-        raise CodexError("step_of.method.model.label names the model for people")
-    _validate_engine(engine_from_dict(m["engine"], "step_of.method.engine"), "step_of.method.engine")
-    pr = m["prompt"]
-    if not isinstance(pr, dict):
-        raise CodexError("step_of.method.prompt is {sha256, text}")
-    _only(pr, ("sha256", "text"), "step_of.method.prompt")
-    if not isinstance(pr["text"], str) or not pr["text"]:
-        raise CodexError("step_of.method.prompt.text is the prompt, byte-exact")
-    if pr["sha256"] != hashlib.sha256(pr["text"].encode("utf-8")).hexdigest():
-        raise CodexError("step_of.method.prompt.sha256 is not the sha256 of its text "
-                         "(64 lowercase hex)")
-    de = m["decoding"]
-    if not isinstance(de, dict):
-        raise CodexError("step_of.method.decoding is an object")
-    _only(de, ("temperature", "seed", "max_tokens", "top_k"), "step_of.method.decoding")
-    if (isinstance(de["temperature"], bool) or de["temperature"] != 0
-            or isinstance(de["top_k"], bool) or de["top_k"] != 1):
-        raise CodexError("step_of.method.decoding is GREEDY — temperature 0, top_k 1 — and "
-                         "nothing else is admitted: a sampled reading cannot reproduce itself")
-    for k, low in (("seed", 0), ("max_tokens", 1)):
-        if not isinstance(de[k], int) or isinstance(de[k], bool) or de[k] < low:
-            raise CodexError(f"step_of.method.decoding.{k} is an integer >= {low}; got {de[k]!r}")
-    ip = m["input"]
-    if not isinstance(ip, dict):
-        raise CodexError("step_of.method.input is {max_side, format, resizer}")
-    _only(ip, ("max_side", "format", "resizer"), "step_of.method.input")
-    if not isinstance(ip["max_side"], int) or isinstance(ip["max_side"], bool) or ip["max_side"] < 1:
-        raise CodexError("step_of.method.input.max_side is a positive integer (pixels)")
-    if ip["format"] != "png":
-        raise CodexError(f"step_of.method.input.format is \"png\" (09 §9.3); got {ip['format']!r}")
-    if not isinstance(ip["resizer"], str) or not _RESIZER_RE.match(ip["resizer"]):
-        raise CodexError(f"step_of.method.input.resizer is \"pillow-<version>/lanczos\" (09 §9.3); "
-                         f"got {ip['resizer']!r}")
-    if not isinstance(m["set"], str) or not _DIGEST_RE.match(m["set"]):
-        raise CodexError("step_of.method.set is the read set's id, sha256:<64 hex>")
-    # option B (operator, 2026-11-29: "Louise knows what's the fucking model"):
-    # Louise's own config names the model — the describer's model file pinned
-    # by sha256, hashed by the read run before and after each batch (03 §3.2)
-    if not isinstance(m["config"], str) or not _DIGEST_RE.match(m["config"]):
-        raise CodexError("step_of.method.config is the describer's model file (its YAML) "
-                         "pinned by sha256:<64 hex>")
+    if so["mode"] not in STEP_MODES:
+        raise CodexError(f"step_of.mode is one of {', '.join(STEP_MODES)} (a closed enum); "
+                         f"got {so['mode']!r}")
 
 
 def _validate_container(codex: Codex) -> None:
@@ -1872,10 +1814,6 @@ def _validate_space(codex: Codex) -> None:
         raise CodexError(f"space.tolerance must be a decimal string, got {sp.tolerance!r}")
     if not 0 < sp.calibration.min_pass <= sp.calibration.n:
         raise CodexError("space.calibration.quorum: 0 < min_pass <= n")
-
-
-#: 09 §9.3 `step_of.method.input.resizer`: Pillow's LANCZOS at an exact version
-_RESIZER_RE = re.compile(r"^pillow-[0-9]+\.[0-9]+\.[0-9]+/lanczos$")
 
 
 def combined_terms_sha256(source, method) -> str | None:

@@ -1,34 +1,40 @@
 """`hold collection create step --of <source> --name <local name>`: a
 STEP-SISTER made by the node (RULE 2: the creator chooses her local name and
-nothing else; 02 §2.7, 09 §9.3 version 13, docs/notes/derived-reading-amendment.md).
+nothing else; 02 §2.7, 09 §9.3 version 13, docs/notes/derived-reading-amendment.md
+as amended by docs/notes/step-sister-authors-amendment.md, the operator,
+2026-12-06).
 
 What the node determines:
 - her SOURCE: the held collection named, its `collection_id` and its latest
-  snapshot (`step_of.collection_id`, `step_of.snapshot`);
+  snapshot (`step_of.collection_id`, `step_of.snapshot`), and her MODE,
+  `"describe"` (`step_of.mode`);
 - her SPACE: the source's, byte for byte — the same encoder, chunker and
   calibration set, so her `space_id` is the source's and her calibration
   member is the source's bytes (RULE 1: copied by `complete_members`, never
   re-embedded);
-- her METHOD: the describer `[models] image_to_text` names, from its LOAD IN
-  FORCE as VeGa states it (`GET /vega/loads?model=<its LocalAI name>`, then
-  `/vega/runs/<run_id>` verified against the id; Architecture, 2026-11-29):
-  its engine block and its load's weights digest, the projector a member; its model file's sha256 as the node
-  serves it (`/api/models/edit`, option B); its LABEL, the name of the
-  weights file that model file loads (`parameters.model` without `.gguf`;
-  operator, 2026-12-06, "Option C": a describer on Qwen4's weights, so the
-  label is never a platform constant); the platform's default prompt,
-  decoding and input (`describe/method.json`); the read set's id;
-- her LICENCE: the stricter of her source's and her method's (app/licensing.py).
+- her LICENCE, as before (app/licensing.py): her text is still the operator's
+  open choice (step-sister-authors-amendment.md §6), and nothing here moves
+  until it is made.
 
-The describer's binding settings (derived-reading-amendment.md §9) are
-checked on the stated run BEFORE anything is made: `parallel:1` and the
-prompt cache off in its options, its vendor's reproducibility mode in its env
-(invariant 12). Seed, temperature 0 and `cache_prompt` false are sent with
-every reading (app/hold/describer.py).
+NO DESCRIBER IS CHOSEN OR WRITTEN AT CREATE: "This kind of step sister is only
+tied to the model that embeds the description, not to the model that makes
+it, since the description can also be human made" (the operator, 2026-12-06).
+Who described a figure is each record's own `extra.method`
+(app/plugins/step/source.py), written by the read pass.
+
+What the read pass asks the node, kept here beside her creation: the
+describer's LOAD IN FORCE as VeGa states it (`load_in_force`: `GET
+/vega/loads?model=<its LocalAI name>`, then `/vega/runs/<run_id>` verified
+against the id; Architecture, 2026-11-29) — its weights digest, the projector
+a member, is a description's `extra.method.model`; its LABEL, the name of the
+weights file its model file loads (`describer_label`; operator, 2026-12-06,
+"Option C": never a platform constant) — a description's `extra.method.id`;
+and the platform's default settings (`defaults`, `describe/method.json`: the
+prompt, greedy decoding with a seed, the input's resize), unchecked defaults
+(step-sister-authors-amendment.md §3).
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import secrets
 from pathlib import Path
@@ -37,17 +43,17 @@ from typing import Any
 from . import codex as cx, read_set
 from .codex import Codex, CodexError
 
-#: the platform's default method, beside the read set (Dockerfile `COPY describe`)
+#: the platform describer's default settings, beside the reference figures
+#: (Dockerfile `COPY describe`)
 METHOD_DEFAULTS = read_set.SETS_DIR / "method.json"
-
-#: the vendor's reproducibility mode a describer's env must carry (CLAUDE.md
-#: invariant 12), by the device the run names
-VENDOR_MODES = (("Intel", "GGML_SYCL_ENABLE_DNN", "0"),
-                ("AMD", "ROCBLAS_DEFAULT_ATOMICS_MODE", "0"),
-                ("Radeon", "ROCBLAS_DEFAULT_ATOMICS_MODE", "0"))
 
 
 def defaults(path: Path | None = None) -> dict[str, Any]:
+    """The platform describer's settings, `describe/method.json`: `prompt`,
+    `decoding` `{seed, max_tokens}` (greedy) and `input` `{max_side, format}`.
+    DEFAULTS, unchecked (step-sister-authors-amendment.md §3): they make the
+    describer's own re-reads stable, and the prompt's sha256 is a model-made
+    description's `extra.method.prompt`."""
     d = json.loads(Path(path or METHOD_DEFAULTS).read_text(encoding="utf-8"))
     for k in ("prompt", "decoding", "input"):
         if k not in d:
@@ -56,8 +62,8 @@ def defaults(path: Path | None = None) -> dict[str, Any]:
 
 
 def label_of(weights: str | None, model: str) -> str:
-    """The describer's label for people (`step_of.method.model.label`, her
-    title's "described by …"): the name of the weights file its model file
+    """The describer's label for people (a description's `extra.method.id`,
+    its hit's "described by …"): the name of the weights file its model file
     loads, without `.gguf`. Read from the model file as served, never typed:
     a label from a platform file named the 3.6-35B whatever model read."""
     name = (weights or "").replace("\\", "/").rsplit("/", 1)[-1].strip()
@@ -71,7 +77,7 @@ def label_of(weights: str | None, model: str) -> str:
 
 def describer_label(server: str, model: str, *, get=None) -> str:
     """`label_of` the describer's model file as the node serves it
-    (`/api/models/edit/<model>`, the file `served_digest` pins)."""
+    (`/api/models/edit/<model>`)."""
     from . import model_pass
     try:
         mf = model_pass.model_file(server, model, get=get)
@@ -81,66 +87,10 @@ def describer_label(server: str, model: str, *, get=None) -> str:
     return label_of(mf.weights, model)
 
 
-def _options(engine: dict[str, Any]) -> list[str]:
-    opts = (engine.get("options") or {}).get("Options") or []
-    return [str(o) for o in opts]
-
-
-def slots_of(engine: dict[str, Any]) -> int:
-    """The server's slots, from `parallel:<n>` in its load options (1 when
-    unstated, llama.cpp's default)."""
-    for o in _options(engine):
-        if o.startswith("parallel:"):
-            return int(o.split(":", 1)[1])
-    return 1
-
-
-def binding_settings_missing(engine: dict[str, Any]) -> list[str]:
-    """What the stated run lacks of the describer's binding settings (§9), in
-    plain words; [] when it has them all."""
-    missing = []
-    opts = _options(engine)
-    if slots_of(engine) != 1:
-        missing.append(f"one slot (`parallel:1` in the model's options; it runs {slots_of(engine)}, "
-                       f"and batch invariance is not measured)")
-    if "cache_ram:0" not in opts:
-        missing.append("the prompt cache off (`cache_ram:0` in the model's options)")
-    device = str(engine.get("device") or "")
-    env = engine.get("env") or {}
-    for vendor, var, value in VENDOR_MODES:
-        if vendor.lower() in device.lower() and str(env.get(var)) != value:
-            missing.append(f"{var}={value} in the model's env ({device}; invariant 12)")
-    return missing
-
-
-def method(run: Any, *, config: str, label: str, set_id: str,
-           precision: str, settings: dict[str, Any]) -> dict[str, Any]:
-    """`step_of.method` (09 §9.3) from the describer's stated run and the
-    platform's defaults."""
-    prompt = settings["prompt"]
-    dec = settings["decoding"]
-    inp = settings["input"]
-    return {"kind": "model", "mode": "describe",
-            "model": {"weights": run.weights, "precision": precision,
-                      "label": label},
-            "engine": run.engine,
-            "prompt": {"sha256": hashlib.sha256(prompt.encode("utf-8")).hexdigest(), "text": prompt},
-            "decoding": {"temperature": 0, "seed": int(dec["seed"]),
-                         "max_tokens": int(dec["max_tokens"]), "top_k": 1},
-            "input": {"max_side": int(inp["max_side"]), "format": inp["format"],
-                      "resizer": inp.get("resizer") or _resizer()},
-            "set": set_id, "config": config}
-
-
-def _resizer() -> str:
-    from .describer import resizer_name
-    return resizer_name()
-
-
-def codex_dict(source: Codex, snapshot: str, method_: dict[str, Any], *, label: str,
-               nonce: str | None = None) -> dict[str, Any]:
+def codex_dict(source: Codex, snapshot: str, *, nonce: str | None = None) -> dict[str, Any]:
     """Her Codex, from her source's: the same space and layers (so the same
-    `space_id`), her own plugin, origin, record line, checks and `step_of`."""
+    `space_id`), her own plugin, origin, record line, checks and `step_of`
+    `{collection_id, snapshot, mode}` — no describer (09 §9.3, 2026-12-06)."""
     from app.licensing import combined_terms_sha256, stricter
     from app.plugins.step import source as step_source
     d = json.loads(source.canonical())
@@ -150,12 +100,13 @@ def codex_dict(source: Codex, snapshot: str, method_: dict[str, Any], *, label: 
     d["origin"] = dict(d["origin"], spec={"source_id": cx.STEP_PLUGIN,
                                           "nonce": nonce or secrets.token_hex(16)},
                        unit="figure", cutoff_rule="record-date",
-                       form="the read run's reading files: her method's text over each figure of "
-                            "her source (app/plugins/step/source.py)",
+                       form="the read pass's reading files: each author's description of a figure "
+                            "of her source, with its two tags (app/plugins/step/source.py)",
                        jurisdiction=None)
     d["parser"] = {"id": cx.STEP_PLUGIN, "version": step_source.StepSource.PARSER_VERSION}
+    # her title names no author: each description names its own (05 §5.3)
     d["descriptive"] = dict(d["descriptive"], title=f"{d['descriptive'].get('title') or source.plugin}"
-                                                    f" — described by {label}")
+                                                    f" — described")
     if isinstance(d.get("slicing"), dict):
         d["slicing"] = {k: v for k, v in d["slicing"].items() if k in ("container",)} | {
             "container": "jsonl"}
@@ -172,7 +123,7 @@ def codex_dict(source: Codex, snapshot: str, method_: dict[str, Any], *, label: 
                     "terms_sha256": (lambda h: f"sha256:{h}" if h else None)(
                         combined_terms_sha256(terms[0]["sha256"], terms[1]["sha256"])),
                     "terms": terms}
-    d["step_of"] = {"collection_id": source.collection_id, "snapshot": snapshot, "method": method_}
+    d["step_of"] = {"collection_id": source.collection_id, "snapshot": snapshot, "mode": "describe"}
     return d
 
 
@@ -250,32 +201,17 @@ def load_in_force(server: str, model: str, vega_url: str, *, get=None, post=None
     return runs_mod.describe(server, rid, get=get, at=f"{base}/vega/runs/{rid}")
 
 
-def build(root: Path, source_name: str, *, server: str, model: str, vega_url: str,
-          get=None, nonce: str | None = None, settings_path: Path | None = None) -> Codex:
+def build(root: Path, source_name: str, *, nonce: str | None = None) -> Codex:
     """Her Codex, every field determined by the node (module docstring):
-    nothing is written here. Refused before anything is made where the
-    describer's stated run lacks a binding setting."""
+    nothing is written here, and no describer is asked."""
     from . import collection as col, seed
-    from .describer import served_digest
-    if get is None:
-        from app import httpc
-        get = httpc.get
     source = col.read(root, source_name)
     if source.space is None:
         raise CodexError(f"{source_name} has no space: a step-sister lands in her source's space")
     ids = seed.snapshot_ids(root, col.name_of(root, source.collection_id))
     if not ids:
-        raise CodexError(f"{source_name} holds no snapshot yet: her method reads a published "
+        raise CodexError(f"{source_name} holds no snapshot yet: her descriptions are of a published "
                          f"snapshot of it (step_of.snapshot), so build {source_name}'s first")
-    run = load_in_force(server, model, vega_url, get=get)
-    missing = binding_settings_missing(run.engine)
-    if missing:
-        raise CodexError(f"the describer {model} runs without " + "; ".join(missing)
-                         + ". Its model file supplies them (derived-reading-amendment.md §9)")
-    settings = defaults(settings_path)
-    label = describer_label(server, model, get=get)
-    m = method(run, config=served_digest(server, model, get=get)(), label=label,
-               set_id=read_set.set_id(), precision=settings["precision"], settings=settings)
-    codex = cx.from_dict(codex_dict(source, ids[-1], m, label=label, nonce=nonce))
+    codex = cx.from_dict(codex_dict(source, ids[-1], nonce=nonce))
     cx.validate(codex)
     return codex

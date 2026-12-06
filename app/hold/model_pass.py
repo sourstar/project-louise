@@ -35,7 +35,7 @@ groups would serve them one after the other; one thread per resource is the
 change then, and nothing here needs another shape for it.
 
 THE MODEL FILE IS READ AS LOCALAI SERVES IT (`GET /api/models/edit/<name>`,
-as `describer.served_digest` hashes it), for two fields: `concurrency_groups`
+as `describer.served_yaml` reads it), for two fields: `concurrency_groups`
 and `parameters.model` (the weights file). A model file is YAML; the staged
 ones are its JSON subset. STANDARD, WRITTEN DOWN: a YAML parser (PyYAML) would
 read any file; it is a new dependency (CLAUDE.md: asked first), and the two
@@ -60,8 +60,8 @@ CHEAP_PER_TURN = 2000
 #: how long a model file read is kept (its groups, its weights)
 MODEL_FILE_TTL_S = 300.0
 #: a deferred producer's next turn: not before this, doubled at each deferral
-#: in a row up to DEFER_BACKOFF_MAX_S — a load that differs from the gate's
-#: is not woken every scheduler re-probe (60 s)
+#: in a row up to DEFER_BACKOFF_MAX_S — a load that differs from the one a
+#: producer writes under is not woken every scheduler re-probe (60 s)
 DEFER_BACKOFF_S = 60.0
 DEFER_BACKOFF_MAX_S = 900.0
 #: the pass's sleep when no turn ran
@@ -86,7 +86,7 @@ class Producer(Protocol):
     model: str           # the name it asks there
 
     def blocked(self) -> str | None:
-        """Why it cannot run now (the node's mode, its gate, a pause), or None."""
+        """Why it cannot run now (the node's mode, a pause, a model it cannot read), or None."""
 
     def check(self, first: bool) -> Hashable:
         """R4: its served file and its load in force, as a token two checks

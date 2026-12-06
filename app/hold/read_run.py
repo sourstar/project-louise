@@ -1,18 +1,23 @@
-"""A step-sister's READ GATE and READ RUN on this node (stage (c); 03 §3.2
-`read-gate`, 09 §9.3 `step_of.method`, app/hold/describer.py).
+"""A step-sister's READ PASS on this node (02 §2.7, app/hold/describer.py;
+docs/notes/step-sister-authors-amendment.md §2–§3, the operator, 2026-12-06).
 
-`gate`: the describer, as the Codex names it, reads the read set (16
-figures; app/hold/read_set.py) one at a time, again in reverse, over three
-fresh loads and at its slots. Before it, the load in force (VeGa's
-`/vega/loads`) must be the Codex's weights and engine, and the served model
-file its `config`. The verdict is recorded under the collection's state with
-the run and the file it was measured on.
+`read` (`louise hold collection read <name>`, by hand; the worker's read stage,
+app/hold/read_stage.py, walks the same figures a few at a time): every carried
+figure of her source's snapshot, in batches, each description written with
+its AUTHOR's two tags (`extra.method`, app/plugins/step/source.py), taken from
+the describer as it runs now (`method_in_force`): its label, the name of the
+weights file its model file loads (`step_create.describer_label`), and the
+LOAD IN FORCE as VeGa states it (`/vega/loads`, its weights digest, the
+projector a member), read again before and after each batch
+(`describer.read_batch`), with the platform prompt's sha256. A deferred batch
+stops the pass; the next pass resumes (a held description is carried,
+invariant 2).
 
-`read`: every carried figure of her source's pinned snapshot, in batches,
-each written only under option B's check (describer.read_batch: the file and
-the load before and after). It refuses to start unless the recorded gate
-PASSED on the load in force and the file served now. A deferred batch stops
-the pass; the next pass resumes (a held reading is carried, invariant 2).
+THE READ GATE IS GONE, and with it the model-file pin (derived-reading-
+amendment.md §4, §8–9): "The embeddings are numerically measurable and only
+on those the gating shall be made" (the operator, 2026-12-06). Her gate is her
+embedder's, as any collection's (invariant 12). A new describer adds its
+descriptions beside the old one's, which stay.
 """
 from __future__ import annotations
 
@@ -21,19 +26,14 @@ import fcntl
 import json
 import time
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import Any, Iterator
 
-from . import collection as col, describer as dsc, read_set, step_create
+from . import collection as col, describer as dsc, step_create
 from .codex import Codex, CodexError
 
-GATE_FILE = "read-gate.json"
 #: the figures recorded as faults (describer.read_batch): state, never corpus
 ERRORS_FILE = "read-errors.json"
 BATCH = 16
-
-
-def _gate_path(root: Path, name: str) -> Path:
-    return Path(root) / name / "state" / GATE_FILE
 
 
 def errors_path(root: Path, name: str) -> Path:
@@ -41,88 +41,37 @@ def errors_path(root: Path, name: str) -> Path:
 
 
 def status(root: Path, name: str) -> dict[str, Any]:
-    """What `hold collection show` says of a step-sister's method run: the
-    last read gate, and every figure recorded as a fault, named."""
-    try:
-        g = json.loads(_gate_path(root, name).read_text(encoding="utf-8"))
-        gate_ = {k: g.get(k) for k in ("passed", "run_id", "config", "at", "readings")}
-    except (OSError, ValueError):
-        gate_ = None
+    """What `hold collection show` says of a step-sister's read pass: every
+    figure recorded as a fault, named."""
     errs = dsc.read_errors(errors_path(root, name))
-    return {"read_gate": gate_, "figure_errors": [dict(v, figure=k) for k, v in sorted(errs.items())]}
+    return {"figure_errors": [dict(v, figure=k) for k, v in sorted(errs.items())]}
 
 
-def _method(codex: Codex) -> dict[str, Any]:
+def source_of(codex: Codex) -> str:
+    """Her source's `collection_id` (`step_of`); refused for any other Codex."""
     if getattr(codex, "step_of", None) is None:
-        raise CodexError(f"{codex.collection_id[:23]}… is not a step-sister: it names no method")
-    return codex.step_of["method"]
+        raise CodexError(f"{codex.collection_id[:23]}… is not a step-sister: it names no source")
+    return codex.step_of["collection_id"]
 
 
-def _check_in_force(m: dict[str, Any], load, served: str) -> None:
-    differs = dsc._load_matches(load, m)
-    if differs:
-        raise CodexError(f"{differs}: her method is not what this node runs now; nothing is read")
-    if served != m["config"]:
-        raise CodexError(f"the describer's model file is {served}, not the Codex's {m['config']}: "
-                         f"nothing is read")
-
-
-def _never() -> bool:
-    return False
-
-
-def gate(root: Path, name: str, *, server: str, model: str, vega_url: str, get=None, post=None,
-         reload: Callable[[], None] | None = None, stream=None) -> dict[str, Any]:
-    """Run the read gate and record its verdict (passed or not)."""
-    codex = col.read(root, name)
-    m = _method(codex)
-    load = step_create.load_in_force(server, model, vega_url, get=get)
-    config = dsc.served_digest(server, model, get=get)()
-    _check_in_force(m, load, config)
-    figs = [(sha, dsc.prepare(data, max_side=int(m["input"]["max_side"]), format=m["input"]["format"]))
-            for sha, data in read_set.load(m["set"])]
-    if reload is None:
-        from app import model_load
-
-        def reload() -> None:
-            model_load.unload(server, model)
-    describer = dsc.Describer(server, model, m, post=post, stream=stream)
-    # STREAMED, as the read stage reads (its R1 closes a figure's stream for a
-    # question): the gate measures that mode, and one unstreamed reading of the
-    # first figure is held to the same bytes (`read_gate`'s `unstreamed`)
-    verdict = dsc.read_gate(figs, lambda p: describer.read_stream(p, _never), reload,
-                            slots=step_create.slots_of(m["engine"]), unstreamed=describer.read)
-    after = step_create.load_in_force(server, model, vega_url, get=get)
-    if after.run_id != load.run_id:
-        raise CodexError("the describer's load changed during the gate (another run answered "
-                         "after the reloads): the gate measured nothing that can be held to")
-    body = {"run_id": load.run_id, "config": config, "set": m["set"],
-            "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())} | verdict.as_dict()
-    p = _gate_path(root, name)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(body, sort_keys=True, indent=1), encoding="utf-8")
-    tmp.replace(p)
-    return body
-
-
-def gate_record(root: Path, name: str) -> dict[str, Any] | None:
-    """The last read gate's record, or None."""
+def tags_of(load: Any, label: str, settings: dict[str, Any]) -> dict[str, Any]:
+    """A model-made description's two tags (09 §9.5 `extra.method`): the
+    describer's label, the load's weights digest (the projector a member) and
+    the sha256 of the prompt it is asked with."""
+    from app.plugins.step import source as step_source
     try:
-        g = json.loads(_gate_path(root, name).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return g if isinstance(g, dict) else None
+        return step_source.model_method(label, load.weights, settings["prompt"])
+    except ValueError as e:
+        raise CodexError(f"the describer's load names no weights digest a description can carry: {e}") from e
 
 
-def gate_passed(root: Path, name: str, run_id: str, config: str, *, stream: bool = False) -> bool:
-    """The recorded gate PASSED on this load and this file — and, with
-    `stream`, measured the streamed mode the read stage reads in."""
-    g = gate_record(root, name)
-    if g is None:
-        return False
-    return (bool(g.get("passed")) and g.get("run_id") == run_id and g.get("config") == config
-            and (not stream or g.get("stream") is True))
+def method_in_force(server: str, model: str, vega_url: str, *, settings: dict[str, Any],
+                    get=None, post=None) -> tuple[dict[str, Any], Any]:
+    """The author a description read now is written under, and the load it
+    was read from: the load in force (`step_create.load_in_force`, which wakes
+    the describer once where VeGa names none) and the model file's label."""
+    load = step_create.load_in_force(server, model, vega_url, get=get, post=post)
+    return tags_of(load, step_create.describer_label(server, model, get=get), settings), load
 
 
 def source_figures(root: Path, source_name: str, snapshot_id: str) -> Iterator[dsc.Figure]:
@@ -263,18 +212,28 @@ def ready_to_snapshot(root: Path, name: str) -> tuple[bool, str]:
     return True, f"{name} read {p.get('source')} {p.get('snapshot')} whole"
 
 
-def prune(corpus_root: Path, keep: set[int]) -> int:
-    """Remove every reading (and its plate) whose (uid, figure) is not in the
-    source snapshot read whole: her next snapshot tombstones it, as her source
-    did (an origin that replaces in place, invariant 11). The count removed."""
+def prune(corpus_root: Path, keep: set[tuple[str, str]]) -> int:
+    """Remove every description, BY ANY AUTHOR (and its plate), whose (source
+    uid, figure sha256) is not in the source snapshot read whole: her next
+    snapshot tombstones it, as her source did (an origin that replaces in
+    place, invariant 11). A figure still held keeps every author's
+    description. Each reading file is read once — a whole pass's end, never a
+    round's cost; one that does not read is left as it is (its build says
+    why). The count removed."""
     from app.plugins.step import source as step_source
     root = Path(corpus_root) / step_source.READINGS
     gone = 0
     if not root.is_dir():
         return 0
     for f in sorted(root.glob("*/*.json")):
-        stem = f.name.removesuffix(".json")
-        if stem.isdigit() and int(stem) not in keep:
+        if not f.name.removesuffix(".json").isdigit():
+            continue
+        try:
+            r = json.loads(f.read_bytes())
+            at = ((r.get("source") or {}).get("uid"), r.get("figure_sha256"))
+        except (OSError, ValueError, AttributeError):
+            continue
+        if at not in keep:
             f.unlink()
             f.with_suffix(".png").unlink(missing_ok=True)
             gone += 1
@@ -283,43 +242,38 @@ def prune(corpus_root: Path, keep: set[int]) -> int:
 
 def read(root: Path, name: str, *, corpus_root: Path, server: str, model: str, vega_url: str,
          batch: int = BATCH, get=None, post=None, limit: int | None = None,
-         snapshot: str | None = None) -> dict[str, Any]:
+         snapshot: str | None = None, settings: dict[str, Any] | None = None) -> dict[str, Any]:
     """One read pass over her source's snapshot (`snapshot`, else the source's
-    NEWEST: the cascade's): batches until it is read or a batch defers. A pass
-    that reads it WHOLE prunes the readings it no longer holds and says so in
-    `read-progress.json`, the completeness gate's. Returns the counts and,
-    where it stopped early, why."""
+    NEWEST: the cascade's): batches until it is read or a batch defers, each
+    description under the author in force (`method_in_force`). A pass that
+    reads it WHOLE prunes the descriptions of figures it no longer holds and
+    says so in `read-progress.json`, the completeness gate's. Returns the
+    counts and, where it stopped early, why."""
     with read_lock(root, name):
         return _read(root, name, corpus_root=corpus_root, server=server, model=model,
                      vega_url=vega_url, batch=batch, get=get, post=post, limit=limit,
-                     snapshot=snapshot)
+                     snapshot=snapshot, settings=settings)
 
 
 def _read(root: Path, name: str, *, corpus_root: Path, server: str, model: str, vega_url: str,
-          batch: int, get, post, limit: int | None, snapshot: str | None) -> dict[str, Any]:
-    from app.plugins.step import source as step_source
+          batch: int, get, post, limit: int | None, snapshot: str | None,
+          settings: dict[str, Any] | None) -> dict[str, Any]:
     from . import seed
     codex = col.read(root, name)
-    m = _method(codex)
-    so = codex.step_of
-    load = step_create.load_in_force(server, model, vega_url, get=get)
-    digest = dsc.served_digest(server, model, get=get)
-    config = digest()
-    _check_in_force(m, load, config)
-    if not gate_passed(root, name, load.run_id, config):
-        raise CodexError(f"{name}: no passing read gate on the load in force ({load.run_id[:23]}…) "
-                         f"and the file served now: run `hold collection read {name} --gate` first")
-    source = col.name_of(root, so["collection_id"])
+    source = col.name_of(root, source_of(codex))
+    settings = settings or step_create.defaults()
+    method, _ = method_in_force(server, model, vega_url, settings=settings, get=get, post=post)
     if snapshot is None:
         ids = seed.snapshot_ids(root, source)
-        snapshot = ids[-1] if ids else so["snapshot"]
-    describer = dsc.Describer(server, model, m, post=post)
+        snapshot = ids[-1] if ids else codex.step_of["snapshot"]
+    describer = dsc.Describer(server, model, settings, post=post)
     total = dsc.BatchResult()
     pending: list[dsc.Figure] = []
 
     def flush() -> bool:
-        r = dsc.read_batch(corpus_root, pending, describer, pin=m["config"], config_digest=digest,
-                           load_of=lambda: step_create.load_in_force(server, model, vega_url, get=get),
+        r = dsc.read_batch(corpus_root, pending, describer, method=method,
+                           load_of=lambda: step_create.load_in_force(server, model, vega_url, get=get,
+                                                                     post=post),
                            errors_path=errors_path(root, name))
         total.written += r.written
         total.carried += r.carried
@@ -331,14 +285,14 @@ def _read(root: Path, name: str, *, corpus_root: Path, server: str, model: str, 
         return r.deferred == 0
 
     seen = 0
-    keep: set[int] = set()
+    keep: set[tuple[str, str]] = set()
     whole = True
     for f in source_figures(root, source, snapshot):
         if limit is not None and seen >= limit:
             whole = False
             break
         seen += 1
-        keep.add(step_source.native_id(f.source_uid, f.figure_sha256))
+        keep.add((f.source_uid, f.figure_sha256))
         pending.append(f)
         if len(pending) >= batch and not flush():
             whole = False
@@ -350,9 +304,10 @@ def _read(root: Path, name: str, *, corpus_root: Path, server: str, model: str, 
     out = {"written": total.written, "carried": total.carried, "deferred": total.deferred,
            "waiting": total.waiting, "errors": total.errors, "removed": removed, "why": total.why}
     # written whole and durably, as a reading is (describer._write: write,
-    # fsync, rename): the completeness gate reads it
+    # fsync, rename): the completeness gate reads it, and the read stage the
+    # author it read under (`method`)
     dsc._write(progress_path(root, name), json.dumps(
-        {"source": source, "snapshot": snapshot, "complete": complete,
+        {"source": source, "snapshot": snapshot, "complete": complete, "method": method,
          "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), **out},
         sort_keys=True, indent=1).encode("utf-8"))
     return out

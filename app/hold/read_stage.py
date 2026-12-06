@@ -4,9 +4,9 @@ operator, 2026-11-29, "A"; built 2026-12-06, "Implement The met described step
 sister"). A producer of the model pass (app/hold/model_pass.py).
 
 What it keeps from the read run as built (app/hold/read_run.py,
-app/hold/describer.py): the read gate, the two checks around every reading
-(option B and the load in force), the carry key, the faults file and the
-completeness gate. What it adds:
+app/hold/describer.py): the two checks around every reading (the load in
+force, R4), the carry key, the faults file and the completeness gate. What it
+adds:
 
 - THE CURSOR (§4): `read-progress.json` `cursor`, the last figure done in the
   walk's order (`read_run.walk_figures`); a turn resumes there and costs the
@@ -27,9 +27,19 @@ completeness gate. What it adds:
   describer's weights resident — the mode's chat model loads the same weights
   file — and otherwise stands aside, saying which mode would read, or that
   none would.
-- A STREAMED READING, CANCELLED FOR A QUESTION (R1): the gate measured that
-  mode (`gate_passed(..., stream=True)`).
+- A STREAMED READING, CANCELLED FOR A QUESTION (R1).
 - ONE READER AT A TIME: `read_run.read_lock`, also taken by the hand command.
+
+THE AUTHOR IN FORCE (docs/notes/step-sister-authors-amendment.md §2–§3, the
+operator, 2026-12-06): each description is written with its author's two
+tags (`extra.method`): the describer's label and the load in force's weights
+digest, with the platform prompt's sha256 (`read_run.tags_of`). A pass reads
+under ONE author, kept in `read-progress.json` `method`: learnt without waking
+the describer where VeGa names its load (`_peek`), by waking it once where
+her pass has none yet. Another author in force — a new describer, or another
+prompt — begins her pass again under its tags, and what the last one
+described stays, beside it. The read gate and the model-file pin are gone:
+her gate is her embedder's (invariant 12).
 """
 from __future__ import annotations
 
@@ -118,9 +128,14 @@ class ReadProducer:
         self._runs: dict[str, Any] = {}
         self._lock_cm = None
         self._source = ""
+        #: the author her pass writes under (`extra.method`), and the
+        #: platform describer's settings it is asked with
         self._method: dict[str, Any] = {}
+        self._settings: dict[str, Any] = {}
+        #: another author the last check found in force: the next `blocked`
+        #: begins her pass again under it
+        self._retag: dict[str, Any] | None = None
         self._describer: dsc.Describer | None = None
-        self._gate: dict[str, Any] | None = None
         self._turn: dict[str, int] = {}
         self._ask_s = 0.0
 
@@ -131,8 +146,9 @@ class ReadProducer:
             self._state = read_run.progress(self.root, self.name) or {}
         return self._state
 
-    def _new_pass(self, snapshot: str) -> None:
+    def _new_pass(self, snapshot: str, method: dict[str, Any] | None) -> None:
         self._state = {"source": self._source, "snapshot": snapshot, "complete": False, "by": STAGE,
+                       "method": method,
                        "cursor": None, "wrapped": False, "waiting": 0, "waiting_list": [],
                        "waiting_dropped": 0, "deferred": 0, "written": 0, "carried": 0,
                        "errors": 0, "removed": 0, "why": None, "at": _now()}
@@ -141,7 +157,8 @@ class ReadProducer:
         self._retry = []
         self._out = set()
         self._save()
-        self.log("info", f"read pass begins over {self._source} {snapshot}")
+        self.log("info", f"read pass begins over {self._source} {snapshot}"
+                         + (f", described by {method['id']}" if method else ""))
 
     def _save(self) -> None:
         s = self._progress()
@@ -170,52 +187,76 @@ class ReadProducer:
         if down:
             return down
         from . import collection as col
-        from . import seed
+        from . import seed, step_create
         try:
             codex = col.read(self.root, self.name)
-            self._method = read_run._method(codex)
-            self._source = col.name_of(self.root, codex.step_of["collection_id"])
-        except (CodexError, OSError, KeyError, TypeError) as e:
-            return f"her Codex names no readable method or source: {e}"
+            self._source = col.name_of(self.root, read_run.source_of(codex))
+            self._settings = step_create.defaults()
+        except (CodexError, OSError, KeyError, TypeError, ValueError) as e:
+            return f"her Codex names no readable source, or the describer's settings do not read: {e}"
         ids = seed.snapshot_ids(self.root, self._source)
         if not ids:
             return f"her source {self._source} holds no snapshot yet"
         newest = ids[-1]
         s = self._progress()
+        now, self._retag = self._retag or self._peek(), None
         if (s.get("snapshot") != newest or s.get("source") != self._source
                 or (s.get("by") != STAGE and not s.get("complete"))):
             # a new source snapshot, or a hand pass left unfinished: a pass of
             # her own from the start (what is held is carried, not read again)
-            self._new_pass(newest)
+            self._new_pass(newest, now or s.get("method"))
             s = self._progress()
+        elif now is not None and s.get("method") not in (None, now):
+            # ANOTHER AUTHOR IN FORCE: her pass begins again under its tags; the
+            # last author's descriptions stay, beside the new ones
+            self.log("info", f"the describer in force is now {now['id']} ({now['model'][:19]}…), "
+                             f"not {s['method'].get('id')}: her pass begins again under it")
+            self._new_pass(newest, now)
+            s = self._progress()
+        elif now is not None and s.get("method") is None:
+            s["method"] = now
+            self._save()
         if s.get("complete"):
             return f"read {self._source} {newest} whole: waits for her source's next snapshot"
         aside = self._mode_rule()
         if aside:
             return aside
-        try:
-            config = dsc.served_digest(self.server, self.model, get=self.get)()
-        except Exception as e:                           # noqa: BLE001 — the server away: a wait
-            return f"waits: the describer's model file could not be read ({e})"
-        g = read_run.gate_record(self.root, self.name)
-        if not (g and g.get("passed") and g.get("config") == config and g.get("stream") is True):
-            return (f"waits for a passing read gate, streamed, on the describer's model file served now "
-                    f"({config[:19]}…): `louise hold collection read {self.name} --gate`")
-        if config != self._method.get("config"):
-            return (f"waits: the describer's model file is {config[:19]}…, not her Codex's "
-                    f"{str(self._method.get('config'))[:19]}…")
+        if s.get("method") is None:
+            # her pass has no author yet: learnt from the load, the describer
+            # woken once (the mode rule passed: its weights are the mode's)
+            try:
+                s["method"], _ = read_run.method_in_force(self.server, self.model, self.vega_url,
+                                                          settings=self._settings, get=self.get,
+                                                          post=self.post)
+            except Exception as e:                       # noqa: BLE001 — the describer away: a wait
+                return f"waits: the describer's load in force could not be read ({e})"
+            self._save()
         try:
             self._lock_cm = read_run.read_lock(self.root, self.name)
             self._lock_cm.__enter__()
         except read_run.ReadBusy as e:
             self._lock_cm = None
             return str(e)
-        self._gate = g
+        self._method = dict(s["method"])
         self._faulted = dsc.read_errors(read_run.errors_path(self.root, self.name))
-        self._describer = dsc.Describer(self.server, self.model, self._method, post=self.post,
+        self._describer = dsc.Describer(self.server, self.model, self._settings, post=self.post,
                                         stream=self.stream)
         self._turn = {"read": 0, "carried": 0, "waiting": 0, "faults": 0}
         return None
+
+    def _tags(self, load: Any) -> dict[str, Any]:
+        from . import step_create
+        return read_run.tags_of(load, step_create.describer_label(self.server, self.model, get=self.get),
+                                self._settings)
+
+    def _peek(self) -> dict[str, Any] | None:
+        """The author in force WITHOUT waking the describer (`/vega/loads`
+        and its model file's label); None where it is not loaded now, or
+        cannot be read: the turn's first check reads it then."""
+        try:
+            return self._tags(self._load_now())
+        except Exception:                                # noqa: BLE001 — not loaded, or away: not known now
+            return None
 
     def _mode_rule(self) -> str | None:
         """§3 and R6: None where the node's mode of use keeps the describer's
@@ -247,15 +288,11 @@ class ReadProducer:
 
     # ----------------------------------------------------------------- check
 
-    def check(self, first: bool) -> tuple[str, str]:
-        """R4: the served file and the load in force, against her Codex and her gate."""
+    def check(self, first: bool) -> str:
+        """R4: the load in force, against the author her pass writes under
+        (its weights, its label, the prompt). Another author DEFERS, and the
+        next turn begins her pass again under it (`_retag`)."""
         from . import step_create
-        try:
-            config = dsc.served_digest(self.server, self.model, get=self.get)()
-        except Exception as e:
-            raise model_pass.Deferred(f"the describer's model file could not be read: {e}") from e
-        if config != self._method.get("config"):
-            raise model_pass.Deferred(f"the describer's model file is {config[:19]}…, not her Codex's")
         try:
             if first:
                 load = step_create.load_in_force(self.server, self.model, self.vega_url,
@@ -263,18 +300,18 @@ class ReadProducer:
                 self._runs[load.run_id] = load
             else:
                 load = self._load_now()
+            tags = self._tags(load)
         except model_pass.Deferred:
             raise
         except Exception as e:
             raise model_pass.Deferred(f"the describer's load in force could not be read: {e}") from e
-        differs = dsc._load_matches(load, self._method)
-        if differs:
-            raise model_pass.Deferred(differs)
-        if load.run_id != (self._gate or {}).get("run_id"):
+        if tags != self._method:
+            self._retag = tags
             raise model_pass.Deferred(
-                f"the describer's load in force is run {load.run_id[:23]}…, not the one her gate passed "
-                f"on: `louise hold collection read {self.name} --gate`")
-        return config, load.run_id
+                f"the describer in force is {tags['id']} ({tags['model'][:19]}…, prompt "
+                f"{tags['prompt'][:19]}…), not the author her pass writes under, "
+                f"{self._method.get('id')}: her pass begins again under it")
+        return load.run_id
 
     def _load_now(self):
         """`/vega/loads` without waking the describer, `/vega/runs` read once a run (R4)."""
@@ -352,10 +389,10 @@ class ReadProducer:
         return None
 
     def _complete(self, s: dict[str, Any]) -> None:
-        """The pass read the snapshot whole: the readings it keeps, the rest
-        pruned (`read_run.prune`), and the completeness gate opened."""
-        from app.plugins.step import source as step_source
-        keep = {step_source.native_id(at.uid, at.figure)
+        """The pass read the snapshot whole: the descriptions it keeps (every
+        author's, of a figure still held), the rest pruned (`read_run.prune`),
+        and the completeness gate opened."""
+        keep = {(at.uid, at.figure)
                 for at in read_run.walk_figures(self.root, self._source, s["snapshot"])}
         s["removed"] = read_run.prune(self.corpus_root, keep)
         s["complete"] = True
@@ -405,9 +442,9 @@ class ReadProducer:
             return Prep("fault", fault=f"the held figure does not read as its sha256: {e}")
         if hashlib.sha256(data).hexdigest() != f.figure_sha256:
             return Prep("fault", fault="the held figure's bytes are not the sha256 its record names")
-        m = self._method
+        inp = self._settings["input"]
         try:
-            p = dsc.prepare(data, max_side=int(m["input"]["max_side"]), format=m["input"]["format"])
+            p = dsc.prepare(data, max_side=int(inp["max_side"]), format=inp["format"])
         except Exception as e:                           # noqa: BLE001 — undecodable: a fault
             return Prep("fault", fault=f"the figure does not decode: {type(e).__name__}: {e}")
         return Prep("read", data=data, prepared=p)
@@ -484,14 +521,14 @@ class ReadProducer:
         f = unit.fig
         if r.cut:
             # a fragment is not a reading (describer.read_batch's rule): a fault
-            self._fault(unit, f"the reading stopped at the method's max_tokens "
-                              f"({int(self._method['decoding']['max_tokens'])}): a fragment, not written")
+            self._fault(unit, f"the reading stopped at the describer's max_tokens "
+                              f"({int(self._settings['decoding']['max_tokens'])}): a fragment, not written")
             self._done(unit)
             return
         assert prep.prepared is not None
-        n = step_source.native_id(f.source_uid, f.figure_sha256)
+        n = step_source.native_id(f.source_uid, f.figure_sha256, self._method)
         dsc._write(self.corpus_root / step_source.reading_path(n),
-                   dsc.reading_file(f, prep.data, prep.prepared, r, self._method))
+                   dsc.reading_file(f, prep.data, r, self._method))
         s = self._progress()
         s["written"] = int(s.get("written") or 0) + 1
         self._turn["read"] += 1

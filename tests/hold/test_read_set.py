@@ -1,4 +1,6 @@
-"""The read set shipped in the platform image (03 §3.2 `read-gate`)."""
+"""The reference figures shipped in the platform image (once the read gate's
+read set; docs/notes/step-sister-authors-amendment.md §4: figures 0–9 are the
+ten a describer is measured on)."""
 from __future__ import annotations
 
 import shutil
@@ -17,7 +19,7 @@ def test_the_shipped_set_is_16_verified_figures_each_preparable():
 
 
 def test_another_set_id_or_a_changed_figure_is_refused(tmp_path):
-    with pytest.raises(read_set.ReadSetError, match="names read set"):
+    with pytest.raises(read_set.ReadSetError, match="asked for the figure set"):
         read_set.load("sha256:" + "0" * 64)
     root = tmp_path / "describe"
     shutil.copytree(read_set.SETS_DIR, root)

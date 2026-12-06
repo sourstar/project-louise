@@ -1,12 +1,14 @@
 """A STEP-SISTER's Codex (operator, 2026-11-29: "Step sister it is … Build
 both met and its step-sister"; STEP_VERSION, 02 §2.7 as amended;
-docs/notes/derived-reading-amendment.md, reviewed by Architecture).
+docs/notes/derived-reading-amendment.md, reviewed by Architecture;
+docs/notes/step-sister-authors-amendment.md, the operator, 2026-12-06).
 
-Version 13 is version 11 plus `step_of`: the source and the method, inside
-`collection_id`, outside `space_id`. Her method is a frozen model read with
-GREEDY decoding, its prompt byte-exact with its sha256, its precision stated.
-Her uids are a function of identity, never a counter; her licence is the
-stricter of her source's and her model's, with one ack over both texts."""
+Version 13 is version 11 plus `step_of`: her source, its snapshot and her
+MODE, inside `collection_id`, outside `space_id` — and no author: each
+description names its own (`extra.method`, the two tags). Her uids are a
+function of identity (the source record, the figure, the author), never a
+counter: one record per figure PER AUTHOR. Her licence is the stricter of
+her source's and her method's, with one ack over both texts."""
 from __future__ import annotations
 
 import hashlib
@@ -23,12 +25,16 @@ from tests.hold.conftest import pubmed
 
 PROMPT = "Describe what is visible in this image. Do not name places, people or works."
 SOURCE_ID = "sha256:" + "a" * 64
-SET_ID = "sha256:" + "b" * 64
+LABEL = "Qwen3.6-35B-A3B"
+WEIGHTS = "sha256:" + "1" * 64
+#: a model's two tags (09 §9.5 as amended 2026-12-06)
+MODEL = step.model_method(LABEL, WEIGHTS, PROMPT)
+#: a person's
+HUMAN = step.human_method("Anna")
 
 
-def _step(**method) -> dict:
+def _step(**step_of) -> dict:
     d = json.loads(pubmed(version=5).canonical())
-    engine = d["space"]["encoder"]["engine"]
     d.update(version=13, plugin="step", record_line=1)
     d["origin"] = dict(d["origin"], spec={"source_id": "step", "nonce": "0" * 32},
                        unit="figure", cutoff_rule="record-date")
@@ -37,16 +43,7 @@ def _step(**method) -> dict:
     d["validation"] = dict(d["validation"],
                            checks=[c for c in d["validation"]["checks"] if c in cx.STEP_CHECKS],
                            required=[c for c in d["validation"]["required"] if c in cx.STEP_CHECKS])
-    m = {"kind": "model", "mode": "describe",
-         "model": {"weights": "sha256:" + "1" * 64,
-                   "precision": "F16", "label": "Qwen3.6-35B-A3B"},
-         "engine": engine,
-         "prompt": {"sha256": hashlib.sha256(PROMPT.encode()).hexdigest(), "text": PROMPT},
-         "decoding": {"temperature": 0, "seed": 0, "max_tokens": 512, "top_k": 1},
-         "input": {"max_side": 1024, "format": "png", "resizer": "pillow-12.3.0/lanczos"},
-         "set": SET_ID, "config": "sha256:" + "3" * 64}
-    m.update(method)
-    d["step_of"] = {"collection_id": SOURCE_ID, "snapshot": "2026-11", "method": m}
+    d["step_of"] = {"collection_id": SOURCE_ID, "snapshot": "2026-11", "mode": "describe"} | step_of
     d["license"] = {"class": "green", "terms_sha256": None,
                     "terms": [{"of": "source", "sha256": None}, {"of": "method", "sha256": None}]}
     return d
@@ -61,11 +58,37 @@ def test_a_step_sister_round_trips_at_version_13():
     assert cx.written_version(c.space, cx.STEP_VERSION) == cx.STEP_VERSION
 
 
-def test_the_method_is_inside_collection_id_and_outside_space_id():
+def test_two_creators_stay_apart_by_the_nonce_and_share_the_space():
     a = cx.from_dict(_step())
-    b = cx.from_dict(_step(input={"max_side": 768, "format": "png", "resizer": "pillow-12.3.0/lanczos"}))
-    assert a.collection_id != b.collection_id, "another method is another collection"
-    assert a.space_id == b.space_id, "the space is how text becomes vectors; the method is upstream"
+    d = _step()
+    d["origin"]["spec"]["nonce"] = "1" * 32
+    b = cx.from_dict(d)
+    cx.validate(b)
+    assert a.collection_id != b.collection_id, "two creators of one source are two collections"
+    assert a.space_id == b.space_id, "her space is her source's: no author is in it"
+    c = cx.from_dict(_step(snapshot="2026-12"))
+    assert c.collection_id != a.collection_id and c.space_id == a.space_id
+
+
+@pytest.mark.parametrize("extra", [
+    {"method": {"kind": "model", "model": {"weights": WEIGHTS}}},
+    {"describer": LABEL},
+    {"set": "sha256:" + "b" * 64},
+    {"config": "sha256:" + "3" * 64},
+])
+def test_step_of_refuses_any_key_beyond_the_three(extra):
+    """09 §9.3 as redefined 2026-12-06: `step_of` is exactly {collection_id,
+    snapshot, mode}; who described a figure is each record's own."""
+    with pytest.raises(CodexError, match=f"unknown field.*{next(iter(extra))}"):
+        cx.validate(cx.from_dict(_step(**extra)))
+
+
+@pytest.mark.parametrize("key", ["collection_id", "snapshot", "mode"])
+def test_step_of_requires_each_of_the_three(key):
+    d = _step()
+    del d["step_of"][key]
+    with pytest.raises(CodexError, match=f"missing field.*{key}"):
+        cx.validate(cx.from_dict(d))
 
 
 def test_step_of_is_refused_below_13_and_required_at_13():
@@ -87,35 +110,10 @@ def test_step_of_is_refused_below_13_and_required_at_13():
         cx.validate(eleven)          # a version-11 Codex of plugin "step" is not one
 
 
-@pytest.mark.parametrize("decoding", [
-    {"temperature": 1, "seed": 0, "max_tokens": 512, "top_k": 1},
-    {"temperature": 0, "seed": 0, "max_tokens": 512, "top_k": 40},
-    {"temperature": True, "seed": 0, "max_tokens": 512, "top_k": 1},
-])
-def test_non_greedy_decoding_is_refused_at_create(decoding):
-    with pytest.raises(CodexError, match="GREEDY"):
-        cx.validate(cx.from_dict(_step(decoding=decoding)))
-
-
-def test_a_prompt_whose_sha256_is_not_its_texts_is_refused():
-    with pytest.raises(CodexError, match="not the sha256 of its text"):
-        cx.validate(cx.from_dict(_step(prompt={"sha256": "0" * 64, "text": PROMPT})))
-
-
-def test_the_precision_is_stated_never_defaulted():
-    d = _step()
-    del d["step_of"]["method"]["model"]["precision"]
-    with pytest.raises(CodexError, match="missing field.*precision"):
-        cx.validate(cx.from_dict(d))
-    d = _step()
-    d["step_of"]["method"]["model"]["precision"] = ""
-    with pytest.raises(CodexError, match="precision is stated"):
-        cx.validate(cx.from_dict(d))
-
-
-def test_the_mode_is_a_closed_enum():
+@pytest.mark.parametrize("mode", ["ocr", "summarize", "", None, "Describe"])
+def test_the_mode_is_a_closed_enum(mode):
     with pytest.raises(CodexError, match="closed enum"):
-        cx.validate(cx.from_dict(_step(mode="ocr")))
+        cx.validate(cx.from_dict(_step(mode=mode)))
 
 
 def test_records_vs_origin_is_not_planned_for_a_step_sister():
@@ -145,43 +143,74 @@ def test_figure_is_a_unit_of_a_step_sister_only():
 
 # --- the uid ----------------------------------------------------------------
 
-def test_the_uid_is_a_function_of_identity_and_an_integer_below_2_63():
+def test_the_uid_formula_byte_for_byte():
+    """09 §9.5 as amended 2026-12-06: BLAKE2b-64 over the canonical JSON of
+    `[source uid, "sha256:<figure>", extra.method]`, read big-endian and
+    shifted right by one bit; the uid is `step:<n>`."""
     fig = "c" * 64
-    a, b = step.native_id("met:436535", fig), step.native_id("met:436535", fig)
-    assert a == b and isinstance(a, int) and 0 <= a < 2 ** 63
-    # 09 §9.5, byte for byte: BLAKE2b-64 over the canonical JSON of [uid, "sha256:<hex>"]
-    msg = ('["met:436535","sha256:' + fig + '"]').encode()
-    expect = int.from_bytes(hashlib.blake2b(msg, digest_size=8).digest(), "big") >> 1
-    assert a == expect
-    assert step.uid("met:436535", fig) == f"step:{a}"
-    assert step.native_id("met:436535", "d" * 64) != a
-    assert step.native_id("met:436536", fig) != a
+    a = step.native_id("met:436535", fig, MODEL)
+    assert a == step.native_id("met:436535", fig, dict(reversed(list(MODEL.items()))))
+    assert isinstance(a, int) and 0 < a < 2 ** 63
+    msg = ('["met:436535","sha256:' + fig + '",{"id":"' + LABEL + '","kind":"model","model":"'
+           + WEIGHTS + '","prompt":"sha256:' + hashlib.sha256(PROMPT.encode()).hexdigest()
+           + '"}]').encode()
+    assert a == int.from_bytes(hashlib.blake2b(msg, digest_size=8).digest(), "big") >> 1
+    assert step.uid("met:436535", fig, MODEL) == f"step:{a}"
+    human = ('["met:436535","sha256:' + fig + '",{"id":"Anna","kind":"human"}]').encode()
+    assert step.native_id("met:436535", fig, HUMAN) == int.from_bytes(
+        hashlib.blake2b(human, digest_size=8).digest(), "big") >> 1
+
+
+def test_one_record_per_figure_per_author():
+    fig = "c" * 64
+    ids = {step.native_id("met:436535", fig, m) for m in (
+        MODEL, HUMAN,
+        step.human_method("Marco"),
+        step.model_method(LABEL, "sha256:" + "2" * 64, PROMPT),       # another weights file, one name
+        step.model_method(LABEL, WEIGHTS, PROMPT + " Be brief."),     # the same model asked otherwise
+        step.model_method("Qwen3.5-9B", WEIGHTS, PROMPT))}
+    assert len(ids) == 6, "each author of a figure is a record of its own"
+    assert step.native_id("met:436535", "d" * 64, MODEL) not in ids
+    assert step.native_id("met:436536", fig, MODEL) not in ids
 
 
 def test_a_collision_is_refused_and_a_repeat_is_not_one(monkeypatch):
     fig = "c" * 64
-    assert len(step.check_unique([("met:1", fig), ("met:1", fig), ("met:2", fig)])) == 2
-    monkeypatch.setattr(step.source, "native_id", lambda u, f: 7)
+    assert len(step.check_unique([("met:1", fig, MODEL), ("met:1", fig, dict(MODEL)),
+                                  ("met:1", fig, HUMAN), ("met:2", fig, MODEL)])) == 3
+    monkeypatch.setattr(step.source, "native_id", lambda u, f, m: 7)
     with pytest.raises(step.StepIdCollision):
-        step.source.check_unique([("met:1", fig), ("met:2", fig)])
+        step.source.check_unique([("met:1", fig, MODEL), ("met:1", fig, HUMAN)])
+
+
+@pytest.mark.parametrize("bad", [
+    None, {}, {"kind": "robot", "id": "x"},
+    {"kind": "human", "id": "Anna", "model": WEIGHTS},                  # a person has no weights
+    {"kind": "human", "id": ""}, {"kind": "human", "id": "Anna\nB"}, {"kind": "human", "id": " Anna"},
+    {"kind": "model", "id": LABEL, "model": WEIGHTS},                   # no prompt
+    {"kind": "model", "id": LABEL, "model": "1" * 64, "prompt": MODEL["prompt"]},
+    {"kind": "model", "id": LABEL, "model": WEIGHTS, "prompt": PROMPT},
+    dict(MODEL, engine="llama.cpp"),
+])
+def test_a_bad_method_is_refused(bad):
+    with pytest.raises(ValueError):
+        step.native_id("met:1", "c" * 64, bad)
 
 
 def test_a_bad_identity_is_refused():
     with pytest.raises(ValueError):
-        step.native_id("met:1", "not hex")
+        step.native_id("met:1", "not hex", MODEL)
     with pytest.raises(ValueError):
-        step.native_id("", "c" * 64)
+        step.native_id("", "c" * 64, MODEL)
 
 
 # --- the record (09 §9.5, "A step-sister's record") -----------------------------
 
 def _write_reading(root, uid="met:436535", fig="c" * 64, text="A bronze horse.", unread=None,
-                   **over):
-    n = step.native_id(uid, fig)
+                   method=MODEL, **over):
+    n = step.native_id(uid, fig, method)
     r = {"source": {"uid": uid, "content_hash": "e" * 32, "snapshot": "sha256:" + "f" * 64},
-         "figure_sha256": fig, "figure_origin_hash": "1" * 32, "text": text,
-         "consistency": {"input_sha256": "2" * 64,
-                         "output_sha256": hashlib.sha256(text.encode()).hexdigest()},
+         "figure_sha256": fig, "figure_origin_hash": "1" * 32, "method": method, "text": text,
          "unread": unread} | over
     path = root / step.source.reading_path(n)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -198,21 +227,21 @@ def _docs(root):
     return out
 
 
-def test_a_record_names_its_figure_and_no_run(tmp_path):
+def test_a_record_names_its_figure_and_its_author(tmp_path):
     n, path = _write_reading(tmp_path)
-    [(ref, raw, doc)] = _docs(tmp_path)
+    [(_, raw, doc)] = _docs(tmp_path)
     assert doc.uid == f"step:{n}" and doc.title == "" and doc.sections == [("", "A bronze horse.")]
-    assert set(doc.extra) == set(step.source.EXTRA_KEYS) == {"source", "consistency", "unread"}
-    assert doc.extra["unread"] is None and "run" not in doc.extra
+    assert set(doc.extra) == set(step.source.EXTRA_KEYS) == {"source", "method", "unread"}
+    assert doc.extra["method"] == MODEL and doc.extra["method"]["kind"] == "model"
+    assert doc.extra["unread"] is None and "run" not in doc.extra and "consistency" not in doc.extra
     assert raw.raw_hash == "1" * 32           # origin_hash: the FIGURE's BLAKE2b-128
     assert step.SOURCE.origin_of(str(path), n, None) == "met:436535#figure=" + "c" * 64
 
 
 def test_a_refusal_is_a_record_with_no_sections(tmp_path):
-    n, _ = _write_reading(tmp_path, text="", unread="refused")
+    _write_reading(tmp_path, text="", unread="refused")
     [(_, _, doc)] = _docs(tmp_path)
     assert doc.sections == [] and doc.extra["unread"] == "refused"
-    assert doc.extra["consistency"]["output_sha256"] == hashlib.sha256(b"").hexdigest()
 
 
 def test_a_reading_without_its_figures_origin_hash_is_refused(tmp_path):
@@ -221,13 +250,47 @@ def test_a_reading_without_its_figures_origin_hash_is_refused(tmp_path):
         _docs(tmp_path)
 
 
-def test_an_empty_text_not_marked_unread_and_a_wrong_hash_are_refused(tmp_path):
+def test_an_empty_text_not_marked_unread_and_a_bad_method_are_refused(tmp_path):
     _write_reading(tmp_path, text="  ")
     with pytest.raises(step.source.UnindexableDocument, match="not marked unread"):
         _docs(tmp_path)
-    _write_reading(tmp_path, consistency={"input_sha256": "2" * 64, "output_sha256": "0" * 64})
-    with pytest.raises(step.source.UnindexableDocument, match="consistency"):
+    _, path = _write_reading(tmp_path)
+    r = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps(dict(r, method={"kind": "model", "id": LABEL})), encoding="utf-8")
+    with pytest.raises(step.source.UnindexableDocument, match="method"):
         _docs(tmp_path)
+
+
+def test_a_model_and_a_person_describing_one_figure_are_two_records(tmp_path):
+    a, _ = _write_reading(tmp_path)
+    b, _ = _write_reading(tmp_path, text="A small horse, cast in bronze.", method=HUMAN)
+    docs = {d.uid: d for _, _, d in _docs(tmp_path)}
+    assert set(docs) == {f"step:{a}", f"step:{b}"}, "the person's replaces nothing"
+    assert docs[f"step:{a}"].extra["method"] == MODEL
+    assert docs[f"step:{b}"].extra["method"] == {"kind": "human", "id": "Anna"}
+    origins = {step.SOURCE.origin_of(str(tmp_path / step.source.reading_path(n)), n, None) for n in (a, b)}
+    assert origins == {"met:436535#figure=" + "c" * 64}, "both describe the one figure"
+
+
+def test_no_tag_reaches_a_chunk(tmp_path):
+    """The tags are never embedded (09 §9.5 as amended 2026-12-06): a chunk is
+    cut from the record's title and sections through `layers.chunks_for_document`,
+    and `extra` is neither."""
+    from app.hold import vectors_build
+    codex = cx.from_dict(_step())
+    cx.validate(codex)
+    _write_reading(tmp_path, text="A bronze horse.")
+    _write_reading(tmp_path, text="A bronze horse, seen from the left.", method=HUMAN)
+    records = [{"uid": doc.uid, "native_id": int(ref.native_id), "title": doc.title,
+                "sections": doc.sections, "extra": doc.extra} for ref, _, doc in _docs(tmp_path)]
+    chunks = vectors_build.chunks_of(codex, records)
+    assert len(chunks) == 2
+    tags = {LABEL, WEIGHTS, WEIGHTS.removeprefix("sha256:"), MODEL["prompt"],
+            MODEL["prompt"].removeprefix("sha256:"), "Anna", "model", "human"}
+    for c in chunks:
+        text = c["text"] if isinstance(c["text"], str) else json.dumps(c["text"])
+        assert not [t for t in tags if t in text], f"a tag reached chunk {c['id']}: {text!r}"
+    assert {c["text"] for c in chunks} == {"A bronze horse.", "A bronze horse, seen from the left."}
 
 
 # --- the licence --------------------------------------------------------------
@@ -298,8 +361,10 @@ def test_create_step_takes_her_source_and_name_and_nothing_else(tmp_path, monkey
         louise.cmd_create(ns(recipe="x.json"))
     with pytest.raises(CodexError, match="--of"):
         louise.cmd_create(ns(step_of=None))
+    # no describer is asked at create (2026-12-06): with none configured, what
+    # refuses is her source, which this root does not hold
     monkeypatch.setattr(config, "image_to_text_model", lambda: None)
-    with pytest.raises(CodexError, match="image_to_text"):
+    with pytest.raises(CodexError, match="no collections under"):
         louise.cmd_create(ns())
     assert list(tmp_path.iterdir()) == [], "nothing is made before every field is determined"
 
@@ -308,10 +373,10 @@ def test_the_step_plugin_is_registered_with_no_acquisition():
     from app.acquire.specs import ACQUIRE_REGISTRY
     from app.collections import PLUGIN_REGISTRY
     assert PLUGIN_REGISTRY["step"].source_id == "step"
-    assert "step" not in ACQUIRE_REGISTRY, "her origin is her method: nothing is acquired"
+    assert "step" not in ACQUIRE_REGISTRY, "her origin is her authors' descriptions: nothing is acquired"
 
 
-def test_parse_reads_only_what_fetch_read_and_a_tampered_text_is_refused(tmp_path):
+def test_parse_reads_only_what_fetch_read_and_a_tampered_author_is_refused(tmp_path):
     from app.plugins.base import UnindexableDocument
     from tests.origin_coverage import assert_covered
     _, path = _write_reading(tmp_path)
@@ -323,27 +388,10 @@ def test_parse_reads_only_what_fetch_read_and_a_tampered_text_is_refused(tmp_pat
         assert assert_covered(src, ref, tmp_path), "parse reads only what fetch read"
     ref = next(r for r in refs if r.locator == str(path))
     r = json.loads(path.read_text(encoding="utf-8"))
-    path.write_text(json.dumps(dict(r, text="Something else.")), encoding="utf-8")
-    with pytest.raises(UnindexableDocument, match="consistency"):
+    # another author written into a reading is another identity: refused
+    path.write_text(json.dumps(dict(r, method=HUMAN)), encoding="utf-8")
+    with pytest.raises(UnindexableDocument, match="gives step:"):
         src.parse(src.fetch(ref))
-
-
-def test_the_describers_model_file_is_pinned_by_sha256():
-    """Option B (operator, 2026-11-29): Louise's own config names the model."""
-    for bad in (None, "", "3" * 64, "sha256:short"):
-        with pytest.raises(cx.CodexError, match="config"):
-            cx.validate(cx.from_dict(_step(config=bad)))
-    d = _step()
-    del d["step_of"]["method"]["config"]
-    with pytest.raises(cx.CodexError, match="config"):
-        cx.validate(cx.from_dict(d))
-
-
-def test_the_model_is_the_loads_weights_and_a_projector_key_is_refused():
-    d = _step()
-    d["step_of"]["method"]["model"]["projector"] = "sha256:" + "2" * 64
-    with pytest.raises(CodexError, match="projector"):
-        cx.validate(cx.from_dict(d))
 
 
 def test_her_license_names_both_terms_in_order_and_their_combined_hash():
@@ -366,15 +414,10 @@ def test_her_license_names_both_terms_in_order_and_their_combined_hash():
         cx.validate(cx.from_dict(d))
 
 
-def test_a_thumbnail_in_her_method_is_refused():
+def test_her_records_carry_no_plate():
     """The operator, 2026-11-30: "the preview thumbnail for the met go in the
     collection and not in met described" — a rendering for display is a VIEW
-    (CLAUDE.md), so her method makes none and her records carry no plate."""
-    d = _step()
-    d["step_of"]["method"]["thumbnail"] = {"max_side": 600, "format": "png",
-                                           "resizer": "pillow-12.3.0/lanczos"}
-    with pytest.raises(CodexError, match="thumbnail"):
-        cx.validate(cx.from_dict(d))
+    (CLAUDE.md), so her records carry no plate."""
     d = _step()
     d["record_line"] = 2
     with pytest.raises(CodexError, match="record_line is 1"):

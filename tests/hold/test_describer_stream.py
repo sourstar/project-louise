@@ -10,14 +10,14 @@ import time
 import pytest
 
 from app.hold import describer as dsc
-from tests.hold.test_codex_step import _step
+from app.hold import step_create
 from tests.hold.test_read_run import SSE
 
 PREP = dsc.Prepared(encoded=b"png", input_sha256="0" * 64, size=(1, 1))
 
 
 def _describer(stream):
-    return dsc.Describer("http://m", "describer", _step()["step_of"]["method"],
+    return dsc.Describer("http://m", "describer", step_create.defaults(),
                          post=lambda *a, **k: None, stream=stream)
 
 

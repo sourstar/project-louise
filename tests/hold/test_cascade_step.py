@@ -13,7 +13,7 @@ from app.hold import collection as col
 def _held():
     met = SimpleNamespace(collection_id="sha256:" + "a" * 64, plugin="met", step_of=None, annotates=None)
     her = SimpleNamespace(collection_id="sha256:" + "b" * 64, plugin="step", annotates=None,
-                          step_of={"collection_id": met.collection_id, "snapshot": "2026-11", "method": {}})
+                          step_of={"collection_id": met.collection_id, "snapshot": "2026-11", "mode": "describe"})
     return {"met": met, "met-described": her}
 
 
