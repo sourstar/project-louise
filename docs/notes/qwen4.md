@@ -842,23 +842,40 @@ and work on the improvement of the paging to allow A keeping the paging".
     1. On: "GGML_SYCL_HOST_OVERFLOW: 1 (margin 1024 MiB)". bge-m3's embeddings are the same bytes on and off.
     2. a. WEAK: at margin 31000 bge-m3 still fit the card (1,350 MiB usable), so its all-host path did not run.
        b. Qwen4 at margin 31000: 1,350 MiB on the card, the rest on the host, the same text; 4.49 tg / 10.2 pp t/s
-       (11.05 / 64.6 all on the card, low, not investigated).
+       (11.05 / 64.6 all on the card: the lazy table's first request, the second cut's A/B below).
     3. The 35B's twin loaded beside the busy resident, with no load wait (0053 off): its first buffer "1578.00 MiB
        on the card, 432.00 MiB on the host", the rest on the host. The twin ran at 4.61 t/s; the resident's request
        finished, then ran at 117.48 t/s.
     4. The resident unloaded: "11526.00 MiB back on the card from the host, 15 pieces in 959.0 ms"; tg 4.61 → 119.41,
-       the same text. **pp stayed slow: 9.6 t/s (7.7 before).** The cause, read from the code and not yet measured:
-       the pool was outside the overflow. Its growths during the first prompts were committed while the card was full
-       and stayed where the driver put them. The second cut puts it under the overflow (above).
+       the same text. "pp stayed slow: 9.6 t/s (7.7 before)" was **a ~13-token prompt's figure, not a defect**: on
+       the second cut, the same short prompt gives 9.5 and a 1,989-token prompt 916.2 (below). My first reading, that
+       the pool's memory stayed where the driver put it, was never measured. The pool change stands on its own reason:
+       on the second cut every pool growth during the busy phase went to the host, and on the first cut each would
+       have asked a full card for memory, the eviction 0054 exists to avoid.
     5. Graphs made again after the move: same topology, the same text.
     6. Park and unpark, and `GGML_SYCL_PARK_REFUSE=1`: the same bytes; the refused piece came back at the next
        settle.
     7. Two 35Bs loading at once on an empty card: one 456 MiB on the card and the rest on the host, the other all on
        the card; the same text.
     - Sysman's free memory already excludes what other processes hold.
-  - **Next on the card (the second cut):** check 4 again with `GGML_SYCL_MEMTRACE=1`, pp after the move ("the pool
-    grows by … on the host"); 2a at margin 65536, for an all-host bge-m3; 2b, Qwen4 with `GGML_SYCL_HOST_OVERFLOW`
-    0 and 1 at the same flags; 3, 5, 6 and 7 again briefly, since the pool and the copies' queue changed.
+  - **On the card: the second cut (`2f16ea32`, package `c6d47f77c3ce`, not installed; München, 2026-12-06). All
+    pass, no GT reset, no new timeout, no devcoredump; no "the card's memory lock was not had" line.** Files in
+    `/root/measure/engine-0054b/card/`.
+    - **Checks 3, 4 and 5, with `GGML_SYCL_MEMTRACE=1`.** The resident alone, a 1,989-token prompt: 722.7 pp / 66.84
+      tg. The twin was up in 147.1 s during the busy decode. Every pool growth went to the host: "the pool grows by
+      32.00 MiB: 0.00 MiB on the card, 32.00 MiB on the host", and about 12 of 2–6 MiB. The twin's long prompt ran
+      at 12.3 pp / 7.31 tg. After the unload: "11650.00 MiB back on the card from the host, 27 pieces in 972.1 ms;
+      0.00 MiB still on the host". fdinfo: vram0 22,292,808 KiB, gtt 538,024 KiB, system 0. The twin's long prompt
+      then ran at **916.2 pp / 110.92 tg**, the same text. Graphs were made again (2 finalized, then 3), same
+      topologies.
+    - **Check 2a, margin 65536.** bge-m3 all on the host ("0.00 MiB on the card, 578.00 MiB on the host", 418 and
+      the pool's 2 likewise): the same bytes as off, 1.79 s.
+    - **Check 2b, Qwen4 all on the card, `-c 4096 -lm none`, overflow 0 against 1.** **0054 costs nothing.** With
+      the lazy table off: long 996.8 / 90.33 (0) and 999.8 / 89.88 (1). The 11 t/s was the lazy table's first
+      request (`-lzm auto`), not 0054. With it on, overflow 0 gave a long tg of 48.72 against 89.48 with 1; this is
+      the same first-request effect, landing on another request. The texts were identical.
+    - **Checks 6 and 7.** Park and unpark, plain and with `GGML_SYCL_PARK_REFUSE=1`: the same bytes. Two 35Bs
+      loading at once: both up in about 98 s, the same text.
 
 **Our fixes since Qwen4 against upstream** (checked 2026-12-05 against master `7f6ead10`, our base `8e23278c` of
 2026-11-27, and the open PRs). Upstream's SYCL backend has five commits since our base, none in these areas.
