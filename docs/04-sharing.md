@@ -450,7 +450,14 @@ and searched where it was made: not seeded, not announced, not led
 and `p2p` runs as `all`. Local stays open: anyone may make such a sister
 (02 §2.7), and a shelved or boxed collection is exported and imported at
 any precision, as are bundles moved by hand (`hold vectors
-export|import`) — none of that is p2p. Why: for quantized weights the
+export|import`) — none of that is p2p. "A peer for performance purposes
+can lower locally the precision of a fetched collection with a cheap
+numerical conversion" (operator, 2026-12-06), in two forms: the vector
+index's product-quantised codes, which every node builds and never
+shares (app/vector_index.py: 96 B a vector, re-ranked on the 16-bit
+vectors, which stay, so the collection is still shared); or a quantised
+sister (02 §2.7) that keeps only 8- or 4-bit vectors, which that peer
+then holds locally and does not share. Why: for quantized weights the
 CPU twin rounds activations a card does not, so a correct card vector
 sits about 0.009 from its twin (docs/notes/near-exact-runs.md §2) — a
 gap in which numerical verification between peers (03 §3.5) cannot tell
