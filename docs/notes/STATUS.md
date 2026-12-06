@@ -196,6 +196,11 @@ measured (published figures disagree).
     overall 34.81 tok/s, decode 102.5, prefill 894, busy 100 %. Qwen4 arm 1 is slower on every figure: decode −26 %,
     overall −14 %, TTFT +8 %. On the live engine the 35B decodes 95.9 tok/s, so engine-qwen4 gives it +7 % decode and
     +2 % overall.
+- **QWEN4 THINKING OFF NEEDS `reasoning.disable: true`** (2026-12-06). München's describe-ten-1206: the Qwen4
+  describer refused all ten masterpieces, HTTP 500 "enable_thinking=true with reasoning_effort=off". LocalAI v4.11.0
+  takes only "none" as its own disable; with "off" its load probe sets thinking ON from the template, over the file's
+  `enable_thinking: false`. All four Qwen4 files and both installs now carry `"reasoning": {"disable": true}`; the test
+  resolves the kwargs as LocalAI does (docs/notes/qwen4.md). The node's `--qwen4` copies need the same line.
 - **QWEN4 ARM 3: ITS OWN MTP DRAFTING** (the operator, on "our model files don't use it": "why?"; qwen4.md). There was
   no reason but scope: arms 1 and 2 copy the 35B's file, which drafts nothing. `louise-chat-qwen4-35b-a3b-mtp` is arm
   1 plus `spec_type:draft-mtp`, drafting on the file's own MTP block, with no draft file. It runs in the same quick

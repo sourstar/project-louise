@@ -50,6 +50,9 @@
     "repeat_penalty": 1,
     "model": "llama-cpp/models/Qwen4-35B-A3B-GGUF/Qwen4-35B-A3B-Q4_K_M-hc16.gguf"
   },
+  "reasoning": {
+    "disable": true
+  },
   "reasoning_effort": "off",
   "chat_template_kwargs": {
     "enable_thinking": false
