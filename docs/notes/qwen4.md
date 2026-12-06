@@ -715,6 +715,27 @@ engine is still `ab5574`, and the 35B's YAML has no graph line.
   3. if that fails too, `54b5ded537bc` with `GGML_SYCL_DISABLE_MMVF=1` and `GGML_SYCL_ENABLE_FUSION=0`.
   Each arm records when the device was lost (load or first compute) and which process lost it, dmesg and the
   devcoredump, the job timeout, and the host memory and GTT.
+- **Arm 1, live `ab5574`: the same fault** (München, 05:17Z), so arms 2–3 were not run. It is older than the Qwen4
+  chain.
+  - The twin's load answered 500 (EOF). The resident lost the device first, in its busy decode
+    (`stream->wait()`), and the twin 0.28 s later, early in its load (before `load_tensors`).
+  - The kernel log shows a kernel-owned VM job on the migrate queue ("in no process [-1]") that never started,
+    timed out at the 5 s job timeout, and was followed by GT resets. The host had 38 GiB available and the floor
+    was read.
+  - The card recovered on its own.
+  - The recipe: the resident 35B decoding 12,000 tokens, and 4 s in, a twin of the describer (the same GGUF, no
+    concurrency group) asked to load.
+- **Reading, to be confirmed.** The driver makes room in VRAM for the twin by evicting the busy resident's buffers.
+  On a compute VM that needs the resident's queue preempted, and the move did not start within 5 s. 11-30's pass
+  had an idle resident. If this holds, the fault is in page-instead-of-unload itself: a load that overcommits VRAM
+  while another model on the card computes. Asked of München:
+  - the same check with the resident idle;
+  - the kernel and GuC versions, then against now (the node rebooted 12-05);
+  - the hung job's section of the devcoredump;
+  - whether the kernel log shows the timeout outside test windows;
+  - the VRAM at the twin's load.
+- **The swap waits until this is fixed** ("fix it after" is never an option). It is a known defect that loses the
+  device for every model on the card, live today, and it is the next work.
 
 **Our fixes since Qwen4 against upstream** (checked 2026-12-05 against master `7f6ead10`, our base `8e23278c` of
 2026-11-27, and the open PRs). Upstream's SYCL backend has five commits since our base, none in these areas.
