@@ -2,8 +2,9 @@
 back when it has (the operator, 2026-12-06: "Option B and work on the improvement of the paging to allow A keeping the
 paging"; docs/notes/qwen4.md, "The engine's part: A that keeps paging").
 
-Held here: the outer patch is a mail under LocalAI's policy carrying the inner one only; the pieces are Level Zero host
-physical memory behind the same reserved range, bounded by the host's floor; the move back runs before a graph is sent,
+Held here: the outer patch is a mail under LocalAI's policy carrying the inner one only; the pieces are host physical
+memory behind the same reserved range, bounded by the host's floor; SYCL's own calls wherever SYCL has them, Level Zero
+in one class with physical_mem's interface for the host's memory, which SYCL lacks; the move back runs before a graph is sent,
 once a second at most, every queue waited for, a failed swap putting the host piece back, the graphs made again; the
 processes on a card take its memory under one flock, waited for with a bound; it is off unset; the usable reading is
 the paging guard's, moved, not changed; the candidate series is 54b5ded537bc's plus this; the README row and the note."""
@@ -71,16 +72,17 @@ def test_it_is_off_unset_and_built_only_with_virtual_memory_and_level_zero():
     assert 'g_ggml_sycl_host_overflow = ggml_sycl_get_env("GGML_SYCL_HOST_OVERFLOW", 0);' in CPP
     assert ("#if defined(GGML_SYCL_SUPPORT_VMM) && defined(GGML_SYCL_SUPPORT_LEVEL_ZERO_API) && !defined(_WIN32)\n"
             "#    define GGML_SYCL_HOST_OVERFLOW_SUPPORTED") in CPP
-    # a GPU on Level Zero only: host physical memory is Level Zero's alone
+    # a GPU on a Level Zero driver with host physical memory (API 1.11) only: SYCL has none
     assert "q.get_device().is_gpu() && q.get_backend() == sycl::backend::ext_oneapi_level_zero" in CPP
+    assert "(uint32_t) api >= (uint32_t) ZE_MAKE_VERSION(1, 11);" in CPP
     # the margin: 1024 MiB unset, a malformed value is the default
     assert 'ggml_sycl_overflow_margin_parse(getenv("GGML_SYCL_HOST_OVERFLOW_MARGIN_MB"), (size_t) 1024 << 20)' in CPP
 
 
 def test_a_piece_the_card_has_no_room_for_is_host_memory_behind_the_same_range():
-    assert "ZE_PHYSICAL_MEM_FLAG_ALLOCATE_ON_HOST, m.size };" in CPP
-    assert "zePhysicalMemCreate(ze_ctx(), ze_dev, &desc, &phys)" in CPP
-    assert "zeVirtualMemMap(ze_ctx(), (void *) (addr + m.off), m.size, phys, 0, ZE_MEMORY_ACCESS_ATTRIBUTE_READWRITE)" in CPP
+    assert "ZE_PHYSICAL_MEM_FLAG_ALLOCATE_ON_HOST, num_bytes };" in CPP
+    assert "m.host.emplace(dev, ctx, m.size);" in CPP
+    assert "m.ptr = m.host->map(addr + m.off, m.size, ex::address_access_mode::read_write);" in CPP
     # the card's part as far as the room goes, rounded down to the granularity; the room is usable less the margin
     assert "const size_t on_device = std::min(size, room / granularity * granularity);" in HPP
     assert "return usable > margin ? usable - margin : 0;" in HPP
@@ -111,12 +113,30 @@ def test_the_move_back_runs_before_a_graph_once_a_second_with_every_queue_waited
 
 
 def test_a_piece_moves_through_a_scratch_range_and_a_failed_swap_puts_the_host_piece_back():
-    move = CPP[CPP.index("bool move_to_device(mapping & m) {"):CPP.index("  private:")]
-    assert move.index("q->memcpy(tmp, m.ptr, m.size).wait_and_throw();") < move.index("zeVirtualMemUnmap(ze_ctx(), m.ptr, m.size)")
-    assert "r = zeVirtualMemMap(ze_ctx(), m.ptr, m.size, m.host, 0, ZE_MEMORY_ACCESS_ATTRIBUTE_READWRITE);" in move
+    start = CPP.index("bool move_to_device(mapping & m) {")
+    move = CPP[start:CPP.index("  private:", start)]
+    assert move.index("q->memcpy(tmp, m.ptr, m.size).wait_and_throw();") < move.index("ex::unmap(m.ptr, m.size, ctx);")
+    assert "m.host->map(addr + m.off, m.size, ex::address_access_mode::read_write);" in move
     assert "the buffer has a hole" in move
     # the host piece goes only once the card's is in its place
-    assert move.index("GGML_ASSERT(mapped == m.ptr);") < move.index("zePhysicalMemDestroy(ze_ctx(), m.host);")
+    assert move.index("GGML_ASSERT(mapped == m.ptr);") < move.index("m.host.reset();")
+
+
+def test_level_zero_is_called_in_one_class_with_physical_mem_s_interface_only():
+    start = CPP.index("class ggml_sycl_host_physical_mem {")
+    cls = CPP[start:CPP.index("\n};\n", start)]
+    outside = CPP[:start] + CPP[start + len(cls):]
+    # the host's memory: made, mapped and freed by Level Zero, reached through SYCL 2020's backend interoperability
+    for call in ("zePhysicalMemCreate(", "zeVirtualMemMap(", "zePhysicalMemDestroy("):
+        assert call in cls and call not in outside, call
+    assert "sycl::get_native<sycl::backend::ext_oneapi_level_zero>(ctx)" in cls
+    assert "void * map(uintptr_t" in cls and "sycl::ext::oneapi::experimental::address_access_mode mode" in cls
+    # out of memory raised as physical_mem raises it
+    assert "no_memory ? sycl::errc::memory_allocation : sycl::errc::runtime" in cls
+    # everything else is SYCL's: no Level Zero unmap or reserve anywhere, every piece unmapped by SYCL's unmap
+    assert not re.search(r"\bze(VirtualMemUnmap|VirtualMemReserve|VirtualMemFree)\(", CPP)
+    release = CPP[CPP.index("void release_locked() {"):]
+    assert release.index("sycl::ext::oneapi::experimental::unmap(m.ptr, m.size, ctx)") < release.index("if (!m.on_host())")
 
 
 def test_the_processes_on_a_card_take_its_memory_one_at_a_time_with_a_bound():

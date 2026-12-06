@@ -14,9 +14,10 @@ a 35B loaded while another model answered. GGML_SYCL_HOST_OVERFLOW=1
 makes the engine page its own overflow instead:
 - buffers are reserved ranges with pieces on the card as far as its free
   memory goes, less a margin (GGML_SYCL_HOST_OVERFLOW_MARGIN_MB, 1024);
-- the rest is host physical memory mapped into the same range (Level
-  Zero, ZE_PHYSICAL_MEM_FLAG_ALLOCATE_ON_HOST), bounded by the host's
-  floor;
+- the rest is host physical memory mapped into the same range, bounded
+  by the host's floor. The range and the card's pieces are SYCL's virtual
+  memory. SYCL has no host physical memory, so one class reaches Level
+  Zero's (ZE_PHYSICAL_MEM_FLAG_ALLOCATE_ON_HOST) through SYCL interop;
 - between two graphs, at most once a second, host pieces move back to the
   card when it has room, at the same addresses, and SYCL graphs are made
   again;
@@ -31,16 +32,16 @@ The inner patch applies with patch -p1 after 0040.
 
 Assisted-by: Claude Code
 ---
- .../patches/0041-sycl-host-overflow.patch     | 1160 +++++++++++++++++
- 1 file changed, 1160 insertions(+)
+ .../patches/0041-sycl-host-overflow.patch     | 1212 +++++++++++++++++
+ 1 file changed, 1212 insertions(+)
  create mode 100644 backend/cpp/llama-cpp/patches/0041-sycl-host-overflow.patch
 
 diff --git a/backend/cpp/llama-cpp/patches/0041-sycl-host-overflow.patch b/backend/cpp/llama-cpp/patches/0041-sycl-host-overflow.patch
 new file mode 100644
-index 0000000..76f2106
+index 0000000..448d139
 --- /dev/null
 +++ b/backend/cpp/llama-cpp/patches/0041-sycl-host-overflow.patch
-@@ -0,0 +1,1160 @@
+@@ -0,0 +1,1212 @@
 +ggml-sycl: a buffer's overflow goes in host memory, and back to the card when it has room
 +
 +With paging on, a buffer the card cannot hold is allocated all the same,
@@ -58,9 +59,16 @@ index 0000000..76f2106
 +  parkable buffer is;
 +- a piece is on the card while the card's usable free memory holds it
 +  with a margin (GGML_SYCL_HOST_OVERFLOW_MARGIN_MB, 1024); otherwise it is
-+  host physical memory mapped into the same range, through Level Zero's
-+  zePhysicalMemCreate with ZE_PHYSICAL_MEM_FLAG_ALLOCATE_ON_HOST and
-+  zeVirtualMemMap (SYCL's physical_mem has no host variant);
++  host physical memory mapped into the same range;
++- the range, the card's pieces and every unmap are SYCL's
++  (sycl_ext_oneapi_virtual_mem). SYCL's physical_mem is device memory
++  only, and Unified Runtime has no flag for host memory, so a host piece
++  is a class with physical_mem's interface (ggml_sycl_host_physical_mem),
++  the one place that calls Level Zero (zePhysicalMemCreate with
++  ZE_PHYSICAL_MEM_FLAG_ALLOCATE_ON_HOST, zeVirtualMemMap), through SYCL
++  2020's get_native. When SYCL gains host placement, a physical_mem
++  replaces it. It is on where the Level Zero driver's API is 1.11 or
++  later;
 +- the host part stops at the host's floor (GGML_SYCL_HOST_FLOOR_FILE),
 +  where the commit is refused as no_room_on_device, as paging is bounded;
 +- a piece the card refuses after all goes on the host, with the rest.
@@ -93,10 +101,11 @@ index 0000000..76f2106
 +does. Not covered: memory the pool or the driver allocates during a
 +compute beyond the margin, and other programs on the card.
 +
-+The standards it stands on: Level Zero's reserved virtual memory, with
-+host physical memory in the API since 1.11 (the headers of loader 1.18;
-+CUDA's cuMemCreate and cuMemMap do the same on CUDA), and POSIX advisory
-+locks (flock).
++The standards it stands on: SYCL's virtual memory extension and SYCL
++2020's backend interoperability; Level Zero's reserved virtual memory,
++with host physical memory in the API since 1.11 (the headers of loader
++1.18; CUDA's cuMemCreate and cuMemMap do the same on CUDA); and POSIX
++advisory locks (flock).
 +
 +Checked: tests/test-sycl-host-overflow.cpp (standard library only, 31
 +cases) for the layout, the room and margin, the order of the move back,
@@ -106,14 +115,14 @@ index 0000000..76f2106
 +The inner patch applies with patch -p1 after 0040.
 +---
 +diff --git a/docs/backend/SYCL.md b/docs/backend/SYCL.md
-+index 44e0d701..ffcb0d6b 100644
++index 44e0d701..f0ee1906 100644
 +--- a/docs/backend/SYCL.md
 ++++ b/docs/backend/SYCL.md
 +@@ -843,6 +843,9 @@ User can use the device management in [docs/multi-gpu.md](https://github.com/ggm
 + | GGML_SYCL_REORDER_EXPERTS | 1 (default) or 0 | With 0, the expert tensors of a mixture-of-experts model (`mul_mat_id`) are not rewritten into the reorder layout at first use; the dense weights still are. To measure: on one Arc Pro B70 run of a 35B MoE at Q4_K_M the plain layout started a 2,048-token prompt sooner at the same decode speed. |
 + | GGML_SYCL_USM_SYSTEM | 0 (default) or 1 | Enable experimental support for [USM system allocations](https://github.khronos.org/SYCL_Reference/iface/usm_basic_concept.html#system-allocations) for large GPU buffers. This requires enough host memory for model weights and caches, an Intel Xe2+ GPU such as BMG or newer and supported on Linux only, with CONFIG_DRM_XE_GPUSVM enabled. |
 + | GGML_SYCL_BMG_VRAM_CHECK | 1 (default) or 0 | Workaround for BMG (Arc B-series) GPUs, where the Level Zero driver accepts device allocations beyond VRAM and moves the overflow to system RAM, which can exhaust host memory when a model does not fit (e.g. `-ngl 999`, see https://github.com/intel/compute-runtime/issues/1047). When enabled, a model or split buffer that does not fit in the device's free memory is refused and the model load fails with an error. Set to 0 to disable. |
-++| GGML_SYCL_HOST_OVERFLOW | 0 (default) or 1 | With 1, a buffer is allocated in pieces behind a reserved virtual range: on the device as far as its free memory goes, less a margin, and in host physical memory after that (Level Zero, `ZE_PHYSICAL_MEM_FLAG_ALLOCATE_ON_HOST`). The device then never has to evict another process's memory to make room. Between two graphs, at most once a second, host pieces move back to the device when it has room; their addresses do not change. Needs virtual memory and Level Zero. The host part stops at the host's floor (`GGML_SYCL_HOST_FLOOR_FILE`). |
+++| GGML_SYCL_HOST_OVERFLOW | 0 (default) or 1 | With 1, a buffer is allocated in pieces behind a reserved virtual range: on the device as far as its free memory goes, less a margin, and in host physical memory after that (SYCL's virtual memory, with Level Zero's `ZE_PHYSICAL_MEM_FLAG_ALLOCATE_ON_HOST` for the host's part, which SYCL does not offer). The device then never has to evict another process's memory to make room. Between two graphs, at most once a second, host pieces move back to the device when it has room; their addresses do not change. Needs virtual memory and a Level Zero driver of API 1.11 or later. The host part stops at the host's floor (`GGML_SYCL_HOST_FLOOR_FILE`). |
 ++| GGML_SYCL_HOST_OVERFLOW_MARGIN_MB | 1024 (default) | With `GGML_SYCL_HOST_OVERFLOW`, the device memory left free for what a computing process allocates on its own (its pool, the driver's). |
 ++| GGML_SYCL_HOST_OVERFLOW_LOCK | a path, or empty | With `GGML_SYCL_HOST_OVERFLOW`, the file whose lock (flock) makes reading the device's free memory and taking it one step for every process on the device. By default, one per device in /dev/shm, named by its UUID. Empty: no lock. |
 + 
@@ -249,10 +258,10 @@ index 0000000..76f2106
 +     uint64_t uid             = 0;
 +     int64_t  last_used_time  = 0;
 +diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-+index 324635bf..766130d0 100644
++index 324635bf..aa499743 100644
 +--- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 ++++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
-+@@ -49,6 +49,17 @@
++@@ -49,6 +49,18 @@
 + #    include <sycl/ext/oneapi/virtual_mem/virtual_mem.hpp>
 + #    define GGML_SYCL_SUPPORT_VMM
 + #endif
@@ -266,11 +275,12 @@ index 0000000..76f2106
 ++#    include <sys/file.h>
 ++#    include <thread>
 ++#    include <unistd.h>
+++#    include <utility>
 ++#endif
 + // beginning in oneDNN 3.12.3, "Enabled matmul and inner product primitives compatibility with SYCL Graph native recording mode on Intel GPUs."
 + #if GGML_SYCL_DNNL
 + #    include "dnnl_version.h"
-+@@ -72,6 +83,8 @@
++@@ -72,6 +84,8 @@
 + #include "ggml-sycl/gemm.hpp"
 + #include "ggml-sycl/getrows.hpp"
 + #include "ggml-sycl/park-pace.hpp"
@@ -279,7 +289,7 @@ index 0000000..76f2106
 + #include "ggml-sycl/mem.hpp"
 + #include "ggml-sycl/norm.hpp"
 + #include "ggml-sycl/presets.hpp"
-+@@ -120,6 +133,11 @@ int g_ggml_sycl_enable_vmm = 1;
++@@ -120,6 +134,11 @@ int g_ggml_sycl_enable_vmm = 1;
 + // mapped into a reserved virtual range, GGML_SYCL_PARK_VERIFY=1 reads each unparked buffer back and compares it
 + int g_ggml_sycl_parkable = 0;
 + int g_ggml_sycl_park_verify = 0;
@@ -291,7 +301,7 @@ index 0000000..76f2106
 + // for the TEST of a refused pool commit, which a card cannot be made to give on demand (its driver pages an idle
 + // neighbour out first): GGML_SYCL_POOL_REFUSE=N refuses the next N commits that GROW a pool, as a full device does
 + std::atomic<int> g_ggml_sycl_pool_refuse{0};
-+@@ -479,6 +497,9 @@ static void ggml_check_sycl() try {
++@@ -479,6 +498,9 @@ static void ggml_check_sycl() try {
 +         g_ggml_sycl_enable_vmm = ggml_sycl_get_env("GGML_SYCL_ENABLE_VMM", 1);
 +         g_ggml_sycl_parkable = ggml_sycl_get_env("GGML_SYCL_PARKABLE", 0);
 +         g_ggml_sycl_park_verify = ggml_sycl_get_env("GGML_SYCL_PARK_VERIFY", 0);
@@ -301,7 +311,7 @@ index 0000000..76f2106
 +         g_ggml_sycl_pool_refuse = ggml_sycl_get_env("GGML_SYCL_POOL_REFUSE", 0);
 +         g_ggml_sycl_graph_refuse = ggml_sycl_get_env("GGML_SYCL_GRAPH_REFUSE", 0);
 +         g_ggml_sycl_op_refuse = ggml_sycl_get_env("GGML_SYCL_OP_REFUSE", 0);
-+@@ -656,6 +677,12 @@ static void ggml_check_sycl() try {
++@@ -656,6 +678,12 @@ static void ggml_check_sycl() try {
 + #endif
 +         GGML_LOG_INFO("  GGML_SYCL_PARKABLE: %d\n", g_ggml_sycl_parkable);
 +         GGML_LOG_INFO("  GGML_SYCL_PARK_VERIFY: %d\n", g_ggml_sycl_park_verify);
@@ -314,7 +324,7 @@ index 0000000..76f2106
 +         if (g_ggml_sycl_park_refuse > 0) {
 +             GGML_LOG_WARN("  GGML_SYCL_PARK_REFUSE: %d - the next unparks are REFUSED, for a test\n",
 +                           g_ggml_sycl_park_refuse.load());
-+@@ -807,39 +834,182 @@ inline void free_aligned_mem_host(void * memblock) {
++@@ -807,39 +835,253 @@ inline void free_aligned_mem_host(void * memblock) {
 + #endif
 + }
 + 
@@ -354,15 +364,23 @@ index 0000000..76f2106
 ++    return g_ggml_sycl_overflow_epoch[device].load(std::memory_order_acquire);
 ++}
 ++
-++// on for this device: the setting, a GPU, and SYCL on Level Zero (host physical memory is Level Zero's alone)
+++// on for this device: the setting, a GPU, and SYCL on a Level Zero driver with host physical memory (its API 1.11 or
+++// later): SYCL itself has none (ggml_sycl_host_physical_mem)
 ++static bool ggml_sycl_host_overflow_on(int device, sycl::queue & q) {
 ++    if (!g_ggml_sycl_host_overflow) {
 ++        return false;
 ++    }
-++    const bool on = q.get_device().is_gpu() && q.get_backend() == sycl::backend::ext_oneapi_level_zero;
+++    bool on = q.get_device().is_gpu() && q.get_backend() == sycl::backend::ext_oneapi_level_zero;
+++    if (on) {
+++        ze_api_version_t api = ZE_API_VERSION_1_0;
+++        on = zeDriverGetApiVersion(sycl::get_native<sycl::backend::ext_oneapi_level_zero>(q.get_device().get_platform()),
+++                                   &api) == ZE_RESULT_SUCCESS &&
+++             (uint32_t) api >= (uint32_t) ZE_MAKE_VERSION(1, 11);
+++    }
 ++    static std::atomic<bool> said{ false };
 ++    if (!on && !said.exchange(true)) {
-++        GGML_LOG_WARN("%s: GGML_SYCL_HOST_OVERFLOW: SYCL%d is not a GPU on Level Zero, nothing overflows to the host\n",
+++        GGML_LOG_WARN("%s: GGML_SYCL_HOST_OVERFLOW: SYCL%d is not a GPU on a Level Zero driver of API 1.11 or later, "
+++                      "nothing overflows to the host\n",
 ++                      __func__, device);
 ++    }
 ++    return on;
@@ -437,13 +455,76 @@ index 0000000..76f2106
 ++        return ggml_sycl_overflow_lock_path(getenv("GGML_SYCL_HOST_OVERFLOW_LOCK"), uuid, device);
 ++    }
 ++};
+++
+++// Host physical memory with the interface of SYCL's physical_mem (sycl_ext_oneapi_virtual_mem): made for a device and
+++// a context, mapped into a range that reserve_virtual_mem reserved, unmapped by SYCL's own unmap (which passes the range
+++// to Level Zero as it is), freed when it goes. The one place an overflow calls Level Zero, through SYCL 2020's backend
+++// interoperability (get_native, sycl_ext_oneapi_backend_level_zero): SYCL's physical_mem is device memory only, and
+++// Unified Runtime has no flag for host physical memory (ur_physical_mem_flag_t holds ENABLE_IPC alone; intel/llvm,
+++// December 2026). When either gains one, a physical_mem made with it replaces this class and nothing else changes.
+++class ggml_sycl_host_physical_mem {
+++  public:
+++    ggml_sycl_host_physical_mem(const sycl::device & dev, const sycl::context & ctx, size_t num_bytes) : ctx(ctx) {
+++        ze_physical_mem_desc_t desc = { ZE_STRUCTURE_TYPE_PHYSICAL_MEM_DESC, nullptr,
+++                                        ZE_PHYSICAL_MEM_FLAG_ALLOCATE_ON_HOST, num_bytes };
+++        check(
+++            "zePhysicalMemCreate",
+++            zePhysicalMemCreate(ze_ctx(), sycl::get_native<sycl::backend::ext_oneapi_level_zero>(dev), &desc, &handle));
+++    }
+++
+++    ~ggml_sycl_host_physical_mem() {
+++        if (handle != nullptr) {
+++            zePhysicalMemDestroy(ze_ctx(), handle);
+++        }
+++    }
+++
+++    ggml_sycl_host_physical_mem(ggml_sycl_host_physical_mem && other) noexcept :
+++        ctx(other.ctx),
+++        handle(std::exchange(other.handle, nullptr)) {}
+++
+++    ggml_sycl_host_physical_mem(const ggml_sycl_host_physical_mem &)             = delete;
+++    ggml_sycl_host_physical_mem & operator=(const ggml_sycl_host_physical_mem &) = delete;
+++    ggml_sycl_host_physical_mem & operator=(ggml_sycl_host_physical_mem &&)      = delete;
+++
+++    // as physical_mem::map: num_bytes of it from offset on, at ptr
+++    void * map(uintptr_t                                            ptr,
+++               size_t                                               num_bytes,
+++               sycl::ext::oneapi::experimental::address_access_mode mode,
+++               size_t                                               offset = 0) const {
+++        using access_mode                         = sycl::ext::oneapi::experimental::address_access_mode;
+++        const ze_memory_access_attribute_t access = mode == access_mode::read_write ?
+++                                                        ZE_MEMORY_ACCESS_ATTRIBUTE_READWRITE :
+++                                                    mode == access_mode::read ? ZE_MEMORY_ACCESS_ATTRIBUTE_READONLY :
+++                                                                                ZE_MEMORY_ACCESS_ATTRIBUTE_NONE;
+++        check("zeVirtualMemMap", zeVirtualMemMap(ze_ctx(), (void *) ptr, num_bytes, handle, offset, access));
+++        return (void *) ptr;
+++    }
+++
+++  private:
+++    ze_context_handle_t ze_ctx() const { return sycl::get_native<sycl::backend::ext_oneapi_level_zero>(ctx); }
+++
+++    // raised as physical_mem raises: out of memory as errc::memory_allocation, anything else as errc::runtime
+++    static void check(const char * call, ze_result_t r) {
+++        if (r == ZE_RESULT_SUCCESS) {
+++            return;
+++        }
+++        const bool no_memory = r == ZE_RESULT_ERROR_OUT_OF_HOST_MEMORY || r == ZE_RESULT_ERROR_OUT_OF_DEVICE_MEMORY;
+++        char       what[96];
+++        snprintf(what, sizeof(what), "%s: Level Zero 0x%x%s", call, (unsigned) r, no_memory ? ", out of memory" : "");
+++        throw sycl::exception(sycl::make_error_code(no_memory ? sycl::errc::memory_allocation : sycl::errc::runtime),
+++                              what);
+++    }
+++
+++    sycl::context            ctx;
+++    ze_physical_mem_handle_t handle = nullptr;
+++};
 ++#endif // defined(GGML_SYCL_HOST_OVERFLOW_SUPPORTED)
 ++
 + struct ggml_sycl_parkable_mem {
 +     // committed in pieces of at most this (a multiple of the granularity), none large enough to need relaxed limits
 +     static constexpr size_t PIECE = 1ull << 30;
 + 
-++    // a piece of the range: card memory (phys) or, overflowing, host memory (host)
+++    // a piece of the range: card memory (phys) or, overflowing, host memory (host); either is unmapped by SYCL's unmap
 +     struct mapping {
 +-        sycl::ext::oneapi::experimental::physical_mem phys;
 +-        void * ptr;
@@ -451,7 +532,7 @@ index 0000000..76f2106
 ++        size_t size = 0;
 ++        std::optional<sycl::ext::oneapi::experimental::physical_mem> phys;
 ++#if defined(GGML_SYCL_HOST_OVERFLOW_SUPPORTED)
-++        ze_physical_mem_handle_t host = nullptr;
+++        std::optional<ggml_sycl_host_physical_mem> host;
 ++#endif
 ++        void * ptr = nullptr;
 ++
@@ -504,7 +585,7 @@ index 0000000..76f2106
 +         if (addr != 0) {
 +             SYCL_CHECK(CHECK_TRY_ERROR(sycl::ext::oneapi::experimental::free_virtual_mem(addr, size, ctx)));
 +         }
-+@@ -853,50 +1023,355 @@ struct ggml_sycl_parkable_mem {
++@@ -853,50 +1095,323 @@ struct ggml_sycl_parkable_mem {
 + 
 +     bool committed() const { return !mappings.empty(); }
 + 
@@ -599,19 +680,17 @@ index 0000000..76f2106
 ++                }
 ++                if (scratch != 0) {
 ++                    ex::free_virtual_mem(scratch, m.size, ctx);
-+                 }
-+-                sycl::ext::oneapi::experimental::physical_mem phys(dev, ctx, n);
-+-                void * ptr = phys.map(addr + off, n, sycl::ext::oneapi::experimental::address_access_mode::read_write);
-+-                mappings.push_back({ std::move(phys), ptr });
+++                }
 ++            } catch (const sycl::exception &) {
-+             }
+++            }
 ++            return false;
 ++        }
 ++
-++        ze_result_t r = zeVirtualMemUnmap(ze_ctx(), m.ptr, m.size);
-++        if (r != ZE_RESULT_SUCCESS) {
-++            GGML_LOG_WARN("%s: SYCL%d: a piece of %zu MiB stays on the host: zeVirtualMemUnmap 0x%x\n", __func__, device,
-++                          m.size >> 20, (unsigned) r);
+++        try {
+++            ex::unmap(m.ptr, m.size, ctx);
+++        } catch (const sycl::exception & e) {
+++            GGML_LOG_WARN("%s: SYCL%d: a piece of %zu MiB stays on the host: %s\n", __func__, device, m.size >> 20,
+++                          e.what());
 ++            return false;
 ++        }
 ++        void * mapped = nullptr;
@@ -619,19 +698,19 @@ index 0000000..76f2106
 ++            mapped = phys->map(addr + m.off, m.size, ex::address_access_mode::read_write);
 ++        } catch (const sycl::exception & e) {
 ++            // the host piece back where it was: its bytes are as they were
-++            r = zeVirtualMemMap(ze_ctx(), m.ptr, m.size, m.host, 0, ZE_MEMORY_ACCESS_ATTRIBUTE_READWRITE);
-++            if (r != ZE_RESULT_SUCCESS) {
+++            try {
+++                m.host->map(addr + m.off, m.size, ex::address_access_mode::read_write);
+++            } catch (const sycl::exception & e_back) {
 ++                GGML_ABORT("SYCL%d: the card's piece of %zu MiB could not take the host's place (%s) and the host's could "
-++                           "not be put back (0x%x): the buffer has a hole",
-++                           device, m.size >> 20, e.what(), (unsigned) r);
+++                           "not be put back (%s): the buffer has a hole",
+++                           device, m.size >> 20, e.what(), e_back.what());
 ++            }
 ++            GGML_LOG_WARN("%s: SYCL%d: a piece of %zu MiB stays on the host: %s\n", __func__, device, m.size >> 20,
 ++                          e.what());
 ++            return false;
 ++        }
 ++        GGML_ASSERT(mapped == m.ptr);
-++        zePhysicalMemDestroy(ze_ctx(), m.host);
-++        m.host = nullptr;
+++        m.host.reset();
 ++        g_ggml_sycl_overflow_host_bytes[device] -= m.size;
 ++        m.phys = std::move(phys);
 ++        ggml_sycl_dev_alloc_note(m.ptr, device, m.size);
@@ -709,18 +788,24 @@ index 0000000..76f2106
 ++                        release_locked();
 ++                        return GGML_BACKEND_PARK_NO_MEMORY;
 ++                    }
-++                    const ze_result_t r = map_host(m);
-++                    if (r != ZE_RESULT_SUCCESS) {
-++                        release_locked();
-++                        return r == ZE_RESULT_ERROR_OUT_OF_HOST_MEMORY || r == ZE_RESULT_ERROR_OUT_OF_DEVICE_MEMORY ?
-++                                   GGML_BACKEND_PARK_NO_MEMORY :
-++                                   GGML_BACKEND_PARK_FAILED;
+++                    try {
+++                        m.host.emplace(dev, ctx, m.size);
+++                        m.ptr = m.host->map(addr + m.off, m.size, ex::address_access_mode::read_write);
+++                    } catch (const sycl::exception & e) {
+++                        GGML_LOG_ERROR("%s: SYCL%d: no host memory for a piece of %zu MiB at %zu MiB into a %zu MiB "
+++                                       "buffer: %s\n",
+++                                       __func__, device, m.size >> 20, m.off >> 20, size >> 20, e.what());
+++                        throw;
 ++                    }
+++                    g_ggml_sycl_overflow_host_bytes[device] += m.size;
 ++                    host_room -= m.size;
-++                }
++                 }
++-                sycl::ext::oneapi::experimental::physical_mem phys(dev, ctx, n);
++-                void * ptr = phys.map(addr + off, n, sycl::ext::oneapi::experimental::address_access_mode::read_write);
++-                mappings.push_back({ std::move(phys), ptr });
 ++#endif
 ++                mappings.push_back(std::move(m));
-++            }
++             }
 ++#if defined(GGML_SYCL_HOST_OVERFLOW_SUPPORTED)
 ++            if (overflow) {
 ++                // the card's pieces written once, under the lock: the card counts them as used before another process
@@ -757,55 +842,20 @@ index 0000000..76f2106
 ++    void release_locked() {
 +         for (auto & m : mappings) {
 +-            SYCL_CHECK(CHECK_TRY_ERROR(sycl::ext::oneapi::experimental::unmap(m.ptr, m.phys.size(), ctx)));
+++            SYCL_CHECK(CHECK_TRY_ERROR(sycl::ext::oneapi::experimental::unmap(m.ptr, m.size, ctx)));
 ++            if (!m.on_host()) {
-++                SYCL_CHECK(CHECK_TRY_ERROR(sycl::ext::oneapi::experimental::unmap(m.ptr, m.size, ctx)));
 ++                ggml_sycl_dev_alloc_forget(m.ptr);
 ++            }
 ++#if defined(GGML_SYCL_HOST_OVERFLOW_SUPPORTED)
 ++            else {
-++                unmap_host(m);
+++                g_ggml_sycl_overflow_host_bytes[device] -= m.size;
 ++            }
 ++#endif
 +         }
-+         mappings.clear();
++-        mappings.clear();
+++        mappings.clear(); // the physical memory goes, after its unmapping
 +     }
 ++
-++#if defined(GGML_SYCL_HOST_OVERFLOW_SUPPORTED)
-++    ze_context_handle_t ze_ctx() const { return sycl::get_native<sycl::backend::ext_oneapi_level_zero>(ctx); }
-++
-++    // host physical memory behind the piece's part of the range: Level Zero's own (zePhysicalMemCreate with
-++    // ZE_PHYSICAL_MEM_FLAG_ALLOCATE_ON_HOST, then zeVirtualMemMap), which SYCL's physical_mem does not offer
-++    ze_result_t map_host(mapping & m) {
-++        const ze_device_handle_t ze_dev = sycl::get_native<sycl::backend::ext_oneapi_level_zero>(dev);
-++        ze_physical_mem_desc_t   desc   = { ZE_STRUCTURE_TYPE_PHYSICAL_MEM_DESC, nullptr,
-++                                            ZE_PHYSICAL_MEM_FLAG_ALLOCATE_ON_HOST, m.size };
-++        ze_physical_mem_handle_t phys   = nullptr;
-++        ze_result_t              r      = zePhysicalMemCreate(ze_ctx(), ze_dev, &desc, &phys);
-++        if (r == ZE_RESULT_SUCCESS) {
-++            r = zeVirtualMemMap(ze_ctx(), (void *) (addr + m.off), m.size, phys, 0, ZE_MEMORY_ACCESS_ATTRIBUTE_READWRITE);
-++            if (r != ZE_RESULT_SUCCESS) {
-++                zePhysicalMemDestroy(ze_ctx(), phys);
-++            }
-++        }
-++        if (r != ZE_RESULT_SUCCESS) {
-++            GGML_LOG_ERROR("%s: SYCL%d: no host memory for a piece of %zu MiB at %zu MiB into a %zu MiB buffer: Level Zero "
-++                           "0x%x\n",
-++                           __func__, device, m.size >> 20, m.off >> 20, size >> 20, (unsigned) r);
-++            return r;
-++        }
-++        m.host = phys;
-++        m.ptr  = (void *) (addr + m.off);
-++        g_ggml_sycl_overflow_host_bytes[device] += m.size;
-++        return r;
-++    }
-++
-++    void unmap_host(mapping & m) {
-++        zeVirtualMemUnmap(ze_ctx(), m.ptr, m.size);
-++        zePhysicalMemDestroy(ze_ctx(), m.host);
-++        m.host = nullptr;
-++        g_ggml_sycl_overflow_host_bytes[device] -= m.size;
-++    }
-++#endif
 + };
 ++
 ++#if defined(GGML_SYCL_HOST_OVERFLOW_SUPPORTED)
@@ -885,7 +935,7 @@ index 0000000..76f2106
 + #endif // defined(GGML_SYCL_SUPPORT_VMM)
 + 
 + // sycl buffer
-+@@ -1649,16 +2124,21 @@ ggml_backend_sycl_buffer_type_alloc_buffer(ggml_backend_buffer_type_t buft,
++@@ -1649,16 +2164,21 @@ ggml_backend_sycl_buffer_type_alloc_buffer(ggml_backend_buffer_type_t buft,
 +     bool use_usm_system = check_usm_system(buft_ctx->device, aligned_size);
 + 
 + #if defined(GGML_SYCL_SUPPORT_VMM)
@@ -912,7 +962,7 @@ index 0000000..76f2106
 +             } catch (const sycl::exception & e) {
 +                 GGML_LOG_ERROR("%s: can't reserve %zu Bytes of virtual memory: %s\n", __func__, size, e.what());
 +                 return nullptr;
-+@@ -1668,11 +2148,20 @@ ggml_backend_sycl_buffer_type_alloc_buffer(ggml_backend_buffer_type_t buft,
++@@ -1668,11 +2188,20 @@ ggml_backend_sycl_buffer_type_alloc_buffer(ggml_backend_buffer_type_t buft,
 +                 return nullptr;
 +             }
 +             ggml_sycl_memtrace_add(GGML_SYCL_MEM_BUFFER, (void *) mem->addr, mem->size);
@@ -935,7 +985,7 @@ index 0000000..76f2106
 +         }
 +     }
 + #endif
-+@@ -7838,6 +8327,9 @@ static ggml_status ggml_backend_sycl_graph_compute(ggml_backend_t backend, ggml_
++@@ -7838,6 +8367,9 @@ static ggml_status ggml_backend_sycl_graph_compute(ggml_backend_t backend, ggml_
 +     // ggml_backend_sycl_graph_compute_impl()
 +     ggml_sycl_set_main_device(sycl_ctx->device);
 + 
@@ -945,7 +995,7 @@ index 0000000..76f2106
 + #ifdef GGML_SYCL_GRAPH
 +     bool              use_sycl_graph = false;
 +     ggml_sycl_graph * graph          = nullptr;
-+@@ -7853,6 +8345,15 @@ static ggml_status ggml_backend_sycl_graph_compute(ggml_backend_t backend, ggml_
++@@ -7853,6 +8385,15 @@ static ggml_status ggml_backend_sycl_graph_compute(ggml_backend_t backend, ggml_
 +         } else {
 +             graph = sycl_ctx->sycl_graph(ggml_sycl_graph_get_key(cgraph));
 + 
@@ -963,10 +1013,10 @@ index 0000000..76f2106
 +             if (cgraph->uid == 0 || cgraph->uid != graph->compatible_uid) {
 +diff --git a/ggml/src/ggml-sycl/host-overflow.hpp b/ggml/src/ggml-sycl/host-overflow.hpp
 +new file mode 100644
-+index 00000000..2616192d
++index 00000000..eaa9ba5b
 +--- /dev/null
 ++++ b/ggml/src/ggml-sycl/host-overflow.hpp
-+@@ -0,0 +1,116 @@
++@@ -0,0 +1,119 @@
 ++#pragma once
 ++// A buffer's overflow in host memory, moved back to the card when it has room (GGML_SYCL_HOST_OVERFLOW=1).
 ++//
@@ -980,18 +1030,21 @@ index 0000000..76f2106
 ++// reserved virtual range (as a parkable one is) with physical memory mapped into it in pieces: on the card where its
 ++// usable free memory holds the piece with a margin to spare, in HOST memory otherwise (Level Zero's
 ++// zePhysicalMemCreate with ZE_PHYSICAL_MEM_FLAG_ALLOCATE_ON_HOST, mapped into the same range: the card reads and
-++// writes it over the bus). Its addresses never change. While pieces are on the host, the device's usable memory is
+++// writes it over the bus). SYCL's physical_mem, which the card's pieces are, has no host variant yet, so the host's
+++// are a class of the same interface, the one place that calls Level Zero (ggml_sycl_host_physical_mem). Its addresses never change. While pieces are on the host, the device's usable memory is
 ++// read again at most once a second, between two graphs, and the pieces it now holds go back to the card: a piece on
 ++// the card is made, the host piece's bytes copied into it, and it takes the host piece's place in the range. Nothing
 ++// is driver-moved, so no process waits on another's jobs.
 ++//
 ++// What is put where, and what moves back, is decided here (standard library only, tested by
-++// tests/test-sycl-host-overflow.cpp); the Level Zero calls are in ggml-sycl.cpp.
+++// tests/test-sycl-host-overflow.cpp); the SYCL and Level Zero calls are in ggml-sycl.cpp.
 ++//
-++// The standards it stands on: Level Zero's virtual memory management (zeVirtualMemReserve / zePhysicalMemCreate /
-++// zeVirtualMemMap, the "Reserved virtual memory" chapter of the Level Zero specification; host physical memory is in
-++// the API since 1.11, the headers of loader 1.18), as CUDA's cuMemCreate / cuMemMap do for the same purpose; POSIX
-++// advisory file locks (flock) so that two processes on one card do not both spend the same free memory.
+++// The standards it stands on: SYCL's virtual memory extension (sycl_ext_oneapi_virtual_mem: reserve_virtual_mem,
+++// physical_mem, unmap) for the range and the card's pieces; SYCL 2020's backend interoperability (get_native) to reach
+++// Level Zero for the host's (zePhysicalMemCreate with ZE_PHYSICAL_MEM_FLAG_ALLOCATE_ON_HOST, zeVirtualMemMap: the
+++// "Reserved virtual memory" chapter of the Level Zero specification, host physical memory in the API since 1.11, the
+++// headers of loader 1.18), as CUDA's cuMemCreate / cuMemMap do for the same purpose; POSIX advisory file locks (flock)
+++// so that two processes on one card do not both spend the same free memory.
 ++
 ++#include <algorithm>
 ++#include <cstddef>

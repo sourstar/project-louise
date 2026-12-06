@@ -781,10 +781,23 @@ and work on the improvement of the paging to allow A keeping the paging".
   `GGML_SYCL_HOST_OVERFLOW=1`, off unset.
   - **The addresses stay put.** Every buffer is a reserved address range in pieces of at most 1 GiB, as parking's
     weights are (0015/0023). A piece is card memory while the card's usable memory holds it with a margin
-    (`GGML_SYCL_HOST_OVERFLOW_MARGIN_MB`, 1024), else host memory mapped into the same range: Level Zero's
-    `zePhysicalMemCreate` with `ZE_PHYSICAL_MEM_FLAG_ALLOCATE_ON_HOST`, since SYCL's `physical_mem` has no host
-    variant. NEO maps it (`mapPhysicalHostMemoryToVirtualMemory`, in 25.48 and later; the node runs 26.40). The host
-    part stops at the host's floor, as paging does.
+    (`GGML_SYCL_HOST_OVERFLOW_MARGIN_MB`, 1024), else host memory mapped into the same range. The range, the card's
+    pieces and every unmap are SYCL's (`sycl_ext_oneapi_virtual_mem`). A host piece is Level Zero's
+    `zePhysicalMemCreate` with `ZE_PHYSICAL_MEM_FLAG_ALLOCATE_ON_HOST`, since SYCL has no host physical memory: one
+    class with `physical_mem`'s interface (`ggml_sycl_host_physical_mem`) reaches it through SYCL 2020's
+    `get_native`, and is the only Level Zero in the patch. It is on where the driver's API is 1.11 or later. NEO maps
+    it (`mapPhysicalHostMemoryToVirtualMemory`, in 25.48 and later; the node runs 26.40). The host part stops at the
+    host's floor, as paging does.
+  - **What upstream has (checked 2026-12-06).** SYCL: nothing for host physical memory, even at intel/llvm HEAD.
+    `physical_mem`'s one property is `enable_ipc` (#22113/#22115, May 2026), Unified Runtime's
+    `ur_physical_mem_flag_t` holds `ENABLE_IPC` alone, and its Level Zero adapter creates with no host flag. No PR or
+    issue asks for it (intel/llvm, unified-runtime, SYCL-Docs, level-zero-spec, compute-runtime). When a host property
+    lands, a `physical_mem` made with it replaces the class. LocalAI master (`498d0d1e`, after v5.2.0): nothing waits
+    for a busy model before a load. `model_swap` and `concurrency_groups` decide WHETHER a load unloads another model,
+    never WHEN it runs. llama.cpp's memory fit, now used when `gpu_layers` is unset (its patches 0060/0061), keeps a
+    load inside the card's free memory by leaving layers to the CPU: no paging, and no card compute for those layers.
+    On SYCL its reading misses what is allocated later (llama.cpp #27595, open). 0053 and 0054 have no upstream
+    equivalent.
   - **The move back.** Before a graph is sent, at most once a second while something is on the host, the card is asked
     again. The pieces it holds with the margin go back, compute and KV buffers before weights. Every queue is waited
     for, a card piece is made, the bytes copied through a scratch range, and the card piece mapped where the host
