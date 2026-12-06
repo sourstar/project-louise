@@ -46,7 +46,7 @@ def _per_member(monkeypatch, endpoint):
     now: list[str] = []
     post = embeddings.httpc.post
 
-    def watched(url, *, json=None, **k):           # noqa: A002
+    def watched(url, *, json=None, **k):
         now.extend(json["input"])
         return post(url, json=json, **k)
     monkeypatch.setattr(embeddings.httpc, "post", watched)
