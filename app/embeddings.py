@@ -483,7 +483,7 @@ def _request_vectors(batch: list[Item], timeout: float,
     if s is None:
         return _request_sent(batch, timeout, recipe, runs)
     window = (recipe.ctx or None) if (recipe.api == VEGA and recipe.cut == TOKEN_CUT) else None
-    got = s.lookup(batch, api=recipe.api, window=window)
+    got = s.lookup(batch, api=recipe.api, window=window, model=recipe.model or "")
     if got is not None:
         if runs is not None:
             runs.add(s.run_id)
@@ -492,7 +492,7 @@ def _request_vectors(batch: list[Item], timeout: float,
     vecs = _request_sent(batch, timeout, recipe, mine)
     if runs is not None:
         runs.update(mine)
-    s.record(batch, vecs, mine, api=recipe.api, window=window)
+    s.record(batch, vecs, mine, api=recipe.api, window=window, model=recipe.model or "")
     return vecs
 
 

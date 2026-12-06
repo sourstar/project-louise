@@ -1901,8 +1901,10 @@ signing a member that carries `pairs`, and is written for such a member
 alone: a text space's member and body are what they were, at version 2,
 so no text space's calibration moves (*amended 2026-10-08*).
 
-**Three uses, one file.** `hold embedder check` embeds the 512 texts,
-draws `quorum.n` of them by `sample(seed, n, {"0"…"511"})` with the
+**Three uses, one file.** `hold embedder check` embeds the 512 texts
+(on a node whose exact run another collection's gate already asked, the
+run's kept answers to the same requests: the gate is per embedder, 03
+§3.3, *2026-12-06*; no byte here changes), draws `quorum.n` of them by `sample(seed, n, {"0"…"511"})` with the
 peer's own seed, and passes when at least `quorum.min_pass` reach cosine
 ≥ `tolerance` against `vectors` and the median does; the same run
 measures the benchmark in tokens per second (03 §3.3). T1's probe set is

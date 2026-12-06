@@ -10,7 +10,7 @@ measured (invariant 12). So what a run answered to a request is what it
 answers to that request again, whichever collection asks. This module keeps
 those answers on the node, per run, keyed by the request as it is sent: the
 inputs as cut (with their instruction, where the space prefixes one), the
-window a token cut names, the endpoint's api. Everything a space does after
+model they are sent to, the window a token cut names, the endpoint's api. Everything a space does after
 the answer — the cut to its width (`keep`), its normalisation, its reference,
 its tolerance, its sample, its CPU comparison — is arithmetic, done by its
 own gate on the same bytes.
@@ -68,11 +68,14 @@ def where(root: Path) -> Path:
     return placed if placed is not None else Path(root) / derived.BESIDE / KIND
 
 
-def request_key(inputs: Sequence[Any], *, api: str, window: int | None) -> str:
+def request_key(inputs: Sequence[Any], *, api: str, window: int | None, model: str = "") -> str:
     """The request as it is sent, hashed: its inputs (a text, or a pair as a
-    two-item list), the api that frames them, and the window a token cut
-    names. The model's NAME is not part of it: the run is (the directory)."""
-    body = {"api": api, "window": window,
+    two-item list), the model it names, the api that frames them, and the
+    window a token cut names. The model is the EMBEDDER the request is sent
+    to: every collection on it sends the same name, so its answers are
+    shared; a document and a query side that name two models on one run are
+    never answered with each other's vectors."""
+    body = {"api": api, "window": window, "model": model or "",
             "inputs": [t if isinstance(t, str) else list(t) for t in inputs]}
     raw = json.dumps(body, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
@@ -133,18 +136,19 @@ class Session:
     asked: int = 0
     suspended: int = 0
 
-    def lookup(self, inputs: Sequence[Any], *, api: str, window: int | None) -> list[list[float]] | None:
+    def lookup(self, inputs: Sequence[Any], *, api: str, window: int | None,
+               model: str = "") -> list[list[float]] | None:
         if (not self.serve or self.suspended or threading.get_ident() != self.thread
                 or (len(inputs) > 1 and not self.batches)):
             return None
-        got = read(self.root, self.run_id, request_key(inputs, api=api, window=window))
+        got = read(self.root, self.run_id, request_key(inputs, api=api, window=window, model=model))
         if got is None or len(got) != len(inputs):
             return None
         self.served += 1
         return got
 
     def record(self, inputs: Sequence[Any], vectors: Sequence[Sequence[float]], runs: set, *,
-               api: str, window: int | None) -> None:
+               api: str, window: int | None, model: str = "") -> None:
         """Kept only when this request's every answer came from the session's
         run, whole and finite."""
         if threading.get_ident() == self.thread:
@@ -153,7 +157,8 @@ class Session:
                 or any(not v or not all(math.isfinite(x) for x in v) for v in vectors)):
             return
         try:
-            write(self.root, self.run_id, request_key(inputs, api=api, window=window), vectors)
+            write(self.root, self.run_id, request_key(inputs, api=api, window=window, model=model),
+                  vectors)
         except OSError:          # an answer not kept is asked again: never a gate's failure
             pass
 

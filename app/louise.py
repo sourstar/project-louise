@@ -7684,7 +7684,11 @@ def cmd_embedder_check(a) -> int:
     for exactly that. A deferral ends the call: the next collection would
     meet the same encoder.
     """
-    members = _embedder_members(a.root, a.collection, only=bool(getattr(a, "only", False)))
+    # a CANDIDATE model (`--model`, `--query-model`) is gated for the one
+    # collection named: no held collection is on it yet
+    members = _embedder_members(a.root, a.collection,
+                                only=bool(getattr(a, "only", False) or getattr(a, "model", None)
+                                          or getattr(a, "query_model", None)))
     if isinstance(members, int):
         return members
     worst = 0
@@ -7725,7 +7729,10 @@ def _embedder_members(root, arg: str, *, only: bool = False):
     embedder's model name (a document or a query model), or a held
     collection — its embedders, or the collection alone with `only`. Ordered
     by window, longest first (`runs.carrier` carries a sweep only to windows
-    it reached), then name. An int (exit 2) where nothing is held on it."""
+    it reached), then a collection that already holds statements (its
+    statement of the run, when it has one, is taken and re-checked rather
+    than the run measured again), then name. An int (exit 2) where nothing
+    is held on it."""
     from app.hold import collection as col
     from app.hold import runs as hold_runs
     root = Path(root) if root else _default_root()
@@ -7749,7 +7756,9 @@ def _embedder_members(root, arg: str, *, only: bool = False):
         print(f"louise: no held collection embeds with {arg!r}: name a collection, or a model "
               f"its file names (`embed_model`, `query_model`)", file=sys.stderr)
         return 2
-    return sorted(members, key=lambda m: (-int(m[1].space.ctx), m[0]))
+    def stated(n: str) -> bool:
+        return any((root / n / "state" / "calibration").glob("*.json"))
+    return sorted(members, key=lambda m: (-int(m[1].space.ctx), not stated(m[0]), m[0]))
 
 
 def _embedder_check_one(a, name: str, codex, *, served: bool = False,

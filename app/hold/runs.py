@@ -75,7 +75,7 @@ class RunRefused(CodexError):
 
 
 class CarryRefused(Exception):
-    """A light pass that carried the run's measurements (`carrier`) found its
+    """A gate that carried the run's measurements (`carrier`) found its
     own answers not the run's bytes — the sixteen reversed, or a batch within
     the near-exact bound — so nothing carried describes them. Nothing is
     kept; the caller measures the run in full for this collection."""
