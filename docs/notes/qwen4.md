@@ -762,18 +762,50 @@ and work on the improvement of the paging to allow A keeping the paging".
   - the driver bringing a moved-out model back while another model computes.
 
   The engine's part closes both.
-- **On the card (München):** card check 3 with 0053 in the node's server: the twin's load waits for the resident's
-  decode, then pages, with no reset. The swap to `54b5ded537bc` (with the 35B's graph line) follows once that passes.
-- **The engine's part: A that keeps paging (next).** The engine puts a buffer that does not fit the card's free memory
-  in host memory itself, so the driver never has to move another process's memory. The difference from A as first
-  offered: it moves the buffer back to the card when room appears, so paging's sharing is kept.
-  - **The addresses stay put.** The weights already sit behind a reserved address range, in 1 GiB pieces (parking,
-    0015/0023). A piece is backed by card memory or, via `ZE_PHYSICAL_MEM_FLAG_ALLOCATE_ON_HOST`, by host memory
-    mapped into the same range. NEO maps it (`mapPhysicalHostMemoryToVirtualMemory`, releases 25.48 and 26.05).
-  - **The move back.** A host piece moves back between two of the model's own computes, once the card's free memory
-    holds it with a margin: a card piece is made, the bytes copied, and the range remapped. Tensors and recorded
-    graphs keep their addresses.
-  - **First to check on the card:** that a range mapped to host memory computes, and at what speed.
+- **On the card (München, 2026-12-06): all passed.** Server `1c20602cb` (park39 + 0043 + 0053, tree `64bda637…`),
+  `pkg/model` 301 of 301 under `-race`, `go vet` clean. A second LocalAI, the live one emptied, node paused, floor
+  8 GiB, the setting unset:
+  - **Resident busy.** The 35B decoded 06:40:18–06:42:24. The twin, asked at 06:40:22, logged "A load waited for the
+    device's other models to be idle" (2 min 2 s), then paged and answered at 06:42:38. GTT went 1.25 → 20.6 GB, VRAM
+    27.3 → 31.4 GB. Resets 84 → 84, no job timeout.
+  - **A request held.** A reranker request sent during the wait was answered after the twin's load, at 06:42:38.
+  - **Resident idle.** The twin loaded in 14 s, with no wait line.
+  - **The host.** The paged twin left MemAvailable at 17 GB with the 8 GiB floor; the live floor is 12 GiB. Two 35Bs
+    paged together is near the host's limit.
+  - **The stack.** NEO 26.40.40196.8, loader 1.27; the build image's `ze_api.h` (1.15) has the host flag.
+
+  0053 goes live, then the swap to `54b5ded537bc` with the 35B's graph line.
+- **The engine's part: A that keeps paging (staged 0054, `engine-qwen4-overflow.series`).** The engine puts what does
+  not fit the card's free memory in host memory itself, so the driver never has to move another process's memory.
+  Unlike A as first offered, it moves it back to the card when room appears, so paging's sharing is kept.
+  `GGML_SYCL_HOST_OVERFLOW=1`, off unset.
+  - **The addresses stay put.** Every buffer is a reserved address range in pieces of at most 1 GiB, as parking's
+    weights are (0015/0023). A piece is card memory while the card's usable memory holds it with a margin
+    (`GGML_SYCL_HOST_OVERFLOW_MARGIN_MB`, 1024), else host memory mapped into the same range: Level Zero's
+    `zePhysicalMemCreate` with `ZE_PHYSICAL_MEM_FLAG_ALLOCATE_ON_HOST`, since SYCL's `physical_mem` has no host
+    variant. NEO maps it (`mapPhysicalHostMemoryToVirtualMemory`, in 25.48 and later; the node runs 26.40). The host
+    part stops at the host's floor, as paging does.
+  - **The move back.** Before a graph is sent, at most once a second while something is on the host, the card is asked
+    again. The pieces it holds with the margin go back, compute and KV buffers before weights. Every queue is waited
+    for, a card piece is made, the bytes copied through a scratch range, and the card piece mapped where the host
+    piece was. SYCL graphs are then made again: a command list collects the memory behind each address when it is
+    built.
+  - **Two processes, one card.** Reading the card's free memory and taking it is one step for all of them: an flock
+    per card in `/dev/shm`, waited for 10 s at most, then a refusal of the moment. New card pieces are written once
+    under it, so the card counts them before the next process reads.
+  - **Not covered.** The pool's or the driver's own growth during a compute beyond the margin, and other programs
+    on the card. It assumes one thread sends a device's graphs, as llama-server does.
+  - **Checked here.** The rules' test, 31 cases. It builds with Level Zero 1.27's headers and without Level Zero. No
+    card or Level Zero runtime here, so nothing of it ran.
+  - **On the card, in order:**
+    1. the startup line says it is on;
+    2. with the margin at 31000 MiB, a small model wholly in host memory gives the same text and embeddings, and at
+       what speed;
+    3. the 35B loaded beside a busy model: no reset, and the log's card/host split;
+    4. the other model unloaded: "back on the card from the host", the speed back, the same text;
+    5. graphs on across a move;
+    6. a park and unpark;
+    7. two processes loading at once.
 
 **Our fixes since Qwen4 against upstream** (checked 2026-12-05 against master `7f6ead10`, our base `8e23278c` of
 2026-11-27, and the open PRs). Upstream's SYCL backend has five commits since our base, none in these areas.
