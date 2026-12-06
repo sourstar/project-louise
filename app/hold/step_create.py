@@ -141,7 +141,12 @@ def codex_dict(source: Codex, snapshot: str, method_: dict[str, Any], *, label: 
                nonce: str | None = None) -> dict[str, Any]:
     """Her Codex, from her source's: the same space and layers (so the same
     `space_id`), her own plugin, origin, record line, checks and `step_of`."""
-    from app.licensing import STEP_TERMS_CLASS, combined_terms_sha256, step_terms_sha256, stricter
+    from app.licensing import (
+        STEP_TERMS_CLASS,
+        combined_terms_sha256,
+        step_terms_sha256,
+        stricter,
+    )
     from app.plugins.step import source as step_source
     d = json.loads(source.canonical())
     d.pop("collection_id", None)

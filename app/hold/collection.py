@@ -1270,7 +1270,9 @@ def complete_step_terms(root: Path, codex: Codex, d: Path) -> list[tuple[str, st
     from the platform's text (`licensing.STEP_TERMS`). Each checked against
     its own pin. [(member, from)] for what was written."""
     import hashlib
+
     from app.licensing import STEP_TERMS
+
     from . import shard as shard_mod
     done: list[tuple[str, str]] = []
     for path, want in shard_mod.terms_members(codex):

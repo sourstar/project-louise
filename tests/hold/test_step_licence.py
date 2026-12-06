@@ -18,10 +18,15 @@ from types import SimpleNamespace
 import pytest
 
 from app import licensing, louise
-from app.hold import check as chk, codex as cx, collection as col, shard as shard_mod, snapshot as sn
+from app.hold import check as chk
+from app.hold import codex as cx
+from app.hold import collection as col
+from app.hold import shard as shard_mod
+from app.hold import snapshot as sn
 from app.hold import step_create as sc
 from app.hold.codex import CodexError
-from app.share import holdings, members as mem
+from app.share import holdings
+from app.share import members as mem
 from tests.hold.conftest import TERMS, pubmed
 
 REPO = Path(__file__).resolve().parents[2]
@@ -109,7 +114,7 @@ def test_the_slot_is_her_own_and_no_longer_her_method():
 # ---- create writes both, each checked ------------------------------------------
 
 def test_create_writes_both_texts_each_from_where_its_bytes_are(held):
-    root, src, her, d = held
+    root, _src, her, d = held
     done = col.complete_step_terms(root, her, d)
     assert done == [("LICENSE-TERMS", "pubmed"), ("LICENSE-TERMS-OWN", "the step plugin (ODbL 1.0)")]
     assert (d / "LICENSE-TERMS").read_bytes() == (root / "pubmed" / "shard" / "LICENSE-TERMS").read_bytes()
@@ -118,20 +123,20 @@ def test_create_writes_both_texts_each_from_where_its_bytes_are(held):
 
 
 def test_the_single_text_path_never_writes_her_one_hash_meant_for_two(held):
-    root, src, her, d = held
+    root, _src, her, d = held
     assert col.complete_terms(root, her, d) == ("LICENSE-TERMS from pubmed; "
                                                 "LICENSE-TERMS-OWN from the step plugin (ODbL 1.0)")
 
 
 def test_without_her_source_s_terms_held_create_refuses(held):
-    root, src, her, d = held
+    root, _src, her, d = held
     (root / "pubmed" / "shard" / "LICENSE-TERMS").write_bytes(b"other terms\n")
     with pytest.raises(CodexError, match="hold her source"):
         col.complete_step_terms(root, her, d)
 
 
 def test_a_converted_own_text_is_never_written(held, monkeypatch, tmp_path):
-    root, src, her, d = held
+    root, _src, her, d = held
     crlf = tmp_path / "TERMS.txt"
     crlf.write_bytes(licensing.STEP_TERMS.read_bytes().replace(b"\n", b"\r\n"))
     monkeypatch.setattr(licensing, "STEP_TERMS", crlf)
@@ -147,7 +152,7 @@ def _check(her, d):
 
 
 def test_the_license_check_reads_each_text_against_its_own_pin(held):
-    root, src, her, d = held
+    root, _src, her, d = held
     col.complete_step_terms(root, her, d)
     assert _check(her, d).result == chk.PASS
     (d / "LICENSE-TERMS-OWN").write_bytes(b"another licence\n")
@@ -176,7 +181,7 @@ def _ack(root, *extra):
 
 
 def test_one_acknowledgement_covers_both_texts(held):
-    root, src, her, d = held
+    root, _src, her, d = held
     col.complete_step_terms(root, her, d)
     assert _ack(root, "--yes") == 0
     ack = json.loads((root / "described" / "state" / "ack.json").read_text())
@@ -184,7 +189,7 @@ def test_one_acknowledgement_covers_both_texts(held):
 
 
 def test_both_texts_are_printed_before_the_acknowledgement(held, monkeypatch, capsys):
-    root, src, her, d = held
+    root, _src, her, d = held
     col.complete_step_terms(root, her, d)
     monkeypatch.setattr(louise, "_ask", lambda prompt: "y")
     assert _ack(root) == 0
@@ -194,7 +199,7 @@ def test_both_texts_are_printed_before_the_acknowledgement(held, monkeypatch, ca
 
 
 def test_without_her_own_text_the_acknowledgement_is_refused(held, capsys):
-    root, src, her, d = held
+    root, _src, her, d = held
     col.complete_step_terms(root, her, d)
     (d / "LICENSE-TERMS-OWN").unlink()
     assert _ack(root, "--yes") == 2
@@ -203,7 +208,7 @@ def test_without_her_own_text_the_acknowledgement_is_refused(held, capsys):
 
 
 def test_an_altered_own_text_is_refused_and_nothing_recorded(held, capsys):
-    root, src, her, d = held
+    root, _src, her, d = held
     col.complete_step_terms(root, her, d)
     (d / "LICENSE-TERMS-OWN").write_bytes(b"a licence nobody chose\n")
     assert _ack(root, "--yes") == 2
@@ -238,7 +243,7 @@ def test_the_snapshot_lists_her_own_text_and_no_other_collection_s_does(held):
 
 
 def test_the_gate_waits_for_one_acknowledgement_of_her_one_hash(held):
-    root, src, her, d = held
+    _root, _src, her, _d = held
     c = SimpleNamespace(codex=her, license_ack=None, plugin="step", name="described")
     assert licensing.license_class_for(c) == "red"
     licensing.reset_peer_acks()

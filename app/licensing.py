@@ -345,7 +345,6 @@ def stricter(a: str, b: str) -> str:
 #: VeGa wrapper's staged package carries codex.py and not this module)
 from .hold.codex import combined_terms_sha256  # noqa: E402
 
-
 #: A STEP-SISTER'S OWN LICENCE (operator, 2026-12-06: "ODbL 1.0 the seeding
 #: of a corrected part is the easiest way to comply, in any case some peer
 #: will integrate the published fixes anyway"): the Open Data Commons Open
