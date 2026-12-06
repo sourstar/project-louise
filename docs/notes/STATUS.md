@@ -127,8 +127,15 @@ measured (published figures disagree).
   probe up, 100 % and 7 W with it stopped. Live 08:56Z (28fcdcb), it FLAPPED: the second after each close was
   judged a wake (RC6 1 %, 59 W). Second cut: that second is a baseline, a GT wakes the counters only once seen asleep.
   The second cut LIVE since 14:32Z (1ba2f96): idle with 9 models loaded, RC6 97 %, 8 W, 0 MHz; the operator's idle test.
-- **LIVE: engine `ab5574b6d386` (`engine-host.series`: engine-memory + 0038) WITH LOCALAI 0039, NOTHING PAGES PAST THE
-  HOST'S FLOOR** (paging-bounded.md, "The live engine"; the operator: "Do it", after the global OOM of 2026-11-30 22:04Z).
+- **LIVE since 2026-12-06 08:12:42Z: engine `54b5ded537bc` (`engine-qwen4-launches.series`) FOR EVERY LLAMA.CPP MODEL,
+  GRAPHS ON FOR THE 35B, WITH LOCALAI 0053: A LOAD WAITS FOR THE CARD** (qwen4.md, "Both done"; the operator: "Both,
+  0053 then the swap").
+  - Check 3 against live 0053: the twin waited 2 m 28 s for the busy 35B, then paged with no reset.
+  - The gates passed, exact. MADLAD's reference is now 54b5's output (the operator).
+  - Rollback: engine `ab5574b6d386` (`localai-backends-bak-54b5-202612060805`) and server image `…-0039`.
+  - Next: 0054's seven card checks (the engine pages its own overflow; the operator's yes, 3 and 7 included).
+- **Live until 2026-12-06 08:12:42Z: engine `ab5574b6d386` (`engine-host.series`: engine-memory + 0038) WITH LOCALAI
+  0039, NOTHING PAGES PAST THE HOST'S FLOOR** (paging-bounded.md, "The live engine"; the operator: "Do it", after the global OOM of 2026-11-30 22:04Z).
   - The three card checks passed (23:54–23:57Z): a paging load at a floor of 8 GiB went ahead; at 60 GiB it was refused 503
     with Retry-After while the resident answered with its pid unchanged; back at 8 GiB the next load had no cooldown.
   - The swap pass: the byte check identical; five gates exact over three fresh loads, fingerprints identical (wikipedia

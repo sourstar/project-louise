@@ -775,6 +775,23 @@ and work on the improvement of the paging to allow A keeping the paging".
   - **The stack.** NEO 26.40.40196.8, loader 1.27; the build image's `ze_api.h` (1.15) has the host flag.
 
   0053 goes live, then the swap to `54b5ded537bc` with the 35B's graph line.
+- **Both done (München, 2026-12-06; the operator: "Both, 0053 then the swap").**
+  - **0053 is live.** Server `v5.0.1-11-g1c20602cb`; rollback image `…-p1-p13-p19-poll-park-0039`.
+  - **`54b5ded537bc` is live** for every llama.cpp model since 08:12:42Z. The 35B has `GGML_SYCL_ENABLE_GRAPH: "1"`,
+    added in the same change.
+  - **Check 3 against live 0053.** The twin waited 2 m 28 s, then paged (GTT 566 → 17,497 MiB). No reset; both
+    answered 200.
+  - **Gates.** All pass, exact. Closest to CPU: NeuRIS and Normattiva 0.999997, PubMed 0.999947, Gutenberg 0.991345.
+  - **Unloads.** 20, none of 1 s or more. Backout: `localai-backends-bak-54b5-202612060805`.
+  - **Step 5:**
+    - MADLAD: 374/379 solo against the old engine, 340/379 against torch, 624/626 groups, 615/626 wave against
+      solo. The operator ACCEPTED 54b5's output as MADLAD's new reference
+      (`cmp-t4-54b5ded537bc-2026-12-05.jsonl`).
+    - The Nemotron reranker reproduces itself: max diff 0.03125, median 2,422 ms a list.
+    - The 9B decodes at 85.2 and 83.1 tok/s, prefill 3,412 tok/s. The OCR smoke passed, with no card or OOM errors.
+    - The six-language eval was not run (suspended).
+  - **Next.** The operator said yes to 0054's seven card checks, 3 and 7 included. München runs them on
+    `b5b219f2`'s series.
 - **The engine's part: A that keeps paging (staged 0054, `engine-qwen4-overflow.series`).** The engine puts what does
   not fit the card's free memory in host memory itself, so the driver never has to move another process's memory.
   Unlike A as first offered, it moves it back to the card when room appears, so paging's sharing is kept.

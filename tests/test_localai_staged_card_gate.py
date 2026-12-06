@@ -114,7 +114,7 @@ def test_the_specs_that_hold_it(spec):
 
 @pytest.mark.parametrize("said", [
     "0053-model-load-waits-for-the-card.patch", "LOCALAI_CARD_LOAD_WAIT", "no_room_on_device",
-    "301 of 301 under `-race`",
+    "301 of 301 under `-race`", "Live on the node from 2026-12-06 (server `v5.0.1-11-g1c20602cb`)",
 ])
 def test_the_readme_row_says_it(said):
     assert said in README, said
@@ -122,7 +122,8 @@ def test_the_readme_row_says_it(said):
 
 @pytest.mark.parametrize("said", [
     "The fix: a load waits for the card (staged 0053)", "LOCALAI_CARD_LOAD_WAIT",
-    "ZE_PHYSICAL_MEM_FLAG_ALLOCATE_ON_HOST",
+    "ZE_PHYSICAL_MEM_FLAG_ALLOCATE_ON_HOST", "Both done (München, 2026-12-06", "The twin waited 2 m 28 s",
+    "The operator ACCEPTED 54b5's output as MADLAD's new reference",
 ])
 def test_the_note_says_it(said):
     assert said in NOTE, said
