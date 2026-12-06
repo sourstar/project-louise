@@ -564,12 +564,12 @@ async def ask_voice_report(request: Request):
 
 
 def _filler_reader(request: Request) -> tuple[bool, str | None]:
-    """(admin, the voice the account keeps — an admin's only), as
-    `/v1/audio/speech` reads them (app/api.py `audio_speech`)."""
+    """(admin, the voice the account keeps — a user's counts where the Users
+    tab enables it, `speech.reader_voice`), as `/v1/audio/speech` reads
+    them (app/api.py `audio_speech`)."""
     from . import auth, users
     v = getattr(request.state, "viewer", None)
-    admin = auth.admin(v)
-    return admin, (users.voice_of(auth.account(v)) if admin else None)
+    return auth.admin(v), users.voice_of(auth.account(v))
 
 
 class FillersAskBody(BaseModel):

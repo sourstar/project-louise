@@ -14,8 +14,11 @@ the node shows the first two filled in for the person reading it.
    **Speech** (Admin Settings → Audio; operator, 2026-12-05): STT and TTS
    engine OpenAI, URL `<louise>/v1`, the same Louise key, model and voice
    left BLANK, so Louise uses the node's STT and TTS models and picks the
-   voice: the key's account's own, else the synthetic voice of each
-   sentence's language, among the voices its Users tab allows. Louise's VAD
+   voice: the key's account's own (Ask › Settings › voice, chosen as that
+   account; one voice for every language), else the synthetic voice of each
+   sentence's language, among the voices its Users tab allows. A user
+   account's choice reaches Open WebUI since 2026-12-06 ("I want to use
+   Philippe voice in openwebui"); before, only an admin's did. Louise's VAD
    trims only a 16-bit 16 kHz mono WAV (the Ask page's form); Open WebUI
    sends MP3, which goes to the STT model whole (operator's choice "C": no
    decoder added; miniaudio, ~1 MB, would read MP3/FLAC/Ogg if wanted).
