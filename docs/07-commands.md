@@ -2001,7 +2001,7 @@ then the node's. THE PHRASES THAT COVER THE WAIT (*added 2026-11-26*,
 operator: "prepare the phrases in the main 5 languages and per voice. Each
 time you regenerate the used ones"; `app/fillers.py`,
 docs/notes/hands-free-voice.md §7): `GET /ask/voice/fillers?lang=xx`
-(`voice=…`, the page's choice, counts for an admin only) → `{lang, voice,
+(`voice=…`, the page's choice; a user's only among the voices their profile enables) → `{lang, voice,
 ready: [{id, kind, url}]}`, the clips ready in the voice the reader's
 answer is read in, for one of en, de, fr, it, es (any other: none);
 `voice` is an opaque id, null where nothing is offered. Per voice and
@@ -2687,10 +2687,11 @@ variable, a file, a log line or a message.
              # the Ask page's voice, on CHAT_URL's model server (§7.4 "Speech"; added 2026-11-07): speech to text,
              # voice activity (a clip trimmed to its speech, silence never transcribed), text to speech and its
              # voice. Each optional: a model unset is a voice the page does not offer. `node speech set` writes here.
-             # A RECORDED VOICE IS AN ADMIN'S ONLY (amended 2026-11-16, operator): `tts_voice` and a voice chosen
-             # are read to an admin (the admin token, a user of role admin); every other reader hears the
-             # synthetic voice of the answer's language (`synthetic_voices`, the first named where its language
-             # has none), chooses none, and with none set is not read to (`node speech show` says so)
+             # A READER HEARS THE VOICES THEIR PROFILE ENABLES (operator, 2026-12-06: "Users can use cloned
+             # voices now if they are enabled in their profile"; replacing 11-16's admin only): an admin hears
+             # `tts_voice` or the voice chosen; every other reader the voice they chose among those their Users-tab
+             # row enables, else the enabled synthetic voice of the answer's language (`synthetic_voices`), and
+             # with none enabled is not read to (`node speech show` says so)
              # `tts_steps` (added 2026-11-25, operator): the steps of one synthesis, 4 to 64, sent with every
              # request to the text-to-speech model; fewer are faster and coarser; unset, the model's own (32).
              # A reading's pieces are made at half of it, then 4 more a piece up to it (16, 20, 24, 28, 32;
