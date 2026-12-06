@@ -1,5 +1,8 @@
 # The read stage — a step-sister's read run as a worker stage (DESIGN, for Architecture)
 
+> **2026-12-06: the read gate and R6's "new step-sister on the new describer" are superseded, pending the
+> operator's review** ([step-sister-authors-amendment.md](step-sister-authors-amendment.md) §9).
+
 *2026-11-29. APPROVED by Architecture the same day WITH SIX CHANGES, applied
 below and marked (R1–R6). The operator, in Architecture's session: "A", the read of
 met-described runs as a WORKER STAGE. Architecture's conditions, the same day:

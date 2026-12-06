@@ -20,6 +20,19 @@ measured (published figures disagree).
 
 ### 2026-12-06
 
+- **THE STEP-SISTER, TIED TO HER EMBEDDER ONLY — DRAFT for the operator's review**
+  (docs/notes/step-sister-authors-amendment.md). The operator's words:
+  - the step-sister is tied to the model that embeds the description, not to the one that makes it, which may be a
+    person;
+  - two tags per description: made by a model or a person, and its id;
+  - gating on the embeddings only;
+  - search "A": her source's space, one list, one hit per source record; nothing is fused into the source.
+  The draft:
+  - `step_of.method` leaves the Codex (version 13 redefined in place: none was ever written, RULE 1);
+  - one record per figure per author;
+  - a model must be on an admitted list measured by the 100-image bench (default floor);
+  - a snapshot states its coverage.
+  TWO QUESTIONS are open: a person's id, and her licence. München holds R6 steps 3–6.
 - **R6: THE DESCRIBER ON QWEN4** (the operator: "Option C"; docs/notes/step-read-stage.md, "R6 DECIDED"). Staged
   `louise-describe-qwen4-35b-a3b` with Qwen4's projector pinned, so the read stage reads in query mode. Fixed first:
   a step-sister's label came from a platform constant ("Qwen3.6-35B-A3B"), now from the weights file the describer
