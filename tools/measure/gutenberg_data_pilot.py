@@ -88,6 +88,16 @@ LANGS = ("en", "zh", "it", "es", "pt", "grc", "el", "nl", "fi", "eo", "fr", "la"
 LANGS_27B = frozenset(("fr", "la", "de", "hu", "ca", "sv", "da"))
 MODEL_35B = "louise-chat-qwen3.6-35b-a3b"
 MODEL_27B = "louise-chat-qwen3.8-27b"
+
+
+def model_for(lang: str, override: str | None = None) -> str:
+    """The chat model a language's passages are read by: the decided table
+    (the 27B for LANGS_27B, the 35B otherwise), or `override` for every
+    language — `--model`, to read the same chunks with another model and
+    `--compare` the two runs (the operator, 2026-12-06: the Italian test
+    book again on Qwen4, against the current logic on the 35B). The book's
+    JSON names the model that read it."""
+    return override or (MODEL_27B if lang in LANGS_27B else MODEL_35B)
 BOOKS = 5
 SEED = "gutenberg-data-pilot-1"
 #: candidates per item from the wikidata collection
@@ -2296,7 +2306,7 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
         method: str = "a", only: Iterable[str] | None = None, runs_of: int = 1, context: bool = True,
         merged: bool = False, cache: Path | None = None, use_cache: bool = True, say=print,
         chunks: Iterable[int] | None = None, context_from: Path | None = None,
-        tail_in_system: bool = False) -> dict:
+        tail_in_system: bool = False, model: str | None = None) -> dict:
     """`method`: "a", the property written by the model and checked (A);
     "b", the property picked from a candidate list, then checked (A+B).
     `only`: these book uids alone, among the picked ones. `runs_of`: see
@@ -2306,8 +2316,10 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
     tried on the problem chunks first): these chunk indexes of each book
     alone, in place of `cap`. `context_from`: an earlier run whose chunks
     give a chunk read alone its previous chunk's items (`read_chunks`).
-    `tail_in_system`: see TAIL_IN_SYSTEM."""
+    `tail_in_system`: see TAIL_IN_SYSTEM. `model`: every book read by this
+    chat model in place of its language's (`model_for`)."""
     global TAIL_IN_SYSTEM
+    model_override = model   # the loop's `model` is the book's
     TAIL_IN_SYSTEM = tail_in_system
     wanted = sorted({int(i) for i in chunks}) if chunks is not None else None
     from app.embeddings import chunk_text_hash
@@ -2354,7 +2366,7 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
         dest = out / lang / f"{record['native_id']}.json"
         if dest.is_file():
             continue
-        model = MODEL_27B if lang in LANGS_27B else MODEL_35B
+        model = model_for(lang, override=model_override)
         if model != current:
             loads.append({"model": model, "s": round(_load(model), 1)})
             current = model
@@ -3141,6 +3153,9 @@ def main(argv: list[str] | None = None) -> int:
                         "extraction, the books unchanged): OUT/form.json, scored on --scorecard, and stop")
     p.add_argument("--scorecard", type=Path, default=None, metavar="FILE",
                    help="with --form: the hand-checked statements (default tools/measure/gdata_scorecard.json)")
+    p.add_argument("--model", default=None, metavar="NAME",
+                   help="every chat call to this model in place of the language's (the decided table), e.g. "
+                        "louise-chat-qwen4-35b-a3b; give the run its own --out and --compare it with the other")
     p.add_argument("--compare", type=Path, default=None, metavar="BEFORE",
                    help="compare --out's books with BEFORE's, the same books and chunks: OUT/compare.md, and stop")
     a = p.parse_args(argv)
@@ -3168,7 +3183,7 @@ def main(argv: list[str] | None = None) -> int:
     current: dict = {}
 
     def ask_for(lang: str):
-        model = MODEL_27B if lang in LANGS_27B else MODEL_35B
+        model = model_for(lang, override=a.model)
         if current.get("model") != model:
             _load(model)
             current.update(model=model, ask=_chat(model))
@@ -3190,7 +3205,7 @@ def main(argv: list[str] | None = None) -> int:
         runs_of=max(1, a.runs_of), context=not a.no_context, merged=a.merged, cache=a.cache,
         use_cache=not a.no_cache,
         chunks=[int(x) for x in a.chunks.split(",") if x.strip()] if a.chunks else None,
-        context_from=a.context_from, tail_in_system=a.tail_in_system)
+        context_from=a.context_from, tail_in_system=a.tail_in_system, model=a.model)
     print(report(a.out))
     return 0
 
