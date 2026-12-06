@@ -201,3 +201,19 @@ def test_nothing_reads_share_for_serving_but_the_resolution():
                     not any(rel == f and k in line for f, k in allowed):
                 found.append(f"{rel}: {line.strip()}")
     assert found == [], found
+
+
+@pytest.mark.parametrize("what", ["codex", "snapshot", "attestations"])
+@pytest.mark.parametrize("make", [quantised, lambda c: replace(c, privacy="never-share")],
+                         ids=["below-half", "never-share"])
+def test_a_pull_of_it_is_answered_with_nothing(node, monkeypatch, what, make):  # noqa: F811
+    """The pull answer served any held collection asked for by id (found
+    2026-12-06): a peer that knows the id gets nothing, as for one not held."""
+    from app.hold import collection as col
+    from app.share import messages
+    codex, *_ = a_shard(node)
+    body = {"what": what, "collection_id": codex.collection_id}
+    assert messages.answer_pull(node, body)["items"], "a public 16-bit collection is answered"
+    real = col.read
+    monkeypatch.setattr(col, "read", lambda root, name: make(real(root, name)))
+    assert messages.answer_pull(node, body) == {"items": []}
