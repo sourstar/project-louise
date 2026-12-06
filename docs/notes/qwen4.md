@@ -6,7 +6,9 @@
 - 30 Gated DeltaNet layers and 10 Qwen Sparse Attention (QSA) layers;
 - 4-branch hyper-connections;
 - a 20B per-layer n-gram table (the "engram");
-- one MTP layer and a vision tower.
+- one MTP layer and a vision tower: an unmodified Qwen3-VL ViT (0044's converter), 27 layers, head dim 72. Its
+  projector is bartowski's `mmproj-Qwen4-35B-A3B-f16.gguf` at the same commit; the describer
+  `louise-describe-qwen4-35b-a3b` loads it (the operator, 2026-12-06, "Option C"; step-read-stage.md).
 
 llama.cpp runs it as the `qwen4exp` architecture, which both our engine bases already have. GGUFs converted for
 Qwen4 need two later upstream commits:
