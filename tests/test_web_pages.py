@@ -346,6 +346,7 @@ def test_a_known_total_is_shown_as_a_fetch_bar_whoever_fetches(client):
     assert "fetch stage: off" not in text and ">fetched (" in text
     i = text.index(">fetched (")
     assert "/ 503.521" in text[i:i + 600], text[i:i + 600]
+    assert "/ 503.521 · 0,0 %" in text[i:i + 600], "its share, as the other stages show it (2026-12-06)"
 
 
 def test_network_page_honest_empty_state(client):

@@ -72,7 +72,7 @@ import time
 import unicodedata
 from array import array
 from concurrent import futures
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace as dc_replace
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 
@@ -120,6 +120,12 @@ def loads_an_embedder(pb: Any, raw: bytes) -> bool:
 #: embedded once at load, never returned: its token count with and without
 #: the special tokens the backend adds says how many those are
 PROBE_TEXT = "VeGa counts the special tokens"
+#: A LOAD WHOSE TOKEN PROBE FAILED ON A PASSING FAULT probes again, at most this
+#: often, on the next input with a window (`Gate._reprobe`; 2026-12-04, live:
+#: the node's Nemotron twin failed its probe at the worker's start and then
+#: refused every windowed input for the load's whole life — every Nemotron
+#: collection idle until the model was reloaded by hand)
+REPROBE_EVERY_S = 30.0
 #: How long a receipt may take to be acknowledged, reconnects included. The
 #: receipts service answers in well under a millisecond on the same host; two
 #: seconds is a hung or absent service, and the call then fails UNAVAILABLE —
@@ -1718,6 +1724,13 @@ class Gate:
             nvidia.runner(cfg.nvidia_smi) if cfg.nvidia_smi else None)
         self.loaded: Loaded | None = None
         self._load_lock = threading.Lock()
+        #: whether the load's token probe failed on a passing fault (not
+        #: UNIMPLEMENTED, not an answer that cannot be counted): probed again
+        #: (`_reprobe`), and the load it was retried for, with what replaced it
+        self._probe_transient = False
+        self._reprobe_lock = threading.Lock()
+        self._reprobed_at = -1e9
+        self._reprobed: tuple[Loaded, Loaded] | None = None
         #: the canonical options of the load in force (`load_model`), None before one
         self._load_canon: "loadopts.Canon | None" = None
         # the input lengths against the ubatch (`PASSES_EVERY_S`)
@@ -2182,6 +2195,7 @@ class Gate:
         many tokens. Stock LocalAI v4.11.0's llama.cpp backend ignores the field
         (docs/notes/localai-bugs.md B14) and so refuses the empty text: a backend
         that drops the ids can never pass for one that embeds them."""
+        self._probe_transient = False
         if call is None:
             return None, False
         try:
@@ -2191,8 +2205,13 @@ class Gate:
             embedded = self.pb.EmbeddingResult.FromString(call(EMBED, self._probe_request(
                 on_demand, Embeddings=PROBE_TEXT).SerializeToString()))
         except Exception as e:                       # noqa: BLE001 — UNIMPLEMENTED, a dead child
+            # UNIMPLEMENTED is the backend's nature; anything else (a busy or
+            # starting child, a dropped call) may pass: probed again (`_reprobe`)
+            self._probe_transient = _status_name(e) != "UNIMPLEMENTED"
             log(f"{self.backend.name}: its tokens cannot be counted ({type(e).__name__}: "
-                f"{e}); an input with a window is refused")
+                f"{e}); an input with a window is refused"
+                + (f" until a probe again, at most every {REPROBE_EVERY_S:.0f} s, counts them"
+                   if self._probe_transient else ""))
             return None, False
         if not bare or embedded.prompt_tokens < len(bare):
             log(f"{self.backend.name}: it reports {embedded.prompt_tokens} embedded token(s) "
@@ -2215,6 +2234,37 @@ class Gate:
             f"({by_ids.prompt_tokens} token(s) for {embedded.prompt_tokens}); an over-long "
             f"input is cut as text")
         return specials, same
+
+    def _reprobe(self, state: Loaded, call: Callable[[str, bytes], bytes]) -> Loaded:
+        """`state` with its tokens counted, where the load's probe failed on a
+        passing fault and a probe now counts them (`REPROBE_EVERY_S`); `state`
+        as it is otherwise. The probe is the load's own (`_probe`): the same
+        text, the same two calls, so a load probed late is the load probed at
+        once. The load in force is replaced by it, for every later input."""
+        with self._reprobe_lock:
+            if self.loaded is not state:
+                done = self._reprobed
+                return done[1] if done is not None and done[0] is state else state
+            now = time.monotonic()
+            if now - self._reprobed_at < REPROBE_EVERY_S:
+                return state
+            self._reprobed_at = now
+            canon = self._load_canon
+            on_demand = declares_on_demand(canon.options.get("Options")) if canon is not None else False
+            specials, token_ids = self._probe(call, on_demand=on_demand)
+            if specials is None:
+                return state
+            counted = dc_replace(state, specials=specials, token_ids=token_ids)
+            self.loaded, self._reprobed = counted, (state, counted)
+            log(f"{self.backend.name}: its tokens are counted now, at a later probe "
+                f"({specials} special token(s)): inputs with a window are cut again")
+            return counted
+
+    def _same_load(self, state: Loaded) -> bool:
+        """Whether `state` is still the load in force: itself, or the load it
+        was before a later probe counted its tokens (`_reprobe`)."""
+        loaded, done = self.loaded, self._reprobed
+        return loaded is state or (done is not None and done[0] is state and loaded is done[1])
 
     def _tokens(self, call, req, text: str) -> list[int]:
         q = self.pb.PredictOptions()
@@ -2242,6 +2292,8 @@ class Gate:
             raise Refusal("FAILED_PRECONDITION",
                           f"VeGa: {self.backend.name} cannot cut a pair at a window; a pair "
                           f"model is served by a backend that cuts it itself")
+        if state.specials is None and call is not None and self._probe_transient:
+            state = self._reprobe(state, call)
         if state.specials is None or call is None:
             raise Refusal("FAILED_PRECONDITION",
                           f"VeGa: {self.backend.name}'s tokens could not be counted at load, "
@@ -2392,7 +2444,7 @@ class Gate:
             receipts.append(receipt)
             tokens.append(int(result.prompt_tokens))
             tell = tell or tell_now
-        if self.loaded is not state or self.child.pid != state.pid or not self.child.alive():
+        if not self._same_load(state) or self.child.pid != state.pid or not self.child.alive():
             raise Refusal("UNAVAILABLE", "VeGa unavailable: the backend was reloaded while it "
                                          "answered; ask again")
         try:
@@ -2483,7 +2535,7 @@ class Gate:
         if window is not None and result.prompt_tokens > window:
             raise Refusal("INTERNAL", f"VeGa: the backend embedded {result.prompt_tokens} "
                                       f"tokens of an input whose window is {window}")
-        if self.loaded is not state or self.child.pid != state.pid or not self.child.alive():
+        if not self._same_load(state) or self.child.pid != state.pid or not self.child.alive():
             raise Refusal("UNAVAILABLE", "VeGa unavailable: the backend was reloaded while it "
                                          "answered; ask again")
         receipt = {"id": tid, "run_id": state.run_id,
@@ -2523,6 +2575,16 @@ def remaining(context: Any) -> float | None:
     """The caller's deadline as a timeout for the forwarded call; None = none."""
     t = context.time_remaining()
     return None if t is None or t > NO_DEADLINE_S else t
+
+
+def _status_name(e: BaseException) -> str:
+    """A gRPC error's status name ("UNIMPLEMENTED"); "" for anything else."""
+    code = getattr(e, "code", None)
+    try:
+        got = code() if callable(code) else code
+    except Exception:                                # noqa: BLE001 — a status, never a fault
+        return ""
+    return str(getattr(got, "name", got or ""))
 
 
 def _forwardable(metadata: Iterable[tuple[str, Any]] | None) -> list[tuple[str, Any]]:

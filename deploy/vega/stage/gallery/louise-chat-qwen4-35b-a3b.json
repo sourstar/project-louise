@@ -13,7 +13,7 @@
       "louise-large-chat"
     ],
     "backend": "vega-louise-llama-cpp",
-    "context_size": 16384,
+    "context_size": 131072,
     "env": {
       "GGML_SYCL_ENABLE_DNN": "0",
       "GGML_SYCL_FA_ONEDNN": "0",
@@ -51,7 +51,7 @@
       "repeat_penalty": 1,
       "model": "llama-cpp/models/Qwen4-35B-A3B-GGUF/Qwen4-35B-A3B-Q4_K_M.gguf"
     },
-    "reasoning_effort": "none",
+    "reasoning_effort": "off",
     "chat_template_kwargs": {
       "enable_thinking": false
     },

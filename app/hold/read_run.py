@@ -16,6 +16,8 @@ the pass; the next pass resumes (a held reading is carried, invariant 2).
 """
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import json
 import time
 from pathlib import Path
@@ -65,8 +67,12 @@ def _check_in_force(m: dict[str, Any], load, served: str) -> None:
                          f"nothing is read")
 
 
+def _never() -> bool:
+    return False
+
+
 def gate(root: Path, name: str, *, server: str, model: str, vega_url: str, get=None, post=None,
-         reload: Callable[[], None] | None = None) -> dict[str, Any]:
+         reload: Callable[[], None] | None = None, stream=None) -> dict[str, Any]:
     """Run the read gate and record its verdict (passed or not)."""
     codex = col.read(root, name)
     m = _method(codex)
@@ -80,8 +86,12 @@ def gate(root: Path, name: str, *, server: str, model: str, vega_url: str, get=N
 
         def reload() -> None:
             model_load.unload(server, model)
-    describer = dsc.Describer(server, model, m, post=post)
-    verdict = dsc.read_gate(figs, describer.read, reload, slots=step_create.slots_of(m["engine"]))
+    describer = dsc.Describer(server, model, m, post=post, stream=stream)
+    # STREAMED, as the read stage reads (its R1 closes a figure's stream for a
+    # question): the gate measures that mode, and one unstreamed reading of the
+    # first figure is held to the same bytes (`read_gate`'s `unstreamed`)
+    verdict = dsc.read_gate(figs, lambda p: describer.read_stream(p, _never), reload,
+                            slots=step_create.slots_of(m["engine"]), unstreamed=describer.read)
     after = step_create.load_in_force(server, model, vega_url, get=get)
     if after.run_id != load.run_id:
         raise CodexError("the describer's load changed during the gate (another run answered "
@@ -96,17 +106,58 @@ def gate(root: Path, name: str, *, server: str, model: str, vega_url: str, get=N
     return body
 
 
-def gate_passed(root: Path, name: str, run_id: str, config: str) -> bool:
+def gate_record(root: Path, name: str) -> dict[str, Any] | None:
+    """The last read gate's record, or None."""
     try:
         g = json.loads(_gate_path(root, name).read_text(encoding="utf-8"))
     except (OSError, ValueError):
+        return None
+    return g if isinstance(g, dict) else None
+
+
+def gate_passed(root: Path, name: str, run_id: str, config: str, *, stream: bool = False) -> bool:
+    """The recorded gate PASSED on this load and this file — and, with
+    `stream`, measured the streamed mode the read stage reads in."""
+    g = gate_record(root, name)
+    if g is None:
         return False
-    return bool(g.get("passed")) and g.get("run_id") == run_id and g.get("config") == config
+    return (bool(g.get("passed")) and g.get("run_id") == run_id and g.get("config") == config
+            and (not stream or g.get("stream") is True))
 
 
 def source_figures(root: Path, source_name: str, snapshot_id: str) -> Iterator[dsc.Figure]:
     """Every carried figure of the source snapshot's records, once per
     (record, figure) — `figures` lists appearances (09 §9.5) — in part order."""
+    from . import figures as figs_mod
+    for at in walk_figures(root, source_name, snapshot_id):
+        yield dsc.Figure(at.uid, at.content_hash, snapshot_id, at.figure,
+                         (lambda c=at.container, h=at.figure: figs_mod.read_figure(c, h)))
+
+
+class At:
+    """One figure of the walk, and where it is (`walk_figures`)."""
+    __slots__ = ("part", "uid", "content_hash", "figure", "container")
+
+    def __init__(self, part: tuple[str, int], uid: str, content_hash: str, figure: str,
+                 container: Path) -> None:
+        self.part = part
+        self.uid = uid
+        self.content_hash = content_hash
+        self.figure = figure
+        self.container = container
+
+    def position(self) -> dict[str, Any]:
+        """The cursor that names this figure (read-progress.json `cursor`)."""
+        return {"part": [self.part[0], self.part[1]], "uid": self.uid, "figure": self.figure}
+
+
+def walk_figures(root: Path, source_name: str, snapshot_id: str,
+                 after: dict[str, Any] | None = None) -> Iterator[At]:
+    """`source_figures`'s walk, resumable: with `after` (a cursor, `At.position`)
+    it starts at the figure after that one — the records of its part before it
+    are read and skipped, never the parts before (docs/notes/step-read-stage.md
+    §4: a turn costs the figures it reads, never the corpus). A cursor whose
+    part this snapshot does not name starts the walk from its beginning."""
     from app.pack import records
     from . import figures as figs_mod, seed, shard as shard_mod
     snap = seed.latest_snapshot(root, source_name, snapshot_id)
@@ -116,9 +167,21 @@ def source_figures(root: Path, source_name: str, snapshot_id: str) -> Iterator[d
     from app.collections import PLUGIN_REGISTRY
     plugin = PLUGIN_REGISTRY.get(getattr(col.read(root, source_name), "plugin", None))
     renditions = getattr(plugin, "renditions", None)
-    for s in snap.shards:
+    shards = list(snap.shards)
+    start, skip_uid, skip_figure = 0, None, None
+    if after:
+        part = tuple(after.get("part") or ())
+        found = [i for i, s in enumerate(shards) if (s.slice, s.n) == part]
+        if found:
+            start, skip_uid, skip_figure = found[0], after.get("uid"), after.get("figure")
+
+    def part(s, skip_uid, skip_figure) -> Iterator[At]:
         container = d / shard_mod.figures_path(s.slice, s.n)
         for rec in records.iter_records(d / s.path):
+            if skip_uid is not None and rec["uid"] != skip_uid:
+                continue
+            passed = skip_uid is None
+            skip_uid = None
             seen: set[str] = set()
             smaller = renditions(rec) if callable(renditions) else set()
             for f in rec.get("figures") or []:
@@ -126,11 +189,46 @@ def source_figures(root: Path, source_name: str, snapshot_id: str) -> Iterator[d
                 if not f.get("carried") or sha in seen or f.get("seq") in smaller:
                     continue
                 seen.add(sha)
-                yield dsc.Figure(rec["uid"], rec["content_hash"], snapshot_id, sha,
-                                 (lambda c=container, h=f["hash"]: figs_mod.read_figure(c, h)))
+                if not passed:
+                    passed = sha == skip_figure
+                    continue
+                yield At((s.slice, s.n), rec["uid"], rec["content_hash"], sha, container)
+        if skip_uid is not None:
+            # the cursor's record is not in its part (never, for one snapshot's
+            # immutable part): the part is walked whole, nothing is left out
+            yield from part(s, None, None)
+
+    for i, s in enumerate(shards[start:]):
+        yield from part(s, skip_uid if i == 0 else None, skip_figure)
 
 
 PROGRESS_FILE = "read-progress.json"
+LOCK_FILE = "read.lock"
+
+
+class ReadBusy(CodexError):
+    """Another reader holds her: the worker's read stage, or a hand read."""
+
+
+@contextlib.contextmanager
+def read_lock(root: Path, name: str):
+    """ONE READER OF A STEP-SISTER AT A TIME: the worker's read stage
+    (app/hold/read_stage.py) and `hold collection read` each write her
+    readings, her cursor and her progress. STANDARD: flock(2), an advisory lock
+    the kernel releases with the process — a reader killed holds nothing."""
+    p = Path(root) / name / "state" / LOCK_FILE
+    p.parent.mkdir(parents=True, exist_ok=True)
+    f = open(p, "a+")
+    try:
+        try:
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as e:
+            raise ReadBusy(f"another reader holds {name} now (the worker's read stage, or "
+                           f"`louise hold collection read`): `louise node pause {name}` stops the "
+                           f"stage") from e
+        yield
+    finally:
+        f.close()
 
 
 def progress_path(root: Path, name: str) -> Path:
@@ -152,7 +250,12 @@ def ready_to_snapshot(root: Path, name: str) -> tuple[bool, str]:
     partial reading presented as whole. (ready, said in plain words)."""
     p = progress(root, name)
     if p is None:
-        return False, f"{name} has read no source snapshot yet (`hold collection read {name}`)"
+        return False, f"{name} has read no source snapshot yet (her read stage, in the worker)"
+    if not p.get("complete") and p.get("by") == "stage":
+        # the stage's pass lasts until it is whole or her source's next
+        # snapshot begins another: what it waits for is its `why`
+        return False, (f"{name} is reading {p.get('source')} {p.get('snapshot')} (her read stage)"
+                       + (f": {p['why']}" if p.get("why") else ""))
     if not p.get("complete"):
         return False, (f"{name}'s last pass over {p.get('source')} {p.get('snapshot')} did not finish: "
                        f"{p.get('deferred', 0):,} deferred, {p.get('waiting', 0):,} figures not held yet"
@@ -186,6 +289,14 @@ def read(root: Path, name: str, *, corpus_root: Path, server: str, model: str, v
     that reads it WHOLE prunes the readings it no longer holds and says so in
     `read-progress.json`, the completeness gate's. Returns the counts and,
     where it stopped early, why."""
+    with read_lock(root, name):
+        return _read(root, name, corpus_root=corpus_root, server=server, model=model,
+                     vega_url=vega_url, batch=batch, get=get, post=post, limit=limit,
+                     snapshot=snapshot)
+
+
+def _read(root: Path, name: str, *, corpus_root: Path, server: str, model: str, vega_url: str,
+          batch: int, get, post, limit: int | None, snapshot: str | None) -> dict[str, Any]:
     from app.plugins.step import source as step_source
     from . import seed
     codex = col.read(root, name)

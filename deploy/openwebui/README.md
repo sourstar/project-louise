@@ -5,7 +5,25 @@ the node shows the first two filled in for the person reading it.
 
 1. **As models.** Admin Settings → Connections → OpenAI API → `+`. URL
    `<louise>/v1`, API key: a Louise key. `louise` searches everything,
-   and `louise/<collection>` searches one collection.
+   and `louise/<collection>` searches one collection. `louise-chat` is a
+   plain chat with the node's chat model, no search: the large model in
+   query mode, the small one in embed mode, whichever is current, loaded by
+   Louise. Its temperature is the one set in Open WebUI, else the model's
+   own. Function calling works in both of Open WebUI's modes, Default and
+   Native (the model calls Open WebUI's tools itself; streamed).
+   **Speech** (Admin Settings → Audio; operator, 2026-12-05): STT and TTS
+   engine OpenAI, URL `<louise>/v1`, the same Louise key, model and voice
+   left BLANK, so Louise uses the node's STT and TTS models and picks the
+   voice: the key's account's own, else the synthetic voice of each
+   sentence's language, among the voices its Users tab allows. Louise's VAD
+   trims only a 16-bit 16 kHz mono WAV (the Ask page's form); Open WebUI
+   sends MP3, which goes to the STT model whole (operator's choice "C": no
+   decoder added; miniaudio, ~1 MB, would read MP3/FLAC/Ogg if wanted).
+   **Web pages** (operator, 2026-12-05, "A"): Open WebUI's `fetch_url` tool cuts each page at
+   100,000 characters (`web.fetch.max_content_length`, env `WEB_FETCH_MAX_CONTENT_LENGTH`; stored in
+   Open WebUI's database, which wins over the env), about 25–33k tokens, so three pages and the
+   conversation fit the chat models' 131,072-token context (#1235). A page that reads 18,760 tokens no
+   longer fills a 16,384 context: both limits went up together.
 2. **As a tool (MCP).** Admin Settings → External Tools → `+`. Type MCP
    (Streamable HTTP), URL `<louise>/api/ask/mcp`, Bearer with a Louise
    key. The chat's own model decides when to search.

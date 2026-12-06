@@ -18,14 +18,127 @@ build at 12 cores, the GPU uncapped. The card's noise (operator): 0.2 sone
 idle, 3.1 sone at full load, coil whine ~0.9 sone; its fan range is being
 measured (published figures disagree).
 
+### 2026-12-06
+
+- **R6: THE DESCRIBER ON QWEN4** (the operator: "Option C"; docs/notes/step-read-stage.md, "R6 DECIDED"). Staged
+  `louise-describe-qwen4-35b-a3b` with Qwen4's projector pinned, so the read stage reads in query mode. Fixed first:
+  a step-sister's label came from a platform constant ("Qwen3.6-35B-A3B"), now from the weights file the describer
+  loads. OWED: the install, met-described re-created (her forget on the operator's yes with her size), the
+  streamed gate, §7's numbers.
+- **THE READ STAGE IS BUILT** (operator: "Implement The met described step sister";
+  docs/notes/step-read-stage.md, AS BUILT). It is one model pass in the worker, met-described's read its
+  first producer:
+  - figures are read one at a time from a cursor, with two checks a figure;
+  - the next figure is prepared while one is read;
+  - a question closes the reading's stream;
+  - the pass idles, saying why, when nothing waits or the node's mode does not keep the describer resident.
+- **OWED before it reads on the node:** a STREAMED read gate (`louise hold collection read met-described --gate`)
+  and §7's numbers. While query mode's chat is Qwen4, the stage says the describer is the chat model of no mode
+  and reads nothing.
+
+### 2026-12-05
+
+- **THE MET: 12-01'S FETCH LOGIC, WITH THE OPERATOR'S RULES** ("Restore the logic proven to work"; then "restore
+  one connection with 0.5 requests per second, signal if a request is refused and apply the retry logic for an
+  object not available only when there is an update of the csv, that you will check once a day"):
+  - the Met's two hosts speak HTTP/2 again (`origin_client.HTTP2_ORIGINS`), every request to a host over one
+    connection, the API paced at the spec's pinned 0.5/s; every other origin stays on HTTP/1.1 (#1219);
+  - a unit's images are fetched one after another, in its JSON's order (no images in parallel, #1222 undone);
+  - a refusal (403, 429) is said once per episode (`warn:acquire`) and as one event row per pass, the endpoint
+    cooled down and backed off 10 → 300 s, as before;
+  - an object the API does not serve (404 or 410 for its JSON, or a message in its place) is recorded with its
+    CSV row (`.met-unserved.jsonl`) and left out of every pass until an update of the CSV changes, adds or
+    removes that row — the rule its images already follow (degraded.py). The planning line counts them. The
+    engine's hook is `UnitFetcher.unserved`, optional. Before this, such an object was asked every two hours forever;
+  - the CSV is still asked at most once a day with its ETag (If-None-Match), so an unchanged CSV moves 0 bytes (#1198).
+- **`docker kill -s USR2` ENDED THE WORKER** (München, 09:58Z: exit 140, down 11 minutes, not restarted, since
+  docker counts a kill as a manual stop). tini passes signals to app/worker_guard.py, which handled TERM and INT
+  only. The guard now passes USR1/USR2 (the worker dumps its stacks and both go on) and HUP (a stop) (#1224).
+- **THE GATE IS PER EMBEDDER, NOT PER COLLECTION** (operator, verbatim, during the engine-qwen4 swap, which
+  gated the same Nemotron run in full once per collection, the truncated sisters included; 03 §3.3 amended).
+  The run's fresh loads, fresh contexts and park cycles are measured once per run and role and carried into
+  every other space on the run (`runs.carrier`, `runs.validate(carried=)`); each collection makes a light pass:
+  its set against its reference, its sixteen (the run's bytes, or the run is gated here in full), its batching,
+  the CPU reference. Exact measurements only; `hold embedder check --remeasure` carries nothing. Applies from
+  the next run change after the deploy; the pass running at 11:04Z (gate eurlex5-nemo-1024) continued.
+- **A STOP IS A ROLLBACK** (München, 11:54Z): the qwen4 swap pass (`trap finish EXIT`), stopped with `systemctl
+  stop`, left the VeGa package live on b243, gutenberg paused and the web down until rolled back by hand at
+  11:56Z. bash does run an EXIT trap on SIGTERM; nothing protected the rollback from `set -e`, a second signal or
+  systemd's SIGKILL at TimeoutStopSec. `deploy/engine-swap/undo.sh`: an undo journal (each change writes the
+  command that puts it back), replayed newest first on any exit not committed — failure, TERM/INT/HUP, a second
+  stop ignored — and by `--replay` as the unit's `ExecStopPost=` after a SIGKILL; a running child gets the stop
+  at once (`undo_run`); a failed step stays and the next pass refuses (exit 2) until it is replayed. Run the
+  pass with `KillMode=mixed`, a long `TimeoutStopSec` and that `ExecStopPost=`.
+- **`louise-chat`** (operator: "Build louise-chat"; 07 §7.4 amended): the node's chat model on Louise's `/v1`,
+  no search. One name in Open WebUI whatever the mode — the mode's model answers (`chat_large` in query mode,
+  `chat_small` in embed mode) through Louise's own client, so its memory management; the client's messages and
+  sampling as sent (none: the model file's own, not a search's 0.3); the answer's `model` names who answered.
+  Before it, a plain chat went to LocalAI directly and bypassed the keeper. app/plain_chat.py. Then, the same
+  day: the request's log connection shared across threads (#1230, its line was refused live); a cap is
+  `finish_reason` "length" with nothing added to the text (#1231, Open WebUI's titles); NATIVE FUNCTION CALLING
+  (operator "B"): the client's `tools` as sent, the calls back as OpenAI's `tool_calls`, streamed as the
+  endpoint's own deltas (`llm.ToolDeltas`, `llm.chat_reply`). Owed: one Native-mode tool round in Open WebUI on
+  the node — the engine must stream `delta.tool_calls` (LocalAI's tools path), which only the node can show.
+  CONTEXT 131,072 for both mode models (operator, 2026-12-05: "B" 32,768 in #1234, then "Go 131072 for both"):
+  Open WebUI's "Chat" read a web page in embed mode and asked 18,760 tokens of the 9B's 16,384. The 9B and the
+  35B (and the 35B's candidate arms, held to its file) went to half their 262,144; Ask's own budget stays 16,384
+  (`llm.CONTEXT_TOKENS`, guarded by tests/test_answer_context.py). Owed from the node: each model's card size at
+  load before and after (estimated KV 4 GiB for the 9B, 2.5 GiB for the 35B: only every fourth layer keeps a KV
+  cache) and one 25k-token request. MEASURED on the node (München, 2026-12-05, embed mode): the 9B at 131,072
+  takes 9,679 MiB whole (estimate 9,420), loaded beside the embed-mode encoders with no eviction or refusal; a
+  ~100k-token request answered 200 in 132 s; at 32,768 Qwen4 took ~25k tokens in 28 s and refused 52,035 by
+  the server's count. Open WebUI v0.13.5 caps a fetched page at 100,000 characters (#1236, set and read back).
+  Qwen4 (query mode's chat_large, `louise-chat-qwen4-35b-a3b--qwen4`) at 131,072, steady card: 25,158 MiB whole,
+  weights 21,162 (bench -v), so context and buffers ~4.0 GB — above the 2.5 GiB KV estimated from the 35B's
+  layout (its indexer, MTP layer and hyper-connections are not in that estimate). The card read 29,387 of
+  32,656 MiB with it loaded beside four small models; no eviction or refusal.
+
 ### 2026-12-04
 
+- **AN IDLE EMBED PRODUCER SAYS WHY** (app/worker.py `_say_idle`, app/run_check.py `why_not`). After the 20:29Z
+  restart every producer slept at "no work" for 9+ minutes, the card at 6 W and Met's documents ready, and no line
+  said which refusal held them. Four of `run_check.embed_allowed`'s refusals log nothing, by design, since they
+  repeat every round: retired, a look of this collection still running, another look holding the model's lock,
+  and a cached refusal. Neither did the empty candidate set. Now each refusal on the producer's path names itself
+  on the producer's own thread. The producer writes `embedding idle: <why>` once per change, and again every
+  10 min while that reason holds, except "nothing to embed", which is said once. A test fails on any bare
+  `return False` left on that path.
+
+- **EVERY ORIGIN ON HTTP/1.1, ONE KEPT-ALIVE CONNECTION PER PARALLEL FETCH** (the operator, "A";
+  app/rage/origin_client.py). The Met ran at 1.25 MB/s (0.35 objects/s) with its trial's 30 connections, because
+  since 12-01 every request to a host went over ONE HTTP/2 connection. The worker's stack dumps showed ~21 threads
+  queued on httpcore's HTTP/2 read lock. Measured in the worker image (München, 30 at once, 45 s):
+  - HTTP/2: 3.1 MB/s, first byte after 5.3 s, the connection dropped by the server at 17 s;
+  - HTTP/1.1: 12.45 MB/s or more, first byte after 0.16 s.
+  The client's pool now sets no bound of its own; the engine's endpoint slots (the collection's `connections`, the
+  origin's max_conns) are the bound.
+- **QWEN4 QUICK TEST DONE** (the operator's "Paused node, warm load, same workload, 5 min, GPU load comparable";
+  München, engine-qwen4; qwen4.md):
+  - Arm 1 (Q4_K_M): TTFT median 5.31 s (p90 6.77), overall 29.98 tok/s, decode 75.8.
+  - Arm 2 (hc16): TTFT 4.99 s (p90 6.63), overall 28.69 tok/s, decode 63.1. Decode is −17 %, from ~300 MB more read
+    per token; overall is −4 %, as prefill dominates Ask's prompts. GPU busy is within 2 points of arm 1.
+  - Arm 3 (MTP): half on every figure, stays off.
+  - `chat_speed_ab` now runs each arm alone; arm 2's first load had been refused with arm 1 still loaded.
+  - Default arm 1 until the operator decides.
+  - OUR 35B IN THE SAME CONTEXT (the operator: "Compare our 35B in the same context"): on engine-qwen4, TTFT 4.94 s,
+    overall 34.81 tok/s, decode 102.5, prefill 894, busy 100 %. Qwen4 arm 1 is slower on every figure: decode −26 %,
+    overall −14 %, TTFT +8 %. On the live engine the 35B decodes 95.9 tok/s, so engine-qwen4 gives it +7 % decode and
+    +2 % overall.
+- **QWEN4 ARM 3: ITS OWN MTP DRAFTING** (the operator, on "our model files don't use it": "why?"; qwen4.md). There was
+  no reason but scope: arms 1 and 2 copy the 35B's file, which drafts nothing. `louise-chat-qwen4-35b-a3b-mtp` is arm
+  1 plus `spec_type:draft-mtp`, drafting on the file's own MTP block, with no draft file. It runs in the same quick
+  test as a third arm. All three arms now say `reasoning_effort: "off"`. The 35B's `"none"`, copied in, made Qwen4's
+  template refuse the first quick-test request (HTTP 500). "off" is the template's own word for no thinking, an empty
+  think block, and is tested on the pinned file's template.
 - **ARM 1 IN PLACE; ARM 2'S FETCH RESUMES** (the operator: "Check if the model's download is stuck or running"). Arm
   1's single-connection gallery download ran at ~3 MiB/s. Eight connections measured ~16 MiB/s, so München cancelled
   it and finished with aria2c from a copy of the 9.4 GB already held: ~32 MiB/s, done in 1,603 s, sha256 OK. Arm 2's
   first run failed when the CDN dropped a 64 MB range after 9.4 MB, with nothing kept. `tools/qwen4_hc16.py` now asks
   in 8 MiB pieces, eight in flight, each resumed from its first missing byte, with a ledger so a rerun asks only for
-  the rest (qwen4.md).
+  the rest (qwen4.md). Its second run fetched everything (917 s), then refused: 246 hc tensors, not 160. The count had
+  been read from bartowski's recipe, not the file. It now swaps the hc tensors held at Q8_0, which are exactly the 160
+  matrices of the 40 layers. The 82 F32 norms and the MTP block's Q4_0 ones are kept. Tested on the pinned file's own
+  header.
 - **QWEN4'S TWO ARMS PREPARED** (the operator: "1 as default and prepare 2 for speed comparison"; qwen4.md, "The two
   arms"). Arm 1, the default: bartowski's Q4_K_M pinned to commit 33a60f7a with its sha256. Arm 2: the same bytes but
   its 160 hyper-connection tensors at F16, made on the node by `tools/qwen4_hc16.py` from bartowski's BF16 (about

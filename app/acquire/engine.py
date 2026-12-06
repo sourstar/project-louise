@@ -154,13 +154,61 @@ def _stop_check(stop, what: str) -> None:
         raise TransferAborted(f"stopped {what}")
 
 
+class ListingDeferred(TransportError):
+    """A PASS'S LISTING THE ORIGIN REFUSED, or one asked while the endpoint
+    cools down after refusing us: the pass is DEFERRED (deferral is not
+    failure), asked again in `retry_in` seconds (app/worker.py arms it).
+    München, 2026-12-04 22:00Z: the Met's trial ended on a 403, the restarted
+    pass asked the listing five seconds later inside the endpoint's cool-down,
+    met Imperva's block page, and was logged "failed" with nothing to ask it
+    again before the discovery six hours away."""
+
+    def __init__(self, message: str, retry_in: float, status: int | None = None) -> None:
+        super().__init__(message)
+        self.retry_in = retry_in
+        self.status = status
+
+
+def _list_once(transport, endpoint, spec: AcquisitionSpec, profile_filter, stop,
+               priority: Priority, collection=None) -> list[RemoteFile]:
+    """One endpoint's listing, for a pass (`stop` bound). THE LISTING IS A
+    REQUEST LIKE A UNIT'S: an endpoint cooling down after refusing us is not
+    asked, and a refusal of the listing (a status the spec declares in
+    `refusal_statuses`) is handled as a unit's is (`_refused`: the operator's
+    retry rule, AIMD's one decrease per episode, a trial's end) — then the
+    pass is deferred (`ListingDeferred`) to when the endpoint may be asked
+    again. A plan (no stop) lists as before."""
+    if stop is None:
+        with _listing_bound(stop, priority):
+            return list(_list_endpoint(transport, endpoint, spec, profile_filter))
+    manager = get_manager()
+    key = endpoint.url                          # the pass's endpoint key (`rank_endpoints`)
+    left = manager.cooled_for(key)
+    if left > 0:
+        raise ListingDeferred(f"{key}: the endpoint cools down after the origin refused us; "
+                              f"not asked for {left:.0f} s", retry_in=left)
+    try:
+        with _listing_bound(stop, priority):
+            return list(_list_endpoint(transport, endpoint, spec, profile_filter))
+    except TransferAborted:
+        raise
+    except TransportError as e:
+        status = refusal_status(spec, e)
+        if status is None:
+            raise
+        _refused(endpoint, RemoteFile(rel_path="(the listing)"), spec, manager, key, status, e, collection)
+        raise ListingDeferred(f"the origin refused the listing ({status}): {e}"[:600],
+                              retry_in=manager.cooled_for(key), status=status) from e
+
+
 def _list_and_filter(spec: AcquisitionSpec, profile: str,
                       snapshot: str | None = None,
                       endpoints: list | None = None,
                       extras_selected: tuple[str, ...] = (),
                       stop=None,
                       priority: Priority = Priority.BACKFILL,
-                      until: float | None = None) -> list[RemoteFile]:
+                      until: float | None = None,
+                      collection=None) -> list[RemoteFile]:
     # A STOP ENDS THE LISTING, not only the transfer after it. The listing
     # used to run with no stop at all — gutenberg's rsync listing is ~12
     # minutes — so a pause or SIGTERM arriving during it was seen only when
@@ -190,10 +238,10 @@ def _list_and_filter(spec: AcquisitionSpec, profile: str,
         for endpoint in (endpoints if endpoints is not None else spec.endpoints):
             _stop_check(stop, f"before listing {endpoint.url}")
             try:
-                with _listing_bound(stop, priority):
-                    # the base directory, then (09 §9.17 `updatefiles-dir`)
-                    # the update directory beside it
-                    candidates = list(_list_endpoint(transport, endpoint, spec, profile_filter))
+                # the base directory, then (09 §9.17 `updatefiles-dir`)
+                # the update directory beside it
+                candidates = _list_once(transport, endpoint, spec, profile_filter, stop, priority,
+                                        collection)
                 break
             except TransferAborted:
                 # the STOP, not the mirror. TransferAborted IS a
@@ -209,8 +257,8 @@ def _list_and_filter(spec: AcquisitionSpec, profile: str,
         candidates = []
         for endpoint in spec.endpoints:
             _stop_check(stop, f"before listing {endpoint.url}")
-            with _listing_bound(stop, priority):
-                candidates.extend(_list_endpoint(transport, endpoint, spec, profile_filter))
+            candidates.extend(_list_once(transport, endpoint, spec, profile_filter, stop, priority,
+                                         collection))
     for f in candidates:
         if f.rel_path not in seen:
             seen.add(f.rel_path)
@@ -787,7 +835,7 @@ def _staging_target(collection, f: RemoteFile, dest: Path) -> Path:
     room for this file, else the destination itself. A download arrives as
     a sequential stream either way; what staging buys is that the corpus
     volume (an HDD pool) sees one sequential copy per file instead of the
-    transport's chunk-by-chunk fsync'd writes, and the `.part` of an
+    transport's chunk-by-chunk writes, and the `.part` of an
     interrupted file resumes from the staging area."""
     base = config.ACQUIRE_STAGING_DIR
     if base is None:
@@ -1741,7 +1789,7 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
     files = _list_and_filter(spec, profile, getattr(collection, "snapshot", None),
                              endpoints=endpoints,
                              extras_selected=getattr(collection, "extras", ()),
-                             stop=stop, priority=priority, until=until)
+                             stop=stop, priority=priority, until=until, collection=collection)
     _stop_check(stop, "after listing")
     planning_from = time.monotonic()
     # what the inventory found worth saying (spec.Inventory `reports`: an
@@ -1837,13 +1885,35 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
             raise
         except Exception as e:   # noqa: BLE001 — an optimisation of the pass, never its failure
             db.log_event(con, "warn", "acquire", f"bulk transport not prepared: {type(e).__name__}: {e}"[:400])
+    # WHAT THE ORIGIN SAID IT DOES NOT SERVE (spec.UnitFetcher `unserved`,
+    # optional; the operator, 2026-12-05: the Met's objects its API answers
+    # 404 for are asked again only when its CSV shows them changed): left out
+    # of the pass, counted. Its failure asks them again — never a stop
+    unserved_fn = getattr(spec.unit_fetcher, "unserved", None) if spec.unit_fetcher is not None else None
+    unserved_n = 0
+    if unserved_fn is not None:
+        try:
+            out = set(unserved_fn([f for f in files if f.rel_path in pending or f.rel_path in waiting],
+                                  collection) or ())
+            out -= _revised_in_pass.get(str(collection.corpus_dir), frozenset())
+            out &= pending | waiting
+            pending -= out
+            waiting -= out
+            unserved_n = len(out)
+        except Exception as e:   # noqa: BLE001 — asked again is the safe side
+            db.log_event(con, "warn", "acquire",
+                         f"what the origin does not serve not read: {type(e).__name__}: {e} — "
+                         f"asked again in this pass"[:400])
     # THE PLANNING SAYS WHAT IT TOOK (2026-12-04, the Met: 9.5 minutes between
     # its listing and its pool, said by nothing): the per-file passes and the
     # fetcher's preparation, timed apart
     revised_n = len(_revised_in_pass.get(str(collection.corpus_dir), ()))
     db.log_event(con, "info", "acquire",
                  f"planned: {len(files):,} listed — {len(pending):,} to fetch ({revised_n:,} revised by the "
-                 f"origin), {len(waiting):,} waiting out a backoff, {skipped:,} current; the per-file checks "
+                 f"origin), {len(waiting):,} waiting out a backoff, "
+                 + (f"{unserved_n:,} the origin does not serve (asked again when its bulk shows them "
+                    f"changed), " if unserved_fn is not None else "")
+                 + f"{skipped:,} current; the per-file checks "
                  f"{prepare_from - planning_from:.1f} s"
                  + (f", the fetcher's preparation {time.monotonic() - prepare_from:.1f} s" if prepare else ""))
     items = _build_work_items(files, pending, spec)

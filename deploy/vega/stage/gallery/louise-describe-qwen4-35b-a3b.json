@@ -1,0 +1,69 @@
+{
+  "url": "github:mudler/LocalAI/gallery/virtual.yaml@master",
+  "name": "louise-describe-qwen4-35b-a3b",
+  "files": [
+    {
+      "filename": "llama-cpp/models/Qwen4-35B-A3B-GGUF/Qwen4-35B-A3B-Q4_K_M.gguf",
+      "uri": "https://huggingface.co/bartowski/Qwen4-35B-A3B-GGUF/resolve/33a60f7aedffa60a622991c2356900ca24506920/Qwen4-35B-A3B-Q4_K_M.gguf",
+      "sha256": "e460b427a02773d2efb8f7c267460763333991ef46fb7e6db632894f7a2da3e7"
+    },
+    {
+      "filename": "llama-cpp/mmproj/qwen4-35b-a3b/mmproj-Qwen4-35B-A3B-f16.gguf",
+      "uri": "https://huggingface.co/bartowski/Qwen4-35B-A3B-GGUF/resolve/33a60f7aedffa60a622991c2356900ca24506920/mmproj-Qwen4-35B-A3B-f16.gguf",
+      "sha256": "96366d806953a079b225b2357bda77c5bed90712d0147e2815f6747667c7bbad"
+    }
+  ],
+  "overrides": {
+    "concurrency_groups": [
+      "louise-large-chat"
+    ],
+    "backend": "vega-louise-llama-cpp",
+    "context_size": 16384,
+    "env": {
+      "GGML_SYCL_ENABLE_DNN": "0",
+      "GGML_SYCL_FA_ONEDNN": "0",
+      "LLAMA_MOE_RECORD_DIR": "/data/louise-cache/moe-record",
+      "NEO_CACHE_DIR": "/data/louise-cache/neo-cache"
+    },
+    "flash_attention": "on",
+    "draft_model": "",
+    "function": {
+      "automatic_tool_parsing_fallback": true,
+      "grammar": {
+        "disable": true
+      }
+    },
+    "gpu_layers": 999,
+    "known_usecases": [
+      "chat",
+      "vision"
+    ],
+    "mmap": true,
+    "mmproj": "llama-cpp/mmproj/qwen4-35b-a3b/mmproj-Qwen4-35B-A3B-f16.gguf",
+    "options": [
+      "use_jinja:true",
+      "parallel:1",
+      "cache_ram:0",
+      "ubatch:512"
+    ],
+    "parameters": {
+      "seed": 0,
+      "batch": 2048,
+      "temperature": 0,
+      "top_p": 1,
+      "top_k": 1,
+      "min_p": 0,
+      "presence_penalty": 0,
+      "repeat_penalty": 1,
+      "model": "llama-cpp/models/Qwen4-35B-A3B-GGUF/Qwen4-35B-A3B-Q4_K_M.gguf"
+    },
+    "reasoning_effort": "off",
+    "chat_template_kwargs": {
+      "enable_thinking": false
+    },
+    "template": {
+      "use_tokenizer_template": true
+    },
+    "threads": 6
+  }
+}

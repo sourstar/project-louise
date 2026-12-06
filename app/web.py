@@ -2199,8 +2199,11 @@ def connect_skill_zip(request: Request):
 def model_ids() -> list[str]:
     """`/v1/models`: `louise` (every collection) and `louise/<name>` per
     collection a search may use — choosing the model chooses what is
-    searched, where a client sends no other field (Open WebUI)."""
-    out = ["louise"]
+    searched, where a client sends no other field (Open WebUI) — and
+    `louise-chat`, the chat model of the node's mode with no search
+    (app/plain_chat.py, operator 2026-12-05)."""
+    from . import plain_chat
+    out = ["louise", plain_chat.MODEL_ID]
     try:
         out += [f"louise/{c.name}" for c in query_service.resolve_collections(None)]
     except Exception:   # noqa: BLE001 — a node with nothing listable still answers

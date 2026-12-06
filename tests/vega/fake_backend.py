@@ -129,6 +129,9 @@ class Servicer(backend_pb2_grpc.BackendServicer):
         if not os.environ.get("FAKE_TOKENIZER"):
             context.abort(grpc.StatusCode.UNIMPLEMENTED, "Method not implemented!")
         note(context, method="TokenizeString", prompt=request.Prompt)
+        # a passing fault while this file exists: a child busy or starting
+        if os.path.exists(os.environ.get("FAKE_TOKENIZER_FAIL", "") or os.devnull + ".none"):
+            context.abort(grpc.StatusCode.UNAVAILABLE, "the backend is busy loading")
         ids = _ids(request.Prompt)
         return backend_pb2.TokenizationResponse(length=len(ids), tokens=ids)
 

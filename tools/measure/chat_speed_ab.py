@@ -180,7 +180,7 @@ def run(out: Path, models: Sequence[str], seconds: float, max_tokens: int, busy_
         allow_running: bool = False) -> int:
     import httpx
 
-    from app import config, gpu, model_pins, node_state
+    from app import config, gpu, model_load, model_pins, node_state
     state = node_state.peek_worker_state()
     if state != "paused" and not allow_running:
         raise SystemExit(f"the node is {state!r}: pause it first (`louise node pause`), one job on the machine")
@@ -189,11 +189,20 @@ def run(out: Path, models: Sequence[str], seconds: float, max_tokens: int, busy_
     if not prompts:
         raise SystemExit(f"no prompts in {out / 'prompts.jsonl'}: `record` first")
     url = config.CHAT_URL
+    server = model_load.server_of(url)
     arms: dict[str, dict[str, Any]] = {}
     with httpx.Client(timeout=600.0) as client:
         for m in models:
+            # Each arm alone on the card. A pin keeps a model loaded past its arm, and two large chat models do not
+            # fit (the node, 2026-12-04: arm 2's load refused with no_room_on_device while arm 1 was still loaded).
+            for other in models:
+                if other != m:
+                    model_load.unload(url, other)
+            beside = sorted((model_load.loaded_models(server, max_age_s=0) or frozenset()) - {m})
             with model_pins.holding(url, m, HOLDER):
                 arms[m] = run_arm(client, url, m, prompts, seconds, max_tokens)
+            model_load.unload(url, m)
+            arms[m]["loaded_beside"] = beside
             arms[m]["busy"] = (busy_means(gpu.busy_since(config.GPU_PROBE_URL, arms[m]["start"]),
                                           arms[m]["start"], arms[m]["end"]) if config.GPU_PROBE_URL else {})
             with open(out / f"{m}.jsonl", "w", encoding="utf-8") as f:
@@ -223,6 +232,10 @@ def markdown(report: dict[str, Any]) -> str:
     lines.append(f"GPU load comparable: {g.get('comparable')} (card {card}, spread {g.get('spread')}"
                  f"{', ' + g['why'] if g.get('why') else ''}). Node: {report['node']}; {report['seconds']} s per arm; "
                  f"{report['max_tokens']} tokens per request (ignore_eos); {report['prompts']} recorded prompts.")
+    beside = {m: a.get("loaded_beside") for m, a in report["arms"].items() if a.get("loaded_beside") is not None}
+    if beside:
+        lines.append("Loaded beside each arm: " + "; ".join(f"{m}: {', '.join(b) or 'nothing'}"
+                                                         for m, b in beside.items()) + ".")
     return "\n".join(lines) + "\n"
 
 

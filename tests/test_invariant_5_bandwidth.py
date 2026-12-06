@@ -44,6 +44,10 @@ EXEMPT: dict[str, str] = {
                                f"(/api/models/edit) and its load in force (VeGa's /vega/loads, /vega/runs)",
     "app/hold/describer.py": f"{MODEL_CALLS} — a step-sister's describer (a figure in, its text out) and "
                              f"its served model file (/api/models/edit), hashed before and after a batch",
+    "app/hold/model_pass.py": f"{MODEL_CALLS} — a producer's served model file (/api/models/edit), read "
+                              f"for its weights and concurrency group, kept 5 minutes",
+    "app/hold/read_stage.py": f"{MODEL_CALLS} — the describer's load in force (VeGa's /vega/loads), asked "
+                              f"after each figure the read stage reads",
     "app/translate.py": f"{MODEL_CALLS} — the translation model",
     "app/model_load.py": f"{MODEL_CALLS} — the runner's /system, a model's config (/api/models/config-json, "
                          f"its backend read without a load) and its backend (/backend/shutdown, /backend/park, "

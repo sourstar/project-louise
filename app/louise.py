@@ -3756,6 +3756,22 @@ def _run_releasing(a) -> int:
             signal.signal(signal.SIGTERM, before)
 
 
+def cmd_node_ask_hold(a) -> int:
+    """`node ask-hold --minutes N [--why …] | --off` (app/ask_hold.py): Ask's
+    questions answered "on hold" with the reason, every page up — what a gate
+    sets instead of stopping the web container (operator, 2026-12-06)."""
+    from app import ask_hold, node_state
+    if a.off:
+        ask_hold.clear()
+        _print({"ask_hold": None})
+        return 0
+    if not a.minutes or a.minutes <= 0:
+        print("node ask-hold: give --minutes N (it is lifted by itself after them), or --off", file=sys.stderr)
+        return 2
+    _print({"ask_hold": ask_hold.set_hold(a.minutes, a.why, by=f"louise node ask-hold ({node_state.invoker()})")})
+    return 0
+
+
 def cmd_node_pause(a) -> int:
     """`node pause [<collection>] [--acquire-only | --seed-only] [--wait S]`
     (07 §7.3): the node's mode, or one collection — whose write lock the
@@ -7756,7 +7772,8 @@ def _embedder_check_runs(a, name, codex) -> int:
                 if not getattr(a, "remeasure", False):
                     taken = _space_statement(a.root, name, codex, recipe, role)
                 body = taken or run_check.validate(a.root, name, codex, recipe, role=role,
-                                                   on_run=passes.append)
+                                                   on_run=passes.append,
+                                                   carry=not getattr(a, "remeasure", False))
         except emb.GateDeferred as e:
             print(f"louise: deferred: {role}: {e}", file=sys.stderr)
             return 3
@@ -7780,6 +7797,15 @@ def _embedder_check_runs(a, name, codex) -> int:
         if "exactness" in body:
             print(f"  exactness   {body['exactness']}, {body['loads']} fresh load(s), "
                   f"closest answers {body['load_variation']}")
+        # THE GATE PER EMBEDDER (operator, 2026-12-05): the run's own
+        # measurements carried from another collection's full gate of it
+        carried = None if taken is not None else hold_runs.carried_measured(a.root, name, role, body["run"])
+        if carried and carried.get("from"):
+            print(f"  carried     the run's {carried.get('loads')} fresh load(s), "
+                  f"{carried.get('contexts')} fresh context(s)"
+                  + (f" and {carried['parks']} park cycles" if carried.get("parks") else "")
+                  + f" from {carried['from']}'s full gate of this run (the gate per embedder, "
+                  f"03 §3.3); `--remeasure` measures them here")
         # the fresh contexts, counted by the engine: the signed statement's
         # (version 6), else the pass's own; a report that carries neither says none
         n, closest = body.get("contexts"), body.get("context_variation")
@@ -8726,6 +8752,12 @@ def build_parser() -> argparse.ArgumentParser:
                    help=f"one collection's pause: wait at most this long for the worker to let go of its "
                         f"write lock (default {PAUSE_WAIT_S:g}; 0: do not wait); exit 3 past it")
     p.set_defaults(fn=cmd_node_pause)
+    p = nverbs.add_parser("ask-hold", help="Ask's questions wait, every page stays up (a gate measuring an "
+                                          "engine): for at most MINUTES, or --off")
+    p.add_argument("--minutes", type=float, default=None, help="lifted by itself after this long")
+    p.add_argument("--why", default="the node is measuring an engine", help="the reader's reason")
+    p.add_argument("--off", action="store_true", help="lift the hold now")
+    p.set_defaults(fn=cmd_node_ask_hold)
     p = nverbs.add_parser("show", help="state per collection, the current stage, the last round's cost, "
                                       "the overrides in force, the verbs running under the node")
     p.set_defaults(fn=cmd_node_show)
@@ -10215,6 +10247,9 @@ def main(argv=None) -> int:
             faulthandler.register(signal.SIGUSR1, all_threads=True, chain=False)
         except (ValueError, OSError, AttributeError, RuntimeError):
             pass
+    # ...and SIGUSR2 every thread by name, no cap (app/stack_dump.py)
+    from app import stack_dump
+    stack_dump.register()
     from app import fdlimit
     fdlimit.raise_soft()                 # every command: the soft open-files limit to the hard one
     argv = list(sys.argv[1:] if argv is None else argv)

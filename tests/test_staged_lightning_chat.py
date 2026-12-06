@@ -38,7 +38,7 @@ def test_each_arm_is_the_35b_s_file_but_for_what_the_arm_is(name):
     assert arm["name"] == name
     same = {k for k in THE_35B if k not in ("name", "draft_model", "options", "parameters", "env")}
     assert {k: arm[k] for k in same} == {k: THE_35B[k] for k in same}
-    assert arm["chat_template_kwargs"] == {"enable_thinking": False} and arm["context_size"] == 16384
+    assert arm["chat_template_kwargs"] == {"enable_thinking": False} and arm["context_size"] == 131072
     # the measured SYCL set and the experts' record, inert as the 35B's (the whole model on the card)
     assert arm["env"] == THE_35B["env"]
     assert arm["options"][:4] == THE_35B["options"]

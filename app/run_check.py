@@ -814,17 +814,23 @@ def no_cpu_reference(name: str, role: str, stated) -> str:
 def validate(root: Path, name: str, codex: Codex, recipe, *, role: str = "document",
              key=None, now: str | None = None,
              stop: Callable[[], bool] | None = None,
-             on_run: Callable[[Any], None] | None = None) -> dict[str, Any]:
+             on_run: Callable[[Any], None] | None = None,
+             carry: bool = True) -> dict[str, Any]:
     """The gate against the run that answers now (03 §3.3), measured on the
     model's GATE TWIN where it can be had (app/gate_twin.py: the same run on
     a load of its own, so the collections embedding on the model keep their
     load), else on the shared load with them standing aside — said, never
-    silent."""
+    silent.
+
+    `carry`: the run's fresh loads, contexts and park cycles are taken from
+    another collection's exact statement of the run where one qualifies (the
+    gate per embedder, `runs.carrier`); False measures them here
+    (`hold embedder check --remeasure`)."""
     server, model = _who(recipe, role == "query")
     _park_refused_lately(recipe, role, root, name, codex)
     try:
         return _validate_on_twin_or_shared(root, name, codex, recipe, role=role, key=key, now=now,
-                                           stop=stop, on_run=on_run)
+                                           stop=stop, on_run=on_run, carry=carry)
     except emb.ParkRefused as e:
         _remember_park_refusal(server, model, root, name, role, str(e))
         # ...and what an earlier gate counted for this run no longer admits
@@ -901,7 +907,8 @@ def _park_refused_lately(recipe, role: str, root, name: str, codex) -> None:
 def _validate_on_twin_or_shared(root: Path, name: str, codex: Codex, recipe, *, role: str = "document",
                                 key=None, now: str | None = None,
                                 stop: Callable[[], bool] | None = None,
-                                on_run: Callable[[Any], None] | None = None) -> dict[str, Any]:
+                                on_run: Callable[[Any], None] | None = None,
+                                carry: bool = True) -> dict[str, Any]:
     from . import gate_twin
     server, model = _who(recipe, role == "query")
     # A NODE THAT IS STOPPING STARTS NO GATE: no claim, no twin made, loaded or
@@ -936,7 +943,7 @@ def _validate_on_twin_or_shared(root: Path, name: str, codex: Codex, recipe, *, 
         let_go_of_the_claim()
         with _pinned(recipe, role, "gate", name), _gate_running(recipe, role, root, name):
             return _validate(root, name, codex, recipe, role=role, key=key, now=now,
-                             stop=stop, on_run=on_run)
+                             stop=stop, on_run=on_run, carry=carry)
     gate_recipe, server, twin_model = twin
     main_key = f"{server} {model}"
     _twin_busy.add(main_key)
@@ -953,7 +960,7 @@ def _validate_on_twin_or_shared(root: Path, name: str, codex: Codex, recipe, *, 
                 _pinned(gate_recipe, role, "gate", name), \
                 _gate_running(recipe, role, root, name, alone=False):
             return _validate(root, name, codex, gate_recipe, role=role, key=key, now=now,
-                             stop=stop, on_run=on_run)
+                             stop=stop, on_run=on_run, carry=carry)
     finally:
         _twin_busy.discard(main_key)
         # stopped BEFORE the claim goes: the next gate's twin is never this one's
@@ -1093,7 +1100,8 @@ def _let_go(server: str, twin_model: str) -> None:
 def _validate(root: Path, name: str, codex: Codex, recipe, *, role: str = "document",
               key=None, now: str | None = None,
               stop: Callable[[], bool] | None = None,
-              on_run: Callable[[Any], None] | None = None) -> dict[str, Any]:
+              on_run: Callable[[Any], None] | None = None,
+              carry: bool = True) -> dict[str, Any]:
     """The gate against the run that answers now, and its statement KEPT,
     pass or fail. Returns the statement's body.
 
@@ -1137,26 +1145,53 @@ def _validate(root: Path, name: str, codex: Codex, recipe, *, role: str = "docum
         # kind: nothing to hold it to.
         if cpu is None and stated.driver != "cpu":
             raise emb.GateError(no_cpu_reference(name, role, stated))
-        body = runs_mod.validate(
-            root, name, codex, role=role,
-            reference=reference_vectors,
-            embed=answers(recipe, **kw),
-            embed_one=answers(recipe, how="one", **kw),
-            contribute=answers(recipe, how="contribute", **kw),
-            stated=stated, key=key, now=now or _now(), items=items,
-            on_run=_said(name, role, stated.run_id, on_run),
-            cpu_reference=None if cpu is None else (cpu.run_id, cpu.vectors),
-            reload=_reloader(recipe, query=query, stop=stop, name=name),
-            fresh=fresh_contexts(recipe, stated=stated,
-                                 probe_item=probe_for(codex, role), **kw),
-            park=Parker(recipe, answers(recipe, how="one", **kw), query=query, stop=stop, name=name,
-                        stated=stated),
-            # the Codex's requirement wins over the node's setting: a node may
-            # be stricter than its collection, never looser (09 §9.3)
-            exactness=(emb.EXACT if runs_mod.requires_exact(codex)
-                       else getattr(recipe, "exactness", emb.EXACT)),
-            # a look whose collection was retired meanwhile keeps nothing
-            refuse=_keep_refused)
+        reload = _reloader(recipe, query=query, stop=stop, name=name)
+        # THE GATE PER EMBEDDER (operator, 2026-12-05): the run's fresh loads,
+        # fresh contexts and park cycles, measured in full under another
+        # collection's exact statement of this run, are carried, and this pass
+        # asks none of them — the set against this space's own reference, the
+        # sixteen and the batching are still measured here (`runs.carrier`)
+        carried = (runs_mod.carrier(root, name, codex, role, stated.run_id, signer=lambda: signer(key),
+                                    loads_wanted=emb.NEAR_LOADS if reload is not None else 1)
+                   if carry else None)
+        if carried is not None:
+            log.info("%s: %s run %s… was measured in full under %s's statement: its %d fresh load(s), "
+                     "%d fresh context(s) and %s carried (the gate per embedder); this pass measures the "
+                     "set against this space's reference, the sixteen and the batching",
+                     name, role, stated.run_id[:23], carried.collection, carried.loads, carried.contexts,
+                     "its park cycles" if carried.parks is not None else "no park cycles")
+
+        def measure(carried) -> dict[str, Any]:
+            return runs_mod.validate(
+                root, name, codex, role=role,
+                reference=reference_vectors,
+                embed=answers(recipe, **kw),
+                embed_one=answers(recipe, how="one", **kw),
+                contribute=answers(recipe, how="contribute", **kw),
+                stated=stated, key=key, now=now or _now(), items=items,
+                on_run=_said(name, role, stated.run_id, on_run),
+                cpu_reference=None if cpu is None else (cpu.run_id, cpu.vectors),
+                reload=None if carried is not None else reload,
+                fresh=None if carried is not None else fresh_contexts(recipe, stated=stated,
+                                                                      probe_item=probe_for(codex, role), **kw),
+                park=(None if carried is not None and carried.parks is not None else
+                      Parker(recipe, answers(recipe, how="one", **kw), query=query, stop=stop, name=name,
+                             stated=stated)),
+                carried=carried,
+                # the Codex's requirement wins over the node's setting: a node may
+                # be stricter than its collection, never looser (09 §9.3)
+                exactness=(emb.EXACT if runs_mod.requires_exact(codex)
+                           else getattr(recipe, "exactness", emb.EXACT)),
+                # a look whose collection was retired meanwhile keeps nothing
+                refuse=_keep_refused)
+        try:
+            body = measure(carried)
+        except runs_mod.CarryRefused as e:
+            # this space's own answers were not the run's bytes: nothing carried
+            # describes them, and the run is measured here in full
+            log.warning("%s: %s; the run is measured here in full", name, e)
+            _stopping(stop, name)
+            body = measure(None)
         _mark(codex, role, body["run"], body)      # measured now: nothing to re-check
         measured = contributing(recipe)
         if measured is not None:
@@ -2187,8 +2222,17 @@ def _look(collection, stop: Callable[[], bool] | None,
         return False, str(e), run_id, not isinstance(e, (emb.GateDeferred, embeddings.ReceiptRefused))
     except Exception as e:                              # noqa: BLE001
         # the endpoint away: a deferral, retried — less often each time it
-        # fails again (`embed_allowed`'s backoff); nothing is flagged
+        # fails again (`embed_allowed`'s backoff); nothing is flagged, and it is
+        # SAID as a wait (2026-12-04, live: "embedding PAUSED: the encoder could
+        # not be asked: EndpointBusy …" at error, on every Nemotron collection,
+        # read as a verdict that needed a restart while it was retried every 5 min)
         _look_state.timed_out = _timed_out(e)
+        # ...where it is one: busy, timed out, unreachable. A wrong endpoint
+        # (a 404, a model it does not serve) stays PAUSED, as the worker's own
+        # endpoint pause says it (`worker._pause_embedding`)
+        _look_state.encoder_away = (
+            isinstance(e, (embeddings.EndpointBusy, ConnectionError, TimeoutError, httpx.TransportError))
+            and not isinstance(e, embeddings.EndpointMisconfigured))
         return False, f"the encoder could not be asked: {type(e).__name__}: {e}", run_id, False
 
 
@@ -2512,6 +2556,9 @@ class _Look:
         self.allowed = False
         self.error: BaseException | None = None
         self.thread: threading.Thread | None = None
+        #: when it started (epoch seconds): an idle producer says how long its
+        #: look has run (`why_not`)
+        self.started = time.time()
 
     def write(self, fn: Callable, *args) -> None:
         """`fn(con, *args)`, on the right connection; a status write never
@@ -2732,16 +2779,62 @@ def join_gates(timeout: float) -> bool:
     return not any(t.is_alive() for t in threads)
 
 
+#: WHY `embed_allowed` LAST SAID NO, for its caller's thread (2026-12-04,
+#: live: after a restart every producer slept at "no work" for nine minutes,
+#: the card at 6 W, and nothing said which of this function's refusals held
+#: them — four of them log nothing, by design, since they repeat every round).
+#: The worker's producer reads it (`why_not`) and says it once per change.
+_why_local = threading.local()
+
+
+def why_not() -> str | None:
+    """The reason the calling thread's last `embed_allowed` answered False,
+    in words; None after a True, or where it gave none."""
+    return getattr(_why_local, "why", None)
+
+
+def _no(why: str) -> bool:
+    _why_local.why = why
+    return False
+
+
+def _look_running(where: str, flying: _Look | None = None) -> str:
+    look = flying if flying is not None else _in_flight.get(where)
+    if look is None:
+        return "its look has just ended: the next round reads its verdict"
+    since = time.strftime("%H:%M:%SZ", time.gmtime(look.started))
+    return (f"a look of this collection runs since {since}: "
+            f"it embeds once that look gives its verdict")
+
+
+def _holder_of(key: str) -> str:
+    """Which collection's look holds model `key`, as far as this process knows."""
+    with _guard:
+        looks = list(_in_flight.values())
+    for look in looks:
+        try:
+            mine = key in _flights(look.collection)
+        except Exception:                               # noqa: BLE001 — a reason, never a fault
+            mine = False
+        if mine:
+            since = time.strftime("%H:%M:%SZ", time.gmtime(look.started))
+            return f"the look of {getattr(look.collection, 'name', '?')} (since {since})"
+    return "a gate outside the worker's looks (a manual check, or a twin's claim)"
+
+
 def embed_allowed(con, collection, *, stop: Callable[[], bool] | None = None) -> bool:
     """THE WORKER, before the embed stage of a version-3 collection. Cached,
     logs its transitions where the backend gate logs its own, never raises."""
     from . import db
 
     where = _where(collection)
+    _why_local.why = None
     # RETIRED (paused, forgotten, renamed) and not taken again, or a node whose
     # mode embeds nothing: no look starts, no probe is sent
-    if where in _retired or _held():
-        return False
+    if where in _retired:
+        return _no("retired (paused, forgotten or renamed) and not taken again")
+    if _held():
+        return _no("the node's mode embeds nothing now")
     # ANOTHER COLLECTION'S GATE RUNS ON THIS MODEL: this one stands aside
     # until it ends, validated or not — its requests would be counted in the
     # gate's passes and defer them (München, 2026-11-11)
@@ -2752,7 +2845,7 @@ def embed_allowed(con, collection, *, stop: Callable[[], bool] | None = None) ->
             db.log_event(con, "info", "run-check",
                          f"[{collection.name}] embedding stands aside while the gate of "
                          f"{other} runs on the same model"[:500])
-        return False
+        return _no(f"the gate of {other} runs on the same model")
     _aside_said.pop(where, None)
     now = time.time()
     cached = _verdicts.get(where)
@@ -2772,14 +2865,15 @@ def embed_allowed(con, collection, *, stop: Callable[[], bool] | None = None) ->
             now_answering is None or cached[3] == now_answering) \
             and _query_kept(collection, cached[5], heard_now.get("query") if _asymmetric(collection) else None, now) \
             and not _suspect_since(collection, cached) and not _suspect_since(collection, cached, "query"):
-        return cached[0]
+        return cached[0] or _no(f"its run's verdict: {cached[1]}"[:400])
     # ONE LOOK OF A COLLECTION AT A TIME, beside its caller (`_Look`): one runs
     # now — its gate, perhaps — and this caller does not look again, no probe
     # beside the measurement and no role deferred behind its own sibling
     with _guard:
         flying = _in_flight.get(where)
     if flying is not None:
-        return _beside_a_look(collection, cached, now_answering, stamp)
+        return (_beside_a_look(collection, cached, now_answering, stamp)
+                or _no(_look_running(where, flying)))
     with _guard:
         keys = _flights(collection)
         locks = [_looking.setdefault(k, threading.Lock()) for k in keys]
@@ -2796,7 +2890,7 @@ def embed_allowed(con, collection, *, stop: Callable[[], bool] | None = None) ->
             # next asks
             for h in reversed(held):
                 h.release()
-            return False
+            return _no(f"model {key} is being looked at by {_holder_of(key)}")
         held.append(lock)
     look = _Look(where, collection)
     with _guard:
@@ -2808,7 +2902,11 @@ def embed_allowed(con, collection, *, stop: Callable[[], bool] | None = None) ->
     if raced:
         for h in reversed(held):
             h.release()
-        return _beside_a_look(collection, cached, now_answering, stamp)
+        allowed = _beside_a_look(collection, cached, now_answering, stamp)
+        if not allowed:
+            _no("retired (paused, forgotten or renamed) and not taken again"
+                if where in _retired else _look_running(where))
+        return allowed
     def stopping() -> bool:
         # the worker's stop, this collection's retirement (`retire`), or a
         # node whose mode embeds nothing now
@@ -2827,7 +2925,13 @@ def embed_allowed(con, collection, *, stop: Callable[[], bool] | None = None) ->
         for h in reversed(held):
             h.release()
         raise
-    return look.wait(con, GATE_WAIT_S, lambda: _beside_a_look(collection, cached, now_answering, stamp))
+    allowed = look.wait(con, GATE_WAIT_S, lambda: _beside_a_look(collection, cached, now_answering, stamp))
+    if not allowed:
+        verdict = _verdicts.get(where)
+        _no(_look_running(where, look) if not look.done.is_set()
+            else f"its run's verdict: {verdict[1]}"[:400] if verdict is not None
+            else "its look ended with no verdict kept")
+    return allowed
 
 
 def _given_up(look: "_Look") -> bool:
@@ -2875,6 +2979,7 @@ def _look_and_keep(look: "_Look", collection, stop: Callable[[], bool] | None,
         slow_n = gate_was[0] if gate_was is not None else 0
         same_run = cached is not None and (now_answering is None or cached[3] == now_answering)
         gate_deferred = False
+        encoder_away = False            # the encoder could not be asked: a wait too
         if slow_until is not None and not _suspect_since(collection, cached) and (
                 cached is None or same_run or gate_was is not None):
             # (a run heard since — some process had an answer — is looked at: the
@@ -2891,6 +2996,7 @@ def _look_and_keep(look: "_Look", collection, stop: Callable[[], bool] | None,
                 allowed, settled = False, False
                 # the GATE's backoff follows a gate that deferred: a wait too
                 gate_deferred = gate_was is not None and gate_was[1] >= slow_until
+                encoder_away = not gate_deferred
                 who = (f"the gate of run {str(now_answering)[:23]}…" if gate_deferred else "the encoder")
                 reason = (f"{who} held its last look {SLOW_LOOK_S:.0f} s or more "
                           f"({slow_n if gate_was is not None and gate_was[1] >= slow_until else enc_n} in a row); "
@@ -2900,8 +3006,10 @@ def _look_and_keep(look: "_Look", collection, stop: Callable[[], bool] | None,
             t_look = _look_clock()
             _look_state.timed_out = False
             _look_state.gate_deferred = False
+            _look_state.encoder_away = False
             allowed, reason, run_id, settled = _look(collection, stop, log)
             gate_deferred = bool(getattr(_look_state, "gate_deferred", False))
+            encoder_away = bool(getattr(_look_state, "encoder_away", False))
             if _given_up(look):
                 return _retired_look(where)
             took = _look_clock() - t_look
@@ -3016,10 +3124,10 @@ def _look_and_keep(look: "_Look", collection, stop: Callable[[], bool] | None,
             # not failure"): said at info, as a wait — a room short, a twin another
             # gate holds, a node stopping, the gate's own backoff after one. An
             # error is a verdict: a run refused, failed, a rule in the way
-            waits = not allowed and not settled and gate_deferred
+            waits = not allowed and not settled and (gate_deferred or encoder_away)
             look.write(db.log_event, "info" if allowed or waits else "error", "run-check",
                        (f"[{collection.name}] embedding "
-                        f"{'enabled' if allowed else 'waits for its gate' if waits else 'PAUSED'}: "
+                        f"{'enabled' if allowed else 'PAUSED' if not waits else 'waits for its gate' if gate_deferred else 'waits for its encoder'}: "
                         f"{reason}")[:500])
             look.write(_set_gate_state, json.dumps(
                 {"allowed": allowed, "reason": reason[:400], "ts": int(now)}))

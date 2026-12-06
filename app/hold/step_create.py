@@ -13,7 +13,10 @@ What the node determines:
   FORCE as VeGa states it (`GET /vega/loads?model=<its LocalAI name>`, then
   `/vega/runs/<run_id>` verified against the id; Architecture, 2026-11-29):
   its engine block and its load's weights digest, the projector a member; its model file's sha256 as the node
-  serves it (`/api/models/edit`, option B); the platform's default prompt,
+  serves it (`/api/models/edit`, option B); its LABEL, the name of the
+  weights file that model file loads (`parameters.model` without `.gguf`;
+  operator, 2026-12-06, "Option C": a describer on Qwen4's weights, so the
+  label is never a platform constant); the platform's default prompt,
   decoding and input (`describe/method.json`); the read set's id;
 - her LICENCE: the stricter of her source's and her method's (app/licensing.py).
 
@@ -50,6 +53,32 @@ def defaults(path: Path | None = None) -> dict[str, Any]:
         if k not in d:
             raise CodexError(f"describe/method.json names no {k!r}")
     return d
+
+
+def label_of(weights: str | None, model: str) -> str:
+    """The describer's label for people (`step_of.method.model.label`, her
+    title's "described by …"): the name of the weights file its model file
+    loads, without `.gguf`. Read from the model file as served, never typed:
+    a label from a platform file named the 3.6-35B whatever model read."""
+    name = (weights or "").replace("\\", "/").rsplit("/", 1)[-1].strip()
+    if name.lower().endswith(".gguf"):
+        name = name[:-5]
+    if not name:
+        raise CodexError(f"the describer {model}'s model file names no weights (`parameters.model`): "
+                         f"her label is the name of the weights file it loads")
+    return name
+
+
+def describer_label(server: str, model: str, *, get=None) -> str:
+    """`label_of` the describer's model file as the node serves it
+    (`/api/models/edit/<model>`, the file `served_digest` pins)."""
+    from . import model_pass
+    try:
+        mf = model_pass.model_file(server, model, get=get)
+    except Exception as e:                               # said, nothing made
+        raise CodexError(f"the describer {model}'s model file could not be read: "
+                         f"{type(e).__name__}: {e}") from e
+    return label_of(mf.weights, model)
 
 
 def _options(engine: dict[str, Any]) -> list[str]:
@@ -244,8 +273,9 @@ def build(root: Path, source_name: str, *, server: str, model: str, vega_url: st
         raise CodexError(f"the describer {model} runs without " + "; ".join(missing)
                          + ". Its model file supplies them (derived-reading-amendment.md §9)")
     settings = defaults(settings_path)
-    m = method(run, config=served_digest(server, model, get=get)(), label=settings["label"],
+    label = describer_label(server, model, get=get)
+    m = method(run, config=served_digest(server, model, get=get)(), label=label,
                set_id=read_set.set_id(), precision=settings["precision"], settings=settings)
-    codex = cx.from_dict(codex_dict(source, ids[-1], m, label=settings["label"], nonce=nonce))
+    codex = cx.from_dict(codex_dict(source, ids[-1], m, label=label, nonce=nonce))
     cx.validate(codex)
     return codex

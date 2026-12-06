@@ -1,5 +1,5 @@
 """The cascade on `step_of` (stage (d); 02 §2.7): her source's published
-snapshot wakes a step-sister; her read pass, run by `hold collection read`,
+snapshot wakes a step-sister; her read pass, run by the worker's read stage,
 settles the wake once it reads that snapshot whole."""
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ def test_a_published_source_snapshot_wakes_her_and_a_whole_pass_settles_it(monke
     cascade_keeper._one_step(tmp_path, "met-described", decl, log=said.append)
     w = cascade.woken(tmp_path, "met-described")
     assert w["state"] == "waiting" and w["sources"] == {held["met"].collection_id: "2026-12"}
-    assert "hold collection read met-described" in w["says"] and len(said) == 1
+    assert "her read stage" in w["says"] and len(said) == 1
     cascade_keeper._one_step(tmp_path, "met-described", decl, log=said.append)
     assert len(said) == 1, "said once"
     p = read_run.progress_path(tmp_path, "met-described")
