@@ -907,7 +907,17 @@ reader needs at the command line:
   writes the pointer of 03 §3.7 (09 §9.11) for `share` to publish.
   Refuses (exit 2) when this peer's key is not the Codex's
   `certifier.key`.
-- **`embedder check`.** The calibration check of 03 §3.3 against the
+- **`embedder check <EMBEDDER>`.** The calibration check of 03 §3.3,
+  PER EMBEDDER (*amended 2026-12-06*, operator: "you delete any trace of
+  the per collection gating"). `<EMBEDDER>` is a model a collection file
+  names (`embed_model` or `query_model`), or a held collection, which
+  stands for its embedders. One call checks every held collection on the
+  embedder, each on the sides that ask it, longest window first: the first
+  gates the run in full, every other is judged on that gate's measurements
+  and kept answers against its own reference and asks the encoder only
+  which run answers (03 §3.3). Exit: the worst over the collections; a
+  deferral (3) ends the call. `hold collection new` checks its one new
+  collection. Each is checked against its
   calibration member (09 §9.12), for the run the endpoint states (its
   `Louise-Run`): pass or fail at the Codex's `tolerance`. A pass
   validates that run and keeps its signed statement in

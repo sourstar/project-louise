@@ -120,10 +120,19 @@ measured (published figures disagree).
 - **THE GATE IS PER EMBEDDER, NOT PER COLLECTION** (operator, verbatim, during the engine-qwen4 swap, which
   gated the same Nemotron run in full once per collection, the truncated sisters included; 03 §3.3 amended).
   The run's fresh loads, fresh contexts and park cycles are measured once per run and role and carried into
-  every other space on the run (`runs.carrier`, `runs.validate(carried=)`); each collection makes a light pass:
-  its set against its reference, its sixteen (the run's bytes, or the run is gated here in full), its batching,
-  the CPU reference. Exact measurements only; `hold embedder check --remeasure` carries nothing. Applies from
-  the next run change after the deploy; the pass running at 11:04Z (gate eurlex5-nemo-1024) continued.
+  every other space on the run (`runs.carrier`, `runs.validate(carried=)`). Exact measurements only. Superseded
+  the next day (below): that first cut still asked the encoder each collection's set and sixteen.
+- **THE GATE IS PER EMBEDDER, SECOND CUT** (operator, 2026-12-06: "you delete any trace of the per collection
+  gating"; 03 §3.3 amended again). The run's ANSWERS are kept on the node per run, keyed by the request as sent
+  — inputs, model, window, api (`app/hold/gate_answers.py`, derived data) — and every other collection's gate of
+  an exact run is served them: its statement is arithmetic against its own reference, and the encoder is asked
+  only which run answers (tests: civil, same requests, sends the two probes and nothing else). Never served: a
+  batch unless the run is batch-invariant, the park cycles, the batching's lanes. A text another window cuts
+  otherwise is another request, asked and kept. `runs.carrier` no longer requires the source statement to PASS
+  its own Codex (its verdict is its space's, not the run's). `hold embedder check <EMBEDDER>` takes an
+  `embed_model`, a `query_model` or a collection (its embedders) and checks every held collection on it, longest
+  window first, collections already holding statements first among equals; `collection new` checks its one.
+  The node's swap scripts call it once per embedder (München, deploy/engine-swap).
 - **A STOP IS A ROLLBACK** (München, 11:54Z): the qwen4 swap pass (`trap finish EXIT`), stopped with `systemctl
   stop`, left the VeGa package live on b243, gutenberg paused and the web down until rolled back by hand at
   11:56Z. bash does run an EXIT trap on SIGTERM; nothing protected the rollback from `set -e`, a second signal or

@@ -1,6 +1,7 @@
-"""`hold embedder check` on a collection of ANOTHER space on a run already
-gated in full here carries the run's measurements (the gate per embedder,
-operator 2026-12-05) and says so; `--remeasure` measures them itself."""
+"""`hold embedder check` is per EMBEDDER (operator, 2026-12-05: "The gate is
+per embedder, not per collection"; 03 §3.3): one full gate of the run, and
+every other collection on it judged on that gate's measurements and answers
+against its own reference; `--remeasure` measures each itself."""
 
 from app import louise, run_check
 from app.hold import collection as col, runs as hold_runs
@@ -38,20 +39,109 @@ def _watched(monkeypatch):
     return seen
 
 
-def test_another_space_on_a_gated_run_carries_its_measurements_and_says_from_where(node, endpoint, tmp_path,
-                                                                                  capsys, monkeypatch):
+def _per_member(monkeypatch, endpoint):
+    """The texts each member of the embedder's check sent to the encoder."""
+    from app import embeddings
+    sent: dict[str, list[str]] = {}
+    now: list[str] = []
+    post = embeddings.httpc.post
+
+    def watched(url, *, json=None, **k):
+        now.extend(json["input"])
+        return post(url, json=json, **k)
+    monkeypatch.setattr(embeddings.httpc, "post", watched)
+    real = louise._embedder_check_one
+
+    def one(a, name, codex, **k):
+        now.clear()
+        try:
+            return real(a, name, codex, **k)
+        finally:
+            sent[name] = list(now)
+    monkeypatch.setattr(louise, "_embedder_check_one", one)
+    return sent
+
+
+def _same_requests(root, tmp_path, codex):
+    """`civil`: another space on gutenberg's embedder whose every request is
+    gutenberg's — the same window, inputs and models (vectors kept as f32)."""
+    made = col.create_from_recipe(root, "gutenberg", a_recipe(space={**SPACE, "dtype": "f32"}),
+                                  platform_image=PLATFORM, embed=opening, embed_query=opening_query,
+                                  name="civil", key=KEY, now=NOW)
+    assert made.space_id != codex.space_id
+    (tmp_path / "config" / "collections" / "civil.toml").write_text(
+        f'codex = "{made.collection_id}"\nembed = "on-demand"\n'
+        f'[encoder]\nurl = "{DOC_URL}"\nquery_url = "{QUERY_URL}"\n'
+        f'embed_model = "medcpt-article"\nquery_model = "medcpt-query"\n', encoding="utf-8")
+    for role in ("document", "query"):
+        _cpu_reference(root, made, role=role)
+    return made
+
+
+def test_one_gate_of_the_run_for_every_collection_on_the_embedder(node, endpoint, tmp_path,
+                                                                  capsys, monkeypatch):
+    """`check civil` is a check of civil's EMBEDDER: gutenberg's statement of
+    the run is taken and re-checked, and civil's gate is gutenberg's gate —
+    its measurements and its answers, judged against civil's own reference —
+    with not one request to the encoder (operator, 2026-12-06: "you delete
+    any trace of the per collection gating")."""
+    root, collection, codex = node
+    _gated_for_the_space(root, collection, codex)
+    made = _same_requests(root, tmp_path, codex)
+    run_check.reset_cache()
+    seen = _watched(monkeypatch)
+    posts = _per_member(monkeypatch, endpoint)
+    assert louise.main(["hold", "embedder", "check", "civil", "--root", str(root)]) == 0
+    out = capsys.readouterr().out
+    roles = 2 if made.space.query.encoder is not None else 1
+    assert out.index("== civil") > out.index("== gutenberg"), "the embedder's gate first"
+    assert len(seen) == roles and all(
+        s["carried"] is not None and s["carried"].collection == "gutenberg"
+        and s["reload"] is None and s["fresh"] is None for s in seen), "nothing of the run measured again"
+    # only the probe that asks which run answers now, on each side: no text
+    # of the gate (09 §9.12) goes to the encoder again
+    assert set(posts["civil"]) == {run_check.PROBE} and len(posts["civil"]) <= 2 * roles, posts["civil"]
+    assert out.count("PASS  ") == 2 * roles + 1 and out.count("this run was gated under gutenberg") == roles
+    assert "PASS  2 collection(s) on the embedder, one gate of its run" in out
+
+
+def test_another_window_asks_only_what_its_own_cut_changes(node, endpoint, tmp_path, capsys,
+                                                         monkeypatch):
+    """legi cuts at 256: a text its window cuts is another request, asked; every
+    other is the embedder's answer, served — and a query side is never
+    answered with the document side's vectors (another model, another key)."""
     root, collection, codex = node
     _gated_for_the_space(root, collection, codex)
     made = _another_space(root, tmp_path, codex)
     run_check.reset_cache()
     seen = _watched(monkeypatch)
+    posts = _per_member(monkeypatch, endpoint)
+    full = endpoint.texts            # what gutenberg's gate sent: the run measured in full
     assert louise.main(["hold", "embedder", "check", "legi", "--root", str(root)]) == 0
     out = capsys.readouterr().out
     roles = 2 if made.space.query.encoder is not None else 1
-    assert len(seen) == roles and all(s["carried"] is not None and s["carried"].collection == "gutenberg"
-                                      for s in seen)
-    assert all(s["reload"] is None and s["fresh"] is None for s in seen), "nothing of the run asked again"
-    assert out.count("PASS") == roles and out.count("from gutenberg's full gate of this run") == roles
+    assert len(seen) == roles and all(s["carried"] is not None for s in seen)
+    assert set(posts["legi"]) - {run_check.PROBE}, "its own cut's requests are asked"
+    assert len(posts["legi"]) < full
+    assert out.count("PASS  ") == 2 * roles + 1
+
+
+def test_the_embedder_is_named_by_its_model_too(node, endpoint, tmp_path, capsys, monkeypatch):
+    """A query model's name (München, 2026-12-06: `vega-medcpt-query`) checks
+    the collections whose query side it is, in that role only."""
+    root, collection, codex = node
+    _gated_for_the_space(root, collection, codex)
+    _another_space(root, tmp_path, codex)
+    run_check.reset_cache()
+    seen = _watched(monkeypatch)
+    posts = _per_member(monkeypatch, endpoint)
+    assert louise.main(["hold", "embedder", "check", "medcpt-query", "--root", str(root)]) == 0
+    out = capsys.readouterr().out
+    assert "== gutenberg (query)" in out and "== legi (query)" in out and "document" not in out
+    assert "PASS  2 collection(s)" in out
+    assert len(seen) == 1 and seen[0]["carried"] is not None, "legi's query side, on gutenberg's gate"
+    assert set(posts["legi"]) - {run_check.PROBE}
+    assert louise.main(["hold", "embedder", "check", "no-such-model", "--root", str(root)]) == 2
 
 
 def test_remeasure_measures_the_run_here(node, endpoint, tmp_path, capsys, monkeypatch):

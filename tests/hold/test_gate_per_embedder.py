@@ -95,10 +95,10 @@ def test_without_counted_cycles_the_light_pass_counts_them_itself(tmp_path):
     assert carried is not None and carried.parks is None, "the loads carry; there were no cycles to carry"
 
 
-@pytest.mark.parametrize("why", ["near-exact", "a shorter window", "another set", "failed", "another key",
-                                 "no codex", "fewer loads", "another role"])
+@pytest.mark.parametrize("why", ["near-exact", "a shorter window", "another set", "another key",
+                                 "fewer loads", "another role"])
 def test_what_is_not_carried(tmp_path, why):
-    """Only BYTES, measured over every length the space asks, under a passing
+    """Only BYTES, measured over every length the space asks, under a
     statement this node signed: anything else and the run is gated in full."""
     b_codex = B
     loads_wanted = emb.NEAR_LOADS
@@ -107,23 +107,34 @@ def test_what_is_not_carried(tmp_path, why):
         assert a["exactness"] == emb.NEAR and hold_runs.passing(a, A)
     else:
         a = _full(tmp_path, "a", A, Parking(),
-                  embed=(lambda t: perturbed(reference(), indices=range(400), to=0.5)) if why == "failed" else None,
                   reload=why != "fewer loads")
     if why == "a shorter window":
         b_codex = replace(B, space=replace(B.space, ctx=A.space.ctx * 2))
     elif why == "another set":
         b_codex = replace(B, space=replace(B.space, calibration=replace(B.space.calibration,
                                                                         set="sha256:" + "5e" * 32)))
-    elif why == "no codex":
-        (tmp_path / "a" / "shard" / "codex.json").unlink()
-    if why == "failed":
-        assert not hold_runs.passing(a, A)
     signer = "ed25519:someone-else" if why == "another key" else None
     if why == "another role":
         assert hold_runs.carrier(tmp_path, "b", b_codex, "query", a["run"], signer=_who(),
                                  loads_wanted=loads_wanted) is None
         return
     assert _carrier(tmp_path, "b", b_codex, a["run"], loads_wanted=loads_wanted, signer=signer) is None
+
+
+@pytest.mark.parametrize("why", ["failed against its own reference", "its codex gone"])
+def test_the_run_is_carried_whatever_the_other_space_s_verdict(tmp_path, why):
+    """THE GATE IS PER EMBEDDER (operator, 2026-12-06): a statement that
+    failed against ITS space's reference measured the run's loads, contexts
+    and parks all the same, and exact; this space judges its own answers."""
+    a = _full(tmp_path, "a", A, Parking(),
+              embed=(lambda t: perturbed(reference(), indices=range(400), to=0.5))
+              if why.startswith("failed") else None)
+    if why.startswith("failed"):
+        assert not hold_runs.passing(a, A)
+    else:
+        (tmp_path / "a" / "shard" / "codex.json").unlink()
+    carried = _carrier(tmp_path, "b", B, a["run"], loads_wanted=emb.NEAR_LOADS)
+    assert carried is not None and carried.collection == "a" and carried.loads == emb.NEAR_LOADS
 
 
 def test_a_runner_that_cannot_reload_carries_what_its_own_gate_would_measure(tmp_path):
