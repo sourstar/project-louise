@@ -619,6 +619,11 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
             r.error = r.error or err
     r.search_s = time.monotonic() - t0
     listed = {iid: c for iid, c in cands.items() if c}
+    # every candidate's record read side by side before the period and type
+    # steps ask for them one by one (München's py-spy, 2026-12-06: the card idle
+    # while one core read wikidata's records in turn); same records, same answers
+    if hasattr(constraints, "prefetch"):
+        constraints.prefetch(c.get("qid") for cs in listed.values() for c in cs)
     stated = [st for st in got.get("statements") or [] if isinstance(st, dict)]
     from tools.measure import periods, pilot_clock, pilot_lifetime
     r.passage_period = periods.period_of([text], "the passage")
@@ -661,6 +666,10 @@ def one_chunk(text: str, *, ask: Callable[[list[dict]], Call],
     if reaches is not None:
         from tools.measure import pilot_types
         t1 = time.monotonic()
+        if hasattr(constraints, "reaches_all"):
+            # the walks by_type asks, all at once on the checker's threads; by_type
+            # then reads each from the checker's walk cache, in its own order
+            constraints.reaches_all(pilot_types.asks(listed, items))
         for iid in listed:
             listed[iid], said_t = pilot_types.by_type(listed[iid], items[iid].get("type"), reaches, entity)
             if said_t is not None:
