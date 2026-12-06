@@ -1,4 +1,4 @@
-# The step-sister, tied to her embedder only — DRAFT for the operator's review
+# The step-sister, tied to her embedder only — DECIDED 2026-12-06 (her licence's text open)
 
 *The operator, 2026-12-06, verbatim:*
 - *"This kind of step sister is only tied to the model that embeds the
@@ -16,10 +16,11 @@
 
 This note amends [derived-reading-amendment.md](derived-reading-amendment.md)
 (02 §2.7, 09 §9.3 version 13, 09 §9.5, 09 §9.13, 03, 05) and
-[step-read-stage.md](step-read-stage.md). NOTHING IS BUILT and nothing in
-docs/01–09 changes until the operator has reviewed it. Until then München
-holds steps 3–6 of R6 (no forget, no `image_to_text` change, no create, no
-gate).
+[step-read-stage.md](step-read-stage.md). The operator answered on
+2026-12-06 (§6), and the build follows §8. Only her licence's text is
+still open: the operator chose what it must do, and the standard that does
+it is theirs to pick. München holds steps 3–6 of R6 (no forget, no
+`image_to_text` change, no create) until the build is deployed.
 
 ## 0. What changes, in one table
 
@@ -29,9 +30,9 @@ gate).
 | who writes a description | the one describer her Codex names | any admitted model, or a person |
 | what a description says about its author | nothing: the Codex's method | two tags: model- or human-made, and the id of the model or person (§2) |
 | the gate | the READ gate (the describer's bytes over 16 figures, three loads) plus the EMBEDDER's gate | the embedder's gate alone, as for any collection (invariant 12) |
-| the floor for a model | none beyond the read gate | the platform's admitted describers (§4) |
+| the floor for a model | none beyond the read gate | the platform's admitted describers, measured by the embeddings of their descriptions of 10 sampled figures against corrected references (§4) |
 | search | her source's space, one list, one hit per source record (05 §5.1, §5.6) | unchanged (the operator's "A") |
-| licence | the stricter of the source's and the method's weights', both terms texts in the SHARD | §6, the operator's question |
+| licence | the stricter of the source's and the method's weights', both terms texts in the SHARD | one that makes a commercial user publish their corrections (§6; the text open) |
 
 ## 1. 09 §9.3 — the Codex, version 13 redefined in place
 
@@ -107,29 +108,47 @@ query that names the model.
 
 ## 4. The minimum spec for a model-made description
 
-*Architecture's default, stated to the operator on 2026-12-06. The operator
-said "Wait" and has not chosen otherwise.*
+*The operator, 2026-12-06, verbatim: "no 100 test images, only the
+embedding of 10 images arbitrary descriptions. Use the images we have
+already sampled, just correct the model made descriptions." The 100-image
+benchmark is dropped.*
 
 A model may describe only if its weights digest is on the platform's
 ADMITTED DESCRIBERS list: `describe/admitted.json` beside `method.json`,
-shipped with the platform. Each entry is `{label, weights, admitted_by,
-bench}`.
+shipped with the platform. The list is measured on embeddings alone, the
+only place the operator gates.
 
-The floor is MEASURED, not a parameter count: a model is admitted when it
-passes the 100-image benchmark (image-describer-survey.md §6) against the
-reference.
-- The list starts with the reference alone: Qwen4-35B-A3B Q4_K_M, the
-  describer staged by #1240. It meets the operator's 27B floor.
-- The first candidates for 16 GB cards are Qwen3.5-9B and Gemma 4 12B.
-- A 27B dense model at 4 bits is about 17 GB of weights, so the
-  operator's "27B" floor and a 16 GB community card exclude each other.
+- **The ten figures** are read-set figures i = 0–9 of
+  `describe/figures.jsonl`: the Met CC0 figures already sampled for the read
+  gate, already in the repository.
+- **The reference.** Each figure's reference text is the reference
+  describer's description of it (Qwen4-35B-A3B Q4_K_M, `method.json`'s
+  prompt), corrected by hand against the image: what is wrong is removed and
+  what is missing is added. The operator reviews it. It is kept as
+  `describe/reference.jsonl` (`{i, sha256, text, made_from: {label,
+  weights}, corrected_by}`).
+- **The measure.** A candidate describes the ten with `method.json`'s
+  prompt. The step-sister's embedder (her source's space; met's is Nemotron
+  1B F16) embeds the candidate's ten texts and the ten references. The score
+  is the cosine between the two vectors of each figure, and the list records
+  all ten, their mean and their minimum.
+- **The floor** is a number the operator sets after the first
+  measurement, from two models' tens:
+  - the reference describer's own ten, high by construction (the
+    references were corrected from its texts);
+  - a weaker model's ten (Qwen3.5-9B).
+  
+  Until the operator sets it, only the reference describer is admitted.
+- **An entry** is `{label, weights, embedder, cosines, mean, min,
+  measured}`. The `embedder` is that encoder's weights digest: a score
+  holds only for the space it was measured in. A space with no entry
+  measures again, which costs twenty short texts.
+- A person's description has no floor.
 
 The list is checked at two points:
-- the read pass refuses to start with a describer that is not admitted. It
-  says so in plain words and reads nothing.
+- the read pass refuses to start with a describer that is not admitted for
+  her space. It says so in plain words and reads nothing.
 - `hold check` checks a peer's copy (§3).
-
-A person's description has no floor.
 
 ## 5. Snapshots, staleness, the cascade
 
@@ -147,29 +166,30 @@ A person's description has no floor.
   carried.
 - **The carry key** becomes (figure sha256, `extra.method`).
 
-## 6. Two questions for the operator
+## 6. The operator's answers (2026-12-06)
 
-**Question 1: the id a person's description carries.** It travels in her
-SHARD to every peer that holds her.
-
-| | choice | pros | cons |
-|---|---|---|---|
-| **A** | the name the person chooses to sign with (default: their first name on the Users tab). The publisher's signature already names the node. | readable ("described by Anna"); the person chooses what is published (RULE 2) | a name the person chose travels to every peer; unique only with the node |
-| B | a pseudonym: 16 hex of H(node key ‖ local user name) | no personal data published | unreadable: "described by 3f9a…" |
-| C | the node alone | simplest | two people on one node are one author: not "the id of the human" |
-
-Recommendation: A. If the operator says nothing, A.
-
-**Question 2: her licence**, now that no single model is in her identity.
-The status quo carries the source's terms and the method's weights' terms,
-one acknowledgement over both (operator, 2026-11-29, "Option A").
-
-| | choice | pros | cons |
-|---|---|---|---|
-| **A** | admit only describers whose weights' licence puts no terms on their outputs (Apache-2.0, MIT, …). Her licence is her source's, with one terms text. A person describes under that same licence and is told so. | her licence never moves. One acknowledgement, the source's. Qwen4, Qwen3.5, Gemma 4 and GLM-4.6V all qualify. | a model whose terms reach its outputs can never describe. It replaces the second text of 2026-11-29's "Option A". |
-| B | keep two texts, one per model used. Her class is the stricter of the source's and every admitted model's in her records. | any model can be admitted | her class can change between snapshots, and each new model's text needs a new acknowledgement from every holder |
-
-Recommendation: A. If the operator says nothing, A.
+- **A person's id: A**, the name the person chooses to sign with (default:
+  their first name on the Users tab).
+- **Her licence.** The operator, verbatim: "the licensing of the step-sister
+  shall be a licencing that obliges anyone using it for commercial purposes
+  to publish the corrections making them available for the community. I
+  want to cover the case of a company using a step-sister for instance to
+  train a model, benefitting from the material without sharing back the
+  corrections they found". Which text does it is the operator's choice. The
+  recommendation is ODbL 1.0: its §4.6 makes anyone who publicly uses a
+  derivative database, or a work produced from one (a model offered as a
+  service), offer "a file containing all of the alterations". It does not
+  reach a model used only inside a company; no standard licence does. Two
+  things hold whatever the text:
+  - a describer is admitted only if its weights' licence puts no terms on
+    its outputs, so that her descriptions can be licensed at all;
+  - a person who describes is told the licence their text is published
+    under.
+- **Below half precision does not apply to a description** (the operator:
+  "no, the quantization does not apply to the description"). The rule (04
+  §4.4) reads her space, which is her source's. Her describer's weights
+  level is part of its label, a tag on each description, and never refuses
+  her sharing.
 
 ## 7. Ask (05)
 
@@ -185,8 +205,7 @@ Recommendation: A. If the operator says nothing, A.
 ## 8. What changes in the code, once approved
 
 1. `app/hold/codex.py`: `step_of` is `{collection_id, snapshot, mode}`, and
-   the method checks go. `app/hold/step_create.py`: no describer at create,
-   and her licence is her source's (question 2 A).
+   the method checks go. `app/hold/step_create.py`: no describer at create.
 2. `app/plugins/step/source.py`: the uid over `[source uid, figure, method]`;
    `extra.method` written; `consistency` dropped.
 3. `app/hold/read_run.py`, `describer.py`, `read_set.py`: the read gate and
@@ -194,10 +213,14 @@ Recommendation: A. If the operator says nothing, A.
    the load in force (VeGa's `/vega/loads`) and the model file's label
    (`step_create.describer_label`, kept). It refuses a describer that is
    not admitted.
-4. `describe/admitted.json` and its check in `app/hold/check.py`.
+4. `describe/reference.jsonl` (the ten corrected references, §4),
+   `describe/admitted.json`, the measure (`louise hold step admit
+   <describer> --space <step-sister>`: describe the ten, embed, score,
+   write the entry), and the check in `app/hold/check.py`.
 5. `app/ask/pictures.py` and the result shape: `described.by` per record,
    and the `made_by` filter.
-6. `app/licensing.py`: the two-terms path for a step-sister goes (question 2 A).
+6. `app/licensing.py` and her terms file: her licence, once the operator
+   has chosen its text (§6).
 7. A person's description: a command first (`louise hold step describe
    <step-sister> <source uid> --figure <sha256> --text-file F`), the
    Library's page after, in its own short design.
@@ -212,7 +235,7 @@ Recommendation: A. If the operator says nothing, A.
   - §5's "whole snapshot" rule;
   - §8's option B;
   - §9 as a binding.
-- 2026-11-29's "Option A" on the licence (if question 2 is A).
+- 2026-11-29's "Option A" on the licence: her licence is the one §6 names.
 - step-read-stage.md:
   - the read gate (`--gate`, the streamed gate owed);
   - R6's "a new step-sister on the new describer". Under this amendment a
