@@ -1430,12 +1430,15 @@ async def audio_speech(request: Request):
     header = request.headers.get("louise-reading")
     reading, n = speech.reading_turn(header)
     last = speech.reading_last(header)
-    # the voice the asker's account keeps, where the request names none — an
-    # admin's; anyone else hears the synthetic voice of the text's language
+    # the voice the asker's account keeps, where the request names none
+    # (operator, 2026-11-11: "every browser and client of the account hears
+    # it" — Open WebUI names none): an admin's as kept, a user's while the
+    # Users tab enables it for them (`speech.reader_voice`). Read for an admin
+    # only until 2026-12-06, so a user's choice reached the Ask page alone.
     from . import auth, users
     viewer = getattr(request.state, "viewer", None)
     admin = auth.admin(viewer)
-    mine = users.voice_of(auth.account(viewer)) if admin else None
+    mine = users.voice_of(auth.account(viewer))
     status, content, ctype, timing = await run_in_threadpool(
         lambda: speech.synthesize_timed(body, reading=reading, n=n, last=last, account_voice=mine,
                                         admin=admin))

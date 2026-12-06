@@ -409,6 +409,39 @@ def test_a_user_chooses_among_the_voices_the_users_tab_enables_and_none_by_defau
     assert names == ["Recorded", "Synthetic it", "Synthetic en"], "an admin chooses among them all"
 
 
+def test_a_users_chosen_voice_reads_to_a_client_that_names_none(node, monkeypatch):
+    """Open WebUI names no voice and its key is a user's (operator,
+    2026-12-06: "I want to use Philippe voice in openwebui"). The voice the
+    account chose on the Ask page reads every language to it while the Users
+    tab enables it (operator, 2026-11-11: "every browser and client of the
+    account hears it"); it was read for an admin only, so it reached the Ask
+    page alone, which names it in each request."""
+    calls, _, _ = node
+    c = TestClient(api.app)
+    _, token = users.add("bea")
+    h = {"Authorization": f"Bearer {token}"}
+    users.set_profile("bea", voices=[RECORDED, SYNTH_IT, SYNTH_EN])
+    c.post("/v1/audio/speech", headers=h, json={"input": EN, "voice": ""})
+    assert calls[-1]["voice"] == SYNTH_EN, "none chosen: the language's"
+    assert c.post("/ask/voice", headers=h, json={"voice": RECORDED}).status_code == 200
+    for text in (IT, EN):
+        for body in ({"input": text}, {"input": text, "voice": ""}):
+            assert c.post("/v1/audio/speech", headers=h, json=body).status_code == 200
+            assert calls[-1]["voice"] == RECORDED, (body, calls[-1])
+    c.post("/v1/audio/speech", headers=h, json={"input": EN, "voice": SYNTH_IT})
+    assert calls[-1]["voice"] == SYNTH_IT, "a voice the request names still wins"
+    from app import fillers
+    seen: list[dict] = []
+    monkeypatch.setattr(fillers, "ready", lambda lang, **kw: seen.append(kw) or {"lang": lang, "voice": None,
+                                                                                 "ready": []})
+    c.get("/ask/voice/fillers", headers=h, params={"lang": "it"})
+    assert seen[-1]["account_voice"] == RECORDED and seen[-1]["admin"] is False, \
+        "the phrases that cover the wait are asked in the same voice"
+    users.set_profile("bea", voices=[SYNTH_IT, SYNTH_EN])
+    c.post("/v1/audio/speech", headers=h, json={"input": EN})
+    assert calls[-1]["voice"] == SYNTH_EN, "no longer enabled: the language's again"
+
+
 def test_a_guest_is_read_to_only_in_the_voices_the_guests_entry_enables(node, config_dir):
     c = TestClient(api.app)
     assert c.get("/ask/voice").json()["output"]["available"] is False, "none by default"

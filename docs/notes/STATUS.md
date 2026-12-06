@@ -20,6 +20,14 @@ measured (published figures disagree).
 
 ### 2026-12-06
 
+- **A USER'S CHOSEN VOICE NOW READS TO OPEN WEBUI** (operator: "I want to use Philippe voice in openwebui").
+  Open WebUI names no voice. Its key belongs to a user account, and `/v1/audio/speech` and the wait phrases read
+  the account's chosen voice for an admin only, so a user's choice reached only the Ask page, which names it in
+  every request. That broke 07's "heard by every browser and client of the account". Fixed: the account's
+  voice counts for any account, and for a user only while the Users tab enables it (`speech.reader_voice`,
+  unchanged). Test: tests/test_voice_roles.py `test_a_users_chosen_voice_reads_to_a_client_that_names_none`.
+  On the node after the deploy: Ask › Settings › voice → Philippe, as the account whose key Open WebUI uses.
+
 - **BELOW HALF PRECISION IS NOT SHAREABLE — BUILT** (operator: "anything
   below half precision is not shareable, this blocks out own Gutenberg
   qwen3, this is why I want to re embed with nemo"; 04 §4.4). A space whose
