@@ -201,6 +201,13 @@ class MetSource:
     modality = Modality.TEXT
     erasure = Erasure.RETRACTABLE          # an object the Met no longer lists
     native_id_order = "numeric"            # the Met's objectID
+    #: what a step-sister's attribution check reads of a record (operator,
+    #: 2026-12-06, "B"; app/hold/attribution.py): every constituent and the
+    #: Met's artist as it displays and sorts it; its begin and end years and
+    #: its own display of the date
+    attribution_fields = {"makers": ["creators", "extra.artistDisplayName", "extra.artistAlphaSort"],
+                          "begin": "extra.objectBeginDate", "end": "extra.objectEndDate",
+                          "date": "extra.objectDate"}
     default_facets = [
         {"field": "date", "kind": "range", "separator": None, "authority": None},
         {"field": "extra.classification", "kind": "flat", "separator": None, "authority": None},

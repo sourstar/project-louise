@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -379,3 +380,50 @@ def test_a_thumbnail_in_her_method_is_refused():
     d["record_line"] = 2
     with pytest.raises(CodexError, match="record_line is 1"):
         cx.validate(cx.from_dict(d))
+
+
+# --- the attribution check (operator, 2026-12-06, "B"; 09 §9.3 step_of.method.check)
+
+CHECK_TEXT = "The record states:\n{record}\nIt disagrees:\n{disagreements}\nRewrite it."
+
+
+def _check(**over) -> dict:
+    from app.hold import attribution
+    c = {"version": attribution.VERSION,
+         "fields": {"makers": ["creators", "extra.artistDisplayName"], "begin": "extra.objectBeginDate",
+                    "end": "extra.objectEndDate", "date": None},
+         "prompt": {"sha256": hashlib.sha256(CHECK_TEXT.encode()).hexdigest(), "text": CHECK_TEXT}}
+    c.update(over)
+    return c
+
+
+def test_a_method_with_a_check_validates_and_the_check_is_inside_collection_id():
+    with_ = cx.from_dict(_step(check=_check()))
+    cx.validate(with_)
+    without = cx.from_dict(_step())
+    assert with_.collection_id != without.collection_id and with_.space_id == without.space_id
+
+
+@pytest.mark.parametrize("over, words", [
+    ({"version": 2}, "check.version"),
+    ({"fields": {"makers": [], "begin": None, "end": None, "date": None}}, "makers"),
+    ({"fields": {"makers": ["extra.a b"], "begin": None, "end": None, "date": None}}, "makers"),
+    ({"fields": {"makers": ["creators"], "begin": "title", "end": None, "date": None}}, "begin"),
+    ({"prompt": {"sha256": hashlib.sha256(b"Rewrite.").hexdigest(), "text": "Rewrite."}}, "{record}"),
+    ({"prompt": {"sha256": "0" * 64, "text": CHECK_TEXT}}, "sha256"),
+    ({"extra": 1}, "check"),
+])
+def test_a_malformed_check_is_refused(over, words):
+    with pytest.raises(CodexError, match=re.escape(words)):
+        cx.validate(cx.from_dict(_step(check=_check(**over))))
+
+
+def test_a_record_keeps_its_readings_check(tmp_path):
+    chk = {"version": 1, "read": 'Signed "A. Cain".', "disagreed": [{"kind": "maker", "said": '"A. Cain"'}],
+           "corrected": "Signed.", "correction": None, "still": [], "cut": []}
+    _write_reading(tmp_path, text="Signed.", check=chk, read_key="9" * 64)
+    [(_, _, doc)] = _docs(tmp_path)
+    assert doc.extra["check"] == chk and set(doc.extra) == set(step.source.CHECK_EXTRA_KEYS)
+    _write_reading(tmp_path, text="Signed.", check={"read": 3})
+    with pytest.raises(step.source.UnindexableDocument, match="check"):
+        _docs(tmp_path)

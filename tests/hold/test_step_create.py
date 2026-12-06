@@ -154,3 +154,28 @@ def test_her_label_is_the_weights_file_her_describer_loads_never_a_platform_cons
             sc.describer_label("http://m", "gone", get=get)
     finally:
         model_pass.forget_model_files()
+
+
+def test_her_method_checks_the_makers_and_date_her_sources_plugin_states():
+    """Operator, 2026-12-06, "B": the platform's correction prompt, the Met's
+    own record paths for its artist and its years."""
+    from app.hold import attribution
+    src = _source()
+    run = SimpleNamespace(weights="sha256:" + "4" * 64,
+                          engine=json.loads(src.canonical())["space"]["encoder"]["engine"])
+    settings = sc.defaults()
+    met = sc.attribution_fields("met")
+    assert met and met["begin"] == "extra.objectBeginDate"
+    m = sc.method(run, config="sha256:" + "3" * 64, label="x", set_id=read_set.set_id(),
+                  precision="F16", settings=settings, check_fields=met)
+    assert m["check"]["fields"] == met and m["check"]["version"] == attribution.VERSION
+    assert m["check"]["prompt"]["text"] == settings["check"]["prompt"]
+    cx.validate(cx.from_dict(sc.codex_dict(src, "2026-11", m, label="x", nonce="0" * 32)))
+    # a plugin stating none: §9.5's own creators and date
+    plain = sc.method(run, config="sha256:" + "3" * 64, label="x", set_id=read_set.set_id(),
+                      precision="F16", settings=settings, check_fields=sc.attribution_fields("pubmed"))
+    assert plain["check"]["fields"] == attribution.DEFAULT_FIELDS
+    # and settings without a check make a method without one
+    assert "check" not in sc.method(run, config="sha256:" + "3" * 64, label="x", set_id=read_set.set_id(),
+                                    precision="F16", settings={k: v for k, v in settings.items()
+                                                               if k != "check"})

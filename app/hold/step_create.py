@@ -114,13 +114,16 @@ def binding_settings_missing(engine: dict[str, Any]) -> list[str]:
 
 
 def method(run: Any, *, config: str, label: str, set_id: str,
-           precision: str, settings: dict[str, Any]) -> dict[str, Any]:
+           precision: str, settings: dict[str, Any],
+           check_fields: dict[str, Any] | None = None) -> dict[str, Any]:
     """`step_of.method` (09 §9.3) from the describer's stated run and the
-    platform's defaults."""
+    platform's defaults; with the platform's correction prompt and the
+    source's record fields, its attribution check (`check`, operator,
+    2026-12-06, "B")."""
     prompt = settings["prompt"]
     dec = settings["decoding"]
     inp = settings["input"]
-    return {"kind": "model", "mode": "describe",
+    out = {"kind": "model", "mode": "describe",
             "model": {"weights": run.weights, "precision": precision,
                       "label": label},
             "engine": run.engine,
@@ -130,6 +133,25 @@ def method(run: Any, *, config: str, label: str, set_id: str,
             "input": {"max_side": int(inp["max_side"]), "format": inp["format"],
                       "resizer": inp.get("resizer") or _resizer()},
             "set": set_id, "config": config}
+    chk = settings.get("check")
+    if chk:
+        from . import attribution
+        text = chk["prompt"]
+        out["check"] = {"version": attribution.VERSION,
+                        "fields": dict(check_fields or attribution.DEFAULT_FIELDS),
+                        "prompt": {"sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+                                   "text": text}}
+    return out
+
+
+def attribution_fields(plugin_name: str | None) -> dict[str, Any] | None:
+    """The record paths the source's plugin states for its makers and date
+    (`attribution_fields`), else None (the check's defaults: §9.5's own
+    `creators` and `date`)."""
+    from app.collections import PLUGIN_REGISTRY
+    plugin = PLUGIN_REGISTRY.get(plugin_name) if plugin_name else None
+    f = getattr(plugin, "attribution_fields", None)
+    return dict(f) if isinstance(f, dict) else None
 
 
 def _resizer() -> str:
@@ -281,7 +303,8 @@ def build(root: Path, source_name: str, *, server: str, model: str, vega_url: st
     settings = defaults(settings_path)
     label = describer_label(server, model, get=get)
     m = method(run, config=served_digest(server, model, get=get)(), label=label,
-               set_id=read_set.set_id(), precision=settings["precision"], settings=settings)
+               set_id=read_set.set_id(), precision=settings["precision"], settings=settings,
+               check_fields=attribution_fields(getattr(source, "plugin", None)))
     codex = cx.from_dict(codex_dict(source, ids[-1], m, label=label, nonce=nonce))
     cx.validate(codex)
     return codex
