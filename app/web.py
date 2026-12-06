@@ -3690,6 +3690,9 @@ def _collection_shelf(collection: collections_mod.Collection,
         # Codex, 04 §4.3) — never only where the p2p line happens to be
         # cached (operator, 2026-11-01: "some collections are missing it")
         "shareable": _shareable(collection),
+        # below half precision (operator, 2026-12-06): the box is shown
+        # disabled with the reason, and p2p is not offered
+        "share_refused": _share_refused(collection),
         "p2p": _p2p_summary(collection),
         "name": collection.name, "plugin": collection.plugin,
         "plugin_label": _plugin_label(collection.plugin),
@@ -4846,6 +4849,16 @@ _P2P_TTL_S = 120.0
 def _shareable(collection) -> bool:
     codex = getattr(collection, "codex", None)
     return codex is not None and getattr(codex, "privacy", "public") == "public"
+
+
+def _share_refused(collection) -> str | None:
+    """Why this collection is never shared, in plain words (app/share/precision.py);
+    None where it may be. Never breaks the page."""
+    from .share import precision
+    try:
+        return precision.refusal(getattr(collection, "codex", None))
+    except Exception:  # noqa: BLE001 — an older Codex shape: nothing stated
+        return None
 
 
 def _p2p_summary(collection) -> dict | None:

@@ -800,6 +800,15 @@ def _codex_collection(path: Path, raw: dict[str, Any], name: str) -> Collection:
 
     embed_mode, embed_note = effective_embed_mode(
         _embed_mode(raw.get("embed", raw.get("embed_mode")), path), share, where)
+    if embed_mode == "p2p":
+        # BELOW HALF PRECISION IS NOT SHAREABLE (operator, 2026-12-06): p2p
+        # publishes what it embeds, so a space that is never shared embeds
+        # every part here — never parts left to peers that cannot take them
+        from .share import precision
+        refused = precision.refusal(codex)
+        if refused is not None:
+            embed_mode, embed_note = "all", (f"{where}: embed = \"p2p\" and the collection is {refused} "
+                                             f"So the node embeds as all local.")
     # THE VECTOR TABLE'S PATH (app/vector_place.py): beside the collection, or
     # a link into the build area — one that does not reach its table (the
     # area not mounted) refuses THIS collection, never a warning: searched,
@@ -1248,7 +1257,8 @@ def desired_embed_mode(collection, *, mode: str | None = None,
         return own, None
     said = f"embed mode's embedding choice is {dict(platform_config.EMBEDDING_LABELS)[choice]} " \
            f'([modes] embed_embedding = "{choice}")'
-    if choice == "p2p" and not getattr(collection, "share", False):
+    from .share import precision as precision_mod
+    if choice == "p2p" and not precision_mod.shares(collection):
         return "all", (f"{said}, but this collection is not shared and p2p publishes what it embeds: "
                        f"it embeds all local until sharing is turned on")
     wanted = "all" if choice == "local" else "p2p"

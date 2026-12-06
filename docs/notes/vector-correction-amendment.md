@@ -28,6 +28,9 @@ actually meant."*
 - *"The heavy quantization affects the CPU canary as we have already found
   out. Also a peer willing to notify an anomaly shall reembed a canary
   beforehand."*
+- *Settled the same day: "anything below half precision is not shareable"*
+  (04 §4.4, built: app/share/precision.py). So every space this note
+  concerns is 16- or 32-bit.
 
 NOTHING IS BUILT, and docs/01–09 do not change until the operator has
 reviewed this note.
@@ -40,7 +43,7 @@ reviewed this note.
 | bundle | one producer's vectors for a part, signed (09 §9.7) |
 | **corrective bundle** | the operator's "corrective promotion": a bundle of a whole part, re-embedded, that names the bundle it corrects. It needs NO new snapshot, since the records do not change. |
 | **canary** | ONE chunk named as wrong, embedded on the encoder's CPU twin (`app/rage/reference.py` `twin`) |
-| **the line** | the CPU review line of the space's quantization level, `embedder.cpu_review_line` (near-exact-runs.md §2). It is 0.995 or stricter for 16- and 32-bit weights, 0.991 for every 4-bit level, and measured for the other levels. |
+| **the line** | the CPU review line of the space's weights, `embedder.cpu_review_line` (near-exact-runs.md §2): 0.995 or stricter. Only 16- and 32-bit spaces are shared (04 §4.4), so no shared space has a quantized level's looser line. |
 | notifier · seeder · producer | the peer that found the anomaly · the peer it fetched the bundle from · the peer whose key signed the bundle. The seeder may be the producer or a peer that adopted the bundle. |
 
 ## 1. What exists today, and what changes
@@ -54,17 +57,18 @@ reviewed this note.
 | A peer whose own vectors are wrong publishes `withdraw`. | Unchanged. It is what an unaware producer does once told. |
 | The trust list's deny (`hold key trust`, 07 §7.3) | Unchanged. It is the operator's "arbitrary blacklist". |
 
-## 2. The canary, and why its bar is the level's line
+## 2. The canary, and why its bar is the space's line
 
 For quantized weights, llama.cpp's CPU path rounds the activations to 8
 bits before the dot product; a card's path does not
-(near-exact-runs.md §2, measured). So a correct card vector of a 4-bit
-space sits at cosine about 0.991 from its CPU twin, not at 0.999.
-- A canary judged at 0.999 would call every correct 4-bit vector wrong:
-  the swarm of false alarms.
-- So the canary's bar is the LINE of the space's level, never one constant.
-- A level with no measured line has no canary. Its anomalies are not
-  notified, and the peer says why.
+(near-exact-runs.md §2, measured): a correct card vector of a 4-bit
+space sits about 0.991 from its CPU twin. That gap is why a space below
+half precision is never shared (04 §4.4, operator 2026-12-06). So:
+- every space a canary is judged in is 16- or 32-bit, and its line is
+  0.995 or stricter, never one constant: the space's own
+  `cpu_review_line`;
+- the swarm of false alarms from a heavily quantized embedder cannot
+  start: its vectors never reach a peer.
 
 The verdict on one chunk compares cosines, never bytes. Two CPUs (AVX2
 and AVX-512, say) need not give the same bytes.
@@ -155,7 +159,7 @@ part's vectors wrong, it passes each peer about 85 % of the time
 ## 6. What the spec gains, once approved
 
 - 03 §3.5:
-  - the canary at the level's line, and the notifier's self-check;
+  - the canary at the space's line, and the notifier's self-check;
   - the exact check;
   - the window replaces the immediate burn.
 - 04 §4.5: a corrective bundle that passes the exact check replaces the

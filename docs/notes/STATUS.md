@@ -20,6 +20,31 @@ measured (published figures disagree).
 
 ### 2026-12-06
 
+- **BELOW HALF PRECISION IS NOT SHAREABLE — BUILT** (operator: "anything
+  below half precision is not shareable, this blocks out own Gutenberg
+  qwen3, this is why I want to re embed with nemo"; 04 §4.4). A space whose
+  document or query weights are stated below 16 bits (Q8_0 included) is held
+  and searched here and never seeded, announced, led, published, taken or
+  fetched; its file is never told to share it, p2p runs as all local, and
+  the Library shows the reason on a disabled box. `app/share/precision.py` is
+  the one resolution; tests/share/test_precision.py (24, with a guard that
+  nothing else reads `share` raw for serving). Of the staged embedders only
+  `vega-qwen3-embedding-4b(-cpu)` (Q4_K_M, gutenberg) is below half:
+  gutenberg is refused, gutenberg-nemo (Nemotron, 16-bit) is its shareable
+  replacement. Owed from the node after deploy: gutenberg's card says "not
+  shareable" (its Codex must state Q4_K_M in `options.Model` or the label;
+  if it states neither, the guard misses it and that is a defect).
+  The vector-correction draft is simplified to match: only 16- and 32-bit
+  spaces are shared, so a canary's line is always 0.995 or stricter.
+  The operator's B, the same day: stored vectors below 16 bits (dtype i8,
+  i5, i4) are local too; a lower-precision sister may be made by anyone, and
+  shelved or boxed collections export and import at any precision (a test
+  names the p2p modules that ask; the shelf, export and hand import do not).
+  Note: the Codex code still refuses dtypes other than f16/f32, so 09 §9.6's
+  integer types are spec'd and unbuilt; the rule covers them for when they are.
+  Also found: the pull answer served never-share collections by id (fixed), and
+  test_library_card_eta was red on main since bb1b0ed2 (expected string updated).
+
 - **CORRECTING A PART'S VECTORS — DRAFT for the operator's review**
   (docs/notes/vector-correction-amendment.md). The operator's design: a peer that finds anomalies re-embeds the whole
   part and seeds a CORRECTIVE BUNDLE naming the defective one; every other peer checks it before adopting.

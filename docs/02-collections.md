@@ -1268,7 +1268,10 @@ symmetric absmax. Anything that needed the text back would be
 re-embedding under another name and is not admissible here.
 
 Whether to derive, and whether the result is worth its loss, is the new
-sister's creator's to judge. Two things they should know. A quantised
+sister's creator's to judge. A quantised sister (`dtype` i8, i5, i4)
+stays LOCAL: anyone may make and search one, export and import it, and
+no peer is offered it (04 §4.4: below half precision is not shared;
+operator, 2026-12-06). Two things they should know. A quantised
 sister usually needs a LOOSER `tolerance` than her sister: two honest
 peers whose vectors agree within her sister's tolerance can quantise to
 values a whole step apart, and at four bits the grid is coarse enough

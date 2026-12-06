@@ -232,6 +232,11 @@ def take(root: Path, name: str, codex, payload: dict[str, Any], *, session, con,
     root = Path(root)
     now = time.time() if now is None else now
     say = log or (lambda *_a: None)
+    from app.share import precision
+    refused = precision.refusal(codex)
+    if refused is not None:
+        # a space below half precision is never taken from a peer (operator, 2026-12-06)
+        return {"outcome": "ignored", "why": refused}
     member = member_of(payload, _segment_for(codex, payload))
     if member is None:
         return {"outcome": "ignored", "why": "no file list the event's root agrees with"}

@@ -62,6 +62,11 @@ class Unreachable(FetchError):
     exit_code = 3
 
 
+class NotShareable(FetchError):
+    """The Codex's space is below half precision (app/share/precision.py;
+    operator, 2026-12-06): never taken, from this peer or any other."""
+
+
 @dataclass
 class Source:
     address: str
@@ -567,6 +572,10 @@ def fetch(root: Path, ref: str, *, snapshot_id: str | None = None,
         for source in found:
             try:
                 chain = pull_codex(p, source, cid)
+                from app.share import precision
+                refused = precision.refusal(chain[0][0])
+                if refused is not None:
+                    raise NotShareable(f"{cid}: {refused}")
                 # 03 §3.7: for a certified collection the certifier's pointer
                 # says which snapshot is current — the DHT, else the anchor
                 # domain's well-known path; what is pulled must be that one
@@ -586,6 +595,8 @@ def fetch(root: Path, ref: str, *, snapshot_id: str | None = None,
                 unreachable += 1
                 tried.append(str(e))
                 continue
+            except NotShareable:
+                raise                        # the collection's own Codex says so: no other peer changes it
             except FetchError as e:          # NotHeld, a lie, a chain that does not link
                 tried.append(str(e))
                 if log and not isinstance(e, NotHeld):
