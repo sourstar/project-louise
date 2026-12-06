@@ -1175,8 +1175,8 @@ def _validate(root: Path, name: str, codex: Codex, recipe, *, role: str = "docum
                 fresh=None if carried is not None else fresh_contexts(recipe, stated=stated,
                                                                       probe_item=probe_for(codex, role), **kw),
                 park=(None if carried is not None and carried.parks is not None else
-                      Parker(recipe, answers(recipe, how="one", **kw), query=query, stop=stop, name=name,
-                             stated=stated)),
+                      Parker(recipe, gate_answers_live(answers(recipe, how="one", **kw)), query=query,
+                             stop=stop, name=name, stated=stated)),
                 carried=carried,
                 # the Codex's requirement wins over the node's setting: a node may
                 # be stricter than its collection, never looser (09 §9.3)
@@ -1184,14 +1184,26 @@ def _validate(root: Path, name: str, codex: Codex, recipe, *, role: str = "docum
                            else getattr(recipe, "exactness", emb.EXACT)),
                 # a look whose collection was retired meanwhile keeps nothing
                 refuse=_keep_refused)
+        from .hold import gate_answers
         try:
-            body = measure(carried)
+            # THE RUN'S ANSWERS, KEPT (app/hold/gate_answers.py): served where
+            # the run was measured exact under another space's statement, so
+            # this space's verdict is arithmetic on the bytes the embedder's
+            # gate got; recorded always, for the next space on the run
+            with gate_answers.session(root, stated.run_id, serve=carried is not None,
+                                      batches=bool(carried is not None and carried.batch_invariant)) as kept:
+                body = measure(carried)
+            if carried is not None:
+                log.info("%s: %s run %s…: %d request(s) answered from %s's gate of the run, %d asked of "
+                         "the encoder (the gate per embedder)", name, role, stated.run_id[:23],
+                         kept.served, carried.collection, kept.asked)
         except runs_mod.CarryRefused as e:
             # this space's own answers were not the run's bytes: nothing carried
             # describes them, and the run is measured here in full
             log.warning("%s: %s; the run is measured here in full", name, e)
             _stopping(stop, name)
-            body = measure(None)
+            with gate_answers.session(root, stated.run_id, serve=False):
+                body = measure(None)
         _mark(codex, role, body["run"], body)      # measured now: nothing to re-check
         measured = contributing(recipe)
         if measured is not None:
@@ -1203,6 +1215,19 @@ def _validate(root: Path, name: str, codex: Codex, recipe, *, role: str = "docum
         raise emb.GateDeferred(
             f"{name}: the encoder was unreachable or failed during the gate: "
             f"{type(e).__name__}: {e}") from e
+
+
+def gate_answers_live(one: runs_mod.Answers) -> runs_mod.Answers:
+    """The park cycles' asks, never served from the run's kept answers: what
+    a model answers after a park is asked of it now (app/hold/gate_answers.py)."""
+    from .hold import gate_answers
+    fn = one._fn
+
+    def asked_now(texts, seen):
+        with gate_answers.live():
+            return fn(texts, seen)
+    one._fn = asked_now
+    return one
 
 
 def _said(name: str, role: str, run_id: str, then: Callable[[Any], None] | None):

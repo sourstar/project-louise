@@ -25,13 +25,16 @@ own `/v1/audio/speech` after the three things only Louise knows:
   profile exists: OmniVoice without one is a different speaker at every
   sentence, which is what French got while it had no French profile. The
   text's language still goes as `language`, so the voice speaks it.
-- A RECORDED VOICE IS READ TO AN ADMIN ONLY (operator, 2026-11-16: "limit
-  the cloned voices to the admin account … For the users account allow only
-  synthetic voices according to the language spoken"). Any other reader is
-  read to in the node's synthetic voice for the text's language (`[speech]
-  synthetic_voices`, app/voice.py), the first one named where the language
-  has none; the voice the request or the account names is not used. With
-  no synthetic voice held, nothing is read to them (409, the reason said).
+- A READER HEARS THE VOICES THEIR PROFILE ENABLES (operator, 2026-12-06:
+  "Users can use cloned voices now if they are enabled in their profile";
+  the Users tab, 2026-11-28: every voice off by default, recorded and
+  synthetic alike; replacing 2026-11-16's "limit the cloned voices to the
+  admin account"). An admin hears any voice. Any other reader hears only
+  the voices their account, or the guests' entry, enables: the one the
+  request names, else the one the account chose (a client that names none,
+  Open WebUI, hears it too), else the enabled synthetic voice of the text's
+  language, else the first enabled (`reader_voice`). With none enabled,
+  nothing is read to them (409, the reason said).
 - THE MODEL STAYS LOADED WHILE IT SPEAKS. A client sends an answer one
   sentence at a time, and LocalAI's reclaimer may evict a model between two
   calls; the model is pinned (app/model_pins.py) from the first sentence and

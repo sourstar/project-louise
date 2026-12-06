@@ -775,6 +775,13 @@ def set_values(name: str, values: dict[str, str]) -> dict[str, Any]:
                else collection_lock.why_not_unlock(c.name, after=after))
         if why:
             raise SetRefused(why)
+    if parsed.get("share") is True or parsed.get("embed") == "p2p":
+        # BELOW HALF PRECISION IS NOT SHAREABLE (operator, 2026-12-06): its
+        # file is never told to share it, by the box, the p2p mode or --set
+        from .share import precision
+        refused = precision.refusal(getattr(c, "codex", None))
+        if refused is not None:
+            raise SetRefused(f"{c.name} is {refused}")
     return _apply(c, raw, path, parsed)
 
 

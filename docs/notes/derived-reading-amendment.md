@@ -1,5 +1,9 @@
 # The step-sister amendment — DRAFT for Architecture's review
 
+> **2026-12-06: partly superseded, pending the operator's review**: the step-sister is tied to her
+> embedder only, and each description carries its own two tags
+> ([step-sister-authors-amendment.md](step-sister-authors-amendment.md) §9 names what it replaces).
+
 *The operator, 2026-11-29: "Step sister it is, inform the image session.
 Build both met and its step-sister, propose a name".*
 

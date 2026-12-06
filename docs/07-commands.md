@@ -482,6 +482,12 @@ louise node
                                                                        exit 0. At most --wait (default 120 s: the worker's retirement of the collection's threads, 60 s at most, and a round to
                                                                        reach it; 0: not at all, the pause recorded and nothing waited for); past it, exit 3 — the route's 503, a deferral — the
                                                                        pause recorded and still being applied. The node's own pause releases no lock and waits for nothing (amended 2026-11-28)
+  ask-hold --minutes N [--why TEXT] | --off                            ASK ON HOLD (added 2026-12-06, operator: "B it is better for any user trying to connect";
+                                                                       app/ask_hold.py): every question — a POST to an Ask path, its voice included — is answered
+                                                                       503 with a Retry-After and the reason ("the node is measuring an engine; back in about N min"),
+                                                                       and nothing of it runs; every page stays up. Lifted by `--off`, or by itself after N minutes,
+                                                                       so a gate that dies never leaves Ask closed. The engine-swap gate uses it in place of stopping
+                                                                       the web container, which TrueNAS read as the app crashed
   resume [<collection>]                                                the node goes back to what its mode of use runs — everything in embed mode and in custom mode,
                                                                        query mode's own run mode in query mode (amended 2026-11-25) — or one collection
   mode [embed|query|custom]                                            the node's MODE OF USE, read or switched (added 2026-11-25, operator; a third mode and the word
@@ -783,8 +789,10 @@ reader needs at the command line:
   every relation — a sister's or a corrective sister's from her sister, a
   daughter's from her mother — and the community entry follows `embedding`.
   The defect file is the `replaces.defect` object of 03 §3.6.
-- **`ack`.** Prints `LICENSE-TERMS` from the copy (04 §4.4; 09 §9.13)
-  and, on a terminal, waits for consent; `--yes` records without asking.
+- **`ack`.** Prints `LICENSE-TERMS` from the copy (04 §4.4; 09 §9.13),
+  and a step-sister's `LICENSE-TERMS-OWN` after it (her own licence, the
+  ODbL 1.0; each checked against its own pin, one acknowledgement over
+  both, *amended 2026-12-06*), and, on a terminal, waits for consent; `--yes` records without asking.
   The acknowledgement is written to the collection's state directory
   (§7.8). A yellow or red collection is not fetched, built, embedded,
   indexed, shared or searched until it exists: every such command exits
@@ -899,7 +907,17 @@ reader needs at the command line:
   writes the pointer of 03 §3.7 (09 §9.11) for `share` to publish.
   Refuses (exit 2) when this peer's key is not the Codex's
   `certifier.key`.
-- **`embedder check`.** The calibration check of 03 §3.3 against the
+- **`embedder check <EMBEDDER>`.** The calibration check of 03 §3.3,
+  PER EMBEDDER (*amended 2026-12-06*, operator: "you delete any trace of
+  the per collection gating"). `<EMBEDDER>` is a model a collection file
+  names (`embed_model` or `query_model`), or a held collection, which
+  stands for its embedders. One call checks every held collection on the
+  embedder, each on the sides that ask it, longest window first: the first
+  gates the run in full, every other is judged on that gate's measurements
+  and kept answers against its own reference and asks the encoder only
+  which run answers (03 §3.3). Exit: the worst over the collections; a
+  deferral (3) ends the call. `hold collection new` checks its one new
+  collection. Each is checked against its
   calibration member (09 §9.12), for the run the endpoint states (its
   `Louise-Run`): pass or fail at the Codex's `tolerance`. A pass
   validates that run and keeps its signed statement in
@@ -2001,7 +2019,7 @@ then the node's. THE PHRASES THAT COVER THE WAIT (*added 2026-11-26*,
 operator: "prepare the phrases in the main 5 languages and per voice. Each
 time you regenerate the used ones"; `app/fillers.py`,
 docs/notes/hands-free-voice.md §7): `GET /ask/voice/fillers?lang=xx`
-(`voice=…`, the page's choice, counts for an admin only) → `{lang, voice,
+(`voice=…`, the page's choice; a user's only among the voices their profile enables) → `{lang, voice,
 ready: [{id, kind, url}]}`, the clips ready in the voice the reader's
 answer is read in, for one of en, de, fr, it, es (any other: none);
 `voice` is an opaque id, null where nothing is offered. Per voice and
@@ -2687,10 +2705,11 @@ variable, a file, a log line or a message.
              # the Ask page's voice, on CHAT_URL's model server (§7.4 "Speech"; added 2026-11-07): speech to text,
              # voice activity (a clip trimmed to its speech, silence never transcribed), text to speech and its
              # voice. Each optional: a model unset is a voice the page does not offer. `node speech set` writes here.
-             # A RECORDED VOICE IS AN ADMIN'S ONLY (amended 2026-11-16, operator): `tts_voice` and a voice chosen
-             # are read to an admin (the admin token, a user of role admin); every other reader hears the
-             # synthetic voice of the answer's language (`synthetic_voices`, the first named where its language
-             # has none), chooses none, and with none set is not read to (`node speech show` says so)
+             # A READER HEARS THE VOICES THEIR PROFILE ENABLES (operator, 2026-12-06: "Users can use cloned
+             # voices now if they are enabled in their profile"; replacing 11-16's admin only): an admin hears
+             # `tts_voice` or the voice chosen; every other reader the voice they chose among those their Users-tab
+             # row enables, else the enabled synthetic voice of the answer's language (`synthetic_voices`), and
+             # with none enabled is not read to (`node speech show` says so)
              # `tts_steps` (added 2026-11-25, operator): the steps of one synthesis, 4 to 64, sent with every
              # request to the text-to-speech model; fewer are faster and coarser; unset, the model's own (32).
              # A reading's pieces are made at half of it, then 4 more a piece up to it (16, 20, 24, 28, 32;

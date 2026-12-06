@@ -252,24 +252,36 @@ nothing for the collection — a deferral, never an error on a document —
 and `hold collection show` says so.
 
 **The gate is per embedder, not per collection** (*amended 2026-12-05*,
-operator, verbatim: "The gate is per embedder, not per collection"). What a
-gate measures of the RUN — its fresh loads, its fresh contexts, its park
-cycles, nearly all of a gate's time — is measured once per run and role on
-this node and carried into every other space on the same run: a sister of
-another cut, another plugin's collection on the same encoder. Each
-collection still measures what its space changes: the set against its own
-reference, its own sixteen one at a time and reversed (they must be the
-run's bytes, or nothing is carried and the run is gated here in full), its
-batching, and the CPU reference. Only an EXACT measurement is carried, from
-a statement this node signed for the same run and role, on the same
-calibration set, over a window at least as long, passing for its own Codex,
-with every load (and, on an on-demand engine, every fresh context) giving
-the same bytes; park cycles go only from where they were counted, never
-from a copy. The statement is the one a full gate writes, key for key (no
-wire change); where its measurements were made is recorded beside it on
-the node (`state/gate-carried.json`) and said by `hold embedder check`.
-A later refusal of the run's cycles withdraws what was carried from them.
-`hold embedder check --remeasure` carries nothing.
+operator, verbatim: "The gate is per embedder, not per collection";
+*again 2026-12-06*, after an engine swap gated the same Nemotron run once per
+collection: "you delete any trace of the per collection gating"). A gate asks
+the RUN — weights on one engine, card and driver (09 §9.12) — and an exact
+run gives back its own bytes for the same request (invariant 12). So a run
+is gated ONCE on a node per embedder, the model a collection's file names
+for a side: `hold embedder check <embedder>` (07) measures it in full on one
+collection on it — the longest window first — and keeps every answer the
+run gave (derived data, `app/hold/gate_answers.py`). Every other collection
+on the embedder IS that gate: its statement is the run's measurements (fresh
+loads, fresh contexts, park cycles) and the run's kept answers to its own
+requests, judged against its own reference, tolerance, sample, cut and CPU
+reference — arithmetic, no request to the encoder but the probe that asks
+which run answers now. The worker's own gate of a run first heard does the
+same. A request the run never answered — a text another window cuts
+otherwise — is asked, and kept in turn; a document side and a query side
+that name two models never share an answer. Only what an EXACT run measured
+is carried and served: a statement this node signed for the same run and
+role, on the same calibration set, over a window at least as long, with
+every load (and, on an on-demand engine, every fresh context) giving the
+same bytes — whatever that statement's verdict against its own reference,
+which is its space's, not the run's. A several-input answer is served only
+where the run is batch-invariant; the park cycles and the batching's
+concurrent lanes are always asked of the model. Where a collection's own
+answers are not the run's bytes, nothing is carried and the run is gated
+for it in full. The statement is the one a full gate writes, key for key
+(no wire change); where its measurements were made is recorded beside it on
+the node (`state/gate-carried.json`) and said by `hold embedder check`. A
+later refusal of the run's cycles withdraws what was carried from them.
+`hold embedder check --remeasure` carries and serves nothing.
 
 **A peer that DERIVES rather than embeds passes no gate, because there
 is no encoder to gate.** Where a space declares a `derivation` (02

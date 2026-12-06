@@ -94,7 +94,9 @@ def leads(collection, frozen=None) -> bool:
     from app.share import frozen as frozen_mod
     if getattr(collection, "name", None) in (frozen if frozen is not None else frozen_mod.frozen_names()):
         return False
-    share = bool(getattr(collection, "share", False))
+    from app.share import precision
+    # a space below half precision is not shared (operator, 2026-12-06): it leads nothing
+    share = precision.shares(collection)
     mode, _why = collections_mod.effective_embed_mode(
         getattr(collection, "embed_mode_default", None) or collections_mod.DEFAULT_EMBED_MODE,
         share, getattr(collection, "name", "?"))

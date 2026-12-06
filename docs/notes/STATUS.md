@@ -20,6 +20,69 @@ measured (published figures disagree).
 
 ### 2026-12-06
 
+- **A STEP-SISTER IS PUBLISHED UNDER THE ODbL 1.0** (operator: "ODbL 1.0 the seeding of a corrected part is
+  the easiest way to comply, in any case some peer will integrate the published fixes anyway"). Her own
+  licence's text, byte-exact as opendatacommons.org serves it, is `app/plugins/step/TERMS.txt` and her SHARD's
+  `LICENSE-TERMS-OWN`, beside her source's `LICENSE-TERMS`; her class is the stricter of her source's and
+  yellow, so a step-sister of the Met is yellow and holding her asks one acknowledgement over both texts.
+  The two-text path of 11-29 had been specified and never wired: every gate read the one `LICENSE-TERMS`
+  against her one hash meant for two. Now `shard.terms_members` is the one resolution for create, `ack`,
+  `check`'s `license`, the snapshot's `files` and the fetch before an acknowledgement (09 §9.13 amended;
+  tests/hold/test_step_licence.py). [step-sister-authors-amendment.md](step-sister-authors-amendment.md) §6.
+- **A USER'S CHOSEN VOICE NOW READS TO OPEN WEBUI** (operator: "I want to use Philippe voice in openwebui").
+  Open WebUI names no voice. Its key belongs to a user account, and `/v1/audio/speech` and the wait phrases read
+  the account's chosen voice for an admin only, so a user's choice reached only the Ask page, which names it in
+  every request. That broke 07's "heard by every browser and client of the account". Fixed: the account's
+  voice counts for any account, and for a user only while the Users tab enables it (`speech.reader_voice`,
+  unchanged). Test: tests/test_voice_roles.py `test_a_users_chosen_voice_reads_to_a_client_that_names_none`.
+  On the node after the deploy: Ask › Settings › voice → Philippe, as the account whose key Open WebUI uses.
+
+- **BELOW HALF PRECISION IS NOT SHAREABLE — BUILT** (operator: "anything
+  below half precision is not shareable, this blocks out own Gutenberg
+  qwen3, this is why I want to re embed with nemo"; 04 §4.4). A space whose
+  document or query weights are stated below 16 bits (Q8_0 included) is held
+  and searched here and never seeded, announced, led, published, taken or
+  fetched; its file is never told to share it, p2p runs as all local, and
+  the Library shows the reason on a disabled box. `app/share/precision.py` is
+  the one resolution; tests/share/test_precision.py (24, with a guard that
+  nothing else reads `share` raw for serving). Of the staged embedders only
+  `vega-qwen3-embedding-4b(-cpu)` (Q4_K_M, gutenberg) is below half:
+  gutenberg is refused, gutenberg-nemo (Nemotron, 16-bit) is its shareable
+  replacement. Owed from the node after deploy: gutenberg's card says "not
+  shareable" (its Codex must state Q4_K_M in `options.Model` or the label;
+  if it states neither, the guard misses it and that is a defect).
+  The vector-correction draft is simplified to match: only 16- and 32-bit
+  spaces are shared, so a canary's line is always 0.995 or stricter.
+  The operator's B, the same day: stored vectors below 16 bits (dtype i8,
+  i5, i4) are local too; a lower-precision sister may be made by anyone, and
+  shelved or boxed collections export and import at any precision (a test
+  names the p2p modules that ask; the shelf, export and hand import do not).
+  Note: the Codex code still refuses dtypes other than f16/f32, so 09 §9.6's
+  integer types are spec'd and unbuilt; the rule covers them for when they are.
+  Also found: the pull answer served never-share collections by id (fixed), and
+  test_library_card_eta was red on main since bb1b0ed2 (expected string updated).
+
+- **CORRECTING A PART'S VECTORS — DRAFT for the operator's review**
+  (docs/notes/vector-correction-amendment.md). The operator's design: a peer that finds anomalies re-embeds the whole
+  part and seeds a CORRECTIVE BUNDLE naming the defective one; every other peer checks it before adopting.
+  - The check is EXACT: compare the two bundles, re-embed only where they disagree.
+  - The notifier first checks itself with a CPU canary judged at the quantization level's line (0.991 at 4-bit),
+    never one constant, so a quantized space does not raise false alarms.
+  - The seeder answers with its own canary.
+  - The burn waits 24 hours, so an unaware producer withdraws unblamed.
+- **THE STEP-SISTER, TIED TO HER EMBEDDER ONLY — DRAFT for the operator's review**
+  (docs/notes/step-sister-authors-amendment.md). The operator's words:
+  - the step-sister is tied to the model that embeds the description, not to the one that makes it, which may be a
+    person;
+  - two tags per description: made by a model or a person, and its id;
+  - gating on the embeddings only;
+  - search "A": her source's space, one list, one hit per source record; nothing is fused into the source.
+  The draft:
+  - `step_of.method` leaves the Codex (version 13 redefined in place: none was ever written, RULE 1);
+  - one record per figure per author;
+  - a model must be on an admitted list measured by the 100-image bench (default floor);
+  - a snapshot states its coverage.
+  TWO QUESTIONS are open: a person's id, and her licence. München holds R6 steps 3–6.
 - **R6: THE DESCRIBER ON QWEN4** (the operator: "Option C"; docs/notes/step-read-stage.md, "R6 DECIDED"). Staged
   `louise-describe-qwen4-35b-a3b` with Qwen4's projector pinned, so the read stage reads in query mode. Fixed first:
   a step-sister's label came from a platform constant ("Qwen3.6-35B-A3B"), now from the weights file the describer
@@ -57,10 +120,19 @@ measured (published figures disagree).
 - **THE GATE IS PER EMBEDDER, NOT PER COLLECTION** (operator, verbatim, during the engine-qwen4 swap, which
   gated the same Nemotron run in full once per collection, the truncated sisters included; 03 §3.3 amended).
   The run's fresh loads, fresh contexts and park cycles are measured once per run and role and carried into
-  every other space on the run (`runs.carrier`, `runs.validate(carried=)`); each collection makes a light pass:
-  its set against its reference, its sixteen (the run's bytes, or the run is gated here in full), its batching,
-  the CPU reference. Exact measurements only; `hold embedder check --remeasure` carries nothing. Applies from
-  the next run change after the deploy; the pass running at 11:04Z (gate eurlex5-nemo-1024) continued.
+  every other space on the run (`runs.carrier`, `runs.validate(carried=)`). Exact measurements only. Superseded
+  the next day (below): that first cut still asked the encoder each collection's set and sixteen.
+- **THE GATE IS PER EMBEDDER, SECOND CUT** (operator, 2026-12-06: "you delete any trace of the per collection
+  gating"; 03 §3.3 amended again). The run's ANSWERS are kept on the node per run, keyed by the request as sent
+  — inputs, model, window, api (`app/hold/gate_answers.py`, derived data) — and every other collection's gate of
+  an exact run is served them: its statement is arithmetic against its own reference, and the encoder is asked
+  only which run answers (tests: civil, same requests, sends the two probes and nothing else). Never served: a
+  batch unless the run is batch-invariant, the park cycles, the batching's lanes. A text another window cuts
+  otherwise is another request, asked and kept. `runs.carrier` no longer requires the source statement to PASS
+  its own Codex (its verdict is its space's, not the run's). `hold embedder check <EMBEDDER>` takes an
+  `embed_model`, a `query_model` or a collection (its embedders) and checks every held collection on it, longest
+  window first, collections already holding statements first among equals; `collection new` checks its one.
+  The node's swap scripts call it once per embedder (München, deploy/engine-swap).
 - **A STOP IS A ROLLBACK** (München, 11:54Z): the qwen4 swap pass (`trap finish EXIT`), stopped with `systemctl
   stop`, left the VeGa package live on b243, gutenberg paused and the web down until rolled back by hand at
   11:56Z. bash does run an EXIT trap on SIGTERM; nothing protected the rollback from `set -e`, a second signal or

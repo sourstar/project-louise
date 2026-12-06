@@ -205,7 +205,8 @@ def _whole_collection_members(files: dict[str, Any]) -> list[Member]:
     `seals-<id>` from the snapshot's `files` (09 §9.4); a null entry (a
     green collection's terms) is no member."""
     out: list[Member] = []
-    plain = {shard_mod.VALIDATION_PATH: "validation", shard_mod.TERMS_PATH: "terms"}
+    plain = {shard_mod.VALIDATION_PATH: "validation", shard_mod.TERMS_PATH: "terms",
+             shard_mod.TERMS_OWN_PATH: "terms-own"}
     calibration: dict[str, list[MemberFile]] = {}
     seals: dict[str, list[MemberFile]] = {}
     lists: list[MemberFile] = []

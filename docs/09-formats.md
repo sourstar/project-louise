@@ -288,7 +288,7 @@ number written as a decimal string is marked *decimal*.
 | `modality` | `"text"` · `"dna"` | yes | what the bytes are; decides encoder and reranker eligibility (06 §6.1) |
 | `erasure` | `"append-only"` · `"retractable"` · `"erasable"` | yes | how content may leave (04 §4.4) |
 | `validation` | object | yes | the plan (03 §3.2), below |
-| `license` | object | yes | `{class: "green" · "yellow" · "red", terms_sha256: "sha256:…" or null}`; `null` on green and only on green. *Amended 2026-11-29*: a step-sister's `class` is the stricter of her source's and her method's weights' classes, and she carries `terms: [{of: "source" · "method", sha256: "sha256:…" or null}]` beside it, both texts traveling (§9.13; operator, "Option A"); `terms_sha256` is then `H` over the canonical JSON (§9.1) of the `terms` list, so well defined with any mix of nulls, and null only where both entries are null |
+| `license` | object | yes | `{class: "green" · "yellow" · "red", terms_sha256: "sha256:…" or null}`; `null` on green and only on green. *Amended 2026-11-29*: a step-sister's `class` is the stricter of her source's and her method's weights' classes, and she carries `terms: [{of: "source" · "method", sha256: "sha256:…" or null}]` beside it, both texts traveling (§9.13; operator, "Option A"); `terms_sha256` is then `H` over the canonical JSON (§9.1) of the `terms` list, so well defined with any mix of nulls, and null only where both entries are null. *Amended 2026-12-06* (operator: "ODbL 1.0"; docs/notes/step-sister-authors-amendment.md §6): her second text is her OWN licence, the ODbL 1.0, and its entry is `{of: "own", sha256}` — her class is the stricter of her source's and yellow (ODbL's share-alike), so a step-sister is never green |
 | `privacy` | `"public"` · `"restricted"` · `"never-share"` | yes | 04 §4.4; `erasure: "erasable"` requires `"never-share"` |
 | `update` | object | yes | `{cadence: "monthly" · "weekly", day: integer, grace_days: integer ≥ 0}`. `day` is read by the cadence: 1–28 as a day of the month when monthly, 1–7 as an ISO weekday when weekly. Any other value is refused. The cadence fixes the snapshot-id form (§9.4) and so is fixed for a chain: a daughter continues her mother's chain and keeps it, and only a sister, who begins her own, may change it (02 §2.7) |
 | `publication` | `"open"` · `"certified"` | yes | 02 §2.8 |
@@ -693,7 +693,7 @@ the chain, and never ahead of the period open now.
 | `shards` | list of part | yes | every record part the snapshot consists of, sorted by (`slice` bytes, `n`); the key keeps the old word |
 | `relations` | list of relation part | yes | the relations parts (§9.14), same order; `[]` when the collection has none |
 | `figures` | list of figures part | yes | the figures containers (§9.5), same order; `[]` when the collection carries no plates — which is every collection whose Codex has `record_line` 1 |
-| `files` | object | yes | every whole-collection member with its transport root: `{"validation.json": {root, bytes}, "LICENSE-TERMS": {root, bytes} or null, "LICENSE-TERMS-METHOD": {root, bytes} or null (a step-sister only, the method's weights' terms, §9.13; absent on every other collection — *amended 2026-11-29*), "calibration/<set>.safetensors": {root, bytes}, "calibration/<set>.sig.json": {root, bytes}, "seals/<snapshot_id>.json": {root, bytes} or null}`, and `"slicing/<sha256 hex>.json": {root, bytes}` where the Codex's slicing block names a family map (§9.3; required then, absent otherwise — *amended 2026-10-24*). And `"select/<sha256 hex>.toml": {root, bytes}` for each selection rule an annotations Codex's targets pin (`annotates[].select`, §9.3): the rule's bytes as `--select` gave them, hashing to the pin; required then, absent otherwise (*amended 2026-11-23*, operator: "A" — a peer reads which records the claims are about from what it downloaded, as it reads `LICENSE-TERMS`; `hold check`'s `roots` fails a copy whose rule is missing or another). A SHARD file that is neither here, nor a part that a `shards`, `relations` or `figures` entry names, nor a file of the `rage-settings` member (§9.19) is not a member and is not served (07 §7.8). An annotations collection (02 §2.10) has no space, so its `files` carries no calibration entries: `validation.json`, `LICENSE-TERMS` and the seals file, the last two null when it is green and open (*amended 2026-10-09*), and the members of the selection rules its targets pin, where they pin any (*amended 2026-11-23*) |
+| `files` | object | yes | every whole-collection member with its transport root: `{"validation.json": {root, bytes}, "LICENSE-TERMS": {root, bytes} or null, "LICENSE-TERMS-OWN": {root, bytes} (a step-sister only, her own licence, ODbL 1.0, §9.13; absent on every other collection — *amended 2026-11-29* as `LICENSE-TERMS-METHOD`, *2026-12-06* as her own), "calibration/<set>.safetensors": {root, bytes}, "calibration/<set>.sig.json": {root, bytes}, "seals/<snapshot_id>.json": {root, bytes} or null}`, and `"slicing/<sha256 hex>.json": {root, bytes}` where the Codex's slicing block names a family map (§9.3; required then, absent otherwise — *amended 2026-10-24*). And `"select/<sha256 hex>.toml": {root, bytes}` for each selection rule an annotations Codex's targets pin (`annotates[].select`, §9.3): the rule's bytes as `--select` gave them, hashing to the pin; required then, absent otherwise (*amended 2026-11-23*, operator: "A" — a peer reads which records the claims are about from what it downloaded, as it reads `LICENSE-TERMS`; `hold check`'s `roots` fails a copy whose rule is missing or another). A SHARD file that is neither here, nor a part that a `shards`, `relations` or `figures` entry names, nor a file of the `rage-settings` member (§9.19) is not a member and is not served (07 §7.8). An annotations collection (02 §2.10) has no space, so its `files` carries no calibration entries: `validation.json`, `LICENSE-TERMS` and the seals file, the last two null when it is green and open (*amended 2026-10-09*), and the members of the selection rules its targets pin, where they pin any (*amended 2026-11-23*) |
 | `delta` | object | yes | `{added: [uid…], changed: [uid…], tombstoned: [{uid, reason}…]}`, each list sorted by uid bytes; `reason` is `"retracted"` (the origin says the record should not have existed) or `"withdrawn"` (the origin no longer supplies it) |
 
 A part entry:
@@ -1901,8 +1901,10 @@ signing a member that carries `pairs`, and is written for such a member
 alone: a text space's member and body are what they were, at version 2,
 so no text space's calibration moves (*amended 2026-10-08*).
 
-**Three uses, one file.** `hold embedder check` embeds the 512 texts,
-draws `quorum.n` of them by `sample(seed, n, {"0"…"511"})` with the
+**Three uses, one file.** `hold embedder check` embeds the 512 texts
+(on a node whose exact run another collection's gate already asked, the
+run's kept answers to the same requests: the gate is per embedder, 03
+§3.3, *2026-12-06*; no byte here changes), draws `quorum.n` of them by `sample(seed, n, {"0"…"511"})` with the
 peer's own seed, and passes when at least `quorum.min_pass` reach cosine
 ≥ `tolerance` against `vectors` and the median does; the same run
 measures the benchmark in tokens per second (03 §3.3). T1's probe set is
@@ -2311,6 +2313,25 @@ that `H` recomputed from the members present now. It is null only where both
 entries are null. A green source with a green model needs no
 acknowledgement, and the Codex still states both texts' nulls.
 
+*Amended 2026-12-06* (operator, verbatim: "ODbL 1.0 the seeding of a
+corrected part is the easiest way to comply, in any case some peer will
+integrate the published fixes anyway";
+docs/notes/step-sister-authors-amendment.md §6). When her method left her
+Codex, her second text became her OWN licence: the Open Data Commons Open
+Database License 1.0, byte-exact as its publisher serves it
+(`app/plugins/step/TERMS.txt`, `sha256:607680718977f6f6…`), in the member
+`LICENSE-TERMS-OWN`, its `license.terms` entry `{of: "own", sha256}`. Its
+§4.6 makes anyone who publicly uses a database made from her, or a work
+produced from one, offer the alterations; seeding a corrected part
+complies. Its share-alike makes it yellow (04 §4.4, as CC BY-SA), so her
+class is never green and holding her asks an acknowledgement; one
+acknowledgement of the ODbL over a green source covers every step-sister
+of a green source. Every reader of the terms members — create, `hold
+collection ack` (which prints both texts), `check`'s `license`, the
+snapshot's `files`, the fetch before an acknowledgement — reads them
+through one resolution (`app/hold/shard.py` `terms_members`), each text
+against its own pin.
+
 **The acknowledgement.** `state/ack.json` in the collection's state
 directory (07 §7.8), local, never a member:
 
@@ -2492,7 +2513,7 @@ that `file_hash`: `{"file_hash":"4e1a…","format":"cades","signer":
 | `calibration-<set>` | `calibration/<set>.safetensors` and `.sig.json` | in the snapshot's `files` |
 | `validation` | `validation.json` | in the snapshot's `files` |
 | `terms` | `LICENSE-TERMS` | in the snapshot's `files` |
-| `terms-method` | `LICENSE-TERMS-METHOD` | in the snapshot's `files`; a step-sister only (*amended 2026-11-29*, §9.13) |
+| `terms-own` | `LICENSE-TERMS-OWN` | in the snapshot's `files`; a step-sister only, her own licence (*amended 2026-11-29*, *2026-12-06*, §9.13); of kind `terms`, fetched before an acknowledgement as `terms` is |
 | `slicing` | `slicing/<sha256 hex>.json`: the family map a slicing block names (§9.3; *amended 2026-10-24*) | in the snapshot's `files` |
 | `select` | `select/<sha256 hex>.toml`, one per rule: the selection rules an annotations Codex's targets pin (`annotates[].select`, §9.3; *amended 2026-11-23*, operator: "A"), each the rule's bytes as given | in the snapshot's `files` |
 | `seals-<snapshot_id>` | `seals/<snapshot_id>.json`, and `seals/lists/<sha256>.xml` for each trusted list its entries name (*amended 2026-10-08*) | in the snapshot's `files` |

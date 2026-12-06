@@ -217,6 +217,16 @@ def _chain(root: Path, codex, resolve) -> list:
     return out
 
 
+def unserved(codex) -> bool:
+    """A pull is never answered for a never-share collection (04 §4.4: "not
+    served") nor for one below half precision (04 §4.4, operator 2026-12-06;
+    app/share/precision.py): the same empty answer as a collection not held,
+    so the asker moves on to nothing. Found 2026-12-06: the answer served any
+    held collection asked for by id."""
+    from app.share import precision
+    return getattr(codex, "privacy", "public") == "never-share" or precision.refusal(codex) is not None
+
+
 def answer_pull(root: Path, body: dict[str, Any]) -> dict[str, Any]:
     """`{"items": [...]}` — the exact stored bytes of what was asked, or an
     empty list for a collection this peer does not hold."""
@@ -226,6 +236,8 @@ def answer_pull(root: Path, body: dict[str, Any]) -> dict[str, Any]:
         name = col.name_of(root, body["collection_id"])
         codex = col.read(root, name)
     except (CodexError, FileNotFoundError, OSError):
+        return {"items": []}
+    if unserved(codex):
         return {"items": []}
     shard_tree = col.shard_dir_of(root, name)
     what = body["what"]

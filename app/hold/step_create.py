@@ -141,7 +141,12 @@ def codex_dict(source: Codex, snapshot: str, method_: dict[str, Any], *, label: 
                nonce: str | None = None) -> dict[str, Any]:
     """Her Codex, from her source's: the same space and layers (so the same
     `space_id`), her own plugin, origin, record line, checks and `step_of`."""
-    from app.licensing import combined_terms_sha256, stricter
+    from app.licensing import (
+        STEP_TERMS_CLASS,
+        combined_terms_sha256,
+        step_terms_sha256,
+        stricter,
+    )
     from app.plugins.step import source as step_source
     d = json.loads(source.canonical())
     d.pop("collection_id", None)
@@ -162,13 +167,14 @@ def codex_dict(source: Codex, snapshot: str, method_: dict[str, Any], *, label: 
     v = d["validation"]
     d["validation"] = dict(v, checks=[c for c in v["checks"] if c in cx.STEP_CHECKS],
                            required=[c for c in v["required"] if c in cx.STEP_CHECKS])
-    # her class is the stricter of her source's and her method's weights'
-    # (both green for the Met and an Apache-2.0 describer: no terms, no ack)
+    # her class is the stricter of her source's and her own licence's, ODbL
+    # 1.0 (operator, 2026-12-06; yellow: share-alike), both texts in her
+    # SHARD and one acknowledgement over both (09 §9.13). A green source (the
+    # Met) gives a yellow step-sister: holding her asks the ODbL's ack.
     src_lic = d["license"]
-    method_class = "green"
     terms = [{"of": "source", "sha256": src_lic.get("terms_sha256")},
-             {"of": "method", "sha256": None}]
-    d["license"] = {"class": stricter(src_lic["class"], method_class),
+             {"of": "own", "sha256": step_terms_sha256()}]
+    d["license"] = {"class": stricter(src_lic["class"], STEP_TERMS_CLASS),
                     "terms_sha256": (lambda h: f"sha256:{h}" if h else None)(
                         combined_terms_sha256(terms[0]["sha256"], terms[1]["sha256"])),
                     "terms": terms}

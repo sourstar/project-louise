@@ -473,6 +473,32 @@ def _parsed(response, recipe: "collections_mod.EmbedRecipe", read):
 def _request_vectors(batch: list[Item], timeout: float,
                      recipe: "collections_mod.EmbedRecipe",
                      runs: set | None = None) -> list[list[float]]:
+    """One request to the encoder — or, inside a gate of a run another
+    space's gate already measured exact, that run's kept answer to the same
+    request (THE GATE IS PER EMBEDDER, app/hold/gate_answers.py): what an
+    exact run answered is what it answers again, so the card is not asked
+    twice for one embedder. Every answer a gate gets is kept for the next."""
+    from .hold import gate_answers
+    s = gate_answers.current()
+    if s is None:
+        return _request_sent(batch, timeout, recipe, runs)
+    window = (recipe.ctx or None) if (recipe.api == VEGA and recipe.cut == TOKEN_CUT) else None
+    got = s.lookup(batch, api=recipe.api, window=window, model=recipe.model or "")
+    if got is not None:
+        if runs is not None:
+            runs.add(s.run_id)
+        return got
+    mine: set = set()
+    vecs = _request_sent(batch, timeout, recipe, mine)
+    if runs is not None:
+        runs.update(mine)
+    s.record(batch, vecs, mine, api=recipe.api, window=window, model=recipe.model or "")
+    return vecs
+
+
+def _request_sent(batch: list[Item], timeout: float,
+                  recipe: "collections_mod.EmbedRecipe",
+                  runs: set | None = None) -> list[list[float]]:
     # Every request passes its server's gate (app/rage/dispatch.py): at most the
     # server's concurrency at a time, the highest level first. The wait is
     # bounded by this request's own timeout.
