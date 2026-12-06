@@ -298,7 +298,8 @@ def test_create_writes_the_map_as_a_member_and_the_snapshot_lists_it(tmp_path):
     for p in (shard_mod.VALIDATION_PATH, *shard_mod.calibration_paths(calset)):
         (tmp_path / p).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / p).write_bytes(b"x")
-    cx = SimpleNamespace(slicing=codex.slicing, space=SimpleNamespace(calibration=SimpleNamespace(set=calset)))
+    cx = SimpleNamespace(slicing=codex.slicing, space=SimpleNamespace(calibration=SimpleNamespace(set=calset)),
+                         license=SimpleNamespace(terms_sha256=None))
     assert slicing.map_member(sha) in sn._files(tmp_path, cx)
     (tmp_path / slicing.map_member(sha)).unlink()
     with pytest.raises(CodexError, match="missing from the SHARD"):

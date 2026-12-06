@@ -220,8 +220,11 @@ def test_an_altered_own_text_is_refused_and_nothing_recorded(held, capsys):
 
 def test_her_own_text_is_fetched_and_served_before_the_acknowledgement():
     her = _her(_source())
-    assert shard_mod.TERMS_OWN_PATH in shard_mod.PRE_ACK_PATHS
+    assert shard_mod.fetchable_before_ack(her) == (
+        "codex.json", "snapshots/*", "LICENSE-TERMS", "LICENSE-TERMS-OWN")
     assert not shard_mod.gated_before_ack(her, shard_mod.TERMS_OWN_PATH)
+    # every other collection's set stays its three (02 §2.6)
+    assert shard_mod.TERMS_OWN_PATH not in shard_mod.fetchable_before_ack(_source())
     assert shard_mod.gated_before_ack(her, "records/all/00000.jsonl.zst")
     assert holdings.kind_of("terms-own") == "terms"
     assert "terms-own" in shard_mod.TERMS_MEMBERS

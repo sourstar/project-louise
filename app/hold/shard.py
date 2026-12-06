@@ -245,26 +245,24 @@ def terms_members(codex: Codex) -> tuple[tuple[str, str | None], ...]:
 # --------------------------------------------------------------------------
 # what may be fetched before the acknowledgement
 
-#: Exactly these, for a yellow- or red-class collection, until the
-#: acknowledgement of 04 §4.4 is recorded (02 §2.6, 07 §7.3, 09 §9.13).
-#: `validation.json` is NOT among them: it is the Codex's own `validation`
-#: block written out, so a peer holding `codex.json` already has its bytes.
-PRE_ACK_PATHS = (CODEX_PATH, "snapshots/*", TERMS_PATH, TERMS_OWN_PATH)
-
-
+# Exactly these, for a yellow- or red-class collection, until the
+# acknowledgement of 04 §4.4 is recorded (02 §2.6, 07 §7.3, 09 §9.13).
+# `validation.json` is NOT among them: it is the Codex's own `validation`
+# block written out, so a peer holding `codex.json` already has its bytes.
 def fetchable_before_ack(codex: Codex) -> tuple[str, ...]:
     """A green collection has no terms to acknowledge and nothing is
-    withheld; every other class is held to `PRE_ACK_PATHS` until the ack
-    exists (invariant 9: however the data arrived)."""
+    withheld; every other class is held, until the ack exists, to its Codex,
+    its snapshots and the terms members it names (`terms_members`: a
+    step-sister's own text too) — invariant 9, however the data arrived."""
     if codex.license.cls == "green":
         return ()          # nothing is gated
-    return PRE_ACK_PATHS
+    return (CODEX_PATH, "snapshots/*", *(path for path, _pin in terms_members(codex)))
 
 
 def gated_before_ack(codex: Codex, path: str) -> bool:
     if codex.license.cls == "green":
         return False
-    if path in (CODEX_PATH, TERMS_PATH, TERMS_OWN_PATH):
+    if path == CODEX_PATH or path in (p for p, _pin in terms_members(codex)):
         return False
     return not path.startswith("snapshots/")
 
