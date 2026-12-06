@@ -668,6 +668,13 @@ memcpy nodes.
     LocalAI's 24 GiB cgroup limit, on any engine. The 35B's live YAML does not park either. Graphs with a park are
     checked on bge-m3 instead: a park cycle with and without `GGML_SYCL_ENABLE_GRAPH=1`, comparing the vectors'
     bytes before the park and after the unpark.
+  - bge-m3's park cycle on this engine (München, vega-bge-m3.yaml as is): 8 texts byte-identical before the park
+    and after the unpark (577 MiB of weights; parked in 298 ms, back in 377 ms). The same with
+    `GGML_SYCL_ENABLE_GRAPH=1`, but that run proves no graph replay: 8 texts of 8 lengths are 8 shapes, so the
+    warmup never completes, and LocalAI's log shows no SYCL graph line. The replay after an unpark is asked of the
+    candidate's llama-server directly: one text 4 times, `/park`, `/unpark`, the same text 4 times, with `-v`.
+  - At LocalAI's new 32 GiB limit the 35B's park is still refused: 24,064 MiB available − 20,583 to park = 3,481,
+    under the 12,288 floor.
   - **Graphs on the 35B** (the operator's "A"): the same tokens and perplexity as without graphs. `GGML_SYCL_ENABLE_GRAPH=1`
     goes into its model YAML with the swap to this engine, once bge-m3's cycle is clean. The live engine lacks 0052.
   - Parking: München's test YAML had the three park lines but not context on demand, so the 412 was the expected
