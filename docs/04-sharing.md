@@ -400,7 +400,11 @@ null` and no terms member. The members a peer may fetch before it has
 acknowledged anything are exactly `codex.json`, `snapshots/*` and
 `LICENSE-TERMS`: enough to read what one would be agreeing to. The
 `license` check (03 §3.2) hashes that member, and a member whose hash
-differs from the Codex is refused at promotion.
+differs from the Codex is refused at promotion. A step-sister (02 §2.7)
+has a second terms member, `LICENSE-TERMS-OWN`, her own licence (the ODbL
+1.0), fetched before the acknowledgement with `LICENSE-TERMS` and checked
+against its own pin; one acknowledgement covers both (09 §9.13, *amended
+2026-12-06*).
 
 **The record.** `hold collection ack <collection>` prints the terms and
 records the acknowledgement — the time and the terms hash — in the

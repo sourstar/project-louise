@@ -117,6 +117,9 @@ def origin_member(slice_: str) -> str:
 
 
 TERMS_MEMBER = "terms"
+#: the members fetched before an acknowledgement: the terms, and a
+#: step-sister's own licence beside her source's (09 §9.13, amended 2026-12-06)
+TERMS_MEMBERS = (TERMS_MEMBER, "terms-own")
 VALIDATION_MEMBER = "validation"
 
 
@@ -215,7 +218,28 @@ def trusted_list_path(digest: str) -> str:
 
 CODEX_PATH = "codex.json"
 TERMS_PATH = "LICENSE-TERMS"
+#: a step-sister's own licence, ODbL 1.0, beside her source's terms in
+#: `LICENSE-TERMS` (09 §9.13, amended 2026-12-06; absent on every other
+#: collection)
+TERMS_OWN_PATH = "LICENSE-TERMS-OWN"
 VALIDATION_PATH = "validation.json"
+
+
+def terms_members(codex: Codex) -> tuple[tuple[str, str | None], ...]:
+    """THE terms members a Codex names, `(path, "sha256:<hex>" or None)` in
+    order (09 §9.13): `LICENSE-TERMS` pinned by `license.terms_sha256`; a
+    step-sister's two texts, `LICENSE-TERMS` (her source's) and
+    `LICENSE-TERMS-OWN` (her own, ODbL 1.0), each pinned by its entry of
+    `license.terms`, her `terms_sha256` being the hash over both. A None pin
+    is a green text: no member. Every reader of the terms members — create,
+    `ack`, `check`'s `license`, the snapshot's `files`, the fetch before an
+    acknowledgement — asks this, so a step-sister is never judged by one
+    hash meant for two texts."""
+    terms = getattr(codex.license, "terms", None)
+    if terms:
+        pins = {t["of"]: t["sha256"] for t in terms}
+        return ((TERMS_PATH, pins.get("source")), (TERMS_OWN_PATH, pins.get("own")))
+    return ((TERMS_PATH, codex.license.terms_sha256),)
 
 
 # --------------------------------------------------------------------------
@@ -225,7 +249,7 @@ VALIDATION_PATH = "validation.json"
 #: acknowledgement of 04 §4.4 is recorded (02 §2.6, 07 §7.3, 09 §9.13).
 #: `validation.json` is NOT among them: it is the Codex's own `validation`
 #: block written out, so a peer holding `codex.json` already has its bytes.
-PRE_ACK_PATHS = (CODEX_PATH, "snapshots/*", TERMS_PATH)
+PRE_ACK_PATHS = (CODEX_PATH, "snapshots/*", TERMS_PATH, TERMS_OWN_PATH)
 
 
 def fetchable_before_ack(codex: Codex) -> tuple[str, ...]:
@@ -240,7 +264,7 @@ def fetchable_before_ack(codex: Codex) -> tuple[str, ...]:
 def gated_before_ack(codex: Codex, path: str) -> bool:
     if codex.license.cls == "green":
         return False
-    if path == CODEX_PATH or path == TERMS_PATH:
+    if path in (CODEX_PATH, TERMS_PATH, TERMS_OWN_PATH):
         return False
     return not path.startswith("snapshots/")
 

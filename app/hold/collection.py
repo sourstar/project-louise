@@ -1224,8 +1224,14 @@ def complete_terms(root: Path, codex: Codex, d: Path) -> str | None:
     sister of yellow-class Normattiva): `derive` wrote her Codex and no
     terms, so `hold collection ack` refused her for want of them, and the
     carry that was to bring her sister's ack refused her for want of an ack.
-    Her sister is not asked to hold the member: Normattiva held none."""
+    Her sister is not asked to hold the member: Normattiva held none.
+
+    A step-sister's two texts are `complete_step_terms`'s: her
+    `terms_sha256` is one hash over both, and no single text hashes to it."""
     import hashlib
+    if getattr(codex.license, "terms", None):
+        done = complete_step_terms(root, codex, d)
+        return "; ".join(f"{m} from {src}" for m, src in done) or None
     want = codex.license.terms_sha256
     if not want or (d / "LICENSE-TERMS").is_file():
         return None
@@ -1238,6 +1244,53 @@ def complete_terms(root: Path, codex: Codex, d: Path) -> str | None:
             return n
     write_terms(d, codex, codex.plugin)
     return f"the {codex.plugin} plugin"
+
+
+def write_terms_member(shard_dir_path: Path, path: str, want: str, src: Path) -> None:
+    """One terms member of a step-sister (`shard.terms_members`: her
+    source's `LICENSE-TERMS`, her own `LICENSE-TERMS-OWN`), copied from `src`
+    and CHECKED against its own pin before a byte is written, as
+    `write_terms` does for the one text of every other collection: terms are
+    byte-exact and never converted (09 §9.13)."""
+    import hashlib
+    body = Path(src).read_bytes()
+    got = "sha256:" + hashlib.sha256(body).hexdigest()
+    if got != want:
+        raise CodexError(
+            f"the Codex pins {path} at {want[:23]}… and {src} hashes to {got[:23]}…. Terms "
+            f"are byte-exact and never converted (09 §9.13); nothing is written")
+    (shard_dir_path / path).write_bytes(body)
+
+
+def complete_step_terms(root: Path, codex: Codex, d: Path) -> list[tuple[str, str]]:
+    """A STEP-SISTER'S two terms members (09 §9.13, amended 2026-12-06), each
+    where her Codex pins it and her SHARD lacks it: `LICENSE-TERMS`, her
+    source's, copied from the held collection holding those very bytes
+    (her source; RULE 1); `LICENSE-TERMS-OWN`, her own licence (ODbL 1.0),
+    from the platform's text (`licensing.STEP_TERMS`). Each checked against
+    its own pin. [(member, from)] for what was written."""
+    import hashlib
+    from app.licensing import STEP_TERMS
+    from . import shard as shard_mod
+    done: list[tuple[str, str]] = []
+    for path, want in shard_mod.terms_members(codex):
+        if not want or (d / path).is_file():
+            continue
+        if path == shard_mod.TERMS_OWN_PATH:
+            write_terms_member(d, path, want, STEP_TERMS)
+            done.append((path, "the step plugin (ODbL 1.0)"))
+            continue
+        src = next((n for n, held in _held(root) if held.collection_id != codex.collection_id
+                    and (t := shard_dir_of(root, n) / path).is_file()
+                    and "sha256:" + hashlib.sha256(t.read_bytes()).hexdigest() == want), None)
+        if src is None:
+            raise CodexError(
+                f"her Codex pins her source's terms {want[:23]}… and no held collection's "
+                f"SHARD carries {path} with those bytes: hold her source (its terms are "
+                f"one of the members fetched before an acknowledgement, 04 §4.4)")
+        write_terms_member(d, path, want, shard_dir_of(root, src) / path)
+        done.append((path, src))
+    return done
 
 
 def complete_members(root: Path, codex: Codex) -> list[tuple[str, str]]:
@@ -1263,9 +1316,12 @@ def complete_members(root: Path, codex: Codex) -> list[tuple[str, str]]:
                     and _same_reference(codex, h)), None)
         carry_calibration(root, codex, d, *([src] if src is not None else []))
         done.append(("calibration", name_of(root, src.collection_id)))
-    terms_from = complete_terms(root, codex, d)
-    if terms_from:
-        done.append(("LICENSE-TERMS", terms_from))
+    if getattr(codex.license, "terms", None):
+        done += complete_step_terms(root, codex, d)        # a step-sister's two texts
+    else:
+        terms_from = complete_terms(root, codex, d)
+        if terms_from:
+            done.append(("LICENSE-TERMS", terms_from))
     fam = slicing.family_map_of(codex.slicing)
     if fam and not (d / slicing.map_member(fam)).is_file():
         src = next((n for n, _h in others if (shard_dir_of(root, n) / slicing.map_member(fam)).is_file()), None)
