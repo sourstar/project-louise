@@ -75,7 +75,7 @@ def describer_label(server: str, model: str, *, get=None) -> str:
     from . import model_pass
     try:
         mf = model_pass.model_file(server, model, get=get)
-    except Exception as e:                               # noqa: BLE001 — said, nothing made
+    except Exception as e:                               # said, nothing made
         raise CodexError(f"the describer {model}'s model file could not be read: "
                          f"{type(e).__name__}: {e}") from e
     return label_of(mf.weights, model)
