@@ -7833,7 +7833,8 @@ def _publish_pass(collection, codex, con, *, stop, log) -> dict:
                                                  holder=holder, log=log)
     now = time.time()
     # 04 §4.2: announced only where it is served — the file shares and the mode seeds
-    serving = bool(getattr(collection, "share", False)) and \
+    from .share import precision as precision_mod
+    serving = precision_mod.shares(collection) and \
         node_state.runs(node_state.worker_state(), node_state.SEED)
     # A FROZEN collection bundles only its parts still current upstream (04
     # §4.3, §4.5, amended 2026-11-07): judged against the newest snapshot it
@@ -7890,8 +7891,10 @@ def _publisher_beat(budget_s: float | None = None) -> dict[str, dict]:
         codex = getattr(c, "codex", None)
         if codex is None or getattr(codex, "privacy", "public") != "public":
             continue
-        if not getattr(c, "share", False):
-            continue                         # 04 §4.2: nothing leaves a node that does not serve it
+        from .share import precision as precision_mod
+        if not precision_mod.shares(c):
+            continue                         # 04 §4.2: nothing leaves a node that does not serve it,
+            #                                  nor one whose space is below half precision (2026-12-06)
         con = None
         try:
             con = db.connect(c)

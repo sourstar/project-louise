@@ -582,11 +582,13 @@ def settle_stopped(collection, state_dir: Path, con, log=None) -> bool:
 
 
 def wants_serving(collection) -> bool:
-    """`share = true` in its file, a public Codex, and in use on this peer
-    (03 §3.6; 04 §4.3)."""
+    """`share = true` in its file, a public Codex whose space is half
+    precision or better (app/share/precision.py; operator, 2026-12-06), and
+    in use on this peer (03 §3.6; 04 §4.3)."""
     from app import copy_state
+    from app.share import precision
     codex = getattr(collection, "codex", None)
-    if codex is None or not getattr(collection, "share", False):
+    if codex is None or not precision.shares(collection):
         return False
     if getattr(codex, "privacy", "public") != "public":
         return False

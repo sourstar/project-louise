@@ -132,7 +132,9 @@
         {# display names; the STORED values stay "lazy" / "all" / "p2p" (TOML /
            API compatibility — same pattern as plugin display labels) #}
         {% for m, label in [('off', 'off'), ('lazy', 'on-demand'), ('all', 'all local'), ('p2p', 'all p2p')] %}
+        {% if not (m == 'p2p' and c.share_refused) or c.embed_mode == m %}
         <option value="{{ m }}" {{ 'selected' if c.embed_mode == m }}>{{ label }}</option>
+        {% endif %}
         {% endfor %}
       </select></div>
     {% if c.embed_select %}
@@ -156,9 +158,15 @@
        line (operator, 2026-11-01); unchecked, the transfers under way
        finish and nothing new starts (app/acquire/seeding.py `drain`) #}
     <div style="flex:0 0 auto;min-width:0;align-self:flex-end;padding-bottom:6px">
+      {% if c.share_refused %}
+      {# below half precision (operator, 2026-12-06): never shared, and why #}
+      <label class="check" data-share-refused title="{{ c.share_refused }}">
+        <input type="checkbox" disabled>not shareable</label>
+      {% else %}
       <label class="check" title="serve this collection's records and the embeddings held here as bundles (04 §4.3); all p2p needs it. Unchecked: nothing new is served, the transfers under way finish first">
         <input type="checkbox" {{ 'checked' if c.share }}
                onchange="setShare('{{ c.name }}', this.checked, '{{ c.embed_mode_file or '' }}')">share</label>
+      {% endif %}
     </div>
     {% endif %}
     {# THE LOCK (operator, 2026-11-27; 07 §7.8 `locked`): kept as it is —
