@@ -3756,6 +3756,22 @@ def _run_releasing(a) -> int:
             signal.signal(signal.SIGTERM, before)
 
 
+def cmd_node_ask_hold(a) -> int:
+    """`node ask-hold --minutes N [--why …] | --off` (app/ask_hold.py): Ask's
+    questions answered "on hold" with the reason, every page up — what a gate
+    sets instead of stopping the web container (operator, 2026-12-06)."""
+    from app import ask_hold, node_state
+    if a.off:
+        ask_hold.clear()
+        _print({"ask_hold": None})
+        return 0
+    if not a.minutes or a.minutes <= 0:
+        print("node ask-hold: give --minutes N (it is lifted by itself after them), or --off", file=sys.stderr)
+        return 2
+    _print({"ask_hold": ask_hold.set_hold(a.minutes, a.why, by=f"louise node ask-hold ({node_state.invoker()})")})
+    return 0
+
+
 def cmd_node_pause(a) -> int:
     """`node pause [<collection>] [--acquire-only | --seed-only] [--wait S]`
     (07 §7.3): the node's mode, or one collection — whose write lock the
@@ -8736,6 +8752,12 @@ def build_parser() -> argparse.ArgumentParser:
                    help=f"one collection's pause: wait at most this long for the worker to let go of its "
                         f"write lock (default {PAUSE_WAIT_S:g}; 0: do not wait); exit 3 past it")
     p.set_defaults(fn=cmd_node_pause)
+    p = nverbs.add_parser("ask-hold", help="Ask's questions wait, every page stays up (a gate measuring an "
+                                          "engine): for at most MINUTES, or --off")
+    p.add_argument("--minutes", type=float, default=None, help="lifted by itself after this long")
+    p.add_argument("--why", default="the node is measuring an engine", help="the reader's reason")
+    p.add_argument("--off", action="store_true", help="lift the hold now")
+    p.set_defaults(fn=cmd_node_ask_hold)
     p = nverbs.add_parser("show", help="state per collection, the current stage, the last round's cost, "
                                       "the overrides in force, the verbs running under the node")
     p.set_defaults(fn=cmd_node_show)

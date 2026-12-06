@@ -108,6 +108,10 @@ app = FastAPI(title="louise-rag", lifespan=lifespan)
 app.add_middleware(auth.ViewerGate)
 # every request notes the time, for the idle trim (app/idle_trim.py)
 app.add_middleware(idle_trim.IdleClock)
+# while a gate measures an engine, Ask's questions wait and every page stays up
+# (operator, 2026-12-06: "B it is better for any user trying to connect"; app/ask_hold.py)
+from . import ask_hold  # noqa: E402
+app.add_middleware(ask_hold.AskHold)
 
 def _con():
     # one connection per request keeps things simple; SQLite WAL handles it.
