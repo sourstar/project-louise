@@ -71,3 +71,33 @@ def test_other_collections_are_not_held(tmp_path):
     with vector_index.rewrite(a, drain_s=1):
         with vector_index.writing(b):
             assert vector_index.in_flight(b) == 1
+
+
+def test_a_write_waits_out_an_index_build_and_a_stop_ends_its_wait(tmp_path, monkeypatch):
+    """München, 2026-12-07: gutenberg-nemo's ivf_pq build held the table 447 s
+    and eurlex5-nemo's retrain 277 s; a write refused at 60 s threw its batch's
+    vectors away (35 documents each). It waits the rewrite out now, and a stop
+    of the process ends the wait at once — never a stop held by a rewrite."""
+    import time
+    assert vector_index.REWRITE_WAIT_S >= 900, "longer than the builds measured"
+    monkeypatch.setattr(vector_index, "REWRITE_WAIT_SLICE_S", 0.05)
+    c = coll(tmp_path)
+    stop = threading.Event()
+    monkeypatch.setattr(vector_index, "_stop_requested", stop.is_set)
+    rw = vector_index.rewrite(c, drain_s=1)
+    rw.__enter__()
+    threading.Timer(0.3, lambda: rw.__exit__(None, None, None)).start()
+    t0 = time.monotonic()
+    with vector_index.writing(c):
+        assert 0.2 < time.monotonic() - t0 < 5, "waited the rewrite out, not refused"
+    rw = vector_index.rewrite(c, drain_s=1)
+    rw.__enter__()
+    try:
+        threading.Timer(0.2, stop.set).start()
+        t0 = time.monotonic()
+        with pytest.raises(vector_index.RewriteInProgress, match="the process is stopping"):
+            with vector_index.writing(c):
+                pass
+        assert time.monotonic() - t0 < 2
+    finally:
+        rw.__exit__(None, None, None)
