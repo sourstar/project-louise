@@ -1922,13 +1922,39 @@ def link(text: str, shown: dict[str, dict], *, ask: Callable[[list[dict]], "Call
 
 # ---- the node -----------------------------------------------------------------
 
+#: every prompt the pilot sends, by name: part of its method (`method_block`)
+PROMPT_NAMES = ("EXTRACT", "COMPOUND", "WHEN", "RESOLVE", "LISTS", "PRONOUNS", "EVENTS", "DISPUTED", "ITEM_WHEN",
+                "LINK", "EXTRACT_B", "PICK", "PICK_MARKS", "READS", "MERGED", "SECOND", "QUOTE")
+#: the decoding `_chat` asks for
+DECODING = {"temperature": 0, "seed": 0}
+
+
+def method_block(model: str) -> dict:
+    """THE METHOD a run's facts are made by, whole (the reliability index's
+    key, tools/measure/gdata_index.py; architecture, 2026-12-07): the model
+    as served (its name carries the quantisation), every prompt, the
+    decoding, max_tokens, and the code that corrects the model's answers —
+    the pilot and its steps, the book's structure and notes, by their bytes."""
+    from tools.measure import gdata_index
+    here = Path(__file__).resolve()
+    app_g = here.parents[2] / "app" / "plugins" / "gutenberg"
+    code = [here, *here.parent.glob("pilot_*.py"), here.parent / "periods.py",
+            here.parent / "wikidata_constraints.py", app_g / "structure.py", app_g / "notes.py"]
+    prompts = {n: globals()[n] for n in PROMPT_NAMES}
+    return {"model": model,
+            "prompts": "sha256:" + hashlib.sha256(json.dumps(prompts, sort_keys=True, ensure_ascii=False)
+                                                  .encode()).hexdigest(),
+            "decoding": dict(DECODING), "max_tokens": MAX_TOKENS,
+            "corrections": gdata_index.sources_digest((p for p in code if p.is_file()), here.parents[2])}
+
+
 def _chat(model: str) -> Callable[[list[dict]], Call]:
     from app import config, httpc, model_use
     url = f"{config.CHAT_URL.rstrip('/')}/v1/chat/completions"
 
     def ask(messages: list[dict]) -> Call:
         t0 = time.monotonic()
-        r = httpc.post(url, json={"model": model, "messages": messages, "temperature": 0, "seed": 0,
+        r = httpc.post(url, json={"model": model, "messages": messages, **DECODING,
                                   "max_tokens": MAX_TOKENS, "stream": False}, timeout=1800)
         if r.status_code >= 400:
             # the server's own words, kept (München, 2026-12-01: two 400s and no body in the log)
@@ -2600,6 +2626,7 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
         if resumed:
             say(f"{lang} {record['uid']}: {resumed} chunk(s) resumed from {saved.name}, read before")
         book = {"uid": record["uid"], "title": record.get("title"), "lang": lang, "model": model,
+                "method": method_block(model),
                 "seconds": round(time.monotonic() - t0, 1), "chunks_total": len(cut), "cap": cap,
                 "method": method, "runs_of": runs_of, "context": context, "merged": merged,
                 "resumed_chunks": resumed, "chunks_asked": wanted,
