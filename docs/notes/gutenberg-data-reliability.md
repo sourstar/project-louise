@@ -109,6 +109,9 @@ machine made entry has the reliability scoring resulting from our measurements."
   - Its noise is about ±1.8 points over 10 objects (bootstrap); there is no formal interval.
 - **Open questions.**
   - The R of fiction and memoir.
-  - Where R lives: per method in the Codex or method block (the image session's view), or per claim.
+  - Where R lives: DECIDED. The operator, to the image session, relayed by München (2026-12-07): "The index is
+    stored in an annotation or a step-sister". It is held by the derived work it measures, keyed on that work's
+    method, and never written into the collection described. For gutenberg-data, that is its own annotations
+    collection. The field name and chaining are Architecture's.
   - Hiding a disagreeing claim is a filter, not a reorder (invariant 4 (4)), so it needs its own wording there.
   - The 09 §9.5 field.
