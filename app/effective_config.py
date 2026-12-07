@@ -188,7 +188,9 @@ def show(name: str | None = None) -> dict[str, Any]:
     served, refused, annotations = _loaded(name)
     ov = node_show.overrides()
     return {"node": {"mode": _v(ov["mode"], STATE),
-                     "paused_collections": _v(ov["paused_collections"], STATE)},
+                     "paused_collections": _v(ov["paused_collections"], STATE),
+                     # shelved or boxed: never reported as paused (operator, 2026-12-07)
+                     "offline_collections": _v(ov.get("offline_collections", {}), STATE)},
             "collections": [of(c) for c in sorted(served, key=lambda c: c.name)]
                            + [of_annotations(c) for c in sorted(annotations, key=lambda c: c.name)],
             "refused": [{"name": n, "reason": why} for n, why in refused]}
