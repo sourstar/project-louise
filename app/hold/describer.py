@@ -495,6 +495,19 @@ class Figure:
     #: record's maker and date (`attribution.as_fields`, operator 2026-12-06,
     #: "B"), empty where the method has no check
     fields: tuple = ()
+    #: her SLICE for this reading (the source plugin's `read_slices`: the
+    #: Met's view, department and photo; the operator, 2026-11-30), written
+    #: in the reading's `source` — "" where the source plugin names none
+    slice: str = ""
+
+
+def source_of(fig: "Figure") -> dict[str, Any]:
+    """A reading's `source`: the record and snapshot it was read against,
+    and her slice where the source plugin names one."""
+    src = {"uid": fig.source_uid, "content_hash": fig.content_hash, "snapshot": fig.snapshot}
+    if fig.slice:
+        src["slice"] = fig.slice
+    return src
 
 
 def carry_key(fig: "Figure", method: dict[str, Any]) -> str:
@@ -572,8 +585,7 @@ def reading_file(fig: Figure, data: bytes, prepared: Prepared, r: Reading,
                  method: dict[str, Any] | None = None) -> bytes:
     """A reading file's bytes (app/plugins/step/source.py): canonical, so an
     unchanged reading re-written is the same bytes."""
-    body = {"source": {"uid": fig.source_uid, "content_hash": fig.content_hash,
-                       "snapshot": fig.snapshot},
+    body = {"source": source_of(fig),
             "figure_sha256": fig.figure_sha256, "figure_origin_hash": figure_origin_hash(data),
             "text": r.text,
             "consistency": {"input_sha256": prepared.input_sha256, "output_sha256": r.output_sha256},
@@ -598,8 +610,13 @@ def held(corpus_root: Path, fig: Figure, method: dict[str, Any] | None = None) -
         r = json.loads(p.read_bytes())
     except (OSError, ValueError):
         return False
+    src = r.get("source") or {}
     return (r.get("figure_sha256") == fig.figure_sha256
-            and (r.get("source") or {}).get("content_hash") == fig.content_hash
+            and src.get("content_hash") == fig.content_hash
+            # a record whose content held still while its slice moved (the
+            # object went on view: GalleryNumber is in `extra`, which
+            # content_hash does not cover) is CARRIED to its new slice
+            and (src.get("slice") or "") == fig.slice
             and (method is None or r.get("carry_key") == carry_key(fig, method)))
 
 
@@ -621,7 +638,7 @@ def carry(corpus_root: Path, fig: Figure, method: dict[str, Any]) -> bool:
         return False
     if r.get("figure_sha256") != fig.figure_sha256:
         return False
-    src = {"uid": fig.source_uid, "content_hash": fig.content_hash, "snapshot": fig.snapshot}
+    src = source_of(fig)
     key = carry_key(fig, method)
     if r.get("carry_key") != key:
         # THE FIRST READING KEPT (RULE 1): the same figure under the same

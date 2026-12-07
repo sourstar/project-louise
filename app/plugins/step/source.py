@@ -14,7 +14,7 @@ where `n` is the record's native id, a FUNCTION of its identity (`native_id`
 below), never a counter, so a re-run, a recovered build or a second producer
 never renumbers and `records_root` stays put. A reading file is:
 
-    {"source": {"uid", "content_hash", "snapshot"},
+    {"source": {"uid", "content_hash", "snapshot"[, "slice"]},
      "figure_sha256": <64 hex>,
      "figure_origin_hash": <BLAKE2b-128 of the figure's bytes, 32 hex>,
      "text": <the method's output, byte-exact>,
@@ -245,7 +245,17 @@ class StepSource:
         if cons.get("output_sha256") != hashlib.sha256(text.encode("utf-8")).hexdigest():
             raise UnindexableDocument(f"reading {raw.ref.native_id}: its text is not the one its "
                                       f"consistency names")
-        extra = {"source": {k: src.get(k) for k in ("uid", "content_hash", "snapshot")},
+        source = {k: src.get(k) for k in ("uid", "content_hash", "snapshot")}
+        if src.get("slice") is not None:
+            # HER SLICE (the operator, 2026-11-30): the source plugin's
+            # `read_slices`, written by the read run — her records' slicing
+            # (app/pack/slicing.py `step_slice`), a 09 §9.3 slice name
+            from app.pack import slicing
+            try:
+                source["slice"] = slicing.check_slice_name(str(src["slice"]))
+            except ValueError as e:
+                raise UnindexableDocument(f"reading {raw.ref.native_id}: {e}") from e
+        extra = {"source": source,
                  "consistency": {k: cons.get(k) for k in ("input_sha256", "output_sha256")},
                  "unread": unread}
         if "check" in r:
