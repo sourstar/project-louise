@@ -303,3 +303,72 @@ def test_an_example_s_literal_value_reads_as_words_and_a_constraint_s_classes_ar
     assert text["example"] == "Leonardo → 1452-04-15", "a deprecated example is not Wikidata's word"
     assert text["subject"] == ["Q10", "Q11", "Q12", "Q13", "+2 more"], "a class not held by its QID; the rest counted"
     assert "value" not in text, "no value type: nothing said"
+
+
+def _tree(n_items: int = 40, depth: int = 6) -> dict:
+    """Items each typed by its own chain of `depth` classes; every third chain
+    reaches GEO, the rest end without it, one passes through a class not held."""
+    ents: dict = {GEO: _claims()}
+    for i in range(n_items):
+        chain = [f"Q{9000 + i * 10 + d}" for d in range(depth)]
+        ents[f"Q{5000 + i}"] = _claims(P31=[chain[0]])
+        for a, b in zip(chain, chain[1:]):
+            ents[a] = _claims(P279=[b])
+        if i % 3 == 0:
+            ents[chain[-1]] = _claims(P279=[GEO])
+        elif i % 7 == 1:
+            pass                                       # the last class not held: unknown
+        else:
+            ents[chain[-1]] = _claims()
+    return ents
+
+
+def test_walks_side_by_side_answer_as_one_at_a_time(monkeypatch):
+    """München's py-spy, 2026-12-06: the type check read wikidata one record at
+    a time on one core. The reads now run side by side; every answer is the
+    serial one."""
+    ents = _tree()
+    asks = [(f"Q{5000 + i}", frozenset({GEO}), wc.REL_INSTANCE) for i in range(40)] + [("Q404", frozenset({GEO}),
+                                                                                         wc.REL_INSTANCE)]
+    monkeypatch.setattr(wc, "READ_THREADS", 1)
+    serial = [wc.Checker(ents.get).reaches(*a) for a in asks]
+    assert {True, False, None} <= set(serial)
+    monkeypatch.setattr(wc, "READ_THREADS", 6)
+    monkeypatch.setattr(wc, "PREFETCH", 24)
+    c = wc.Checker(ents.get)
+    assert c.reaches_all(asks) == serial
+    assert [c.reaches(*a) for a in asks] == serial, "the walk cache keeps the same answers"
+    assert [c.walk(*a)[1] for a in asks] == [wc.Checker(ents.get).walk(*a)[1] for a in asks], "the same paths"
+
+
+def test_the_records_are_read_side_by_side_and_a_walk_never_deadlocks(monkeypatch):
+    import threading
+    import time
+    ents = _tree(n_items=24)
+    now, most, lock = [0], [0], threading.Lock()
+
+    def slow(eid):
+        with lock:
+            now[0] += 1
+            most[0] = max(most[0], now[0])
+        time.sleep(0.01)
+        with lock:
+            now[0] -= 1
+        return ents.get(eid)
+    # two threads a pool: every walk waits on reads, and still ends
+    monkeypatch.setattr(wc, "READ_THREADS", 2)
+    monkeypatch.setattr(wc, "PREFETCH", 8)
+    asks = [(f"Q{5000 + i}", frozenset({GEO}), wc.REL_INSTANCE) for i in range(24)]
+    got = wc.Checker(slow).reaches_all(asks)
+    monkeypatch.setattr(wc, "READ_THREADS", 1)
+    assert got == [wc.Checker(ents.get).reaches(*a) for a in asks]
+    assert most[0] >= 2, "records read at once"
+
+
+def test_prefetch_keeps_the_records_entity_then_reads_none_again():
+    reads = []
+    c = wc.Checker(lambda eid: reads.append(eid) or ENTITIES.get(eid))
+    c.prefetch(["Q1", "Q490", "Q1", None, "Q404"])
+    assert sorted(reads) == ["Q1", "Q404", "Q490"]
+    assert c.entity("Q490") == ENTITIES["Q490"] and c.entity("Q404") is None
+    assert sorted(reads) == ["Q1", "Q404", "Q490"], "kept, not read again"

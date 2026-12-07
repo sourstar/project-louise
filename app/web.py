@@ -1279,6 +1279,7 @@ def read_document(request: Request, collection: str, book_id: int,
     if doc is None:
         raise HTTPException(404, f"{collection} does not hold #{book_id}")
     highlights = [h for h in hl.split(",") if h]
+    reader.footnotes(doc)               # a book's notes at their markers: a view
     _reader_plates(c, doc)
     return TEMPLATES.TemplateResponse(request, "reader.html", {
         "active": "ask", "collection": c.name, "book_id": book_id,
@@ -1345,6 +1346,7 @@ def read_screen(collection: str, book_id: int, hl: str = "", chars: int = 3000):
     doc = reader.document(c, book_id)
     if doc is None:
         raise HTTPException(404, f"{collection} does not hold #{book_id}")
+    reader.footnotes(doc)               # what the page renders, so what is translated
     chars = max(200, min(int(chars), 20000))
     return JSONResponse({"lang": (doc["header"].get("lang") or "?").lower(),
                          "texts": reader.first_screen(doc, [h for h in hl.split(",") if h], chars)})

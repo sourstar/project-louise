@@ -92,6 +92,69 @@ def document(collection, book_id: int) -> dict | None:
     return {"header": header, "chunks": chunks}
 
 
+def footnotes(doc: dict) -> None:
+    """A Gutenberg book's footnotes shown AT THEIR MARKERS (the operator,
+    2026-12-07: "Edit the reader's page to do the same at read time";
+    app/plugins/gutenberg/notes.py). A view: each chunk's `text`, and a
+    chapter heading that calls a note, become the text as shown — a note at
+    its marker in Gutenberg's own form `[Footnote 1: …]` — so `first_screen`
+    asks the translation of exactly what the page renders; `parts` and
+    `chapter_parts` give the page its runs and notes; a chunk that held only
+    notes now shown at their markers is `moved`. The stored chunks, their
+    ids and the index are untouched. Another source's document is left as
+    it is."""
+    if str((doc.get("header") or {}).get("source") or "") != "gutenberg":
+        return
+    from .plugins.gutenberg import notes
+    chunks = doc.get("chunks") or []
+    pieces: list[str] = []
+    heads: set[int] = set()
+    at: list[tuple[str, int]] = []          # (what, chunk index) per piece
+    chapter = None
+    for i, ch in enumerate(chunks):
+        if ch.get("chapter") and ch["chapter"] != chapter:
+            chapter = ch["chapter"]
+            heads.add(len(pieces))
+            pieces.append(str(chapter))
+            at.append(("chapter", i))
+        pieces.append(str(ch.get("text") or ""))
+        at.append(("text", i))
+    found = notes.find(pieces, frozenset(heads))
+    if not found.markers:
+        return
+    run_of: dict[str, tuple[str, list[dict]]] = {}
+    for p, (what, i) in enumerate(at):
+        parts = notes.segments(found, p, pieces[p])
+        if parts == [{"text": pieces[p]}]:
+            continue
+        shown, out = _trimmed(parts)
+        if what == "chapter":
+            run_of[pieces[p]] = (shown, out)
+        else:
+            chunks[i]["text"], chunks[i]["parts"], chunks[i]["moved"] = shown, out, not shown
+    for ch in chunks:                       # every chunk of a chapter names it alike
+        if ch.get("chapter") in run_of:
+            ch["chapter"], ch["chapter_parts"] = run_of[ch["chapter"]]
+    doc["footnotes"] = found.counts()
+
+
+def _trimmed(parts: list[dict]) -> tuple[str, list[dict]]:
+    """The segments' text stripped as a chunk's is, and the runs trimmed
+    alike, so the page renders that text byte for byte."""
+    from .plugins.gutenberg import notes
+    whole = "".join(notes.rendered(x) for x in parts)
+    lead = len(whole) - len(whole.lstrip())
+    shown = whole.strip()
+    out, at = [], 0
+    for x in parts:
+        r = notes.rendered(x)
+        a, b = max(0, lead - at), max(0, min(len(r), lead + len(shown) - at))
+        at += len(r)
+        if a < b:
+            out.append(dict(x) if "note" in x else {"text": r[a:b]})
+    return shown, out
+
+
 _ROW_COLUMNS = ("uid, source, native_id, path, lang, title, authors, subjects, "
                 "fts_done, embed_done")
 # a probe of idx_documents_native (source, native_id), UNIQUE
