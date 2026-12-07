@@ -20,19 +20,24 @@ the blind sample (tools/measure/gdata_blind.py), per KEY = (method, stratum):
     "Author's birth/death places the book in time pretty precisely"); a
     book the record does not place is "unplaced", never guessed.
 
-What is STORED are the counts per stratum (good, wrong, unsure, units = the
-books sampled, the sample's id, the date); R = good / (good + wrong +
-unsure) — "correct over total", unsure in the total — good / (good + wrong)
-beside it, and the 95 % interval are COMPUTED (`computed`), never stored.
-The interval is a percentile bootstrap over the BOOKS (Efron 1979): one
-book's facts are not independent, so an interval over facts (Wilson) is too
-narrow; n is the number of books.
+WHAT IS WRITTEN is 09 §9.3's `reliability` entry (Codex 14; architecture,
+#1277; docs/notes/reliability-index.md), one per (method, stratum):
+`{method, stratum, units: [[good, wrong, unsure] per sampled book, in the
+sample's order], sample: {id, seed}, rubric: {sha256, text}, scored,
+carried_from}`. R = Σ good / Σ all ("correct over total", unsure in the
+total), good / (good + wrong) beside it, and the 95 % interval are
+COMPUTED (`computed`), never written: a percentile bootstrap over the BOOKS,
+10,000 resamples — one book's facts are not independent, so an interval over
+facts (Wilson) is too narrow. Its seed is §5's H(collection_id ‖ method ‖
+stratum) as read here (`interval_seed`); the reader architecture builds is
+the one that counts, and this one is to call it once it exists.
 
-Where the counts go (the operator: "Embed the default reliability index in
-the codex; anyway any peer can declare a different score after a review"):
-the derived work's Codex, under its method's `reliability` — architecture's
-09 §9.5 change, not yet made. Until it is, `index` writes them beside the
-blind test's score (OUT/index.json), and nothing else holds them.
+Until gutenberg-data's annotations collection is written at Codex 14, `index`
+writes the entries beside the blind test's score (OUT/index.json); nothing
+else holds them. OPEN (asked of architecture, 2026-12-07): the time frame is
+not ONE field of the record but the century `year_of` derives from several
+(`first_published`, the authors' dates, the summary's century), while §9.3's
+stratum names the record's own fields.
 """
 from __future__ import annotations
 
@@ -43,10 +48,11 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-#: the resamples of the bootstrap, and its seed: the same counts, the same interval
-BOOTSTRAP = 2000
-BOOTSTRAP_SEED = "gdata-index-1"
+#: the resamples of the bootstrap (docs/notes/reliability-index.md §5)
+BOOTSTRAP = 10_000
 UNPLACED = "unplaced"
+#: the stratum's fields: the record's language and its language's time frame
+STRATUM_FIELDS = ("lang", "time_frame")
 
 
 def _ordinal(n: int) -> str:
@@ -65,99 +71,112 @@ def time_frame(record: dict) -> str:
     return f"{_ordinal(y // 100 + 1)} century" if y > 0 else UNPLACED
 
 
-def stratum(record: dict) -> str:
-    """The stratum a book's facts are counted in: "<lang> <time frame>"."""
-    return f"{record.get('lang') or 'und'} {time_frame(record)}"
+def stratum(record: dict) -> dict[str, str]:
+    """The stratum a book's facts are counted in: its language and the time
+    frame of its language, both from the record alone."""
+    return {"lang": str(record.get("lang") or "und"), "time_frame": time_frame(record)}
+
+
+def said(st: dict[str, str] | None) -> str:
+    return " ".join(str((st or {}).get(f, UNPLACED)) for f in STRATUM_FIELDS)
 
 
 def method_digest(block: dict[str, Any]) -> str:
-    """The method's identity: the digest of its WHOLE block (09's canonical JSON)."""
+    """The method's identity: H over the canonical JSON of its WHOLE block (09 §9.1)."""
     from app.hold.codex import canonical_json, digest
     return digest(canonical_json(block))
 
 
-def counts(verdicts: Iterable[tuple[str, str, str]], *, sample: str, date: str) -> dict[str, dict]:
-    """The counts per stratum of (stratum, book uid, verdict) triples:
-    good, wrong, unsure, the books sampled (`units`), and the per-book counts
-    the bootstrap resamples (`books`, uid -> [good, wrong, unsure])."""
-    out: dict[str, dict] = {}
-    for st, uid, verdict in verdicts:
-        if verdict not in ("right", "wrong", "unsure"):
-            continue
-        c = out.setdefault(st, {"good": 0, "wrong": 0, "unsure": 0, "units": 0, "sample": sample, "date": date,
-                                "books": {}})
-        c[{"right": "good"}.get(verdict, verdict)] += 1
-        b = c["books"].setdefault(uid, [0, 0, 0])
-        b[("right", "wrong", "unsure").index(verdict)] += 1
-        c["units"] = len(c["books"])
-    return out
+def interval_seed(collection_id: str | None, method: str, st: dict[str, str]) -> str:
+    """The bootstrap's seed: H(collection_id ‖ method ‖ canonical stratum)."""
+    from app.hold.codex import canonical_json, digest
+    return digest(str(collection_id or "").encode() + method.encode() + canonical_json(st))
 
 
-def bootstrap(books: list[list[int]], resamples: int = BOOTSTRAP, seed: str = BOOTSTRAP_SEED,
+def units(rows: Iterable[tuple[str, str]]) -> list[list[int]]:
+    """[good, wrong, unsure] per book, in the order the books first appear in
+    the sample, of (book uid, verdict) pairs; any other verdict is not counted."""
+    per: dict[str, list[int]] = {}
+    for uid, verdict in rows:
+        if verdict in ("right", "wrong", "unsure"):
+            per.setdefault(uid, [0, 0, 0])[("right", "wrong", "unsure").index(verdict)] += 1
+    return list(per.values())
+
+
+def bootstrap(us: list[list[int]], seed: str, resamples: int = BOOTSTRAP,
               alpha: float = 0.05) -> tuple[float, float] | None:
-    """The 95 % percentile interval of good / total, the BOOKS resampled
+    """The 95 % percentile interval of Σ good / Σ all, the BOOKS resampled
     with replacement; None with fewer than two books."""
-    if len(books) < 2:
+    if len(us) < 2:
         return None
     rnd = random.Random(seed)
     vals = []
     for _ in range(resamples):
-        pick = [books[rnd.randrange(len(books))] for _ in books]
-        total = sum(sum(b) for b in pick)
-        vals.append(sum(b[0] for b in pick) / total if total else 0.0)
+        pick = [us[rnd.randrange(len(us))] for _ in us]
+        total = sum(sum(u) for u in pick)
+        vals.append(sum(u[0] for u in pick) / total if total else 0.0)
     vals.sort()
     return vals[int(alpha / 2 * resamples)], vals[min(resamples - 1, int((1 - alpha / 2) * resamples))]
 
 
-def computed(c: dict) -> dict:
-    """What is shown, from the stored counts: R (correct over total),
-    good / (good + wrong), and R's interval over the books."""
-    total = c["good"] + c["wrong"] + c["unsure"]
-    judged = c["good"] + c["wrong"]
-    ci = bootstrap(list(c.get("books", {}).values()))
-    return {"R": (c["good"] / total if total else None),
-            "good_of_judged": (c["good"] / judged if judged else None),
-            "ci95": (list(ci) if ci else None), "n_books": c["units"], "facts": total}
+def computed(entry: dict, collection_id: str | None = None) -> dict:
+    """What a reader shows from an entry: R (correct over total), good /
+    (good + wrong), R's interval over the books, and the counts they rest on."""
+    us = entry["units"]
+    good, wrong, unsure = (sum(u[i] for u in us) for i in range(3))
+    total, judged = good + wrong + unsure, good + wrong
+    ci = bootstrap(us, interval_seed(collection_id, entry["method"] or "", entry["stratum"]))
+    return {"R": (good / total if total else None), "good_of_judged": (good / judged if judged else None),
+            "ci95": (list(ci) if ci else None), "books": len(us), "good": good, "wrong": wrong, "unsure": unsure}
 
 
-def stored(c: dict) -> dict:
-    """The counts as the Codex will hold them: nothing computed, no per-book detail."""
-    return {k: c[k] for k in ("good", "wrong", "unsure", "units", "sample", "date")}
+def entries(keyed: dict[str, dict], verdicts: list[dict], method: str | None, run: str, *,
+            sample: dict, rubric: str, scored: str) -> list[dict]:
+    """The run's §9.3 `reliability` entries, one per stratum, sorted by the
+    canonical stratum. `keyed`: the blind test's key rows (run, uid, stratum);
+    `verdicts`: the deciding judge's, in the sample's order."""
+    from app.hold.codex import canonical_json
+    by: dict[bytes, tuple[dict, list[tuple[str, str]]]] = {}
+    for v in verdicts:
+        k = keyed.get(v["id"])
+        if k is None or k["run"] != run:
+            continue
+        st = k.get("stratum") or {f: UNPLACED for f in STRATUM_FIELDS}
+        by.setdefault(canonical_json(st), (st, []))[1].append((k["uid"], v["verdict"]))
+    rub = {"sha256": hashlib.sha256(rubric.encode("utf-8")).hexdigest(), "text": rubric}
+    return [{"method": method, "stratum": st, "units": units(rows), "sample": dict(sample), "rubric": rub,
+             "scored": scored, "carried_from": None}
+            for _key, (st, rows) in sorted(by.items())]
 
 
-def index(keyed: dict[str, dict], verdicts: list[dict], methods: dict[str, dict], *, sample: str,
-          date: str) -> dict:
-    """Per run: its method (block and digest) and its strata's counts, each
-    with what is computed from them, and the run's whole as "all".
-    `keyed`: the blind test's key rows (run, uid, stratum); `verdicts`: the
-    deciding judge's; `methods`: run -> its method block."""
+def index(keyed: dict[str, dict], verdicts: list[dict], methods: dict[str, dict | None], *, sample: dict,
+          rubric: str, scored: str) -> dict:
+    """Per run: its method block and digest, its entries, and each entry's
+    computed figures (`shown`). A run whose books state no method has entries
+    with `method` null: counts with no key, not an index."""
     out: dict[str, Any] = {}
     for run in sorted({r["run"] for r in keyed.values()}):
-        vs = [(keyed[v["id"]].get("stratum") or UNPLACED, keyed[v["id"]]["uid"], v["verdict"])
-              for v in verdicts if v["id"] in keyed and keyed[v["id"]]["run"] == run]
-        per = counts(vs, sample=sample, date=date)
-        whole = counts([("all", uid, verdict) for _, uid, verdict in vs], sample=sample, date=date).get("all")
         block = methods.get(run)
-        out[run] = {"method": block, "method_digest": (method_digest(block) if block else None),
-                    "strata": {s: {"counts": stored(c), **computed(c)} for s, c in sorted(per.items())},
-                    **({"all": {"counts": stored(whole), **computed(whole)}} if whole else {})}
+        md = method_digest(block) if block else None
+        es = entries(keyed, verdicts, md, run, sample=sample, rubric=rubric, scored=scored)
+        out[run] = {"method": block, "method_digest": md, "entries": es,
+                    "shown": [{"stratum": e["stratum"], **computed(e)} for e in es]}
     return out
 
 
 def report(idx: dict) -> list[str]:
     def pct(x):
         return "—" if x is None else f"{100 * x:.1f} %"
-    lines = ["# The reliability index (correct over total; the interval over books)", "",
+    lines = ["# The reliability index (correct over total; the interval over books, 10,000 resamples)", "",
              "| run | stratum | good | wrong | unsure | books | R | 95 % | good/(good+wrong) |",
              "|---|---|---|---|---|---|---|---|---|"]
     for run, r in idx.items():
-        for s, v in [*r["strata"].items(), *([("all", r["all"])] if "all" in r else [])]:
-            c = v["counts"]
+        for v in r["shown"]:
             ci = "—" if not v["ci95"] else f"{pct(v['ci95'][0])}–{pct(v['ci95'][1])}"
-            lines.append(f"| {run} | {s} | {c['good']} | {c['wrong']} | {c['unsure']} | {c['units']} | "
-                         f"{pct(v['R'])} | {ci} | {pct(v['good_of_judged'])} |")
+            lines.append(f"| {run} | {said(v['stratum'])} | {v['good']} | {v['wrong']} | {v['unsure']} | "
+                         f"{v['books']} | {pct(v['R'])} | {ci} | {pct(v['good_of_judged'])} |")
         if not r.get("method_digest"):
-            lines.append(f"\n{run}: its run states no method block, so its counts have NO KEY and are not an index.")
+            lines.append(f"\n{run}: its books state no method, so its counts have NO KEY and are not an index.\n")
     return lines
 
 

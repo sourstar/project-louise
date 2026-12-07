@@ -48,6 +48,14 @@ from tools.measure import gdata_reliability as rel
 SEED = "gdata-blind-1"
 N = 100
 PARTS = ("stated", "subject", "property", "object")
+#: THE RUBRIC, the judge's instructions byte for byte: the reliability index
+#: carries it (09 §9.3 `reliability.rubric`, its text and sha256)
+RUBRIC = ("Judge each fact against its passage only. RIGHT when all four hold: the passage states it; the "
+          "subject is the item meant; the property says what the passage says, in its direction; the object "
+          "or value is the one meant. Otherwise WRONG, with the first part that fails "
+          f"({' | '.join(PARTS)}). UNSURE counts for neither side.\n\n"
+          'Answer one JSON line per row: {"id": …, "verdict": "right|wrong|unsure", "part": …, '
+          '"by": {"kind": "model|person", "id": …}}')
 #: the passage shown around a fact: its sentences, and at most this many characters
 PASSAGE_CHARS = 900
 Z = 1.959963984540054
@@ -147,7 +155,8 @@ def blind_row(row: dict, text: str, entity: Callable[[str], dict | None],
     return out
 
 
-def write_sheet(rows: list[dict], blind: list[dict], out: Path, populations: dict[str, dict]) -> None:
+def write_sheet(rows: list[dict], blind: list[dict], out: Path, populations: dict[str, dict],
+                sample_id: str | None = None) -> None:
     """OUT/sheet.jsonl (the judge's rows), OUT/sheet.md (the same, to read),
     OUT/key.json (row → run, book, chunk, statement, fact key: never shown to
     the judge)."""
@@ -155,13 +164,7 @@ def write_sheet(rows: list[dict], blind: list[dict], out: Path, populations: dic
     with open(out / "sheet.jsonl", "w", encoding="utf-8") as f:
         for b in blind:
             f.write(json.dumps(b, ensure_ascii=False) + "\n")
-    lines = ["# gutenberg-data blind sheet", "",
-             "Judge each fact against its passage only. RIGHT when all four hold: the passage states it; the "
-             "subject is the item meant; the property says what the passage says, in its direction; the object "
-             "or value is the one meant. Otherwise WRONG, with the first part that fails "
-             f"({' | '.join(PARTS)}). UNSURE counts for neither side.", "",
-             'Answer one JSON line per row: {"id": …, "verdict": "right|wrong|unsure", "part": …, '
-             '"by": {"kind": "model|person", "id": …}}', ""]
+    lines = ["# gutenberg-data blind sheet", "", RUBRIC, ""]
     for b in blind:
         def said(e):
             if e is None:
@@ -180,7 +183,8 @@ def write_sheet(rows: list[dict], blind: list[dict], out: Path, populations: dic
     key = {r["id"]: {"run": r["run"], "uid": r["uid"], "index": r["index"], "statement": r["statement"],
                      "key": r["key"], "extractor": r["extractor"], "stratum": r.get("stratum"),
                      "auto_ok": ((r["st"].get("constraints") or {}).get("verdict") == "ok")} for r in rows}
-    (out / "key.json").write_text(json.dumps({"rows": key, "populations": populations}, ensure_ascii=False,
+    (out / "key.json").write_text(json.dumps({"rows": key, "populations": populations,
+                                              **({"sample": sample_id} if sample_id else {})}, ensure_ascii=False,
                                              indent=1), encoding="utf-8")
 
 
@@ -295,10 +299,13 @@ def score(out: Path, verdict_files: list[Path], at: str = "") -> dict:
     # THE RELIABILITY INDEX (tools/measure/gdata_index.py): the deciding judge's
     # verdicts counted per (method, stratum), beside the score
     from tools.measure import gdata_index
-    idx = gdata_index.index(keyed, list(first.values()), {run: pops[run].get("method") for run in runs},
-                            sample=str(doc.get("sample") or out.name), date=at or time.strftime("%Y-%m-%d"))
+    in_order = [first[i] for i in keyed if i in first]          # the sample's order
+    idx = gdata_index.index(keyed, in_order, {run: pops[run].get("method") for run in runs},
+                            sample={"id": str(doc.get("sample") or out.name), "seed": None}, rubric=RUBRIC,
+                            scored=(at or time.strftime("%Y-%m-%d"))[:10])
     gdata_index.write(out, idx)
-    res["index"] = {run: {"method_digest": v["method_digest"], "R": (v.get("all") or {}).get("R")}
+    res["index"] = {run: {"method_digest": v["method_digest"],
+                          "strata": {gdata_index.said(x["stratum"]): x["R"] for x in v["shown"]}}
                     for run, v in idx.items()}
     (out / "score.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
     (out / "score.md").write_text("\n".join(report(res)), encoding="utf-8")
@@ -381,7 +388,7 @@ def sheet_on_node(run_dirs: dict[str, Path], n: int, out: Path, root: Path, name
                   "chunks": sum(len(b["chunks"]) for b in books),
                   "kept": sum(len(kept(b)) for b in books),
                   "sampled": sum(1 for r in rows if r["run"] == run)} for run, books in runs.items()}
-    write_sheet(rows, blind, out, pops)
+    write_sheet(rows, blind, out, pops, sample_id=f"{seed} n={n}")
     return rows
 
 

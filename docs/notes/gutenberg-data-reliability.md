@@ -77,67 +77,16 @@ The JSON-LD form is to be adopted when checks travel.
 (a) fits the operator's "the community will contribute… to the subsequent review". Its cost is a new claim type in
 09 §9.5.
 
-## 4. The reliability index (the operator, 2026-12-07; decided, the Codex change with Architecture)
+## 4. The reliability index
 
-*The operator: "As for the image collection, add a reliability index, based on the score of the language and the
-time frame of the language (correct over total) … this reliability index must be adopted globally. So far a
-non-fiction, non memory text book has reliability of 100%. A hand written entry let's assume 100% as well. A
-machine made entry has the reliability scoring resulting from our measurements."*
+The spec is docs/notes/reliability-index.md and 09 §9.3 `reliability` (Codex 14, #1277). For gutenberg-data:
+- The method is `gutenberg_data_pilot.method_block`: the model, every prompt, the decoding, max_tokens, and the
+  digest of the correction code. Each book a run writes carries it.
+- The stratum is `{lang, time_frame}`, read from the book's own record. The time frame is the century of the
+  work's year as app/reading.py `year_of` places it, "unplaced" where the record does not.
+- `tools/measure/gdata_index.py` writes the run's §9.3 entries beside the blind test's score (OUT/index.json,
+  OUT/index.md): units per book, the sample, the rubric (`gdata_blind.RUBRIC`), the date. R and the interval are
+  computed.
 
-- **What R measures: FIDELITY.** It says whether the machine read its source right, not whether the source is
-  true (Architecture).
-  - An entry made by hand counts as 1.0, and so does a source's own fact.
-  - The source's kind (non-fiction, fiction, memoir) is a LABEL beside the claim ("from a novel"), not a number.
-- **How it is counted.** correct / total on a blind sample (§2), unsure rows in the total, with good / (good +
-  wrong) beside it. The interval is a bootstrap over the sampled BOOKS, n = their count: a book's claims are not
-  independent.
-- **The key: (method, stratum).**
-  - The method is the digest of the WHOLE method block: the model with its quantisation and the prompt (the
-    operator: "Yes, the model and prompt in the key"), plus size, decoding, max_tokens and the correction rules'
-    version.
-  - A new method has no index until its own campaign is scored. RULE 1: a method whose outputs on the campaign
-    sample are byte-identical carries the measurement.
-  - The stratum is read from the collection's own corpus: the language and its time frame here, the department
-    for the Met.
-- **A chain** is measured END TO END. A chain with no campaign reads "not measured", never a borrowed R.
-- **Where it is stored.** The operator: "The index is stored in an annotation or a step-sister", and "Embed the
-  default reliability index in the codex; anyway any peer can declare a different score after a review".
-  - The COUNTS per stratum (good, wrong, unsure, units, sample id, date) go under the method's `reliability`, in
-    the derived work's Codex (gutenberg-data's own annotations collection), never in the collection described.
-  - R and its interval are computed, never stored.
-  - A peer's reviewed score is declared beside them, attributed. Architecture is writing up the 09 §9.5 / Codex
-    change.
-- **When a 100 % source disagrees** (the operator: "B: fold it under the fact"). The page shows "1 machine reading
-  disagrees" under the source's fact, and one click opens it. Nothing is removed, so invariant 4 holds.
-- **A person's check.** A confirmed entry counts as hand-made (1.0). A wrong one is disputed, never deleted.
-- **The image session** measures the same way: 88 objects and 1,735 claims of its describer, per department.
-
-### Architecture's opinion (2026-12-07, relayed by München)
-
-Agreed:
-- The key is (method, stratum), the stratum read from the collection's own corpus.
-- Chains are measured end to end; with no campaign the index reads "not measured".
-- Unsure rows are in the total.
-- The index is held on the derived work's method.
-
-Corrected:
-1. **R is fidelity, not truth.** It measures whether the machine read its source right. The source's kind
-   (non-fiction, fiction, memoir) is a LABEL beside the claim ("from a novel"), not a number in R. That closes the
-   fiction and memoir question.
-2. **The interval is a bootstrap over the sampled books or objects**, with n their count. Claims of one book are
-   not independent, so Wilson over claims is too narrow.
-3. **The method is the digest of the WHOLE method block**: the model with its quantisation, the prompt, size,
-   decoding, max_tokens and the correction rules' version. RULE 1: a changed method whose outputs on the campaign
-   sample are byte-identical carries the measurement.
-4. **Stored: the COUNTS per stratum** (good, wrong, unsure, units, sample id, date), under the method's
-   `reliability` in the derived work's Codex. R, good/(good+wrong) and the interval are computed, never stored.
-
-For the operator (put by München):
-- (a) yes to the Codex change (09 §9.5);
-- (b) when a 100 % source and a machine claim disagree:
-  - A, hide the machine claim (invariant 4 amended);
-  - B, fold it under the record's fact, "1 machine reading disagrees", one click opens it (Architecture's
-    recommendation);
-  - C, show both side by side.
-
-Nothing is stored until (a).
+Open, asked of architecture: §9.3's stratum names record fields, while the time frame is derived from several of
+them (`first_published`, the authors' dates, the summary's century).

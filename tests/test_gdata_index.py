@@ -18,37 +18,55 @@ def _rec(lang="it", birth=None, death=None, summary=None):
 
 
 def test_the_stratum_is_the_language_and_the_century_the_record_places_the_work_in():
-    assert gi.stratum(_rec(birth=1785, death=1873)) == "it 19th century", "the authors' dates, their middle"
+    assert gi.stratum(_rec(birth=1785, death=1873)) == {"lang": "it", "time_frame": "19th century"}, \
+        "the authors' dates, their middle"
     assert gi.time_frame(_rec(birth=1265, death=1321)) == "13th century"
     assert gi.time_frame(_rec()) == gi.UNPLACED, "a record that does not place its work: never guessed"
-    assert gi.stratum(_rec(lang="en", birth=1812, death=1870)) == "en 19th century"
+    assert gi.said(gi.stratum(_rec(lang="en", birth=1812, death=1870))) == "en 19th century"
     assert [gi._ordinal(n) for n in (1, 2, 3, 11, 12, 13, 21, 22)] == \
         ["1st", "2nd", "3rd", "11th", "12th", "13th", "21st", "22nd"]
 
 
-def test_counts_are_per_stratum_unsure_in_the_total_and_r_is_computed_never_stored():
-    vs = [("it 19th century", "b1", "right"), ("it 19th century", "b1", "wrong"),
-          ("it 19th century", "b2", "unsure"), ("it 19th century", "b2", "right"),
-          ("en 18th century", "b3", "right"), ("it 19th century", "b2", "bogus")]
-    c = gi.counts(vs, sample="gdata-blind-1", date="2026-12-07")
-    it = c["it 19th century"]
-    assert gi.stored(it) == {"good": 2, "wrong": 1, "unsure": 1, "units": 2, "sample": "gdata-blind-1",
-                             "date": "2026-12-07"}
+IT19 = {"lang": "it", "time_frame": "19th century"}
+EN18 = {"lang": "en", "time_frame": "18th century"}
+
+
+def _keyed():
+    return {"r1": {"run": "a", "uid": "b1", "stratum": IT19}, "r2": {"run": "a", "uid": "b1", "stratum": IT19},
+            "r3": {"run": "a", "uid": "b2", "stratum": IT19}, "r4": {"run": "a", "uid": "b2", "stratum": IT19},
+            "r5": {"run": "a", "uid": "b3", "stratum": EN18}, "r6": {"run": "b", "uid": "b1", "stratum": None}}
+
+
+VERDICTS = [{"id": "r1", "verdict": "right"}, {"id": "r2", "verdict": "wrong"}, {"id": "r3", "verdict": "unsure"},
+            {"id": "r4", "verdict": "right"}, {"id": "r5", "verdict": "right"}, {"id": "r6", "verdict": "right"},
+            {"id": "zz", "verdict": "right"}]
+
+
+def test_an_entry_is_09_s_shape_units_per_book_and_r_is_computed_never_written():
+    es = gi.entries(_keyed(), VERDICTS, "sha256:m", "a", sample={"id": "gdata-blind-1 n=100", "seed": None},
+                    rubric="Judge…", scored="2026-12-07")
+    assert [e["stratum"] for e in es] == [EN18, IT19], "sorted by the canonical stratum"
+    it = es[1]
+    assert set(it) == {"method", "stratum", "units", "sample", "rubric", "scored", "carried_from"}
+    assert it["units"] == [[1, 1, 0], [1, 0, 1]], "[good, wrong, unsure] per book, in the sample's order"
+    assert it["rubric"]["text"] == "Judge…" and len(it["rubric"]["sha256"]) == 64 and it["carried_from"] is None
     got = gi.computed(it)
     assert got["R"] == 0.5 and got["good_of_judged"] == pytest.approx(2 / 3), "correct over TOTAL, unsure in it"
-    assert got["n_books"] == 2 and got["facts"] == 4
-    assert "R" not in gi.stored(it) and gi.computed(c["en 18th century"])["ci95"] is None, "one book: no interval"
+    assert got["books"] == 2 and "R" not in it
+    assert gi.computed(es[0])["ci95"] is None, "one book: no interval"
 
 
 def test_the_interval_is_over_books_wider_than_one_over_facts_and_the_same_each_time():
     # ten books, each all right or all wrong: the facts are not independent
     books = [[10, 0, 0]] * 7 + [[0, 10, 0]] * 3
-    lo, hi = gi.bootstrap(books)
-    assert gi.bootstrap(books) == (lo, hi), "seeded: the same counts, the same interval"
+    seed = gi.interval_seed("sha256:c", "sha256:m", IT19)
+    lo, hi = gi.bootstrap(books, seed)
+    assert gi.bootstrap(books, seed) == (lo, hi), "seeded: the same counts, the same interval"
     from tools.measure import gdata_blind
     wlo, whi = gdata_blind.wilson(70, 100)
     assert lo < 0.7 < hi and (hi - lo) > 1.5 * (whi - wlo), "an interval over 100 facts would claim too much"
-    assert gi.bootstrap([[5, 0, 0]]) is None
+    assert gi.bootstrap([[5, 0, 0]], seed) is None
+    assert gi.interval_seed("sha256:c", "sha256:m", EN18) != seed
 
 
 def test_the_key_is_the_whole_method_block_and_a_run_without_one_has_no_index(tmp_path):
@@ -58,15 +76,11 @@ def test_the_key_is_the_whole_method_block_and_a_run_without_one_has_no_index(tm
     assert gi.method_digest(m) == gi.method_digest(json.loads(json.dumps(m)))
     assert gi.method_digest({**m, "max_tokens": 1}) != gi.method_digest(m), "any part of the block moves the key"
     assert pilot.method_block("another-model") != m
-    keyed = {"r1": {"run": "a", "uid": "b1", "stratum": "it 19th century"},
-             "r2": {"run": "a", "uid": "b2", "stratum": "it 19th century"},
-             "r3": {"run": "b", "uid": "b1", "stratum": None}}
-    verdicts = [{"id": "r1", "verdict": "right"}, {"id": "r2", "verdict": "wrong"}, {"id": "r3", "verdict": "right"},
-                {"id": "zz", "verdict": "right"}]
-    idx = gi.index(keyed, verdicts, {"a": m, "b": None}, sample="s", date="d")
+    idx = gi.index(_keyed(), VERDICTS, {"a": m, "b": None}, sample={"id": "s", "seed": None}, rubric="r",
+                   scored="2026-12-07")
     assert idx["a"]["method_digest"] == gi.method_digest(m)
-    assert idx["a"]["strata"]["it 19th century"]["counts"]["good"] == 1 and idx["a"]["all"]["R"] == 0.5
-    assert idx["b"]["method_digest"] is None and gi.UNPLACED in idx["b"]["strata"]
+    assert all(e["method"] == gi.method_digest(m) for e in idx["a"]["entries"])
+    assert idx["b"]["method_digest"] is None and idx["b"]["entries"][0]["stratum"]["time_frame"] == gi.UNPLACED
     gi.write(tmp_path, idx)
     assert "NO KEY" in (tmp_path / "index.md").read_text(encoding="utf-8")
     assert json.loads((tmp_path / "index.json").read_text(encoding="utf-8"))["a"]["method"] == m
