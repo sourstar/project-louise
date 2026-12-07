@@ -88,15 +88,25 @@ machine made entry has the reliability scoring resulting from our measurements."
   - Human-authored: 1.0. That is a non-fiction, non-memoir book's own text, or an entry written by hand.
   - Machine-made: its step's measured precision, correct / total on a blind sample (§2), with unsure rows in the
     total. The 95 % Wilson interval and n are shown beside it.
-- **Key of a measurement.** It is (task, pipeline version, language, the language's time frame). The time frame
-  comes from the collection's own corpus.
-- **A chain.** It is the product of its steps (OCR then extraction: R_ocr × R_extract), until a joint
-  measurement replaces it.
+- **Key of a measurement.** It is (method, stratum).
+  - The method is 09 §9.5's `method`: the model, prompt and correction version. A new method never inherits an
+    old score.
+  - The stratum is the collection's own: language and the language's time frame here, the Met's department for
+    images. It is read from the collection's own corpus.
+- **A chain.** It is measured END TO END: the final output's claims scored against the source. A product of steps
+  assumes independent errors, which one misread carried from OCR into an extraction breaks. A chain with no
+  campaign of its own is "not measured", never a borrowed R.
 - **A person's check.** A confirmed entry counts as hand-made (1.0). A wrong one is disputed, never deleted. This
   would replace §3's levels with a number.
+- **In ranking (the operator, through the image session).** A 100 % source hides a less reliable claim that
+  disagrees with it. 100 % sources that disagree are shown together, the disagreement highlighted.
+- **Aligned with the image session (2026-12-07).**
+  - It measures 88 objects and 1,735 claims of its describer: good / (good + wrong + unverifiable), per
+    department.
+  - It also reports good / (good + wrong).
+  - Its noise is about ±1.8 points over 10 objects (bootstrap); there is no formal interval.
 - **Open questions.**
   - The R of fiction and memoir.
-  - Whether R is stored per key in the Codex or per claim.
-  - Whether R orders results (invariant 4's five conditions); until then it is shown, never ranked.
+  - Where R lives: per method in the Codex or method block (the image session's view), or per claim.
+  - Hiding a disagreeing claim is a filter, not a reorder (invariant 4 (4)), so it needs its own wording there.
   - The 09 §9.5 field.
-  - Alignment with the image collection's definition, which is being asked.
