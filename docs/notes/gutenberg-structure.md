@@ -49,6 +49,42 @@ deterministic rules over the text alone:
 
 Recommendation: (a) until the census shows the rules hold. Then (b), with the title page and collection steps.
 
+## Footnotes (proposal, 2026-12-07)
+
+*The operator, relayed by München: "use the footnotes to add information to the text (inline insert maybe?)".*
+
+**What they are today.** The parser has no footnote handling (pg_epub.py, pg_text.py; parser 12):
+- **EPUB:** the marker is an anchor, `<a class="fnanchor" href="#Footnote_1_1">[1]</a>`, which stays in the text as
+  `[1]` (or `^{1}` when inside `<sup>`). The note is a `<div class="footnote">` opening with its own label `[1]`,
+  kept as a paragraph where the book put it: after the paragraph, at the chapter's end, or in a `FOOTNOTES`
+  section of its own.
+- **Plain text:** `[1]` in the line, the note as `[Footnote 1: …]` or `[1] …` after the paragraph or at the
+  chapter's end.
+- So nothing is lost (invariant 11), but the note is detached from its marker. A chunk may hold markers whose
+  notes are in another chunk, and a chunk of notes reads as prose with no context.
+
+**Where a note goes.** After the SENTENCE holding its marker, as `[note 1: …]`, never inside the sentence (it
+would split it for the model and the chunker). A note called twice is inserted at its first call. A marker with
+no note, or a note with no marker, is left where it is.
+
+**The precedent goes the other way.** EUR-Lex and Normattiva take footnotes OUT of the embedded text into
+`extra.notes` (app/plugins/eurlex/formex.py): a legal note is apparatus (an OJ citation). A book's note is often
+content: a date, who a name is, a translation. Many are the editor's, not the author's.
+
+| option | what | pros | cons |
+|---|---|---|---|
+| status quo | markers and notes stay where they are | nothing to build | the note's facts are read without what they are about, or missed; a notes chunk is read as prose |
+| **(a) read time** | `structure.py` v2: role `note` (TEI `<note place="foot">`), a marker → note map. The pilot gives each passage its notes inlined after their sentence, and does not read a notes paragraph on its own. A fact whose evidence is a note says so (`from: note`) | no parser change, no records rebuild, no re-embed; in the pilot today; the extractor can tell the author's words from the editor's | search and display do not see the notes in place; every stage that wants them calls the detector |
+| (b) parser 13, inline in the record | the note moved after its sentence in `sections` | one text for search, chunks and display; embeddings carry the note's context | records rebuilt; every book with notes re-chunked and re-embedded (unchanged chunks carried, RULE 1); the record no longer follows the origin's order (reproducible by parser 13, so invariant 11 holds); a long scholarly apparatus can swamp the chunk; the opposite of EUR-Lex's rule |
+| (c) parser 13, `extra.notes` | notes out of the text, keyed by marker, as EUR-Lex | one rule across collections; the body chunk is the author's words only | a records rebuild and re-embed as (b); the notes are not embedded at all unless a layer is added; `extra`'s keys are fixed for a collection's life, so it must be decided once |
+
+**Invariant 3.** (a) changes no chunking or cleaning: no version bump, the space unchanged. (b) and (c) change the
+record's text: PARSER_VERSION 13, the records rebuilt, the chunks of books with notes changed and re-embedded.
+
+**Recommendation: (a) now**, with the census counting the notes (books with notes, markers resolved, notes per
+book). Then (b) or (c) for Architecture with those numbers: (b) if most notes are content, (c) if most are
+apparatus. Said nothing: (a) is built and measured, nothing else moves.
+
 Rules known to be weak, to be watched in the census:
 - a play's scenes opening on two speaker names could read as bylines;
 - a contents with no page numbers, leaders or matching headings is not seen;
