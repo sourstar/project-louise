@@ -23,6 +23,7 @@ the worker does the rest at its next beat.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import threading
 import time
@@ -628,14 +629,24 @@ def with_annotations(collections, cons: dict) -> tuple[list, dict]:
         pass
     tid = threading.get_ident()
     live, merged = set(), dict(cons)
+    from app import shelf_mover
     for a in extra:
         k = (tid, str(a.manifest_path))
-        live.add(k)
-        if k not in _annotation_cons:
-            try:
-                _annotation_cons[k] = db.connect(a)
-            except Exception:   # noqa: BLE001 — one manifest, not the beat
+        # ITS FOLDER MOVES (app/shelf_mover.py, operator 2026-12-07 "C"):
+        # listed — its torrents go on, reading — but WITHOUT a manifest
+        # connection, the one this thread held closed below, so nothing holds
+        # the manifest while it is copied and switched. The look and the
+        # connect are one step against the mover's mark (`still`): a mark
+        # after the look finds the connection, and waits for it to close
+        with shelf_mover.still(a.name) as still:
+            if not still:
                 continue
+            live.add(k)
+            if k not in _annotation_cons:
+                try:
+                    _annotation_cons[k] = db.connect(a)
+                except Exception:   # noqa: BLE001 — one manifest, not the beat
+                    continue
         merged[a.name] = _annotation_cons[k]
     for k in [k for k in _annotation_cons if k[0] == tid and k not in live]:
         try:
@@ -643,6 +654,14 @@ def with_annotations(collections, cons: dict) -> tuple[list, dict]:
         except Exception:   # noqa: BLE001
             _annotation_cons.pop(k, None)
     return list(collections) + extra, merged
+
+
+def holds(manifest_path) -> bool:
+    """Does a seeder's thread hold a connection on `manifest_path` now
+    (`with_annotations`)? What the shelf mover waits on before a byte of
+    an offline collection's folder moves (app/shelf_mover.py)."""
+    want = os.path.normpath(str(manifest_path))
+    return any(os.path.normpath(k[1]) == want for k in list(_annotation_cons))
 
 
 def sync(collections, cons: dict, control_con, worker_state: str, *,

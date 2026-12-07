@@ -685,31 +685,42 @@ def _write_journal(path: Path, entries: dict[str, tuple[int, int, str]]) -> None
     os.replace(tmp, path)
 
 
-def _copy_one(src: Path, dst: Path) -> tuple[int, int, str]:
+def _copy_one(src: Path, dst: Path, stop: threading.Event | None = None) -> tuple[int, int, str] | None:
     """`src` copied to `dst` through `<dst>.vmove-part`, hashed as it is read,
     its times and mode kept (`shutil.copystat`); `(size, mtime_ns, sha256)`
-    of what was read."""
+    of what was read. None when `stop` is set before its last block: the part
+    removed, nothing journalled — A STOP WITHIN A FILE, so a worker's SIGTERM
+    ends a copy in one block, not one file (app/shelf_mover.py: a folder on
+    the archive root holds files of tens of GB, the worker 120 s to exit)."""
     st = os.stat(src)
     tmp = dst.with_name(dst.name + PART)
     h = hashlib.sha256()
     n = 0
     with open(src, "rb") as fi, open(tmp, "wb") as fo:
         while True:
+            if stop is not None and stop.is_set():
+                break
             block = fi.read(BLOCK)
             if not block:
                 break
             h.update(block)
             fo.write(block)
             n += len(block)
+    if stop is not None and stop.is_set():
+        tmp.unlink(missing_ok=True)
+        return None
     shutil.copystat(src, tmp)
     os.replace(tmp, dst)
     return n, st.st_mtime_ns, h.hexdigest()
 
 
-def _sha(path: Path) -> str:
+def _sha(path: Path, stop: threading.Event | None = None) -> str | None:
+    """The file's sha256, or None when `stop` is set before its last block."""
     h = hashlib.sha256()
     with open(path, "rb") as f:
         for block in iter(lambda: f.read(BLOCK), b""):
+            if stop is not None and stop.is_set():
+                return None
             h.update(block)
     return h.hexdigest()
 
@@ -1017,7 +1028,10 @@ def _copy(src: Path, stage: Path, jpath: Path, *, name: str, stop, say, threads)
             _at("copying")
             dst = stage / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
-            size, mtime, sha = _copy_one(src / rel, dst)
+            got = _copy_one(src / rel, dst, stop)
+            if got is None:
+                return
+            size, mtime, sha = got
             with lock:
                 jf.write(json.dumps({"rel": rel, "size": size, "mtime_ns": mtime, "sha256": sha},
                                     sort_keys=True) + "\n")
@@ -1066,7 +1080,10 @@ def _verify(src: Path, stage: Path, jpath: Path, *, stop, threads, table: str | 
         if stop is not None and stop.is_set():
             cancelled.set()
             return None
-        return _sha(stage / rel)
+        got = _sha(stage / rel, stop)
+        if got is None:
+            cancelled.set()
+        return got
     with ThreadPoolExecutor(max_workers=_threads(threads)) as ex:
         sums = dict(zip(names, ex.map(one, names)))
     if cancelled.is_set():

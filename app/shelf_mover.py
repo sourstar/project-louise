@@ -1,0 +1,442 @@
+"""app/shelf_mover.py — THE SHELF MOVER: the running worker moves an offline
+collection's folder (operator, 2026-12-07, "C", the row chosen: "The running
+worker moves an offline collection's folder in the background", "One click,
+nothing stops"; docs/notes/collection-states.md §5 step 5).
+
+Each beat (BEAT_S) it brings every collection's BYTES where the state its
+file says puts them (07 §7.8 `state`; invariant 10: the file is desired
+state, the worker converges), one collection at a time, by app/shelf.py's own
+move — copy, verify, one atomic exchange, the source removed, resumable from
+its journal:
+- SHELVED: its folder to the archive root (`LOUISE_ARCHIVE_ROOT`) where one
+  is named; where none is, it stays where it is.
+- BOXED: its derived indexes pruned where the folder is (`shelf.prune`), then
+  the folder to the archive root as shelved — what is pruned is never copied.
+- ONLINE AGAIN with its folder on the archive root, or a move of it begun:
+  the folder back to the data pool, then its vector table where `ready` puts
+  it (the Lance root, `vector_place.move` HOT). KEPT until both are done
+  (`coming_back`, a cause of `collections.kept`): nobody searches it and the
+  worker runs nothing for it, so nothing opens its manifest while it moves,
+  and its first load after is from its place — invariant 1's space check
+  then, as at a boot.
+
+PROOF THAT NOTHING HAS IT OPEN, before a byte moves:
+- the worker runs nothing for an offline or coming-back collection (kept:
+  out of `load_all`, its threads retired and its lock released by the
+  worker's `_hold_locks`); the mover takes the collection's OWN lock
+  (app/hold/lock.py `take`), so no `hold` command (rename, forget, export)
+  runs on it meanwhile — and the command line's own `--apply` takes the
+  node-wide worker lock, so it never runs beside a running worker;
+- the one reader of an offline collection is the SEEDER (07 §7.8: an offline
+  collection still seeds): while its folder moves it is listed WITHOUT a
+  manifest connection (`share.seeder.with_annotations`) — its torrents go on,
+  reading, never writing — and the mover waits, bounded, for the seeder's
+  thread to close the one it held (`share.seeder.holds`);
+- then this process's own file table (`/proc/self/fd`, `open_here`): no
+  SQLite file of the folder open in the worker — a cached handle the rules
+  above missed defers the move and is named;
+- the web reads no offline or coming-back collection's files: search, the
+  Library and the model keeper read `load_all` (docs/notes/collection-lock.md
+  §1); the Archive tab stats the folder and reads the mover's record.
+
+A STOP — SIGTERM, or the collection's file turned the other way (a shelf
+undone while it moves, `_Until`) — ends the copy within one block
+(`vector_place._copy_one`); the next beat resumes it from its journal, or
+gives up a begun move not yet switched (`shelf.abort`) when the file now
+wants the folder where it was.
+
+A DEFERRAL IS NOT A FAILURE (CLAUDE.md): the lock held by a command, the
+seeder's handle, no room on the archive root — said once on the log and in
+the mover's word beside its record (`said`), which the Archive tab shows, and
+asked again at the next beat. An error (a copy that still differs after its
+rounds) is said the same way and asked again after ERROR_RETRY_S, never in a
+loop.
+
+THE STANDARD ALTERNATIVE (CLAUDE.md, do not reinvent the wheel): ZFS's own
+`zfs send | zfs receive` of a dataset per collection would move it with its
+snapshots and checksums, but needs a dataset per collection and the host's
+zfs tools inside the container; `rsync` verifies less than the journal's
+hashes. The copy here is app/vector_place.py's, already used for every table
+move.
+"""
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import threading
+import time
+import tomllib
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+from . import shelf
+from . import vector_place as vp
+
+#: how often the mover looks (seconds): a click is acted on within a beat
+BEAT_S = 60.0
+#: the bounded wait for the seeder's thread to close the manifest it holds
+LET_GO_S = 120.0
+#: how long an error waits before the collection is tried again
+ERROR_RETRY_S = 3600.0
+#: how often a move reads its collection's file for a turn the other way
+TURN_CHECK_S = 5.0
+#: written into the collection's lock while the mover holds it
+MOVER = "the node (shelf mover)"
+#: SQLite's files, by suffix: what a handle left open could write
+SQLITE = (".sqlite", ".sqlite-wal", ".sqlite-shm", ".sqlite-journal", ".db", ".db-wal", ".db-shm")
+
+_guard = threading.Lock()
+#: names whose folder the mover is moving now (`moving`)
+_moving: set[str] = set()
+#: boxed folders pruned in this process's life, by physical path: pruned once
+_pruned: set[str] = set()
+#: name -> when an error last ended its move (monotonic)
+_errors: dict[str, float] = {}
+#: name -> the last word said, so a deferral is logged once
+_last: dict[str, str] = {}
+
+
+def moving(name: str) -> bool:
+    """Is the mover moving `name`'s folder now? (The seeder lists it without
+    a manifest connection meanwhile.)"""
+    with _guard:
+        return name in _moving
+
+
+@contextlib.contextmanager
+def still(name: str) -> Iterator[bool]:
+    """True while `name` is not moving, the mover kept from marking it
+    until the block ends: the seeder's look and connect as one step."""
+    with _guard:
+        yield name not in _moving
+
+
+def _back(root, name: str) -> Path:
+    """The mover's record of a collection coming back online: written before
+    its folder's move back, removed once its vector table is in place."""
+    return shelf._state_dir(root) / f"{name}.back"
+
+
+def _said_path(root, name: str) -> Path:
+    return shelf._state_dir(root) / f"{name}.said"
+
+
+def said(root, name: str) -> dict[str, Any] | None:
+    """The mover's last word on `name` — a deferral or an error — while it
+    stands: `{"at", "says"}`, or None."""
+    try:
+        got = json.loads(_said_path(root, name).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return got if isinstance(got, dict) else None
+
+
+def _say(root, name: str, words: str, log: Callable[[str], None]) -> None:
+    if _last.get(name) != words:
+        _last[name] = words
+        log(f"[shelf] {name}: {words}")
+    p = _said_path(root, name)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "says": words},
+                              sort_keys=True), encoding="utf-8")
+    os.replace(tmp, p)
+
+
+def _unsay(root, name: str) -> None:
+    _last.pop(name, None)
+    _said_path(root, name).unlink(missing_ok=True)
+
+
+def coming_back(root, name: str) -> bool:
+    """Is `name`, its file saying an online state, still on its way back —
+    its folder on the archive root, a move of it begun, or its vector table
+    owed its place (`_back`)? Three stats; the caller reads the state."""
+    return (_back(root, name).exists() or shelf.begun(root, name) is not None
+            or shelf.where(root, name) == shelf.ARCHIVE)
+
+
+def _prune_owed(root, name: str) -> bool:
+    from . import archive
+    if str(vp.physical(Path(root) / name)) in _pruned:
+        return False
+    return any(archive.indexes(root, name).values())
+
+
+def needs(root, name: str, state: str | None) -> bool:
+    """Does `name` at `state` owe the mover anything? Stats only: what every
+    beat pays per collection file when nothing is to move."""
+    from . import collections as collections_mod
+    base = Path(root) / name
+    if not (base.exists() or base.is_symlink()):
+        return False
+    if state not in collections_mod.OFFLINE_STATES:
+        return coming_back(root, name)
+    if shelf.begun(root, name) is not None or _back(root, name).exists():
+        return True
+    if state == "boxed" and _prune_owed(root, name):
+        return True
+    return shelf.archive_root() is not None and shelf.where(root, name) != shelf.ARCHIVE
+
+
+def open_here(folder: Path) -> list[str]:
+    """The SQLite files under `folder` this process holds open, by path
+    (`/proc/self/fd`; nothing where there is none)."""
+    top = os.path.realpath(folder)
+    out: set[str] = set()
+    try:
+        fds = os.listdir("/proc/self/fd")
+    except OSError:
+        return []
+    for fd in fds:
+        try:
+            t = os.readlink(f"/proc/self/fd/{fd}")
+        except OSError:
+            continue
+        t = t.removesuffix(" (deleted)")
+        if t.startswith(top + os.sep) and t.endswith(SQLITE):
+            out.add(t)
+    return sorted(out)
+
+
+def _cannot_go(root, name: str) -> str | None:
+    """Why the folder cannot go to the archive root now — not mounted, not
+    room enough — or None. Reads only."""
+    try:
+        shelf.archive_mounted()
+        plan = shelf.plan(root, name, shelf.ARCHIVE)
+    except vp.PlaceError as e:
+        return str(e)
+    return plan.get("refusal")
+
+
+def _let_go(manifest: Path, stop: threading.Event) -> bool:
+    """The seeder's thread closed the connection it held on `manifest`,
+    within LET_GO_S (it does at its next beat once `moving`)."""
+    from .share import seeder
+    deadline = time.monotonic() + LET_GO_S
+    while seeder.holds(manifest):
+        if stop.is_set() or time.monotonic() >= deadline:
+            return False
+        stop.wait(1.0)
+    return True
+
+
+class _Until:
+    """The stop of one move: the worker's SIGTERM, or the collection's file
+    turned the other way (offline to online or back) — read at most every
+    TURN_CHECK_S, from the threads of the copy."""
+
+    def __init__(self, stop: threading.Event, name: str, offline: bool) -> None:
+        self._stop, self._name, self._offline = stop, name, offline
+        self._t = time.monotonic()
+        self.turned = False
+
+    def is_set(self) -> bool:
+        if self._stop.is_set():
+            return True
+        now = time.monotonic()
+        if not self.turned and now - self._t >= TURN_CHECK_S:
+            self._t = now
+            from . import collections as collections_mod
+            self.turned = (collections_mod.state_in_file(self._name)
+                           in collections_mod.OFFLINE_STATES) != self._offline
+        return self.turned
+
+    def wait(self, timeout: float) -> bool:
+        return self._stop.wait(timeout) or self.is_set()
+
+
+def states() -> list[tuple[str, str | None]]:
+    """Every collection file's `(name, state)`, its state None where it
+    names none: one read of each file."""
+    from . import collections as collections_mod
+    d = collections_mod.collections_dir()
+    out: list[tuple[str, str | None]] = []
+    if not d.is_dir():
+        return out
+    for p in sorted(d.glob("*.toml")):
+        try:
+            with open(p, "rb") as f:
+                raw = tomllib.load(f)
+        except (OSError, ValueError):
+            continue
+        st = raw.get("state")
+        out.append((p.stem, st if st in collections_mod.STATES else None))
+    return out
+
+
+def beat(root, *, stop: threading.Event, log: Callable[[str], None],
+         threads: int | None = None) -> list[dict[str, Any]]:
+    """One look: every collection that owes the mover a move, moved, one at a
+    time; the first SIGTERM ends it. Never raises."""
+    root = Path(root)
+    out: list[dict[str, Any]] = []
+    for name, state in states():
+        if stop.is_set():
+            break
+        t = _errors.get(name)
+        if t is not None and time.monotonic() - t < ERROR_RETRY_S:
+            continue
+        try:
+            if not needs(root, name, state):
+                if said(root, name) is not None:
+                    _unsay(root, name)
+                continue
+            got = converge(root, name, state, stop=stop, log=log, threads=threads)
+            if got.get("turned") and not stop.is_set():
+                from . import collections as collections_mod
+                got = converge(root, name, collections_mod.state_in_file(name), stop=stop, log=log,
+                               threads=threads)
+        except Exception as e:   # noqa: BLE001 — one collection, never the beat
+            _errors[name] = time.monotonic()
+            _say(root, name, f"its folder's move failed: {type(e).__name__}: {e} — asked again in "
+                             f"{ERROR_RETRY_S / 60:.0f} min", log)
+            got = {"collection": name, "error": f"{type(e).__name__}: {e}"}
+        out.append(got)
+    return out
+
+
+def converge(root, name: str, state: str | None, *, stop: threading.Event, log: Callable[[str], None],
+             threads: int | None = None) -> dict[str, Any]:
+    """`name`'s folder (and, coming back, its vector table) moved where
+    `state` puts it, under its own lock, nothing holding it open (module
+    docstring). `{"deferred": why}` when it cannot be now."""
+    from . import collections as collections_mod
+    from .hold import lock as lock_mod
+    root = Path(root)
+    base = root / name
+    if not (base.exists() or base.is_symlink()):
+        return {"collection": name, "nothing": "no folder"}
+    offline = state in collections_mod.OFFLINE_STATES
+    if offline and not (shelf.begun(root, name) or _back(root, name).exists()
+                        or (state == "boxed" and _prune_owed(root, name))):
+        # only the move out is owed: asked first with nothing taken, so a
+        # missing mount or a full archive root costs a listing a beat, never
+        # the seeder its connection
+        why = _cannot_go(root, name)
+        if why:
+            _say(root, name, f"its folder's move to the archive root waits: {why}", log)
+            return {"collection": name, "deferred": why}
+    try:
+        lk = lock_mod.take(lock_mod.state_dir(root, name), name, MOVER)
+    except lock_mod.Held as e:
+        _say(root, name, f"its folder's move waits: {e}", log)
+        return {"collection": name, "deferred": str(e)}
+    with _guard:
+        _moving.add(name)
+    try:
+        if not collections_mod.config_toml_path(name).is_file():
+            return {"collection": name, "nothing": "forgotten meanwhile"}
+        manifest = base / "state" / "manifest.sqlite"
+        if not _let_go(manifest, stop):
+            if stop.is_set():
+                return {"collection": name, "interrupted": True}
+            _say(root, name, f"its folder's move waits: the seeder still holds its manifest after "
+                             f"{LET_GO_S:.0f} s", log)
+            return {"collection": name, "deferred": "the seeder holds its manifest"}
+        held = open_here(base)
+        if held:
+            from . import text_index
+            text_index.invalidate()
+            held = open_here(base)
+        if held:
+            _say(root, name, f"its folder's move waits: this process holds {len(held)} of its SQLite "
+                             f"file(s) open ({', '.join(held[:3])})", log)
+            return {"collection": name, "deferred": "open here", "open": held}
+        until = _Until(stop, name, offline)
+        say = (lambda m: log(m))
+        got = (_out if offline else _in)(root, name, state, until, say, threads)
+        if got.get("interrupted") and until.turned:
+            got["turned"] = True
+        if not got.get("deferred"):
+            _unsay(root, name)
+        _errors.pop(name, None)
+        return got
+    finally:
+        with _guard:
+            _moving.discard(name)
+        lk.release()
+
+
+def _out(root: Path, name: str, state: str, until: _Until, say, threads) -> dict[str, Any]:
+    """Offline: a begun move back given up or finished, a box's prune, the
+    folder to the archive root."""
+    out: dict[str, Any] = {"collection": name, "state": state}
+    b = shelf.begun(root, name)
+    if b and b.get("to") == shelf.DATA:
+        if shelf.switched(root, name):
+            got = shelf.move(root, name, shelf.DATA, stop=until, log=say, threads=threads)
+            if got.get("interrupted"):
+                return {**out, "interrupted": True, "stage": "back, finishing"}
+        else:
+            out["aborted"] = shelf.abort(root, name, log=say)
+    _back(root, name).unlink(missing_ok=True)
+    if state == "boxed" and _prune_owed(root, name):
+        out["pruned"] = shelf.prune(root, name, log=say)
+        _pruned.add(str(vp.physical(root / name)))
+    if shelf.archive_root() is None:
+        return out
+    b = shelf.begun(root, name)
+    if shelf.where(root, name) == shelf.ARCHIVE and not b:
+        return out
+    if not b:
+        why = _cannot_go(root, name)
+        if why:
+            _say(root, name, f"its folder's move to the archive root waits: {why}", say)
+            return {**out, "deferred": why}
+    got = shelf.move(root, name, shelf.ARCHIVE, stop=until, log=say, threads=threads)
+    out["folder"] = got
+    if got.get("interrupted"):
+        out["interrupted"] = True
+    return out
+
+
+def _in(root: Path, name: str, state: str | None, until: _Until, say, threads) -> dict[str, Any]:
+    """Online again: a begun shelving given up or finished, the folder back
+    to the data pool, the vector table where `ready` puts it, then served."""
+    out: dict[str, Any] = {"collection": name, "state": state}
+    bp = _back(root, name)
+    if not bp.exists():
+        bp.parent.mkdir(parents=True, exist_ok=True)
+        bp.write_text(json.dumps({"state": state, "began": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())},
+                                 sort_keys=True), encoding="utf-8")
+    b = shelf.begun(root, name)
+    if b and b.get("to") == shelf.ARCHIVE:
+        if shelf.switched(root, name):
+            got = shelf.move(root, name, shelf.ARCHIVE, stop=until, log=say, threads=threads)
+            if got.get("interrupted"):
+                return {**out, "interrupted": True, "stage": "out, finishing"}
+        else:
+            out["aborted"] = shelf.abort(root, name, log=say)
+    if shelf.where(root, name) == shelf.ARCHIVE or shelf.begun(root, name):
+        got = shelf.move(root, name, shelf.DATA, stop=until, log=say, threads=threads)
+        out["folder"] = got
+        if got.get("interrupted"):
+            return {**out, "interrupted": True}
+    link = vp.table_dir(root, name)
+    now = vp.tier(link) if (link.exists() or link.is_symlink()) else None
+    if state == "ready" and now == vp.LAZY and vp.hot_applies(root):
+        from .hold import collection as col, records as rec
+        _, codex = col.resolve(root, name)
+        got = vp.move(root, name, vp.HOT, stop=until, collection=rec._local_collection(root, name, codex),
+                      log=say)
+        out["table"] = got
+        if got.get("interrupted"):
+            return {**out, "interrupted": True}
+    bp.unlink(missing_ok=True)
+    say(f"[shelf] {name}: back online ({state or 'ready'}), served from the worker's next round")
+    return out
+
+
+def loop(stop: threading.Event, log: Callable[[str], None], root=None) -> None:
+    """The worker's thread: a beat every BEAT_S until SIGTERM."""
+    from . import collections as collections_mod
+    while not stop.wait(BEAT_S):
+        try:
+            beat(root if root is not None else collections_mod.louise_root() / "collections",
+                 stop=stop, log=log)
+        except Exception:   # noqa: BLE001 — never the thread
+            pass

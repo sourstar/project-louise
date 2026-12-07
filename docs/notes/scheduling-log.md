@@ -3780,3 +3780,36 @@ group) with met-described's read as its producer (`app/hold/read_stage.py`):
 - the share of figures refused or empty;
 - the gate's time.
 
+## 2026-12-07 — the shelf mover: an offline collection's folder moved by the running worker
+
+**BEFORE.** A collection's state changed by its file (the Archive tab's buttons, `hold collection state`) and
+nothing moved: the folder went to the archive root, and came back, only at `hold collection state … --apply`,
+an offline pass under the node-wide worker lock — the node stopped for each click.
+
+**THE SCENARIO.** The operator shelves, boxes, unshelves or unboxes a collection from the Archive tab while the
+node runs its others (operator, 2026-12-07, "C": "One click, nothing stops").
+
+**THE CHANGE.** A worker thread, `shelf_mover.loop` (app/shelf_mover.py), a beat a minute:
+- each collection file read once; a collection that owes nothing costs about three stats (its folder, its
+  move record, its `.back`; a boxed one also walks its emptied `index/` and each table's `_indices`);
+- one owed collection at a time: the missing mount and the room asked BEFORE anything is taken; then its own
+  lock, its mark (the seeder lists it without a manifest connection, its torrents go on), the seeder's handle
+  waited for (`LET_GO_S` = 120 s, then deferred), no SQLite file of the folder open in the process
+  (`/proc/self/fd`), and the move: `shelf.move`, the same copy, verify, exchange and journal as `--apply`;
+- a SIGTERM or the file turned stops the copy within a block (`vector_place._copy_one`, `_sha`); a move not
+  yet switched is given up (`shelf.abort`);
+- a deferral is said once (log, the Archive card) and asked again the next beat; an error, after an hour.
+
+**WHAT IT COSTS.**
+- Idle: one TOML parse and about three stats per collection file per minute — no manifest opened, no lock.
+- A move: the copy is `vector_place`'s, ~11 GiB/min inside ssd3 (storage-tiering.md §5, 2026-10-31), bounded
+  by ssd3's 158 MiB/s sustained writes when it lands there and by tank1's sequential read (460–473 MiB/s)
+  on the way back; one collection's folder at a time, the beat held for its length.
+- While it moves: that collection is not served (offline or coming back) and seeds without its manifest
+  connection; nothing else waits on it.
+
+**AFTER.** Owed after the deploy, on the first shelf of a real collection:
+- the copy's MiB/s from the journal's bytes and its times, against the figures above;
+- the let-go's seconds (the seeder's handle closed);
+- any deferral line and its cause;
+- the worker's RSS during the copy (no growth expected: the copy streams blocks).
