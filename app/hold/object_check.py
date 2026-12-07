@@ -1,5 +1,5 @@
 """THE OBJECT AND MATERIAL CHECK of a describer's reading (operator,
-2026-12-07, "A": "Yes, go with A"; app/hold/attribution.py, check version 2).
+2026-12-07, "A": "Yes, go with A"; app/hold/attribution.py, check version 3).
 
 The campaign of 2026-12-07 scored 88 descriptions of the Met claim by claim:
 28 of the 173 wrong claims said what the record's own object name or medium
@@ -19,8 +19,14 @@ same sample the rules were written from: campaign 2 measures them fresh).
   member with a medium that names only the class. A colour ("silver-toned")
   is not a material; a part named by its material ("a glass panel") is not
   the work and is not checked, nor is a flat work's medium ("oil on canvas",
-  a print, a photograph), whose materials are depicted. Textiles are not
-  checked: a medium names the threads and not the ground they are on.
+  a print, a photograph), whose materials are depicted. Textiles are
+  checked only where the medium names fibres alone ("Silk", "Camelid hair"):
+  a medium naming threads on a ground ("metal wrapped thread; brocaded")
+  does not name the ground. A medium that leaves its materials open
+  ("various materials", "mixed media") contradicts nothing. A material said
+  of a part ("possibly ivory or bone pads") is not the work's.
+- TECHNIQUE (version 3): a print's technique ("likely an etching") disagrees
+  when the record's medium names another ("Wood engraving", "Mezzotint").
 - OBJECT: what the description says the work IS ("this is a", "the image
   shows", "appears to be", "possibly from a") disagrees when it names a kind
   of object none of the record's names (its object name, title,
@@ -58,17 +64,23 @@ def _m(cls: str, *ws: str) -> None:
 
 _m("stone", "marble", "granite", "limestone", "sandstone", "basalt", "alabaster", "diorite",
    "quartzite", "schist", "steatite", "soapstone", "jade", "jadeite", "nephrite", "porphyry", "slate",
-   "phyllite", "argillite", "malachite", "stone")
+   "phyllite", "argillite", "malachite", "lapis lazuli", "obsidian", "flint", "chert", "stone")
 _m("ceramic", "ceramic", "porcelain", "terracotta", "terra-cotta", "earthenware", "stoneware",
-   "faience", "clay")
+   "faience", "clay", "pottery", "brick")
+_m("earth", "mud", "unfired clay")
+_m("plaster", "plaster", "stucco")
+_m("paper", "papyrus", "parchment", "vellum")
+_m("fibre", "silk", "cotton", "linen", "wool", "camelid hair", "hair", "plant fibers", "plant fibres",
+   "plant fiber", "plant fibre", "raffia", "hemp", "jute")
 _m("metal", "metal", "bronze", "brass", "copper", "iron", "steel", "silver", "gold", "pewter", "tin",
    "lead")
 _m("gilt", "gilt", "gilded", "gilding")
 _m("wood", "wood", "wooden", "oak", "walnut", "pine", "poplar", "limewood", "boxwood", "ebony",
-   "mahogany", "cedar", "cherry", "maple", "birch", "rosewood", "ash", "beech", "teak")
+   "mahogany", "cedar", "cherry", "maple", "birch", "rosewood", "ash", "beech", "teak", "spruce", "fir",
+   "cypress", "pearwood", "fruitwood", "lacewood", "willow", "bamboo")
 _m("glass", "glass", "crystal")
 _m("ivory", "ivory", "bone")
-_m("shell", "mother-of-pearl", "nacre")
+_m("shell", "shell", "mother-of-pearl", "nacre", "abalone")
 GENERIC: set[str] = {"stone", "ceramic", "metal", "wood", "wooden", "glass", "clay"}
 #: what a medium word also covers
 COVERS: dict[str, set[str]] = {"copper alloy": {"bronze", "brass", "copper"}, "steel": {"iron"}, "iron": {"steel"},
@@ -79,14 +91,21 @@ COVERS: dict[str, set[str]] = {"copper alloy": {"bronze", "brass", "copper"}, "s
           "phyllite": {"schist", "slate"}, "lattimo": {"glass"},
           "bronze": {"brass", "copper"}, "brass": {"bronze", "copper"}, "copper": {"bronze", "brass"},
           "bone china": {"porcelain"}, "steatite": {"soapstone"}, "soapstone": {"steatite"},
-          "terracotta": {"clay", "earthenware", "terra-cotta"}, "terra-cotta": {"terracotta", "clay"}}
+          "terracotta": {"clay", "earthenware", "terra-cotta"}, "terra-cotta": {"terracotta", "clay"},
+          "abalone": {"mother-of-pearl", "nacre", "shell"}, "mother-of-pearl": {"nacre", "shell", "abalone"},
+          "lead": {"pewter"}, "pewter": {"lead", "tin"}, "pottery": {"clay", "ceramic", "earthenware"},
+          "camelid": {"hair", "wool"}}
+#: a medium that leaves its materials open names none to contradict
+_OPEN = re.compile(r"\b(?:various|mixed|other|assorted)\s+(?:materials?|media)\b|\bmixed[- ]media\b|\betc\b", re.I)
+#: a medium naming threads on a ground, whose ground it does not name
+_THREADS = re.compile(r"thread|brocad|embroider|appliqu|woven with|lam[eé]\b", re.I)
 _MATW = "|".join(sorted(map(re.escape, MAT), key=len, reverse=True))
 _IDENT_NOUNS = r"(?:objects?|pieces?|items?|artifacts?|artefacts?|vessels?|sculptures?|statues?|figurines?)"
 #: the cues that say what the work is made of (Architecture's B1, 2026-12-07:
 #: each verb takes its whitespace before the material)
 _CUES_MADE = (r"(?:made (?:of|from|in)|carved (?:from|in|out of|of)|cast in|crafted (?:from|of|in)|"
               r"fashioned (?:from|of)|sculpted (?:from|in)|constructed (?:of|from)|formed (?:of|from))\s+"
-              r"|(?:appears?|seems?) to be (?:made (?:of|from) |of )?"
+              r"|(?:appears?|seems?|may|might|could) (?:to )?be (?:made (?:of|from) |of )?"
               r"|(?:is|are) (?:likely|probably|possibly) (?:made (?:of|from) )?"
               r"|(?:likely|probably|possibly) ")
 #: gilding is checked only as what the work is said to be made of ("gilt
@@ -95,10 +114,14 @@ _CUES_MADE = (r"(?:made (?:of|from|in)|carved (?:from|in|out of|of)|cast in|craf
 _GILT = r"(?:(gilt|gilded)\s+)?"
 _SAID = re.compile(
     rf"\b(?:{_CUES_MADE})"
-    rf"(?:(?:a|an|the)\s+)?{_GILT}(?:(?!or\b)[\w-]+ )?({_MATW})\b"
+    rf"(?:(?:a|an|the)\s+)?(?:(?:[\w-]+\s+)?(?:fragment|piece|block|slab|chunk|sherd|shard)s? of\s+)?"
+    rf"{_GILT}(?:(?!or\b)[\w-]+ )?({_MATW})\b"
     rf"(?![-](?:colou?red|toned?|like|hued|plated))(?=\s*(?:[,.;:)\u2014]|or\b|and\b|with\b|$)|\s+{_IDENT_NOUNS}\b)"
     rf"|\b{_GILT}({_MATW})\s+{_IDENT_NOUNS}\b",
     re.I)
+#: after the said material and its alternatives, a noun that is not the work
+#: makes the material a part's ("ivory or bone pads", version 3)
+_PART_AFTER = re.compile(r"^\s+(?!and\b|with\b|or\b|in\b|of\b|that\b|which\b)[a-z]", re.I)
 #: the alternatives that follow a said material: "basalt or similar volcanic rock"
 _ALT = re.compile(rf"^(?:\s*(?:,|or|,\s*or)\s+(?:(?:a|an)\s+)?(?:[\w-]+\s+)?({_MATW})\b)", re.I)
 _FLAT = re.compile(r"\bon (?:canvas|panel|paper|wood|silk|vellum|parchment|copper)\b|\bprint\b|photograph", re.I)
@@ -132,11 +155,13 @@ def material_agrees(w: str, have: set[str]) -> bool:
 def materials(text: str, medium: str) -> list[tuple[int, int, str]]:
     """The materials `text` says of the work that the record's `medium`
     contradicts, as (start, end, said)."""
-    if not medium.strip() or _FLAT.search(medium):
+    if not medium.strip() or _FLAT.search(medium) or _OPEN.search(medium):
         return []
     have = medium_words(medium)
     if not have:
         return []
+    # fibres only where the medium names fibres alone (version 3)
+    fibres = {MAT[h] for h in have if h in MAT} == {"fibre"} and not _THREADS.search(medium)
     out = []
     for m in _SAID.finditer(text):
         gilt = m.group(1) or m.group(3)
@@ -145,7 +170,53 @@ def materials(text: str, medium: str) -> list[tuple[int, int, str]]:
         while (a := _ALT.match(text[at:])):
             ws.append(a.group(1))
             at += a.end()
+        if m.group(2) and _PART_AFTER.match(text[at:]):
+            continue                      # "possibly ivory or bone pads": a part's
+        if any(MAT[w.lower()] == "fibre" for w in ws) and not fibres:
+            continue
         if not any(material_agrees(w, have) for w in ws) or (gilt and not material_agrees(gilt, have)):
+            out.append((m.start(), m.end(), m.group(0)))
+    return out
+
+
+# ---- a print's technique (version 3): what the medium names it
+TECH: dict[str, str] = {w: w for w in (
+    "etching", "engraving", "wood engraving", "woodcut", "linocut", "lithograph", "mezzotint", "aquatint",
+    "drypoint", "screenprint", "monotype", "stipple engraving", "chromolithograph", "photogravure")}
+#: what a medium's technique also is
+TECH_COVERS: dict[str, set[str]] = {
+    "wood engraving": {"engraving", "woodcut"}, "stipple engraving": {"engraving"},
+    "chromolithograph": {"lithograph"}, "color lithograph": {"lithograph", "chromolithograph"},
+    "colour lithograph": {"lithograph", "chromolithograph"}, "lithography": {"lithograph"},
+    "screen print": {"screenprint"}, "photogravure": {"engraving"}, "linoleum cut": {"linocut"}}
+_TECHW = "|".join(sorted(map(re.escape, TECH), key=len, reverse=True))
+_SAID_TECH = re.compile(
+    r"\b(?:(?:appears?|seems?) to be|(?:may|might|could) be|(?:is|are) (?:likely|probably|possibly)|likely|probably|possibly|"
+    r"this is|it is|executed as|made as|printed as)\s+(?:(?:a|an)\s+)?(?:[\w-]+\s+)?"
+    rf"({_TECHW})s?\b",
+    re.I)
+_ALT_TECH = re.compile(rf"^\s*(?:,|or|,\s*or)\s+(?:(?:a|an)\s+)?(?:[\w-]+\s+)?({_TECHW})s?\b", re.I)
+
+
+def techniques(text: str, medium: str) -> list[tuple[int, int, str]]:
+    """The print techniques `text` says of the work that the record's
+    `medium` contradicts, as (start, end, said); none where the medium names
+    no technique."""
+    m_ = fold(medium)
+    have = {w for w in TECH if re.search(rf"\b{re.escape(w)}s?\b", m_)}
+    for k, v in TECH_COVERS.items():
+        if re.search(rf"\b{re.escape(k)}\b", m_):
+            have |= v | ({k} if k in TECH else set())
+    if not have:
+        return []
+    out = []
+    for m in _SAID_TECH.finditer(text):
+        ws = [m.group(1).lower()]
+        at = m.end()
+        while (a := _ALT_TECH.match(text[at:])):
+            ws.append(a.group(1).lower())
+            at += a.end()
+        if not any(w in have for w in ws):
             out.append((m.start(), m.end(), m.group(0)))
     return out
 
@@ -168,6 +239,13 @@ GROUPS: list[set[str]] = [
     {"chair", "stool", "bench", "seat", "furniture"}, {"table", "furniture"},
     {"bookcase", "cabinet", "cupboard", "furniture"}, {"firescreen", "screen", "furniture"},
     {"reliquary"}, {"mold", "mould"},
+    # version 3: the Met's vase shapes and its instruments
+    {"vase", "hydria", "pelike", "amphora", "krater", "lekythos", "stamnos", "oinochoe", "kylix", "skyphos",
+     "alabastron", "aryballos", "pyxis", "lekanis"},
+    {"piano", "pianoforte", "fortepiano"}, {"harpsichord", "virginal", "spinet", "clavichord"},
+    {"guitar"}, {"violin", "viola", "fiddle", "cello", "violoncello"}, {"lute", "mandolin", "oud"},
+    {"flute", "recorder", "fife", "piccolo"}, {"clarinet"}, {"oboe", "shawm"}, {"bassoon"},
+    {"trumpet", "cornet", "bugle"}, {"horn"}, {"trombone"}, {"drum"}, {"harp"}, {"zither", "koto", "qin"},
 ]
 KIND: dict[str, set[int]] = {}
 for i, g in enumerate(GROUPS):
@@ -205,7 +283,8 @@ def objects(text: str, names: Iterable[str]) -> list[tuple[int, int, str]]:
         return []
     out: list[tuple[int, int, str]] = []
     for c in _CUE.finditer(text):
-        window = re.split(r"[.;:!?\n]", text[c.end():c.end() + 80])[0]
+        # a colon introduces the head ("a single object: a harpsichord", version 3)
+        window = re.split(r"[.;!?\n]", text[c.end():c.end() + 80])[0]
         toks = list(re.finditer(r"[\w'-]+", window))
         head = False
         for t in toks[:7]:
@@ -215,6 +294,8 @@ def objects(text: str, names: Iterable[str]) -> list[tuple[int, int, str]]:
                     head = False
                     continue
                 break
+            if w in ("single", "object"):    # "a single object: a harpsichord"
+                continue
             if w in _STOP or w.endswith("ing"):
                 break
             base = w[:-1] if w.endswith("s") and w[:-1] in KIND else w
@@ -240,4 +321,4 @@ def rules_digest() -> str:
 
 
 #: `attribution.VERSION` -> the rules' digest it names
-DIGESTS: dict[int, str] = {2: "a21254a05b61b0523b9eef5f8224dd52e75bd2d4fc4f4a163b722099b953a59c"}
+DIGESTS: dict[int, str] = {3: "bc9eccd62447a72a53273df9b8f2922c41fafc10cf3fe3ca64d11fe9716132f8"}

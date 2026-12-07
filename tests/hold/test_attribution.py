@@ -276,3 +276,52 @@ def test_a_rule_in_a_function_moves_the_digest(tmp_path, monkeypatch):
     assert object_check.rules_digest() != object_check.DIGESTS[at.VERSION]
     moved.write_text(src.replace("\nDIGESTS:", "\nDIGESTS:  ", 1), encoding="utf-8")
     assert object_check.rules_digest() == object_check.DIGESTS[at.VERSION], "the pin itself is left out"
+
+
+
+# --- version 3 (operator, 2026-12-07, "Run unattended"): campaign 2's misses and false alarms
+
+@pytest.mark.parametrize("text, medium", [
+    ("Each key has a white head (possibly ivory, bone, or plastic).", "Wood, various materials"),   # open
+    ("The rows are possibly mother-of-pearl or plastic.", "Wood, maple, spruce, abalone, ebony"),   # abalone
+    ("Several key cups with flat, possibly ivory or bone pads underneath.", "Silver-plated brass"),  # a part
+    ("It is likely made of pewter or a similar alloy.", "Lead; pierced at the top."),
+    ("The fabric is possibly silk.", "Metal wrapped thread; brocaded"),            # threads, not the ground
+])
+def test_campaign_2s_false_alarms_agree(text, medium):
+    assert said(text, rec(medium=medium)) == []
+
+
+@pytest.mark.parametrize("text, medium", [
+    ("The material has a woven appearance, suggesting it may be cotton or a similar natural fiber.", "Silk"),
+    ("The fabric is likely linen.", "Silk"),
+    ("The strands appear to be natural plant fibers.", "Camelid hair"),
+    ("It is likely papyrus.", "Pottery fragment with ink inscription"),
+    ("It is possibly ceramic or stone.", "Mud"),
+    ("The object appears to be a fragment of stone or rock.", "Stucco; carved"),
+    ("It appears to be made of stone.", "Shell"),
+    ("It is made of glazed brick or fired clay.", "Limestone, paint (mostly modern)"),
+    ("The soundboard is possibly spruce.", "Cypress, boxwood, paint, leather, fir"),
+    ("The print is likely an etching.", "Wood engraving"),
+    ("It may be an etching or aquatint.", "Mezzotint on chine collé"),
+])
+def test_campaign_2s_record_contradictions_disagree(text, medium):
+    assert {k for k, _ in said(text, rec(medium=medium))} == {"material"}
+
+
+@pytest.mark.parametrize("text, medium", [
+    ("The print is likely an engraving.", "Wood engraving"),
+    ("It is likely a lithograph.", "Commercial color lithograph"),
+    ("It may be an etching or aquatint.", "Etching and aquatint"),
+    ("It is likely an etching.", "Oil on canvas"),                     # the medium names no technique
+])
+def test_a_technique_the_medium_names_or_covers_agrees(text, medium):
+    assert said(text, rec(medium=medium)) == []
+
+
+@pytest.mark.parametrize("text, objects", [
+    ("This image shows a single object: a harpsichord, viewed from a three-quarter angle.", ("Grand Piano",)),
+    ("A fragment of pottery, likely from a vessel such as a bowl or cup.", ("Hydria fragment",)),
+])
+def test_campaign_2s_kinds_disagree(text, objects):
+    assert {k for k, _ in said(text, rec(objects))} == {"object"}
