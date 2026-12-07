@@ -3936,6 +3936,40 @@ def cmd_dev_embed_first(a) -> int:
     return 0
 
 
+def cmd_dev_fetch_first(a) -> int:
+    """`louise dev fetch-first <collection> --ids FILE | --clear` (app/acquire/
+    met.py `FIRST`; operator, 2026-12-07): these Met objects taken first by
+    the collection's next acquisition pass, through its own unit fetch. Writes
+    the list beside the corpus; a running pass takes it once restarted."""
+    from app import collections as _cm
+    from app.acquire import met as _met
+    c = _cm.by_name(a.collection)
+    if c is None:
+        raise CodexError(f"{a.collection}: not a collection this node holds")
+    if c.plugin != "met":
+        raise CodexError(f"{c.name}: fetch-first orders the Met's pass only (its plugin is {c.plugin})")
+    if a.clear == (a.ids is not None):
+        raise CodexError("give one of --ids FILE and --clear")
+    corpus = Path(c.corpus_dir)
+    ids: list[int] = []
+    if a.ids is not None:
+        with open(a.ids, encoding="utf-8") as f:
+            for line in f:
+                s = line.split("#", 1)[0].strip().removeprefix("met:")
+                if not s:
+                    continue
+                if not s.isdigit():
+                    raise CodexError(f"{a.ids}: {s!r} is not an objectID")
+                ids.append(int(s))
+    _met.write_first(corpus, ids)
+    ids = list(dict.fromkeys(ids))
+    held = sum((corpus / _met.unit_path(i)).is_file() for i in ids)
+    print(json.dumps({"collection": c.name, "first": len(ids), "held_already": held,
+                      "to_fetch": len(ids) - held,
+                      "note": "taken at the start of the next pass; restart a running one"}, indent=2))
+    return 0
+
+
 def cmd_dev_wikipedia_coverage(a) -> int:
     """`louise dev wikipedia-coverage [<collection>] [--lang L] [--samples N]`
     (app/wikipedia_coverage.py; 2026-11-17): per wiki of the collection's run,
@@ -10033,6 +10067,12 @@ def build_parser() -> argparse.ArgumentParser:
                                                            "1000000000:1000099999)")
     p.add_argument("--ids", metavar="FILE", help="a file of uids or native ids, one a line")
     p.set_defaults(fn=cmd_dev_embed_first)
+    p = dverbs.add_parser("fetch-first", help="these Met objects fetched before the rest by the next "
+                                              "acquisition pass, through its own unit fetch (writes the list)")
+    root_arg(p); p.add_argument("collection")
+    p.add_argument("--ids", metavar="FILE", help="a file of objectIDs, one a line")
+    p.add_argument("--clear", action="store_true", help="remove the list")
+    p.set_defaults(fn=cmd_dev_fetch_first)
     p = dverbs.add_parser("wikipedia-coverage", help="the pages of a wikipedia collection's run that no row of its "
                                                      "manifest holds, per wiki, with a sample; read-only")
     p.add_argument("collection", nargs="?", help="the wikipedia collection (default: the node's one)")

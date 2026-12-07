@@ -639,6 +639,11 @@ louise dev                                                             operator 
                                                                        as primary-key ranges (one per digit count), so give it tight (wikidata's properties:
                                                                        1000000000:1000099999); --ids: uids or native ids, one a line. Writes the queue only, in
                                                                        short windows; nothing to stop (app/embed_first.py)
+  fetch-first <collection> (--ids FILE | --clear)                      these Met objects fetched before the rest (operator, 2026-12-07): the next acquisition pass
+                                                                       takes the CSV, then the listed objects in the list's order, then the rest, each through
+                                                                       its own unit fetch (images first, the JSON last, the budget); a held one is not asked
+                                                                       again. Read at a pass's start: restart a running one. Writes the corpus's
+                                                                       .met-first.json (app/acquire/met.py FIRST)
   cache-evict [--idle-hours H] [--dry-run]                             the packs built from the source downloads idle H hours (default 24), removed and built again
                                                                        upon need — what the worker does once an hour (operator, 2026-11-14: "only upon need");
                                                                        never one being built, nor one a reader asked for; writes
