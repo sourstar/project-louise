@@ -1,0 +1,197 @@
+"""THE OBJECT AND MATERIAL CHECK of a describer's reading (operator,
+2026-12-07, "A": "Yes, go with A"; app/hold/attribution.py, check version 2).
+
+The campaign of 2026-12-07 scored 88 descriptions of the Met claim by claim:
+28 of the 173 wrong claims said what the record's own object name or medium
+contradicts — shoe buckles read as "belt or harness" buckles or "brooches", a
+shield as "a dish or tray", schist as "ceramic", cherry as "walnut", gilding
+on an ungilded copper alloy. These rules find them, so the attribution
+check's correction (the model rewrites, what still disagrees is cut) reaches
+them too. On that sample they flag 16 descriptions, every one of them a wrong
+claim the scorer had found, and nothing it had found right (measured on the
+same sample the rules were written from: campaign 2 measures them fresh).
+
+- MATERIAL: a material said of the work itself ("made of X", "appears to be
+  X", "likely X", "an X object"), with the alternatives that follow it ("X or
+  Y"), disagrees when none of them is a material the record's medium names or
+  covers ("copper alloy" covers bronze and brass, "gilt" gold). A generic word
+  ("stone", "metal") agrees with any member of its class the medium names, a
+  member with a medium that names only the class. A colour ("silver-toned")
+  is not a material; a part named by its material ("a glass panel") is not
+  the work and is not checked, nor is a flat work's medium ("oil on canvas",
+  a print, a photograph), whose materials are depicted. Textiles are not
+  checked: a medium names the threads and not the ground they are on.
+- OBJECT: what the description says the work IS ("this is a", "the image
+  shows", "appears to be", "possibly from a") disagrees when it names a kind
+  of object none of the record's names (its object name, title,
+  classification) is of the same kind. What the record names as no listed
+  kind ("Figure", "Disk") is never contradicted.
+
+Pure functions of (text, record values), deterministic, no model.
+
+STANDARD, WRITTEN DOWN (CLAUDE.md, "do not reinvent the wheel"): the
+material classes and the object kinds are hand-made subsets of the Getty
+AAT's Materials and Objects facets. Adopting AAT would mean mapping the
+Met's free-text medium and object names to AAT ids and walking its
+hierarchy, which would pay once the check reaches past the Met's
+decorative arts, where these lists stop.
+"""
+from __future__ import annotations
+
+import re
+import unicodedata
+
+def fold(s: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFKD", s.lower()) if not unicodedata.combining(c))
+
+# ---- materials: word -> class; GENERIC words name a class only
+MAT = {}
+def _m(cls, *ws):
+    for w in ws:
+        MAT[w] = cls
+_m("stone", "marble", "granite", "limestone", "sandstone", "basalt", "alabaster", "diorite",
+   "quartzite", "schist", "steatite", "soapstone", "jade", "jadeite", "nephrite", "porphyry", "slate",
+   "phyllite", "argillite", "malachite", "stone")
+_m("ceramic", "ceramic", "porcelain", "terracotta", "terra-cotta", "earthenware", "stoneware",
+   "faience", "clay")
+_m("metal", "metal", "bronze", "brass", "copper", "iron", "steel", "silver", "gold", "pewter", "tin",
+   "lead")
+_m("gilt", "gilt", "gilded", "gilding")
+_m("wood", "wood", "wooden", "oak", "walnut", "pine", "poplar", "limewood", "boxwood", "ebony",
+   "mahogany", "cedar", "cherry", "maple", "birch", "rosewood", "ash", "beech", "teak")
+_m("glass", "glass", "crystal")
+_m("ivory", "ivory", "bone")
+_m("shell", "mother-of-pearl", "nacre")
+GENERIC = {"stone", "ceramic", "metal", "wood", "wooden", "glass", "clay"}
+#: what a medium word also covers
+COVERS = {"copper alloy": {"bronze", "brass", "copper"}, "steel": {"iron"}, "iron": {"steel"},
+          "gold": {"gilt", "gilded", "gilding"}, "gilt": {"gold", "gilded", "gilding"},
+          "terracotta": {"clay", "earthenware"}, "earthenware": {"clay", "terracotta", "faience"},
+          "stoneware": {"clay"}, "porcelain": {"clay"}, "jadeite": {"jade"}, "nephrite": {"jade"},
+          "jade": {"jadeite", "nephrite"}, "paste": {"glass", "crystal"}, "rock crystal": {"crystal"},
+          "phyllite": {"schist", "slate"}, "lattimo": {"glass"},
+          "bronze": {"brass", "copper"}, "brass": {"bronze", "copper"}, "copper": {"bronze", "brass"}}
+_MATW = "|".join(sorted(map(re.escape, MAT), key=len, reverse=True))
+_IDENT_NOUNS = r"(?:objects?|pieces?|items?|artifacts?|artefacts?|vessels?|sculptures?|statues?|figurines?)"
+_SAID = re.compile(
+    rf"\b(?:made (?:of|from|in)|carved (?:from|in|out of|of)|cast in|crafted (?:from|of|in)|"
+    rf"fashioned (?:from|of)|sculpted (?:from|in)|constructed (?:of|from)|formed (?:of|from)|"
+    rf"(?:appears?|seems?) to be (?:made (?:of|from) |of )?|(?:is|are) (?:likely|probably|possibly) (?:made (?:of|from) )?|"
+    rf"(?:likely|probably|possibly) )"
+    rf"(?:(?:a|an|the)\s+)?(?:(?!or\b)[\w-]+ )?({_MATW})\b"
+    rf"(?![-](?:colou?red|toned?|like|hued|plated))(?=\s*(?:[,.;:)—]|or\b|and\b|with\b|$)|\s+{_IDENT_NOUNS}\b)"
+    rf"|\b({_MATW})\s+{_IDENT_NOUNS}\b"
+    rf"|\b(gilding|gilded|gilt)\b",
+    re.I)
+#: the alternatives that follow a said material: "basalt or similar volcanic rock"
+_ALT = re.compile(rf"^(?:\s*(?:,|or|,\s*or)\s+(?:(?:a|an)\s+)?(?:[\w-]+\s+)?({_MATW})\b)", re.I)
+_FLAT = re.compile(r"\bon (?:canvas|panel|paper|wood|silk|vellum|parchment|copper)\b|\bprint\b|photograph", re.I)
+
+
+def medium_words(medium: str) -> set[str]:
+    m = fold(medium)
+    have = set()
+    for w in MAT:
+        if re.search(rf"\b{re.escape(w)}\b", m):
+            have.add(w)
+    for k, v in COVERS.items():
+        if re.search(rf"\b{re.escape(k)}\b", m):
+            have |= v
+    return have
+
+
+def material_agrees(w: str, have: set[str]) -> bool:
+    w = w.lower()
+    if w in have:
+        return True
+    cls = MAT[w]
+    if w in GENERIC or w == "clay":
+        return any(MAT.get(h) == cls for h in have) or (cls == "metal" and "gilt" in {MAT.get(h) for h in have})
+    # the medium names the class only ("Stone", "metal"): a member is not contradicted
+    if any(h in GENERIC and MAT.get(h) == cls for h in have):
+        return True
+    return False
+
+
+def materials(text: str, medium: str) -> list[tuple[int, int, str]]:
+    """The materials `text` says of the work that the record's `medium`
+    contradicts, as (start, end, said)."""
+    if not medium.strip() or _FLAT.search(medium):
+        return []
+    have = medium_words(medium)
+    if not have:
+        return []
+    out = []
+    for m in _SAID.finditer(text):
+        ws = [next(g for g in m.groups() if g)]
+        at = m.end()
+        while (a := _ALT.match(text[at:])):
+            ws.append(a.group(1))
+            at += a.end()
+        if not any(material_agrees(w, have) for w in ws):
+            out.append((m.start(), m.end(), m.group(0)))
+    return out
+
+
+# ---- object kinds: groups of words naming the same kind
+GROUPS = [
+    {"bowl", "tazza", "compote"}, {"cup", "beaker", "mug", "teacup"},
+    {"goblet", "chalice", "tazza", "compote", "stem cup", "standing cup"},
+    {"vase"}, {"jar"}, {"ewer", "jug", "pitcher"}, {"teapot", "teakettle", "kettle"},
+    {"dish", "plate", "platter", "charger", "saucer", "tray"},
+    {"box", "casket", "snuffbox", "case", "coffer"}, {"bottle", "flask"},
+    {"shoe", "shoes", "slipper", "clog", "boot", "sandal", "footwear"}, {"buckle", "buckles"},
+    {"belt", "girdle", "harness"}, {"brooch", "brooches", "pin", "hairpin", "badge"},
+    {"hat", "helmet", "jingasa"},
+    {"robe", "gown", "dress", "ensemble", "garment", "jacket", "entari", "robe a la francaise"},
+    {"corset", "stays", "bodice"},
+    {"sword", "smallsword", "rapier", "sabre", "saber", "dagger", "knife"},
+    {"shield", "buckler", "dhal"}, {"gauntlet", "glove"},
+    {"gun", "carbine", "musket", "rifle", "pistol", "firearm"}, {"ax", "axe", "palstave"},
+    {"chair", "stool", "bench", "seat", "furniture"}, {"table", "furniture"},
+    {"bookcase", "cabinet", "cupboard", "furniture"}, {"firescreen", "screen", "furniture"},
+    {"reliquary"}, {"mold", "mould"},
+]
+KIND = {}
+for i, g in enumerate(GROUPS):
+    for w in g:
+        KIND.setdefault(w, set()).add(i)
+_KW = "|".join(sorted(map(re.escape, KIND), key=len, reverse=True))
+_CUE = re.compile(
+    r"\b(?:this is|it is|these are|they are|(?:the|this) (?:image|photograph) (?:shows|displays|depicts)|"
+    r"(?:appears?|seems?) to be|(?:is|are) (?:likely|probably|possibly)|(?:likely|probably|possibly) (?:from|for|part of)|"
+    r"identified as|serves? as|functions? as|used as)\s+", re.I)
+_STOP = {"of", "with", "on", "in", "from", "that", "which", "set", "against", "and", "featuring", "for",
+         "showing", "depicting", "decorated", "made", "where", "while", "to", "at", "by", "is", "are"}
+
+
+def kinds_of_record(names) -> set[int]:
+    out = set()
+    for n in names:
+        f = fold(n)
+        for w in KIND:
+            if re.search(rf"\b{re.escape(w)}s?\b", f):
+                out |= KIND[w]
+    return out
+
+
+def objects(text: str, names) -> list[tuple[int, int, str]]:
+    """The kinds of object `text` says the work is that none of the record's
+    `names` is, as (start, end, said)."""
+    rec = kinds_of_record(names)
+    if not rec:
+        return []
+    out = []
+    for c in _CUE.finditer(text):
+        window = re.split(r"[.;:!?\n]", text[c.end():c.end() + 80])[0]
+        toks = list(re.finditer(r"[\w'-]+", window))
+        for t in toks[:7]:
+            w = fold(t.group(0)).rstrip(",")
+            if w in _STOP:
+                break
+            base = w[:-1] if w.endswith("s") and w[:-1] in KIND else w
+            k = KIND.get(base) or KIND.get(w)
+            if k and not (k & rec):
+                s, e = c.end() + t.start(), c.end() + t.end()
+                out.append((s, e, text[s:e]))
+    return out

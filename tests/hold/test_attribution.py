@@ -141,3 +141,86 @@ def test_what_the_record_states_as_no_one_and_no_date_is_neither():
     # a range across the era keeps its 0
     span = {"extra": {"objectBeginDate": -100, "objectEndDate": 0}}
     assert (at.of_record(span, fields).begin, at.of_record(span, fields).end) == (-100, 0)
+
+
+# --- version 2: the object kind and material against the record (operator, 2026-12-07, "A";
+# app/hold/object_check.py). The describer's own words on campaign 1's objects.
+
+def rec(objects=(), medium="") -> at.Attribution:
+    return at.Attribution((), None, None, "", tuple(objects), medium)
+
+
+@pytest.mark.parametrize("text, objects", [
+    ("They appear to be paired items, possibly from a belt or harness, designed for wear.",
+     ("Shoe Buckles", "Shoe buckles")),
+    ("The image displays two identical oval-shaped brooches positioned side by side.", ("Shoe Buckles",)),
+    ("This image shows a circular, shallow dish or tray viewed from directly above.", ("Shield (Dhàl)",)),
+    ("The object appears to be a decorative plate or disc, possibly made of metal.",
+     ("War hat (Jingasa) with storage bag",)),
+    ("The image shows two small, ornate miniature furniture pieces placed side by side.",
+     ("Shoes", "Hammam Shoes")),
+    ("The image shows a single glass goblet or stemmed drinking vessel.", ("Vase",)),
+])
+def test_an_object_the_record_names_otherwise_disagrees(text, objects):
+    assert [k for k, _ in said(text, rec(objects))] and {k for k, _ in said(text, rec(objects))} == {"object"}
+
+
+@pytest.mark.parametrize("text, objects", [
+    ("This image shows a single, ornate glass pedestal bowl or compote.", ("Tazza",)),
+    ("This image shows a single, ornate glass goblet or chalice.", ("Standing cup",)),
+    ("The image shows a seated figure resembling a shield bearer.", ("Figure",)),     # no listed kind
+    ("The image shows a pair of shoe buckles.", ("Shoe Buckles",)),
+    ("It depicts a colorful coat of arms featuring a shield.", ("Presentation smallsword",)),
+])
+def test_an_object_of_the_records_kind_or_of_no_listed_kind_agrees(text, objects):
+    assert said(text, rec(objects)) == []
+
+
+@pytest.mark.parametrize("text, medium", [
+    ("It appears to be made of ceramic or terracotta, with a matte surface.", "Schist with objects of copper"),
+    ("This image shows a single, spherical ceramic object resting on a surface.", "Schist"),
+    ("The material appears to be dark stone — possibly basalt or similar volcanic rock — with a matte face.",
+     "Schist"),
+    ("The chair is constructed entirely of dark-stained wood, likely walnut or a similar hardwood, with a "
+     "smooth finish.", "Cherry, ash"),
+    ("The statue has significant areas of gilding.", "Copper alloy with copper and silver inlay"),
+])
+def test_a_material_the_medium_contradicts_disagrees(text, medium):
+    assert {k for k, _ in said(text, rec(medium=medium))} == {"material"}
+
+
+@pytest.mark.parametrize("text, medium", [
+    ("The object appears to be made of metal, likely bronze or brass, with a golden surface.", "Brass with pigment"),
+    ("It is made of stone, likely sandstone or limestone, given its texture.", "Limestone"),
+    ("Metal components are primarily silver-toned.", "Steel, wood (walnut)"),
+    ("Above each glass panel is an ornate, carved wooden tracery.", "Oak, pine"),        # a part, not the work
+    ("There is what appears to be a stone ledge or architectural element.", "Rosewood"),  # depicted
+    ("It is made of wood, likely walnut.", "Oil on canvas"),                              # a flat work
+    ("The fabric is possibly silk or brocade.", "Metal wrapped thread; brocaded"),        # textiles unchecked
+    ("The figure is likely bronze.", "Copper alloy"),
+    ("The body appears to be gilded.", "Gilt bronze"),
+])
+def test_a_material_the_medium_names_or_covers_or_that_is_not_the_works_agrees(text, medium):
+    assert said(text, rec(medium=medium)) == []
+
+
+def test_a_version_1_record_checks_neither_and_its_fields_key_is_as_it_was():
+    text = "This image shows a ceramic bowl."
+    assert said(text, NOBODY) == []
+    assert at.as_fields(UGOLINO) == (("makers", ["Jean-Baptiste Carpeaux"]), ("begin", 1865), ("end", 1867),
+                                     ("date", "1865–67"))
+    two = rec(("Cup",), "Porcelain")
+    assert at.of_fields(at.as_fields(two)) == two
+
+
+def test_the_record_paths_read_the_objects_names_and_medium_and_the_prompt_states_them():
+    record = {"title": "Shoe buckles", "creators": [],
+              "extra": {"objectName": "Shoe Buckles", "classification": "", "medium": "metal, paste"}}
+    a = at.of_record(record, {"makers": ["creators"], "begin": None, "end": None, "date": None,
+                              "object": ["extra.objectName", "title", "extra.classification"],
+                              "medium": "extra.medium"})
+    assert a.objects == ("Shoe Buckles", "Shoe buckles") and a.medium == "metal, paste"
+    ds = at.disagreements("The image displays two brooches.", a)
+    assert "Object: Shoe Buckles; Shoe buckles\nMedium: metal, paste" in at.record_lines(a)
+    assert at.disagreement_lines(ds) == "- brooches names an object the record does not state."
+    assert at.cut("The image displays two brooches. They are bright.", ds)[0] == "They are bright."
