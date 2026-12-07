@@ -200,7 +200,9 @@ louise hold
                                                                        bytes), the describer `[models] image_to_text` names and its load in force as VeGa states
                                                                        it (`/vega/loads?model=<its LocalAI name>`, then `/vega/runs/<id>`: the engine and the load's weights digest),
                                                                        its model file as served (`/api/models/edit`, `step_of.method.config`), the platform's
-                                                                       `describe/method.json` and read set. Refused before anything is made where the stated
+                                                                       `describe/method.json` and read set; her prompt is her source plugin's own `describe_prompt`,
+                                                                       the platform's where it supplies none, or `--prompt-file FILE` (operators only, never a
+                                                                       dialog; operator, 2026-12-07), and which one is said. Refused before anything is made where the stated
                                                                        run lacks `parallel:1`, `cache_ram:0` or its vendor's mode (app/hold/step_create.py)
               read N [--gate] [--batch K] [--limit L]
                                                                        a step-sister's method run (03 §3.2): `--gate` reads the read set one at a time, in

@@ -395,3 +395,23 @@ re-stated as the describer's, which her method never read.
 
 **Where it applies.** A step-sister created after this change, by `create step`: met-described's
 re-creation (owed anyway, task #138) takes it, so no reading is redone for it.
+
+## 12. The prompt per source (operator, 2026-12-07)
+
+The operator: "I agree, each source supplies its own prompt, with an operator option. Test the
+prompt only with the selected imager".
+
+- **Her prompt** (09 §9.3 `step_of.method.prompt`, inside `collection_id`) is her source plugin's own
+  `describe_prompt` (the Met's: an art object's materials, figures, inscriptions), the platform's
+  `describe/method.json` where the source supplies none, or `create step --prompt-file FILE`
+  (operators, the command line only: RULE 2, the Library never asks). `create step` says which.
+- **No bytes move with the change** (RULE 1): the Met's own prompt is the platform's text every Met
+  step-sister was made with, until the test names a better one.
+- **The test** (München, the selected describer only: Qwen3.6-35B-A3B Q4, 1024 px, greedy): today's
+  prompt against a candidate written against the shoot-out's mistakes (invented objects, figures
+  miscounted, eyes misread, a misread signature), on the ten masterpieces and, held out, the read set's
+  16 figures. The candidate is adopted as the Met's prompt only if it makes fewer invented or wrong
+  details on both sets and loses no true detail that matters; met-described's re-creation (owed
+  anyway) takes the winner, so no reading is redone for it.
+- **A source with no prompt of its own** (EUR-Lex's figures: tables, diagrams, formulas) is read with
+  the platform's until its plugin supplies one, measured on its own figures.
