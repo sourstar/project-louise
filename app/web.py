@@ -4235,18 +4235,17 @@ def library_page(request: Request):
     # locked collection allows — not among the collections waiting for a cause.
     # OFFLINE (07 §7.8 `state`) is on the Archive tab (operator, 2026-12-07:
     # "The collection is not visible anymore in library but in archive"), so
-    # the cards here are the LOCKED ones only
+    # the cards here are the LOCKED ones only — and one COMING BACK online is
+    # on the Archive tab too, until the worker's mover has brought its folder
+    # back (app/shelf_mover.py)
+    held_kept = collections_mod.load_locked()
+    archived = {c.name for c in held_kept
+                if collections_mod.is_offline_collection(c) or collections_mod.coming_back(c.name)}
     locked = [{"name": c.name, "source": c.source, "reason": collections_mod.locked_says(c.name),
                "annotations": collections_mod.is_annotations(c),
                "lock": bool(getattr(c, "locked", False))}
-              for c in collections_mod.load_locked() if not collections_mod.is_offline_collection(c)]
-    locked_names = {x["name"] for x in locked} | {c.name for c in collections_mod.load_offline()}
-    # an online collection whose folder is still on the archive root (unshelved
-    # before the offline pass brought it back): searched from there, said
-    from . import archive
-    for s in [*shelves, *annotations]:
-        s["folder_back"] = archive._folder_back(archive.held_root(), s["name"],
-                                                collections_mod.state_in_file(s["name"]) or "ready")
+              for c in held_kept if c.name not in archived]
+    locked_names = {x["name"] for x in locked} | archived
     refused = [{"name": r.name, "reason": r.reason} for r in [*collections_mod.refusals(), *left_out]
                if r.name not in locked_names] + broken
     return TEMPLATES.TemplateResponse(request, "library.html", {

@@ -184,7 +184,6 @@
         <input type="checkbox" data-hide {{ 'checked' if c.hidden }} onchange="setHidden('{{ c.name }}', this.checked, this)">hide</label>
     </div>
   </div>
-  {% if c.folder_back %}<div class="note" data-folder-back>{{ c.folder_back }}</div>{% endif %}
   {# WHICH HELD SLICES ARE EMBEDDED (07 §7.8 `embed_slices`; operator,
      2026-11-07: wikidata's grow dialog showed its 14 held families checked,
      read as the 9 embedded) — as the worker resolves it, in sight beside

@@ -119,8 +119,9 @@ def test_the_online_state_is_where_its_table_is(tmp_path, monkeypatch):
 
 
 def test_with_an_archive_root_the_bytes_owed_are_said(client, tmp_path, monkeypatch):  # noqa: F811
-    """The move and a box's deletions are the offline pass: said in the
-    confirmation, with their sizes, and on the card until the pass ran."""
+    """The move and a box's deletions are the worker's, in the background
+    (operator, 2026-12-07, "C"): said in the confirmation, with their sizes,
+    and on the card until the worker has done them."""
     from app import config
     arch = tmp_path / "tank1"
     arch.mkdir()
@@ -130,21 +131,46 @@ def test_with_an_archive_root_the_bytes_owed_are_said(client, tmp_path, monkeypa
     (base / "index" / "it.sqlite").write_bytes(b"x" * 3000)
     said = " ".join(_plan(client, "shelved").json()["lines"])
     assert f"moves to the archive root ({arch / 'gutenberg'})" in said
-    assert "louise hold collection state gutenberg shelved --apply" in said
-    assert _to(client, "shelved").status_code == 200
+    assert "the worker moves it in the background" in said and "--apply" not in said
+    r = _to(client, "shelved")
+    assert r.status_code == 200 and "the worker moves its bytes in the background" in r.json()["says"]
     card = _archive_card(client.get("/admin/archive").text)
-    assert "on the data pool" in card and "its folder to move to the archive root" in card
-    assert "<code>louise hold collection state gutenberg shelved --apply</code>" in card
+    assert "on the data pool" in card and "The worker owes it, in the background: its folder to move" in card
+    assert "node stopped" not in card
     said = " ".join(_plan(client, "boxed").json()["lines"])
     assert "Its indexes are DELETED, 2.9 KiB" in said and "records, its vectors and its corpus are kept" in said
+    assert "The worker deletes them in the background, before its folder moves" in said
     assert (base / "index" / "it.sqlite").is_file(), "the confirmation deletes nothing"
     assert _to(client, "boxed").status_code == 200
     card = _archive_card(client.get("/admin/archive").text)
-    assert "its indexes to delete" in card and "boxed --apply" in card
-    # never deleted by the button: the offline pass does it
+    assert "its indexes to delete, 2.9 KiB; its folder to move" in card, "pruned first, then moved"
+    # never deleted by the button: the worker does it
     assert (base / "index" / "it.sqlite").is_file()
     said = " ".join(_plan(client, "online").json()["lines"])
-    assert "never deleted" in said and "nothing is rebuilt" in said
+    assert "not deleted yet" in said and "nothing is rebuilt" in said
+
+
+def test_a_collection_coming_back_is_on_the_archive_tab_not_the_library(client, monkeypatch):  # noqa: F811
+    """Unshelved while its folder is on the archive root: KEPT — not
+    searched, not run — until the worker's mover has brought it back; its
+    card on the Archive tab says so, and the Library does not show it."""
+    from app import shelf_mover
+    assert _to(client, "shelved").status_code == 200
+    back = {"on": True}
+    monkeypatch.setattr(shelf_mover, "coming_back", lambda root, name: back["on"] and name == "gutenberg")
+    r = _to(client, "online")
+    assert r.status_code == 200 and "once the worker has moved its folder back" in r.json()["says"]
+    assert collections_mod.state_in_file("gutenberg") == "ready"
+    assert collections_mod.load_all() == [], "kept while it comes back"
+    assert "coming back online" in collections_mod.locked_says("gutenberg")
+    page = client.get("/admin/library").text
+    assert "changeState('gutenberg', 'shelved')" not in page and 'data-kind="locked"' not in page
+    card = _archive_card(client.get("/admin/archive").text)
+    assert "coming back" in card and "its folder to bring back to the data pool" in card
+    assert "It is back in the Library once that is done" in card
+    back["on"] = False
+    assert [c.name for c in collections_mod.load_all()] == ["gutenberg"], "served once it is back"
+    assert "No collection is offline" in client.get("/admin/archive").text
 
 
 def test_indexes_counts_what_a_box_deletes_and_no_link_target(tmp_path):

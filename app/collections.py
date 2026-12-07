@@ -935,12 +935,24 @@ def is_offline_collection(collection) -> bool:
     return getattr(collection, "state", None) in OFFLINE_STATES
 
 
+def coming_back(name: str) -> bool:
+    """COMING BACK ONLINE (operator, 2026-12-07, "C"): its file says an online
+    state while its folder is still on the archive root, or a move of it is
+    begun, or its vector table is still owed its place — the worker's mover
+    brings it back (app/shelf_mover.py). Three stats."""
+    from . import shelf_mover
+    return shelf_mover.coming_back(louise_root() / "collections", name)
+
+
 def kept(collection) -> bool:
-    """KEPT AS IT IS: locked (07 §7.8 `locked`), or offline (`state`). Both
-    are the one policy refusal of `load_all` and `load_annotations` — not
-    searched, nothing fetched or processed for it, its models not loaded —
-    and an offline collection still seeds (`share.seeder.with_annotations`)."""
-    return bool(getattr(collection, "locked", False)) or is_offline_collection(collection)
+    """KEPT AS IT IS: locked (07 §7.8 `locked`), offline (`state`), or coming
+    back online (`coming_back`). The one policy refusal of `load_all` and
+    `load_annotations` — not searched, nothing fetched or processed for it,
+    its models not loaded — and an offline collection still seeds
+    (`share.seeder.with_annotations`)."""
+    name = getattr(collection, "name", None)
+    return (bool(getattr(collection, "locked", False)) or is_offline_collection(collection)
+            or (name is not None and coming_back(name)))
 
 
 def _parse_hidden(raw: dict[str, Any], where) -> bool:
@@ -1089,6 +1101,10 @@ def locked_says(name: str) -> str:
     words with the way back (RULE 2): what `refusals()`, the Library and
     `hold collection show` say."""
     state = state_in_file(name)
+    if state not in OFFLINE_STATES and coming_back(name):
+        return (f"{name} is coming back online ({state or 'ready'}): the worker moves its folder back from "
+                f"the archive root to the data pool, then serves it; nobody searches it until then. The "
+                f"Archive tab shows how far it is")
     if state in OFFLINE_STATES:
         seeds = ("It is locked as well, so it is not shared either." if has_lock(name)
                  else "It still seeds, as its file's share says.")
@@ -1664,7 +1680,7 @@ def load_locked() -> list:
     for p in sorted(cfg_dir.glob("*.toml")):
         try:
             with open(p, "rb") as f:
-                if not _kept_in(tomllib.load(f)):
+                if not _kept_in(tomllib.load(f), p.stem):
                     continue                    # the file read once, cheaply, for the many served
             c = _load_one(p)
         except Exception:                               # noqa: BLE001
@@ -1681,6 +1697,13 @@ def load_offline() -> list:
     return [c for c in load_locked() if is_offline_collection(c)]
 
 
+def load_coming_back() -> list:
+    """The collections held here whose file says online while the worker's
+    mover still brings them back (`coming_back`): the Archive tab's, until
+    they are served again."""
+    return [c for c in load_locked() if not is_offline_collection(c) and coming_back(c.name)]
+
+
 def locked_by_name(name: str) -> Collection | None:
     """Collection `name` when it is held and KEPT (locked or offline), else
     None — for the three acts a kept collection allows (rename, export,
@@ -1694,8 +1717,9 @@ def locked_by_name(name: str) -> Collection | None:
     return c if kept(c) else None
 
 
-def _kept_in(raw: dict) -> bool:
-    return raw.get("locked") is True or raw.get("state") in OFFLINE_STATES
+def _kept_in(raw: dict, name: str | None = None) -> bool:
+    return raw.get("locked") is True or raw.get("state") in OFFLINE_STATES or (
+        name is not None and coming_back(name))
 
 
 def _file_of(name: str) -> dict | None:
@@ -1712,7 +1736,7 @@ def is_locked(name: str) -> bool:
     it acts); False where there is no file or it does not parse — the command
     then says that itself. The lock's own flag alone is `has_lock`."""
     raw = _file_of(name)
-    return raw is not None and _kept_in(raw)
+    return raw is not None and _kept_in(raw, name)
 
 
 def has_lock(name: str) -> bool:

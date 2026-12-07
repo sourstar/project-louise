@@ -4,16 +4,20 @@
 <h1>Archive</h1>
 {# THE ARCHIVE TAB (operator, 2026-12-07): the offline collections (07 §7.8
    `state`), shelved and boxed — searched by nobody, nothing fetched or
-   processed for them, still seeding. Shelved: unshelf… and box…; boxed:
-   unbox… only. Unshelf and unbox bring it back online, to the Library.
-   Every change is confirmed first (app/archive.py). #}
+   processed for them, still seeding — and those coming back online while
+   the worker moves their folder back (app/shelf_mover.py). Shelved:
+   unshelf… and box…; boxed: unbox… only. Unshelf and unbox bring it back
+   online, to the Library. Every change is confirmed first (app/archive.py);
+   the worker moves the bytes in the background, said here as it goes. #}
 {% if not cards %}
 <div class="panel"><div class="note">No collection is offline. A collection's shelf… button in the Library brings it here.</div></div>
 {% endif %}
 {% for a in cards %}
 <div class="panel" data-collection="{{ a.name }}" data-kind="archived" data-state="{{ a.state }}">
   <h2><span data-label title="local name {{ a.name }}">{{ label(a.name) }}</span> <span class="badge">{{ a.state }}</span>{% if a.locked %} <span class="badge brass">locked</span>{% endif %}{% if a.annotations %} <span class="badge">annotations</span>{% endif %}</h2>
-  <div class="note">Its folder is on {{ a.where }}.{% if a.owed %} Owed to the offline pass (<code>{{ a.pass }}</code>, with the node stopped): {{ a.owed|join('; ') }}.{% endif %}</div>
+  <div class="note" data-where>Its folder is on {{ a.where }}.{% if a.owed %} The worker owes it, in the background: {{ a.owed|join('; ') }}.{% endif %}{% if a.online %} It is back in the Library once that is done.{% endif %}</div>
+  {% if a.progress %}<div class="note" data-progress>{{ a.progress }}</div>{% endif %}
+  {% if a.said %}<div class="note" data-said>{{ a.said_at }}: {{ a.said }}</div>{% endif %}
   <div class="actions">
     {% for x in a.acts %}
     <button{% if x.act == 'box' %} class="danger"{% endif %} data-act="{{ x.act }}"

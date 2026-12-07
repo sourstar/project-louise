@@ -14,11 +14,14 @@ and refuse alike (a sister reading its text index, one acquirer a folder:
 the act does from `plan`, which asks the same refusals with nothing written
 (`set_state(..., dry_run=True)`).
 
-THE BYTES follow as they do from the command line: the folder's move to and
-from the archive root and a box's deleted indexes are the OFFLINE PASS,
-`hold collection state <c> <state> --apply` (app/shelf.py), which moves a
-manifest and so needs the node stopped (RULE 1). The card and the
-confirmation say when one is owed; nothing here moves or deletes a byte.
+THE BYTES follow in the background (operator, 2026-12-07, "C": "the
+running worker moves an offline collection's folder in the background, no
+node stop"): the worker's mover (app/shelf_mover.py) prunes a box's indexes
+and moves the folder to the archive root, and back when it comes online —
+kept off the Library until it is back. Nothing here moves or deletes a byte;
+the confirmation says what the worker will, with its sizes, and the card
+how far it is. With the node stopped, the command line's pass does the
+same (`hold collection state <c> <state> --apply`).
 
 ONLINE is the state its vector table is in now (RULE 2: the system
 determines it): `lazy` where the table is the directory beside it on a node
@@ -118,15 +121,6 @@ def indexes(root, name: str) -> dict[str, int]:
     return {"text": text, "lance": lance}
 
 
-def pass_command(name: str, state: str) -> str:
-    """The offline pass that moves its bytes where its state says."""
-    return f"louise hold collection state {name} {state} --apply"
-
-
-def _pass(name: str, state: str) -> str:
-    return f"{pass_command(name, state)}, with the node stopped"
-
-
 def _folder_out(root, name: str, state: str) -> str:
     """Where the folder goes when it leaves for the archive, in a line."""
     if shelf.archive_root() is None:
@@ -137,9 +131,10 @@ def _folder_out(root, name: str, state: str) -> str:
         return f"Its folder cannot go to the archive root now: {e}."
     if p.get("nothing"):
         return "Its folder is already on the archive root."
-    line = (f"Its folder, {vp._human(p['bytes'])}, moves to the archive root ({p['to']['path']}) at the "
-            f"offline pass ({_pass(name, state)}); {vp._human(p['room']['free'])} free there.")
-    return line + (f" {p['refusal']}" if p.get("refusal") else "")
+    line = (f"Its folder, {vp._human(p['bytes'])}, moves to the archive root ({p['to']['path']}): the "
+            f"worker moves it in the background, from its next minute; {vp._human(p['room']['free'])} free "
+            f"there.")
+    return line + (f" {p['refusal']} The worker asks again each minute." if p.get("refusal") else "")
 
 
 def _folder_back(root, name: str, state: str) -> str | None:
@@ -147,12 +142,18 @@ def _folder_back(root, name: str, state: str) -> str | None:
     on the data pool, where it belongs."""
     begun = shelf.begun(root, name)
     if begun:
-        return (f"A move of its folder to the {begun.get('to')} began {begun.get('began')}: the offline pass "
-                f"({_pass(name, state)}) finishes it.")
+        return (f"A move of its folder to the {begun.get('to')} began {begun.get('began')}: the worker gives "
+                f"it up if it is not yet switched, or finishes it and brings the folder back; it stays on "
+                f"the Archive tab, searched by nobody, until it is back.")
     if shelf.where(root, name) != shelf.ARCHIVE:
         return None
-    return (f"Its folder is on the archive root ({vp.physical(Path(root) / name)}): it is searched from there "
-            f"until the offline pass ({_pass(name, state)}) brings it back to the data pool.")
+    try:
+        size = vp._human(sum(s for s, _ in vp._listing(vp.physical(Path(root) / name))[0].values()))
+    except OSError:
+        size = "its size unread"
+    return (f"Its folder, {size}, is on the archive root ({vp.physical(Path(root) / name)}): the worker "
+            f"moves it back to the data pool in the background; it stays on the Archive tab, searched by "
+            f"nobody, until it is back.")
 
 
 def plan(root, name: str, to: str) -> dict[str, Any]:
@@ -184,8 +185,8 @@ def plan(root, name: str, to: str) -> dict[str, Any]:
             lines.append("The worker builds them again when it comes back online, which takes long for a "
                          "large collection (PubMed's text index: days); meanwhile its searches miss what "
                          "is not rebuilt.")
-            lines.append(f"They are deleted at the offline pass ({_pass(name, state)}), before its folder "
-                         f"moves, so what is deleted is never copied.")
+            lines.append("The worker deletes them in the background, before its folder moves, so what "
+                         "is deleted is never copied.")
         else:
             lines.append("It holds no index to delete: its records, its vectors and its corpus are kept.")
         lines.append(_folder_out(root, name, state))
@@ -195,8 +196,7 @@ def plan(root, name: str, to: str) -> dict[str, Any]:
         if act == "unbox":
             ix = indexes(root, name)
             if ix["text"] or ix["lance"]:
-                lines.append("Its indexes were never deleted (the offline pass did not run): nothing is "
-                             "rebuilt.")
+                lines.append("Its indexes were not deleted yet: nothing is rebuilt.")
             else:
                 lines.append("Its indexes were deleted when it was boxed: the worker builds them again, which "
                              "takes long for a large collection; meanwhile its searches miss what is not "
@@ -218,41 +218,72 @@ def apply(root, name: str, to: str) -> dict[str, Any]:
     act = act_of(name, to)
     state = target_of(root, name, to)
     out = collection_lock.set_state(name, state)
-    owed = (state in collections_mod.OFFLINE_STATES and shelf.archive_root() is not None
-            and shelf.where(root, name) != shelf.ARCHIVE) or (
-        state not in collections_mod.OFFLINE_STATES and _folder_back(root, name, state) is not None) or (
-        state == "boxed" and any(indexes(root, name).values()))
+    from . import shelf_mover, text_index
+    text_index.invalidate()          # this process's cached placements: its indexes may go or move
+    back = state not in collections_mod.OFFLINE_STATES and shelf_mover.coming_back(root, name)
     said = {"shelf": "shelved — offline, in the Archive",
             "box": "boxed — offline, in the Archive",
             "unshelf": f"back online ({state}), in the Library",
             "unbox": f"back online ({state}), in the Library"}[act]
-    return {**out, "act": act,
-            "says": f"{name}: {said}" + (f"; the offline pass is owed ({_pass(name, state)})" if owed else "")}
+    if back:
+        said = (f"online again ({state}) once the worker has moved its folder back from the archive root; "
+                f"on the Archive tab until then")
+    elif shelf_mover.needs(root, name, state):
+        said += "; the worker moves its bytes in the background"
+    return {**out, "act": act, "says": f"{name}: {said}"}
+
+
+def progress(root, name: str) -> str | None:
+    """How far the worker's move of `name`'s folder is, in a line, or None
+    where none is begun: the bytes its journal holds against the folder's."""
+    begun = shelf.begun(root, name)
+    if not begun:
+        return None
+    copied = sum(e[0] for e in vp._read_journal(shelf._journal(root, name)).values())
+    try:
+        _b, src, _s = shelf._ends(root, name, begun.get("to"))
+        total = sum(s for s, _ in vp._listing(src)[0].values())
+        of = f" of {vp._human(total)}"
+    except (OSError, vp.PlaceError):
+        of = ""
+    if begun.get("stage") == "switched":
+        return f"Its folder is on the {begun.get('to')}; the worker removes what it left behind."
+    return (f"The worker moves its folder to the {begun.get('to')}: {vp._human(copied)}{of} copied and checked "
+            f"since {begun.get('began')}.")
 
 
 def cards(root=None) -> list[dict[str, Any]]:
-    """The Archive tab: one card per offline collection held here, with what
-    the offline pass still owes it and the acts it has."""
+    """The Archive tab: one card per offline collection held here, and per
+    one coming back online, with what the worker still owes it, how far its
+    move is, its last word, and the acts it has."""
+    from . import shelf_mover
     root = Path(root) if root is not None else held_root()
     out: list[dict[str, Any]] = []
     archive = shelf.archive_root()
-    for c in collections_mod.load_offline():
-        name, state = c.name, c.state
+    for c in [*collections_mod.load_offline(), *collections_mod.load_coming_back()]:
+        name = c.name
+        offline = collections_mod.is_offline_collection(c)
+        state = c.state if offline else (collections_mod.state_in_file(name) or "ready")
         where = shelf.where(root, name)
         begun = shelf.begun(root, name)
         owed: list[str] = []
-        if begun:
+        if not offline:
+            owed.append("its folder to bring back to the data pool, then its vector table to its place")
+        elif begun:
             owed.append(f"a move of its folder to the {begun.get('to')}, begun {begun.get('began')}, to finish")
         elif archive is not None and where != shelf.ARCHIVE:
             owed.append("its folder to move to the archive root")
         if state == "boxed":
             ix = indexes(root, name)
             if ix["text"] or ix["lance"]:
-                owed.append(f"its indexes to delete, {vp._human(ix['text'] + ix['lance'])}")
-        out.append({"name": name, "source": getattr(c, "source", None), "state": state,
+                owed.insert(0, f"its indexes to delete, {vp._human(ix['text'] + ix['lance'])}")
+        word = shelf_mover.said(root, name)
+        out.append({"name": name, "source": getattr(c, "source", None),
+                    "state": state if offline else "coming back", "online": not offline,
                     "locked": collections_mod.has_lock(name),
                     "annotations": collections_mod.is_annotations(c),
                     "where": "the archive root" if where == shelf.ARCHIVE else "the data pool",
-                    "owed": owed, "pass": pass_command(name, state) if owed else None,
-                    "acts": [{"act": a, "to": t, "label": GO[a]} for a, t in ACTS[state]]})
+                    "owed": owed, "progress": progress(root, name),
+                    "said": word.get("says") if word else None, "said_at": word.get("at") if word else None,
+                    "acts": [{"act": a, "to": t, "label": GO[a]} for a, t in ACTS[side_of(name)]]})
     return out
