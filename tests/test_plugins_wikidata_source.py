@@ -365,6 +365,44 @@ def test_a_line_that_is_not_json_is_the_dumps_error_on_the_parallel_pass_too(tmp
     assert [q.name for q in pack.chunk_files(dump)] == ["00000.parquet"], "the chunks before it committed"
 
 
+def test_a_chunk_written_whole_before_a_failed_one_is_committed_whatever_the_timing(tmp_path, monkeypatch):
+    """The race the deploy's tests met (2026-12-07): chunk 0's file written,
+    not yet committed, when chunk 1's slice raised — the error was raised
+    first and chunk 0's file deleted with the uncommitted ones. Forced here:
+    the reader looks only once chunk 1's writer has failed."""
+    import time
+
+    class Inbox:
+        def __init__(self, owner):
+            self.owner, self.q = owner, __import__("queue").SimpleQueue()
+
+        def put(self, item):
+            self.q.put(item)
+            if item is pack._END and self.owner.chunk_no == 1:
+                until = time.monotonic() + 60
+                while not (self.owner.future is not None and self.owner.future.done()):
+                    assert time.monotonic() < until, "chunk 1's writer never ended"
+                    time.sleep(0.01)
+
+        def get(self, timeout=None):
+            return self.q.get(timeout=timeout)
+
+    class Writing(pack._Writing):
+        __slots__ = ()
+
+        def __init__(self, chunk_no):
+            super().__init__(chunk_no)
+            self.inbox = Inbox(self)
+
+    monkeypatch.setattr(pack, "_Writing", Writing)
+    lines = entity_lines()
+    dump = a_dump(tmp_path, lines=lines[:3] + [b'{"id": "Q9", broken'] + lines[3:])
+    with pytest.raises(dump_mod.DumpError, match="entity 3: not JSON"):
+        pack.build(dump, languages=("en",), chunk=2, workers=2)
+    assert [q.name for q in pack.chunk_files(dump)] == ["00000.parquet"], "chunk 0 was complete: committed"
+    assert pack.read_meta(dump)["chunks"] == 1
+
+
 def test_iter_lines_frames_the_dump_as_iter_entities_does(tmp_path):
     dump = a_dump(tmp_path)
     for skip in (0, 2, 6):
