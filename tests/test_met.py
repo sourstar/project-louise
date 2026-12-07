@@ -813,3 +813,21 @@ def test_the_csvs_identity_is_its_content_not_its_size_and_tick(tmp_path):
     os.replace(nxt, p)
     assert acquire_met.csv_identity(p) != first
     assert acquire_met.csv_identity(p) == acquire_met.csv_identity(p), "stable for one file"
+
+
+def test_the_csv_is_hashed_once_a_pass_not_once_per_unserved_object(tmp_path, monkeypatch):
+    """Architecture's nit on 10f86add: _record_unserved hashed the 54 MB CSV
+    for every unserved object; the CSV moves only in prepare."""
+    ep, remote, dest = _unit_45734(tmp_path)
+    coll = _Collection(tmp_path)
+    csv_file = RemoteFile(rel_path="MetObjects.csv")
+    units = acquire_met.MetUnits(transport=_csv_transport("2,45734,Quail,a\n"))
+    units.prepare([csv_file, remote], [csv_file, remote], coll, ep)
+    hashed = []
+    real = acquire_met.csv_identity
+    monkeypatch.setattr(acquire_met, "csv_identity", lambda p: hashed.append(p) or real(p))
+    for oid in (1, 2, 3):
+        units._record_unserved(tmp_path, oid, 404, "gone")
+    assert hashed == [], "this pass's identity, from prepare"
+    assert all(e["csv"] == real(tmp_path / "MetObjects.csv")
+               for e in acquire_met.read_unserved(tmp_path)[0].values()), "the content identity, unchanged"
