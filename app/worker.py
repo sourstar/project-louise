@@ -3649,6 +3649,36 @@ def _update_keeper() -> None:
         _stop.wait(config.UPDATE_BEAT_S)
 
 
+def _give_back_day_pauses(root, log) -> list[str]:
+    """OUTSIDE THE NIGHT, NO PAUSE OF THE KEEPER'S IS KEPT (operator,
+    2026-12-07: "Check Wikipedia parsing, it looks stuck"). A pass stopped
+    in a step that needs the writers — Wikipedia's records build, SIGKILLed
+    at 03:36Z for a deploy — left its pause, and the keeper, which does
+    nothing by day, gave it back only at the next night: the collection
+    parsed nothing for a whole day. The step is resumable (its marker names
+    it), and the next night's beat pauses the collection again for it; by
+    day, a pause of the keeper's whose pass no longer runs (its update lock
+    is free: the kernel drops a flock with its holder) is given back."""
+    from .hold import lock as lock_mod
+    from .hold import update as update_mod
+    given: list[str] = []
+    for name in sorted(node_state.paused_collections()):
+        pause = node_state.pause_of(name)
+        if pause is None or UPDATE_PAUSE_BY not in str(pause.get("by") or ""):
+            continue                          # the operator's: left alone
+        try:
+            running = lock_mod.holder(lock_mod.state_dir(root, name), file=update_mod.UPDATE_LOCK) is not None
+        except Exception:   # noqa: BLE001 — unread: kept, the next beat looks again
+            continue
+        if running:
+            continue
+        node_state.set_paused(name, False, by=UPDATE_PAUSE_BY)
+        given.append(name)
+        log(f"{name}: the update pass's pause given back for the day — the pass does not run (its step "
+            f"resumes tonight, pausing it again)")
+    return given
+
+
 def _update_beat(rechecked: dict[str, float], *, run_child=None) -> list[dict]:
     """One beat of the keeper: what it ran, per collection."""
     from .hold import lock as lock_mod
@@ -3658,9 +3688,10 @@ def _update_beat(rechecked: dict[str, float], *, run_child=None) -> list[dict]:
         print(f"{time.strftime('%H:%M:%S')} [node info:update] {m}", flush=True)
     run_child = run_child or update_mod.run_child
     ok, why = update_mod.window_open()
-    if not ok:
-        return []
     root = collections_mod.louise_root() / "collections"
+    if not ok:
+        _give_back_day_pauses(root, log)
+        return []
     done: list[dict] = []
     for c in collections_mod.load_all():
         if _stop.is_set():

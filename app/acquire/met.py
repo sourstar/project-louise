@@ -303,14 +303,24 @@ def write_owed(corpus: Path, units: list[str]) -> None:
 UNSERVED = ".met-unserved.jsonl"
 
 
-def csv_identity(held: Path) -> list[int] | None:
-    """The held CSV as a file (size, mtime_ns): a CSV landed since — an
-    update — is another file. Bookkeeping keys on physical identity."""
+def csv_identity(held: Path) -> list | None:
+    """The held CSV as CONTENT: [size, BLAKE2b-128 of its bytes]. A CSV
+    landed since — an update — is another identity even where it has the same
+    size and lands within the same tick of the file system's clock (München's
+    deploy gate, 2026-12-07: two CSVs of one size written within a tick read
+    as one under (size, mtime_ns), and an object whose row moved stayed left
+    out). Not memoised: no key short of the bytes tells two such files apart
+    (an inode number is reused). ~0.1 s for the Met's 54 MB, twice a pass."""
     try:
-        st = held.stat()
+        h = hashlib.blake2b(digest_size=16)
+        size = 0
+        with open(held, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                h.update(chunk)
+                size += len(chunk)
     except FileNotFoundError:
         return None
-    return [st.st_size, st.st_mtime_ns]
+    return [size, h.hexdigest()]
 
 
 def read_unserved(corpus: Path) -> tuple[dict[int, dict], bool]:
