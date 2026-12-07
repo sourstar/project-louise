@@ -581,7 +581,9 @@ class NeurisSource:
         started an unstated version at its ELI unmarked (`NeurisSourceV4`), 3 the
         one before the host and placeholder reading (`NeurisSourceV3`), 2 the
         one that read the members as fetched (`NeurisSourceV2`)."""
-        return {5: self, 4: _V4, 3: _V3, 2: _V2}.get(int(version))
+        if int(version) == int(self.PARSER_VERSION):
+            return self
+        return {4: _V4, 3: _V3, 2: _V2}.get(int(version))
 
     def parse(self, raw: RawDoc) -> CanonicalDoc:
         zpath = Path(raw.ref.locator)

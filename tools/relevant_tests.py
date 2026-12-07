@@ -32,7 +32,13 @@ when:
      model's YAML — by its path or its file name;
   5. the guards (tests/test_invariant_*.py, tests/test_no_hard_links.py), which
      scan the whole tree, for any changed Python file under app/, tools/ or
-     deploy/.
+     deploy/;
+  6. it reaches a PLUGIN through the registry, for any changed Python file
+     under app/plugins/: it names `PLUGIN_REGISTRY` or `plugin_at(`, an
+     indirection the import rule cannot follow (2026-12-07: test_quarantine's
+     invariant-3 test reaches gutenberg's source by
+     `collections.PLUGIN_REGISTRY[codex.plugin]`; de5267fd's gate left it out
+     and f78b93c7's deploy failed on it).
 
 And the FULL SUITE where a change moves every test's ground: the root
 conftest.py, requirements*.txt, constraints.txt, the Dockerfile, the pytest
@@ -81,6 +87,8 @@ GUARDS: tuple[str, ...] | str = ("tests/test_invariant_*.py", "tests/test_no_har
 GUARDED = ("app/", "tools/", "deploy/")
 #: modules nearly everything imports: counted by the names a change touches
 HUBS = ("app/config.py",)
+#: rule 6: a test that reaches a plugin through the registry
+_REGISTRY = re.compile(r"\bPLUGIN_REGISTRY\b|\bplugin_at\(")
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 _INCLUDE = re.compile(r"""{%-?\s*(?:include|extends|import|from)\s+["']([^"']+)["']""")
 _ROUTE_DECORATORS = {"get", "post", "put", "delete", "patch", "api_route", "websocket"}
@@ -420,6 +428,13 @@ def select(changed: list[str], root: Path = ROOT, names: dict[str, set[str] | No
                 body = text(t)
                 if f in body or (distinctive and name in body):
                     sel.pick(rel[t], f"names {f if f in body else name}")
+                    covered.add(f)
+        # 6. a plugin, through the registry (the module's docstring)
+        if f.startswith("app/plugins/") and f.endswith(".py"):
+            for t in tests:
+                m = _REGISTRY.search(text(t))
+                if m:
+                    sel.pick(rel[t], f"reaches a plugin through {m[0].rstrip('(')} ({f} changed)")
                     covered.add(f)
         # 5. the guards
         if f.endswith(".py") and f.startswith(GUARDED):

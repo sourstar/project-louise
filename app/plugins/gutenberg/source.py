@@ -874,7 +874,9 @@ class GutenbergSource:
         """This plugin parsing at `version`, for a collection whose Codex names
         it (`collections.plugin_at`): 13 is this one, 12 the parser before the
         book's marks (`GutenbergSourceV12`); None for any other."""
-        return {13: self, 12: _V12}.get(int(version))
+        if int(version) == int(self.PARSER_VERSION):
+            return self
+        return {12: _V12}.get(int(version))
 
 
 class GutenbergSourceV12(GutenbergSource):

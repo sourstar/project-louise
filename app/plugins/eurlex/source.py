@@ -1110,7 +1110,9 @@ class EurlexSource:
         names it (`collections.plugin_at`): 6 is this one, 5 the one before
         `origin_gaps` (`EurlexSourceV5`), 3 the one that read the facts from
         the notice (`EurlexSourceV3`)."""
-        return {6: self, 5: _V5, 3: _V3}.get(int(version))
+        if int(version) == int(self.PARSER_VERSION):
+            return self
+        return {5: _V5, 3: _V3}.get(int(version))
 
     # ---- discovery ---------------------------------------------------------------------------
 
