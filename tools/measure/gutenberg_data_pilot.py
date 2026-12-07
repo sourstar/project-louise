@@ -390,6 +390,53 @@ def spread(n: int, cap: int | None, runs_of: int = 1) -> list[int]:
     return sorted({round(i * (n - 1) / (cap - 1)) for i in range(cap)})
 
 
+def chunk_roles(codex, record: dict, cut: list[tuple[str, str]]) -> tuple[list[str], dict]:
+    """Each chunk's role (app/plugins/gutenberg/structure.py: title page,
+    contents, a chapter's summary, a byline, Gutenberg's header, or body), and
+    the book's structure. The record's chunks are its sections' chunks one
+    after the other (the book chunker restarts at each section); where cutting
+    section by section does not give the same texts, every chunk is "body" and
+    the structure says why."""
+    from app import layers
+    from app.plugins.gutenberg import structure
+    sections = [tuple(x) for x in record.get("sections") or []]
+    row = {"uid": record["uid"], "native_id": record["native_id"]}
+
+    def one(h: str, t: str) -> list[str]:
+        return [c["text"] for c in layers.chunks_for_document(codex, row, [(h, t)], title=record.get("title"))]
+    r = structure.roles(sections)
+    got = structure.chunk_roles(sections, one, r)
+    said = {"version": structure.VERSION, "collection": r.collection, "authors": list(r.authors)}
+    if [t for _, t in cut] != [t for h, t in sections for t in one(h, t)]:
+        return ["body"] * len(cut), {**said, "unaligned": "the sections' chunks are not the record's: all read"}
+    said["chunks"] = {k: got.count(k) for k in structure.ROLES if got.count(k)}
+    return got, said
+
+
+def body_indices(roles: list[str], cap: int | None, runs_of: int, key: str) -> list[int]:
+    """The chunks a fact is read from: the body's alone (the operator,
+    2026-12-07: a contents, a title page, a summary are not prose). `cap`:
+    that many, as runs of `runs_of` consecutive body chunks whose starts are
+    drawn by `key` (a seed and the book) anywhere in the body — never the
+    book's first chunks by construction, which read only front matter in the
+    first blind test."""
+    body = [i for i, r in enumerate(roles) if r == "body"]
+    if cap is None or cap >= len(body):
+        return body
+    k = max(1, min(runs_of, cap))
+    inside = set(body)
+    starts = [i for i in body if all(i + j in inside for j in range(k))] or body
+    starts.sort(key=lambda i: hashlib.sha256(f"{key}{i}".encode()).hexdigest())
+    taken: set[int] = set()
+    for i in starts:
+        run = set(range(i, i + k)) & inside
+        if not run & taken:
+            taken |= run
+        if len(taken) >= cap:
+            break
+    return sorted(taken)
+
+
 def chunk_indices(n: int, cap: int | None, runs_of: int, wanted: list[int] | None) -> tuple[list[int], list[int]]:
     """(the chunk indices read of a book of `n`, the asked ones beyond it):
     `wanted` alone where chunks were asked by index (--chunks), else `spread`."""
@@ -2195,7 +2242,7 @@ def state() -> dict:
 
 
 def books(root: Path, name: str, seed: str = SEED,
-          exclude: Iterable[str] = ()) -> dict[str, list[dict]]:
+          exclude: Iterable[str] = (), n: int = BOOKS) -> dict[str, list[dict]]:
     """The picked books per language: {lang: [{uid, part}]}, read from the
     current snapshot's record parts (light fields first, the text later).
     `seed` another pick (`--seed`), `exclude` books never picked (`--exclude`):
@@ -2217,7 +2264,7 @@ def books(root: Path, name: str, seed: str = SEED,
         for rec in pack_records.iter_fields(part, ("uid", "lang", "subjects", "extra")):
             if str(rec["uid"]) not in gone and gutenberg_data.select(rec, wave=LANGS).selected:
                 found.setdefault(str(rec.get("lang")), {})[str(rec["uid"])] = str(part)
-    return {lang: [{"uid": u, "part": uids[u]} for u in pick(uids, seed=seed)] for lang, uids in found.items()}
+    return {lang: [{"uid": u, "part": uids[u]} for u in pick(uids, n, seed=seed)] for lang, uids in found.items()}
 
 
 #: a book's chunks as they are read, one JSON line each, beside where the book
@@ -2320,7 +2367,7 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
         merged: bool = False, cache: Path | None = None, use_cache: bool = True, say=print,
         chunks: Iterable[int] | None = None, context_from: Path | None = None,
         tail_in_system: bool = False, model: str | None = None, seed: str = SEED,
-        exclude: Iterable[str] = ()) -> dict:
+        exclude: Iterable[str] = (), all_roles: bool = False) -> dict:
     """`method`: "a", the property written by the model and checked (A);
     "b", the property picked from a candidate list, then checked (A+B).
     `only`: these book uids alone, among the picked ones. `runs_of`: see
@@ -2332,7 +2379,9 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
     give a chunk read alone its previous chunk's items (`read_chunks`).
     `tail_in_system`: see TAIL_IN_SYSTEM. `model`: every book read by this
     chat model in place of its language's (`model_for`). `seed`, `exclude`:
-    another pick of the books, and books never picked (`books`)."""
+    another pick of the books, and books never picked (`books`). Only the
+    body's chunks are read (`chunk_roles`, `body_indices`); `all_roles` reads
+    every chunk as before 2026-12-07."""
     global TAIL_IN_SYSTEM
     model_override = model   # the loop's `model` is the book's
     exclude = tuple(exclude)
@@ -2419,7 +2468,17 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
                      "calls": r.calls, "search_s": round(r.search_s, 3), "error": r.error,
                      "memory": mem}, r)
         saved = dest.with_name(dest.stem + CHUNKS_SUFFIX)
-        indices, beyond = chunk_indices(len(cut), cap, runs_of, wanted)
+        if all_roles:
+            roles_c, structure_said = ["body"] * len(cut), {"read": "every role (--all-roles)"}
+            indices, beyond = chunk_indices(len(cut), cap, runs_of, wanted)
+        else:
+            roles_c, structure_said = chunk_roles(codex, record, cut)
+            indices, beyond = chunk_indices(len(cut), cap, runs_of, wanted)
+            if wanted is None:
+                indices = body_indices(roles_c, cap, runs_of, f"{seed}{record['uid']}")
+            elif [i for i in indices if roles_c[i] != "body"]:
+                say(f"{lang} {record['uid']}: asked chunk(s) "
+                    f"{[(i, roles_c[i]) for i in indices if roles_c[i] != 'body']} are not body, read anyway")
         if beyond:
             say(f"{lang} {record['uid']}: chunk(s) {beyond} beyond its {len(cut)}, not read")
         prior = saved_chunks(context_from, lang, record["native_id"]) if context_from is not None else None
@@ -2438,7 +2497,11 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
                 "subjects": pilot_entities.subjects_of(record),
                 "cache": cache_delta(sc, at_start),
                 "period": ({"years": book_period.said(), "source": book_period.source} if book_period else None),
+                "structure": structure_said,
                 "chunks": chunks}
+        for ch in chunks:
+            if isinstance(ch.get("index"), int) and ch["index"] < len(roles_c):
+                ch["role"] = roles_c[ch["index"]]
         dest.parent.mkdir(parents=True, exist_ok=True)
         tmp = dest.with_suffix(".json.part")
         tmp.write_text(json.dumps(book, ensure_ascii=False), encoding="utf-8")
@@ -3177,6 +3240,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="another pick of the books (default the pilot's own); the blind test uses a new one")
     p.add_argument("--exclude", default="", metavar="UID,…",
                    help="never pick these books (the blind test: the books the fixes were tuned on)")
+    p.add_argument("--all-roles", action="store_true",
+                   help="read every chunk, title pages, contents and chapter summaries too (before 2026-12-07)")
     p.add_argument("--compare", type=Path, default=None, metavar="BEFORE",
                    help="compare --out's books with BEFORE's, the same books and chunks: OUT/compare.md, and stop")
     a = p.parse_args(argv)
@@ -3227,7 +3292,7 @@ def main(argv: list[str] | None = None) -> int:
         use_cache=not a.no_cache,
         chunks=[int(x) for x in a.chunks.split(",") if x.strip()] if a.chunks else None,
         context_from=a.context_from, tail_in_system=a.tail_in_system, model=a.model, seed=a.seed,
-        exclude=[x for x in a.exclude.split(",") if x.strip()])
+        exclude=[x for x in a.exclude.split(",") if x.strip()], all_roles=a.all_roles)
     print(report(a.out))
     return 0
 

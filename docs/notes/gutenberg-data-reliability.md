@@ -21,6 +21,8 @@ Built: `tools/measure/gdata_blind.py`, `tools/measure/gdata_reliability.py`, the
 
 1. **Fresh books.** Both models read Italian books by a new pick (`--seed gdata-blind-1`), with the tuned book
    excluded (`--exclude`): 5 books × 2 consecutive chunks = 10 chunks each. The flags are gdata-it8's.
+   *Amended 2026-12-07:* the first run read each book's first two chunks, which were front matter. The chunks are
+   now BODY chunks only, their runs drawn by seed anywhere in the body (docs/notes/gutenberg-structure.md).
 2. **A random sample of what each run keeps.** 100 facts per run, drawn by a fixed seed from the facts not dropped
    by A. A fact left as an "unknown value" is not sampled.
 3. **Blind.** Both runs' rows are shuffled together, with no model, run or book id; the key stays apart. Each row
