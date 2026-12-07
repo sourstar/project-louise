@@ -796,3 +796,20 @@ def test_two_csv_landings_are_two_identities_on_a_coarse_clock(tmp_path, monkeyp
                                        dest, 0)
         ids.append(acquire_met.csv_identity(dest))
     assert ids[0][0] == ids[1][0] and ids[0] != ids[1]
+
+
+def test_the_csvs_identity_is_its_content_not_its_size_and_tick(tmp_path):
+    """München's deploy gate, 2026-12-07: two CSVs of one size landed within
+    one tick of the file system's clock read as the same file, and an object
+    whose row moved stayed left out (the test above, on the node's image)."""
+    import os
+    p = tmp_path / "MetObjects.csv"
+    p.write_text(_HEADER + "2,45734,Quail,a\n", encoding="utf-8")
+    st = p.stat()
+    first = acquire_met.csv_identity(p)
+    nxt = tmp_path / "MetObjects.csv.next"
+    nxt.write_text(_HEADER + "2,45734,Quail,b\n", encoding="utf-8")       # the same size
+    os.utime(nxt, ns=(st.st_atime_ns, st.st_mtime_ns))                   # the same tick
+    os.replace(nxt, p)
+    assert acquire_met.csv_identity(p) != first
+    assert acquire_met.csv_identity(p) == acquire_met.csv_identity(p), "stable for one file"
