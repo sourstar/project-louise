@@ -115,10 +115,11 @@ def test_a_text_space_create_writes_the_same_member_and_signature(tmp_path):
     assert hashlib.sha256((d / sig).read_bytes()).hexdigest() == TEXT_SIG
     # collection_id moved with gutenberg's parser 9 (2026-10-11), 10
     # (2026-10-22), 11 (2026-10-25, every plate) and 12 (2026-11-18, whole
-    # credits; 72b2274), which a template-made Codex names; the space and the
-    # member did not
+    # credits; 72b2274) and 13 (2026-12-07, the book's marks in the record;
+    # f6e8a634), which a template-made Codex names; the space and the member
+    # did not (parser 12 gives 9371ed0e…, the pin before 13)
     assert (codex.collection_id, codex.space_id) == (
-        "sha256:9371ed0e6f9a3f4a1ea4b752612accef13d0371bf708fd2ac95c0ff783ebdfa1",
+        "sha256:916a38bde39c1b6fe501cfe9e36d98b0ecd097b1d9af29901e306f7595ae4601",
         "sha256:3a1937eb9e109ad70c692dd2c8ff83c0d37f926290551a5de55102c67d6754e4")
     assert (codex.space.calibration.vectors, codex.space.envelope,
             codex.space.calibration.query_vectors) == (CAL_VECS, ENVELOPE, CAL_QVECS)
