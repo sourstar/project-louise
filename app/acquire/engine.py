@@ -8,6 +8,7 @@ existing mtime/size -> hash gate does what it already does. Keeping fetch,
 discover, and `documents` as three separable layers avoids re-opening the
 CorpusSource Protocol, already stabilized across P0.1/P0.2/P0.3.
 """
+import contextlib
 import fnmatch
 import hashlib
 import json
@@ -865,9 +866,19 @@ def _verified(land: Path, dest: Path, spec: AcquisitionSpec) -> str:
 
 def _promote(land: Path, dest: Path) -> None:
     """Move a verified file from the staging area into the corpus — one
-    sequential copy across volumes, then the staging copy is gone."""
+    sequential copy across volumes, then the staging copy is gone. The move
+    keeps the origin's time the landing gave the staged copy
+    (transport_https.land) — but where the held copy has its size and second
+    and other bytes, the promoted file takes the write time, as `land` does in
+    place: a stamp that did not move would hide the change from every reader
+    that keys on it."""
     dest.parent.mkdir(parents=True, exist_ok=True)
+    hides = transport_https.stamp_hides_a_change(land, dest)
     shutil.move(str(land), str(dest))
+    if hides:
+        transport_https.say_write_time_kept(dest)
+        with contextlib.suppress(OSError):
+            os.utime(dest)
 
 
 def _zip_delta(endpoint, f: RemoteFile, dest: Path, spec: AcquisitionSpec, manager,
