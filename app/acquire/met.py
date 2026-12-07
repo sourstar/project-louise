@@ -310,7 +310,8 @@ def csv_identity(held: Path) -> list | None:
     deploy gate, 2026-12-07: two CSVs of one size written within a tick read
     as one under (size, mtime_ns), and an object whose row moved stayed left
     out). Not memoised: no key short of the bytes tells two such files apart
-    (an inode number is reused). ~0.1 s for the Met's 54 MB, twice a pass."""
+    (an inode number is reused). ~0.1 s for the Met's 54 MB, once a pass
+    (`MetUnits._held_identity`)."""
     try:
         h = hashlib.blake2b(digest_size=16)
         size = 0
@@ -412,6 +413,11 @@ class MetUnits:
         self._transport = transport
         self._rows: dict[int, bytes] | None = None
         self._rows_from: Path | None = None
+        #: (the held CSV's path, its content identity) as this pass landed or
+        #: found it: the CSV moves only in `prepare`, so it is hashed once a
+        #: pass, not once per unserved object recorded (architecture's nit on
+        #: 10f86add, 2026-12-07)
+        self._csv_id: tuple[Path, list | None] | None = None
         self._rows_lock = threading.Lock()
         self._unserved_lock = threading.Lock()
 
@@ -475,6 +481,7 @@ class MetUnits:
         if asked:
             _write_json(corpus / CSV_ASKED, {"at": time.time()})   # answered: 304 or landed
         self._csv_landed = held        # this pass's CSV fetch moves nothing more
+        self._csv_id = (held, csv_identity(held))
         return revised
 
     def unserved(self, files: list[RemoteFile], collection) -> set[str]:
@@ -490,7 +497,7 @@ class MetUnits:
             ledger, torn = read_unserved(corpus)
             if not ledger and not torn:
                 return set()
-            now = csv_identity(corpus / CSV_PATH)
+            now = self._held_identity(corpus)
             keep: dict[int, dict] = {}
             changed = torn
             for oid, entry in ledger.items():
@@ -512,11 +519,18 @@ class MetUnits:
         given = {f.rel_path for f in files}
         return {rel for rel in (unit_path(oid) for oid in keep) if rel in given}
 
+    def _held_identity(self, corpus: Path) -> list | None:
+        """The held CSV's content identity: this pass's (`prepare`), else read."""
+        held = corpus / CSV_PATH
+        if self._csv_id is not None and self._csv_id[0] == held:
+            return self._csv_id[1]
+        return csv_identity(held)
+
     def _record_unserved(self, corpus: Path, oid: int, status: int, why: str) -> None:
         """One answer saying the API does not serve the object, appended."""
         row = self._row_of(oid)
         line = json.dumps({"oid": oid, "status": status, "why": why, "row": row.hex() if row else None,
-                           "csv": csv_identity(corpus / CSV_PATH), "at": int(time.time())})
+                           "csv": self._held_identity(corpus), "at": int(time.time())})
         with self._unserved_lock, open(corpus / UNSERVED, "a", encoding="utf-8") as fh:
             fh.write(line + "\n")
 
