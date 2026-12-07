@@ -392,23 +392,32 @@ def spread(n: int, cap: int | None, runs_of: int = 1) -> list[int]:
     return sorted({round(i * (n - 1) / (cap - 1)) for i in range(cap)})
 
 
-def chunk_roles(codex, record: dict, cut: list[tuple[str, str]]) -> tuple[list[str], dict]:
+def chunk_roles(codex, record: dict, cut: list[tuple[str, str]], book_dir: Path | None = None
+                ) -> tuple[list[str], dict]:
     """Each chunk's role (app/plugins/gutenberg/structure.py: title page,
     contents, a chapter's summary, a byline, Gutenberg's header, or body), and
     the book's structure. The record's chunks are its sections' chunks one
     after the other (the book chunker restarts at each section); where cutting
     section by section does not give the same texts, every chunk is "body" and
-    the structure says why."""
+    the structure says why. The book's own marks come from the record
+    (`extra.marks`, parser 13) or, read at read time, from its EPUB in
+    `book_dir` (structure.marks_at_read); with neither, the rules alone."""
     from app import layers
     from app.plugins.gutenberg import structure
     sections = [tuple(x) for x in record.get("sections") or []]
+    marks = (record.get("extra") or {}).get("marks")
+    source = "record" if marks else None
+    if marks is None and book_dir is not None:
+        marks = structure.marks_at_read(book_dir, record["native_id"], sections)
+        source = "epub" if marks else None
     row = {"uid": record["uid"], "native_id": record["native_id"]}
 
     def one(h: str, t: str) -> list[str]:
         return [c["text"] for c in layers.chunks_for_document(codex, row, [(h, t)], title=record.get("title"))]
-    r = structure.roles(sections)
+    r = structure.roles(sections, marks)
     got = structure.chunk_roles(sections, one, r)
-    said = {"version": structure.VERSION, "collection": r.collection, "authors": list(r.authors)}
+    said = {"version": structure.VERSION, "collection": r.collection, "authors": list(r.authors),
+            "marks": source or "none", "marked": list(r.marked)}
     if [t for _, t in cut] != [t for h, t in sections for t in one(h, t)]:
         return ["body"] * len(cut), {**said, "unaligned": "the sections' chunks are not the record's: all read"}
     said["chunks"] = {k: got.count(k) for k in structure.ROLES if got.count(k)}
@@ -2439,6 +2448,8 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
     start = state()
     say(f"node: {start}")
     codex = col.read(root, name)
+    from app import collections as collections_mod
+    corpus = Path(collections_mod.by_name(name).corpus_dir)      # the books' EPUBs, for their marks
     chosen = books(root, name, seed=seed, exclude=exclude)
     if only:
         keep = set(only)
@@ -2524,7 +2535,7 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
             roles_c, structure_said = ["body"] * len(cut), {"read": "every role (--all-roles)"}
             indices, beyond = chunk_indices(len(cut), cap, runs_of, wanted)
         else:
-            roles_c, structure_said = chunk_roles(codex, record, cut)
+            roles_c, structure_said = chunk_roles(codex, record, cut, corpus / str(record["native_id"]))
             roles_c = ["note" if r == "body" and not read[i].strip() else r for i, r in enumerate(roles_c)]
             if found.notes:
                 structure_said = {**structure_said, "footnotes": {"version": gnotes.VERSION, **found.counts()}}
