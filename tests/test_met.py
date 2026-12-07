@@ -905,3 +905,17 @@ def test_fetch_first_writes_the_list_and_counts_what_is_held(tmp_path, monkeypat
     ids.write_text("abc\n")
     with pytest.raises(louise.CodexError):
         louise.cmd_dev_fetch_first(a)
+
+
+def test_a_list_that_cannot_be_read_orders_nothing_and_the_csv_is_still_landed(tmp_path, capsys):
+    """Architecture's review (2026-12-07): `prepare` read the list before the
+    CSV's landing, so a bad list raised and skipped the bulk for the pass."""
+    ep = ACQUIRE_REGISTRY["met"].endpoints[0]
+    (tmp_path / acquire_met.FIRST).write_text('{"objects": ["7"]}')
+    csv_file = RemoteFile(rel_path="MetObjects.csv")
+    files = [csv_file, *(_unit(o) for o in (3, 7))]
+    units = acquire_met.MetUnits(transport=_csv_transport("1,3,A,8/14/2024 4:52:51 AM\n"))
+    units.prepare(files, files, _Collection(tmp_path), ep)
+    assert (tmp_path / "MetObjects.csv").is_file(), "the bulk landed all the same"
+    assert sorted(reversed(files), key=units.sort_key) == files
+    assert acquire_met.FIRST in capsys.readouterr().err

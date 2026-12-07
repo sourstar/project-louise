@@ -490,7 +490,16 @@ class MetUnits:
         held = corpus / CSV_PATH
         nxt = corpus / (CSV_PATH + ".next")
         self._csv_landed = None
-        self._first = {oid: i for i, oid in enumerate(read_first(corpus))}
+        try:
+            self._first = {oid: i for i, oid in enumerate(read_first(corpus))}
+        except (OSError, ValueError) as e:
+            # AN ORDER, NEVER THE PASS (Architecture's review, 2026-12-07): a
+            # list that cannot be read orders nothing, and the bulk below is
+            # landed all the same — raising here skipped the CSV's landing
+            self._first = {}
+            import sys
+            print(f"[met] {FIRST} not read, the pass in its own order: {type(e).__name__}: {e}",
+                  file=sys.stderr, flush=True)
         listed = {f.rel_path for f in files}
         owed = still_owed(corpus)
         moved: int | None = None
