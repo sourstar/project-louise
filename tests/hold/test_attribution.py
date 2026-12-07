@@ -254,8 +254,25 @@ def test_the_record_paths_read_the_objects_names_and_medium_and_the_prompt_state
 
 
 def test_version_2s_rules_are_frozen():
-    """Architecture's B4: the lists and patterns of app/hold/object_check.py
-    are what check version 2 is; a change of any of them is a new version."""
+    """Architecture's B4: app/hold/object_check.py — its lists, patterns and
+    functions — is what check version 2 is; a change of a rule is a new
+    version."""
     from app.hold import object_check
     assert object_check.rules_digest() == object_check.DIGESTS[at.VERSION], \
-        "a rule of app/hold/object_check.py changed: bump attribution.VERSION and pin its digest"
+        ("app/hold/object_check.py changed: a rule changed, bump attribution.VERSION and pin its "
+         "digest; no rule changed (a comment), re-pin the digest in review")
+
+
+def test_a_rule_in_a_function_moves_the_digest(tmp_path, monkeypatch):
+    """The digest covers the functions, not only the tables: the "-ing" stop of
+    `objects` is a rule (2026-12-07, review of 81762f95)."""
+    from pathlib import Path
+    from app.hold import object_check
+    src = Path(object_check.__file__).read_text(encoding="utf-8")
+    assert "def objects(" in src
+    moved = tmp_path / "object_check.py"
+    moved.write_text(src.replace("def objects(", "def objects_(", 1), encoding="utf-8")
+    monkeypatch.setattr(object_check, "__file__", str(moved))
+    assert object_check.rules_digest() != object_check.DIGESTS[at.VERSION]
+    moved.write_text(src.replace("\nDIGESTS:", "\nDIGESTS:  ", 1), encoding="utf-8")
+    assert object_check.rules_digest() == object_check.DIGESTS[at.VERSION], "the pin itself is left out"

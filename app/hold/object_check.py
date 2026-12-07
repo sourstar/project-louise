@@ -228,14 +228,16 @@ def objects(text: str, names: Iterable[str]) -> list[tuple[int, int, str]]:
 
 
 def rules_digest() -> str:
-    """The rules of this version, hashed: every list and pattern above. A
-    change is a new `attribution.VERSION` (Architecture's B4), pinned by
-    `DIGESTS` and its test."""
-    rules = [sorted(MAT.items()), sorted((k, sorted(v)) for k, v in COVERS.items()), sorted(GENERIC),
-             [sorted(g) for g in GROUPS], sorted(_STOP),
-             _SAID.pattern, _ALT.pattern, _FLAT.pattern, _CUE.pattern]
-    return hashlib.sha256(repr(rules).encode("utf-8")).hexdigest()
+    """The rules of this version, hashed: this module's own bytes, every
+    table, pattern AND function (a rule lives in `objects`' head and "-ing"
+    stops as much as in `GROUPS`), the `DIGESTS` line alone left out.
+    A change is a new `attribution.VERSION` (Architecture's B4), pinned by
+    `DIGESTS` and its test; an edit that changes no rule (a comment) is
+    re-pinned under the same version, in review."""
+    from pathlib import Path
+    lines = Path(__file__).read_bytes().splitlines(keepends=True)
+    return hashlib.sha256(b"".join(ln for ln in lines if not ln.startswith(b"DIGESTS:"))).hexdigest()
 
 
 #: `attribution.VERSION` -> the rules' digest it names
-DIGESTS: dict[int, str] = {2: "03603f0aef50f0534af6fc9b9fddfa39cd0dac16ec87666f13a3ee7662a2cd84"}
+DIGESTS: dict[int, str] = {2: "a21254a05b61b0523b9eef5f8224dd52e75bd2d4fc4f4a163b722099b953a59c"}
