@@ -166,6 +166,7 @@ LocalAI sees every load. Then this module could go.
 from __future__ import annotations
 
 import contextvars
+import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -246,7 +247,7 @@ class Outcome:
         return self.fits is False and (bool(self.working) or bool(self.host))
 
 
-def eligible(loaded: Iterable[Loaded], horizon: float | None) -> list[Loaded]:
+def eligible(loaded: Iterable[Loaded], horizon: float | None, *, preempt: bool = False) -> list[Loaded]:
     """THE ORDER: the models that may go, oldest real use first (never used
     first of all), the larger first between equals. Only a model whose last
     real use is older than `horizon` (None: no model at all — the model to
@@ -256,9 +257,12 @@ def eligible(loaded: Iterable[Loaded], horizon: float | None) -> list[Loaded]:
     the card is small, and giving it back costs their return a load. Pure."""
     if horizon is None:
         return []
-    out = [v for v in loaded if not v.busy and v.size > 0
+    out = [v for v in loaded if (preempt or not v.busy) and v.size > 0
            and (v.last_used is None or v.last_used < horizon)]
-    return sorted(out, key=lambda v: (v.parked, v.last_used if v.last_used is not None else float("-inf"),
+    # `preempt` (a person's question: operator, 2026-12-07, "the query should
+    # have the highest priority"): a BUSY model the question does not use may
+    # go too — after every idle one
+    return sorted(out, key=lambda v: (v.busy, v.parked, v.last_used if v.last_used is not None else float("-inf"),
                                       -v.size, v.model))
 
 
@@ -564,7 +568,7 @@ def need_of(server: str, model: str) -> int | None:
 
 def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
               protect: Iterable[tuple[str, str]] = (), exclude: Iterable[str] = (),
-              page: bool = False, unload: bool = False,
+              page: bool = False, unload: bool = False, preempt: bool = False,
               sleep: Callable[[float], None] = time.sleep,
               clock: Callable[[], float] = time.monotonic) -> Outcome:
     """Room for `need` bytes on `server`'s card under the reclaimer's line,
@@ -576,7 +580,13 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
     be let over the line where the node's rule is "page" (the docstring).
     `unload`: the card has already REFUSED the memory (`room_for_refused`):
     the driver could not page it, so room is made by unloading whatever the
-    rule says. Never raises."""
+    rule says. `preempt`: A PERSON'S QUESTION ASKS (operator, 2026-12-07: "the
+    query should have the highest priority"; München's describe run held the
+    35B describer busy, the question's query encoder found 0 MiB free and its
+    cold start ran out its 105 s bound, the search 162.5 s): a busy model the
+    question does not use is unloaded too, after every idle one, and nothing
+    pages beside it — the question's load waits for no other work. Pinned
+    models (a gate's, a pass's) and `protect` still stay. Never raises."""
     from app import gate_twin, model_load, model_pins, model_use, resident
     server = model_load.server_of(server)
     try:
@@ -602,8 +612,10 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
         embed = embed_mode() and not unload
         if embed and horizon is not None:
             horizon = min(horizon, time.time() - RECENT_S)
+        if preempt:
+            working = ()                    # the question goes first: what works gives way, never pages
         # in query mode every load pages, the keeper's own too (`rule`), unless a model works
-        if (page or query_mode()) and not unload and not working and not embed:
+        if (page or query_mode()) and not unload and not working and not embed and not preempt:
             paged = _page(server, need=need, free=free, total=total, used=used, t=t, for_what=for_what,
                           loading=tuple(exclude))
             if paged is not None:
@@ -637,7 +649,7 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
     except Exception as e:   # noqa: BLE001 — nothing known: the load goes as before
         return Outcome(None, need, why=f"{type(e).__name__}: {str(e)[:200]}")
     now = time.time()
-    order = eligible(loaded, horizon)
+    order = eligible(loaded, horizon, preempt=preempt)
     if free + sum(v.size for v in order) < need and not (embed and not working):
         newer = [v for v in loaded if v not in order and v.size > 0]
         host = "" if working else host_short(need - free)
@@ -1301,5 +1313,42 @@ def room_before_load(server: str, model: str) -> Outcome | None:
     except Exception:   # noqa: BLE001
         return None
     from app import model_use
-    # only a load WORK waits on may page: Louise's own (a preload, a check, a gate) keeps today's rule
-    return make_room_for(server, model, horizon=horizon_for(server, model), page=bool(model_use.counts()))
+    # only a load WORK waits on may page: Louise's own (a preload, a check, a gate) keeps today's rule.
+    # A PERSON'S QUESTION pre-empts (`make_room`'s `preempt`): ITS OWN loads — this process
+    # asks (`question_asked`), not merely a claim somewhere on the node — unload a busy model
+    # it does not use rather than wait or page beside it; every model its questions asked
+    # for stays (a leg's busy encoder is never taken by the next leg's load)
+    asked = question_asked(server, model) if model_use.counts() else None
+    return make_room_for(server, model, horizon=horizon_for(server, model), page=bool(model_use.counts()),
+                         preempt=asked is not None,
+                         protect=set(question_models()) | asked if asked is not None else ())
+
+
+#: (server, model) the questions of THIS process asked for while one runs
+#: (`question_asked`): forgotten when none runs here
+_asked: set[tuple[str, str]] = set()
+_asked_lock = threading.Lock()
+
+
+def question_asked(server: str, model: str | None) -> frozenset[tuple[str, str]] | None:
+    """None where no person's question or search runs in THIS process
+    (`dispatch.asking_here`): another process's load — a describe pass's
+    reload, a gate, the worker — takes no question's priority, even while a
+    person asks (review of 08c05bc2: keyed on the node's claim, the describe
+    pass's own reload would have pre-empted the question's busy reranker).
+    Otherwise `(server, model)` is noted, and every model this process's
+    questions asked for since one began is returned: a question's own,
+    busy or not, which its loads never take (`model_load.ensure_loaded` notes
+    each). Never raises."""
+    try:
+        from app.rage import dispatch
+        here = dispatch.asking_here()
+    except Exception:   # noqa: BLE001 — unread: no question here, today's rule
+        here = False
+    with _asked_lock:
+        if not here:
+            _asked.clear()
+            return None
+        if model:
+            _asked.add((server, model))
+        return frozenset(_asked)

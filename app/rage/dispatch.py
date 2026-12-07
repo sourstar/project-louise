@@ -673,6 +673,16 @@ def searching():
                 _searches["ended"] = time.monotonic()
 
 
+def asking_here() -> bool:
+    """Whether a person's question or search runs in THIS process now
+    (`question`, `interactive`, `searching`). Not the node's claim
+    (`interactive_active`): another process's load while a person asks is
+    still that process's work (the room it may take, model_evict
+    `room_before_load`)."""
+    with _board.lock:
+        return _board.live > 0 or _searches["live"] > 0
+
+
 def quiet_s() -> float:
     """HOW LONG THIS PROCESS HAS RUN NO STEP OF A QUESTION: no search
     (`searching`), no answer being written, no sentence read aloud, no
