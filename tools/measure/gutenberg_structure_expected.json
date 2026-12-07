@@ -1,5 +1,5 @@
 {
- "about": "München's hand check of the structure census (dce9471b, it, 30 books, 2026-12-07), one entry per finding quoted: [book, the paragraph's first words as quoted, the role it should have]. A paragraph is found by its start (case and spacing ignored); roles are app/plugins/gutenberg/structure.py's. `collection`: [book, true/false]. Checked by tools/measure/gutenberg_structure_census.py --expect. 71151's collection verdict is left out: München called the census's verdict right without saying which it was.",
+ "about": "München's hand check of the structure census (dce9471b, it, 30 books, 2026-12-07), one entry per finding quoted: [book, the paragraph's first words as quoted, the role it should have]. A paragraph is found by its start (case and spacing ignored); roles are app/plugins/gutenberg/structure.py's. `collection`: [book, true/false]. Checked by tools/measure/gutenberg_structure_census.py --expect. 48332's «Giungi roba…» is note (München, 2026-12-07: the hand check faulted only its call as toc; the EPUB puts it in note 269). 71151 is no collection (München: \"collection verdict is right (no bylines)\").",
  "roles": [
   [
    "47890",
@@ -594,7 +594,7 @@
   [
    "48332",
    "«Giungi roba al pignato Satanasso",
-   "body"
+   "note"
   ]
  ],
  "collection": [
@@ -608,6 +608,10 @@
   ],
   [
    "45807",
+   false
+  ],
+  [
+   "71151",
    false
   ]
  ]

@@ -90,14 +90,15 @@ roles, 4 on collections, 30 books; `gutenberg_structure_census --epubs … --exp
 
 | | findings that hold | collections right |
 |---|---|---|
-| version 1 | 3 of 115 (4 quotes not found) | 0 of 4 |
-| version 2 | 118 of 119 | 3 of 3 |
+| version 1 | 3 of 115 (4 quotes not found) | 1 of 4 |
+| version 2 | 119 of 119 | 4 of 4 |
 
 - 4 findings were unmatched only because the check compared punctuation (’ against ', a note marker). It now
   compares words, which brings the total to 119.
-- 71151's collection verdict is left out: München did not say which it was.
-- The one finding that fails: 48332's «Giungi roba al pignato Satanasso», which München calls body. The book
-  puts it inside note 269 (`div.footnote`), as a sonnet the note quotes, and version 2 says `note`.
+- München, the same day, settled two:
+  - 48332's «Giungi roba al pignato Satanasso» is a sonnet the book quotes inside note 269 (`div.footnote`):
+    `note`. The hand check had faulted only its call as `toc`.
+  - 71151 is no collection.
 - The rules were tuned on these 30 books, so they were checked on 129 random Italian books they had not seen,
   by eye:
   - Three rounds of 50–70 drawn non-body paragraphs found four faults, each fixed: a contents a book classes
