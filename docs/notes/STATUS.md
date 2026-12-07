@@ -100,6 +100,14 @@ measured (published figures disagree).
   the pass stopped and rose to 10,867 MiB in 44 s after its restart. FIXED: what `hold` counts is counted
   against the budget as before, and against the measured room once, in the working set (`_resident`). The
   wait line says how much of the reserved figure is held.
+- **THE PACK NO LONGER HOLDS ITS OPEN CHUNK** (operator: "Do it"): each answered slice goes into its chunk's
+  tmp file as soon as the slices before it have (`_ChunkStream`, the one writer thread). The file is the one
+  `_write_slices` wrote from the whole chunk, byte for byte (tests: uneven slices, `line` cut inside and across
+  slices). Main keeps of a chunk only its label rows until the commit. At most workers + 2 slices are out of
+  their file; a writer behind makes the reader wait. After each commit, main's freed heap is given back
+  (`parallel.give_back_heap`: Arrow's pool, then `malloc_trim(0)`). The line "freed heap given back, anon X ->
+  Y MiB (N ms)" is said when it frees at least 64 MiB. Owed from the node: main's RssAnon during a lap, and
+  those lines.
 - **A STEP-SISTER'S PROMPT IS HER SOURCE'S OWN** (operator: "each source supplies its own prompt, with an
   operator option"): a plugin's `describe_prompt` (the Met's = the platform's text, no bytes move), the
   platform's where it supplies none, or `create step --prompt-file`; `create step` says which. The candidate

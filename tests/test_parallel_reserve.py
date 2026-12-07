@@ -293,3 +293,15 @@ def test_a_hold_given_back_twice_gives_back_once(monkeypatch):
     give()
     give()
     assert parallel.resident() == 0 and parallel.reserved() == 0
+
+
+def test_give_back_heap_trims_this_process_and_reads_its_anon_memory():
+    """`give_back_heap`: Arrow's pool and glibc's heap, here, in one call:
+    (anon before, after, ms) where glibc and /proc are (this Linux)."""
+    junk = [bytes(20_000) for _ in range(5_000)]           # ~100 MB of the heap, then freed
+    del junk
+    got = parallel.give_back_heap()
+    assert got is not None
+    before, after, ms = got
+    assert before > 0 and after > 0 and ms >= 0
+    assert after <= before + 8 * 2 ** 20, "a trim never grows the heap"
