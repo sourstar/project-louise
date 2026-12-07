@@ -36,6 +36,11 @@ measured (published figures disagree).
   The memory trace keeps 12 app frames a thread (6 did not reach the stream that called). Not the cause, and
   still true: legi_F's startup scan holds its whole origin until its last ref (~1.4 KB a unit, ~3.2 GiB at
   2.4 M, measured synthetically), EUR-Lex5's walk ~540 B a unit.
+- **A STEP-SISTER'S PROMPT IS HER SOURCE'S OWN** (operator: "each source supplies its own prompt, with an
+  operator option"): a plugin's `describe_prompt` (the Met's = the platform's text, no bytes move), the
+  platform's where it supplies none, or `create step --prompt-file`; `create step` says which. The candidate
+  prompt is tested by München on the selected describer only (the operator) before met-described's
+  re-creation (derived-reading-amendment.md §12).
 
 ### 2026-12-06
 

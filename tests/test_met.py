@@ -2,9 +2,11 @@
 docs/notes/image-collections.md §8–§12). No network: the fixtures are three
 real API answers (2026-11-28) and tiny stand-in images under their names."""
 import hashlib
+import itertools
 import json
 import os
 import shutil
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -314,6 +316,10 @@ class _Collection:
         self.corpus_dir = corpus_dir
 
 
+#: the simulated clock of the CSV's landings (below)
+_LANDINGS = itertools.count(1)
+
+
 def _csv_transport(rows: str):
     t = _Transport()
     inner = t.fetch_one
@@ -323,6 +329,14 @@ def _csv_transport(rows: str):
             t.calls.append(f"{endpoint.url}/{remote.remote}")
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_text(_HEADER + rows, encoding="utf-8")
+            # A CSV LANDS AT ITS OWN TIME (2026-12-07, the staging of 7bae1059):
+            # the held CSV's identity is its size and mtime, and the Met's CSV
+            # lands at most once a day. Two same-size CSVs written here within
+            # one tick of a coarse file clock (Docker Desktop's kernel) were one
+            # identity, and the moved row was never judged. Each landing is a
+            # second after the one before, as a day after is in the field
+            stamp = time.time_ns() + next(_LANDINGS) * 1_000_000_000
+            os.utime(dest, ns=(stamp, stamp))
             return len(_HEADER + rows)
         return inner(endpoint, remote, dest, resume_from)
     t.fetch_one = fetch_one
@@ -767,3 +781,18 @@ def test_a_refetch_records_nothing_in_the_corpus(tmp_path):
         acquire_met.MetUnits(transport=_Gone("objects/45734")).refetch(
             ACQUIRE_REGISTRY["met"], acquire_met.unit_path(45734), tmp_path)
     assert not (tmp_path / acquire_met.UNSERVED).exists()
+
+
+def test_two_csv_landings_are_two_identities_on_a_coarse_clock(tmp_path, monkeypatch):
+    """The staging of 7bae1059: two same-size CSVs landed within one tick of
+    a coarse file clock were one identity. The wall clock stopped here: each
+    landing still has its own."""
+    monkeypatch.setattr(time, "time_ns", lambda: 1_700_000_000_000_000_000)
+    ids = []
+    for rows in ("2,45734,Quail,a\n", "2,45734,Quail,b\n"):
+        dest = tmp_path / "MetObjects.csv"
+        _csv_transport(rows).fetch_one(Endpoint(transport=Transport.HTTPS, url=acquire_met.CSV_URL),
+                                       RemoteFile(rel_path="MetObjects.csv", remote=acquire_met.CSV_REMOTE),
+                                       dest, 0)
+        ids.append(acquire_met.csv_identity(dest))
+    assert ids[0][0] == ids[1][0] and ids[0] != ids[1]

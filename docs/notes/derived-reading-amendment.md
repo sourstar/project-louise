@@ -395,3 +395,33 @@ re-stated as the describer's, which her method never read.
 
 **Where it applies.** A step-sister created after this change, by `create step`: met-described's
 re-creation (owed anyway, task #138) takes it, so no reading is redone for it.
+
+## 12. The prompt per source (operator, 2026-12-07)
+
+The operator: "I agree, each source supplies its own prompt, with an operator option. Test the
+prompt only with the selected imager".
+
+- **Her prompt** (09 §9.3 `step_of.method.prompt`, inside `collection_id`) is her source plugin's own
+  `describe_prompt` (the Met's: an art object's materials, figures, inscriptions), the platform's
+  `describe/method.json` where the source supplies none, or `create step --prompt-file FILE`
+  (operators, the command line only: RULE 2, the Library never asks). `create step` says which.
+- **No bytes move with the change** (RULE 1): the Met's own prompt is the platform's text every Met
+  step-sister was made with, until the test names a better one.
+- **The test** (München, the selected describer only: Qwen3.6-35B-A3B Q4, 1024 px, greedy): today's
+  prompt against a candidate written against the shoot-out's mistakes (invented objects, figures
+  miscounted, eyes misread, a misread signature), on the ten masterpieces and, held out, the read set's
+  16 figures. The candidate is adopted as the Met's prompt only if it makes fewer invented or wrong
+  details on both sets and loses no true detail that matters; met-described's re-creation (owed
+  anyway) takes the winner, so no reading is redone for it.
+- **A source with no prompt of its own** (EUR-Lex's figures: tables, diagrams, formulas) is read with
+  the platform's until its plugin supplies one, measured on its own figures.
+- **The test, counted** (München, 2026-12-07, the operator's "Run it"; Qwen3.6-35B-A3B Q4, 52 answers,
+  all ended by the model; A's ten texts byte-identical to 12-06's): **A STAYS.** The ten masterpieces,
+  which B was written against: B 4, A 3, parity 3, about 8 invented or wrong each. B kept the errors it
+  targeted (the open box lid, six Ugolino figures, "appears to read A. Rodin", the closed kouros eyes,
+  one cypress), and lost the armour's fleurs-de-lis and the Bruegel's drinkers. The 16 held-out
+  figures: A 6, B 3, parity 7. B named an artist ("J. Constable"), misread an engraving's church, and
+  saw motifs and arcs that are not there. B's own failure: told to say an inscription is there but
+  unreadable, it invents unreadable inscriptions where none are. Speed is about even (masterpieces
+  5.45 / 4.85 s, figures 3.45 / 3.40 s). A prompt alone does not fix the counting or the signatures;
+  the attribution check (§11) is the tool for signatures.

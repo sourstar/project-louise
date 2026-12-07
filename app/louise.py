@@ -103,6 +103,9 @@ def cmd_create(a) -> int:
         return cmd_create_annotations(a)
     if a.plugin == cx.STEP_PLUGIN:
         return cmd_create_step(a)
+    if getattr(a, "prompt_file", None):
+        raise CodexError("--prompt-file belongs to `create step`: the prompt her describer reads "
+                         "each figure with")
     if getattr(a, "dry_run", False):
         # 2026-10-27: the flag was read by `create annotations` alone, and a
         # plain create given it minted a collection (wikidata-p2 on the node)
@@ -285,8 +288,10 @@ def cmd_create_step(a) -> int:
     node (RULE 2; app/hold/step_create.py): her source's latest snapshot and
     space, the describer `[models] image_to_text` names and the run its load
     stated, its model file as served, the platform's default method and read
-    set. Her space is her source's, so its calibration member is the source's
-    bytes, copied (RULE 1). Prints her collection_id."""
+    set. Her prompt is her source's own, the platform's where it supplies
+    none, or an operator's `--prompt-file` (operator, 2026-12-07); which one
+    is said. Her space is her source's, so its calibration member is the
+    source's bytes, copied (RULE 1). Prints her collection_id."""
     from app import collections as collections_mod, config
     from app.hold import step_create
     if a.recipe:
@@ -305,8 +310,11 @@ def cmd_create_step(a) -> int:
                          "it nothing pins what wrote her records")
     server = config.CHAT_URL.removesuffix("/v1")
     root = a.root or _default_root()
+    given = getattr(a, "prompt_file", None)
     codex = step_create.build(Path(root), a.step_of, server=server, model=model,
-                              vega_url=config.VEGA_URL)
+                              vega_url=config.VEGA_URL,
+                              prompt=step_create.prompt_file(given) if given else None,
+                              say=lambda line: print(line, file=sys.stderr))
     created = col.create(root, codex, name=a.name)
     for member, src in col.complete_members(root, created):
         print(f"member: {member} — from {src}", file=sys.stderr)
@@ -9143,6 +9151,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--of", default=None, dest="step_of", metavar="COLLECTION",
                    help="create step: the held collection her method reads (its latest snapshot); "
                         "everything else is the node's (RULE 2)")
+    p.add_argument("--prompt-file", default=None, dest="prompt_file", metavar="FILE",
+                   help="create step, operators only: the prompt her describer reads each figure "
+                        "with, instead of her source's own (or the platform's where it supplies "
+                        "none); the file's UTF-8 text, surrounding whitespace removed, byte-exact "
+                        "in her Codex (step_of.method.prompt, inside collection_id)")
     # `create annotations` (02 §2.10): claims about another collection's records
     p.add_argument("--annotates", default=None, metavar="COLLECTION", action="append",
                    help="create annotations: the collection the claims are about (id, prefix or name); "

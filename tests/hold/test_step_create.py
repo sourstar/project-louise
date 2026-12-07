@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -179,3 +180,78 @@ def test_her_method_checks_the_makers_and_date_her_sources_plugin_states():
     assert "check" not in sc.method(run, config="sha256:" + "3" * 64, label="x", set_id=read_set.set_id(),
                                     precision="F16", settings={k: v for k, v in settings.items()
                                                                if k != "check"})
+
+
+# --- her prompt: her source's own, the platform's, or the operator's file -------
+
+def test_a_source_supplies_its_own_prompt_and_one_that_does_not_gets_the_platforms():
+    """Operator, 2026-12-07: "each source supplies its own prompt, with an
+    operator option"."""
+    platform = sc.defaults()["prompt"]
+    met = sc.describe_prompt("met")
+    assert met and sc.choose_prompt("met", platform) == (met, "met's own")
+    assert sc.describe_prompt("pubmed") is None and sc.describe_prompt(None) is None
+    text, whose = sc.choose_prompt("pubmed", platform)
+    assert text == platform and whose.startswith("the platform's: pubmed supplies none")
+    assert sc.choose_prompt("met", platform, operator="Say what you see.") == \
+        ("Say what you see.", "the operator's file (--prompt-file)")
+
+
+def test_the_mets_prompt_is_the_platforms_text_until_the_test_names_another():
+    """No step-sister's bytes move with the change itself (RULE 1): the Met's
+    own prompt is the text every Met step-sister was made with."""
+    assert sc.describe_prompt("met") == sc.defaults()["prompt"]
+
+
+def test_the_operators_prompt_file_is_its_text_and_an_empty_or_unreadable_one_is_refused(tmp_path):
+    f = tmp_path / "p.txt"
+    f.write_text("Describe the figure.\n", encoding="utf-8")
+    assert sc.prompt_file(f) == "Describe the figure."
+    f.write_text(" \n", encoding="utf-8")
+    with pytest.raises(CodexError, match="empty"):
+        sc.prompt_file(f)
+    f.write_bytes(b"\xff\xfe\x00bad")
+    with pytest.raises(CodexError, match="UTF-8"):
+        sc.prompt_file(f)
+    with pytest.raises(CodexError, match="could not be read"):
+        sc.prompt_file(tmp_path / "missing.txt")
+
+
+def _built(monkeypatch, plugin, **kw):
+    from app.hold import collection as col, describer, seed
+    d = json.loads(_source().canonical())
+    d["plugin"] = plugin
+    src = cx.from_dict(d)
+    monkeypatch.setattr(col, "read", lambda root, name: src)
+    monkeypatch.setattr(seed, "snapshot_ids", lambda root, name: ["2026-11"])
+    monkeypatch.setattr(col, "name_of", lambda root, cid: "src")
+    monkeypatch.setattr(describer, "served_digest", lambda server, model, get=None: lambda: "sha256:" + "3" * 64)
+    engine = dict(json.loads(src.canonical())["space"]["encoder"]["engine"], **GOOD_ENGINE)
+    monkeypatch.setattr(sc, "load_in_force", lambda *a, **k: SimpleNamespace(
+        weights="sha256:" + "4" * 64, engine=engine))
+    monkeypatch.setattr(sc, "describer_label", lambda *a, **k: "Qwen3.6-35B-A3B-UD-Q4_K_M")
+    said: list[str] = []
+    codex = sc.build(Path("/nonexistent"), "src", server="http://m", model="d", vega_url="http://v",
+                     get=lambda *a, **k: None, nonce="0" * 32, say=said.append, **kw)
+    return codex, said
+
+
+def test_her_codex_carries_the_prompt_chosen_and_says_whose(monkeypatch):
+    met, said = _built(monkeypatch, "met")
+    m = met.step_of["method"]
+    assert m["prompt"]["text"] == sc.describe_prompt("met")
+    assert m["prompt"]["sha256"] == hashlib.sha256(m["prompt"]["text"].encode()).hexdigest()
+    assert said == [f"prompt: met's own (sha256 {m['prompt']['sha256'][:16]}…)"]
+    mine, said = _built(monkeypatch, "met", prompt="Say what you see.")
+    assert mine.step_of["method"]["prompt"]["text"] == "Say what you see."
+    assert said[0].startswith("prompt: the operator's file")
+    assert mine.collection_id != met.collection_id, "the prompt is inside collection_id"
+
+
+def test_the_prompt_file_belongs_to_create_step(tmp_path):
+    import argparse
+    from app import louise
+    a = argparse.Namespace(plugin="pubmed", recipe=None, prompt_file="p.txt", dry_run=False,
+                           root=str(tmp_path))
+    with pytest.raises(CodexError, match="--prompt-file belongs to `create step`"):
+        louise.cmd_create(a)
