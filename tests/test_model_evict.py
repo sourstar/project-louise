@@ -206,6 +206,23 @@ def test_a_busy_backend_is_left_alone(card, monkeypatch):
     assert r.unloaded == ["omnivoice-cpp"]
 
 
+def test_a_persons_question_preempts_a_busy_model_it_does_not_use_after_the_idle_ones(card, monkeypatch):
+    """Operator, 2026-12-07: "the query should have the highest priority".
+    München's describe run held the 35B describer busy; the question's query
+    encoder found no room, its cold start ran out its bound and the search
+    took 162.5 s. A question's room (`preempt`) takes a busy model it does not
+    use too — after every idle one; pinned and protected models still stay."""
+    r = card({"louise-describe-35b": 20_000, "omnivoice-cpp": 1_700}, extra_mib=8_500,
+             cpu={"louise-describe-35b": 95.0})
+    _used(louise_describe_35b=0.01, omnivoice_cpp=2)
+    _known(vega_qwen3_embedding_4b=3_900)
+    out = model_evict.make_room_for(S, "vega-qwen3-embedding-4b", horizon=NOW)
+    assert out.fits is False and r.unloaded == [], "work's load: the busy describer is left alone"
+    out = model_evict.make_room_for(S, "vega-qwen3-embedding-4b", horizon=NOW, preempt=True)
+    assert out.fits is True and r.unloaded == ["omnivoice-cpp", "louise-describe-35b"], \
+        "the idle one first, then the busy one the question does not use"
+
+
 # ---- (b) a warm or a check is no use ----------------------------------------------
 
 def test_warm_and_check_traffic_writes_no_use(card, monkeypatch):
