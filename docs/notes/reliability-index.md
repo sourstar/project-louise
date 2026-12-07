@@ -61,6 +61,25 @@ corpus: a collection holds only what its corpus states (CLAUDE.md,
   - **No ambiguity.** Two entries that name different field sets, neither
     containing the other, are refused when the Codex is written. No record
     can then match two entries at one level.
+  - **An entry's sample** is drawn from the records that TAKE it: its
+    stratum minus its more specific strata. A sampled unit is counted in
+    the most specific entry it matches, never in two (the Image session,
+    2026-12-07: the 30 statues count in `{Asian Art, Sculpture}` only;
+    `{Asian Art}` is drawn from the department's other objects).
+  - **The value read.** A stratum's value is the one the source record
+    stated in the snapshot the method read (`step_of.snapshot`; a claim's
+    own source snapshot for an annotations collection). A department the
+    source later renames is a new value with no index; no mapping between
+    names is kept, and a claim keeps the R of the stratum it was read in.
+  - **A derived field.** A stratum field may be a NAMED, versioned
+    derivation over the source record's own fields, written
+    `derive:<name>@<version>`, e.g. `derive:work-century@1`: the century of
+    the work's year as app/reading.py `year_of` reads it from the record
+    (`first_published`, else the authors' dates and the summary's century).
+    It lives in the platform image, is deterministic, reads the record
+    alone, and a change bumps its version, so its values are a new key
+    (invariant 3's rule, applied here). A free expression is never a field
+    (the Gutenberg-data session's Q1, option a).
 
 ## 4. A chain
 
@@ -80,10 +99,25 @@ independent: one image, one pass.
   count in the total.
 - Shown beside it: good / (good + wrong).
 - **The interval** is a bootstrap over the units: 95 %, 10,000 resamples,
-  the percentile interval. Its seed is fixed by `H(collection_id ‖ method ‖
-  stratum)`, so every reader computes the same interval, as invariant 4 (5)
-  asks of an order (the Image session, campaign 1, 2026-12-07: Arms and
-  Armor 82.6 [77.3, 87.5]).
+  the percentile interval. It is a pure function of the entry, fixed byte
+  for byte in 09 §9.3 (`reliability`), so every reader computes the same
+  interval, as invariant 4 (5) asks of an order (the Image session,
+  campaign 1, 2026-12-07: Arms and Armor 82.6 [77.3, 87.5]).
+  - Its seed is `H(method ‖ C(stratum) ‖ C(units))`, C being the canonical
+    JSON text. The same counts give the same interval in any collection and
+    in a review. *Amended 2026-12-07 (Gutenberg-data's Q2):* the first text
+    put `collection_id` in it, which moved the interval of counts carried
+    unchanged into a re-created collection.
+  - Its draws are an HMAC-SHA256 stream in counter mode, the construction
+    of NIST SP 800-108's KDF in counter mode with its input reduced to two
+    counters (the standard's label and length fields carry nothing here),
+    and §9.1's sampler's own HMAC-SHA256: resample r's stream is
+    HMAC-SHA256(seed, u32be(r) ‖ u32be(b)) for b = 0, 1, …, read as 8-byte
+    big-endian words; draw j is word j mod m. Measured 2026-12-07 in plain
+    Python: 0.3 s for 30 units, 14 s for 1,000. It is a pure function of
+    the entry, so a reader computes it once and keeps it as derived data
+    (invariant 6), keyed on the entry's bytes.
+  - A unit with no claims is left out before the draw; m counts the rest.
 - With fewer than two units there is no interval, and the page says so
   ("1 object").
 
