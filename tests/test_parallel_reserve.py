@@ -251,3 +251,45 @@ def test_a_keep_smaller_than_the_shortfall_is_not_stopped_for_nothing(monkeypatc
     state = _node(monkeypatch, main=19.5, each=0.02, n=15)
     assert parallel.reserve(int(1.1 * GB), wait_s=0.2, beside="the wikidata pack's child (d)") is None
     assert state["stopped"] == []
+
+
+# -- what `hold` counts is resident: never twice against the measured room ----------------------
+
+def test_a_pass_s_own_held_slices_do_not_refuse_its_next_child(monkeypatch):
+    # München, 11:29:38Z: working set 18.4 GiB, 4.6 GiB of it the pack's
+    # answered slices (held, resident); its next child 1.1 GiB. Counted twice
+    # (18.4 + 4.6 + 1.1 > 20.4) the pass refused itself for 600 s.
+    _cgroup(monkeypatch, used=int(18.4 * GB))
+    slices = parallel.hold(int(4.6 * GB))
+    try:
+        assert parallel.resident() == int(4.6 * GB) and parallel.reserved() == int(4.6 * GB)
+        assert parallel.room_short(int(1.1 * GB)) == 0
+        child = parallel.reserve(int(1.1 * GB))
+        assert child is not None, "18.4 (the slices in it) + 1.1 fits 20.4"
+        assert parallel.reserve(int(1.1 * GB)) is None, "18.4 + 1.1 reserved + 1.1 does not"
+        assert "(4.6 of it held, resident)" in parallel.room_said(int(1.1 * GB))
+        child()
+    finally:
+        slices()
+    assert parallel.resident() == 0
+
+
+def test_what_is_held_still_counts_against_the_budget(monkeypatch):
+    _cgroup(monkeypatch, used=2 * GB)
+    monkeypatch.setattr(parallel, "pool_memory", lambda: 5 * GB)
+    slices = parallel.hold(int(4.6 * GB))
+    try:
+        assert parallel.reserve(int(1.1 * GB)) is None, "4.6 held + 1.1 is past a 5 GiB budget"
+    finally:
+        slices()
+    give = parallel.reserve(int(1.1 * GB))
+    assert give is not None
+    give()
+
+
+def test_a_hold_given_back_twice_gives_back_once(monkeypatch):
+    _cgroup(monkeypatch, used=2 * GB)
+    give = parallel.hold(GB)
+    give()
+    give()
+    assert parallel.resident() == 0 and parallel.reserved() == 0
