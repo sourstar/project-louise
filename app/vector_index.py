@@ -333,7 +333,43 @@ def idle_compact_due(collection, st: dict | None) -> bool:
     if last is not None and last[0] == fragments and (
             last[1] or time.monotonic() - last[2] < config.VECTOR_INDEX_REFRESH_S):
         return False
+    if _left_as_is(collection, st):
+        return False
     return _idle(collection, st)
+
+
+#: beside the table (the LanceDB directory, outside the dataset Lance manages):
+#: the shape the last idle compaction left
+IDLE_LEFT_FILE = ".idle-compacted.json"
+
+
+def _left_as_is(collection, st: dict) -> bool:
+    """A compaction ALREADY left this table in this shape (rows, fragments),
+    by the record kept beside it — across restarts. The memory above is the
+    process's: eurlex5-nemo-1024's "compacted 10 small fragment(s) of 13 into
+    13" ran at every one of the day's 8 restarts (München, 2026-12-07), its
+    13 fragments being all Lance merges them into."""
+    import json
+    try:
+        got = json.loads((Path(collection.lance_dir) / IDLE_LEFT_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return (isinstance(got, dict) and got.get("fragments") == st.get("fragments")
+            and got.get("rows") == st.get("rows"))
+
+
+def _remember_left(collection, after: dict) -> None:
+    import json
+    import os
+    p = Path(collection.lance_dir) / IDLE_LEFT_FILE
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_name(p.name + ".tmp")
+        tmp.write_text(json.dumps({"fragments": after.get("fragments"), "rows": after.get("rows"),
+                                   "at": int(time.time())}), encoding="utf-8")
+        os.replace(tmp, p)
+    except OSError:
+        pass                                    # remembered in this process only, as before
 
 
 def _idle_compact(collection, con, st: dict, log=None) -> dict | None:
@@ -344,6 +380,8 @@ def _idle_compact(collection, con, st: dict, log=None) -> dict | None:
     out = compact(collection, con, log=log)
     left = (out.get("after") or {}).get("fragments") or st.get("fragments")
     _idle_compacted[str(collection.lance_dir)] = (left, bool(out.get("compacted")), time.monotonic())
+    if out.get("compacted") and out.get("after"):
+        _remember_left(collection, out["after"])        # across restarts (`_left_as_is`)
     return out
 
 
