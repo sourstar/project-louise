@@ -26,7 +26,7 @@
   {% set ns = namespace(chapter=None) %}
   {% for ch in doc.chunks %}
     {% if ch.chapter and ch.chapter != ns.chapter %}{% set ns.chapter = ch.chapter %}<h3>{{ ch.chapter }}</h3>{% endif %}
-    <p id="c{{ ch.seq }}" data-cid="{{ ch.chunk_id }}" class="reader-chunk{% if ch.chunk_id in highlights %} hl{% endif %}">{{ ch.text }}</p>
+    <p id="c{{ ch.seq }}" data-cid="{{ ch.chunk_id }}" class="reader-chunk{% if ch.chunk_id in highlights %} hl{% endif %}{% if ch.moved %} moved{% endif %}">{% if ch.parts %}{% for x in ch.parts %}{% if x.note is defined %}<span class="fn" title="footnote {{ x.note }}, shown where the book calls it">[Footnote {{ x.note }}: {{ x.text }}]</span>{% else %}{{ x.text }}{% endif %}{% endfor %}{% else %}{{ ch.text }}{% endif %}</p>
     {# the pictures this paragraph mentions, drawn or linked (web._reader_plates) #}
     {% if ch.plates %}
     <div class="figures">
@@ -51,6 +51,8 @@
   .reader-chunk{white-space:pre-wrap;line-height:1.55;margin:0 0 12px}
   .reader-chunk.hl{background:rgba(246,196,83,.22);border-left:3px solid var(--brass);padding:6px 8px;border-radius:4px}
   .reader-body h3{margin:16px 0 6px}
+  .reader-chunk .fn{font-size:.88em;color:var(--muted);background:rgba(127,127,127,.10);border-radius:3px;padding:0 3px}
+  .reader-chunk.moved::before{content:"footnotes \2014 shown where the book calls them";font-size:11px;color:var(--muted)}
   .reader-body .figures{display:flex;flex-wrap:wrap;gap:8px;margin:-6px 0 12px}
   .reader-body .plate{margin:0;max-width:240px}
   .reader-body .plate img{display:block;max-width:240px;max-height:240px;border-radius:4px;background:#fff}

@@ -24,9 +24,10 @@ FIRST_BODY = 3
 
 
 def book_census(record: dict) -> dict:
-    from app.plugins.gutenberg import structure
+    from app.plugins.gutenberg import notes, structure
     sections = [tuple(x) for x in record.get("sections") or []]
     r = structure.roles(sections)
+    found = notes.find([str(t or "") for _, t in sections])
     marked, first_body = [], []
     for s, (h, t) in enumerate(sections):
         for i, p in enumerate(structure.paragraphs(str(t or ""))):
@@ -37,7 +38,12 @@ def book_census(record: dict) -> dict:
                 first_body.append({"section": s, "heading": str(h)[:80], "text": p[:SHOWN]})
     return {"uid": record["uid"], "title": record.get("title"), "lang": record.get("lang"),
             "version": structure.VERSION, "counts": r.counts(), "collection": r.collection,
-            "authors": list(r.authors), "marked": marked, "first_body": first_body}
+            "authors": list(r.authors), "marked": marked, "first_body": first_body,
+            # the footnotes (app/plugins/gutenberg/notes.py): found, put at their
+            # markers, and left — a note no marker took, a marker with no note
+            "footnotes": {"version": notes.VERSION, **found.counts(),
+                          "shown": [{"label": m.label, "note": found.notes[m.note].text[:SHOWN]}
+                                    for m in found.markers[:FIRST_BODY]]}}
 
 
 def summary(books: list[dict]) -> list[str]:
@@ -45,13 +51,17 @@ def summary(books: list[dict]) -> list[str]:
     for b in books:
         by.setdefault(str(b["lang"]), []).append(b)
     lines = ["# gutenberg structure census", "",
-             "| lang | books | title page | contents | chapter summaries | bylines | collections |",
-             "|---|---|---|---|---|---|---|"]
+             "| lang | books | title page | contents | chapter summaries | bylines | collections | with notes | "
+             "notes inlined | notes left | markers left |",
+             "|---|---|---|---|---|---|---|---|---|---|---|"]
     for lang, bs in sorted(by.items()):
         def has(role):
             return sum(1 for b in bs if b["counts"].get(role))
+        fn = [b.get("footnotes") or {} for b in bs]
         lines.append(f"| {lang} | {len(bs)} | {has('title_page')} | {has('toc')} | {has('argument')} | "
-                     f"{has('byline')} | {sum(b['collection'] for b in bs)} |")
+                     f"{has('byline')} | {sum(b['collection'] for b in bs)} | {sum(1 for f in fn if f.get('notes'))} | "
+                     f"{sum(f.get('inlined', 0) for f in fn)} | {sum(f.get('notes_left', 0) for f in fn)} | "
+                     f"{sum(f.get('markers_left', 0) for f in fn)} |")
     lines += ["", "## Collections", ""]
     lines += [f"- {b['uid']} {b['title']!r}: {', '.join(b['authors'])}" for b in books if b["collection"]] or ["- none"]
     lines += ["", "## Each book: what is not body, and where its body starts", ""]
@@ -59,6 +69,11 @@ def summary(books: list[dict]) -> list[str]:
         lines += [f"### {b['uid']} {b['title']!r} ({b['lang']})", ""]
         lines += [f"- [{m['role']}] §{m['section']} {m['heading']!r}: {m['text']!r}" for m in b["marked"]]
         lines += [f"- [body starts] §{m['section']} {m['heading']!r}: {m['text']!r}" for m in b["first_body"]]
+        f = b.get("footnotes") or {}
+        if f.get("notes") or f.get("markers_left"):
+            lines.append(f"- [footnotes] {f['notes']} notes, {f['inlined']} at their markers, "
+                         f"{f['notes_left']} left, {f['markers_left']} markers with no note")
+            lines += [f"- [footnote {x['label']}] {x['note']!r}" for x in f.get("shown") or []]
         lines.append("")
     return lines
 

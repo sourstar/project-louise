@@ -81,7 +81,19 @@ content: a date, who a name is, a translation. Many are the editor's, not the au
 **Invariant 3.** (a) changes no chunking or cleaning: no version bump, the space unchanged. (b) and (c) change the
 record's text: PARSER_VERSION 13, the records rebuilt, the chunks of books with notes changed and re-embedded.
 
-**Recommendation: (a) now**, with the census counting the notes (books with notes, markers resolved, notes per
+**Decided (the operator, 2026-12-07, relayed by München): "A. but insert the note were the link is and not at
+the end of the sentence. Edit the reader's page to do the same at read time."** Built:
+`app/plugins/gutenberg/notes.py` (version 1). Each marker, in document order, takes the first untaken note with
+its label after it (numbering restarts per chapter), and the note is put AT THE MARKER in Gutenberg's own
+plain-text form, `[Footnote 1: …]`. The notes a marker took leave their place. The pilot reads chunks so: a
+chunk's `text_hash` stays the chunk's, and `read_hash` names the passage read, which the items' spans are in. A
+chunk left empty is role `note` and is not read. The reader's page (`reader.footnotes`, `/read` and its
+`/screen`) shows the same, with the note styled, and translates exactly what it shows. The census counts notes
+per book: notes inlined, notes left, markers left. Weak: a bracketed number in prose takes the next note with
+its label; a note of several paragraphs moves its first one only; anchors' `href` would match exactly, but
+parser 12 drops it (parser 13 if the census shows the label match fails often).
+
+*The proposal as it was:* **Recommendation: (a) now**, with the census counting the notes (books with notes, markers resolved, notes per
 book). Then (b) or (c) for Architecture with those numbers: (b) if most notes are content, (c) if most are
 apparatus. Said nothing: (a) is built and measured, nothing else moves.
 

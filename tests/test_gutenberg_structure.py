@@ -131,4 +131,4 @@ def test_the_census_shows_what_is_not_body_and_where_the_body_starts():
     assert [m["role"] for m in b["marked"]] == ["title_page"] * 4 + ["toc"]
     assert b["first_body"][0]["heading"] == "TANGERI"
     text = "\n".join(census.summary([b]))
-    assert "| it | 1 | 1 | 1 | 0 | 0 | 0 |" in text
+    assert "| it | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |" in text

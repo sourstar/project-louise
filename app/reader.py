@@ -92,6 +92,43 @@ def document(collection, book_id: int) -> dict | None:
     return {"header": header, "chunks": chunks}
 
 
+def footnotes(doc: dict) -> None:
+    """A Gutenberg book's footnotes shown AT THEIR MARKERS (the operator,
+    2026-12-07: "Edit the reader's page to do the same at read time";
+    app/plugins/gutenberg/notes.py). A view: each chunk's `text` becomes
+    the text as shown, a note at its marker in Gutenberg's own form
+    `[Footnote 1: …]`, so `first_screen` asks the translation of exactly
+    what the page renders; `parts` gives the page its runs and notes; a
+    chunk that held only notes now shown at their markers is `moved`. The
+    stored chunks, their ids and the index are untouched. Another source's
+    document is left as it is."""
+    if str((doc.get("header") or {}).get("source") or "") != "gutenberg":
+        return
+    from .plugins.gutenberg import notes
+    chunks = doc.get("chunks") or []
+    texts = [str(ch.get("text") or "") for ch in chunks]
+    found = notes.find(texts)
+    if not found.markers:
+        return
+    for i, ch in enumerate(chunks):
+        parts = notes.segments(found, i, texts[i])
+        if parts == [{"text": texts[i]}]:
+            continue
+        shown = "".join(notes.rendered(x) for x in parts)
+        lead = len(shown) - len(shown.lstrip())
+        shown = shown.strip()
+        # the runs trimmed as the text is, so the page renders `shown` byte for byte
+        out, at = [], 0
+        for x in parts:
+            r = notes.rendered(x)
+            a, b = max(0, lead - at), max(0, min(len(r), lead + len(shown) - at))
+            at += len(r)
+            if a < b:
+                out.append({**x, "text": x["text"]} if "note" in x else {"text": r[a:b]})
+        ch["text"], ch["parts"], ch["moved"] = shown, out, not shown
+    doc["footnotes"] = found.counts()
+
+
 _ROW_COLUMNS = ("uid, source, native_id, path, lang, title, authors, subjects, "
                 "fts_done, embed_done")
 # a probe of idx_documents_native (source, native_id), UNIQUE

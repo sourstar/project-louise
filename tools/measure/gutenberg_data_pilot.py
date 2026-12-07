@@ -82,6 +82,8 @@ from itertools import zip_longest
 from pathlib import Path
 from typing import Any
 
+from app.plugins.gutenberg import notes as gnotes
+
 #: the main languages: the summary-model table of 2026-11-30
 LANGS = ("en", "zh", "it", "es", "pt", "grc", "el", "nl", "fi", "eo", "fr", "la", "de", "hu", "ca", "sv", "da")
 #: the languages the 27B answers for (the same table); every other one the 35B
@@ -411,6 +413,17 @@ def chunk_roles(codex, record: dict, cut: list[tuple[str, str]]) -> tuple[list[s
         return ["body"] * len(cut), {**said, "unaligned": "the sections' chunks are not the record's: all read"}
     said["chunks"] = {k: got.count(k) for k in structure.ROLES if got.count(k)}
     return got, said
+
+
+def notes_read(found, i: int, text: str, passage: str) -> dict:
+    """What a chunk's passage owes to its notes (app/plugins/gutenberg/notes.py):
+    nothing where it is the chunk; else how many notes it carries at their
+    markers and the hash of the text read."""
+    if passage == text:
+        return {}
+    from app.embeddings import chunk_text_hash
+    return {"notes_inlined": sum(1 for m in found.markers if m.piece == i),
+            "read_hash": chunk_text_hash(passage).hex(), "read_chars": len(passage)}
 
 
 def body_indices(roles: list[str], cap: int | None, runs_of: int, key: str) -> list[int]:
@@ -2438,12 +2451,18 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
         ask = _chat(model)
         t0, chunks = time.monotonic(), []
         cut = list(annotations.chunks_of(codex, record).items())
+        # A BOOK'S NOTES AT THEIR MARKERS (the operator, 2026-12-07; app/plugins/
+        # gutenberg/notes.py): the passage read is the chunk with each note it
+        # calls in place, and without the notes it holds that a marker took
+        found = gnotes.find([t for _, t in cut])
+        read = gnotes.inline([t for _, t in cut], found)
         sense: dict[str, str] = {}
         clock = pilot_clock.Clock()
         at_start = sc.stats() if sc is not None else None
 
         def process(i, cid, text, before):
-            r = one_chunk(text, ask=ask, search=search, prop_ok=prop_ok, find_props=find_props,
+            passage = read[i]
+            r = one_chunk(passage, ask=ask, search=search, prop_ok=prop_ok, find_props=find_props,
                           check=checker.check, entity=checker.entity, book=book_period, before=before,
                           lang=lang, readback=readback, merged=merged, reaches=checker.reaches,
                           constraints=checker,
@@ -2453,6 +2472,9 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
             stated = [r.passage_period.lo, r.passage_period.hi] if r.passage_period else None
             shadow = pilot_entities.one_sense(sense, r.items, r.calls, r.search_s)
             return ({"chunk_id": cid, "index": i, "text_hash": chunk_text_hash(text).hex(), "chars": len(text),
+                     # the passage read, where notes were put at their markers: the
+                     # items' spans are in IT, not in the chunk (text_hash)
+                     **notes_read(found, i, text, passage),
                      "before": len(before or ()), "values": r.values, "unplaced": r.unplaced,
                      "one_sense": shadow,
                      "items": r.items, "statements": r.statements, "dropped_items": r.dropped_items,
@@ -2473,6 +2495,11 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
             indices, beyond = chunk_indices(len(cut), cap, runs_of, wanted)
         else:
             roles_c, structure_said = chunk_roles(codex, record, cut)
+            roles_c = ["note" if r == "body" and not read[i].strip() else r for i, r in enumerate(roles_c)]
+            if found.notes:
+                structure_said = {**structure_said, "footnotes": {"version": gnotes.VERSION, **found.counts()}}
+                if "chunks" in structure_said:
+                    structure_said["chunks"] = {k: roles_c.count(k) for k in dict.fromkeys(roles_c)}
             indices, beyond = chunk_indices(len(cut), cap, runs_of, wanted)
             if wanted is None:
                 indices = body_indices(roles_c, cap, runs_of, f"{seed}{record['uid']}")
