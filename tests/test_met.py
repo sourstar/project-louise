@@ -831,3 +831,77 @@ def test_the_csv_is_hashed_once_a_pass_not_once_per_unserved_object(tmp_path, mo
     assert hashed == [], "this pass's identity, from prepare"
     assert all(e["csv"] == real(tmp_path / "MetObjects.csv")
                for e in acquire_met.read_unserved(tmp_path)[0].values()), "the content identity, unchanged"
+
+
+# ---- these objects first (operator, 2026-12-07; `FIRST`) --------------------
+
+def _unit(oid):
+    return RemoteFile(rel_path=acquire_met.unit_path(oid), remote=f"public/collection/v1/objects/{oid}")
+
+
+def test_the_listed_objects_are_taken_after_the_csv_and_before_the_rest_in_the_lists_order(tmp_path):
+    ep = ACQUIRE_REGISTRY["met"].endpoints[0]
+    acquire_met.write_first(tmp_path, [900, 12, 900, 5])          # repeated once, kept once
+    csv_file = RemoteFile(rel_path="MetObjects.csv")
+    files = [csv_file, *(_unit(o) for o in (1, 5, 12, 40, 900))]
+    units = acquire_met.MetUnits(transport=_csv_transport("1,1,A,8/14/2024 4:52:51 AM\n"))
+    units.prepare(files, files, _Collection(tmp_path), ep)
+    order = [f.rel_path for f in sorted(reversed(files), key=units.sort_key)]
+    assert order == ["MetObjects.csv", *(acquire_met.unit_path(o) for o in (900, 12, 5, 1, 40))]
+
+
+def test_with_no_list_the_pass_keeps_the_listings_order(tmp_path):
+    ep = ACQUIRE_REGISTRY["met"].endpoints[0]
+    csv_file = RemoteFile(rel_path="MetObjects.csv")
+    files = [csv_file, *(_unit(o) for o in (3, 20, 100))]
+    units = acquire_met.MetUnits(transport=_csv_transport("1,3,A,8/14/2024 4:52:51 AM\n"))
+    units.prepare(files, files, _Collection(tmp_path), ep)
+    assert sorted(reversed(files), key=units.sort_key) == files
+
+
+def test_the_list_is_read_at_each_pass_and_cleared_by_an_empty_one(tmp_path):
+    acquire_met.write_first(tmp_path, [7, 3])
+    assert acquire_met.read_first(tmp_path) == [7, 3]
+    acquire_met.write_first(tmp_path, [])
+    assert not (tmp_path / acquire_met.FIRST).exists() and acquire_met.read_first(tmp_path) == []
+    (tmp_path / acquire_met.FIRST).write_text('{"objects": ["7"]}')
+    with pytest.raises(ValueError):
+        acquire_met.read_first(tmp_path)
+
+
+def test_the_engine_fetches_only_pending_units_the_list_orders_nothing_held_again(tmp_path):
+    """The list orders the pass's work items; a held object is not pending, so
+    it is not asked again however it is listed (engine `_build_work_items`)."""
+    from app.acquire import engine
+    ep = ACQUIRE_REGISTRY["met"].endpoints[0]
+    acquire_met.write_first(tmp_path, [40, 1])
+    csv_file = RemoteFile(rel_path="MetObjects.csv")
+    files = [csv_file, *(_unit(o) for o in (1, 5, 40))]
+    pending = {csv_file.rel_path, _unit(5).rel_path, _unit(40).rel_path}     # 1 is held
+    units = acquire_met.MetUnits(transport=_csv_transport("1,1,A,8/14/2024 4:52:51 AM\n"))
+    units.prepare(files, [f for f in files if f.rel_path in pending], _Collection(tmp_path), ep)
+    items = engine._build_work_items(files, pending, ACQUIRE_REGISTRY["met"])
+    items.sort(key=lambda it: units.sort_key(it.data if it.data is not None else it.sidecar))
+    assert [it.data.rel_path for it in items] == ["MetObjects.csv", _unit(40).rel_path, _unit(5).rel_path]
+
+
+def test_fetch_first_writes_the_list_and_counts_what_is_held(tmp_path, monkeypatch, capsys):
+    import argparse
+    from app import louise
+    _held(tmp_path, 436535)
+
+    class C:
+        name, plugin, corpus_dir = "met", "met", str(tmp_path)
+    monkeypatch.setattr(collections_mod, "by_name", lambda n: C if n == "met" else None)
+    ids = tmp_path / "ids.txt"
+    ids.write_text("# the campaign\n436535\nmet:45734\n\n")
+    a = argparse.Namespace(collection="met", ids=str(ids), clear=False)
+    assert louise.cmd_dev_fetch_first(a) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert (out["first"], out["held_already"], out["to_fetch"]) == (2, 1, 1)
+    assert acquire_met.read_first(tmp_path) == [436535, 45734]
+    assert louise.cmd_dev_fetch_first(argparse.Namespace(collection="met", ids=None, clear=True)) == 0
+    assert acquire_met.read_first(tmp_path) == []
+    ids.write_text("abc\n")
+    with pytest.raises(louise.CodexError):
+        louise.cmd_dev_fetch_first(a)

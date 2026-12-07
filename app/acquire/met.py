@@ -302,6 +302,42 @@ def write_owed(corpus: Path, units: list[str]) -> None:
 #: object wins; a torn line is that answer lost, and the object asked again
 UNSERVED = ".met-unserved.jsonl"
 
+#: THESE OBJECTS FIRST (operator, 2026-12-07, through München: "Build a
+#: 'these objects first' option"; the describer campaign's 12 departments the
+#: node held no on-view image for): a list of objectIDs the pass takes before
+#: the rest, written by `louise dev fetch-first`. It ORDERS the pass and
+#: nothing else: the listed objects go through the same unit fetch (images
+#: first, the JSON last, the transfer budget, the etiquette), a held one is
+#: not asked again, and an id the Met does not list is not invented. The CSV
+#: still comes first (the bulk first). Read at the start of a pass (`prepare`),
+#: so a running pass takes a new list once restarted (RULE 1). The standard
+#: alternative is a priority queue in the engine for every plugin (cellar's
+#: `sort_key` is the second user of the hook); it would pay at a third.
+FIRST = ".met-first.json"
+
+
+def read_first(corpus: Path) -> list[int]:
+    """The listed objectIDs in their order, each once; none when the file
+    is absent. A file that is not a list of whole numbers raises."""
+    path = Path(corpus) / FIRST
+    if not path.is_file():
+        return []
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    ids = doc.get("objects") if isinstance(doc, dict) else None
+    if not isinstance(ids, list) or not all(isinstance(i, int) and not isinstance(i, bool) for i in ids):
+        raise ValueError(f"{path}: 'objects' is not a list of objectIDs")
+    return list(dict.fromkeys(ids))
+
+
+def write_first(corpus: Path, ids: list[int]) -> None:
+    """The list, replacing any before it; an empty one removes the file."""
+    path = Path(corpus) / FIRST
+    ids = list(dict.fromkeys(int(i) for i in ids))
+    if not ids:
+        path.unlink(missing_ok=True)
+        return
+    _write_json(path, {"objects": ids, "at": int(time.time())})
+
 
 def csv_identity(held: Path) -> list | None:
     """The held CSV as CONTENT: [size, BLAKE2b-128 of its bytes]. A CSV
@@ -420,6 +456,20 @@ class MetUnits:
         self._csv_id: tuple[Path, list | None] | None = None
         self._rows_lock = threading.Lock()
         self._unserved_lock = threading.Lock()
+        #: FIRST's objects, each to its place in the list (`prepare`)
+        self._first: dict[int, int] = {}
+
+    def sort_key(self, f: RemoteFile):
+        """The engine's order of the pass (spec.UnitFetcher, optional): the
+        CSV, then the objects `FIRST` lists in its order, then the rest by
+        objectID — the listing's own order."""
+        if f.rel_path == CSV_PATH:
+            return (0, 0, 0)
+        oid = object_id_of(f.rel_path)
+        if oid is None:
+            return (3, 0, f.rel_path)
+        i = self._first.get(oid)
+        return (1, i, 0) if i is not None else (2, oid, 0)
 
     def _t(self):
         if self._transport is None:
@@ -440,6 +490,7 @@ class MetUnits:
         held = corpus / CSV_PATH
         nxt = corpus / (CSV_PATH + ".next")
         self._csv_landed = None
+        self._first = {oid: i for i, oid in enumerate(read_first(corpus))}
         listed = {f.rel_path for f in files}
         owed = still_owed(corpus)
         moved: int | None = None
