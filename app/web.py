@@ -69,6 +69,7 @@ from .acquire.specs import ACQUIRE_REGISTRY
 from .verify import backend_gate
 from . import stats as stats_mod
 from .rage import fetch_progress
+from . import live_counts
 from . import status as status_mod
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
@@ -2927,8 +2928,25 @@ def _document_counts_query(collection) -> dict:
         con.set_progress_handler(lambda: (progress(), 0)[1], _COUNTS_PROGRESS_STEPS)
     spans = _archive_spans(collection)
     sql, params = _document_counts_sql(spans)
-    row = con.execute(sql, params).fetchone()
+    # THE LIVE COUNTS' BASE (app/live_counts.py): the triggers' deltas and the
+    # scan read in ONE snapshot, so base = scan − deltas is exact afterwards
+    try:
+        live_counts.ensure(con)
+    except Exception:   # noqa: BLE001 — a manifest that cannot take the row: the scan alone
+        pass
+    con.execute("BEGIN")
+    try:
+        at_scan = live_counts.deltas(con)
+        row = con.execute(sql, params).fetchone()
+    finally:
+        con.execute("COMMIT")
     counts = {k: (row[k] or 0) for k in row.keys()}
+    if at_scan is not None:
+        try:
+            live_counts.rebase(con, counts, at_scan)
+        except Exception as e:   # noqa: BLE001 — the card keeps the scan's counts
+            print(f"{time.strftime('%H:%M:%S')} [{collection.name} warn:library] live counts not rebased: "
+                  f"{type(e).__name__}: {e}"[:300], flush=True)
     if spans:
         # which range these two counts are over: a stored row from before
         # the declaration changed must not be read as today's range
@@ -2973,7 +2991,32 @@ def _counts_ttl_for(name: str) -> float:
     return max(_COUNTS_TTL_S, took / _COUNTS_MAX_DUTY)
 
 
+def _with_live(collection, got: tuple[dict | None, float]) -> tuple[dict | None, float]:
+    """The counts with the LIVE ones laid over them (app/live_counts.py): the
+    total, in scope, parsed, indexed and embedded current at every write; the
+    rest the last scan's. A manifest with no base yet: the scan's alone."""
+    counts, age = got
+    if counts is None:
+        return got
+    try:
+        con = db.connect(collection)
+        try:
+            live = live_counts.read(con)
+        finally:
+            con.close()
+    except Exception:   # noqa: BLE001 — the scan's counts, as before
+        return got
+    if live is None:
+        return got
+    return {**counts, **live}, age
+
+
 def _document_counts(collection) -> tuple[dict | None, float]:
+    """The last scan's counts with the live ones over them (`_with_live`)."""
+    return _with_live(collection, _scanned_counts(collection))
+
+
+def _scanned_counts(collection) -> tuple[dict | None, float]:
     """(counts, age_seconds). Serves a cached value immediately and refreshes
     behind it. A COLD cache no longer blocks for long: seven collections at
     ~25 s of full scan each made the first Library view after a restart a
