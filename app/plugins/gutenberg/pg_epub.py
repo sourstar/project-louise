@@ -75,6 +75,24 @@ _SCENE = "* * * * *"
 _I_ON = "\x05"
 _I_OFF = "\x06"
 _ITALIC_TAGS = frozenset({"i", "em", "cite"})
+#: THE BOOK'S OWN MARKS (the operator, 2026-12-07: "Count marks first, then
+#: B + A"; app/plugins/gutenberg/structure.py reads them at read time,
+#: `marks_at_read`, and parser 13 would keep them in the record, `extra.marks`,
+#: if Architecture and the operator take it). At every paragraph break the
+#: walk writes the marks of the block elements then open — their classes
+#: and `epub:type`s, `tag.class` and `tag:type` — as a paragraph of their
+#: own, `_MARK` + tokens + `_MARK_END`. `sections_marked` takes those
+#: paragraphs out before anything else reads the text, so the text is
+#: byte for byte parser 12's (measured on 159 books) and every chunk and
+#: vector stays; each paragraph keeps the marks it was written under. Control
+#: characters cannot occur in XHTML text, so none collides.
+_MARK = "\x0e"
+_MARK_END = "\x0f"
+#: elements whose marks a paragraph is written under: the blocks, and the
+#: sectioning elements that wrap them; never body or html, which wrap all
+_MARKED = frozenset({"p", "div", "li", "tr", "blockquote", "pre", "section", "article", "figure",
+                     "figcaption", "table", "dd", "dt", "dl", "ul", "ol", "aside", "nav", "header",
+                     "footer", "main", "center"})
 #: elements with no end tag: never on the open-element stack
 _VOID = frozenset({"br", "hr", "img", "meta", "link", "input", "col", "area",
                    "base", "wbr", "source", "param", "embed", "track"})
@@ -259,6 +277,8 @@ class _Text(HTMLParser):
         self._italic_classes = italic              # classes the book's CSS sets italic
         self._open: list[tuple[str, bool]] = []    # open elements, and whether italic
         self._ital = 0                             # open italic elements
+        self._marks: list[tuple[str, tuple[str, ...]]] = []   # open marked elements, their tokens
+        self._said: str | None = None              # the marks last written
 
     def _is_italic(self, tag, attrs) -> bool:
         if tag in _ITALIC_TAGS:
@@ -283,15 +303,33 @@ class _Text(HTMLParser):
         ital = tag not in _VOID and self._is_italic(tag, attrs)
         if tag not in _VOID:
             self._open.append((tag, ital))
+        if tag in _MARKED:
+            a = dict(attrs)
+            self._marks.append((tag, tuple(
+                [f"{tag}.{c}" for c in (a.get("class") or "").split()]
+                + [f"{tag}:{t}" for t in (a.get("epub:type") or "").split()])))
         self._start(tag, attrs)          # the element's own break or marker first
         if ital:
             if not self._ital:
                 self.parts.append(_I_ON)
             self._ital += 1
 
+    def _mark(self) -> str:
+        """The paragraph of marks the text after this break is written under."""
+        said = " ".join(sorted({t for _, ts in self._marks for t in ts}))
+        if said == self._said:          # written once, where they change: the paragraphs after keep them
+            return "\n\n"
+        self._said = said
+        return f"\n\n{_MARK}{said}{_MARK_END}\n\n"
+
     def _close(self, tag) -> None:
         """Pop `tag` and anything left open inside it (forgiving, as the
         parser is); a run ends when its last italic element does."""
+        if tag in _MARKED:
+            for i in range(len(self._marks) - 1, -1, -1):
+                if self._marks[i][0] == tag:
+                    del self._marks[i:]
+                    break
         for i in range(len(self._open) - 1, -1, -1):
             if self._open[i][0] == tag:
                 n = sum(1 for _, it in self._open[i:] if it)
@@ -310,7 +348,7 @@ class _Text(HTMLParser):
             self._brk(f"\n\n{_SCENE}\n\n")
             return
         if tag in _HEADINGS:
-            self._brk(f"\n\n{_HEAD}{tag[1]}")
+            self._brk(f"{self._mark()}{_HEAD}{tag[1]}")
             return
         if tag in ("sup", "sub"):
             # An exponent FUSED into its base changes the number: "10<sup>
@@ -341,7 +379,7 @@ class _Text(HTMLParser):
                 self.parts.append(_IMG)
             return
         if tag in _BLOCK:
-            self._brk("\n\n")
+            self._brk(self._mark())
 
     def handle_startendtag(self, tag, attrs):
         if tag in _HEADINGS or tag in ("sup", "sub") or tag in _SKIP or self._skip:
@@ -359,13 +397,13 @@ class _Text(HTMLParser):
             return
         self._close(tag)                 # a run ends BEFORE the element's break
         if tag in _HEADINGS:
-            self._brk(f"{_HEAD_END}\n\n")
+            self._brk(f"{_HEAD_END}{self._mark()}")
             return
         if tag in ("sup", "sub"):
             self.parts.append("}")
             return
         if tag in _BLOCK:
-            self._brk("\n\n")
+            self._brk(self._mark())
 
     def handle_data(self, data):
         if not self._skip:
@@ -600,7 +638,7 @@ def _undefer(text: str, alts: list[str]) -> str:
     return "\n\n".join(out)
 
 
-_SENTINELS = re.compile(f"{_HEAD}[1-6]?|{_HEAD_END}")
+_SENTINELS = re.compile(f"{_HEAD}[1-6]?|{_HEAD_END}|{_MARK}[^{_MARK_END}]*{_MARK_END}")
 
 
 def _plain(structured: str) -> str:
@@ -708,38 +746,88 @@ def sections(path: Path) -> tuple[list[tuple[str, str]], list[str]]:
     to WHOLE PARAGRAPHS only, so a verse line inside a stanza can never be
     taken for a chapter.
     """
+    got, unplaced, _ = sections_marked(path)
+    return got, unplaced
+
+
+def _unmarked(text: str) -> tuple[str, list[tuple[str, ...]]]:
+    """The text without its paragraphs of marks (`_MARK`), exactly as the
+    walk would have written it with none, and the marks each remaining
+    paragraph was written under."""
+    paras: list[str] = []
+    marks: list[tuple[str, ...]] = []
+    cur: tuple[str, ...] = ()
+    for p in text.split("\n\n"):
+        if p.startswith(_MARK) and p.endswith(_MARK_END) and _MARK_END not in p[:-1]:
+            cur = tuple(p[1:-1].split())
+            continue
+        paras.append(p)
+        marks.append(cur)
+    return "\n\n".join(paras), marks
+
+
+def _runs(marks: list[tuple[str, ...]]) -> list[list]:
+    """`[[tokens, n], …]`: consecutive paragraphs under the same marks, once."""
+    out: list[list] = []
+    for m in marks:
+        if out and out[-1][0] == list(m):
+            out[-1][1] += 1
+        else:
+            out.append([list(m), 1])
+    return out
+
+
+def sections_marked(path: Path) -> tuple[list[tuple[str, str]], list[str], list[list[list]] | None]:
+    """`(sections, unplaced, marks)`: `sections` and `unplaced` exactly as
+    parser 12 cut them, and each section's paragraphs' marks:
+    per section, runs `[[tokens, n], …]` whose n add up to its paragraphs
+    (split at blank lines, as the book chunker splits them). `tokens` are
+    the classes and `epub:type`s of the block elements the paragraph sits
+    in, `tag.class` and `tag:type`, sorted — the book's own markup, read by
+    app/plugins/gutenberg/structure.py. None where the book's markup has no
+    headings and the regex cuts it: its paragraphs cannot be followed."""
     from .pg_text import flat_sections, paragraph_chapters
-    text = _read(path)[1]
+    text, pmarks = _unmarked(_read(path)[1])
     paras = text.split("\n\n")
     first = next((i for i, p in enumerate(paras) if p.startswith(_HEAD)), None)
     if first is None:
         plain = _plain(text)
-        return paragraph_chapters(plain) or (flat_sections(plain), [])
+        got = paragraph_chapters(plain) or (flat_sections(plain), [])
+        return got[0], got[1], None
     out: list[tuple[str, str]] = []
-    front = [q for q in (_SENTINELS.sub("", p).strip() for p in paras[:first]) if q]
+    marks: list[list[list]] = []
+    front = [(q, pmarks[k]) for k, q in ((k, _SENTINELS.sub("", p).strip()) for k, p in enumerate(paras[:first]))
+             if q]
     if front:
-        out.append(("Front matter", "\n\n".join(front)))
+        out.append(("Front matter", "\n\n".join(q for q, _ in front)))
+        marks.append(_runs([m for _, m in front]))
     path_titles: list[str] = []
     body: list[str] = []
+    body_marks: list[tuple[str, ...]] = []
     i = first
     while i < len(paras):
         if paras[i].startswith(_HEAD):
+            at = i
             title, markers, i = _heading(paras, i)
             if body:
                 out.append((" › ".join(path_titles) or "Text", "\n\n".join(body)))
-                path_titles, body = [], []
+                marks.append(_runs(body_marks))
+                path_titles, body, body_marks = [], [], []
             if title:
                 path_titles.append(title)
             body.extend(markers)
+            body_marks.extend([pmarks[at]] * len(markers))
             continue
         q = _SENTINELS.sub("", paras[i]).strip()
         if q:
             body.append(q)
+            body_marks.append(pmarks[i])
         i += 1
     if body:
         out.append((" › ".join(path_titles) or "Text", "\n\n".join(body)))
+        marks.append(_runs(body_marks))
         path_titles = []
-    return out, [" › ".join(path_titles)] if path_titles else []
+    return out, [" › ".join(path_titles)] if path_titles else [], marks
 
 
 # --------------------------------------------------------------------------

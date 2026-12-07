@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from pathlib import Path
 
 #: words of a paragraph shown for the hand check
@@ -26,7 +27,7 @@ FIRST_BODY = 3
 def book_census(record: dict) -> dict:
     from app.plugins.gutenberg import notes, structure
     sections = [tuple(x) for x in record.get("sections") or []]
-    r = structure.roles(sections)
+    r = structure.roles(sections, (record.get("extra") or {}).get("marks"))
     found = notes.find([str(t or "") for _, t in sections])
     marked, first_body = [], []
     for s, (h, t) in enumerate(sections):
@@ -78,6 +79,62 @@ def summary(books: list[dict]) -> list[str]:
     return lines
 
 
+def _norm(s: str) -> str:
+    """The words alone, as a quote typed by hand gives them: no markup, no
+    note markers ("Vomero[76]"), no punctuation (’ and ', « and ")."""
+    s = re.sub(r"\[\w{1,4}\]|\^\{\w{1,4}\}|[\u200b-\u200d\ufeff]", "", s)
+    return " ".join(re.findall(r"[^\W_]+", s.casefold()))
+
+
+def check(expected: dict, records: list[dict]) -> dict:
+    """München's hand check (tools/measure/gutenberg_structure_expected.json)
+    against the roles given now: per finding, the role of the first
+    paragraph that starts with its words (else contains them). `not:X`
+    holds when the role is not X. Returns the passed, the failed with what
+    was given, and the findings no paragraph matched."""
+    from app.plugins.gutenberg import structure
+    by_book = {str(r["uid"]).split(":")[-1]: r for r in records}
+    paras: dict[str, list[tuple[str, str]]] = {}
+    out = {"passed": [], "failed": [], "unmatched": [], "collection": []}
+    for book, words, want in expected.get("roles", []):
+        rec = by_book.get(str(book))
+        if rec is None:
+            continue
+        if book not in paras:
+            secs = [tuple(x) for x in rec.get("sections") or []]
+            r = structure.roles(secs, (rec.get("extra") or {}).get("marks"))
+            paras[book] = [(r.paragraphs[s][i], _norm(p)) for s, (h, t) in enumerate(secs)
+                           for i, p in enumerate(structure.paragraphs(str(t or "")))]
+        w = _norm(words)
+        hit = next((x for x in paras[book] if x[1].startswith(w)), None) or \
+            next((x for x in paras[book] if w in x[1]), None)
+        if hit is None:
+            out["unmatched"].append([book, words, want])
+            continue
+        ok = hit[0] != want[4:] if want.startswith("not:") else hit[0] == want
+        (out["passed"] if ok else out["failed"]).append([book, words, want, hit[0]])
+    for book, want in expected.get("collection", []):
+        rec = by_book.get(str(book))
+        if rec is not None:
+            got = structure.roles([tuple(x) for x in rec.get("sections") or []],
+                                  (rec.get("extra") or {}).get("marks")).collection
+            out["collection"].append([book, want, got])
+    return out
+
+
+def records_of_epubs(paths: list[Path]) -> list[dict]:
+    """Records as parser 13 makes them, from EPUBs at hand (a measurement
+    away from the node): uid, sections and `extra.marks`."""
+    from app.plugins.gutenberg import pg_epub
+    out = []
+    for p in paths:
+        secs, _, marks = pg_epub.sections_marked(p)
+        n = re.sub(r"\D", "", p.stem.split("-")[0])
+        out.append({"uid": f"gutenberg:{n}", "title": p.stem, "lang": "it",
+                    "sections": [list(x) for x in secs], "extra": {"marks": marks} if marks else {}})
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--out", type=Path, required=True)
@@ -86,22 +143,52 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--langs", default="it")
     p.add_argument("--per-lang", type=int, default=30)
     p.add_argument("--seed", default="gutenberg-structure-census-1")
+    p.add_argument("--epubs", type=Path, nargs="*", help="read these EPUBs instead of the node's records")
+    p.add_argument("--expect", type=Path, help="München's hand check to verify (gutenberg_structure_expected.json)")
     a = p.parse_args(argv)
+    if a.epubs:
+        recs = records_of_epubs(a.epubs)
+        return _report(a, recs, [book_census(r) for r in recs])
     from app.louise import _default_root
     from app.pack import records as pack_records
     from tools.measure import gutenberg_data_pilot as pilot
+    from app import collections as collections_mod
+    from app.plugins.gutenberg import structure
     root = a.root or _default_root()
+    corpus = Path(collections_mod.by_name(a.collection).corpus_dir)
     chosen = pilot.books(root, a.collection, seed=a.seed, n=a.per_lang)
-    books = []
+    books, recs = [], []
     for lang in [x for x in a.langs.split(",") if x]:
         for b in chosen.get(lang, []):
-            rec = pack_records.read_fields(Path(b["part"]), b["uid"], ("uid", "title", "lang", "sections"))
+            rec = pack_records.read_fields(Path(b["part"]), b["uid"],
+                                           ("uid", "native_id", "title", "lang", "sections", "extra"))
+            extra = dict(rec.get("extra") or {})
+            if not extra.get("marks"):          # parser 12's record: the marks read from its EPUB (B2)
+                marks = structure.marks_at_read(corpus / str(rec["native_id"]), rec["native_id"],
+                                                rec.get("sections") or [])
+                if marks:
+                    extra["marks"] = marks
+            rec = {**rec, "extra": extra}
+            recs.append(rec)
             books.append(book_census(rec))
+    return _report(a, recs, books)
+
+
+def _report(a, recs: list[dict], books: list[dict]) -> int:
     a.out.mkdir(parents=True, exist_ok=True)
     (a.out / "census.json").write_text(json.dumps(books, ensure_ascii=False, indent=1), encoding="utf-8")
     text = "\n".join(summary(books))
     (a.out / "census.md").write_text(text, encoding="utf-8")
-    print("\n".join(text.splitlines()[:6 + len({b['lang'] for b in books})]))
+    print("\n".join(text.splitlines()[:4 + len({b['lang'] for b in books})]))
+    if a.expect:
+        got = check(json.loads(a.expect.read_text(encoding="utf-8")), recs)
+        (a.out / "expect.json").write_text(json.dumps(got, ensure_ascii=False, indent=1), encoding="utf-8")
+        n = len(got["passed"]) + len(got["failed"])
+        print(f"\nMünchen's findings: {len(got['passed'])} of {n} hold, {len(got['unmatched'])} not found")
+        for book, words, want, role in got["failed"]:
+            print(f"  FAIL {book} {words!r}: want {want}, got {role}")
+        for book, want, have in got["collection"]:
+            print(f"  collection {book}: want {want}, got {have}{'' if want == have else '  FAIL'}")
     return 0
 
 

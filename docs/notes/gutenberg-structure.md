@@ -38,16 +38,84 @@ deterministic rules over the text alone:
 - **The census** (`tools/measure/gutenberg_structure_census.py`) shows, per book, every paragraph not called body
   and where the body starts, for a hand check before the test is rerun.
 
+## Version 2: the book's own marks, then the rules (2026-12-07)
+
+*München's hand census found version 1 right on 0 of 30 books. The operator: "2nd option" (store each paragraph's
+mark in the record), then, relayed by München: "Count marks first, then B + A" — the EPUB's marks read at read
+time (B2), A's rules for books with none; B1 (the record, parser 13) to Architecture with B2's numbers.*
+
+**The marks.** ebookmaker's EPUBs say what a paragraph is in its classes: `div.footnote`, `div.verso`,
+`table.indice`, `div.dedica`, `table.errata`, `div.index`, `div.tnote`, `div.opere`, `p.caption`, `p.sig`.
+Counted on 159 Italian books (the 30 census books and 129 random ones): 154 carry classes; 5 have no heading
+markup, so parser 12 reads them by its regex path and they get no marks.
+
+**Built** (`app/plugins/gutenberg/structure.py`, version 2):
+- **New roles** (TEI P5 and EPUB 3 names): `imprint` (the rights notice), `dedication`, `signed` (a part's
+  author at its end), `note`, `transcriber_note`, `errata`, `index`, `caption`, `catalogue` (the publisher's
+  list).
+- **Marks first** (`MARK_ROLES`). Where the book marks a kind (contents, index, errata, transcriber's note,
+  dedication, publisher's list), no rule guesses that kind anywhere else in it.
+  - Weak marks (title page, verso, figure, signature) yield to a text rule. A verso's rights notice is
+    `imprint` and its printer is `title_page`.
+  - A contents that a book classes `index` is `toc`.
+  - Verse marks keep a poem's lines out of every rule. A poem's line number is no page.
+- **Notes** are the paragraphs `notes.find` puts at a marker: the same match the reader shows.
+- **Rules fixed** (v1's over-calls):
+  - Contents: a page number in roman numerals counts in capitals only ("di", "mi" are no pages); a contents
+    line is a title, never a sentence; a contents needs a run of 3 lines ("FINE DEL TOMO V" alone is none).
+  - Arguments: two thirds of the dash-joined parts must open with a capital (Garibaldi writes in dashes).
+    "SOMMARIO" alone, then its summary, is an argument. An italic head is one unless the section goes on in
+    italics (an italic preface).
+  - Bylines need a "di/by" word or an initial: a title ("La Conversione.") or an addressee ("A SALVATORE
+    FARINA.") is none.
+  - The front:
+    - it ends at a section named as a division or an opening ("PARTE PRIMA", "PREFAZIONE"), so a play's
+      verse is not a title page;
+    - a rights notice is `imprint` anywhere before the first prose;
+    - a dedication is an addressee in capitals.
+  - Named heads (errata, transcriber's note, index, "DELLO STESSO AUTORE") take their list up to the next
+    head. An index's entries are 5 "Name, 84." lines in a row, a year being no page.
+  - A collection: two or more distinct bylines, or signatures each closing a part of 3,000 characters (a
+    letter quoted in a monograph is no part), or a contents naming people (an initial or a title).
+- **B2, the marks at read time** (`structure.marks_at_read`). The parser's own walk is run over the book's EPUB
+  in the corpus, beside the record. Its marks are used only where it gives the record's sections back byte for
+  byte; otherwise the rules alone apply. The pilot (`chunk_roles`) and the census take the record's
+  `extra.marks` where parser 13 wrote them, else these. The cost is one EPUB parse per book read (about 0.13 s).
+- **B1, parser 13** (`pg_epub.sections_marked`, `extra.marks`, `GutenbergSourceV12`) is built and tested,
+  but not part of any deploy: it is a format change, for Architecture. Its text is parser 12's byte for byte
+  on 159 books, so every chunk and vector carries. `extra.marks` is 1.1 % of the text raw, 0.3 % compressed.
+
+**Measured against München's hand check** (`tools/measure/gutenberg_structure_expected.json`: 115 findings on
+roles, 4 on collections, 30 books; `gutenberg_structure_census --epubs … --expect`):
+
+| | findings that hold | collections right |
+|---|---|---|
+| version 1 | 3 of 115 (4 quotes not found) | 0 of 4 |
+| version 2 | 118 of 119 | 3 of 3 |
+
+- 4 findings were unmatched only because the check compared punctuation (’ against ', a note marker). It now
+  compares words, which brings the total to 119.
+- 71151's collection verdict is left out: München did not say which it was.
+- The one finding that fails: 48332's «Giungi roba al pignato Satanasso», which München calls body. The book
+  puts it inside note 269 (`div.footnote`), as a sonnet the note quotes, and version 2 says `note`.
+- The rules were tuned on these 30 books, so they were checked on 129 random Italian books they had not seen,
+  by eye:
+  - Three rounds of 50–70 drawn non-body paragraphs found four faults, each fixed: a contents a book classes
+    `index`, table cells taken for authors, tables of figures read as contents (a contents' pages go
+    forward), and a "Table alphabétique" read as contents.
+  - In the last draw of 50: 46 right, 2 wrong (a song book's table read as index; a "Table alphabétique"
+    as contents, since fixed), and 2 "* * * * *" in the front called title page.
+  - 2 collections are found there, both real ("By JOHN BUNYAN", "BY REV. C. H. POPE").
+- Speed: the census of 129 books, each parsed and given its roles, takes 16 s.
+
 ## Open
 
 | question | options | pros | cons |
 |---|---|---|---|
-| where the roles live | (a) computed when read, as now | no records rebuild, no re-embedding; changes with the rules' version | every stage that wants them calls the detector |
-| | (b) stored in the record (parser 13, 09 §9.5 `sections` amended) | one answer for search, summaries and display; a verifier reproduces them from the origin | a format change; gutenberg's records rebuilt |
-| what the title page gives | facts of the BOOK record (title, author, edition, place, publisher, date: Wikidata P1476, P50, P393, P291, P123, P577) read by their own prompt, as an annotation | the edition's details, which the catalogue often lacks (invariant 11: entity information) | a new step, measured on the census first |
-| what a collection gives | each part an item, `P527 has part`, with its own `P50 author` from its byline or the contents | the lectures become separate works, each with its author | the same |
-
-Recommendation: (a) until the census shows the rules hold. Then (b), with the title page and collection steps.
+| where the marks live | **B2, read time (built, the operator's word)** | no format change, no records rebuild | one EPUB parse per book read; only where the record's text is the walk's; search and display do not see the roles |
+| | B1, the record (parser 13, built, not deployed) | one answer for search, display and extraction; a verifier reproduces it from the origin | a 09 §9.5 change (`extra.marks`); gutenberg re-created on parser 13 (`louise dev carry --rebuilt`: text identical, vectors carry) |
+| what the title page gives | facts of the BOOK record (title, author, edition, place, publisher, date) read by their own prompt, as an annotation | the edition's details (invariant 11: entity information) | a new step |
+| what a collection gives | each part an item, `P527 has part`, with its own author | the parts become separate works | the same |
 
 ## Footnotes (proposal, 2026-12-07)
 

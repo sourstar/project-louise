@@ -1,0 +1,614 @@
+{
+ "about": "München's hand check of the structure census (dce9471b, it, 30 books, 2026-12-07), one entry per finding quoted: [book, the paragraph's first words as quoted, the role it should have]. A paragraph is found by its start (case and spacing ignored); roles are app/plugins/gutenberg/structure.py's. `collection`: [book, true/false]. Checked by tools/measure/gutenberg_structure_census.py --expect. 71151's collection verdict is left out: München called the census's verdict right without saying which it was.",
+ "roles": [
+  [
+   "47890",
+   "distrugge i suoi giuramenti",
+   "body"
+  ],
+  [
+   "47890",
+   "«Eccolo là, babbo, eccolo là",
+   "body"
+  ],
+  [
+   "47890",
+   "Ma in questi giorni di vicende religiose",
+   "body"
+  ],
+  [
+   "53768",
+   "Nota di trascrizione in coda al testo",
+   "transcriber_note"
+  ],
+  [
+   "53768",
+   "Entrando quindi all'esame de' precetti",
+   "body"
+  ],
+  [
+   "53768",
+   "(22) Tutti i più dotti critici del mondo",
+   "note"
+  ],
+  [
+   "53768",
+   "_Ricerche sulla Religione imposta all'antico Popolo Ebreo",
+   "argument"
+  ],
+  [
+   "34640",
+   "RUFINO. Ella è mezza contenta",
+   "body"
+  ],
+  [
+   "34640",
+   "PRUDENZIO. Taci, famulo, carnifice",
+   "body"
+  ],
+  [
+   "34640",
+   "3. _Gli scrittori d'Italia_",
+   "note"
+  ],
+  [
+   "43804",
+   "In sul cominciare del 1323 l'armata guelfa",
+   "body"
+  ],
+  [
+   "43804",
+   "La città di Firenze contava 25 mila cittadini",
+   "body"
+  ],
+  [
+   "43804",
+   "130. Vedasi nel tomo IV il capitolo 26",
+   "note"
+  ],
+  [
+   "43804",
+   "FINE DEL TOMO V",
+   "not:toc"
+  ],
+  [
+   "27608",
+   "Via Alfieri, 9",
+   "title_page"
+  ],
+  [
+   "27608",
+   "Alle 6,15 eravamo al simpatico alberghetto di Pocól",
+   "body"
+  ],
+  [
+   "27608",
+   "[2] Vedi",
+   "note"
+  ],
+  [
+   "7817",
+   "Produced by Claudio Paganelli",
+   "pg_header"
+  ],
+  [
+   "7817",
+   "Franks, and the Online Distributed Proofreading team",
+   "pg_header"
+  ],
+  [
+   "7817",
+   "Il poeta Lodovico Savioli, nel 1803",
+   "body"
+  ],
+  [
+   "7817",
+   "[1] Cfr. il paragrafo VI",
+   "note"
+  ],
+  [
+   "7817",
+   "La Conversione.",
+   "not:byline"
+  ],
+  [
+   "37720",
+   "SPETTACOLI E PASSATEMPI.",
+   "not:byline"
+  ],
+  [
+   "37720",
+   "IL CONTE CAGLIOSTRO.",
+   "not:byline"
+  ],
+  [
+   "37720",
+   "_Proprietà letteraria riservata_",
+   "imprint"
+  ],
+  [
+   "37720",
+   "Tra pratiche superstiziose passava il giorno di S. Giovanni",
+   "body"
+  ],
+  [
+   "56500",
+   "Nacqui il 4 Luglio 1807 in Nizza-marittima",
+   "body"
+  ],
+  [
+   "56500",
+   "Vittorio Richieri — di Nizza — sargento",
+   "body"
+  ],
+  [
+   "56500",
+   "Bertani fu chirurgo in capo",
+   "body"
+  ],
+  [
+   "56500",
+   "Il Lago _dos Patos_ misura",
+   "body"
+  ],
+  [
+   "56943",
+   "Tipografia Umberto Allegretti",
+   "title_page"
+  ],
+  [
+   "56943",
+   "A TE, MIA BUONA GISELDA",
+   "dedication"
+  ],
+  [
+   "56943",
+   "All'ovest dei Grandi Laghi",
+   "body"
+  ],
+  [
+   "56943",
+   "Colla capitolazione di Yorktown",
+   "body"
+  ],
+  [
+   "56943",
+   "4. Il piede inglese equivale a circa",
+   "note"
+  ],
+  [
+   "56943",
+   "Babilonia, 84.",
+   "index"
+  ],
+  [
+   "56943",
+   "Bacon, Nathaniel (rivolta di)",
+   "index"
+  ],
+  [
+   "43860",
+   "Innocenzo IV era morto in Avignone",
+   "body"
+  ],
+  [
+   "43860",
+   "Il doge Contarini, dopo due mesi",
+   "body"
+  ],
+  [
+   "43860",
+   "65. Osservisi nel t. IV, il c. 28",
+   "note"
+  ],
+  [
+   "43860",
+   "FINE DEL TOMO VII",
+   "not:toc"
+  ],
+  [
+   "59416",
+   "Tip. F. ANDO'",
+   "title_page"
+  ],
+  [
+   "59416",
+   "La parola _degenerazione_, che fisiologicamente indica",
+   "body"
+  ],
+  [
+   "59416",
+   "Al Mancini nel dic. 57",
+   "body"
+  ],
+  [
+   "59416",
+   "8. _Raccolta Colombiana_ 5",
+   "note"
+  ],
+  [
+   "59416",
+   "ALLA MIA GINA",
+   "dedication"
+  ],
+  [
+   "59416",
+   "LA MIGLIORE DELLE MIE OPERE",
+   "dedication"
+  ],
+  [
+   "59416",
+   "ERRATA CORRIGE",
+   "errata"
+  ],
+  [
+   "27640",
+   "BIBLIOTECA DI VIAGGI",
+   "title_page"
+  ],
+  [
+   "27640",
+   "—Io non so....—rispose—ma m'immagino",
+   "body"
+  ],
+  [
+   "27640",
+   "«Apritemi, voglio ritornare a casa!",
+   "body"
+  ],
+  [
+   "27640",
+   "Proprietà Letteraria",
+   "imprint"
+  ],
+  [
+   "30043",
+   "La notte del commendatore",
+   "not:body"
+  ],
+  [
+   "60864",
+   "2. È in contraddizione con ciò che dicesi più sopra",
+   "note"
+  ],
+  [
+   "60864",
+   "AGLI ILLUSTRI LETTERATI CAV. FRANCESCO DI MAURO",
+   "dedication"
+  ],
+  [
+   "37776",
+   "A Pafo la dea era rappresentata da un cono in pietra",
+   "body"
+  ],
+  [
+   "37776",
+   "La corruzione nell'antichità",
+   "argument"
+  ],
+  [
+   "37776",
+   "Napoli—Società Editrice Partenopea",
+   "title_page"
+  ],
+  [
+   "79920",
+   "C'era una volta sul Vomero un massaro assai ricco",
+   "body"
+  ],
+  [
+   "79920",
+   "tanto meglio. 5",
+   "body"
+  ],
+  [
+   "79920",
+   "Abecedari antichi, 238",
+   "index"
+  ],
+  [
+   "79920",
+   "1. Suonatori: v. I, 232, n. 3",
+   "note"
+  ],
+  [
+   "59910",
+   "AD JOANNEM BAPTISTAM BECCARIAM",
+   "not:byline"
+  ],
+  [
+   "59910",
+   "vim explodendi acquirit",
+   "body"
+  ],
+  [
+   "59910",
+   "Io non ho fatto più sperienze sull'aria",
+   "body"
+  ],
+  [
+   "59910",
+   "1. Parad, c. 2. v. 96",
+   "note"
+  ],
+  [
+   "6887",
+   "Produced by Claudio Paganelli, Carlo Traverso, Charles",
+   "pg_header"
+  ],
+  [
+   "6887",
+   "Dottrine di Lutero, Calvino, Zuinglio diffuse",
+   "argument"
+  ],
+  [
+   "6887",
+   "Varii Comuni uniti costituiscono una giudicatura",
+   "body"
+  ],
+  [
+   "6887",
+   "(1) SARPI, Storia del Concilio di Trento",
+   "note"
+  ],
+  [
+   "6887",
+   "Intendo raccontare i turbamenti della Valtellina",
+   "body"
+  ],
+  [
+   "66537",
+   "Prima poi che s'interrompa affatto il commercio",
+   "body"
+  ],
+  [
+   "73236",
+   "Arti Grafiche G. MONFRINI",
+   "title_page"
+  ],
+  [
+   "73236",
+   "_I diritti di riproduzione e di traduzioni sono riservati",
+   "imprint"
+  ],
+  [
+   "73236",
+   "Si riterrà contraffatto qualunque esemplare",
+   "imprint"
+  ],
+  [
+   "73236",
+   "«Ma la famiglia contemporanea è dunque",
+   "body"
+  ],
+  [
+   "73236",
+   "Ma le difficoltà nacquero nella sua stessa famiglia",
+   "body"
+  ],
+  [
+   "73236",
+   "Nota del Trascrittore",
+   "transcriber_note"
+  ],
+  [
+   "64899",
+   "_L'Autrice, avendo adempiuto alle vigenti prescrizioni",
+   "imprint"
+  ],
+  [
+   "64899",
+   "egli nel 628 avanti Cristo",
+   "body"
+  ],
+  [
+   "64899",
+   "Ecco come s'intende la legge alla reciprocanza",
+   "body"
+  ],
+  [
+   "64899",
+   "ERRATA-CORRIGE",
+   "errata"
+  ],
+  [
+   "64899",
+   "12. Salvatore Morelli",
+   "note"
+  ],
+  [
+   "45807",
+   "RIFLESSIONI E DOCUMENTI",
+   "not:byline"
+  ],
+  [
+   "45807",
+   "Il Talmud",
+   "not:byline"
+  ],
+  [
+   "45807",
+   "Le conversioni al giudaismo erano, nel xiii secolo ancora",
+   "body"
+  ],
+  [
+   "45807",
+   "Osservato che Giuditta Castilliero ha incolpato",
+   "body"
+  ],
+  [
+   "45807",
+   "(24) _Esodo_, xii, 38",
+   "note"
+  ],
+  [
+   "11685",
+   "Tu mi credi",
+   "body"
+  ],
+  [
+   "11685",
+   "Endimione, ascolta:",
+   "body"
+  ],
+  [
+   "11685",
+   "Io son vinta, io son cieca",
+   "body"
+  ],
+  [
+   "11685",
+   "Nice, Nice, che fai? Non odi come",
+   "body"
+  ],
+  [
+   "71151",
+   "_Gli scritti raccolti in questo volume vennero pubblicati",
+   "body"
+  ],
+  [
+   "71151",
+   "« — _Monsù, doi soldi d'caramel_",
+   "body"
+  ],
+  [
+   "71151",
+   "— Andate fuori.... dai piedi! urlò allora il Niccolini",
+   "body"
+  ],
+  [
+   "71151",
+   "Prima del 48 e prima del 59 amare la patria",
+   "body"
+  ],
+  [
+   "71151",
+   "DELLO STESSO AUTORE",
+   "not:body"
+  ],
+  [
+   "46736",
+   "Quest'opera, di proprietà, per l'Italia, dell'Editore E. Treves",
+   "imprint"
+  ],
+  [
+   "46736",
+   "Il Concilio fu chiuso il 24 di luglio",
+   "body"
+  ],
+  [
+   "46736",
+   "Il Concilio di Basilea si raccolse nel 1431",
+   "body"
+  ],
+  [
+   "46736",
+   "Il successore di Pio IX risponderà alla domanda",
+   "body"
+  ],
+  [
+   "49759",
+   "A SALVATORE FARINA.",
+   "not:byline"
+  ],
+  [
+   "49759",
+   "— Per carità, disse, non me lo faccia più!",
+   "body"
+  ],
+  [
+   "49759",
+   "4. Richet, op. cit. pag. 221",
+   "note"
+  ],
+  [
+   "62813",
+   "ALLA MEMORIA DELL'UNICO MIO FRATELLO OTTONE",
+   "dedication"
+  ],
+  [
+   "62813",
+   "Il Leopardi ebbe vivo e profondo il sentimento del sublime",
+   "body"
+  ],
+  [
+   "62813",
+   "Rendi allo spirto mio; se tu pur vivi",
+   "body"
+  ],
+  [
+   "62813",
+   "4. _Nuovi saggi critici_, 2ª ediz",
+   "note"
+  ],
+  [
+   "62813",
+   "Rileggendo le Ultime Lettere di Jacopo Ortis",
+   "toc"
+  ],
+  [
+   "44168",
+   "I congiurati stavano in questa casa presso al fuoco",
+   "body"
+  ],
+  [
+   "44168",
+   "Ma le cospirazioni si moltiplicavano in Romagna",
+   "body"
+  ],
+  [
+   "44168",
+   "FINE DEL TOMO XI",
+   "not:toc"
+  ],
+  [
+   "58296",
+   "Un sagace avicultore italiano scriveva recentemente",
+   "body"
+  ],
+  [
+   "58296",
+   "La femmina fa da dieci a sedici uova color olivastro",
+   "body"
+  ],
+  [
+   "48332",
+   "L'editore avverte che avendo adempiute tutte le formalità",
+   "imprint"
+  ],
+  [
+   "48332",
+   "La condanna di Maurizio",
+   "body"
+  ],
+  [
+   "48332",
+   "Il 18 aprile 1600, alle istanze del Nunzio",
+   "body"
+  ],
+  [
+   "48332",
+   "[1] Così nel Carteggio del Residente di Venezia",
+   "note"
+  ],
+  [
+   "48332",
+   "«Giungi roba al pignato Satanasso",
+   "body"
+  ]
+ ],
+ "collection": [
+  [
+   "27608",
+   true
+  ],
+  [
+   "37720",
+   false
+  ],
+  [
+   "45807",
+   false
+  ]
+ ]
+}
