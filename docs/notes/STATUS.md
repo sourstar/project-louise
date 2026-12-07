@@ -44,7 +44,16 @@ measured (published figures disagree).
   jina v3's (wikidata) is +281 MiB for one load, but +1,219 MiB and 19 s for sixteen at once; Nemotron's
   (the token-cut layers) is +148 vs +490 MiB. FIXED: one load per sha256 (`app/single_flight.py`), the others
   handed it. Sixteen or 48 threads now cost one load's +281 / +148 MiB, in 1.0 / 0.8 s. A test builds once
-  for 12 threads (12 builds before).
+  for 12 threads (12 builds before). LIVE (241ffe13, 08:16Z): the first five minutes' largest step was +394
+  MiB, free_held 161 MiB, no thread in `tokenizer_for`.
+- **A PAUSE WAITED 7 MIN FOR WIKIDATA'S PACK RESUME.** At 08:16:20Z the pass resumed after 19,000,000 entities.
+  It decompressed and skipped them (bz2 does not seek) for 11 min 41 s, and asked its stop only from its first
+  slice on. The pause of 08:21:04Z took effect at 08:28:11Z. FIXED: the skip asks the stop every 10,000 lines
+  (~0.4 s at the ~27,000 lines/s measured there) and ends the pass where it is, resumable, with nothing
+  submitted. Before, a stopped resume still parsed one more chunk (tests, serial and parallel). STILL OPEN, for
+  the operator: the skip itself grows with the progress made, at ~37 s per million entities, and is paid again
+  at every worker start. A seekable bz2 reader (indexed_bzip2) would make it constant; that is a new
+  dependency.
 - **A STEP-SISTER'S PROMPT IS HER SOURCE'S OWN** (operator: "each source supplies its own prompt, with an
   operator option"): a plugin's `describe_prompt` (the Met's = the platform's text, no bytes move), the
   platform's where it supplies none, or `create step --prompt-file`; `create step` says which. The candidate
