@@ -2998,8 +2998,13 @@ def _with_live(collection, got: tuple[dict | None, float]) -> tuple[dict | None,
     counts, age = got
     if counts is None:
         return got
+    # read-only (db.read_only_connect): one row on every card of every
+    # Library render, never the schema script and the migrations `connect`
+    # runs (1.27 ms against 0.56 ms a manifest, measured on a small one)
     try:
-        con = db.connect(collection)
+        con = db.read_only_connect(collection)
+        if con is None:
+            return got
         try:
             live = live_counts.read(con)
         finally:

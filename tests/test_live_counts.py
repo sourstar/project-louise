@@ -86,3 +86,27 @@ def test_the_card_reads_the_live_counts_over_the_scans(tmp_path, monkeypatch):
     monkeypatch.setattr(web, "_scanned_counts", lambda collection: ({"total": 3, "rdf_done": 0, "blocked": 7}, 900.0))
     counts, age = web._document_counts(c)
     assert counts["rdf_done"] == 3 and counts["blocked"] == 7 and age == 900.0
+
+
+def test_the_card_reads_them_read_only_without_the_schema_script(tmp_path, monkeypatch):
+    """One row on every card of every Library render: `read_only_connect`,
+    never `connect` (its schema script and migrations on each call)."""
+    from app import web
+    c = _collection(tmp_path)
+    con = db.connect(c)
+    _add(con, 2)
+    live_counts.ensure(con)
+    con.execute("BEGIN")
+    at = live_counts.deltas(con)
+    scanned = _scan(con)
+    con.execute("COMMIT")
+    live_counts.rebase(con, scanned, at)
+    con.execute("UPDATE documents SET rdf_done=1")
+    con.close()
+
+    def no_connect(*a, **k):
+        raise AssertionError("a card's live read ran db.connect")
+    monkeypatch.setattr(db, "connect", no_connect)
+    monkeypatch.setattr(web, "_scanned_counts", lambda collection: ({"total": 2, "rdf_done": 0}, 5.0))
+    counts, _age = web._document_counts(c)
+    assert counts["rdf_done"] == 2
