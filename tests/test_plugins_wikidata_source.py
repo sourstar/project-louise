@@ -963,16 +963,18 @@ print(held, pa.default_memory_pool().max_memory())
     assert peaks["streamed"] < 64 * 2 ** 20, peaks
 
 
-def test_what_the_pack_holds_in_the_main_process_is_counted_until_its_chunk_is_written(tmp_path, monkeypatch):
+def test_what_the_pack_holds_in_the_main_process_is_counted_until_it_is_written(tmp_path, monkeypatch):
     """The sixth worker kill: the main process held a chunk's slices and the
     lines in flight, counted by no reservation. A slice's lines are counted
-    from its submission to its child's answer, its result from that answer
-    until its chunk's file is on disk (`parallel.hold`); everything is given
-    back by the pass's end; the pack is the serial one."""
+    from its submission to its child's answer; its table from that answer
+    until it is in its chunk's file (`_ChunkStream.add`, 2026-12-07: no
+    longer until the chunk's commit); its label and language rows until the
+    commit (`parallel.hold`); everything is given back by the pass's end;
+    the pack is the serial one."""
     from app import scheduled_checks
     serial = a_dump(tmp_path / "serial")
     pooled = a_dump(tmp_path / "pooled")
-    pack.build(serial, languages=("en", "fr"), chunk=2, workers=1)
+    pack.build(serial, languages=("en", "fr"), chunk=6, workers=1)
     monkeypatch.setattr(pack, "SUB", 1)
     monkeypatch.setattr(pack, "ProcessPoolExecutor", _Sending)
     monkeypatch.setattr(pack, "_child_nice", lambda: None)
@@ -987,20 +989,154 @@ def test_what_the_pack_holds_in_the_main_process_is_counted_until_its_chunk_is_w
         held.append(n)
         return real_hold(n)
     monkeypatch.setattr(parallel, "hold", hold)
-    at_write: list[int] = []
-    real_write = pack._write_slices
+    rows: list[int] = []
+    real_rows = pack._rows_bytes
 
-    def write(tables, tmp, **kw):
-        at_write.append(parallel.reserved())
-        return real_write(tables, tmp, **kw)
-    monkeypatch.setattr(pack, "_write_slices", write)
-    meta = pack.build(pooled, languages=("en", "fr"), chunk=2, workers=4)
-    assert meta["complete"]
-    assert len(held) == 2 * meta["entities"] > 0 and all(n > 0 for n in held), \
-        "each entity slice (SUB = 1: one a line): its lines, then its result"
-    assert at_write and all(r > 0 for r in at_write), "a chunk's slices are still counted while it is written"
-    assert parallel.reserved() == 0, "every count given back"
+    def rows_bytes(labels, codes):
+        rows.append(real_rows(labels, codes))
+        return rows[-1]
+    monkeypatch.setattr(pack, "_rows_bytes", rows_bytes)
+    at_add: list[int] = []
+    at_close: list[int] = []
+    real_add, real_close = pack._ChunkStream.add, pack._ChunkStream.close
+
+    def add(self, table):
+        at_add.append(parallel.resident())
+        return real_add(self, table)
+
+    def close(self):
+        real_close(self)
+        at_close.append(parallel.resident())
+    monkeypatch.setattr(pack._ChunkStream, "add", add)
+    monkeypatch.setattr(pack._ChunkStream, "close", close)
+    # one chunk of the six entities: nothing else is in flight at its close
+    meta = pack.build(pooled, languages=("en", "fr"), chunk=6, workers=4)
+    assert meta["complete"] and meta["entities"] == 6
+    assert len(held) == 3 * meta["entities"] and len(rows) == meta["entities"], \
+        "each entity slice (SUB = 1: one a line): its lines, its table, its label rows"
+    assert len(at_add) == 6 and all(r > 0 for r in at_add), "a slice's table is counted while it goes into its file"
+    assert sum(rows) > 0 and at_close == [sum(rows)], \
+        "at the chunk's close every table is given back, and only its label rows are still counted"
+    assert parallel.reserved() == parallel.resident() == 0, "every count given back"
     assert _pack_bytes(pooled) == _pack_bytes(serial)
+
+
+def test_a_chunk_streamed_slice_by_slice_is_the_file_written_from_the_whole_chunk(tmp_path):
+    """`_ChunkStream` (2026-12-07): slices handed one at a time — uneven,
+    smaller and larger than a row group, `line` cut inside a slice, across
+    two, at a write's edge — make `_write_slices`'s file of the whole chunk,
+    byte for byte, whatever the window."""
+    for sizes in ([500, 333, 1000, 7, 640, 129], [1] * 70, [64, 64, 1], [5000 % 64, 3, 200]):
+        tables = _slice_tables(sizes)
+        for limit in (pack._BINARY_LIMIT, 20_000, 777):
+            for window in (pack.ROW_GROUP, pack.ROW_GROUP * 3, pack.WRITE_WINDOW):
+                whole, streamed = tmp_path / "whole.parquet", tmp_path / "streamed.parquet"
+                pack._write_slices(tables, whole, limit=limit)
+                out = pack._ChunkStream(streamed, limit=limit, window=window)
+                for t in tables:
+                    out.add(t)
+                out.close()
+                assert streamed.read_bytes() == whole.read_bytes(), (sizes, limit, window)
+    empty = _slice_tables([0])
+    pack._write_slices(empty, tmp_path / "e1")
+    out = pack._ChunkStream(tmp_path / "e2")
+    out.add(empty[0])
+    out.close()
+    assert (tmp_path / "e1").read_bytes() == (tmp_path / "e2").read_bytes(), "no row: the same empty file"
+    with pytest.raises(ValueError):
+        pack._ChunkStream(tmp_path / "x", window=pack.ROW_GROUP + 1)
+
+
+def test_a_streamed_slice_is_let_go_once_added_and_an_abandoned_file_is_removed(tmp_path):
+    """What `add` keeps of a slice is a copy of fewer than ROW_GROUP rows,
+    never the slice's buffers: Arrow's pool falls back by the slice once the
+    caller drops it. `abandon` leaves no file."""
+    import os
+
+    import pyarrow as pa
+    rows = 1000                                            # 1000 % ROW_GROUP rows are kept
+    slice_ = pa.Table.from_pylist([{"index": i, "id": f"Q{i}", "kind": "item", "native_id": str(i),
+                                    "modified": "x", "lastrevid": 7, "pruned": False,
+                                    "line": os.urandom(10_000)} for i in range(rows)], schema=pack.SCHEMA)
+    out = pack._ChunkStream(tmp_path / "x.parquet.tmp")
+    with_it = pa.total_allocated_bytes()
+    out.add(slice_)
+    del slice_
+    kept = pa.total_allocated_bytes()
+    assert with_it > rows * 10_000 and kept < 0.2 * with_it, (with_it, kept)   # measured 10.0 -> 1.1 MB
+    assert out._pending_rows == rows % pack.ROW_GROUP
+    out.abandon()
+    assert not (tmp_path / "x.parquet.tmp").exists()
+
+
+def test_a_writer_behind_holds_the_reader_at_workers_plus_two_slices(tmp_path, monkeypatch):
+    """The answers wait in the main process until they are in their file:
+    with the writer stuck, the reader hands out workers + 2 slices and waits
+    (`keep_up`), then goes on; the pack is the serial one."""
+    import threading
+    import time
+    serial = a_dump(tmp_path / "serial")
+    pooled = a_dump(tmp_path / "pooled")
+    pack.build(serial, languages=("en",), chunk=6, workers=1)
+    monkeypatch.setattr(pack, "SUB", 1)
+    monkeypatch.setattr(pack, "ProcessPoolExecutor", _Sending)
+    monkeypatch.setattr(pack, "_child_nice", lambda: None)
+    _profile(monkeypatch, None)
+    gate = threading.Event()
+    real_add = pack._ChunkStream.add
+
+    def add(self, table):
+        gate.wait(10)
+        return real_add(self, table)
+    monkeypatch.setattr(pack._ChunkStream, "add", add)
+    _Sending.sent = 0
+    got: list[dict] = []
+    run = threading.Thread(target=lambda: got.append(pack.build(pooled, languages=("en",), chunk=6, workers=2)))
+    run.start()
+    deadline = time.monotonic() + 5
+    while _Sending.sent < 4 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    time.sleep(0.3)
+    assert _Sending.sent == 4, "workers + 2 slices out of their file, then the reader waits"
+    gate.set()
+    run.join(30)
+    assert got and got[0]["complete"]
+    assert _pack_bytes(pooled) == _pack_bytes(serial)
+
+
+def test_a_chunk_file_that_cannot_be_written_ends_the_pass_with_its_error_and_no_tmp(tmp_path, monkeypatch):
+    serial = a_dump(tmp_path / "serial")
+    pooled = a_dump(tmp_path / "pooled")
+    pack.build(serial, languages=("en",), chunk=2, workers=1)
+    monkeypatch.setattr(pack, "SUB", 1)
+    real_add = pack._ChunkStream.add
+    calls = {"n": 0}
+
+    def add(self, table):
+        calls["n"] += 1
+        if calls["n"] == 3:
+            raise OSError(28, "No space left on device")
+        return real_add(self, table)
+    monkeypatch.setattr(pack._ChunkStream, "add", add)
+    with pytest.raises(OSError, match="No space left"):
+        pack.build(pooled, languages=("en",), chunk=2, workers=2)
+    assert not list(pack.pack_dir(pooled).glob("*.tmp")), "the abandoned chunk's file is gone"
+    assert parallel.reserved() == 0
+    monkeypatch.setattr(pack._ChunkStream, "add", real_add)
+    assert pack.build(pooled, languages=("en",), chunk=2, workers=2)["complete"]
+    assert _pack_bytes(pooled) == _pack_bytes(serial)
+
+
+def test_a_commit_gives_the_freed_heap_back_and_says_so_when_it_counts(monkeypatch):
+    said: list[str] = []
+    monkeypatch.setattr(parallel, "give_back_heap", lambda: (900 * 2 ** 20, 300 * 2 ** 20, 41.6))
+    pack._give_back_heap(said.append, "d")
+    assert said == ["[wikidata] pack: d: the committed chunk's freed heap given back, anon 900 -> 300 MiB (42 ms)"]
+    monkeypatch.setattr(parallel, "give_back_heap", lambda: (900 * 2 ** 20, 890 * 2 ** 20, 3.0))
+    pack._give_back_heap(said.append, "d")
+    monkeypatch.setattr(parallel, "give_back_heap", lambda: None)
+    pack._give_back_heap(said.append, "d")
+    assert len(said) == 1, "under TRIM_SAY_BYTES, or nothing to read: nothing said"
 
 
 # ---- a resume SEEKS (operator 2026-12-07, "B"): the dump's block index, app/bz2_blocks.py ----
