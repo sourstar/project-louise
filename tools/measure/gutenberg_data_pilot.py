@@ -2194,9 +2194,13 @@ def state() -> dict:
     return out
 
 
-def books(root: Path, name: str) -> dict[str, list[dict]]:
+def books(root: Path, name: str, seed: str = SEED,
+          exclude: Iterable[str] = ()) -> dict[str, list[dict]]:
     """The picked books per language: {lang: [{uid, part}]}, read from the
-    current snapshot's record parts (light fields first, the text later)."""
+    current snapshot's record parts (light fields first, the text later).
+    `seed` another pick (`--seed`), `exclude` books never picked (`--exclude`):
+    the blind test reads books no fix was tuned on (the operator, 2026-12-07)."""
+    gone = set(exclude)
     from app import gutenberg_data
     from app.hold import collection as col
     from app.pack import records as pack_records
@@ -2211,9 +2215,9 @@ def books(root: Path, name: str) -> dict[str, list[dict]]:
         if not part.is_file():
             continue
         for rec in pack_records.iter_fields(part, ("uid", "lang", "subjects", "extra")):
-            if gutenberg_data.select(rec, wave=LANGS).selected:
+            if str(rec["uid"]) not in gone and gutenberg_data.select(rec, wave=LANGS).selected:
                 found.setdefault(str(rec.get("lang")), {})[str(rec["uid"])] = str(part)
-    return {lang: [{"uid": u, "part": uids[u]} for u in pick(uids)] for lang, uids in found.items()}
+    return {lang: [{"uid": u, "part": uids[u]} for u in pick(uids, seed=seed)] for lang, uids in found.items()}
 
 
 #: a book's chunks as they are read, one JSON line each, beside where the book
@@ -2315,7 +2319,8 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
         method: str = "a", only: Iterable[str] | None = None, runs_of: int = 1, context: bool = True,
         merged: bool = False, cache: Path | None = None, use_cache: bool = True, say=print,
         chunks: Iterable[int] | None = None, context_from: Path | None = None,
-        tail_in_system: bool = False, model: str | None = None) -> dict:
+        tail_in_system: bool = False, model: str | None = None, seed: str = SEED,
+        exclude: Iterable[str] = ()) -> dict:
     """`method`: "a", the property written by the model and checked (A);
     "b", the property picked from a candidate list, then checked (A+B).
     `only`: these book uids alone, among the picked ones. `runs_of`: see
@@ -2326,9 +2331,11 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
     alone, in place of `cap`. `context_from`: an earlier run whose chunks
     give a chunk read alone its previous chunk's items (`read_chunks`).
     `tail_in_system`: see TAIL_IN_SYSTEM. `model`: every book read by this
-    chat model in place of its language's (`model_for`)."""
+    chat model in place of its language's (`model_for`). `seed`, `exclude`:
+    another pick of the books, and books never picked (`books`)."""
     global TAIL_IN_SYSTEM
     model_override = model   # the loop's `model` is the book's
+    exclude = tuple(exclude)
     TAIL_IN_SYSTEM = tail_in_system
     wanted = sorted({int(i) for i in chunks}) if chunks is not None else None
     from app.embeddings import chunk_text_hash
@@ -2339,7 +2346,7 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
     start = state()
     say(f"node: {start}")
     codex = col.read(root, name)
-    chosen = books(root, name)
+    chosen = books(root, name, seed=seed, exclude=exclude)
     if only:
         keep = set(only)
         chosen = {lang: [b for b in v if b["uid"] in keep] for lang, v in chosen.items()}
@@ -2438,7 +2445,8 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
         os.replace(tmp, dest)
         saved.unlink(missing_ok=True)       # the book holds them now
         say(f"{lang} {record['uid']}: {len(chunks)} chunks in {book['seconds']} s")
-    summary = {"state_at_start": start, "loads": loads, "seed": SEED, "books_per_language": BOOKS, "cap": cap,
+    summary = {"state_at_start": start, "loads": loads, "seed": seed, "excluded": sorted(exclude),
+               "books_per_language": BOOKS, "cap": cap,
                "runs_of": runs_of, "context": context, "chunks": wanted, "tail_in_system": tail_in_system, "cache": sc.stats() if sc is not None else None,
                "picked": {lang: [b["uid"] for b in v] for lang, v in chosen.items()}}
     (out / "summary.json").write_text(json.dumps(summary, indent=1, ensure_ascii=False), encoding="utf-8")
@@ -3165,6 +3173,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--model", default=None, metavar="NAME",
                    help="every chat call to this model in place of the language's (the decided table), e.g. "
                         "louise-chat-qwen4-35b-a3b; give the run its own --out and --compare it with the other")
+    p.add_argument("--seed", default=SEED,
+                   help="another pick of the books (default the pilot's own); the blind test uses a new one")
+    p.add_argument("--exclude", default="", metavar="UID,…",
+                   help="never pick these books (the blind test: the books the fixes were tuned on)")
     p.add_argument("--compare", type=Path, default=None, metavar="BEFORE",
                    help="compare --out's books with BEFORE's, the same books and chunks: OUT/compare.md, and stop")
     a = p.parse_args(argv)
@@ -3214,7 +3226,8 @@ def main(argv: list[str] | None = None) -> int:
         runs_of=max(1, a.runs_of), context=not a.no_context, merged=a.merged, cache=a.cache,
         use_cache=not a.no_cache,
         chunks=[int(x) for x in a.chunks.split(",") if x.strip()] if a.chunks else None,
-        context_from=a.context_from, tail_in_system=a.tail_in_system, model=a.model)
+        context_from=a.context_from, tail_in_system=a.tail_in_system, model=a.model, seed=a.seed,
+        exclude=[x for x in a.exclude.split(",") if x.strip()])
     print(report(a.out))
     return 0
 
