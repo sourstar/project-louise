@@ -29,6 +29,10 @@ and whose plugin frames it one unit a line, `origin_lines`):
      whole file's.
    - A stop: SIGTERM or SIGINT ends the pass at its next 16 MiB step, its state written; `hold check` exits
      130.
+   - A view is always read by indexed_bzip2's PARALLEL reader (2026-12-07): its serial one holds the view to
+     the whole file's combined CRC and failed at the file's end on a pass resumed with one thread.
+   - A wikidata pack's resume seeks with it, and carries its pass to the resume point where it does not
+     reach it (`build(until=)`, operator 2026-12-07 "B"; pack.py `_positioned`, STATUS 2026-12-07).
 2. **A record's unit.** The entity goes through the run's entity table (`origin_ordinals`: the table
    ensured once a check, 15.7 µs a record against 75.9 through `local_of`) to its ordinal, and two searches
    of the index give the blocks its line lies in. The unit is that block range, weighed by its compressed

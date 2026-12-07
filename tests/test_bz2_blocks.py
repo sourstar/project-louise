@@ -204,3 +204,102 @@ def test_another_builder_defers_this_one(tmp_path, no_cache):
     out = bb.index_path(p)
     with derived.writing(out.with_name(out.name + ".lock"), "another pass"), pytest.raises(derived.Busy):
         bb.build(p, LINES, threads=1)
+
+
+# ---- seeking a unit line (operator 2026-12-07, "B": a pack's resume seeks) ----
+
+def _lines_from(p: Path, point: bb.SeekPoint, n: int) -> list[bytes]:
+    with bb.open_at(p, point, threads=2) as f:
+        return [f.readline() for _ in range(n)]
+
+
+def test_a_seek_point_reads_on_from_the_unit_line_it_names(tmp_path, no_cache):
+    """Every ordinal placed: the reader begins at the last block on a byte
+    at or before it, and its first line is unit line `first` — whether the
+    block begins on a line or inside one."""
+    units = _units()
+    p = _dump(tmp_path, units)
+    ix = bb.build(p, LINES, threads=2)
+    aligned = [k for k in range(1, ix.blocks) if int(ix.bits[k]) % 8 == 0]
+    assert len(aligned) >= 3, "the fixture has blocks that begin on a byte"
+    placed, kinds = set(), set()
+    for ordinal in range(1, len(units), 37):
+        point = bb.seek_point(p, LINES, ordinal)
+        if point is None:
+            assert ordinal < int(ix.first[aligned[0]]), "None only before the first block on a byte"
+            continue
+        assert point.bit % 8 == 0 and point.first <= ordinal
+        assert point.first >= max(int(ix.first[k]) for k in aligned if int(ix.first[k]) <= ordinal)
+        got = _lines_from(p, point, 2)
+        assert got[0].rstrip(b",\n") == units[point.first] and got[1].rstrip(b",\n") == units[point.first + 1]
+        placed.add(point.bit)
+        kinds.add(point.line_start)
+    assert len(placed) >= 3 and False in kinds, "blocks that begin inside a line read its tail away"
+
+
+def test_a_view_is_read_to_the_stream_s_end(tmp_path, no_cache):
+    """The view's combined CRC is not the file's: indexed_bzip2 reads it to
+    the end all the same (every block held to its own CRC). An upgrade that
+    holds a view to the whole stream's CRC fails here, not on the node."""
+    units = _units()
+    p = _dump(tmp_path, units)
+    bb.build(p, LINES, threads=2)
+    point = bb.seek_point(p, LINES, len(units) - 1)
+    assert point is not None
+    data = bz2.decompress(p.read_bytes())
+    with bb.open_at(p, point, threads=2) as f:
+        rest = f.read()
+    assert data.endswith(rest) and rest.startswith(units[point.first]) and rest.endswith(b"]\n")
+
+
+def test_a_stopped_pass_places_what_it_resolved_and_until_ends_it_there(tmp_path, no_cache, monkeypatch):
+    """`until`: the pass ends once the unit line asked for has begun, its
+    state written; the seek point then comes from that state — at or before
+    the line, never past it — and the same file's complete index later
+    places it at least as near."""
+    units = _units()
+    p = _dump(tmp_path, units)
+    monkeypatch.setattr(bb, "STEP", 1 << 16)
+    want = 2000
+    with pytest.raises(bb.Incomplete) as e:
+        bb.build(p, LINES, threads=2, until=want)
+    assert e.value.why == bb.PLACED and 0 < e.value.done < e.value.total
+    assert bb.load(p, LINES) is None and bb.partial_path(p).exists()
+    point = bb.seek_point(p, LINES, want)
+    assert point is not None and point.first <= want
+    assert _lines_from(p, point, 1)[0].rstrip(b",\n") == units[point.first]
+    assert want - point.first < 400, "placed within the last blocks the pass scanned"
+    whole = bb.build(p, LINES, threads=2)                      # goes on from the partial to the end
+    assert whole.units == len(units)
+    again = bb.seek_point(p, LINES, want)
+    assert again is not None and point.first <= again.first <= want
+
+
+def test_no_seek_point_in_a_file_not_framed_so(tmp_path, no_cache):
+    units = _units(3000)
+    blank = b"[\n" + b",\n".join(units[:100]) + b",\n\n" + b",\n".join(units[100:]) + b"\n]\n"
+    p = _dump(tmp_path, units, body=blank)
+    bb.build(p, LINES, threads=1)
+    assert bb.seek_point(p, LINES, 2500) is None, "a blank line: an ordinal is not a line's"
+    assert bb.seek_point(_dump(tmp_path / "none", units), LINES, 2500) is None, "no index, no partial"
+
+
+def test_a_pass_resumed_on_one_thread_reads_its_view_to_the_end(tmp_path, no_cache, monkeypatch):
+    """indexed_bzip2's serial reader holds a stream to its combined CRC at
+    the end: the whole file's, never a view's. Reproduced on main before
+    the fix (2026-12-07): a pass stopped and resumed with one thread raised
+    "Stream CRC ... does not match" at the file's end. A view is always read
+    by the parallel reader."""
+    p = _dump(tmp_path, _units())
+    whole = bb.build(p, LINES, threads=2)
+    bb.index_path(p).unlink()
+    monkeypatch.setattr(bb, "CHECKPOINT_S", 0.0)
+    monkeypatch.setattr(bb, "STEP", 1 << 16)
+    asked = [0]
+    with pytest.raises(bb.Incomplete):
+        bb.build(p, LINES, threads=1, stop=lambda: (asked.__setitem__(0, asked[0] + 1) or asked[0] > 15))
+    assert bb.progress(p)[0] > 4, "stopped past the first block: the next pass reads a view"
+    assert _same(bb.build(p, LINES, threads=1), whole)
+    point = bb.seek_point(p, LINES, 2900)
+    with bb.open_at(p, point, threads=1) as f:
+        assert f.read().endswith(b"]\n")

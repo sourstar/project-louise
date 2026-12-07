@@ -26,6 +26,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO, Callable, Iterator
 
+from app.bz2_blocks import Lines
+
 #: a line this long is not an entity of any dump published so far (the
 #: largest items are a few MB); a longer one is a corrupt stream, not data
 MAX_LINE = 256 * 1024 * 1024
@@ -50,6 +52,12 @@ class ReadResult:
     truncated_at: int | None = None  # bytes decoded when the stream ended early
     stopped: bool = False           # `stop` asked while the resumed pass was still skipping
 
+
+#: THE DUMP'S FRAMING as the block index counts it (app/bz2_blocks.py): `[`,
+#: one entity a line opening with `{`, `]` — so an entity's index here is the
+#: file's unit line of that ordinal (source.py `origin_lines`, pack.py's
+#: resume)
+LINES = Lines(opens=b"{", head=b"[", tail=b"]")
 
 #: A RESUME'S SKIP ASKS ITS STOP every this many lines (2026-12-07, 08:16-08:28Z on
 #: the node): a pack pass resumed after 19,000,000 entities decompressed and
@@ -79,7 +87,8 @@ def _strip_line(line: bytes) -> bytes:
 
 
 def iter_lines(stream: BinaryIO, *, start_index: int = 0, result: ReadResult | None = None,
-               skip: int = 0, stop: Callable[[], bool] | None = None) -> Iterator[tuple[int, bytes]]:
+               skip: int = 0, stop: Callable[[], bool] | None = None,
+               inside: bool = False) -> Iterator[tuple[int, bytes]]:
     """`(index, raw)` for every entity line, in order, WITHOUT parsing it —
     the framing of `iter_entities` (the `[`, the `]`, `skip`, a truncated
     tail) for a pass that parses elsewhere (pack.py's worker processes). The
@@ -88,10 +97,13 @@ def iter_lines(stream: BinaryIO, *, start_index: int = 0, result: ReadResult | N
     not an entity object is the parser's to refuse. `stop` is asked while
     `skip` lines remain (every SKIP_STOP_EVERY): asked, the pass ends there
     with `result.stopped`, nothing yielded — the stage's own unit is past
-    the skip, so the skip is never longer than one look."""
+    the skip, so the skip is never longer than one look. `inside`: the
+    stream begins inside the array, on entity line `start_index` (a resume
+    the dump's block index placed, pack.py `_positioned`): no `[` is looked
+    for."""
     result = result if result is not None else ReadResult()
     index = start_index
-    opened = False
+    opened = inside
     consumed = 0
     to_skip = skip
     try:
@@ -147,7 +159,7 @@ def iter_lines(stream: BinaryIO, *, start_index: int = 0, result: ReadResult | N
 
 def iter_entities(stream: BinaryIO, *, start_index: int = 0, result: ReadResult | None = None,
                   tolerate_truncation: bool = True, skip: int = 0,
-                  stop: Callable[[], bool] | None = None) -> Iterator[Entity]:
+                  stop: Callable[[], bool] | None = None, inside: bool = False) -> Iterator[Entity]:
     """The entities of an open dump stream, in order. `result` is filled
     as the read goes: `complete` when the array's `]` is seen,
     `truncated_at` when the stream ends before it (an EOFError of the
@@ -156,11 +168,12 @@ def iter_entities(stream: BinaryIO, *, start_index: int = 0, result: ReadResult 
     dump passes `tolerate_truncation=False` and gets `DumpError`. `skip`
     passes over the first entity lines WITHOUT parsing them — a resumed
     pack build pays the decompression again, never the JSON (pack.py);
-    `stop` is asked during it as `iter_lines` asks it."""
+    `stop` is asked during it as `iter_lines` asks it, and `inside` means
+    what it means there."""
     result = result if result is not None else ReadResult()
     reader = stream                       # bz2/gzip/plain files all read lines; no second buffer over them
     index = start_index
-    opened = False
+    opened = inside
     consumed = 0
     to_skip = skip
     try:
