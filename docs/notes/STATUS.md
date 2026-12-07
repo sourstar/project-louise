@@ -88,6 +88,18 @@ measured (published figures disagree).
   no part is in them. The next parse batch starts fresh children. A prefetch (it runs in the pool) and an ask
   beside a computing child never stop it. The pack's wait and stop lines now say who holds the room
   (`parallel.room_said`). Owed: the next lap's lines on the node (`its 15 children stopped …`, then chunks).
+  LIVE (a6dd7b35, 10:56Z): the index carried from byte 0 to 19 M at ~15 MB/s (14.04 GB in 15.5 min, against the
+  skip's ~23.7 MB/s; once). The seek took 11 s on the next lap. The pool was given back four times (11 children,
+  9.0 GiB, at 11:18:22Z), and the chunk at 19.1 M was committed.
+- **THE PACK'S OWN HELD SLICES REFUSED ITS NEXT CHILD** (11:29:38Z): "working set 18.4 GiB of 20.4; 4.6 GiB
+  reserved". The 4.6 GiB were the open chunk's answered slices, held in the main process until the chunk is
+  written (`parallel.hold`, #1187). They are resident, so the working set counted them, and the admission
+  counted them again. With nothing computing, the next child (1.1 GiB) was refused for 600 s. That room was the
+  pass's own, and it could give it back only after that child answered. The pass stopped and lost the open
+  chunk's slices. Main's climb to 9.49–10.82 GB (+30/+45 min) is that chunk: rss_anon fell to 5,527 MiB when
+  the pass stopped and rose to 10,867 MiB in 44 s after its restart. FIXED: what `hold` counts is counted
+  against the budget as before, and against the measured room once, in the working set (`_resident`). The
+  wait line says how much of the reserved figure is held.
 - **A STEP-SISTER'S PROMPT IS HER SOURCE'S OWN** (operator: "each source supplies its own prompt, with an
   operator option"): a plugin's `describe_prompt` (the Met's = the platform's text, no bytes move), the
   platform's where it supplies none, or `create step --prompt-file`; `create step` says which. The candidate
