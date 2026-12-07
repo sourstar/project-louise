@@ -1815,6 +1815,10 @@ POOL_MEMORY_FRACTION = NEVER_FITS_FRACTION
 #: threshold, so an ordinary part never holds more than a large row does
 PART_PEAK_BYTES = LARGE_PEAK_BYTES
 _reserved = 0
+#: of `_reserved`, what `hold` counts: bytes RESIDENT already, which the
+#: cgroup's working set holds too. Counted against the budget, never twice
+#: against the measured room (`_measured_room`).
+_resident = 0
 _reserved_cv = threading.Condition()
 
 
@@ -1886,13 +1890,22 @@ IN_PROCESS_PEAK_BYTES = 256 * 2 ** 20
 
 def _measured_room(need: int) -> bool:
     """Room in the cgroup, as measured now, for `need` beside what is in
-    flight; True where no limit reads."""
+    flight and not resident yet; True where no limit reads.
+
+    WHAT `hold` COUNTS IS IN THE WORKING SET ALREADY (2026-12-07, München,
+    11:29:38Z): the wikidata pack's answered slices, 4.6 GiB of its open chunk
+    held in the main process until the chunk is written, were counted in
+    `used` and again in `_reserved`. With nothing of the pass computing, its
+    next child (1.1 GiB) was refused for 600 s at 18.4 + 4.6 + 1.1 against
+    20.4 GiB — room it held itself and could give back only once that child
+    had answered. The pass stopped and lost the chunk's work. A part's
+    reservation is a peak still to come, so it stays beside `used`."""
     from .scheduled_checks import cgroup_memory
     got = cgroup_memory()
     if got is None:
         return True
     limit, used = got
-    return used + _reserved + need <= limit * ADMIT_FRACTION
+    return used + (_reserved - _resident) + need <= limit * ADMIT_FRACTION
 
 
 def _reserve(need: int, *, wait: bool, until: float) -> bool:
@@ -1994,16 +2007,18 @@ def _compute_heavy(kind: str, collection, rows: list[dict]) -> list[tuple[bool, 
     return out
 
 
-def _reservation_releaser(need: int):
+def _reservation_releaser(need: int, *, resident: bool = False):
     """The reservation given back ONCE: the part's future done, or its batch
-    failed (as `_lane_releaser`)."""
+    failed (as `_lane_releaser`). `resident`: a `hold`'s."""
     done = threading.Lock()
 
     def release(_f=None) -> None:
-        global _reserved
+        global _reserved, _resident
         if done.acquire(blocking=False):
             with _reserved_cv:
                 _reserved = max(0, _reserved - need)
+                if resident:
+                    _resident = max(0, _resident - need)
                 _reserved_cv.notify_all()
     return release
 
@@ -2012,6 +2027,12 @@ def reserved() -> int:
     """The bytes the parts in flight have reserved now."""
     with _reserved_cv:
         return _reserved
+
+
+def resident() -> int:
+    """Of `reserved()`, the bytes `hold` counts: resident already."""
+    with _reserved_cv:
+        return _resident
 
 
 def reserve(need: int, *, wait_s: float = 0.0, beside: str | None = None) -> Callable[[], None] | None:
@@ -2074,7 +2095,9 @@ def room_short(need: int) -> int | None:
     if got is None:
         return None
     limit, used = got
-    return max(0, int(used + reserved() + need - limit * ADMIT_FRACTION))
+    with _reserved_cv:
+        ahead = _reserved - _resident
+    return max(0, int(used + ahead + need - limit * ADMIT_FRACTION))
 
 
 def _keep_given_for(need: int, who: str) -> int:
@@ -2103,7 +2126,7 @@ def room_said(need: int) -> str:
     if got is not None:
         limit, used = got
         words.append(f"working set {used / 2 ** 30:.1f} GiB of {limit * ADMIT_FRACTION / 2 ** 30:.1f} admitted")
-    words.append(f"{reserved() / 2 ** 30:.1f} GiB reserved")
+    words.append(f"{reserved() / 2 ** 30:.1f} GiB reserved ({resident() / 2 ** 30:.1f} of it held, resident)")
     n, kept = pool_keep()
     if n:
         inside = _in_use()
@@ -2119,13 +2142,16 @@ def hold(n: int) -> Callable[[], None]:
     it was admitted and has ended — the wikidata pack's slices, from the
     child's answer to their chunk's commit (2026-12-03, the sixth worker
     kill: 2.2 GB of them in the main process, counted nowhere), so the
-    budget and every later admission see them."""
-    global _reserved
+    budget and every later admission see them: against the budget as
+    reserved, against the cgroup's measured room once, in its working set
+    (`_resident`, `_measured_room`)."""
+    global _reserved, _resident
     if n <= 0:
         return lambda _f=None: None
     with _reserved_cv:
         _reserved += n
-    return _reservation_releaser(n)
+        _resident += n
+    return _reservation_releaser(n, resident=True)
 
 
 # A ROW DEFERRED IS ASKED AGAIN, NEVER WAITED FOR AGAIN (2026-11-23, defect 3
