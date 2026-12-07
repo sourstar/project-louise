@@ -16,8 +16,12 @@ What the node determines:
   serves it (`/api/models/edit`, option B); its LABEL, the name of the
   weights file that model file loads (`parameters.model` without `.gguf`;
   operator, 2026-12-06, "Option C": a describer on Qwen4's weights, so the
-  label is never a platform constant); the platform's default prompt,
-  decoding and input (`describe/method.json`); the read set's id;
+  label is never a platform constant); her PROMPT, her source's own
+  (its plugin's `describe_prompt`; operator, 2026-12-07: "each source
+  supplies its own prompt, with an operator option"), the platform's
+  (`describe/method.json`) where the source supplies none, or the operator's
+  file (`--prompt-file`, the command line only), said at create; the
+  platform's decoding and input (`describe/method.json`); the read set's id;
 - her LICENCE: the stricter of her source's and her method's (app/licensing.py).
 
 The describer's binding settings (derived-reading-amendment.md §9) are
@@ -32,7 +36,7 @@ import hashlib
 import json
 import secrets
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from . import codex as cx, read_set
 from .codex import Codex, CodexError
@@ -152,6 +156,44 @@ def attribution_fields(plugin_name: str | None) -> dict[str, Any] | None:
     plugin = PLUGIN_REGISTRY.get(plugin_name) if plugin_name else None
     f = getattr(plugin, "attribution_fields", None)
     return dict(f) if isinstance(f, dict) else None
+
+
+def describe_prompt(plugin_name: str | None) -> str | None:
+    """The prompt the source's plugin supplies for describing its figures
+    (`describe_prompt`; operator, 2026-12-07: "each source supplies its own
+    prompt"), else None: an art museum's objects and a legal act's diagrams
+    are not described by one prompt."""
+    from app.collections import PLUGIN_REGISTRY
+    plugin = PLUGIN_REGISTRY.get(plugin_name) if plugin_name else None
+    p = getattr(plugin, "describe_prompt", None)
+    return p if isinstance(p, str) and p.strip() else None
+
+
+def prompt_file(path: str | Path) -> str:
+    """The operator's prompt (`create step --prompt-file`): the file's UTF-8
+    text, its surrounding whitespace removed (a file ends with a newline the
+    prompt does not mean), byte-exact from there on in her Codex."""
+    try:
+        text = Path(path).read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError) as e:
+        raise CodexError(f"--prompt-file {path} could not be read as UTF-8 text: "
+                         f"{type(e).__name__}: {e}") from e
+    if not text:
+        raise CodexError(f"--prompt-file {path} is empty: her method needs a prompt")
+    return text
+
+
+def choose_prompt(plugin_name: str | None, platform: str, *,
+                  operator: str | None = None) -> tuple[str, str]:
+    """Her method's prompt and, in plain words, whose it is: the operator's
+    file where given, else her source's own, else the platform's."""
+    if operator is not None:
+        return operator, "the operator's file (--prompt-file)"
+    own = describe_prompt(plugin_name)
+    if own is not None:
+        return own, f"{plugin_name}'s own"
+    return platform, (f"the platform's: {plugin_name or 'her source'} supplies none of its own "
+                      f"(its plugin's describe_prompt would)")
 
 
 def _resizer() -> str:
@@ -279,10 +321,12 @@ def load_in_force(server: str, model: str, vega_url: str, *, get=None, post=None
 
 
 def build(root: Path, source_name: str, *, server: str, model: str, vega_url: str,
-          get=None, nonce: str | None = None, settings_path: Path | None = None) -> Codex:
-    """Her Codex, every field determined by the node (module docstring):
-    nothing is written here. Refused before anything is made where the
-    describer's stated run lacks a binding setting."""
+          get=None, nonce: str | None = None, settings_path: Path | None = None,
+          prompt: str | None = None, say: Callable[[str], None] | None = None) -> Codex:
+    """Her Codex, every field determined by the node (module docstring) but
+    the prompt an operator's file gives (`prompt`): nothing is written here.
+    Refused before anything is made where the describer's stated run lacks a
+    binding setting. `say` is told whose prompt her method carries."""
     from . import collection as col, seed
     from .describer import served_digest
     if get is None:
@@ -300,11 +344,15 @@ def build(root: Path, source_name: str, *, server: str, model: str, vega_url: st
     if missing:
         raise CodexError(f"the describer {model} runs without " + "; ".join(missing)
                          + ". Its model file supplies them (derived-reading-amendment.md §9)")
-    settings = defaults(settings_path)
+    settings = dict(defaults(settings_path))
+    plugin = getattr(source, "plugin", None)
+    settings["prompt"], whose = choose_prompt(plugin, settings["prompt"], operator=prompt)
     label = describer_label(server, model, get=get)
     m = method(run, config=served_digest(server, model, get=get)(), label=label,
                set_id=read_set.set_id(), precision=settings["precision"], settings=settings,
-               check_fields=attribution_fields(getattr(source, "plugin", None)))
+               check_fields=attribution_fields(plugin))
     codex = cx.from_dict(codex_dict(source, ids[-1], m, label=label, nonce=nonce))
     cx.validate(codex)
+    if say is not None:
+        say(f"prompt: {whose} (sha256 {m['prompt']['sha256'][:16]}…)")
     return codex
