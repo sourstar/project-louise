@@ -6,6 +6,7 @@ a spec whose `Inventory` is `HtmlIndex` (LEGI), the files the directory's
 own index page lists (`list_index`), never a crawl.
 """
 import contextlib
+import email.utils
 import json
 import os
 import re
@@ -63,6 +64,37 @@ _USER_AGENT = origin_client.USER_AGENT
 # once (as many as the engine's endpoint slots let run), cookies kept
 _client_for = origin_client.client_for
 say_refused = origin_client.say_refused
+
+
+# THE ORIGIN'S TIME, KEPT ON OUR DISK (operator, 2026-12-07: "YOU KEEP ON OUR
+# DISK THE SAME REMOTE TIMESTAMP"): a landed file's modification time is the
+# origin's own — its `Last-Modified` (RFC 9110 §8.8.2), else the date its
+# listing gave (`RemoteFile.mtime`) — never the moment we wrote it, as
+# `wget -N`, `curl -R` and `rsync -t` keep it. A copy's timestamp then says
+# which of the origin's versions it is: two versions are two times whatever
+# the local clock's tick, and the size-and-time quick check compares like with
+# like. Neither stated: the write time stands.
+def origin_time(last_modified: str | None, remote: RemoteFile) -> float | None:
+    """The origin's time for a landed file, in epoch seconds, or None."""
+    if last_modified:
+        try:
+            return email.utils.parsedate_to_datetime(last_modified).timestamp()
+        except (TypeError, ValueError, IndexError, OverflowError):
+            pass
+    m = getattr(remote, "mtime", None)
+    return float(m) if isinstance(m, (int, float)) and not isinstance(m, bool) and m > 0 else None
+
+
+def keep_origin_time(dest: Path, last_modified: str | None, remote: RemoteFile) -> None:
+    """`dest`'s modification time set to the origin's (`origin_time`); its
+    access time now. Never raises: a time not kept is the write time."""
+    t = origin_time(last_modified, remote)
+    if t is None:
+        return
+    try:
+        os.utime(dest, (time.time(), t))
+    except OSError:
+        pass
 
 
 def headers_for(endpoint: Endpoint) -> dict:
@@ -227,6 +259,7 @@ class HttpsTransport:
         if have != total:
             raise TransportError(f"{url}: {have} bytes where the origin's Range says {total}")
         os.replace(part, dest)
+        keep_origin_time(dest, None, remote)          # the listing's date: no header read here
         return have
 
     def fetch_one(self, endpoint: Endpoint, remote: RemoteFile, dest: Path,
@@ -278,6 +311,7 @@ class HttpsTransport:
                     if etag and r.status_code == 304:
                         return None, r.headers.get("etag") or etag
                     stated = r.headers.get("etag")
+                    last_modified = r.headers.get("last-modified")
                     if resume_from > 0 and r.status_code == 200:
                         # server ignored Range -> must restart from scratch
                         mode = "wb"
@@ -315,6 +349,7 @@ class HttpsTransport:
             raise TransportError(f"{url}: {type(e).__name__}: {e}") from e
         size = part.stat().st_size
         os.replace(part, dest)
+        keep_origin_time(dest, last_modified, remote)
         return size, stated
 
 
@@ -680,5 +715,6 @@ def _fetch_segmented(transport, endpoint: Endpoint, remote: RemoteFile,
             f"{url}: segmented download ended short "
             f"({sum(done)}/{total} bytes) — not recording a partial file")
     os.replace(part, dest)
+    keep_origin_time(dest, None, remote)
     sidecar.unlink(missing_ok=True)
     return total
