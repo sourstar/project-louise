@@ -72,6 +72,10 @@ DEFERRED = "__deferred__"   # a work() result that must not be recorded
 WAITS_PLATFORM = "__waits_platform__"
 
 _stop = threading.Event()
+# a vector write waiting out a compaction or an index build gives up its wait
+# at a stop (app/vector_index.py `set_stop`): never a stop held by a rewrite
+from . import vector_index as _vector_index_stop  # noqa: E402
+_vector_index_stop.set_stop(lambda: _stop.is_set())
 
 def _handle_sigterm(signum, frame):
     _stop.set()

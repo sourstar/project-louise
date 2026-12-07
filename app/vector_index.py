@@ -109,11 +109,26 @@ class RewriteInProgress(RuntimeError):
     what the worker already takes for a deferral, never a document error."""
 
 
-#: how long a write waits for a compaction to end before it defers: a
-#: light compaction takes seconds (gutenberg 3 s, pubmed 6 s, 2026-10-30),
-#: and a write refused at once cost wikipedia's embed "40 document(s)
-#: deferred" and a genesis pass its 10-minute backoff for it
-REWRITE_WAIT_S = 60.0
+#: how long a write waits for a rewrite (a compaction, a vector index build or
+#: retrain) to end before it defers. A light compaction takes seconds
+#: (gutenberg 3 s, pubmed 6 s, 2026-10-30), but a BUILD holds the table for
+#: minutes — gutenberg-nemo's ivf_pq over 106,891 rows 447 s, eurlex5-nemo's
+#: retrain over 800,908 rows 277 s (München, 2026-12-07) — and a write
+#: refused at 60 s threw its batch's vectors away: 35 documents each, after
+#: 21 min of the card's work for gutenberg-nemo, embedded again later. A
+#: write now waits the rewrite out, up to REWRITE_WAIT_S, in slices that ask
+#: whether the process is stopping (`set_stop`), so a stop is never held.
+REWRITE_WAIT_S = 1800.0
+#: the slice a waiting write asks the stop in
+REWRITE_WAIT_SLICE_S = 2.0
+_stop_requested = None
+
+
+def set_stop(fn) -> None:
+    """The process's stop (the worker's `_stop.is_set`): a write waiting for a
+    rewrite gives up its wait — a deferral — the moment it is set."""
+    global _stop_requested
+    _stop_requested = fn
 
 
 class writing:
@@ -132,10 +147,14 @@ class writing:
         with _state_lock:
             while self.key in _rewriting:
                 left = deadline - time.monotonic()
-                if left <= 0:
-                    raise RewriteInProgress(f"retryable commit conflict: {self.key} is being compacted; "
-                                            f"this write waits for the next turn")
-                _writers_changed.wait(left)
+                stopping = _stop_requested is not None and _stop_requested()
+                if left <= 0 or stopping:
+                    raise RewriteInProgress(
+                        f"retryable commit conflict: {self.key} is being rewritten (a compaction or a vector "
+                        f"index build); this write waits for the next turn"
+                        + (" — the process is stopping" if stopping else
+                           f" — not ended within {self.wait_s:.0f} s"))
+                _writers_changed.wait(min(left, REWRITE_WAIT_SLICE_S))
             _writers[self.key] = _writers.get(self.key, 0) + 1
         return self
 
