@@ -24,7 +24,7 @@ import gzip
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, BinaryIO, Iterator
+from typing import Any, BinaryIO, Callable, Iterator
 
 #: a line this long is not an entity of any dump published so far (the
 #: largest items are a few MB); a longer one is a corrupt stream, not data
@@ -48,6 +48,15 @@ class ReadResult:
     entities: int = 0
     complete: bool = False          # the closing `]` was read
     truncated_at: int | None = None  # bytes decoded when the stream ended early
+    stopped: bool = False           # `stop` asked while the resumed pass was still skipping
+
+
+#: A RESUME'S SKIP ASKS ITS STOP every this many lines (2026-12-07, 08:16-08:28Z on
+#: the node): a pack pass resumed after 19,000,000 entities decompressed and
+#: skipped for 11 min 41 s before its first slice, and the node's pause of
+#: 08:21:04Z waited 7 min for it, since the skip asked nothing. At the ~27,000
+#: lines a second measured there, one look in ~0.4 s
+SKIP_STOP_EVERY = 10_000
 
 
 def open_dump(path: Path) -> BinaryIO:
@@ -70,13 +79,16 @@ def _strip_line(line: bytes) -> bytes:
 
 
 def iter_lines(stream: BinaryIO, *, start_index: int = 0, result: ReadResult | None = None,
-               skip: int = 0) -> Iterator[tuple[int, bytes]]:
+               skip: int = 0, stop: Callable[[], bool] | None = None) -> Iterator[tuple[int, bytes]]:
     """`(index, raw)` for every entity line, in order, WITHOUT parsing it —
     the framing of `iter_entities` (the `[`, the `]`, `skip`, a truncated
     tail) for a pass that parses elsewhere (pack.py's worker processes). The
     one line ever parsed here is a stream's last, unterminated one: whether
     it parses decides between an entity and a cut download. A line that is
-    not an entity object is the parser's to refuse."""
+    not an entity object is the parser's to refuse. `stop` is asked while
+    `skip` lines remain (every SKIP_STOP_EVERY): asked, the pass ends there
+    with `result.stopped`, nothing yielded — the stage's own unit is past
+    the skip, so the skip is never longer than one look."""
     result = result if result is not None else ReadResult()
     index = start_index
     opened = False
@@ -111,6 +123,9 @@ def iter_lines(stream: BinaryIO, *, start_index: int = 0, result: ReadResult | N
             if to_skip > 0 and line.endswith(b"\n") and _strip_line(line):
                 to_skip -= 1
                 index += 1
+                if stop is not None and (skip - to_skip) % SKIP_STOP_EVERY == 0 and stop():
+                    result.stopped = True
+                    return
                 continue
             raw = _strip_line(line)
             if not line.endswith(b"\n"):
@@ -131,7 +146,8 @@ def iter_lines(stream: BinaryIO, *, start_index: int = 0, result: ReadResult | N
 
 
 def iter_entities(stream: BinaryIO, *, start_index: int = 0, result: ReadResult | None = None,
-                  tolerate_truncation: bool = True, skip: int = 0) -> Iterator[Entity]:
+                  tolerate_truncation: bool = True, skip: int = 0,
+                  stop: Callable[[], bool] | None = None) -> Iterator[Entity]:
     """The entities of an open dump stream, in order. `result` is filled
     as the read goes: `complete` when the array's `]` is seen,
     `truncated_at` when the stream ends before it (an EOFError of the
@@ -139,7 +155,8 @@ def iter_entities(stream: BinaryIO, *, start_index: int = 0, result: ReadResult 
     probe's head yields what it holds; a build that must read the whole
     dump passes `tolerate_truncation=False` and gets `DumpError`. `skip`
     passes over the first entity lines WITHOUT parsing them — a resumed
-    pack build pays the decompression again, never the JSON (pack.py)."""
+    pack build pays the decompression again, never the JSON (pack.py);
+    `stop` is asked during it as `iter_lines` asks it."""
     result = result if result is not None else ReadResult()
     reader = stream                       # bz2/gzip/plain files all read lines; no second buffer over them
     index = start_index
@@ -175,6 +192,9 @@ def iter_entities(stream: BinaryIO, *, start_index: int = 0, result: ReadResult 
             if to_skip > 0 and line.endswith(b"\n") and _strip_line(line):
                 to_skip -= 1
                 index += 1
+                if stop is not None and (skip - to_skip) % SKIP_STOP_EVERY == 0 and stop():
+                    result.stopped = True
+                    return
                 continue
             if not line.endswith(b"\n"):
                 # the last line of a cut stream: incomplete unless it parses

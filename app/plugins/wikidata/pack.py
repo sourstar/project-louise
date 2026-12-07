@@ -759,7 +759,7 @@ def _build(dump: Path, d: Path, *, languages: tuple[str, ...], say: Callable[[st
         result = dump_mod.ReadResult()
         count = 0
         chunk_no = done_chunks
-        for entity in dump_mod.iter_entities(stream, result=result, skip=skip):
+        for entity in dump_mod.iter_entities(stream, result=result, skip=skip, stop=stop):
             obj = entity.obj
             pruned = is_pruned(obj)
             if pruned:
@@ -782,6 +782,9 @@ def _build(dump: Path, d: Path, *, languages: tuple[str, ...], say: Callable[[st
                 if watch.limit().cores == 0 and not cpu_limit.wait_while_paused(stop, watch):
                     con.close()
                     return meta
+        if result.stopped:                 # asked during the resume's skip: nothing read, nothing owed
+            con.close()
+            return meta
         # the tail: the last, partial chunk — complete only when the stream ended whole
         if not result.complete:
             if rows:
@@ -1661,7 +1664,7 @@ def _build_parallel(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Conn
         in_chunk = 0                       # lines of the open chunk submitted or held
         chunk_no = done
         with _decompressed(dump, workers) as stream:
-            for _index, raw in dump_mod.iter_lines(stream, result=result, skip=skip):
+            for _index, raw in dump_mod.iter_lines(stream, result=result, skip=skip, stop=stop):
                 lines.append(raw)
                 in_chunk += 1
                 if len(lines) < sub and in_chunk < chunk:
@@ -1681,6 +1684,8 @@ def _build_parallel(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Conn
                         return meta
                 if in_flight() > max_slices and current:
                     wait_futures([current[0]], timeout=CHUNK_TIMEOUT_S)
+        if result.stopped:                 # asked during the resume's skip: nothing was submitted
+            return meta
         while closed:
             if not write_head():
                 return meta
