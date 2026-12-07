@@ -1954,6 +1954,29 @@ def _anon_of(pid: int | str) -> int | None:
     return None
 
 
+def give_back_heap() -> tuple[int, int, float] | None:
+    """THIS process's freed heap given back to the system: Arrow's pool
+    (`backend.release_arrow_memory`) and glibc's (`malloc_trim(0)`, the call
+    `_give_back` makes in a child and app/idle_trim.py in the web). No
+    `gc.collect`: a worker's main process holds millions of live objects, and
+    a collection would stall it for what its pass already let go.
+    (anon before, anon after, ms); None without glibc or /proc. Never raises."""
+    before = _rss_anon()
+    t0 = time.perf_counter()
+    try:
+        import ctypes
+
+        from app.backend import release_arrow_memory
+        release_arrow_memory()
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except Exception:   # noqa: BLE001 — giving memory back is never a reason to fail
+        return None
+    after = _rss_anon()
+    if before is None or after is None:
+        return None
+    return before, after, (time.perf_counter() - t0) * 1000
+
+
 #: this process's give-back threshold: TRIM_ABOVE_BYTES, raised past what a
 #: give-back could not free (held objects, not free heap), so a child whose
 #: heap is held is collected again only once it has grown TRIM_ABOVE_BYTES / 2
@@ -2140,7 +2163,8 @@ def hold(n: int) -> Callable[[], None]:
     admission: they are resident, there is nothing to refuse; the one-shot
     release gives them back. For what a pass keeps after the work that made
     it was admitted and has ended — the wikidata pack's slices, from the
-    child's answer to their chunk's commit (2026-12-03, the sixth worker
+    child's answer until each is in its chunk's file, and their label rows
+    until the chunk's commit (2026-12-03, the sixth worker
     kill: 2.2 GB of them in the main process, counted nowhere), so the
     budget and every later admission see them: against the budget as
     reserved, against the cgroup's measured room once, in its working set
