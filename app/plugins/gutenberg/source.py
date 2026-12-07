@@ -357,7 +357,17 @@ class GutenbergSource:
     #: and every vector do not, so the collection that adopts it carries
     #: its vectors (02 §2.4 A1c, `louise dev carry --rebuilt`). marc508 kept
     #: the credit verbatim throughout: nothing was lost, only mis-split.
-    PARSER_VERSION = 12
+    #: PARSER 13 (2026-12-07, the operator: "2nd option" — store each
+    #: paragraph's mark in the record; docs/notes/gutenberg-structure.md):
+    #: `extra.marks`, the book's OWN markup per paragraph — the classes and
+    #: `epub:type`s of the blocks it sits in (`div.titlepage`, `table.indice`,
+    #: `div.footnote`, `div.tnote`, `div.verso`, …), which parser 12 read
+    #: and dropped. Structure the origin asserts (invariant 11), read by
+    #: app/plugins/gutenberg/structure.py. `sections`, `content_hash`'s text,
+    #: every chunk and every vector do not move (159 books compared, 0
+    #: differ), so the collection that adopts it carries its vectors (02
+    #: §2.4 A1c, `louise dev carry --rebuilt`).
+    PARSER_VERSION = 13
     #: 06 §6.2: Project Gutenberg rewrites a book's files under the same
     #: number, and keeps no earlier version anyone can fetch — a part this
     #: collection re-issues can only be checked against its newer self, so
@@ -534,6 +544,7 @@ class GutenbergSource:
                 f"{p.name} ({p.stat().st_size:,} bytes)" for p in unread)
                 + f"; read {raw.path.name}"))
         plates: list = []
+        marks = None
         text_header: dict[str, str] = {}
         text_toc: list[str] = []
         if suffix == ".epub":
@@ -550,7 +561,7 @@ class GutenbergSource:
                 # the book's OWN headings cut it (parser 7); the heading
                 # paths left with no body go to `text_toc`, as the regex
                 # path's contents-page lines do
-                sections, text_toc = pg_epub.sections(raw.path)
+                sections, text_toc, marks = pg_epub.sections_marked(raw.path)
                 plates_found = pg_epub.figures(raw.path, found)
                 text_header = pg_epub.header_fields(raw.path)
             except (zipfile.BadZipFile, zlib.error, pg_epub.EpubError, OSError) as e:
@@ -693,6 +704,12 @@ class GutenbergSource:
                 # carried it (audit, 2026-09-14): a verifier needs it to
                 # reach for the same bytes (invariant 11).
                 "form": {".epub": "epub", ".rdf": "rdf"}.get(suffix, "txt"),
+                # THE BOOK'S OWN MARKS per paragraph (parser 13): per section,
+                # runs `[[tokens, n], …]` whose n add up to its paragraphs —
+                # the classes and epub:types of the blocks each sits in, as
+                # the epub writes them (pg_epub.sections_marked). Absent for
+                # a txt or rdf form and for an epub with no headings
+                "marks": marks,
             }.items() if v not in ("", None, [], {})},
             sections=sections,
             figures=plates,
@@ -852,3 +869,29 @@ class GutenbergSource:
                 f"no plates; {len(hrefs)} named plate(s) cannot be read from it")
         with _zip.ZipFile(path) as z:
             return {h: z.read(href) for h, href in hrefs.items()}
+
+    def at_parser_version(self, version: int) -> "GutenbergSource | None":
+        """This plugin parsing at `version`, for a collection whose Codex names
+        it (`collections.plugin_at`): 13 is this one, 12 the parser before the
+        book's marks (`GutenbergSourceV12`); None for any other."""
+        return {13: self, 12: _V12}.get(int(version))
+
+
+class GutenbergSourceV12(GutenbergSource):
+    """PARSER 12, KEPT for the collections whose Codex names it (invariant 3:
+    the same parser id and version give the same records). Until the live
+    gutenberg is re-created on parser 13 (02 §2.4 A1c, `louise dev carry
+    --rebuilt`), the worker parses its books as its records were built: the
+    same record, without `extra.marks` — parser 13 changed nothing else (159
+    books compared). Removed once no Codex on a node names 12."""
+    PARSER_VERSION = 12
+
+    def parse(self, raw: RawDoc) -> CanonicalDoc:
+        import dataclasses
+        doc = super().parse(raw)
+        if "marks" not in (doc.extra or {}):
+            return doc
+        return dataclasses.replace(doc, extra={k: v for k, v in doc.extra.items() if k != "marks"})
+
+
+_V12 = GutenbergSourceV12()
