@@ -91,6 +91,7 @@ def make_node(tmp_path, stubs, vega):
              cuts=None, token_ids=False, extra: dict[str, Any] | None = None,
              canary_fail: str = "", repeat_noop: bool | str = False,
              repeat_refuse: Path | None = None, load_every_s: float | None = None,
+             tokenizer_fail: Path | None = None,
              model_name: str | None = "vega-fake") -> Node:
         backends = tmp_path / "backends"
         real = backends / "fake-llama-cpp"
@@ -120,6 +121,8 @@ def make_node(tmp_path, stubs, vega):
                       if repeat_noop else {}),
                    # ...and refuses it while this file exists: no room on the card for the weights
                    **({"FAKE_REPEAT_REFUSE": str(repeat_refuse)} if repeat_refuse else {}),
+                   # ...and its tokenizer fails, as a busy child does, while this file exists
+                   **({"FAKE_TOKENIZER_FAIL": str(tokenizer_fail)} if tokenizer_fail else {}),
                    PYTHONPATH=os.pathsep.join([str(stubs.dir), os.environ.get("PYTHONPATH", "")]))
         cfg = vw.load_config(pkg / "vega.json", backends)
         running = vw.serve(cfg, "127.0.0.1:0", pb=stubs.pb, environ=env,
@@ -688,6 +691,43 @@ def test_a_backend_whose_tokens_cannot_be_counted_cuts_nothing(make_node):
     batch, r = node.embed([WORDS])
     assert r.status_code == 200
     node.verify(batch, r)
+
+
+def test_a_probe_failed_on_a_passing_fault_is_asked_again_and_the_load_cuts_after(
+        make_node, tmp_path, monkeypatch):
+    """2026-12-04, live: the node's Nemotron twin failed its token probe at the
+    worker's start, then refused every windowed input for the load's whole
+    life, and every Nemotron collection stood idle until the model was
+    reloaded by hand. A probe that failed on a passing fault (not
+    UNIMPLEMENTED) is asked again on the next windowed input, at most every
+    REPROBE_EVERY_S; once it counts, the load cuts as if probed at once."""
+    busy = tmp_path / "tokenizer-busy"
+    busy.touch()
+    node = make_node(tokenizer=True, tokenizer_fail=busy)
+    _batch, r = node.embed([WORDS], window=10)
+    assert r.status_code == 500 and "could not be counted at load" in r.text
+    asked = len(node.calls("TokenizeString"))
+    _batch, r = node.embed([WORDS], window=10)
+    assert r.status_code == 500
+    assert len(node.calls("TokenizeString")) == asked, "not again within REPROBE_EVERY_S"
+    busy.unlink()
+    monkeypatch.setattr(vw, "REPROBE_EVERY_S", 0.0)
+    batch, r = node.embed([WORDS], window=10)
+    assert r.status_code == 200, r.text
+    node.verify(batch, r)
+    sent = node.calls("Embedding")[-1]["text"]
+    assert sent != WORDS and WORDS.startswith(sent.strip()), "cut to its window, as at once"
+
+
+def test_a_backend_with_no_tokenizer_is_never_probed_again(make_node, monkeypatch):
+    """UNIMPLEMENTED is the backend's nature (LocalAI's Python backends): no
+    probe again, however often a windowed input comes."""
+    monkeypatch.setattr(vw, "REPROBE_EVERY_S", 0.0)
+    node = make_node(tokenizer=False)
+    for _ in range(3):
+        _batch, r = node.embed([WORDS], window=10)
+        assert r.status_code == 500 and "could not be counted at load" in r.text
+    assert node.calls("TokenizeString") == [], "UNIMPLEMENTED answers before it is noted"
 
 
 def test_a_backend_that_cuts_itself_takes_its_own_window_only(make_node):

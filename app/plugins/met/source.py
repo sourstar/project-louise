@@ -3,11 +3,12 @@ every object the Met's collection API lists, its record and its images
 (docs/notes/image-collections.md §8–§12; operator, 2026-11-28: "Met Open
 Access", "The collection carry only the metadata and the images").
 
-ONE RECORD PER OBJECT, `met:<objectID>`, `record_line` 2: the object's
+ONE RECORD PER OBJECT, `met:<objectID>`, `record_line` 3: the object's
 metadata is the record, its images are its figures (09 §9.5), carried as the
 Met's own bytes and named by sha256. Nothing in the record is written by
 anyone but the Met (CLAUDE.md, the fundamental rule): no description, no
-caption made here. A description of the images is another collection's
+caption made here. An image the Met names and does not serve is the record's
+`origin_gaps` "absent", its unit degraded (app/rage/degraded.py). A description of the images is another collection's
 claim (an annotations collection), never this one's.
 
 THE ORIGIN FORM, and why — invariant 11 wants it recorded beside the
@@ -61,10 +62,12 @@ from __future__ import annotations
 import hashlib
 import json
 import unicodedata
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from app import chunking
 from app.acquire import met as acquire_met
+from app.rage import degraded
 from app.backend import OriginForm, Template
 from ..base import (PROTOCOL_VERSION, CanonicalDoc, DiscoverState, DocRef, Erasure, Figure, Issue,
                     LicenseClass, Modality, Mutability, PrivacyClass, RawDoc, UnindexableDocument)
@@ -91,8 +94,8 @@ _MAPPED = {"objectID", "title"}
 ISSUES = {
     "unlisted-field": "the object's JSON carries a key this parser does not list; kept in extra.unlisted",
     "no-title": "the object's JSON states no title",
-    "image-absent-at-origin": "an image the object's JSON names was answered 404/410 by the Met; "
-                              "the record carries the others, the absent one is asked again once a day",
+    "degraded": "an image the JSON names the Met does not serve (404/410): the unit is kept, "
+                "marked degraded (app/rage/degraded.py), the image in origin_gaps",
 }
 
 #: the labelled fields the record's one section is written from, in order:
@@ -111,6 +114,15 @@ _TEXT_FIELDS = (
 _MAGIC = ((b"\xff\xd8\xff", "image/jpeg"), (b"\x89PNG\r\n\x1a\n", "image/png"),
           (b"GIF87a", "image/gif"), (b"GIF89a", "image/gif"),
           (b"II*\x00", "image/tiff"), (b"MM\x00*", "image/tiff"))
+
+
+@dataclass(frozen=True)
+class MetRaw(RawDoc):
+    """fetch's unit with what it learnt reading each image: `{name: (media
+    type, sha256, bytes)}`, so parse names the figures without reading the
+    images a second time (München, 2026-12-02: met.next's records build read
+    every image whole, at ~20 MB/s from tank, once per read)."""
+    images: dict = field(default_factory=dict)
 
 
 def media_type_of(data: bytes) -> str:
@@ -199,6 +211,21 @@ class MetSource:
     modality = Modality.TEXT
     erasure = Erasure.RETRACTABLE          # an object the Met no longer lists
     native_id_order = "numeric"            # the Met's objectID
+    #: what a step-sister's attribution check reads of a record (operator,
+    #: 2026-12-06, "B"; app/hold/attribution.py): every constituent and the
+    #: Met's artist as it displays and sorts it; its begin and end years and
+    #: its own display of the date
+    attribution_fields = {"makers": ["creators", "extra.artistDisplayName", "extra.artistAlphaSort"],
+                          "begin": "extra.objectBeginDate", "end": "extra.objectEndDate",
+                          "date": "extra.objectDate"}
+    #: the prompt a step-sister's describer reads each of its figures with
+    #: (operator, 2026-12-07: "each source supplies its own prompt"; 09 §9.3
+    #: step_of.method.prompt): the platform's text of 2026-11-29 until the
+    #: prompt test on the selected describer names a better one
+    describe_prompt = ("Describe what is visible in this image, plainly and completely: the object or "
+                       "scene, its materials, colours, shapes, figures and their actions, any text that "
+                       "is legible in it (quoted exactly), and its condition. Do not name the work, the "
+                       "artist, a person, a place or a date unless it is written in the image itself.")
     default_facets = [
         {"field": "date", "kind": "range", "separator": None, "authority": None},
         {"field": "extra.classification", "kind": "flat", "separator": None, "authority": None},
@@ -242,7 +269,8 @@ class MetSource:
     def fetch(self, ref: DocRef) -> RawDoc:
         """The unit: its JSON, hashed as `origin_hash`, and every image the
         JSON names, read so that parse reads nothing fetch did not (each
-        image is verified by the sha256 its figure names, 09 §9.5)."""
+        image is verified by the sha256 its figure names, 09 §9.5) — ONCE:
+        its media type, sha256 and size are kept for parse (`MetRaw`)."""
         path = Path(ref.locator)
         try:
             data = path.read_bytes()
@@ -252,17 +280,19 @@ class MetSource:
             obj = json.loads(data)
         except ValueError:
             obj = None                      # parse says what is wrong with it
+        images: dict[str, tuple[str, str, int]] = {}
         if isinstance(obj, dict):
-            absent = acquire_met.absent_of(path.parent)
+            lacks = degraded.lacking(degraded.get(path))
             for url, name in acquire_met.image_names(obj):
-                if url in absent:
-                    continue                # the Met did not serve it (acquire/met.py)
+                if name in lacks:
+                    continue                # the Met did not serve it: a degraded unit (app/rage/degraded.py)
                 try:
-                    (path.parent / name).read_bytes()
+                    image = (path.parent / name).read_bytes()
                 except OSError as e:
                     raise UnindexableDocument(f"object {ref.native_id}: image {name} not held "
                                               f"({type(e).__name__})") from e
-        return RawDoc(ref=ref, raw_hash=origin_hash(data), path=path, data=data)
+                images[name] = (media_type_of(image), hashlib.sha256(image).hexdigest(), len(image))
+        return MetRaw(ref=ref, raw_hash=origin_hash(data), path=path, data=data, images=images)
 
     def parse(self, raw: RawDoc) -> CanonicalDoc:
         try:
@@ -281,11 +311,9 @@ class MetSource:
         if not title:
             issues.append(Issue("no-title"))
         text = section_text(obj)
-        absent = acquire_met.absent_of(Path(raw.ref.locator).parent)
-        for url, name in acquire_met.image_names(obj):
-            if url in absent:
-                issues.append(Issue("image-absent-at-origin",
-                                    f"{name}: {absent[url].get('status')} at {absent[url].get('asked')}"))
+        mark = degraded.get(Path(raw.ref.locator))
+        if mark:
+            issues.append(Issue("degraded", "; ".join(sorted(degraded.lacking(mark)))))
         return CanonicalDoc(
             uid=f"{self.source_id}:{raw.ref.native_id}",
             title=title,
@@ -298,29 +326,43 @@ class MetSource:
             extra=extra,
             sections=[("", text)] if text else [],
             raw_hash=raw.raw_hash,
-            figures=self._figures(Path(raw.ref.locator).parent, obj),
+            figures=self._figures(Path(raw.ref.locator).parent, obj, getattr(raw, "images", None) or {}),
+            # what the Met did not give (app/rage/degraded.py), 09 §9.5, record_line 3
+            origin_gaps=degraded.gaps(mark),
             issues=issues,
         )
 
-    def _figures(self, unit: Path, obj: dict) -> list[Figure]:
+    def _figures(self, unit: Path, obj: dict, read: dict | None = None) -> list[Figure]:
         """One figure per image file the JSON names, in its order. The unit
         landed whole (its JSON last), so an image missing here is a damaged
-        corpus, refused — never a record naming a plate it cannot carry."""
+        corpus, refused — never a record naming a plate it cannot carry.
+        An image fetch read (`read`, `MetRaw.images`) is named from what it
+        learnt; another is read here."""
         out: list[Figure] = []
-        absent = acquire_met.absent_of(unit)
-        for seq, (url, name) in enumerate(acquire_met.image_names(obj)):
-            if url in absent:
-                continue           # the Met answered 404/410 for it: said as an issue, its seq kept free
-            p = unit / name
-            try:
-                data = p.read_bytes()
-            except OSError as e:
-                raise UnindexableDocument(f"object {obj.get('objectID')}: image {name} not held "
-                                          f"({type(e).__name__})") from e
-            out.append(Figure(href=name, media_type=media_type_of(data),
-                              sha256=hashlib.sha256(data).hexdigest(), bytes=len(data),
-                              caption="", seq=seq))
+        lacks = degraded.lacking(degraded.get(unit / acquire_met.MARK))
+        for seq, (_url, name) in enumerate(acquire_met.image_names(obj)):
+            if name in lacks:
+                continue           # the Met answered 404/410 for it: an origin gap, its seq kept free
+            if read and name in read:
+                media, digest, size = read[name]
+            else:
+                p = unit / name
+                try:
+                    data = p.read_bytes()
+                except OSError as e:
+                    raise UnindexableDocument(f"object {obj.get('objectID')}: image {name} not held "
+                                              f"({type(e).__name__})") from e
+                media, digest, size = media_type_of(data), hashlib.sha256(data).hexdigest(), len(data)
+            out.append(Figure(href=name, media_type=media, sha256=digest, bytes=size, caption="", seq=seq))
         return out
+
+    #: the records build reads this many plates at once (app/pack/build.py
+    #: `_spool_in_threads`): each image is a file of its own, on a pool of
+    #: disks that serves several streams
+    PLATE_READERS = 8
+    #: the parse keeps each image it read for the container (app/pack/plate_cache.py):
+    #: read once from the corpus's disks, not twice
+    PLATE_CACHE = True
 
     def renditions(self, record: dict) -> set[int]:
         """The `seq` of each figure of a record line that is a SMALLER SIZE

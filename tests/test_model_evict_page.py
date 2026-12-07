@@ -13,13 +13,28 @@ from __future__ import annotations
 
 import re
 import sys
+import time
 from pathlib import Path
 
 import pytest
 
 from app import model_evict, model_load, model_use, platform_config, resident
+import tests.test_model_evict as _evict_tests
 from tests.test_model_evict import MIB, NOW, H, S, Runner, _used, card  # noqa: F401 — `card` is a fixture
 from tests.test_resident import node  # noqa: F401 — `card` builds on it
+
+
+@pytest.fixture(autouse=True)
+def _now_is_taken_when_the_test_starts():
+    """NOW is the TEST's moment here too (test_model_evict.py's fixture of
+    the same name, which applies to its own module only): this module bound
+    NOW at import, `_used` reads test_model_evict's, and the 30-minute line
+    of embed mode is read against the real clock — in the staged full suite
+    of 6d3ab6b4 (72 min) a model "used 12 minutes ago" read as 40 minutes old
+    and was unloaded where it should page (three embed-mode tests)."""
+    global NOW
+    NOW = _evict_tests.NOW = time.time()
+
 
 GIB = 1 << 30
 ROOT = Path(__file__).resolve().parents[1]
@@ -308,7 +323,8 @@ def test_in_query_mode_the_rule_is_page_whatever_the_file_says_and_the_files_in_
     (config_dir / "platform.toml").write_text('[models]\nmake_room = "unload"\npage_floor_gib = 16\n', encoding="utf-8")
     assert model_evict.rule() == ("page", 16 * GIB, None), "the file's floor, the mode's rule"
     node_mode.switch("embed", by="test")
-    assert model_evict.rule() == ("unload", 16 * GIB, 3 * GIB), "embedding makes contexts all day: the measured 3 GiB"
+    assert model_evict.rule() == ("page", 16 * GIB, 3 * GIB), \
+        "embed mode pages what the 30-minute line leaves short (2026-12-02), within the measured 3 GiB"
 
 
 def test_in_query_mode_no_load_unloads_anything_while_the_host_has_memory(query):
@@ -514,3 +530,68 @@ def test_the_cold_load_past_the_hosts_floor_is_never_sent_and_says_why(paging, m
     assert sent == [] and "would page to a host with 2,048 MiB available" in str(e.value)
     said = [s for s in paging.said if "is deferred" in s]
     assert len(said) == 1 and "nothing pages past the host's floor" in said[0]
+
+
+# ---- EMBED MODE: UNLOAD PAST 30 MINUTES, PAGE OTHERWISE ----------------------
+#
+# The operator, 2026-12-02: "C but unload upon need if the model has not been
+# used in the last 30 minutes, page it otherwise" — the card for the embedders;
+# idle models off it, recently used ones paged to the host.
+
+@pytest.fixture
+def embed(card, config_dir, monkeypatch):
+    from app import node_mode
+    node_mode.switch("embed", by="test")
+    host = {"available": 40 * GIB}
+    monkeypatch.setattr(model_evict, "host_available", lambda: host["available"])
+    model_evict.reset()
+    card.host = host
+    yield card
+    model_evict.reset()
+
+
+def test_in_embed_mode_a_model_idle_past_30_minutes_is_unloaded_first(embed):
+    r = _full(embed)                                  # the 4B 9 h idle, omnivoice 5 h
+    out = model_evict.make_room(S, need=6_000 * MIB, horizon=NOW, for_what="louise-translate-madlad",
+                                exclude=("louise-translate-madlad",), page=True)
+    assert out.fits and out.paged == 0 and r.unloaded == ["vega-qwen3-embedding-4b"], "the oldest real use"
+
+
+def test_in_embed_mode_a_model_used_in_the_last_30_minutes_is_paged_not_unloaded(embed):
+    r = embed({"vega-qwen3-embedding-4b": 5_000, "omnivoice-cpp": 1_700}, extra_mib=21_250)
+    _used(vega_qwen3_embedding_4b=0.2, omnivoice_cpp=0.1)            # 12 and 6 minutes ago
+    out = model_evict.make_room(S, need=6_000 * MIB, horizon=NOW, for_what="louise-translate-madlad",
+                                exclude=("louise-translate-madlad",), page=True)
+    assert out.fits and out.why == "paged" and out.paged > 0 and r.unloaded == []
+
+
+def test_in_embed_mode_the_idle_go_first_and_only_what_is_still_short_pages(embed):
+    r = embed({"vega-qwen3-embedding-4b": 5_000, "omnivoice-cpp": 1_700}, extra_mib=22_800)
+    _used(vega_qwen3_embedding_4b=0.2, omnivoice_cpp=2)              # the 4B in use, omnivoice 2 h idle
+    out = model_evict.make_room(S, need=6_000 * MIB, horizon=NOW, for_what="louise-translate-madlad",
+                                exclude=("louise-translate-madlad",))
+    assert r.unloaded == ["omnivoice-cpp"], "idle past the line: unloaded, even for the keeper's own load"
+    assert out.fits and out.why == "paged" and out.paged > 0, "what it left short pages; the 4B stays"
+
+
+def test_in_embed_mode_nothing_pages_beside_work(embed, monkeypatch):
+    r = embed({"vega-qwen3-embedding-4b": 5_000, "omnivoice-cpp": 1_700}, extra_mib=21_250)
+    _used(vega_qwen3_embedding_4b=0.2, omnivoice_cpp=0.1)
+    monkeypatch.setattr(model_evict, "working_beside", lambda server, loading=(): ("vega-bge-m3",))
+    out = model_evict.make_room(S, need=6_000 * MIB, horizon=NOW, for_what="louise-translate-madlad",
+                                exclude=("louise-translate-madlad",), page=True)
+    assert out.fits is False and out.deferred and r.unloaded == [], "the load waits (2026-11-30, D+A)"
+
+
+def test_in_embed_mode_the_keeper_preloads_only_what_was_used_in_the_last_30_minutes(embed):
+    from app import node_state
+    a = resident.Resident(server=S, model="vega-medcpt-query", roles=("query encoder",), warm=lambda: None)
+    b = resident.Resident(server=S, model="louise-translate-madlad", roles=("translation",), warm=lambda: None)
+    c = resident.Resident(server=S, model="omnivoice-cpp", roles=("speech",), warm=lambda: None)
+    node_state.touch_encoder(S, "louise-translate-madlad", now=NOW - 0.25 * H)
+    node_state.touch_encoder(S, "vega-medcpt-query", now=NOW - 0.75 * H)
+    assert resident._used_lately([a, b, c], now=NOW) == [b], \
+        "used 15 min ago: preloaded; 45 min ago, or never: at its first use (the operator's 30 minutes)"
+    from app import node_mode
+    node_mode.switch("query", by="test")
+    assert resident._used_lately([a, b, c], now=NOW) == [a, b, c], "query mode preloads the whole set"

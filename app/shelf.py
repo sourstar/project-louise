@@ -27,10 +27,16 @@ in the node's state (`<LOUISE_ROOT>/state/shelf/`), never inside the folder
 being copied. Resumable at every step: a stop leaves one valid folder under
 the name, and a run again goes on from the journal.
 
-AN OFFLINE PASS. It moves a manifest, so nothing may hold one open: the
-caller takes the node-wide worker lock (app/hold/lock.py `take_worker`, as
-`hold collection refit` does), which a running worker holds — a stopped
-node, RULE 1 ("a tool that needs the worker's writers asks for a stop").
+WHO MOVES IT. It moves a manifest, so nothing may hold one open. Two
+callers, never at once:
+- the RUNNING WORKER's mover (app/shelf_mover.py; operator, 2026-12-07,
+  "C": "the running worker moves an offline collection's folder in the
+  background, no node stop"), under the collection's own lock, the seeder
+  let go of its manifest and no SQLite file of the folder open in the
+  worker — an offline collection is otherwise touched by nothing;
+- `hold collection state <c> <state> --apply`, the command line, an
+  OFFLINE pass: it takes the node-wide worker lock (app/hold/lock.py
+  `take_worker`), which a running worker holds — a stopped node.
 """
 from __future__ import annotations
 
@@ -174,7 +180,8 @@ def plan(root, name: str, to: str) -> dict[str, Any]:
 def move(root, name: str, to: str, *, stop: threading.Event | None = None,
          log: Callable[[str], None] | None = None, threads: int | None = None) -> dict[str, Any]:
     """`name`'s folder moved to `to` (ARCHIVE or DATA), from wherever a
-    stopped run left it. The caller holds the node-wide worker lock."""
+    stopped run left it. The caller holds the node-wide worker lock, or is
+    the worker's mover under the collection's own (module docstring)."""
     say = log or (lambda _m: None)
     root = Path(root)
     if to not in (ARCHIVE, DATA):
@@ -289,6 +296,51 @@ def _finish(root, name: str, to: str, state: dict, say, t0: float, copied: dict 
     return out
 
 
+def switched(root, name: str) -> bool:
+    """Has a begun move's switch happened — the name already where the
+    record says the folder goes? (A stop between the exchange and the
+    record's `switched` leaves the record saying `copy`: the name is the
+    truth.)"""
+    state = begun(root, name)
+    return bool(state) and (state.get("stage") == "switched" or where(root, name) == state.get("to"))
+
+
+def abort(root, name: str, *, log: Callable[[str], None] | None = None) -> dict[str, Any]:
+    """A BEGUN MOVE GIVEN UP before its switch (operator, 2026-12-07, "C":
+    a shelf undone while the worker moves its folder): the copy it staged
+    removed — the partial `<archive>/<name>` and the link beside the name,
+    or the partial `<name>.shelf` on the data pool — and its record
+    cleared. The folder stays under its name where it was, untouched: the
+    source of a move is never written before the switch. After the switch,
+    ShelfError: the move is finished, then made the other way."""
+    say = log or (lambda _m: None)
+    root = Path(root)
+    _settle(root, name)
+    state = begun(root, name)
+    if not state:
+        return {"collection": name, "nothing": "no move of its folder is begun"}
+    if switched(root, name):
+        raise ShelfError(f"{name}: the move of its folder to the {state.get('to')} is past its switch: it is "
+                         f"finished, not given up")
+    to = state.get("to")
+    side = root / (name + SIDE)
+    if to == ARCHIVE:
+        stage = archive_mounted() / name
+        if side.is_symlink():
+            side.unlink()
+    else:
+        stage = side
+    removed = 0
+    if stage.is_dir() and not stage.is_symlink():
+        files, _l, _d = vp._listing(stage)
+        removed = sum(s for s, _ in files.values())
+        shutil.rmtree(stage)
+    _clear(root, name)
+    say(f"[shelf] {name}: the move of its folder to the {to} given up before its switch; the partial copy "
+        f"removed ({vp._human(removed)} at {stage}); the folder stays at {vp.physical(root / name)}")
+    return {"collection": name, "aborted": to, "removed": removed, "at": str(stage)}
+
+
 def held_in_archive(root, name: str) -> list[Path]:
     """The archive root's folder that is this collection's and goes with a
     forget: the target of `<root>/<name>` and of a begun shelving's link."""
@@ -322,12 +374,13 @@ def prune(root, name: str, *, log: Callable[[str], None] | None = None) -> dict[
       and loses only what is its own;
     - every Lance index on its vector table — the vector index, book_id's
       BTREE, lang's BITMAP — by Lance's own `drop_index`, the bytes freed by
-      Lance's own `cleanup_old_versions` (safe here: an offline pass, so no
-      reader holds an old version). The worker builds what a table lacks
+      Lance's own `cleanup_old_versions` (safe here: the collection is
+      offline, so no reader holds an old version). The worker builds what a table lacks
       once it is online (app/vector_index.py `ensure`).
 
-    An offline pass: the caller holds the node-wide worker lock. Idempotent:
-    a run again finds nothing to remove."""
+    The caller holds the node-wide worker lock, or is the worker's mover
+    under the collection's own lock with nothing reading it (module
+    docstring). Idempotent: a run again finds nothing to remove."""
     from . import spaces, text_index
     say = log or (lambda _m: None)
     root = Path(root)

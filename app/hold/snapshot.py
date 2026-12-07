@@ -1379,7 +1379,9 @@ def _files(shard_dir, codex, snapshot_id: str | None = None) -> dict:
     named = slicing_mod.family_map_of(getattr(codex, "slicing", None))
     if named is not None:
         required.append(slicing_mod.map_member(named))
-    nullable = [shard_mod.TERMS_PATH]
+    # `LICENSE-TERMS`, and a step-sister's `LICENSE-TERMS-OWN` beside it (09
+    # §9.4, §9.13, amended 2026-12-06): null where green, absent elsewhere
+    nullable = [path for path, _pin in shard_mod.terms_members(codex)]
     if snapshot_id is not None:
         nullable.append(shard_mod.seals_path(snapshot_id))
         required += _seal_lists(Path(shard_dir), snapshot_id)

@@ -33,6 +33,9 @@ APP = Path(__file__).resolve().parent.parent / "app"
 MODEL_CALLS = "model-server call (encoder, chat, rerank, translate): not bulk transfer"
 EXEMPT: dict[str, str] = {
     "app/httpc.py": f"{MODEL_CALLS} — the pooled client every model call shares",
+    "app/rage/origin_client.py": "it MAKES the one client per origin and moves no byte itself: every "
+                                 "request through it is made, and drawn, by its caller "
+                                 "(app/acquire/transport_https.py, app/acquire/met.py)",
     "app/embeddings.py": f"{MODEL_CALLS} — the encoder",
     "app/spaces.py": f"{MODEL_CALLS} — the encoder's weights digest at boot",
     "app/retrieval.py": f"{MODEL_CALLS} — the reranker and the encoder's tokenizer",
@@ -41,6 +44,10 @@ EXEMPT: dict[str, str] = {
                                f"(/api/models/edit) and its load in force (VeGa's /vega/loads, /vega/runs)",
     "app/hold/describer.py": f"{MODEL_CALLS} — a step-sister's describer (a figure in, its text out) and "
                              f"its served model file (/api/models/edit), hashed before and after a batch",
+    "app/hold/model_pass.py": f"{MODEL_CALLS} — a producer's served model file (/api/models/edit), read "
+                              f"for its weights and concurrency group, kept 5 minutes",
+    "app/hold/read_stage.py": f"{MODEL_CALLS} — the describer's load in force (VeGa's /vega/loads), asked "
+                              f"after each figure the read stage reads",
     "app/translate.py": f"{MODEL_CALLS} — the translation model",
     "app/model_load.py": f"{MODEL_CALLS} — the runner's /system, a model's config (/api/models/config-json, "
                          f"its backend read without a load) and its backend (/backend/shutdown, /backend/park, "
@@ -72,6 +79,8 @@ _CLIENT_CALLS = {
     "httpx": {"Client", "AsyncClient", "get", "post", "put", "patch", "delete", "head",
               "options", "request", "stream"},
     "app.httpc": {"client", "get", "post", "put", "patch"},
+    # RAGE's one client per origin (app/rage/origin_client.py): its user draws
+    "app.rage.origin_client": {"client_for"},
     "requests": {"Session", "get", "post", "put", "patch", "delete", "head", "options", "request"},
     "aiohttp": {"ClientSession", "request"},
     "urllib.request": {"urlopen", "urlretrieve", "build_opener"},

@@ -178,8 +178,8 @@ def test_the_stats_count_each_reader_s_hits_and_misses():
     a.get(1)
     b.get(1)
     got = c.stats()
-    assert got["readers"]["a"] == {"bytes": 10, "units": 1, "hits": 2, "misses": 1}
-    assert got["readers"]["b"] == {"bytes": 0, "units": 0, "hits": 0, "misses": 1}
+    assert got["readers"]["a"] == {"bytes": 10, "units": 1, "hits": 2, "misses": 1, "joined": 0}
+    assert got["readers"]["b"] == {"bytes": 0, "units": 0, "hits": 0, "misses": 1, "joined": 0}
     assert (got["bytes"], got["units"], got["budget"]) == (10, 1, 100)
 
 

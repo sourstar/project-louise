@@ -58,6 +58,8 @@ def kind_of(member: str) -> str:
     """The kind a member name carries (09 §9.16)."""
     if member in ("terms", "validation", "slicing", "select"):
         return member
+    if member == "terms-own":
+        return "terms"                    # a step-sister's own licence (09 §9.13)
     for kind in ("records", "relations", "figures", "vectors", "buckets", "bundle",
                  "centres", "calibration", "seals", "origin", "index"):
         if member.startswith(kind + "-"):
@@ -94,7 +96,7 @@ def wanted(snapshot, *, slices, kinds) -> list[mem.Member]:
         sl = slice_of(m.name)
         if slices == "all" or (sl is not None and sl in tuple(slices or ())):
             out.append(m)
-    out.sort(key=lambda m: (0 if m.name == "terms" else 1 if kind_of(m.name) in WHOLE_KINDS else 2,
+    out.sort(key=lambda m: (0 if m.name in shard_mod.TERMS_MEMBERS else 1 if kind_of(m.name) in WHOLE_KINDS else 2,
                             m.name.encode("utf-8")))
     return out
 

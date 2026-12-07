@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -36,19 +37,22 @@ def test_her_codex_is_her_sources_space_and_validates_at_13():
     run = SimpleNamespace(weights="sha256:" + "4" * 64,
                           engine=json.loads(src.canonical())["space"]["encoder"]["engine"])
     settings = sc.defaults()
-    m = sc.method(run, config="sha256:" + "3" * 64, label=settings["label"], set_id=read_set.set_id(),
+    m = sc.method(run, config="sha256:" + "3" * 64, label="Qwen4-35B-A3B-Q4_K_M", set_id=read_set.set_id(),
                   precision=settings["precision"], settings=settings)
     assert "projector" not in m["model"] and m["decoding"]["temperature"] == 0
     assert m["prompt"]["sha256"] == hashlib.sha256(settings["prompt"].encode()).hexdigest()
-    her = cx.from_dict(sc.codex_dict(src, "2026-11", m, label=settings["label"], nonce="0" * 32))
+    her = cx.from_dict(sc.codex_dict(src, "2026-11", m, label="Qwen4-35B-A3B-Q4_K_M", nonce="0" * 32))
+    assert her.descriptive.title.endswith(" — described by Qwen4-35B-A3B-Q4_K_M")
     cx.validate(her)
     assert her.version == cx.STEP_VERSION and her.plugin == "step" and her.space_id == src.space_id
     assert her.step_of["collection_id"] == src.collection_id and her.step_of["snapshot"] == "2026-11"
-    # the stricter of the two classes; the source's terms carried, the method's (Apache-2.0) none
+    # the stricter of her source's class and her own licence's (ODbL 1.0,
+    # yellow); the source's terms carried, and her own (operator, 2026-12-06)
+    from app.licensing import STEP_TERMS_CLASS, step_terms_sha256, stricter
     lic = her.license.to_dict()
-    assert lic["class"] == src.license.cls
+    assert lic["class"] == stricter(src.license.cls, STEP_TERMS_CLASS)
     assert lic["terms"] == [{"of": "source", "sha256": src.license.terms_sha256},
-                            {"of": "method", "sha256": None}]
+                            {"of": "own", "sha256": step_terms_sha256()}]
 
 
 class _R:
@@ -124,3 +128,130 @@ def test_the_wake_goes_through_louise_s_room_and_a_deferred_load_is_said_never_s
     monkeypatch.setattr(model_load, "ensure_loaded", lambda *a, **k: asked.append("loaded"))
     sc.warm("http://m", "describer")
     assert asked[-1] == "loaded" and sent == ["http://m/v1/chat/completions"], "then the one-token request, as before"
+
+
+def test_her_label_is_the_weights_file_her_describer_loads_never_a_platform_constant():
+    """The operator's "Option C" (2026-12-06): a describer on Qwen4's weights.
+    The label came from describe/method.json, "Qwen3.6-35B-A3B" whatever model
+    read, so a Qwen4 step-sister would have said she was described by the 3.6."""
+    from app.hold import model_pass
+    assert "label" not in sc.defaults(), "no fixed label left to fall back on"
+    assert sc.label_of("llama-cpp/models/Qwen4-35B-A3B-GGUF/Qwen4-35B-A3B-Q4_K_M.gguf", "d") == "Qwen4-35B-A3B-Q4_K_M"
+    assert sc.label_of("Qwen3.6-35B-A3B-Q4_K_M.GGUF", "d") == "Qwen3.6-35B-A3B-Q4_K_M"
+    for nothing in (None, "", "dir/"):
+        with pytest.raises(CodexError, match="names no weights"):
+            sc.label_of(nothing, "louise-describe-x")
+    served = {"louise-describe-qwen4-35b-a3b": (
+        'name: louise-describe-qwen4-35b-a3b\nmmproj: p.gguf\nparameters:\n'
+        '  model: llama-cpp/models/Qwen4-35B-A3B-GGUF/Qwen4-35B-A3B-Q4_K_M.gguf\n  temperature: 0\n')}
+
+    def get(url, timeout=None, params=None):
+        name = url.rsplit("/", 1)[1]
+        return _R(200, {"config": served[name]}) if name in served else _R(404)
+    model_pass.forget_model_files()
+    try:
+        assert sc.describer_label("http://m", "louise-describe-qwen4-35b-a3b", get=get) == "Qwen4-35B-A3B-Q4_K_M"
+        with pytest.raises(CodexError, match="could not be read"):
+            sc.describer_label("http://m", "gone", get=get)
+    finally:
+        model_pass.forget_model_files()
+
+
+def test_her_method_checks_the_makers_and_date_her_sources_plugin_states():
+    """Operator, 2026-12-06, "B": the platform's correction prompt, the Met's
+    own record paths for its artist and its years."""
+    from app.hold import attribution
+    src = _source()
+    run = SimpleNamespace(weights="sha256:" + "4" * 64,
+                          engine=json.loads(src.canonical())["space"]["encoder"]["engine"])
+    settings = sc.defaults()
+    met = sc.attribution_fields("met")
+    assert met and met["begin"] == "extra.objectBeginDate"
+    m = sc.method(run, config="sha256:" + "3" * 64, label="x", set_id=read_set.set_id(),
+                  precision="F16", settings=settings, check_fields=met)
+    assert m["check"]["fields"] == met and m["check"]["version"] == attribution.VERSION
+    assert m["check"]["prompt"]["text"] == settings["check"]["prompt"]
+    cx.validate(cx.from_dict(sc.codex_dict(src, "2026-11", m, label="x", nonce="0" * 32)))
+    # a plugin stating none: §9.5's own creators and date
+    plain = sc.method(run, config="sha256:" + "3" * 64, label="x", set_id=read_set.set_id(),
+                      precision="F16", settings=settings, check_fields=sc.attribution_fields("pubmed"))
+    assert plain["check"]["fields"] == attribution.DEFAULT_FIELDS
+    # and settings without a check make a method without one
+    assert "check" not in sc.method(run, config="sha256:" + "3" * 64, label="x", set_id=read_set.set_id(),
+                                    precision="F16", settings={k: v for k, v in settings.items()
+                                                               if k != "check"})
+
+
+# --- her prompt: her source's own, the platform's, or the operator's file -------
+
+def test_a_source_supplies_its_own_prompt_and_one_that_does_not_gets_the_platforms():
+    """Operator, 2026-12-07: "each source supplies its own prompt, with an
+    operator option"."""
+    platform = sc.defaults()["prompt"]
+    met = sc.describe_prompt("met")
+    assert met and sc.choose_prompt("met", platform) == (met, "met's own")
+    assert sc.describe_prompt("pubmed") is None and sc.describe_prompt(None) is None
+    text, whose = sc.choose_prompt("pubmed", platform)
+    assert text == platform and whose.startswith("the platform's: pubmed supplies none")
+    assert sc.choose_prompt("met", platform, operator="Say what you see.") == \
+        ("Say what you see.", "the operator's file (--prompt-file)")
+
+
+def test_the_mets_prompt_is_the_platforms_text_until_the_test_names_another():
+    """No step-sister's bytes move with the change itself (RULE 1): the Met's
+    own prompt is the text every Met step-sister was made with."""
+    assert sc.describe_prompt("met") == sc.defaults()["prompt"]
+
+
+def test_the_operators_prompt_file_is_its_text_and_an_empty_or_unreadable_one_is_refused(tmp_path):
+    f = tmp_path / "p.txt"
+    f.write_text("Describe the figure.\n", encoding="utf-8")
+    assert sc.prompt_file(f) == "Describe the figure."
+    f.write_text(" \n", encoding="utf-8")
+    with pytest.raises(CodexError, match="empty"):
+        sc.prompt_file(f)
+    f.write_bytes(b"\xff\xfe\x00bad")
+    with pytest.raises(CodexError, match="UTF-8"):
+        sc.prompt_file(f)
+    with pytest.raises(CodexError, match="could not be read"):
+        sc.prompt_file(tmp_path / "missing.txt")
+
+
+def _built(monkeypatch, plugin, **kw):
+    from app.hold import collection as col, describer, seed
+    d = json.loads(_source().canonical())
+    d["plugin"] = plugin
+    src = cx.from_dict(d)
+    monkeypatch.setattr(col, "read", lambda root, name: src)
+    monkeypatch.setattr(seed, "snapshot_ids", lambda root, name: ["2026-11"])
+    monkeypatch.setattr(col, "name_of", lambda root, cid: "src")
+    monkeypatch.setattr(describer, "served_digest", lambda server, model, get=None: lambda: "sha256:" + "3" * 64)
+    engine = dict(json.loads(src.canonical())["space"]["encoder"]["engine"], **GOOD_ENGINE)
+    monkeypatch.setattr(sc, "load_in_force", lambda *a, **k: SimpleNamespace(
+        weights="sha256:" + "4" * 64, engine=engine))
+    monkeypatch.setattr(sc, "describer_label", lambda *a, **k: "Qwen3.6-35B-A3B-UD-Q4_K_M")
+    said: list[str] = []
+    codex = sc.build(Path("/nonexistent"), "src", server="http://m", model="d", vega_url="http://v",
+                     get=lambda *a, **k: None, nonce="0" * 32, say=said.append, **kw)
+    return codex, said
+
+
+def test_her_codex_carries_the_prompt_chosen_and_says_whose(monkeypatch):
+    met, said = _built(monkeypatch, "met")
+    m = met.step_of["method"]
+    assert m["prompt"]["text"] == sc.describe_prompt("met")
+    assert m["prompt"]["sha256"] == hashlib.sha256(m["prompt"]["text"].encode()).hexdigest()
+    assert said == [f"prompt: met's own (sha256 {m['prompt']['sha256'][:16]}…)"]
+    mine, said = _built(monkeypatch, "met", prompt="Say what you see.")
+    assert mine.step_of["method"]["prompt"]["text"] == "Say what you see."
+    assert said[0].startswith("prompt: the operator's file")
+    assert mine.collection_id != met.collection_id, "the prompt is inside collection_id"
+
+
+def test_the_prompt_file_belongs_to_create_step(tmp_path):
+    import argparse
+    from app import louise
+    a = argparse.Namespace(plugin="pubmed", recipe=None, prompt_file="p.txt", dry_run=False,
+                           root=str(tmp_path))
+    with pytest.raises(CodexError, match="--prompt-file belongs to `create step`"):
+        louise.cmd_create(a)

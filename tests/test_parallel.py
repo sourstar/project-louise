@@ -1,6 +1,7 @@
 """The parse pool (app/parallel.py, amendment 47): child processes compute
 chunks, metadata and pack records — the same results as the serial path,
 one failure per document, and the writers stay in the worker."""
+import os
 import time
 from pathlib import Path
 
@@ -437,6 +438,9 @@ def test_a_pool_that_does_not_answer_never_blocks_the_caller(isolated_config, tm
         def cancel(self):
             return True
 
+        def add_done_callback(self, fn):
+            pass                    # never done: what it reserved is given back by the batch
+
     class DeadPool:
         def submit(self, *a, **k):
             return DeadFuture()
@@ -447,6 +451,7 @@ def test_a_pool_that_does_not_answer_never_blocks_the_caller(isolated_config, tm
     got = parallel.compute("chunks", c, rows)
     assert got == expected, "the batch is answered without the pool, correctly"
     assert parallel.health()["failures"] == 1
+    assert parallel.reserved() == 0, "every part's reservation given back (2026-12-03: each part reserves)"
 
     # it keeps working, and after PARSE_MAX_FAILURES it stops trying children
     monkeypatch.setattr(config, "PARSE_MAX_FAILURES", 2)
@@ -1081,6 +1086,66 @@ def test_a_pool_with_a_caller_inside_is_never_released(monkeypatch):
     assert parallel.release_idle(600.0, now=time.monotonic()) == 0, "the caller just left"
     assert parallel.release_idle(600.0, now=later) == 11 and stopped == [True]
     assert parallel._pool is None
+
+
+# ---- under memory pressure, at once (2026-12-03, the second worker hold) ----
+#
+# Eleven IDLE children held 9.0 GiB when the kernel killed two of them; the
+# memory watcher had read the worker over its line with nothing in flight,
+# and the idle release waits PARSE_IDLE_RELEASE_S.
+
+def test_under_pressure_a_pool_nobody_is_inside_is_released_and_its_childrens_memory_read(monkeypatch):
+    stopped = []
+
+    class Child:
+        pid = os.getpid()                          # a real /proc entry: its RssAnon is read
+
+        def is_alive(self):
+            return False
+
+    class Pool:
+        def __init__(self):
+            self._processes = {1: Child(), 2: Child()}
+
+        def shutdown(self, wait=True, cancel_futures=False):
+            stopped.append(True)
+
+    monkeypatch.setattr(parallel, "_pool", None)
+    assert parallel.release_unused() == (0, 0, "the pool has no children")
+    monkeypatch.setattr(parallel, "_pool", Pool())
+    monkeypatch.setattr(parallel, "_pool_size", 11)
+    parallel.forget_users()
+    quiet = time.monotonic() + parallel.PRESSURE_QUIET_S + 1
+    # met's batch only WAITS for room (2026-12-03, 12:15Z): it is inside
+    # `compute`, holds no part, and does not keep the children's keep
+    parallel._want("met", 1)
+    parallel._occupy("eurlex", 1)
+    assert parallel.release_unused(now=quiet) == (0, 0, "a part is in the pool (eurlex)"), \
+        "a slot held is use; a batch waiting is not"
+    parallel._occupy("eurlex", -1)
+    n, kept, why = parallel.release_unused(now=time.monotonic() + 5)
+    assert (n, kept) == (0, 0) and why.startswith("the pool was used ") and why.endswith(" s ago"), \
+        "a part between its submission and its entry in flight is never cut"
+    assert stopped == []
+    n, kept, why = parallel.release_unused(now=quiet)
+    me = parallel._anon_of(os.getpid())
+    assert n == 11 and why == "" and stopped == [True] and parallel._pool is None, \
+        "met still waits for room: the keep it waits behind is given back under it"
+    assert me and kept >= me, "each child's RssAnon, read before it is stopped"
+    parallel._want("met", -1)
+
+
+def test_under_pressure_a_real_idle_pool_ends_its_children(isolated_config, tmp_path, corpus_dir, two_processes):
+    c, rows = _gutenberg(tmp_path, corpus_dir)
+    assert parallel.chunks_for_rows(c, rows[:4])
+    children = list(parallel._pool._processes.values())
+    n, kept, why = parallel.release_unused(0.0)
+    assert (n, why) == (2, "") and kept > 0
+    for p in children:
+        p.join(5)
+    assert not any(p.is_alive() for p in children)
+    assert parallel.chunks_for_rows(c, rows[:4]) == parallel._compute("chunks", c, rows[:4]), \
+        "the next parse starts fresh children"
 
 
 def test_the_worker_beat_releases_the_pool_and_says_so(monkeypatch):

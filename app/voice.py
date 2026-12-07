@@ -17,17 +17,17 @@ the Ask page, `louise node speech show` and the System page's GPU panel.
     synthetic_voices = "it=<voice>, en=<voice>"            # everyone else's, by language
     tts_steps = "24"                 # the steps of one synthesis; unset, the model's own (32)
 
-A RECORDED VOICE IS THE ADMIN'S ONLY (operator, 2026-11-16: "limit the
-cloned voices to the admin account … For the users account allow only
-synthetic voices according to the language spoken"). An admin — the admin
-token, or a user whose role is `admin` — chooses among the voice profiles
-the model server holds (each a recorded person, by name), and hears the
-node's `tts_voice` when none is chosen. Every other reader — a user, a
-guest — hears the SYNTHETIC voice the node names for the language the
-answer is in (`synthetic_voices`), chooses none, and is never read to in a
-recorded one: a voice the request or the account names is not used, and
-where the node names no synthetic voice the answer is not read aloud for
-them (`offered` says why). Which voices are synthetic is the node's word,
+A READER HEARS THE VOICES THEIR PROFILE ENABLES (operator, 2026-12-06:
+"Users can use cloned voices now if they are enabled in their profile";
+the Users tab, 2026-11-28; replacing 2026-11-16's "limit the cloned voices
+to the admin account"). An admin — the admin token, or a user whose role is
+`admin` — chooses among the voice profiles the model server holds (each a
+recorded person, by name), and hears the node's `tts_voice` when none is
+chosen. Every other reader — a user, a guest — chooses among the voices
+their Users-tab row (or the guests' entry) enables, recorded or synthetic
+alike, and hears the chosen one in every client; none chosen, the enabled
+synthetic voice of the answer's language (`synthetic_voices`); none
+enabled, the answer is not read aloud for them (`offered` says why). Which voices are synthetic is the node's word,
 in its own platform.toml; nothing here names a recorded voice. The model
 stays the node's.
 

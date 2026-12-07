@@ -13,8 +13,15 @@ What the node determines:
   FORCE as VeGa states it (`GET /vega/loads?model=<its LocalAI name>`, then
   `/vega/runs/<run_id>` verified against the id; Architecture, 2026-11-29):
   its engine block and its load's weights digest, the projector a member; its model file's sha256 as the node
-  serves it (`/api/models/edit`, option B); the platform's default prompt,
-  decoding and input (`describe/method.json`); the read set's id;
+  serves it (`/api/models/edit`, option B); its LABEL, the name of the
+  weights file that model file loads (`parameters.model` without `.gguf`;
+  operator, 2026-12-06, "Option C": a describer on Qwen4's weights, so the
+  label is never a platform constant); her PROMPT, her source's own
+  (its plugin's `describe_prompt`; operator, 2026-12-07: "each source
+  supplies its own prompt, with an operator option"), the platform's
+  (`describe/method.json`) where the source supplies none, or the operator's
+  file (`--prompt-file`, the command line only), said at create; the
+  platform's decoding and input (`describe/method.json`); the read set's id;
 - her LICENCE: the stricter of her source's and her method's (app/licensing.py).
 
 The describer's binding settings (derived-reading-amendment.md §9) are
@@ -29,7 +36,7 @@ import hashlib
 import json
 import secrets
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from . import codex as cx, read_set
 from .codex import Codex, CodexError
@@ -50,6 +57,32 @@ def defaults(path: Path | None = None) -> dict[str, Any]:
         if k not in d:
             raise CodexError(f"describe/method.json names no {k!r}")
     return d
+
+
+def label_of(weights: str | None, model: str) -> str:
+    """The describer's label for people (`step_of.method.model.label`, her
+    title's "described by …"): the name of the weights file its model file
+    loads, without `.gguf`. Read from the model file as served, never typed:
+    a label from a platform file named the 3.6-35B whatever model read."""
+    name = (weights or "").replace("\\", "/").rsplit("/", 1)[-1].strip()
+    if name.lower().endswith(".gguf"):
+        name = name[:-5]
+    if not name:
+        raise CodexError(f"the describer {model}'s model file names no weights (`parameters.model`): "
+                         f"her label is the name of the weights file it loads")
+    return name
+
+
+def describer_label(server: str, model: str, *, get=None) -> str:
+    """`label_of` the describer's model file as the node serves it
+    (`/api/models/edit/<model>`, the file `served_digest` pins)."""
+    from . import model_pass
+    try:
+        mf = model_pass.model_file(server, model, get=get)
+    except Exception as e:                               # said, nothing made
+        raise CodexError(f"the describer {model}'s model file could not be read: "
+                         f"{type(e).__name__}: {e}") from e
+    return label_of(mf.weights, model)
 
 
 def _options(engine: dict[str, Any]) -> list[str]:
@@ -85,13 +118,16 @@ def binding_settings_missing(engine: dict[str, Any]) -> list[str]:
 
 
 def method(run: Any, *, config: str, label: str, set_id: str,
-           precision: str, settings: dict[str, Any]) -> dict[str, Any]:
+           precision: str, settings: dict[str, Any],
+           check_fields: dict[str, Any] | None = None) -> dict[str, Any]:
     """`step_of.method` (09 §9.3) from the describer's stated run and the
-    platform's defaults."""
+    platform's defaults; with the platform's correction prompt and the
+    source's record fields, its attribution check (`check`, operator,
+    2026-12-06, "B")."""
     prompt = settings["prompt"]
     dec = settings["decoding"]
     inp = settings["input"]
-    return {"kind": "model", "mode": "describe",
+    out = {"kind": "model", "mode": "describe",
             "model": {"weights": run.weights, "precision": precision,
                       "label": label},
             "engine": run.engine,
@@ -101,6 +137,63 @@ def method(run: Any, *, config: str, label: str, set_id: str,
             "input": {"max_side": int(inp["max_side"]), "format": inp["format"],
                       "resizer": inp.get("resizer") or _resizer()},
             "set": set_id, "config": config}
+    chk = settings.get("check")
+    if chk:
+        from . import attribution
+        text = chk["prompt"]
+        out["check"] = {"version": attribution.VERSION,
+                        "fields": dict(check_fields or attribution.DEFAULT_FIELDS),
+                        "prompt": {"sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+                                   "text": text}}
+    return out
+
+
+def attribution_fields(plugin_name: str | None) -> dict[str, Any] | None:
+    """The record paths the source's plugin states for its makers and date
+    (`attribution_fields`), else None (the check's defaults: §9.5's own
+    `creators` and `date`)."""
+    from app.collections import PLUGIN_REGISTRY
+    plugin = PLUGIN_REGISTRY.get(plugin_name) if plugin_name else None
+    f = getattr(plugin, "attribution_fields", None)
+    return dict(f) if isinstance(f, dict) else None
+
+
+def describe_prompt(plugin_name: str | None) -> str | None:
+    """The prompt the source's plugin supplies for describing its figures
+    (`describe_prompt`; operator, 2026-12-07: "each source supplies its own
+    prompt"), else None: an art museum's objects and a legal act's diagrams
+    are not described by one prompt."""
+    from app.collections import PLUGIN_REGISTRY
+    plugin = PLUGIN_REGISTRY.get(plugin_name) if plugin_name else None
+    p = getattr(plugin, "describe_prompt", None)
+    return p if isinstance(p, str) and p.strip() else None
+
+
+def prompt_file(path: str | Path) -> str:
+    """The operator's prompt (`create step --prompt-file`): the file's UTF-8
+    text, its surrounding whitespace removed (a file ends with a newline the
+    prompt does not mean), byte-exact from there on in her Codex."""
+    try:
+        text = Path(path).read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError) as e:
+        raise CodexError(f"--prompt-file {path} could not be read as UTF-8 text: "
+                         f"{type(e).__name__}: {e}") from e
+    if not text:
+        raise CodexError(f"--prompt-file {path} is empty: her method needs a prompt")
+    return text
+
+
+def choose_prompt(plugin_name: str | None, platform: str, *,
+                  operator: str | None = None) -> tuple[str, str]:
+    """Her method's prompt and, in plain words, whose it is: the operator's
+    file where given, else her source's own, else the platform's."""
+    if operator is not None:
+        return operator, "the operator's file (--prompt-file)"
+    own = describe_prompt(plugin_name)
+    if own is not None:
+        return own, f"{plugin_name}'s own"
+    return platform, (f"the platform's: {plugin_name or 'her source'} supplies none of its own "
+                      f"(its plugin's describe_prompt would)")
 
 
 def _resizer() -> str:
@@ -112,7 +205,12 @@ def codex_dict(source: Codex, snapshot: str, method_: dict[str, Any], *, label: 
                nonce: str | None = None) -> dict[str, Any]:
     """Her Codex, from her source's: the same space and layers (so the same
     `space_id`), her own plugin, origin, record line, checks and `step_of`."""
-    from app.licensing import combined_terms_sha256, stricter
+    from app.licensing import (
+        STEP_TERMS_CLASS,
+        combined_terms_sha256,
+        step_terms_sha256,
+        stricter,
+    )
     from app.plugins.step import source as step_source
     d = json.loads(source.canonical())
     d.pop("collection_id", None)
@@ -133,13 +231,14 @@ def codex_dict(source: Codex, snapshot: str, method_: dict[str, Any], *, label: 
     v = d["validation"]
     d["validation"] = dict(v, checks=[c for c in v["checks"] if c in cx.STEP_CHECKS],
                            required=[c for c in v["required"] if c in cx.STEP_CHECKS])
-    # her class is the stricter of her source's and her method's weights'
-    # (both green for the Met and an Apache-2.0 describer: no terms, no ack)
+    # her class is the stricter of her source's and her own licence's, ODbL
+    # 1.0 (operator, 2026-12-06; yellow: share-alike), both texts in her
+    # SHARD and one acknowledgement over both (09 §9.13). A green source (the
+    # Met) gives a yellow step-sister: holding her asks the ODbL's ack.
     src_lic = d["license"]
-    method_class = "green"
     terms = [{"of": "source", "sha256": src_lic.get("terms_sha256")},
-             {"of": "method", "sha256": None}]
-    d["license"] = {"class": stricter(src_lic["class"], method_class),
+             {"of": "own", "sha256": step_terms_sha256()}]
+    d["license"] = {"class": stricter(src_lic["class"], STEP_TERMS_CLASS),
                     "terms_sha256": (lambda h: f"sha256:{h}" if h else None)(
                         combined_terms_sha256(terms[0]["sha256"], terms[1]["sha256"])),
                     "terms": terms}
@@ -160,6 +259,7 @@ def warm(server: str, model: str, *, post=None) -> None:
     wrong. An injected `post` (a test's endpoint) has no runner to ask."""
     if post is None:
         from app import httpc, model_load
+
         from .describer import warm_through_room
         post = httpc.post
         try:
@@ -221,10 +321,12 @@ def load_in_force(server: str, model: str, vega_url: str, *, get=None, post=None
 
 
 def build(root: Path, source_name: str, *, server: str, model: str, vega_url: str,
-          get=None, nonce: str | None = None, settings_path: Path | None = None) -> Codex:
-    """Her Codex, every field determined by the node (module docstring):
-    nothing is written here. Refused before anything is made where the
-    describer's stated run lacks a binding setting."""
+          get=None, nonce: str | None = None, settings_path: Path | None = None,
+          prompt: str | None = None, say: Callable[[str], None] | None = None) -> Codex:
+    """Her Codex, every field determined by the node (module docstring) but
+    the prompt an operator's file gives (`prompt`): nothing is written here.
+    Refused before anything is made where the describer's stated run lacks a
+    binding setting. `say` is told whose prompt her method carries."""
     from . import collection as col, seed
     from .describer import served_digest
     if get is None:
@@ -242,9 +344,15 @@ def build(root: Path, source_name: str, *, server: str, model: str, vega_url: st
     if missing:
         raise CodexError(f"the describer {model} runs without " + "; ".join(missing)
                          + ". Its model file supplies them (derived-reading-amendment.md §9)")
-    settings = defaults(settings_path)
-    m = method(run, config=served_digest(server, model, get=get)(), label=settings["label"],
-               set_id=read_set.set_id(), precision=settings["precision"], settings=settings)
-    codex = cx.from_dict(codex_dict(source, ids[-1], m, label=settings["label"], nonce=nonce))
+    settings = dict(defaults(settings_path))
+    plugin = getattr(source, "plugin", None)
+    settings["prompt"], whose = choose_prompt(plugin, settings["prompt"], operator=prompt)
+    label = describer_label(server, model, get=get)
+    m = method(run, config=served_digest(server, model, get=get)(), label=label,
+               set_id=read_set.set_id(), precision=settings["precision"], settings=settings,
+               check_fields=attribution_fields(plugin))
+    codex = cx.from_dict(codex_dict(source, ids[-1], m, label=label, nonce=nonce))
     cx.validate(codex)
+    if say is not None:
+        say(f"prompt: {whose} (sha256 {m['prompt']['sha256'][:16]}…)")
     return codex

@@ -120,7 +120,7 @@ def test_a_stop_ends_every_listing_thread_within_a_second_and_resumes(tmp_path, 
     base, corpus, due = _setup(tmp_path, monkeypatch, range(1970, 1978))
     asked, lock = [], threading.Lock()
 
-    def sparql(client, base_, query, *, what="", charge=None):
+    def sparql(client, base_, query, *, what="", charge=None, **kw):
         with lock:
             asked.append(what)
         if "1970" in what:
@@ -143,7 +143,7 @@ def test_a_stop_ends_every_listing_thread_within_a_second_and_resumes(tmp_path, 
     assert list(cover) == [(1970, "it")]
     asked.clear()
     monkeypatch.setattr(cellar, "sparql",
-                        lambda c, b, q, *, what="", charge=None: (asked.append(what), [{"n": {"value": "0"}}])[1])
+                        lambda c, b, q, *, what="", charge=None, **kw: (asked.append(what), [{"n": {"value": "0"}}])[1])
     cellar.TreeUnits()._prepare_bulk(base, corpus, ["it"], due, "eu", "https://cellar.test")
     assert not [w for w in asked if "1970" in w], asked
     assert len([w for w in asked if "count" in w]) == 7
@@ -247,7 +247,7 @@ class _Resp:
 
 def _year_of(data):
     import re
-    return int(re.search(r'STRSTARTS\(STR\(\?celex\), "3(\d{4})"\)', data["query"]).group(1))
+    return int(re.search(r'resource_legal_year "(\d{4})"\^\^xsd:gYear', data["query"]).group(1))
 
 
 def test_one_short_503_does_not_drop_the_rest_of_the_phase(tmp_path, monkeypatch):

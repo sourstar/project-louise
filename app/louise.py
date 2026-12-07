@@ -103,6 +103,9 @@ def cmd_create(a) -> int:
         return cmd_create_annotations(a)
     if a.plugin == cx.STEP_PLUGIN:
         return cmd_create_step(a)
+    if getattr(a, "prompt_file", None):
+        raise CodexError("--prompt-file belongs to `create step`: the prompt her describer reads "
+                         "each figure with")
     if getattr(a, "dry_run", False):
         # 2026-10-27: the flag was read by `create annotations` alone, and a
         # plain create given it minted a collection (wikidata-p2 on the node)
@@ -285,8 +288,10 @@ def cmd_create_step(a) -> int:
     node (RULE 2; app/hold/step_create.py): her source's latest snapshot and
     space, the describer `[models] image_to_text` names and the run its load
     stated, its model file as served, the platform's default method and read
-    set. Her space is her source's, so its calibration member is the source's
-    bytes, copied (RULE 1). Prints her collection_id."""
+    set. Her prompt is her source's own, the platform's where it supplies
+    none, or an operator's `--prompt-file` (operator, 2026-12-07); which one
+    is said. Her space is her source's, so its calibration member is the
+    source's bytes, copied (RULE 1). Prints her collection_id."""
     from app import collections as collections_mod, config
     from app.hold import step_create
     if a.recipe:
@@ -305,8 +310,11 @@ def cmd_create_step(a) -> int:
                          "it nothing pins what wrote her records")
     server = config.CHAT_URL.removesuffix("/v1")
     root = a.root or _default_root()
+    given = getattr(a, "prompt_file", None)
     codex = step_create.build(Path(root), a.step_of, server=server, model=model,
-                              vega_url=config.VEGA_URL)
+                              vega_url=config.VEGA_URL,
+                              prompt=step_create.prompt_file(given) if given else None,
+                              say=lambda line: print(line, file=sys.stderr))
     created = col.create(root, codex, name=a.name)
     for member, src in col.complete_members(root, created):
         print(f"member: {member} — from {src}", file=sys.stderr)
@@ -1210,9 +1218,11 @@ def _new_reference_and_gate(a, run, name: str, say) -> tuple[int, bool]:
     run.record("cpu-reference")
     run.at("gate", "hold embedder check")
     with _sub_command():
+        # her statement only: the embedder's run is judged against her
+        # reference, from its kept answers where another space gated it
         rc = cmd_embedder_check(argparse.Namespace(root=a.root, collection=name, accept=False,
                                                    model=None, query_model=None,
-                                                   remeasure=False))
+                                                   remeasure=False, only=True))
     run.record("gate", {"rc": rc})
     say(f"{name}: {'the gate PASSED; embedding stays off until the operator turns it on' if rc == 0 else f'the gate exited {rc}: nothing may be embedded'}")
     return rc, False
@@ -1483,17 +1493,20 @@ def _sister_new(a, say) -> int:
         raise CodexError("--sister-of (case J) and --re-create (case F) are two cases")
     layer_params = _layer_params(getattr(a, "layer_param", None))
     encoder_from = getattr(a, "encoder_from", None)
+    truncate = getattr(a, "truncate", None)
     ways = [w for w, on in (("--space-from", getattr(a, "space_from", None)), ("--layer-param", layer_params),
-                            ("--encoder-from", encoder_from)) if on]
+                            ("--encoder-from", encoder_from), ("--truncate", truncate is not None)) if on]
     if len(ways) > 1:
-        raise CodexError(f"--sister-of: {' and '.join(ways)} are three ways, one at a time: --space-from "
+        raise CodexError(f"--sister-of: {' and '.join(ways)} are four ways, one at a time: --space-from "
                          f"(another held space), --layer-param (her sister's space, a layer param "
-                         f"changed), --encoder-from (her sister's layers, a held collection's encoder side)")
+                         f"changed), --encoder-from (her sister's layers, a held collection's encoder side), "
+                         f"--truncate (her sister's space at fewer dimensions, her vectors derived)")
     if not ways:
         raise CodexError("--sister-of needs --space-from COLLECTION (a held space), --layer-param KEY=VALUE "
-                         "(her sister's space, a layer param changed) or --encoder-from COLLECTION (her "
-                         "sister's layers, the encoder side of a held collection); one into a new space "
-                         "calibrated here is phase 4")
+                         "(her sister's space, a layer param changed), --encoder-from COLLECTION (her "
+                         "sister's layers, the encoder side of a held collection) or --truncate N (her "
+                         "sister's space at N dimensions, her vectors derived from her sister's); one into "
+                         "a new space calibrated here is phase 4")
     if getattr(a, "recipe", None):
         raise CodexError("--sister-of takes no --recipe: a sister is derived from her sister's Codex, and her "
                          "space is the --space-from collection's")
@@ -1514,6 +1527,19 @@ def _sister_new(a, say) -> int:
         source = col.derive(root, her_sister.collection_id, layers=new_layers, now=_utc_now(),
                             name=a.name, plan_only=True)
         enc_codex = None
+    elif truncate is not None:
+        # A TRUNCATED SISTER (02 §2.7, "a sister may DERIVE her vectors instead
+        # of embedding them"; Normattiva at 1,024, Legal 2026-12-03): her
+        # sister's space at `truncate` dimensions, `derivation` naming it; her
+        # reference her sister's, derived; her vectors her sister's, cut
+        # (app/hold/truncate.py). Her own text index, COPIED: she must stand
+        # alone once her sister is shelved (the operator, 2026-12-03: "Shelf the
+        # full length collection"), and a reader of her sister's index would
+        # stall the day its only writer stops
+        new_layers = None
+        source_name, enc_codex = her_sister_name, None
+        source = col.derive(root, her_sister.collection_id, truncate=truncate, now=_utc_now(),
+                            name=a.name, plan_only=True)
     elif encoder_from:
         # A SISTER WHO CHANGES ONLY HER ENCODER SIDE (operator, 2026-11-27,
         # gutenberg-nemo: "Remember the indexing sharing between sisters", "Do
@@ -1540,8 +1566,8 @@ def _sister_new(a, say) -> int:
         new_layers = None
         source_name, source = _space_from_source(a, {})
         enc_codex = None
+    flag = "--encoder-from" if encoder_from else "--truncate" if truncate is not None else "--space-from"
     if source.space_id == her_sister.space_id:
-        flag = "--encoder-from" if encoder_from else "--space-from"
         raise CodexError(f"{flag} {source_name}: {her_sister_name} is in that space already; a sister in "
                          f"{her_sister_name}'s space carries its vectors (`dev carry`)")
     # what cuts the chunks, compared as the carry compares it (hold/carry.py
@@ -1560,7 +1586,7 @@ def _sister_new(a, say) -> int:
     # copied: the worker builds them from her records (record_source: a
     # fresh record is read, never parsed; nothing fetched), cut by her layer
     recut = cut(her_sister) != cut(source)
-    _space_from_encoder(a, source_name, "--encoder-from" if encoder_from else "--space-from")
+    _space_from_encoder(a, source_name, flag)
     api = check_api(a.api)
     model = model_keys(a.encoder, embed_model=a.embed_model)[0]
     from app.rage import reference as rage_reference
@@ -1568,7 +1594,8 @@ def _sister_new(a, say) -> int:
     inputs = {"plugin": a.plugin, "name": a.name, "sister_of": her_sister.collection_id,
               ("encoder_from" if encoder_from else "space_from"): source_name, "space_id": source.space_id,
               "encoder": a.encoder, "api": api, "embed_model": model, "cpu_model": a.cpu_model, "recut": recut,
-              **({"layer_params": layer_params} if layer_params else {})}
+              **({"layer_params": layer_params} if layer_params else {}),
+              **({"truncate": int(truncate)} if truncate is not None else {})}
     run = wf.Run(wf.case("J"), a.name, inputs, say=say, dry=bool(getattr(a, "dry_run", False)))
     sp = source.space
     stated = run_check.stated_run(collections_mod.EmbedRecipe(
@@ -1583,6 +1610,10 @@ def _sister_new(a, say) -> int:
     run.at("resolve", f"a sister of {her_sister_name} ({her_sister.collection_id[:23]}…) in "
                       + (f"her sister's space with {_said(layer_params)} ({source.space_id[:23]}…)"
                          if layer_params else
+                         f"her sister's space at {truncate} of its {her_sister.space.dim} dimensions "
+                         f"({source.space_id[:23]}…; her reference and vectors her sister's, derived, "
+                         f"nothing embedded)"
+                         if truncate is not None else
                          f"a new space, her sister's layers with the encoder side of {source_name} "
                          f"({source.space_id[:23]}…; its reference carried, nothing embedded)"
                          if encoder_from else f"the space of {source_name} ({source.space_id[:23]}…)")
@@ -1609,8 +1640,8 @@ def _sister_new(a, say) -> int:
         # the index read where it lies where her index identity is her
         # sister's (compared, as the carry compares them: a copy otherwise),
         # or not copied at all (re-cut)
-        by_path = not recut and _planned_identities_equal(root, her_sister_name, a.name, her_sister,
-                                                           source)
+        by_path = not recut and truncate is None and _planned_identities_equal(
+            root, her_sister_name, a.name, her_sister, source)
         need, free = recreate.room(root, her_sister_name, a.name, make=False, index_by_path=by_path,
                                    parts=recreate.RECUT_SISTER_PARTS if recut else recreate.SISTER_PARTS)
         print(f"dry run: case J, a sister of {her_sister_name}: {a.name}; it stops before make, writes "
@@ -1620,6 +1651,14 @@ def _sister_new(a, say) -> int:
                   f"{_said(layer_params)})")
             print(f"  layers      {her_sister_name}: {cut(her_sister)}")
             print(f"              {a.name}: {cut(source)}")
+        elif truncate is not None:
+            print(f"  space_id    {source.space_id} (new: {her_sister_name}'s space at {truncate} of its "
+                  f"{her_sister.space.dim} dimensions)")
+            print(f"  derivation  truncate, keep {truncate}, from {her_sister.space_id} (02 §2.7)")
+            print(f"  reference   {her_sister_name}'s, derived (03 §3.3); her CPU reference the node's, read "
+                  f"cut; nothing embedded")
+            print(f"  vectors     {src['vectors'] if src['vectors'] is not None else '?'} of {her_sister_name}'s, "
+                  f"each cut to its first {truncate} dimensions and re-normalised (app/hold/truncate.py)")
         elif encoder_from:
             print(f"  space_id    {source.space_id} (new: {her_sister_name}'s layers, {source_name}'s "
                   f"encoder side)")
@@ -1642,6 +1681,8 @@ def _sister_new(a, say) -> int:
                   f"{src['vectors'] if src['vectors'] is not None else '?'}); her text index "
                   + (f"read from {her_sister_name}'s own index by path ({her_sister_name} stays its only "
                      f"writer; nothing moved, copied or linked; the node may run)" if by_path else
+                     f"COPIED, her own: nothing of {her_sister_name}'s is read once she is made, so "
+                     f"{her_sister_name} may be shelved" if truncate is not None else
                      f"COPIED: her index identity is not {her_sister_name}'s (or could not be read)"))
         print(f"  room        {recreate.human(need)} needed, {recreate.human(free)} free: "
               + ("enough" if free >= need else "SHORT, the carry refuses"))
@@ -1663,6 +1704,12 @@ def _sister_new(a, say) -> int:
             if layer_params:
                 sister = col.derive(root, her_sister.collection_id, layers=new_layers, now=_utc_now(),
                                     name=a.name)
+            elif truncate is not None:
+                # her member is written and signed here (09 §9.12): the
+                # creator's key, by PATH (invariant 8), never printed
+                from app.bundles import keys as node_keys
+                sister = col.derive(root, her_sister.collection_id, truncate=truncate,
+                                    key=node_keys.load_signing_key(), now=_utc_now(), name=a.name)
             elif encoder_from:
                 sister = col.derive(root, her_sister.collection_id, encoder_from=enc_codex, now=_utc_now(),
                                     name=a.name)
@@ -1678,7 +1725,7 @@ def _sister_new(a, say) -> int:
         held = _write_held_file(root, sister, selection=_sister_selection(root, her_sister_name),
                                 **(_encoder_of(root, her_sister_name, {
                                     "encoder": a.encoder, "api": api, "embed_model": model})
-                                                 if layer_params else
+                                                 if layer_params or truncate is not None else
                                                  _inherited_encoder(root, sister, her_sister,
                                                                     enc_codex if encoder_from else source)))
         run.at("make", f"{name}  {sister.collection_id}  (held: {held}); paused until the carry"
@@ -1699,6 +1746,10 @@ def _sister_new(a, say) -> int:
                         + ("; her parts built from her sister's lines, the worker indexes them"
                            if done.get("recut") else ""))
     else:
+        # PAUSED FOR THE WHOLE CARRY, a rerun's too (München, 2026-12-04,
+        # neuris-nemo-1024): her make pauses her, but a rerun finds her as an
+        # earlier run or the operator left her; `_sister_finish` resumes her
+        _hold_off_worker(root, name, by)
         locks = []
         try:
             for n in sorted({her_sister_name, name}):
@@ -1713,9 +1764,13 @@ def _sister_new(a, say) -> int:
             run.at("carry", f"from {her_sister_name}: its parts, then its manifest and text index, none of "
                             f"its vectors")
             _whole_quota()
-            # her origin and licence ack first: a records build reads her
-            # corpus beside the lines and is gated on her ack (invariant 9)
+            # her origin and licence ack first: her parts' seeding and a records
+            # build read her through THE gate (invariant 9; `seed_shards`, the
+            # build's scan). Carried after the seeding, a yellow sister was
+            # refused there with her sister's ack of the very terms held
+            # (München, 2026-12-04: eurlex5-nemo-1024, legi_f-nemo-1024)
             origin = recreate.share_origin(root, her_sister_name, name)
+            ack = recreate.carry_ack(root, her_sister_name, name, sister)
             if recut:
                 # her records are her sister's, her chunks are not (A1i
                 # relayered): her manifest is carried with its index marks
@@ -1735,7 +1790,6 @@ def _sister_new(a, say) -> int:
                     raise recreate.CopyMismatch(f"carry: {name} holds {counts['documents']} documents and "
                                                 f"{her_sister_name} "
                                                 f"{recreate.counts(root, her_sister_name)['documents']}")
-                ack = recreate.carry_ack(root, her_sister_name, name, sister)
                 # Invariant 2: a stop finishes the part in hand and exits 130;
                 # the next run resumes the build (2026-11-08: exit 143)
                 with _graceful_stop() as stop:
@@ -1777,7 +1831,7 @@ def _sister_new(a, say) -> int:
                 # SHARD's parts (her own copy, choice B), her index's
                 # catalogue, her manifest — each on the filesystem it lands on
                 ia, ib = _index_identities(root, her_sister_name, name)
-                by_path = ia is not None and ia == ib
+                by_path = truncate is None and ia is not None and ia == ib
                 if by_path:
                     _form_text_index(root, her_sister_name, name, probe=True)   # before anything
                 need, free = recreate.room(root, her_sister_name, name, index_by_path=by_path,
@@ -1806,7 +1860,6 @@ def _sister_new(a, say) -> int:
                 if a_idx != b_idx:
                     raise recreate.CopyMismatch(f"carry: {name}'s text index is not {her_sister_name}'s "
                                                 f"({b_idx['sha256']} against {a_idx['sha256']})")
-                ack = recreate.carry_ack(root, her_sister_name, name, sister)
                 run.record("carry", {"from": {"name": her_sister_name, "collection_id": her_sister.collection_id},
                                      "parts": parts, "origin": origin, "carried": out.get("done"),
                                      "reset": out.get("reset"), "counts": counts, "index": b_idx, "ack": ack})
@@ -1816,7 +1869,42 @@ def _sister_new(a, say) -> int:
         finally:
             for lk in locks:
                 lk.release()
+    if truncate is not None:
+        _truncated_vectors(run, root, her_sister_name, name, say)
     return _sister_finish(a, run, root, name, source_name, by, say)
+
+
+def _truncated_vectors(run, root: Path, her_sister_name: str, name: str, say) -> None:
+    """A truncated sister's vectors, derived from her sister's after the carry
+    (app/hold/truncate.py), under both write locks; kept in her run as
+    `vectors` once done, resumed from the pass's cursor otherwise (a stop
+    raises `Stopped`, exit 130)."""
+    from app.hold import lock as lock_mod, truncate as truncate_mod
+    done = run.done("vectors")
+    if done is not None:
+        run.at("carry", f"vectors kept from the earlier run: {done.get('rows')} derived at "
+                        f"{done.get('keep')} dimensions")
+        return None
+    locks = []
+    try:
+        for n in sorted({her_sister_name, name}):
+            try:
+                locks.append(_take_lock(root, n, f"louise hold collection new --sister-of {her_sister_name} "
+                                                 f"(her vectors, derived)"))
+            except lock_mod.Held as e:
+                raise _defer(f"{e}. The derivation needs both collections still: `louise node pause "
+                             f"{her_sister_name}`; then run this again: it resumes at her vectors") from None
+        with _graceful_stop() as stop:
+            got = truncate_mod.derive_vectors(root, her_sister_name, name, stop=stop, log=say)
+        if got["stopped"]:
+            raise Stopped("the derivation of her vectors stopped at a window boundary; run the same "
+                          "command again to resume it")
+        run.record("vectors", got)
+        run.at("carry", f"{got['rows']} vectors of {her_sister_name}'s derived at {got['keep']} dimensions, "
+                        f"{got['marked']} documents marked embedded (her table holds {got['vectors']})")
+    finally:
+        for lk in locks:
+            lk.release()
 
 
 def _sister_finish(a, run, root: Path, name: str, source_name: str, by: str, say) -> int:
@@ -2115,6 +2203,14 @@ def _new_dry_run(a, run, recipe: dict, pred, dry, changed: list[str], existing, 
                 f"{num(c.get('vectors'))} vector rows")
         elif pred is None:
             refusal = _no_predecessor(a.name, target)
+        elif recreate.rebuilt(pred, dry):
+            # NEW RECORDS (the check admitted them: the predecessor holds no vector)
+            src = recreate.counts(a.root, a.name, write_free=True)
+            out(f"  to carry    nothing: the records are new ({', '.join(recreate.rebuilt(pred, dry))}) and "
+                f"{a.name} holds no vector; {target} reads {a.name}'s origin and builds its records from it "
+                f"({num(src['documents'])} documents of {a.name} not carried)")
+            out(f"  locks       the carry takes {a.name}'s and {target}'s write locks: "
+                f"`louise node pause {a.name}` first (exit 3 while the worker holds one)")
         else:
             t0 = time_mod.monotonic()
             src = recreate.counts(a.root, a.name, write_free=True)
@@ -2263,8 +2359,12 @@ def _recreate_check(a, run, recipe: dict, pred, kept, interim: str):
     dry_recipe["space"].setdefault("tolerance", pred.space.tolerance if pred is not None
                                    else was.get("tolerance") or "0.99")
     dry = col.dry_codex(a.plugin, dry_recipe, platform_image=a.platform_image)
+    new_records: list[str] = []
     if pred is not None:
-        why = recreate.refusal(a.name, pred, dry)
+        new_records = recreate.rebuilt(pred, dry)
+        # read so that not a file changes: the dry run passes here too
+        why = recreate.refusal(a.name, pred, dry,
+                               vectorless=bool(new_records) and recreate.vectorless_write_free(a.root, a.name))
         if why:
             raise CodexError(f"--re-create {a.name}: {why}. Nothing was measured")
         changed = recreate.differences(pred, dry)["changed"]
@@ -2290,15 +2390,18 @@ def _recreate_check(a, run, recipe: dict, pred, kept, interim: str):
         if differs:
             raise CodexError(f"{existing[0]} exists and is not the collection this recipe makes: "
                              f"{'; '.join(differs)}. Forget it and run `new --re-create` again")
-    run.at("check", f"the space {dry.space_id[:23]}… and the records are {a.name}'s; it changes "
-                    f"{', '.join(changed)}; made as {existing[0] if existing else interim}"
+    run.at("check", f"the space {dry.space_id[:23]}… "
+                    + (f"is {a.name}'s and the records are NEW ({', '.join(new_records)}): {a.name} holds no "
+                       f"vector, so they are built again from its origin" if new_records else
+                       f"and the records are {a.name}'s")
+                    + f"; it changes {', '.join(changed)}; made as {existing[0] if existing else interim}"
                     + (" (made already)" if existing else "")
                     + f"; platform image {a.platform_image[:23]}…")
     if kept is None:
         run.record("check", {"predecessor": {"name": a.name, "collection_id": pred.collection_id,
                                              "space_id": pred.space_id, "tolerance": pred.space.tolerance,
                                              "platform_image": pred.toolchain.platform_image},
-                             "interim": interim, "changed": changed})
+                             "interim": interim, "changed": changed, "rebuilt": new_records})
     return existing, dry, changed
 
 
@@ -2328,6 +2431,10 @@ def _recreate_carry(a, run, name: str, codex, pred, measured: dict, say) -> None
     from app.hold import carry as carry_mod, lock as lock_mod, recreate, records as rec, seed
     root = Path(a.root)
     done = run.done("carry")
+    if done is not None and done.get("rebuilt"):
+        run.at("carry", f"kept from the earlier run: nothing carried, the records are new "
+                        f"({', '.join(done['rebuilt'])}); origin {done.get('origin')}")
+        return
     if done is not None:
         s = done.get("sample") or {}
         if not (run.done("swap") or {}).get("done"):
@@ -2353,6 +2460,28 @@ def _recreate_carry(a, run, name: str, codex, pred, measured: dict, say) -> None
                                          f"({name} is paused since it was made); the worker lets go at the end "
                                          f"of its unit. ")
                              + "Then run this again: it resumes at the carry") from None
+        new_records = recreate.rebuilt(pred, codex)
+        if new_records:
+            # NEW RECORDS (the check admitted them: the predecessor holds no
+            # vector): none of its parts, manifest or index is the new one's;
+            # the origin is shared, and the new collection builds its own
+            why = recreate.vectorless(root, a.name)
+            if why is not None:
+                raise CodexError(f"carry: {name}'s records are new ({', '.join(new_records)}), admitted because "
+                                 f"{a.name} held no vector, and it holds some now ({why}): nothing was carried")
+            origin = recreate.share_origin(root, a.name, name)
+            ack = recreate.carry_ack(root, a.name, name, codex)
+            run.record("carry", {
+                "from": {"name": a.name, "collection_id": pred.collection_id},
+                "parts": {"seeded": "none: the records are new"}, "origin": origin, "rebuilt": new_records,
+                "sample": {"verdict": "vacuous", "asked": int(a.sample), "checked": 0, "exact": 0, "near": 0,
+                           "worst": None, "why": f"{a.name} holds no vector: none is carried"},
+                "carried": None, "counts": {"from": recreate.counts(root, a.name), "to": recreate.counts(root, name)},
+                "ack": ack, "file": _held_text(root, a.name)})
+            run.at("carry", f"nothing carried: the records are new ({', '.join(new_records)}) and {a.name} holds "
+                            f"no vector; {name} reads {a.name}'s origin ({origin}) and builds its records "
+                            f"from it; licence ack {ack}")
+            return
         run.at("carry", f"from {a.name}: its parts, a sample of {a.sample} chunk(s) re-encoded by the new "
                         f"run, then its manifest, text index and vector table")
         # the pass over the parts (the snapshot's roots, the sample's cuts) on
@@ -2469,7 +2598,8 @@ def _recreate_swap(a, run, name: str, codex, say) -> int:
         held_name, held = None, None
     if held is not None and held_name == a.name and held.collection_id == was.get("collection_id"):
         plan = recreate.forget_plan(root, a.name)
-        forget = f"louise hold collection forget {a.name} --yes"
+        forget = f"louise hold collection forget {a.name} --yes" + (" --with-corpus" if plan.get("with_corpus")
+                                                                      else "")
         run.record("swap", {"done": False, "file": _held_text(root, a.name), "forget": forget,
                             "bytes": plan["bytes"], "freed": plan["freed"]})
         run.at("swap", f"{a.name} ({held.collection_id[:23]}…) is still held: {name} takes its name once "
@@ -2481,7 +2611,8 @@ def _recreate_swap(a, run, name: str, codex, say) -> int:
         for p in plan["would_remove"]:
             say(f"    {p}")
         for p in plan["kept"]:
-            say(f"    kept: {p} ({name} reads it)")
+            say(f"    kept: {p} " + ("(its corpus: deleted only with --with-corpus)"
+                                     if p in (plan.get("corpus_kept") or ()) else f"({name} reads it)"))
         from types import SimpleNamespace
 
         from app import copy_state
@@ -3203,10 +3334,12 @@ def cmd_collection_forget(a) -> int:
     if a.here or a.dry_run:
         if not a.dry_run:
             _take_write_lock(a.root, name, "hold collection forget", exit_code=2)
-        out = forget_mod.forget(a.root, name, kinds=kinds, dry_run=a.dry_run)
+        out = forget_mod.forget(a.root, name, kinds=kinds, dry_run=a.dry_run,
+                                with_corpus=bool(getattr(a, "with_corpus", False)))
     else:
         try:
-            out = deposit.via_worker("forget", name, kinds=list(kinds))
+            out = deposit.via_worker("forget", name, kinds=list(kinds),
+                                     with_corpus=bool(getattr(a, "with_corpus", False)))
         except deposit.DepositError as e:
             raise CodexError(str(e)) from e
     _print(out)
@@ -3444,6 +3577,11 @@ _LOCK_ALLOWS = frozenset({
     "cmd_deposit_erase",                                 # a removal, and a privacy duty (02 §2.9)
     "cmd_collection_lock", "cmd_collection_unlock",
     "cmd_collection_state",                              # online again, or the other offline state
+    # a pause LIFTED from a kept collection works on nothing: it stays kept by its
+    # lock or its state, and a pause left from before is not left for ever
+    # (operator, 2026-12-07, "A": Normattiva-DAR's, left by its boxing on 11-29,
+    # refused here as "not worked on"). `node pause` of one stays refused
+    "cmd_node_resume",
     # read only
     "cmd_source_list", "cmd_deposit_list", "cmd_deposit_show",
     "cmd_records_show", "cmd_issues_list", "cmd_config_show", "cmd_rage_settings_show",
@@ -3633,6 +3771,22 @@ def _run_releasing(a) -> int:
             signal.signal(signal.SIGTERM, before)
 
 
+def cmd_node_ask_hold(a) -> int:
+    """`node ask-hold --minutes N [--why …] | --off` (app/ask_hold.py): Ask's
+    questions answered "on hold" with the reason, every page up — what a gate
+    sets instead of stopping the web container (operator, 2026-12-06)."""
+    from app import ask_hold, node_state
+    if a.off:
+        ask_hold.clear()
+        _print({"ask_hold": None})
+        return 0
+    if not a.minutes or a.minutes <= 0:
+        print("node ask-hold: give --minutes N (it is lifted by itself after them), or --off", file=sys.stderr)
+        return 2
+    _print({"ask_hold": ask_hold.set_hold(a.minutes, a.why, by=f"louise node ask-hold ({node_state.invoker()})")})
+    return 0
+
+
 def cmd_node_pause(a) -> int:
     """`node pause [<collection>] [--acquire-only | --seed-only] [--wait S]`
     (07 §7.3): the node's mode, or one collection — whose write lock the
@@ -3747,6 +3901,38 @@ def cmd_dev_embed_select(a) -> int:
             con.close()
         out.update(counts)
     print(json.dumps(out, indent=2))
+    return 0
+
+
+def cmd_dev_embed_first(a) -> int:
+    """`louise dev embed-first <collection> (--native-range LO:HI | --ids FILE)`
+    (app/embed_first.py; operator, 2026-12-02): these documents into the
+    worker's embed queue, so the worker embeds them before the rest, under
+    its own gates. Held and not embedded only; the rest counted by why.
+    Writes the manifest's queue only, in short windows; nothing to stop."""
+    from app import collections as _cm, embed_first
+    from app import db as _db
+    c = _cm.by_name(a.collection)
+    if c is None:
+        raise CodexError(f"{a.collection}: not a collection this node holds")
+    if (a.native_range is None) == (a.ids is None):
+        raise CodexError("give one of --native-range LO:HI and --ids FILE")
+    read = [0]
+    with _closing(_db.connect(c)) as con:
+        if a.native_range is not None:
+            try:
+                lo, hi = embed_first.parse_range(a.native_range)
+            except ValueError as e:
+                raise CodexError(str(e)) from None
+            uids = embed_first.uids_in_range(con, c.plugin, lo, hi, read)
+        else:
+            with open(a.ids, encoding="utf-8") as f:
+                lines = f.read().splitlines()
+            read[0] = len(lines)
+            uids = embed_first.uids_of(lines, c.plugin)
+        got = embed_first.queue(con, uids)
+        waiting = con.execute("SELECT COUNT(*) FROM embed_queue").fetchone()[0]
+    print(json.dumps({"collection": c.name, "read": read[0], **got.as_dict(), "queue_now": waiting}, indent=2))
     return 0
 
 
@@ -6138,26 +6324,36 @@ def cmd_collection_ack(a) -> int:
               f"there is nothing to acknowledge (09 §9.13)")
         return 0
 
-    terms = a.root / name / "shard" / "LICENSE-TERMS"
-    if not terms.is_file():
-        raise CodexError(
-            f"{name}: the Codex pins terms {want[:23]}… and this copy has no "
-            f"shard/LICENSE-TERMS. It is one of the three members fetchable "
-            f"BEFORE an acknowledgement (04 §4.4), so a copy without it "
-            f"cannot be acknowledged — fetch it first")
-
+    # every terms text the Codex pins (`shard.terms_members`): one, or a
+    # step-sister's two — her source's and her own, ODbL 1.0 — under ONE
+    # acknowledgement whose hash is the Codex's `terms_sha256` (09 §9.13)
     import hashlib
-    got = "sha256:" + hashlib.sha256(terms.read_bytes()).hexdigest()
-    if got != want:
-        raise CodexError(
-            f"{name}: shard/LICENSE-TERMS hashes to {got[:23]}… and the Codex "
-            f"pins {want[:23]}…. Terms are byte-exact and never converted — a "
-            f"CRLF checkout silently invalidates every recorded ack (09 §9.13). "
-            f"Nothing is recorded")
+    texts: list[tuple[str, Path]] = []
+    for member, pin in shard_mod.terms_members(codex):
+        if not pin:
+            continue
+        terms = a.root / name / "shard" / member
+        if not terms.is_file():
+            raise CodexError(
+                f"{name}: the Codex pins terms {pin[:23]}… and this copy has no "
+                f"shard/{member}. It is one of the members fetchable BEFORE an "
+                f"acknowledgement (04 §4.4), so a copy without it cannot be "
+                f"acknowledged — fetch it first")
+        got = "sha256:" + hashlib.sha256(terms.read_bytes()).hexdigest()
+        if got != pin:
+            raise CodexError(
+                f"{name}: shard/{member} hashes to {got[:23]}… and the Codex "
+                f"pins {pin[:23]}…. Terms are byte-exact and never converted — a "
+                f"CRLF checkout silently invalidates every recorded ack (09 §9.13). "
+                f"Nothing is recorded")
+        texts.append((member, terms))
 
     if not a.yes:
-        print(terms.read_text(encoding="utf-8", errors="replace"))
-        print("-" * 72)
+        for member, terms in texts:
+            if len(texts) > 1:
+                print(f"== {member} " + "=" * max(0, 68 - len(member)))
+            print(terms.read_text(encoding="utf-8", errors="replace"))
+            print("-" * 72)
         reply = _ask(f"Acknowledge these terms for {name}? [y/N] ")
         if reply not in ("y", "yes"):
             print("not acknowledged; nothing was written", file=sys.stderr)
@@ -7480,19 +7676,115 @@ def _read_member(member):
 
 
 def cmd_embedder_check(a) -> int:
-    """`hold embedder check` — the calibration gate of 03 §3.3.
+    """`hold embedder check <embedder>` — the calibration gate of 03 §3.3,
+    PER EMBEDDER (operator, 2026-12-05: "The gate is per embedder, not per
+    collection"; 2026-12-06: "delete any trace of the per collection
+    gating").
 
-    Exit 0 on a pass, 1 on a fail, 3 when the encoder was unreachable:
-    03 §3.1's third outcome is INCONCLUSIVE, "neither a failure nor a
-    pass", and 07 §7.7 reserves 3 for exactly that. A gate that exited 1
-    on an unreachable endpoint would flag a collection for a network
-    problem.
+    `<embedder>` is the encoder's model as the collection files name it
+    (`embed_model`), or any held collection on it. ONE call gates the
+    embedder for every held collection on it: the run is measured once, on
+    the collection with the longest window (its sweep covers every other's),
+    and every other collection's statement is that run's answers judged
+    against its own reference — the answers kept on the node
+    (app/hold/gate_answers.py), so the encoder is asked only for a request
+    the run never answered. `collection new` gates its one new collection the
+    same way (`only`).
+
+    Exit 0 when every collection passed, 1 when one failed, 2 for a rule in
+    the way, 3 when the encoder could not be asked: 03 §3.1's third outcome
+    is INCONCLUSIVE, "neither a failure nor a pass", and 07 §7.7 reserves 3
+    for exactly that. A deferral ends the call: the next collection would
+    meet the same encoder.
     """
-    from app.hold import collection as col, embedder as emb, runs as hold_runs
-    name, codex = col.resolve(a.root, a.collection)
+    # a CANDIDATE model (`--model`, `--query-model`) is gated for the one
+    # collection named: no held collection is on it yet
+    members = _embedder_members(a.root, a.collection,
+                                only=bool(getattr(a, "only", False) or getattr(a, "model", None)
+                                          or getattr(a, "query_model", None)))
+    if isinstance(members, int):
+        return members
+    worst = 0
+    for i, (name, codex, roles) in enumerate(members):
+        if len(members) > 1:
+            print(f"== {name}" + (f" ({', '.join(roles)})" if roles else "")
+                  + ("" if i else "  — the embedder's gate"))
+        rc = _embedder_check_one(a, name, codex, served=i > 0, roles=roles)
+        worst = max(worst, rc)
+        if rc == 3:
+            break
+    if len(members) > 1:
+        print(f"{'PASS' if worst == 0 else 'NOT ALL PASSED'}  {len(members)} collection(s) on the "
+              f"embedder, one gate of its run")
+    return worst
+
+
+def _embedders_of(name: str, codex) -> dict[str, str]:
+    """{role: model} — the embedder each side of the collection asks, as its
+    file names it (the document side's `embed_model`, the query side's
+    `query_model` where the space has one); empty where the file names none."""
+    from app import embeddings
+    try:
+        recipe = _recipe_for(codex, name)
+        doc = getattr(recipe, "model", None)
+        out = {"document": doc} if doc else {}
+        if codex.space.query.encoder is not None:
+            q = getattr(embeddings._side(recipe, True), "model", None)
+            if q:
+                out["query"] = q
+    except Exception:       # noqa: BLE001 — no file, no encoder named: on no embedder,
+        return {}           # and the collection is checked alone (its refusal says why)
+    return out
+
+
+def _embedder_members(root, arg: str, *, only: bool = False):
+    """The held collections a gate of `arg` covers, each with the sides
+    (roles) that ask the embedder, the run measured on the first: `arg` an
+    embedder's model name (a document or a query model), or a held
+    collection — its embedders, or the collection alone with `only`. Ordered
+    by window, longest first (`runs.carrier` carries a sweep only to windows
+    it reached), then a collection that already holds statements (its
+    statement of the run, when it has one, is taken and re-checked rather
+    than the run measured again), then name. An int (exit 2) where nothing
+    is held on it."""
+    from app.hold import collection as col
+    from app.hold import runs as hold_runs
+    root = Path(root) if root else _default_root()
+    try:
+        name, codex = col.resolve(root, arg)
+    except Exception:       # noqa: BLE001 — not a collection: an embedder's name
+        name, codex = None, None
+    if name is not None and (only or not hold_runs.applies(codex)):
+        return [(name, codex, None)]
+    models = set(_embedders_of(name, codex).values()) if name is not None else {arg}
+    if not models:
+        return [(name, codex, None)]         # its own refusal says why (no encoder named)
+    members = []
+    for n, c in col._held(root):
+        if not hold_runs.applies(c):
+            continue
+        roles = [r for r, m in _embedders_of(n, c).items() if m in models]
+        if roles:
+            members.append((n, c, roles))
+    if not members:
+        print(f"louise: no held collection embeds with {arg!r}: name a collection, or a model "
+              f"its file names (`embed_model`, `query_model`)", file=sys.stderr)
+        return 2
+    def stated(n: str) -> bool:
+        return any((root / n / "state" / "calibration").glob("*.json"))
+    return sorted(members, key=lambda m: (-int(m[1].space.ctx), not stated(m[0]), m[0]))
+
+
+def _embedder_check_one(a, name: str, codex, *, served: bool = False,
+                        roles: list[str] | None = None) -> int:
+    """One collection of the embedder's gate, on the sides that ask it
+    (`roles`, all where None). `served`: the embedder's run was asked
+    earlier in this call, so what this collection asks of it is taken from
+    the run's kept answers where it is the same request."""
+    from app.hold import embedder as emb, runs as hold_runs
     _take_write_lock(a.root, name, "hold embedder check")     # it writes a statement (07 §7.7)
     if hold_runs.applies(codex):
-        return _embedder_check_runs(a, name, codex)
+        return _embedder_check_runs(a, name, codex, served=served, only_roles=roles)
     if a.model or a.query_model:
         print(f"louise: {name} is a Codex version {codex.version} collection: a candidate "
               f"model is gated as a RUN, and only a version-3 collection states runs",
@@ -7521,7 +7813,7 @@ def cmd_embedder_check(a) -> int:
     return 0
 
 
-def _space_statement(root, name: str, codex, recipe, role: str) -> dict | None:
+def _space_statement(root, name: str, codex, recipe, role: str, *, serve: bool = False) -> dict | None:
     """The space's passing statement for the run answering now, taken as
     the worker takes it (`run_check._look`): this collection's or another's
     of the same space (`runs.statements_for_space`, one borrowed is one
@@ -7541,6 +7833,23 @@ def _space_statement(root, name: str, codex, recipe, role: str) -> dict | None:
         run_id = run_check.answering_run(recipe, query=query,
                                          probe_item=run_check.probe_for(codex, role))
         who = run_check.signer()
+        # `serve`: the embedder's run was asked earlier in this call, so its
+        # sixteen are not asked of it again for this space (gate_answers)
+        from app.hold import gate_answers
+        carried = (hold_runs.carrier(root, name, codex, role, run_id, signer=who, loads_wanted=1)
+                   if serve else None)
+        with gate_answers.session(root, run_id, serve=carried is not None,
+                                  batches=bool(carried is not None and carried.batch_invariant)):
+            return _space_statement_of(root, name, codex, recipe, role, run_id, who)
+    except Exception:                       # noqa: BLE001 — nothing taken: the gate decides
+        return None
+
+
+def _space_statement_of(root, name: str, codex, recipe, role: str, run_id: str, who) -> dict | None:
+    from app import run_check
+    from app.hold import runs as hold_runs
+    query = role == "query"
+    try:
         if query:
             kept = hold_runs.statements_for_space(root, name, codex, role, signer=who)
             if run_id not in kept or not hold_runs.passing(kept[run_id], codex):
@@ -7557,7 +7866,8 @@ def _space_statement(root, name: str, codex, recipe, role: str) -> dict | None:
         return None
 
 
-def _embedder_check_runs(a, name, codex) -> int:
+def _embedder_check_runs(a, name, codex, *, served: bool = False,
+                         only_roles: list[str] | None = None) -> int:
     """`hold embedder check` for a version-3 collection: the gate against
     THE RUN THAT ANSWERS NOW, for the document encoder and — in an
     asymmetric space — the query encoder, each a run of its own (03 §3.3).
@@ -7572,6 +7882,8 @@ def _embedder_check_runs(a, name, codex) -> int:
     from app.hold import embedder as emb, runs as hold_runs
 
     roles = ["document"] + (["query"] if codex.space.query.encoder is not None else [])
+    if only_roles is not None:
+        roles = [r for r in roles if r in only_roles]
     # THE MEMBER FIRST, before the encoder is even looked for: without it
     # there is nothing to compare against, which is a rule in the way (exit
     # 2) and never a deferral. Asked in the other order, a node with no
@@ -7599,9 +7911,10 @@ def _embedder_check_runs(a, name, codex) -> int:
             with encoder_use.held(recipe, query=role == "query", collection=name,
                                   holder=_lease_holder("hold embedder check")):
                 if not getattr(a, "remeasure", False):
-                    taken = _space_statement(a.root, name, codex, recipe, role)
+                    taken = _space_statement(a.root, name, codex, recipe, role, serve=served)
                 body = taken or run_check.validate(a.root, name, codex, recipe, role=role,
-                                                   on_run=passes.append)
+                                                   on_run=passes.append,
+                                                   carry=not getattr(a, "remeasure", False))
         except emb.GateDeferred as e:
             print(f"louise: deferred: {role}: {e}", file=sys.stderr)
             return 3
@@ -7625,6 +7938,15 @@ def _embedder_check_runs(a, name, codex) -> int:
         if "exactness" in body:
             print(f"  exactness   {body['exactness']}, {body['loads']} fresh load(s), "
                   f"closest answers {body['load_variation']}")
+        # THE GATE PER EMBEDDER (operator, 2026-12-05): the run's own
+        # measurements carried from another collection's full gate of it
+        carried = None if taken is not None else hold_runs.carried_measured(a.root, name, role, body["run"])
+        if carried and carried.get("from"):
+            print(f"  embedder    this run was gated under {carried['from']}: its {carried.get('loads')} "
+                  f"fresh load(s), {carried.get('contexts')} fresh context(s)"
+                  + (f", {carried['parks']} park cycles" if carried.get("parks") else "")
+                  + " and its answers, judged here against this space's reference (the gate per "
+                  "embedder, 03 §3.3); `--remeasure` asks the encoder again")
         # the fresh contexts, counted by the engine: the signed statement's
         # (version 6), else the pass's own; a report that carries neither says none
         n, closest = body.get("contexts"), body.get("context_variation")
@@ -7785,7 +8107,10 @@ def cmd_embedder_cpu_reference(a) -> int:
                 # texts of up to 8,191 tokens outlived the card's 300 s on the
                 # CPU, three times, München 2026-11-01), and one text a
                 # request is the CPU's own answer, no batch composition in it
-                cpu = dataclasses.replace(recipe, batch=1)
+                # — and AT THE ENCODER'S WIDTH: the store's key names no dim, so
+                # a derived space's reference is its source's, cut when the gate
+                # reads it (`reference.resolve`), never a cut one kept here
+                cpu = dataclasses.replace(recipe, batch=1, keep=None)
                 timeout = cpu_ref.request_timeout(recipe.ctx, config.EMBED_CONCURRENCY)
                 embed = run_check.answers(cpu, query=query, name=name, timeout=timeout)
                 one = run_check.answers(cpu, how="one", query=query, name=name,
@@ -8568,6 +8893,12 @@ def build_parser() -> argparse.ArgumentParser:
                    help=f"one collection's pause: wait at most this long for the worker to let go of its "
                         f"write lock (default {PAUSE_WAIT_S:g}; 0: do not wait); exit 3 past it")
     p.set_defaults(fn=cmd_node_pause)
+    p = nverbs.add_parser("ask-hold", help="Ask's questions wait, every page stays up (a gate measuring an "
+                                          "engine): for at most MINUTES, or --off")
+    p.add_argument("--minutes", type=float, default=None, help="lifted by itself after this long")
+    p.add_argument("--why", default="the node is measuring an engine", help="the reader's reason")
+    p.add_argument("--off", action="store_true", help="lift the hold now")
+    p.set_defaults(fn=cmd_node_ask_hold)
     p = nverbs.add_parser("show", help="state per collection, the current stage, the last round's cost, "
                                       "the overrides in force, the verbs running under the node")
     p.set_defaults(fn=cmd_node_show)
@@ -8766,6 +9097,10 @@ def build_parser() -> argparse.ArgumentParser:
                         "with the held COLLECTION's encoder side (its encoder, window, instructions, "
                         "reference and tolerance, carried); her manifest and text index linked, she joins "
                         "her sister's index group")
+    p.add_argument("--truncate", dest="truncate", type=int, default=None, metavar="N",
+                   help="with --sister-of, in place of --space-from: her sister's space at its first N "
+                        "dimensions (02 §2.7, a Matryoshka prefix): her reference and vectors her sister's, "
+                        "derived, nothing embedded; her own text index, so her sister may be shelved")
     from app.hold.recreate import SAMPLE
     p.add_argument("--sample", type=int, default=SAMPLE, metavar="N",
                    help=f"with --re-create: chunks re-encoded by the new run and held to the stored "
@@ -8821,6 +9156,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--of", default=None, dest="step_of", metavar="COLLECTION",
                    help="create step: the held collection her method reads (its latest snapshot); "
                         "everything else is the node's (RULE 2)")
+    p.add_argument("--prompt-file", default=None, dest="prompt_file", metavar="FILE",
+                   help="create step, operators only: the prompt her describer reads each figure "
+                        "with, instead of her source's own (or the platform's where it supplies "
+                        "none); the file's UTF-8 text, surrounding whitespace removed, byte-exact "
+                        "in her Codex (step_of.method.prompt, inside collection_id)")
     # `create annotations` (02 §2.10): claims about another collection's records
     p.add_argument("--annotates", default=None, metavar="COLLECTION", action="append",
                    help="create annotations: the collection the claims are about (id, prefix or name); "
@@ -8969,6 +9309,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="required when stdin is not a terminal (07 §7.7)")
     p.add_argument("--dry-run", action="store_true", dest="dry_run",
                    help="name what would go; remove nothing")
+    p.add_argument("--with-corpus", action="store_true", dest="with_corpus",
+                   help="delete its corpus too (its origin folder): without it the corpus is kept and "
+                        "named with its size (operator, 2026-12-02)")
     p.add_argument("--here", action="store_true",
                    help="in this process, for a node whose worker is not running; "
                         "otherwise queued for the worker, the one writer")
@@ -9336,8 +9679,12 @@ def build_parser() -> argparse.ArgumentParser:
     embd = nouns.add_parser("embedder", help="is this peer's encoder the space's?")
     everbs = embd.add_subparsers(dest="verb", required=True)
 
-    p = everbs.add_parser("check", help="the calibration gate (03 §3.3)")
-    root_arg(p); p.add_argument("collection")
+    p = everbs.add_parser("check", help="the calibration gate, per embedder (03 §3.3): one gate of "
+                                         "the run for every held collection on it")
+    root_arg(p)
+    p.add_argument("collection", metavar="EMBEDDER",
+                   help="the encoder's model as a collection file names it (`embed_model`, or "
+                        "`query_model` for a query side), or a held collection: its embedders")
     p.add_argument("--accept", action="store_true",
                    help="record a passing run as this peer's statement (09 §9.12)")
     p.add_argument("--model", metavar="NAME",
@@ -9678,6 +10025,14 @@ def build_parser() -> argparse.ArgumentParser:
     root_arg(p); p.add_argument("collection")
     p.add_argument("--apply", action="store_true", help="write the marks now, under the collection's lock")
     p.set_defaults(fn=cmd_dev_embed_select)
+    p = dverbs.add_parser("embed-first", help="these documents embedded before the rest: queued in the worker's "
+                                              "embed queue, held and not embedded only (writes the queue)")
+    root_arg(p); p.add_argument("collection")
+    p.add_argument("--native-range", metavar="LO:HI", help="native ids from LO to HI, both included, as numbers; "
+                                                           "give it tight (wikidata's properties: "
+                                                           "1000000000:1000099999)")
+    p.add_argument("--ids", metavar="FILE", help="a file of uids or native ids, one a line")
+    p.set_defaults(fn=cmd_dev_embed_first)
     p = dverbs.add_parser("wikipedia-coverage", help="the pages of a wikipedia collection's run that no row of its "
                                                      "manifest holds, per wiki, with a sample; read-only")
     p.add_argument("collection", nargs="?", help="the wikipedia collection (default: the node's one)")
@@ -10042,6 +10397,9 @@ def main(argv=None) -> int:
             faulthandler.register(signal.SIGUSR1, all_threads=True, chain=False)
         except (ValueError, OSError, AttributeError, RuntimeError):
             pass
+    # ...and SIGUSR2 every thread by name, no cap (app/stack_dump.py)
+    from app import stack_dump
+    stack_dump.register()
     from app import fdlimit
     fdlimit.raise_soft()                 # every command: the soft open-files limit to the hard one
     argv = list(sys.argv[1:] if argv is None else argv)

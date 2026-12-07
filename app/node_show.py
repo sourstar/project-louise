@@ -49,16 +49,31 @@ def overrides() -> dict[str, Any]:
     from app import db, node_mode, node_state
     mode = node_state.peek_worker_state()
     bw = node_state.peek(db.get_bandwidth_override, None)
+    # SHELVED IS SHELVED, PAUSED IS PAUSED (operator, 2026-12-07): an OFFLINE
+    # collection (07 §7.8 `state` shelved or boxed) is reported as such, never
+    # as paused, whatever pause entry it still carries (Normattiva-DAR, boxed
+    # on 11-29 with `node pause` as one of its steps)
+    offline = _offline()
     return {"mode": mode,
             # embed or chat (app/node_mode.py): which chat model answers, and
             # what `resume` goes back to; `mode` above is the RUN mode
             "mode_of_use": node_mode.current(),
-            "paused_collections": node_state.peek(_paused, []),
+            "paused_collections": [n for n in node_state.peek(_paused, []) if n not in offline],
+            "offline_collections": offline,
             "bandwidth_bps": bw,
             # the last mode writes and who made them (node_state.set_worker_state)
             "mode_writes": node_state.peek(_mode_writes, []),
             # who paused each collection paused now, and when (node_state.set_paused)
-            "paused_by": node_state.peek(_paused_by, {})}
+            "paused_by": {n: v for n, v in node_state.peek(_paused_by, {}).items() if n not in offline}}
+
+
+def _offline() -> dict[str, str]:
+    """{name: state} of the collections held here OFFLINE (shelved, boxed)."""
+    from app import collections as collections_mod
+    try:
+        return {c.name: c.state for c in collections_mod.load_offline()}
+    except Exception:   # noqa: BLE001 — the files unread: none said offline
+        return {}
 
 
 def _paused_by(con) -> dict[str, Any]:

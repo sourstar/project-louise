@@ -45,7 +45,8 @@ def test_the_panel_shows_the_card_its_memory_and_each_model(client, monkeypatch)
     assert asked == ["http://gpu-probe:8080/gpu"]
     assert "Battlemage G31 [Arc Pro B70]" in html and "Intel Corporation" in html
     # the node's figures, 2026-09-18: the driver's own used, and free from it
-    assert "VRAM 31.89 GiB · used 23.96 GiB" in html and "free 7.93 GiB" in html
+    # compact (operator, 2026-12-03): used/total; the free is in the legend
+    assert "VRAM 23.96/31.89 GiB" in html and "free 7.93 GiB" in html
     assert "sum of the models" not in html
     # what the models hold, and what the driver counts and no process shown holds
     assert f"models {gpu.size((9586248 + 416) * 1024)}" in html
@@ -64,7 +65,7 @@ def test_without_the_drivers_count_used_is_the_processes_sum(client, monkeypatch
     html = client.get("/admin/system/gpu").text
     assert "sum of the models" in html and "CAP_PERFMON" in html
     assert '<span class="swatch unattributed"></span>no model shown' not in html
-    assert f"used {gpu.size((9586248 + 416) * 1024)}" in html
+    assert f"VRAM {gpu.gib_of((9586248 + 416) * 1024, ARC.vram_total)}" in html
 
 
 def test_a_card_whose_memory_is_not_read_says_so(client, monkeypatch):
@@ -121,22 +122,28 @@ def test_nothing_but_the_probe_imports_the_probe():
     assert importers == []
 
 
-def test_a_model_pushed_off_the_card_is_flagged_by_name_in_sight(client, monkeypatch):
+def test_a_model_pushed_off_the_card_is_logged_never_shown_on_the_page(client, monkeypatch):
     """2026-09-20: another container took 21 GiB of the card, the driver moved
     every resident model's buffers to host RAM without an error to anyone,
-    and two models died. The "memory by model" table that showed it is gone
-    (operator, 2026-11-11: "totally useless"); the alarm is not: the card
-    names the model pushed off, in sight, and says nothing when none is."""
+    and two models died. The page named it until 2026-12-01 (operator: "This
+    is something that belongs to logging"): the keeper logs it once when it
+    happens and once when it ends; the page says nothing of it."""
+    from app import resident
     qwen, medcpt = ARC.processes
     _probe(monkeypatch, gpu.GpuSnapshot(devices=(ARC,)))
-    html = client.get("/admin/system/gpu").text
+    assert "pushed off the card" not in client.get("/admin/system/gpu").text
+    said: list[tuple[str, str]] = []
+    monkeypatch.setattr(resident, "_say", lambda level, text: said.append((level, text)))
+    monkeypatch.setattr(resident, "_pushed_said", {})
     # MedCPT: 416 KiB on the card, 414 MiB in host RAM — pushed out; Qwen is not
     assert medcpt.pushed_out and not qwen.pushed_out
-    assert html.count("pushed off the card: MedCPT-Article-Encoder-f16</span>") == 1
-    assert "Qwen3-Embedding-4B-Q4_K_M" not in html.split("pushed off the card:")[1].split("</span>")[0]
+    resident._say_pushed_off((ARC,))
+    resident._say_pushed_off((ARC,))                    # once, not at every beat
+    assert [lvl for lvl, _ in said] == ["warn"]
+    assert "MedCPT-Article-Encoder-f16" in said[0][1] and "Qwen3" not in said[0][1]
     from dataclasses import replace
-    _probe(monkeypatch, gpu.GpuSnapshot(devices=(replace(ARC, processes=(qwen,)),)))
-    assert "pushed off the card" not in client.get("/admin/system/gpu").text
+    resident._say_pushed_off((replace(ARC, processes=(qwen,)),))
+    assert said[-1][0] == "info" and "back on the card" in said[-1][1]
 
 
 def test_a_few_mib_of_buffers_in_host_ram_is_not_a_model_pushed_out():
@@ -176,6 +183,7 @@ def test_the_card_is_broken_down_by_model_louise_or_other(client, monkeypatch):
     """Operator, 2026-10-12: the panel lists every model on the card as
     Louise's or another's, from LocalAI's own count (app/gpu_models.py)."""
     from dataclasses import replace
+
     from app import gpu_models
     _probe(monkeypatch, gpu.GpuSnapshot(devices=(replace(ARC, processes=()),)))
     monkeypatch.setattr(config, "CHAT_URL", "http://nas:30286/v1")
@@ -193,6 +201,7 @@ def test_a_model_is_shown_on_its_own_card_and_the_cpu_has_a_card(client, monkeyp
     """Operator, 2026-11-11: each GPU card's models under "models", and a CPU
     card with the models loaded there (app/gpu_models.py `by_card`)."""
     from dataclasses import replace
+
     from app import gpu_models
     igpu = gpu.GpuDevice(card="card1", pdev="0000:c5:00.0", driver="amdgpu", vendor_id="1002",
                          device_id="13c0", vendor="AMD", name="Radeon 610M",
@@ -250,25 +259,97 @@ def test_the_memory_legend_is_one_entry_a_line(client, monkeypatch):
     entry per line"."""
     _probe(monkeypatch, gpu.GpuSnapshot(devices=(ARC,)))
     html = client.get("/admin/system/gpu").text
-    legend = re.search(r'<div class="legend note">(.*?)</div></div>', html, re.S).group(1)
+    legend = re.search(r'<div class="legend note">(.*?)</div></div>', html, re.DOTALL).group(1)
     entries = re.findall(r'<div><span class="swatch [a-z]+"></span>[^<]+</div>', legend + "</div>")
     assert len(entries) >= 2 and entries[0].startswith("<div>")
 
 
 
-def test_a_localai_backend_pushed_off_is_named_by_its_model_never_its_loader(client, monkeypatch):
+def test_a_localai_backend_pushed_off_is_named_by_its_model_never_its_loader(monkeypatch):
     """The operator, 2026-11-23: "pushed off the card: ld.so". LocalAI starts
-    its backends through their loader and gives the model by RPC: the badge
-    names the model LocalAI lists at that backend's pid."""
-    from app import gpu_models
+    its backends through their loader and gives the model by RPC: the log line
+    names the model LocalAI last listed at that backend's pid."""
     from dataclasses import replace
+
+    from app import model_load, resident
     off = gpu.GpuProcess(371292, "llama-cpp-fallback", "llama-cpp-fallback", "localai",
                          416 * 1024, 423928 * 1024, ns_pid=301)
-    _probe(monkeypatch, gpu.GpuSnapshot(devices=(replace(ARC, processes=(ARC.processes[0], off)),)))
-    monkeypatch.setattr(config, "CHAT_URL", "http://nas:30286/v1")
-    monkeypatch.setattr(gpu_models, "_get_json", lambda url: {"loaded_models": [
-        {"id": "vega-medcpt-article", "backend": "louise-sycl-f16-llama-cpp", "size_vram": 416 * 1024,
-         "process": {"pid": 301}}]})
+    said: list[tuple[str, str]] = []
+    monkeypatch.setattr(resident, "_say", lambda level, text: said.append((level, text)))
+    monkeypatch.setattr(resident, "_pushed_said", {})
+    monkeypatch.setattr(model_load, "_anchor", {("http://nas:30286", "vega-medcpt-article"): (301, 416 * 1024, 0.0, 0.0)})
+    resident._say_pushed_off((replace(ARC, processes=(ARC.processes[0], off)),))
+    assert len(said) == 1 and "vega-medcpt-article" in said[0][1]
+    assert "ld.so" not in said[0][1] and "llama-cpp-fallback" not in said[0][1]
+
+
+def test_a_second_bar_shows_the_cards_paging_in_system_ram(client, monkeypatch, tmp_path):
+    """Operator, 2026-12-01: "below the bar with the actual memory of the GPU,
+    I want a second bar showing the paging in the system RAM"."""
+    _probe(monkeypatch, gpu.GpuSnapshot(devices=(ARC,)))
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text("MemTotal:       64000000 kB\nMemFree:  1 kB\nMemAvailable:   40000000 kB\n")
+    monkeypatch.setattr(gpu, "host_memory", lambda: _real_host_memory(str(meminfo)))
     html = client.get("/admin/system/gpu").text
-    assert "pushed off the card: vega-medcpt-article</span>" in html
-    assert "ld.so" not in html
+    paged = (4103064 + 423928) * 1024
+    assert '<div class="gpu-bar whose paging"' in html
+    # compact (operator, 2026-12-03: "RAM 0.94/12 GiB"): paged against the floor, the rest in its title
+    ram = f">RAM {gpu.gib_of(paged, 64000000 * 1024 - (12 << 30))}</div>"
+    assert ram in html and f"system RAM {gpu.size(64000000 * 1024)}, {gpu.size(40000000 * 1024)} available" in html
+    # the bar comes BELOW the card's VRAM bar
+    assert html.index("VRAM 23.96/31.89 GiB") < html.index(ram)
+    # tagged as the card is, with the host's CPU, and with the VRAM bar's
+    # legend below it (operator, 2026-12-01)
+    tag = f"<b>Paging RAM [{gpu.cpu_model() or 'CPU'}]</b>"
+    assert tag in html and html.index(tag) < html.index('<div class="gpu-bar whose paging"')
+    legend = html[html.index('<div class="gpu-bar whose paging"'):]
+    legend = legend[legend.index('<div class="legend note">'):legend.index(ram)]
+    assert f"paged from the card {gpu.size(paged)}" in legend and "the rest in use" in legend
+    assert f"available {gpu.size(40000000 * 1024)}" in legend and 'swatch paged' in legend
+
+
+def test_the_ram_lines_scale_is_the_hosts_ram_less_the_floor():
+    """Operator, 2026-12-03: "Use total RAM - floor: RAM 0.94/49.89 GiB"."""
+    floor = 12 << 30
+    host = {"total": int(61.89 * (1 << 30)), "available": 28 << 30}
+    assert gpu.paging(ARC, host, floor)["scale"] == host["total"] - floor
+    assert gpu.gib_of(943 * (1 << 20) + 20 * (1 << 20), host["total"] - floor) == "0.94/49.89 GiB"
+    assert gpu.paging(ARC, host, None)["scale"] == host["total"], "no floor: the whole RAM"
+
+
+def test_the_compact_figure():
+    assert gpu.gib_of(943 << 20, 12 << 30) == "0.92/12 GiB"
+    assert gpu.gib_of(int(26.36 * (1 << 30)), int(31.89 * (1 << 30))) == "26.36/31.89 GiB"
+    assert gpu.gib_of(None, 12 << 30) == "—/12 GiB" and gpu.gib_of(0, 1 << 30) == "0/1 GiB"
+
+
+def test_the_cpu_model_is_read_from_cpuinfo(tmp_path):
+    f = tmp_path / "cpuinfo"
+    f.write_text("processor\t: 0\nvendor_id\t: AuthenticAMD\nmodel name\t: AMD Ryzen 9  9950X 16-Core Processor\n")
+    assert gpu.cpu_model(str(f)) == "AMD Ryzen 9 9950X", "its name, not its description (operator, 2026-12-03)"
+    for full, short in (("AMD Ryzen 5 7600 6-Core Processor", "AMD Ryzen 5 7600"),
+                        ("Intel(R) Core(TM) i7-8700K CPU @ 3.70GHz", "Intel Core i7-8700K"),
+                        ("AMD EPYC 7763 64-Core Processor", "AMD EPYC 7763"),
+                        ("Intel(R) Xeon(R) Gold 6338 CPU", "Intel Xeon Gold 6338"),
+                        ("Apple M2", "Apple M2")):
+        assert gpu.short_cpu(full) == short, full
+    assert gpu.cpu_model(str(tmp_path / "none")) is None
+
+
+_real_host_memory = gpu.host_memory
+
+
+def test_the_paging_figures_and_who_gets_none(tmp_path):
+    host = {"total": 100 << 30, "available": 60 << 30}
+    pg = gpu.paging(ARC, host, floor=8 << 30)
+    paged = (4103064 + 423928) * 1024
+    assert pg["paged"] == paged and pg["floor"] == 8 << 30
+    assert abs(pg["paged_pct"] - 100.0 * paged / (100 << 30)) < 1e-9
+    assert abs(pg["other_pct"] - 100.0 * ((40 << 30) - paged) / (100 << 30)) < 1e-9
+    from dataclasses import replace
+    assert gpu.paging(replace(ARC, integrated=True), host) is None, "an integrated card's RAM is its own"
+    assert gpu.paging(ARC, None) is None
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text("MemTotal:  2048 kB\nMemAvailable: 1024 kB\n")
+    assert gpu.host_memory(str(meminfo)) == {"total": 2048 * 1024, "available": 1024 * 1024}
+    assert gpu.host_memory(str(tmp_path / "none")) is None

@@ -83,3 +83,27 @@ def test_a_step_the_mode_does_not_run_waits(keeper, monkeypatch):
     monkeypatch.setattr(node_state, "worker_state", lambda con=None: "acquire-only")
     assert beat(keeper) == [] and keeper.ran == []
     assert node_state.pause_of("wikipedia") is None
+
+
+def test_by_day_a_pause_the_keeper_left_is_given_back_while_no_pass_runs(keeper, monkeypatch, data_dir):
+    """Operator, 2026-12-07: "Check Wikipedia parsing, it looks stuck" — a pass
+    SIGKILLed in its records step left its pause, and nothing gave it back
+    until the next night."""
+    from app.hold import lock as lock_mod
+    monkeypatch.setattr(update, "window_open", lambda now=None: (False, "profile day"))
+    node_state.set_paused("wikipedia", True, by=worker.UPDATE_PAUSE_BY)
+    node_state.set_paused("wikidata", True, by="louise node pause (the operator)")
+    root = data_dir / "collections"
+    monkeypatch.setattr(collections_mod, "louise_root", lambda: data_dir)
+    # a pass that still runs keeps it
+    held = lock_mod.take(lock_mod.state_dir(root, "wikipedia"), "wikipedia", "hold collection update",
+                         file=update.UPDATE_LOCK)
+    try:
+        assert beat(keeper) == [] and node_state.pause_of("wikipedia") is not None
+    finally:
+        held.release()
+    # its holder gone (the file stays: its last words): given back
+    assert (lock_mod.state_dir(root, "wikipedia") / update.UPDATE_LOCK).exists()
+    assert beat(keeper) == [] and keeper.ran == []
+    assert node_state.pause_of("wikipedia") is None
+    assert "the operator" in node_state.pause_of("wikidata")["by"], "the operator's pause: left alone"

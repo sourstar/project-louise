@@ -29,6 +29,7 @@ import sqlite3
 # collection, not the node) raised NameError and crash-looped the worker.
 import sys
 import threading
+from collections import Counter
 import time
 import traceback
 from collections import deque
@@ -49,7 +50,9 @@ from .rage import keep as rage_keep
 from .rage.dispatch import Level
 from .acquire import engine as acquire_engine
 from .acquire import claim as acquire_claim
+from .acquire import backoff as acquire_backoff
 from .acquire.spec import DiskPreflightError, LicenseAckRequiredError
+from .acquire.spec import TransportError as AcquireTransportError
 from .acquire.specs import ACQUIRE_REGISTRY
 from .bundles import genesis as bundle_genesis
 from .bundles import genesis_fetch as bundle_genesis_fetch
@@ -2222,8 +2225,17 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
     # once the selection runs dry or the encoder defers
     stats.recorder().set_backlog(collection.name, bool(rows))
     if not rows:
-        return False
+        return _idle(NO_CANDIDATES, repeat=False)
     sink = embeddings.PendingWrites()
+    # WHY each document was deferred, counted by reason (München, 2026-12-02:
+    # "65 document(s) deferred" every 6 s named six possible causes, not
+    # which); the warning says the commonest, with its count
+    deferred_why: Counter = Counter()
+    deferred_why_lock = threading.Lock()
+
+    def why_deferred(why: str, n: int = 1) -> None:
+        with deferred_why_lock:
+            deferred_why[" ".join(str(why).split())[:200]] += n
     co = None                       # the stream's Coalescer, made with the pool below
     # chunks embedded vs kept, for the call's log line (RULE 1's numbers)
     tally = embeddings.EmbedCounts()
@@ -2257,10 +2269,35 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
         if not short:
             return {}
         try:
-            got = parallel.chunks_for_rows(collection, short)
+            # ASKED WITHOUT WAITING (2026-12-03, live 17:21Z): what the pool
+            # cannot take at once, each thread cuts itself, as before the pool
+            # cut anything. Waited for, the preparation of 128 pubmed and 130
+            # wikidata documents sat ~5 min behind the pool's room
+            got = parallel.chunks_for_rows(collection, short, wait_for_room=False)
         except Exception:   # noqa: BLE001 — each thread cuts its own, as before
             return {}
         return {r["uid"]: v for r, (ok, v) in zip(short, got) if ok}
+
+    # A LONG DOCUMENT THAT DECLARES ITS PEAK IS CUT UNDER THE ADMISSION
+    # (2026-12-03, the fourth worker hold: the kernel killed the MAIN process
+    # at 15.4 GiB). A document past EMBED_PREPARE_MAX_CHUNKS was cut by its
+    # own thread here, in the worker's process, whatever its parse holds:
+    # EUR-Lex declares 26 bytes per byte, and its 236-chunk act was cut here
+    # 18 s before the kill. Every other parse that carries an estimate goes
+    # through the pool's admission, "never into the main process unmeasured"
+    # (2026-11-20, app/parallel.py `compute`). So does this one now: its peak
+    # at IN_PROCESS_PEAK_BYTES or more, it is cut in a child (the large lane
+    # where it is large), and deferred where there is no room — never here.
+    peak_k: list[float] = []
+
+    def heavy(row) -> bool:
+        if not peak_k:
+            peak_k.append(parallel.peak_per_byte(collection))
+        if not peak_k[0]:
+            return False
+        r = dict(row)
+        parallel.learn_parse_sizes(collection, [r])
+        return parallel.peak_of(peak_k[0], r) >= parallel.IN_PROCESS_PEAK_BYTES
 
     def work(row, held, cut=None):
         if _stop.is_set():
@@ -2272,6 +2309,15 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
             # process default
             with dispatch.working_as(Level.CORPUS, collection.name), \
                     embeddings.coalescing(co):
+                if cut is None and heavy(row):
+                    ok, got = parallel.chunks_for_rows(collection, [row])[0]
+                    if not ok:
+                        if _deferred_row(got):
+                            why_deferred(f"its cut waits for room in the parse pool: {got.get('msg', '')}")
+                            return (row, None, DEFERRED, False)
+                        return (row, None, (f"{got.get('type')}: {got.get('msg')}" if isinstance(got, dict)
+                                            else str(got))[:400], False)
+                    cut = got
                 chunks = cut if cut is not None else _load_chunks(row, collection)   # PREPARED
                 tcon = borrow()
                 try:
@@ -2332,6 +2378,7 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
             # SIGTERM between two slices of a long document: what is written
             # stays, the document is NOT done, and resumes from it — never
             # an error, which would take it out of every selection
+            why_deferred("stopped between two slices of it")
             return (row, None, DEFERRED, False)
         except Exception as e:  # noqa: BLE001 — isolated per document
             timeout = endpoint_timed_out(e)
@@ -2343,6 +2390,7 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
                 if n >= encoder_timeouts.BLAME_AFTER:
                     return (row, None, _timeout_blame(timeout, n), False)
                 timed_out.append(timeout)       # the hold is made on this thread's caller
+                why_deferred(f"timed out: {timeout}")
                 return (row, None, DEFERRED, False)
             if platform_missing(e):
                 # THE DOCUMENT waits for a file the platform must carry (a pack
@@ -2359,6 +2407,7 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
                     wrong_endpoint.append(e)    # the pause is made on this thread's caller
                 if resources_exhausted(e):
                     exhausted.append(e)         # said on this thread's caller, with the census
+                why_deferred(f"{type(e).__name__}: {e}")
                 return (row, None, DEFERRED, False)
             return (row, None, f"{type(e).__name__}: {e}"[:400], False)
 
@@ -2399,12 +2448,16 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
     # about the requests changes: one document per worker, one text per
     # request (the batch gate's rule), document-serial inside a worker.
     from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-    deadline = time.time() + getattr(config, "EMBED_STREAM_S", 120.0)
     in_flight: dict = {}          # future -> uid
     seen: set[str] = {r["uid"] for r in rows}
     first_held = read_held(rows)
     first_cut = prepared(rows)
     queue: list = [(r, first_held, first_cut.get(r["uid"])) for r in rows]
+    # THE STREAM IS COUNTED FROM ITS FIRST GROUP READY (2026-12-03, live
+    # 17:21Z): counted from before it, a preparation longer than the stream
+    # left `refill` nothing to submit — "0 texts in 0 request(s)", no line of
+    # what became of the documents, and the same batch asked again
+    deadline = time.time() + getattr(config, "EMBED_STREAM_S", 120.0)
     awaiting: dict[int, str] = {}   # book_id -> uid: embedded, its batch not yet committed
     waiting_since = 0.0
     done = deferred = 0
@@ -2481,6 +2534,7 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
         except Exception as e:  # noqa: BLE001
             if transient_failure(e):
                 deferred += len(uids)       # nothing marked: embedded again later
+                why_deferred(f"the write: {type(e).__name__}: {e}", len(uids))
                 return
         # not the moment's fault: one document at a time, so that only the
         # one at fault is recorded as such
@@ -2493,6 +2547,7 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
             except Exception as e:  # noqa: BLE001
                 if transient_failure(e):
                     deferred += 1
+                    why_deferred(f"the write: {type(e).__name__}: {e}")
                 else:
                     record_error(uid, f"{type(e).__name__}: {e}"[:400])
 
@@ -2622,16 +2677,19 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
         # the serial path's one line, not "encoder unreachable" every round
         _say_platform_missing(con, collection, "embed", platform_waits[-1])
     if deferred:
+        said = "; ".join(f"{n} × {why}" for why, n in deferred_why.most_common(3))
+        more = len(deferred_why) - 3
         db.log_event(con, "warn", "embed",
-                     f"{deferred} document(s) deferred — encoder unreachable, busy, "
-                     f"timed out or the wrong endpoint, "
-                     f"the store held by another writer, an answer from a run not "
-                     f"yet validated (03 §3.3), or the node's mode no longer running "
-                     f"this; "
-                     f"untouched, and retried when it answers again")
+                     f"{deferred} document(s) deferred: "
+                     + (said + (f"; {more} other reason(s)" if more > 0 else "") if said
+                        else "no reason recorded")
+                     + "; untouched, and retried when it answers again")
     # Nothing embedded and something deferred means the endpoint is down:
     # report no work so the caller yields the round rather than spinning
     # through the rest of the corpus against a dead encoder.
+    if not done:
+        _idle(f"{len(rows)} candidate(s) selected, none embedded"
+              + (": each deferred (the line above says why)" if deferred else ""))
     return bool(done)
 
 # Acquisition runs in a BACKGROUND THREAD per collection (§5.2's "download ∥
@@ -2676,6 +2734,35 @@ _paused_aborts: set[str] = set()
 #: name -> when to ask again a fetch another writer's claim refused (`_acquire_worker`,
 #: `_rearm_paused_aborts`). Guarded by `_acquire_lock`.
 _claim_retries: dict[str, float] = {}
+#: THE ORIGIN'S EPISODE ASKED AGAIN (München, 2026-12-04, D132:
+#: eurlex5-nemo-1024's startup fetch met Cellar's 500 on a listing page after
+#: its four attempts, was logged "failed", and nothing asked it again until
+#: the discovery 360 minutes away; the node's resume asks only what a pause
+#: stopped). A pass the origin's episode ended is a DEFERRAL (CLAUDE.md:
+#: deferral is not failure), asked again by `_claim_retries` in
+#: `_episode_retry_s(k)`: 5, 10, 20, 40, then every 60 minutes while the
+#: episodes follow one another. app/acquire/backoff.py's doubling, without its
+#: jitter: one client per collection, and the wait is said in the line.
+#: name -> the episodes in a row that ended its passes. Guarded by `_acquire_lock`.
+_episodes: dict[str, int] = {}
+EPISODE_RETRY_BASE_S = 300.0
+EPISODE_RETRY_CAP_S = 3600.0
+
+
+def _episode_retry_s(k: int) -> float:
+    """The wait before asking again a fetch the origin's episode ended,
+    the `k`-th in a row (k >= 1)."""
+    policy = acquire_backoff.Policy(base_s=EPISODE_RETRY_BASE_S, cap_s=EPISODE_RETRY_CAP_S)
+    return acquire_backoff.wait_s(k, policy, draw=lambda _lo, hi: hi)
+
+
+def _origins_episode(e: BaseException) -> bool:
+    """Did the origin end this pass — a timeout, a dropped connection, its
+    5xx after the attempts — rather than the request or our code? Read as the
+    engine reads a file's fault (`engine.transient`)."""
+    if isinstance(e, httpx.TransportError):
+        return True
+    return isinstance(e, AcquireTransportError) and acquire_engine.transient(f"{type(e).__name__}: {e}")
 #: re-arms whose collection the node holds and does not run this round (paused
 #: on its own, another writer's lock): asked once it runs again. Guarded by
 #: `_acquire_lock`.
@@ -2703,6 +2790,45 @@ _acquire_off_lock = threading.Lock()
 def _acquire_off_event(name: str) -> threading.Event:
     with _acquire_off_lock:
         return _acquire_off_events.setdefault(name, threading.Event())
+
+
+#: A `[fetch]` EDIT REACHES THE FETCH IN FLIGHT (app/acquire/fetch_settings.py).
+#: Per collection: set when its file's `[fetch]` changes while its corpus fetch
+#: runs (`_apply_fetch_change`), so that fetch ends at its next unit and starts
+#: again under the new values (`_acquire_worker`'s re-arm). A pass fixes its
+#: connections, workers and rate at its start, and the hot reload did not
+#: count `fetch` as a change: the Met's trial (2026-12-04, München), applied a
+#: minute after the worker's restart, never reached the pass that had begun —
+#: 458k units, days at the old pace.
+_fetch_changed_events: dict[str, threading.Event] = {}
+FETCH_CHANGED_REASON = "its [fetch] changed"
+
+
+def _fetch_changed_event(name: str) -> threading.Event:
+    with _acquire_off_lock:
+        return _fetch_changed_events.setdefault(name, threading.Event())
+
+
+def _apply_fetch_change(con, prev, kept) -> None:
+    """The collection's file changed its `[fetch]`: the corpus fetch in flight
+    ends at its unit, what landed kept, nothing marked failed, and starts
+    again under the new values; said once. Nothing running: the next fetch
+    reads them."""
+    before, after = getattr(prev, "fetch", None), getattr(kept, "fetch", None)
+    if before == after:
+        return
+    with _acquire_lock:
+        t = _acquire_threads.get(kept.name)
+        running = t is not None and t.is_alive()
+        if running:
+            _fetch_changed_event(kept.name).set()
+    was = before.stated() if before is not None else "none"
+    now = after.stated() if after is not None else "none"
+    db.log_event(con, "info", "acquire",
+                 f"{kept.name}: its [fetch] changed ({was} -> {now}): "
+                 + ("the corpus fetch in flight ends at its next unit and starts again under the new "
+                    "values — what landed is kept, nothing is marked failed" if running
+                    else "the next corpus fetch applies it"))
 
 
 def _apply_acquire_switch(con, prev, kept) -> None:
@@ -2755,6 +2881,7 @@ def _acquire_worker(collection, spec, profile: str, reason: str) -> None:
     _background_priority()
     con = db.connect(collection)
     fetched_any = False
+    restart: str | None = None
     stop: _AnyStop | None = None
     own_pause: threading.Event | None = None
     try:
@@ -2786,11 +2913,20 @@ def _acquire_worker(collection, spec, profile: str, reason: str) -> None:
         # ...AND SO IS ITS FILE TURNING ACQUISITION OFF (`_acquire_off_event`)
         # its own pause BEFORE the retirement it causes: `fired` names the first set
         own_pause = _own_pause_event(collection.name)
+        # ...AND ITS FILE'S `[fetch]` CHANGING (`_fetch_changed_event`): started
+        # again below, under the new values
         stop = _AnyStop(_stop, own_pause, _gone_event(collection.name), _paused,
-                        _frozen_event(collection.name), _acquire_off_event(collection.name))
+                        _frozen_event(collection.name), _acquire_off_event(collection.name),
+                        _fetch_changed_event(collection.name))
         result = acquire_engine.run_acquisition(
             con, collection, spec, profile, stop=stop)
         fetched_any = bool(result.get("fetched"))
+        # A PASS THAT ASKS TO BE STARTED AGAIN (a fetch trial's first refusal
+        # ended it: app/acquire/engine.py `_end_trial`), so the next one
+        # applies what the file and the trial's outcome now say
+        restart = result.get("restart")
+        with _acquire_lock:
+            _episodes.pop(collection.name, None)        # the origin answered this pass
         try:
             db.log_event(con, "info", "acquire", f"corpus fetch ({reason}): {result}")
         except sqlite3.OperationalError:
@@ -2840,22 +2976,60 @@ def _acquire_worker(collection, spec, profile: str, reason: str) -> None:
                          f"({e}); retrying in {CLAIM_READ_AGAIN_S:.0f} s")
         except sqlite3.OperationalError:
             pass                    # the retry is armed: the line is a courtesy
-    except httpx.TransportError as e:
+    except acquire_engine.ListingDeferred as e:
+        # THE ORIGIN REFUSED THE LISTING, or it was not asked while the endpoint
+        # cools down after a refusal (the engine's `_list_once`): asked again
+        # when the endpoint may be, by the spec's own refusal rule (the Met:
+        # 10 s doubling to 5 min, then every 5 min; operator 2026-12-01)
+        wait = max(1.0, float(e.retry_in or 0.0))
+        with _acquire_lock:
+            _claim_retries[collection.name] = time.time() + wait
+            _retry_reason[collection.name] = "the origin's refusal"
+        at = time.strftime("%H:%M:%SZ", time.gmtime(time.time() + wait))
+        try:
+            db.log_event(con, "warn", "acquire",
+                         f"corpus fetch ({reason}) deferred — {e}; asked again in {wait:.0f} s, at {at}"[:400])
+        except sqlite3.OperationalError:
+            pass                    # the retry is armed: the line is a courtesy
+    except (httpx.TransportError, AcquireTransportError) as e:
+        if not _origins_episode(e):
+            # the request's own fault or ours (a 4xx, a parse): said as a
+            # failure, and left to a person, as before
+            db.log_event(con, "error", "acquire",
+                         f"corpus fetch ({reason}) failed: {type(e).__name__}: {e}"[:400])
+            return
         # THE ORIGIN DID NOT ANSWER — a timeout, a reset, a refused
-        # connection: the origin's state, not the collection's (CLAUDE.md:
-        # deferral is not failure). What landed is kept and checkpointed; the
-        # next discovery starts the fetch again, which is the backoff — a
-        # retry every round would hammer an origin that is down. Logged as an
-        # ERROR until 2026-10-13 (normattiva: one ReadTimeout).
-        db.log_event(con, "warn", "acquire",
-                     f"corpus fetch ({reason}) deferred — the origin did not answer "
-                     f"({type(e).__name__}: {e}); the next discovery retries it"[:400])
+        # connection, its 5xx after the attempts: the origin's state, not the
+        # collection's (CLAUDE.md: deferral is not failure). What landed is
+        # kept and checkpointed. Asked again in `_episode_retry_s` — never
+        # every round, which would hammer an origin that is down, and never
+        # left to the discovery 360 minutes away (D132, `_episodes`). Logged
+        # as an ERROR until 2026-10-13 (normattiva: one ReadTimeout); the
+        # app's TransportError until 2026-12-04 (eurlex5-nemo-1024: Cellar's 500)
+        with _acquire_lock:
+            k = _episodes[collection.name] = _episodes.get(collection.name, 0) + 1
+            wait = _episode_retry_s(k)
+            _claim_retries[collection.name] = time.time() + wait
+            _retry_reason[collection.name] = "the origin's episode"
+        at = time.strftime("%H:%MZ", time.gmtime(time.time() + wait))
+        try:
+            db.log_event(con, "warn", "acquire",
+                         f"corpus fetch ({reason}) deferred — the origin did not answer; asked again "
+                         f"in {wait / 60:.0f} min, at {at} (episode {k} in a row): "
+                         f"{type(e).__name__}: {e}"[:400])
+        except sqlite3.OperationalError:
+            pass                    # the retry is armed: the line is a courtesy
     except Exception as e:   # noqa: BLE001 — a fetch must never kill its thread silently
         db.log_event(con, "error", "acquire",
                      f"corpus fetch ({reason}) failed: {type(e).__name__}: {e}"[:400])
     finally:
         con.close()
         with _acquire_lock:
+            # a `[fetch]` edit during this pass (`_apply_fetch_change`): taken
+            # here, under the lock it is set under, whatever stopped the pass
+            changed_ev = _fetch_changed_event(collection.name)
+            changed = changed_ev.is_set()
+            changed_ev.clear()
             # only a fetch that actually LANDED files needs a rescan; a
             # no-op fetch requesting one is how the acquire/discover loop
             # sustained itself
@@ -2889,6 +3063,15 @@ def _acquire_worker(collection, spec, profile: str, reason: str) -> None:
                     and not _stop.is_set():
                 _paused_aborts.add(collection.name)
                 _rearm_reason[collection.name] = "the collection resumed"
+            # ...AND ONE ITS `[fetch]` CHANGED UNDER, OR A TRIAL'S END ASKED
+            # AGAIN: started again at once, under the values the file and the
+            # trial's outcome now give (the re-arm waits for this thread to go)
+            if changed and not _stop.is_set() and collection.name not in _paused_aborts:
+                _paused_aborts.add(collection.name)
+                _rearm_reason[collection.name] = FETCH_CHANGED_REASON
+            elif restart and not _stop.is_set() and collection.name not in _paused_aborts:
+                _paused_aborts.add(collection.name)
+                _rearm_reason[collection.name] = restart
 
 
 # ---- frozen collections (07 §7.3 `node freeze`; docs/notes/collection-freeze.md) ----
@@ -3466,6 +3649,36 @@ def _update_keeper() -> None:
         _stop.wait(config.UPDATE_BEAT_S)
 
 
+def _give_back_day_pauses(root, log) -> list[str]:
+    """OUTSIDE THE NIGHT, NO PAUSE OF THE KEEPER'S IS KEPT (operator,
+    2026-12-07: "Check Wikipedia parsing, it looks stuck"). A pass stopped
+    in a step that needs the writers — Wikipedia's records build, SIGKILLed
+    at 03:36Z for a deploy — left its pause, and the keeper, which does
+    nothing by day, gave it back only at the next night: the collection
+    parsed nothing for a whole day. The step is resumable (its marker names
+    it), and the next night's beat pauses the collection again for it; by
+    day, a pause of the keeper's whose pass no longer runs (its update lock
+    is free: the kernel drops a flock with its holder) is given back."""
+    from .hold import lock as lock_mod
+    from .hold import update as update_mod
+    given: list[str] = []
+    for name in sorted(node_state.paused_collections()):
+        pause = node_state.pause_of(name)
+        if pause is None or UPDATE_PAUSE_BY not in str(pause.get("by") or ""):
+            continue                          # the operator's: left alone
+        try:
+            running = lock_mod.holder(lock_mod.state_dir(root, name), file=update_mod.UPDATE_LOCK) is not None
+        except Exception:   # noqa: BLE001 — unread: kept, the next beat looks again
+            continue
+        if running:
+            continue
+        node_state.set_paused(name, False, by=UPDATE_PAUSE_BY)
+        given.append(name)
+        log(f"{name}: the update pass's pause given back for the day — the pass does not run (its step "
+            f"resumes tonight, pausing it again)")
+    return given
+
+
 def _update_beat(rechecked: dict[str, float], *, run_child=None) -> list[dict]:
     """One beat of the keeper: what it ran, per collection."""
     from .hold import lock as lock_mod
@@ -3475,9 +3688,10 @@ def _update_beat(rechecked: dict[str, float], *, run_child=None) -> list[dict]:
         print(f"{time.strftime('%H:%M:%S')} [node info:update] {m}", flush=True)
     run_child = run_child or update_mod.run_child
     ok, why = update_mod.window_open()
-    if not ok:
-        return []
     root = collections_mod.louise_root() / "collections"
+    if not ok:
+        _give_back_day_pauses(root, log)
+        return []
     done: list[dict] = []
     for c in collections_mod.load_all():
         if _stop.is_set():
@@ -4458,6 +4672,14 @@ def _scan_only(con, collection, reason: str, stop=None) -> None:
         held = _AnyStop(stop, _parse_held, frozen) if stop is not None else _AnyStop(_parse_held, frozen)
         db.log_event(con, "info", "discover", f"corpus scan ({reason})")
         stats = discovery.sync_collection(con, collection, stop=held)
+        if stats.get("again") and held.fired is None:
+            # A WALK THAT ENDED SHORT ON ITS OWN (DiscoverState.again: wikidata's
+            # pack pass out of room in its bound, or its pool failed) is asked
+            # again at the next round. Left to the interval, the rest waited
+            # DISCOVER_INTERVAL_MIN: stopped at 17:26:28Z on 2026-12-03, next
+            # asked ~23:10Z. Each such pass first waits its own bound (600 s
+            # for room) or turns serial, so the ask does not spin
+            _owe_scan(collection.name, f"asked again: {stats['again']}"[:200])
     if not held.is_set():
         # WHAT THE NODE HOLDS IS WHAT IT PROCESSES (app/slice_scope.py): a
         # collection whose one origin holds every slice is narrowed to the
@@ -4610,16 +4832,21 @@ def _embedding_allowed(con, collection) -> bool:
     that is in one; asking in the other order would leave an untested run
     untested for ever."""
     if _integrity_halts(con, collection):
-        return False
+        return _idle("an integrity check halts it")
     if _endpoint_pause_holds(con, collection):
-        return False        # a wrong endpoint (404, 401, …): asked again on a bound
+        # a wrong endpoint (404, 401, …): asked again on a bound
+        return _idle("its endpoint answered wrongly (404, 401, …): asked again on a bound")
     if _endpoint_busy_holds(collection):
-        return False        # it timed out answering nobody: asked again on a bound
+        # it timed out answering nobody: asked again on a bound
+        return _idle("its endpoint timed out: asked again on a bound")
     if _preload_holds(con, collection):
-        return False        # the keeper is still loading after a start: bounded, and said
+        # the keeper is still loading after a start: bounded, and said
+        return _idle("the keeper is still loading after a start")
     if not backend_gate.embed_allowed(con, collection, stop=_stop.is_set):
-        return False
-    return _quarantine_allows(con, collection, "embedding")
+        from . import run_check
+        return _idle(run_check.why_not() or "its encoder's gate holds it (the gate's own lines say why)")
+    return (_quarantine_allows(con, collection, "embedding")
+            or _idle("its quarantine holds embedding"))
 
 
 #: when (monotonic) this worker process started: what "after a start" is
@@ -6197,19 +6424,73 @@ def producers_enabled(pipeline: bool) -> bool:
     return bool(pipeline and config.WORKER_EMBED_PRODUCERS)
 
 
+def _embedding_stands_down() -> bool:
+    """THE NODE'S MODE, READ BY THE PRODUCER ITSELF (München, 2026-12-02:
+    the node paused, wikidata's producer selected 130 documents and deferred
+    65 every 6 s, 73+ times, "0 texts in 0 request(s)"). `_paused` and
+    `_acquire_only` are set by the main loop's round, which a long round
+    holds back; the producer asks the one table every gate asks
+    (node_state.runs: the run mode, the network choice, the profile).
+    Unreadable: it stands down, as everywhere."""
+    if _paused.is_set() or _acquire_only.is_set():
+        return True
+    try:
+        return not node_state.runs(node_state.worker_state(), node_state.EMBED)
+    except Exception:   # noqa: BLE001 — an unreadable state runs nothing
+        return True
+
+
+#: WHY A PRODUCER HAS NO STREAM (2026-12-04, live: after a restart every
+#: producer slept at "no work" for nine minutes, the card at 6 W, work ready,
+#: and not one line said which of a dozen refusals held them). Each refusal on
+#: the producer's path names itself here, on the producer's own thread;
+#: `_say_idle` says it once per change, again every IDLE_SAY_EVERY_S while it
+#: holds — but "nothing to embed" only once, since it is the resting state.
+_idle_local = threading.local()
+#: collection -> (the reason last said, when, monotonic)
+_idle_said: dict[str, tuple[str, float]] = {}
+IDLE_SAY_EVERY_S = 600.0
+NO_CANDIDATES = ("no document waits for embedding (each in scope is embedded, "
+                 "errored, or not yet through rdf and fts)")
+
+
+def _idle(why: str, *, repeat: bool = True) -> bool:
+    """False, with its reason kept for the calling producer (`_say_idle`)."""
+    _idle_local.why = (why, repeat)
+    return False
+
+
+def _say_idle(con, collection) -> None:
+    """The producer's one line on why it has no stream: on change, and again
+    every IDLE_SAY_EVERY_S while the reason holds (unless it is the resting
+    "nothing to embed")."""
+    why, repeat = getattr(_idle_local, "why", None) or (
+        "no stream, and no reason given (a defect: name it)", True)
+    now = time.monotonic()
+    last = _idle_said.get(collection.name)
+    if last is not None and last[0] == why and (
+            not repeat or now - last[1] < IDLE_SAY_EVERY_S):
+        return
+    _idle_said[collection.name] = (why, now)
+    db.log_event(con, "info", "embed", f"embedding idle: {why}"[:500])
+
+
 def _producer_step(con, collection) -> bool:
     """One stream of this collection's embedding, or False when it has
     none to do now — switched off, unlicensed, its encoder failing its
     baseline, or its vector table under maintenance: each a deferral."""
     scope = db.get_scope(con)
     if scope["embed_mode"] not in collections_mod.EMBEDDING_MODES:
-        return False
+        return _idle(f"embedding is off for it (embed_mode {scope['embed_mode']!r})", repeat=False)
     if not _license_allows(con, collection, "embedding"):
-        return False
+        return _idle("its licence terms are not acknowledged")
     if not _vector_writes_allowed(collection, con):
-        return False
+        from . import vector_index
+        return _idle("its vector table is being rewritten (a compaction, or its first index "
+                     "build): writers stand down until it ends" if vector_index.rewriting(collection)
+                     else "its vector store is below the disk floor (said where it was measured)")
     if not _embedding_allowed(con, collection):
-        return False
+        return False                    # `_embedding_allowed` named why
     from . import run_check
     recipe = collections_mod.recipe_for(collection)
     slots = max(config.EMBED_PLUGIN_SLOTS, recipe.concurrency)
@@ -6220,7 +6501,7 @@ def _producer_step(con, collection) -> bool:
         # gate ends (app/run_check.py `gating_elsewhere`; München, 2026-11-11)
         return _embed_parallel(
             con, collection, recipe, slots=slots,
-            keep_going=lambda: not (_paused.is_set() or _acquire_only.is_set())
+            keep_going=lambda: not _embedding_stands_down()
             and run_check.gating_elsewhere(collection) is None)
 
 
@@ -6230,15 +6511,19 @@ def _embed_producer(collection, gone: threading.Event) -> None:
                  f"embed producer started for {collection.name!r}")
     try:
         while not _stop.is_set() and not gone.is_set():
-            if _paused.is_set() or _acquire_only.is_set():
+            if _embedding_stands_down():
                 stats.recorder().set_backlog(collection.name, False)
                 time.sleep(2)
                 continue
             collection = _live_collection(collection)
             try:
+                _idle_local.why = None
                 if not _producer_step(con, collection):
                     stats.recorder().set_backlog(collection.name, False)
+                    _say_idle(con, collection)
                     time.sleep(config.WORKER_IDLE_SLEEP)
+                else:
+                    _idle_said.pop(collection.name, None)   # the next idle is said afresh
             except Exception as e:   # noqa: BLE001 — a producer must outlive any stream
                 stats.recorder().set_backlog(collection.name, False)
                 if manifest_contended(e):
@@ -6280,6 +6565,124 @@ def _sync_embed_producers(collections) -> None:
             thread.start()
 
 
+# --------------------------------------------------------------------------
+# THE MODEL PASS: a step-sister's figures read between questions
+# (docs/notes/step-read-stage.md; app/hold/model_pass.py, app/hold/read_stage.py)
+
+#: the pass (one, the node's), its thread, and each step-sister's producer by
+#: name: (what the name holds, the describer it asks, the producer)
+_model_pass = None
+_model_pass_thread: threading.Thread | None = None
+_readers: dict[str, tuple[tuple[str, str, str], Any]] = {}
+#: what each flow last said (`_say_read`)
+_read_said: dict[str, str | None] = {}
+_read_logs: dict[str, Any] = {}
+
+
+def _read_log(collection):
+    """The reader's log line on its collection (`db.log_event`, stage `read`):
+    one connection, opened on first use by the pass, shared with its prepare
+    thread under a lock."""
+    lock = threading.Lock()
+    held: dict[str, Any] = {}
+
+    def log(level: str, msg: str) -> None:
+        with lock:
+            con = held.get("con")
+            if con is None:
+                try:
+                    con = held["con"] = db.connect(collection, shared=True)
+                except Exception as e:   # noqa: BLE001 — the line still goes out
+                    print(f"[{collection.name} {level}:read] {msg} (log store: {e})", flush=True)
+                    return
+            db.log_event(con, level, "read", msg[:1500])
+    return log
+
+
+def _say_read(name: str, why: str | None) -> None:
+    """A flow's reason to stand aside, said ONCE per change (and its end)."""
+    if _read_said.get(name) == why:
+        return
+    was = _read_said.get(name)
+    _read_said[name] = why
+    log = _read_logs.get(name)
+    if log is None:
+        print(f"{time.strftime('%H:%M:%S')} [node info:read] {name}: {why}", flush=True)
+        return
+    if why is not None:
+        log("info", f"reader idle: {why}")
+    elif was is not None:
+        log("info", "reader reads again")
+
+
+def _reader_stands_down(collection) -> str | None:
+    """What holds a step-sister's reading beside the mode rule (the producer's
+    own): the run mode — paused and seed-only run nothing; query mode's
+    acquire-only reads, as its chat model is resident there (§3) — the node
+    profile's quiet hours, and her licence (invariant 9)."""
+    from . import licensing
+    try:
+        state = node_state.worker_state()
+    except Exception:   # noqa: BLE001 — an unreadable state runs nothing
+        return "the node's run mode could not be read"
+    if state not in ("running", "acquire-only"):
+        return f"the node's run mode is {state}: no figure is read"
+    if not node_state.profile_runs(node_state.EMBED):
+        return "the node profile in force holds model work now"
+    try:
+        if licensing.state_for(collection) == licensing.MISSING:
+            return "her licence terms are not acknowledged (invariant 9)"
+    except Exception as e:   # noqa: BLE001 — fail closed
+        return f"her licence state cannot be judged ({type(e).__name__}: {e})"
+    return None
+
+
+def _mode_chats() -> tuple[str, dict[str, str]]:
+    """The node's mode of use, and each mode's chat model (`[models]`)."""
+    from . import node_mode
+    return node_mode.current(), {m: config.chat_model_for(m) for m in node_mode.MODES}
+
+
+def _sync_model_pass(collections) -> None:
+    """Offer the pass a READ PRODUCER per step-sister the node runs now (a
+    paused or unlocked one is not in `collections`, so it leaves the pass),
+    and start the pass's thread at the first. No I/O here: the pass resolves
+    each producer's card group on its own thread."""
+    global _model_pass, _model_pass_thread
+    from .hold import codex as cx, model_pass, read_stage
+    steps = [c for c in collections if c.plugin == cx.STEP_PLUGIN]
+    if not steps and _model_pass is None:
+        return
+    describer = config.image_to_text_model() or ""
+    server = config.CHAT_URL.removesuffix("/v1")
+    root = collections_mod.louise_root() / "collections"
+    live: dict[str, tuple[tuple[str, str, str], Any]] = {}
+    for c in steps:
+        if not describer:
+            _say_read(c.name, "no describer is named (platform.toml [models] image_to_text): "
+                              "no figure is read")
+            continue
+        key = (_identity(c), describer, server)
+        held = _readers.get(c.name)
+        if held is None or held[0] != key:
+            _read_logs[c.name] = _read_log(c)
+            held = (key, read_stage.ReadProducer(
+                root, c.name, corpus_root=Path(c.corpus_dir), server=server, model=describer,
+                vega_url=config.VEGA_URL, mode_chat=_mode_chats,
+                stands_down=lambda c=c: _reader_stands_down(c), log=_read_logs[c.name]))
+        live[c.name] = held
+    _readers.clear()
+    _readers.update(live)
+    if _model_pass is None:
+        _model_pass = model_pass.Pass(question=dispatch.interactive_active, stop=_stop.is_set,
+                                      say=_say_read)
+    _model_pass.offer([p for _, p in live.values()])
+    if live and (_model_pass_thread is None or not _model_pass_thread.is_alive()):
+        _model_pass_thread = threading.Thread(target=_model_pass.run, kwargs={"sleep": _stop.wait},
+                                              name="model-pass", daemon=True)
+        _model_pass_thread.start()
+
+
 def _join_pipeline_threads(timeout: float = 90.0) -> None:
     """Shutdown: each thread finishes its current document and exits (the
     stop event is checked between documents). The deadline is shared, and
@@ -6297,6 +6700,10 @@ def _join_pipeline_threads(timeout: float = 90.0) -> None:
     # at its next slice) and is committed before the process exits
     for thread, _ in list(_embed_producers.values()):
         _joined(thread.join, left)
+    # the model pass: a figure in flight finishes and is committed (its rename
+    # is its mark), or, past the deadline, is abandoned unwritten and read again
+    if _model_pass_thread is not None:
+        _joined(_model_pass_thread.join, left)
     # a run check's look runs on a thread of its own (app/run_check.py `_Look`):
     # its gate asks the stop between slices and ends at the next one, keeping
     # nothing, its twin let go and its claim released
@@ -6595,6 +7002,8 @@ def _sync_collections(all_collections, cons, last_discover, pipeline: bool = Fal
             _release_embedder(kept, cons[kept.name], "the switch")
         if prev.acquire_enabled != kept.acquire_enabled:
             _apply_acquire_switch(cons[kept.name], prev, kept)     # a fetch in flight ends at its unit
+        if getattr(prev, "fetch", None) != getattr(kept, "fetch", None):
+            _apply_fetch_change(cons[kept.name], prev, kept)       # ...and starts again under the new values
         if prev != kept:
             _recheck_shares(prev, kept, current)
         if (prev.acquire_enabled, prev.license_ack, prev.profile,
@@ -6635,7 +7044,11 @@ def _sync_collections(all_collections, cons, last_discover, pipeline: bool = Fal
         _leave(name, cons, current, previous_by_name, last_discover, "replaced by another collection")
     known -= replaced
 
-    for added in [c for c in current if c.name not in known]:
+    joining = [c for c in current if c.name not in known]
+    # read AFTER the files: her pause is written before her file appears
+    unborn = _unborn_paused(joining, node_state.peek(node_state.paused_collections, set(), error=None)
+                            if joining else set())
+    for added in joining:
         # A re-added collection must not inherit a set stop event, or its
         # acquire/archive threads return "stopped" instantly and silently
         # forever — `_archive_worker` logs nothing on an empty fetch, so it
@@ -6656,6 +7069,13 @@ def _sync_collections(all_collections, cons, last_discover, pipeline: bool = Fal
                 db.log_event(next(iter(cons.values())), "info", "worker",
                              f"new collection {added.name!r} not opened this round: "
                              f"{held_by.get('what') or 'another writer'} holds it")
+            continue
+        if added.name in unborn:
+            if _lock_nagged.get(added.name) != "unborn" and cons:
+                _lock_nagged[added.name] = "unborn"
+                db.log_event(next(iter(cons.values())), "info", "worker",
+                             f"new collection {added.name!r} not opened: paused, and no manifest "
+                             f"yet (opened once it is resumed)")
             continue
         try:
             spaces.validate_boot([added])
@@ -6691,6 +7111,22 @@ def _sync_collections(all_collections, cons, last_discover, pipeline: bool = Fal
     return [c for c in current if c.name in cons]
 
 
+def _unborn_paused(collections, paused: set[str] | None) -> set[str]:
+    """The collections NOT OPENED: paused, with no manifest yet (München,
+    2026-12-04, case J's neuris-nemo-1024). `db.connect` CREATES a manifest,
+    and a paused collection is one the node is not running (07 §7.7): a
+    sister's `new` pauses her before her file appears and carries her
+    sister's manifest in while she is paused. The worker opened her anyway,
+    made an empty manifest and kept it open; the carry replaced that stray
+    under the open connection, and its copy read 0 documents through the
+    stray's -wal and -shm (sqlite.org/howtocorrupt.html §2.4: a database
+    file unlinked while in use). Opened once she is resumed, as one another
+    writer holds is once it lets go. `paused` None (the node's store did not
+    read): every collection with no manifest waits a round."""
+    return {c.name for c in collections
+            if (paused is None or c.name in paused) and not Path(c.manifest_path).exists()}
+
+
 def _identity(c) -> str:
     """What a name holds: its Codex's collection_id, else its manifest's path."""
     codex = getattr(c, "codex", None)
@@ -6721,7 +7157,7 @@ def _leave(gone: str, cons, current, previous_by_name, last_discover, why: str) 
     # ...and what waited to fetch it again: a collection made again under this
     # name owes none of it (`_gone.pop` at re-add, the same lesson)
     with _acquire_lock:
-        for table in (_claim_retries, _rearm_reason, _retry_reason):
+        for table in (_claim_retries, _rearm_reason, _retry_reason, _episodes):
             table.pop(gone, None)
         _paused_waiting.discard(gone)
         _paused_aborts.discard(gone)
@@ -6793,6 +7229,7 @@ def read_cache_line(stats: dict) -> str | None:
             f"{stats['units']} units, {stats['evictions']} evictions, {stats['releases']} Arrow releases; "
             + "; ".join(f"{n}: {r['bytes'] / mib:.1f} MiB in {r['units']} units, "
                         f"{r['hits']:,} hits / {r['misses']:,} misses since start"
+                        + (f" ({r['joined']:,} of them joined a load in flight)" if r.get("joined") else "")
                         for n, r in sorted(readers.items())))
 
 
@@ -7364,6 +7801,8 @@ def _node_line(stage: str):
     return log
 
 
+#: how long the exit waits for the shelf mover's copy to stop at its block
+SHELF_STOP_WAIT_S = 30.0
 #: how often the publisher looks for finished led parts (config.PUBLISH_BEAT_S)
 PUBLISH_BEAT_S = config.PUBLISH_BEAT_S
 #: the publisher's last pass per collection, for whoever asks; written by the
@@ -7428,7 +7867,8 @@ def _publish_pass(collection, codex, con, *, stop, log) -> dict:
                                                  holder=holder, log=log)
     now = time.time()
     # 04 §4.2: announced only where it is served — the file shares and the mode seeds
-    serving = bool(getattr(collection, "share", False)) and \
+    from .share import precision as precision_mod
+    serving = precision_mod.shares(collection) and \
         node_state.runs(node_state.worker_state(), node_state.SEED)
     # A FROZEN collection bundles only its parts still current upstream (04
     # §4.3, §4.5, amended 2026-11-07): judged against the newest snapshot it
@@ -7485,8 +7925,10 @@ def _publisher_beat(budget_s: float | None = None) -> dict[str, dict]:
         codex = getattr(c, "codex", None)
         if codex is None or getattr(codex, "privacy", "public") != "public":
             continue
-        if not getattr(c, "share", False):
-            continue                         # 04 §4.2: nothing leaves a node that does not serve it
+        from .share import precision as precision_mod
+        if not precision_mod.shares(c):
+            continue                         # 04 §4.2: nothing leaves a node that does not serve it,
+            #                                  nor one whose space is below half precision (2026-12-06)
         con = None
         try:
             con = db.connect(c)
@@ -7789,8 +8231,10 @@ def _stats_publisher() -> None:
             # uploaded bytes to the UP bucket, publish the table) and the
             # pipeline threads never touch it — per-collection connections
             # are this thread's own (SQLite is thread-affine).
+            unborn = _unborn_paused([c for c in collections if c.name not in seed_cons],
+                                    node_state.peek(node_state.paused_collections, set(), error=None))
             for c in collections:
-                if c.name not in seed_cons:
+                if c.name not in seed_cons and c.name not in unborn:
                     seed_cons[c.name] = db.connect(c)
             if node_con is None:
                 node_con = node_state.connect()
@@ -7970,6 +8414,10 @@ def _register_stack_dump() -> bool:
     KILLED it (Perugia, 2026-10-20; no py-spy in the image). `chain=False`:
     chained, the default action ran after the dump and terminated the
     process (exit 138; Perugia, 2026-10-19). Never a reason not to start."""
+    # ...and SIGUSR2 prints EVERY thread by name, no cap (app/stack_dump.py:
+    # faulthandler prints 100, and the worker ran 408 threads, 2026-12-04)
+    from . import stack_dump
+    stack_dump.register()
     if not hasattr(signal, "SIGUSR1"):
         return False
     try:
@@ -8003,6 +8451,11 @@ def run_forever():
     from . import deadman, parse_journal
     deadman.arm(who="the worker")
     parse_journal.start(config.louise_root() / "state")
+    # ...and its OWN MEMORY, every second, where its guard reads it when the
+    # kernel has killed it (app/memory_trace.py; the fourth hold, 13:48:21Z)
+    from . import memory_trace
+    threading.Thread(target=memory_trace.watch, args=(_stop, config.louise_root() / "state"),
+                     name="memory-trace", daemon=True).start()
     _start_stop_watch()
     _start_oom_watch()
     from . import jobs, run_check
@@ -8015,6 +8468,12 @@ def run_forever():
     # Before anything reads it: the node state leaves the manifests for
     # state/node.sqlite, from the UNFILTERED list the web wrote to.
     node_con = node_state.connect()
+    # a paused collection with no manifest yet is not opened (`_unborn_paused`)
+    unborn = _unborn_paused(all_collections, node_state.paused_collections(node_con))
+    for name in sorted(unborn):
+        print(f"[info:worker] {name}: paused, and no manifest yet: not opened until it is resumed",
+              flush=True)
+    all_collections = [c for c in all_collections if c.name not in unborn]
     _move_node_control(node_con, all_collections)
     # no encoder check runs before this worker does: one a killed worker
     # left published is not shown as running (app/run_check.py `_announce`)
@@ -8154,6 +8613,14 @@ def run_forever():
     # this node holds, bundled and announced as the embed stage finishes
     # them (`_publisher`); its own thread, a pass is minutes of IO and hashing
     threading.Thread(target=_publisher, name="publisher", daemon=True).start()
+    # 07 §7.8 `state`, the bytes (operator, 2026-12-07, "C"): an offline
+    # collection's folder to the archive root and back, a box's indexes
+    # pruned, in the background (app/shelf_mover.py); its own thread, a move
+    # is minutes to hours of copying, one collection at a time
+    from . import shelf_mover
+    shelf_thread = threading.Thread(target=shelf_mover.loop, args=(_stop, _node_line("shelf")),
+                                    name="shelf-mover", daemon=True)
+    shelf_thread.start()
     # 03 §3.2: the plan, once per cadence per collection, in a child process,
     # one at a time (app/scheduled_checks.py)
     from . import scheduled_checks
@@ -8202,6 +8669,12 @@ def run_forever():
             # paused or another writer holds is not run this round
             active = _hold_locks(all_collections,
                                  node_state.paused_collections(node_con), cons)
+            # the step-sisters' read stage (the model pass), in every run mode:
+            # the pass stands aside by its own rules (`_reader_stands_down`)
+            try:
+                _sync_model_pass(active)
+            except Exception as e:   # noqa: BLE001 — never the round's end
+                print(f"[warn:read] the model pass was not synced: {type(e).__name__}: {e}", flush=True)
             # the frozen set, once a round, as the pause is (07 §7.3 `node freeze`)
             _sync_frozen(node_con)
             _finish_completed_acquires(cons, all_collections, last_discover,
@@ -8336,6 +8809,9 @@ def run_forever():
     # its started marker: waited for, so the next start never takes this stop
     # for a run the worker died under (app/scheduled_checks.py)
     check_thread.join(timeout=CHECK_STOP_WAIT_S)
+    # a folder's copy ends within a block (vector_place._copy_one), its
+    # journal kept: the next start resumes it
+    shelf_thread.join(timeout=SHELF_STOP_WAIT_S)
     _release_locks()                     # the node holds a lock only while it runs
     # the resident keeper's last load ends (app/resident.py)
     if resident_thread is not None:
@@ -8423,8 +8899,10 @@ def _on_oom_kill(before: int, after: int) -> None:
     hold written with what the parse pool had in flight — the parts, their
     collections, uids and sizes — and the cgroup's peak, then the worker
     stops at its units like a SIGTERM and its guard keeps it down."""
-    from . import oom_hold, parallel
+    from . import memory_trace, oom_hold, parallel
     rec = oom_hold.hold("cgroup", {"oom_kill": [before, after], "memory_peak": oom_hold.memory_peak(),
+                                   # what the main process's memory did, and on what (app/memory_trace.py)
+                                   "main_trace": memory_trace.snapshot(),
                                    # WHICH process, and what it held (the lessons' A5):
                                    # read by `oom_hold.killed` before this handler ran
                                    "killed": oom_hold.victim_seen(),

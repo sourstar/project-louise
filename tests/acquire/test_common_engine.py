@@ -191,3 +191,179 @@ def test_any_other_failure_of_prepare_still_leaves_the_pass_to_the_transport(tmp
     units = PreparingUnits(raises=RuntimeError("an index that did not open"))
     con, out = _pass(tmp_path, units)
     assert units.fetched == ["a/1/mark.xml"] and out["fetched"] == 1
+
+
+# ---- a held unit is adopted where its fetcher says held is current -------------------------
+# (München, 2026-12-03: the Met's ledger restarted with its re-create, and objects already on
+# disk were fetched again, ~700 every 10 minutes)
+
+class HeldCurrentUnits(PreparingUnits):
+    held_is_current = True
+
+    def __init__(self, revised=()):
+        super().__init__()
+        self.revised = list(revised)
+
+    def prepare(self, files, pending, collection, endpoint):
+        return self.revised
+
+
+def _held_pass(tmp_path, units):
+    files = [RemoteFile(rel_path="a/1/mark.xml", remote="unit:1"),
+             RemoteFile(rel_path="a/2/mark.xml", remote="unit:2"),
+             RemoteFile(rel_path="a/3/mark.xml", remote="unit:3")]
+    spec = _spec(FakeInventory(files), units)
+    _manager(workers=1)
+    collection = _collection(tmp_path, plugin="fake")
+    for n in (1, 2):                                       # held, the ledger empty: a re-create
+        p = collection.corpus_dir / f"a/{n}/mark.xml"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"<held/>")
+    con = db.connect(collection)
+    return con, engine.run_acquisition(con, collection, spec, "demo")
+
+
+def test_a_held_unit_is_adopted_not_asked_again_and_a_revised_one_is_fetched(tmp_path):
+    units = HeldCurrentUnits(revised=["a/2/mark.xml"])
+    con, out = _held_pass(tmp_path, units)
+    assert sorted(units.fetched) == ["a/2/mark.xml", "a/3/mark.xml"], \
+        "1 held: adopted; 2 held and revised: fetched; 3 not held: fetched"
+    done = [r[0] for r in con.execute("SELECT rel_path FROM fetch_files WHERE fetch_done=1 ORDER BY rel_path")]
+    assert done == ["a/1/mark.xml", "a/2/mark.xml", "a/3/mark.xml"], "the adopted one recorded too"
+
+
+def test_without_held_is_current_a_held_unit_is_the_fetchers_to_judge(tmp_path):
+    units = PreparingUnits()
+    con, out = _held_pass(tmp_path, units)
+    assert sorted(units.fetched) == ["a/1/mark.xml", "a/2/mark.xml", "a/3/mark.xml"], "as before (Cellar)"
+
+
+def test_a_held_unit_is_adopted_before_the_origin_s_slot_and_its_pace(tmp_path, monkeypatch):
+    """München, 2026-12-04: the Met's held objects were adopted one every
+    2.0 s — each took the origin's slot and waited out its `min_interval_s`
+    first, asking nothing. A held unit takes no slot; the two fetched do."""
+    from app.transfer import pool
+    taken = []
+    real = pool.acquire_endpoint_slot
+
+    def counted(*a, **k):
+        taken.append(1)
+        return real(*a, **k)
+    monkeypatch.setattr(pool, "acquire_endpoint_slot", counted)
+    units = HeldCurrentUnits(revised=["a/2/mark.xml"])
+    _con, out = _held_pass(tmp_path, units)
+    assert sorted(units.fetched) == ["a/2/mark.xml", "a/3/mark.xml"] and out["adopted"] == 1
+    assert len(taken) == 2, "the adopted unit took no slot, so it paid no pace"
+
+
+def test_no_held_unit_waits_behind_a_unit_that_asks_the_origin(tmp_path, monkeypatch):
+    """München, 2026-12-04: after a first burst the Met adopted ~150 held
+    units a minute — 2,775 adopted, 45 fetched in 18.9 min — because every
+    pool thread was soon held by a unit asking the origin, and a held unit
+    was adopted only when one let go (~62 per fetch). COST: when the origin
+    is first asked, every held unit is already adopted, whatever the order
+    of the listing and with a pool of two; one whose bytes do not verify is
+    fetched, once."""
+    from app.acquire import checksum
+    n_held = 40
+    files = [RemoteFile(rel_path=f"a/{n}/mark.xml", remote=f"unit:{n}") for n in range(n_held + 3)]
+    adopted_when_asked: list[int] = []
+    adopted: list[str] = []
+    real = engine._adopt_one_file
+
+    def counting(f, collection, spec):
+        r = real(f, collection, spec)
+        if r is not None:
+            adopted.append(f.rel_path)
+        return r
+    monkeypatch.setattr(engine, "_adopt_one_file", counting)
+
+    class Asked(HeldCurrentUnits):
+        def fetch(self, endpoint, remote, dest):
+            adopted_when_asked.append(len(adopted))
+            return super().fetch(endpoint, remote, dest)
+    units = Asked()
+    spec = _spec(FakeInventory(files), units)
+    _manager(workers=2)
+    collection = _collection(tmp_path, plugin="fake")
+    for n in range(2, n_held + 3):                         # 0 and 1, first listed: not held
+        p = collection.corpus_dir / f"a/{n}/mark.xml"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"<held/>")
+    bad = f"a/{n_held + 2}/mark.xml"
+    real_verify = checksum.digest_and_verify
+
+    def verify(path, checksums):
+        if str(path).endswith(bad) and Path(path).read_bytes() == b"<held/>":
+            raise ValueError("does not verify")
+        return real_verify(path, checksums)
+    monkeypatch.setattr(checksum, "digest_and_verify", verify)
+    con = db.connect(collection)
+    out = engine.run_acquisition(con, collection, spec, "demo")
+    assert sorted(units.fetched) == sorted(["a/0/mark.xml", "a/1/mark.xml", bad]), "each asked once"
+    assert out["adopted"] == n_held and len(adopted) == n_held
+    assert adopted_when_asked and min(adopted_when_asked) == n_held, \
+        f"the origin was asked before every held unit was adopted: {adopted_when_asked}"
+    assert con.execute("SELECT COUNT(*) FROM fetch_files WHERE fetch_done=1").fetchone()[0] == n_held + 3
+
+
+def test_a_pass_says_how_far_it_is_adopted_apart_from_fetched(tmp_path, monkeypatch):
+    """München, 2026-12-04: 36 minutes of the Met's pass said nothing after
+    its listing."""
+    monkeypatch.setattr(engine, "PASS_PROGRESS_S", 0.0)
+    con, _out = _held_pass(tmp_path, HeldCurrentUnits(revised=["a/2/mark.xml"]))
+    said = [r["message"] for r in con.execute("SELECT message FROM events") if r["message"].startswith("pass: ")]
+    assert said and said[-1] == "pass: 3 of 3 planned — 1 adopted from disk (nothing asked), 2 fetched, 0 failed"
+
+
+def test_the_planning_says_what_it_took(tmp_path):
+    """2026-12-04, the Met: 9.5 minutes between its listing and its pool, said
+    by nothing. The per-file checks and the fetcher's preparation, timed apart."""
+    con, _out = _held_pass(tmp_path, HeldCurrentUnits(revised=["a/1/mark.xml"]))
+    said = [r["message"] for r in con.execute("SELECT message FROM events") if r["message"].startswith("planned: ")]
+    assert len(said) == 1, said
+    assert said[0].startswith("planned: 3 listed — 3 to fetch (1 revised by the origin), 0 waiting out a "
+                              "backoff, 0 current; the per-file checks "), said[0]
+    assert ", the fetcher's preparation " in said[0] and said[0].endswith(" s")
+
+
+class UnservedUnits(HeldCurrentUnits):
+    """A fetcher whose origin said it does not serve some units (the Met's
+    404s, spec.UnitFetcher `unserved`; the operator, 2026-12-05)."""
+
+    def __init__(self, unserved=(), revised=(), fails=False):
+        super().__init__(revised=revised)
+        self.not_served, self.fails, self.asked_with = list(unserved), fails, []
+
+    def unserved(self, files, collection):
+        self.asked_with.append(sorted(f.rel_path for f in files))
+        if self.fails:
+            raise OSError("the ledger does not read")
+        return set(self.not_served)
+
+
+def test_what_the_origin_does_not_serve_is_left_out_of_the_pass_and_counted(tmp_path):
+    units = UnservedUnits(unserved=["a/3/mark.xml"])
+    con, _out = _held_pass(tmp_path, units)
+    assert units.asked_with == [["a/1/mark.xml", "a/2/mark.xml", "a/3/mark.xml"]], \
+        "asked once, after prepare, of the pending units (the held ones too: no ledger row yet)"
+    assert sorted(units.fetched) == [], "1 and 2 held and current: adopted; 3 not served: not asked"
+    assert con.execute("SELECT COUNT(*) FROM fetch_files WHERE rel_path='a/3/mark.xml'").fetchone()[0] == 0
+    said = [r["message"] for r in con.execute("SELECT message FROM events") if r["message"].startswith("planned: ")]
+    assert said[0].startswith("planned: 3 listed — 2 to fetch (0 revised by the origin), 0 waiting out a "
+                              "backoff, 1 the origin does not serve (asked again when its bulk shows them "
+                              "changed), 0 current; "), said[0]
+
+
+def test_a_unit_prepare_names_revised_is_fetched_whatever_unserved_answers(tmp_path):
+    units = UnservedUnits(unserved=["a/2/mark.xml", "a/3/mark.xml"], revised=["a/2/mark.xml"])
+    _con, _out = _held_pass(tmp_path, units)
+    assert sorted(units.fetched) == ["a/2/mark.xml"]
+
+
+def test_an_unserved_hook_that_fails_asks_every_unit_and_says_so(tmp_path):
+    units = UnservedUnits(unserved=["a/3/mark.xml"], fails=True)
+    con, _out = _held_pass(tmp_path, units)
+    assert sorted(units.fetched) == ["a/3/mark.xml"], "the safe side: asked"
+    assert any("what the origin does not serve not read: OSError" in r["message"]
+               for r in con.execute("SELECT message FROM events"))

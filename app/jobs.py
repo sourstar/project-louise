@@ -421,7 +421,8 @@ def _deposit(args: dict[str, Any]) -> dict[str, Any]:
         from .hold import forget as forget_mod
         return forget_mod.forget(louise._default_root(), name,
                                  kinds=tuple(args.get("kinds") or ()),
-                                 retire=worker.retire_collection)
+                                 retire=worker.retire_collection,
+                                 with_corpus=bool(args.get("with_corpus")))
     if op == "source-erase":
         from .hold import sources
         return sources.erase(name, args["url"])

@@ -150,12 +150,15 @@ def test_a_command_on_a_locked_collection_is_refused_before_it_acts(node, monkey
     why = louise._locked_refusal(_ns(louise.cmd_vectors_build, "gutenberg"))
     assert why and "gutenberg is locked" in why and "unlock gutenberg" in why
     for fn in (louise.cmd_records_fetch, louise.cmd_check, louise.cmd_share,
-               louise.cmd_collection_refit, louise.cmd_node_resume):
+               louise.cmd_collection_refit, louise.cmd_node_pause):
         assert louise._locked_refusal(_ns(fn, "gutenberg")), fn.__name__
-    # its three acts, its lock, and what only reads it
+    # its three acts, its lock, what only reads it — and a pause LIFTED, which
+    # works on nothing (operator, 2026-12-07, "A": Normattiva-DAR's pause, left
+    # by its boxing, could not be cleared)
     for fn in (louise.cmd_collection_rename, louise.cmd_collection_forget,
                louise.cmd_vectors_export, louise.cmd_collection_unlock,
-               louise.cmd_collection_lock, louise.cmd_config_show, louise.cmd_vectors_show):
+               louise.cmd_collection_lock, louise.cmd_config_show, louise.cmd_vectors_show,
+               louise.cmd_node_resume):
         assert louise._locked_refusal(_ns(fn, "gutenberg")) is None, fn.__name__
     # an unlocked one, or a command that names none
     write()
@@ -496,3 +499,32 @@ def test_a_dependent_s_wait_on_a_locked_source_names_the_lock(tmp_path, monkeypa
     monkeypatch.setattr(collections_mod, "is_locked", lambda n: n == "wikidata")
     why = cascade.update_in_flight(tmp_path, "wikidata", types.SimpleNamespace())
     assert why and "wikidata, which is locked" in why
+
+
+def test_config_show_says_who_fetches_and_what(node):
+    """`hold config show` prints the acquisition the worker uses: the
+    effective value through the one-acquirer rule, whether the file states it,
+    the profile, and why it is off or idle (München, 2026-12-04: it printed
+    none, so who fetched the legal sisters' folders could not be read)."""
+    import dataclasses
+    import types
+
+    from app import effective_config
+    _, path, write = node
+    write('slices = "all"\n')
+    shown = effective_config.show("gutenberg")["collections"][0]["values"]
+    assert shown["acquire_enabled"] == {"value": True, "tier": "files", "stated": False}
+    assert shown["profile"]["value"], "every slice: the profile that selects everything"
+    write("acquire_enabled = true\n")
+    shown = effective_config.show("gutenberg")["collections"][0]["values"]
+    assert shown["acquire_enabled"]["value"] and shown["acquire_enabled"]["stated"]
+    assert shown["profile"]["value"] is None and "nothing to fetch" in shown["acquire_enabled"]["note"]
+    write('slices = "all"\n')
+    anc = collections_mod._load_one(path)
+    sister = dataclasses.replace(
+        anc, name="sister", acquire_stated=False,
+        codex=types.SimpleNamespace(collection_id="sha256:" + "0" * 64,
+                                    derived_from=anc.codex.collection_id))
+    turned = {c.name: c for c in collections_mod._one_acquirer([sister, anc])}
+    got = effective_config._acquisition(turned["sister"])["acquire_enabled"]
+    assert got["value"] is False and "gutenberg fetches" in got["note"]

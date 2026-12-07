@@ -1079,3 +1079,103 @@ def test_a_fetch_begun_before_the_first_take_keeps_its_pause(tmp_path, monkeypat
         worker._locks.pop(collection.name, None)
         worker._own_pauses.pop(collection.name, None)
         _forget_more(collection.name)
+
+
+# ---- the origin's episode asked again (München, 2026-12-04, D132) ----
+
+_CELLAR_500 = "cellar: 500 to the 1968 page at offset 10000 (a listing page) after 4 attempts"
+
+
+def _forget_episodes(*names):
+    with worker._acquire_lock:
+        for n in names:
+            worker._episodes.pop(n, None)
+            worker._retry_reason.pop(n, None)
+    _forget_more(*names)
+
+
+def test_a_fetch_the_origins_episode_ended_is_deferred_and_asked_again(tmp_path, monkeypatch):
+    """eurlex5-nemo-1024's startup fetch: "corpus fetch (startup) failed:
+    TransportError: cellar: 500 to the 1968 page at offset 10000 … after 4
+    attempts" — an ERROR, and nothing asked it again until the discovery 360
+    minutes away. A deferral, asked again — the FETCH, never a discovery —
+    5, 10, 20 minutes apart while the episodes follow one another; a pass the
+    origin answers starts the count again."""
+    from app.acquire.spec import TransportError
+    clock = [time.time()]
+    monkeypatch.setattr(worker.time, "time", lambda: clock[0])
+    outcomes = [TransportError(_CELLAR_500)] * 3 + [None, TransportError(_CELLAR_500)]
+
+    def run(con_, collection_, spec, profile, stop=None):
+        fault = outcomes.pop(0)
+        if fault is not None:
+            raise fault
+        return _DONE
+    collection, con = _wired(tmp_path, monkeypatch, run)
+    fetched, asked = [], []
+    monkeypatch.setattr(worker, "_acquire", lambda c, coll, why: fetched.append((coll.name, why)))
+    monkeypatch.setattr(worker, "_request_discovery", lambda n, why, acquire=False: asked.append(n))
+    cons = {collection.name: con}
+    try:
+        waits = []
+        for k in range(1, 6):
+            worker._acquire_worker(collection, _SPEC, "demo", "startup" if k == 1 else "the origin's episode")
+            if k == 4:
+                assert collection.name not in worker._claim_retries and collection.name not in worker._episodes
+                continue
+            wait = worker._claim_retries[collection.name] - clock[0]
+            waits.append(wait)
+            clock[0] += wait - 1
+            worker._rearm_paused_aborts([collection], {}, True, cons=cons, known=[collection])
+            _retries_ended()
+            assert len(fetched) == len(waits) - 1, "not before its time"
+            clock[0] += 2
+            worker._rearm_paused_aborts([collection], {}, True, cons=cons, known=[collection])
+            _retries_ended()
+            assert fetched[-1] == (collection.name, "the origin's episode"), "THE FETCH, asked again"
+        assert waits == [300.0, 600.0, 1200.0, 300.0], "doubling while they follow; a pass answered resets it"
+        assert asked == [], "never a discovery"
+        rows = con.execute("SELECT level, message FROM events WHERE stage = 'acquire' ORDER BY id").fetchall()
+        assert not [r for r in rows if r[0] == "error"], "the origin's episode is a deferral, never a failure"
+        first = next(m for lv, m in rows if "deferred" in m)
+        assert first.startswith("corpus fetch (startup) deferred — the origin did not answer; asked again in 5 min, at ")
+        assert "(episode 1 in a row): TransportError: cellar: 500 to the 1968 page" in first
+    finally:
+        _forget_episodes(collection.name)
+        _forget(collection)
+
+
+def test_the_episodes_wait_is_capped_at_an_hour():
+    assert [worker._episode_retry_s(k) for k in (1, 2, 3, 4, 5, 9)] == [300, 600, 1200, 2400, 3600, 3600]
+
+
+def test_a_dropped_connection_is_asked_again_too(tmp_path, monkeypatch):
+    import httpx
+
+    def run(con_, collection_, spec, profile, stop=None):
+        raise httpx.ReadTimeout("timed out")
+    collection, _con = _wired(tmp_path, monkeypatch, run)
+    try:
+        worker._acquire_worker(collection, _SPEC, "demo", "startup")
+        assert worker._claim_retries[collection.name] > time.time() + 290
+        assert worker._retry_reason[collection.name] == "the origin's episode"
+    finally:
+        _forget_episodes(collection.name)
+        _forget(collection)
+
+
+def test_a_fault_of_the_request_is_still_a_failure_and_not_asked_again(tmp_path, monkeypatch):
+    from app.acquire.spec import TransportError
+
+    def run(con_, collection_, spec, profile, stop=None):
+        raise TransportError("cellar: 400 Bad Request to the query: malformed SPARQL")
+    collection, con = _wired(tmp_path, monkeypatch, run)
+    try:
+        worker._acquire_worker(collection, _SPEC, "demo", "startup")
+        assert collection.name not in worker._claim_retries
+        level, message = con.execute(
+            "SELECT level, message FROM events WHERE stage = 'acquire' ORDER BY id DESC LIMIT 1").fetchone()
+        assert level == "error" and message.startswith("corpus fetch (startup) failed: TransportError: cellar: 400")
+    finally:
+        _forget_episodes(collection.name)
+        _forget(collection)

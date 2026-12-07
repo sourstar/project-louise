@@ -858,9 +858,20 @@ def derive(root: Path, sister_id: str, *,
            descriptive: Descriptive | None = None,
            embed=None, embed_query=None, key=None,
            now: str | None = None, pairs: bytes | None = None,
-           name: str | None = None, plan_only: bool = False) -> Codex:
+           name: str | None = None, plan_only: bool = False,
+           truncate: int | None = None) -> Codex:
     """A sister: her sister's corpus, and at most `space`, `layers`, `update`
     and `work` changed (02 §2.7).
+
+    `truncate` (02 §2.7, "a sister may DERIVE her vectors instead of
+    embedding them"; Normattiva at 1,024, Legal 2026-12-03): her sister's
+    space at `truncate` dimensions — a prefix of a Matryoshka encoder's — and
+    `derivation` `{from: her sister's space_id, kind: "truncate", params:
+    {keep}}` (09 §9.3). Her reference is her sister's, derived by the same
+    function (`calibration.truncated_member`), so nothing is embedded; her
+    encoder answers are cut to the same width wherever she embeds
+    (`EmbedRecipe.keep`). Refused with any other change to the space or the
+    layers, and with `embed`.
 
     `plan_only`: the Codex she would be, computed and returned with nothing
     embedded and nothing written (a dry run's `space_id`; refused with
@@ -921,6 +932,18 @@ def derive(root: Path, sister_id: str, *,
     her space is no held space's.
     """
     her_sister = read(root, sister_id)
+
+    if truncate is not None:
+        if any(x is not None for x in (space, space_from, encoder_from, layers, embed, embed_query)):
+            raise CodexError("derive: a truncation is her sister's space at fewer dimensions, "
+                             "derived without an encoder (02 §2.7); do not also give a space, "
+                             "space_from, encoder_from, layers or an endpoint")
+        if getattr(her_sister, "space", None) is None:
+            raise CodexError("derive: her sister embeds nothing; there is no vector to truncate")
+        if not 0 < int(truncate) < her_sister.space.dim:
+            raise CodexError(f"derive: a truncation keeps fewer dimensions than her sister's "
+                             f"{her_sister.space.dim}, and at least one; got {truncate}")
+        space = _replace(her_sister.space, dim=int(truncate))
 
     if encoder_from is not None:
         if space_from is not None or space is not None or layers is not None:
@@ -1030,6 +1053,19 @@ def derive(root: Path, sister_id: str, *,
     elif not same_space:
         sister = _replace(sister, credits=_merge_credits(kept, ()))
 
+    if truncate is not None:
+        sister = _replace(sister, derivation=cx.Derivation(her_sister.space_id, cx.TRUNCATE,
+                                                           {"keep": int(truncate)}))
+        derived, sister = _truncated_reference(root, her_sister, sister, pairs)
+        if plan_only:
+            return sister
+        require_signer(key, now)          # before the Codex is written
+        shard_dir_path = write(root, sister, her_sister, name=name)
+        complete_terms(root, sister, shard_dir_path)
+        vectors, envelope, extra = derived
+        write_calibration(shard_dir_path, sister, vectors, envelope, key=key, now=now, **extra)
+        return sister
+
     sources = (her_sister,) + tuple(s for s in (space_from, encoder_from) if s is not None)
     if plan_only:
         if embed is not None:
@@ -1055,6 +1091,7 @@ def derive(root: Path, sister_id: str, *,
                                  query_vectors=got_q)))
         own = (vectors, envelope, query_vectors)
     shard_dir_path = write(root, sister, her_sister, name=name)
+    complete_terms(root, sister, shard_dir_path)
     if any(_same_reference(sister, s) for s in sources):
         carry_calibration(root, sister, shard_dir_path, *sources)
     elif own is not None:
@@ -1064,6 +1101,37 @@ def derive(root: Path, sister_id: str, *,
         _write_own_calibration(sister, shard_dir_path, embed, her_sister.modality,
                                key, now, embed_query, pairs=pairs)
     return sister
+
+
+def _truncated_reference(root: Path, her_sister: Codex, sister: Codex,
+                         pairs: bytes | None) -> tuple[tuple, Codex]:
+    """A truncated sister's reference from her sister's member, derived
+    (03 §3.3), and her Codex with its hashes — `((vectors, envelope,
+    query_vectors=…, pairs=…), sister)` for `write_calibration`. Her sister's
+    member is read under HER SISTER's hashes (09 §9.12: a member whose
+    tensors hash otherwise is refused), so what is derived is the reference
+    her sister's vectors were admitted against."""
+    from . import calibration as cal, shard as shard_mod
+    member, _sig = shard_mod.calibration_paths(her_sister.space.calibration.set)
+    path = shard_dir_of(root, name_of(root, her_sister.collection_id)) / member
+    if not path.is_file():
+        raise CodexError(f"{her_sister.collection_id} has no calibration member at {member}: "
+                         f"a truncated sister's reference is her sister's, derived (03 §3.3)")
+    src, _env = cal.read_member(path, expect_vectors=her_sister.space.calibration.vectors,
+                                expect_envelope=her_sister.space.envelope)
+    keep, norm = sister.space.dim, sister.space.normalise
+    vectors, envelope, got_v, got_e = cal.truncated_member(src, keep=keep, normalise=norm)
+    query_vectors = got_q = None
+    if her_sister.space.calibration.query_vectors is not None:
+        q = cal.read_query_vectors(path, expect=her_sister.space.calibration.query_vectors)
+        query_vectors, _qe, got_q, _ = cal.truncated_member(q, keep=keep, normalise=norm)
+    if cal.form(sister) == "pair" and pairs is None:
+        pairs = cal.read_pairs(path, expect=sister.space.calibration.set)
+    sister = _replace(sister, space=_replace(
+        sister.space, envelope=got_e,
+        calibration=_replace(sister.space.calibration, vectors=got_v, query_vectors=got_q)))
+    return (vectors, envelope, {"query_vectors": query_vectors,
+                                "pairs": pairs if cal.form(sister) == "pair" else None}), sister
 
 
 def _slicing_at(slicing: Any, version: int) -> Any:
@@ -1146,6 +1214,87 @@ def _write_own_calibration(codex: Codex, shard_dir_path: Path, embed,
                       query_vectors=query_vectors, pairs=pairs)
 
 
+def complete_terms(root: Path, codex: Codex, d: Path) -> str | None:
+    """`LICENSE-TERMS` for a Codex that pins terms and whose SHARD lacks the
+    member: copied from a held collection holding the very bytes (RULE 1),
+    else from its plugin's own file, either one checked against the pin
+    (`write_terms`). Where it came from, or None when nothing was written.
+
+    A SISTER TOO (München, 2026-12-04, case J: `normattiva-nemo-1024`, a
+    sister of yellow-class Normattiva): `derive` wrote her Codex and no
+    terms, so `hold collection ack` refused her for want of them, and the
+    carry that was to bring her sister's ack refused her for want of an ack.
+    Her sister is not asked to hold the member: Normattiva held none.
+
+    A step-sister's two texts are `complete_step_terms`'s: her
+    `terms_sha256` is one hash over both, and no single text hashes to it."""
+    import hashlib
+    if getattr(codex.license, "terms", None):
+        done = complete_step_terms(root, codex, d)
+        return "; ".join(f"{m} from {src}" for m, src in done) or None
+    want = codex.license.terms_sha256
+    if not want or (d / "LICENSE-TERMS").is_file():
+        return None
+    for n, held in _held(root):
+        if held.collection_id == codex.collection_id:
+            continue
+        t = shard_dir_of(root, n) / "LICENSE-TERMS"
+        if t.is_file() and "sha256:" + hashlib.sha256(t.read_bytes()).hexdigest() == want:
+            write_terms(d, codex, codex.plugin, terms_path=t)
+            return n
+    write_terms(d, codex, codex.plugin)
+    return f"the {codex.plugin} plugin"
+
+
+def write_terms_member(shard_dir_path: Path, path: str, want: str, src: Path) -> None:
+    """One terms member of a step-sister (`shard.terms_members`: her
+    source's `LICENSE-TERMS`, her own `LICENSE-TERMS-OWN`), copied from `src`
+    and CHECKED against its own pin before a byte is written, as
+    `write_terms` does for the one text of every other collection: terms are
+    byte-exact and never converted (09 §9.13)."""
+    import hashlib
+    body = Path(src).read_bytes()
+    got = "sha256:" + hashlib.sha256(body).hexdigest()
+    if got != want:
+        raise CodexError(
+            f"the Codex pins {path} at {want[:23]}… and {src} hashes to {got[:23]}…. Terms "
+            f"are byte-exact and never converted (09 §9.13); nothing is written")
+    (shard_dir_path / path).write_bytes(body)
+
+
+def complete_step_terms(root: Path, codex: Codex, d: Path) -> list[tuple[str, str]]:
+    """A STEP-SISTER'S two terms members (09 §9.13, amended 2026-12-06), each
+    where her Codex pins it and her SHARD lacks it: `LICENSE-TERMS`, her
+    source's, copied from the held collection holding those very bytes
+    (her source; RULE 1); `LICENSE-TERMS-OWN`, her own licence (ODbL 1.0),
+    from the platform's text (`licensing.STEP_TERMS`). Each checked against
+    its own pin. [(member, from)] for what was written."""
+    import hashlib
+
+    from app.licensing import STEP_TERMS
+
+    from . import shard as shard_mod
+    done: list[tuple[str, str]] = []
+    for path, want in shard_mod.terms_members(codex):
+        if not want or (d / path).is_file():
+            continue
+        if path == shard_mod.TERMS_OWN_PATH:
+            write_terms_member(d, path, want, STEP_TERMS)
+            done.append((path, "the step plugin (ODbL 1.0)"))
+            continue
+        src = next((n for n, held in _held(root) if held.collection_id != codex.collection_id
+                    and (t := shard_dir_of(root, n) / path).is_file()
+                    and "sha256:" + hashlib.sha256(t.read_bytes()).hexdigest() == want), None)
+        if src is None:
+            raise CodexError(
+                f"her Codex pins her source's terms {want[:23]}… and no held collection's "
+                f"SHARD carries {path} with those bytes: hold her source (its terms are "
+                f"one of the members fetched before an acknowledgement, 04 §4.4)")
+        write_terms_member(d, path, want, shard_dir_of(root, src) / path)
+        done.append((path, src))
+    return done
+
+
 def complete_members(root: Path, codex: Codex) -> list[tuple[str, str]]:
     """The SHARD members a whole Codex names, for one written as it is
     (`hold collection create --recipe codex.json`, 2026-11-08: pubmed's
@@ -1156,7 +1305,6 @@ def complete_members(root: Path, codex: Codex) -> list[tuple[str, str]]:
     checked against the pin) and the slicing map (`write_slicing_map`).
     A member already there is left. [(member, from)] for what was written;
     CodexError where a member is named and no held collection holds it."""
-    import hashlib
     from app.pack import slicing
     from . import shard as shard_mod
     d = shard_dir_of(root, name_of(root, codex.collection_id))
@@ -1170,17 +1318,12 @@ def complete_members(root: Path, codex: Codex) -> list[tuple[str, str]]:
                     and _same_reference(codex, h)), None)
         carry_calibration(root, codex, d, *([src] if src is not None else []))
         done.append(("calibration", name_of(root, src.collection_id)))
-    want = codex.license.terms_sha256
-    if want and not (d / "LICENSE-TERMS").is_file():
-        for n, _h in others:
-            t = shard_dir_of(root, n) / "LICENSE-TERMS"
-            if t.is_file() and "sha256:" + hashlib.sha256(t.read_bytes()).hexdigest() == want:
-                write_terms(d, codex, codex.plugin, terms_path=t)
-                done.append(("LICENSE-TERMS", n))
-                break
-        else:
-            write_terms(d, codex, codex.plugin)
-            done.append(("LICENSE-TERMS", f"the {codex.plugin} plugin"))
+    if getattr(codex.license, "terms", None):
+        done += complete_step_terms(root, codex, d)        # a step-sister's two texts
+    else:
+        terms_from = complete_terms(root, codex, d)
+        if terms_from:
+            done.append(("LICENSE-TERMS", terms_from))
     fam = slicing.family_map_of(codex.slicing)
     if fam and not (d / slicing.map_member(fam)).is_file():
         src = next((n for n, _h in others if (shard_dir_of(root, n) / slicing.map_member(fam)).is_file()), None)

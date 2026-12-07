@@ -132,7 +132,9 @@
         {# display names; the STORED values stay "lazy" / "all" / "p2p" (TOML /
            API compatibility — same pattern as plugin display labels) #}
         {% for m, label in [('off', 'off'), ('lazy', 'on-demand'), ('all', 'all local'), ('p2p', 'all p2p')] %}
+        {% if not (m == 'p2p' and c.share_refused) or c.embed_mode == m %}
         <option value="{{ m }}" {{ 'selected' if c.embed_mode == m }}>{{ label }}</option>
+        {% endif %}
         {% endfor %}
       </select></div>
     {% if c.embed_select %}
@@ -156,9 +158,15 @@
        line (operator, 2026-11-01); unchecked, the transfers under way
        finish and nothing new starts (app/acquire/seeding.py `drain`) #}
     <div style="flex:0 0 auto;min-width:0;align-self:flex-end;padding-bottom:6px">
+      {% if c.share_refused %}
+      {# below half precision (operator, 2026-12-06): never shared, and why #}
+      <label class="check" data-share-refused title="{{ c.share_refused }}">
+        <input type="checkbox" disabled>not shareable</label>
+      {% else %}
       <label class="check" title="serve this collection's records and the embeddings held here as bundles (04 §4.3); all p2p needs it. Unchecked: nothing new is served, the transfers under way finish first">
         <input type="checkbox" {{ 'checked' if c.share }}
                onchange="setShare('{{ c.name }}', this.checked, '{{ c.embed_mode_file or '' }}')">share</label>
+      {% endif %}
     </div>
     {% endif %}
     {# THE LOCK (operator, 2026-11-27; 07 §7.8 `locked`): kept as it is —
@@ -180,18 +188,11 @@
      2026-11-07: wikidata's grow dialog showed its 14 held families checked,
      read as the 9 embedded) — as the worker resolves it, in sight beside
      the mode it narrows; changed in the grow dialog's "embed" group #}
-  {# RULE 2 (2026-11-06: wikidata turned on here sat paused for hours, the
-     card silent): what still stops it embedding, in words, where the
-     setting is shown (node_state.embedding_blockers — a pause among them,
-     named with who and when); a paused collection whose setting is off says
-     its pause on its own #}
-  {% if c.embed_blocked %}
-  <div class="note" data-embed-blocked><span class="badge err">nothing embeds</span> {{ c.embed_blocked|join(' ') }}</div>
-  {% elif c.paused %}
-  <div class="note" data-paused><span class="badge err">paused</span>
-    {% if c.paused.by or c.paused.when %}by {{ c.paused.by or 'unnamed' }}{% if c.paused.when %} on {{ c.paused.when }}{% endif %}{% else %}nothing recorded who paused it, or when{% endif %}:
-    the worker runs nothing for it until it is resumed — Options › resume</div>
-  {% endif %}
+  {# PAUSED (operator, 2026-12-01: "change 'nothing embeds' to 'pause' and
+     just notify it with a label next to the collection's name like it
+     happens for 'hidden'. Remove all that long explanation"): a badge
+     beside the name (_fragments/collection_card_top.html), what stops it in
+     its title (node_state.embedding_blockers, a pause with who and when) #}
   {% if c.embed_mode_note %}
   <div class="note"><span class="badge err">runs as all local</span> {{ c.embed_mode_note }}</div>
   {% endif %}
@@ -286,6 +287,10 @@
       <button onclick="confirmAction('rescan', '{{ c.name }}')"{% if not mode_scans %} disabled title="a scan is parsing, and this mode parses nothing"{% endif %}>rescan…</button>
       <button title="the name pages show; its folders, files and the command line keep {{ c.name }}"
               onclick="renameCollection('{{ c.name }}', {{ label(c.name)|tojson|forceescape }})">rename…</button>
+      {# SHELF (operator, 2026-12-07): offline, to the Archive tab — asked
+         first, the confirmation saying what it does (app/archive.py) #}
+      <button data-shelf title="offline: nobody searches it, nothing is fetched or processed for it; it still seeds. It moves to the Archive tab"
+              onclick="changeState('{{ c.name }}', 'shelved')">shelf…</button>
     </div>
     <div class="actions">
       {% if c.paused %}
@@ -444,6 +449,9 @@
              onchange="if(this.files[0])updateAnnotations('{{ a.name }}', this.files[0]); this.value=''">
       <button title="the name pages show; its folders, files and the command line keep {{ a.name }}"
               onclick="renameCollection('{{ a.name }}', {{ label(a.name)|tojson|forceescape }})">rename…</button>
+      {# SHELF (operator, 2026-12-07): offline, to the Archive tab #}
+      <button data-shelf title="offline: its claims are attached for nobody; it still seeds. It moves to the Archive tab"
+              onclick="changeState('{{ a.name }}', 'shelved')">shelf…</button>
       <button onclick="removeCollection('{{ a.name }}', '{{ a.source }}')">remove…</button>
     </div>
     <template data-confirm="remove" data-for="{{ a.name }}">
@@ -474,18 +482,18 @@
    seen by the scripts block #}
 <div class="panel" id="offer">
   {# LOCKED (07 §7.8 `locked`): held, kept as it is, and allowed three acts —
-     rename… (the name pages show), export bundle, remove… — and its lock box #}
+     rename… (the name pages show), export bundle, remove… — and its lock box.
+     An OFFLINE collection (07 §7.8 `state`) is on the Archive tab
+     (operator, 2026-12-07), locked or not #}
   {% if locked|default([], true) %}
-  <h2>Locked or offline <span class="badge">{{ locked|length }}</span></h2>
+  <h2>Locked <span class="badge">{{ locked|length }}</span></h2>
   {% for l in locked|default([], true) %}
-  {# OFFLINE (07 §7.8 `state`, 2026-11-29): kept the same way, still seeding;
-     brought online by `louise hold collection state <name> ready` #}
-  <div class="panel" data-collection="{{ l.name }}" data-kind="locked"{% if l.offline %} data-offline="{{ l.offline }}"{% endif %}>
-    <h2><span data-label title="local name {{ l.name }}">{{ label(l.name) }}</span>{% if l.lock|default(true) %} <span class="badge brass">locked</span>{% endif %}{% if l.offline %} <span class="badge">offline · {{ l.offline }}</span>{% endif %}{% if l.annotations %} <span class="badge">annotations</span>{% endif %}</h2>
+  <div class="panel" data-collection="{{ l.name }}" data-kind="locked">
+    <h2><span data-label title="local name {{ l.name }}">{{ label(l.name) }}</span>{% if l.lock|default(true) %} <span class="badge brass">locked</span>{% endif %}{% if l.annotations %} <span class="badge">annotations</span>{% endif %}</h2>
     <div class="note">{{ l.reason }}</div>
     <div class="row">
       <div>
-        <label class="check" title="{% if l.offline %}locked as well, it is not shared either; offline, it still seeds{% else %}untick to serve it again: searched, shared as its file says, fetched for and processed from the worker's next round{% endif %}">
+        <label class="check" title="untick to serve it again: searched, shared as its file says, fetched for and processed from the worker's next round">
           <input type="checkbox" data-lock{% if l.lock|default(true) %} checked{% endif %} onchange="setLocked('{{ l.name }}', this.checked, this)">lock</label>
       </div>
     </div>
@@ -632,6 +640,7 @@
 </div>
 {% endblock %}
 {% block scripts %}
+{% include "_fragments/state_change.html" %}
 <script>
 let WORKER_STATE="{{ worker_state }}";
 const GROW_OPTIONS={};

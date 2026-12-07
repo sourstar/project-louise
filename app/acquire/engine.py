@@ -8,16 +8,19 @@ existing mtime/size -> hash gate does what it already does. Keeping fetch,
 discover, and `documents` as three separable layers avoids re-opening the
 CorpusSource Protocol, already stabilized across P0.1/P0.2/P0.3.
 """
+import contextlib
 import fnmatch
 import hashlib
 import json
 import os
 import re
 import shutil
+import sys
 import zipfile
 import sqlite3
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -152,13 +155,61 @@ def _stop_check(stop, what: str) -> None:
         raise TransferAborted(f"stopped {what}")
 
 
+class ListingDeferred(TransportError):
+    """A PASS'S LISTING THE ORIGIN REFUSED, or one asked while the endpoint
+    cools down after refusing us: the pass is DEFERRED (deferral is not
+    failure), asked again in `retry_in` seconds (app/worker.py arms it).
+    München, 2026-12-04 22:00Z: the Met's trial ended on a 403, the restarted
+    pass asked the listing five seconds later inside the endpoint's cool-down,
+    met Imperva's block page, and was logged "failed" with nothing to ask it
+    again before the discovery six hours away."""
+
+    def __init__(self, message: str, retry_in: float, status: int | None = None) -> None:
+        super().__init__(message)
+        self.retry_in = retry_in
+        self.status = status
+
+
+def _list_once(transport, endpoint, spec: AcquisitionSpec, profile_filter, stop,
+               priority: Priority, collection=None) -> list[RemoteFile]:
+    """One endpoint's listing, for a pass (`stop` bound). THE LISTING IS A
+    REQUEST LIKE A UNIT'S: an endpoint cooling down after refusing us is not
+    asked, and a refusal of the listing (a status the spec declares in
+    `refusal_statuses`) is handled as a unit's is (`_refused`: the operator's
+    retry rule, AIMD's one decrease per episode, a trial's end) — then the
+    pass is deferred (`ListingDeferred`) to when the endpoint may be asked
+    again. A plan (no stop) lists as before."""
+    if stop is None:
+        with _listing_bound(stop, priority):
+            return list(_list_endpoint(transport, endpoint, spec, profile_filter))
+    manager = get_manager()
+    key = endpoint.url                          # the pass's endpoint key (`rank_endpoints`)
+    left = manager.cooled_for(key)
+    if left > 0:
+        raise ListingDeferred(f"{key}: the endpoint cools down after the origin refused us; "
+                              f"not asked for {left:.0f} s", retry_in=left)
+    try:
+        with _listing_bound(stop, priority):
+            return list(_list_endpoint(transport, endpoint, spec, profile_filter))
+    except TransferAborted:
+        raise
+    except TransportError as e:
+        status = refusal_status(spec, e)
+        if status is None:
+            raise
+        _refused(endpoint, RemoteFile(rel_path="(the listing)"), spec, manager, key, status, e, collection)
+        raise ListingDeferred(f"the origin refused the listing ({status}): {e}"[:600],
+                              retry_in=manager.cooled_for(key), status=status) from e
+
+
 def _list_and_filter(spec: AcquisitionSpec, profile: str,
                       snapshot: str | None = None,
                       endpoints: list | None = None,
                       extras_selected: tuple[str, ...] = (),
                       stop=None,
                       priority: Priority = Priority.BACKFILL,
-                      until: float | None = None) -> list[RemoteFile]:
+                      until: float | None = None,
+                      collection=None) -> list[RemoteFile]:
     # A STOP ENDS THE LISTING, not only the transfer after it. The listing
     # used to run with no stop at all — gutenberg's rsync listing is ~12
     # minutes — so a pause or SIGTERM arriving during it was seen only when
@@ -188,10 +239,10 @@ def _list_and_filter(spec: AcquisitionSpec, profile: str,
         for endpoint in (endpoints if endpoints is not None else spec.endpoints):
             _stop_check(stop, f"before listing {endpoint.url}")
             try:
-                with _listing_bound(stop, priority):
-                    # the base directory, then (09 §9.17 `updatefiles-dir`)
-                    # the update directory beside it
-                    candidates = list(_list_endpoint(transport, endpoint, spec, profile_filter))
+                # the base directory, then (09 §9.17 `updatefiles-dir`)
+                # the update directory beside it
+                candidates = _list_once(transport, endpoint, spec, profile_filter, stop, priority,
+                                        collection)
                 break
             except TransferAborted:
                 # the STOP, not the mirror. TransferAborted IS a
@@ -207,8 +258,8 @@ def _list_and_filter(spec: AcquisitionSpec, profile: str,
         candidates = []
         for endpoint in spec.endpoints:
             _stop_check(stop, f"before listing {endpoint.url}")
-            with _listing_bound(stop, priority):
-                candidates.extend(_list_endpoint(transport, endpoint, spec, profile_filter))
+            candidates.extend(_list_once(transport, endpoint, spec, profile_filter, stop, priority,
+                                         collection))
     for f in candidates:
         if f.rel_path not in seen:
             seen.add(f.rel_path)
@@ -434,7 +485,7 @@ def plan_acquisition(con, collection, spec: AcquisitionSpec, profile: str,
     """Read-only: list, filter, gate-check (but never refuse) — the
     --dry-run / status half. Never raises on a missing license ack; reports
     license_state instead so an operator can see what's blocking them."""
-    spec = fetch_settings.effective_spec(spec, getattr(collection, "fetch", None))
+    spec = fetch_settings.effective_spec(spec, fetch_settings.applied(collection))
     if _license_state(spec, collection) == "missing":
         # invariant 9, "before the first byte moves": a dry run LISTS the
         # origin, and for a peer source resolves an index torrent from the
@@ -785,7 +836,7 @@ def _staging_target(collection, f: RemoteFile, dest: Path) -> Path:
     room for this file, else the destination itself. A download arrives as
     a sequential stream either way; what staging buys is that the corpus
     volume (an HDD pool) sees one sequential copy per file instead of the
-    transport's chunk-by-chunk fsync'd writes, and the `.part` of an
+    transport's chunk-by-chunk writes, and the `.part` of an
     interrupted file resumes from the staging area."""
     base = config.ACQUIRE_STAGING_DIR
     if base is None:
@@ -815,9 +866,19 @@ def _verified(land: Path, dest: Path, spec: AcquisitionSpec) -> str:
 
 def _promote(land: Path, dest: Path) -> None:
     """Move a verified file from the staging area into the corpus — one
-    sequential copy across volumes, then the staging copy is gone."""
+    sequential copy across volumes, then the staging copy is gone. The move
+    keeps the origin's time the landing gave the staged copy
+    (transport_https.land) — but where the held copy has its size and second
+    and other bytes, the promoted file takes the write time, as `land` does in
+    place: a stamp that did not move would hide the change from every reader
+    that keys on it."""
     dest.parent.mkdir(parents=True, exist_ok=True)
+    hides = transport_https.stamp_hides_a_change(land, dest)
     shutil.move(str(land), str(dest))
+    if hides:
+        transport_https.say_write_time_kept(dest)
+        with contextlib.suppress(OSError):
+            os.utime(dest)
 
 
 def _zip_delta(endpoint, f: RemoteFile, dest: Path, spec: AcquisitionSpec, manager,
@@ -956,6 +1017,25 @@ def _unit_reports(con, spec: AcquisitionSpec, last: list[float], *, final: bool 
         db.log_event(con, "info", "acquire", str(note)[:400])
 
 
+#: how often a pass says how far it is (`_pass_progress`)
+PASS_PROGRESS_S = UNIT_REPORT_S
+
+
+def _pass_progress(con, counters: dict, total: int, last: list[float]) -> None:
+    """THE PASS SAYS HOW FAR IT IS, at most every PASS_PROGRESS_S (München,
+    2026-12-04: 36 minutes of the Met's pass said nothing after its listing,
+    while it adopted a held unit every 2 s): its units done of those it
+    planned, adopted from disk apart from fetched."""
+    if time.monotonic() - last[0] < PASS_PROGRESS_S:
+        return
+    last[0] = time.monotonic()
+    done = counters["fetched"] + counters["failed"] + counters["aborted"] + counters["deferred"]
+    db.log_event(con, "info", "acquire",
+                 f"pass: {done:,} of {total:,} planned — {counters['adopted']:,} adopted from disk "
+                 f"(nothing asked), {counters['fetched'] - counters['adopted']:,} fetched, "
+                 f"{counters['failed']:,} failed")
+
+
 #: an HTTP status as httpx and our transports word it: "Client error '403
 #: Forbidden'" (raise_for_status), "met: 403 to <url>" (our own)
 _STATUS_IN = re.compile(r"'(\d{3}) [A-Za-z]|\b(\d{3}) to ")
@@ -978,19 +1058,43 @@ def refusal_status(spec: AcquisitionSpec, error: BaseException | str) -> int | N
 
 
 def _refused(endpoint, f: RemoteFile, spec: AcquisitionSpec, manager, endpoint_key: str,
-             status: int, error: BaseException) -> _FileResult:
+             status: int, error: BaseException, collection=None) -> _FileResult:
     """A unit the origin refused: DEFERRED (deferral is not failure), the
     endpoint cooled down for every worker sharing it — the spec's
     `refusal_cool_s`, or the Retry-After where the origin gave one — so no
     further unit starts on it this pass (`pool._acquire_slot` defers them,
     nothing written)."""
     asked = getattr(error, "retry_after_s", None)
-    cool = max(float(asked or 0.0), float(getattr(spec.etiquette, "refusal_cool_s", 0.0) or 0.0))
     # ONE DECREASE PER EPISODE (NewReno, RFC 6582; Architecture, #1086): the
     # refusals of the requests already in flight when the first came are the
     # same episode — only a refusal on an endpoint NOT already cooling halves
     episode_new = manager.cooled_for(endpoint_key) <= 0
+    base = getattr(spec.etiquette, "refusal_backoff_base_s", None)
+    backoff = getattr(manager, "refusal_backoff", None)
+    if base and backoff is not None:
+        # the operator's retry rule (spec.RateLimit.refusal_backoff_base_s): a
+        # refusal of the same episode does not double it again
+        own = (backoff(endpoint_key, float(base), float(spec.etiquette.refusal_backoff_cap_s))
+               if episode_new else 0.0)
+        cool = max(float(asked or 0.0), own)
+        if episode_new:
+            # every log line names its collection (CLAUDE.md)
+            name = getattr(collection, "name", None) or spec.source_id
+            print(f"[{name} warn:acquire] the origin refused us ({status}) on {endpoint_key}: "
+                  f"next try in {cool:.0f} s",
+                  file=sys.stderr, flush=True)
+    else:
+        cool = max(float(asked or 0.0), float(getattr(spec.etiquette, "refusal_cool_s", 0.0) or 0.0))
     manager.cool_down(endpoint_key, cool, f"the origin answered {status}")
+    before = getattr(spec.etiquette, "before_trial", None)
+    if before is not None:
+        # A TRIAL ENDS AT ITS FIRST REFUSAL (operator, 2026-12-04: "After the
+        # first refusal report and revert to the working logic"): the
+        # endpoint's rate back to the working spec's at once — the in-flight
+        # pass's next starts follow it — and the trial no longer applied
+        _end_trial(collection, spec, before, manager, endpoint_key, status)
+        return _FileResult(remote=f, endpoint_url=endpoint.url, status="deferred",
+                           error=f"Refused ({status}): {error}"[:300])
     # AIMD's multiplicative decrease (app/acquire/aimd.py): the rate halved
     rate_of = getattr(manager, "rate_of", None)
     ctl = rate_of(endpoint_key, spec) if rate_of is not None else None
@@ -1004,6 +1108,144 @@ def _refused(endpoint, f: RemoteFile, spec: AcquisitionSpec, manager, endpoint_k
                        error=f"Refused ({status}): {error}"[:300])
 
 
+def _end_trial(collection, spec: AcquisitionSpec, before, manager, endpoint_key: str, status: int) -> None:
+    """A trial's first refusal: reverted and reported (fetch_settings)."""
+    from dataclasses import replace as _replace
+    reset = getattr(manager, "reset_rate", None)
+    working = _replace(spec, etiquette=before)
+    ctl = reset(endpoint_key, working) if reset is not None else None
+    if ctl is not None:
+        ctl.restart()
+    state = fetch_settings.end_trial(collection, endpoint_key, status) if collection is not None else None
+    # THE PASS ENDS AT ITS UNIT, so the next one applies the working logic
+    # WHOLE: a pass's connections and workers are fixed at its start, and the
+    # rate alone came back — the Met's pass, 458k units, ran on at the trial's
+    # 30 connections for days (2026-12-04)
+    ended = _trial_passes.get(fetch_settings.trial_key(collection)) if collection is not None else None
+    if ended is not None:
+        ended.set()
+    if state is None or state.get("reported"):
+        return
+    name = getattr(collection, "name", None) or spec.source_id
+    ran = f" after {state['ran_s']} s" if state.get("ran_s") is not None else ""
+    print(f"[{name} warn:acquire] FETCH TRIAL ENDED: the origin refused us ({status}) on "
+          f"{endpoint_key}{ran} under {state.get('tried')}; reverted to the working logic: "
+          f"{ctl.current() if ctl is not None else 'the spec'}/s at once, and this pass ends at "
+          f"its unit, the next one on the node's connections. "
+          f"State other [fetch] values to try again",
+          file=sys.stderr, flush=True)
+    fetch_settings.mark_reported(collection)
+
+
+#: the pass each running trial runs in, by the trial's key
+#: (`fetch_settings.trial_key`): its first refusal sets it, and the pass ends
+#: at its unit (`_end_trial`)
+_trial_passes: dict[str, threading.Event] = {}
+_trial_passes_lock = threading.Lock()
+
+#: what a pass a trial's refusal ended answers its caller, as `restart`: the
+#: worker starts the fetch again (app/worker.py `_acquire_worker`)
+TRIAL_ENDED_RESTART = "the fetch trial ended"
+
+
+class _StopOr:
+    """is_set() when the caller's stop or the pass's own event is. The
+    caller's first: the worker's `_AnyStop` records which of ITS events
+    stopped the fetch (`fired`), and a pause that came too is still read."""
+
+    def __init__(self, stop, own: threading.Event) -> None:
+        self._stop, self._own = stop, own
+
+    def is_set(self) -> bool:
+        return (self._stop is not None and self._stop.is_set()) or self._own.is_set()
+
+
+def _trial_pass(collection, applied) -> threading.Event | None:
+    """The event a trial's first refusal ends this pass by; None where no
+    trial runs."""
+    if collection is None or applied is None or not applied.tried():
+        return None
+    ev = threading.Event()
+    with _trial_passes_lock:
+        _trial_passes[fetch_settings.trial_key(collection)] = ev
+    return ev
+
+
+def _trial_pass_done(collection, ev: threading.Event) -> None:
+    with _trial_passes_lock:
+        key = fetch_settings.trial_key(collection)
+        if _trial_passes.get(key) is ev:
+            del _trial_passes[key]
+
+
+#: corpus dir -> the units this pass's `prepare` named revised (held, changed
+#: at the origin): never adopted by `_unit_fetch`, whatever is on disk
+_revised_in_pass: dict[str, frozenset] = {}
+
+
+def _adopt_held_unit(f: RemoteFile, collection, spec: AcquisitionSpec) -> _FileResult | None:
+    """A HELD UNIT IS ADOPTED, NOT ASKED AGAIN, where its fetcher says a held
+    unit is current (spec.UnitFetcher `held_is_current`), its completion mark
+    is on disk and this pass's `prepare` did not name it revised (the Met,
+    2026-12-03, München: its ledger restarted with the collection's
+    re-create, and ~700 objects every 10 min already on disk were fetched
+    again). Verified and recorded as `_adopt_one_file` does; None where it is
+    not one, or its bytes do not verify (then it is fetched)."""
+    uf = spec.unit_fetcher
+    if uf is None or not getattr(uf, "held_is_current", False) or not uf.handles(f):
+        return None
+    if f.rel_path in _revised_in_pass.get(str(collection.corpus_dir), frozenset()):
+        return None
+    if not (collection.corpus_dir / f.rel_path).is_file():
+        return None
+    return _adopt_one_file(f, collection, spec)
+
+
+def _adopt_lane(items: list[_WorkItem], collection, spec: AcquisitionSpec, workers: int,
+                stop, apply: Callable[[list[_FileResult]], None]) -> list[_WorkItem]:
+    """THE HELD UNITS ARE ADOPTED IN THEIR OWN LANE, BEFORE ANY UNIT ASKS THE
+    NETWORK (München, 2026-12-04: after a first burst the Met's pass adopted
+    ~150 held units a minute — 2,775 adopted and 45 fetched in 18.9 min, ~100k
+    held left, ~11 h). In the one pool every thread was soon held by a unit
+    that needs the origin: downloading, or waiting for its slot. A held unit
+    was adopted only when one of them let go, ~62 behind each fetch: the
+    counted ratio. A larger pool moves that stall, it does not remove it.
+
+    Here nothing waits on the network: each unit `_adopt_held_unit` could take
+    is tried on the pass's threads (a stat and a digest of its mark on disk)
+    and recorded by `apply` as the pool records any result. What is left —
+    units it could not adopt (not held, or bytes that do not verify, which
+    are then fetched) and every other unit — goes on, in the pass's own
+    order, to the pool that asks the origin. Where the fetcher does not say
+    a held unit is current, nothing is tried: the items go on unchanged."""
+    uf = spec.unit_fetcher
+    if uf is None or not getattr(uf, "held_is_current", False):
+        return items
+    revised = _revised_in_pass.get(str(collection.corpus_dir), frozenset())
+    lane = [it for it in items if it.sidecar is None and it.data is not None
+            and it.data.rel_path not in revised and uf.handles(it.data)]
+    if not lane:
+        return items
+    pass_held = getattr(uf, "pass_held", None)
+    adopted: set[int] = set()
+
+    def _try(it: _WorkItem) -> tuple[_WorkItem, _FileResult | None]:
+        if pass_held is not None and pass_held(collection):
+            return it, None             # held back: the pool says so, as for every unit
+        try:
+            return it, _adopt_held_unit(it.data, collection, spec)
+        except Exception:   # noqa: BLE001 — never the pass's end: the pool tries it again
+            return it, None
+
+    def _took(got: tuple[_WorkItem, _FileResult | None]) -> None:
+        it, r = got
+        if r is not None:
+            adopted.add(id(it))
+            apply([r])
+    transfer_pool.run_pool(lane, _try, _took, max_workers=workers, stop=stop)
+    return [it for it in items if id(it) not in adopted]
+
+
 def _unit_fetch(endpoint, f: RemoteFile, collection, spec: AcquisitionSpec,
                 manager, endpoint_key: str) -> _FileResult:
     """A unit the spec's UnitFetcher serves (spec.UnitFetcher): landed whole,
@@ -1011,6 +1253,11 @@ def _unit_fetch(endpoint, f: RemoteFile, collection, spec: AcquisitionSpec,
     records the mark's row and digest; the listing's date is what the next
     pass compares (`_is_pending`). Raises as the normal path raises."""
     dest = collection.corpus_dir / f.rel_path
+    # a held unit is adopted (`_adopt_held_unit`); the worker asks it before
+    # the origin's slot, so this one is reached on a mirror's retry alone
+    adopted = _adopt_held_unit(f, collection, spec)
+    if adopted is not None:
+        return adopted
     started = time.monotonic()
     try:
         moved = int(spec.unit_fetcher.fetch(endpoint, f, dest) or 0)
@@ -1021,9 +1268,12 @@ def _unit_fetch(endpoint, f: RemoteFile, collection, spec: AcquisitionSpec,
         status = refusal_status(spec, e)
         if status is None:
             raise
-        return _refused(endpoint, f, spec, manager, endpoint_key, status, e)
+        return _refused(endpoint, f, spec, manager, endpoint_key, status, e, collection)
     elapsed = time.monotonic() - started
     manager.record_throughput(endpoint_key, moved, elapsed)
+    cleared = getattr(manager, "refusal_cleared", None)
+    if cleared is not None:
+        cleared(endpoint_key)
     digest = checksum.digest_and_verify(dest, spec.checksums)
     return _FileResult(remote=f, endpoint_url=endpoint.url, status="fetched",
                         size=dest.stat().st_size, digest=digest, moved=moved, seconds=elapsed)
@@ -1184,6 +1434,15 @@ def _make_worker(transport, collection, spec, manager, ranked, stop, priority):
     def _work(item: _WorkItem) -> list[_FileResult]:
         if pass_held is not None and pass_held(collection):
             return []                   # the pass is held back: nothing more is asked, nothing recorded
+        # A HELD UNIT IS ADOPTED BEFORE THE ORIGIN'S SLOT (München, 2026-12-04:
+        # the Met's held objects were adopted one every 2.0 s — each took the
+        # slot and waited out the origin's `min_interval_s` before
+        # `_unit_fetch` adopted it, asking nothing: ~115k held units, ~70 h).
+        # Nothing crosses the network, so no slot, no pace, no budget
+        if item.sidecar is None and item.data is not None:
+            adopted = _adopt_held_unit(item.data, collection, spec)
+            if adopted is not None:
+                return [adopted]
         if ready is not None and item.data is not None:
             # what the unit needs first, waited for WITHOUT a slot (eurlex's
             # pipeline: its listing window); bounded and stop-aware by contract
@@ -1276,6 +1535,8 @@ def _own_connections(collection, ranked, stop):
     False when a stop came first. One semaphore across the collection's
     ranked endpoints: its key is the first's, so a mirror switch cannot
     give it more."""
+    # the file's (read per unit, so never the node store): a trial a refusal
+    # ended is bounded by the endpoint's slots, which follow `applied`
     n = getattr(getattr(collection, "fetch", None), "connections", None)
     if not n or not ranked:
         return None
@@ -1333,8 +1594,28 @@ def run_acquisition(con, collection, spec: AcquisitionSpec, profile: str,
     """
     _require_license_ack(spec, collection)
     # THE COLLECTION'S OWN [fetch] (app/acquire/fetch_settings.py): its
-    # connections (never above the origin's) and its retry delay
-    spec = fetch_settings.effective_spec(spec, getattr(collection, "fetch", None))
+    # connections (never above the origin's), its rate, its retry delay — a
+    # trial a refusal already ended applies without its values
+    applied = fetch_settings.applied(collection)
+    spec = fetch_settings.effective_spec(spec, applied)
+    fetch_settings.trial_started(collection, applied)
+    # a TRIAL's first refusal ends this pass at its unit (`_end_trial`): the
+    # result says `restart`, and the next pass applies the working logic whole
+    ended = _trial_pass(collection, applied)
+    try:
+        result = _run_applied(con, collection, spec, profile,
+                              _StopOr(stop, ended) if ended is not None else stop, priority, until)
+    finally:
+        if ended is not None:
+            _trial_pass_done(collection, ended)
+    if ended is not None and ended.is_set():
+        result = {**result, "restart": TRIAL_ENDED_RESTART}
+    return result
+
+
+def _run_applied(con, collection, spec: AcquisitionSpec, profile: str, stop,
+                 priority: Priority, until: float | None) -> dict:
+    """`run_acquisition` with the collection's [fetch] applied to `spec`."""
     # BULK FIRST (CLAUDE.md): an inventory may hold a collection's per-unit
     # pass back while its units come from a bulk another pass builds
     # (eurlex on parser 4: the Data Dump, `louise dev eurlex-dump`); said,
@@ -1519,8 +1800,9 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
     files = _list_and_filter(spec, profile, getattr(collection, "snapshot", None),
                              endpoints=endpoints,
                              extras_selected=getattr(collection, "extras", ()),
-                             stop=stop, priority=priority, until=until)
+                             stop=stop, priority=priority, until=until, collection=collection)
     _stop_check(stop, "after listing")
+    planning_from = time.monotonic()
     # what the inventory found worth saying (spec.Inventory `reports`: an
     # expression the origin's changelog reports deleted, never removed here)
     # — said as events, with the collection's name
@@ -1594,6 +1876,8 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
     # end the pass before the origin is asked anything. It runs under the
     # pass's stop, bound as a listing's is, so a long build reads it (Q7)
     prepare = getattr(spec.unit_fetcher, "prepare", None) if spec.unit_fetcher is not None else None
+    _revised_in_pass[str(collection.corpus_dir)] = frozenset()      # this pass's own, below
+    prepare_from = time.monotonic()
     if prepare is not None:
         try:
             # its answer: held files the bulk shows the origin revised in place
@@ -1601,6 +1885,8 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
             with _listing_bound(stop, priority):
                 revised = prepare(files, [f for f in files if f.rel_path in pending], collection, endpoints[0])
             listed = {f.rel_path for f in files}
+            # the units the origin revised: fetched again, never adopted (`_unit_fetch`)
+            _revised_in_pass[str(collection.corpus_dir)] = frozenset(p for p in (revised or ()) if p in listed)
             more = {p for p in (revised or ()) if p in listed} - pending
             if more:
                 pending |= more
@@ -1610,6 +1896,37 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
             raise
         except Exception as e:   # noqa: BLE001 — an optimisation of the pass, never its failure
             db.log_event(con, "warn", "acquire", f"bulk transport not prepared: {type(e).__name__}: {e}"[:400])
+    # WHAT THE ORIGIN SAID IT DOES NOT SERVE (spec.UnitFetcher `unserved`,
+    # optional; the operator, 2026-12-05: the Met's objects its API answers
+    # 404 for are asked again only when its CSV shows them changed): left out
+    # of the pass, counted. Its failure asks them again — never a stop
+    unserved_fn = getattr(spec.unit_fetcher, "unserved", None) if spec.unit_fetcher is not None else None
+    unserved_n = 0
+    if unserved_fn is not None:
+        try:
+            out = set(unserved_fn([f for f in files if f.rel_path in pending or f.rel_path in waiting],
+                                  collection) or ())
+            out -= _revised_in_pass.get(str(collection.corpus_dir), frozenset())
+            out &= pending | waiting
+            pending -= out
+            waiting -= out
+            unserved_n = len(out)
+        except Exception as e:   # noqa: BLE001 — asked again is the safe side
+            db.log_event(con, "warn", "acquire",
+                         f"what the origin does not serve not read: {type(e).__name__}: {e} — "
+                         f"asked again in this pass"[:400])
+    # THE PLANNING SAYS WHAT IT TOOK (2026-12-04, the Met: 9.5 minutes between
+    # its listing and its pool, said by nothing): the per-file passes and the
+    # fetcher's preparation, timed apart
+    revised_n = len(_revised_in_pass.get(str(collection.corpus_dir), ()))
+    db.log_event(con, "info", "acquire",
+                 f"planned: {len(files):,} listed — {len(pending):,} to fetch ({revised_n:,} revised by the "
+                 f"origin), {len(waiting):,} waiting out a backoff, "
+                 + (f"{unserved_n:,} the origin does not serve (asked again when its bulk shows them "
+                    f"changed), " if unserved_fn is not None else "")
+                 + f"{skipped:,} current; the per-file checks "
+                 f"{prepare_from - planning_from:.1f} s"
+                 + (f", the fetcher's preparation {time.monotonic() - prepare_from:.1f} s" if prepare else ""))
     items = _build_work_items(files, pending, spec)
     # THE DAILY CAP (the collection's [fetch] max_requests_per_day): the pass
     # takes what is left of today's requests; the rest stays pending for the
@@ -1644,7 +1961,10 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
     # counts from this pass's start, never over the idle time before it
     from . import aimd as aimd_mod
     for e in endpoints:
-        ctl = manager.rate_of(e.url, spec)
+        # made again where this pass's pin differs (a collection's
+        # `[fetch] requests_per_second` set, changed or its trial ended)
+        reset = getattr(manager, "reset_rate", None)
+        ctl = reset(e.url, spec) if reset is not None else manager.rate_of(e.url, spec)
         if ctl is not None:
             ctl.restart()
     counters = {"fetched": 0, "failed": 0, "aborted": 0, "adopted": 0, "deferred": 0}
@@ -1718,14 +2038,20 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
         while _zip_delta_fallbacks:
             db.log_event(con, "warn", "acquire", "zip delta: " + _zip_delta_fallbacks.pop(0))
         _unit_reports(con, spec, last_report)
+        _pass_progress(con, counters, len(items), last_progress)
 
     last_report = [time.monotonic()]
-    workers = min(manager.platform.transfer.workers, max(1, len(items)))
+    last_progress = [time.monotonic()]
+    # a collection's own `[fetch] connections` may ask more than the node's
+    # pool: as many workers as its connections (the endpoint's slots still bound them)
+    own = int(getattr(spec.etiquette, "connections", None) or 0) if spec.etiquette is not None else 0
+    workers = min(max(manager.platform.transfer.workers, own), max(1, len(items)))
     pass_held = getattr(spec.unit_fetcher, "pass_held", None) if spec.unit_fetcher is not None else None
     # the claim is already held by run_acquisition, covering the whole pass
     try:
+        asked = _adopt_lane(items, collection, spec, workers, stop, _apply)
         transfer_pool.run_pool(
-            items,
+            asked,
             _make_worker(transport, collection, spec, manager, ranked, stop, priority),
             _apply, max_workers=workers, stop=stop)
     except sqlite3.OperationalError as e:

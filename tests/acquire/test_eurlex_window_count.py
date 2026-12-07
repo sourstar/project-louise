@@ -32,7 +32,7 @@ def _sparql(counts, pages):
     asked = []
     maxes = [FIRST_MAX, RECOUNT_MAX]
 
-    def sparql(client, base, query, *, what="", charge=None):
+    def sparql(client, base, query, *, what="", charge=None, **kw):
         asked.append(what)
         if "COUNT(" in query:
             return [{"n": {"value": str(counts.pop(0))}, "max": {"value": maxes.pop(0)}}]
@@ -118,9 +118,10 @@ def test_a_recount_that_does_not_parse_is_said_as_such(tmp_path, monkeypatch):
         list(cellar._window_files(object(), URL, 2021, ("nl",), CODE_OF, lambda n: None, place=lambda *a: False))
 
 
-def test_a_window_that_failed_in_prepare_waits_for_the_next_pass(tmp_path, monkeypatch):
-    """Architecture's choice B (2026-11-27): no fetch-thread re-ask; its
-    units wait, nothing asked of Cellar for it in this pass."""
+def test_a_window_that_failed_in_prepare_is_not_asked_again_and_its_units_take_cellar_s_tree(tmp_path, monkeypatch):
+    """Architecture's choice B (2026-11-27): no fetch-thread re-ask, nothing
+    asked of Cellar for the window again in this pass. Its units asked first
+    take Cellar's tree (2026-12-02, "A"), never wait the pass out."""
     base, corpus, due = _setup(tmp_path, monkeypatch, (1970,))
     calls = []
 
@@ -133,8 +134,7 @@ def test_a_window_that_failed_in_prepare_waits_for_the_next_pass(tmp_path, monke
     unit = {"celex": "31970R0001", "lang": "it"}
     t = time.time()
     monkeypatch.setattr(time, "time", lambda: t + cellar.WINDOW_FAILED_HOLD_S + 1)
-    with pytest.raises(cellar.WindowNotListed):
-        units._bulk_of(corpus, unit, due[0], corpus / due[0].rel_path)
+    assert units._bulk_of(corpus, unit, due[0], corpus / due[0].rel_path) == (None, None)
     assert calls == [1970], "asked once, in prepare"
 
 

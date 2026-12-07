@@ -84,6 +84,20 @@ class UnitFetcher(Protocol):
     knowing what it lists and what it has to fetch, and `close()` after it;
     it may answer the held files the bulk shows the origin revised in place
     (the same path, new content), which the engine adds to the pass.
+    Optional: `held_is_current` (a class attribute, True) — a unit whose
+    completion mark is ON DISK is current unless `prepare` names it revised:
+    the engine ADOPTS it (recorded, verified, nothing asked of the origin)
+    where its ledger holds no done row — a collection re-created, a ledger
+    lost — instead of asking the origin for it again (the Met, 2026-12-03:
+    held objects re-fetched after a re-create). Not for a fetcher that judges
+    a held unit itself (Cellar: its listing's date, its asked-first ledger).
+    Optional: `unserved(files, collection) -> set[str]` — after `prepare`,
+    the units, of the pending ones given, that the origin said it does NOT
+    serve (the Met: its API's 404 for an object it lists) and that nothing
+    the fetcher has seen since shows changed: left out of the pass, counted,
+    nothing asked of the origin (the operator, 2026-12-05: "apply the retry
+    logic for an object not available only when there is an update of the
+    csv"). A unit `prepare` named revised is fetched whatever it answers.
     Optional: `reports() -> list[str]` — what the fetcher counted since it was
     last asked (Cellar: units, where their trees came from, what the Data Dump
     gave), said as events by the engine's recording thread every
@@ -157,6 +171,14 @@ class RateLimit:
     #: written as errors in 40 minutes)
     refusal_statuses: tuple[int, ...] = ()
     refusal_cool_s: float = 1800.0
+    #: A REFUSAL RETRIED SOON, THEN LESS OFTEN (operator, 2026-12-01: "After a
+    #: refusal stop 10 seconds before a retry, then double at each refusal
+    #: until a top of 5 minutes, then keep trying every 5 minutes"): where set,
+    #: it replaces `refusal_cool_s` — the k-th refusal in a row cools the
+    #: endpoint min(cap, base * 2^(k-1)); a unit landed resets k. The binary
+    #: exponential backoff of RFC 6298 §5.5 / Ethernet, capped. None: off
+    refusal_backoff_base_s: float | None = None
+    refusal_backoff_cap_s: float = 300.0
     #: THE RATE FOUND, NOT GUESSED (app/acquire/aimd.py; Architecture,
     #: 2026-11-30): additive increase of `aimd_step_rps` every `aimd_every_s`
     #: without a refusal, halved on one, never above `aimd_max_rps` (the
@@ -166,6 +188,20 @@ class RateLimit:
     aimd_step_rps: float = 1.0
     aimd_every_s: float = 600.0
     aimd_min_rps: float = 0.25
+    #: the origin's OWN stated request rate, a ceiling no collection's
+    #: `[fetch] requests_per_second` passes (the Met: "Please limit request
+    #: rate to 80 requests per second"); None: none stated
+    origin_max_rps: float | None = None
+    #: the COLLECTION's own connection count on each endpoint, its `[fetch]
+    #: connections` (app/acquire/fetch_settings.py): in place of the node's
+    #: `[transfer] per_endpoint`, never above `max_conns` nor the endpoint's
+    #: (operator, 2026-12-04: the Met at 30). None: the node's
+    connections: int | None = None
+    #: the etiquette before a TRIAL's values (`[fetch] trial = true`): what
+    #: the first refusal reverts to, at once (operator, 2026-12-04: "After
+    #: the first refusal report and revert to the working logic"). None: no
+    #: trial
+    before_trial: "RateLimit | None" = None
 
 
 @dataclass(frozen=True)

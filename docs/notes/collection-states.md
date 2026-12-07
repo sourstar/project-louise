@@ -4,7 +4,8 @@ Status: **decided (operator, 2026-11-29: "I agree with all Q1, 2 and 3
 proposal")**. Step 1 of §5 is built: the `state` key (07 §7.8), `hold
 collection state`, offline honoured by search, the worker, boot, sharing and
 the Library (app/collection_lock.py `set_state`, app/collections.py `kept`,
-tests/test_collection_states.py). No bytes move yet: steps 2–4.
+tests/test_collection_states.py). Steps 2–5 are built too (§5): the bytes move, by the running
+worker since 2026-12-07 (app/shelf_mover.py).
 
 ## 1. The proposal, verbatim
 
@@ -106,8 +107,9 @@ manifest, the text index and the Lance table.
    table's rows), switched by one `renameat2` exchange so `<root>/<name>`
    becomes a link to `<archive>/<name>`, the source removed; back the same
    way. The record and journal are in the node's state, outside the folder.
-   An OFFLINE pass: it moves a manifest, so it takes the node-wide worker
-   lock (RULE 1: the node is stopped for it). `forget` removes the archive
+   From the command line an OFFLINE pass: it moves a manifest, so it takes
+   the node-wide worker lock (the node stopped); the running worker's mover
+   does the same since step 5 (decided C). `forget` removes the archive
    folder; `rename` renames it and relinks. Paths the manifest stores keep
    resolving through the link.
 4. **Built (2026-11-29), but the import.** Boxed: every derived index pruned
@@ -119,3 +121,50 @@ manifest, the text index and the Lance table.
    once online: the marks make the text stage index it again, the catalogue
    backfill and the facets find no index, and `vector_index.ensure` builds
    what a table lacks. OPEN: importing a peer's copy straight into Boxed.
+5. **Built (2026-12-07): the Archive tab** (operator, verbatim: "Make an
+   archive tab with the offline collections, shelved and archived. The
+   online collections shall have an "shelf" button moving the collection in
+   shelved state. The collection is not visible anymore in library but in
+   archive. There the collection has "unshelf" and "box" buttons in shelved
+   state, and unbox only in boxed state. Both unshelf and unbox bring the
+   collection back to the online state and the library tab. Any change of
+   state must be confirmed."). app/archive.py, `GET /admin/archive`,
+   `GET|POST /admin/library/<c>/state[/plan]`:
+   - each button writes the state by `set_state`, the command line's
+     writer, so both refuse alike; its confirmation is `plan`, the same
+     refusals asked with nothing written (`set_state(dry_run=True)`), with
+     what the act does and its sizes (the folder to move, the indexes a box
+     deletes);
+   - "the online state" is decided, not asked (RULE 2): `lazy` where the
+     table is the directory beside the collection on a node with a Lance
+     root, `ready` otherwise, so a shelf and an unshelf with nothing moved
+     between leave the collection as it was;
+   - the buttons move and delete NO bytes themselves: the worker does, in
+     the background — decided below.
+
+   **The bytes: the running worker (operator, 2026-12-07, "C", over A — the
+   operator runs `--apply` with the node stopped — and B — the node stops by
+   itself for it).** app/shelf_mover.py, a thread of the worker
+   (scheduling.md §1), a beat a minute, one collection at a time:
+   - shelved: the folder to the archive root; boxed: the indexes pruned
+     first, then the folder; online again: the folder back, then the vector
+     table where `ready` puts it — the collection KEPT meanwhile
+     (`collections.coming_back`: not searched, not run, on the Archive tab,
+     not the Library), so nothing opens its manifest from the archive root;
+   - nothing holds it open, proved before a byte moves: its own lock taken
+     (no `hold` command meanwhile; `--apply` takes the node-wide lock and so
+     never runs beside the worker); the seeder, its one reader, lists it
+     without a manifest connection while it moves — its torrents go on — and
+     the mover waits, bounded, for the one it held to close; then no SQLite
+     file of the folder open in the worker (`/proc/self/fd`);
+   - a SIGTERM, or its file turned the other way (a shelf undone while it
+     moves), stops the copy within a block; the journal resumes it, or a
+     move not yet switched is given up (`shelf.abort`: the partial copy
+     removed, the folder untouched where it was);
+   - a deferral (the lock held, the seeder's handle, no room, no mount) is
+     said once and on the card, and asked again the next minute; an error,
+     after an hour.
+   The cost: the copy is app/vector_place.py's, measured at ~11 GiB/min
+   inside ssd3 (storage-tiering.md §5, 2026-10-31) and capped by ssd3's
+   158 MiB/s sustained writes when it lands there; the Archive tab shows how
+   far it is (the journal's bytes against the folder's).

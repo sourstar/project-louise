@@ -18,6 +18,372 @@ build at 12 cores, the GPU uncapped. The card's noise (operator): 0.2 sone
 idle, 3.1 sone at full load, coil whine ~0.9 sone; its fan range is being
 measured (published figures disagree).
 
+### 2026-12-07
+
+- **THE WORKER'S MEMORY KILL OF 00:26:42Z — NAMED AND FIXED: ONE RECORDS FRAME DECODED BY 37 THREADS AT ONCE.**
+  The hold's last step (München): Arrow's pool 5 MB → 6,409 MB in two minutes, Python objects flat, and 37
+  threads of one embed stream's pool (`ThreadPoolExecutor-38_*`) all in `record_source.record_for` →
+  `pack/records.py` `read_frame_at`; then 15.3 → 20.5 GB anon in the last second, the kill. A records frame is
+  1,000 records (~173 MB of wikidata's), decoded whole to read one; the stream's threads read neighbouring
+  records, missed the same frame together, and each decoded it, into an Arrow Buffer and then a copy. The same
+  miss had killed the worker twice on 2026-11-08 at possession's cache, and `app/single_flight.py` was written
+  then for that one site. FIXED where every reader passes: the read cache loads a unit ONCE whoever asks
+  meanwhile (`get_or_load`, Go's `singleflight`), and the seven readers use it (a test refuses a `get` then
+  `put`); a part's index and the claim index's frames the same; a frame decodes straight into one `bytes`
+  (pyarrow's `asbytes=True`: Arrow's pool 155.5 MB → 0 on a 155 MB frame, 166 → 62 ms, the same bytes); and
+  the frames decoded at once are bounded in bytes (`DECODE_GATE`, READ_DECODE_BYTES = 512 MiB, one always
+  admitted; Go's `semaphore.Weighted`). Measured on the old path: 40 threads, 40 decodes of one frame; now 1.
+  The memory trace keeps 12 app frames a thread (6 did not reach the stream that called). Not the cause, and
+  still true: legi_F's startup scan holds its whole origin until its last ref (~1.4 KB a unit, ~3.2 GiB at
+  2.4 M, measured synthetically), EUR-Lex5's walk ~540 B a unit.
+- **THE SAME MISS, A THIRD SITE: THE CHUNKERS' TOKENIZER.** After the release, the main process stood at 13.0
+  GB at 07:48Z. Its steps (München) show +4.3 GB in 6 s at 07:27:29–35Z, with Python objects flat and Arrow at 0.
+  The embed-chunks threads (`ThreadPoolExecutor-9_*`, `worker._load_chunks` → wikidata `chunker.tokenizer_for`)
+  each missed the cold registry, then hashed and built the same 17 MB tokenizer.json. All but one copy was
+  thrown away, and glibc still held 3.76 GB of it, free, at 07:32:49Z. Measured with the image's own files:
+  jina v3's (wikidata) is +281 MiB for one load, but +1,219 MiB and 19 s for sixteen at once; Nemotron's
+  (the token-cut layers) is +148 vs +490 MiB. FIXED: one load per sha256 (`app/single_flight.py`), the others
+  handed it. Sixteen or 48 threads now cost one load's +281 / +148 MiB, in 1.0 / 0.8 s. A test builds once
+  for 12 threads (12 builds before). LIVE (241ffe13, 08:16Z): the first five minutes' largest step was +394
+  MiB, free_held 161 MiB, no thread in `tokenizer_for`. Again on 141b45fd (worker start 09:07:29Z): main RSS
+  2.77 GB at +15 min and 4.29 GB at +30 (10.3 GB at a comparable point before #1257); 17 steps, the largest
+  +521 MiB (09:26:15Z: scan, embed, pipeline); heap in_use 3,720 MiB, free_held 566 MiB; still no thread in
+  `tokenizer_for`.
+- **A PAUSE WAITED 7 MIN FOR WIKIDATA'S PACK RESUME.** At 08:16:20Z the pass resumed after 19,000,000 entities.
+  It decompressed and skipped them (bz2 does not seek) for 11 min 41 s, and asked its stop only from its first
+  slice on. The pause of 08:21:04Z took effect at 08:28:11Z. FIXED: the skip asks the stop every 10,000 lines
+  (~0.4 s at the ~27,000 lines/s measured there) and ends the pass where it is, resumable, with nothing
+  submitted. Before, a stopped resume still parsed one more chunk (tests, serial and parallel).
+- **THE PACK'S RESUME SEEKS** (operator: "B"). The skip grew with the progress made (~37 s per million
+  entities) and was paid again at every worker start. indexed_bzip2 was NOT a new dependency, as the question
+  said: 1.7.0 is pinned since 2026-11-18, and app/bz2_blocks.py builds the dump's block index with it for
+  `records-vs-origin`.
+  - A resume reuses that index. It takes the last block on a byte before the point, reads a view of the file
+    from there, and checks the first entity line's id against the committed chunk's row.
+  - Where the index does not reach the point, the index's own resumable pass is carried there first. That is
+    the skip's decoding, kept for every later resume. Within 20,000 entities of the point (`SEEK_SLACK`,
+    under a second of skip) nothing is carried and the old skip runs, so a pass stopped at every chunk
+    still advances.
+  - So, until the index is whole, a resume decodes only what was parsed since the previous resume. The
+    nightly `records-vs-origin` check builds the index for 1 h a night (`NIGHTLY_BUILD_S`). Once it is whole,
+    a resume decodes a few blocks.
+  - The fallback is the old skip: no index, another builder holding the index, or a seek the rows do not
+    confirm.
+  - Not taken: a partial index handed to indexed_bzip2 (`set_block_offsets`). Read in its source: any map it
+    is given is final, so a reader stops at the last block given.
+  - Found on the way and FIXED: the index's own resume on ONE thread failed at the file's end ("Stream CRC …
+    does not match"). The serial reader holds a view to the whole file's CRC. Reproduced on main; a view is
+    now always read by the parallel reader.
+  - Probed here: 1.7.0 lets the GIL go while it reads.
+  - Owed from the node: resume seconds, the index's carry rate against lbzip2's skip, and the pass's entities/s
+    after a seek against before (after a seek, the rest of the pass reads through indexed_bzip2, not lbzip2).
+- **THE PACK LOOPED AT 19 M, ROOM HELD BY IDLE PARSE CHILDREN** (München, 10:07–10:53Z on 141b45fd). Each lap
+  skipped to entity 19,000,000 (16–19 min), waited 600 s for ONE child (1.1 GiB) and stopped with no chunk. At
+  10:23Z: working set 19.6 of 24.0 GiB (anon 18.97, active_file 0.02); main 6.31 GiB; fifteen parse children
+  12.42 GiB (0.83–0.91 each) while the pool ran 0.1–0.6 of its 11 slots; 0.8 GiB reserved. Admission needs
+  used + reserved + 1.1 ≤ 20.4 GiB, so the pass was ~0.5 GiB short. A parse part short of room has the
+  children's keep given back (`recycle_for_room`); the pack's wait beside the pool did not, and the trickle of
+  parts kept `release_idle`'s 600 s quiet from ever coming. FIXED: a WAIT beside the pool (`parallel.reserve(…,
+  beside=)`; the pack with nothing computing) stops the pool when its children keep at least the shortfall and
+  no part is in them. The next parse batch starts fresh children. A prefetch (it runs in the pool) and an ask
+  beside a computing child never stop it. The pack's wait and stop lines now say who holds the room
+  (`parallel.room_said`). Owed: the next lap's lines on the node (`its 15 children stopped …`, then chunks).
+  LIVE (a6dd7b35, 10:56Z): the index carried from byte 0 to 19 M at ~15 MB/s (14.04 GB in 15.5 min, against the
+  skip's ~23.7 MB/s; once). The seek took 11 s on the next lap. The pool was given back four times (11 children,
+  9.0 GiB, at 11:18:22Z), and the chunk at 19.1 M was committed.
+- **THE PACK'S OWN HELD SLICES REFUSED ITS NEXT CHILD** (11:29:38Z): "working set 18.4 GiB of 20.4; 4.6 GiB
+  reserved". The 4.6 GiB were the open chunk's answered slices, held in the main process until the chunk is
+  written (`parallel.hold`, #1187). They are resident, so the working set counted them, and the admission
+  counted them again. With nothing computing, the next child (1.1 GiB) was refused for 600 s. That room was the
+  pass's own, and it could give it back only after that child answered. The pass stopped and lost the open
+  chunk's slices. Main's climb to 9.49–10.82 GB (+30/+45 min) is that chunk: rss_anon fell to 5,527 MiB when
+  the pass stopped and rose to 10,867 MiB in 44 s after its restart. FIXED: what `hold` counts is counted
+  against the budget as before, and against the measured room once, in the working set (`_resident`). The
+  wait line says how much of the reserved figure is held.
+- **THE PACK NO LONGER HOLDS ITS OPEN CHUNK** (operator: "Do it"): each answered slice goes into its chunk's
+  tmp file as soon as the slices before it have (`_ChunkStream`, the one writer thread). The file is the one
+  `_write_slices` wrote from the whole chunk, byte for byte (tests: uneven slices, `line` cut inside and across
+  slices). Main keeps of a chunk only its label rows until the commit. At most workers + 2 slices are out of
+  their file; a writer behind makes the reader wait. After each commit, main's freed heap is given back
+  (`parallel.give_back_heap`: Arrow's pool, then `malloc_trim(0)`). The line "freed heap given back, anon X ->
+  Y MiB (N ms)" is said when it frees at least 64 MiB. Owed from the node: main's RssAnon during a lap, and
+  those lines.
+- **A STEP-SISTER'S PROMPT IS HER SOURCE'S OWN** (operator: "each source supplies its own prompt, with an
+  operator option"): a plugin's `describe_prompt` (the Met's = the platform's text, no bytes move), the
+  platform's where it supplies none, or `create step --prompt-file`; `create step` says which. The candidate
+  prompt is tested by München on the selected describer only (the operator) before met-described's
+  re-creation (derived-reading-amendment.md §12).
+
+### 2026-12-06
+
+- **A DESCRIPTION'S MAKER AND DATE ARE CHECKED AGAINST ITS RECORD — BUILT** (operator: "cross check that in
+  the description the name of the author and the date of the artefact, if any, match the metadata,
+  otherwise fix it"; choice "B"). A quoted signature, an authorship phrase or a year that the source
+  record contradicts is put back to the model once, in its own exchange; what still disagrees is cut by
+  the sentence. The first text and what was done are kept (`extra.check`). Catches both misreads of
+  Carpeaux's signature ("A. Cain", "A. Rodin"); Rembrandt's "Rembrandt f." agrees. New step-sisters only
+  (met-described's re-creation takes it). [derived-reading-amendment.md](derived-reading-amendment.md) §11.
+- **A STEP-SISTER IS PUBLISHED UNDER THE ODbL 1.0** (operator: "ODbL 1.0 the seeding of a corrected part is
+  the easiest way to comply, in any case some peer will integrate the published fixes anyway"). Her own
+  licence's text, byte-exact as opendatacommons.org serves it, is `app/plugins/step/TERMS.txt` and her SHARD's
+  `LICENSE-TERMS-OWN`, beside her source's `LICENSE-TERMS`; her class is the stricter of her source's and
+  yellow, so a step-sister of the Met is yellow and holding her asks one acknowledgement over both texts.
+  The two-text path of 11-29 had been specified and never wired: every gate read the one `LICENSE-TERMS`
+  against her one hash meant for two. Now `shard.terms_members` is the one resolution for create, `ack`,
+  `check`'s `license`, the snapshot's `files` and the fetch before an acknowledgement (09 §9.13 amended;
+  tests/hold/test_step_licence.py). [step-sister-authors-amendment.md](step-sister-authors-amendment.md) §6.
+- **A USER'S CHOSEN VOICE NOW READS TO OPEN WEBUI** (operator: "I want to use Philippe voice in openwebui").
+  Open WebUI names no voice. Its key belongs to a user account, and `/v1/audio/speech` and the wait phrases read
+  the account's chosen voice for an admin only, so a user's choice reached only the Ask page, which names it in
+  every request. That broke 07's "heard by every browser and client of the account". Fixed: the account's
+  voice counts for any account, and for a user only while the Users tab enables it (`speech.reader_voice`,
+  unchanged). Test: tests/test_voice_roles.py `test_a_users_chosen_voice_reads_to_a_client_that_names_none`.
+  On the node after the deploy: Ask › Settings › voice → Philippe, as the account whose key Open WebUI uses.
+
+- **BELOW HALF PRECISION IS NOT SHAREABLE — BUILT** (operator: "anything
+  below half precision is not shareable, this blocks out own Gutenberg
+  qwen3, this is why I want to re embed with nemo"; 04 §4.4). A space whose
+  document or query weights are stated below 16 bits (Q8_0 included) is held
+  and searched here and never seeded, announced, led, published, taken or
+  fetched; its file is never told to share it, p2p runs as all local, and
+  the Library shows the reason on a disabled box. `app/share/precision.py` is
+  the one resolution; tests/share/test_precision.py (24, with a guard that
+  nothing else reads `share` raw for serving). Of the staged embedders only
+  `vega-qwen3-embedding-4b(-cpu)` (Q4_K_M, gutenberg) is below half:
+  gutenberg is refused, gutenberg-nemo (Nemotron, 16-bit) is its shareable
+  replacement. Owed from the node after deploy: gutenberg's card says "not
+  shareable" (its Codex must state Q4_K_M in `options.Model` or the label;
+  if it states neither, the guard misses it and that is a defect).
+  The vector-correction draft is simplified to match: only 16- and 32-bit
+  spaces are shared, so a canary's line is always 0.995 or stricter.
+  The operator's B, the same day: stored vectors below 16 bits (dtype i8,
+  i5, i4) are local too; a lower-precision sister may be made by anyone, and
+  shelved or boxed collections export and import at any precision (a test
+  names the p2p modules that ask; the shelf, export and hand import do not).
+  Note: the Codex code still refuses dtypes other than f16/f32, so 09 §9.6's
+  integer types are spec'd and unbuilt; the rule covers them for when they are.
+  Also found: the pull answer served never-share collections by id (fixed), and
+  test_library_card_eta was red on main since bb1b0ed2 (expected string updated).
+
+- **CORRECTING A PART'S VECTORS — DRAFT for the operator's review**
+  (docs/notes/vector-correction-amendment.md). The operator's design: a peer that finds anomalies re-embeds the whole
+  part and seeds a CORRECTIVE BUNDLE naming the defective one; every other peer checks it before adopting.
+  - The check is EXACT: compare the two bundles, re-embed only where they disagree.
+  - The notifier first checks itself with a CPU canary judged at the quantization level's line (0.991 at 4-bit),
+    never one constant, so a quantized space does not raise false alarms.
+  - The seeder answers with its own canary.
+  - The burn waits 24 hours, so an unaware producer withdraws unblamed.
+- **THE STEP-SISTER, TIED TO HER EMBEDDER ONLY — DRAFT for the operator's review**
+  (docs/notes/step-sister-authors-amendment.md). The operator's words:
+  - the step-sister is tied to the model that embeds the description, not to the one that makes it, which may be a
+    person;
+  - two tags per description: made by a model or a person, and its id;
+  - gating on the embeddings only;
+  - search "A": her source's space, one list, one hit per source record; nothing is fused into the source.
+  The draft:
+  - `step_of.method` leaves the Codex (version 13 redefined in place: none was ever written, RULE 1);
+  - one record per figure per author;
+  - a model must be on an admitted list measured by the 100-image bench (default floor);
+  - a snapshot states its coverage.
+  TWO QUESTIONS are open: a person's id, and her licence. München holds R6 steps 3–6.
+- **R6: THE DESCRIBER ON QWEN4** (the operator: "Option C"; docs/notes/step-read-stage.md, "R6 DECIDED"). Staged
+  `louise-describe-qwen4-35b-a3b` with Qwen4's projector pinned, so the read stage reads in query mode. Fixed first:
+  a step-sister's label came from a platform constant ("Qwen3.6-35B-A3B"), now from the weights file the describer
+  loads. OWED: the install, met-described re-created (her forget on the operator's yes with her size), the
+  streamed gate, §7's numbers.
+- **THE READ STAGE IS BUILT** (operator: "Implement The met described step sister";
+  docs/notes/step-read-stage.md, AS BUILT). It is one model pass in the worker, met-described's read its
+  first producer:
+  - figures are read one at a time from a cursor, with two checks a figure;
+  - the next figure is prepared while one is read;
+  - a question closes the reading's stream;
+  - the pass idles, saying why, when nothing waits or the node's mode does not keep the describer resident.
+- **OWED before it reads on the node:** a STREAMED read gate (`louise hold collection read met-described --gate`)
+  and §7's numbers. While query mode's chat is Qwen4, the stage says the describer is the chat model of no mode
+  and reads nothing.
+
+### 2026-12-05
+
+- **THE MET: 12-01'S FETCH LOGIC, WITH THE OPERATOR'S RULES** ("Restore the logic proven to work"; then "restore
+  one connection with 0.5 requests per second, signal if a request is refused and apply the retry logic for an
+  object not available only when there is an update of the csv, that you will check once a day"):
+  - the Met's two hosts speak HTTP/2 again (`origin_client.HTTP2_ORIGINS`), every request to a host over one
+    connection, the API paced at the spec's pinned 0.5/s; every other origin stays on HTTP/1.1 (#1219);
+  - a unit's images are fetched one after another, in its JSON's order (no images in parallel, #1222 undone);
+  - a refusal (403, 429) is said once per episode (`warn:acquire`) and as one event row per pass, the endpoint
+    cooled down and backed off 10 → 300 s, as before;
+  - an object the API does not serve (404 or 410 for its JSON, or a message in its place) is recorded with its
+    CSV row (`.met-unserved.jsonl`) and left out of every pass until an update of the CSV changes, adds or
+    removes that row — the rule its images already follow (degraded.py). The planning line counts them. The
+    engine's hook is `UnitFetcher.unserved`, optional. Before this, such an object was asked every two hours forever;
+  - the CSV is still asked at most once a day with its ETag (If-None-Match), so an unchanged CSV moves 0 bytes (#1198).
+- **`docker kill -s USR2` ENDED THE WORKER** (München, 09:58Z: exit 140, down 11 minutes, not restarted, since
+  docker counts a kill as a manual stop). tini passes signals to app/worker_guard.py, which handled TERM and INT
+  only. The guard now passes USR1/USR2 (the worker dumps its stacks and both go on) and HUP (a stop) (#1224).
+- **THE GATE IS PER EMBEDDER, NOT PER COLLECTION** (operator, verbatim, during the engine-qwen4 swap, which
+  gated the same Nemotron run in full once per collection, the truncated sisters included; 03 §3.3 amended).
+  The run's fresh loads, fresh contexts and park cycles are measured once per run and role and carried into
+  every other space on the run (`runs.carrier`, `runs.validate(carried=)`). Exact measurements only. Superseded
+  the next day (below): that first cut still asked the encoder each collection's set and sixteen.
+- **THE GATE IS PER EMBEDDER, SECOND CUT** (operator, 2026-12-06: "you delete any trace of the per collection
+  gating"; 03 §3.3 amended again). The run's ANSWERS are kept on the node per run, keyed by the request as sent
+  — inputs, model, window, api (`app/hold/gate_answers.py`, derived data) — and every other collection's gate of
+  an exact run is served them: its statement is arithmetic against its own reference, and the encoder is asked
+  only which run answers (tests: civil, same requests, sends the two probes and nothing else). Never served: a
+  batch unless the run is batch-invariant, the park cycles, the batching's lanes. A text another window cuts
+  otherwise is another request, asked and kept. `runs.carrier` no longer requires the source statement to PASS
+  its own Codex (its verdict is its space's, not the run's). `hold embedder check <EMBEDDER>` takes an
+  `embed_model`, a `query_model` or a collection (its embedders) and checks every held collection on it, longest
+  window first, collections already holding statements first among equals; `collection new` checks its one.
+  The node's swap scripts call it once per embedder (München, deploy/engine-swap).
+- **A STOP IS A ROLLBACK** (München, 11:54Z): the qwen4 swap pass (`trap finish EXIT`), stopped with `systemctl
+  stop`, left the VeGa package live on b243, gutenberg paused and the web down until rolled back by hand at
+  11:56Z. bash does run an EXIT trap on SIGTERM; nothing protected the rollback from `set -e`, a second signal or
+  systemd's SIGKILL at TimeoutStopSec. `deploy/engine-swap/undo.sh`: an undo journal (each change writes the
+  command that puts it back), replayed newest first on any exit not committed — failure, TERM/INT/HUP, a second
+  stop ignored — and by `--replay` as the unit's `ExecStopPost=` after a SIGKILL; a running child gets the stop
+  at once (`undo_run`); a failed step stays and the next pass refuses (exit 2) until it is replayed. Run the
+  pass with `KillMode=mixed`, a long `TimeoutStopSec` and that `ExecStopPost=`.
+- **`louise-chat`** (operator: "Build louise-chat"; 07 §7.4 amended): the node's chat model on Louise's `/v1`,
+  no search. One name in Open WebUI whatever the mode — the mode's model answers (`chat_large` in query mode,
+  `chat_small` in embed mode) through Louise's own client, so its memory management; the client's messages and
+  sampling as sent (none: the model file's own, not a search's 0.3); the answer's `model` names who answered.
+  Before it, a plain chat went to LocalAI directly and bypassed the keeper. app/plain_chat.py. Then, the same
+  day: the request's log connection shared across threads (#1230, its line was refused live); a cap is
+  `finish_reason` "length" with nothing added to the text (#1231, Open WebUI's titles); NATIVE FUNCTION CALLING
+  (operator "B"): the client's `tools` as sent, the calls back as OpenAI's `tool_calls`, streamed as the
+  endpoint's own deltas (`llm.ToolDeltas`, `llm.chat_reply`). Owed: one Native-mode tool round in Open WebUI on
+  the node — the engine must stream `delta.tool_calls` (LocalAI's tools path), which only the node can show.
+  CONTEXT 131,072 for both mode models (operator, 2026-12-05: "B" 32,768 in #1234, then "Go 131072 for both"):
+  Open WebUI's "Chat" read a web page in embed mode and asked 18,760 tokens of the 9B's 16,384. The 9B and the
+  35B (and the 35B's candidate arms, held to its file) went to half their 262,144; Ask's own budget stays 16,384
+  (`llm.CONTEXT_TOKENS`, guarded by tests/test_answer_context.py). Owed from the node: each model's card size at
+  load before and after (estimated KV 4 GiB for the 9B, 2.5 GiB for the 35B: only every fourth layer keeps a KV
+  cache) and one 25k-token request. MEASURED on the node (München, 2026-12-05, embed mode): the 9B at 131,072
+  takes 9,679 MiB whole (estimate 9,420), loaded beside the embed-mode encoders with no eviction or refusal; a
+  ~100k-token request answered 200 in 132 s; at 32,768 Qwen4 took ~25k tokens in 28 s and refused 52,035 by
+  the server's count. Open WebUI v0.13.5 caps a fetched page at 100,000 characters (#1236, set and read back).
+  Qwen4 (query mode's chat_large, `louise-chat-qwen4-35b-a3b--qwen4`) at 131,072, steady card: 25,158 MiB whole,
+  weights 21,162 (bench -v), so context and buffers ~4.0 GB — above the 2.5 GiB KV estimated from the 35B's
+  layout (its indexer, MTP layer and hyper-connections are not in that estimate). The card read 29,387 of
+  32,656 MiB with it loaded beside four small models; no eviction or refusal.
+
+### 2026-12-04
+
+- **AN IDLE EMBED PRODUCER SAYS WHY** (app/worker.py `_say_idle`, app/run_check.py `why_not`). After the 20:29Z
+  restart every producer slept at "no work" for 9+ minutes, the card at 6 W and Met's documents ready, and no line
+  said which refusal held them. Four of `run_check.embed_allowed`'s refusals log nothing, by design, since they
+  repeat every round: retired, a look of this collection still running, another look holding the model's lock,
+  and a cached refusal. Neither did the empty candidate set. Now each refusal on the producer's path names itself
+  on the producer's own thread. The producer writes `embedding idle: <why>` once per change, and again every
+  10 min while that reason holds, except "nothing to embed", which is said once. A test fails on any bare
+  `return False` left on that path.
+
+- **EVERY ORIGIN ON HTTP/1.1, ONE KEPT-ALIVE CONNECTION PER PARALLEL FETCH** (the operator, "A";
+  app/rage/origin_client.py). The Met ran at 1.25 MB/s (0.35 objects/s) with its trial's 30 connections, because
+  since 12-01 every request to a host went over ONE HTTP/2 connection. The worker's stack dumps showed ~21 threads
+  queued on httpcore's HTTP/2 read lock. Measured in the worker image (München, 30 at once, 45 s):
+  - HTTP/2: 3.1 MB/s, first byte after 5.3 s, the connection dropped by the server at 17 s;
+  - HTTP/1.1: 12.45 MB/s or more, first byte after 0.16 s.
+  The client's pool now sets no bound of its own; the engine's endpoint slots (the collection's `connections`, the
+  origin's max_conns) are the bound.
+- **QWEN4 QUICK TEST DONE** (the operator's "Paused node, warm load, same workload, 5 min, GPU load comparable";
+  München, engine-qwen4; qwen4.md):
+  - Arm 1 (Q4_K_M): TTFT median 5.31 s (p90 6.77), overall 29.98 tok/s, decode 75.8.
+  - Arm 2 (hc16): TTFT 4.99 s (p90 6.63), overall 28.69 tok/s, decode 63.1. Decode is −17 %, from ~300 MB more read
+    per token; overall is −4 %, as prefill dominates Ask's prompts. GPU busy is within 2 points of arm 1.
+  - Arm 3 (MTP): half on every figure, stays off.
+  - `chat_speed_ab` now runs each arm alone; arm 2's first load had been refused with arm 1 still loaded.
+  - Default arm 1 until the operator decides.
+  - OUR 35B IN THE SAME CONTEXT (the operator: "Compare our 35B in the same context"): on engine-qwen4, TTFT 4.94 s,
+    overall 34.81 tok/s, decode 102.5, prefill 894, busy 100 %. Qwen4 arm 1 is slower on every figure: decode −26 %,
+    overall −14 %, TTFT +8 %. On the live engine the 35B decodes 95.9 tok/s, so engine-qwen4 gives it +7 % decode and
+    +2 % overall.
+- **LOUISE-CHAT THINKS AT ITS CARD'S LEVEL** (2026-12-06; operator: "Fix also the reasoning of the louise chat through
+  openwebui, and set the reasoning level to the recommended one for 'chat'"). Open WebUI's `louise-chat` ran with the
+  file's thinking off and dropped any `reasoning_effort`. Now app/plain_chat.py `THINKING` gives Qwen4-35B-A3B its
+  card's "high: for common tasks (default)" and the card's thinking sampling for unsent values. Open WebUI's Reasoning
+  Effort wins (xhigh/high/low/off; medium→high, minimal→low, none→off; another word is a 400). The level reaches LocalAI
+  as request `metadata`, which goes over the file's `reasoning.disable`. The reasoning comes back as
+  `reasoning_content`. Because the file disables LocalAI's own extraction, any reasoning the engine leaves in the
+  content (up to `</think>`) is split out by `llm.InlineThought`. Louise's own answers are unchanged. Owed from the node: one streamed request showing reasoning
+  first at "high", and a new chat's title (without a Task Model, titles think too).
+- **QWEN4 THINKING OFF NEEDS `reasoning.disable: true`** (2026-12-06). München's describe-ten-1206: the Qwen4
+  describer refused all ten masterpieces, HTTP 500 "enable_thinking=true with reasoning_effort=off". LocalAI v4.11.0
+  takes only "none" as its own disable; with "off" its load probe sets thinking ON from the template, over the file's
+  `enable_thinking: false`. All four Qwen4 files and both installs now carry `"reasoning": {"disable": true}`; the test
+  resolves the kwargs as LocalAI does (docs/notes/qwen4.md). The node's `--qwen4` copies need the same line.
+- **QWEN4 ARM 3: ITS OWN MTP DRAFTING** (the operator, on "our model files don't use it": "why?"; qwen4.md). There was
+  no reason but scope: arms 1 and 2 copy the 35B's file, which drafts nothing. `louise-chat-qwen4-35b-a3b-mtp` is arm
+  1 plus `spec_type:draft-mtp`, drafting on the file's own MTP block, with no draft file. It runs in the same quick
+  test as a third arm. All three arms now say `reasoning_effort: "off"`. The 35B's `"none"`, copied in, made Qwen4's
+  template refuse the first quick-test request (HTTP 500). "off" is the template's own word for no thinking, an empty
+  think block, and is tested on the pinned file's template.
+- **ARM 1 IN PLACE; ARM 2'S FETCH RESUMES** (the operator: "Check if the model's download is stuck or running"). Arm
+  1's single-connection gallery download ran at ~3 MiB/s. Eight connections measured ~16 MiB/s, so München cancelled
+  it and finished with aria2c from a copy of the 9.4 GB already held: ~32 MiB/s, done in 1,603 s, sha256 OK. Arm 2's
+  first run failed when the CDN dropped a 64 MB range after 9.4 MB, with nothing kept. `tools/qwen4_hc16.py` now asks
+  in 8 MiB pieces, eight in flight, each resumed from its first missing byte, with a ledger so a rerun asks only for
+  the rest (qwen4.md). Its second run fetched everything (917 s), then refused: 246 hc tensors, not 160. The count had
+  been read from bartowski's recipe, not the file. It now swaps the hc tensors held at Q8_0, which are exactly the 160
+  matrices of the 40 layers. The 82 F32 norms and the MTP block's Q4_0 ones are kept. Tested on the pinned file's own
+  header.
+- **QWEN4'S TWO ARMS PREPARED** (the operator: "1 as default and prepare 2 for speed comparison"; qwen4.md, "The two
+  arms"). Arm 1, the default: bartowski's Q4_K_M pinned to commit 33a60f7a with its sha256. Arm 2: the same bytes but
+  its 160 hyper-connection tensors at F16, made on the node by `tools/qwen4_hc16.py` from bartowski's BF16 (about
+  1.1 GB of HTTP ranges, not 113 GB; exact in F16's normal range). Both load on engine-qwen4 or later; the speed
+  comparison runs on the B70 once that engine is live.
+- **QWEN4-35B-A3B STAGED ON THE UPSTREAM-CHAIN CANDIDATE** (the operator: "Add them to the upstream-chain candidate";
+  qwen4.md). 0044 carries llama.cpp 7dca4a8d and 74e7f446 (#33626) unchanged; `engine-qwen4.series` (`790799dea196`) =
+  engine-vision + 0044. Not in LocalAI's gallery yet. On SYCL the fused top-k mask has no kernel: llama.cpp builds the
+  mask from ops SYCL has, about 15 more kernels per sparse-attention layer, an estimated 10–25 % of decode. vLLM runs
+  Qwen4 on CUDA and ROCm only. The kernel WRITTEN (the operator: "Write it"): 0045, test-backend-ops TOP_K_MASK 38/38
+  against the CPU on the SYCL CPU device; `GGML_SYCL_DISABLE_TOP_K_MASK=1` for the A/B on the card. Candidate now `790799dea196`.
+
+### 2026-12-01
+
+- **THE RELEVANT TESTS ONLY BEFORE A DEPLOY** (operator, 2026-12-01, to München, verbatim: "only the relevant tests
+  are run before deployment; in case the deployment has subsequently an issue in an untested area, a full testing is
+  done. Anyway, you must understand why the faulty area was kept out of the first test round"). One rule for every
+  session and the deploy: `python -m tools.relevant_tests --base <live> --out <file>`, each test with the rule that
+  picked it and each changed file no rule covered; `--explain <test>` says why one was left out. The deploy runs that
+  list alone with `ONLY_EXTRA=1 TESTS_EXTRA=<file>`. A failure in an untested area: the full suite, the rule's miss
+  recorded with its reason, the rule widened.
+- **WIKIDATA'S VECTOR SEARCH, 2.9 s A QUERY: ITS INDEX WAS TRAINED AT TOY SIZE** (München, read only, 28fcdcb).
+  34.7M rows in 512 partitions: the base was built at ~100k rows, and every delta since assigned its rows to those
+  centroids (partitions of up to 1.4M rows). Lance merges the NEWEST k segments, never the base, so our merge of every
+  delta past the cap rewrote every row since the base each time (~9 GB at 05:03 and 06:34). Fixed in code
+  (app/index_segments.py): deltas merge by size tiers (Bentley–Saxe; simulated 149.5M rows written for 34.5M added,
+  against 425M), the base is retrained once its deltas outnumber it, or where it has under half the partitions its
+  table asks for, each over Lance's 8,192 rows (gutenberg: 452 for 10.5M rows, folded into before deltas existed), the
+  k-means sample held under 4 GiB. WIKIDATA REBUILT BY HAND (the operator's "A"; München, own container, 10 CPUs):
+  94 min 28 s, peak memory 3.17 GB, ~980 GB read over its 141 GB of vectors, ~9 GB written; one segment of 4,096
+  partitions (0 to 126,564 rows); the 30/30 unfiltered query 0.110 s median (was 2.918 s), 26x. GUTENBERG RETRAINED
+  by the worker at the deploy (066d3a1, 19:35-20:19Z): 10,489,255 rows, 4,096 partitions, 2,628.7 s, one segment; the
+  30/30 query 0.127 s median (was 0.414 s), 3.3x. The worker's cgroup peaked at 19.8 GB of its 24 GiB cap (max 0,
+  oom 0), the file cache the build read and the build's own memory not to be told apart; so a build now runs in a
+  single-use child that says its own peak, and a build killed for memory leaves a mark the worker stands down on
+  (the OOM rule) until the operator's `hold index build` clears it.
+- **THE B70 WOULD NOT IDLE: OUR GPU PROBE HELD ITS GT AWAKE** (gpu-idle.md; the operator: "I suspect that it stays
+  high making it consume 93W"). With no model loaded: 2800 MHz, gt-c0, 92 W, about 110 s of RC6 in 10 h. xe holds GT
+  forcewake for as long as a PMU engine event is open, and the probe's busy sampler kept them open for ever. Fixed in
+  `app/gpu_pmu.py`: the counters close after 30 s of idle engines and reopen when a GT leaves C6, watched through
+  `gt-c6-residency`, which takes no forcewake. CONFIRMED on the node (06:52–06:55Z): RC6 0 % and 92 W with the
+  probe up, 100 % and 7 W with it stopped. Live 08:56Z (28fcdcb), it FLAPPED: the second after each close was
+  judged a wake (RC6 1 %, 59 W). Second cut: that second is a baseline, a GT wakes the counters only once seen asleep.
+  The second cut LIVE since 14:32Z (1ba2f96): idle with 9 models loaded, RC6 97 %, 8 W, 0 MHz; the operator's idle test.
+- **LIVE: engine `ab5574b6d386` (`engine-host.series`: engine-memory + 0038) WITH LOCALAI 0039, NOTHING PAGES PAST THE
+  HOST'S FLOOR** (paging-bounded.md, "The live engine"; the operator: "Do it", after the global OOM of 2026-11-30 22:04Z).
+  - The three card checks passed (23:54–23:57Z): a paging load at a floor of 8 GiB went ahead; at 60 GiB it was refused 503
+    with Retry-After while the resident answered with its pid unchanged; back at 8 GiB the next load had no cooldown.
+  - The swap pass: the byte check identical; five gates exact over three fresh loads, fingerprints identical (wikipedia
+    bge-m3, gutenberg qwen3-4b, pubmed medcpt query, NeuRIS and wikidata nemotron); 20 of 20 unloads fast, exit 0. Step 5:
+    MADLAD T4 375/379 (the known four, as on 2730aa92d06d), T3 625/626 (626/626 before), median 0.48 s against 0.42;
+    rerank and chat running when München's session closed at 01:29Z. Open: the A/B for the median and T3's one
+    mismatch (paging-bounded.md, "Open after step 5").
+  - Rollback: engine `2730aa92d06d` and server 0032 (`localai-backends-bak-host-*`). Next: the app swap of main 63b47b22,
+    #1094's Louise side.
+
 ### 2026-11-30
 
 - **THE GUTENBERG GRAPH IS `gutenberg-data`** (operator: "Actually call the annotation gutenberg-data";

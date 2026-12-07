@@ -473,6 +473,32 @@ def _parsed(response, recipe: "collections_mod.EmbedRecipe", read):
 def _request_vectors(batch: list[Item], timeout: float,
                      recipe: "collections_mod.EmbedRecipe",
                      runs: set | None = None) -> list[list[float]]:
+    """One request to the encoder — or, inside a gate of a run another
+    space's gate already measured exact, that run's kept answer to the same
+    request (THE GATE IS PER EMBEDDER, app/hold/gate_answers.py): what an
+    exact run answered is what it answers again, so the card is not asked
+    twice for one embedder. Every answer a gate gets is kept for the next."""
+    from .hold import gate_answers
+    s = gate_answers.current()
+    if s is None:
+        return _request_sent(batch, timeout, recipe, runs)
+    window = (recipe.ctx or None) if (recipe.api == VEGA and recipe.cut == TOKEN_CUT) else None
+    got = s.lookup(batch, api=recipe.api, window=window, model=recipe.model or "")
+    if got is not None:
+        if runs is not None:
+            runs.add(s.run_id)
+        return got
+    mine: set = set()
+    vecs = _request_sent(batch, timeout, recipe, mine)
+    if runs is not None:
+        runs.update(mine)
+    s.record(batch, vecs, mine, api=recipe.api, window=window, model=recipe.model or "")
+    return vecs
+
+
+def _request_sent(batch: list[Item], timeout: float,
+                  recipe: "collections_mod.EmbedRecipe",
+                  runs: set | None = None) -> list[list[float]]:
     # Every request passes its server's gate (app/rage/dispatch.py): at most the
     # server's concurrency at a time, the highest level first. The wait is
     # bounded by this request's own timeout.
@@ -887,6 +913,11 @@ def _embed_batch(batch: list[Item], timeout: float,
             # deferral that pauses the collection's embedding) — never the
             # documents' (CLAUDE.md: deferral is not failure)
             raise _endpoint_error(recipe, e.response) from e
+        if recipe.keep is not None:
+            # A DERIVED SPACE (02 §2.7): the answer, vouched as the encoder gave
+            # it, cut to the space's width — raw ones too, so every vector this
+            # recipe yields is the space's (`EmbedRecipe.keep`)
+            vecs = [cut_to(v, recipe.keep) for v in vecs]
         n_bad = sum(1 for v in vecs if _invalid(v))
         if raw and _unhealed.get() and len(vecs) == len(batch):
             return vecs                  # as the engine gave them, a NaN among them (`unhealed`)
@@ -910,6 +941,16 @@ def _embed_batch(batch: list[Item], timeout: float,
     raise RuntimeError(
         f"embedding server returned {n_bad} null/NaN vectors even after "
         f"retries (upstream numeric failure — check backend flags)")
+
+def cut_to(v, keep: int):
+    """09 §9.3's truncation, before the space's normalisation: the first
+    `keep` dimensions of an encoder's answer. An answer narrower than `keep`
+    is the endpoint's fault (another model answered), never cut: it is
+    returned as it came and fails every width check after."""
+    if v is None or len(v) < keep:
+        return v
+    return list(v[:keep])
+
 
 def _split(batch: list[Item], timeout: float, recipe: "collections_mod.EmbedRecipe",
            *, raw: bool, runs: set | None) -> list[list[float]]:

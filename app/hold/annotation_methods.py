@@ -702,6 +702,7 @@ def _produce_child(root: str, name: str, method_name: str, out: str, error: str,
                    deltas_json: str = "null") -> None:
     from app import parallel
     _stop_outside_last_writes()
+    parallel.name_process(parallel.METHOD_COMM)
     parallel.watch_parent()
     deltas = json.loads(deltas_json)
     _said(error, lambda: produce(Path(root), name, method_name, Path(out), log=_child_log, deltas=deltas))
@@ -723,6 +724,7 @@ def _finish_child(root: str, name: str, method_name: str, claims: str, result: s
                   against_json: str = "null", since_json: str = "{}") -> None:
     from app import parallel
     _stop_outside_last_writes()
+    parallel.name_process(parallel.METHOD_COMM)
     parallel.watch_parent()
 
     def body() -> None:
@@ -741,6 +743,7 @@ def _recheck_child(root: str, name: str, result: str, error: str, against_json: 
 
     from . import annotations as ann
     _stop_outside_last_writes()
+    parallel.name_process(parallel.METHOD_COMM)
     parallel.watch_parent()
 
     def body() -> None:

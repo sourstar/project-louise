@@ -109,6 +109,15 @@ louise hold
                  side, calibration set, reference and tolerance, carried, nothing embedded; her endpoint and model
                  C's file's; her manifest and text index S's, her manifest copied and her text index S's OWN, read where it lies (`state/text-index.json` names `S/index`; never copied nor hard-linked; it moves nothing, so no node stop: routed; the static share, 2026-11-27), one index identity, so she reads S's
                  (docs/notes/sister-shared-index.md); her slices S's. gutenberg-nemo, 2026-11-27)
+              new <plugin> --name N --sister-of S --truncate D [--dry-run]
+                (a TRUNCATED SISTER, 02 §2.7, added 2026-12-03, normattiva-nemo-1024: S's space at D dimensions,
+                 `derivation` {from: S's space_id, kind: truncate, params: {keep: D}} (09 §9.3); her calibration
+                 member S's, cut by the same function; every answer of her encoder cut to D before it is
+                 normalised; the CPU reference read cut. Refused beside any other change to the space or layers.
+                 Case J: carry — her text index COPIED, never read from S's by path, so shelving S takes nothing
+                 she reads — then her vectors cut from S's (book_id windows on threads, re-normalised, each window
+                 marked in the same transaction, resumable), nothing embedded; then her CPU reference and gate.
+                 `node pause S` first)
                                                                        case J, a SISTER INTO A HELD SPACE (added 2026-11-08, normattiva-nemo): `derive` of her sister S
                                                                        into C's space and layers; carry — her parts seeded from S's snapshot, S's manifest and text index
                                                                        copied with nothing of S's vectors said held (A1i); where S cuts by other layers, RELAYERED: the
@@ -191,7 +200,9 @@ louise hold
                                                                        bytes), the describer `[models] image_to_text` names and its load in force as VeGa states
                                                                        it (`/vega/loads?model=<its LocalAI name>`, then `/vega/runs/<id>`: the engine and the load's weights digest),
                                                                        its model file as served (`/api/models/edit`, `step_of.method.config`), the platform's
-                                                                       `describe/method.json` and read set. Refused before anything is made where the stated
+                                                                       `describe/method.json` and read set; her prompt is her source plugin's own `describe_prompt`,
+                                                                       the platform's where it supplies none, or `--prompt-file FILE` (operators only, never a
+                                                                       dialog; operator, 2026-12-07), and which one is said. Refused before anything is made where the stated
                                                                        run lacks `parallel:1`, `cache_ram:0` or its vendor's mode (app/hold/step_create.py)
               read N [--gate] [--batch K] [--limit L]
                                                                        a step-sister's method run (03 §3.2): `--gate` reads the read set one at a time, in
@@ -241,7 +252,11 @@ louise hold
               ack <collection> --origin-unchecked [--yes]              print what passed and what could not run; record the decision to use a copy whose origin could not be checked (03 §3.6)
               ack --web-sources [--yes]                                print the web-sources disclaimer; record this node's acceptance, once (04 §4.4)
               certify <collection> <snapshot>                          sign a snapshot as this collection's certifier
-              forget <collection> [--kinds …] [--yes] [--dry-run] [--here]  stop holding: remove this peer's copy and its state; --here when no worker runs
+              forget <collection> [--kinds …] [--yes] [--dry-run] [--here] [--with-corpus]
+                                                                       stop holding: remove this peer's copy and its state; --here when no worker runs.
+                                                                       Its CORPUS (the origin folder) is kept and named with its size unless
+                                                                       --with-corpus (operator, 2026-12-02); one inside the collection is refused
+                                                                       without it; a deposit's documents go with it (02 §2.9)
               unshare <collection>                                read no sister's text index any more: an empty index of its own, its fts marks reset, indexed again (its lock: `node pause` it first; 2026-11-27)
               rename <collection> <new-name> [--dry-run]               the same collection under another local name; nothing recomputed
               lock <collection> | unlock <collection>                 kept as it is / served again: the file's `locked` (§7.8; added 2026-11-27)
@@ -252,7 +267,8 @@ louise hold
                                                                        shelved / boxed: with --apply its whole folder goes to the archive root
                                                                        (LOUISE_ARCHIVE_ROOT) behind a link, and comes back when it is online
                                                                        again — an offline pass: the node-wide worker lock, exit 3 while the
-                                                                       worker runs (`node stop` first). boxed first prunes every derived index
+                                                                       worker runs, whose own mover does the same in the background
+                                                                       (app/shelf_mover.py, 2026-12-07). boxed first prunes every derived index
                                                                        (the text index, its catalogue and facets, every Lance index; never the
                                                                        records, the vectors or the corpus), rebuilt by the worker once online
               migrate <collection> [--apply]                           the 09 §9.3 fields a Codex predates added, each as null — collection_id moves; printed unless --apply
@@ -469,6 +485,12 @@ louise node
                                                                        exit 0. At most --wait (default 120 s: the worker's retirement of the collection's threads, 60 s at most, and a round to
                                                                        reach it; 0: not at all, the pause recorded and nothing waited for); past it, exit 3 — the route's 503, a deferral — the
                                                                        pause recorded and still being applied. The node's own pause releases no lock and waits for nothing (amended 2026-11-28)
+  ask-hold --minutes N [--why TEXT] | --off                            ASK ON HOLD (added 2026-12-06, operator: "B it is better for any user trying to connect";
+                                                                       app/ask_hold.py): every question — a POST to an Ask path, its voice included — is answered
+                                                                       503 with a Retry-After and the reason ("the node is measuring an engine; back in about N min"),
+                                                                       and nothing of it runs; every page stays up. Lifted by `--off`, or by itself after N minutes,
+                                                                       so a gate that dies never leaves Ask closed. The engine-swap gate uses it in place of stopping
+                                                                       the web container, which TrueNAS read as the app crashed
   resume [<collection>]                                                the node goes back to what its mode of use runs — everything in embed mode and in custom mode,
                                                                        query mode's own run mode in query mode (amended 2026-11-25) — or one collection
   mode [embed|query|custom]                                            the node's MODE OF USE, read or switched (added 2026-11-25, operator; a third mode and the word
@@ -610,6 +632,13 @@ louise dev                                                             operator 
                                                                        one over each index, on the parse pool; read-only, writes nothing (added 2026-11-17)
   unindexable <collection> <uid> [--yes]                               a document the plugin now refuses: out of every index, its error written at once; writes
   mark-embedded <collection>                                           documents whose every chunk has a vector here and whose row says embed_done = 0, marked; writes
+  embed-first <collection> (--native-range LO:HI | --ids FILE)         these documents embedded before the rest (operator, 2026-12-02: wikidata's property records):
+                                                                       each held and not yet embedded one queued in the worker's embed queue, which every embed
+                                                                       selection reads before its rowid order — the worker embeds them under its own gates; one
+                                                                       embedded or declined (-1) is counted and left. --native-range: numeric native ids, read
+                                                                       as primary-key ranges (one per digit count), so give it tight (wikidata's properties:
+                                                                       1000000000:1000099999); --ids: uids or native ids, one a line. Writes the queue only, in
+                                                                       short windows; nothing to stop (app/embed_first.py)
   cache-evict [--idle-hours H] [--dry-run]                             the packs built from the source downloads idle H hours (default 24), removed and built again
                                                                        upon need — what the worker does once an hour (operator, 2026-11-14: "only upon need");
                                                                        never one being built, nor one a reader asked for; writes
@@ -763,8 +792,10 @@ reader needs at the command line:
   every relation — a sister's or a corrective sister's from her sister, a
   daughter's from her mother — and the community entry follows `embedding`.
   The defect file is the `replaces.defect` object of 03 §3.6.
-- **`ack`.** Prints `LICENSE-TERMS` from the copy (04 §4.4; 09 §9.13)
-  and, on a terminal, waits for consent; `--yes` records without asking.
+- **`ack`.** Prints `LICENSE-TERMS` from the copy (04 §4.4; 09 §9.13),
+  and a step-sister's `LICENSE-TERMS-OWN` after it (her own licence, the
+  ODbL 1.0; each checked against its own pin, one acknowledgement over
+  both, *amended 2026-12-06*), and, on a terminal, waits for consent; `--yes` records without asking.
   The acknowledgement is written to the collection's state directory
   (§7.8). A yellow or red collection is not fetched, built, embedded,
   indexed, shared or searched until it exists: every such command exits
@@ -879,7 +910,17 @@ reader needs at the command line:
   writes the pointer of 03 §3.7 (09 §9.11) for `share` to publish.
   Refuses (exit 2) when this peer's key is not the Codex's
   `certifier.key`.
-- **`embedder check`.** The calibration check of 03 §3.3 against the
+- **`embedder check <EMBEDDER>`.** The calibration check of 03 §3.3,
+  PER EMBEDDER (*amended 2026-12-06*, operator: "you delete any trace of
+  the per collection gating"). `<EMBEDDER>` is a model a collection file
+  names (`embed_model` or `query_model`), or a held collection, which
+  stands for its embedders. One call checks every held collection on the
+  embedder, each on the sides that ask it, longest window first: the first
+  gates the run in full, every other is judged on that gate's measurements
+  and kept answers against its own reference and asks the encoder only
+  which run answers (03 §3.3). Exit: the worst over the collections; a
+  deferral (3) ends the call. `hold collection new` checks its one new
+  collection. Each is checked against its
   calibration member (09 §9.12), for the run the endpoint states (its
   `Louise-Run`): pass or fail at the Codex's `tolerance`. A pass
   validates that run and keeps its signed statement in
@@ -1877,7 +1918,30 @@ reader hears the synthetic voice of the answer's language.
 `louise/<name>` for each collection a search may use, so a client that
 sends nothing but a model name (Open WebUI) chooses what is searched by
 choosing the model; a body's own `collections` wins; `gutenberg-rag`,
-the old name, is still taken as `louise`. A body with `sources: true` gets the hits the answer's [n] number beside it, `louise_sources` (in a stream, the first chunk, before any word; an OpenAI client ignores the key): one search for both, which the Open WebUI pipe (`deploy/openwebui/`) shows as its sources; and `louise_pdf` (in a stream, the chunk after the last word): the path `/api/ask/pdf/<id>` of the answer's PDF, which `GET` lays out (`?paper=a4|letter`), kept 24 hours in the node's memory, 404 after (*amended 2026-11-11, operator: "The links to the origin are available in the list of the sources"*; docs/notes/ask-pdf.md). And `kind` (`auto`, the default, `facts`, `literature` or `all`; *amended 2026-11-27*, docs/05 §5.4, docs/notes/fact-fiction-search.md), which `/api/search`, `/ask/query`, `/api/ask/search` and MCP's `louise_search` take alike: what the search leaves out before its rerank, answered as `kind_applied`, `kind_by` and `left_out {count, by_basis}`, and recorded in an admin's query trace. And `search_id`, the `X-Louise-Search` header of the Ask page's `/ask/query`: the answer is written from that search's hits instead of searching again (one question, one search; kept 10 minutes; unknown or expired, the answer searches as before). **The Ask page asks through a relay** (*amended 2026-10-28, operator: "the web gui session is not reset by the browser dropping a query … if the query is stuck or dropped I should see a notification"*): `POST /ask/relay` starts its search (`{"kind": "search", "search": <the /ask/query body>}`) or its answer (`{"kind": "answer", "answer": <the /v1/chat/completions body>}`) as a job on the node and returns its `id`; `GET /ask/relay/<id>/events` is the job as Server-Sent Events — a `status` first, then numbered `result`, `delta`, `stuck`, `moving`, `cut` and a final `end` (`done`, `failed` or `dropped`, with why) — from the event after `Last-Event-ID`, so a browser that reconnects loses nothing; `GET /ask/relay/<id>` is where it stands and `DELETE` cancels it. The job runs whatever happens to the connection; it is cancelled when nobody has listened for 120 s (a search never runs for nobody), said to be stuck after 60 s without progress (never cancelled for it), kept 10 minutes after its end for a page that reloads, and its owner's alone (app/relay.py). `/ask/query` and `/v1/chat/completions` are unchanged for every other client. **MCP over HTTP**
+the old name, is still taken as `louise`. **`louise-chat`** (*amended
+2026-12-05, operator: "Build louise-chat"*; app/plain_chat.py) is the
+node's chat model itself, with no search: one model name whatever the
+node's mode, answered by the chat model the mode names when the request
+comes (`[models] chat_large` in query mode, `chat_small` in embed mode,
+`chat` in custom; §7.8), through Louise's own client and so its memory
+management (loaded first, room made where the card refuses it, its use
+counted). The messages go as the client sent them, a system message
+included; its `temperature`, `top_p`, `top_k`, `min_p`, the penalties,
+`seed` and `max_tokens` (or `max_completion_tokens`) go as sent, and what
+it leaves out the model's own file decides — never the 0.3 of a search's
+answer. The answer's `model` names the model that wrote it. NATIVE
+FUNCTION CALLING (*amended 2026-12-05, operator: "B"*): the client's
+`tools`, `tool_choice` and `parallel_tool_calls` go to the model as sent;
+the calls it asks for come back as OpenAI's `tool_calls` — in a stream as
+the endpoint's own `delta.tool_calls`, relayed as they come, word by word —
+with `finish_reason` "tool_calls"; the client runs its tools and sends their
+results as `tool` messages, which go as sent. A conversation over the model's context is a 400
+`context_length_exceeded`. An answer the token cap ended says so as
+OpenAI does, by `finish_reason` "length" alone, streamed or whole, its text
+the model's only (*amended 2026-12-05*: a client's own short cap, an Open
+WebUI title, carried "[answer cut: …]" in its text); a stream that broke
+(an error, no end marker) says so in its text. Nothing of the conversation is logged:
+one event line per answer with its size, time and model. A body with `sources: true` gets the hits the answer's [n] number beside it, `louise_sources` (in a stream, the first chunk, before any word; an OpenAI client ignores the key): one search for both, which the Open WebUI pipe (`deploy/openwebui/`) shows as its sources; and `louise_pdf` (in a stream, the chunk after the last word): the path `/api/ask/pdf/<id>` of the answer's PDF, which `GET` lays out (`?paper=a4|letter`), kept 24 hours in the node's memory, 404 after (*amended 2026-11-11, operator: "The links to the origin are available in the list of the sources"*; docs/notes/ask-pdf.md). And `kind` (`auto`, the default, `facts`, `literature` or `all`; *amended 2026-11-27*, docs/05 §5.4, docs/notes/fact-fiction-search.md), which `/api/search`, `/ask/query`, `/api/ask/search` and MCP's `louise_search` take alike: what the search leaves out before its rerank, answered as `kind_applied`, `kind_by` and `left_out {count, by_basis}`, and recorded in an admin's query trace. And `search_id`, the `X-Louise-Search` header of the Ask page's `/ask/query`: the answer is written from that search's hits instead of searching again (one question, one search; kept 10 minutes; unknown or expired, the answer searches as before). **The Ask page asks through a relay** (*amended 2026-10-28, operator: "the web gui session is not reset by the browser dropping a query … if the query is stuck or dropped I should see a notification"*): `POST /ask/relay` starts its search (`{"kind": "search", "search": <the /ask/query body>}`) or its answer (`{"kind": "answer", "answer": <the /v1/chat/completions body>}`) as a job on the node and returns its `id`; `GET /ask/relay/<id>/events` is the job as Server-Sent Events — a `status` first, then numbered `result`, `delta`, `stuck`, `moving`, `cut` and a final `end` (`done`, `failed` or `dropped`, with why) — from the event after `Last-Event-ID`, so a browser that reconnects loses nothing; `GET /ask/relay/<id>` is where it stands and `DELETE` cancels it. The job runs whatever happens to the connection; it is cancelled when nobody has listened for 120 s (a search never runs for nobody), said to be stuck after 60 s without progress (never cancelled for it), kept 10 minutes after its end for a page that reloads, and its owner's alone (app/relay.py). `/ask/query` and `/v1/chat/completions` are unchanged for every other client. **MCP over HTTP**
 (`POST /api/ask/mcp`) is the Streamable HTTP transport with JSON
 answers: 202 with no body for a notification, a batch answered as a
 batch, `GET` 405 (no server-initiated stream). **Connect** (`/connect`)
@@ -1958,7 +2022,7 @@ then the node's. THE PHRASES THAT COVER THE WAIT (*added 2026-11-26*,
 operator: "prepare the phrases in the main 5 languages and per voice. Each
 time you regenerate the used ones"; `app/fillers.py`,
 docs/notes/hands-free-voice.md §7): `GET /ask/voice/fillers?lang=xx`
-(`voice=…`, the page's choice, counts for an admin only) → `{lang, voice,
+(`voice=…`, the page's choice; a user's only among the voices their profile enables) → `{lang, voice,
 ready: [{id, kind, url}]}`, the clips ready in the voice the reader's
 answer is read in, for one of en, de, fr, it, es (any other: none);
 `voice` is an opaque id, null where nothing is offered. Per voice and
@@ -2644,10 +2708,11 @@ variable, a file, a log line or a message.
              # the Ask page's voice, on CHAT_URL's model server (§7.4 "Speech"; added 2026-11-07): speech to text,
              # voice activity (a clip trimmed to its speech, silence never transcribed), text to speech and its
              # voice. Each optional: a model unset is a voice the page does not offer. `node speech set` writes here.
-             # A RECORDED VOICE IS AN ADMIN'S ONLY (amended 2026-11-16, operator): `tts_voice` and a voice chosen
-             # are read to an admin (the admin token, a user of role admin); every other reader hears the
-             # synthetic voice of the answer's language (`synthetic_voices`, the first named where its language
-             # has none), chooses none, and with none set is not read to (`node speech show` says so)
+             # A READER HEARS THE VOICES THEIR PROFILE ENABLES (operator, 2026-12-06: "Users can use cloned
+             # voices now if they are enabled in their profile"; replacing 11-16's admin only): an admin hears
+             # `tts_voice` or the voice chosen; every other reader the voice they chose among those their Users-tab
+             # row enables, else the enabled synthetic voice of the answer's language (`synthetic_voices`), and
+             # with none enabled is not read to (`node speech show` says so)
              # `tts_steps` (added 2026-11-25, operator): the steps of one synthesis, 4 to 64, sent with every
              # request to the text-to-speech model; fewer are faster and coarser; unset, the model's own (32).
              # A reading's pieces are made at half of it, then 4 more a piece up to it (16, 20, 24, 28, 32;
@@ -2750,10 +2815,18 @@ state = "ready"                                # optional (2026-11-29, operator;
                                                # the collection (`hold collection state <c> <state> --apply`, the collection
                                                # paused; app/vector_place.py `LAZY`, 2026-11-29). shelved / boxed place the
                                                # whole folder on the archive root (LOUISE_ARCHIVE_ROOT) behind a link that
-                                               # takes its name, copied, verified, switched, resumable — `--apply` with the
-                                               # node stopped (app/shelf.py); boxed first prunes every derived index
-                                               # (`shelf.prune`), which the worker builds again once it is online.
-                                               # `hold collection state`, `--set state=…` (app/collection_lock.py `set_state`)
+                                               # takes its name, copied, verified, switched, resumable (app/shelf.py); boxed
+                                               # first prunes every derived index (`shelf.prune`), which the worker builds
+                                               # again once it is online. THE RUNNING WORKER moves them (operator, 2026-12-07,
+                                               # "C": app/shelf_mover.py, a beat a minute, one collection at a time, under its
+                                               # own lock, the seeder let go of its manifest); with the node stopped,
+                                               # `--apply` does the same. Back ONLINE with its folder still on the archive
+                                               # root, it stays kept — not searched, not run — until the worker has moved it
+                                               # back (`collections.coming_back`), then served from its place.
+                                               # `hold collection state`, `--set state=…` (app/collection_lock.py `set_state`),
+                                               # and the web's buttons (operator, 2026-12-07): a Library card's shelf…, the
+                                               # Archive tab's unshelf… / box… (shelved) and unbox… (boxed), each confirmed
+                                               # first; online = ready, or lazy where its table is beside it (app/archive.py).
 share_slices = ["year=1980-1984"]              # optional: serving narrowed to these slices (`share --slices`); absent = all held
 share_kinds  = ["records"]                     # optional: and these member kinds (`share --kinds`); terms, validation,
                                                # calibration and seals are served whatever it says (amended 2026-10-07)

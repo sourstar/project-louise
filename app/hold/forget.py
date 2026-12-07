@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import stat
 from pathlib import Path
 from typing import Any, Callable
 
@@ -31,6 +32,20 @@ from .codex import CodexError
 VECTOR_MEMBER_PREFIXES = ("vectors-", "buckets-", "bundle-", "centres-")
 #: the `--kinds` taken apart today; everything else goes with the copy whole
 KINDS = ("vectors",)
+#: A CORPUS IS DELETED ONLY WITH ITS OWN FLAG (the operator, 2026-12-02, "A"):
+#: a forget keeps the collection's origin folder — days of fetching at an
+#: origin's pace, and runs an origin may no longer serve — unless asked
+#: `--with-corpus`, and names it with its size. A deposit's documents are
+#: the exception: erased with it, no trace (02 §2.9)
+WITH_CORPUS = "--with-corpus"
+class CorpusInside(CodexError):
+    """The collection's corpus is a directory inside it, nobody else reads it,
+    and the forget was not given --with-corpus: refused, nothing removed."""
+
+
+#: the seconds a forget spends counting a kept corpus's bytes (a walk of
+#: /corpora/met's half a million files outlasts minutes): past it, "at least"
+CORPUS_SIZE_S = 20.0
 
 
 #: the vector store renamed aside, under the vector write lock, before it is
@@ -217,12 +232,38 @@ def read_through(root: Path, name: str) -> dict[str, int]:
     return out
 
 
-def shared_folders(root: Path, name: str) -> tuple[list[Path], list[Path]]:
+def corpus_size(path: Path, budget_s: float = CORPUS_SIZE_S) -> tuple[int, bool]:
+    """The regular files' bytes under `path`, and whether the count is whole:
+    a walk stopped at `budget_s` says "at least" (False)."""
+    import time
+    deadline = time.monotonic() + budget_s
+    total = 0
+    for base, _dirs, names in os.walk(path):
+        for nm in names:
+            try:
+                st = os.lstat(os.path.join(base, nm))
+            except OSError:
+                continue
+            if stat.S_ISREG(st.st_mode):
+                total += st.st_size
+        if time.monotonic() > deadline:
+            return total, False
+    return total, True
+
+
+def _said_size(n: int, whole: bool) -> str:
+    from .recreate import human
+    return human(n) + ("" if whole else " at least (counted for 20 s)")
+
+
+def shared_folders(root: Path, name: str, *, with_corpus: bool = False) -> tuple[list[Path], list[Path]]:
     """`(removed, kept)`: the folders under the shared roots (one mount per
     kind, a folder per collection, 2026-10-12) that `<root>/<name>`'s links
     point at and a forget removes — its SHARD, origin and bundles folders —
     and the origin folders it keeps because another held collection links
-    them (both Normattiva collections read /corpora/normattiva). A link to a
+    them (both Normattiva collections read /corpora/normattiva) — or, without
+    `with_corpus`, because a corpus goes only with its own flag (the
+    operator, 2026-12-02). A link to a
     folder not named after the collection (a custom origin, linked by hand)
     is not ours and is in neither list. One list for the forget and its dry
     run, so the two cannot disagree."""
@@ -239,7 +280,7 @@ def shared_folders(root: Path, name: str) -> tuple[list[Path], list[Path]]:
         target = Path(os.readlink(link))
         if target.name != name or os.path.normpath(target.parent) != os.path.normpath(shared_root):
             continue                         # a custom origin, linked by hand: not ours
-        if link_name == "origin" and _linked_by_others(root, name, target):
+        if link_name == "origin" and (not with_corpus or _linked_by_others(root, name, target)):
             kept.append(target)
             continue
         if target.is_dir():
@@ -255,6 +296,20 @@ def shared_folders(root: Path, name: str) -> tuple[list[Path], list[Path]]:
     from app import shelf
     removed += [t for t in shelf.held_in_archive(root, name) if t not in removed]
     return removed, kept
+
+
+def _corpus_kept(root: Path, name: str, kept: list[Path]) -> list[dict[str, Any]]:
+    """The kept origin folders that ONLY the flag kept (not another
+    collection's link), each with its size and how to delete it."""
+    out = []
+    for t in kept:
+        if _linked_by_others(root, name, t) or not Path(t).is_dir():
+            continue
+        size, whole = corpus_size(Path(t))
+        out.append({"path": str(t), "bytes": size, "bytes_complete": whole,
+                    "says": f"the corpus {t} ({_said_size(size, whole)}) is kept: a corpus is deleted only "
+                            f"with {WITH_CORPUS}"})
+    return out
 
 
 #: a hand-over's half-way name, beside the link it replaces
@@ -496,14 +551,14 @@ def ack_heirs(root: Path, name: str, *, dry_run: bool = False) -> list[str]:
 
 
 def forget(root: Path, name: str, *, kinds=None, dry_run: bool = False,
-           retire: Callable[[str], None] | None = None) -> dict[str, Any]:
+           retire: Callable[[str], None] | None = None, with_corpus: bool = False) -> dict[str, Any]:
     """`_forget`, holding the write lock of every collection its origin
     hand-over moves things under (finding H of the second read): taken
     before anything is removed — one held refuses (exit 3), nothing done —
     and let go when it ends."""
     locks = [] if (dry_run or kinds) else _take_heir_locks(Path(root), name)
     try:
-        return _forget(root, name, kinds=kinds, dry_run=dry_run, retire=retire)
+        return _forget(root, name, kinds=kinds, dry_run=dry_run, retire=retire, with_corpus=with_corpus)
     finally:
         for lk in locks:
             lk.release()
@@ -527,7 +582,7 @@ def _release_name(name: str) -> list[str]:
 
 
 def _forget(root: Path, name: str, *, kinds=None, dry_run: bool = False,
-            retire: Callable[[str], None] | None = None) -> dict[str, Any]:
+            retire: Callable[[str], None] | None = None, with_corpus: bool = False) -> dict[str, Any]:
     """Remove the copy at `<root>/<name>` and its held file — or, with
     `kinds`, only those members — and say what went. `retire` is the
     worker's hook that stops the collection's threads before anything under
@@ -550,9 +605,35 @@ def _forget(root: Path, name: str, *, kinds=None, dry_run: bool = False,
         codex = None                        # half gone already: finish the job
     if kinds:
         return _forget_vectors(root, name, codex, base, kinds=kinds, dry_run=dry_run)
+    # a deposit's documents go with it, no trace (02 §2.9): never kept as a corpus
+    with_corpus = with_corpus or (codex is not None and deposit.is_deposit(codex))
+    # A CORPUS INSIDE THE COLLECTION, nobody else reading it: a directory that
+    # cannot be kept once its collection goes, so without the flag the forget
+    # is refused, before a byte moves (the dry run says the same)
+    own = base / "origin"
+    if (not with_corpus and own.is_dir() and not own.is_symlink() and any(own.iterdir())
+            and not origin_heirs(root, name)):
+        size, whole = corpus_size(own)
+        raise CorpusInside(
+            f"forget {name}: its corpus is the directory {own}, inside the collection "
+            f"({_said_size(size, whole)}). A corpus is deleted only with {WITH_CORPUS} (the operator, "
+            f"2026-12-02), and one inside the collection cannot be kept once it goes. Nothing was removed. "
+            f"Move it under the origins root and link it there, or forget with {WITH_CORPUS} to delete it too")
     crossing = origin_moves_cross(root, name)          # before step 1, the dry run too
     if crossing:
         raise CodexError(crossing)
+    # A FETCH STILL RUNNING for it in another process (München, 2026-12-02:
+    # met's fetch went on after its forget, made <root>/met/origin again and
+    # wrote 1,013 objects there; the re-creation's swap then found "met"
+    # taken): refused before a byte moves, the dry run too. The worker's own
+    # fetch is stopped by `retire` below, as before
+    from app.acquire import claim as claim_mod
+    fetching = claim_mod.held_elsewhere(base / "state" / "manifest.sqlite")
+    if fetching:
+        raise CodexError(
+            f"forget {name}: a fetch for it is running ({fetching}): forgetting it now would leave that fetch "
+            f"writing a corpus nobody holds. Nothing was removed. Stop the fetch first (`louise node pause "
+            f"{name}`, or end its pass), then forget")
     plan = [p for p in (held, base) if p.exists()]
     readers = read_through(root, name)
     if readers:
@@ -601,9 +682,12 @@ def _forget(root: Path, name: str, *, kinds=None, dry_run: bool = False,
             # naming the directory alone under-said what goes, the SHARD,
             # origin and bundles folders its links point at (2026-11-07,
             # found sizing normattiva's forget for its re-creation)
-            gone, kept = shared_folders(root, name)
+            gone, kept = shared_folders(root, name, with_corpus=with_corpus)
             out["would_remove"] += [str(p) for p in gone]
             out["kept"] = [str(p) for p in kept]
+            corpus = _corpus_kept(root, name, kept)
+            if corpus:
+                out["corpus_kept"] = corpus
         return out
     removed: list[str] = []
     # 1. the held file: not held from here on, and no round starts a thread
@@ -636,7 +720,9 @@ def _forget(root: Path, name: str, *, kinds=None, dry_run: bool = False,
     #    (2026-10-13). The SHARD folder is this collection's copy and goes;
     #    an origin folder goes too unless another held collection links it
     #    (both Normattiva collections read /corpora/normattiva)
-    for target in shared_folders(root, name)[0]:
+    gone, kept = shared_folders(root, name, with_corpus=with_corpus)
+    corpus = _corpus_kept(root, name, kept)
+    for target in gone:
         if target.is_symlink():
             target.unlink()
         elif target.is_dir():
@@ -666,6 +752,8 @@ def _forget(root: Path, name: str, *, kinds=None, dry_run: bool = False,
     #    them (app/hold/rename.py); a forget ends them
     released = _release_name(name)
     out = {"collection": name, "erased_deposits": erased, "removed": removed}
+    if corpus:
+        out["corpus_kept"] = corpus
     if released:
         out["released"] = released
     if handed:

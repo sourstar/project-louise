@@ -1,6 +1,12 @@
 fastapi>=0.115
 uvicorn[standard]>=0.30
 httpx>=0.27
+# HTTP/2 FOR httpx: installed, not used. The one client per origin
+# (app/rage/origin_client.py) spoke HTTP/2 from 2026-12-01 and HTTP/1.1 since
+# 2026-12-04 (operator, "A"; the Met, 30 at once: 3.1 MB/s on HTTP/2, 12.45 on
+# HTTP/1.1). Kept to measure HTTP/2 again (the standard not adopted, named
+# there)
+h2==4.4.1
 pydantic>=2.7
 jinja2>=3.1
 # FORM PARSING (2026-11-08): Starlette reads a multipart body only with
@@ -152,5 +158,10 @@ orjson==3.13.0
 # reader and its `block_offsets()` (MIT, github.com/mxmlnkn/indexed_bzip2). 1.7.0,
 # released 2025-07-21, prebuilt manylinux_2_28 cp312 x86_64 wheel (no toolchain in
 # the image); 2.0.0 was released 2026-11-18, too new to take (pinned versions are
-# at least two weeks old).
+# at least two weeks old). Both this index's own resume and a wikidata pack's
+# resume (operator 2026-12-07, "B") read a VIEW — the stream's header, then the
+# file from a block: 1.7.0's parallel reader does not hold it to the whole
+# file's combined CRC, its serial one does (bz2_blocks._parallelization). 2.x
+# adds a stream-CRC verifier: tests/test_bz2_blocks.py reads a view to its end,
+# and decides an upgrade.
 indexed_bzip2==1.7.0

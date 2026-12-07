@@ -93,7 +93,7 @@ from typing import Any, Iterable
 
 import numpy as np
 
-from app import derived
+from app import derived, single_flight
 
 KIND = "annotation-claim-index"
 #: a snapshot with more claims than this is searched through the disk index;
@@ -434,6 +434,7 @@ def _works_child(tree: str, dest: str) -> None:
     import resource
     import sys
     from app import parallel
+    parallel.name_process(parallel.CLAIMS_COMM)
     parallel.watch_parent()
     parallel._first_for_the_oom_killer()
     vm = parallel._vm_data()
@@ -546,6 +547,7 @@ def _build_child(tree: str, dest: str) -> None:
     parent's), and an exit code that says whether it wrote or found one."""
     import sys
     from app import parallel
+    parallel.name_process(parallel.CLAIMS_COMM)
     parallel.watch_parent()
     got = build(Path(tree), dest=Path(dest))
     sys.exit(0 if ("ends" in got or got.get("skipped") == "built") else 3)
@@ -699,6 +701,8 @@ class DiskClaimIndex:
         self._frame_bytes = 0
         #: part -> its frame table, within INDEX_CACHE parts
         self._indexes: OrderedDict = OrderedDict()
+        #: the frame loads in flight, one per frame
+        self._flights = single_flight.Group()
 
     def _lines(self, part: int, frame: int) -> list[bytes]:
         """The lines of one frame of one part. BOUNDED (2026-11-22, München:
@@ -708,10 +712,21 @@ class DiskClaimIndex:
         from JSON (`pack_records.read_index`). Now a part keeps its frame table
         alone, the least recently used parts go past INDEX_CACHE, and the
         frames kept are bounded by their bytes."""
-        from app.pack import records as pack_records
         key = (part, frame)
         with self._lock:
             hit = self._frames.get(key)
+            if hit is not None:
+                self._frames.move_to_end(key)
+                return hit[0]
+        # ONE DECODE PER FRAME AT A TIME (app/single_flight.py; 2026-12-07,
+        # the worker killed by 37 threads decoding one records frame at once)
+        return self._flights.do(key, lambda: self._load_lines(part, frame))
+
+    def _load_lines(self, part: int, frame: int) -> list[bytes]:
+        from app.pack import records as pack_records
+        key = (part, frame)
+        with self._lock:
+            hit = self._frames.get(key)          # loaded between the miss and the flight
             if hit is not None:
                 self._frames.move_to_end(key)
                 return hit[0]

@@ -1,0 +1,66 @@
+# Qwen4-35B-A3B as a CHAT candidate, ARM 3: ARM 1 WITH ITS OWN MULTI-TOKEN PREDICTION (the operator, 2026-12-04, on
+# "only the MTP speculative decoding mode reads them, and our model files don't use it": "why?"; docs/notes/qwen4.md).
+# Arm 1's file and settings line for line, plus `spec_type:draft-mtp`. bartowski's file carries Qwen4's MTP block
+# (blk.40, one QSA layer, Q4_0), and llama.cpp's server builds the MTP context on the main model's own weights, so
+# there is no draft file and no download. It drafts tokens that the model verifies in one batch: greedy answers are
+# the model's own, and the speed depends on how many drafts are accepted. Not yet run on SYCL here.
+# LOADS ONLY ON engine-qwen4 (790799dea196) OR LATER. ONE LARGE CHAT MODEL ON THE CARD AT A TIME: `concurrency_groups`.
+# THE EXPERTS' RECORD (LLAMA_MOE_RECORD_DIR, the 35B's env line): this file loads the model WHOLE on the
+# card, so there is no cache and the line is inert (tests/test_localai_staged_moe_record.py).
+{
+  "name": "louise-chat-qwen4-35b-a3b-mtp",
+  "concurrency_groups": [
+    "louise-large-chat"
+  ],
+  "backend": "vega-louise-llama-cpp",
+  "context_size": 131072,
+  "env": {
+    "GGML_SYCL_ENABLE_DNN": "0",
+    "GGML_SYCL_FA_ONEDNN": "0",
+    "LLAMA_MOE_RECORD_DIR": "/data/louise-cache/moe-record",
+    "NEO_CACHE_DIR": "/data/louise-cache/neo-cache"
+  },
+  "flash_attention": "on",
+  "draft_model": "",
+  "function": {
+    "automatic_tool_parsing_fallback": true,
+    "grammar": {
+      "disable": true
+    }
+  },
+  "gpu_layers": 999,
+  "known_usecases": [
+    "chat"
+  ],
+  "mmap": true,
+  "mmproj": "",
+  "options": [
+    "use_jinja:true",
+    "parallel:1",
+    "cache_ram:0",
+    "ubatch:512",
+    "spec_type:draft-mtp"
+  ],
+  "parameters": {
+    "seed": 0,
+    "batch": 2048,
+    "temperature": 0.7,
+    "top_p": 0.8,
+    "top_k": 20,
+    "min_p": 0,
+    "presence_penalty": 1.5,
+    "repeat_penalty": 1,
+    "model": "llama-cpp/models/Qwen4-35B-A3B-GGUF/Qwen4-35B-A3B-Q4_K_M.gguf"
+  },
+  "reasoning": {
+    "disable": true
+  },
+  "reasoning_effort": "off",
+  "chat_template_kwargs": {
+    "enable_thinking": false
+  },
+  "template": {
+    "use_tokenizer_template": true
+  },
+  "threads": 6
+}

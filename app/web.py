@@ -68,6 +68,8 @@ from .acquire.spec import DiskPreflightError, LicenseAckRequiredError
 from .acquire.specs import ACQUIRE_REGISTRY
 from .verify import backend_gate
 from . import stats as stats_mod
+from .rage import fetch_progress
+from . import live_counts
 from . import status as status_mod
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
@@ -153,6 +155,7 @@ def _share(done, total) -> str:
 
 TEMPLATES.env.filters["share"] = _share
 TEMPLATES.env.filters["size"] = gpu.size
+TEMPLATES.env.globals["gib_of"] = gpu.gib_of
 
 
 #: THE BEST ETA's speed (operator, 2026-11-11: "best calculated on the work
@@ -562,12 +565,12 @@ async def ask_voice_report(request: Request):
 
 
 def _filler_reader(request: Request) -> tuple[bool, str | None]:
-    """(admin, the voice the account keeps — an admin's only), as
-    `/v1/audio/speech` reads them (app/api.py `audio_speech`)."""
+    """(admin, the voice the account keeps — a user's counts where the Users
+    tab enables it, `speech.reader_voice`), as `/v1/audio/speech` reads
+    them (app/api.py `audio_speech`)."""
     from . import auth, users
     v = getattr(request.state, "viewer", None)
-    admin = auth.admin(v)
-    return admin, (users.voice_of(auth.account(v)) if admin else None)
+    return auth.admin(v), users.voice_of(auth.account(v))
 
 
 class FillersAskBody(BaseModel):
@@ -1277,6 +1280,7 @@ def read_document(request: Request, collection: str, book_id: int,
     if doc is None:
         raise HTTPException(404, f"{collection} does not hold #{book_id}")
     highlights = [h for h in hl.split(",") if h]
+    reader.footnotes(doc)               # a book's notes at their markers: a view
     _reader_plates(c, doc)
     return TEMPLATES.TemplateResponse(request, "reader.html", {
         "active": "ask", "collection": c.name, "book_id": book_id,
@@ -1343,6 +1347,7 @@ def read_screen(collection: str, book_id: int, hl: str = "", chars: int = 3000):
     doc = reader.document(c, book_id)
     if doc is None:
         raise HTTPException(404, f"{collection} does not hold #{book_id}")
+    reader.footnotes(doc)               # what the page renders, so what is translated
     chars = max(200, min(int(chars), 20000))
     return JSONResponse({"lang": (doc["header"].get("lang") or "?").lower(),
                          "texts": reader.first_screen(doc, [h for h in hl.split(",") if h], chars)})
@@ -1404,6 +1409,11 @@ class RelayBody(BaseModel):
     search: AskQueryBody | None = None
     answer: dict | None = None          # /v1/chat/completions' body (api.ChatBody)
     replaces: list[str] = []            # this page's earlier jobs, cancelled first
+    #: A CHECK THAT THE NODE ANSWERS, NOT A PERSON'S QUESTION (2026-12-03: the
+    #: deploy's own proof query lingered QUESTION_LINGER_S, and the worker's
+    #: embedding stood aside for 5 min after every deploy): the claim is held
+    #: while it runs, as any question's, and does not linger after it
+    probe: bool = False
 
 
 def _relay_owner(request: Request) -> str:
@@ -1620,11 +1630,12 @@ def _relay_answer(job: relay.Job, chat, trace=None) -> None:
                 job.emit("cut", why=value)
 
 
-def _as_question(fn, job, arg):
+def _as_question(fn, job, arg, *, probe: bool = False):
     """A relay job as ONE question on the card (app/rage/dispatch.py
-    `question`): the claim held from its first step to its last."""
+    `question`): the claim held from its first step to its last — and, for a
+    person's, QUESTION_LINGER_S after it; a probe's (`RelayBody.probe`) not."""
     from .rage import dispatch
-    with dispatch.question():
+    with dispatch.question(linger=0.0 if probe else None):
         return fn(job, arg)
 
 
@@ -1757,15 +1768,17 @@ def relay_start(request: Request, body: RelayBody):
         if body.search is None:
             raise HTTPException(422, "a search job needs `search`")
         q = body.search
-        job = relay.start("search", owner, lambda j: _as_question(lambda jj, qq: _relay_search(jj, qq, admin), j, q), label=q.query,
-                          replaces=body.replaces)
+        job = relay.start("search", owner, lambda j: _as_question(lambda jj, qq: _relay_search(jj, qq, admin), j, q,
+                                                                    probe=body.probe),
+                          label=q.query, replaces=body.replaces)
     else:
         from .api import ChatBody
         try:
             chat = ChatBody(**{**(body.answer or {}), "stream": True})
         except Exception as e:   # noqa: BLE001 — pydantic's message, to the page
             raise HTTPException(422, f"an answer job needs /v1/chat/completions' body: {e}")
-        job = relay.start("answer", owner, lambda j: _as_question(lambda jj, cc: _relay_answer_job(jj, cc, admin), j, chat),
+        job = relay.start("answer", owner, lambda j: _as_question(lambda jj, cc: _relay_answer_job(jj, cc, admin), j, chat,
+                                                                    probe=body.probe),
                           label=str((chat.messages or [{}])[-1].get("content", ""))[:80],
                           replaces=body.replaces)
     return {"id": job.id}
@@ -2189,8 +2202,11 @@ def connect_skill_zip(request: Request):
 def model_ids() -> list[str]:
     """`/v1/models`: `louise` (every collection) and `louise/<name>` per
     collection a search may use — choosing the model chooses what is
-    searched, where a client sends no other field (Open WebUI)."""
-    out = ["louise"]
+    searched, where a client sends no other field (Open WebUI) — and
+    `louise-chat`, the chat model of the node's mode with no search
+    (app/plain_chat.py, operator 2026-12-05)."""
+    from . import plain_chat
+    out = ["louise", plain_chat.MODEL_ID]
     try:
         out += [f"louise/{c.name}" for c in query_service.resolve_collections(None)]
     except Exception:   # noqa: BLE001 — a node with nothing listable still answers
@@ -2975,8 +2991,25 @@ def _document_counts_query(collection) -> dict:
         con.set_progress_handler(lambda: (progress(), 0)[1], _COUNTS_PROGRESS_STEPS)
     spans = _archive_spans(collection)
     sql, params = _document_counts_sql(spans)
-    row = con.execute(sql, params).fetchone()
+    # THE LIVE COUNTS' BASE (app/live_counts.py): the triggers' deltas and the
+    # scan read in ONE snapshot, so base = scan − deltas is exact afterwards
+    try:
+        live_counts.ensure(con)
+    except Exception:   # noqa: BLE001 — a manifest that cannot take the row: the scan alone
+        pass
+    con.execute("BEGIN")
+    try:
+        at_scan = live_counts.deltas(con)
+        row = con.execute(sql, params).fetchone()
+    finally:
+        con.execute("COMMIT")
     counts = {k: (row[k] or 0) for k in row.keys()}
+    if at_scan is not None:
+        try:
+            live_counts.rebase(con, counts, at_scan)
+        except Exception as e:   # noqa: BLE001 — the card keeps the scan's counts
+            print(f"{time.strftime('%H:%M:%S')} [{collection.name} warn:library] live counts not rebased: "
+                  f"{type(e).__name__}: {e}"[:300], flush=True)
     if spans:
         # which range these two counts are over: a stored row from before
         # the declaration changed must not be read as today's range
@@ -3021,7 +3054,37 @@ def _counts_ttl_for(name: str) -> float:
     return max(_COUNTS_TTL_S, took / _COUNTS_MAX_DUTY)
 
 
+def _with_live(collection, got: tuple[dict | None, float]) -> tuple[dict | None, float]:
+    """The counts with the LIVE ones laid over them (app/live_counts.py): the
+    total, in scope, parsed, indexed and embedded current at every write; the
+    rest the last scan's. A manifest with no base yet: the scan's alone."""
+    counts, age = got
+    if counts is None:
+        return got
+    # read-only (db.read_only_connect): one row on every card of every
+    # Library render, never the schema script and the migrations `connect`
+    # runs (1.27 ms against 0.56 ms a manifest, measured on a small one)
+    try:
+        con = db.read_only_connect(collection)
+        if con is None:
+            return got
+        try:
+            live = live_counts.read(con)
+        finally:
+            con.close()
+    except Exception:   # noqa: BLE001 — the scan's counts, as before
+        return got
+    if live is None:
+        return got
+    return {**counts, **live}, age
+
+
 def _document_counts(collection) -> tuple[dict | None, float]:
+    """The last scan's counts with the live ones over them (`_with_live`)."""
+    return _with_live(collection, _scanned_counts(collection))
+
+
+def _scanned_counts(collection) -> tuple[dict | None, float]:
     """(counts, age_seconds). Serves a cached value immediately and refreshes
     behind it. A COLD cache no longer blocks for long: seven collections at
     ~25 s of full scan each made the first Library view after a restart a
@@ -3110,7 +3173,7 @@ def prewarm_counts(collections=None, *, langs=None) -> dict[str, list[str]]:
             _document_counts(c)
             got.append("counts")
             spec = ACQUIRE_REGISTRY.get(c.plugin)
-            if c.acquire_enabled and spec is not None:
+            if fetch_progress.shows(c, spec):
                 _fetch_ledger(c, spec)
                 got.append("fetch")
             if langs is not None:
@@ -3492,7 +3555,8 @@ def _collection_shelf(collection: collections_mod.Collection,
 
     fetched = None
     spec = ACQUIRE_REGISTRY.get(collection.plugin)
-    if collection.acquire_enabled and spec is not None:
+    # RAGE's rule (app/rage/fetch_progress.py): a known total is shown, whoever fetches
+    if fetch_progress.shows(collection, spec, con):
         # extra=0: opted-in EXTRA formats (spec.extras — local-only, never
         # p2p) are counted apart, never inflating the Louise numbers.
         ledger = _fetch_ledger(collection, spec)
@@ -3514,10 +3578,9 @@ def _collection_shelf(collection: collections_mod.Collection,
         remote_total = 0
         docs_total = None
         extra_remote_total = 0
-        raw_listing = db.get_control(con, acquire_engine.LISTING_KEY)
-        if raw_listing:
+        listing = fetch_progress.listing(con)
+        if listing:
             try:
-                listing = json.loads(raw_listing)
                 if listing.get("profile") == (collection.profile or listing.get("profile")):
                     remote_total = int(listing.get("files_total") or 0)
                     docs_total = listing.get("docs_total")
@@ -3541,8 +3604,13 @@ def _collection_shelf(collection: collections_mod.Collection,
                 on_disk = max(0, (counts["total"] or 0) - (counts["unindexable"] or 0))
                 docs_done = max(docs_done, on_disk)
         elif spec.layout == "one-file-per-doc":
-            # one listed file IS one document (a UnitFetcher's completion mark)
+            # one listed file IS one document (a UnitFetcher's completion mark),
+            # SEEDED from discovery as above: a pass run apart from the worker
+            # (the Met's operator pass, 2026-12-03: 24,128 marked in the ledger,
+            # ~140,800 objects on disk) is what is on disk, not only its ledger
             docs_done = fc["done"] or 0
+            if not counts_pending:
+                docs_done = max(docs_done, max(0, (counts["total"] or 0) - (counts["unindexable"] or 0)))
         elif spec.docs_by_leaf_dir:
             # one document = the directory its files sit in (NeuRIS: the zip and
             # the JSON of one expression). rtrim(p, replace(p, '/', '')) is p up
@@ -3735,6 +3803,9 @@ def _collection_shelf(collection: collections_mod.Collection,
         # Codex, 04 §4.3) — never only where the p2p line happens to be
         # cached (operator, 2026-11-01: "some collections are missing it")
         "shareable": _shareable(collection),
+        # below half precision (operator, 2026-12-06): the box is shown
+        # disabled with the reason, and p2p is not offered
+        "share_refused": _share_refused(collection),
         "p2p": _p2p_summary(collection),
         "name": collection.name, "plugin": collection.plugin,
         "plugin_label": _plugin_label(collection.plugin),
@@ -4225,14 +4296,20 @@ def library_page(request: Request):
     # this node runs, or another refusal — is shown HERE with the reason in
     # plain words, where the operator looks, not only on the System page
     # LOCKED (07 §7.8 `locked`): on their own cards, with the three acts a
-    # locked collection allows — not among the collections waiting for a cause
-    # OFFLINE (07 §7.8 `state`, 2026-11-29) is kept the same way, and says so
+    # locked collection allows — not among the collections waiting for a cause.
+    # OFFLINE (07 §7.8 `state`) is on the Archive tab (operator, 2026-12-07:
+    # "The collection is not visible anymore in library but in archive"), so
+    # the cards here are the LOCKED ones only — and one COMING BACK online is
+    # on the Archive tab too, until the worker's mover has brought its folder
+    # back (app/shelf_mover.py)
+    held_kept = collections_mod.load_locked()
+    archived = {c.name for c in held_kept
+                if collections_mod.is_offline_collection(c) or collections_mod.coming_back(c.name)}
     locked = [{"name": c.name, "source": c.source, "reason": collections_mod.locked_says(c.name),
                "annotations": collections_mod.is_annotations(c),
-               "lock": bool(getattr(c, "locked", False)),
-               "offline": getattr(c, "state", None) if collections_mod.is_offline_collection(c) else None}
-              for c in collections_mod.load_locked()]
-    locked_names = {x["name"] for x in locked}
+               "lock": bool(getattr(c, "locked", False))}
+              for c in held_kept if c.name not in archived]
+    locked_names = {x["name"] for x in locked} | archived
     refused = [{"name": r.name, "reason": r.reason} for r in [*collections_mod.refusals(), *left_out]
                if r.name not in locked_names] + broken
     return TEMPLATES.TemplateResponse(request, "library.html", {
@@ -4919,6 +4996,55 @@ def collection_hide_box(name: str, body: HiddenBody):
     return {"ok": True, "persisted": True, "hidden": bool(out.get("hidden", body.hidden))}
 
 
+class StateBody(BaseModel):
+    to: str
+
+
+@admin_router.get("/library/{name}/state/plan")
+def collection_state_plan(name: str, to: str):
+    """What a shelf, box, unshelf or unbox does to `name`, in plain words,
+    for its confirmation (operator, 2026-12-07: "Any change of state must be
+    confirmed"); nothing written (app/archive.py `plan`). 400 for an act not
+    offered from the state it is in."""
+    from . import archive
+    _held_or_404(name, locked_ok=True)
+    try:
+        return archive.plan(archive.held_root(), name, to)
+    except archive.Refused as e:
+        raise HTTPException(400, str(e)) from None
+
+
+@admin_router.post("/library/{name}/state")
+def collection_state_change(name: str, body: StateBody):
+    """The Library's shelf button and the Archive's unshelf, box and unbox
+    (operator, 2026-12-07; 07 §7.8 `state`): the state written to the
+    collection's file as `hold collection state` writes it — the worker lets
+    it go, or takes it back, at its next round; the bytes move at the offline
+    pass (app/archive.py). 400 with the reason where it is refused."""
+    from . import archive, collection_lock
+    _held_or_404(name, locked_ok=True)
+    try:
+        out = archive.apply(archive.held_root(), name, body.to)
+    except (archive.Refused, collection_lock.LockRefused) as e:
+        raise HTTPException(400, str(e)) from None
+    display_names.invalidate()
+    try:
+        node_state.request_digest()       # 04 §4.5: what this node serves changed
+    except Exception:   # noqa: BLE001
+        pass
+    return {"ok": True, "persisted": True, **out}
+
+
+@admin_router.get("/archive", response_class=HTMLResponse)
+def archive_page(request: Request):
+    """The Archive tab (operator, 2026-12-07): the offline collections,
+    shelved and boxed, each with its acts — unshelf and box when shelved,
+    unbox when boxed (app/archive.py)."""
+    from . import archive
+    return TEMPLATES.TemplateResponse(request, "archive.html", {
+        "active": "archive", "cards": archive.cards()})
+
+
 _p2p_cache: dict[str, tuple[float, dict | None]] = {}
 _P2P_TTL_S = 120.0
 
@@ -4926,6 +5052,16 @@ _P2P_TTL_S = 120.0
 def _shareable(collection) -> bool:
     codex = getattr(collection, "codex", None)
     return codex is not None and getattr(codex, "privacy", "public") == "public"
+
+
+def _share_refused(collection) -> str | None:
+    """Why this collection is never shared, in plain words (app/share/precision.py);
+    None where it may be. Never breaks the page."""
+    from .share import precision
+    try:
+        return precision.refusal(getattr(collection, "codex", None))
+    except Exception:  # noqa: BLE001 — an older Codex shape: nothing stated
+        return None
 
 
 def _p2p_summary(collection) -> dict | None:
@@ -5851,9 +5987,18 @@ def system_gpu_fragment(request: Request):
     probed = gpu.panel(config.GPU_PROBE_URL)
     # each model on its card, and the CPU's own (operator, 2026-11-11)
     cards = gpu_models.by_card(models, probed.get("devices") or ())
+    # the second bar: the card's paging in system RAM (operator, 2026-12-01),
+    # against the host's RAM read once a refresh, with the keeper's floor
+    host = gpu.host_memory()
+    try:
+        from . import model_evict
+        floor = model_evict.rule()[1]
+    except Exception:   # noqa: BLE001 — the bar without its floor
+        floor = None
     return TEMPLATES.TemplateResponse(request, "_fragments/gpu.html",
                                        probed
                                        | {"governor": gpu.governor(), "cards": cards,
+                                          "paging": lambda d: gpu.paging(d, host, floor),
                                           "models": models, "model_bar": gpu_models.bar,
                                           "process_name": lambda p: gpu_models.process_name(
                                               p, models.get("rows"))})

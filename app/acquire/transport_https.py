@@ -5,6 +5,8 @@ returns endpoint.static_files (declared by the per-source spec) — or, for
 a spec whose `Inventory` is `HtmlIndex` (LEGI), the files the directory's
 own index page lists (`list_index`), never a crawl.
 """
+import contextlib
+import email.utils
 import json
 import os
 import re
@@ -19,6 +21,8 @@ from typing import Iterator
 import httpx
 
 from . import backoff as _backoff_defaults
+from app.rage import origin_client
+
 from . import budget
 from .spec import (AcquisitionSpec, Endpoint, RemoteFile, TransferAborted,
                     TransportError)
@@ -32,13 +36,113 @@ from .spec import (AcquisitionSpec, Endpoint, RemoteFile, TransferAborted,
 # resumable downloader (wget --continue, aria2, ...) makes.
 _CHUNK_SIZE = 1 << 16
 
+# ONE FSYNC PER 8 MiB, NOT PER CHUNK (2026-12-04, the Met: 30 slots fetching
+# ~0.8 MB images moved ~1.25 MB/s together while the same 30 streams outside
+# the worker moved >= 12.5 MB/s; each 64 KiB chunk was flushed AND fsynced
+# before it was charged, ~128 fsyncs per 8 MiB on one ZFS dataset). A chunk is
+# still flushed to the kernel before it is charged, so a stop, a kill or a
+# fault leaves a `.part` whose size is exactly its bytes, and the next pass
+# resumes it by Range from `part.stat().st_size` (invariant 2, unchanged: the
+# page cache outlives the process). The fsync bounds what a POWER LOSS can
+# cost: at most the last 8 MiB, which ZFS and ext4 (data=ordered) never
+# expose as garbage, only as a shorter `.part`. A file is fsynced once more
+# before its rename, so a landed file is whole; a stream that fails is
+# fsynced on its way out. A file under 8 MiB is fsynced once.
+FSYNC_EVERY_BYTES = 8 << 20
+
 # Wikimedia's User-Agent policy (meta.wikimedia.org/wiki/Policy:User-Agent_policy)
 # returns 403 Forbidden to generic library UAs like httpx's default — observed
 # live against dumps.wikimedia.org. The policy asks for a descriptive product
 # string with a contact URL and the underlying library; other mirrors simply
 # ignore the header, so it is sent unconditionally.
-_USER_AGENT = (f"louise-rag/0.1 (+https://github.com/sourstar/project-louise) "
-               f"httpx/{httpx.__version__}")
+_USER_AGENT = origin_client.USER_AGENT
+
+
+# ONE STEADY CLIENT PER ORIGIN, RAGE's (app/rage/origin_client.py): every GET
+# and HEAD of this transport goes through the process's one client for its
+# scheme and host — HTTP/1.1, a kept-alive connection per request running at
+# once (as many as the engine's endpoint slots let run), cookies kept
+_client_for = origin_client.client_for
+say_refused = origin_client.say_refused
+
+
+# THE ORIGIN'S TIME, KEPT ON OUR DISK (operator, 2026-12-07: "YOU KEEP ON OUR
+# DISK THE SAME REMOTE TIMESTAMP"): a landed file's modification time is the
+# origin's own — its `Last-Modified` (RFC 9110 §8.8.2), else the date its
+# listing gave (`RemoteFile.mtime`) — never the moment we wrote it, as
+# `wget -N`, `curl -R` and `rsync -t` keep it. A copy's timestamp then says
+# which of the origin's versions it is: two versions are two times whatever
+# the local clock's tick, and the size-and-time quick check compares like with
+# like. Neither stated: the write time stands.
+def origin_time(last_modified: str | None, remote: RemoteFile) -> float | None:
+    """The origin's time for a landed file, in epoch seconds, or None."""
+    if last_modified:
+        try:
+            return email.utils.parsedate_to_datetime(last_modified).timestamp()
+        except (TypeError, ValueError, IndexError, OverflowError):
+            pass
+    m = getattr(remote, "mtime", None)
+    return float(m) if isinstance(m, (int, float)) and not isinstance(m, bool) and m > 0 else None
+
+
+def land(part: Path, dest: Path, last_modified: str | None, remote: RemoteFile) -> None:
+    """`part` replaces `dest`, which keeps the origin's time (`origin_time`),
+    its access time now — but for ONE case: a held copy of the same size and
+    the same second as that time, whose bytes differ. Its (size, mtime) would
+    not move, and every reader that judges a file changed by them (discovery's
+    gate, a container's pack, the read stage) would keep what it made of the
+    old bytes for ever. There the write time stands and a line says so: where
+    the stamp cannot tell two versions apart the content decides, Git's
+    "racily clean" rule (Documentation/technical/racy-git.txt) applied at the
+    one place that sets a landed file's time. Setting the time never raises: a
+    time not kept is the write time."""
+    t = origin_time(last_modified, remote)
+    if t is not None and stamp_hides_a_change(part, dest, t):
+        say_write_time_kept(dest)
+        t = None
+    os.replace(part, dest)
+    if t is None:
+        return
+    try:
+        os.utime(dest, ns=(time.time_ns(), round(t * 1_000_000_000)))
+    except OSError:
+        pass
+
+
+def stamp_hides_a_change(new: Path, held: Path, t: float | None = None) -> bool:
+    """Whether `held` has `new`'s size and the second of `t` (`new`'s own
+    mtime when not given) but other bytes: `new` replacing it under that time
+    would move nothing a stamp reader sees. Compared at the second, the
+    coarsest any reader keys on; the bytes read only then — the coincidence,
+    never an ordinary landing. Also the engine's promotion of a staged copy
+    (engine._promote), which carries the time `land` gave it."""
+    try:
+        h, n = held.stat(), new.stat()
+    except OSError:
+        return False
+    if h.st_size != n.st_size or int(h.st_mtime) != int(n.st_mtime if t is None else t):
+        return False
+    return not _same_bytes(new, held)
+
+
+def say_write_time_kept(dest: Path) -> None:
+    print(f"{time.strftime('%H:%M:%S')} [{dest.name}] new bytes under the held copy's size and "
+          f"origin time: the write time kept, so the change shows", flush=True)
+
+
+def _same_bytes(a: Path, b: Path, block: int = 8 << 20) -> bool:
+    """Byte for byte. Not `filecmp.cmp`: its cache is keyed on (type, size,
+    mtime), the very stamp that cannot tell these two apart."""
+    try:
+        with open(a, "rb") as fa, open(b, "rb") as fb:
+            while True:
+                x, y = fa.read(block), fb.read(block)
+                if x != y:
+                    return False
+                if not x:
+                    return True
+    except OSError:
+        return False                      # unreadable: not shown the same, so the stamp moves
 
 
 def headers_for(endpoint: Endpoint) -> dict:
@@ -86,8 +190,10 @@ def _stream_range(url: str, headers: dict, f, start: int, end: int,
         # at once, below): the retry asks again from `start`, the checkpoint
         written = 0
         try:
-            with httpx.Client(timeout=60, follow_redirects=True) as client:
-                with client.stream("GET", url, headers={**headers, "Range": f"bytes={start}-{end}"}) as r:
+            # the origin's one client (`_client_for`): shared, never closed here
+            with contextlib.nullcontext(_client_for(url, bulk=True)) as client:
+                with client.stream("GET", url, headers={**headers, "Range": f"bytes={start}-{end}"},
+                                   timeout=60) as r:
                     if backoff.retryable_status(r.status_code):   # the origin's episode, not the file
                         r_.episode(f"{r.status_code} to Range {start}-{end}",
                                    retry_after=r.headers.get("retry-after"))
@@ -153,8 +259,7 @@ class HttpsTransport:
         if endpoint.auth_token_path is not None:
             headers["Authorization"] = f"Bearer {endpoint.auth_token_path.read_text().strip()}"
         try:
-            with httpx.Client(timeout=30, follow_redirects=True) as client:
-                r = client.head(_url(endpoint, remote), headers=headers)
+            r = _client_for(_url(endpoint, remote)).head(_url(endpoint, remote), headers=headers, timeout=30)
         except httpx.HTTPError:
             return None
         if r.status_code != 200:
@@ -201,11 +306,29 @@ class HttpsTransport:
                 have += _stream_range(url, headers, f, have, end, whole=(have == 0 and end == total - 1))
         if have != total:
             raise TransportError(f"{url}: {have} bytes where the origin's Range says {total}")
-        os.replace(part, dest)
+        land(part, dest, None, remote)                # the listing's date: no header read here
         return have
 
     def fetch_one(self, endpoint: Endpoint, remote: RemoteFile, dest: Path,
                   resume_from: int) -> int:
+        size, _ = self._get(endpoint, remote, dest, resume_from, None)
+        if size is None:                           # no validator sent: never a 304
+            raise TransportError(f"{_url(endpoint, remote)}: 304 to a request without a validator")
+        return size
+
+    def fetch_if_changed(self, endpoint: Endpoint, remote: RemoteFile, dest: Path,
+                         etag: str | None) -> tuple[int | None, str | None]:
+        """THE CONDITIONAL GET (RFC 9110 §13.1.2 If-None-Match): the whole file
+        into `dest` unless the origin answers 304 Not Modified for `etag`, the
+        validator it gave with the copy held. Answers (bytes landed, or None on
+        a 304 with `dest` untouched; the ETag the origin states, or None). An
+        origin that ignores the header answers 200, and the file lands as
+        `fetch_one` lands it. The Met's 341 MB CSV, asked whole every pass
+        until 2026-12-04, moves 0 bytes while the Met has not changed it."""
+        return self._get(endpoint, remote, dest, 0, etag)
+
+    def _get(self, endpoint: Endpoint, remote: RemoteFile, dest: Path, resume_from: int,
+             etag: str | None) -> tuple[int | None, str | None]:
         part = dest.with_name(dest.name + ".part")
         part.parent.mkdir(parents=True, exist_ok=True)
         url = _url(endpoint, remote)
@@ -219,6 +342,8 @@ class HttpsTransport:
         if endpoint.auth_token_path is not None:
             token = endpoint.auth_token_path.read_text().strip()
             headers["Authorization"] = f"Bearer {token}"
+        if etag:
+            headers["If-None-Match"] = etag
         try:
             # follow_redirects: Hugging Face /resolve/ URLs 302 to their CDN
             # (observed live: every wikivec shard failed with "Redirect
@@ -226,26 +351,52 @@ class HttpsTransport:
             # directly, so this never surfaced before). httpx forwards Range
             # to the redirect target and drops Authorization on cross-origin
             # hops, which is exactly the right behavior for both headers.
-            with httpx.Client(timeout=60, follow_redirects=True) as client:
-                with client.stream("GET", url, headers=headers) as r:
+            # the origin's one client (`_client_for`): shared, never closed here
+            with contextlib.nullcontext(_client_for(
+                    url, bulk=resume_from > 0 or (remote.size or 0) >= origin_client.BULK_BYTES)) as client:
+                with client.stream("GET", url, headers=headers, timeout=60) as r:
+                    if etag and r.status_code == 304:
+                        return None, r.headers.get("etag") or etag
+                    stated = r.headers.get("etag")
+                    last_modified = r.headers.get("last-modified")
                     if resume_from > 0 and r.status_code == 200:
                         # server ignored Range -> must restart from scratch
                         mode = "wb"
                     elif r.status_code not in (200, 206):
+                        if r.status_code in (403, 429):
+                            peek = next(r.iter_bytes(4096), b"")
+                            budget.acquire_bytes(len(peek))
+                            say_refused(url, r, peek)
                         r.raise_for_status()
                     with open(part, mode) as f:
-                        for chunk in r.iter_bytes(_CHUNK_SIZE):
-                            f.write(chunk)
-                            f.flush()
-                            os.fsync(f.fileno())
-                            budget.acquire_bytes(len(chunk))
+                        unsynced, whole = 0, False
+                        try:
+                            for chunk in r.iter_bytes(_CHUNK_SIZE):
+                                f.write(chunk)
+                                f.flush()
+                                unsynced += len(chunk)
+                                if unsynced >= FSYNC_EVERY_BYTES:
+                                    os.fsync(f.fileno())
+                                    unsynced = 0
+                                budget.acquire_bytes(len(chunk))
+                            whole = True
+                        finally:
+                            # whole before its rename; a partial durable at its size,
+                            # its own fault never hiding the one that ended the stream
+                            if unsynced:
+                                try:
+                                    f.flush()
+                                    os.fsync(f.fileno())
+                                except OSError:
+                                    if whole:
+                                        raise
         except httpx.HTTPError as e:
             # the class named: a ReadTimeout or a RemoteProtocolError is the
             # origin's episode, and engine.transient reads it by its name
             raise TransportError(f"{url}: {type(e).__name__}: {e}") from e
         size = part.stat().st_size
-        os.replace(part, dest)
-        return size
+        land(part, dest, last_modified, remote)
+        return size, stated
 
 
 # ---------------- a directory's own index page (an Inventory: HtmlIndex) ----------------
@@ -393,8 +544,9 @@ def _list_index_once(r_, url: str, headers: dict, pattern: str | None) -> list[R
     for _ in r_:
         body = bytearray()
         try:
-            with httpx.Client(timeout=60, follow_redirects=True) as client:
-                with client.stream("GET", url, headers=headers) as r:
+            # the origin's one client (`_client_for`): shared, never closed here
+            with contextlib.nullcontext(_client_for(url)) as client:
+                with client.stream("GET", url, headers=headers, timeout=60) as r:
                     if backoff.retryable_status(r.status_code):
                         r_.episode(f"{r.status_code} to GET {url}", retry_after=r.headers.get("retry-after"))
                         continue
@@ -503,8 +655,9 @@ def _fetch_range(url: str, headers: dict, part: Path, start: int, end: int,
     seg_headers = dict(headers)
     seg_headers["Range"] = f"bytes={first}-{end}"
     written = 0
-    with httpx.Client(timeout=60, follow_redirects=True) as client:
-        with client.stream("GET", url, headers=seg_headers) as r:
+    # the origin's one client (`_client_for`): shared, never closed here
+    with contextlib.nullcontext(_client_for(url, bulk=True)) as client:
+        with client.stream("GET", url, headers=seg_headers, timeout=60) as r:
             if r.status_code == 200:
                 raise RangeUnsupported(
                     f"{url}: origin ignored Range and answered 200 — it is "
@@ -607,6 +760,6 @@ def _fetch_segmented(transport, endpoint: Endpoint, remote: RemoteFile,
         raise TransportError(
             f"{url}: segmented download ended short "
             f"({sum(done)}/{total} bytes) — not recording a partial file")
-    os.replace(part, dest)
+    land(part, dest, None, remote)
     sidecar.unlink(missing_ok=True)
     return total

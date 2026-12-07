@@ -88,7 +88,8 @@ def test_another_refusal_carries_at_most_its_bound_of_the_body():
 
 
 def test_no_chat_call_raises_a_bare_status():
-    for fn in (llm.chat, llm.chat_tools, llm.chat_stream):
+    # llm.chat is chat_reply; chat_stream's request is made by its protocol half, _stream
+    for fn in (llm.chat_reply, llm.chat_tools, llm._stream):
         src = inspect.getsource(fn)
         assert "raise_for_status" not in src and "refuse_on_error(r)" in src
 
@@ -97,6 +98,20 @@ def test_the_mcp_loop_sizes_with_the_same_numbers():
     from app.ask import chat
     assert (chat.CONTEXT_TOKENS, chat.ANSWER_TOKENS, chat.MARGIN_TOKENS, chat.CHARS_PER_TOKEN) == \
         (llm.CONTEXT_TOKENS, llm.ANSWER_TOKENS, llm.MARGIN_TOKENS, llm.CHARS_PER_TOKEN)
+
+
+def test_ask_never_sizes_a_request_beyond_a_chat_model_s_context():
+    """Ask's budget is at most every staged chat model's context (operator, 2026-12-05,
+    "B", then "Go 131072 for both": the 9B and the 35B went to 131,072 for Open WebUI's web pages; Ask's stayed)."""
+    import json
+    from pathlib import Path
+    models = Path(__file__).resolve().parents[1] / "deploy" / "vega" / "stage" / "models"
+    sizes = {}
+    for f in sorted(models.glob("louise-chat-*.yaml")):
+        text = f.read_text(encoding="utf-8")
+        sizes[f.stem] = json.loads(text[text.index("{"):])["context_size"]
+    assert sizes and min(sizes.values()) >= llm.CONTEXT_TOKENS == 16384
+    assert sizes["louise-chat-qwen3.5-9b-q4-p0"] == sizes["louise-chat-qwen3.6-35b-a3b"] == 131072
 
 
 # --- defect 1: the prompt is sized before the call -----------------------------

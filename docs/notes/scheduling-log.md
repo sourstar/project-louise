@@ -3687,3 +3687,129 @@ nothing.
 largest, the line "THE CARD IS OVER-COMMITTED" if it still is), and after
 the node's next load of the 35B under the worker's eyes (a mode switch) its
 at-rest size as the load left it.
+
+## 2026-12-03 — a wikidata pack pass that stops on its own is asked again at the next round
+
+**BEFORE.** München's reading of the live node, 2026-12-03:
+- **The pass.** The wikidata scan's pack pass ran 17:10:38–17:26:28Z (949.7 s). It then stopped: "container not enumerable: pack build stopped before the end; resumes next scan".
+- **No reason was given.** The scan's own stop had not fired; any of its stops would have left a line. The pack writes a line when it stops on its own (no room within `ROOM_WAIT_MAX_S` = 600 s, or its pool failed), but the scan passed it no log, so every pack line was dropped. That includes its position: for 16 minutes the scan said only "still walking; 0 units taken so far".
+- **When it would resume.** The scan interval was stamped 17:10Z, so the next ask was due about 23:10Z (`DISCOVER_INTERVAL_MIN` = 360). Only the 18:17Z restart for the live patch started the pass again earlier.
+- **A false error.** The slice scope's `ensure_codes` raised "no class tree yet" as a PackError, and the scan logged it as "scan failed" with a traceback.
+
+**THE SCENARIO.** Main c5078f0 (= 7b8e0a42) went live at 17:10Z. The worker was at 4–7 GiB, wikidata and pubmed were embedding, and legi_F's parts held the parse pool. The pack pass and the embed stage's preparation were both asking the parse budget for room.
+
+**THE CHANGE.**
+- **The pack's lines reach the collection's log.** Lines saying where the pass is (`pack.Position`) keep the scan's pace of one line a minute (`DiscoverState.say`). Lines saying why it waits or stops are written every time (`DiscoverState.log`, `_Progress.always`).
+- **A pass that ends short on its own asks to be scanned again.** The source sets `DiscoverState.again`, and `_scan_only` owes the scan, so it runs at the next round.
+- **A pack not built yet is a deferral.** `pack.NotYet` becomes `slicing.ContextUnavailable`, so the slice scope says it waits instead of logging an error.
+
+**WHAT IT COSTS.**
+- A round pays nothing: one dictionary lookup per finished scan.
+- It cannot spin. A pass that ends on its own has first waited out its own bound (600 s for room with nothing computing), or its pool failed and the next pass of the process runs serial. A pass that its scan's stop ended, or that another writer holds (`derived.Busy`), is not asked again this way.
+
+**AFTER.** Owed after the deploy:
+- the pack pass's own lines in wikidata's log: its position about once a minute, and why it stopped if it stops;
+- if it stops on its own, its next "corpus scan (asked again: …)" within a round;
+- no "scan failed" after a stopped pass.
+
+## 2026-12-04 — the Met's held units are adopted in their own lane, before any unit asks the origin
+
+**BEFORE.** München's counts from the live node, main c68ae494:
+- 13:02Z: 12,215 adopted and 97 fetched.
+- 13:07Z: 12,815 adopted and 104 fetched.
+- 13:25:56Z: 15,590 adopted and 149 fetched, 0 failed.
+
+After the first burst the pass adopted 2,775 held units and fetched 45 in 18.9 min. That is ~147 adoptions a minute, ~62 for each unit fetched. About 100k held units were left, so ~11 h at that pace.
+
+**THE SCENARIO.**
+- The Met's first pass after its re-create: the ledger was empty and ~115k objects were already on disk.
+- `held_is_current` adopts a held unit without asking the origin, and since #1196 it takes no slot.
+- The pool is transfer.workers (8 by default). The Met keeps 4 connections, and a fetched unit is its object plus its images, at the budget's rate.
+
+**WHY.** Adoption was bound neither by the disk nor by the pool's size.
+- Every pool thread was soon held by a unit that asks the origin: downloading, or waiting for a slot.
+- A held unit was adopted only when one of those threads let go, so ~62 adoptions came per fetch. That is exactly the counted ratio.
+- A larger pool moves the stall but does not remove it.
+
+**THE CHANGE.** `engine._adopt_lane` runs before the pool that asks the origin.
+- Each unit `_adopt_held_unit` could take is tried on the pass's threads: a stat and a digest of its mark on disk.
+- It is recorded as the pool records any result, with no slot, pace or budget.
+- The rest go on to the pool in the pass's own order. That covers units not held, units revised in this pass, units whose bytes do not verify (fetched, as before), and every other unit.
+- A fetcher that does not declare `held_is_current` is untouched.
+
+**WHAT IT COSTS.** The lane costs what adoption already cost: one stat and one digest per held unit, now on all the pass's threads at once. A held unit whose bytes do not verify is digested twice: once in the lane, once when its fetch is tried. New objects are asked only after the lane ends. At the disk's pace that is minutes for 100k units, against the hours they waited before.
+
+**AFTER.** Owed after the deploy:
+- the next Met pass's "pass:" lines, with the adoptions per minute until the held units are done;
+- the time from the planning line to the first fetched unit.
+
+## 2026-12-06 — the read stage: a step-sister's figures read by the worker, between questions
+
+**BEFORE.** Nothing ran on its own. met-described's figures were read only by hand
+(`louise hold collection read`), in batches, each batch walking her source's snapshot from its start. No
+numbers have been measured for this stage yet; §7 of docs/notes/step-read-stage.md lists the ones owed.
+
+**THE SCENARIO.** The Met's ~517k figures, read on the 35B's weights (`group:louise-large-chat`), while people
+ask questions on the same card.
+
+**THE CHANGE.** One model pass in the worker (`app/hold/model_pass.py`, a DRR flow per producer on the card's
+group) with met-described's read as its producer (`app/hold/read_stage.py`):
+- one figure is a unit, and it is checked twice: the served file and the load in force, before the turn's
+  first figure and after each;
+- the next figure is prepared on its own thread;
+- a question stops a turn between figures and closes a figure's stream;
+- figures done without the model (carried, faulted, not held yet) are charged their time but teach the floor
+  nothing, at most 2,000 a turn;
+- the walk resumes from the cursor;
+- what is not held waits on a bounded list, tried again only when its container's stamp moves;
+- a turn with nothing to read releases idle.
+
+**WHAT IT COSTS.**
+- A turn costs the figures it reads: one reading-file read each (`carry`), one container index read per part
+  (cached by stamp, 4 kept).
+- When nothing is to read, a probe about once a minute costs a stat per container on the waiting list (at most
+  5,000 entries).
+- Reaching the end costs one walk of the snapshot's record parts, to prune.
+- A deferral waits 60 s, doubling to 900 s.
+
+**AFTER.** Owed after the deploy, the streamed gate and the 100-image test:
+- seconds per figure (median, p90) from the "read … in Ns" lines;
+- the check calls' cost per figure;
+- a question's first-token latency in three cases: idle, reading, and reading with the cancel;
+- the worker's peak RSS;
+- the share of figures refused or empty;
+- the gate's time.
+
+## 2026-12-07 — the shelf mover: an offline collection's folder moved by the running worker
+
+**BEFORE.** A collection's state changed by its file (the Archive tab's buttons, `hold collection state`) and
+nothing moved: the folder went to the archive root, and came back, only at `hold collection state … --apply`,
+an offline pass under the node-wide worker lock — the node stopped for each click.
+
+**THE SCENARIO.** The operator shelves, boxes, unshelves or unboxes a collection from the Archive tab while the
+node runs its others (operator, 2026-12-07, "C": "One click, nothing stops").
+
+**THE CHANGE.** A worker thread, `shelf_mover.loop` (app/shelf_mover.py), a beat a minute:
+- each collection file read once; a collection that owes nothing costs about three stats (its folder, its
+  move record, its `.back`; a boxed one also walks its emptied `index/` and each table's `_indices`);
+- one owed collection at a time: the missing mount and the room asked BEFORE anything is taken; then its own
+  lock, its mark (the seeder lists it without a manifest connection, its torrents go on), the seeder's handle
+  waited for (`LET_GO_S` = 120 s, then deferred), no SQLite file of the folder open in the process
+  (`/proc/self/fd`), and the move: `shelf.move`, the same copy, verify, exchange and journal as `--apply`;
+- a SIGTERM or the file turned stops the copy within a block (`vector_place._copy_one`, `_sha`); a move not
+  yet switched is given up (`shelf.abort`);
+- a deferral is said once (log, the Archive card) and asked again the next beat; an error, after an hour.
+
+**WHAT IT COSTS.**
+- Idle: one TOML parse and about three stats per collection file per minute — no manifest opened, no lock.
+- A move: the copy is `vector_place`'s, ~11 GiB/min inside ssd3 (storage-tiering.md §5, 2026-10-31), bounded
+  by ssd3's 158 MiB/s sustained writes when it lands there and by tank1's sequential read (460–473 MiB/s)
+  on the way back; one collection's folder at a time, the beat held for its length.
+- While it moves: that collection is not served (offline or coming back) and seeds without its manifest
+  connection; nothing else waits on it.
+
+**AFTER.** Owed after the deploy, on the first shelf of a real collection:
+- the copy's MiB/s from the journal's bytes and its times, against the figures above;
+- the let-go's seconds (the seeder's handle closed);
+- any deferral line and its cause;
+- the worker's RSS during the copy (no growth expected: the copy streams blocks).

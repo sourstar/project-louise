@@ -115,7 +115,7 @@ docker run --rm --network host -v "$STAGE/src:/srv:ro" -w /srv -e PYTHONPATH=/sr
   louise-rag:local python -m tools.vega_cut_scan --url "$LOCALAI" --model vega-bge-m3 \
   --window 1024
 
-say "8. the node back to its mode, then the gate on every new run, one collection at a time"
+say "8. the node back to its mode, then the gate on every new run, ONCE PER EMBEDDER"
 # `hold embedder check` is a writer, and the worker holds each collection's lock
 # while the NODE is paused (rollout-20261018-a2.sh@c572c3b): a collection's own pause
 # lets go within a round. RULE 1: nothing re-embedded.
@@ -131,11 +131,9 @@ check() {   # retried while the worker still holds the collection; its own statu
   echo "$out"
   return $rc
 }
-for c in gutenberg normattiva pubmed wikipedia; do
-  echo "--- $c"
-  $L node pause "$c" >/dev/null || [ $? -eq 3 ]   # 3: its unit outlasted the wait; the check waits on
-  check "$c" || { echo "THE GATE FAILED on $c: it stays paused; BACKOUT below"; exit 1; }
-  $L node resume "$c" >/dev/null
+for m in vega-qwen3-embedding-4b vega-dar-legal-it vega-medcpt-article-ov vega-bge-m3; do   # ONCE PER EMBEDDER
+  echo "--- $m"
+  check "$m" || { echo "THE GATE FAILED on $m; BACKOUT below"; exit 1; }
 done
 $L node show | python3 -c "import sys,json; d=json.load(sys.stdin); print('mode', d['mode'], 'paused', d['overrides'].get('paused_collections'))"
 echo "P2 rolled out: the SYCL vega- models run on $NAME"

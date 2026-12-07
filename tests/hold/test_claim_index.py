@@ -1,7 +1,7 @@
 """A LARGE annotations snapshot's claims are searched from an index on disk
 (app/hold/claim_index.py; wikipedia-articles-cache: 12.3 M claims), which answers
 exactly as the in-memory index does, and is never loaded into the web."""
-from app import config
+from app import config, single_flight
 from app.hold import annotations as ann, claim_index, collection as col
 from tests.hold.test_annotations import (a_claim, a_community, a_mention, a_relation, claims_file,
                                          make_graph, two_targets)
@@ -235,6 +235,7 @@ def _stand_in(monkeypatch, tmp_path, parts=6, frames=5, records=400, line=b"x" *
     d.shard_tree, d.parts = tmp_path, [f"part{i}.jsonl.zst" for i in range(parts)]
     d.dest, d.seek, d._sized, d._seek_looked = tmp_path / "no-index", None, {}, 0.0   # no seek table
     d._lock, d._frames, d._frame_bytes, d._indexes = threading.Lock(), OrderedDict(), 0, OrderedDict()
+    d._flights = single_flight.Group()          # as __init__ makes it
     return d, reads
 
 

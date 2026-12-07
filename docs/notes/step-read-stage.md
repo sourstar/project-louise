@@ -1,5 +1,8 @@
 # The read stage — a step-sister's read run as a worker stage (DESIGN, for Architecture)
 
+> **2026-12-06: the read gate and R6's "new step-sister on the new describer" are superseded, pending the
+> operator's review** ([step-sister-authors-amendment.md](step-sister-authors-amendment.md) §9).
+
 *2026-11-29. APPROVED by Architecture the same day WITH SIX CHANGES, applied
 below and marked (R1–R6). The operator, in Architecture's session: "A", the read of
 met-described runs as a WORKER STAGE. Architecture's conditions, the same day:
@@ -9,6 +12,80 @@ schedule-report` numbers go in the stage's commit message. Until the stage
 exists, the read runs by hand, for the 100-image test only: no cron and no
 supervised pass. NOTHING HERE IS BUILT until Architecture has reviewed it and
 the numbers exist.*
+
+## AS BUILT (2026-12-06; operator: "Implement The met described step sister")
+
+Built as §9's ONE MODEL PASS (`app/hold/model_pass.py`) with met-described's
+read as its first producer (`app/hold/read_stage.py`), wired in the worker
+(`_sync_model_pass`). Where the build differs from the design above:
+
+- **One pass thread** (`model-pass`) serves each resource in turn. There is
+  one card today. A second card is one thread per resource, the change being
+  where `Pass.run` starts.
+- **R1's question is the node's cross-process claim**
+  (`dispatch.interactive_active`, with its five-minute linger), not
+  `sched.reserve()`: questions run in the web process, which the worker's
+  scheduler cannot see. It is asked before a turn, between figures and every
+  0.1 s while a reading streams. A question closes the stream (llama.cpp stops
+  the slot); the figure is not marked and is read again after.
+- **The gate is measured STREAMED** (`read_gate` reads its 16 figures as the
+  stage does, plus one unstreamed reading held to the same bytes;
+  `gate_passed(..., stream=True)`). A gate recorded before this build does not
+  open the stage: `louise hold collection read met-described --gate` once.
+- **Run modes.** It reads in `running` and `acquire-only` (query mode's run
+  mode). It stands down when paused or seed-only, when the node profile holds
+  model work, or when her licence is not acknowledged.
+- **The mode rule compares weights files** (`parameters.model`) of the
+  describer and of each mode's chat model, as LocalAI serves them
+  (`/api/models/edit`). Model files are read as JSON, or as YAML for those two
+  keys only, so no YAML dependency is added. The standard alternative is
+  PyYAML, worth adopting if a model file ever uses YAML beyond those keys.
+- **Where the reason goes.** The stage writes `read-progress.json` `why`. The
+  completeness gate reads it, so the cascade keeper's `woken.json` says it.
+  The stage never writes `woken.json`.
+- **R2 as built.** Only figures her source does not hold yet go on the
+  waiting list (at most 5,000), each with its container's stamp. A deferral
+  skips nothing: the same figure is asked again after a backoff of 60 s,
+  doubling to 900 s. Past the bound, the oldest waiting figures are dropped
+  and counted, and the pass says it cannot be whole.
+- **Never whole while a figure is out.** No pass is whole while a figure is in
+  flight, prepared ahead or given back, since it may yet defer.
+- **One reader at a time.** The hand command and the stage share a flock on
+  `state/read.lock`.
+- **R6 ON THE NODE TODAY.** query mode's chat model is Qwen4, and the
+  describer has the 3.6-35B's weights. So the stage idles, saying "the
+  describer … is not the chat model of any mode", until a mode's chat model
+  shares the describer's weights.
+- **R6 DECIDED (the operator, 2026-12-06: "Option C").** The describer moves
+  to Qwen4's own weights: `louise-describe-qwen4-35b-a3b`
+  (deploy/vega/stage/models/), the chat file
+  `louise-chat-qwen4-35b-a3b` but for its name, 16,384 of context, vision
+  among its uses, greedy decoding with no penalty, and its projector,
+  bartowski's `mmproj-Qwen4-35B-A3B-f16.gguf` (899 MB, sha256
+  `96366d80…7bbad`, the chat file's Hub commit 33a60f7). Qwen4's vision tower is
+  an unmodified Qwen3-VL ViT (patch 0044's converter), head dim 72, so 0040's
+  MKL path runs its attention as it runs the 3.6's.
+  - **The mode rule passes in query mode**: both files load the same .gguf.
+    It passes for the chat file's MTP arm too (same .gguf), not for hc16 (its
+    own file).
+  - **Both are in `louise-large-chat`**: asking the describer unloads the chat
+    model and the reverse. That swap is §7's case (c), measured on the node.
+  - **A new step-sister.** Her method pins the describer's load, its model
+    file and its label, so every figure is read again under the new method.
+    Her label is the weights file the describer loads,
+    `Qwen4-35B-A3B-Q4_K_M`, read from the served model file at `create step`.
+    It was the constant "Qwen3.6-35B-A3B" in `describe/method.json`, which
+    would have titled a Qwen4 step-sister "described by Qwen3.6-35B-A3B": a
+    defect, fixed before her creation (app/hold/step_create.py `label_of`).
+  - **The 3.6 met-described** defers for ever once the describer changes (the
+    load in force is not her method's). RULE 1: re-created under the same
+    name, nothing official having been published from her; her forget needs
+    the operator's yes with her size.
+  - **Untested on the card**: whether Qwen4 reads figures well, and whether
+    its readings reproduce themselves. The streamed read gate answers the
+    second before any reading is written.
+- **OWED.** §7's numbers (the 100-image test) and the scheduling-log AFTER
+  row. The stage reads nothing until the streamed gate passes on the node.
 
 ## 0. What it is, in one paragraph
 

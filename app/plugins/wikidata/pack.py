@@ -36,9 +36,19 @@ lines' labels. So the pass writes, under `<dump dir>/.pack/<dump name>/`:
 
 Resumable at the chunk (invariant 2): each chunk file is written to a tmp
 and renamed, its labels committed in the same step, then `meta.json`
-rewritten; a build stopped by SIGTERM or a crash resumes by re-reading the
-stream (bz2 does not seek) and SKIPPING the lines of complete chunks
-without parsing them — decompression alone, about a fifth of the pass.
+rewritten. A build stopped by SIGTERM or a crash RESUMES BY SEEKING
+(operator 2026-12-07, "B"; `_seek_point`, `_positioned`): the dump's block
+index (app/bz2_blocks.py — the one `records-vs-origin` reads, indexed_bzip2)
+gives the last block that begins on a byte before the resume point; the
+pass decodes from there through a view of the file, reads the entity line
+the block begins with, and trusts the seek only where that line's id is the
+committed chunk's row at that ordinal. Where the index does not reach the
+point, its own resumable pass is carried there first — the decoding a skip
+would do, kept for every later resume. Without an index (another builder
+holds it, the file is not one stream, the seek unconfirmed) the resume
+re-reads the stream from its start and SKIPS the lines of complete chunks
+without parsing them, as before: measured 2026-12-07 on the node, 19 M
+entities in 11 min 41 s, a cost that grew with the pass.
 Like PubMed's pack a cache, never a member, never exchanged; a dump of
 another size, mtime or PACK_VERSION rebuilds it — but a complete version-1
 pack is UPGRADED in place (RULE 1, named): version 2 adds the `language`
@@ -58,30 +68,37 @@ measured on the node: bz2 decompresses at 76 MB/s, `json.loads` parses at
 > 1 (the parse pool's size; 1 in the test suite) the pass is split: THIS
 process decompresses and cuts the lines (`dump.iter_lines`, no parse), a
 pool of spawned children (never forked: the worker holds SQLite
-connections and threads; nice 10, as the parse pool's) each parses ONE
-WHOLE CHUNK and writes its Parquet to a tmp file, and this process commits
-the chunks strictly in order — labels, rename, meta — so the files, the
-labels and the resume point are the serial pass's, byte for byte. A child
+connections and threads; nice 10, as the parse pool's) each parses a SLICE
+of a chunk (`SUB` entities); this process's one writer thread puts each
+answered slice into its chunk's tmp file as soon as the slices before it
+are there (`_ChunkStream`, 2026-12-07), and the chunks are committed
+strictly in order — labels, rename, meta — so the files, the labels and the
+resume point are the serial pass's, byte for byte. A child
 that fails or does not answer within `CHUNK_TIMEOUT_S` ends the pass at the
 last committed chunk (resumable, nothing lost; deferral, never an error)
 and the rest of this process's life runs serial. Decompression itself is
 one stream: `lbzip2` on the PATH decompresses it on several cores (the
-same bytes), else the standard library's bz2.
+same bytes), else the standard library's bz2 — or, after a seek,
+indexed_bzip2's parallel reader on the view (the same bytes; it lets the
+GIL go while it reads, 1.7.0 probed 2026-12-07).
 """
 from __future__ import annotations
 
 import contextlib
 import hashlib
+import itertools
 import json
 import multiprocessing
 import os
+import queue
 import re
 import shutil
 import sqlite3
 import subprocess
+import sys
 import threading
 import time
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from concurrent.futures import Future, ProcessPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
@@ -148,6 +165,24 @@ NAMED_UNLESS = ("en", "mul")
 
 class PackError(RuntimeError):
     """The pack cannot be built or read as the dump stands."""
+
+
+class NotYet(PackError):
+    """The pack lacks a part its own pass has not written YET: the class
+    tree, the family codes under the dump's own map. A deferral, never a
+    failure: the worker's next scan of the collection builds it
+    (`slicing.context_for` defers on it). 2026-12-03, live 17:26Z: a pack
+    pass stopped before its class tree, and the slice scope right after it
+    raised this as a plain PackError, which the scan logged as "scan
+    failed" with a traceback."""
+
+
+class Position(str):
+    """A line that says WHERE a pass is ("23 chunk files, 2,300,000
+    entities"), as against one that says why it waits or stops. A caller
+    keeping one line a minute keeps these to its pace and says every other
+    line (`source.WikidataSource.discover`); anything else prints it as the
+    str it is."""
 
 
 #: the pack's LABEL TABLE (module docstring): its file, and its kind on the fast
@@ -502,8 +537,155 @@ def _as_serial_table(tables: list[pa.Table], limit: int = _BINARY_LIMIT) -> pa.T
     return pa.Table.from_arrays(cols, schema=SCHEMA)
 
 
-def _write_slices(tables: list[pa.Table], tmp: Path) -> None:
-    _write_chunk(_as_serial_table(tables), tmp)
+#: rows per window of `_write_slices`: a multiple of ROW_GROUP, so every
+#: row group the writer forms is the one the whole table gives; ~40 MB of the
+#: `line` column copied at a time (a chunk's row is ~20 KB of JSON)
+WRITE_WINDOW = ROW_GROUP * 32
+
+
+def _write_slices(tables: list[pa.Table], tmp: Path, *, limit: int = _BINARY_LIMIT,
+                  window: int = WRITE_WINDOW) -> None:
+    """The file `_write_chunk(_as_serial_table(tables))` writes, BYTE FOR BYTE,
+    without the chunk's second copy (2026-12-03, the sixth worker kill: this
+    writer, a thread of the worker's MAIN process, took Arrow's pool 2.2 ->
+    4.3 GB in one second in `_as_serial_table`'s `combine_chunks`, and the
+    kernel killed the process at 17.0 GB five seconds later). One
+    ParquetWriter — what `pq.write_table` itself opens — is handed the chunk
+    a window of rows at a time: each window's columns cut exactly as the
+    serial table's are (one chunk; `line` at `_split_points`), and a window
+    is a multiple of ROW_GROUP, so the row groups, pages and statistics are
+    the same. What is copied at once is one window."""
+    import pyarrow.compute as pc
+
+    t = pa.concat_tables(tables)
+    n = len(t)
+    if not n or window % ROW_GROUP:
+        _write_chunk(_as_serial_table(tables, limit), tmp)
+        return
+    line = t.column("line")
+    cuts = _split_points(pc.binary_length(line).to_pylist(), limit)
+    with pq.ParquetWriter(tmp, SCHEMA, compression="zstd", compression_level=3) as w:
+        for a in range(0, n, window):
+            b = min(a + window, n)
+            bounds = [a, *(c for c in cuts if a < c < b), b]
+            cols = []
+            for name in t.column_names:
+                if name == "line":
+                    cols.append(pa.chunked_array([line.slice(x, y - x).combine_chunks()
+                                                  for x, y in itertools.pairwise(bounds)], type=pa.binary()))
+                else:
+                    cols.append(t.column(name).slice(a, b - a).combine_chunks())
+            w.write_table(pa.Table.from_arrays(cols, schema=SCHEMA), row_group_size=ROW_GROUP)
+
+
+class _ChunkStream:
+    """A chunk's file written AS ITS SLICES COME, in order: the file
+    `_write_slices` writes from all of them, BYTE FOR BYTE (2026-12-07: the
+    main process held the open chunk's answered slices until the whole chunk
+    was written, 4.6 GiB at 19 M, and that room refused the pass's next
+    child). The one ParquetWriter `_write_slices` opens is handed rows as soon
+    as a whole row group's worth is there: every write a multiple of
+    ROW_GROUP rows (at most `window`), so the row groups, pages and statistics
+    are its; `line` cut where `_split_points` cuts the whole chunk, the
+    running sum carried from slice to slice. Between slices it keeps a COPY of
+    fewer than ROW_GROUP rows, so a slice is let go when `add` returns. One
+    thread at a time."""
+
+    def __init__(self, tmp: Path, *, limit: int = _BINARY_LIMIT, window: int = WRITE_WINDOW) -> None:
+        if window < ROW_GROUP or window % ROW_GROUP:
+            raise ValueError(f"a window is a multiple of ROW_GROUP ({ROW_GROUP}), not {window}")
+        self.tmp, self._limit, self._window = tmp, limit, window
+        self._writer: pq.ParquetWriter | None = None
+        self._pending: list[pa.Table] = []      # rows given and not in the file, in order
+        self._pending_rows = 0
+        self._given = 0                          # rows given: the chunk's next row
+        self._written = 0                        # rows in the file
+        self._cum = 0                            # `line` bytes since from_pylist's last cut
+        self._cuts: list[int] = []               # its cuts past the file's end, as rows of the chunk
+
+    def add(self, table: pa.Table) -> None:
+        import pyarrow.compute as pc
+
+        if len(table):
+            for i, n in enumerate(pc.binary_length(table.column("line")).to_pylist()):
+                if self._cum + n > self._limit:          # `_split_points`, carried across slices
+                    self._cuts.append(self._given + i)
+                    self._cum = 0
+                self._cum += n
+            self._given += len(table)
+            self._pending.append(table)
+            self._pending_rows += len(table)
+        while self._pending_rows >= ROW_GROUP:
+            self._write(min(self._window, self._pending_rows // ROW_GROUP * ROW_GROUP))
+        if self._pending:
+            # fewer than ROW_GROUP rows, rebuilt from their values: nothing of
+            # the slice's buffers kept (a slice of them would keep them whole)
+            self._pending = [pa.Table.from_pylist(pa.concat_tables(self._pending).to_pylist(), schema=SCHEMA)]
+
+    def _write(self, k: int) -> None:
+        t = pa.concat_tables(self._pending)
+        a, b = self._written, self._written + k
+        bounds = [0, *(c - a for c in self._cuts if a < c < b), k]
+        line = t.column("line")
+        cols = []
+        for name in t.column_names:
+            if name == "line":
+                cols.append(pa.chunked_array([line.slice(x, y - x).combine_chunks()
+                                              for x, y in itertools.pairwise(bounds)], type=pa.binary()))
+            else:
+                cols.append(t.column(name).slice(0, k).combine_chunks())
+        if self._writer is None:
+            self._writer = pq.ParquetWriter(self.tmp, SCHEMA, compression="zstd", compression_level=3)
+        self._writer.write_table(pa.Table.from_arrays(cols, schema=SCHEMA), row_group_size=ROW_GROUP)
+        self._written = b
+        self._cuts = [c for c in self._cuts if c > b]
+        rest = t.slice(k)
+        self._pending = [rest] if len(rest) else []
+        self._pending_rows -= k
+
+    def close(self) -> None:
+        """The rest written and the file closed: `_write_slices`'s file."""
+        if self._pending_rows:
+            self._write(self._pending_rows)
+        if self._writer is None:                 # no row at all: `_write_slices`'s own empty file
+            _write_slices([SCHEMA.empty_table()], self.tmp)
+            return
+        w, self._writer = self._writer, None
+        w.close()
+
+    def abandon(self) -> None:
+        """No file: what was written is removed. Never raises."""
+        w, self._writer, self._pending, self._pending_rows = self._writer, None, [], 0
+        if w is not None:
+            with contextlib.suppress(Exception):
+                w.close()
+        with contextlib.suppress(OSError):
+            self.tmp.unlink(missing_ok=True)
+
+
+def _nothing(_f=None) -> None:
+    return None
+
+
+def _lines_bytes(lines: list[bytes]) -> int:
+    """What a slice's lines hold in this process: their bytes and each bytes
+    object's header (`sys.getsizeof`)."""
+    return sum(map(sys.getsizeof, lines))
+
+
+def _result_bytes(result: tuple[int, list, list, pa.Table]) -> int:
+    """What a slice's answer holds in this process until its chunk is
+    written: its table (`nbytes`, Arrow's pool) and its label and language
+    rows (`sys.getsizeof` of each tuple and its strings, Python's own
+    allocator — a shared string counted twice: the safe side)."""
+    _pruned, labels, codes, table = result
+    return int(table.nbytes) + _rows_bytes(labels, codes)
+
+
+def _rows_bytes(labels: list[tuple[str, str, str]], codes: list[tuple[str, str]]) -> int:
+    """A slice's label and language rows in this process, kept until its
+    chunk's commit: each tuple and its strings (`sys.getsizeof`)."""
+    return sum(sys.getsizeof(t) + sum(map(sys.getsizeof, t)) for rows in (labels, codes) for t in rows)
 
 
 #: entities per child task: a chunk is cut into these so a task is ~1/10 of
@@ -541,6 +723,8 @@ def _rows_job(lines: list[bytes], start: int,
 
 
 def _child_nice() -> None:
+    """A pack child: named (the hold's table places it), and nice."""
+    parallel.name_process(parallel.PACK_COMM)
     try:
         os.nice(10)
     except (AttributeError, OSError):
@@ -573,6 +757,110 @@ def _decompressed(dump: Path, threads: int) -> Iterator[Any]:
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait()
+
+
+#: A RESUME SEEKS (operator 2026-12-07, "B"). A resume that the dump's block
+#: index places within this many entity lines of its point reads them (a few
+#: blocks: ~70 entities a 900 kB block); placed farther — or not at all —
+#: the index's own resumable pass is first carried to the point
+#: (`bz2_blocks.build(until=)`), the decoding a skip from the start would do,
+#: kept for every later resume. Measured before it (2026-12-07, 08:16-08:28Z
+#: on the node): 19,000,000 entities skipped in 11 min 41 s, ~37 s a million
+SEEK_SLACK = 20_000
+
+
+def _line_id(line: bytes) -> str | None:
+    try:
+        obj = json.loads(dump_mod._strip_line(line))
+    except ValueError:
+        return None
+    return obj.get("id") if isinstance(obj, dict) and isinstance(obj.get("id"), str) else None
+
+
+def _row_id(d: Path, ordinal: int, chunk: int) -> str | None:
+    """The id of entity `ordinal` as the pack's committed chunk holds it —
+    its `index` column checked — else None."""
+    try:
+        f = pq.ParquetFile(chunk_path(d, ordinal // chunk))
+        row = ordinal % chunk
+        for g in range(f.metadata.num_row_groups):
+            n = f.metadata.row_group(g).num_rows
+            if row < n:
+                t = f.read_row_group(g, columns=["index", "id"])
+                return t.column("id")[row].as_py() if t.column("index")[row].as_py() == ordinal else None
+            row -= n
+    except (OSError, pa.ArrowException):
+        return None
+    return None
+
+
+def _seek_point(dump: Path, skip: int, threads: int, say: Callable[[str], None],
+                stop: Callable[[], bool] | None) -> Any:
+    """Where the dump's block index lets a resume after `skip` entities
+    begin (`bz2_blocks.SeekPoint`), None where it cannot, or STOPPED: the
+    stop asked while the index's pass was carried to the point."""
+    from app import bz2_blocks
+    if skip <= 0 or not str(dump).endswith(".bz2"):
+        return None
+    want = skip - 1                    # the last skipped line: read and checked against the pack
+    point = bz2_blocks.seek_point(dump, dump_mod.LINES, want)
+    if want - (point.first if point is not None else 0) <= SEEK_SLACK:
+        # near enough to read: no carry, so a resume this short asks its stop
+        # no sooner than the skip did (every SKIP_STOP_EVERY lines)
+        return point
+    done = (bz2_blocks.progress(dump) or (0, 0))[0]
+    say(f"[wikidata] pack: {dump.name}: placing entity {skip:,} in the dump's block index (its pass "
+        f"carried from byte {done:,}) — the decoding a skip would do, kept for every later resume")
+
+    def every(at: int, total: int) -> None:
+        say(Position(f"[wikidata] pack: {dump.name}: placing entity {skip:,}: block index at byte {at:,} "
+                     f"of {total:,} ({at / max(1, total):.1%})"))
+
+    try:
+        bz2_blocks.build(dump, dump_mod.LINES, threads=threads, stop=stop, until=want, every=every)
+    except bz2_blocks.Incomplete as e:
+        if e.why != bz2_blocks.PLACED:
+            return STOPPED if stop is not None and stop() else point
+    except derived.Busy:               # another process carries it: the point it has, never a wait
+        return point
+    except (bz2_blocks.BlockIndexError, ImportError, OSError) as e:
+        say(f"[wikidata] pack: {dump.name}: no block index ({type(e).__name__}: {e}); the resume skips")
+        return point
+    return bz2_blocks.seek_point(dump, dump_mod.LINES, want) or point
+
+
+#: `_seek_point`'s answer when the stop was asked: the pass ends, nothing read
+STOPPED = object()
+
+
+@contextmanager
+def _positioned(dump: Path, d: Path, point: Any, chunk: int, threads: int, say: Callable[[str], None],
+                whole: Callable[[], Any]) -> Iterator[tuple[Any, int]]:
+    """(stream, the entity line it begins on): from `point` (a block the
+    dump's index placed) where its first entity line is the one the pack
+    holds at that ordinal — read, and compared by id with the committed
+    chunk's row — else the whole dump from its start (`whole()`, ordinal
+    0), the resume then skipping as before the index. A seek the pack's own
+    rows do not confirm is never trusted."""
+    from app import bz2_blocks
+    if point is not None:
+        with contextlib.ExitStack() as opened:
+            try:
+                stream = opened.enter_context(bz2_blocks.open_at(dump, point, threads=threads))
+                got, why = _line_id(stream.readline()), None
+            except Exception as e:     # noqa: BLE001 — the seek is an optimisation: the start is the fallback
+                got, why = None, f"{type(e).__name__}: {e}"
+            want = _row_id(d, point.first, chunk)
+            if why is None and got is not None and got == want:
+                say(f"[wikidata] pack: {dump.name}: resuming at entity {point.first:,} ({got}), block at byte "
+                    f"{point.bit // 8:,} — the dump's block index")
+                yield stream, point.first + 1
+                return
+            say(f"[wikidata] pack: {dump.name}: the block index places entity {point.first:,} at byte "
+                f"{point.bit // 8:,}, where " + (why or f"the dump has {got!r} and the pack {want!r}")
+                + ": read from the start")
+    with whole() as stream:
+        yield stream, 0
 
 
 def build(dump: Path, *, languages: tuple[str, ...] = ("en",), log: Callable[[str], None] | None = None,
@@ -676,11 +964,16 @@ def _build(dump: Path, d: Path, *, languages: tuple[str, ...], say: Callable[[st
         return _finish(dump, d, result, say=say, stop=stop, workers=n_workers) if result.get("complete") \
             else result
     watch = cpu_limit.Watch(lambda m: say(f"[wikidata] pack: {dump.name}: {m}"))
-    with dump_mod.open_dump(dump) as stream:
+    point = _seek_point(dump, skip, n_workers, say, stop)
+    if point is STOPPED:
+        con.close()
+        return meta
+    with _positioned(dump, d, point, chunk, n_workers, say, lambda: dump_mod.open_dump(dump)) as (stream, at):
         result = dump_mod.ReadResult()
         count = 0
         chunk_no = done_chunks
-        for entity in dump_mod.iter_entities(stream, result=result, skip=skip):
+        for entity in dump_mod.iter_entities(stream, result=result, start_index=at, skip=skip - at, stop=stop,
+                                             inside=at > 0):
             obj = entity.obj
             pruned = is_pruned(obj)
             if pruned:
@@ -694,8 +987,8 @@ def _build(dump: Path, d: Path, *, languages: tuple[str, ...], say: Callable[[st
             if len(rows) >= chunk:
                 flush_chunk(chunk_no, complete=False)
                 chunk_no += 1
-                say(f"[wikidata] pack: {dump.name}: {skip + count} entities, {chunk_no} chunk file(s), "
-                    f"{time.monotonic() - t0:.0f} s")
+                say(Position(f"[wikidata] pack: {dump.name}: {skip + count} entities, {chunk_no} chunk file(s), "
+                             f"{time.monotonic() - t0:.0f} s"))
                 if stop is not None and stop():
                     con.close()
                     return meta
@@ -703,6 +996,9 @@ def _build(dump: Path, d: Path, *, languages: tuple[str, ...], say: Callable[[st
                 if watch.limit().cores == 0 and not cpu_limit.wait_while_paused(stop, watch):
                     con.close()
                     return meta
+        if result.stopped:                 # asked during the resume's skip: nothing read, nothing owed
+            con.close()
+            return meta
         # the tail: the last, partial chunk — complete only when the stream ended whole
         if not result.complete:
             if rows:
@@ -984,6 +1280,52 @@ def _write_report(dump: Path, d: Path, con: sqlite3.Connection, fmap: families.F
         for code, f in enumerate(fmap.families, 1)) + f"; report {report_path(d, fmap.sha256).name}")
 
 
+#: WHAT ONE PACK CHILD HOLDS while it computes. Each slice or chunk file a
+#: child is handed reserves this from the worker's parse budget
+#: (`parallel.reserve`) until it is answered: the pass ran in the worker's
+#: cgroup beside the parse pool and asked nothing of its admission, which had
+#: granted eleven parts at the resume. MEASURED: 0.37 GiB each at the third
+#: worker hold (10:41Z), then 549-1,112 MiB each at the fourth (13:43:55-
+#: 13:48:21Z, eleven children, 9.0-9.7 GiB in all; München's "Held by"
+#: lines): the largest, rounded up, as the parse pool's undeclared part is.
+CHILD_BYTES = int(1.1 * 2 ** 30)
+#: one wait for room, while nothing of the pass computes: a stop is seen
+#: within it
+ROOM_WAIT_S = 5.0
+#: the longest a pass waits for room with nothing of it computing: then it
+#: ends as a stop does, resumable at its chunk (a pipeline thread never waits
+#: without a bound)
+ROOM_WAIT_MAX_S = 600.0
+
+
+def _room(computing: bool, stop: Callable[[], bool] | None, say: Callable[[str], None],
+          what: str) -> Callable[[], None] | None:
+    """One child's memory (`CHILD_BYTES`) from the worker's parse budget.
+    With something of the pass computing: asked once (None: the caller waits
+    for what computes, whose answers give room back). With nothing computing:
+    waited for at this boundary in bounded slices, said once, until `stop`
+    asks or ROOM_WAIT_MAX_S has passed (None: the pass ends as a stop does,
+    resumable). With no limit to read, granted at once."""
+    give = parallel.reserve(CHILD_BYTES)
+    if give is not None or computing:
+        return give
+    say(f"[wikidata] pack: {what}: waiting for room in the worker's memory for one more child "
+        f"({CHILD_BYTES / 2 ** 30:.1f} GiB; {parallel.room_said(CHILD_BYTES)})")
+    until = time.monotonic() + ROOM_WAIT_MAX_S
+    while not (stop is not None and stop()):
+        if time.monotonic() >= until:
+            say(f"[wikidata] pack: {what}: no room for a child in {ROOM_WAIT_MAX_S:.0f} s: the pass stops "
+                f"here, resumable at its chunk ({parallel.room_said(CHILD_BYTES)})")
+            return None
+        # with nothing of it computing, the parse pool's idle children give
+        # back what they keep when that is the room (`parallel.reserve`'s
+        # `beside`; 2026-12-07, fifteen of them kept 12.4 GiB at 19 M)
+        give = parallel.reserve(CHILD_BYTES, wait_s=ROOM_WAIT_S, beside=f"the wikidata pack's child ({what})")
+        if give is not None:
+            return give
+    return None
+
+
 def _lines_pass(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Connection, *, what: str,
                 job: Callable[[str], Any], insert: str | Callable[[sqlite3.Connection, int, Any], None],
                 say: Callable[[str], None], stop: Callable[[], bool] | None, workers: int,
@@ -1012,8 +1354,8 @@ def _lines_pass(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Connecti
         meta[key] = k + 1
         _write_meta(d, meta)
         if (k + 1) % 50 == 0 or k + 1 == len(files):
-            say(f"[wikidata] pack: {dump.name}: {what}, {k + 1} of {len(files)} chunk files, "
-                f"{time.monotonic() - t0:.0f} s")
+            say(Position(f"[wikidata] pack: {dump.name}: {what}, {k + 1} of {len(files)} chunk files, "
+                         f"{time.monotonic() - t0:.0f} s"))
         return not (stop is not None and stop()) or k + 1 == len(files)
 
     # THE NODE PROFILE'S CORES (app/cpu_limit.py, operator 2026-10-27): at
@@ -1040,16 +1382,30 @@ def _lines_pass(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Connecti
         pending: deque = deque()
         lim = watch.limit()
 
-        def fill() -> None:
+        def fill() -> bool:
             # computing (not merely answered and waiting for its turn to
-            # commit) below the profile's cores; the parent holds at most
-            # n + 2 results either way
+            # commit) below the profile's cores, and each one with its
+            # child's memory reserved (`_room`); the parent holds at most
+            # n + 2 results either way. False: stopped while waiting for room
             nonlocal nxt
             while nxt < len(files) and len(pending) < n + 2 and lim.cores != 0 \
                     and sum(1 for _k, f in pending if not f.done()) < cpu_limit.cap(n + 2, lim):
-                pending.append((nxt, ex.submit(job, files[nxt])))
+                # pending — computing, or answered and waiting for its commit —
+                # gives room back on its own: ask once; with nothing pending, wait
+                give = _room(bool(pending), stop, say, f"{dump.name}: {what}")
+                if give is None:
+                    return bool(pending)
+                try:
+                    fut = ex.submit(job, files[nxt])
+                except BaseException:
+                    give()
+                    raise
+                fut.add_done_callback(lambda _f, g=give: g())
+                pending.append((nxt, fut))
                 nxt += 1
-        fill()
+            return True
+        if not fill():
+            return False
         while True:
             if not pending:
                 if nxt >= len(files):
@@ -1058,13 +1414,15 @@ def _lines_pass(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Connecti
                 if not cpu_limit.wait_while_paused(stop, watch):
                     return False
                 lim = watch.limit()
-                fill()
+                if not fill():
+                    return False
                 continue
             k, fut = pending.popleft()
             if not commit(k, fut.result(timeout=CHUNK_TIMEOUT_S)):
                 return False
             lim = watch.limit()                  # a chunk's commit: the unit boundary
-            fill()
+            if not fill():
+                return False
     except (BrokenProcessPool, TimeoutError) as e:
         _parallel_failed = True
         hung = isinstance(e, TimeoutError)
@@ -1314,13 +1672,13 @@ def ensure_codes(dump: Path, raw_map: bytes, *, log: Callable[[str], None] | Non
     if (meta.get("families_codes") or {}).get(fmap.sha256):
         return True
     if not meta.get("subclass_done"):
-        raise PackError(f"the pack of {Path(dump).name} has no class tree yet (version {meta.get('pack_version')}): "
+        raise NotYet(f"the pack of {Path(dump).name} has no class tree yet (version {meta.get('pack_version')}): "
                         f"the worker's next scan builds it")
     if meta.get("families_map") == fmap.sha256 and not meta.get("families_done"):
         # the pack's OWN pass computes these codes (`_finish`, in the
         # worker's scan): a second pass beside it would race it for the
         # meta, so this one waits for it instead
-        raise PackError(f"the family codes of {Path(dump).name} under its own map are being computed by the "
+        raise NotYet(f"the family codes of {Path(dump).name} under its own map are being computed by the "
                         f"pack's pass (the worker's scan of the collection): the build runs once it is done")
     n = processes() if workers is None else max(1, int(workers))
     with derived.writing(d / WRITER, f"the family codes of {Path(dump).name}"):
@@ -1338,6 +1696,58 @@ def ensure_codes(dump: Path, raw_map: bytes, *, log: Callable[[str], None] | Non
             con.close()
 
 
+class _Slice:
+    """One slice handed to the pool. Its answer's callback sets the holds,
+    then `ready`; the writer drops `future` once the slice is in its chunk's
+    file, and the answer goes with it (a done future keeps its result)."""
+    __slots__ = ("future", "ready", "table_held", "rows_held")
+
+    def __init__(self, future: Future) -> None:
+        self.future: Future | None = future
+        self.ready = threading.Event()
+        self.table_held: Callable[[], None] = _nothing
+        self.rows_held: Callable[[], None] = _nothing
+
+    def let_go(self) -> None:
+        """Its answer and its holds given back (each hold once)."""
+        self.future = None
+        self.table_held()
+        self.rows_held()
+
+
+class _Writing:
+    """One chunk's file, written by the pass's writer thread
+    (`_ChunkStream`): its slices come through `inbox` in order, `_END`
+    closing it."""
+    __slots__ = ("chunk_no", "inbox", "slices", "future", "closed", "final")
+
+    def __init__(self, chunk_no: int) -> None:
+        self.chunk_no = chunk_no
+        self.inbox: queue.SimpleQueue = queue.SimpleQueue()
+        self.slices: list[_Slice] = []
+        self.future: Future | None = None
+        self.closed = self.final = False
+
+
+_END = object()
+
+
+class _Ended(Exception):
+    """The pass ended under a chunk's writer: that file is abandoned."""
+
+
+def _give_back_heap(say: Callable[[str], None], what: str) -> None:
+    """After a chunk's commit, the main process's freed heap goes back to the
+    system (`parallel.give_back_heap`; 2026-12-07, main at 10.9 GB with the
+    open chunk held and its freed heap kept): said when it gave back at least
+    TRIM_SAY_BYTES, so what it frees is read off the log, not assumed."""
+    got = parallel.give_back_heap()
+    if got is not None and got[0] - got[1] >= parallel.TRIM_SAY_BYTES:
+        before, after, ms = got
+        say(f"[wikidata] pack: {what}: the committed chunk's freed heap given back, anon "
+            f"{before >> 20} -> {after >> 20} MiB ({ms:.0f} ms)")
+
+
 def _tmp_path(d: Path, chunk_no: int, token: str) -> Path:
     """A parallel pass's own tmp name: a child left running by a timed-out
     pass can never write into a later pass's file."""
@@ -1348,45 +1758,57 @@ def _build_parallel(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Conn
                     languages: tuple[str, ...], say: Callable[[str], None],
                     stop: Callable[[], bool] | None, chunk: int, workers: int, t0: float) -> dict[str, Any]:
     """`build`'s pass on `workers` processes (module docstring): the same
-    files, labels and meta as the serial pass, committed in chunk order."""
+    files, labels and meta as the serial pass, committed in chunk order.
+
+    STREAMED (2026-12-07, the operator's "Do it"): an answered slice goes into
+    its chunk's file as soon as the slices before it have — one writer
+    thread, one `_ChunkStream` per chunk, the file `_write_slices` wrote from
+    the whole chunk, byte for byte — and is let go. Until then the main
+    process held a chunk's answers until the chunk was complete and written:
+    4.6 GiB at 19 M, whose room refused the pass's next child. What it keeps
+    of a chunk until its commit is the label and language rows."""
     global _parallel_failed
     from concurrent.futures.process import BrokenProcessPool
 
-    from collections import deque
     from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait as wait_futures
 
     done = int(meta["chunks"])
     skip = done * chunk
     sub = max(1, min(SUB, chunk))
-    #: slices submitted and not yet folded into a written chunk: bounded, so
-    #: the parent holds at most this many slices' lines (~SUB entities each)
+    #: slices handed out and not yet in their chunk's file: bounded, so the
+    #: parent holds at most this many slices' lines or answers (~SUB entities
+    #: each); a writer behind makes the reader wait (`keep_up`)
     max_slices = workers + 2
     state = {"next": done, "pruned": int(meta["pruned"])}
-    closed: deque = deque()               # (chunk_no, [slice futures]) whose lines are all submitted
-    current: list[Future] = []            # the open chunk's slice futures
+    streams: deque[_Writing] = deque()    # the chunks being written, in order; the last may be open
+    flow = threading.Condition()
+    counts = {"out": 0, "in": 0}          # slices handed out / written into their chunk's file
+    ending = threading.Event()            # set under `flow`: no answer is held after it
     token = f"{os.getpid()}-{time.monotonic_ns()}"
     for stale in d.glob("*.parquet.*.tmp"):          # an earlier parallel pass's, never committed
         stale.unlink(missing_ok=True)
-    from app import parallel
     ex = ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context("spawn"),
                              initializer=parallel.child_start, initargs=(_child_nice,))
     writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="wikidata-pack-writer")
-    writing: list[tuple[int, Future, int, list, list, bool]] = []   # at most one chunk being written
     hung = False
-
-    def in_flight() -> int:
-        return len(current) + sum(len(f) for _, f in closed)
 
     # THE NODE PROFILE'S CORES (app/cpu_limit.py, operator 2026-10-27): at
     # most that many slices computing, looked up (cached) before each slice
     # is handed to the pool; the children are kept. 0 pauses at that
     # boundary: the slices computing finish, every chunk they complete is
-    # written and committed, the open chunk stays in memory, and a bounded
-    # wait honours `stop` (then the pass ends as a stop does, resumable)
+    # written and committed, the open chunk's answers go to its file, and a
+    # bounded wait honours `stop` (then the pass ends as a stop does,
+    # resumable)
     watch = cpu_limit.Watch(lambda m: say(f"[wikidata] pack: {dump.name}: {m}"))
 
     def computing() -> list[Future]:
-        return [f for f in current if not f.done()] + [f for _, fs in closed for f in fs if not f.done()]
+        out = []
+        for s in streams:
+            for rec in s.slices:
+                f = rec.future
+                if f is not None and not f.done():
+                    out.append(f)
+        return out
 
     def admit() -> bool:
         """Room for one more slice under the profile; False when stopped during a pause."""
@@ -1399,71 +1821,203 @@ def _build_parallel(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Conn
                     if not done_:
                         raise TimeoutError(f"no slice answered for {CHUNK_TIMEOUT_S:.0f} s")
                     continue
-                while closed:                  # every complete chunk written and committed
-                    if not write_head():
-                        return False
-                if writing:
-                    commit_written()
-                    if state.get("stopped"):
-                        return False
+                if not commit_closed():        # every complete chunk written and committed
+                    return False
                 if not cpu_limit.wait_while_paused(stop, watch):
                     return False
                 continue
             running = computing()
             if len(running) < cpu_limit.cap(workers, lim):
-                return True
+                # and the child's memory (`_room`): with slices computing,
+                # one of them answering gives room back
+                give = _room(bool(running), stop, say, dump.name)
+                if give is not None:
+                    room.append(give)
+                    return True
+                if not running:
+                    # stopped, or no room in ROOM_WAIT_MAX_S, with nothing
+                    # computing: every complete chunk is written and
+                    # committed first, as at a pause; resumable at its chunk
+                    commit_closed()
+                    return False
             done_, _ = wait_futures(running, timeout=CHUNK_TIMEOUT_S, return_when=FIRST_COMPLETED)
             if not done_:
                 raise TimeoutError(f"no slice answered for {CHUNK_TIMEOUT_S:.0f} s")
 
+    #: the room `admit` took, handed to the slice submitted next
+    room: list[Callable[[], None]] = []
+
+    # WHAT THIS PROCESS HOLDS OF THE PASS IS COUNTED (2026-12-03, the sixth
+    # worker kill: the main process held a chunk's slices, 2.2 GB of Arrow,
+    # and 40 M Python objects, outside every reservation). A slice's lines
+    # are counted from its submission to its child's answer; its table from
+    # that answer until it is in its chunk's file; its label and language
+    # rows until its chunk's commit (`parallel.hold`: resident already,
+    # nothing to refuse — the budget and the next admissions see them). The
+    # child's own room (`_room`) is given back at the answer, as before.
+    def answered(f: Future, rec: _Slice, give: Callable[[], None], lines_held: Callable[[], None]) -> None:
+        try:
+            if not f.cancelled() and f.exception() is None:
+                _pruned, labels, codes, table = f.result()
+                with flow:
+                    if not ending.is_set():
+                        rec.table_held = parallel.hold(int(table.nbytes))
+                        rec.rows_held = parallel.hold(_rows_bytes(labels, codes))
+        finally:
+            give()
+            lines_held()
+            rec.ready.set()
+
+    def writing_of(chunk_no: int) -> _Writing:
+        if streams and streams[-1].chunk_no == chunk_no:
+            return streams[-1]
+        s = _Writing(chunk_no)
+        s.future = writer.submit(stream, s)
+        streams.append(s)
+        return s
+
+    def submit(lines: list[bytes], line_start: int, chunk_no: int) -> None:
+        give = room.pop()
+        lines_held = parallel.hold(_lines_bytes(lines))
+        try:
+            fut = ex.submit(_rows_job, lines, line_start, languages)
+        except BaseException:
+            give()
+            lines_held()
+            raise
+        rec = _Slice(fut)
+        s = writing_of(chunk_no)
+        s.slices.append(rec)
+        with flow:
+            counts["out"] += 1
+        s.inbox.put(rec)
+        fut.add_done_callback(lambda f: answered(f, rec, give, lines_held))
+
+    def close_open(final: bool = False) -> None:
+        s = streams[-1]
+        s.closed, s.final = True, final
+        s.inbox.put(_END)
+
+    # THE WRITER THREAD: one chunk's file after the other, each slice as
+    # soon as it has answered and the slices before it are in the file.
+    # Every wait is bounded (CHUNK_TIMEOUT_S for an answer) and ends with
+    # the pass (`ending`).
+    def next_of(s: _Writing) -> Any:
+        while True:
+            try:
+                item = s.inbox.get(timeout=1.0)
+            except queue.Empty:
+                if ending.is_set():
+                    raise _Ended() from None
+                continue
+            if ending.is_set():
+                raise _Ended()
+            return item
+
+    def answer_of(rec: _Slice) -> tuple[int, list, list, pa.Table]:
+        until = time.monotonic() + CHUNK_TIMEOUT_S
+        while not rec.ready.wait(1.0):
+            if ending.is_set():
+                raise _Ended()
+            if time.monotonic() >= until:
+                raise TimeoutError(f"no slice answered for {CHUNK_TIMEOUT_S:.0f} s")
+        f = rec.future
+        if f is None or ending.is_set():
+            raise _Ended()
+        return f.result()                  # the slice's own error, raised here
+
+    def stream(s: _Writing) -> tuple[int, list, list]:
+        out = _ChunkStream(_tmp_path(d, s.chunk_no, token))
+        pruned_n, labels, codes = 0, [], []
+        try:
+            while True:
+                rec = next_of(s)
+                if rec is _END:
+                    break
+                p, lab, cod, table = answer_of(rec)
+                out.add(table)
+                del table
+                rec.future = None          # its answer goes with its future
+                rec.table_held()
+                pruned_n += p
+                labels.extend(lab)
+                codes.extend(cod)
+                with flow:
+                    counts["in"] += 1
+                    flow.notify_all()
+            out.close()
+        except BaseException:
+            out.abandon()
+            raise
+        return pruned_n, labels, codes
+
+    def raise_failed() -> None:
+        """A chunk's writer that failed: its error, raised in this thread."""
+        for s in list(streams):
+            if s.future.done() and s.future.exception() is not None:
+                s.future.result()
+
+    def keep_up() -> None:
+        """At most `max_slices` slices out of their chunk's file: the reader
+        waits for the writer (bounded; a failed writer raises here)."""
+        until = time.monotonic() + CHUNK_TIMEOUT_S
+        with flow:
+            while counts["out"] - counts["in"] >= max_slices:
+                raise_failed()
+                if time.monotonic() >= until:
+                    raise TimeoutError(f"no slice written for {CHUNK_TIMEOUT_S:.0f} s")
+                flow.wait(0.5)
+
     def write_meta() -> None:
         _write_meta(d, meta)
 
-    def commit_written() -> None:
-        """The chunk the writer finished: labels, rename, meta — in order."""
-        chunk_no, fut, pruned, labels, codes, final = writing.pop()
-        fut.result(timeout=CHUNK_TIMEOUT_S)
+    def commit_head() -> None:
+        """The oldest chunk, its file closed: labels, rename, meta — in order."""
+        s = streams[0]
+        pruned, labels, codes = s.future.result(timeout=CHUNK_TIMEOUT_S)
         con.execute("BEGIN IMMEDIATE")
         con.executemany("INSERT OR REPLACE INTO label (id, lang, label) VALUES (?, ?, ?)", labels)
         con.executemany("INSERT OR REPLACE INTO language (id, code) VALUES (?, ?)", codes)
         con.execute("COMMIT")
-        os.replace(_tmp_path(d, chunk_no, token), chunk_path(d, chunk_no))
+        os.replace(_tmp_path(d, s.chunk_no, token), chunk_path(d, s.chunk_no))
+        streams.popleft()
+        for rec in s.slices:                # the chunk is on disk: its rows are given back
+            rec.let_go()
+        s.slices.clear()
+        s.future = None
+        del labels, codes
         state["pruned"] += pruned
-        state["next"] = chunk_no + 1
-        if final:
+        state["next"] = s.chunk_no + 1
+        if s.final:
             meta.update(chunks=state["next"], pruned=state["pruned"], complete=True)
         else:
             meta.update(chunks=state["next"], entities=state["next"] * chunk, pruned=state["pruned"],
                         complete=False)
         write_meta()
-        if not final:
-            say(f"[wikidata] pack: {dump.name}: {state['next'] * chunk} entities, "
-                f"{state['next']} chunk file(s), {time.monotonic() - t0:.0f} s")
+        _give_back_heap(say, dump.name)
+        if not s.final:
+            say(Position(f"[wikidata] pack: {dump.name}: {state['next'] * chunk} entities, "
+                         f"{state['next']} chunk file(s), {time.monotonic() - t0:.0f} s"))
             if stop is not None and stop():          # as the serial pass: after each chunk
                 state["stopped"] = True
 
-    def write_head(final: bool = False) -> bool:
-        """The oldest closed chunk: its slices gathered in order, its file
-        handed to the writer thread; the chunk before it committed first.
-        False when `stop` asked after that commit: nothing more is started."""
-        if writing:
-            commit_written()               # in order, and before a later slice can raise
+    def commit_ready() -> bool:
+        """The oldest chunks whose files are closed, committed, without
+        waiting. False once `stop` asked after a commit."""
+        raise_failed()
+        while streams and streams[0].closed and streams[0].future.done():
+            commit_head()
             if state.get("stopped"):
                 return False
-        chunk_no, futs = closed.popleft()
-        pruned_n, labels, codes, tables = 0, [], [], []
-        try:
-            for f in futs:
-                p, lab, cod, t = f.result(timeout=CHUNK_TIMEOUT_S)
-                pruned_n += p
-                labels.extend(lab)
-                codes.extend(cod)
-                tables.append(t)
-        except BaseException:
-            closed.appendleft((chunk_no, futs))
-            raise
-        writing.append((chunk_no, writer.submit(_write_slices, tables, _tmp_path(d, chunk_no, token)),
-                        pruned_n, labels, codes, final))
+        return True
+
+    def commit_closed() -> bool:
+        """Every complete chunk written and committed (the open one stays
+        open). False once `stop` asked after a commit."""
+        while streams and streams[0].closed:
+            commit_head()
+            if state.get("stopped"):
+                return False
         return True
 
     try:
@@ -1472,49 +2026,47 @@ def _build_parallel(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Conn
         line_start = skip                  # the index of `lines[0]`
         in_chunk = 0                       # lines of the open chunk submitted or held
         chunk_no = done
-        with _decompressed(dump, workers) as stream:
-            for _index, raw in dump_mod.iter_lines(stream, result=result, skip=skip):
+        point = _seek_point(dump, skip, workers, say, stop)
+        if point is STOPPED:
+            return meta
+        with _positioned(dump, d, point, chunk, workers, say, lambda: _decompressed(dump, workers)) as (stream_, at):
+            for _index, raw in dump_mod.iter_lines(stream_, result=result, start_index=at, skip=skip - at,
+                                                   stop=stop, inside=at > 0):
                 lines.append(raw)
                 in_chunk += 1
                 if len(lines) < sub and in_chunk < chunk:
                     continue
+                keep_up()
                 if not admit():
                     return meta
-                current.append(ex.submit(_rows_job, lines, line_start, languages))
+                submit(lines, line_start, chunk_no)
                 line_start += len(lines)
                 lines = []
                 if in_chunk >= chunk:
-                    closed.append((chunk_no, current))
-                    current, in_chunk = [], 0
+                    close_open()
+                    in_chunk = 0
                     chunk_no += 1
-                # bounded: fold the oldest closed chunk once too many slices are out
-                while closed and (in_flight() > max_slices or all(f.done() for f in closed[0][1])):
-                    if not write_head():
-                        return meta
-                if in_flight() > max_slices and current:
-                    wait_futures([current[0]], timeout=CHUNK_TIMEOUT_S)
-        while closed:
-            if not write_head():
-                return meta
-        if writing:
-            commit_written()
-            if state.get("stopped"):
-                return meta
+                if not commit_ready():
+                    return meta
+        if result.stopped:                 # asked during the resume's skip: nothing was submitted
+            return meta
+        if not commit_closed():
+            return meta
         if not result.complete:
-            if lines or current:
+            if lines or streams:
                 say(f"[wikidata] pack: {dump.name}: the stream ended {result.truncated_at or 'unexpectedly'}: "
                     f"{in_chunk} entities of an incomplete chunk not written")
             raise PackError(f"{dump.name}: the dump ended before its closing bracket (truncated download?)")
         meta["entities"] = line_start + len(lines)
         if lines:
+            keep_up()
             if not admit():
                 return meta
-            current.append(ex.submit(_rows_job, lines, line_start, languages))
-        if current:
-            closed.append((chunk_no, current))
-            current = []
-            write_head(final=True)
-            commit_written()
+            submit(lines, line_start, chunk_no)
+        if streams:
+            close_open(final=True)
+            if not commit_closed():
+                return meta
         else:
             meta.update(pruned=state["pruned"], complete=True)
             write_meta()
@@ -1528,6 +2080,10 @@ def _build_parallel(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Conn
             f"{meta['chunks']} chunk(s), resumable; the next pass of this process is serial")
         return meta
     finally:
+        with flow:
+            ending.set()
+        for s in streams:
+            s.inbox.put(_END)              # a writer waiting for its next slice wakes, and ends
         # the running children finish (one slice, bounded) unless one hung,
         # which is terminated (`parallel.discard`): a pool left to finish
         # would be joined by the interpreter's exit for as long as it is stuck
@@ -1536,10 +2092,11 @@ def _build_parallel(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Conn
         else:
             ex.shutdown(wait=True, cancel_futures=True)
         writer.shutdown(wait=True)
-        for chunk_no, *_ in writing:
-            _tmp_path(d, chunk_no, token).unlink(missing_ok=True)
-        for chunk_no, _ in closed:
-            _tmp_path(d, chunk_no, token).unlink(missing_ok=True)
+        for s in streams:                  # a pass that ends drops what it held, and its uncommitted files
+            for rec in s.slices:
+                rec.let_go()
+            _tmp_path(d, s.chunk_no, token).unlink(missing_ok=True)
+        streams.clear()
 
 
 # ---- reading ---------------------------------------------------------------------------------
@@ -1607,15 +2164,14 @@ def line(dump: Path, index: int) -> bytes:
     path = chunk_path(pack_dir(dump), index // chunk)
     fkey, pf, starts, reading = _layout(path)
     group = bisect.bisect_right(starts, index % chunk) - 1
-    key = (fkey, group)
-    got = _groups.get(key)
-    if got is None:
+    def load() -> tuple[dict, int]:
         if not 0 <= group < len(starts):
             raise PackError(f"{path.name}: no row group for entity {index}")
         with reading:
             t = pf.read_row_group(group, columns=["index", "line"])
-        got = _groups.put(key, dict(zip(t.column("index").to_pylist(), t.column("line").to_pylist())),
-                          t.column("line").nbytes)
+        return dict(zip(t.column("index").to_pylist(), t.column("line").to_pylist())), t.column("line").nbytes
+    # one read per group at a time (app/backend.py `get_or_load`)
+    got = _groups.get_or_load((fkey, group), load)
     try:
         return got[index]
     except KeyError:

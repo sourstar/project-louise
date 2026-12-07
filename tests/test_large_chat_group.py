@@ -1,7 +1,7 @@
 """One large chat model on the card at a time (operator, 2026-11-29, "1 plus 2").
 
 Held here: every 30B-class chat model staged for LocalAI (the 35B, the four
-Lightning arms, the summaries' 35B) carries LocalAI's own
+Lightning arms, the two Qwen4 arms, the summaries' 35B) carries LocalAI's own
 `concurrency_groups: ["louise-large-chat"]` — LocalAI then unloads the other
 before loading one of them, whoever asks, LocalAI's own page included — and no
 smaller chat model does, so the small ones keep loading beside a large one."""
@@ -15,7 +15,9 @@ MODELS = ROOT / "deploy" / "vega" / "stage" / "models"
 GALLERY = ROOT / "deploy" / "vega" / "stage" / "gallery"
 GROUP = ["louise-large-chat"]
 LARGE = ["louise-chat-qwen3.6-35b-a3b", "louise-chat-nemotron-lightning-q4", "louise-chat-nemotron-lightning-q4-mtp",
-         "louise-chat-nemotron-lightning-q4-dflash", "louise-chat-nemotron-lightning-q4-dspark"]
+         "louise-chat-nemotron-lightning-q4-dflash", "louise-chat-nemotron-lightning-q4-dspark",
+         "louise-chat-qwen4-35b-a3b", "louise-chat-qwen4-35b-a3b-hc16",
+         "louise-chat-qwen4-35b-a3b-mtp"]
 
 
 def _read(path: Path) -> dict:

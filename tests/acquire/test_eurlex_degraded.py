@@ -3,15 +3,18 @@ it as degraded, mark the parts as missing and carry on. Upon future pollings
 of the source those degraded records are checked if their records show an
 update"). A unit still not whole after its one ask keeps its record, is
 marked degraded with why, leaves the asked-first list, and is asked again
-only when the origin shows a change."""
+only when the origin shows a change. RAGE's mark since 2026-11-30
+(app/rage/degraded.py: "Move the fucking eurlex code now as well")."""
 from __future__ import annotations
 
 import json
+import os
 from types import SimpleNamespace
 
 from app.acquire import cellar, eurlex_dump
 from app.acquire.spec import RemoteFile
 from app.plugins.eurlex import rdf
+from app.rage import degraded
 from tests.acquire.test_eurlex_acquisition_review import _reform_corpus
 from tests.acquire.test_eurlex_dump import FORMEX, serial  # noqa: F401
 
@@ -39,22 +42,22 @@ def test_each_why_is_marked_degraded_after_one_ask_and_leaves_the_list(tmp_path,
         corpus, unit = _reform_corpus(tmp_path / why[:6])
         _ledger(corpus, {"held": [0, 0, 0], "in_force": "true", "lacks": [], "reform": True, "tried": None})
         _one_ask(corpus, monkeypatch, {"whole": False, "why": why, "lacks": [], "origin_modified": "2026-11-20"})
-        (d,) = eurlex_dump.degraded(corpus)
+        d = degraded.get(corpus / cellar.rel_path("it", FORMEX[0]))
         assert d["degraded"] and d["why"] == why and d["origin_modified"] == "2026-11-20" and d["at"]
+        assert eurlex_dump.degraded(corpus) == [], "the dump's record writes no mark any more"
         assert eurlex_dump.incomplete_due(corpus, {"it"}) == [], "left the asked-first list"
 
 
 def test_a_whole_unit_after_its_ask_is_not_degraded(tmp_path, serial, monkeypatch):  # noqa: F811
     corpus, unit = _reform_corpus(tmp_path)
     _one_ask(corpus, monkeypatch, {"whole": True, "why": None, "lacks": [], "origin_modified": "x"})
-    assert eurlex_dump.degraded(corpus) == []
+    assert degraded.get(corpus / cellar.rel_path("it", FORMEX[0])) is None
 
 
 def test_a_degraded_unit_is_asked_again_only_on_a_newer_date(tmp_path, serial, monkeypatch):  # noqa: F811
     corpus, unit = _reform_corpus(tmp_path)
     _one_ask(corpus, monkeypatch, {"whole": False, "why": "lacks x", "lacks": ["x"], "origin_modified": "y"})
     units = cellar.TreeUnits()
-    units._read_degraded(corpus)
     monkeypatch.setattr(cellar.TreeUnits, "_reform", lambda self, *a: True)      # it still lacks its package
     asked = []
     monkeypatch.setattr(cellar, "fetch_unit_from_tree",
@@ -70,6 +73,47 @@ def test_a_degraded_unit_is_asked_again_only_on_a_newer_date(tmp_path, serial, m
     units.fetch(SimpleNamespace(url=URL),
                 RemoteFile(rel_path=rel, mtime=held + 1, remote=cellar.encode(FORMEX[0], "it")), corpus / rel)
     assert asked == [1], "the origin shows a change: asked again"
+    assert degraded.get(corpus / rel)["why"] == "lacks x", "still not whole: still degraded"
+    monkeypatch.setattr(eurlex_dump, "judge_unit", lambda *a: {"whole": True})
+    units.fetch(SimpleNamespace(url=URL),
+                RemoteFile(rel_path=rel, mtime=held + 2, remote=cellar.encode(FORMEX[0], "it")), corpus / rel)
+    assert degraded.get(corpus / rel) is None, "given whole: the mark is cleared"
+
+
+def test_a_mark_the_dump_record_holds_is_carried_into_rage_once(tmp_path, serial, monkeypatch):  # noqa: F811
+    corpus, unit = _reform_corpus(tmp_path)
+    _ledger(corpus, {"held": [0, 0, 0], "in_force": "true", "lacks": [], "tried": None,
+                     "degraded": {"degraded": True, "why": "lacks y", "lacks": ["y"],
+                                  "origin_modified": "2026-11-20", "at": "2026-11-29T00:00:00Z"}})
+    dest = corpus / cellar.rel_path("it", FORMEX[0])
+    cellar._degraded_into_rage(corpus)
+    d = degraded.get(dest)
+    assert d["why"] == "lacks y" and degraded.lacking(d) == {"y"} and d["origin_modified"] == "2026-11-20"
+    degraded.clear(dest)
+    degraded.mark(dest, why="newer", lacks=[])
+    cellar._degraded_into_rage(corpus)
+    assert degraded.get(dest)["why"] == "newer", "a unit RAGE already marks is left"
+
+
+def test_a_history_slice_mark_is_carried_into_rage_too(tmp_path, serial, monkeypatch):  # noqa: F811
+    corpus, unit = _reform_corpus(tmp_path)
+    _ledger(corpus, {"held": [0, 0, 0], "in_force": "true", "lacks": [], "tried": None,
+                     "degraded": {"degraded": True, "why": "lacks h", "lacks": ["h"],
+                                  "origin_modified": "2026-11-20", "at": "2026-11-29T00:00:00Z"}})
+    current = corpus / cellar.rel_path("it", FORMEX[0])
+    hist = corpus / cellar.rel_path("it", FORMEX[0], history=True)
+    hist.parent.mkdir(parents=True, exist_ok=True)
+    os.replace(current, hist)                       # held in the history slice only
+    cellar._degraded_into_rage(corpus)
+    assert degraded.get(hist)["why"] == "lacks h" and degraded.get(current) is None
+
+
+def test_the_mark_is_hidden_so_it_is_never_taken_for_a_part(tmp_path):
+    from app.plugins.eurlex.source import unit_files
+    tree = tmp_path / "tree.json"
+    tree.write_text("{}")
+    degraded.mark(tree, why="w", lacks=[])
+    assert [e.name for e in unit_files(tmp_path)] == ["tree.json"]
 
 
 def test_the_parse_says_files_hold_another_act_s_bytes():

@@ -217,6 +217,10 @@ _DERIVED_WRITERS = {
     "app/acquire/cellar_listing.py": "Cellar's listing windows kept between passes, paged again on a miss",
     "app/acquire/neuris_snapshot.py": "NeuRIS's daily snapshot, a transport downloaded again from the API's link",
     "app/bz2_blocks.py": "a one-stream bz2 file's block index, rebuilt from the file (records-vs-origin's blocks)",
+    "app/pack/plate_cache.py": "a records build's plates, kept by the parse for its shards' containers, read "
+                               "again from the origin on a miss and removed by the build",
+    "app/hold/gate_answers.py": "an exact run's answers to a gate's requests (the gate per embedder), asked "
+                                "of the run again on a miss",
 }
 
 

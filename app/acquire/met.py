@@ -20,16 +20,25 @@ Corpus layout, relative to the corpus root:
 EVERY BYTE FROM THE BUDGET (invariant 5): the listing's answer through
 `budget.acquire_bytes`, every file through `HttpsTransport.fetch_one`, which
 draws per chunk. The Met asks for at most 80 requests a second; this spec
-keeps to 4 connections and 0.05 s between request starts per endpoint
-(`MET_SPEC.etiquette`, specs.py), at most 20 a second.
+starts units at 0.5 a second, pinned (`MET_SPEC.etiquette`, specs.py,
+measured 2026-12-01), on the node's endpoint slots (4) unless the
+collection's `[fetch] connections` says otherwise; every request to one of
+the Met's hosts rides one HTTP/2 connection (`origin_client.HTTP2_ORIGINS`).
 
 THE MET'S EDITS (operator, 2026-11-28, "Option 1"). The listing gives no size
 or date per object, so the engine's delta gate alone would never fetch a held
 object again. `MetUnits.prepare` runs before each pass:
-- it lands the CURRENT CSV (the bulk, so first);
+- it lands the CURRENT CSV (the bulk, so first), asked at most ONCE A DAY
+  (the operator, 2026-12-04: "Check the csv changes once a day only";
+  `CSV_ASK_S`) and with the ETag of the copy held (RFC 9110 §13.1.2,
+  If-None-Match), so a CSV the Met has not
+  changed moves 0 bytes and no row is compared (2026-12-04: 341 MB asked
+  whole every pass; the pass's planning took 9.5 minutes, the other planning
+  steps ~10 s at the Met's size here);
 - it compares each object's row with the row in the CSV held before;
 - it answers the held objects whose row changed, for the engine to re-fetch
-  in this pass.
+  in this pass, and keeps them OWED (`CSV_OWED`) until each one's JSON lands
+  again: a pass stopped before it fetched them forgets none.
 
 The row is compared whole (BLAKE2b-128 of its bytes), "Metadata Date"
 included, so any edit the CSV shows is caught. An edit the CSV cannot show
@@ -42,33 +51,44 @@ place (invariant 11, "dropped where it replaces in place"):
 - a file the new JSON no longer names is removed;
 - the JSON lands last, as always.
 
-A 5xx or a transport fault is a `TransportError` (the engine's deferral);
-an object the API no longer serves (404) is a `TransportError` too, never a
-document error: the listing that named it is older than the answer.
+A 5xx, a transport fault or a page that is not JSON is a `TransportError`:
+the origin's episode, asked again on the engine's backoff. AN OBJECT THE API
+DOES NOT SERVE — 404 or 410 for its JSON, or a JSON that is a message or
+another object — is a `TransportError` too, never a document error, and is
+recorded (`UNSERVED`, with its CSV row): it is asked again only when an
+update of the CSV changes, adds or removes its row (the operator,
+2026-12-05: "apply the retry logic for an object not available only when
+there is an update of the csv, that you will check once a day"), the rule
+its images already follow (below). Until then `MetUnits.unserved` leaves it
+out of every pass, counted in the planning line; before, it was asked every
+two hours for ever.
 
 AN IMAGE THE JSON NAMES AND THE MET ANSWERS 404 OR 410 FOR (München,
 2026-11-30: object 4839's `ad/original/7853.jpg`, retried every two hours
-forever, each pass failed=1 and supervise-pass stopping the fetch) is the
-ORIGIN'S FACT, not a failed pass. The unit completes: the JSON still states
-the URL, and `absent.json` beside it records the URL, its status and when it
-was asked (the plugin reads it, and the record says so as an issue). A held
-image the Met now answers 404 for is kept (we never hold less than it gave).
-A marker under `absent-images/` (one empty file per object, its mtime when
-it was last asked) lets `prepare` re-ask such an object at most once every
-`ABSENT_RECHECK_S`, without walking the corpus.
+forever, each pass failed=1 and supervise-pass stopping the fetch) follows
+RAGE's degraded-unit rule (app/rage/degraded.py): the unit is kept, its JSON
+lands, it is marked degraded with the images it lacks and the CSV row digest
+it was judged against, and it is asked again only when the Met shows a change
+— its CSV row moving, which `prepare` already answers as a revision. Given
+whole, the mark is cleared. A held image the Met now answers 404 for is kept
+(we never hold less than it gave).
 """
 from __future__ import annotations
 
+import contextlib
 import csv
 import hashlib
 import json
 import os
 import re
+import threading
 import time
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
 import httpx
+
+from app.rage import degraded
 
 from . import budget
 from .spec import AcquisitionSpec, Endpoint, RemoteFile, Transport, TransportError
@@ -81,12 +101,6 @@ CSV_REMOTE = "media/metmuseum/openaccess/master/MetObjects.csv"
 CSV_PATH = "MetObjects.csv"
 IMAGES_HOST = "images.metmuseum.org"
 MARK = "object.json"
-#: beside a unit's JSON: the images it names that the Met answers 404/410 for
-ABSENT = "absent.json"
-#: under the corpus root: one empty marker per object with an absent image
-ABSENT_DIR = "absent-images"
-#: an absent image is asked again at most this often (a day)
-ABSENT_RECHECK_S = 86400
 #: the statuses that say the origin does not have the file
 GONE_STATUSES = (404, 410)
 HTTP_TIMEOUT_S = 60
@@ -135,7 +149,7 @@ def image_name(url: str, taken: set[str]) -> str:
     a name another image of the same object already took gets its order in
     front (`2-<name>`), so no file overwrites another."""
     name = PurePosixPath(urlsplit(url).path).name or "image"
-    if name in (MARK, CSV_PATH, ABSENT) or name.startswith("."):
+    if name in (MARK, CSV_PATH) or name.startswith(".") or name.endswith(degraded.SUFFIX):
         name = f"_{name}"
     base, n = name, 1
     while name in taken:
@@ -176,20 +190,6 @@ def gone_status(e: BaseException) -> int | None:
     return None
 
 
-def absent_of(unit: Path) -> dict[str, dict]:
-    """`{url: {"status", "asked"}}` of the images the Met did not serve, as
-    recorded beside the unit's JSON; {} where none is (not opened: what parse
-    opens, fetch must have read, tests/origin_coverage.py)."""
-    side = Path(unit) / ABSENT
-    if not side.is_file():
-        return {}
-    try:
-        got = json.loads(side.read_bytes())
-    except (OSError, ValueError):
-        return {}
-    return got if isinstance(got, dict) else {}
-
-
 def _endpoint_for(url: str) -> tuple[Endpoint, str]:
     parts = urlsplit(url)
     if parts.scheme != "https" or not parts.netloc:
@@ -217,6 +217,136 @@ def row_digests(path: Path) -> dict[int, bytes]:
     return out
 
 
+#: the validator the CSV's host gave with the copy held (RFC 9110 §8.8.3,
+#: ETag), beside it with that copy's size and mtime: trusted only while the
+#: held file is that very copy (bookkeeping keys on physical identity)
+CSV_VALIDATOR = f".{CSV_PATH}.etag.json"
+#: the held objects the CSV showed revised and no pass has landed again yet
+CSV_OWED = f".{CSV_PATH}.revised.json"
+#: ONCE A DAY (the operator, 2026-12-04: "Check the csv changes once a day
+#: only"): the CSV is asked at most every CSV_ASK_S, the last answer's time
+#: recorded beside it (CSV_ASKED), as NeuRIS's snapshot link is read
+#: (neuris_snapshot.LINK_READ_S); never held, it is asked at once (bulk first)
+CSV_ASK_S = 86400
+CSV_ASKED = f".{CSV_PATH}.asked.json"
+
+
+def csv_ask_due(held: Path, *, now: float | None = None) -> bool:
+    """No CSV held, or the last answer about it CSV_ASK_S ago or more."""
+    if not held.is_file():
+        return True
+    try:
+        at = float(json.loads((held.parent / CSV_ASKED).read_text(encoding="utf-8"))["at"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return True
+    return (time.time() if now is None else now) - at >= CSV_ASK_S
+
+
+def held_validator(held: Path) -> str | None:
+    """The ETag to send with the CSV's request: the one stored with the held
+    copy, while the held file is still that copy; otherwise none (asked whole)."""
+    try:
+        st = held.stat()
+        v = json.loads((held.parent / CSV_VALIDATOR).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(v, dict) or v.get("size") != st.st_size or v.get("mtime_ns") != st.st_mtime_ns:
+        return None
+    etag = v.get("etag")
+    return etag if isinstance(etag, str) and etag else None
+
+
+def write_validator(held: Path, etag: str | None) -> None:
+    path = held.parent / CSV_VALIDATOR
+    if not etag:
+        path.unlink(missing_ok=True)           # a copy without one: asked whole next time
+        return
+    st = held.stat()
+    _write_json(path, {"etag": etag, "size": st.st_size, "mtime_ns": st.st_mtime_ns})
+
+
+def still_owed(corpus: Path) -> set[str]:
+    """The revisions a stopped pass left: every unit named in CSV_OWED whose
+    JSON (the completion mark, replaced last) has not landed since the list
+    was written — compared on the file system's own clock, the list's mtime."""
+    path = corpus / CSV_OWED
+    try:
+        since = path.stat().st_mtime_ns
+    except FileNotFoundError:
+        return set()
+    # unreadable: raised, never read as nothing — prepare then fails before
+    # the CSV moves, and its diff still holds every revision
+    units = json.loads(path.read_text(encoding="utf-8"))["units"]
+    out = set()
+    for rel in units:
+        try:
+            if (corpus / rel).stat().st_mtime_ns <= since:
+                out.add(rel)
+        except FileNotFoundError:
+            continue                           # no longer held: nothing to revise
+    return out
+
+
+def write_owed(corpus: Path, units: list[str]) -> None:
+    path = corpus / CSV_OWED
+    if not units:
+        path.unlink(missing_ok=True)
+        return
+    _write_json(path, {"units": units})
+
+
+#: THE OBJECTS THE API SAYS IT DOES NOT SERVE (module docstring): one JSON
+#: line per answer — the object, the status, its CSV row digest and the held
+#: CSV's physical identity at that answer — appended by the fetching threads,
+#: rewritten only by `MetUnits.unserved` before a pass. The last line of an
+#: object wins; a torn line is that answer lost, and the object asked again
+UNSERVED = ".met-unserved.jsonl"
+
+
+def csv_identity(held: Path) -> list | None:
+    """The held CSV as CONTENT: [size, BLAKE2b-128 of its bytes]. A CSV
+    landed since — an update — is another identity even where it has the same
+    size and lands within the same tick of the file system's clock (München's
+    deploy gate, 2026-12-07: two CSVs of one size written within a tick read
+    as one under (size, mtime_ns), and an object whose row moved stayed left
+    out). Not memoised: no key short of the bytes tells two such files apart
+    (an inode number is reused). ~0.1 s for the Met's 54 MB, once a pass
+    (`MetUnits._held_identity`)."""
+    try:
+        h = hashlib.blake2b(digest_size=16)
+        size = 0
+        with open(held, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                h.update(chunk)
+                size += len(chunk)
+    except FileNotFoundError:
+        return None
+    return [size, h.hexdigest()]
+
+
+def read_unserved(corpus: Path) -> tuple[dict[int, dict], bool]:
+    """The ledger, the last line of each object, and whether a line was torn."""
+    try:
+        text = (corpus / UNSERVED).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}, False
+    out: dict[int, dict] = {}
+    torn = False
+    for line in text.splitlines():
+        try:
+            entry = json.loads(line)
+            out[int(entry["oid"])] = entry
+        except (ValueError, KeyError, TypeError):
+            torn = True
+    return out, torn
+
+
+def _write_json(path: Path, doc: dict) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(doc), encoding="utf-8")
+    os.replace(tmp, path)
+
+
 class MetListing:
     """Every object id the API lists, in one answer, after the CSV — the
     whole listing or a raise, never truncated (the listing contract)."""
@@ -227,10 +357,11 @@ class MetListing:
         # which answers httpx's default "python-httpx/…" with 403 (München,
         # measured from the node 2026-11-30; this session the same day: the
         # project's string gets 200 from the API and the image host)
-        from .transport_https import _USER_AGENT
+        # THE ORIGIN'S ONE CLIENT (app/rage/origin_client.py, operator
+        # 2026-12-01): the listing shares the objects' connections and cookies
+        from app.rage import origin_client
         self._client_factory = client_factory or (
-            lambda: httpx.Client(timeout=HTTP_TIMEOUT_S, follow_redirects=True,
-                                 headers={"Accept": "application/json", "User-Agent": _USER_AGENT}))
+            lambda: contextlib.nullcontext(origin_client.client_for(API_URL)))
         self._reports: list[str] = []
 
     def list(self, endpoint: Endpoint, spec: AcquisitionSpec, profile_filter=None):
@@ -239,7 +370,8 @@ class MetListing:
         with self._client_factory() as client:
             for _ in range(ATTEMPTS):
                 try:
-                    r = client.get(f"{base}/{OBJECTS}")
+                    r = client.get(f"{base}/{OBJECTS}", headers={"Accept": "application/json"},
+                                   timeout=HTTP_TIMEOUT_S)
                 except httpx.TransportError as e:
                     last = f"{type(e).__name__}: {e}"
                     continue
@@ -272,8 +404,22 @@ class MetListing:
 class MetUnits:
     """One object, whole: its images first, its API JSON last."""
 
+    #: a held object is current unless `prepare` names it revised (its CSV
+    #: row moved): the engine adopts it where the ledger lost it
+    #: (spec.UnitFetcher `held_is_current`; the Met, 2026-12-03)
+    held_is_current = True
+
     def __init__(self, transport=None) -> None:
         self._transport = transport
+        self._rows: dict[int, bytes] | None = None
+        self._rows_from: Path | None = None
+        #: (the held CSV's path, its content identity) as this pass landed or
+        #: found it: the CSV moves only in `prepare`, so it is hashed once a
+        #: pass, not once per unserved object recorded (architecture's nit on
+        #: 10f86add, 2026-12-07)
+        self._csv_id: tuple[Path, list | None] | None = None
+        self._rows_lock = threading.Lock()
+        self._unserved_lock = threading.Lock()
 
     def _t(self):
         if self._transport is None:
@@ -287,40 +433,113 @@ class MetUnits:
     def prepare(self, files: list[RemoteFile], pending: list[RemoteFile], collection,
                 endpoint: Endpoint) -> list[str]:
         """The bulk first, then the Met's edits (module docstring): the
-        current CSV is landed, and each held object whose CSV row changed is
+        current CSV is landed — asked at most once a day — and each held
+        object whose CSV row changed, or a stopped pass still owes, is
         answered for the engine to re-fetch in this pass."""
         corpus = Path(collection.corpus_dir)
         held = corpus / CSV_PATH
         nxt = corpus / (CSV_PATH + ".next")
         self._csv_landed = None
-        self._land_csv(nxt)
-        before = row_digests(held) if held.is_file() else {}
-        after = row_digests(nxt)
-        os.replace(nxt, held)
-        self._csv_landed = held        # this pass's CSV fetch moves nothing more
-        waiting = {f.rel_path for f in pending}
         listed = {f.rel_path for f in files}
-        revised = []
-        for oid, digest in after.items():
-            rel = unit_path(oid)
-            if (oid in before and before[oid] != digest and rel in listed and rel not in waiting
-                    and (corpus / rel).is_file()):
-                revised.append(rel)
-        # an object with an image the Met did not serve, asked again once a day
-        taken = set(revised)
-        now = time.time()
-        for marker in sorted((corpus / ABSENT_DIR).iterdir()) if (corpus / ABSENT_DIR).is_dir() else ():
-            if not marker.name.isdigit():
-                continue
-            rel = unit_path(int(marker.name))
-            try:
-                due = now - marker.stat().st_mtime >= ABSENT_RECHECK_S
-            except OSError:
-                continue
-            if (due and rel in listed and rel not in waiting and rel not in taken
-                    and (corpus / rel).is_file()):
-                revised.append(rel)
+        owed = still_owed(corpus)
+        moved: int | None = None
+        etag: str | None = None
+        changed: list[str] = []
+        asked = csv_ask_due(held)
+        if asked:
+            # THE CONDITIONAL GET (RFC 9110 §13.1.2; 2026-12-04: the 341 MB CSV
+            # asked whole every pass, whose planning took 9.5 minutes): a 304
+            # says the held CSV is the Met's current one, so no row moved
+            moved, etag = self._t().fetch_if_changed(
+                Endpoint(transport=Transport.HTTPS, url=CSV_URL),
+                RemoteFile(rel_path=CSV_PATH, remote=CSV_REMOTE), nxt, held_validator(held))
+        if moved is None:
+            nxt.unlink(missing_ok=True)            # a stopped pass's leftover, never this copy
+            # the token a degraded unit is judged against (app/rage/degraded.py),
+            # read only if a unit needs it: most passes need none
+            self._rows, self._rows_from = None, held
+        else:
+            before = row_digests(held) if held.is_file() else {}
+            after = row_digests(nxt)
+            # EVERY held object whose row moved, pending or not (2026-12-03): a
+            # held object the ledger lost (a re-create) is pending AND held, and
+            # since the engine ADOPTS a held unit it is not told is revised
+            # (`held_is_current`), leaving the pending ones out would adopt the
+            # Met's edits as current. The engine adds only those not yet pending
+            changed = [unit_path(oid) for oid, digest in after.items()
+                       if oid in before and before[oid] != digest]
+            self._rows, self._rows_from = after, None
+        revised = sorted({rel for rel in (*changed, *owed) if rel in listed and (corpus / rel).is_file()})
+        # OWED BEFORE THE CSV MOVES (2026-12-04): a pass is stopped long before
+        # its end (the Met's runs for days), and the CSV it landed would be the
+        # next pass's "before" — the revisions it had not fetched yet would be
+        # forgotten, their stale objects adopted as current for ever
+        write_owed(corpus, revised)
+        if moved is not None:
+            os.replace(nxt, held)
+            write_validator(held, etag)
+        if asked:
+            _write_json(corpus / CSV_ASKED, {"at": time.time()})   # answered: 304 or landed
+        self._csv_landed = held        # this pass's CSV fetch moves nothing more
+        self._csv_id = (held, csv_identity(held))
         return revised
+
+    def unserved(self, files: list[RemoteFile], collection) -> set[str]:
+        """Of the pending units given, the objects the API said it does not
+        serve and no update of the CSV has moved since (`UNSERVED`; spec.
+        UnitFetcher `unserved`): left out of the pass. The ledger is judged
+        here, after `prepare` landed the day's CSV: an object held since is
+        dropped from it; an object recorded against another CSV than the one
+        held is asked again where its row changed, appeared or went, and kept
+        (against this CSV) where it did not."""
+        corpus = Path(collection.corpus_dir)
+        with self._unserved_lock:
+            ledger, torn = read_unserved(corpus)
+            if not ledger and not torn:
+                return set()
+            now = self._held_identity(corpus)
+            keep: dict[int, dict] = {}
+            changed = torn
+            for oid, entry in ledger.items():
+                if (corpus / unit_path(oid)).is_file():
+                    changed = True                 # served since: nothing to leave out
+                    continue
+                if entry.get("csv") != now:
+                    row = self._row_of(oid)
+                    changed = True
+                    if (row.hex() if row else None) != entry.get("row"):
+                        continue                   # the update moved its row: asked again
+                    entry = {**entry, "csv": now}
+                keep[oid] = entry
+            if changed:
+                path = corpus / UNSERVED
+                tmp = path.with_name(path.name + ".tmp")
+                tmp.write_text("".join(json.dumps(e) + "\n" for e in keep.values()), encoding="utf-8")
+                os.replace(tmp, path)
+        given = {f.rel_path for f in files}
+        return {rel for rel in (unit_path(oid) for oid in keep) if rel in given}
+
+    def _held_identity(self, corpus: Path) -> list | None:
+        """The held CSV's content identity: this pass's (`prepare`), else read."""
+        held = corpus / CSV_PATH
+        if self._csv_id is not None and self._csv_id[0] == held:
+            return self._csv_id[1]
+        return csv_identity(held)
+
+    def _record_unserved(self, corpus: Path, oid: int, status: int, why: str) -> None:
+        """One answer saying the API does not serve the object, appended."""
+        row = self._row_of(oid)
+        line = json.dumps({"oid": oid, "status": status, "why": why, "row": row.hex() if row else None,
+                           "csv": self._held_identity(corpus), "at": int(time.time())})
+        with self._unserved_lock, open(corpus / UNSERVED, "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+
+    def _row_of(self, oid: int) -> bytes | None:
+        """The object's CSV row digest, the held CSV read once, on first need."""
+        with self._rows_lock:
+            if self._rows is None and self._rows_from is not None:
+                self._rows = row_digests(self._rows_from)
+            return (self._rows or {}).get(oid)
 
     def _land_csv(self, dest: Path) -> int:
         csv_ep = Endpoint(transport=Transport.HTTPS, url=CSV_URL)
@@ -336,26 +555,37 @@ class MetUnits:
         oid = object_id_of(remote.rel_path)
         if oid is None:
             raise TransportError(f"met: {remote.rel_path}: not an object unit")
-        return self._unit(endpoint, oid, dest)
+        # the corpus root, where the ledger of what the API does not serve is kept
+        at = str(dest)
+        corpus = Path(at[:-len(remote.rel_path)]) if at.endswith(remote.rel_path) else None
+        return self._unit(endpoint, oid, dest, corpus=corpus)
 
-    def _unit(self, endpoint: Endpoint, oid: int, dest: Path) -> int:
+    def _unit(self, endpoint: Endpoint, oid: int, dest: Path, *, corpus: Path | None = None) -> int:
         dest.parent.mkdir(parents=True, exist_ok=True)
         staged = dest.with_name(dest.name + ".staged")
-        moved = self._t().fetch_one(endpoint, RemoteFile(rel_path=unit_path(oid), remote=f"{OBJECTS}/{oid}"),
-                                    staged, 0)
+        try:
+            moved = self._t().fetch_one(endpoint, RemoteFile(rel_path=unit_path(oid), remote=f"{OBJECTS}/{oid}"),
+                                        staged, 0)
+        except TransportError as e:
+            status = gone_status(e)
+            if status is not None and corpus is not None:
+                self._record_unserved(corpus, oid, status, f"the API answers {status}")
+            raise
         try:
             obj = json.loads(staged.read_bytes())
         except ValueError as e:
-            staged.unlink(missing_ok=True)
+            staged.unlink(missing_ok=True)       # Imperva's page, say: the origin's episode
             raise TransportError(f"met: object {oid}: the API answered no JSON ({e})") from e
         if not isinstance(obj, dict) or int(obj.get("objectID") or -1) != oid:
             staged.unlink(missing_ok=True)
+            if corpus is not None:
+                self._record_unserved(corpus, oid, 200, "the API answered another object or a message")
             raise TransportError(f"met: object {oid}: the API answered another object or a message")
         # a held object (its mark there) is a REVISION: its images are fetched
         # again and replace the held ones; otherwise a stopped pass resumes
         revision = dest.is_file()
         names = image_names(obj)
-        absent: dict[str, dict] = {}
+        lacks: list[dict] = []
         for url, name in names:
             target = dest.parent / name
             if target.is_file() and not revision:   # landed by an earlier, stopped pass
@@ -370,37 +600,24 @@ class MetUnits:
                     raise                          # the origin's episode: deferred, as before
                 into.unlink(missing_ok=True)
                 if not target.is_file():           # a held image is kept: never less than it gave
-                    absent[url] = {"status": status,
-                                   "asked": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
-        self._record_absent(dest, oid, absent)
+                    lacks.append({"part": name, "url": url, "status": status})
+        if lacks:
+            row = self._row_of(oid)
+            degraded.mark(dest, why=f"the Met answers {', '.join(sorted({str(d['status']) for d in lacks}))} "
+                                    f"for {len(lacks)} image(s) its JSON names",
+                          lacks=lacks, origin_modified=row.hex() if row else None)
+        else:
+            degraded.clear(dest)
         if revision:
             for _, name in names:
                 if (dest.parent / (name + ".staged")).is_file():
                     os.replace(dest.parent / (name + ".staged"), dest.parent / name)
-            keep = {name for _, name in names} | {MARK, staged.name, ABSENT}
+            keep = {name for _, name in names} | {MARK, staged.name, degraded.path_of(dest).name}
             for p in dest.parent.iterdir():
                 if p.is_file() and p.name not in keep:
                     p.unlink()            # an image the Met no longer names: replaced in place
         os.replace(staged, dest)          # the completion mark, last
         return moved
-
-    @staticmethod
-    def _record_absent(dest: Path, oid: int, absent: dict[str, dict]) -> None:
-        """`absent.json` beside the unit and its marker under the corpus root,
-        written before the JSON lands (the mark, last); both removed when the
-        Met serves every image again. A marker always touched: asked now."""
-        side = dest.parent / ABSENT
-        marker = dest.parents[3] / ABSENT_DIR / str(oid)
-        if absent:
-            tmp = side.with_name(ABSENT + ".staged")
-            tmp.write_text(json.dumps(absent, sort_keys=True, indent=1), encoding="utf-8")
-            os.replace(tmp, side)
-            marker.parent.mkdir(parents=True, exist_ok=True)
-            marker.touch()
-            os.utime(marker)
-        else:
-            side.unlink(missing_ok=True)
-            marker.unlink(missing_ok=True)
 
     def refetch(self, spec: AcquisitionSpec, locator: str, base: Path, *,
                 parser: int | None = None) -> tuple[Path, int]:

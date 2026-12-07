@@ -918,6 +918,13 @@ def _facts_read(tree: Path, shard, uid: str) -> EditionFacts | None:
 #: transcribed edition, a Wikipedia version's revision — and is never shown
 #: as the first publication.
 DATE_IS_FIRST_PUBLICATION = frozenset({"pubmed", "eurlex", "legi", "neuris", "normattiva"})
+#: the plugins whose records CAN state a first publication: gutenberg's origin
+#: summary (marc520, `edition_facts`) and the ones whose date is it. Any other
+#: collection's hits are given none without a part read: wikidata's searches
+#: read record parts and JSON-decoded them on one thread for a year no
+#: wikidata record states (München, 2026-12-01: the gutenberg-data pilot's
+#: card under 50 %, one core at 100 %)
+STATES_FIRST_PUBLICATION = DATE_IS_FIRST_PUBLICATION | {"gutenberg"}
 
 
 def first_published(plugin: str | None, f: EditionFacts | None) -> int | None:
@@ -944,6 +951,8 @@ def attach_first_published(collection, hits: list[dict[str, Any]], *, root: Path
     read here can cost the search."""
     if not hits or getattr(collection, "codex", None) is None:
         return
+    if getattr(collection, "plugin", None) not in STATES_FIRST_PUBLICATION:
+        return                       # its records state no first publication: nothing to read
     try:
         facts = facts_for(collection, list(dict.fromkeys(_uid(h) for h in hits)), root=root)
     except Exception:   # noqa: BLE001 — a year is a courtesy, never the search's failure

@@ -586,7 +586,9 @@ class PubmedSource:
         """This plugin parsing at `version`, for a collection whose Codex names
         it (`collections.plugin_at`): 9 is this one, 8 the parser before the
         other abstracts (`PubmedSourceV8`); None for any other."""
-        return {9: self, 8: _V8}.get(int(version))
+        if int(version) == int(self.PARSER_VERSION):
+            return self
+        return {8: _V8}.get(int(version))
 
 
 class PubmedSourceV8(PubmedSource):

@@ -38,6 +38,15 @@
 <div class="gpu-card">
   <div><b>{{ d.name or (d.vendor_id ~ ':' ~ d.device_id) }}</b>
     <span class="note">{{ d.vendor or '' }} · {{ d.driver }} · {{ d.pdev }}</span></div>
+  {# ITS STATE FIRST, then its memory (operator, 2026-12-03: "Show the gpu
+     status before the vram bar (fan, power, ..)") #}
+  {% if d.sensors %}{% set s = d.sensors %}
+  <div>{% if s.fans %}fan {{ s.fans|join(' / ') }} RPM{% endif %}
+    {% for label, t in s.temps %} · {{ label }} {{ '%.0f'|format(t) }} °C{% endfor %}
+    {% if s.power_w is not none %} · {{ '%.0f'|format(s.power_w) }} W{% if s.power_cap_w %} of {{ '%.0f'|format(s.power_cap_w) }} W cap{% endif %}{% endif %}
+    {% if s.clock_mhz is not none %} · clock {% if s.clock_mhz %}{{ s.clock_mhz }}{% if s.clock_max_mhz %} of {{ s.clock_max_mhz }}{% endif %} MHz{% else %}idle{% endif %}{% endif %}</div>
+  {% endif %}
+  {% if governor and d is sameas gov_card %}{{ governor_block() }}{% set ns.gov_shown = true %}{% endif %}
   {% set main_card = devices|selectattr('vram_total')|list|sort(attribute='vram_total')|last %}
   {# each model on its own card (app/gpu_models.py `by_card`); without
      `cards`, the whole breakdown is the largest card's, as before #}
@@ -47,46 +56,75 @@
   {% if d.vram_total and mb %}
   <div class="gpu-bar whose" title="{{ '%.0f'|format(d.used_pct) }}% used"><span class="louise" style="width:{{ '%.1f'|format(mb.louise) }}%" title="Louise's models: {{ cm.louise|size }}"></span><span class="others" style="width:{{ '%.1f'|format(mb.other) }}%" title="other models: {{ cm.other|size }}"></span><span class="unattributed" style="width:{{ '%.1f'|format(mb.outside) }}%" title="outside LocalAI's models: {{ mb.outside_bytes|size }}"></span></div>
   <div class="legend note"><div><span class="swatch louise"></span>Louise {{ cm.louise|size }}</div><div><span class="swatch others"></span>other models {{ cm.other|size }}</div><div><span class="swatch unattributed"></span>outside LocalAI {{ mb.outside_bytes|size }}</div><div><span class="swatch free"></span>free {{ d.free|size }}</div></div>
-  <div>VRAM {{ d.vram_total|size }} · used {{ d.used|size }} · free {{ d.free|size }}</div>
+  {# COMPACT (operator, 2026-12-03): used/total; the free is in the legend #}
+  <div>VRAM {{ gib_of(d.used, d.vram_total) }}</div>
   {% elif d.vram_total %}
   {% set sh = d.shares() %}
   <div class="gpu-bar whose" title="{{ '%.0f'|format(d.used_pct) }}% used"><span class="others" style="width:{{ '%.1f'|format(sh.processes) }}%" title="models: {{ d.attributed|size }}"></span><span class="unattributed" style="width:{{ '%.1f'|format(sh.unattributed) }}%" title="held by no model shown: {{ d.unattributed|size }}"></span></div>
   <div class="legend note"><div><span class="swatch others"></span>models {{ d.attributed|size }}</div>{% if d.unattributed %}<div><span class="swatch unattributed"></span>no model shown {{ d.unattributed|size }}</div>{% endif %}<div><span class="swatch free"></span>free {{ d.free|size }}</div></div>
-  <div>VRAM {{ d.vram_total|size }} · used {{ d.used|size }}{% if d.vram_used is none %} <span class="note">(sum of the models)</span>{% endif %} · free {{ d.free|size }}</div>
+  <div>VRAM {{ gib_of(d.used, d.vram_total) }}{% if d.vram_used is none %} <span class="note">(sum of the models)</span>{% endif %}</div>
   {% else %}
   <div class="note">VRAM not read for the {{ d.driver }} driver</div>
   {% endif %}
-  {% if d.sensors %}{% set s = d.sensors %}
-  <div>{% if s.fans %}fan {{ s.fans|join(' / ') }} RPM{% endif %}
-    {% for label, t in s.temps %} · {{ label }} {{ '%.0f'|format(t) }} °C{% endfor %}
-    {% if s.power_w is not none %} · {{ '%.0f'|format(s.power_w) }} W{% if s.power_cap_w %} of {{ '%.0f'|format(s.power_cap_w) }} W cap{% endif %}{% endif %}
-    {% if s.clock_mhz is not none %} · clock {% if s.clock_mhz %}{{ s.clock_mhz }}{% if s.clock_max_mhz %} of {{ s.clock_max_mhz }}{% endif %} MHz{% else %}idle{% endif %}{% endif %}</div>
-  {% endif %}
-  {% if governor and d is sameas gov_card %}{{ governor_block() }}{% set ns.gov_shown = true %}{% endif %}
+  {# BEFORE THE PAGING RAM, each with what of it is paged (operator,
+     2026-12-03: "Models loaded: show also the paged ones; move the loaded
+     models list before the Paging RAM section") #}
   {# COLLAPSED (operator, 2026-11-11: "in a GPU card collapse all the models
      under 'models'"; "collapse all what it makes sense to be collapsed"):
      the card's figures in sight, its models one click away.
      Kept open across the 5 s refresh by system.html (`data-keep-open`) #}
   {% if d.vram_total and mb %}
-  <details class="more" id="gpu-models-{{ d.pdev }}" data-keep-open><summary>models · {{ cm.rows|length }} loaded</summary>
-  <table><tr><th>model</th><th>used by</th><th>backend</th><th>VRAM</th><th>of card</th></tr>
+  <details class="more" id="gpu-models-{{ d.pdev }}" data-keep-open><summary>models · {{ cm.rows|length }} loaded{% set npaged = cm.rows|selectattr('paged')|list|length %}{% if npaged %}, {{ npaged }} paged{% endif %}</summary>
+  <table><tr><th>model</th><th>used by</th><th>backend</th><th>VRAM</th><th>of card</th><th>paged</th></tr>
     {% for r in cm.rows %}
     <tr><td>{{ r.model }}</td>
       <td>{% if r.louise %}<span class="swatch louise"></span>{% for u in r.uses %}<div class="use">{{ u }}</div>{% endfor %}{% else %}<span class="swatch others"></span>other{% endif %}</td>
-      <td class="note">{{ r.backend }}</td><td>{{ r.vram|size }}</td><td>{{ '%.1f'|format(d.share(r.vram)) }}%</td></tr>
+      <td class="note">{{ r.backend }}</td><td>{{ r.vram|size }}</td><td>{{ '%.1f'|format(d.share(r.vram)) }}%</td>
+      <td>{% if r.paged %}{{ r.paged|size }}{% if r.parked %} <span class="note">parked</span>{% endif %}{% else %}<span class="note">—</span>{% endif %}</td></tr>
     {% endfor %}
-    <tr class="note"><td>outside LocalAI's models</td><td>the driver, or another program</td><td></td><td>{{ mb.outside_bytes|size }}</td><td>{{ '%.1f'|format(d.share(mb.outside_bytes)) }}%</td></tr>
+    <tr class="note"><td>outside LocalAI's models</td><td>the driver, or another program</td><td></td><td>{{ mb.outside_bytes|size }}</td><td>{{ '%.1f'|format(d.share(mb.outside_bytes)) }}%</td><td></td></tr>
   </table>
   </details>
   {% endif %}
-  {# NO "MEMORY BY MODEL" TABLE (operator, 2026-11-11: "Remove the 'memory by
-     model' section, it is totally useless"). What it carried that nothing
-     else says stays, in sight, only when it happens: a model the driver moved
-     off an overcommitted card into host RAM, without an error to anyone
-     (2026-09-20: two models died so) #}
-  {% if d.pushed_off_processes %}
-  <div><span class="badge err" title="More of this model is in host RAM than on the card: the card was overcommitted and the driver moved its buffers out. It still answers, slower. Reloading the model brings it back once the card has room.">pushed off the card: {% for p in d.pushed_off_processes %}{{ process_name(p) }}{% if not loop.last %}, {% endif %}{% endfor %}</span></div>
+  {# THE SECOND BAR (operator, 2026-12-01): the card's paging in system RAM,
+     against the host's RAM — what the driver moved off the card, and the rest
+     of the RAM in use; the keeper's floor is what paging may never go under #}
+  {% set pg = paging(d) if paging is defined and d.vram_total else none %}
+  {% if pg %}
+  {# TAGGED as the card is, with the host's CPU, and with the card's legend
+     (operator, 2026-12-01: "Paging RAM [<CPU model>]") #}
+  <div style="margin-top:8px"><b>Paging RAM [{{ pg.cpu or 'CPU' }}]</b></div>
+  <div class="gpu-bar whose paging" title="{{ '%.1f'|format(pg.paged_pct) }}% of system RAM paged from the card"><span class="paged" style="width:{{ '%.1f'|format(pg.paged_pct) }}%" title="paged from the card: {{ pg.paged|size }}"></span><span class="ram" style="width:{{ '%.1f'|format(pg.other_pct) }}%" title="the rest of the RAM in use"></span></div>
+  <div class="legend note"><div><span class="swatch paged"></span>paged from the card {{ pg.paged|size }}</div><div><span class="swatch ram"></span>the rest in use {{ pg.other|size }}</div><div><span class="swatch free"></span>available {{ pg.available|size }}</div></div>
+  {# COMPACT (operator, 2026-12-03: "RAM 0.94/49.89 GiB"): paged against the
+     host's RAM less the keeper's floor (`scale`); the RAM's total and
+     available are in the bar and legend #}
+  <div title="paged from the card {{ pg.paged|size }}; system RAM {{ pg.total|size }}, {{ pg.available|size }} available{% if pg.floor %}; floor {{ pg.floor|size }}{% endif %}">RAM {{ gib_of(pg.paged, pg.scale) }}</div>
+  {# ITS MODELS (operator, 2026-12-06: "Paging RAM, the paged models are not
+     listed"): each model with memory paged from the card, largest first, and
+     what the probe counts paged that no model listed holds #}
+  {% set paged_rows = (cm.rows|selectattr('paged')|sort(attribute='paged', reverse=true)|list) if cm else [] %}
+  {% set paged_named = paged_rows|sum(attribute='paged') %}
+  {% if paged_rows or pg.paged %}
+  <details class="more" id="paged-models-{{ d.pdev }}" data-keep-open><summary>paged models · {{ paged_rows|length }}</summary>
+  <table><tr><th>model</th><th>used by</th><th>paged</th></tr>
+    {% for r in paged_rows %}
+    <tr><td>{{ r.model }}{% if r.parked %} <span class="note">parked</span>{% endif %}</td>
+      <td>{% if r.louise %}<span class="swatch louise"></span>{% for u in r.uses %}<div class="use">{{ u }}</div>{% endfor %}{% else %}<span class="swatch others"></span>other{% endif %}</td>
+      <td>{{ r.paged|size }}</td></tr>
+    {% endfor %}
+    {% if pg.paged > paged_named %}
+    <tr class="note"><td>held by no model listed</td><td>the driver, or another program</td><td>{{ (pg.paged - paged_named)|size }}</td></tr>
+    {% endif %}
+  </table>
+  </details>
   {% endif %}
+  {% endif %}
+  {# NO "MEMORY BY MODEL" TABLE (operator, 2026-11-11: "Remove the 'memory by
+     model' section, it is totally useless"), and no "pushed off the card"
+     line either (operator, 2026-12-01: "This is something that belongs to
+     logging"): the keeper logs it when it happens and when it ends
+     (app/resident.py `_say_pushed_off`); the paging bar shows how much #}
   {% if d.vram_total and not d.processes %}
   <div class="note">no model holds memory on this card</div>
   {% endif %}

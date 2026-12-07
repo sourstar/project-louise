@@ -51,6 +51,11 @@ def _state_dir() -> Path:
     return config.louise_root() / "state"
 
 
+def state_dir() -> Path:
+    """Where the hold and the worker's own traces are kept (`<root>/state`)."""
+    return _state_dir()
+
+
 def path() -> Path:
     return _state_dir() / HOLD_FILE
 
@@ -134,9 +139,12 @@ def describe(rec: dict[str, Any]) -> str:
             "(a parse-pool child, a check, a derivation)"}.get(rec.get("kind"), str(rec.get("kind")))
     peak = rec.get("memory_peak")
     who = said(rec.get("killed"))
+    from . import memory_trace
+    trace = memory_trace.said(rec.get("main_trace"))
     return (f"HELD since {rec.get('at')}: the kernel killed {what} for memory"
             + (f" (the cgroup's peak {peak / 2 ** 30:.1f} GB)" if isinstance(peak, int) else "")
             + (f" — {who}" if who else "")
+            + (f". Its memory: {trace}" if trace else "")
             + "; not relaunched until the cause is known (operator, 2026-11-19). Release with "
               "`louise node release-oom --cause \"…\"` or `--diagnostic \"…\"`; what it was doing is in "
             + str(path()))
@@ -186,7 +194,7 @@ def victim(details: dict[str, Any]) -> dict[str, Any] | None:
     part = next((p for p in parts if p.get("pid") is not None and p.get("pid") == dead.get("pid")), None)
     return {"certain": False, "pid": dead.get("pid"), "rss_anon": dead.get("rss_anon"),
             "sampled_at": before.get("at"), "part": _part_of(part) if part else None,
-            "in_flight": len(parts)}
+            "in_flight": len(parts), "pool": dead.get("pool")}
 
 
 def _part_of(part: dict[str, Any]) -> dict[str, Any]:
@@ -216,6 +224,10 @@ def said(v: dict[str, Any] | None) -> str:
     was = f"pid {v.get('pid')}, {_mib(v.get('rss_anon'))} anonymous at the last sample ({v.get('sampled_at')})"
     if part:
         return f"the process killed is most likely {was}, the large part's own ({held})"
+    pool = v.get("pool")
+    if pool and pool != "the parse pool":
+        # named by its pool (or by none): not assumed to be the shared pool's
+        return f"the process killed is most likely {was}, {pool}"
     return (f"the process killed is most likely {was}, a child of the shared pool: which of the "
             f"{v.get('in_flight')} part(s) in flight it held is not known")
 
@@ -325,9 +337,86 @@ def processes(cgroup: str | None = None, *, proc: str = "/proc") -> list[dict[st
             cmd = Path(proc, str(pid), "cmdline").read_bytes().split(b"\0")
         except (OSError, ValueError):
             continue                        # gone meanwhile
+        try:
+            comm = Path(proc, str(pid), "comm").read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            comm = ""
         out.append({"pid": pid, "rss_anon": anon, "oom_score_adj": adj,
-                    "cmd": " ".join(c.decode("utf-8", "replace") for c in cmd[:4] if c)[:120]})
+                    "cmd": " ".join(c.decode("utf-8", "replace") for c in cmd[:4] if c)[:120],
+                    "comm": comm, "pool": pool_of(pid, comm)})
     return sorted(out, key=lambda p: -(p["rss_anon"] or 0))
+
+
+#: WHICH POOL A PROCESS IS, by the name its pool gave it (`parallel.name_process`;
+#: 2026-12-03: at the 05:31Z kill ten children at 0.44-0.58 GB could not be
+#: placed). The kernel's own OOM table prints the same name for every task.
+POOL_OF_COMM = {
+    "louise-parse": "the parse pool",
+    "louise-lane": "a large part's own process",
+    "louise-pass": "a pass's pool",
+    "louise-lance": "a Lance child",
+    "louise-write": "a records build's part writers",
+    "louise-wd-pack": "a wikidata pack pass",
+    "louise-index": "a reading's year index",
+    "louise-count": "Wikisource readings' counts",
+    "louise-relocate": "a relocation's pool",
+    "louise-claims": "a claim index's child",
+    "louise-method": "an annotation method's child",
+    "louise-preview": "a figure preview's child",
+    "louise-child": "a child no pool named (it watches its parent)",
+}
+
+
+def pool_of(pid: int, comm: str) -> str:
+    """The pool a process of the cgroup is: by its name; "the main process"
+    for this one; "not named by a pool (<comm>)" otherwise."""
+    if pid == os.getpid():
+        return "the main process"
+    return POOL_OF_COMM.get(comm) or f"not named by a pool ({comm or 'name not read'})"
+
+
+#: the memory.stat lines a sample keeps (cgroup v2, kernel docs
+#: cgroup-v2.rst "memory.stat"): what the kernel counts against the limit
+#: beside the processes' anonymous memory
+STAT_KEYS = ("anon", "file", "file_dirty", "file_writeback", "active_file", "inactive_file", "kernel",
+             "kernel_stack", "pagetables", "sock", "shmem")
+
+
+def memory_stat(cgroup: str | None = None) -> dict[str, int]:
+    """The cgroup's `memory.current` and the `memory.stat` lines of
+    STAT_KEYS, in bytes; {} where they do not read.
+
+    WHY (2026-12-03, the third worker hold): the memory watcher yields and
+    releases on `anon` over 21.0 of 24 GiB, and said nothing in the 15
+    minutes before the kill — whether anon never crossed its line or memory
+    the kernel counts beside it (dirty pages of the pack pass's writes, the
+    kernel's own) filled the cap could not be told. Each sample now says."""
+    base = Path(cgroup or CGROUP_DIR)
+    out: dict[str, int] = {}
+    try:
+        out["current"] = int((base / "memory.current").read_text(encoding="ascii").strip())
+        for line in (base / "memory.stat").read_text(encoding="ascii").splitlines():
+            key, _, value = line.partition(" ")
+            if key in STAT_KEYS:
+                out[key] = int(value)
+    except (OSError, ValueError):
+        return out
+    return out
+
+
+def _pool_now() -> dict[str, Any]:
+    """What the parse pool held at a sample: its reservations, and the parts
+    in flight by collection and kind (a preparation included)."""
+    try:
+        from . import parallel
+        parts = parallel.in_flight()
+        by: dict[str, int] = {}
+        for part in parts:
+            k = f"{part.get('collection')}:{part.get('kind')}"
+            by[k] = by.get(k, 0) + 1
+        return {"reserved": parallel.reserved(), "in_flight": len(parts), "in_flight_by": by}
+    except Exception:   # noqa: BLE001 — a sample never fails the watcher
+        return {}
 
 
 def last_sample() -> dict[str, Any]:
@@ -350,4 +439,4 @@ def watch(stop, handler: Callable[[int, int], None], *, every_s: float = 5.0,
         if killed(cgroup) is not None:
             return
         _sample.update({"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                        "processes": processes(cgroup)})
+                        "processes": processes(cgroup), "memory": memory_stat(cgroup), "pool": _pool_now()})

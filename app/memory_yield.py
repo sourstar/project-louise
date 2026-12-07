@@ -30,8 +30,13 @@ THE RULE. The worker's cgroup is read every CHECK_EVERY_S (`memory.stat`'s
   container: the one real kill, 2026-11-23, was that) — so the collection
   goes on and the line says so. A pipeline thread never waits without a
   bound (CLAUDE.md).
-With nothing in flight and the memory over HIGH there is nobody to yield:
-said once an episode. No cgroup limit to read: nothing here does anything.
+With nothing left to yield and the memory over HIGH, the parse pool's IDLE
+children are stopped (`parallel.release_unused`: nobody inside it for
+PRESSURE_QUIET_S) and the line says what they held — what an idle child keeps
+is the one memory the worker gives back without losing work (2026-12-03: 9.0
+GiB in eleven idle children at the kill, released by nothing, since the idle
+release waits 600 s). With no idle child either: said once an episode, with
+why none was stopped. No cgroup limit to read: nothing here does anything.
 
 It adds to the pool's own admission (app/parallel.py: a part with a declared
 peak is admitted against the measured room at 85 %), which holds back the
@@ -130,16 +135,47 @@ def _mib(n: int) -> str:
     return f"{n // MIB:,}"
 
 
+def who(table: list[dict]) -> str:
+    """WHO HOLDS IT, said at the line: the cgroup's processes
+    (`oom_hold.processes`) by pool, the largest first — "the main process
+    7,577 MiB; the parse pool 11 x 1,013-1,126 = 12,186 MiB; ...". "" where
+    the table is empty.
+
+    2026-12-03, 12:15Z: the line said nothing was in the parse pool and
+    named nobody; only the operator's `docker top` could say that eleven
+    idle children held 11.9 GiB beside a 7.4 GiB main process. The hold
+    names each process only when the kernel has killed one; this names them
+    every time the line is crossed, with nobody killed."""
+    groups: dict[str, list[int]] = {}
+    for proc in table:
+        groups.setdefault(str(proc.get("pool") or "?"), []).append(int(proc.get("rss_anon") or 0))
+    out = []
+    for name, sizes in sorted(groups.items(), key=lambda kv: -sum(kv[1])):
+        total = sum(sizes)
+        out.append(f"{name} {_mib(total)} MiB" if len(sizes) == 1 else
+                   f"{name} {len(sizes)} x {_mib(min(sizes))}-{_mib(max(sizes))} = {_mib(total)} MiB")
+    return "; ".join(out)
+
+
+def _table() -> list[dict]:
+    from . import oom_hold
+    return oom_hold.processes()
+
+
 def look(*, memory: Callable[[], tuple[int, int] | None] = anonymous,
          in_flight: Callable[[], list[dict]] | None = None,
-         say: Callable[[str], None] | None = None, now: float | None = None) -> dict[str, Any]:
-    """ONE LOOK at the worker's memory: who yields, who goes on. Returns
-    {"anon", "limit", "yielded": [names], "resumed": [names]}. Never raises
-    past a reading."""
+         say: Callable[[str], None] | None = None, now: float | None = None,
+         release: Callable[[], tuple[int, int, str]] | None = None,
+         processes: Callable[[], list[dict]] | None = None) -> dict[str, Any]:
+    """ONE LOOK at the worker's memory: who yields, who goes on, and whether
+    the idle parse pool is given back; each line over the high line says
+    who holds the memory (`who`, from `processes`: the cgroup's table).
+    Returns {"anon", "limit", "yielded": [names], "resumed": [names],
+    "released": children}. Never raises past a reading."""
     global _said_nobody
     from . import parallel
     say = say or (lambda m: None)
-    out: dict[str, Any] = {"anon": None, "limit": None, "yielded": [], "resumed": []}
+    out: dict[str, Any] = {"anon": None, "limit": None, "yielded": [], "resumed": [], "released": 0}
     got = memory()
     if got is None:
         return out
@@ -183,14 +219,37 @@ def look(*, memory: Callable[[], tuple[int, int] | None] = anonymous,
     newest = max((y["since"] for y in current.values()), default=None)
     if newest is not None and t - newest < ESCALATE_S:
         return out                              # a yield is in force: give it its time
+
+    def held_by() -> str:
+        """`who`, read now (before a release: what was held); never raises."""
+        try:
+            got = who((processes or _table)())
+        except Exception:   # noqa: BLE001 — a table that does not read names nobody
+            return ""
+        return f" Held by: {got}." if got else ""
     candidates = sorted(((w, name) for name, w in held.items()
                          if name not in current and name not in spent), reverse=True)
     if not candidates:
+        # NOTHING LEFT TO YIELD: what idle parse children keep is the one memory
+        # the worker can give back without losing work (2026-12-03: eleven
+        # of them held 9.0 GiB at the kill while this line said "not a
+        # part's" and released nothing) — given back here, at the line
+        holders = held_by()
+        try:
+            n, kept, why = (release or parallel.release_unused)()
+        except Exception as e:   # noqa: BLE001 — a release that fails is said, the look goes on
+            n, kept, why = 0, 0, f"the release failed: {type(e).__name__}: {e}"
+        if n:
+            out["released"] = n
+            say(f"memory: the worker holds {_mib(anon)} MiB anonymous, over {_mib(high)} of {_mib(limit)}, "
+                f"and nothing in the parse pool can yield: its {n} idle children are stopped — they held "
+                f"{_mib(kept)} MiB; the next parse starts fresh ones." + holders)
+            return out
         if not current and not _said_nobody:
             _said_nobody = True
             say(f"memory: the worker holds {_mib(anon)} MiB anonymous, over {_mib(high)} of {_mib(limit)}, "
-                f"and nothing is in the parse pool: there is no collection to yield — the memory is not a "
-                f"part's (the main process, or a pass run inside the worker's container)")
+                f"and nothing is in the parse pool: there is no collection to yield and no idle child "
+                f"stopped ({why})." + holders)
         return out
     (peak, parsed, parts), name = candidates[0]
     why = (f"it has the most in the parse pool — {parts} part{'s' if parts != 1 else ''}, "
@@ -201,7 +260,7 @@ def look(*, memory: Callable[[], tuple[int, int] | None] = anonymous,
     say(f"memory: {name} yields — the worker holds {_mib(anon)} MiB anonymous, over {_mib(high)} of "
         f"{_mib(limit)}; {why}. Its parts in flight finish and nothing new of it starts until the worker "
         f"is under {_mib(low)} MiB"
-        + (f" (already yielding: {', '.join(sorted(current))})" if current else ""))
+        + (f" (already yielding: {', '.join(sorted(current))})" if current else "") + "." + held_by())
     return out
 
 

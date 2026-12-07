@@ -660,8 +660,10 @@ class Validation:
 class License:
     cls: str                 # "green" | "yellow" | "red"; `class` in the file
     terms_sha256: str | None = None
-    #: a step-sister's two terms texts, `[{of: "source"|"method", sha256}]`
-    #: (09 §9.3, amended 2026-11-29, "Option A"); ABSENT on every other Codex
+    #: a step-sister's two terms texts, `[{of: "source"|"own", sha256}]`
+    #: (09 §9.3, amended 2026-11-29, "Option A", and 2026-12-06: her own is
+    #: ODbL 1.0, docs/notes/step-sister-authors-amendment.md §6); ABSENT on
+    #: every other Codex
     terms: tuple | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -740,6 +742,18 @@ class Derivation:
     def to_dict(self) -> dict[str, Any]:
         # `from` on the wire — it is a Python keyword, hence `from_` here
         return {"from": self.from_, "kind": self.kind, "params": self.params}
+
+
+def truncated_to(codex) -> int | None:
+    """The width a DERIVED space cuts its encoder's answers to (§9.3
+    `derivation`, kind "truncate", `params.keep`), or None: a space that is no
+    truncation of another embeds at its encoder's width. One reading for the
+    recipe (`collections._codex_encoder`) and the CPU reference
+    (`app.rage.reference.resolve`)."""
+    d = getattr(codex, "derivation", None)
+    if d is None or d.kind != TRUNCATE:
+        return None
+    return int(d.params["keep"])
 
 
 @dataclass(frozen=True)
@@ -1416,8 +1430,8 @@ def _validate_step(codex: Codex) -> None:
     m = so["method"]
     if not isinstance(m, dict):
         raise CodexError("step_of.method is an object")
-    _only(m, ("kind", "mode", "model", "engine", "prompt", "decoding", "input", "set", "config"),
-          "step_of.method")
+    _only(m, ("kind", "mode", "model", "engine", "prompt", "decoding", "input", "set", "config",
+              "check"), "step_of.method", optional=("check",))
     if m["kind"] != "model":
         raise CodexError(f'step_of.method.kind is "model"; got {m["kind"]!r}')
     if m["mode"] not in STEP_MODES:
@@ -1479,6 +1493,46 @@ def _validate_step(codex: Codex) -> None:
     if not isinstance(m["config"], str) or not _DIGEST_RE.match(m["config"]):
         raise CodexError("step_of.method.config is the describer's model file (its YAML) "
                          "pinned by sha256:<64 hex>")
+    if "check" in m:
+        _validate_step_check(m["check"])
+
+
+#: a record path a step-sister's check reads: a §9.5 key or `extra.<key>`
+_RECORD_PATH_RE = re.compile(r"^(?:creators|date|extra\.[A-Za-z0-9_]+)$")
+
+
+def _validate_step_check(c: Any) -> None:
+    """09 §9.3 `step_of.method.check` (amended 2026-12-06, operator "B";
+    app/hold/attribution.py): `{version, fields: {makers, begin, end, date},
+    prompt: {sha256, text}}`."""
+    if not isinstance(c, dict):
+        raise CodexError("step_of.method.check is {version, fields, prompt}")
+    _only(c, ("version", "fields", "prompt"), "step_of.method.check")
+    from . import attribution
+    if c["version"] != attribution.VERSION or isinstance(c["version"], bool):
+        raise CodexError(f"step_of.method.check.version is {attribution.VERSION}, the rules this "
+                         f"node applies; got {c['version']!r}")
+    f = c["fields"]
+    if not isinstance(f, dict):
+        raise CodexError("step_of.method.check.fields is {makers, begin, end, date}")
+    _only(f, ("makers", "begin", "end", "date"), "step_of.method.check.fields")
+    if (not isinstance(f["makers"], list) or not f["makers"]
+            or not all(isinstance(x, str) and _RECORD_PATH_RE.match(x) for x in f["makers"])):
+        raise CodexError("step_of.method.check.fields.makers is a list of record paths "
+                         "(creators, date or extra.<key>)")
+    for k in ("begin", "end", "date"):
+        if f[k] is not None and not (isinstance(f[k], str) and _RECORD_PATH_RE.match(f[k])):
+            raise CodexError(f"step_of.method.check.fields.{k} is a record path or null")
+    pr = c["prompt"]
+    if not isinstance(pr, dict):
+        raise CodexError("step_of.method.check.prompt is {sha256, text}")
+    _only(pr, ("sha256", "text"), "step_of.method.check.prompt")
+    if not isinstance(pr["text"], str) or "{record}" not in pr["text"] \
+            or "{disagreements}" not in pr["text"]:
+        raise CodexError("step_of.method.check.prompt.text is the correction prompt, byte-exact, "
+                         "with its {record} and {disagreements} places")
+    if pr["sha256"] != hashlib.sha256(pr["text"].encode("utf-8")).hexdigest():
+        raise CodexError("step_of.method.check.prompt.sha256 is not the sha256 of its text")
 
 
 def _validate_container(codex: Codex) -> None:
@@ -1866,17 +1920,20 @@ def _validate_space(codex: Codex) -> None:
 _RESIZER_RE = re.compile(r"^pillow-[0-9]+\.[0-9]+\.[0-9]+/lanczos$")
 
 
-def combined_terms_sha256(source, method) -> str | None:
+def combined_terms_sha256(source, own) -> str | None:
     """ONE acknowledgement over a step-sister's TWO terms texts (operator,
     2026-11-29, "Option A"; 09 §9.3, §9.13): `H` over the canonical JSON
     (§9.1) of the Codex's `license.terms` list,
-    `[{"of": "source", "sha256": …}, {"of": "method", "sha256": …}]`, each
-    sha256 `sha256:<hex>` or null where that text's class is green. Defined
+    `[{"of": "source", "sha256": …}, {"of": "own", "sha256": …}]`, each
+    sha256 `sha256:<hex>` or null where that text's class is green. Her OWN
+    text is the licence she is published under, ODbL 1.0 (operator,
+    2026-12-06; it replaced her method's weights' terms when the method left
+    her Codex, docs/notes/step-sister-authors-amendment.md §6). Defined
     with any mix of nulls; None only where both are null (no ack is owed).
     The Codex's `license.terms_sha256`, the ack record and `state_for` keep
     their one-hash shape, and every ack already written keeps its bytes."""
     terms = []
-    for of, d in (("source", source), ("method", method)):
+    for of, d in (("source", source), ("own", own)):
         if d is None:
             terms.append({"of": of, "sha256": None})
             continue
@@ -1891,14 +1948,14 @@ def combined_terms_sha256(source, method) -> str | None:
 
 def _validate_step_terms(lic: License) -> None:
     """A step-sister's `license.terms` (09 §9.3, "Option A"): her source's
-    terms, then her method's, each `sha256:<hex>` or null, and
-    `terms_sha256` the hash over that list (`combined_terms_sha256` above, the one
-    resolution), null only where both are."""
+    terms, then her own, each `sha256:<hex>` or null, and `terms_sha256` the
+    hash over that list (`combined_terms_sha256` above, the one resolution),
+    null only where both are."""
     t = lic.terms
     if not isinstance(t, tuple) or [x.get("of") if isinstance(x, dict) else None for x in t] != [
-            "source", "method"]:
+            "source", "own"]:
         raise CodexError("a step-sister's license.terms is [{of: \"source\", sha256}, "
-                         "{of: \"method\", sha256}], in that order (09 §9.3)")
+                         "{of: \"own\", sha256}], in that order (09 §9.3)")
     for x in t:
         if set(x) != {"of", "sha256"} or not (x["sha256"] is None or _DIGEST_RE.match(str(x["sha256"]))):
             raise CodexError(f"license.terms entry {x!r}: {{of, sha256}}, sha256:<64 hex> or null")

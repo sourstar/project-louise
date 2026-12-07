@@ -34,7 +34,9 @@
   <p class="note">The models appear by themselves.</p>
   <details class="more"><summary>Which models</summary>
     <p class="note"><code>louise</code> searches everything, and each other one searches one collection —
-    {% for m in models %}<code>{{ m }}</code>{{ ', ' if not loop.last else '' }}{% endfor %}.</p>
+    {% for m in models if m != 'louise-chat' %}<code>{{ m }}</code>{{ ', ' if not loop.last else '' }}{% endfor %}.</p>
+    <p class="note"><code>louise-chat</code> is a plain chat with the node's chat model, without searching:
+    the large model in query mode, the small one in embed mode, loaded and unloaded by Louise.</p>
   </details>
 </div>
 
