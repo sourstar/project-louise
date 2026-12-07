@@ -85,16 +85,64 @@ def origin_time(last_modified: str | None, remote: RemoteFile) -> float | None:
     return float(m) if isinstance(m, (int, float)) and not isinstance(m, bool) and m > 0 else None
 
 
-def keep_origin_time(dest: Path, last_modified: str | None, remote: RemoteFile) -> None:
-    """`dest`'s modification time set to the origin's (`origin_time`); its
-    access time now. Never raises: a time not kept is the write time."""
+def land(part: Path, dest: Path, last_modified: str | None, remote: RemoteFile) -> None:
+    """`part` replaces `dest`, which keeps the origin's time (`origin_time`),
+    its access time now — but for ONE case: a held copy of the same size and
+    the same second as that time, whose bytes differ. Its (size, mtime) would
+    not move, and every reader that judges a file changed by them (discovery's
+    gate, a container's pack, the read stage) would keep what it made of the
+    old bytes for ever. There the write time stands and a line says so: where
+    the stamp cannot tell two versions apart the content decides, Git's
+    "racily clean" rule (Documentation/technical/racy-git.txt) applied at the
+    one place that sets a landed file's time. Setting the time never raises: a
+    time not kept is the write time."""
     t = origin_time(last_modified, remote)
+    if t is not None and stamp_hides_a_change(part, dest, t):
+        say_write_time_kept(dest)
+        t = None
+    os.replace(part, dest)
     if t is None:
         return
     try:
-        os.utime(dest, (time.time(), t))
+        os.utime(dest, ns=(time.time_ns(), round(t * 1_000_000_000)))
     except OSError:
         pass
+
+
+def stamp_hides_a_change(new: Path, held: Path, t: float | None = None) -> bool:
+    """Whether `held` has `new`'s size and the second of `t` (`new`'s own
+    mtime when not given) but other bytes: `new` replacing it under that time
+    would move nothing a stamp reader sees. Compared at the second, the
+    coarsest any reader keys on; the bytes read only then — the coincidence,
+    never an ordinary landing. Also the engine's promotion of a staged copy
+    (engine._promote), which carries the time `land` gave it."""
+    try:
+        h, n = held.stat(), new.stat()
+    except OSError:
+        return False
+    if h.st_size != n.st_size or int(h.st_mtime) != int(n.st_mtime if t is None else t):
+        return False
+    return not _same_bytes(new, held)
+
+
+def say_write_time_kept(dest: Path) -> None:
+    print(f"{time.strftime('%H:%M:%S')} [{dest.name}] new bytes under the held copy's size and "
+          f"origin time: the write time kept, so the change shows", flush=True)
+
+
+def _same_bytes(a: Path, b: Path, block: int = 8 << 20) -> bool:
+    """Byte for byte. Not `filecmp.cmp`: its cache is keyed on (type, size,
+    mtime), the very stamp that cannot tell these two apart."""
+    try:
+        with open(a, "rb") as fa, open(b, "rb") as fb:
+            while True:
+                x, y = fa.read(block), fb.read(block)
+                if x != y:
+                    return False
+                if not x:
+                    return True
+    except OSError:
+        return False                      # unreadable: not shown the same, so the stamp moves
 
 
 def headers_for(endpoint: Endpoint) -> dict:
@@ -258,8 +306,7 @@ class HttpsTransport:
                 have += _stream_range(url, headers, f, have, end, whole=(have == 0 and end == total - 1))
         if have != total:
             raise TransportError(f"{url}: {have} bytes where the origin's Range says {total}")
-        os.replace(part, dest)
-        keep_origin_time(dest, None, remote)          # the listing's date: no header read here
+        land(part, dest, None, remote)                # the listing's date: no header read here
         return have
 
     def fetch_one(self, endpoint: Endpoint, remote: RemoteFile, dest: Path,
@@ -348,8 +395,7 @@ class HttpsTransport:
             # origin's episode, and engine.transient reads it by its name
             raise TransportError(f"{url}: {type(e).__name__}: {e}") from e
         size = part.stat().st_size
-        os.replace(part, dest)
-        keep_origin_time(dest, last_modified, remote)
+        land(part, dest, last_modified, remote)
         return size, stated
 
 
@@ -714,7 +760,6 @@ def _fetch_segmented(transport, endpoint: Endpoint, remote: RemoteFile,
         raise TransportError(
             f"{url}: segmented download ended short "
             f"({sum(done)}/{total} bytes) — not recording a partial file")
-    os.replace(part, dest)
-    keep_origin_time(dest, None, remote)
+    land(part, dest, None, remote)
     sidecar.unlink(missing_ok=True)
     return total
