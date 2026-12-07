@@ -93,10 +93,13 @@ def method_digest(block: dict[str, Any]) -> str:
 
 def interval_seed(method: str, st: dict[str, str], us: list[list[int]]) -> bytes:
     """The bootstrap's seed, 09 §9.3: the raw 32 bytes of H(method ‖ C(stratum)
-    ‖ C(units)), C the canonical JSON text (no collection_id: counts carried
-    into a re-created collection keep their interval)."""
+    ‖ C(units)), C the canonical JSON text — §9.1's ONE concatenation: SHA-256
+    over the canonical JSON of the array of those strings, never their bytes
+    joined end to end (architecture's review of 73185b32). No collection_id:
+    counts carried into a re-created collection keep their interval."""
     from app.hold.codex import canonical_json
-    return hashlib.sha256(method.encode("utf-8") + canonical_json(st) + canonical_json(us)).digest()
+    return hashlib.sha256(canonical_json([method, canonical_json(st).decode("utf-8"),
+                                          canonical_json(us).decode("utf-8")])).digest()
 
 
 def units(rows: Iterable[tuple[str, str]]) -> list[list[int]]:

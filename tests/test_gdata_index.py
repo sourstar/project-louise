@@ -78,8 +78,13 @@ def test_the_draws_are_09_s_hmac_counter_stream_byte_for_byte():
     import hashlib
     import hmac
     us = [[2, 1, 0], [0, 1, 1], [3, 0, 0]]
-    seed = hashlib.sha256(b'sha256:m{"lang":"it"}[[2,1,0],[0,1,1],[3,0,0]]').digest()
+    # §9.1's one concatenation: SHA-256 over the canonical JSON ARRAY of the strings
+    seed = hashlib.sha256(b'["sha256:m","{\\"lang\\":\\"it\\"}","[[2,1,0],[0,1,1],[3,0,0]]"]').digest()
     assert gi.interval_seed("sha256:m", {"lang": "it"}, us) == seed
+    from app.hold.codex import digest
+    assert "sha256:" + seed.hex() == digest(b'["sha256:m","{\\"lang\\":\\"it\\"}","[[2,1,0],[0,1,1],[3,0,0]]"]')
+    assert seed != hashlib.sha256(b'sha256:m{"lang":"it"}[[2,1,0],[0,1,1],[3,0,0]]').digest(), \
+        "never the bytes joined end to end"
     want = []
     for b in range(2):
         block = hmac.new(seed, (7).to_bytes(4, "big") + b.to_bytes(4, "big"), hashlib.sha256).digest()
