@@ -163,7 +163,11 @@ manifest, the text index and the Lance table.
      removed, the folder untouched where it was);
    - a deferral (the lock held, the seeder's handle, no room, no mount) is
      said once and on the card, and asked again the next minute; an error,
-     after an hour.
+     after an hour;
+   - the thread says once that it runs, on which root, and where an offline
+     folder goes (the archive root, or none); a beat that fails is said once
+     per cause (2026-12-07: the first deploy logged nothing, and an idle
+     mover read the same as a dead one).
    The cost: the copy is app/vector_place.py's, measured at ~11 GiB/min
    inside ssd3 (storage-tiering.md §5, 2026-10-31) and capped by ssd3's
    158 MiB/s sustained writes when it lands there; the Archive tab shows how

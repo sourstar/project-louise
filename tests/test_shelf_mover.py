@@ -272,3 +272,48 @@ def test_the_worker_starts_and_joins_the_mover():
     from app import worker
     src = inspect.getsource(worker)
     assert 'target=shelf_mover.loop' in src and "shelf_thread.join(timeout=SHELF_STOP_WAIT_S)" in src
+
+
+def _run_loop(monkeypatch, tmp_path, beats: int, beat_fn) -> list[str]:
+    """The worker's thread run for `beats` beats on `tmp_path`, its lines."""
+    lines: list[str] = []
+    stop = threading.Event()
+    seen = []
+
+    def one(*a, **k):
+        seen.append(1)
+        if len(seen) >= beats:
+            stop.set()
+        return beat_fn()
+    monkeypatch.setattr(shelf_mover, "BEAT_S", 0.01)
+    monkeypatch.setattr(shelf_mover, "beat", one)
+    t = threading.Thread(target=shelf_mover.loop, args=(stop, lines.append, tmp_path))
+    t.start()
+    t.join(5)
+    assert not t.is_alive()
+    return lines
+
+
+def test_the_mover_says_it_runs_on_which_root_and_where_folders_go(monkeypatch, tmp_path):
+    """2026-12-07, the first deploy: no line at all, and an idle mover read
+    the same as a dead one — DAR's indexes were read on the host to know."""
+    monkeypatch.setattr(shelf, "archive_root", lambda: None)
+    lines = _run_loop(monkeypatch, tmp_path, 1, lambda: [])
+    assert len(lines) == 1 and str(tmp_path) in lines[0] and "no archive root" in lines[0]
+    monkeypatch.setattr(shelf, "archive_root", lambda: tmp_path / "tank")
+    lines = _run_loop(monkeypatch, tmp_path, 1, lambda: [])
+    assert f"goes to {tmp_path / 'tank'}" in lines[0]
+
+
+def test_a_failed_beat_is_said_once_per_cause_and_the_thread_lives(monkeypatch, tmp_path):
+    monkeypatch.setattr(shelf, "archive_root", lambda: None)
+    causes = iter([OSError("the root is gone"), OSError("the root is gone"), None, OSError("the root is gone")])
+
+    def beat_fn():
+        e = next(causes)
+        if e is not None:
+            raise e
+        return []
+    lines = _run_loop(monkeypatch, tmp_path, 4, beat_fn)
+    failed = [m for m in lines if "a beat failed" in m]
+    assert len(failed) == 2 and all("OSError: the root is gone" in m for m in failed), lines
