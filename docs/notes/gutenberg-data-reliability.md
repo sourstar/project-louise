@@ -89,8 +89,10 @@ machine made entry has the reliability scoring resulting from our measurements."
   - Machine-made: its step's measured precision, correct / total on a blind sample (§2), with unsure rows in the
     total. The 95 % Wilson interval and n are shown beside it.
 - **Key of a measurement.** It is (method, stratum).
-  - The method is 09 §9.5's `method`: the model, prompt and correction version. A new method never inherits an
-    old score.
+  - The method is 09 §9.5's `method`. The operator, to the image session, relayed by München (2026-12-07):
+    "Yes, the model and prompt in the key". So the key holds the model with its quantisation, and the prompt.
+    Size, decoding, max_tokens and the correction rules' version stay in the same method block, for Architecture
+    to confirm. A new model or prompt has no index until its own campaign is scored.
   - The stratum is the collection's own: language and the language's time frame here, the Met's department for
     images. It is read from the collection's own corpus.
 - **A chain.** It is measured END TO END: the final output's claims scored against the source. A product of steps
