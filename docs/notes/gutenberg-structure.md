@@ -188,3 +188,15 @@ Rules known to be weak, to be watched in the census:
 - a play's scenes opening on two speaker names could read as bylines;
 - a contents with no page numbers, leaders or matching headings is not seen;
 - verse in the book's first 15 paragraphs reads as title page.
+
+## A chapter's period (the operator, 2026-12-07, "A")
+
+The years a chapter's heading and its summary (role `argument`) state are its period, one span. It sets the
+pilot's narrative clock at the chapter's first chunk (tools/measure/pilot_clock.py `chapter_period`, `Clock`).
+The dates its passages state move the clock on from there, as before. It orders candidates and removes none,
+and is never a fact's own date. Each item shows it as its period's source ("the chapter's heading «…», from
+chunk n"). Only a section holding body is a chapter.
+
+Changed with it: only body chunks move the clock (`CLOCK_ROLES`). Before, a title page's printing year
+("MILANO 1884") or a contents line's dates set the clock for the body that followed. Tests:
+tests/test_pilot_chapter_period.py.
