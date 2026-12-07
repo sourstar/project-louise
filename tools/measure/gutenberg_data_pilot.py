@@ -392,8 +392,44 @@ def spread(n: int, cap: int | None, runs_of: int = 1) -> list[int]:
     return sorted({round(i * (n - 1) / (cap - 1)) for i in range(cap)})
 
 
-def chunk_roles(codex, record: dict, cut: list[tuple[str, str]], book_dir: Path | None = None
-                ) -> tuple[list[str], dict]:
+def section_chunks(codex, record: dict) -> list[list[str]]:
+    """Each section's chunk texts, as the collection's chunker cuts it alone
+    (the book chunker restarts at every section)."""
+    from app import layers
+    row = {"uid": record["uid"], "native_id": record["native_id"]}
+    return [[c["text"] for c in layers.chunks_for_document(codex, row, [(str(h or ""), str(t or ""))],
+                                                            title=record.get("title"))]
+            for h, t in (tuple(x) for x in record.get("sections") or [])]
+
+
+def chapter_periods(record: dict, per_section: list[list[str]], roles: list[str],
+                    cut: list[tuple[str, str]]) -> dict[int, Any]:
+    """Each chapter's period (tools/measure/pilot_clock.py `chapter_period`)
+    keyed by its first chunk: its heading's years and its summary chunks'
+    (role `argument`). Only a section holding a body chunk is a chapter (a
+    title page's "Milano 1884" is its printing, not a time the text is at);
+    none where the sections' chunks are not the record's."""
+    from tools.measure import pilot_clock
+    if [t for _, t in cut] != [t for texts in per_section for t in texts] or len(roles) != len(cut):
+        return {}
+    out, k = {}, 0
+    for (h, _t), texts in zip((tuple(x) for x in record.get("sections") or []), per_section):
+        mine = range(k, k + len(texts))
+        k += len(texts)
+        if not texts or not any(roles[j] == "body" for j in mine):
+            continue
+        got = pilot_clock.chapter_period(str(h or ""), [cut[j][1] for j in mine if roles[j] == "argument"])
+        if got is not None:
+            out[mine.start] = got
+    return out
+
+
+#: the roles whose chunks move the narrative clock (`pilot_clock.Clock`)
+CLOCK_ROLES = frozenset({"body"})
+
+
+def chunk_roles(codex, record: dict, cut: list[tuple[str, str]], book_dir: Path | None = None,
+                per_section: list[list[str]] | None = None) -> tuple[list[str], dict]:
     """Each chunk's role (app/plugins/gutenberg/structure.py: title page,
     contents, a chapter's summary, a byline, Gutenberg's header, or body), and
     the book's structure. The record's chunks are its sections' chunks one
@@ -401,24 +437,24 @@ def chunk_roles(codex, record: dict, cut: list[tuple[str, str]], book_dir: Path 
     section by section does not give the same texts, every chunk is "body" and
     the structure says why. The book's own marks come from the record
     (`extra.marks`, parser 13) or, read at read time, from its EPUB in
-    `book_dir` (structure.marks_at_read); with neither, the rules alone."""
-    from app import layers
+    `book_dir` (structure.marks_at_read); with neither, the rules alone.
+    `per_section`: `section_chunks`, where the caller already cut them."""
     from app.plugins.gutenberg import structure
     sections = [tuple(x) for x in record.get("sections") or []]
+    per = per_section if per_section is not None else section_chunks(codex, record)
+    cuts = iter(per)
     marks = (record.get("extra") or {}).get("marks")
     source = "record" if marks else None
     if marks is None and book_dir is not None:
         marks = structure.marks_at_read(book_dir, record["native_id"], sections)
         source = "epub" if marks else None
-    row = {"uid": record["uid"], "native_id": record["native_id"]}
-
     def one(h: str, t: str) -> list[str]:
-        return [c["text"] for c in layers.chunks_for_document(codex, row, [(h, t)], title=record.get("title"))]
+        return next(cuts)           # structure.chunk_roles asks each section once, in order
     r = structure.roles(sections, marks)
     got = structure.chunk_roles(sections, one, r)
     said = {"version": structure.VERSION, "collection": r.collection, "authors": list(r.authors),
             "marks": source or "none", "marked": list(r.marked)}
-    if [t for _, t in cut] != [t for h, t in sections for t in one(h, t)]:
+    if [t for _, t in cut] != [t for texts in per for t in texts]:
         return ["body"] * len(cut), {**said, "unaligned": "the sections' chunks are not the record's: all read"}
     said["chunks"] = {k: got.count(k) for k in structure.ROLES if got.count(k)}
     return got, said
@@ -2498,7 +2534,7 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
         # calls in place, and without the notes it holds that a marker took
         found, read, piece_of = read_with_notes(codex, record, cut)
         sense: dict[str, str] = {}
-        clock = pilot_clock.Clock()
+        clock = pilot_clock.Clock()         # `process` reads it late: set again below, with the chapters
         at_start = sc.stats() if sc is not None else None
 
         def process(i, cid, text, before):
@@ -2531,11 +2567,13 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
                      "calls": r.calls, "search_s": round(r.search_s, 3), "error": r.error,
                      "memory": mem}, r)
         saved = dest.with_name(dest.stem + CHUNKS_SUFFIX)
+        per_section = section_chunks(codex, record)
         if all_roles:
             roles_c, structure_said = ["body"] * len(cut), {"read": "every role (--all-roles)"}
             indices, beyond = chunk_indices(len(cut), cap, runs_of, wanted)
         else:
-            roles_c, structure_said = chunk_roles(codex, record, cut, corpus / str(record["native_id"]))
+            roles_c, structure_said = chunk_roles(codex, record, cut, corpus / str(record["native_id"]),
+                                                  per_section=per_section)
             roles_c = ["note" if r == "body" and not read[i].strip() else r for i, r in enumerate(roles_c)]
             if found.notes:
                 structure_said = {**structure_said, "footnotes": {"version": gnotes.VERSION, **found.counts()}}
@@ -2549,6 +2587,11 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
                     f"{[(i, roles_c[i]) for i in indices if roles_c[i] != 'body']} are not body, read anyway")
         if beyond:
             say(f"{lang} {record['uid']}: chunk(s) {beyond} beyond its {len(cut)}, not read")
+        # A CHAPTER'S PERIOD (the operator, 2026-12-07, "A"): its heading's and
+        # summary's years set the clock at its first chunk; only body chunks move it
+        chapters = chapter_periods(record, per_section, roles_c, cut)
+        clock = pilot_clock.Clock(chapters, moves=lambda j, rc=roles_c: rc[j] in CLOCK_ROLES)
+        structure_said = {**structure_said, "chapters_dated": len(chapters)}
         prior = saved_chunks(context_from, lang, record["native_id"]) if context_from is not None else None
         chunks, resumed = read_chunks(
             cut, indices, process=process, saved=saved, context=context, prior=prior,
