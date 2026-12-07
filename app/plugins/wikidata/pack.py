@@ -36,9 +36,19 @@ lines' labels. So the pass writes, under `<dump dir>/.pack/<dump name>/`:
 
 Resumable at the chunk (invariant 2): each chunk file is written to a tmp
 and renamed, its labels committed in the same step, then `meta.json`
-rewritten; a build stopped by SIGTERM or a crash resumes by re-reading the
-stream (bz2 does not seek) and SKIPPING the lines of complete chunks
-without parsing them — decompression alone, about a fifth of the pass.
+rewritten. A build stopped by SIGTERM or a crash RESUMES BY SEEKING
+(operator 2026-12-07, "B"; `_seek_point`, `_positioned`): the dump's block
+index (app/bz2_blocks.py — the one `records-vs-origin` reads, indexed_bzip2)
+gives the last block that begins on a byte before the resume point; the
+pass decodes from there through a view of the file, reads the entity line
+the block begins with, and trusts the seek only where that line's id is the
+committed chunk's row at that ordinal. Where the index does not reach the
+point, its own resumable pass is carried there first — the decoding a skip
+would do, kept for every later resume. Without an index (another builder
+holds it, the file is not one stream, the seek unconfirmed) the resume
+re-reads the stream from its start and SKIPS the lines of complete chunks
+without parsing them, as before: measured 2026-12-07 on the node, 19 M
+entities in 11 min 41 s, a cost that grew with the pass.
 Like PubMed's pack a cache, never a member, never exchanged; a dump of
 another size, mtime or PACK_VERSION rebuilds it — but a complete version-1
 pack is UPGRADED in place (RULE 1, named): version 2 adds the `language`
@@ -66,7 +76,9 @@ that fails or does not answer within `CHUNK_TIMEOUT_S` ends the pass at the
 last committed chunk (resumable, nothing lost; deferral, never an error)
 and the rest of this process's life runs serial. Decompression itself is
 one stream: `lbzip2` on the PATH decompresses it on several cores (the
-same bytes), else the standard library's bz2.
+same bytes), else the standard library's bz2 — or, after a seek,
+indexed_bzip2's parallel reader on the view (the same bytes; it lets the
+GIL go while it reads, 1.7.0 probed 2026-12-07).
 """
 from __future__ import annotations
 
@@ -654,6 +666,110 @@ def _decompressed(dump: Path, threads: int) -> Iterator[Any]:
             proc.wait()
 
 
+#: A RESUME SEEKS (operator 2026-12-07, "B"). A resume that the dump's block
+#: index places within this many entity lines of its point reads them (a few
+#: blocks: ~70 entities a 900 kB block); placed farther — or not at all —
+#: the index's own resumable pass is first carried to the point
+#: (`bz2_blocks.build(until=)`), the decoding a skip from the start would do,
+#: kept for every later resume. Measured before it (2026-12-07, 08:16-08:28Z
+#: on the node): 19,000,000 entities skipped in 11 min 41 s, ~37 s a million
+SEEK_SLACK = 20_000
+
+
+def _line_id(line: bytes) -> str | None:
+    try:
+        obj = json.loads(dump_mod._strip_line(line))
+    except ValueError:
+        return None
+    return obj.get("id") if isinstance(obj, dict) and isinstance(obj.get("id"), str) else None
+
+
+def _row_id(d: Path, ordinal: int, chunk: int) -> str | None:
+    """The id of entity `ordinal` as the pack's committed chunk holds it —
+    its `index` column checked — else None."""
+    try:
+        f = pq.ParquetFile(chunk_path(d, ordinal // chunk))
+        row = ordinal % chunk
+        for g in range(f.metadata.num_row_groups):
+            n = f.metadata.row_group(g).num_rows
+            if row < n:
+                t = f.read_row_group(g, columns=["index", "id"])
+                return t.column("id")[row].as_py() if t.column("index")[row].as_py() == ordinal else None
+            row -= n
+    except (OSError, pa.ArrowException):
+        return None
+    return None
+
+
+def _seek_point(dump: Path, skip: int, threads: int, say: Callable[[str], None],
+                stop: Callable[[], bool] | None) -> Any:
+    """Where the dump's block index lets a resume after `skip` entities
+    begin (`bz2_blocks.SeekPoint`), None where it cannot, or STOPPED: the
+    stop asked while the index's pass was carried to the point."""
+    from app import bz2_blocks
+    if skip <= 0 or not str(dump).endswith(".bz2"):
+        return None
+    want = skip - 1                    # the last skipped line: read and checked against the pack
+    point = bz2_blocks.seek_point(dump, dump_mod.LINES, want)
+    if want - (point.first if point is not None else 0) <= SEEK_SLACK:
+        # near enough to read: no carry, so a resume this short asks its stop
+        # no sooner than the skip did (every SKIP_STOP_EVERY lines)
+        return point
+    done = (bz2_blocks.progress(dump) or (0, 0))[0]
+    say(f"[wikidata] pack: {dump.name}: placing entity {skip:,} in the dump's block index (its pass "
+        f"carried from byte {done:,}) — the decoding a skip would do, kept for every later resume")
+
+    def every(at: int, total: int) -> None:
+        say(Position(f"[wikidata] pack: {dump.name}: placing entity {skip:,}: block index at byte {at:,} "
+                     f"of {total:,} ({at / max(1, total):.1%})"))
+
+    try:
+        bz2_blocks.build(dump, dump_mod.LINES, threads=threads, stop=stop, until=want, every=every)
+    except bz2_blocks.Incomplete as e:
+        if e.why != bz2_blocks.PLACED:
+            return STOPPED if stop is not None and stop() else point
+    except derived.Busy:               # another process carries it: the point it has, never a wait
+        return point
+    except (bz2_blocks.BlockIndexError, ImportError, OSError) as e:
+        say(f"[wikidata] pack: {dump.name}: no block index ({type(e).__name__}: {e}); the resume skips")
+        return point
+    return bz2_blocks.seek_point(dump, dump_mod.LINES, want) or point
+
+
+#: `_seek_point`'s answer when the stop was asked: the pass ends, nothing read
+STOPPED = object()
+
+
+@contextmanager
+def _positioned(dump: Path, d: Path, point: Any, chunk: int, threads: int, say: Callable[[str], None],
+                whole: Callable[[], Any]) -> Iterator[tuple[Any, int]]:
+    """(stream, the entity line it begins on): from `point` (a block the
+    dump's index placed) where its first entity line is the one the pack
+    holds at that ordinal — read, and compared by id with the committed
+    chunk's row — else the whole dump from its start (`whole()`, ordinal
+    0), the resume then skipping as before the index. A seek the pack's own
+    rows do not confirm is never trusted."""
+    from app import bz2_blocks
+    if point is not None:
+        with contextlib.ExitStack() as opened:
+            try:
+                stream = opened.enter_context(bz2_blocks.open_at(dump, point, threads=threads))
+                got, why = _line_id(stream.readline()), None
+            except Exception as e:     # noqa: BLE001 — the seek is an optimisation: the start is the fallback
+                got, why = None, f"{type(e).__name__}: {e}"
+            want = _row_id(d, point.first, chunk)
+            if why is None and got is not None and got == want:
+                say(f"[wikidata] pack: {dump.name}: resuming at entity {point.first:,} ({got}), block at byte "
+                    f"{point.bit // 8:,} — the dump's block index")
+                yield stream, point.first + 1
+                return
+            say(f"[wikidata] pack: {dump.name}: the block index places entity {point.first:,} at byte "
+                f"{point.bit // 8:,}, where " + (why or f"the dump has {got!r} and the pack {want!r}")
+                + ": read from the start")
+    with whole() as stream:
+        yield stream, 0
+
+
 def build(dump: Path, *, languages: tuple[str, ...] = ("en",), log: Callable[[str], None] | None = None,
           stop: Callable[[], bool] | None = None, chunk: int = CHUNK,
           workers: int | None = None) -> dict[str, Any]:
@@ -755,11 +871,16 @@ def _build(dump: Path, d: Path, *, languages: tuple[str, ...], say: Callable[[st
         return _finish(dump, d, result, say=say, stop=stop, workers=n_workers) if result.get("complete") \
             else result
     watch = cpu_limit.Watch(lambda m: say(f"[wikidata] pack: {dump.name}: {m}"))
-    with dump_mod.open_dump(dump) as stream:
+    point = _seek_point(dump, skip, n_workers, say, stop)
+    if point is STOPPED:
+        con.close()
+        return meta
+    with _positioned(dump, d, point, chunk, n_workers, say, lambda: dump_mod.open_dump(dump)) as (stream, at):
         result = dump_mod.ReadResult()
         count = 0
         chunk_no = done_chunks
-        for entity in dump_mod.iter_entities(stream, result=result, skip=skip, stop=stop):
+        for entity in dump_mod.iter_entities(stream, result=result, start_index=at, skip=skip - at, stop=stop,
+                                             inside=at > 0):
             obj = entity.obj
             pruned = is_pruned(obj)
             if pruned:
@@ -1096,15 +1217,17 @@ def _room(computing: bool, stop: Callable[[], bool] | None, say: Callable[[str],
     if give is not None or computing:
         return give
     say(f"[wikidata] pack: {what}: waiting for room in the worker's memory for one more child "
-        f"({CHILD_BYTES / 2 ** 30:.1f} GiB; {parallel.reserved() / 2 ** 30:.1f} GiB reserved by the parse "
-        f"pool and this pass)")
+        f"({CHILD_BYTES / 2 ** 30:.1f} GiB; {parallel.room_said(CHILD_BYTES)})")
     until = time.monotonic() + ROOM_WAIT_MAX_S
     while not (stop is not None and stop()):
         if time.monotonic() >= until:
             say(f"[wikidata] pack: {what}: no room for a child in {ROOM_WAIT_MAX_S:.0f} s: the pass stops "
-                f"here, resumable at its chunk")
+                f"here, resumable at its chunk ({parallel.room_said(CHILD_BYTES)})")
             return None
-        give = parallel.reserve(CHILD_BYTES, wait_s=ROOM_WAIT_S)
+        # with nothing of it computing, the parse pool's idle children give
+        # back what they keep when that is the room (`parallel.reserve`'s
+        # `beside`; 2026-12-07, fifteen of them kept 12.4 GiB at 19 M)
+        give = parallel.reserve(CHILD_BYTES, wait_s=ROOM_WAIT_S, beside=f"the wikidata pack's child ({what})")
         if give is not None:
             return give
     return None
@@ -1663,8 +1786,12 @@ def _build_parallel(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Conn
         line_start = skip                  # the index of `lines[0]`
         in_chunk = 0                       # lines of the open chunk submitted or held
         chunk_no = done
-        with _decompressed(dump, workers) as stream:
-            for _index, raw in dump_mod.iter_lines(stream, result=result, skip=skip, stop=stop):
+        point = _seek_point(dump, skip, workers, say, stop)
+        if point is STOPPED:
+            return meta
+        with _positioned(dump, d, point, chunk, workers, say, lambda: _decompressed(dump, workers)) as (stream, at):
+            for _index, raw in dump_mod.iter_lines(stream, result=result, start_index=at, skip=skip - at,
+                                                   stop=stop, inside=at > 0):
                 lines.append(raw)
                 in_chunk += 1
                 if len(lines) < sub and in_chunk < chunk:

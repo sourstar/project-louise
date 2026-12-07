@@ -158,5 +158,10 @@ orjson==3.13.0
 # reader and its `block_offsets()` (MIT, github.com/mxmlnkn/indexed_bzip2). 1.7.0,
 # released 2025-07-21, prebuilt manylinux_2_28 cp312 x86_64 wheel (no toolchain in
 # the image); 2.0.0 was released 2026-11-18, too new to take (pinned versions are
-# at least two weeks old).
+# at least two weeks old). Both this index's own resume and a wikidata pack's
+# resume (operator 2026-12-07, "B") read a VIEW — the stream's header, then the
+# file from a block: 1.7.0's parallel reader does not hold it to the whole
+# file's combined CRC, its serial one does (bz2_blocks._parallelization). 2.x
+# adds a stream-CRC verifier: tests/test_bz2_blocks.py reads a view to its end,
+# and decides an upgrade.
 indexed_bzip2==1.7.0

@@ -55,14 +55,13 @@ from pathlib import Path
 from typing import Iterator
 
 from app import derived
-from app.bz2_blocks import Lines
 from app.plugins import cursor
 from app.backend import OriginForm, Template
 from app.plugins.base import (CanonicalDoc, DiscoverState, DocRef, Erasure, LicenseClass, Modality, Mutability,
                               PROTOCOL_VERSION, PrivacyClass, RawDoc, UnindexableDocument)
 from app.keyed_origin import KeyedOrigin
 from app.plugins.wikidata import completion as completion_mod
-from app.plugins.wikidata import entities, ids, names, pack, textify
+from app.plugins.wikidata import dump as dump_mod, entities, ids, names, pack, textify
 
 _LOCATOR_SEP = "#"
 _DUMP_RE = re.compile(r"^wikidata-(\d{8})-all\.json\.(bz2|gz)$")
@@ -227,7 +226,7 @@ class WikidataSource:
     #: and the copy's block index (app/bz2_blocks.py) says which blocks hold
     #: it. The index holds the file to this framing before an ordinal is
     #: placed in it.
-    origin_lines = Lines(opens=b"{", head=b"[", tail=b"]")
+    origin_lines = dump_mod.LINES
 
     # ---- the record's origin, by entity (parser 3; app/keyed_origin.py) ----------
 

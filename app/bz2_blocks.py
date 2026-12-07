@@ -33,9 +33,18 @@ no line and no table is read for it.
 ON EVERY CORE THE PROFILE ALLOWS (CLAUDE.md, multi-threading is a must):
 indexed_bzip2's reader runs `parallel.processes()` decoding threads; this
 thread scans what they deliver for newlines with numpy (the GIL let go).
-Built once per file, never on the worker's round path: by `records-vs-
+Built once per file: by `records-vs-
 origin` when it first needs it (app/louise.py `_check_origin`), or ahead of
-it by the same command in its own container.
+it by the same command in its own container — and, up to a resume point
+only, by a resumed wikidata pack pass (`build(until=)`), whose skip decoded
+that much of the file anyway and kept nothing of it (app/plugins/wikidata/
+pack.py `_positioned`; operator 2026-12-07, "B").
+
+A RESUME SEEKS WITH IT (`seek_point`, `open_at`): the last block that
+begins on a byte at or before a unit line, from the complete index or the
+blocks a stopped pass resolved, read from there through the same view as
+the pass's own resume — so a pass that must begin again at unit line N
+decodes a few blocks, not the N lines before it.
 
 RESUMABLE, AND STOPPED CLEANLY (invariant 2). Every `CHECKPOINT_S` the pass
 writes its state beside the index (`<index>.partial.npz`, atomically): the
@@ -63,8 +72,10 @@ import json
 import os
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
+from typing import BinaryIO
 from pathlib import Path
 
 VERSION = 1
@@ -86,6 +97,8 @@ KEEP_OTHERS = 16
 #: bytes kept of such a line
 OTHER_PREFIX = 64
 _HEADER = b"BZh"
+#: `Incomplete.why` of a pass that ended at `build(until=)`
+PLACED = "the unit line asked for is placed"
 
 
 class BlockIndexError(ValueError):
@@ -255,6 +268,113 @@ def progress(dump: Path) -> tuple[int, int] | None:
     return int(meta["state"]["resume_bit"]) // 8, int(meta["identity"]["size"])
 
 
+def _parallelization(threads: int, view: bool) -> int:
+    """indexed_bzip2's threads for a reader. ON A VIEW, NEVER ONE: its
+    serial reader (parallelization 1) holds the stream to its combined CRC
+    at the end — the whole file's, not the view's — and fails there
+    ("Stream CRC ... does not match", reproduced 2026-12-07 on a pass
+    stopped and resumed with one thread); its parallel reader holds every
+    block to its own CRC and not the view to the file's."""
+    return max(2 if view else 1, int(threads))
+
+
+# --------------------------------------------------------------------------
+# seeking a unit line
+
+@dataclass(frozen=True)
+class SeekPoint:
+    """Where a reader may begin so as to reach unit line `first` without
+    decoding the file before it: the block at `bit` (a multiple of 8: a
+    block that begins on a byte), whose first decompressed byte is `dec`.
+    `line_start`: a line begins on that byte; else the block begins inside
+    the line before unit line `first`, whose tail `open_at` reads away.
+    `header`: the stream's 4 bytes, which the view puts before the block."""
+    bit: int
+    dec: int
+    first: int
+    line_start: bool
+    header: bytes
+
+
+def _framed_so_far(state: dict, lines: Lines) -> bool:
+    """A stopped pass's lines are framed as `lines` says up to its cut:
+    every other-than-unit line it met is the head at byte 0 or the tail."""
+    others = [(int(p), bytes.fromhex(b)) for p, b in state.get("others", [])]
+    if int(state.get("others_n", 0)) != len(others):
+        return False
+    return all((p == 0 and lines.head is not None and b == lines.head)
+               or (lines.tail is not None and b == lines.tail) for p, b in others)
+
+
+def seek_point(dump: Path, lines: Lines, ordinal: int) -> SeekPoint | None:
+    """The last block that begins on a byte and has no more than `ordinal`
+    unit lines begun before it — from the file's complete index, else from
+    the blocks a stopped pass resolved (and the block it would resume at).
+    None where neither places one past the file's first block, or where the
+    file is not framed as `lines` says (an ordinal would not be a line's).
+    The reader then decodes from that block and skips the unit lines
+    between `first` and `ordinal`: a few blocks' worth on a complete index."""
+    import numpy as np
+    dump, ordinal = Path(dump), int(ordinal)
+    if ordinal <= 0:
+        return None
+    ix = load(dump, lines)
+    if ix is not None:
+        if ix.framed(lines) is not None:
+            return None
+        n = ix.blocks
+        bits, dec, first, exact = ix.bits[:n], ix.dec[:n], ix.first[:n], ix.exact[:n]
+        others, header, extra = ix.meta["others"], ix.header, None
+    else:
+        try:
+            got = _partial(dump, lines, identity(dump))
+        except OSError:
+            return None
+        if got is None or not _framed_so_far(got[0]["state"], lines):
+            return None
+        meta, (bits, dec, first, exact) = got
+        st = meta["state"]
+        others, header = st.get("others", []), bytes.fromhex(meta["header"])
+        # the block the stopped pass resumes at: resolved, past every array block
+        extra = SeekPoint(int(st["resume_bit"]), int(st["resume_dec"]), int(st["units_before"]),
+                          bool(st["prev_nl"]), header)
+        if extra.bit > 32 and extra.bit % 8 == 0 and extra.first <= ordinal:
+            return extra
+    at_line = {int(p) for p, _ in others}
+    ok = np.flatnonzero((bits % np.uint64(8) == 0) & (bits > np.uint64(32))
+                        & (first <= np.uint64(ordinal)))
+    if not len(ok):
+        return None
+    k = int(ok[-1])
+    return SeekPoint(int(bits[k]), int(dec[k]), int(first[k]), bool(exact[k]) or int(dec[k]) in at_line, header)
+
+
+@contextmanager
+def open_at(dump: Path, point: SeekPoint, *, threads: int | None = None) -> Iterator[BinaryIO]:
+    """The file's decompressed lines from unit line `point.first` on:
+    indexed_bzip2's parallel reader over the view the pass resumes through
+    (the stream's header, then the file from the block's byte), the tail of
+    the line before read away where the block begins inside it. Every block
+    is held to its own CRC; the stream's combined CRC is the whole file's,
+    not the view's, and indexed_bzip2 1.7.0's parallel reader does not hold
+    the view to it (`_parallelization`; tests/test_bz2_blocks.py reads a
+    view to its end)."""
+    import indexed_bzip2
+
+    from app import parallel
+    view = io.BufferedReader(_View(Path(dump), point.header, point.bit // 8), buffer_size=4 << 20)
+    try:
+        reader = indexed_bzip2.open(view, parallelization=_parallelization(threads or parallel.processes(), True))
+        try:
+            if not point.line_start:
+                reader.readline()
+            yield reader
+        finally:
+            reader.close()
+    finally:
+        view.close()
+
+
 # --------------------------------------------------------------------------
 # the pass
 
@@ -333,6 +453,7 @@ class _Pass:
                        "units_before": self.units_before, "prev_nl": self.prev_nl,
                        "others": [[p, b] for p, b in self.others], "others_n": self.others_n}
         self.nl_before: list[bool] = []                          # per block resolved in this pass
+        self.seen = self.units_before                            # unit lines begun before `off`
         self.pending: list = []                                  # unit starts ≥ the last resolved block
         self.off = self.resume_dec                               # decompressed bytes scanned
 
@@ -352,6 +473,7 @@ class _Pass:
             got = starts[unit].astype(np.uint64) + np.uint64(self.off)
             if len(got):
                 self.pending.append(got)
+                self.seen += len(got)
             for s in starts[~unit][:max(0, KEEP_OTHERS - len(self.others))]:
                 line = chunk[int(s):int(s) + OTHER_PREFIX].split(b"\n", 1)[0]
                 self.others.append((self.off + int(s), line.hex()))
@@ -442,23 +564,34 @@ def _write(path: Path, meta: dict, bits, dec, first, exact) -> None:
     os.replace(tmp, path)
 
 
-def _read_partial(dump: Path, lines: Lines, ident: dict):
+def _partial(dump: Path, lines: Lines, ident: dict):
+    """(meta, arrays) of a stopped pass over this very file, framed so, or None."""
     try:
         meta, bits, dec, first, exact = _load_arrays(partial_path(dump))
     except (OSError, ValueError, KeyError):
         return None
     if meta.get("version") != VERSION or meta.get("identity") != ident or meta.get("opens") != lines.opens.hex():
         return None                       # another file's, or another framing's: begun again
-    return meta["state"], (bits, dec, first, exact.astype(bool))
+    return meta, (bits, dec, first, exact.astype(bool))
+
+
+def _read_partial(dump: Path, lines: Lines, ident: dict):
+    got = _partial(dump, lines, ident)
+    return None if got is None else (got[0]["state"], got[1])
 
 
 def build(dump: Path, lines: Lines, *, threads: int | None = None, stop: Callable[[], bool] | None = None,
-          deadline: float | None = None, log: Callable[[str], None] | None = None) -> BlockIndex:
+          deadline: float | None = None, log: Callable[[str], None] | None = None,
+          until: int | None = None, every: Callable[[int, int], None] | None = None) -> BlockIndex:
     """One pass over `dump` — resumed where an earlier one stopped — that
     writes its index whole. Raises `Incomplete` when `stop()` says so or
     `deadline` (time.monotonic()) passes, its state written; `derived.Busy`
     when another process builds it (deferred, never waited for);
-    `BlockIndexError` for a file that is not one bzip2 stream."""
+    `BlockIndexError` for a file that is not one bzip2 stream. `until`: the
+    pass ends (`Incomplete`, `why` PLACED) once it has seen unit line
+    `until` begin — what a resume at that line needs (`seek_point`), and no
+    more. `every(done, total)`: at each checkpoint, the compressed bytes
+    indexed and the file's (a caller's progress line)."""
     import indexed_bzip2
     import numpy as np
 
@@ -493,7 +626,7 @@ def build(dump: Path, lines: Lines, *, threads: int | None = None, stop: Callabl
         def opened():
             src = (str(dump) if st.resume_bit == 32
                    else io.BufferedReader(_View(dump, header, st.resume_bit // 8), buffer_size=4 << 20))
-            return src, indexed_bzip2.open(src, parallelization=n_threads)
+            return src, indexed_bzip2.open(src, parallelization=_parallelization(n_threads, not isinstance(src, str)))
 
         def closed(src, rd) -> None:
             rd.close()
@@ -516,11 +649,16 @@ def build(dump: Path, lines: Lines, *, threads: int | None = None, stop: Callabl
                 if not chunk:
                     break
                 st.scan(chunk)
+                if until is not None and st.seen > until:
+                    why = PLACED
+                    break
                 ended = st.off - began_at >= SEGMENT
                 if ended or time.monotonic() - last_cp >= CHECKPOINT_S:
                     st.resolve(reader.available_block_offsets())
                     state = checkpoint()
                     last_cp = time.monotonic()
+                    if every is not None:
+                        every(int(state["resume_bit"]) // 8, int(ident["size"]))
                     if ended and int(state["resume_bit"]) > st.resume_bit:
                         # A SEGMENT ENDED: the reader is begun again at the
                         # checkpoint's block, so its map of blocks — and the

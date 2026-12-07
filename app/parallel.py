@@ -803,7 +803,7 @@ class _LaneTask:
         return rows
 
 
-def recycle_for_room(name: str | None, own_slots: int = 0) -> int:
+def recycle_for_room(name: str | None, own_slots: int = 0, *, needed_by: str | None = None) -> int:
     """The pool stopped (`discard`) because its children's KEEP holds the
     room a part needs (2026-11-20: eleven children at 0.69-1.88 GB, four of
     them idle, beside a 4.12 GB main process; their plugin caches, as
@@ -826,8 +826,8 @@ def recycle_for_room(name: str | None, own_slots: int = 0) -> int:
             return 0
         ex, n, _pool, _pool_size = _pool, _pool_size, None, 0
     discard(ex)
-    print(f"{_hms()} [parse pool] its {n} children stopped: what they kept held the room a "
-          f"{name} part needed; the next batch starts fresh ones", file=sys.stderr, flush=True)
+    print(f"{_hms()} [parse pool] its {n} children stopped: what they kept held the room "
+          f"{needed_by or f'a {name} part'} needed; the next batch starts fresh ones", file=sys.stderr, flush=True)
     return n
 
 
@@ -2014,7 +2014,7 @@ def reserved() -> int:
         return _reserved
 
 
-def reserve(need: int, *, wait_s: float = 0.0) -> Callable[[], None] | None:
+def reserve(need: int, *, wait_s: float = 0.0, beside: str | None = None) -> Callable[[], None] | None:
     """`need` bytes of the pool's memory for work in the worker's cgroup that
     is NOT one of `compute`'s parts — a pass with children of its own (the
     wikidata pack's), a prefetch — through the same admission (`_reserve`:
@@ -2026,12 +2026,90 @@ def reserve(need: int, *, wait_s: float = 0.0) -> Callable[[], None] | None:
     then the wikidata pack pass's eleven children (4.04 GiB) and the main
     process's growth took memory nobody had asked it for; nothing the
     admission did not see could be held back. What runs beside the parts now
-    asks the same budget, so each side sees the other's reservations."""
+    asks the same budget, so each side sees the other's reservations.
+
+    `beside`: who asks, for work that runs BESIDE the pool in children of its
+    own (the wikidata pack's pass), never for work sent to the pool (a
+    prefetch). Where such an ask WAITS and the cgroup's room is what refuses
+    it, the pool's children are stopped for it when they keep at least the
+    room it is short of and no part is in them (`_keep_given_for`,
+    `recycle_for_room`).
+
+    WHY (2026-12-07, München, 10:23Z): the pack pass resumed at entity
+    19,000,000 waited 600 s for ONE child (1.1 GiB) and stopped with no
+    chunk, lap after lap. The worker's working set was 19.6 GiB against the
+    admission's 20.4 GiB line, the main process held 6.31 GiB, and fifteen
+    parse children held 12.42 GiB (0.83-0.91 each) while the pool ran 0.1-0.6
+    of its 11 slots. A parse part short of room had the keep given back
+    (`recycle_for_room`, 2026-11-20); what waited beside the pool did not,
+    and the trickle of parts kept `release_idle`'s 600 s quiet from ever
+    coming."""
     if need <= 0:
         return lambda _f=None: None
-    if not _reserve(need, wait=wait_s > 0, until=time.monotonic() + max(0.0, wait_s)):
+    until = time.monotonic() + max(0.0, wait_s)
+    if beside is not None and wait_s > 0 and not _reserve(need, wait=False, until=until):
+        _keep_given_for(need, beside)
+    if not _reserve(need, wait=wait_s > 0, until=until):
         return None
     return _reservation_releaser(need)
+
+
+def pool_keep() -> tuple[int, int]:
+    """(children, the anonymous memory they keep now) of the shared parse
+    pool; (0, 0) with no pool."""
+    with _lock:
+        ex = _pool
+    if ex is None:
+        return 0, 0
+    procs = list((getattr(ex, "_processes", None) or {}).values())
+    return len(procs), sum(_anon_of(p.pid) or 0 for p in procs)
+
+
+def room_short(need: int) -> int | None:
+    """How far the cgroup's measured room (`_measured_room`) is short of
+    `need` beside what is reserved now, in bytes: 0 when it fits, None where
+    no limit reads."""
+    from .scheduled_checks import cgroup_memory
+    got = cgroup_memory()
+    if got is None:
+        return None
+    limit, used = got
+    return max(0, int(used + reserved() + need - limit * ADMIT_FRACTION))
+
+
+def _keep_given_for(need: int, who: str) -> int:
+    """The pool stopped for `who`'s `need` when what its children keep is
+    at least the room it is short of, and no part is in them
+    (`recycle_for_room` decides that last). Returns how many children it
+    had (0: nothing stopped)."""
+    short = room_short(need)
+    if not short:
+        return 0
+    n, kept = pool_keep()
+    if n == 0 or kept < short:
+        return 0
+    return recycle_for_room(who, needed_by=f"{who} ({need / 2 ** 30:.1f} GiB; {short / 2 ** 30:.1f} GiB short, "
+                                          f"{kept / 2 ** 30:.1f} GiB kept by {n} children)")
+
+
+def room_said(need: int) -> str:
+    """Who holds the room `need` waits for, in words, for the line that says
+    it waits or gives up: the working set against the admission's line,
+    what is reserved, and what the pool's children keep — with who is in
+    the pool, which is why it was not given back."""
+    from .scheduled_checks import cgroup_memory
+    words = []
+    got = cgroup_memory()
+    if got is not None:
+        limit, used = got
+        words.append(f"working set {used / 2 ** 30:.1f} GiB of {limit * ADMIT_FRACTION / 2 ** 30:.1f} admitted")
+    words.append(f"{reserved() / 2 ** 30:.1f} GiB reserved")
+    n, kept = pool_keep()
+    if n:
+        inside = _in_use()
+        words.append(f"the parse pool's {n} children keep {kept / 2 ** 30:.1f} GiB"
+                     + (f", a part in it ({', '.join(inside)})" if inside else ""))
+    return "; ".join(words)
 
 
 def hold(n: int) -> Callable[[], None]:

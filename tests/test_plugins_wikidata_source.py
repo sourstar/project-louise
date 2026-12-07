@@ -769,13 +769,15 @@ class _Room:
         self.lock = _t.Lock()
         self.refusals, self.grants, self.real = refusals, grants, real
         self.asked: list[int] = []
+        self.beside: list[str | None] = []
         self.callers: set[str] = set()
         self.out = self.granted = 0
 
-    def __call__(self, need, *, wait_s=0.0):
+    def __call__(self, need, *, wait_s=0.0, beside=None):
         import sys
         import time as _time
         self.callers.add(sys._getframe(2).f_code.co_name)
+        self.beside.append(beside)
         with self.lock:
             self.asked.append(need)
             refuse = len(self.asked) <= self.refusals or (self.grants is not None and self.granted >= self.grants)
@@ -852,6 +854,8 @@ def test_a_pack_pass_with_no_room_for_a_child_waits_says_so_and_stops_resumable(
     assert not meta["complete"] and meta["chunks"] == 2 and meta["entities"] == 4, meta
     assert sum("waiting for room in the worker's memory for one more child" in m for m in said) == 1, said
     assert any("no room for a child in 0 s: the pass stops here, resumable" in m for m in said), said
+    assert {b for b in room.beside if b} == {f"the wikidata pack's child ({held.name})"}, \
+        "the waits (nothing computing) ask the parse pool's keep; the asks beside a child computing do not"
     assert room.out == 0
     assert not list(pack.pack_dir(held).glob("*.tmp")), "no uncommitted file left"
     monkeypatch.setattr(parallel, "reserve", _Room())
@@ -997,3 +1001,109 @@ def test_what_the_pack_holds_in_the_main_process_is_counted_until_its_chunk_is_w
     assert at_write and all(r > 0 for r in at_write), "a chunk's slices are still counted while it is written"
     assert parallel.reserved() == 0, "every count given back"
     assert _pack_bytes(pooled) == _pack_bytes(serial)
+
+
+# ---- a resume SEEKS (operator 2026-12-07, "B"): the dump's block index, app/bz2_blocks.py ----
+
+def _many_blocks_dump(root: Path, n: int = 3000) -> Path:
+    """A dump of `n` entities in ~45 bzip2 blocks of 100 kB (level 1), some
+    of them beginning on a byte: what a seek needs."""
+    import random
+    rng = random.Random(7)
+    words = ["".join(rng.choice("abcdefghijklmnop") for _ in range(rng.randint(2, 9))) for _ in range(4000)]
+    lines = []
+    for i in range(n):
+        text = " ".join(rng.choice(words) for _ in range(rng.randint(20, 300)))
+        lines.append(json.dumps({"type": "item", "id": f"Q{1000 + i}",
+                                 "labels": {"en": {"language": "en", "value": f"thing {i} {words[i % 4000]}"}},
+                                 "descriptions": {"en": {"language": "en", "value": text}},
+                                 "claims": {}, "sitelinks": {}}, separators=(",", ":")).encode())
+    d = root / "wikidatawiki" / "entities" / "20261012"
+    d.mkdir(parents=True, exist_ok=True)
+    p = d / "wikidata-20261012-all.json.bz2"
+    p.write_bytes(bz2.compress(b"[\n" + b",\n".join(lines) + b"\n]\n", 1))
+    return p
+
+
+def _stop_after(dump: Path, chunks: int):
+    return lambda: len(list(pack.pack_dir(dump).glob("*.parquet"))) >= chunks
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+def test_a_resume_seeks_through_the_block_index_and_writes_the_uninterrupted_bytes(tmp_path, workers, monkeypatch):
+    """The first resume carries the block index's own pass to its point
+    (the decoding a skip would do) and seeks; every later one seeks at
+    once. The pack is the uninterrupted pass's, byte for byte."""
+    from app import bz2_blocks
+    monkeypatch.setattr(pack, "SEEK_SLACK", 50)            # the fixture's 3,000 entities: carry past 50
+    whole = _many_blocks_dump(tmp_path / "whole")
+    pack.build(whole, languages=("en",), chunk=100, workers=1)
+    dump = _many_blocks_dump(tmp_path / "resumed")
+    said: list[str] = []
+    assert not pack.build(dump, languages=("en",), chunk=100, workers=workers, stop=_stop_after(dump, 9))["complete"]
+    done = pack.read_meta(dump)["chunks"]
+    assert bz2_blocks.load(dump, dump_mod.LINES) is None and bz2_blocks.progress(dump) is None
+    meta = pack.build(dump, languages=("en",), chunk=100, workers=workers, log=said.append,
+                      stop=_stop_after(dump, 20))
+    assert not meta["complete"]
+    placed = [m for m in said if "placing entity" in m]
+    seek = [m for m in said if "resuming at entity" in m]
+    assert placed and seek, said
+    assert bz2_blocks.progress(dump) is not None, "the index's pass kept what it decoded"
+    first = int(seek[0].split("resuming at entity ")[1].split(" ")[0].replace(",", ""))
+    assert 0 < done * 100 - first <= 400, "within the last blocks before the point"
+    said.clear()
+    meta = pack.build(dump, languages=("en",), chunk=100, workers=workers, log=said.append)
+    assert meta["complete"] and meta["entities"] == 3000
+    assert any("resuming at entity" in m for m in said)
+    assert _pack_bytes(dump) == _pack_bytes(whole)
+
+
+def test_a_seek_the_pack_s_rows_do_not_confirm_is_not_trusted(tmp_path, monkeypatch):
+    """The block index placing a line one entity off — whatever the cause —
+    is caught by the committed chunk's own row, and the resume reads from
+    the start: the same bytes, a line that says why."""
+    import dataclasses
+
+    from app import bz2_blocks
+    whole = _many_blocks_dump(tmp_path / "whole")
+    pack.build(whole, languages=("en",), chunk=100, workers=1)
+    dump = _many_blocks_dump(tmp_path / "lied")
+    pack.build(dump, languages=("en",), chunk=100, workers=1, stop=_stop_after(dump, 12))
+    bz2_blocks.build(dump, dump_mod.LINES, threads=1)
+    real = bz2_blocks.seek_point
+    monkeypatch.setattr(bz2_blocks, "seek_point",
+                        lambda *a, **k: dataclasses.replace(real(*a, **k), first=real(*a, **k).first + 1))
+    said: list[str] = []
+    assert pack.build(dump, languages=("en",), chunk=100, workers=1, log=said.append)["complete"]
+    assert any("read from the start" in m for m in said) and not any("resuming at entity" in m for m in said)
+    assert _pack_bytes(dump) == _pack_bytes(whole)
+
+
+def test_a_stop_while_the_index_is_carried_ends_the_pass_with_nothing_read(tmp_path, monkeypatch):
+    from app import bz2_blocks
+    monkeypatch.setattr(bz2_blocks, "STEP", 1 << 16)
+    monkeypatch.setattr(pack, "SEEK_SLACK", 50)
+    whole = _many_blocks_dump(tmp_path / "whole")
+    pack.build(whole, languages=("en",), chunk=100, workers=1)
+    dump = _many_blocks_dump(tmp_path / "stopped")
+    pack.build(dump, languages=("en",), chunk=100, workers=1, stop=_stop_after(dump, 25))
+    asked = []
+    meta = pack.build(dump, languages=("en",), chunk=100, workers=1, stop=lambda: asked.append(1) or len(asked) > 3)
+    assert not meta["complete"] and meta["chunks"] == 25, "stopped in the index's pass: no chunk parsed"
+    assert bz2_blocks.load(dump, dump_mod.LINES) is None
+    assert pack.build(dump, languages=("en",), chunk=100, workers=1)["complete"]
+    assert _pack_bytes(dump) == _pack_bytes(whole)
+
+
+def test_a_short_resume_carries_no_index_and_asks_its_stop_as_the_skip_did(tmp_path):
+    """Within SEEK_SLACK of the start, nothing is carried: a pass whose stop
+    is always set still parses a chunk per call, as before the seek (a
+    caller looping on it — the families pass's test — ends)."""
+    from app import bz2_blocks
+    dump = _many_blocks_dump(tmp_path, 600)
+    for _ in range(200):  # every stop is true: each call takes one step, the names and families passes too
+        meta = pack.build(dump, languages=("en",), chunk=100, workers=1, stop=lambda: True)
+        if meta.get("complete"):
+            break
+    assert meta["complete"] and bz2_blocks.progress(dump) is None and bz2_blocks.load(dump, dump_mod.LINES) is None
