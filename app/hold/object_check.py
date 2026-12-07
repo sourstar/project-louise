@@ -38,17 +38,24 @@ decorative arts, where these lists stop.
 """
 from __future__ import annotations
 
+import hashlib
 import re
 import unicodedata
+from collections.abc import Iterable
+
 
 def fold(s: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFKD", s.lower()) if not unicodedata.combining(c))
 
 # ---- materials: word -> class; GENERIC words name a class only
-MAT = {}
-def _m(cls, *ws):
+MAT: dict[str, str] = {}
+
+
+def _m(cls: str, *ws: str) -> None:
     for w in ws:
         MAT[w] = cls
+
+
 _m("stone", "marble", "granite", "limestone", "sandstone", "basalt", "alabaster", "diorite",
    "quartzite", "schist", "steatite", "soapstone", "jade", "jadeite", "nephrite", "porphyry", "slate",
    "phyllite", "argillite", "malachite", "stone")
@@ -62,26 +69,35 @@ _m("wood", "wood", "wooden", "oak", "walnut", "pine", "poplar", "limewood", "box
 _m("glass", "glass", "crystal")
 _m("ivory", "ivory", "bone")
 _m("shell", "mother-of-pearl", "nacre")
-GENERIC = {"stone", "ceramic", "metal", "wood", "wooden", "glass", "clay"}
+GENERIC: set[str] = {"stone", "ceramic", "metal", "wood", "wooden", "glass", "clay"}
 #: what a medium word also covers
-COVERS = {"copper alloy": {"bronze", "brass", "copper"}, "steel": {"iron"}, "iron": {"steel"},
+COVERS: dict[str, set[str]] = {"copper alloy": {"bronze", "brass", "copper"}, "steel": {"iron"}, "iron": {"steel"},
           "gold": {"gilt", "gilded", "gilding"}, "gilt": {"gold", "gilded", "gilding"},
-          "terracotta": {"clay", "earthenware"}, "earthenware": {"clay", "terracotta", "faience"},
+          "earthenware": {"clay", "terracotta", "faience"},
           "stoneware": {"clay"}, "porcelain": {"clay"}, "jadeite": {"jade"}, "nephrite": {"jade"},
           "jade": {"jadeite", "nephrite"}, "paste": {"glass", "crystal"}, "rock crystal": {"crystal"},
           "phyllite": {"schist", "slate"}, "lattimo": {"glass"},
-          "bronze": {"brass", "copper"}, "brass": {"bronze", "copper"}, "copper": {"bronze", "brass"}}
+          "bronze": {"brass", "copper"}, "brass": {"bronze", "copper"}, "copper": {"bronze", "brass"},
+          "bone china": {"porcelain"}, "steatite": {"soapstone"}, "soapstone": {"steatite"},
+          "terracotta": {"clay", "earthenware", "terra-cotta"}, "terra-cotta": {"terracotta", "clay"}}
 _MATW = "|".join(sorted(map(re.escape, MAT), key=len, reverse=True))
 _IDENT_NOUNS = r"(?:objects?|pieces?|items?|artifacts?|artefacts?|vessels?|sculptures?|statues?|figurines?)"
+#: the cues that say what the work is made of (Architecture's B1, 2026-12-07:
+#: each verb takes its whitespace before the material)
+_CUES_MADE = (r"(?:made (?:of|from|in)|carved (?:from|in|out of|of)|cast in|crafted (?:from|of|in)|"
+              r"fashioned (?:from|of)|sculpted (?:from|in)|constructed (?:of|from)|formed (?:of|from))\s+"
+              r"|(?:appears?|seems?) to be (?:made (?:of|from) |of )?"
+              r"|(?:is|are) (?:likely|probably|possibly) (?:made (?:of|from) )?"
+              r"|(?:likely|probably|possibly) ")
+#: gilding is checked only as what the work is said to be made of ("gilt
+#: bronze", "made of gilded copper"; Architecture's B2): a gilded rim is a
+#: part, and what the record does not state is never contradicted
+_GILT = r"(?:(gilt|gilded)\s+)?"
 _SAID = re.compile(
-    rf"\b(?:made (?:of|from|in)|carved (?:from|in|out of|of)|cast in|crafted (?:from|of|in)|"
-    rf"fashioned (?:from|of)|sculpted (?:from|in)|constructed (?:of|from)|formed (?:of|from)|"
-    rf"(?:appears?|seems?) to be (?:made (?:of|from) |of )?|(?:is|are) (?:likely|probably|possibly) (?:made (?:of|from) )?|"
-    rf"(?:likely|probably|possibly) )"
-    rf"(?:(?:a|an|the)\s+)?(?:(?!or\b)[\w-]+ )?({_MATW})\b"
-    rf"(?![-](?:colou?red|toned?|like|hued|plated))(?=\s*(?:[,.;:)—]|or\b|and\b|with\b|$)|\s+{_IDENT_NOUNS}\b)"
-    rf"|\b({_MATW})\s+{_IDENT_NOUNS}\b"
-    rf"|\b(gilding|gilded|gilt)\b",
+    rf"\b(?:{_CUES_MADE})"
+    rf"(?:(?:a|an|the)\s+)?{_GILT}(?:(?!or\b)[\w-]+ )?({_MATW})\b"
+    rf"(?![-](?:colou?red|toned?|like|hued|plated))(?=\s*(?:[,.;:)\u2014]|or\b|and\b|with\b|$)|\s+{_IDENT_NOUNS}\b)"
+    rf"|\b{_GILT}({_MATW})\s+{_IDENT_NOUNS}\b",
     re.I)
 #: the alternatives that follow a said material: "basalt or similar volcanic rock"
 _ALT = re.compile(rf"^(?:\s*(?:,|or|,\s*or)\s+(?:(?:a|an)\s+)?(?:[\w-]+\s+)?({_MATW})\b)", re.I)
@@ -123,18 +139,19 @@ def materials(text: str, medium: str) -> list[tuple[int, int, str]]:
         return []
     out = []
     for m in _SAID.finditer(text):
-        ws = [next(g for g in m.groups() if g)]
+        gilt = m.group(1) or m.group(3)
+        ws = [m.group(2) or m.group(4)]
         at = m.end()
         while (a := _ALT.match(text[at:])):
             ws.append(a.group(1))
             at += a.end()
-        if not any(material_agrees(w, have) for w in ws):
+        if not any(material_agrees(w, have) for w in ws) or (gilt and not material_agrees(gilt, have)):
             out.append((m.start(), m.end(), m.group(0)))
     return out
 
 
 # ---- object kinds: groups of words naming the same kind
-GROUPS = [
+GROUPS: list[set[str]] = [
     {"bowl", "tazza", "compote"}, {"cup", "beaker", "mug", "teacup"},
     {"goblet", "chalice", "tazza", "compote", "stem cup", "standing cup"},
     {"vase"}, {"jar"}, {"ewer", "jug", "pitcher"}, {"teapot", "teakettle", "kettle"},
@@ -152,7 +169,7 @@ GROUPS = [
     {"bookcase", "cabinet", "cupboard", "furniture"}, {"firescreen", "screen", "furniture"},
     {"reliquary"}, {"mold", "mould"},
 ]
-KIND = {}
+KIND: dict[str, set[int]] = {}
 for i, g in enumerate(GROUPS):
     for w in g:
         KIND.setdefault(w, set()).add(i)
@@ -161,12 +178,15 @@ _CUE = re.compile(
     r"\b(?:this is|it is|these are|they are|(?:the|this) (?:image|photograph) (?:shows|displays|depicts)|"
     r"(?:appears?|seems?) to be|(?:is|are) (?:likely|probably|possibly)|(?:likely|probably|possibly) (?:from|for|part of)|"
     r"identified as|serves? as|functions? as|used as)\s+", re.I)
-_STOP = {"of", "with", "on", "in", "from", "that", "which", "set", "against", "and", "featuring", "for",
-         "showing", "depicting", "decorated", "made", "where", "while", "to", "at", "by", "is", "are"}
+#: a word that ends the noun phrase a cue introduces; any "-ing" word does
+#: too ("a man holding a sword": what the work depicts, Architecture's B3)
+_STOP: set[str] = {"of", "with", "on", "in", "from", "that", "which", "set", "against", "and", "featuring", "for",
+         "showing", "depicting", "decorated", "made", "where", "while", "to", "at", "by", "is", "are",
+         "who", "whose", "has", "have", "wears", "holds", "sits", "stands"}
 
 
-def kinds_of_record(names) -> set[int]:
-    out = set()
+def kinds_of_record(names: Iterable[str]) -> set[int]:
+    out: set[int] = set()
     for n in names:
         f = fold(n)
         for w in KIND:
@@ -175,23 +195,47 @@ def kinds_of_record(names) -> set[int]:
     return out
 
 
-def objects(text: str, names) -> list[tuple[int, int, str]]:
+def objects(text: str, names: Iterable[str]) -> list[tuple[int, int, str]]:
     """The kinds of object `text` says the work is that none of the record's
-    `names` is, as (start, end, said)."""
+    `names` is, as (start, end, said). The noun phrase a cue introduces is
+    read up to its HEAD — the first kind it names, then its "or"
+    alternatives — and no further: what follows is what the work shows."""
     rec = kinds_of_record(names)
     if not rec:
         return []
-    out = []
+    out: list[tuple[int, int, str]] = []
     for c in _CUE.finditer(text):
         window = re.split(r"[.;:!?\n]", text[c.end():c.end() + 80])[0]
         toks = list(re.finditer(r"[\w'-]+", window))
+        head = False
         for t in toks[:7]:
             w = fold(t.group(0)).rstrip(",")
-            if w in _STOP:
+            if head:                      # after the head, only "or" and its alternative
+                if w == "or":
+                    head = False
+                    continue
+                break
+            if w in _STOP or w.endswith("ing"):
                 break
             base = w[:-1] if w.endswith("s") and w[:-1] in KIND else w
             k = KIND.get(base) or KIND.get(w)
-            if k and not (k & rec):
-                s, e = c.end() + t.start(), c.end() + t.end()
-                out.append((s, e, text[s:e]))
+            if k:
+                head = True
+                if not (k & rec):
+                    s, e = c.end() + t.start(), c.end() + t.end()
+                    out.append((s, e, text[s:e]))
     return out
+
+
+def rules_digest() -> str:
+    """The rules of this version, hashed: every list and pattern above. A
+    change is a new `attribution.VERSION` (Architecture's B4), pinned by
+    `DIGESTS` and its test."""
+    rules = [sorted(MAT.items()), sorted((k, sorted(v)) for k, v in COVERS.items()), sorted(GENERIC),
+             [sorted(g) for g in GROUPS], sorted(_STOP),
+             _SAID.pattern, _ALT.pattern, _FLAT.pattern, _CUE.pattern]
+    return hashlib.sha256(repr(rules).encode("utf-8")).hexdigest()
+
+
+#: `attribution.VERSION` -> the rules' digest it names
+DIGESTS: dict[int, str] = {2: "03603f0aef50f0534af6fc9b9fddfa39cd0dac16ec87666f13a3ee7662a2cd84"}

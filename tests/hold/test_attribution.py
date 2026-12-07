@@ -171,6 +171,10 @@ def test_an_object_the_record_names_otherwise_disagrees(text, objects):
     ("The image shows a seated figure resembling a shield bearer.", ("Figure",)),     # no listed kind
     ("The image shows a pair of shoe buckles.", ("Shoe Buckles",)),
     ("It depicts a colorful coat of arms featuring a shield.", ("Presentation smallsword",)),
+    # what the work shows is not what it is (Architecture's B3)
+    ("The image shows a man holding a sword.", ("Dish",)),
+    ("The image depicts a woman wearing a hat.", ("Bowl",)),
+    ("The image shows a bowl with a sword painted on it.", ("Bowl",)),
 ])
 def test_an_object_of_the_records_kind_or_of_no_listed_kind_agrees(text, objects):
     assert said(text, rec(objects)) == []
@@ -183,7 +187,22 @@ def test_an_object_of_the_records_kind_or_of_no_listed_kind_agrees(text, objects
      "Schist"),
     ("The chair is constructed entirely of dark-stained wood, likely walnut or a similar hardwood, with a "
      "smooth finish.", "Cherry, ash"),
-    ("The statue has significant areas of gilding.", "Copper alloy with copper and silver inlay"),
+    ("It is made of gilded copper.", "Copper alloy with copper and silver inlay"),
+    # every cue alone (Architecture's B1, 2026-12-07)
+    ("The buckle is made of brass.", "Steel"),
+    ("The buckle is made from brass.", "Steel"),
+    ("It is carved from marble.", "Schist"),
+    ("It is carved out of marble.", "Schist"),
+    ("It is cast in bronze.", "Wood"),
+    ("It is crafted from oak.", "Porcelain"),
+    ("It is fashioned from ivory.", "Glass"),
+    ("It is sculpted from marble.", "Bronze"),
+    ("It is constructed of mahogany.", "Steel"),
+    ("It is formed of clay.", "Bronze"),
+    ("The bowl appears to be porcelain.", "Jade (nephrite)"),
+    ("The bowl is likely porcelain.", "Jade (nephrite)"),
+    ("This is a porcelain object.", "Jade (nephrite)"),
+    ("A gilt bronze statue.", "Bronze"),
 ])
 def test_a_material_the_medium_contradicts_disagrees(text, medium):
     assert {k for k, _ in said(text, rec(medium=medium))} == {"material"}
@@ -198,7 +217,15 @@ def test_a_material_the_medium_contradicts_disagrees(text, medium):
     ("It is made of wood, likely walnut.", "Oil on canvas"),                              # a flat work
     ("The fabric is possibly silk or brocade.", "Metal wrapped thread; brocaded"),        # textiles unchecked
     ("The figure is likely bronze.", "Copper alloy"),
-    ("The body appears to be gilded.", "Gilt bronze"),
+    ("It is made of gilt bronze.", "Gilt bronze"),
+    # gilding said of a part is not what the work is made of (Architecture's B2)
+    ("A porcelain vase with a gilded rim.", "Hard-paste porcelain, enamel"),
+    ("The bowl has gilded decoration on the rim.", "Porcelain painted with cobalt blue"),
+    ("The statue has significant areas of gilding.", "Copper alloy"),
+    # what a medium word covers
+    ("It is made of porcelain.", "Bone china"),
+    ("It is made of soapstone.", "Steatite"),
+    ("It is made of terra-cotta.", "Terracotta"),
 ])
 def test_a_material_the_medium_names_or_covers_or_that_is_not_the_works_agrees(text, medium):
     assert said(text, rec(medium=medium)) == []
@@ -224,3 +251,11 @@ def test_the_record_paths_read_the_objects_names_and_medium_and_the_prompt_state
     assert "Object: Shoe Buckles; Shoe buckles\nMedium: metal, paste" in at.record_lines(a)
     assert at.disagreement_lines(ds) == "- brooches names an object the record does not state."
     assert at.cut("The image displays two brooches. They are bright.", ds)[0] == "They are bright."
+
+
+def test_version_2s_rules_are_frozen():
+    """Architecture's B4: the lists and patterns of app/hold/object_check.py
+    are what check version 2 is; a change of any of them is a new version."""
+    from app.hold import object_check
+    assert object_check.rules_digest() == object_check.DIGESTS[at.VERSION], \
+        "a rule of app/hold/object_check.py changed: bump attribution.VERSION and pin its digest"
