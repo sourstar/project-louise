@@ -1430,8 +1430,8 @@ def _validate_step(codex: Codex) -> None:
     m = so["method"]
     if not isinstance(m, dict):
         raise CodexError("step_of.method is an object")
-    _only(m, ("kind", "mode", "model", "engine", "prompt", "decoding", "input", "set", "config"),
-          "step_of.method")
+    _only(m, ("kind", "mode", "model", "engine", "prompt", "decoding", "input", "set", "config",
+              "check"), "step_of.method", optional=("check",))
     if m["kind"] != "model":
         raise CodexError(f'step_of.method.kind is "model"; got {m["kind"]!r}')
     if m["mode"] not in STEP_MODES:
@@ -1493,6 +1493,46 @@ def _validate_step(codex: Codex) -> None:
     if not isinstance(m["config"], str) or not _DIGEST_RE.match(m["config"]):
         raise CodexError("step_of.method.config is the describer's model file (its YAML) "
                          "pinned by sha256:<64 hex>")
+    if "check" in m:
+        _validate_step_check(m["check"])
+
+
+#: a record path a step-sister's check reads: a §9.5 key or `extra.<key>`
+_RECORD_PATH_RE = re.compile(r"^(?:creators|date|extra\.[A-Za-z0-9_]+)$")
+
+
+def _validate_step_check(c: Any) -> None:
+    """09 §9.3 `step_of.method.check` (amended 2026-12-06, operator "B";
+    app/hold/attribution.py): `{version, fields: {makers, begin, end, date},
+    prompt: {sha256, text}}`."""
+    if not isinstance(c, dict):
+        raise CodexError("step_of.method.check is {version, fields, prompt}")
+    _only(c, ("version", "fields", "prompt"), "step_of.method.check")
+    from . import attribution
+    if c["version"] != attribution.VERSION or isinstance(c["version"], bool):
+        raise CodexError(f"step_of.method.check.version is {attribution.VERSION}, the rules this "
+                         f"node applies; got {c['version']!r}")
+    f = c["fields"]
+    if not isinstance(f, dict):
+        raise CodexError("step_of.method.check.fields is {makers, begin, end, date}")
+    _only(f, ("makers", "begin", "end", "date"), "step_of.method.check.fields")
+    if (not isinstance(f["makers"], list) or not f["makers"]
+            or not all(isinstance(x, str) and _RECORD_PATH_RE.match(x) for x in f["makers"])):
+        raise CodexError("step_of.method.check.fields.makers is a list of record paths "
+                         "(creators, date or extra.<key>)")
+    for k in ("begin", "end", "date"):
+        if f[k] is not None and not (isinstance(f[k], str) and _RECORD_PATH_RE.match(f[k])):
+            raise CodexError(f"step_of.method.check.fields.{k} is a record path or null")
+    pr = c["prompt"]
+    if not isinstance(pr, dict):
+        raise CodexError("step_of.method.check.prompt is {sha256, text}")
+    _only(pr, ("sha256", "text"), "step_of.method.check.prompt")
+    if not isinstance(pr["text"], str) or "{record}" not in pr["text"] \
+            or "{disagreements}" not in pr["text"]:
+        raise CodexError("step_of.method.check.prompt.text is the correction prompt, byte-exact, "
+                         "with its {record} and {disagreements} places")
+    if pr["sha256"] != hashlib.sha256(pr["text"].encode("utf-8")).hexdigest():
+        raise CodexError("step_of.method.check.prompt.sha256 is not the sha256 of its text")
 
 
 def _validate_container(codex: Codex) -> None:

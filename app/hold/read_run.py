@@ -23,7 +23,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from . import collection as col, describer as dsc, read_set, step_create
+from . import attribution, collection as col, describer as dsc, read_set, step_create
 from .codex import Codex, CodexError
 
 GATE_FILE = "read-gate.json"
@@ -65,6 +65,12 @@ def _check_in_force(m: dict[str, Any], load, served: str) -> None:
     if served != m["config"]:
         raise CodexError(f"the describer's model file is {served}, not the Codex's {m['config']}: "
                          f"nothing is read")
+
+
+def check_fields(m: dict[str, Any]) -> dict[str, Any] | None:
+    """The record fields the method's attribution check reads, or None."""
+    c = m.get("check")
+    return c.get("fields") if isinstance(c, dict) else None
 
 
 def _never() -> bool:
@@ -125,26 +131,32 @@ def gate_passed(root: Path, name: str, run_id: str, config: str, *, stream: bool
             and (not stream or g.get("stream") is True))
 
 
-def source_figures(root: Path, source_name: str, snapshot_id: str) -> Iterator[dsc.Figure]:
+def source_figures(root: Path, source_name: str, snapshot_id: str,
+                   fields: dict[str, Any] | None = None) -> Iterator[dsc.Figure]:
     """Every carried figure of the source snapshot's records, once per
-    (record, figure) — `figures` lists appearances (09 §9.5) — in part order."""
+    (record, figure) — `figures` lists appearances (09 §9.5) — in part order;
+    with `fields` (`step_of.method.check.fields`), the record's maker and date
+    each figure's check reads."""
     from . import figures as figs_mod
-    for at in walk_figures(root, source_name, snapshot_id):
+    for at in walk_figures(root, source_name, snapshot_id, fields=fields):
         yield dsc.Figure(at.uid, at.content_hash, snapshot_id, at.figure,
-                         (lambda c=at.container, h=at.figure: figs_mod.read_figure(c, h)))
+                         (lambda c=at.container, h=at.figure: figs_mod.read_figure(c, h)),
+                         at.fields)
 
 
 class At:
     """One figure of the walk, and where it is (`walk_figures`)."""
-    __slots__ = ("part", "uid", "content_hash", "figure", "container")
+    __slots__ = ("part", "uid", "content_hash", "figure", "container", "fields")
 
     def __init__(self, part: tuple[str, int], uid: str, content_hash: str, figure: str,
-                 container: Path) -> None:
+                 container: Path, fields: tuple = ()) -> None:
         self.part = part
         self.uid = uid
         self.content_hash = content_hash
         self.figure = figure
         self.container = container
+        #: the record values the method's check reads (`describer.Figure.fields`)
+        self.fields = fields
 
     def position(self) -> dict[str, Any]:
         """The cursor that names this figure (read-progress.json `cursor`)."""
@@ -152,7 +164,8 @@ class At:
 
 
 def walk_figures(root: Path, source_name: str, snapshot_id: str,
-                 after: dict[str, Any] | None = None) -> Iterator[At]:
+                 after: dict[str, Any] | None = None,
+                 fields: dict[str, Any] | None = None) -> Iterator[At]:
     """`source_figures`'s walk, resumable: with `after` (a cursor, `At.position`)
     it starts at the figure after that one — the records of its part before it
     are read and skipped, never the parts before (docs/notes/step-read-stage.md
@@ -192,7 +205,8 @@ def walk_figures(root: Path, source_name: str, snapshot_id: str,
                 if not passed:
                     passed = sha == skip_figure
                     continue
-                yield At((s.slice, s.n), rec["uid"], rec["content_hash"], sha, container)
+                yield At((s.slice, s.n), rec["uid"], rec["content_hash"], sha, container,
+                         attribution.as_fields(attribution.of_record(rec, fields)) if fields else ())
         if skip_uid is not None:
             # the cursor's record is not in its part (never, for one snapshot's
             # immutable part): the part is walked whole, nothing is left out
@@ -333,7 +347,7 @@ def _read(root: Path, name: str, *, corpus_root: Path, server: str, model: str, 
     seen = 0
     keep: set[int] = set()
     whole = True
-    for f in source_figures(root, source, snapshot):
+    for f in source_figures(root, source, snapshot, check_fields(m)):
         if limit is not None and seen >= limit:
             whole = False
             break

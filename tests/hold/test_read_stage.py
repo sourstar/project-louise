@@ -409,3 +409,55 @@ def test_a_unit_whose_preparation_fails_is_given_back():
         model_pass.run_turn(p, may_continue=lambda: True, spent=lambda s, n: None,
                             stop=lambda: False, question=lambda: False)
     assert p.back == [3] and [u for u, _, _ in p.committed] == [1]
+
+
+def test_a_reading_that_disagrees_with_its_record_is_corrected_in_the_same_unit(stage, monkeypatch):
+    """Operator, 2026-12-06, "B": the correction asked in the reading's own
+    exchange, streamed and cancellable as the read; the reading file keeps
+    the first text; a reading that agrees asks once."""
+    from tests.hold.test_codex_step import _check
+    checked = cx.from_dict(_step(set=read_set.set_id(), config=CONFIG,
+                                 input={"max_side": 64, "format": "png", "resizer": dsc.resizer_name()},
+                                 check=_check()))
+    monkeypatch.setattr(read_run.col, "read", lambda root, name: checked if name == NAME
+                        else SimpleNamespace(plugin=None))
+    f = _figs(2)
+    recs = stage["src"].put(1, [("met:1", [f[0]]), ("met:2", [f[1]])])
+    for r in recs:
+        r["creators"] = ["Jean-Baptiste Carpeaux"]
+        r["extra"] = {"artistDisplayName": "Jean-Baptiste Carpeaux", "objectBeginDate": 1865,
+                      "objectEndDate": 1867}
+    _gate(stage)
+
+    def text(body):
+        msgs = body["messages"]
+        if len(msgs) == 3:
+            return "A marble group. It bears a signature."
+        image = msgs[0]["content"][1]["image_url"]["url"]
+        return ('A marble group. It is signed "A. Cain".' if image == first_image["url"]
+                else "A marble group.")
+    first_image = {}
+
+    def text_first(body):
+        first_image.setdefault("url", body["messages"][0]["content"][1]["image_url"]["url"])
+        return text(body)
+    stage["text"] = text_first
+    p = _producer(stage)
+    r = _turn(p)
+    assert r.asked == 2
+    bodies = stage["streamed"]
+    assert len(bodies) == 3 and len(bodies[1]["messages"]) == 3
+    assert bodies[1]["messages"][1] == {"role": "assistant", "content": 'A marble group. It is signed "A. Cain".'}
+    files = [json.loads(x.read_bytes()) for x in _readings(stage)]
+    got = {fl["source"]["uid"]: fl for fl in files}
+    assert got["met:1"]["text"] == "A marble group. It bears a signature."
+    assert got["met:1"]["check"]["read"] == 'A marble group. It is signed "A. Cain".'
+    assert got["met:2"]["check"] is None and got["met:2"]["text"] == "A marble group."
+    assert any("disagreed with the record" in m for _, m in p.logs)
+
+
+def test_the_checks_outcome_is_said_as_it_was():
+    c = {"disagreed": [{"kind": "maker", "said": '"A. Cain"'}], "correction": None, "cut": []}
+    assert read_stage._check_said(c) == 'its maker or date disagreed with the record ("A. Cain"): corrected'
+    c = dict(c, correction="refused", cut=["It is signed."])
+    assert read_stage._check_said(c).endswith(": its correction was refused, 1 sentence cut")

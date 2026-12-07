@@ -2,5 +2,6 @@
  "prompt": "Describe what is visible in this image, plainly and completely: the object or scene, its materials, colours, shapes, figures and their actions, any text that is legible in it (quoted exactly), and its condition. Do not name the work, the artist, a person, a place or a date unless it is written in the image itself.",
  "decoding": {"seed": 0, "max_tokens": 2048},
  "input": {"max_side": 1024, "format": "png"},
- "precision": "F16"
+ "precision": "F16",
+ "check": {"prompt": "The record of this work states:\n{record}\n\nYour description disagrees with the record:\n{disagreements}\n\nRewrite your description so that nothing in it disagrees with the record. Change only the words that disagree and keep every other sentence exactly as it is. Quote an inscription only as you can read it in the image: where you cannot read a signature or a date as the record states it, say that there is one without quoting it. Do not add the record's information anywhere else. Answer with the description alone."}
 }

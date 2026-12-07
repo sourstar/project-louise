@@ -18,8 +18,34 @@ build at 12 cores, the GPU uncapped. The card's noise (operator): 0.2 sone
 idle, 3.1 sone at full load, coil whine ~0.9 sone; its fan range is being
 measured (published figures disagree).
 
+### 2026-12-07
+
+- **THE WORKER'S MEMORY KILL OF 00:26:42Z — NAMED AND FIXED: ONE RECORDS FRAME DECODED BY 37 THREADS AT ONCE.**
+  The hold's last step (München): Arrow's pool 5 MB → 6,409 MB in two minutes, Python objects flat, and 37
+  threads of one embed stream's pool (`ThreadPoolExecutor-38_*`) all in `record_source.record_for` →
+  `pack/records.py` `read_frame_at`; then 15.3 → 20.5 GB anon in the last second, the kill. A records frame is
+  1,000 records (~173 MB of wikidata's), decoded whole to read one; the stream's threads read neighbouring
+  records, missed the same frame together, and each decoded it, into an Arrow Buffer and then a copy. The same
+  miss had killed the worker twice on 2026-11-08 at possession's cache, and `app/single_flight.py` was written
+  then for that one site. FIXED where every reader passes: the read cache loads a unit ONCE whoever asks
+  meanwhile (`get_or_load`, Go's `singleflight`), and the seven readers use it (a test refuses a `get` then
+  `put`); a part's index and the claim index's frames the same; a frame decodes straight into one `bytes`
+  (pyarrow's `asbytes=True`: Arrow's pool 155.5 MB → 0 on a 155 MB frame, 166 → 62 ms, the same bytes); and
+  the frames decoded at once are bounded in bytes (`DECODE_GATE`, READ_DECODE_BYTES = 512 MiB, one always
+  admitted; Go's `semaphore.Weighted`). Measured on the old path: 40 threads, 40 decodes of one frame; now 1.
+  The memory trace keeps 12 app frames a thread (6 did not reach the stream that called). Not the cause, and
+  still true: legi_F's startup scan holds its whole origin until its last ref (~1.4 KB a unit, ~3.2 GiB at
+  2.4 M, measured synthetically), EUR-Lex5's walk ~540 B a unit.
+
 ### 2026-12-06
 
+- **A DESCRIPTION'S MAKER AND DATE ARE CHECKED AGAINST ITS RECORD — BUILT** (operator: "cross check that in
+  the description the name of the author and the date of the artefact, if any, match the metadata,
+  otherwise fix it"; choice "B"). A quoted signature, an authorship phrase or a year that the source
+  record contradicts is put back to the model once, in its own exchange; what still disagrees is cut by
+  the sentence. The first text and what was done are kept (`extra.check`). Catches both misreads of
+  Carpeaux's signature ("A. Cain", "A. Rodin"); Rembrandt's "Rembrandt f." agrees. New step-sisters only
+  (met-described's re-creation takes it). [derived-reading-amendment.md](derived-reading-amendment.md) §11.
 - **A STEP-SISTER IS PUBLISHED UNDER THE ODbL 1.0** (operator: "ODbL 1.0 the seeding of a corrected part is
   the easiest way to comply, in any case some peer will integrate the published fixes anyway"). Her own
   licence's text, byte-exact as opendatacommons.org serves it, is `app/plugins/step/TERMS.txt` and her SHARD's

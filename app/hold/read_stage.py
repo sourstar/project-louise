@@ -305,12 +305,13 @@ class ReadProducer:
         if not s.get("wrapped"):
             if self._walk is None:
                 self._walk = read_run.walk_figures(self.root, self._source, s["snapshot"],
-                                                   after=s.get("cursor"))
+                                                   after=s.get("cursor"),
+                                                   fields=read_run.check_fields(self._method))
             at = next(self._walk, None)
             if at is not None:
                 self._out.add((at.uid, at.figure))
                 return Unit(dsc.Figure(at.uid, at.content_hash, s["snapshot"], at.figure,
-                                       lambda: b""), at.container, at.position())
+                                       lambda: b"", at.fields), at.container, at.position())
             s["wrapped"] = True
             self._walk = None
             self.log("info", f"the walk of {self._source} {s['snapshot']} ended: "
@@ -336,7 +337,8 @@ class ReadProducer:
         if self._retry:
             e = self._retry.pop(0)
             self._out.add((e["uid"], e["figure"]))
-            return Unit(dsc.Figure(e["uid"], e["content_hash"], s["snapshot"], e["figure"], lambda: b""),
+            return Unit(dsc.Figure(e["uid"], e["content_hash"], s["snapshot"], e["figure"], lambda: b"",
+                                   tuple(tuple(kv) for kv in e.get("fields") or ())),
                         Path(e["container"]), None)
         n = sum(1 for e in waiting if (e["uid"], e["figure"]) not in self._out)
         self._idle = (f"waits for {n:,} figure{'s' if n != 1 else ''} her source does not hold yet"
@@ -456,6 +458,7 @@ class ReadProducer:
                 return
             lst = s.setdefault("waiting_list", [])
             lst.append({"uid": f.source_uid, "content_hash": f.content_hash, "figure": f.figure_sha256,
+                        "fields": [list(kv) for kv in f.fields],
                         "container": str(unit.container), "stamp": prep.stamp})
             if len(lst) > WAITING_KEEP:
                 del lst[0]
@@ -468,8 +471,15 @@ class ReadProducer:
         assert self._describer is not None and prep.prepared is not None
         t0 = time.monotonic()
         self._ask_s = 0.0
+        d = self._describer
         try:
-            r = self._describer.read_stream(prep.prepared, cancelled)
+            r = d.read_stream(prep.prepared, cancelled)
+            if not r.cut:
+                # the attribution check (operator, 2026-12-06, "B"): its one
+                # correction is asked in the same unit, cancellable as the read
+                first = r
+                r = dsc.checked(self._method, unit.fig, r, lambda prompt: d.read_stream(
+                    prep.prepared, cancelled, body=d.correction_body(prep.prepared, first.text, prompt)))
         except dsc.ReadCancelled as e:
             self.log("info", f"read cancelled {dsc.figure_key(unit.fig)} after "
                              f"{time.monotonic() - t0:.1f}s: {e}")
@@ -496,8 +506,10 @@ class ReadProducer:
         s["written"] = int(s.get("written") or 0) + 1
         self._turn["read"] += 1
         self._done(unit)
+        c = r.check
         self.log("info", f"read {dsc.figure_key(f)} in {self._ask_s:.1f}s: {len(r.text):,} chars"
-                         + (f" ({r.unread})" if r.unread else ""))
+                         + (f" ({r.unread})" if r.unread else "")
+                         + (f"; {_check_said(c)}" if c else ""))
 
     # --------------------------------------------------------------- the end
 
@@ -523,3 +535,12 @@ class ReadProducer:
             if self._lock_cm is not None:
                 self._lock_cm.__exit__(None, None, None)
                 self._lock_cm = None
+
+
+def _check_said(c: dict) -> str:
+    """The attribution check's outcome in words, for the read's log line."""
+    said = ", ".join(x["said"] for x in c["disagreed"])
+    how = ("corrected" if c["correction"] is None
+           else f"its correction was {c['correction']}")
+    cut = f", {len(c['cut'])} sentence{'s' if len(c['cut']) != 1 else ''} cut" if c["cut"] else ""
+    return f"its maker or date disagreed with the record ({said}): {how}{cut}"

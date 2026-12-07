@@ -245,25 +245,23 @@ def member_bytes(tarball: Path, member: str) -> bytes:
     with pq.ParquetFile(path) as pf:
         for lo, hi, g in index:
             if lo <= want <= hi:
-                key = (str(path), "ids", g)
-                ids = _groups.get(key)
-                if ids is None:
+                def load_ids(g=g) -> tuple[dict, int]:
                     t = pf.read_row_group(g, columns=["index", "id"])
-                    ids = {}
+                    got: dict = {}
                     for i, ident in zip(t.column("index").to_pylist(), t.column("id").to_pylist()):
-                        ids.setdefault(ident, []).append(int(i))
-                    ids = _groups.put(key, ids, t.nbytes)
+                        got.setdefault(ident, []).append(int(i))
+                    return got, t.nbytes
+                # one read per group at a time (app/backend.py `get_or_load`)
+                ids = _groups.get_or_load((str(path), "ids", g), load_ids)
                 rows.extend(ids.get(want, ()))
         for row in sorted(rows):
             rg = row // ROW_GROUP
-            key = (str(path), rg)
-            group = _groups.get(key)
-            if group is None:
+            def load_group(rg=rg) -> tuple[dict, int]:
                 t = pf.read_row_group(rg, columns=["index", "member", "xml"])
-                group = _groups.put(key, dict(zip(t.column("index").to_pylist(),
-                                                  zip(t.column("member").to_pylist(),
-                                                      t.column("xml").to_pylist()))),
-                                    t.column("xml").nbytes)
+                return (dict(zip(t.column("index").to_pylist(),
+                                 zip(t.column("member").to_pylist(), t.column("xml").to_pylist()))),
+                        t.column("xml").nbytes)
+            group = _groups.get_or_load((str(path), rg), load_group)
             name, data = group.get(row, (None, None))
             if name == member and data is not None:
                 return data

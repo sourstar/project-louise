@@ -54,6 +54,8 @@ from typing import Any, Callable, Iterable, Sequence
 
 from app.plugins.step import source as step_source
 
+from . import attribution
+
 #: the resampler this platform pins (requirements.txt `pillow==`), as
 #: `step_of.method.input.resizer` names it
 def resizer_name() -> str:
@@ -158,6 +160,9 @@ class Reading:
     #: is a FRAGMENT, never written as a reading (`read_batch` records it as a
     #: fault). Not part of the reading file: a cut reading is never one.
     cut: bool = False
+    #: what the attribution check found and did (`checked`): None where the
+    #: method has no check or the reading agreed with the record
+    check: dict[str, Any] | None = field(default=None, compare=False)
 
     @property
     def output_sha256(self) -> str:
@@ -242,7 +247,16 @@ class Describer:
                     {"type": "text", "text": self.method["prompt"]["text"]},
                     {"type": "image_url", "image_url": {"url": image}}]}]}
 
-    def read(self, prepared: Prepared) -> Reading:
+    def correction_body(self, prepared: Prepared, first: str, prompt: str) -> dict[str, Any]:
+        """The attribution check's correction (`checked`): the reading's own
+        exchange — the method's prompt with the figure, the model's text —
+        and then the correction prompt, with the same decoding."""
+        b = self.body(prepared)
+        b["messages"] = b["messages"] + [{"role": "assistant", "content": first},
+                                         {"role": "user", "content": prompt}]
+        return b
+
+    def read(self, prepared: Prepared, *, body: dict[str, Any] | None = None) -> Reading:
         post = self.post
         if post is None:
             from app import httpc
@@ -253,7 +267,7 @@ class Describer:
             # 2026-11-30): the oldest idle model unloaded, asked once more
             from app import model_evict
             r = model_evict.ask_once_more(self.server, self.model, lambda: post(
-                f"{self.server.rstrip('/')}/v1/chat/completions", json=self.body(prepared),
+                f"{self.server.rstrip('/')}/v1/chat/completions", json=body or self.body(prepared),
                 timeout=CALL_TIMEOUT_S))
         except Exception as e:                           # noqa: BLE001 — unreachable: a deferral
             raise DescribeError(f"the describer could not be asked: {type(e).__name__}: {e}") from e
@@ -262,7 +276,7 @@ class Describer:
         return reading_of(r.json())
 
     def read_stream(self, prepared: Prepared, cancelled: Callable[[], bool], *,
-                    poll_s: float = CANCEL_POLL_S) -> Reading:
+                    poll_s: float = CANCEL_POLL_S, body: dict[str, Any] | None = None) -> Reading:
         """The same reading, STREAMED, so that it can be given up (the read
         stage's R1): while it runs, `cancelled()` is asked every `poll_s`, and
         where it says so the answer's stream is CLOSED — the model server sees
@@ -286,7 +300,7 @@ class Describer:
             post = httpc.post
         stream = self.stream or _httpx_stream
         url = f"{self.server.rstrip('/')}/v1/chat/completions"
-        body = self.body(prepared) | {"stream": True}
+        body = (body or self.body(prepared)) | {"stream": True}
         try:
             self.warm(post)
         except Exception as e:                           # noqa: BLE001 — unreachable: a deferral
@@ -475,9 +489,11 @@ class Figure:
     snapshot: str           # the source snapshot read (step_of.snapshot)
     figure_sha256: str      # as the source record's figure names it
     load: Callable[[], bytes]
-    #: the record fields the method's prompt reads, `(name, value)` pairs:
-    #: part of what a reading is a function of, so of the carry key
-    #: (Architecture, 2026-11-29). EMPTY today: the prompt quotes no field
+    #: the record fields the method reads, `(name, value)` pairs: part of what
+    #: a reading is a function of, so of the carry key (Architecture,
+    #: 2026-11-29). The prompt quotes none; the attribution check reads the
+    #: record's maker and date (`attribution.as_fields`, operator 2026-12-06,
+    #: "B"), empty where the method has no check
     fields: tuple = ()
 
 
@@ -492,6 +508,49 @@ def carry_key(fig: "Figure", method: dict[str, Any]) -> str:
         hashlib.sha256(canonical_json(method)).hexdigest(),
         hashlib.sha256(canonical_json(sorted([list(kv) for kv in fig.fields]))).hexdigest(),
     ])).hexdigest()
+
+
+def read_key(fig: "Figure", method: dict[str, Any]) -> str:
+    """What the FIRST reading of a figure is a function of: its bytes and the
+    method without its attribution check. A reading whose record's maker or
+    date moved keeps it, and only the check runs again (`carry`, RULE 1)."""
+    from .codex import canonical_json
+    m = {k: v for k, v in method.items() if k != "check"}
+    return hashlib.sha256(canonical_json([
+        fig.figure_sha256, hashlib.sha256(canonical_json(m)).hexdigest()])).hexdigest()
+
+
+def checked(method: dict[str, Any], fig: "Figure", r: Reading,
+            correct: Callable[[str], Reading]) -> Reading:
+    """THE ATTRIBUTION CHECK (operator, 2026-12-06, "B"; app/hold/attribution.py):
+    the reading's maker and date against the source record's (`fig.fields`).
+    Where they disagree, the model is asked once to correct its text
+    (`correct(prompt)`: the correction prompt in the reading's own exchange,
+    `Describer.correction_body`); what still disagrees after it — or all of
+    it, where the correction was refused, empty or cut — is CUT, sentence by
+    sentence. The reading returned carries `check`: the first text, what
+    disagreed, the correction, what still did and the sentences cut. A
+    method with no check, an unread reading and a fragment pass unchanged."""
+    c = method.get("check")
+    if not c or r.unread is not None or r.cut:
+        return r
+    a = attribution.of_fields(fig.fields)
+    ds = attribution.disagreements(r.text, a)
+    if not ds:
+        return r
+    fixed = correct(attribution.correction_prompt(c["prompt"]["text"], a, ds))
+    usable = fixed.unread is None and not fixed.cut
+    base = fixed.text if usable else r.text
+    still = attribution.disagreements(base, a)
+    text, removed = attribution.cut(base, still)
+    record = {"version": int(c["version"]), "read": r.text,
+              "disagreed": [d.as_dict() for d in ds],
+              "corrected": fixed.text if usable else None,
+              "correction": None if usable else ("cut" if fixed.cut else fixed.unread),
+              "still": [d.as_dict() for d in still], "cut": removed}
+    if not text.strip():
+        return Reading(text="", unread="empty", check=record)
+    return Reading(text=text, unread=None, check=record)
 
 
 def figure_origin_hash(data: bytes) -> str:
@@ -520,6 +579,11 @@ def reading_file(fig: Figure, data: bytes, prepared: Prepared, r: Reading,
             "consistency": {"input_sha256": prepared.input_sha256, "output_sha256": r.output_sha256},
             "unread": r.unread,
             "carry_key": carry_key(fig, method) if method is not None else None}
+    if method is not None and method.get("check"):
+        # only under a method with a check, so a reading of a method without
+        # one is the bytes it always was
+        body["check"] = r.check
+        body["read_key"] = read_key(fig, method)
     return json.dumps(body, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
@@ -555,10 +619,31 @@ def carry(corpus_root: Path, fig: Figure, method: dict[str, Any]) -> bool:
         r = json.loads(p.read_bytes())
     except (OSError, ValueError):
         return False
-    if r.get("figure_sha256") != fig.figure_sha256 or r.get("carry_key") != carry_key(fig, method):
+    if r.get("figure_sha256") != fig.figure_sha256:
         return False
     src = {"uid": fig.source_uid, "content_hash": fig.content_hash, "snapshot": fig.snapshot}
-    if r.get("source") == src:
+    key = carry_key(fig, method)
+    if r.get("carry_key") != key:
+        # THE FIRST READING KEPT (RULE 1): the same figure under the same
+        # method but for its check, whose record's maker or date moved (or
+        # the check itself changed). The first text is a function of the
+        # figure and the method without the check, so it is kept; the check
+        # runs again on it. Where it agrees with the record now, the reading
+        # is rewritten with no model asked; where it disagrees, the model
+        # must correct it, so it is read again (False).
+        if not method.get("check") or r.get("read_key") != read_key(fig, method):
+            return False
+        first = (r.get("check") or {}).get("read", r.get("text"))
+        if not isinstance(first, str):
+            return False
+        if r.get("unread") is None or r.get("check"):
+            if attribution.disagreements(first, attribution.of_fields(fig.fields)):
+                return False
+            r["text"], r["unread"], r["check"] = first, None, None
+            r["consistency"] = dict(r.get("consistency") or {},
+                                    output_sha256=hashlib.sha256(first.encode("utf-8")).hexdigest())
+        r["carry_key"] = key
+    elif r.get("source") == src:
         return True
     r["source"] = src
     _write(p, json.dumps(r, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
@@ -694,6 +779,9 @@ def read_batch(corpus_root: Path, figures: Iterable[Figure], describer: Describe
                              f"({int(m['decoding']['max_tokens'])}): a fragment, not written",
                     "at": stamp()}
                 continue
+            first = r
+            r = checked(m, f, r, lambda prompt, p=p, first=first: describer.read(
+                p, body=describer.correction_body(p, first.text, prompt)))
             n = step_source.native_id(f.source_uid, f.figure_sha256)
             staged.append((Path(corpus_root) / step_source.reading_path(n),
                            reading_file(f, data, p, r, m)))
