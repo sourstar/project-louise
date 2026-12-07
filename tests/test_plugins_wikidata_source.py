@@ -299,6 +299,52 @@ def test_a_stopped_parallel_pass_resumes_at_its_last_committed_chunk(tmp_path):
     assert _pack_bytes(parallel) == _pack_bytes(serial)
 
 
+
+def test_a_resume_s_skip_asks_its_stop_and_ends_there(tmp_path, monkeypatch):
+    """2026-12-07: a pack pass resumed after 19,000,000 entities skipped for
+    11 min 41 s, and the node's pause waited 7 min for it, since the skip
+    asked nothing. Now it is asked every SKIP_STOP_EVERY lines: nothing is
+    yielded after it, and the result says it was stopped, not truncated."""
+    monkeypatch.setattr(dump_mod, "SKIP_STOP_EVERY", 2)
+    dump = a_dump(tmp_path)
+    asked = []
+
+    def stop() -> bool:
+        asked.append(True)
+        return len(asked) >= 2                  # the second look
+    for reader in (dump_mod.iter_lines, dump_mod.iter_entities):
+        asked.clear()
+        result = dump_mod.ReadResult()
+        with dump_mod.open_dump(dump) as stream:
+            got = list(reader(stream, result=result, skip=5, stop=stop))
+        assert got == [] and result.stopped and not result.complete and len(asked) == 2
+    # no stop, or one that never asks: the skip is what it was
+    result = dump_mod.ReadResult()
+    with dump_mod.open_dump(dump) as stream:
+        got = list(dump_mod.iter_lines(stream, result=result, skip=4, stop=lambda: False))
+    assert [i for i, _ in got] == [4, 5] and result.complete and not result.stopped
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+def test_a_stop_during_the_resume_s_skip_ends_the_pass_before_its_next_chunk(tmp_path, monkeypatch, workers):
+    """A pause during the skip ends the pass AT the skip: no chunk is
+    parsed after it (the chunk boundary was the first place the stop was
+    asked before), nothing is raised, and the next resume builds the same
+    pack as an uninterrupted pass."""
+    monkeypatch.setattr(dump_mod, "SKIP_STOP_EVERY", 1)
+    serial = a_dump(tmp_path / "serial")
+    dump = a_dump(tmp_path / "stopped")
+    pack.build(serial, languages=("en",), chunk=2, workers=1)
+    meta = pack.build(dump, languages=("en",), chunk=2, workers=workers, stop=lambda: True)
+    assert meta["chunks"] == 1
+    meta = pack.build(dump, languages=("en",), chunk=2, workers=workers, stop=lambda: True)
+    assert not meta["complete"] and meta["chunks"] == 1 and meta["entities"] == 2, \
+        "stopped in the skip: the second chunk was not parsed"
+    assert [p.name for p in pack.chunk_files(dump)] == ["00000.parquet"]
+    meta = pack.build(dump, languages=("en",), chunk=2, workers=workers)
+    assert meta["complete"] and meta["chunks"] == 3
+    assert _pack_bytes(dump) == _pack_bytes(serial)
+
 def test_a_truncated_dump_stops_the_parallel_pass_with_its_complete_chunks_kept(tmp_path):
     lines = entity_lines()
     d = tmp_path / "wikidatawiki" / "entities" / "20261012"
