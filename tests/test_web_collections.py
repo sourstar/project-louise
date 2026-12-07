@@ -629,3 +629,35 @@ def test_rename_writes_only_the_title_and_every_page_shows_it(client, monkeypatc
     assert "title" not in toml_path.read_text(encoding="utf-8")
     (held,) = collections_mod.load_annotations()
     assert r.json()["label"] == display_names.short_title(held.codex.descriptive.title)
+
+
+def test_a_step_sister_grows_by_what_she_reads_adding_never_removing(client, monkeypatch):
+    """The operator, 2026-11-30: met-described's grow offers the objects on
+    view, 1 photo each or all, and those not on view by department, the same
+    two ways. A choice ADDS to her file's `slices`; nothing offered is refused."""
+    import re
+    from app import web as web_mod
+    from app.hold import codex as cx, read_run
+    toml_path = collections_mod.config_toml_path("gutenberg")
+    text = re.sub(r'(?m)^slices = .*\n', "", toml_path.read_text(encoding="utf-8"))
+    toml_path.write_text(text.replace("\n", '\nslices = []\n', 1), encoding="utf-8")
+    monkeypatch.setattr(cx, "is_step", lambda codex: True)
+    counted = {"snapshot": "s", "slices": {
+        "view=on/photo=first": {"figures": 3, "records": 3, "label": "European Paintings"},
+        "view=off/department=Egyptian_Art/photo=first": {"figures": 5, "records": 5, "label": "Egyptian Art"},
+        "view=off/department=Egyptian_Art/photo=more": {"figures": 9, "records": 0, "label": "Egyptian Art"}}}
+    monkeypatch.setattr(read_run, "counted_slices", lambda root, name: counted)
+    r = client.post("/admin/library/gutenberg/grow/read", json={"slices": ["view=on/photo=first"]})
+    assert r.status_code == 200, r.text
+    assert collections_mod.by_name("gutenberg").slices == ("view=on/photo=first",)
+    r = client.post("/admin/library/gutenberg/grow/read",
+                    json={"slices": ["view=off/department=Egyptian_Art"]})
+    assert r.status_code == 200, r.text
+    assert collections_mod.by_name("gutenberg").slices == (
+        "view=on/photo=first", "view=off/department=Egyptian_Art")
+    assert client.post("/admin/library/gutenberg/grow/read",
+                       json={"slices": ["view=off/department=Nowhere"]}).status_code == 400
+    view = web_mod._read_grow_view(collections_mod.by_name("gutenberg"))
+    assert [o["label"] for o in view["options"]][2:] == [
+        "Not on view: Egyptian Art — 1 photo each", "Not on view: Egyptian Art — all photos"]
+    assert view["held"] == ["view=on/photo=first", "view=off/department=Egyptian_Art"]

@@ -162,6 +162,25 @@ figures".
 - She is never a partial reading presented as whole: a snapshot is
   published only when every figure of the pinned source snapshot is read or
   named unread.
+  *Amended 2026-11-30* (the operator, met-described's grow options): she
+  holds SLICES (her collection file's `slices`, 07 §7.8) — the objects on
+  view or not, by department, one photo each or all — and "every figure" is
+  every figure of the slices she holds, each slice whole: a pass is complete
+  only over the slices held now (`read-progress.json` names them; the gate
+  stays shut after a grow until the next pass has read what was added). A
+  new step-sister holds none (`slices = []`) until the Library's grow adds
+  some (`app/hold/read_run.py` `grow_options`, `/admin/library/<name>/grow/read`).
+  The worker's read stage (`app/hold/read_stage.py`) and a hand read take
+  the same slices (`read_run.walk_figures(..., slices=)`); a change of the
+  slices held begins a stage pass of its own, which carries what is held
+  and reads what was added. SLICES LIMIT WHAT IS READ, NEVER WHAT IS KEPT
+  (Architecture, 2026-12-07, B2): a whole pass prunes only the readings of
+  figures her source's snapshot no longer holds; a reading of a slice no
+  longer held stays until the operator deletes it, told its size. Her
+  collection file unreadable is a WAIT (the stage) or a refusal (a hand
+  read), never "every slice" or "none" (B1). Every reading made before
+  slices has no `slice` in its `source`: each is carried once, a rewrite
+  of its file with no model asked, and her records' bytes change.
 
 **Built (stage (d), 2026-11-29; Architecture's review the same day):**
 - `step_of.snapshot` is her FIRST source snapshot, inside `collection_id`

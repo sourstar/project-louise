@@ -2530,6 +2530,69 @@ def _embed_slices_view(collection, declined: int | None = None) -> dict | None:
             "total": len(spec.slice_profiles) if spec is not None else len(held)}
 
 
+#: step-sisters whose slices are being counted now (`_read_grow_view`)
+_counting: set[str] = set()
+_counting_lock = threading.Lock()
+
+
+def _count_slices_job(name: str) -> None:
+    from .ask import results as ask_results
+    from .hold import read_run
+    try:
+        read_run.count_slices(ask_results._root(), name)
+    except Exception as e:  # noqa: BLE001 — a background job must not fail silently
+        print(f"counting {name}'s slices failed: {type(e).__name__}: {e}", flush=True)
+    finally:
+        with _counting_lock:
+            _counting.discard(name)
+
+
+def _read_grow_view(collection) -> dict | None:
+    """A STEP-SISTER'S GROW (the operator, 2026-11-30, met-described): what
+    she reads of her source — the objects on view, one photo each or all,
+    and those not on view by department, the same two ways
+    (`read_run.grow_options`), with what she holds checked. The counts come
+    from her source's newest snapshot, counted in the background the first
+    time and again when a newer snapshot is out; meanwhile the dialog says
+    so. None for any other collection."""
+    from .ask import results as ask_results
+    from .hold import codex as cx, read_run, seed
+    codex = getattr(collection, "codex", None)
+    if codex is None or not cx.is_step(codex):
+        return None
+    root = ask_results._root()
+    counted = read_run.counted_slices(root, collection.name)
+    try:
+        from .hold import collection as col
+        source = col.name_of(root, codex.step_of["collection_id"])
+        # only a source whose plugin names her slices (the Met's `read_slices`)
+        # offers a choice: any other step-sister reads every figure
+        src_plugin = collections_mod.PLUGIN_REGISTRY.get(getattr(col.read(root, source), "plugin", None))
+        if not callable(getattr(src_plugin, "read_slices", None)):
+            return None
+        ids = seed.snapshot_ids(root, source)
+        newest = ids[-1] if ids else None
+    except Exception:  # noqa: BLE001 — her source not held here: nothing to count
+        source, newest = None, None
+    counting = False
+    if newest is not None and (counted is None or counted.get("snapshot") != newest):
+        with _counting_lock:
+            if collection.name not in _counting:
+                _counting.add(collection.name)
+                threading.Thread(target=_count_slices_job, args=(collection.name,), daemon=True,
+                                 name=f"count-slices-{collection.name}").start()
+        counting = True
+    held = getattr(collection, "slices", None)
+    return {"options": read_run.grow_options(counted),
+            "held": "all" if held is None or held == "all" else list(held),
+            "source": source,
+            "note": (None if newest is not None and not counting else
+                     f"{source or 'her source'} holds no snapshot yet: the departments of the objects "
+                     f"not on view appear once it does." if newest is None else
+                     f"counting {source}'s objects by department; reopen this in a minute "
+                     f"for the departments and the numbers.")}
+
+
 def _grow_view(collection) -> dict:
     """What the grow dialog says beyond its options (operator, 2026-11-07:
     "add a short comment or tag about the meaning of checking/unchecking
@@ -3759,6 +3822,7 @@ def _collection_shelf(collection: collections_mod.Collection,
         "embed_slices": _embed_slices_view(collection,
                                            None if counts_pending else counts.get("declined")),
         "grow": _grow_view(collection),
+        "read_grow": _read_grow_view(collection),
         "stage_rates": stage_rates,
         "stage_etas": stage_etas,
         # the embedded stage's ETA row: best (the whole card) and current
@@ -4370,6 +4434,40 @@ def grow_run(name: str, body: GrowBody):
     return {"ok": True, "profile": body.profile,
             "note": "Profile declared; the worker starts fetching within one "
                      "round (watch the System log / the fetched bar)."}
+
+
+class ReadGrowBody(BaseModel):
+    slices: list[str]
+
+
+@admin_router.post("/library/{name}/grow/read")
+def grow_read(name: str, body: ReadGrowBody):
+    """A STEP-SISTER GROWS by what she reads (`_read_grow_view`): the chosen
+    slices ADDED to her file's `slices` (07 §7.8; the file's one writer,
+    app/collection_file.py), never one removed — growing only adds. The
+    worker's read stage then reads what was added, by itself (RULE 2)."""
+    from .hold import codex as cx, read_run
+    from .ask import results as ask_results
+    collection = _collection_or_404(name)
+    codex = getattr(collection, "codex", None)
+    if codex is None or not cx.is_step(codex):
+        raise HTTPException(400, f"{name} is not a step-sister: it grows by its profiles")
+    offered = {o["name"] for o in read_run.grow_options(read_run.counted_slices(ask_results._root(), name))}
+    unknown = [s for s in body.slices if s not in offered]
+    if unknown:
+        raise HTTPException(400, f"not a choice {name} offers: {', '.join(unknown)}")
+    held = collection.slices
+    if held is None or held == "all":
+        return {"ok": True, "slices": "all", "note": f"{name} already reads every object and photo."}
+    slices = list(held) + [s for s in body.slices if s not in held]
+    if not collections_mod.config_toml_path(name).exists():
+        raise HTTPException(400, f"{name!r} has no collection file to declare her slices in")
+    collection_file.rewrite(collection, slices=tuple(slices))
+    con = db.connect(collection)
+    db.log_event(con, "info", "control", f"reads {', '.join(slices)} via admin UI")
+    return {"ok": True, "slices": slices,
+            "note": f"{name} now reads {len(slices)} choice(s); the node describes what was "
+                    f"added by itself, as it runs."}
 
 
 class LibraryResetBody(BaseModel):

@@ -123,6 +123,8 @@ class ReadProducer:
         self._gate: dict[str, Any] | None = None
         self._turn: dict[str, int] = {}
         self._ask_s = 0.0
+        #: her held slices (`read_run.held_slices`), None for all
+        self._slices: tuple[str, ...] | None = None
 
     # ---------------------------------------------------------------- state
 
@@ -133,6 +135,7 @@ class ReadProducer:
 
     def _new_pass(self, snapshot: str) -> None:
         self._state = {"source": self._source, "snapshot": snapshot, "complete": False, "by": STAGE,
+                       "slices": "all" if self._slices is None else sorted(self._slices),
                        "cursor": None, "wrapped": False, "waiting": 0, "waiting_list": [],
                        "waiting_dropped": 0, "deferred": 0, "written": 0, "carried": 0,
                        "errors": 0, "removed": 0, "why": None, "at": _now()}
@@ -181,11 +184,18 @@ class ReadProducer:
         if not ids:
             return f"her source {self._source} holds no snapshot yet"
         newest = ids[-1]
+        try:
+            self._slices = read_run.held_slices(self.name)
+        except read_run.SlicesUnreadable as e:
+            return f"waits: {e}"
+        want = "all" if self._slices is None else sorted(self._slices)
         s = self._progress()
         if (s.get("snapshot") != newest or s.get("source") != self._source
-                or (s.get("by") != STAGE and not s.get("complete"))):
-            # a new source snapshot, or a hand pass left unfinished: a pass of
-            # her own from the start (what is held is carried, not read again)
+                or (s.get("by") != STAGE and not s.get("complete"))
+                or s.get("slices", "all") != want):
+            # a new source snapshot, a hand pass left unfinished, or her held
+            # slices changed (the grow dialog): a pass of her own from the
+            # start (what is held is carried, not read again)
             self._new_pass(newest)
             s = self._progress()
         if s.get("complete"):
@@ -306,12 +316,14 @@ class ReadProducer:
             if self._walk is None:
                 self._walk = read_run.walk_figures(self.root, self._source, s["snapshot"],
                                                    after=s.get("cursor"),
-                                                   fields=read_run.check_fields(self._method))
+                                                   fields=read_run.check_fields(self._method),
+                                                   slices=self._slices)
             at = next(self._walk, None)
             if at is not None:
                 self._out.add((at.uid, at.figure))
                 return Unit(dsc.Figure(at.uid, at.content_hash, s["snapshot"], at.figure,
-                                       lambda: b"", at.fields), at.container, at.position())
+                                       lambda: b"", at.fields, slice=at.slice),
+                            at.container, at.position())
             s["wrapped"] = True
             self._walk = None
             self.log("info", f"the walk of {self._source} {s['snapshot']} ended: "
@@ -338,7 +350,8 @@ class ReadProducer:
             e = self._retry.pop(0)
             self._out.add((e["uid"], e["figure"]))
             return Unit(dsc.Figure(e["uid"], e["content_hash"], s["snapshot"], e["figure"], lambda: b"",
-                                   tuple(tuple(kv) for kv in e.get("fields") or ())),
+                                   tuple(tuple(kv) for kv in e.get("fields") or ()),
+                                   slice=e.get("slice") or ""),
                         Path(e["container"]), None)
         n = sum(1 for e in waiting if (e["uid"], e["figure"]) not in self._out)
         self._idle = (f"waits for {n:,} figure{'s' if n != 1 else ''} her source does not hold yet"
@@ -458,7 +471,7 @@ class ReadProducer:
                 return
             lst = s.setdefault("waiting_list", [])
             lst.append({"uid": f.source_uid, "content_hash": f.content_hash, "figure": f.figure_sha256,
-                        "fields": [list(kv) for kv in f.fields],
+                        "fields": [list(kv) for kv in f.fields], "slice": f.slice,
                         "container": str(unit.container), "stamp": prep.stamp})
             if len(lst) > WAITING_KEEP:
                 del lst[0]

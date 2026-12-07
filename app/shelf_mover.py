@@ -432,11 +432,26 @@ def _in(root: Path, name: str, state: str | None, until: _Until, say, threads) -
 
 
 def loop(stop: threading.Event, log: Callable[[str], None], root=None) -> None:
-    """The worker's thread: a beat every BEAT_S until SIGTERM."""
+    """The worker's thread: a beat every BEAT_S until SIGTERM. It says once
+    that it runs, on which root, and where an offline folder goes; a beat that
+    fails is said, never swallowed, so a mover with nothing to do and one that
+    is dead never read the same in the log (2026-12-07, the first deploy: no
+    line at all, and DAR's indexes read on the host to know which)."""
     from . import collections as collections_mod
+    where = root if root is not None else collections_mod.louise_root() / "collections"
+    archive = shelf.archive_root()
+    log(f"[shelf] the mover runs: every {BEAT_S:.0f} s over {where}; "
+        + (f"an offline folder goes to {archive}" if archive is not None
+           else "no archive root (LOUISE_ARCHIVE_ROOT): offline folders stay where they are, "
+                "a box's indexes are still pruned"))
+    failed: str | None = None
     while not stop.wait(BEAT_S):
         try:
             beat(root if root is not None else collections_mod.louise_root() / "collections",
                  stop=stop, log=log)
-        except Exception:   # noqa: BLE001 — never the thread
-            pass
+            failed = None
+        except Exception as e:   # noqa: BLE001 — never the thread
+            why = f"{type(e).__name__}: {e}"
+            if why != failed:    # said once per cause, not every minute
+                log(f"[shelf] a beat failed: {why} — tried again in {BEAT_S:.0f} s")
+            failed = why
