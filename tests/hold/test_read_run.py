@@ -304,7 +304,11 @@ def test_the_gate_opens_only_for_a_pass_over_the_slices_held_now(node, monkeypat
     assert not ok and "reads what was added" in why
 
 
-def test_her_slices_are_counted_in_threads_and_offered_on_view_first_then_by_department(monkeypatch, tmp_path):
+def test_her_slices_are_counted_in_processes_and_offered_on_view_first_then_by_department(monkeypatch, tmp_path):
+    """Counted part by part through `parallel.each_part_unordered`, a
+    module-level task that resolves the plugin itself (Architecture's B3):
+    one process here, so the fakes below reach it."""
+    from app import parallel
     from app.hold import seed
     from app.pack import records
     parts = [SimpleNamespace(slice="all", n=i, path=f"shards/all/{i:05d}.jsonl.zst") for i in (1, 2)]
@@ -319,7 +323,13 @@ def test_her_slices_are_counted_in_threads_and_offered_on_view_first_then_by_dep
     monkeypatch.setattr(read_run.col, "read", lambda root, name: SimpleNamespace(
         plugin="met" if name == "met" else "step", step_of={"collection_id": "x", "snapshot": "2026-11"}))
     monkeypatch.setattr(records, "iter_records", lambda path: iter(by_part[str(path).split(str(tmp_path) + "/")[1]]))
-    got = read_run.count_slices(tmp_path, "met-described", workers=2)
+    monkeypatch.setattr(parallel, "processes", lambda: 1)
+    used = []
+    real = parallel.each_part_unordered
+    monkeypatch.setattr(parallel, "each_part_unordered",
+                        lambda fn, tasks, **k: (used.append((fn, len(tasks))), real(fn, tasks, **k))[1])
+    got = read_run.count_slices(tmp_path, "met-described")
+    assert used == [(read_run._count_part, 2)]
     assert got["snapshot"] == "2026-12" and read_run.counted_slices(tmp_path, "met-described") == got
     eg = got["slices"]["view=off/department=Egyptian_Art/photo=first"]
     assert (eg["figures"], eg["records"], eg["label"]) == (2, 2, "Egyptian Art")
@@ -332,3 +342,43 @@ def test_her_slices_are_counted_in_threads_and_offered_on_view_first_then_by_dep
         "view=on/photo=first", 1, "view=on", 3)
     assert opts[3]["figures"] == 4 and opts[3]["records"] == 2
     assert [o["name"] for o in read_run.grow_options(None)] == ["view=on/photo=first", "view=on"]
+
+
+def test_her_slices_come_from_her_own_file_and_its_fault_raises(monkeypatch):
+    """Architecture's B1: `collections.by_name` is the resolution; her own
+    file's fault, or a load that fails, raises — never a guess."""
+    from app import collections as collections_mod
+    monkeypatch.setattr(collections_mod, "by_name", lambda name: SimpleNamespace(slices=["view=on"]))
+    assert read_run.held_slices("met-described") == ("view=on",)
+    monkeypatch.setattr(collections_mod, "by_name", lambda name: SimpleNamespace(slices="all"))
+    assert read_run.held_slices("met-described") is None
+    monkeypatch.setattr(collections_mod, "by_name", lambda name: None)
+    assert read_run.held_slices("met-described") is None, "no file names her: a hand-read corpus"
+
+    def broken(name):
+        raise ValueError("met-described.toml: bad TOML")
+    monkeypatch.setattr(collections_mod, "by_name", broken)
+    with pytest.raises(read_run.SlicesUnreadable, match="could not be read"):
+        read_run.held_slices("met-described")
+
+
+def test_an_unreadable_collection_file_refuses_the_hand_read_and_prunes_nothing(node, monkeypatch, tmp_path):
+    data = [_jpeg(i * 40) for i in range(2)]
+    figs = [dsc.Figure(f"met:{i}", "e" * 32, "2026-12", hashlib.sha256(b).hexdigest(), (lambda b=b: b))
+            for i, b in enumerate(data)]
+    monkeypatch.setattr(read_run, "source_figures", lambda root, src, snap, fields=None, slices=None: iter(figs))
+    monkeypatch.setattr(read_run, "held_slices", lambda name: None)
+    corpus = tmp_path / "c"
+    kw = dict(corpus_root=corpus, server="http://m", model="describer", vega_url="http://v",
+              get=node["get"], post=node["post"])
+    _gate(node)
+    read_run.read(node["root"], "met-described", **kw)
+    held = sorted(corpus.rglob("*.json"))
+    assert len(held) == 2
+
+    def broken(name):
+        raise read_run.SlicesUnreadable("met-described's collection file could not be read: bad TOML")
+    monkeypatch.setattr(read_run, "held_slices", broken)
+    with pytest.raises(read_run.SlicesUnreadable):
+        read_run.read(node["root"], "met-described", **kw)
+    assert sorted(corpus.rglob("*.json")) == held

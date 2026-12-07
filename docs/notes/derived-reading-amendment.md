@@ -173,7 +173,14 @@ figures".
   The worker's read stage (`app/hold/read_stage.py`) and a hand read take
   the same slices (`read_run.walk_figures(..., slices=)`); a change of the
   slices held begins a stage pass of its own, which carries what is held
-  and reads what was added.
+  and reads what was added. SLICES LIMIT WHAT IS READ, NEVER WHAT IS KEPT
+  (Architecture, 2026-12-07, B2): a whole pass prunes only the readings of
+  figures her source's snapshot no longer holds; a reading of a slice no
+  longer held stays until the operator deletes it, told its size. Her
+  collection file unreadable is a WAIT (the stage) or a refusal (a hand
+  read), never "every slice" or "none" (B1). Every reading made before
+  slices has no `slice` in its `source`: each is carried once, a rewrite
+  of its file with no model asked, and her records' bytes change.
 
 **Built (stage (d), 2026-11-29; Architecture's review the same day):**
 - `step_of.snapshot` is her FIRST source snapshot, inside `collection_id`

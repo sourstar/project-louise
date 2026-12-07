@@ -493,3 +493,50 @@ def test_the_stage_reads_only_her_held_slices_and_a_slice_added_begins_a_pass(st
     _turn(p)
     assert read_run.ready_to_snapshot(stage["root"], NAME)[0]
     assert read_run.progress(stage["root"], NAME)["slices"] == "all"
+
+
+def test_slices_that_shrink_keep_the_readings_of_the_slice_dropped(stage, monkeypatch):
+    """Slices limit what is READ, never what is kept (Architecture's B2): a
+    deletion is the operator's, with its size."""
+    from app.collections import PLUGIN_REGISTRY
+    where = {"met:1": "view=on/photo=first", "met:2": "view=off/department=x/photo=first"}
+    monkeypatch.setitem(PLUGIN_REGISTRY, "met-fake",
+                        SimpleNamespace(read_slices=lambda rec: {0: where[rec["uid"]]}))
+    codex = stage["codex"]
+    monkeypatch.setattr(read_run.col, "read", lambda root, name: codex if name == NAME
+                        else SimpleNamespace(plugin="met-fake"))
+    held = {"slices": None}
+    monkeypatch.setattr(read_run, "held_slices", lambda name: held["slices"])
+    f = _figs(2)
+    stage["src"].put(1, [("met:1", [f[0]]), ("met:2", [f[1]])])
+    _gate(stage)
+    p = _producer(stage)
+    assert _turn(p).asked == 2
+    _turn(p)
+    held["slices"] = ("view=on",)
+    _turn(p)
+    _turn(p)
+    assert read_run.ready_to_snapshot(stage["root"], NAME)[0]
+    assert len(_readings(stage)) == 2, "the dropped slice's reading stays"
+    assert read_run.progress(stage["root"], NAME)["removed"] == 0
+
+
+def test_an_unreadable_collection_file_is_a_wait_and_begins_no_pass(stage, monkeypatch):
+    """Architecture's B1: never "no slice" (a prune of everything) and never
+    "every slice" (days of GPU) by mistake."""
+    stage["src"].put(1, [("met:1", _figs(1))])
+    _gate(stage)
+    p = _producer(stage)
+    assert _turn(p).asked == 1
+    _turn(p)
+    before = read_run.progress(stage["root"], NAME)
+
+    def broken(name):
+        raise read_run.SlicesUnreadable(f"{name}'s collection file could not be read: bad TOML")
+    monkeypatch.setattr(read_run, "held_slices", broken)
+    q = _producer(stage)
+    assert _turn(q) == f"waits: {NAME}'s collection file could not be read: bad TOML"
+    assert len(_readings(stage)) == 1
+    assert read_run.progress(stage["root"], NAME)["snapshot"] == before["snapshot"]
+    ok, why = read_run.ready_to_snapshot(stage["root"], NAME)
+    assert not ok and "could not be read" in why

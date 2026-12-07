@@ -184,7 +184,10 @@ class ReadProducer:
         if not ids:
             return f"her source {self._source} holds no snapshot yet"
         newest = ids[-1]
-        self._slices = read_run.held_slices(self.name)
+        try:
+            self._slices = read_run.held_slices(self.name)
+        except read_run.SlicesUnreadable as e:
+            return f"waits: {e}"
         want = "all" if self._slices is None else sorted(self._slices)
         s = self._progress()
         if (s.get("snapshot") != newest or s.get("source") != self._source
@@ -368,8 +371,7 @@ class ReadProducer:
         pruned (`read_run.prune`), and the completeness gate opened."""
         from app.plugins.step import source as step_source
         keep = {step_source.native_id(at.uid, at.figure)
-                for at in read_run.walk_figures(self.root, self._source, s["snapshot"],
-                                                slices=self._slices)}
+                for at in read_run.walk_figures(self.root, self._source, s["snapshot"])}
         s["removed"] = read_run.prune(self.corpus_root, keep)
         s["complete"] = True
         s["why"] = None

@@ -179,10 +179,14 @@ def _snapshot_parts(root: Path, source_name: str, snapshot_id: str):
     snap = seed.latest_snapshot(root, source_name, snapshot_id)
     d = col.shard_dir_of(Path(root), source_name)
     plugin = PLUGIN_REGISTRY.get(getattr(col.read(root, source_name), "plugin", None))
+    return (list(snap.shards), d, *_hooks(plugin))
+
+
+def _hooks(plugin) -> tuple:
+    """The plugin's `renditions` and `read_slices`, None where it has none."""
     renditions = getattr(plugin, "renditions", None)
     sliced = getattr(plugin, "read_slices", None)
-    return (list(snap.shards), d, (renditions if callable(renditions) else None),
-            (sliced if callable(sliced) else None))
+    return (renditions if callable(renditions) else None), (sliced if callable(sliced) else None)
 
 
 def _walk_part(d: Path, s, renditions, sliced, fields: dict[str, Any] | None,
@@ -258,42 +262,52 @@ def slices_path(root: Path, name: str) -> Path:
     return Path(root) / name / "state" / SLICES_FILE
 
 
-def count_slices(root: Path, name: str, *, workers: int | None = None) -> dict[str, Any]:
+def _count_part(shard_dir: str, plugin_name: str | None, part_slice: str, n: int,
+                path: str) -> dict[str, dict[str, Any]]:
+    """One record part's figures, counted per slice (`count_slices`' task: a
+    module-level function, the plugin resolved HERE, in the child)."""
+    from types import SimpleNamespace
+    from app.collections import PLUGIN_REGISTRY
+    renditions, sliced = _hooks(PLUGIN_REGISTRY.get(plugin_name or ""))
+    out: dict[str, dict[str, Any]] = {}
+    for at in _walk_part(Path(shard_dir), SimpleNamespace(slice=part_slice, n=n, path=path),
+                         renditions, sliced, None, None):
+        row = out.setdefault(at.slice or "all", {"figures": 0, "records": 0, "label": None})
+        row["figures"] += 1
+        # a record is counted once, in the slice of its first photo
+        row["records"] += at.slice.endswith("/photo=first")
+        if row["label"] is None:
+            row["label"] = at.label
+    return out
+
+
+def count_slices(root: Path, name: str) -> dict[str, Any]:
     """HER SLICES IN HER SOURCE'S NEWEST SNAPSHOT, counted: per slice the
     figures and records it holds, and the department as the source records
     state it (the label the grow dialog shows). One pass over the source's
-    record parts, A THREAD PER PART up to the node's cores (CLAUDE.md:
-    multi-threading is a must). Written to `read-slices.json` (state, never
-    corpus: made again from the snapshot) and returned."""
-    import os
-    from concurrent.futures import ThreadPoolExecutor
+    record parts IN PROCESSES (`parallel.each_part_unordered`: a pool made
+    for the pass, the node's cores, the OOM hold; CLAUDE.md, multi-threading
+    is a must — threads parsing records hold the GIL, one core, and stall the
+    web process; Architecture's B3, 2026-12-07). Written to
+    `read-slices.json` (state, never corpus: made again from the snapshot)
+    and returned."""
+    from app import parallel
     from . import seed
     codex = col.read(root, name)
     so = codex.step_of
     source = col.name_of(root, so["collection_id"])
     ids = seed.snapshot_ids(root, source)
     snapshot = ids[-1] if ids else so["snapshot"]
-    parts, d, renditions, sliced = _snapshot_parts(root, source, snapshot)
-
-    def one(s) -> dict[str, dict[str, Any]]:
-        out: dict[str, dict[str, Any]] = {}
-        for at in _walk_part(d, s, renditions, sliced, None, None):
-            row = out.setdefault(at.slice or "all", {"figures": 0, "records": 0, "label": None})
-            row["figures"] += 1
-            # a record is counted once, in the slice of its first photo
-            row["records"] += at.slice.endswith("/photo=first")
-            if row["label"] is None:
-                row["label"] = at.label
-        return out
-
+    parts, d, _r, _s = _snapshot_parts(root, source, snapshot)
+    plugin_name = getattr(col.read(root, source), "plugin", None)
+    tasks = [(str(d), plugin_name, s.slice, s.n, str(s.path)) for s in parts]
     total: dict[str, dict[str, Any]] = {}
-    with ThreadPoolExecutor(max_workers=workers or min(8, os.cpu_count() or 1)) as ex:
-        for got in ex.map(one, parts):
-            for k, v in got.items():
-                row = total.setdefault(k, {"figures": 0, "records": 0, "label": v["label"]})
-                row["figures"] += v["figures"]
-                row["records"] += v["records"]
-                row["label"] = row["label"] or v["label"]
+    for _i, got in parallel.each_part_unordered(_count_part, tasks):
+        for k, v in got.items():
+            row = total.setdefault(k, {"figures": 0, "records": 0, "label": v["label"]})
+            row["figures"] += v["figures"]
+            row["records"] += v["records"]
+            row["label"] = row["label"] or v["label"]
     body = {"source": source, "snapshot": snapshot,
             "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "slices": dict(sorted(total.items()))}
@@ -376,18 +390,23 @@ def read_lock(root: Path, name: str):
         f.close()
 
 
+class SlicesUnreadable(CodexError):
+    """Her collection file could not be read: what she holds is unknown, so
+    nothing is read and no pass begins (Architecture's B1, 2026-12-07)."""
+
+
 def held_slices(name: str) -> tuple[str, ...] | None:
     """Her slices as her collection file holds them (07 §7.8 `slices`;
-    `collections.load_all`, THE resolution): None for every slice — the
-    file says "all" or nothing, or no file names her (a corpus read by hand)
-    — else the list. Collection files that cannot be read read NOTHING (an
-    empty tuple): never everything by mistake."""
+    `collections.by_name`, THE resolution): None for every slice — the file
+    says "all" or nothing, or no file names her (a corpus read by hand) —
+    else the list (empty: a new step-sister, nothing grown yet). HER file's
+    fault, or a load that fails, RAISES `SlicesUnreadable`: never "every
+    slice" (days of GPU) and never "none" by mistake."""
     from app import collections as collections_mod
     try:
-        held, _ = collections_mod.load_all(skip_unreadable=True)
-    except Exception:   # noqa: BLE001 — unreadable: read nothing, said by the caller's counts
-        return ()
-    c = next((c for c in held if c.name == name), None)
+        c = collections_mod.by_name(name)
+    except Exception as e:   # noqa: BLE001 — her file, or the load itself: said, never guessed
+        raise SlicesUnreadable(f"{name}'s collection file could not be read: {e}") from e
     got = getattr(c, "slices", None) if c is not None else None
     if got is None or got == "all":
         return None
@@ -418,7 +437,10 @@ def ready_to_snapshot(root: Path, name: str) -> tuple[bool, str]:
     p = progress(root, name)
     if p is None:
         return False, f"{name} has read no source snapshot yet (her read stage, in the worker)"
-    now = held_slices(name)
+    try:
+        now = held_slices(name)
+    except SlicesUnreadable as e:
+        return False, str(e)
     want = "all" if now is None else sorted(now)
     if p.get("slices", "all") != want:
         return False, (f"{name}'s last pass read {_say_slices(p.get('slices', 'all'))}; she holds "
@@ -518,7 +540,6 @@ def _read(root: Path, name: str, *, corpus_root: Path, server: str, model: str, 
             whole = False
             break
         seen += 1
-        keep.add(step_source.native_id(f.source_uid, f.figure_sha256))
         pending.append(f)
         if len(pending) >= batch and not flush():
             whole = False
@@ -526,6 +547,13 @@ def _read(root: Path, name: str, *, corpus_root: Path, server: str, model: str, 
     if pending:
         whole = flush() and whole
     complete = whole and total.deferred == 0 and total.waiting == 0
+    # SLICES LIMIT WHAT IS READ, NEVER WHAT IS KEPT (Architecture's B2,
+    # 2026-12-07): `keep` is every figure of the source snapshot, so prune
+    # removes only what the source itself dropped; a reading of a slice no
+    # longer held stays (its deletion is the operator's, with its size)
+    if complete:
+        keep = {step_source.native_id(f.source_uid, f.figure_sha256)
+                for f in source_figures(root, source, snapshot)}
     removed = prune(corpus_root, keep) if complete else 0
     out = {"written": total.written, "carried": total.carried, "deferred": total.deferred,
            "waiting": total.waiting, "errors": total.errors, "removed": removed, "why": total.why}

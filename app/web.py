@@ -4444,8 +4444,8 @@ class ReadGrowBody(BaseModel):
 def grow_read(name: str, body: ReadGrowBody):
     """A STEP-SISTER GROWS by what she reads (`_read_grow_view`): the chosen
     slices ADDED to her file's `slices` (07 §7.8; the file's one writer,
-    app/collection_file.py), never one removed — growing only adds. Her
-    read run then reads them (`hold collection read`)."""
+    app/collection_file.py), never one removed — growing only adds. The
+    worker's read stage then reads what was added, by itself (RULE 2)."""
     from .hold import codex as cx, read_run
     from .ask import results as ask_results
     collection = _collection_or_404(name)
@@ -4466,8 +4466,8 @@ def grow_read(name: str, body: ReadGrowBody):
     con = db.connect(collection)
     db.log_event(con, "info", "control", f"reads {', '.join(slices)} via admin UI")
     return {"ok": True, "slices": slices,
-            "note": f"{name} now reads {len(slices)} choice(s); the read run describes what was "
-                    f"added (`louise hold collection read {name}`)."}
+            "note": f"{name} now reads {len(slices)} choice(s); the node describes what was "
+                    f"added by itself, as it runs."}
 
 
 class LibraryResetBody(BaseModel):
