@@ -115,3 +115,33 @@ machine made entry has the reliability scoring resulting from our measurements."
     collection. The field name and chaining are Architecture's.
   - Hiding a disagreeing claim is a filter, not a reorder (invariant 4 (4)), so it needs its own wording there.
   - The 09 §9.5 field.
+
+### Architecture's opinion (2026-12-07, relayed by München)
+
+Agreed:
+- The key is (method, stratum), the stratum read from the collection's own corpus.
+- Chains are measured end to end; with no campaign the index reads "not measured".
+- Unsure rows are in the total.
+- The index is held on the derived work's method.
+
+Corrected:
+1. **R is fidelity, not truth.** It measures whether the machine read its source right. The source's kind
+   (non-fiction, fiction, memoir) is a LABEL beside the claim ("from a novel"), not a number in R. That closes the
+   fiction and memoir question.
+2. **The interval is a bootstrap over the sampled books or objects**, with n their count. Claims of one book are
+   not independent, so Wilson over claims is too narrow.
+3. **The method is the digest of the WHOLE method block**: the model with its quantisation, the prompt, size,
+   decoding, max_tokens and the correction rules' version. RULE 1: a changed method whose outputs on the campaign
+   sample are byte-identical carries the measurement.
+4. **Stored: the COUNTS per stratum** (good, wrong, unsure, units, sample id, date), under the method's
+   `reliability` in the derived work's Codex. R, good/(good+wrong) and the interval are computed, never stored.
+
+For the operator (put by München):
+- (a) yes to the Codex change (09 §9.5);
+- (b) when a 100 % source and a machine claim disagree:
+  - A, hide the machine claim (invariant 4 amended);
+  - B, fold it under the record's fact, "1 machine reading disagrees", one click opens it (Architecture's
+    recommendation);
+  - C, show both side by side.
+
+Nothing is stored until (a).
