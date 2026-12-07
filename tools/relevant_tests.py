@@ -38,7 +38,14 @@ when:
      indirection the import rule cannot follow (2026-12-07: test_quarantine's
      invariant-3 test reaches gutenberg's source by
      `collections.PLUGIN_REGISTRY[codex.plugin]`; de5267fd's gate left it out
-     and f78b93c7's deploy failed on it).
+     and f78b93c7's deploy failed on it); or it names the plugin by its
+     REGISTRY KEY, a string (`create_from_recipe(root, "gutenberg", …)`), and
+     pins a digest — a 64-hex literal, the golden bytes or ids the plugin's
+     version enters (2026-12-07: test_pair_calibration pins gutenberg's
+     collection_id, which parser 13 moved; 18c7df8c's deploy failed on it).
+     Narrow on purpose: naming the key alone picks 315 of 986 files for
+     gutenberg; with a pinned digest, 2 (at most 3 for any plugin). A
+     behaviour reached by the key with no digest pinned is the full suite's.
 
 And the FULL SUITE where a change moves every test's ground: the root
 conftest.py, requirements*.txt, constraints.txt, the Dockerfile, the pytest
@@ -89,6 +96,8 @@ GUARDED = ("app/", "tools/", "deploy/")
 HUBS = ("app/config.py",)
 #: rule 6: a test that reaches a plugin through the registry
 _REGISTRY = re.compile(r"\bPLUGIN_REGISTRY\b|\bplugin_at\(")
+#: rule 6, by the key: a pinned digest (the golden a plugin's version moves)
+_PINNED = re.compile(r"[\"'](?:sha256:)?[0-9a-f]{64}[\"']")
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 _INCLUDE = re.compile(r"""{%-?\s*(?:include|extends|import|from)\s+["']([^"']+)["']""")
 _ROUTE_DECORATORS = {"get", "post", "put", "delete", "patch", "api_route", "websocket"}
@@ -431,10 +440,16 @@ def select(changed: list[str], root: Path = ROOT, names: dict[str, set[str] | No
                     covered.add(f)
         # 6. a plugin, through the registry (the module's docstring)
         if f.startswith("app/plugins/") and f.endswith(".py"):
+            parts = Path(f).parts
+            key = parts[2] if len(parts) > 3 else None
+            named = re.compile(r"[\"']" + re.escape(key) + r"[\"']") if key else None
             for t in tests:
                 m = _REGISTRY.search(text(t))
                 if m:
                     sel.pick(rel[t], f"reaches a plugin through {m[0].rstrip('(')} ({f} changed)")
+                    covered.add(f)
+                elif named is not None and named.search(text(t)) and _PINNED.search(text(t)):
+                    sel.pick(rel[t], f"names the plugin {key!r} and pins a digest ({f} changed)")
                     covered.add(f)
         # 5. the guards
         if f.endswith(".py") and f.startswith(GUARDED):

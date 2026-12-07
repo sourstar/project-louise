@@ -195,3 +195,25 @@ def test_a_plugin_change_picks_the_tests_that_reach_a_plugin_through_the_registr
     assert "PLUGIN_REGISTRY" in "; ".join(sel.tests["tests/test_quarantine.py"])
     assert "app/plugins/books/source.py" not in sel.uncovered
     assert "tests/test_quarantine.py" not in _picked(rt.select(["app/a.py"], tmp_path))
+
+
+def test_a_plugin_change_picks_a_test_that_names_its_key_and_pins_a_digest(tmp_path):
+    """2026-12-07: test_pair_calibration creates a gutenberg collection by its
+    registry key and pins its collection_id; gutenberg's parser 13 moved it,
+    and no rule picked the test (18c7df8c's deploy failed on it)."""
+    pin = "sha256:" + "9" * 64
+    _write(tmp_path, {
+        "app/__init__.py": "",
+        "app/plugins/__init__.py": "",
+        "app/plugins/books/__init__.py": "",
+        "app/plugins/books/source.py": "PARSER_VERSION = 13\n",
+        "tests/test_golden.py": f"def test_x():\n    create(root, 'books')\n    assert cid == '{pin}'\n",
+        "tests/test_named.py": "def test_y():\n    create(root, \"books\")\n",
+        "tests/test_other_pin.py": f"def test_z():\n    create(root, 'films')\n    assert cid == '{pin}'\n",
+    })
+    sel = rt.select(["app/plugins/books/source.py"], tmp_path)
+    assert "tests/test_golden.py" in _picked(sel)
+    assert "'books'" in "; ".join(sel.tests["tests/test_golden.py"])
+    assert "tests/test_named.py" not in _picked(sel), "the key alone is a third of the suite"
+    assert "tests/test_other_pin.py" not in _picked(sel), "another plugin's golden"
+    assert "app/plugins/books/source.py" not in sel.uncovered
