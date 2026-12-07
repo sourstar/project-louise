@@ -28,31 +28,35 @@ carried_from}`. R = Σ good / Σ all ("correct over total", unsure in the
 total), good / (good + wrong) beside it, and the 95 % interval are
 COMPUTED (`computed`), never written: a percentile bootstrap over the BOOKS,
 10,000 resamples — one book's facts are not independent, so an interval over
-facts (Wilson) is too narrow. Its seed is §5's H(collection_id ‖ method ‖
-stratum) as read here (`interval_seed`); the reader architecture builds is
-the one that counts, and this one is to call it once it exists.
+facts (Wilson) is too narrow. Its draws are 09 §9.3's, byte for byte
+(`interval_seed`, `_draws`); the reader architecture builds is the one that
+counts, and this one is to call it once it exists.
 
 Until gutenberg-data's annotations collection is written at Codex 14, `index`
 writes the entries beside the blind test's score (OUT/index.json); nothing
-else holds them. OPEN (asked of architecture, 2026-12-07): the time frame is
-not ONE field of the record but the century `year_of` derives from several
-(`first_published`, the authors' dates, the summary's century), while §9.3's
-stratum names the record's own fields.
+else holds them. The time frame is the stratum field `derive:work-century@1`
+(architecture, #1279: a named platform derivation, versioned like a chunker).
 """
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
-import random
+from fractions import Fraction
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-#: the resamples of the bootstrap (docs/notes/reliability-index.md §5)
+#: the resamples of the bootstrap and the bounds' 0-based indexes (09 §9.3 `reliability`)
 BOOTSTRAP = 10_000
+BOUNDS = (250, 9749)
 UNPLACED = "unplaced"
+#: the time frame, a named platform derivation over the record's own fields
+#: (09 §9.3, #1279: `derive:<name>@<version>`, versioned like a chunker): the
+#: century of the work's year as app/reading.py `year_of` places it
+WORK_CENTURY = "derive:work-century@1"
 #: the stratum's fields: the record's language and its language's time frame
-STRATUM_FIELDS = ("lang", "time_frame")
+STRATUM_FIELDS = ("lang", WORK_CENTURY)
 
 
 def _ordinal(n: int) -> str:
@@ -74,7 +78,7 @@ def time_frame(record: dict) -> str:
 def stratum(record: dict) -> dict[str, str]:
     """The stratum a book's facts are counted in: its language and the time
     frame of its language, both from the record alone."""
-    return {"lang": str(record.get("lang") or "und"), "time_frame": time_frame(record)}
+    return {"lang": str(record.get("lang") or "und"), WORK_CENTURY: time_frame(record)}
 
 
 def said(st: dict[str, str] | None) -> str:
@@ -87,10 +91,12 @@ def method_digest(block: dict[str, Any]) -> str:
     return digest(canonical_json(block))
 
 
-def interval_seed(collection_id: str | None, method: str, st: dict[str, str]) -> str:
-    """The bootstrap's seed: H(collection_id ‖ method ‖ canonical stratum)."""
-    from app.hold.codex import canonical_json, digest
-    return digest(str(collection_id or "").encode() + method.encode() + canonical_json(st))
+def interval_seed(method: str, st: dict[str, str], us: list[list[int]]) -> bytes:
+    """The bootstrap's seed, 09 §9.3: the raw 32 bytes of H(method ‖ C(stratum)
+    ‖ C(units)), C the canonical JSON text (no collection_id: counts carried
+    into a re-created collection keep their interval)."""
+    from app.hold.codex import canonical_json
+    return hashlib.sha256(method.encode("utf-8") + canonical_json(st) + canonical_json(us)).digest()
 
 
 def units(rows: Iterable[tuple[str, str]]) -> list[list[int]]:
@@ -103,31 +109,46 @@ def units(rows: Iterable[tuple[str, str]]) -> list[list[int]]:
     return list(per.values())
 
 
-def bootstrap(us: list[list[int]], seed: str, resamples: int = BOOTSTRAP,
-              alpha: float = 0.05) -> tuple[float, float] | None:
-    """The 95 % percentile interval of Σ good / Σ all, the BOOKS resampled
-    with replacement; None with fewer than two books."""
-    if len(us) < 2:
+def _draws(seed: bytes, r: int, m: int) -> list[int]:
+    """Resample r's m draws: the 8-byte big-endian words of the HMAC-SHA256
+    counter-mode stream HMAC(seed, u32be(r) ‖ u32be(b)), b = 0, 1, … (NIST SP
+    800-108), each mod m."""
+    out: list[int] = []
+    b = 0
+    while len(out) < m:
+        block = hmac.new(seed, r.to_bytes(4, "big") + b.to_bytes(4, "big"), hashlib.sha256).digest()
+        out += [int.from_bytes(block[k:k + 8], "big") % m for k in range(0, 32, 8)]
+        b += 1
+    return out[:m]
+
+
+def bootstrap(us: list[list[int]], seed: bytes, resamples: int = BOOTSTRAP) -> tuple[Fraction, Fraction] | None:
+    """The 95 % percentile interval of Σ good / Σ all over the units with at
+    least one claim, resampled with replacement, as exact fractions (the
+    values at 0-based indexes 250 and 9749); None with fewer than two units."""
+    us = [u for u in us if sum(u)]
+    m = len(us)
+    if m < 2:
         return None
-    rnd = random.Random(seed)
     vals = []
-    for _ in range(resamples):
-        pick = [us[rnd.randrange(len(us))] for _ in us]
-        total = sum(sum(u) for u in pick)
-        vals.append(sum(u[0] for u in pick) / total if total else 0.0)
+    for r in range(resamples):
+        pick = [us[j] for j in _draws(seed, r, m)]
+        vals.append(Fraction(sum(u[0] for u in pick), sum(sum(u) for u in pick)))
     vals.sort()
-    return vals[int(alpha / 2 * resamples)], vals[min(resamples - 1, int((1 - alpha / 2) * resamples))]
+    lo, hi = BOUNDS if resamples == BOOTSTRAP else (int(0.025 * resamples), int(0.975 * resamples) - 1)
+    return vals[lo], vals[hi]
 
 
-def computed(entry: dict, collection_id: str | None = None) -> dict:
+def computed(entry: dict) -> dict:
     """What a reader shows from an entry: R (correct over total), good /
     (good + wrong), R's interval over the books, and the counts they rest on."""
     us = entry["units"]
     good, wrong, unsure = (sum(u[i] for u in us) for i in range(3))
     total, judged = good + wrong + unsure, good + wrong
-    ci = bootstrap(us, interval_seed(collection_id, entry["method"] or "", entry["stratum"]))
+    ci = bootstrap(us, interval_seed(entry["method"] or "", entry["stratum"], us))
     return {"R": (good / total if total else None), "good_of_judged": (good / judged if judged else None),
-            "ci95": (list(ci) if ci else None), "books": len(us), "good": good, "wrong": wrong, "unsure": unsure}
+            "ci95": ([float(x) for x in ci] if ci else None), "books": len([u for u in us if sum(u)]),
+            "good": good, "wrong": wrong, "unsure": unsure}
 
 
 def entries(keyed: dict[str, dict], verdicts: list[dict], method: str | None, run: str, *,

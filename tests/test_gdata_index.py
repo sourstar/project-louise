@@ -18,7 +18,7 @@ def _rec(lang="it", birth=None, death=None, summary=None):
 
 
 def test_the_stratum_is_the_language_and_the_century_the_record_places_the_work_in():
-    assert gi.stratum(_rec(birth=1785, death=1873)) == {"lang": "it", "time_frame": "19th century"}, \
+    assert gi.stratum(_rec(birth=1785, death=1873)) == {"lang": "it", gi.WORK_CENTURY: "19th century"}, \
         "the authors' dates, their middle"
     assert gi.time_frame(_rec(birth=1265, death=1321)) == "13th century"
     assert gi.time_frame(_rec()) == gi.UNPLACED, "a record that does not place its work: never guessed"
@@ -27,8 +27,8 @@ def test_the_stratum_is_the_language_and_the_century_the_record_places_the_work_
         ["1st", "2nd", "3rd", "11th", "12th", "13th", "21st", "22nd"]
 
 
-IT19 = {"lang": "it", "time_frame": "19th century"}
-EN18 = {"lang": "en", "time_frame": "18th century"}
+IT19 = {"lang": "it", gi.WORK_CENTURY: "19th century"}
+EN18 = {"lang": "en", gi.WORK_CENTURY: "18th century"}
 
 
 def _keyed():
@@ -59,14 +59,35 @@ def test_an_entry_is_09_s_shape_units_per_book_and_r_is_computed_never_written()
 def test_the_interval_is_over_books_wider_than_one_over_facts_and_the_same_each_time():
     # ten books, each all right or all wrong: the facts are not independent
     books = [[10, 0, 0]] * 7 + [[0, 10, 0]] * 3
-    seed = gi.interval_seed("sha256:c", "sha256:m", IT19)
+    seed = gi.interval_seed("sha256:m", IT19, books)
+    assert len(seed) == 32
     lo, hi = gi.bootstrap(books, seed)
     assert gi.bootstrap(books, seed) == (lo, hi), "seeded: the same counts, the same interval"
     from tools.measure import gdata_blind
     wlo, whi = gdata_blind.wilson(70, 100)
     assert lo < 0.7 < hi and (hi - lo) > 1.5 * (whi - wlo), "an interval over 100 facts would claim too much"
     assert gi.bootstrap([[5, 0, 0]], seed) is None
-    assert gi.interval_seed("sha256:c", "sha256:m", EN18) != seed
+    assert gi.bootstrap([[5, 0, 0], [0, 0, 0]], seed) is None, "a unit with no claims is left out"
+    assert gi.interval_seed("sha256:m", EN18, books) != seed
+
+
+def test_the_draws_are_09_s_hmac_counter_stream_byte_for_byte():
+    """09 §9.3 `reliability` (#1279): draw j of resample r is the j-th 8-byte
+    big-endian word of HMAC-SHA256(seed, u32be(r) ‖ u32be(b)), mod m; the
+    seed is the raw H(method ‖ C(stratum) ‖ C(units))."""
+    import hashlib
+    import hmac
+    us = [[2, 1, 0], [0, 1, 1], [3, 0, 0]]
+    seed = hashlib.sha256(b'sha256:m{"lang":"it"}[[2,1,0],[0,1,1],[3,0,0]]').digest()
+    assert gi.interval_seed("sha256:m", {"lang": "it"}, us) == seed
+    want = []
+    for b in range(2):
+        block = hmac.new(seed, (7).to_bytes(4, "big") + b.to_bytes(4, "big"), hashlib.sha256).digest()
+        want += [int.from_bytes(block[k:k + 8], "big") % 3 for k in range(0, 32, 8)]
+    assert gi._draws(seed, 7, 3) == want[:3]
+    assert gi._draws(seed, 7, 6) == [int.from_bytes(hmac.new(seed, (7).to_bytes(4, "big") + (b).to_bytes(4, "big"),
+                                                             hashlib.sha256).digest()[k:k + 8], "big") % 6
+                                     for b in range(2) for k in range(0, 32, 8)][:6]
 
 
 def test_the_key_is_the_whole_method_block_and_a_run_without_one_has_no_index(tmp_path):
@@ -80,7 +101,7 @@ def test_the_key_is_the_whole_method_block_and_a_run_without_one_has_no_index(tm
                    scored="2026-12-07")
     assert idx["a"]["method_digest"] == gi.method_digest(m)
     assert all(e["method"] == gi.method_digest(m) for e in idx["a"]["entries"])
-    assert idx["b"]["method_digest"] is None and idx["b"]["entries"][0]["stratum"]["time_frame"] == gi.UNPLACED
+    assert idx["b"]["method_digest"] is None and idx["b"]["entries"][0]["stratum"][gi.WORK_CENTURY] == gi.UNPLACED
     gi.write(tmp_path, idx)
     assert "NO KEY" in (tmp_path / "index.md").read_text(encoding="utf-8")
     assert json.loads((tmp_path / "index.json").read_text(encoding="utf-8"))["a"]["method"] == m
