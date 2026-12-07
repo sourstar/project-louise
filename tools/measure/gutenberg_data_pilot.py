@@ -415,6 +415,37 @@ def chunk_roles(codex, record: dict, cut: list[tuple[str, str]]) -> tuple[list[s
     return got, said
 
 
+def read_with_notes(codex, record: dict, cut: list[tuple[str, str]]):
+    """The passages read: each chunk with its notes at their markers
+    (app/plugins/gutenberg/notes.py), and the notes found. A section's
+    HEADING calls notes too ("GOETHE E DIDEROT[15]"), so the headings are
+    pieces, before their sections' chunks, where the chunks are the
+    sections' (as `chunk_roles` checks); the extraction reads no heading, so
+    a note a heading calls stays where the book put it. `found`'s pieces are
+    then headings and chunks: `notes_read` is given each chunk's own piece."""
+    from app import layers
+    sections = [tuple(x) for x in record.get("sections") or []]
+    row = {"uid": record["uid"], "native_id": record["native_id"]}
+    texts = [t for _, t in cut]
+    per = [[c["text"] for c in layers.chunks_for_document(codex, row, [(h, t)], title=record.get("title"))]
+           for h, t in sections] if sections else []
+    if not per or [t for cs in per for t in cs] != texts:
+        found = gnotes.find(texts)
+        return found, gnotes.inline(texts, found), list(range(len(texts)))
+    pieces: list[str] = []
+    heads: set[int] = set()
+    of_chunk: list[int] = []
+    for (h, _), cs in zip(sections, per):
+        heads.add(len(pieces))
+        pieces.append(str(h or ""))
+        for t in cs:
+            of_chunk.append(len(pieces))
+            pieces.append(t)
+    found = gnotes.find(pieces, frozenset(heads))
+    read = gnotes.inline(pieces, found, frozenset(heads), unread=frozenset(heads))
+    return found, [read[j] for j in of_chunk], of_chunk
+
+
 def notes_read(found, i: int, text: str, passage: str) -> dict:
     """What a chunk's passage owes to its notes (app/plugins/gutenberg/notes.py):
     nothing where it is the chunk; else how many notes it carries at their
@@ -2454,8 +2485,7 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
         # A BOOK'S NOTES AT THEIR MARKERS (the operator, 2026-12-07; app/plugins/
         # gutenberg/notes.py): the passage read is the chunk with each note it
         # calls in place, and without the notes it holds that a marker took
-        found = gnotes.find([t for _, t in cut])
-        read = gnotes.inline([t for _, t in cut], found)
+        found, read, piece_of = read_with_notes(codex, record, cut)
         sense: dict[str, str] = {}
         clock = pilot_clock.Clock()
         at_start = sc.stats() if sc is not None else None
@@ -2474,7 +2504,7 @@ def run(root: Path, name: str, out: Path, *, langs: Iterable[str] = LANGS, cap: 
             return ({"chunk_id": cid, "index": i, "text_hash": chunk_text_hash(text).hex(), "chars": len(text),
                      # the passage read, where notes were put at their markers: the
                      # items' spans are in IT, not in the chunk (text_hash)
-                     **notes_read(found, i, text, passage),
+                     **notes_read(found, piece_of[i], text, passage),
                      "before": len(before or ()), "values": r.values, "unplaced": r.unplaced,
                      "one_sense": shadow,
                      "items": r.items, "statements": r.statements, "dropped_items": r.dropped_items,

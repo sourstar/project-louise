@@ -51,17 +51,20 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 #: the rules' version: any change to a rule bumps it
-VERSION = 1
+VERSION = 2
 
 #: a note's label: a number, one letter, asterisks, or a printer's mark
 _LABEL = r"(\d{1,3}|[A-Za-z]|\*{1,3}|[†‡§¶])"
 #: a note paragraph's head: the plain-text edition's form (its words in Gutenberg's languages) …
 _HEAD_WORD = re.compile(r"\[(?:Footnote|Note|Nota|Notes?|Anmerkung|Fu(?:ß|ss)note|Nota\s+del\s+\w+)\s+"
                         + _LABEL + r"\s*[:.]\s*", re.I)
-#: … or the label alone, bracketed or superscript, before the note's words
-_HEAD_LABEL = re.compile(r"(?:\[" + _LABEL + r"\]|\^\{" + _LABEL + r"\})[\s.:)]*(?=\S)")
+#: … or the label alone, bracketed, superscript, in parentheses or a number with a stop ("1. ", "1) "),
+#: before the note's words — on the paragraph, or, where a table set the label in a cell of its
+#: own ("[1] |"), on the next one
+_HEAD_LABEL = re.compile(r"(?:\[" + _LABEL + r"\]|\^\{" + _LABEL + r"\}|\(" + _LABEL + r"\)|(\d{1,3})[.)](?=\s))"
+                         r"[\s.:)|]*")
 #: a marker in the line
-_MARKER = re.compile(r"\[" + _LABEL + r"\]|\^\{" + _LABEL + r"\}")
+_MARKER = re.compile(r"\[" + _LABEL + r"\]|\^\{" + _LABEL + r"\}|\(" + _LABEL + r"\)")
 #: a note of the bracketed form closes within this many paragraphs of its head
 _MAX_PARAS = 20
 
@@ -97,6 +100,11 @@ class Found:
     @property
     def taken(self) -> frozenset[int]:
         return frozenset(m.note for m in self.markers)
+
+    def taken_from(self, pieces: frozenset[int] | set[int]) -> frozenset[int]:
+        """The notes markers in these pieces took: where a piece is not shown
+        (a heading the extraction does not read), its notes stay in place."""
+        return frozenset(m.note for m in self.markers if m.piece in pieces)
 
     def counts(self) -> dict[str, int]:
         return {"notes": len(self.notes), "inlined": len(self.markers),
@@ -154,8 +162,14 @@ def _notes_of(piece: int, text: str) -> list[Note]:
                 k = last + 1
                 continue
         m = _HEAD_LABEL.match(text, a)
-        if m and m.end() < b:
-            out.append(Note(piece, a, b, m.group(1) or m.group(2), _flat(text[m.end():b])))
+        if m:
+            label = next(g for g in m.groups() if g)
+            words = _flat(text[m.end():b])
+            if words:
+                out.append(Note(piece, a, b, label, words))
+            elif k + 1 < len(paras) and not m.group(4):          # the label's own cell, the words next
+                out.append(Note(piece, a, paras[k + 1][1], label, _flat(text[paras[k + 1][0]:paras[k + 1][1]])))
+                k += 1
         k += 1
     return out
 
@@ -171,17 +185,28 @@ def _markers_of(piece: int, text: str, notes: list[Note]) -> list[tuple[int, int
             continue
         if text.startswith("^", a) and a and text[a - 1].isdigit():
             continue
-        out.append((piece, a, m.end(), m.group(1) or m.group(2)))
+        out.append((piece, a, m.end(), next(g for g in m.groups() if g)))
     return out
 
 
-def find(pieces: Sequence[str]) -> Found:
+def candidates(pieces: Sequence[str], heads: frozenset[int] = frozenset()) -> list[tuple[int, int, str]]:
+    """(piece, start, label) of every marker, matched or not, in order."""
+    out = []
+    for p, text in enumerate(pieces):
+        ns = [] if p in heads else _notes_of(p, str(text or ""))
+        out += [(m[0], m[1], m[3]) for m in _markers_of(p, str(text or ""), ns)]
+    return out
+
+
+def find(pieces: Sequence[str], heads: frozenset[int] = frozenset()) -> Found:
     """Every note and every marker of a document's texts, in order, each
-    marker matched to the first untaken note with its label after it."""
+    marker matched to the first untaken note with its label after it.
+    `heads`: the pieces that are HEADINGS (a chapter's title calls a note as
+    often as its text: "GOETHE E DIDEROT[15]"); they hold markers, never a note."""
     notes: list[Note] = []
     marks: list[tuple[int, int, int, str]] = []
     for p, text in enumerate(pieces):
-        ns = _notes_of(p, str(text or ""))
+        ns = [] if p in heads else _notes_of(p, str(text or ""))
         notes += ns
         marks += _markers_of(p, str(text or ""), ns)
     by_label: dict[str, deque[int]] = {}
@@ -201,11 +226,11 @@ def find(pieces: Sequence[str]) -> Found:
     return Found(tuple(notes), tuple(matched), left)
 
 
-def segments(found: Found, piece: int, text: str) -> list[dict]:
+def segments(found: Found, piece: int, text: str, keep: frozenset[int] = frozenset()) -> list[dict]:
     """The piece as the reader shows it: `{"text": …}` runs and `{"note":
     label, "text": words}` at each marker; the taken notes' paragraphs gone
-    (with the blank line before or after each)."""
-    taken = found.taken
+    (with the blank line before or after each), but those in `keep`."""
+    taken = found.taken - keep
     edits: list[tuple[int, int, dict | None]] = []
     for m in found.markers:
         if m.piece == piece:
@@ -243,12 +268,16 @@ def rendered(part: dict) -> str:
     return f"[Footnote {part['note']}: {part['text']}]" if "note" in part else part["text"]
 
 
-def inline(pieces: Sequence[str], found: Found | None = None) -> list[str]:
-    """The pieces with each note at its marker (module docstring)."""
-    found = found if found is not None else find(pieces)
+def inline(pieces: Sequence[str], found: Found | None = None, heads: frozenset[int] = frozenset(),
+           unread: frozenset[int] = frozenset()) -> list[str]:
+    """The pieces with each note at its marker (module docstring). `unread`:
+    pieces nobody reads (the extraction reads no heading): a note their
+    markers took stays where the book put it, so it is read somewhere."""
+    found = found if found is not None else find(pieces, heads)
+    keep = found.taken_from(unread)
     out = []
     for p, t in enumerate(pieces):
         text = str(t or "")
-        parts = segments(found, p, text)
+        parts = segments(found, p, text, keep)
         out.append(text if parts == [{"text": text}] else "".join(rendered(x) for x in parts).strip())
     return out

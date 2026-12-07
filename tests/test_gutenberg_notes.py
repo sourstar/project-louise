@@ -89,3 +89,60 @@ def test_the_pilot_reads_the_chunk_with_its_notes_and_keeps_the_chunk_s_hash():
     said = pilot.notes_read(f, 0, CH1, read[0])
     assert said == {"notes_inlined": 2, "read_hash": chunk_text_hash(read[0]).hex(), "read_chars": len(read[0])}
     assert pilot.notes_read(f, 0, "x", "x") == {}
+
+
+def test_the_forms_ebookmaker_s_italian_books_use():
+    """Measured on 30 books against their own links (tools/measure/
+    gutenberg_notes_truth.py): "1. …" and "(1) …" notes, a table's label in a
+    cell of its own, "(1)" markers."""
+    stop = "Il duca[1] entrò.\n\nNOTE:\n\n1. Francesco II Sforza."
+    assert n.inline([stop]) == ["Il duca[Footnote 1: Francesco II Sforza.] entrò.\n\nNOTE:"]
+    paren = "Il Sarpi (1), poi il Pallavicino (2).\n\n(1) Storia del Concilio.\n\n(2) Istoria."
+    assert n.inline([paren]) == ["Il Sarpi [Footnote 1: Storia del Concilio.], poi il Pallavicino "
+                                 "[Footnote 2: Istoria.]."]
+    cell = "Il Re»^{1}: ragione.\n\n————\n\n[1] |\n\n_Villabianca_, _Diario_, p. 294."
+    assert n.inline([cell]) == ["Il Re»[Footnote 1: _Villabianca_, _Diario_, p. 294.]: ragione.\n\n————"]
+
+
+def test_a_heading_calls_a_note_and_where_it_is_unread_the_note_stays():
+    pieces = ["GOETHE E DIDEROT[1]", "Il testo.[2]\n\n1. Pubblicato nel 1885.\n\n2. Seconda."]
+    f = n.find(pieces, frozenset({0}))
+    assert [(m.piece, m.label) for m in f.markers] == [(0, "1"), (1, "2")]
+    shown = n.inline(pieces, f, frozenset({0}))
+    assert shown == ["GOETHE E DIDEROT[Footnote 1: Pubblicato nel 1885.]", "Il testo.[Footnote 2: Seconda.]"]
+    read = n.inline(pieces, f, frozenset({0}), unread=frozenset({0}))
+    assert read[1] == "Il testo.[Footnote 2: Seconda.]\n\n1. Pubblicato nel 1885.", "read once, where it stands"
+
+
+def test_a_heading_is_never_a_note():
+    pieces = ["1. Introduzione", "Testo[1].\n\n1. Nota."]
+    f = n.find(pieces, frozenset({0}))
+    assert [x.piece for x in f.notes] == [1]
+
+
+def test_the_reader_shows_a_heading_s_note_in_the_heading_alike_on_every_chunk():
+    from app import reader
+    doc = {"header": {"source": "gutenberg"},
+           "chunks": [{"chunk_id": "a", "seq": 0, "chapter": "GOETHE[1]", "text": "Primo."},
+                      {"chunk_id": "b", "seq": 1, "chapter": "GOETHE[1]", "text": "Secondo.\n\n1. Del 1885."}]}
+    reader.footnotes(doc)
+    a, b = doc["chunks"]
+    assert a["chapter"] == b["chapter"] == "GOETHE[Footnote 1: Del 1885.]"
+    assert b["text"] == "Secondo." and a["chapter_parts"][1] == {"note": "1", "text": "Del 1885."}
+
+
+def test_the_pilot_s_headings_are_pieces_and_its_chunks_map_to_theirs(monkeypatch):
+    from app import layers
+    from tools.measure import gutenberg_data_pilot as pilot
+
+    def chunker(codex, row, sections, title=None):
+        return [{"text": t} for h, t in sections for t in [t]]
+    monkeypatch.setattr(layers, "chunks_for_document", chunker)
+    record = {"uid": "gutenberg:1", "native_id": "1",
+              "sections": [["GOETHE[1]", "Il testo[2].\n\n1. Del 1885.\n\n2. Seconda."]]}
+    cut = [("c0", "Il testo[2].\n\n1. Del 1885.\n\n2. Seconda.")]
+    found, read, piece_of = pilot.read_with_notes(None, record, cut)
+    assert read == ["Il testo[Footnote 2: Seconda.].\n\n1. Del 1885."] and piece_of == [1]
+    assert pilot.notes_read(found, piece_of[0], cut[0][1], read[0])["notes_inlined"] == 1
+    found, read, piece_of = pilot.read_with_notes(None, {**record, "sections": []}, cut)
+    assert piece_of == [0], "unaligned or no sections: the chunks alone"

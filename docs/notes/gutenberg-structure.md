@@ -93,6 +93,23 @@ per book: notes inlined, notes left, markers left. Weak: a bracketed number in p
 its label; a note of several paragraphs moves its first one only; anchors' `href` would match exactly, but
 parser 12 drops it (parser 13 if the census shows the label match fails often).
 
+**Measured against the books' own links (2026-12-07, version 2).** The 30 census books' EPUBs, fetched
+from gutenberg.org, link every marker to its note (`href`): that is the truth, by the book itself
+(`tools/measure/gutenberg_notes_truth.py`, through parser 12's own text). Version 1 (1001e9a1, not deployed)
+knew only `[1] …` notes and put 576 of 4,755 linked notes, 455 of them at the wrong marker. Version 2 adds the
+forms these books use (`1. …` and `(1) …` notes, a table's label in a cell of its own, `(1)` markers) and
+headings as pieces (a title calls a note: "GOETHE E DIDEROT[15]"):
+
+| | links | right | wrong | missed |
+|---|---|---|---|---|
+| version 1 | 4,755 | 576 | 455 | 3,724 |
+| version 2 | 4,755 | 4,617 (97.1 %) | 27 (0.6 %) | 111 |
+
+Of the 27 "wrong", the 10 in 48332 are the same note with "1º" written two ways. 44 of the 111 missed are
+56943's back-of-book index, whose links the truth reads as notes. Three books carry no links (6887, 7817,
+46736), so 203 notes put there cannot be checked; read by eye, they are right. The extraction reads no
+heading, so a note a heading calls stays where the book put it; the reader shows it in the heading.
+
 *The proposal as it was:* **Recommendation: (a) now**, with the census counting the notes (books with notes, markers resolved, notes per
 book). Then (b) or (c) for Architecture with those numbers: (b) if most notes are content, (c) if most are
 apparatus. Said nothing: (a) is built and measured, nothing else moves.
