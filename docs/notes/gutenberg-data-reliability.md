@@ -76,3 +76,27 @@ The JSON-LD form is to be adopted when checks travel.
 
 (a) fits the operator's "the community will contribute… to the subsequent review". Its cost is a new claim type in
 09 §9.5.
+
+## 4. The reliability index (the operator, 2026-12-07; DRAFT, sent to Architecture through München)
+
+*The operator: "As for the image collection, add a reliability index, based on the score of the language and the
+time frame of the language (correct over total) … this reliability index must be adopted globally. So far a
+non-fiction, non memory text book has reliability of 100%. A hand written entry let's assume 100% as well. A
+machine made entry has the reliability scoring resulting from our measurements."*
+
+- **R, between 0 and 1.**
+  - Human-authored: 1.0. That is a non-fiction, non-memoir book's own text, or an entry written by hand.
+  - Machine-made: its step's measured precision, correct / total on a blind sample (§2), with unsure rows in the
+    total. The 95 % Wilson interval and n are shown beside it.
+- **Key of a measurement.** It is (task, pipeline version, language, the language's time frame). The time frame
+  comes from the collection's own corpus.
+- **A chain.** It is the product of its steps (OCR then extraction: R_ocr × R_extract), until a joint
+  measurement replaces it.
+- **A person's check.** A confirmed entry counts as hand-made (1.0). A wrong one is disputed, never deleted. This
+  would replace §3's levels with a number.
+- **Open questions.**
+  - The R of fiction and memoir.
+  - Whether R is stored per key in the Codex or per claim.
+  - Whether R orders results (invariant 4's five conditions); until then it is shown, never ranked.
+  - The 09 §9.5 field.
+  - Alignment with the image collection's definition, which is being asked.
