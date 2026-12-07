@@ -150,12 +150,15 @@ def test_a_command_on_a_locked_collection_is_refused_before_it_acts(node, monkey
     why = louise._locked_refusal(_ns(louise.cmd_vectors_build, "gutenberg"))
     assert why and "gutenberg is locked" in why and "unlock gutenberg" in why
     for fn in (louise.cmd_records_fetch, louise.cmd_check, louise.cmd_share,
-               louise.cmd_collection_refit, louise.cmd_node_resume):
+               louise.cmd_collection_refit, louise.cmd_node_pause):
         assert louise._locked_refusal(_ns(fn, "gutenberg")), fn.__name__
-    # its three acts, its lock, and what only reads it
+    # its three acts, its lock, what only reads it — and a pause LIFTED, which
+    # works on nothing (operator, 2026-12-07, "A": Normattiva-DAR's pause, left
+    # by its boxing, could not be cleared)
     for fn in (louise.cmd_collection_rename, louise.cmd_collection_forget,
                louise.cmd_vectors_export, louise.cmd_collection_unlock,
-               louise.cmd_collection_lock, louise.cmd_config_show, louise.cmd_vectors_show):
+               louise.cmd_collection_lock, louise.cmd_config_show, louise.cmd_vectors_show,
+               louise.cmd_node_resume):
         assert louise._locked_refusal(_ns(fn, "gutenberg")) is None, fn.__name__
     # an unlocked one, or a command that names none
     write()

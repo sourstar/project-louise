@@ -3577,6 +3577,11 @@ _LOCK_ALLOWS = frozenset({
     "cmd_deposit_erase",                                 # a removal, and a privacy duty (02 §2.9)
     "cmd_collection_lock", "cmd_collection_unlock",
     "cmd_collection_state",                              # online again, or the other offline state
+    # a pause LIFTED from a kept collection works on nothing: it stays kept by its
+    # lock or its state, and a pause left from before is not left for ever
+    # (operator, 2026-12-07, "A": Normattiva-DAR's, left by its boxing on 11-29,
+    # refused here as "not worked on"). `node pause` of one stays refused
+    "cmd_node_resume",
     # read only
     "cmd_source_list", "cmd_deposit_list", "cmd_deposit_show",
     "cmd_records_show", "cmd_issues_list", "cmd_config_show", "cmd_rage_settings_show",
