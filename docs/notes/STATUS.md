@@ -77,6 +77,17 @@ measured (published figures disagree).
   - Probed here: 1.7.0 lets the GIL go while it reads.
   - Owed from the node: resume seconds, the index's carry rate against lbzip2's skip, and the pass's entities/s
     after a seek against before (after a seek, the rest of the pass reads through indexed_bzip2, not lbzip2).
+- **THE PACK LOOPED AT 19 M, ROOM HELD BY IDLE PARSE CHILDREN** (München, 10:07–10:53Z on 141b45fd). Each lap
+  skipped to entity 19,000,000 (16–19 min), waited 600 s for ONE child (1.1 GiB) and stopped with no chunk. At
+  10:23Z: working set 19.6 of 24.0 GiB (anon 18.97, active_file 0.02); main 6.31 GiB; fifteen parse children
+  12.42 GiB (0.83–0.91 each) while the pool ran 0.1–0.6 of its 11 slots; 0.8 GiB reserved. Admission needs
+  used + reserved + 1.1 ≤ 20.4 GiB, so the pass was ~0.5 GiB short. A parse part short of room has the
+  children's keep given back (`recycle_for_room`); the pack's wait beside the pool did not, and the trickle of
+  parts kept `release_idle`'s 600 s quiet from ever coming. FIXED: a WAIT beside the pool (`parallel.reserve(…,
+  beside=)`; the pack with nothing computing) stops the pool when its children keep at least the shortfall and
+  no part is in them. The next parse batch starts fresh children. A prefetch (it runs in the pool) and an ask
+  beside a computing child never stop it. The pack's wait and stop lines now say who holds the room
+  (`parallel.room_said`). Owed: the next lap's lines on the node (`its 15 children stopped …`, then chunks).
 - **A STEP-SISTER'S PROMPT IS HER SOURCE'S OWN** (operator: "each source supplies its own prompt, with an
   operator option"): a plugin's `describe_prompt` (the Met's = the platform's text, no bytes move), the
   platform's where it supplies none, or `create step --prompt-file`; `create step` says which. The candidate

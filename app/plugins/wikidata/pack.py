@@ -1217,15 +1217,17 @@ def _room(computing: bool, stop: Callable[[], bool] | None, say: Callable[[str],
     if give is not None or computing:
         return give
     say(f"[wikidata] pack: {what}: waiting for room in the worker's memory for one more child "
-        f"({CHILD_BYTES / 2 ** 30:.1f} GiB; {parallel.reserved() / 2 ** 30:.1f} GiB reserved by the parse "
-        f"pool and this pass)")
+        f"({CHILD_BYTES / 2 ** 30:.1f} GiB; {parallel.room_said(CHILD_BYTES)})")
     until = time.monotonic() + ROOM_WAIT_MAX_S
     while not (stop is not None and stop()):
         if time.monotonic() >= until:
             say(f"[wikidata] pack: {what}: no room for a child in {ROOM_WAIT_MAX_S:.0f} s: the pass stops "
-                f"here, resumable at its chunk")
+                f"here, resumable at its chunk ({parallel.room_said(CHILD_BYTES)})")
             return None
-        give = parallel.reserve(CHILD_BYTES, wait_s=ROOM_WAIT_S)
+        # with nothing of it computing, the parse pool's idle children give
+        # back what they keep when that is the room (`parallel.reserve`'s
+        # `beside`; 2026-12-07, fifteen of them kept 12.4 GiB at 19 M)
+        give = parallel.reserve(CHILD_BYTES, wait_s=ROOM_WAIT_S, beside=f"the wikidata pack's child ({what})")
         if give is not None:
             return give
     return None

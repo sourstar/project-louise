@@ -174,3 +174,80 @@ def test_a_preparation_the_pool_refuses_gives_its_reservation_back(monkeypatch):
     assert len(parallel.prefetch(c, ROWS)) == 2, "not remembered as sent"
     for f in pool.futures:
         f.set_result([])
+
+
+# -- beside the pool: its idle children's keep (2026-12-07, the pack at 19 M) --------------------
+
+class _Child:
+    def __init__(self, pid: int):
+        self.pid = pid
+
+
+class _KeepingPool:
+    """The shared pool's stand-in: fifteen children, each keeping 0.85 GiB."""
+
+    def __init__(self, n: int = 15):
+        self._processes = {i: _Child(10_000 + i) for i in range(n)}
+
+
+def _node(monkeypatch, *, main: float = 7.2, each: float = 0.85, n: int = 15) -> dict:
+    """München's 10:23Z reading, rounded: the working set is the main
+    process (6.31 GiB, and what else ran beside it) plus what the pool's
+    children keep, until the pool is stopped."""
+    state = {"pool": _KeepingPool(n), "stopped": []}
+    monkeypatch.setattr(parallel, "_pool", state["pool"])
+    monkeypatch.setattr(parallel, "_pool_size", n)
+    monkeypatch.setattr(parallel, "_anon_of", lambda pid: int(each * GB))
+    monkeypatch.setattr(parallel, "discard", lambda ex, *a, **k: state["stopped"].append(ex))
+    monkeypatch.setattr(parallel, "pool_memory", lambda: None)
+    monkeypatch.setattr(scheduled_checks, "cgroup_memory", lambda cgroup=None: (
+        24 * GB, int(main * GB) + (0 if state["stopped"] else n * int(each * GB))))
+    parallel.forget_users()
+    return state
+
+
+def test_a_pass_beside_the_pool_has_its_idle_childrens_keep_given_back(monkeypatch, capsys):
+    # München's reading: 6.31 GiB main + 15 children at 0.85 + 0.8 reserved
+    # + the child's 1.1 is past 24 x 0.85 = 20.4: no room, lap after lap
+    state = _node(monkeypatch, main=6.31)
+    other = parallel.reserve(int(0.8 * GB))
+    assert other is not None
+    try:
+        child = int(1.1 * GB)
+        assert parallel.room_short(child) > 0
+        kept = 15 * int(0.85 * GB) / GB
+        assert f"the parse pool's 15 children keep {kept:.1f} GiB" in parallel.room_said(child)
+        give = parallel.reserve(child, wait_s=0.2, beside="the wikidata pack's child (latest-all.json.bz2)")
+        assert give is not None and state["stopped"] == [state["pool"]] and parallel._pool is None
+        give()
+        line = capsys.readouterr().err
+        assert "its 15 children stopped: what they kept held the room the wikidata pack's child " \
+               "(latest-all.json.bz2) (1.1 GiB;" in line and f"{kept:.1f} GiB kept by 15 children)" in line, line
+    finally:
+        other()
+
+
+def test_the_keep_is_not_given_back_under_a_part_in_the_pool(monkeypatch):
+    state = _node(monkeypatch)
+    parallel._occupy("pubmed", 1)
+    try:
+        assert "a part in it (pubmed)" in parallel.room_said(int(1.1 * GB))
+        assert parallel.reserve(int(1.1 * GB), wait_s=0.2, beside="the wikidata pack's child (d)") is None
+        assert state["stopped"] == [], "a part is in the pool: kept, and the pass waits as before"
+    finally:
+        parallel._occupy("pubmed", -1)
+
+
+def test_only_a_wait_beside_the_pool_stops_it(monkeypatch):
+    state = _node(monkeypatch)
+    assert parallel.reserve(int(1.1 * GB), wait_s=0.2) is None, "a prefetch runs IN the pool: never"
+    assert parallel.reserve(int(1.1 * GB), beside="the wikidata pack's child (d)") is None, \
+        "an ask that does not wait (a child of the pass computing gives room back): never"
+    assert state["stopped"] == []
+
+
+def test_a_keep_smaller_than_the_shortfall_is_not_stopped_for_nothing(monkeypatch):
+    # 19.5 GiB beside the pool: its children's 0.3 cannot make the 0.5 short
+    state = _node(monkeypatch, main=19.5, each=0.02, n=15)
+    assert parallel.reserve(int(1.1 * GB), wait_s=0.2, beside="the wikidata pack's child (d)") is None
+    assert state["stopped"] == []
