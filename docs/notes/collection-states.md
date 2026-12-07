@@ -119,3 +119,25 @@ manifest, the text index and the Lance table.
    once online: the marks make the text stage index it again, the catalogue
    backfill and the facets find no index, and `vector_index.ensure` builds
    what a table lacks. OPEN: importing a peer's copy straight into Boxed.
+5. **Built (2026-12-07): the Archive tab** (operator, verbatim: "Make an
+   archive tab with the offline collections, shelved and archived. The
+   online collections shall have an "shelf" button moving the collection in
+   shelved state. The collection is not visible anymore in library but in
+   archive. There the collection has "unshelf" and "box" buttons in shelved
+   state, and unbox only in boxed state. Both unshelf and unbox bring the
+   collection back to the online state and the library tab. Any change of
+   state must be confirmed."). app/archive.py, `GET /admin/archive`,
+   `GET|POST /admin/library/<c>/state[/plan]`:
+   - each button writes the state by `set_state`, the command line's
+     writer, so both refuse alike; its confirmation is `plan`, the same
+     refusals asked with nothing written (`set_state(dry_run=True)`), with
+     what the act does and its sizes (the folder to move, the indexes a box
+     deletes);
+   - "the online state" is decided, not asked (RULE 2): `lazy` where the
+     table is the directory beside the collection on a node with a Lance
+     root, `ready` otherwise, so a shelf and an unshelf with nothing moved
+     between leave the collection as it was;
+   - the buttons move and delete NO bytes: the folder's move and a box's
+     deletions stay the offline pass (`--apply`, the node stopped), which
+     the card and the confirmation name while it is owed. OPEN, the
+     operator's to decide: whether the node runs that pass by itself.

@@ -29,6 +29,8 @@ try{var t=localStorage.getItem('louise-theme');if(t)document.documentElement.dat
   <a href="/ask" class="{{ 'active' if active=='ask' else '' }}">Ask</a>
   {% if not (viewer and viewer.role == 'user') %}
   <a href="/admin/library" class="{{ 'active' if active=='library' else '' }}">Library</a>
+  {# the offline collections, shelved and boxed (operator, 2026-12-07) #}
+  <a href="/admin/archive" class="{{ 'active' if active=='archive' else '' }}">Archive</a>
   <a href="/admin/network" class="{{ 'active' if active=='network' else '' }}">Network</a>
   <a href="/admin/system" class="{{ 'active' if active=='system' else '' }}">System</a>
   <a href="/admin/users" class="{{ 'active' if active=='users' else '' }}">Users</a>

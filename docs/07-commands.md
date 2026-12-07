@@ -2817,7 +2817,11 @@ state = "ready"                                # optional (2026-11-29, operator;
                                                # takes its name, copied, verified, switched, resumable — `--apply` with the
                                                # node stopped (app/shelf.py); boxed first prunes every derived index
                                                # (`shelf.prune`), which the worker builds again once it is online.
-                                               # `hold collection state`, `--set state=…` (app/collection_lock.py `set_state`)
+                                               # `hold collection state`, `--set state=…` (app/collection_lock.py `set_state`),
+                                               # and the web's buttons (operator, 2026-12-07): a Library card's shelf…, the
+                                               # Archive tab's unshelf… / box… (shelved) and unbox… (boxed), each confirmed
+                                               # first; online = ready, or lazy where its table is beside it (app/archive.py).
+                                               # The bytes move at the `--apply` pass, as from the command line
 share_slices = ["year=1980-1984"]              # optional: serving narrowed to these slices (`share --slices`); absent = all held
 share_kinds  = ["records"]                     # optional: and these member kinds (`share --kinds`); terms, validation,
                                                # calibration and seals are served whatever it says (amended 2026-10-07)

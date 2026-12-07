@@ -183,7 +183,14 @@
       <label class="check" title="shown to admins only: it keeps fetching and embedding, and a reader who is not an admin does not see, search or read it. Untick to show it to every reader">
         <input type="checkbox" data-hide {{ 'checked' if c.hidden }} onchange="setHidden('{{ c.name }}', this.checked, this)">hide</label>
     </div>
+    {# SHELF (operator, 2026-12-07): offline, to the Archive tab — asked
+       first, the confirmation saying what it does (app/archive.py) #}
+    <div style="flex:0 0 auto;min-width:0;align-self:flex-end;padding-bottom:6px">
+      <button data-shelf title="offline: nobody searches it, nothing is fetched or processed for it; it still seeds. It moves to the Archive tab"
+              onclick="changeState('{{ c.name }}', 'shelved')">shelf…</button>
+    </div>
   </div>
+  {% if c.folder_back %}<div class="note" data-folder-back>{{ c.folder_back }}</div>{% endif %}
   {# WHICH HELD SLICES ARE EMBEDDED (07 §7.8 `embed_slices`; operator,
      2026-11-07: wikidata's grow dialog showed its 14 held families checked,
      read as the 9 embedded) — as the worker resolves it, in sight beside
@@ -410,6 +417,11 @@
       <label class="check" title="shown to admins only: its claims are never attached, shown or walked for a reader who is not an admin. Untick to show them to every reader">
         <input type="checkbox" data-hide {{ 'checked' if a.hidden }} onchange="setHidden('{{ a.name }}', this.checked, this)">hide</label>
     </div>
+    {# SHELF (operator, 2026-12-07): offline, to the Archive tab #}
+    <div>
+      <button data-shelf title="offline: its claims are attached for nobody; it still seeds. It moves to the Archive tab"
+              onclick="changeState('{{ a.name }}', 'shelved')">shelf…</button>
+    </div>
     {# operator, 2026-11-13: "I want a checkbox in the gui" — shown where a
        method this node runs can make the claims (annotation_methods.not_fitting);
        ticked from the file's `method` #}
@@ -475,18 +487,18 @@
    seen by the scripts block #}
 <div class="panel" id="offer">
   {# LOCKED (07 §7.8 `locked`): held, kept as it is, and allowed three acts —
-     rename… (the name pages show), export bundle, remove… — and its lock box #}
+     rename… (the name pages show), export bundle, remove… — and its lock box.
+     An OFFLINE collection (07 §7.8 `state`) is on the Archive tab
+     (operator, 2026-12-07), locked or not #}
   {% if locked|default([], true) %}
-  <h2>Locked or offline <span class="badge">{{ locked|length }}</span></h2>
+  <h2>Locked <span class="badge">{{ locked|length }}</span></h2>
   {% for l in locked|default([], true) %}
-  {# OFFLINE (07 §7.8 `state`, 2026-11-29): kept the same way, still seeding;
-     brought online by `louise hold collection state <name> ready` #}
-  <div class="panel" data-collection="{{ l.name }}" data-kind="locked"{% if l.offline %} data-offline="{{ l.offline }}"{% endif %}>
-    <h2><span data-label title="local name {{ l.name }}">{{ label(l.name) }}</span>{% if l.lock|default(true) %} <span class="badge brass">locked</span>{% endif %}{% if l.offline %} <span class="badge">offline · {{ l.offline }}</span>{% endif %}{% if l.annotations %} <span class="badge">annotations</span>{% endif %}</h2>
+  <div class="panel" data-collection="{{ l.name }}" data-kind="locked">
+    <h2><span data-label title="local name {{ l.name }}">{{ label(l.name) }}</span>{% if l.lock|default(true) %} <span class="badge brass">locked</span>{% endif %}{% if l.annotations %} <span class="badge">annotations</span>{% endif %}</h2>
     <div class="note">{{ l.reason }}</div>
     <div class="row">
       <div>
-        <label class="check" title="{% if l.offline %}locked as well, it is not shared either; offline, it still seeds{% else %}untick to serve it again: searched, shared as its file says, fetched for and processed from the worker's next round{% endif %}">
+        <label class="check" title="untick to serve it again: searched, shared as its file says, fetched for and processed from the worker's next round">
           <input type="checkbox" data-lock{% if l.lock|default(true) %} checked{% endif %} onchange="setLocked('{{ l.name }}', this.checked, this)">lock</label>
       </div>
     </div>
@@ -633,6 +645,7 @@
 </div>
 {% endblock %}
 {% block scripts %}
+{% include "_fragments/state_change.html" %}
 <script>
 let WORKER_STATE="{{ worker_state }}";
 const GROW_OPTIONS={};
