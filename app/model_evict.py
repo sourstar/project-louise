@@ -166,6 +166,7 @@ LocalAI sees every load. Then this module could go.
 from __future__ import annotations
 
 import contextvars
+import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -1313,16 +1314,41 @@ def room_before_load(server: str, model: str) -> Outcome | None:
         return None
     from app import model_use
     # only a load WORK waits on may page: Louise's own (a preload, a check, a gate) keeps today's rule.
-    # A PERSON'S QUESTION pre-empts (`make_room`'s `preempt`): its loads unload a busy model it
-    # does not use rather than wait or page beside it
-    question = bool(model_use.counts()) and _question_open()
+    # A PERSON'S QUESTION pre-empts (`make_room`'s `preempt`): ITS OWN loads — this process
+    # asks (`question_asked`), not merely a claim somewhere on the node — unload a busy model
+    # it does not use rather than wait or page beside it; every model its questions asked
+    # for stays (a leg's busy encoder is never taken by the next leg's load)
+    asked = question_asked(server, model) if model_use.counts() else None
     return make_room_for(server, model, horizon=horizon_for(server, model), page=bool(model_use.counts()),
-                         preempt=question, protect=question_models() if question else ())
+                         preempt=asked is not None,
+                         protect=set(question_models()) | asked if asked is not None else ())
 
 
-def _question_open() -> bool:
+#: (server, model) the questions of THIS process asked for while one runs
+#: (`question_asked`): forgotten when none runs here
+_asked: set[tuple[str, str]] = set()
+_asked_lock = threading.Lock()
+
+
+def question_asked(server: str, model: str | None) -> frozenset[tuple[str, str]] | None:
+    """None where no person's question or search runs in THIS process
+    (`dispatch.asking_here`): another process's load — a describe pass's
+    reload, a gate, the worker — takes no question's priority, even while a
+    person asks (review of 08c05bc2: keyed on the node's claim, the describe
+    pass's own reload would have pre-empted the question's busy reranker).
+    Otherwise `(server, model)` is noted, and every model this process's
+    questions asked for since one began is returned: a question's own,
+    busy or not, which its loads never take (`model_load.ensure_loaded` notes
+    each). Never raises."""
     try:
         from app.rage import dispatch
-        return dispatch.interactive_active()
-    except Exception:   # noqa: BLE001 — unread: no question, today's rule
-        return False
+        here = dispatch.asking_here()
+    except Exception:   # noqa: BLE001 — unread: no question here, today's rule
+        here = False
+    with _asked_lock:
+        if not here:
+            _asked.clear()
+            return None
+        if model:
+            _asked.add((server, model))
+        return frozenset(_asked)

@@ -223,6 +223,44 @@ def test_a_persons_question_preempts_a_busy_model_it_does_not_use_after_the_idle
         "the idle one first, then the busy one the question does not use"
 
 
+def test_only_this_process_s_question_preempts_and_every_model_it_asked_for_stays(card, monkeypatch):
+    """Review of 08c05bc2: keyed on the node's claim, ANY load made while a
+    person asked — the describe pass's own reload, a gate, the worker — took
+    the question's priority, and could unload the question's busy reranker
+    (only chat and the translator were kept). A load pre-empts only where
+    THIS process asks, and every model its questions asked for stays."""
+    from app.rage import dispatch
+    got: list[dict] = []
+    monkeypatch.setattr(model_evict, "need_of", lambda server, model: 6_000 * MIB)
+    monkeypatch.setattr(model_evict, "make_room",
+                        lambda server, **kw: got.append(kw) or model_evict.Outcome(True))
+    monkeypatch.setattr(dispatch, "interactive_active", lambda: True)     # a person asks, elsewhere
+    card({})
+    model_evict.before_load(S, "louise-describe-35b")
+    assert got[-1]["preempt"] is False and not got[-1]["protect"], "another process's load: its own rule"
+    with dispatch.searching():
+        model_evict.question_asked(S, "louise-rerank-nemotron-1b")       # the question's reranker
+        model_evict.before_load(S, "vega-qwen3-embedding-4b")
+        assert got[-1]["preempt"] is True
+        assert (S, "louise-rerank-nemotron-1b") in set(got[-1]["protect"]), "its own busy reranker stays"
+        with model_use.not_work():
+            model_evict.before_load(S, "vega-qwen3-embedding-4b")
+        assert got[-1]["preempt"] is False, "Louise's own load (a warm, a check) keeps its rule"
+    model_evict.before_load(S, "louise-describe-35b")
+    assert got[-1]["preempt"] is False, "the question over: nothing pre-empts"
+    assert model_evict.question_asked(S, "x") is None
+
+
+def test_a_question_s_model_is_noted_by_its_load_loaded_or_not(card):
+    from app.rage import dispatch
+    card({"louise-rerank-nemotron-1b": 1_200})
+    model_load.ensure_loaded(S, "louise-rerank-nemotron-1b", lambda b: None, caller="rerank", max_age_s=0.0)
+    assert model_evict.question_asked(S, None) is None, "no question here: nothing noted"
+    with dispatch.searching():
+        model_load.ensure_loaded(S, "louise-rerank-nemotron-1b", lambda b: None, caller="rerank", max_age_s=0.0)
+        assert (S, "louise-rerank-nemotron-1b") in model_evict.question_asked(S, None)
+
+
 # ---- (b) a warm or a check is no use ----------------------------------------------
 
 def test_warm_and_check_traffic_writes_no_use(card, monkeypatch):
