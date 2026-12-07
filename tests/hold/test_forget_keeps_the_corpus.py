@@ -166,3 +166,31 @@ def test_the_workers_own_fetch_does_not_refuse_its_forget(node, monkeypatch):
     monkeypatch.setitem(claim_mod._held_fds, str(state / "acquire.lock"), (-1, None))
     assert claim_mod.held_elsewhere(state / "manifest.sqlite") is None
     assert forget_mod.forget(root, "met", dry_run=True)["dry_run"]
+
+
+def test_a_real_manifest_s_claim_is_read_by_name_not_crashed_on(node, monkeypatch):
+    """The node, 2026-12-07: `forget gutenberg --dry-run` crashed in
+    `held_elsewhere` (a plain connection; `get_control` reads `row["value"]`).
+    An empty file never reached the read; a manifest with its control row does."""
+    import json
+    import sqlite3
+    import time
+    from app.acquire import claim as claim_mod
+    root, _, _ = node
+    state = root / "met" / "state"
+    state.mkdir()
+    man = state / "manifest.sqlite"
+    con = sqlite3.connect(man)
+    con.execute("CREATE TABLE control(key TEXT PRIMARY KEY, value TEXT)")
+    other = {"pid": 4242, "holder": "another-container pid 4242", "ts": time.time(), "source_id": "met",
+             "boot": claim_mod.boot_id(), "up": claim_mod.uptime()}
+    con.execute("INSERT INTO control VALUES(?, ?)", (claim_mod.CLAIM_KEY, json.dumps(other)))
+    con.commit()
+    con.close()
+    assert claim_mod.held_elsewhere(man) == "another-container pid 4242", "a live claim of another process"
+    con = sqlite3.connect(man)
+    con.execute("UPDATE control SET value=? WHERE key=?",
+                (json.dumps({**other, "ts": 0, "up": 0, "boot": "an earlier boot"}), claim_mod.CLAIM_KEY))
+    con.commit()
+    con.close()
+    assert claim_mod.held_elsewhere(man) is None, "a stale claim refuses nothing"

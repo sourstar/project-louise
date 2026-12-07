@@ -198,6 +198,9 @@ def held_elsewhere(manifest_path) -> str | None:
     if Path(manifest_path).is_file():
         try:
             con = sqlite3.connect(Path(manifest_path).resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
+            # rows by name, as every manifest connection reads them (`db.get_control`):
+            # a plain tuple crashed the forget's dry run on the node (2026-12-07, gutenberg)
+            con.row_factory = sqlite3.Row
             try:
                 claim = read_claim(con)
             finally:
