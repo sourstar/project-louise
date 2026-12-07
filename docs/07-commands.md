@@ -267,7 +267,8 @@ louise hold
                                                                        shelved / boxed: with --apply its whole folder goes to the archive root
                                                                        (LOUISE_ARCHIVE_ROOT) behind a link, and comes back when it is online
                                                                        again — an offline pass: the node-wide worker lock, exit 3 while the
-                                                                       worker runs (`node stop` first). boxed first prunes every derived index
+                                                                       worker runs, whose own mover does the same in the background
+                                                                       (app/shelf_mover.py, 2026-12-07). boxed first prunes every derived index
                                                                        (the text index, its catalogue and facets, every Lance index; never the
                                                                        records, the vectors or the corpus), rebuilt by the worker once online
               migrate <collection> [--apply]                           the 09 §9.3 fields a Codex predates added, each as null — collection_id moves; printed unless --apply
@@ -2814,10 +2815,18 @@ state = "ready"                                # optional (2026-11-29, operator;
                                                # the collection (`hold collection state <c> <state> --apply`, the collection
                                                # paused; app/vector_place.py `LAZY`, 2026-11-29). shelved / boxed place the
                                                # whole folder on the archive root (LOUISE_ARCHIVE_ROOT) behind a link that
-                                               # takes its name, copied, verified, switched, resumable — `--apply` with the
-                                               # node stopped (app/shelf.py); boxed first prunes every derived index
-                                               # (`shelf.prune`), which the worker builds again once it is online.
-                                               # `hold collection state`, `--set state=…` (app/collection_lock.py `set_state`)
+                                               # takes its name, copied, verified, switched, resumable (app/shelf.py); boxed
+                                               # first prunes every derived index (`shelf.prune`), which the worker builds
+                                               # again once it is online. THE RUNNING WORKER moves them (operator, 2026-12-07,
+                                               # "C": app/shelf_mover.py, a beat a minute, one collection at a time, under its
+                                               # own lock, the seeder let go of its manifest); with the node stopped,
+                                               # `--apply` does the same. Back ONLINE with its folder still on the archive
+                                               # root, it stays kept — not searched, not run — until the worker has moved it
+                                               # back (`collections.coming_back`), then served from its place.
+                                               # `hold collection state`, `--set state=…` (app/collection_lock.py `set_state`),
+                                               # and the web's buttons (operator, 2026-12-07): a Library card's shelf…, the
+                                               # Archive tab's unshelf… / box… (shelved) and unbox… (boxed), each confirmed
+                                               # first; online = ready, or lazy where its table is beside it (app/archive.py).
 share_slices = ["year=1980-1984"]              # optional: serving narrowed to these slices (`share --slices`); absent = all held
 share_kinds  = ["records"]                     # optional: and these member kinds (`share --kinds`); terms, validation,
                                                # calibration and seals are served whatever it says (amended 2026-10-07)

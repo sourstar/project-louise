@@ -4232,14 +4232,20 @@ def library_page(request: Request):
     # this node runs, or another refusal — is shown HERE with the reason in
     # plain words, where the operator looks, not only on the System page
     # LOCKED (07 §7.8 `locked`): on their own cards, with the three acts a
-    # locked collection allows — not among the collections waiting for a cause
-    # OFFLINE (07 §7.8 `state`, 2026-11-29) is kept the same way, and says so
+    # locked collection allows — not among the collections waiting for a cause.
+    # OFFLINE (07 §7.8 `state`) is on the Archive tab (operator, 2026-12-07:
+    # "The collection is not visible anymore in library but in archive"), so
+    # the cards here are the LOCKED ones only — and one COMING BACK online is
+    # on the Archive tab too, until the worker's mover has brought its folder
+    # back (app/shelf_mover.py)
+    held_kept = collections_mod.load_locked()
+    archived = {c.name for c in held_kept
+                if collections_mod.is_offline_collection(c) or collections_mod.coming_back(c.name)}
     locked = [{"name": c.name, "source": c.source, "reason": collections_mod.locked_says(c.name),
                "annotations": collections_mod.is_annotations(c),
-               "lock": bool(getattr(c, "locked", False)),
-               "offline": getattr(c, "state", None) if collections_mod.is_offline_collection(c) else None}
-              for c in collections_mod.load_locked()]
-    locked_names = {x["name"] for x in locked}
+               "lock": bool(getattr(c, "locked", False))}
+              for c in held_kept if c.name not in archived]
+    locked_names = {x["name"] for x in locked} | archived
     refused = [{"name": r.name, "reason": r.reason} for r in [*collections_mod.refusals(), *left_out]
                if r.name not in locked_names] + broken
     return TEMPLATES.TemplateResponse(request, "library.html", {
@@ -4890,6 +4896,55 @@ def collection_hide_box(name: str, body: HiddenBody):
     except collection_file.SetRefused as e:
         raise HTTPException(400, str(e)) from None
     return {"ok": True, "persisted": True, "hidden": bool(out.get("hidden", body.hidden))}
+
+
+class StateBody(BaseModel):
+    to: str
+
+
+@admin_router.get("/library/{name}/state/plan")
+def collection_state_plan(name: str, to: str):
+    """What a shelf, box, unshelf or unbox does to `name`, in plain words,
+    for its confirmation (operator, 2026-12-07: "Any change of state must be
+    confirmed"); nothing written (app/archive.py `plan`). 400 for an act not
+    offered from the state it is in."""
+    from . import archive
+    _held_or_404(name, locked_ok=True)
+    try:
+        return archive.plan(archive.held_root(), name, to)
+    except archive.Refused as e:
+        raise HTTPException(400, str(e)) from None
+
+
+@admin_router.post("/library/{name}/state")
+def collection_state_change(name: str, body: StateBody):
+    """The Library's shelf button and the Archive's unshelf, box and unbox
+    (operator, 2026-12-07; 07 §7.8 `state`): the state written to the
+    collection's file as `hold collection state` writes it — the worker lets
+    it go, or takes it back, at its next round; the bytes move at the offline
+    pass (app/archive.py). 400 with the reason where it is refused."""
+    from . import archive, collection_lock
+    _held_or_404(name, locked_ok=True)
+    try:
+        out = archive.apply(archive.held_root(), name, body.to)
+    except (archive.Refused, collection_lock.LockRefused) as e:
+        raise HTTPException(400, str(e)) from None
+    display_names.invalidate()
+    try:
+        node_state.request_digest()       # 04 §4.5: what this node serves changed
+    except Exception:   # noqa: BLE001
+        pass
+    return {"ok": True, "persisted": True, **out}
+
+
+@admin_router.get("/archive", response_class=HTMLResponse)
+def archive_page(request: Request):
+    """The Archive tab (operator, 2026-12-07): the offline collections,
+    shelved and boxed, each with its acts — unshelf and box when shelved,
+    unbox when boxed (app/archive.py)."""
+    from . import archive
+    return TEMPLATES.TemplateResponse(request, "archive.html", {
+        "active": "archive", "cards": archive.cards()})
 
 
 _p2p_cache: dict[str, tuple[float, dict | None]] = {}

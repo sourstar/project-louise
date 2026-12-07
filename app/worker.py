@@ -7801,6 +7801,8 @@ def _node_line(stage: str):
     return log
 
 
+#: how long the exit waits for the shelf mover's copy to stop at its block
+SHELF_STOP_WAIT_S = 30.0
 #: how often the publisher looks for finished led parts (config.PUBLISH_BEAT_S)
 PUBLISH_BEAT_S = config.PUBLISH_BEAT_S
 #: the publisher's last pass per collection, for whoever asks; written by the
@@ -8611,6 +8613,14 @@ def run_forever():
     # this node holds, bundled and announced as the embed stage finishes
     # them (`_publisher`); its own thread, a pass is minutes of IO and hashing
     threading.Thread(target=_publisher, name="publisher", daemon=True).start()
+    # 07 §7.8 `state`, the bytes (operator, 2026-12-07, "C"): an offline
+    # collection's folder to the archive root and back, a box's indexes
+    # pruned, in the background (app/shelf_mover.py); its own thread, a move
+    # is minutes to hours of copying, one collection at a time
+    from . import shelf_mover
+    shelf_thread = threading.Thread(target=shelf_mover.loop, args=(_stop, _node_line("shelf")),
+                                    name="shelf-mover", daemon=True)
+    shelf_thread.start()
     # 03 §3.2: the plan, once per cadence per collection, in a child process,
     # one at a time (app/scheduled_checks.py)
     from . import scheduled_checks
@@ -8799,6 +8809,9 @@ def run_forever():
     # its started marker: waited for, so the next start never takes this stop
     # for a run the worker died under (app/scheduled_checks.py)
     check_thread.join(timeout=CHECK_STOP_WAIT_S)
+    # a folder's copy ends within a block (vector_place._copy_one), its
+    # journal kept: the next start resumes it
+    shelf_thread.join(timeout=SHELF_STOP_WAIT_S)
     _release_locks()                     # the node holds a lock only while it runs
     # the resident keeper's last load ends (app/resident.py)
     if resident_thread is not None:
