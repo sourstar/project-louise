@@ -183,12 +183,6 @@
       <label class="check" title="shown to admins only: it keeps fetching and embedding, and a reader who is not an admin does not see, search or read it. Untick to show it to every reader">
         <input type="checkbox" data-hide {{ 'checked' if c.hidden }} onchange="setHidden('{{ c.name }}', this.checked, this)">hide</label>
     </div>
-    {# SHELF (operator, 2026-12-07): offline, to the Archive tab — asked
-       first, the confirmation saying what it does (app/archive.py) #}
-    <div style="flex:0 0 auto;min-width:0;align-self:flex-end;padding-bottom:6px">
-      <button data-shelf title="offline: nobody searches it, nothing is fetched or processed for it; it still seeds. It moves to the Archive tab"
-              onclick="changeState('{{ c.name }}', 'shelved')">shelf…</button>
-    </div>
   </div>
   {% if c.folder_back %}<div class="note" data-folder-back>{{ c.folder_back }}</div>{% endif %}
   {# WHICH HELD SLICES ARE EMBEDDED (07 §7.8 `embed_slices`; operator,
@@ -294,6 +288,10 @@
       <button onclick="confirmAction('rescan', '{{ c.name }}')"{% if not mode_scans %} disabled title="a scan is parsing, and this mode parses nothing"{% endif %}>rescan…</button>
       <button title="the name pages show; its folders, files and the command line keep {{ c.name }}"
               onclick="renameCollection('{{ c.name }}', {{ label(c.name)|tojson|forceescape }})">rename…</button>
+      {# SHELF (operator, 2026-12-07): offline, to the Archive tab — asked
+         first, the confirmation saying what it does (app/archive.py) #}
+      <button data-shelf title="offline: nobody searches it, nothing is fetched or processed for it; it still seeds. It moves to the Archive tab"
+              onclick="changeState('{{ c.name }}', 'shelved')">shelf…</button>
     </div>
     <div class="actions">
       {% if c.paused %}
@@ -417,11 +415,6 @@
       <label class="check" title="shown to admins only: its claims are never attached, shown or walked for a reader who is not an admin. Untick to show them to every reader">
         <input type="checkbox" data-hide {{ 'checked' if a.hidden }} onchange="setHidden('{{ a.name }}', this.checked, this)">hide</label>
     </div>
-    {# SHELF (operator, 2026-12-07): offline, to the Archive tab #}
-    <div>
-      <button data-shelf title="offline: its claims are attached for nobody; it still seeds. It moves to the Archive tab"
-              onclick="changeState('{{ a.name }}', 'shelved')">shelf…</button>
-    </div>
     {# operator, 2026-11-13: "I want a checkbox in the gui" — shown where a
        method this node runs can make the claims (annotation_methods.not_fitting);
        ticked from the file's `method` #}
@@ -457,6 +450,9 @@
              onchange="if(this.files[0])updateAnnotations('{{ a.name }}', this.files[0]); this.value=''">
       <button title="the name pages show; its folders, files and the command line keep {{ a.name }}"
               onclick="renameCollection('{{ a.name }}', {{ label(a.name)|tojson|forceescape }})">rename…</button>
+      {# SHELF (operator, 2026-12-07): offline, to the Archive tab #}
+      <button data-shelf title="offline: its claims are attached for nobody; it still seeds. It moves to the Archive tab"
+              onclick="changeState('{{ a.name }}', 'shelved')">shelf…</button>
       <button onclick="removeCollection('{{ a.name }}', '{{ a.source }}')">remove…</button>
     </div>
     <template data-confirm="remove" data-for="{{ a.name }}">
