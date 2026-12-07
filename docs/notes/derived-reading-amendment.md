@@ -415,3 +415,13 @@ prompt only with the selected imager".
   anyway) takes the winner, so no reading is redone for it.
 - **A source with no prompt of its own** (EUR-Lex's figures: tables, diagrams, formulas) is read with
   the platform's until its plugin supplies one, measured on its own figures.
+- **The test, counted** (München, 2026-12-07, the operator's "Run it"; Qwen3.6-35B-A3B Q4, 52 answers,
+  all ended by the model; A's ten texts byte-identical to 12-06's): **A STAYS.** The ten masterpieces,
+  which B was written against: B 4, A 3, parity 3, about 8 invented or wrong each. B kept the errors it
+  targeted (the open box lid, six Ugolino figures, "appears to read A. Rodin", the closed kouros eyes,
+  one cypress), and lost the armour's fleurs-de-lis and the Bruegel's drinkers. The 16 held-out
+  figures: A 6, B 3, parity 7. B named an artist ("J. Constable"), misread an engraving's church, and
+  saw motifs and arcs that are not there. B's own failure: told to say an inscription is there but
+  unreadable, it invents unreadable inscriptions where none are. Speed is about even (masterpieces
+  5.45 / 4.85 s, figures 3.45 / 3.40 s). A prompt alone does not fix the counting or the signatures;
+  the attribution check (§11) is the tool for signatures.

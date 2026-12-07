@@ -24,7 +24,9 @@ its acknowledgements — and written nowhere. Proved here:
     copy's state is decided by tests 1–4 alone;
   - IN THE REPORTING DEPLOY NOTHING IS WITHHELD.
 """
+import gc
 import json
+from contextlib import closing
 
 import pytest
 from fastapi import HTTPException
@@ -176,6 +178,13 @@ def test_a_refused_copy_is_refused_and_only_a_person_clears_it(node, endpoint):
 # ---- derived, written nowhere ------------------------------------------------------------
 
 def _tree(root) -> dict:
+    """Every file under the node's root, AT REST (2026-12-07, the staging of
+    7bae1059): a manifest connection only the collector closes (a cycle)
+    checkpoints its WAL into the database when it goes — 4096 → 262144 bytes,
+    the -wal and -shm gone — and that fell after the first snapshot and before
+    the second, read as "a decision wrote a file". The garbage is collected
+    before each snapshot, so only what the code under test writes differs."""
+    gc.collect()
     return {str(p.relative_to(root)): (p.stat().st_size, p.stat().st_mtime_ns)
             for p in sorted(root.rglob("*")) if p.is_file()}
 
@@ -640,7 +649,8 @@ def test_a_copy_in_use_before_enforcement_stays_in_use_and_says_by_whose_decisio
     for — its status still reads the decision, but the decision stands in,
     among the reasons, for roots-and-chunks alone."""
     root, collection, codex = node
-    assert backend_gate.embed_allowed(db.connect(collection), collection) is True
+    with closing(db.connect(collection)) as conn:
+        assert backend_gate.embed_allowed(conn, collection) is True
     before = _tree(root)
     enforce(tmp_path, before=[codex.collection_id])
 
@@ -1022,3 +1032,25 @@ def test_a_copy_with_no_snapshot_says_its_checks_wait_for_the_first_one(node, en
     (snaps / "2026-08.json").write_text("{}", encoding="utf-8")
     s = state_of(collection)
     assert "holds no snapshot" not in s.test("roots-and-chunks").detail
+
+
+class _Cycle:
+    def __init__(self, conn):
+        self.conn, self.me = conn, self
+
+
+def test_a_snapshot_is_taken_at_rest_whenever_the_collector_runs(node, endpoint, tmp_path):
+    """The staging of 7bae1059: a manifest connection only the collector
+    frees checkpointed its WAL between the two snapshots of the test above.
+    Here the collector runs between them on purpose: nothing may differ."""
+    root, collection, codex = node
+    gc.disable()
+    try:
+        _Cycle(db.connect(collection))          # garbage only the collector frees
+        before = _tree(root)
+        enforce(tmp_path, before=[codex.collection_id])
+        gc.collect()                            # as it may, anywhere in a long suite
+        state_of(collection)
+        assert _tree(root) == before
+    finally:
+        gc.enable()
