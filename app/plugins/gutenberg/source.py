@@ -357,8 +357,8 @@ class GutenbergSource:
     #: and every vector do not, so the collection that adopts it carries
     #: its vectors (02 §2.4 A1c, `louise dev carry --rebuilt`). marc508 kept
     #: the credit verbatim throughout: nothing was lost, only mis-split.
-    #: PARSER 13 (2026-12-07, the operator: "2nd option" — store each
-    #: paragraph's mark in the record; docs/notes/gutenberg-structure.md):
+    #: PARSER 13 (2026-12-07, the operator: "2nd option", then "B1" — store
+    #: each paragraph's mark in the record; docs/notes/gutenberg-structure.md):
     #: `extra.marks`, the book's OWN markup per paragraph — the classes and
     #: `epub:type`s of the blocks it sits in (`div.titlepage`, `table.indice`,
     #: `div.footnote`, `div.tnote`, `div.verso`, …), which parser 12 read

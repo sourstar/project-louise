@@ -81,8 +81,9 @@ markup, so parser 12 reads them by its regex path and they get no marks.
   in the corpus, beside the record. Its marks are used only where it gives the record's sections back byte for
   byte; otherwise the rules alone apply. The pilot (`chunk_roles`) and the census take the record's
   `extra.marks` where parser 13 wrote them, else these. The cost is one EPUB parse per book read (about 0.13 s).
-- **B1, parser 13** (`pg_epub.sections_marked`, `extra.marks`, `GutenbergSourceV12`) is built and tested,
-  but not part of any deploy: it is a format change, for Architecture. Its text is parser 12's byte for byte
+- **B1, parser 13** (`pg_epub.sections_marked`, `extra.marks`, `GutenbergSourceV12`): **decided by the
+  operator, 2026-12-07: "B1"**. Architecture's review was asked but could not be delivered (that session
+  needs a trusted device). Its text is parser 12's byte for byte
   on 159 books, so every chunk and vector carries. `extra.marks` is 1.1 % of the text raw, 0.3 % compressed.
 
 **Measured against München's hand check** (`tools/measure/gutenberg_structure_expected.json`: 115 findings on
@@ -113,7 +114,7 @@ roles, 4 on collections, 30 books; `gutenberg_structure_census --epubs … --exp
 
 | question | options | pros | cons |
 |---|---|---|---|
-| where the marks live | **B2, read time (built, the operator's word)** | no format change, no records rebuild | one EPUB parse per book read; only where the record's text is the walk's; search and display do not see the roles |
+| where the marks live (**decided: B1**, the operator, 2026-12-07) | B2, read time (built; the fallback for a parser 12 record) | no format change, no records rebuild | one EPUB parse per book read; only where the record's text is the walk's; search and display do not see the roles |
 | | B1, the record (parser 13, built, not deployed) | one answer for search, display and extraction; a verifier reproduces it from the origin | a 09 §9.5 change (`extra.marks`); gutenberg re-created on parser 13 (`louise dev carry --rebuilt`: text identical, vectors carry) |
 | what the title page gives | facts of the BOOK record (title, author, edition, place, publisher, date) read by their own prompt, as an annotation | the edition's details (invariant 11: entity information) | a new step |
 | what a collection gives | each part an item, `P527 has part`, with its own author | the parts become separate works | the same |
