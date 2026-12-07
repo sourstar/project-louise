@@ -769,13 +769,15 @@ class _Room:
         self.lock = _t.Lock()
         self.refusals, self.grants, self.real = refusals, grants, real
         self.asked: list[int] = []
+        self.beside: list[str | None] = []
         self.callers: set[str] = set()
         self.out = self.granted = 0
 
-    def __call__(self, need, *, wait_s=0.0):
+    def __call__(self, need, *, wait_s=0.0, beside=None):
         import sys
         import time as _time
         self.callers.add(sys._getframe(2).f_code.co_name)
+        self.beside.append(beside)
         with self.lock:
             self.asked.append(need)
             refuse = len(self.asked) <= self.refusals or (self.grants is not None and self.granted >= self.grants)
@@ -852,6 +854,8 @@ def test_a_pack_pass_with_no_room_for_a_child_waits_says_so_and_stops_resumable(
     assert not meta["complete"] and meta["chunks"] == 2 and meta["entities"] == 4, meta
     assert sum("waiting for room in the worker's memory for one more child" in m for m in said) == 1, said
     assert any("no room for a child in 0 s: the pass stops here, resumable" in m for m in said), said
+    assert {b for b in room.beside if b} == {f"the wikidata pack's child ({held.name})"}, \
+        "the waits (nothing computing) ask the parse pool's keep; the asks beside a child computing do not"
     assert room.out == 0
     assert not list(pack.pack_dir(held).glob("*.tmp")), "no uncommitted file left"
     monkeypatch.setattr(parallel, "reserve", _Room())
