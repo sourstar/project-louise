@@ -63,8 +63,11 @@ KEEP = 180
 STEP_BYTES = 256 * 2 ** 20
 #: steps kept
 STEPS_KEPT = 20
-#: frames of this application kept per thread, innermost last
-FRAMES = 6
+#: frames of this application kept per thread, innermost last: 12 since
+#: 2026-12-07, when 6 showed 37 threads deep in a records frame read and not
+#: who had called them (the embed stream: worker.py work → _load_chunks →
+#: record_source → pack/records, nine frames)
+FRAMES = 12
 #: innermost frames that are a thread WAITING (the standard library's own
 #: waits): such a thread is counted, not listed
 _WAITS = frozenset({"wait", "get", "select", "poll", "_wait_for_tstate_lock", "accept", "recv", "recv_into",

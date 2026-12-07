@@ -73,13 +73,12 @@ def _layout(path: str) -> tuple[list[int], int]:
 def _group_table(path: str, g: int):
     import pyarrow.parquet as pq
     mtime = Path(path).stat().st_mtime_ns
-    key = (path, g)
-    hit = _groups.get(key)
-    if hit is not None and hit[0] == mtime:
-        return hit[1]
-    table = pq.ParquetFile(path).read_row_group(g, columns=list(READ_COLUMNS))
-    _groups.put(key, (mtime, table), table.nbytes)
-    return table
+    def load() -> tuple[tuple, int]:
+        table = pq.ParquetFile(path).read_row_group(g, columns=list(READ_COLUMNS))
+        return (mtime, table), table.nbytes
+    # one read per group at a time (app/backend.py `get_or_load`); a group of
+    # a file replaced since is read again
+    return _groups.get_or_load((path, g), load, valid=lambda hit: hit[0] == mtime)[1]
 
 
 def read_rows(path: str, start: int, end: int) -> list[dict]:

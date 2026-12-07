@@ -42,7 +42,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Callable
 
-from app import config
+from app import config, single_flight
 
 
 class Template(str, Enum):
@@ -125,6 +125,15 @@ class GroupCache:
     Arrow memory the evicted units held back to the OS
     (`release_arrow_memory`).
 
+    ONE LOAD PER UNIT AT A TIME (`get_or_load`; 2026-12-07, the worker
+    OOM-killed at 00:26:42Z): wikidata's embed stream ran 65 threads, and 37
+    of them missed the same records frame at once and each decoded it —
+    ~173 MB apiece, 6.4 GB in Arrow's pool, then its copies, 20.5 GB anon at
+    the kill. The same miss had killed the worker twice on 2026-11-08 at
+    possession's cache, and `app/single_flight.py` was written then for that
+    one site; it is the cache's own now, so every reader has it. A miss
+    joined to a load in flight is counted (`joined`).
+
     The standard: `cachetools.LRUCache(maxsize, getsizeof=...)`, the same
     policy — not a dependency of ours, and this is its twenty lines. A
     namespaced view over one LRU is what Django's cache `KEY_PREFIX` and
@@ -136,15 +145,17 @@ class GroupCache:
         self._bytes = 0
         self._lock = threading.Lock()
         self._release = release
-        #: owner (a reader's name; None for a direct put) -> [units, bytes, hits, misses]
+        #: owner (a reader's name; None for a direct put) -> [units, bytes, hits, misses, joined]
         self._owners: dict[str | None, list[int]] = {}
         self.evictions = 0
         self.releases = 0
+        #: the loads in flight, one per key (`get_or_load`)
+        self._flights = single_flight.Group()
 
     def _tally(self, owner: str | None) -> list[int]:
         t = self._owners.get(owner)
         if t is None:
-            t = self._owners[owner] = [0, 0, 0, 0]
+            t = self._owners[owner] = [0, 0, 0, 0, 0]
         return t
 
     def _get(self, key, owner: str | None) -> Any:
@@ -156,6 +167,44 @@ class GroupCache:
             self._units.move_to_end(key)
             self._tally(owner)[2] += 1
             return hit[0]
+
+    def _peek(self, key) -> Any:
+        """The unit under `key` or None, nothing counted, its place kept."""
+        with self._lock:
+            hit = self._units.get(key)
+            return None if hit is None else hit[0]
+
+    def _get_or_load(self, key, load: Callable[[], tuple[Any, int]], owner: str | None,
+                     valid: Callable[[Any], bool] | None) -> Any:
+        hit = self._get(key, owner)
+        if hit is not None and (valid is None or valid(hit)):
+            return hit
+        led = []
+
+        def lead() -> Any:
+            led.append(True)
+            # a load that ended between this caller's miss and its flight
+            again = self._peek(key)
+            if again is not None and (valid is None or valid(again)):
+                return again
+            value, nbytes = load()
+            return self._put(key, value, nbytes, owner)
+        value = self._flights.do((owner, key), lead, timeout=LOAD_WAIT_S)
+        if not led:
+            with self._lock:
+                self._tally(owner)[4] += 1
+        return value
+
+    def get_or_load(self, key, load: Callable[[], tuple[Any, int]], *,
+                    valid: Callable[[Any], bool] | None = None) -> Any:
+        """The unit under `key`; on a miss `load()`'s `(value, nbytes)`, put
+        and returned — run by ONE caller per key at a time in this process,
+        the others handed its value (the single-flight pattern, Go's
+        `singleflight.Group.Do`, `app/single_flight.py`), its exception
+        raised to them as in Go. A wait is bounded (LOAD_WAIT_S), then the
+        caller loads itself. `valid(value)`: a unit kept that no longer
+        stands (a file replaced) is a miss."""
+        return self._get_or_load(key, load, None, valid)
 
     def _put(self, key, value, nbytes: int, owner: str | None) -> Any:
         nbytes = int(nbytes)
@@ -229,7 +278,7 @@ class GroupCache:
         with self._lock:
             return {"bytes": self._bytes, "units": len(self._units), "budget": self.budget,
                     "evictions": self.evictions, "releases": self.releases,
-                    "readers": {o: {"bytes": t[1], "units": t[0], "hits": t[2], "misses": t[3]}
+                    "readers": {o: {"bytes": t[1], "units": t[0], "hits": t[2], "misses": t[3], "joined": t[4]}
                                 for o, t in self._owners.items() if o is not None}}
 
     @property
@@ -260,6 +309,13 @@ class CacheReader:
     def put(self, key, value, nbytes: int) -> Any:
         return self.cache._put((self.name, key), value, nbytes, self.name)
 
+    def get_or_load(self, key, load: Callable[[], tuple[Any, int]], *,
+                    valid: Callable[[Any], bool] | None = None) -> Any:
+        """`GroupCache.get_or_load` under this reader's keys: what every
+        reader calls on a miss, never `get` then `put`
+        (tests/test_read_cache.py holds them to it)."""
+        return self.cache._get_or_load((self.name, key), load, self.name, valid)
+
     def forget(self, match: Callable[[Any], bool]) -> None:
         """Every unit of this reader whose key (the reader's own) `match`es."""
         self.cache._forget(match, self.name, True)
@@ -287,6 +343,68 @@ class CacheReader:
     def __len__(self) -> int:
         with self.cache._lock:
             return self.cache._owners.get(self.name, (0,))[0]
+
+
+#: how long a miss waits for the load another thread has in flight for the
+#: same unit before loading it itself: seconds, against decodes of a second
+LOAD_WAIT_S = 60.0
+
+
+class DecodeGate:
+    """AT MOST `budget` BYTES BEING DECODED AT ONCE in this process, a
+    decode always admitted when none is running (so a unit larger than the
+    budget is decoded alone): a weighted semaphore, the standard
+    `golang.org/x/sync/semaphore.Weighted` — the standard library has none,
+    and this is its twenty lines on a Condition. Single flight keeps one
+    unit from being decoded twice at once; this keeps many DIFFERENT units
+    (a frame per collection embedding, each evicting the other's from the
+    one budget) from being decoded together: a records frame of 1,000
+    wikidata records is ~173 MB, twice that while its lines are split
+    (2026-12-07). A wait is bounded (`wait_s`); past it the decode goes
+    ahead and is counted (`overruns`), as a pipeline thread never waits
+    without a bound (CLAUDE.md)."""
+
+    def __init__(self, budget: int, *, wait_s: float = 60.0):
+        self.budget = int(budget)
+        self.wait_s = float(wait_s)
+        self._cond = threading.Condition()
+        self._used = 0
+        self.peak = 0
+        self.waits = 0
+        self.overruns = 0
+
+    def acquire(self, n: int) -> int:
+        """`n` bytes taken (released with `release(n)`); returns `n`."""
+        n = max(0, int(n))
+        with self._cond:
+            if self._used and self._used + n > self.budget:
+                self.waits += 1
+                deadline = time.monotonic() + self.wait_s
+                while self._used and self._used + n > self.budget:
+                    left = deadline - time.monotonic()
+                    if left <= 0:
+                        self.overruns += 1
+                        break
+                    self._cond.wait(left)
+            self._used += n
+            self.peak = max(self.peak, self._used)
+        return n
+
+    def release(self, n: int) -> None:
+        with self._cond:
+            self._used -= max(0, int(n))
+            self._cond.notify_all()
+
+    @property
+    def used(self) -> int:
+        with self._cond:
+            return self._used
+
+
+#: THE process's decode gate (config.READ_DECODE_BYTES): the records frames
+#: decoded at once. Parquet row groups (the packs') are 1,000 lines read
+#: through Arrow, MBs, and do not pass it.
+DECODE_GATE = DecodeGate(config.READ_DECODE_BYTES)
 
 
 #: THE process's read cache: one byte budget (config.READ_CACHE_BYTES) for

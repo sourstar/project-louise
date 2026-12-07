@@ -233,15 +233,15 @@ def record_xml(container: Path, index: int) -> bytes:
     for the neighbours the pipeline is about to ask for."""
     path = ensure(container)
     rg = index // ROW_GROUP
-    key = (str(path), rg)
-    group = _groups.get(key)
-    if group is None:
+    def load() -> tuple[dict, int]:
         with _open(path) as pf:
             if rg >= pf.num_row_groups:
                 raise IndexError(f"{container.name}: record {index} beyond the pack")
             table = pf.read_row_group(rg, columns=["index", "xml"])
-        group = _groups.put(key, dict(zip(table.column("index").to_pylist(), table.column("xml").to_pylist())),
-                            table.column("xml").nbytes)
+        return (dict(zip(table.column("index").to_pylist(), table.column("xml").to_pylist())),
+                table.column("xml").nbytes)
+    # one read per group at a time (app/backend.py `get_or_load`)
+    group = _groups.get_or_load((str(path), rg), load)
     try:
         return group[index]
     except KeyError:

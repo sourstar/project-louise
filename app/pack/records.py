@@ -55,6 +55,7 @@ from typing import Iterable, Iterator, Sequence
 
 import pyarrow as pa
 
+from app import backend, single_flight
 from app.backend import read_cache
 
 FRAME_RECORDS = 1000
@@ -532,7 +533,7 @@ def read_index(path: Path) -> ShardIndex:
         raise ShardFormatError(f"{path.name}: unknown index tag")
     raw_len = struct.unpack("<I", payload[16:20])[0]
     comp = payload[20:len(payload) - 8]
-    raw = bytes(_codec().decompress(comp, decompressed_size=raw_len))
+    raw = _codec().decompress(comp, decompressed_size=raw_len, asbytes=True)
     index = json.loads(raw.decode("utf-8"))
     return ShardIndex(path=path, mtime_ns=st.st_mtime_ns, records=int(index["records"]),
                       chunks=int(index.get("chunks") or 0), frames=index["frames"],
@@ -557,8 +558,22 @@ def read_frame_at(path: Path, offset: int, csize: int, rsize: int, n: int, k: in
     with open(path, "rb") as f:
         f.seek(offset)
         comp = f.read(csize)
-    raw = bytes(_codec().decompress(comp, decompressed_size=rsize))
-    lines = raw.split(b"\n")
+    # DECODED STRAIGHT INTO ONE `bytes` (`asbytes=True`), under the process's
+    # decode gate (app/backend.py `DECODE_GATE`). Through an Arrow Buffer then
+    # `bytes()` it was held twice, once in Arrow's own pool (mimalloc, which
+    # keeps what it frees): 37 frames of ~173 MB decoded at once put 6.4 GB
+    # there, and the worker was killed at 20.5 GB (2026-12-07, 00:26:42Z).
+    # Measured (pyarrow 25.0.1, a 155 MB frame): Arrow's pool 155.5 MB -> 0,
+    # 166 ms -> 62 ms, the same bytes
+    gate = backend.DECODE_GATE
+    held = gate.acquire(rsize)
+    try:
+        raw = _codec().decompress(comp, decompressed_size=rsize, asbytes=True)
+        del comp
+        lines = raw.split(b"\n")
+        del raw
+    finally:
+        gate.release(held)
     if lines and lines[-1] == b"":
         lines.pop()
     if len(lines) != n:
@@ -583,6 +598,8 @@ _indexes: OrderedDict = OrderedDict()      # path -> ShardIndex
 #: `READ_CACHE`); it held 16 frames, then 64 MiB of its own
 _frames = read_cache("records frames")
 _MAX_INDEXES = 64
+#: the index loads in flight, one per part file
+_index_flights = single_flight.Group()
 
 
 def cached_index(path: Path) -> ShardIndex:
@@ -590,6 +607,18 @@ def cached_index(path: Path) -> ShardIndex:
     mtime = Path(path).stat().st_mtime_ns
     with _lock:
         hit = _indexes.get(key)
+        if hit is not None and hit.mtime_ns == mtime:
+            _indexes.move_to_end(key)
+            return hit
+    # ONE DECODE PER INDEX AT A TIME (app/single_flight.py): a part's index is
+    # its every record's uid, decoded from JSON, and the embed stream's
+    # threads miss it together as they miss its frames (2026-12-07)
+    return _index_flights.do((key, mtime), lambda: _load_index(path, key, mtime))
+
+
+def _load_index(path: Path, key: str, mtime: int) -> ShardIndex:
+    with _lock:
+        hit = _indexes.get(key)               # loaded between the miss and the flight
         if hit is not None and hit.mtime_ns == mtime:
             _indexes.move_to_end(key)
             return hit
@@ -608,13 +637,14 @@ def cached_frame(path: Path | str, k: int) -> list[bytes]:
     str: the records build names a held part per record, and a Path built
     and rendered for each was ~4 % of its child (2026-11-02); it is made
     here only on a miss."""
-    key = (str(path), k)
-    hit = _frames.get(key)
-    if hit is not None:
-        return hit
-    path = Path(path)
-    lines = read_frame(path, cached_index(path), k)
-    return _frames.put(key, lines, sum(len(x) for x in lines))
+    def load() -> tuple[list[bytes], int]:
+        p = Path(path)
+        lines = read_frame(p, cached_index(p), k)
+        return lines, sum(len(x) for x in lines)
+    # ONE DECODE PER FRAME AT A TIME (app/backend.py `get_or_load`): the
+    # embed stream's threads read neighbouring records, so they miss the
+    # same frame together
+    return _frames.get_or_load((str(path), k), load)
 
 
 def read_record(path: Path, uid: str) -> dict:
