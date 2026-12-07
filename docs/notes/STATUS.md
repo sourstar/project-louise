@@ -36,6 +36,15 @@ measured (published figures disagree).
   The memory trace keeps 12 app frames a thread (6 did not reach the stream that called). Not the cause, and
   still true: legi_F's startup scan holds its whole origin until its last ref (~1.4 KB a unit, ~3.2 GiB at
   2.4 M, measured synthetically), EUR-Lex5's walk ~540 B a unit.
+- **THE SAME MISS, A THIRD SITE: THE CHUNKERS' TOKENIZER.** After the release, the main process stood at 13.0
+  GB at 07:48Z. Its steps (München) show +4.3 GB in 6 s at 07:27:29–35Z, with Python objects flat and Arrow at 0.
+  The embed-chunks threads (`ThreadPoolExecutor-9_*`, `worker._load_chunks` → wikidata `chunker.tokenizer_for`)
+  each missed the cold registry, then hashed and built the same 17 MB tokenizer.json. All but one copy was
+  thrown away, and glibc still held 3.76 GB of it, free, at 07:32:49Z. Measured with the image's own files:
+  jina v3's (wikidata) is +281 MiB for one load, but +1,219 MiB and 19 s for sixteen at once; Nemotron's
+  (the token-cut layers) is +148 vs +490 MiB. FIXED: one load per sha256 (`app/single_flight.py`), the others
+  handed it. Sixteen or 48 threads now cost one load's +281 / +148 MiB, in 1.0 / 0.8 s. A test builds once
+  for 12 threads (12 builds before).
 - **A STEP-SISTER'S PROMPT IS HER SOURCE'S OWN** (operator: "each source supplies its own prompt, with an
   operator option"): a plugin's `describe_prompt` (the Met's = the platform's text, no bytes move), the
   platform's where it supplies none, or `create step --prompt-file`; `create step` says which. The candidate

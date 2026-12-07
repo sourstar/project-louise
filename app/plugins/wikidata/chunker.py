@@ -31,7 +31,7 @@ import threading
 from pathlib import Path
 from typing import Any, Callable, Iterator, Sequence
 
-from app import config
+from app import config, single_flight
 
 CHUNK_VERSION = 1
 DEFAULT_MAX_TOKENS = 1024
@@ -58,6 +58,15 @@ class TokenizerMissing(ChunkerError, PlatformMissing):
 
 _tokenizers: dict[str, Any] = {}
 _lock = threading.Lock()
+#: ONE LOAD PER TOKENIZER AT A TIME (2026-12-07, 07:27:29-35Z on the node:
+#: the worker's main process +4.3 GB in 6 s, Python blocks flat and Arrow 0,
+#: its embed-chunks threads in `tokenizer_for`): every thread that missed the
+#: cold registry read, hashed and built the same 17 MB tokenizer.json, ~148
+#: MiB of peak each (measured: one load +148 MiB anon, sixteen at once +490),
+#: and all but one were thrown away — 3.76 GB left free-but-held by glibc
+#: five minutes later. The single-flight pattern (Go's `singleflight`,
+#: `app/single_flight.py`), as the read cache and possession have it.
+_loads = single_flight.Group()
 
 
 def sha256_of(path: Path) -> str:
@@ -88,6 +97,16 @@ def tokenizer_for(sha256: str) -> Any:
     if not path.is_file():
         raise TokenizerMissing(f"tokenizer {sha256} is not in {config.TOKENIZERS_DIR} (the platform image "
                            f"fetches it at build; set TOKENIZERS_DIR where it is)")
+    return _loads.do(sha256, lambda: _load(sha256, path))
+
+
+def _load(sha256: str, path: Path) -> Any:
+    """The file checked against its sha256 and built — by ONE caller per
+    sha256 at a time (`_loads`); the others are handed its tokenizer."""
+    with _lock:
+        got = _tokenizers.get(sha256)       # built between this caller's miss and its flight
+    if got is not None:
+        return got
     found = sha256_of(path)
     if found != sha256:
         raise TokenizerMissing(f"{path} is {found}, the layer names {sha256}: not the pinned tokenizer")
