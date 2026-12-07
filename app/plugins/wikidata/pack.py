@@ -1951,22 +1951,39 @@ def _build_parallel(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Conn
             raise
         return pruned_n, labels, codes
 
+    def failed() -> _Writing | None:
+        """The oldest chunk whose writer failed, if any."""
+        return next((s for s in streams if s.future.done() and s.future.exception() is not None), None)
+
     def raise_failed() -> None:
-        """A chunk's writer that failed: its error, raised in this thread."""
-        for s in list(streams):
-            if s.future.done() and s.future.exception() is not None:
-                s.future.result()
+        """A chunk's writer that failed: its error, raised in this thread —
+        AFTER the chunks before it, written whole, are committed. One writer
+        thread writes the chunks in order, so when one fails the ones before
+        it are closed and done; raising first left a complete chunk to the
+        `finally` that deletes uncommitted files (2026-12-07: the deploy's
+        tests, `assert [] == ['00000.parquet']`, as the timing fell)."""
+        bad = failed()
+        if bad is None:
+            return
+        while streams and streams[0] is not bad and streams[0].closed and streams[0].future.done():
+            commit_head()
+        bad.future.result()
 
     def keep_up() -> None:
         """At most `max_slices` slices out of their chunk's file: the reader
-        waits for the writer (bounded; a failed writer raises here)."""
+        waits for the writer (bounded; a failed writer raises here, outside
+        `flow`: its chunks before it are committed first)."""
         until = time.monotonic() + CHUNK_TIMEOUT_S
-        with flow:
-            while counts["out"] - counts["in"] >= max_slices:
-                raise_failed()
-                if time.monotonic() >= until:
-                    raise TimeoutError(f"no slice written for {CHUNK_TIMEOUT_S:.0f} s")
-                flow.wait(0.5)
+        while True:
+            with flow:
+                if counts["out"] - counts["in"] < max_slices:
+                    return
+                if failed() is None:
+                    if time.monotonic() >= until:
+                        raise TimeoutError(f"no slice written for {CHUNK_TIMEOUT_S:.0f} s")
+                    flow.wait(0.5)
+                    continue
+            raise_failed()
 
     def write_meta() -> None:
         _write_meta(d, meta)
