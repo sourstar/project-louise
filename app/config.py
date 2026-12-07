@@ -616,6 +616,13 @@ PARSE_IDLE_RELEASE_S = float(os.getenv("PARSE_IDLE_RELEASE_S", "600"))
 # unit just read is always kept, whatever the budget. Read at import, so a
 # spawned child takes it from the environment it inherits.
 READ_CACHE_BYTES = int(os.getenv("READ_CACHE_BYTES", str(256 << 20)))
+# THE FRAMES DECODED AT ONCE, in their decoded bytes, PER PROCESS
+# (app/backend.py `DECODE_GATE`): a records frame is decoded whole to read
+# one record of it, ~173 MB for 1,000 wikidata records and twice that while
+# its lines are split; 37 decoded at once killed the worker (2026-12-07,
+# 00:26:42Z). One decode is always admitted, so a frame larger than this is
+# decoded alone. 512 MiB: three such frames, against the worker's 24 GiB.
+READ_DECODE_BYTES = int(os.getenv("READ_DECODE_BYTES", str(512 << 20)))
 # THE VECTOR STORE'S CACHES, in bytes, BY ROLE (app/embeddings.py
 # `lance_session`): Lance's own Session — its index cache (scalar and vector
 # index pages) and its metadata cache (manifests, file footers, deletion

@@ -140,12 +140,13 @@ class KeyTable:
         g = bisect_right(bounds, int(key)) - 1
         if g < 0:
             return None
-        group = self._groups.get((pk, g))
-        if group is None:
+        def load() -> tuple[tuple, int]:
             with pq.ParquetFile(pack) as pf:
                 t = pf.read_row_group(g)
             cols = tuple(t.column(c).to_numpy() for c in ("key", *self.values))
-            group = self._groups.put((pk, g), cols, int(sum(c.nbytes for c in cols)))
+            return cols, int(sum(c.nbytes for c in cols))
+        # one read per group at a time (app/backend.py `get_or_load`)
+        group = self._groups.get_or_load((pk, g), load)
         keys = group[0]
         i = int(np.searchsorted(keys, int(key)))
         if i >= len(keys) or int(keys[i]) != int(key):

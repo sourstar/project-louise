@@ -1798,15 +1798,14 @@ def line(dump: Path, index: int) -> bytes:
     path = chunk_path(pack_dir(dump), index // chunk)
     fkey, pf, starts, reading = _layout(path)
     group = bisect.bisect_right(starts, index % chunk) - 1
-    key = (fkey, group)
-    got = _groups.get(key)
-    if got is None:
+    def load() -> tuple[dict, int]:
         if not 0 <= group < len(starts):
             raise PackError(f"{path.name}: no row group for entity {index}")
         with reading:
             t = pf.read_row_group(group, columns=["index", "line"])
-        got = _groups.put(key, dict(zip(t.column("index").to_pylist(), t.column("line").to_pylist())),
-                          t.column("line").nbytes)
+        return dict(zip(t.column("index").to_pylist(), t.column("line").to_pylist())), t.column("line").nbytes
+    # one read per group at a time (app/backend.py `get_or_load`)
+    got = _groups.get_or_load((fkey, group), load)
     try:
         return got[index]
     except KeyError:

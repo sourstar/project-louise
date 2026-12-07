@@ -7198,6 +7198,7 @@ def read_cache_line(stats: dict) -> str | None:
             f"{stats['units']} units, {stats['evictions']} evictions, {stats['releases']} Arrow releases; "
             + "; ".join(f"{n}: {r['bytes'] / mib:.1f} MiB in {r['units']} units, "
                         f"{r['hits']:,} hits / {r['misses']:,} misses since start"
+                        + (f" ({r['joined']:,} of them joined a load in flight)" if r.get("joined") else "")
                         for n, r in sorted(readers.items())))
 
 
