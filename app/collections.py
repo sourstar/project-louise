@@ -573,13 +573,20 @@ class Collection:
 def plugin_at(plugin, version: int):
     """`plugin` parsing at parser `version`: itself at its own
     PARSER_VERSION, the earlier version it still carries
-    (`at_parser_version`), or None where it carries none."""
+    (`at_parser_version`), or None where it carries none. Whatever answers
+    parses AT `version` by its own PARSER_VERSION, or it is None: a plugin's
+    map that names its current version by number ("13: self") kept answering
+    for 13 after a bump, and the image claimed a parser it no longer carried
+    (invariant 3; `equivalence.equivalent_by_versions`, 2026-12-07)."""
     if plugin is None:
         return None
     if int(getattr(plugin, "PARSER_VERSION", -1)) == int(version):
         return plugin
     older = getattr(plugin, "at_parser_version", None)
-    return older(int(version)) if callable(older) else None
+    found = older(int(version)) if callable(older) else None
+    if found is None or int(getattr(found, "PARSER_VERSION", -1)) != int(version):
+        return None
+    return found
 
 
 def _control_fallback() -> Collection:
