@@ -52,7 +52,10 @@ allowed qualifiers, …) are not checked here.
 """
 from __future__ import annotations
 
+import concurrent.futures
+import os
 import re
+import threading
 from collections import OrderedDict, deque
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -84,6 +87,16 @@ TEXT_CLASSES = 4
 #: candidate's type constraints, and every class on it was kept as its whole
 #: record (all labels, all claims), for the run's life
 ENTITIES_HELD = 2048
+#: records read at once (CLAUDE.md: multi-threading is a must). WHY (München,
+#: py-spy on gdata-it8, 2026-12-06 17:3xZ): the type check walked wikidata's
+#: class tree one record at a time, each a pread and a zstd frame decompressed
+#: (both release the GIL), one process at ~80 % of ONE core, 14.1 GB read in
+#: 6 minutes while the card waited. A walk's frontier and a chunk's candidates
+#: are now read together; the walk's order, and so every answer, is unchanged.
+READ_THREADS = max(1, min(12, len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity")
+                          else (os.cpu_count() or 1)))
+#: the classes of one frontier read ahead at most
+PREFETCH = 4 * READ_THREADS
 
 ITEM_TYPES = frozenset({"wikibase-item", "wikibase-property", "wikibase-lexeme", "wikibase-form",
                         "wikibase-sense"})
@@ -164,33 +177,80 @@ class Checker:
         self._walks: dict[tuple, tuple[bool | None, tuple[str, ...]]] = {}
         #: a property -> what the pick is told of it (`text_of`)
         self._texts: dict[str, dict] = {}
+        # the caches above are shared by the read threads (`prefetch`)
+        self._lock = threading.RLock()
+        # two pools: a walk (on "walk") waits on its reads (on "read"), and a
+        # read never waits on anything, so neither can starve the other
+        self._pools: dict[str, concurrent.futures.ThreadPoolExecutor] = {}
 
     def entity(self, eid: str) -> dict | None:
         """The entity's whole record, ENTITIES_HELD of them kept (the least
         recently asked let go)."""
-        if eid in self._cache:
-            self._cache.move_to_end(eid)
-            return self._cache[eid]
-        got = self._read(eid)
-        self._cache[eid] = got
-        while len(self._cache) > ENTITIES_HELD:
-            self._cache.popitem(last=False)
+        with self._lock:
+            if eid in self._cache:
+                self._cache.move_to_end(eid)
+                return self._cache[eid]
+        got = self._read(eid)       # outside the lock: reads run side by side
+        self._keep(eid, got)
         return got
 
+    def _keep(self, eid: str, got: dict | None) -> None:
+        with self._lock:
+            self._cache[eid] = got
+            self._cache.move_to_end(eid)
+            while len(self._cache) > ENTITIES_HELD:
+                self._cache.popitem(last=False)
+
     def _read(self, eid: str) -> dict | None:
-        self.reads += 1
+        with self._lock:
+            self.reads += 1
         try:
             return self._record(eid)
         except Exception:   # noqa: BLE001 — a record not to be read is not held
             return None
 
+    def _map(self, fn: Callable, xs: list, kind: str = "read") -> list:
+        """`fn` over `xs` on the `kind` pool's threads, answers in order. Only
+        a "walk" task may wait on the "read" pool; a read task waits on none."""
+        if len(xs) < 2 or READ_THREADS < 2:
+            return [fn(x) for x in xs]
+        with self._lock:
+            pool = self._pools.get(kind)
+            if pool is None:
+                pool = self._pools[kind] = concurrent.futures.ThreadPoolExecutor(
+                    READ_THREADS, thread_name_prefix=f"wd-{kind}")
+        return list(pool.map(fn, xs))
+
+    def prefetch(self, eids: Iterable[str | None]) -> None:
+        """These entities' records read side by side and kept (`entity`)."""
+        with self._lock:
+            todo = list(dict.fromkeys(e for e in eids if e and e not in self._cache))[:ENTITIES_HELD]
+        for eid, got in zip(todo, self._map(self._read, todo)):
+            self._keep(eid, got)
+
+    def _learn(self, cls: str, rec: dict | None) -> None:
+        with self._lock:
+            if cls not in self._up:
+                self._up[cls] = None if rec is None else tuple(_values(rec, SUBCLASS_OF))
+                self._names[cls] = _label(rec)
+
     def _parents(self, cls: str) -> tuple[str, ...] | None:
         """A class's P279 parents, read once and kept without its record."""
-        if cls not in self._up:
-            rec = self._cache[cls] if cls in self._cache else self._read(cls)
-            self._up[cls] = None if rec is None else tuple(_values(rec, SUBCLASS_OF))
-            self._names[cls] = _label(rec)
+        with self._lock:
+            if cls in self._up:
+                return self._up[cls]
+            held = cls in self._cache
+            rec = self._cache.get(cls)
+        self._learn(cls, rec if held else self._read(cls))
         return self._up[cls]
+
+    def _parents_ahead(self, classes: Iterable[str]) -> None:
+        """The parents of a walk's frontier read side by side, PREFETCH at most."""
+        with self._lock:
+            todo = [c for c in dict.fromkeys(classes) if c not in self._up and c not in self._cache][:PREFETCH]
+        if len(todo) > 1:
+            for c, rec in zip(todo, self._map(self._read, todo)):
+                self._learn(c, rec)
 
     def _named(self, eid: str) -> str:
         name = self._names[eid] if eid in self._names else _label(self._cache.get(eid))
@@ -233,9 +293,18 @@ class Checker:
         ("P31", "P279", or "" for the item itself) then each class, the one
         reached last; () where it did not reach."""
         key = (qid, classes, relation)
-        if key not in self._walks:
-            self._walks[key] = self._walk(qid, classes, relation)
-        return self._walks[key]
+        with self._lock:
+            if key in self._walks:
+                return self._walks[key]
+        got = self._walk(qid, classes, relation)
+        with self._lock:
+            return self._walks.setdefault(key, got)
+
+    def reaches_all(self, asks: list[tuple[str, frozenset[str], str]]) -> list[bool | None]:
+        """`reaches` for each (qid, classes, relation), the walks side by side
+        on the read threads; each answer is the one `reaches` gives alone."""
+        self.prefetch(q for q, _, _ in asks)
+        return self._map(lambda a: self.reaches(*a), asks, kind="walk")
 
     def _walk(self, qid: str, classes: frozenset[str], relation: str) -> tuple[bool | None, tuple[str, ...]]:
         me = self.entity(qid)
@@ -265,6 +334,9 @@ class Checker:
             seen.add(c)
             if len(seen) > self._max:
                 return None, ()
+            if c not in self._up:
+                # the whole frontier read at once: the BFS order is unchanged
+                self._parents_ahead([c, *(q for q in queue if q not in seen)])
             up = self._parents(c)
             if up is None:
                 complete = False

@@ -1208,6 +1208,19 @@ def test_main_passes_the_chosen_chunks_the_context_run_and_the_tail_s_place(tmp_
     assert got["chunks"] == [41, 7] and got["context_from"] == tmp_path / "ab2e" and got["tail_in_system"]
     pilot.main(["--out", str(tmp_path), "--root", str(tmp_path)])
     assert got["chunks"] is None and got["context_from"] is None and not got["tail_in_system"]
+    assert got["model"] is None
+
+
+def test_model_is_the_language_s_unless_one_is_named_for_every_language(tmp_path, monkeypatch):
+    """The operator, 2026-12-06: the Italian test book read again on Qwen4."""
+    assert pilot.model_for("it") == pilot.MODEL_35B and pilot.model_for("de") == pilot.MODEL_27B
+    q4 = "louise-chat-qwen4-35b-a3b"
+    assert pilot.model_for("it", q4) == q4 and pilot.model_for("de", q4) == q4
+    got = {}
+    monkeypatch.setattr(pilot, "run", lambda *a, **k: got.update(k))
+    monkeypatch.setattr(pilot, "report", lambda out: "")
+    pilot.main(["--out", str(tmp_path), "--root", str(tmp_path), "--model", q4])
+    assert got["model"] == q4
 
 
 def test_an_example_names_a_new_relationship_by_its_phrase_never_none(tmp_path):

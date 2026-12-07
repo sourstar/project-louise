@@ -696,3 +696,13 @@ def test_a_family_is_of_the_organizations_and_the_persons_kinds():
 def test_the_lookup_section_says_when_no_rule_decided():
     from tools.measure import pilot_lookup
     assert "No item was decided by either rule" in "\n".join(pilot_lookup.summary([{"chunks": [{"items": []}]}]))
+
+
+def test_the_type_walks_are_asked_ahead_once_each_for_typed_items_only():
+    from tools.measure import pilot_types, wikidata_constraints as wc
+    listed = {"e1": [{"qid": "Q1"}, {"qid": "Q2"}, {"qid": "Q1"}], "e2": [{"qid": "Q3"}], "e3": [{"qid": "Q4"}, {}]}
+    items = {"e1": {"type": "person"}, "e2": {"type": "concept"}, "e3": {"type": "Place"}}
+    got = pilot_types.asks(listed, items)
+    assert got == [("Q1", pilot_types.ROOTS["person"], wc.REL_INSTANCE),
+                   ("Q2", pilot_types.ROOTS["person"], wc.REL_INSTANCE),
+                   ("Q4", pilot_types.ROOTS["place"], wc.REL_INSTANCE)]
