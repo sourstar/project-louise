@@ -217,3 +217,30 @@ def test_a_plugin_change_picks_a_test_that_names_its_key_and_pins_a_digest(tmp_p
     assert "tests/test_named.py" not in _picked(sel), "the key alone is a third of the suite"
     assert "tests/test_other_pin.py" not in _picked(sel), "another plugin's golden"
     assert "app/plugins/books/source.py" not in sel.uncovered
+
+
+def test_a_file_the_deploy_s_stage_one_checks_read_picks_their_test(tmp_path):
+    """2026-12-07: #1280 changed `REWRITE_WAIT_S = 60.0` in app/vector_index.py,
+    which a stage-1 check of the deploy script greps for; no test names the
+    module's path, the gate left test_deploy_stage1_checks out, and
+    ac9337aa's deploy stopped at staging."""
+    _write(tmp_path, {
+        "app/__init__.py": "",
+        "app/vector_index.py": "REWRITE_WAIT_S = 1800.0\n",
+        "app/other.py": "X = 1\n",
+        rt.DEPLOY_SCRIPT: 'grep -q "^REWRITE_WAIT_S = 60.0" "$ROOT/src.new/app/vector_index.py"   # #106\n'
+                          'test -s "$ROOT/src.new/tools/measure/x.py"\n',
+        rt.STAGE1_TEST: "def test_x():\n    pass\n",
+    })
+    sel = rt.select(["app/vector_index.py"], tmp_path)
+    assert rt.STAGE1_TEST in _picked(sel)
+    assert "stage-1 checks read app/vector_index.py" in "; ".join(sel.tests[rt.STAGE1_TEST])
+    assert "app/vector_index.py" not in sel.uncovered
+    assert rt.STAGE1_TEST not in _picked(rt.select(["app/other.py"], tmp_path)), "a file no check reads"
+
+
+def test_the_real_deploy_script_s_checks_are_read_as_paths():
+    """The pattern reads the real script: the file #1280 moved is among its paths."""
+    script = (rt.ROOT / rt.DEPLOY_SCRIPT).read_text(encoding="utf-8")
+    paths = set(rt._STAGED_PATH.findall(script))
+    assert "app/vector_index.py" in paths and len(paths) > 50
