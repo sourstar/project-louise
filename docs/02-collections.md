@@ -1884,3 +1884,22 @@ acknowledged where the class needs it.
   `records`, and `verified` at eight.
 - Believing the claims is the adopting peer's decision: a peer that holds
   the collection adopts them, and one that does not, does not.
+
+**The reliability index** (*amended 2026-12-07*, operator: "this
+reliability index must be adopted globally"; docs/notes/reliability-index.md).
+A derived work, whether an annotations collection or a step-sister (§2.7),
+says how often its machine methods read their source right.
+
+- Its Codex carries the DEFAULT index (09 §9.3 `reliability`, Codex version
+  14): the author's scored campaign per method and per stratum of the
+  source's own records, as counts per sampled unit.
+- R is the share of a method's claims that say what the source says. It is
+  not the truth of the source, whose kind (fiction, memoir) is a label read
+  from its own record.
+- A claim the source states, and a person's claim, are 1.0 by rule. A method
+  or stratum with no campaign is "not measured", never a borrowed score.
+- A chain of methods is scored end to end.
+- A later scoring, by any peer including the author, is a signed review
+  (09 §9.8 `reliability`) shown beside the default, never replacing it.
+- The index is never written into the collection the work describes, and it
+  orders nothing (05 §5.3).
