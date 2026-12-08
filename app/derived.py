@@ -487,13 +487,116 @@ def _current(copy: Path, st: os.stat_result) -> bool:
     return c.st_size == st.st_size and int(c.st_mtime) == int(st.st_mtime)
 
 
+#: the copy is made by ONE PROCESS OF ITS OWN, never inside a pool child
+#: (München, 2026-12-08): wikipedia's records build reads the dump in its parse
+#: pool's children, and after a pool timeout each part is re-parsed alone under a
+#: 130 s bound (app/parallel.py `_isolated`). Every such child began the whole
+#: 27 GB copy of enwiki's dump from tank to ssd3 (60 MB/s), was killed at ~7.5 GB,
+#: and the next began again from zero: the build never ended, and ssd3 took the
+#: writes. A child now starts the copy as a detached process (its own session,
+#: so a child's kill is not its kill) and reads the origin meanwhile.
+COPIER = ("-m", "app.derived", "stage")
+#: the copy's bytes so far, kept across a kill under a stable name, and what
+#: they are a prefix of (`<copy>.partial.json`): a copier starts from there
+PARTIAL = ".partial"
+#: what a resumed copy re-reads and compares before it trusts the bytes it has
+#: (the tail of the partial against the origin at the same offset)
+RESUME_CHECK = 1 << 20
+_COPY_BUF = 16 << 20
+_copiers: set[str] = set()      # origins this process has started a copier for
+
+
+def _in_pool_child() -> bool:
+    """True in a multiprocessing child (a parse pool's, an isolated part's):
+    a process that may be killed at its bound, whatever it is doing."""
+    import multiprocessing
+    return multiprocessing.parent_process() is not None
+
+
+def _partial_meta(st: os.stat_result) -> dict:
+    return {"size": st.st_size, "mtime_ns": st.st_mtime_ns, "ino": st.st_ino}
+
+
+def _resume_from(origin: Path, partial: Path, st: os.stat_result) -> int:
+    """How many bytes of `partial` are the origin's own: its length when its
+    record names this origin's version AND its last RESUME_CHECK bytes equal the
+    origin's at that offset (the size and time say which version it was cut
+    from; the bytes, that it was written right — CLAUDE.md, a file's change is
+    judged by its content); 0 otherwise."""
+    meta = partial.with_name(partial.name + ".json")
+    try:
+        have = partial.stat().st_size
+        if json.loads(meta.read_text()) != _partial_meta(st) or have > st.st_size:
+            return 0
+        n = min(RESUME_CHECK, have)
+        with open(partial, "rb") as a, open(origin, "rb") as b:
+            a.seek(have - n)
+            b.seek(have - n)
+            return have if a.read(n) == b.read(n) else 0
+    except (OSError, ValueError):
+        return 0
+
+
+def _copy_resumable(origin: Path, copy: Path, st: os.stat_result) -> int:
+    """The origin's bytes into `copy`, continued from what a killed copy left
+    (`_resume_from`), renamed whole once complete. Called under `building`.
+    Returns the bytes it found already copied."""
+    partial = copy.with_name(copy.name + PARTIAL)
+    meta = partial.with_name(partial.name + ".json")
+    have = _resume_from(origin, partial, st)
+    if have == 0:
+        partial.unlink(missing_ok=True)
+        meta.write_text(json.dumps(_partial_meta(st)))
+    with open(origin, "rb") as src, open(partial, "r+b" if have else "wb") as dst:
+        src.seek(have)
+        dst.seek(have)
+        dst.truncate(have)
+        shutil.copyfileobj(src, dst, _COPY_BUF)
+    if partial.stat().st_size != st.st_size:
+        raise OSError(f"{origin} changed while it was copied")
+    shutil.copystat(origin, partial)
+    os.replace(partial, copy)
+    meta.unlink(missing_ok=True)
+    return have
+
+
+def _start_copier(origin: Path, lock: Path, log=None) -> None:
+    """A detached `python -m app.derived stage <origin>`, unless one holds the
+    copy's lock already (or this process started one). Never fails the reader."""
+    key = str(origin)
+    if key in _copiers:
+        return
+    _copiers.add(key)
+    try:
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        with open(lock, "a+b") as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return          # a copier is at work
+            fcntl.flock(f, fcntl.LOCK_UN)
+        import subprocess
+        import sys
+        subprocess.Popen([sys.executable, *COPIER, key],
+                         cwd=str(Path(__file__).resolve().parents[1]),
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+        if log is not None:
+            log(f"[cache] {origin}: copy to the files cache started in a process of its own; "
+                f"read from its origin meanwhile")
+    except OSError as e:
+        if log is not None:
+            log(f"[cache] {origin}: no copier ({type(e).__name__}: {e}): read from its origin")
+
+
 def staged(origin: Path, *, log=None) -> Path:
     """The path to read `origin` from: its copy in the files cache (made here
-    when missing or stale, into a temporary name of the writer's own and renamed
-    whole, under `building`'s lock), or `origin` itself when the node names no
-    files cache, `origin` is not a file or already lies in a cache, or the cache
-    has no room. Never fails for the cache's sake: a copy that cannot be made
-    leaves the reader on the origin and says so."""
+    when missing or stale, resumed from what a killed copy left and renamed
+    whole, under `building`'s lock; in a pool child, by a detached copier while
+    the child reads the origin — `COPIER`), or `origin` itself when the node
+    names no files cache, `origin` is not a file or already lies in a cache, or
+    the cache has no room. Never fails for the cache's sake: a copy that cannot
+    be made leaves the reader on the origin and says so."""
     origin = Path(origin)
     base = root(ORIGIN_COPY)
     if config.FILES_CACHE_DIR is None or base is None or cached(origin):
@@ -509,12 +612,17 @@ def staged(origin: Path, *, log=None) -> Path:
     if _current(copy, st):
         used(unit)
         return copy
+    if _in_pool_child():
+        _start_copier(origin, copy.with_name(copy.name + ".lock"), log=log)
+        return origin
     try:
         with building(copy):
             if not _current(copy, st):
                 base.mkdir(parents=True, exist_ok=True)
+                partial = copy.with_name(copy.name + PARTIAL)
+                need = st.st_size - _resume_from(origin, partial, st)
                 du = shutil.disk_usage(base)
-                if du.free - st.st_size < STAGE_FREE * du.total:
+                if du.free - need < STAGE_FREE * du.total:
                     if log is not None:
                         log(f"[cache] {origin}: not staged ({st.st_size / 2**30:.2f} GiB, "
                             f"{du.free / 2**30:.0f} GiB free in {base}): read from its origin")
@@ -523,15 +631,20 @@ def staged(origin: Path, *, log=None) -> Path:
                 # the evictor's lock file made now: made by the evictor, it would
                 # date the directory and the copy would never look idle
                 (unit / DIR_LOCK).touch(exist_ok=True)
-                tmp = copy.with_name(f"{copy.name}.{os.getpid()}.tmp")   # `building` removes a killed copy's
-                shutil.copy2(origin, tmp)
-                os.replace(tmp, copy)
+                had = _copy_resumable(origin, copy, st)
                 if log is not None:
-                    log(f"[cache] {origin}: staged in {copy} ({st.st_size / 2**30:.2f} GiB, "
-                        f"{time.monotonic() - t0:.0f} s); read from there")
+                    log(f"[cache] {origin}: staged in {copy} ({st.st_size / 2**30:.2f} GiB"
+                        + (f", {had / 2**30:.2f} GiB of it resumed" if had else "")
+                        + f", {time.monotonic() - t0:.0f} s); read from there")
     except OSError as e:
         if log is not None:
             log(f"[cache] {origin}: not staged ({type(e).__name__}: {e}): read from its origin")
         return origin
     used(unit)          # a fresh copy also dates its directory (`last_used`)
     return copy
+
+
+if __name__ == "__main__":      # the detached copier (`COPIER`)
+    import sys
+    if len(sys.argv) == 3 and sys.argv[1] == "stage":
+        staged(Path(sys.argv[2]), log=print)
