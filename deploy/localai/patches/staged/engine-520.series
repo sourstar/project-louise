@@ -10,6 +10,9 @@
 #   SERIES_FILE=deploy/localai/patches/staged/engine-520.series \
 #     sh deploy/localai/llama-cpp/build.sh sycl_f16 <out dir>
 # then every gate, as for a new engine. NOT built here: no SYCL toolchain, and the disk of this container.
+# v520/engine/0035 (2026-12-08, München's ops gate: ADD aborted at binbcast.cpp:319 on F16 + F32 -> F32): SYCL's
+# ADD/SUB/MUL/DIV run that combination, as CUDA's, and supports_op offers only what the kernel runs (inner 1039;
+# qwen4-launches' staged 0051 carried over).
 base 238b1cbdb5d3c60cb33e62f3afef347c520a6921
 v520/server/0001-feat-system-list-the-options-each-loaded-model-was-g.patch
 v520/engine/0002-fix-llama-cpp-embed-the-token-ids-Embedding-is-given.patch
@@ -44,3 +47,4 @@ v520/engine/0030-fix-llama-cpp-a-vision-tower-s-attention-on-XMX-an-e.patch
 v520/engine/0031-fix-llama-cpp-out-of-device-memory-is-a-refusal-howe.patch
 v520/engine/0032-feat-llama-cpp-SYCL-s-fused-top-k-mask-Qwen4-s-spars.patch
 v520/engine/0033-fix-llama-cpp-SYCL-flash-attention-refuses-MLA-at-a-.patch
+v520/engine/0035-fix-llama-cpp-SYCL-binary-ops-offered-only-for-the-t.patch
