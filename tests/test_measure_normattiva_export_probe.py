@@ -10,6 +10,7 @@ import zipfile
 
 import pytest
 
+from app import fetch_identity
 from app.acquire import export_job
 from app.acquire.spec import TransportError
 from tools.measure import normattiva_export_probe as probe_mod
@@ -68,7 +69,7 @@ def test_a_refused_akn_job_stops_everything(tmp_path):
     report = probe_mod.probe(["AKN", "XML", "JSON"], {"day": "1942-03-16", "form": "V"}, vigenza="2026-11-08",
                              out=tmp_path, match=None, run=_fake({"AKN": refused}, asked))
     assert [f for f, _ua in asked] == ["AKN"], "nothing more is sent to the origin"
-    assert asked[0][1].startswith("louise-rag/"), "Louise's own User-Agent, as the node's acquisition"
+    assert asked[0][1].startswith(fetch_identity.name() + " (+"), "Louise's own User-Agent, as the node's acquisition"
     assert "409" in report["jobs"][0]["refused"] and "AKN refused" in report["stopped"]
     assert "REFUSED" in (tmp_path / "report.txt").read_text(encoding="utf-8")
 

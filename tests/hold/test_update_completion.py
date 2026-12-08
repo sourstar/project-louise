@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
+from app import fetch_identity
 from app.acquire import completion
 from app.plugins.wikipedia.completion import DumpStatus, Record
 
@@ -75,7 +76,7 @@ def test_the_origin_is_asked_through_the_budget_with_its_etiquette(monkeypatch):
                              client_factory=lambda: client, sleep=slept.append)
     assert got == {"enwiki/20261101/dumpstatus.json": body, "trwiki/20261101/dumpstatus.json": None}
     assert drawn == [len(body), 4], "invariant 5: every answer's bytes are drawn"
-    assert all(ua.startswith("louise-rag/") for _, ua in client.asked)
+    assert all(ua.startswith(fetch_identity.name() + " (+") for _, ua in client.asked)
     assert [u for u, _ in client.asked] == ["https://dumps.example/enwiki/20261101/dumpstatus.json",
                                             "https://dumps.example/trwiki/20261101/dumpstatus.json"]
     assert len(slept) == 1 and slept[0] > 1.5, "one request at a time, min_interval_s apart"

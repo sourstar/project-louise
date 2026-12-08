@@ -34,6 +34,7 @@
   <div id="ov_result" class="note"></div>
 </div>
 
+{% if identity %}
 <div class="panel" id="identity-panel">
   <h2>Identity to origins <span class="badge" id="id-from">{{ identity["from"] }}</span></h2>
   {# app/fetch_identity.py (operator, 2026-12-08): the name a fetch declares
@@ -50,6 +51,7 @@
   <div class="note">Sent as: <code id="id_ua" style="word-break:break-all">{{ identity.user_agent }}</code></div>
   <div id="id_result" class="note"></div>
 </div>
+{% endif %}
 
 <div class="panel">
   <h2>Bundle ledger</h2>
