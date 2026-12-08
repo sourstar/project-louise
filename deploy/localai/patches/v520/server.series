@@ -1,7 +1,9 @@
 # THE SERVER ON LOCALAI v5.2.0: the node's server tree (v5.0.1 + P1 + 0011 0019 0024 0027 0031 0032 0039 0043)
 # carried onto LocalAI v5.2.0 (238b1cbd). 0029 (the watchdog's settings update, P27/B24) is gone: upstream fixed
-# it (c02884fb). Applied with `git am` in this order onto the base; the tree after the last is bcb67a05.
+# it (c02884fb). Applied with `git am` in this order onto the base; the tree after 0010 is bcb67a05.
 # 0010 (2026-12-08): park_host_floor_bytes has a scope, which v5.2.0's guard test asks of every runtime setting.
+# 0011 (2026-12-08): B29, a clinfo that failed is asked again instead of kept for the process (the B70 left
+# out of /api/resources after a cold first clinfo). The tree after 0011 is 90d13fad.
 base 238b1cbdb5d3c60cb33e62f3afef347c520a6921
 v520/server/0001-feat-system-list-the-options-each-loaded-model-was-g.patch
 v520/server/0002-fix-config-tts.voice_cloning-is-honoured-for-a-backe.patch
@@ -13,3 +15,4 @@ v520/server/0007-feat-model-a-park-counts-the-ZFS-ARC-s-evictable-par.patch
 v520/server/0008-feat-model-every-backend-can-read-the-host-s-floor-t.patch
 v520/server/0009-feat-model-every-backend-knows-its-model-s-name-the-.patch
 v520/server/0010-fix-config-park_host_floor_bytes-is-kept-by-each-fro.patch
+v520/server/0011-fix-xsysinfo-a-clinfo-that-failed-is-asked-again-not.patch

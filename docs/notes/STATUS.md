@@ -47,6 +47,8 @@ measured (published figures disagree).
     177 specs pass under `-race`, 187 on top of B28 and B27. 4 of the 10 new
     specs fail without the logic.
   - **For the operator to file.**
+  - **Carried as server `v520/server/0011`** (the operator: "Fucking fix it!"), for the next server build.
+    Until then: restart LocalAI where clinfo is already warm, and check that both GPUs are listed (München).
 
 ### 2026-12-07
 

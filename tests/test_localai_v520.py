@@ -135,3 +135,17 @@ def test_the_fixes_made_on_master_add_one_inner_patch_each_after_every_other():
         assert added == {"1040-mtmd-omnivoice-no-room.patch"}, (line, added)
         assert max(before) < min(added)
         before |= added
+
+
+def test_the_server_carries_b29_s_fix_as_filed():
+    """B29 (2026-12-08): a cold first clinfo hid the B70 from /api/resources until the next restart. The server
+    series carries the diff written out for upstream, line for line, last, and the README names the tree after it."""
+    lines = _lines(SERVER)[1]
+    assert lines[-1] == "v520/server/0011-fix-xsysinfo-a-clinfo-that-failed-is-asked-again-not.patch"
+    carried = (PATCHES / lines[-1]).read_text(encoding="utf-8")
+    filed = (PATCHES.parent / "upstream" / "localai-clinfo-failure-kept" / "clinfo-failure-not-kept.diff").read_text(
+        encoding="utf-8")
+    hunks = [l for l in filed.splitlines() if l.startswith(("+", "-")) and not l.startswith(("+++", "---"))]
+    assert hunks and all(h in carried.splitlines() for h in hunks)
+    assert carried.count("\ndiff --git ") + carried.startswith("diff --git ") == filed.count("diff --git ")
+    assert "| server (`server.series`) | the same | P1 + 10 | `90d13fad` (`bcb67a05` before 0011) |" in README
