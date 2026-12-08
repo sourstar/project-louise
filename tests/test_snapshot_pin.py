@@ -134,7 +134,7 @@ def test_snapshot_index_parses_dates_newest_first(monkeypatch):
         def __enter__(self): return self
         def __exit__(self, *a): return False
         def get(self, url, headers=None):
-            assert "louise-rag" in headers["User-Agent"], \
+            assert "Project Louise" in headers["User-Agent"], \
                 "Wikimedia 403s generic library user agents"
             return _Response()
 

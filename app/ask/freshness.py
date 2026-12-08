@@ -26,13 +26,15 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from app import fetch_identity
+
 from app.plugins.base import DocRef, NoCurrentForm
 
 TOP = 5
 CURRENT, NEWER, UNREACHABLE, UNAVAILABLE = "current", "newer-at-source", "unreachable", "unavailable"
 TEXT_CHARS = 20_000           # of the current text a fact carries
 TIMEOUT_S = 20.0
-USER_AGENT = "louise/freshness (05 §5.3: the current version of one record, on request)"
+USER_AGENT = fetch_identity.user_agent("freshness")   # 05 §5.3: the current version of one record, on request
 
 
 def _draw(n: int) -> None:

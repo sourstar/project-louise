@@ -9,6 +9,8 @@ import re
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
+from app import fetch_identity
+
 from ..plugins.base import LicenseClass
 from . import cellar, git, met
 from .spec import (AcquisitionSpec, ChecksumSource, DeltaSpec, Endpoint, Filter, RateLimit,
@@ -186,8 +188,7 @@ def wikipedia_snapshots(wiki: str = "enwiki", timeout: float = 30.0) -> tuple[st
 # Wikimedia returns 403 to generic library user agents (learned the hard
 # way against the dumps host); the listing endpoint is under the same
 # policy as the files.
-_WIKI_USER_AGENT = ("louise-rag/0.1 (+https://github.com/sourstar/project-louise) "
-                    "httpx")
+_WIKI_USER_AGENT = fetch_identity.user_agent("httpx")
 
 
 WIKIPEDIA_SPEC = AcquisitionSpec(

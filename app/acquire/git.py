@@ -46,6 +46,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from app import fetch_identity
+
 from app.plugins.git import tree
 
 from . import budget
@@ -56,7 +58,7 @@ FORGE_HOSTS = ("github.com",)
 HTTP_TIMEOUT_S = 60
 ATTEMPTS = 4
 _REPO = re.compile(r"^[A-Za-z0-9_.-]+$")
-_USER_AGENT = "louise-rag (git plugin)"
+_USER_AGENT = fetch_identity.user_agent("git plugin")
 
 
 def repo_of(url: str) -> tuple[str, str]:

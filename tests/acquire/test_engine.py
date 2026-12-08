@@ -190,7 +190,7 @@ def test_https_fetch_sends_descriptive_user_agent(tmp_path, mock_server):
     result = engine.run_acquisition(con, collection, spec, "demo")
     assert result["fetched"] == 1
     ua = mock_server.last_user_agent["a.txt"]
-    assert ua.startswith("louise-rag/")
+    assert ua.startswith("Project Louise ")        # the operator, 2026-12-08 (app/fetch_identity.py)
     assert "https://github.com/sourstar/project-louise" in ua
     assert "httpx/" in ua                 # underlying library, per the policy
 

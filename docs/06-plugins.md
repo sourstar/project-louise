@@ -404,6 +404,16 @@ origin lists its files, how it checksums them, how it publishes updates
 etiquette the origin asks for — connections, bandwidth, hours. Secrets
 are referenced by file path, never by value.
 
+Where an origin asks a client to declare who it is — an HTTP User-Agent,
+a request parameter (NCBI's `tool`) — the node declares **"Project
+Louise"**, with the project's contact URL and the client library where the
+origin's policy asks for them, and never a person's name or address
+(*amended 2026-12-08*, operator: "the fetch workers shall identify
+themselves as 'Project Louise' in case the fetching requires them to
+declare a user identity"). In production it becomes the node's peer id by
+default, or a name the operator sets. One module writes it
+(`app/fetch_identity.py`); a fetch that declares nothing stays as it is.
+
 The spec has two halves, and 09 §9.17 lists which field is in which.
 What **identifies** the origin enters the Codex as `origin.spec`,
 serialised in the canonical form of 09 §9.1, and is therefore part of

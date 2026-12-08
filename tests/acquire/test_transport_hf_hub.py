@@ -86,7 +86,7 @@ def test_list_files_walks_the_tree_api_with_pagination(monkeypatch):
             return False
 
         def get(self, url):
-            assert "louise-rag" in self.headers.get("User-Agent", ""), \
+            assert "Project Louise" in self.headers.get("User-Agent", ""), \
                 "dynamic listing must identify itself (Wikimedia lesson)"
             return FakeResponse(url)
 

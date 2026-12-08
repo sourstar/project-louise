@@ -62,11 +62,12 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from app import fetch_identity
+
 #: Wikimedia's User-Agent policy (meta.wikimedia.org/wiki/Policy:User-Agent_policy)
 #: answers 403 to a library's default; the Met's Imperva does too (2026-11-30).
 #: A descriptive product string with a contact URL and the library under it.
-USER_AGENT = (f"louise-rag/0.1 (+https://github.com/sourstar/project-louise) "
-              f"httpx/{httpx.__version__}")
+USER_AGENT = fetch_identity.user_agent(f"httpx/{httpx.__version__}")
 
 #: a transfer of this many bytes or more is BULK (the transport's word for a
 #: large or resumed file); it rides the same client as every other request,
