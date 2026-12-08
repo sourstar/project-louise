@@ -304,7 +304,7 @@ def test_a_second_bar_shows_the_cards_paging_in_system_ram(client, monkeypatch, 
     assert tag in html and html.index(tag) < html.index('<div class="gpu-bar whose paging"')
     legend = html[html.index('<div class="gpu-bar whose paging"'):]
     legend = legend[legend.index('<div class="legend note">'):legend.index(ram)]
-    assert f"paged from the card {gpu.size(paged)}" in legend and "the rest in use" in legend
+    assert f"held in RAM for the card {gpu.size(paged)}" in legend and "the rest in use" in legend
     assert f"available {gpu.size(40000000 * 1024)}" in legend and 'swatch paged' in legend
 
 
