@@ -89,7 +89,7 @@ from pathlib import Path
 from typing import Any, Iterable, Iterator, Sequence
 
 from . import codex as cx
-from .codex import Codex, CodexError
+from .codex import SNAPSHOT_ID_FORM, Codex, CodexError
 
 PLUGIN = cx.ANNOTATIONS_PLUGIN
 SAME_WORK, TRANSLATION_OF = "same-work", "translation-of"
@@ -152,7 +152,7 @@ CURRENT, STALE, UNKNOWN = "current", "stale", "unknown"
 _LANG_RE = re.compile(r"^([a-z]{2,3}|und)$")
 _CONF_RE = re.compile(r"^(0(\.[0-9]+)?|1(\.0+)?)$")
 _HEX32_RE = re.compile(r"^[0-9a-f]{32}$")
-_SNAP_RE = re.compile(r"^[0-9]{4}-([0-9]{2}|W[0-9]{2})$")
+_SNAP_RE = re.compile(rf"^{SNAPSHOT_ID_FORM}$")    # 09 §9.4 (codex.py)
 
 
 class AnnotationsError(CodexError):

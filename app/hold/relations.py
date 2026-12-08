@@ -46,7 +46,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
 
-from .codex import CodexError
+from .codex import SNAPSHOT_ID_FORM, CodexError
 
 
 class RelationsError(CodexError):
@@ -60,8 +60,8 @@ TABLE = """CREATE TABLE IF NOT EXISTS relations_parts(
   slice TEXT NOT NULL, n INTEGER NOT NULL, record_root TEXT NOT NULL,
   snapshot TEXT NOT NULL, edges INTEGER NOT NULL, root TEXT,
   PRIMARY KEY(slice, n))"""
-#: 09 §9.4's snapshot ids: `YYYY-MM` or `YYYY-Www`
-SNAPSHOT_ID = re.compile(r"^\d{4}-(?:\d{2}|W\d{2})$")
+#: 09 §9.4's snapshot ids: `YYYY-MM`, `YYYY-Www`, either with `.NN` (codex.py)
+SNAPSHOT_ID = re.compile(rf"^{SNAPSHOT_ID_FORM}$")
 #: what a line gives `relations()`: every field of the record (09 §9.5)
 FIELDS = ("uid", "native_id", "lang", "title", "creators", "date", "subjects",
           "keys", "sections", "extra", "origin", "origin_hash")

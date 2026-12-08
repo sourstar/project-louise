@@ -47,10 +47,10 @@ import sqlite3
 from pathlib import Path
 from typing import Any, Callable
 
-from .codex import JSONL, Codex, CodexError
+from .codex import JSONL, SNAPSHOT_ID_FORM, Codex, CodexError
 
-#: 09 §9.4's snapshot ids: `YYYY-MM` or `YYYY-Www`.
-SNAPSHOT_ID_RE = re.compile(r"^\d{4}-(\d{2}|W\d{2})$")
+#: 09 §9.4's snapshot ids: `YYYY-MM`, `YYYY-Www`, either with `.NN` (codex.py)
+SNAPSHOT_ID_RE = re.compile(rf"^{SNAPSHOT_ID_FORM}$")
 
 #: The shard entry's fields the build database carries, as (snapshot, build db).
 _ROW_FIELDS = (("root", "root"), ("records_root", "records_root"),

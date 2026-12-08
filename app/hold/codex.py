@@ -290,8 +290,12 @@ _DECIMAL_RE = re.compile(r"^-?(0|[1-9][0-9]*)(\.[0-9]+)?$")
 _ANCHOR_RE = re.compile(r"^https://[^\s/]+/.+$")
 _DURATION_RE = re.compile(r"^P(?!$)(\d+Y)?(\d+M)?(\d+W)?(\d+D)?"
                           r"(T(?!$)(\d+H)?(\d+M)?(\d+S)?)?$")
-#: 09 §9.4's two snapshot-id forms: `YYYY-MM` (monthly), `YYYY-Www` (weekly).
-_SNAPSHOT_ID_RE = re.compile(r"^[0-9]{4}-([0-9]{2}|W[0-9]{2})$")
+#: 09 §9.4's snapshot ids: `YYYY-MM` (monthly), `YYYY-Www` (weekly), and a
+#: snapshot made within the next period, `YYYY-MM.NN` or `YYYY-Www.NN` with NN
+#: 01–99 (amended 2026-12-08; app/hold/snapshot.py `is_within`). THE one form:
+#: every module that reads a snapshot id takes it from here.
+SNAPSHOT_ID_FORM = r"[0-9]{4}-(?:[0-9]{2}|W[0-9]{2})(?:\.(?:0[1-9]|[1-9][0-9]))?"
+_SNAPSHOT_ID_RE = re.compile(rf"^{SNAPSHOT_ID_FORM}$")
 _HEX32_RE = re.compile(r"^[0-9a-f]{32}$")
 
 # The checks a plan may name (03 §3.2). §9.8's table is wider: it adds the
@@ -1425,7 +1429,7 @@ def _validate_step(codex: Codex) -> None:
         raise CodexError(f"step_of.collection_id is the source's collection_id, sha256:<64 hex>; "
                          f"got {so['collection_id']!r}")
     if not _SNAPSHOT_ID_RE.match(str(so["snapshot"] or "")):
-        raise CodexError(f"step_of.snapshot is the source snapshot read, YYYY-MM or YYYY-Www; "
+        raise CodexError(f"step_of.snapshot is the source snapshot read, YYYY-MM or YYYY-Www, or either with .NN; "
                          f"got {so['snapshot']!r}")
     m = so["method"]
     if not isinstance(m, dict):
@@ -1608,8 +1612,8 @@ def _validate_annotations(codex: Codex) -> None:
             raise CodexError(f"{where}.collection_id is the target's collection_id, "
                              f"sha256:<64 hex>; got {a.collection_id!r}")
         if not _SNAPSHOT_ID_RE.match(a.from_snapshot or ""):
-            raise CodexError(f"{where}.from_snapshot is a target snapshot id, YYYY-MM or "
-                             f"YYYY-Www (09 §9.4); got {a.from_snapshot!r}")
+            raise CodexError(f"{where}.from_snapshot is a target snapshot id, YYYY-MM, YYYY-Www or either with .NN "
+                             f"(09 §9.4); got {a.from_snapshot!r}")
         if a.collection_id in seen:
             raise CodexError(f"{where}: {a.collection_id} is annotated twice; one entry per target")
         seen.add(a.collection_id)
