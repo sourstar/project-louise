@@ -384,6 +384,8 @@ def test_each_sample_says_what_the_kernel_counts_and_what_the_pool_reserved(tmp_
     monkeypatch.setattr(oom_hold, "CGROUP_DIR", str(cg))
     monkeypatch.setattr(oom_hold, "processes", lambda cgroup=None: [])
     monkeypatch.setattr(parallel, "reserved", lambda: 5 * 2 ** 30)
+    held = [{"who": "a fts part of eurlex5 (2 rows)", "bytes": 5 * 2 ** 30, "held_s": 61.0, "resident": False}]
+    monkeypatch.setattr(parallel, "reservations", lambda: held)
     monkeypatch.setattr(parallel, "in_flight", lambda: [
         {"collection": "pubmed", "kind": "prepare"}, {"collection": "eurlex5", "kind": "fts"},
         {"collection": "eurlex5", "kind": "fts"}])
@@ -399,4 +401,5 @@ def test_each_sample_says_what_the_kernel_counts_and_what_the_pool_reserved(tmp_
     sample = oom_hold.last_sample()
     assert sample["memory"]["file_dirty"] == 700 and sample["memory"]["current"] == 24 * 2 ** 30
     assert sample["pool"] == {"reserved": 5 * 2 ** 30, "in_flight": 3,
-                              "in_flight_by": {"pubmed:prepare": 1, "eurlex5:fts": 2}}
+                              "in_flight_by": {"pubmed:prepare": 1, "eurlex5:fts": 2},
+                              "reservations": held}, "who holds the reservations (2026-12-08)"
