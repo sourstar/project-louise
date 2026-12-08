@@ -166,6 +166,15 @@ first, which the system decides (RULE 2: no list typed):
   tiers above it left — tier 1 is never pushed out by another. The LOADS
   run in the same order (`_warm_all` takes them by rank): after a boot the
   question path is warm first, chat first, and MADLAD is never first.
+- IN QUERY MODE THE TRANSLATION MODEL IS PRELOADED OVER THE CARD
+  (operator, 2026-12-08: "pre load MADLAD in query mode and page it
+  eventually"). The mode's 35B leaves no room in the budget for MADLAD,
+  which every Quality search asks: left out, each question paid its cold
+  load. Placed past the budget (`Placed.over`, `OVER_THE_CARD_IN_QUERY_MODE`),
+  it takes room from nobody — `taken` does not count it — and its load is
+  made ONLY by paging (`model_evict.make_room(page_only=True)`): never an
+  unload, never beside work, never past the host's floor; where it cannot
+  page it stays unloaded until it can. The chat model is never over.
 - A MODEL NEVER SEEN counts at the MEDIAN of the set's known sizes rather
   than being left out until seen: left out, a model LocalAI has not served
   since the file began would never be preloaded, and its first question
