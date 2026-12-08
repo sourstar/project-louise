@@ -217,7 +217,11 @@ class MetSource:
     #: its own display of the date
     attribution_fields = {"makers": ["creators", "extra.artistDisplayName", "extra.artistAlphaSort"],
                           "begin": "extra.objectBeginDate", "end": "extra.objectEndDate",
-                          "date": "extra.objectDate"}
+                          "date": "extra.objectDate",
+                          # version 2 (operator, 2026-12-07, "A"): what the Met names the
+                          # object and its medium (app/hold/object_check.py)
+                          "object": ["extra.objectName", "title", "extra.classification"],
+                          "medium": "extra.medium"}
     #: the prompt a step-sister's describer reads each of its figures with
     #: (operator, 2026-12-07: "each source supplies its own prompt"; 09 §9.3
     #: step_of.method.prompt): the platform's text of 2026-11-29 until the

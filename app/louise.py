@@ -349,8 +349,11 @@ def cmd_collection_read(a) -> int:
     c = collections_mod.by_name(a.name)
     if c is None:
         raise CodexError(f"no collection named {a.name} is held here")
+    only = None
+    if getattr(a, "only", None):
+        only = read_run.only_list(root, a.name, Path(a.only).read_text(encoding="utf-8"))
     out = read_run.read(root, a.name, corpus_root=Path(c.corpus_dir), server=server, model=model,
-                        vega_url=config.VEGA_URL, batch=a.batch, limit=a.limit)
+                        vega_url=config.VEGA_URL, batch=a.batch, limit=a.limit, only=only)
     _print(out)
     return 3 if out["deferred"] else 0
 
@@ -9239,6 +9242,9 @@ def build_parser() -> argparse.ArgumentParser:
                         "to her corpus")
     p.add_argument("--batch", type=int, default=16, help="figures per batch (each checked before and after)")
     p.add_argument("--limit", type=int, default=None, help="read at most this many figures in this pass")
+    p.add_argument("--only", metavar="FILE", default=None,
+                   help="read only the figures of these records (one uid or native id a line), whatever "
+                        "her slices, before her whole pass; writes no progress and prunes nothing")
     p.set_defaults(fn=cmd_collection_read)
 
     p = verbs.add_parser("derive", help="a sister: her sister's corpus, with a new space, layers, "

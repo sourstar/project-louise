@@ -1499,23 +1499,34 @@ def _validate_step(codex: Codex) -> None:
 
 #: a record path a step-sister's check reads: a §9.5 key or `extra.<key>`
 _RECORD_PATH_RE = re.compile(r"^(?:creators|date|extra\.[A-Za-z0-9_]+)$")
+#: what a check's `fields.object` may read: the record's title too (version 2 on)
+_OBJECT_PATH_RE = re.compile(r"^(?:title|extra\.[A-Za-z0-9_]+)$")
 
 
 def _validate_step_check(c: Any) -> None:
     """09 §9.3 `step_of.method.check` (amended 2026-12-06, operator "B";
     app/hold/attribution.py): `{version, fields: {makers, begin, end, date},
-    prompt: {sha256, text}}`."""
+    prompt: {sha256, text}}`; version 2 (operator, 2026-12-07, "A") may add
+    `fields.object` (record paths) and `fields.medium` (a record path)."""
     if not isinstance(c, dict):
         raise CodexError("step_of.method.check is {version, fields, prompt}")
     _only(c, ("version", "fields", "prompt"), "step_of.method.check")
     from . import attribution
-    if c["version"] != attribution.VERSION or isinstance(c["version"], bool):
-        raise CodexError(f"step_of.method.check.version is {attribution.VERSION}, the rules this "
-                         f"node applies; got {c['version']!r}")
+    if c["version"] not in attribution.VERSIONS or isinstance(c["version"], bool):
+        raise CodexError(f"step_of.method.check.version is one of {list(attribution.VERSIONS)}, the "
+                         f"rules this node applies; got {c['version']!r}")
     f = c["fields"]
     if not isinstance(f, dict):
         raise CodexError("step_of.method.check.fields is {makers, begin, end, date}")
-    _only(f, ("makers", "begin", "end", "date"), "step_of.method.check.fields")
+    v2 = ("object", "medium") if c["version"] >= 2 else ()
+    _only(f, ("makers", "begin", "end", "date") + v2, "step_of.method.check.fields", optional=v2)
+    if "object" in f and (not isinstance(f["object"], list) or not f["object"]
+                          or not all(isinstance(x, str) and _OBJECT_PATH_RE.match(x) for x in f["object"])):
+        raise CodexError("step_of.method.check.fields.object is a list of record paths "
+                         "(title or extra.<key>)")
+    if "medium" in f and not (isinstance(f["medium"], str) and f["medium"].startswith("extra.")
+                              and _RECORD_PATH_RE.match(f["medium"])):
+        raise CodexError("step_of.method.check.fields.medium is a record path (extra.<key>)")
     if (not isinstance(f["makers"], list) or not f["makers"]
             or not all(isinstance(x, str) and _RECORD_PATH_RE.match(x) for x in f["makers"])):
         raise CodexError("step_of.method.check.fields.makers is a list of record paths "

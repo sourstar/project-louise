@@ -197,7 +197,7 @@ grep -q "THE SWEEP RESTARTS WHEN THE COVERAGE CHANGES" "$ROOT/src.new/app/worker
 grep -q "^def light_compact_due(" "$ROOT/src.new/app/vector_index.py"                        # #103 (270ff0c): the light compaction (small fragments, book_id index delta)
 grep -q "THE NEW WALK'S WINDOW READS THE CANDIDATES" "$ROOT/src.new/app/worker.py"           # #104 (086ef34): the new walk seeks the scope index plus the rowid range
 grep -q "def settle_empty(group_rows, held)" "$ROOT/src.new/app/worker.py"                   # #105 (122da4e): a document cut to nothing is marked with its group, never sent
-grep -q "^REWRITE_WAIT_S = 60.0" "$ROOT/src.new/app/vector_index.py"                         # #106 (528b2af): writes wait out a short rewrite; the light compaction first
+grep -q "^REWRITE_WAIT_S = 1800.0" "$ROOT/src.new/app/vector_index.py"                       # #106 (528b2af): writes wait out a rewrite; 60 s -> 30 min, in slices that see the stop (#1280)
 grep -q "with embeddings._write_lock(con, parts=" "$ROOT/src.new/app/bundles/genesis.py"  # #106: genesis's flush through the writer registration (per part since #155)
 grep -q "# THE LIGHT COMPACTION BEFORE EVERYTHING" "$ROOT/src.new/app/vector_index.py"        # #107 (e9f345b): the light compaction first in the maintainer's pass
 grep -q '"gate-batching.json"' "$ROOT/src.new/app/hold/runs.py"                              # #108 (ede18a2): a run's batch verdict counts only at the batching it was measured at
