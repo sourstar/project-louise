@@ -5885,7 +5885,9 @@ async def system_mode_set(request: Request):
     # mode is selected, the per-mode setting is expanded"): `mode_saved` opens
     # the per-mode settings, for the form that wrote them; a switch keeps them
     # collapsed
-    return RedirectResponse("/admin/system?mode_switched=1#sys-mode", status_code=303)
+    # the mode it was in already: said so, never "switched"
+    return RedirectResponse(f"/admin/system?mode_switched={1 if got['changed'] else 0}#sys-mode",
+                            status_code=303)
 
 
 @admin_router.post("/system/modes")
