@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from app import fetch_identity
 from app import collections as collections_mod
 from app import db, discovery
 from app.acquire import specs
@@ -156,7 +157,7 @@ def test_an_incomplete_run_is_waited_for_never_fetched(node):
     # it completed first); the run the collection reads is never asked
     assert node.origin.request_counts == {"trwiki/20261101/dumpstatus.json": 1,
                                           "trwiki/20261201/dumpstatus.json": 1}
-    assert node.origin.last_user_agent["trwiki/20261101/dumpstatus.json"].startswith("louise-rag/"), \
+    assert node.origin.last_user_agent["trwiki/20261101/dumpstatus.json"].startswith(fetch_identity.name() + " (+"), \
         "Wikimedia's User-Agent policy: a product string, never the library's default"
     shown = update.describe(node.root, "wikipedia")
     assert shown["says"] == ("update 2026-11: waiting for Wikimedia's 20261101 run: "

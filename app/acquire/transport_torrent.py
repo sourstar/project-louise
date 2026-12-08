@@ -51,6 +51,8 @@ import time
 from pathlib import Path
 from typing import Iterator
 
+from app import fetch_identity
+
 from . import torrent_landed
 from .spec import AcquisitionSpec, Endpoint, RemoteFile, TransferAborted, TransportError
 
@@ -179,8 +181,9 @@ def session_settings() -> dict:
         # through (2026-10-07).
         "allow_multiple_connections_per_ip": True,
         # Identify ourselves the way the HTTPS transport does. Some trackers
-        # refuse unknown clients; all of them log.
-        "user_agent": "louise-rag/0.1 libtorrent",
+        # refuse unknown clients; all of them log. Read when the session
+        # starts: a changed identity reaches the trackers at the next one.
+        "user_agent": fetch_identity.user_agent("libtorrent"),
     }
 
 

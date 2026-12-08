@@ -15,7 +15,7 @@ import httpx
 
 from . import budget
 from .spec import AcquisitionSpec, Endpoint, RemoteFile, TransferAborted, TransportError
-from .transport_https import HttpsTransport, _USER_AGENT
+from .transport_https import HttpsTransport, _user_agent
 
 _HF_BASE = "https://huggingface.co"
 
@@ -36,7 +36,7 @@ class HfHubTransport:
         repo_id, _, revision = endpoint.url.partition("@")
         url = (f"{_HF_BASE}/api/{repo_id}/tree/{revision or 'main'}"
                f"?recursive=true")
-        headers = {"User-Agent": _USER_AGENT}
+        headers = {"User-Agent": _user_agent()}
         if endpoint.auth_token_path is not None:
             token = endpoint.auth_token_path.read_text().strip()
             headers["Authorization"] = f"Bearer {token}"

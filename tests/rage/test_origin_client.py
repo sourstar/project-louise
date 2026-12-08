@@ -29,7 +29,7 @@ def origin(monkeypatch):
                                   content=b"<html>Request unsuccessful. Incapsula incident ID</html>")
         return httpx.Response(200, headers=[("set-cookie", "incap_ses_9=kept; path=/")], content=b"{}")
     client = httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True,
-                          headers={"User-Agent": th._USER_AGENT})
+                          headers={"User-Agent": th._user_agent()})
     monkeypatch.setattr(origin_client, "_clients", {URL: client})
     return seen
 
@@ -45,7 +45,7 @@ def test_one_client_for_the_origin_its_cookies_sent_back(origin, tmp_path):
     assert th._client_for(f"{URL}/x") is th._client_for(f"{URL.upper()}/y"), "one per scheme and host"
     assert "cookie" not in origin[0].headers
     assert origin[1].headers["cookie"] == "incap_ses_9=kept", "what the origin set, sent back"
-    assert all(r.headers["user-agent"] == th._USER_AGENT for r in origin)
+    assert all(r.headers["user-agent"] == th._user_agent() for r in origin)
 
 
 def test_a_refusal_is_logged_with_its_cookie_names_and_marker_never_its_body(origin, tmp_path, capsys):
@@ -71,7 +71,7 @@ def test_a_new_client_speaks_http1_with_no_pool_bound_of_its_own_and_is_the_tran
     assert pool._http1 is True and pool._http2 is False, "HTTP/1.1, never one multiplexed connection"
     assert pool._max_connections == pool._max_keepalive_connections == sys.maxsize, "no hidden cap"
     assert pool._keepalive_expiry == origin_client.KEEPALIVE_S
-    assert c.headers["user-agent"] == origin_client.USER_AGENT == th._USER_AGENT
+    assert c.headers["user-agent"] == origin_client.user_agent() == th._user_agent()
     assert th._client_for("https://new.example/b") is c
 
 

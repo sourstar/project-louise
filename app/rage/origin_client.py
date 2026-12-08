@@ -39,7 +39,7 @@ cookie kept (München, 2026-12-01). The rule, for every collection:
     bounding it either way;
   * its COOKIE JAR keeps what the origin sets — a protection's session
     cookies — and sends it back, as any browser does;
-  * one honest product string (`USER_AGENT`): the project and its library,
+  * one honest product string (`user_agent()`): the project and its library,
     no personal details;
   * a REFUSAL (403, 429) is logged (`say_refused`) with the cookie names the
     answer sets and whether it reads as a protection's challenge, its body
@@ -62,11 +62,15 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from app import fetch_identity
+
 #: Wikimedia's User-Agent policy (meta.wikimedia.org/wiki/Policy:User-Agent_policy)
 #: answers 403 to a library's default; the Met's Imperva does too (2026-11-30).
 #: A descriptive product string with a contact URL and the library under it.
-USER_AGENT = (f"louise-rag/0.1 (+https://github.com/sourstar/project-louise) "
-              f"httpx/{httpx.__version__}")
+def user_agent() -> str:
+    """The User-Agent every request carries, resolved now (app/fetch_identity.py):
+    a changed identity is in force at the next request, with no restart."""
+    return fetch_identity.user_agent(f"httpx/{httpx.__version__}")
 
 #: a transfer of this many bytes or more is BULK (the transport's word for a
 #: large or resumed file); it rides the same client as every other request,
@@ -117,11 +121,13 @@ def client_for(url: str, *, bulk: bool = False) -> httpx.Client:
             if h2_origin:
                 jar = _jars.setdefault(origin, CookieJar())
                 c = httpx.Client(follow_redirects=True, http2=_http2() and not bulk,
-                                 headers={"User-Agent": USER_AGENT}, cookies=jar)
+                                 cookies=jar)
             else:
-                c = httpx.Client(follow_redirects=True, http2=False, limits=LIMITS,
-                                 headers={"User-Agent": USER_AGENT})
+                c = httpx.Client(follow_redirects=True, http2=False, limits=LIMITS)
             _clients[key] = c
+        ua = user_agent()
+        if c.headers.get("User-Agent") != ua:
+            c.headers["User-Agent"] = ua        # the identity as it is now, on a kept client
         return c
 
 

@@ -34,6 +34,25 @@
   <div id="ov_result" class="note"></div>
 </div>
 
+{% if identity %}
+<div class="panel" id="identity-panel">
+  <h2>Identity to origins <span class="badge" id="id-from">{{ identity["from"] }}</span></h2>
+  {# app/fetch_identity.py (operator, 2026-12-08): the name a fetch declares
+     where the origin asks who is fetching — the User-Agent, NCBI's tool.
+     Unset, the node's peer id. #}
+  <div class="note">The name this node gives a source that asks who is downloading. Leave it empty to use the node's peer id.</div>
+  <div class="row">
+    <div><label>Name</label><input id="id_name" maxlength="{{ identity.max_chars }}"
+      value="{{ identity.identity if identity.custom else '' }}"
+      placeholder="{{ identity.peer_id or 'Project Louise' }}"></div>
+  </div>
+  <div class="actions"><button class="primary" onclick="setIdentity(false)">Save</button>
+    <button onclick="setIdentity(true)">Use the peer id</button></div>
+  <div class="note">Sent as: <code id="id_ua" style="word-break:break-all">{{ identity.user_agent }}</code></div>
+  <div id="id_result" class="note"></div>
+</div>
+{% endif %}
+
 <div class="panel">
   <h2>Bundle ledger</h2>
   <div class="note">not yet available</div>
@@ -150,6 +169,17 @@ try{
     }catch(e){}
   };
 }catch(e){}
+async function setIdentity(reset){
+  const box=document.getElementById('id_name');
+  const out=document.getElementById('id_result');
+  try{
+    const d=await postJSON('/admin/network/identity',{identity:reset?null:(box.value.trim()||null)});
+    box.value=d.custom?d.identity:'';
+    document.getElementById('id-from').textContent=d.from;
+    document.getElementById('id_ua').textContent=d.user_agent;
+    out.textContent=d.changed?'saved: in force at the next download':'unchanged';
+  }catch(e){out.textContent='refused: '+e}
+}
 async function setOverride(){
   const raw=document.getElementById('ov_rate').value.trim();
   const hours=parseInt(document.getElementById('ov_hours').value,10)||12;
