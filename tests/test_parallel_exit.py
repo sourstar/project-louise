@@ -338,3 +338,57 @@ def test_a_large_part_s_own_process_ends_without_a_word(tmp_path, argv):
     code, out, err, _ = _run(argv, tmp_path, LANE, timeout=120)
     assert code == 0 and out.strip() == "done", (code, out, err[-800:])
     assert "Traceback" not in err and "Exception in thread" not in err, err[-1500:]
+
+
+STOPPED_RETRY = """
+    import multiprocessing, threading, time
+    from app import config, parallel
+
+    def compute(kind, collection, rows):
+        # every row of the first page hangs in a child: the pool times out and
+        # its parts are parsed again alone, a bound each — then hang again
+        if multiprocessing.parent_process() is not None and any(r["n"] < 8 for r in rows):
+            time.sleep(3600)
+        return [(True, r["n"]) for r in rows]
+
+    parallel._compute = compute
+    parallel._compute_heavy = compute
+    parallel.ISOLATE_START_S = 4.0
+
+    class Collection:
+        name = "scenario"
+
+        def plugin_instance(self):
+            raise RuntimeError("no plugin: parts cut by count")
+
+    if __name__ == "__main__":
+        config.PARSE_PROCESSES = 2
+        config.PARSE_TIMEOUT_S = 2
+        stop = threading.Event()
+        threading.Timer(5.0, stop.set).start()     # the SIGTERM, during the alone retry
+        t0 = time.monotonic()
+        try:
+            for _ in parallel.compute_pages("chunks", Collection(),
+                                            ([{"n": p * 8 + j} for j in range(8)] for p in range(3)),
+                                            stop=stop):
+                pass
+            print("finished", round(time.monotonic() - t0), flush=True)
+        except parallel.Interrupted:
+            print("interrupted", round(time.monotonic() - t0), flush=True)
+    """
+
+
+@pytest.mark.parametrize("argv", INTERPRETERS, ids=IDS)
+def test_a_stop_ends_the_alone_retry_of_a_failed_batch(tmp_path, argv):
+    """München, 2026-12-08: wikipedia's `hold collection update` took two
+    SIGTERMs and went on starting isolated children — 24 parts, 2 at a time,
+    130 s each, ~26 min — because `_alone` read the thread's `controlled`
+    stop, which `compute_pages` never set from its own. Now the caller's stop
+    ends the retry within a wait slice, as `Interrupted`. Before: every part
+    and then every row alone ran to its bound (8 rows, 6 s each, 2 at a time
+    after the parts: ~30 s and more)."""
+    code, out, err, took = _run(argv, tmp_path, STOPPED_RETRY, timeout=120)
+    assert code == 0, f"exit {code}\n{err[-2000:]}"
+    word, secs = out.split()
+    assert word == "interrupted", f"{out}\n{err[-1500:]}"
+    assert int(secs) <= 12, f"left {secs} s after start, the stop set at 5 s\n{err[-1500:]}"

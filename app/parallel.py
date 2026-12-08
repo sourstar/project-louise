@@ -34,7 +34,7 @@ from collections import OrderedDict, deque
 from concurrent.futures import FIRST_COMPLETED, CancelledError, Future, ProcessPoolExecutor, wait
 from concurrent.futures import process as _cf_process
 from concurrent.futures.process import BrokenProcessPool
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from typing import Callable
 
 from . import config, cpu_limit
@@ -3093,8 +3093,9 @@ def _running(inflight) -> int:
 
 
 class Interrupted(Exception):
-    """`compute_pages` was paused by the node profile and its `stop` was set
-    meanwhile: what was in flight was handed over, nothing more is coming.
+    """`compute_pages`'s `stop` was set while the node profile paused it, or
+    while a failed batch's parts were parsed again alone (`_isolated`): what
+    was in flight was handed over, nothing more is coming.
     The caller handles it as its stop at a page boundary (invariant 2)."""
 
 
@@ -3286,8 +3287,15 @@ def compute_pages(kind: str, collection, pages, *, stop=None, say=None):
                 done = [(p_no, j, rest, _finished(f) if f is not None else None, f is not None)
                         for p_no, j, rest, f in inflight]
                 lost = [part] + [rest for _p, _j, rest, got, flown in done if flown and got is None]
-                again, failed = _isolated(kind, collection, lost, 0.0,
-                                          cannot=lambda rows: _compute(kind, collection, rows))
+                # under the CALLER'S stop (München, 2026-12-08): the records
+                # build's SIGTERM set `stop`, but `_alone` reads the thread's
+                # `controlled` stop, unset here — 24 parts, 2 at a time, 130 s
+                # each, ~26 min ignoring two SIGTERMs (invariant 2: bounded)
+                with controlled(stop, getattr(_ctl, "beat", None)) if stop is not None else nullcontext():
+                    again, failed = _isolated(kind, collection, lost, 0.0,
+                                              cannot=lambda rows: _compute(kind, collection, rows))
+                if stop is not None and stop.is_set():
+                    raise Interrupted("stopped while a failed batch's parts were parsed again")
                 if failed:
                     _document_failed()
                 again_it = iter(again)
