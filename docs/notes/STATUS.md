@@ -33,6 +33,20 @@ measured (published figures disagree).
     10 new specs fail without the logic.
   - **The node needs both.**
   - **For the operator to file.**
+- **B29: why the B70 was missing from LocalAI's `/api/resources` after the
+  22:24:01Z restart** (localai-bugs.md B29; upstream-reports/mudler-localai.md).
+  - **The cause.** LocalAI asks clinfo once, with a 2 s timeout, and keeps a
+    failure for the life of the process. The first clinfo in the container
+    took 10.68 s; the next ones took 0.15 s (München).
+  - **The bench of that hour is void.** Workaround: restart LocalAI with
+    the card quiet, then check both GPUs. Nothing of Louise's reads
+    `/api/resources`.
+  - **The fix is a tested diff**
+    (`deploy/localai/upstream/localai-clinfo-failure-kept/`). It keeps an
+    answer, retries a failure, allows 15 s and gives each caller a copy.
+    177 specs pass under `-race`, 187 on top of B28 and B27. 4 of the 10 new
+    specs fail without the logic.
+  - **For the operator to file.**
 
 ### 2026-12-07
 

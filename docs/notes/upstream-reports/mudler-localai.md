@@ -616,3 +616,125 @@ A patch with this change and four Ginkgo specs is available. With it,
 card, where `ClassifyMemory` now names the card, and the same name without
 the driver's word, which stays integrated.
 <!-- /issue -->
+
+# Found on v5.2.0: an Intel GPU missing after a restart (2026-12-08)
+
+Written out the same way, from v5.2.0's source (`238b1cbd`). `clinfo.go` is
+byte-identical on master `b545034b` and on master as read when this was
+written. The figures are München's, from the node, 2026-12-08. The tracker
+was searched the same day (README.md lists the near hits). The diff is
+tested alone and on top of B28's and B27's
+(`deploy/localai/upstream/localai-clinfo-failure-kept/`, READING-GUIDE.md).
+
+## B29 — one slow first clinfo hides an Intel GPU until the next restart
+
+*For the filer: on the node this is why the B70 was missing from
+`/api/resources` after the 22:24:01Z restart, and why München's bench of
+that hour was void. The fix is `clinfo-failure-not-kept.diff` (one file,
+ten specs). The near hits are #9944 (merged), which added the clinfo
+fallback with its 2 s timeout and its cache, and #10941 (closed), "No GPU
+detected" on an A310 while clinfo listed it. #10941's log shows an empty
+GPU vendor, which this defect does not explain, and its two comments could
+not be read here. Name it only if its comments say clinfo.*
+
+<!-- issue:B29 -->
+A clinfo slower than 2 s at startup hides an Intel GPU until LocalAI restarts: the failed run is cached for the process lifetime
+
+**LocalAI version:** v5.2.0 (`pkg/xsysinfo/clinfo.go`), unchanged on master
+`b545034b`.
+
+**Describe the bug.** On an Intel host where neither `xpu-smi` nor
+`intel_gpu_top` answers, a GPU's memory comes from the clinfo fallback
+(#9944). `getCLInfoGPUMemory` runs
+`clinfo --json` once, through `clinfoOnce = sync.OnceValue(runCLInfo)`,
+with `clinfoTimeout = 2 * time.Second`. If that run times out or fails,
+`runCLInfo` logs at debug level and returns nil. `sync.OnceValue` keeps
+that nil for the life of the process, so the GPU is missing from
+`GetGPUMemoryUsage` until LocalAI restarts. Nothing says so at the default
+log level.
+
+A cold clinfo can take much longer than 2 s. It loads every OpenCL
+platform's driver in a new process and creates a context on each device.
+Seen on v5.2.0 (the Intel image), on a host with an Arc Pro B70 and a model
+loaded on it:
+- the first `clinfo --json` in the container took 10.68 s, and the next two
+  took 0.148 s and 0.144 s;
+- after a plain restart, `/api/resources` listed the host's integrated GPU
+  and not the B70;
+- `clinfo`, run by hand in the container, listed the B70.
+
+The comment on `clinfoOnce` gives the subprocess as about 150 ms, which is
+the warm figure.
+
+**A second defect in the same lines.** `getCLInfoGPUMemory` writes the live
+DRM usage into the slice that `clinfoOnce` returns, which is the cached
+slice itself.
+- Concurrent callers of `GetGPUMemoryUsage` write the same elements, which
+  is a data race.
+- `applyDRMUsage` returns an entry unchanged when its usage is 0. A card
+  whose processes have all freed their memory keeps the last usage that was
+  written into the cache.
+
+**Impact.**
+- Until a restart, the GPU is left out of `TotalAvailableVRAM`, the
+  aggregates the memory reclaimer reads, `/api/resources` and the memory
+  kind. On a host where it is the only GPU, only the Vulkan fallback can
+  still list it.
+- Whether it is seen depends on how busy the driver is at the first call,
+  so it changes from one restart to the next.
+- With the cached usage, a card that went idle still reads as used.
+
+**To reproduce.** On an Intel host without `xpu-smi` and `intel_gpu_top`,
+put a `clinfo` first on `PATH` that takes 3 s:
+
+```sh
+#!/bin/sh
+sleep 3; exec /usr/bin/clinfo "$@"
+```
+
+Start LocalAI, then remove the wrapper. The GPU stays missing from
+`/api/resources` until LocalAI restarts. Without a host, use the specs in
+the patch: a scripted run that fails first and answers next is never asked
+again.
+
+**Expected behavior.** An answer from clinfo is kept. A failure is not: it
+is logged as a warning and clinfo is asked again later. Each caller gets
+its own copy of the list, so the live usage belongs to that call.
+
+**Suggested fix.** Keep a success, retry a failure with a doubling backoff
+(30 s, up to 10 min), allow a cold start (15 s), and return a copy:
+
+```go
+var clinfoTimeout = 15 * time.Second
+
+func (p *clinfoProbe) get() []GPUMemoryInfo {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.answered && !p.now().Before(p.nextTry) {
+		gpus, err := p.run()
+		if err == nil {
+			p.answered, p.gpus = true, gpus
+		} else {
+			if p.backoff == 0 {
+				p.backoff = clinfoRetryFirst
+			} else {
+				p.backoff = min(2*p.backoff, clinfoRetryMax)
+			}
+			p.nextTry = p.now().Add(p.backoff)
+			xlog.Warn("clinfo did not answer: the GPUs only it lists are left out until it does",
+				"error", err, "retry_in", p.backoff)
+		}
+	}
+	return slices.Clone(p.gpus)
+}
+```
+
+`runCLInfo` returns an error for a failure, naming a timeout as one. No
+clinfo on `PATH` is still an answer with no GPU. A clinfo that never
+answers holds each caller for up to 15 s once per retry, as the single 2 s
+run held the callers before. A background probe would avoid that.
+
+A patch with this change and ten Ginkgo specs is available. With it,
+`pkg/xsysinfo` passes (177 specs, under `-race`). With the logic reverted
+and the specs kept, four of them fail.
+<!-- /issue -->

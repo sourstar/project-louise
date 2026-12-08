@@ -26,7 +26,7 @@ PRIVATE = ("Louise", "louise", "München", "Munchen", "Tensor", "sourstar", "VeG
 
 def test_every_unfiled_upstream_defect_after_b14_has_its_issue():
     assert sorted(dict(BLOCK.findall(LOCALAI)), key=lambda b: int(b[1:])) == \
-        ["B17", "B19", "B20", "B21", "B22", "B24", "B25", "B26", "B27", "B28"]
+        ["B17", "B19", "B20", "B21", "B22", "B24", "B25", "B26", "B27", "B28", "B29"]
     assert list(dict(BLOCK.findall(LLAMA))) == ["B18"]
     # and why the others have none
     for said in ("B15 is fixed upstream (v5.0.0, #13186)", "B16 is known to\nllama.cpp (#5763, #26565)",
@@ -132,12 +132,41 @@ def test_b27_and_b28_each_propose_the_code_of_their_own_tested_diff():
         assert said in guide, said
 
 
+CLINFO = ROOT / "deploy" / "localai" / "upstream" / "localai-clinfo-failure-kept"
+
+
+def test_b29_proposes_the_code_of_its_tested_diff():
+    """Found on v5.2.0 (2026-12-08): LocalAI asks clinfo once with a 2 s timeout and keeps a failure for the life of
+    the process, so one cold clinfo (10.68 s on the node) hides the B70 until the next restart. The issue's code is in
+    its diff, the diff touches clinfo.go and ships its specs, and the guide says what was tested and what was not."""
+    fix = (CLINFO / "clinfo-failure-not-kept.diff").read_text(encoding="utf-8")
+    files = re.findall(r"^diff --git a/(\S+) b/", fix, re.MULTILINE)
+    assert files == ["pkg/xsysinfo/clinfo.go", "pkg/xsysinfo/clinfo_probe_test.go"], files
+    # what goes and what comes: the failure no longer kept, a cold start allowed, a copy per caller
+    assert "-var clinfoOnce = sync.OnceValue(runCLInfo)" in fix and "-\tclinfoTimeout   = 2 * time.Second" in fix
+    assert "+var clinfoTimeout = 15 * time.Second" in fix and "+\treturn slices.Clone(p.gpus)" in fix
+    assert "+func runCLInfo() ([]GPUMemoryInfo, error) {" in fix
+    code = re.search(r"```go\n(.*?)```", ISSUES["B29"], re.DOTALL).group(1)
+    for line in filter(str.strip, code.splitlines()):
+        assert "+" + line in fix or " " + line in fix, line
+    assert "v5.2.0" in ISSUES["B29"] and "b545034b" in ISSUES["B29"] and "#9944" in ISSUES["B29"]
+    assert "10.68 s" in ISSUES["B29"] and "0.148 s and 0.144 s" in ISSUES["B29"]
+    for word in PRIVATE:
+        assert word not in fix, f"{word!r} is ours, not for a public diff"
+    guide = (CLINFO / "READING-GUIDE.md").read_text(encoding="utf-8")
+    for said in ("passes 177 specs", "it passes 187 specs", "4 of the 10 new\n    specs fail", "**Not tested on a host.**",
+                 "`go vet` and `gofmt` are clean."):
+        assert said in guide, said
+
+
 def test_the_index_says_what_is_written_and_what_upstream_already_has():
     readme = (REPORTS / "README.md").read_text(encoding="utf-8")
     assert "**B17, B19, B20, B21, B22, B24, B25, B26 written out to be filed as they are**" in readme
     assert "**B27 and B28 (v5.2.0: an integrated GPU counted beside a discrete card" in readme
     assert "**Checked on 2026-12-08, for B27 and B28.**" in readme and "LocalAI #13694 (open, 2026-12-05)" in readme
     assert "Nothing here has been filed yet." in readme
+    assert "**Checked on 2026-12-08, for B29.**" in readme and "LocalAI #9944 (merged 2026-05-25)" in readme
+    assert "LocalAI #10941 (closed 2026-07-19)" in readme
     for near in ("LocalAI #11970", "LocalAI #12204 and #12425", "llama.cpp #29581", "llama.cpp #27595",
                  "Nothing found for B20, B22, B24, B25, or B17's request."):
         assert near in readme, near

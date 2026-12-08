@@ -27,7 +27,7 @@ ggml-org/llama.cpp and mudler/LocalAI. The near hits, and why they differ:
 | [wmde-wikidata-textifier.md](wmde-wikidata-textifier.md) | wmde/WikidataTextifier | random alias order; formatter failures silently drop values |
 | [wmde-wikidata-embedding-project.md](wmde-wikidata-embedding-project.md) | philippesaade-wmde (WikidataTextEmbedding and the HF datasets) | stale vectors kept as current (~14 %); text depends on a live wiki page; the corpus drops entity data; the card's counts |
 | [ggml-llama-cpp-sycl.md](ggml-llama-cpp-sycl.md) | ggml-org/llama.cpp | SYCL embeddings non-reproducible through oneDNN's GEMM; F16×F32 batched matmul wrong for a non-contiguous `a` on the Arc Pro B70 (upstream-bugs.md S1; the same on runtimes 26.27 and 26.35, added 2026-10-28); **a refused pool commit aborts the process (localai-bugs.md B18), written out 2026-11-26** |
-| [mudler-localai.md](mudler-localai.md) | mudler/LocalAI | B1–B14 of localai-bugs.md, condensed; **B17, B19, B20, B21, B22, B24, B25, B26 written out to be filed as they are** (2026-11-26; B17 as a feature request); **B27 and B28 (v5.2.0: an integrated GPU counted beside a discrete card, a discrete Arc named generically classified integrated) written out 2026-12-08**, each with a tested diff in `deploy/localai/upstream/localai-integrated-gpu-beside-discrete/` |
+| [mudler-localai.md](mudler-localai.md) | mudler/LocalAI | B1–B14 of localai-bugs.md, condensed; **B17, B19, B20, B21, B22, B24, B25, B26 written out to be filed as they are** (2026-11-26; B17 as a feature request); **B27 and B28 (v5.2.0: an integrated GPU counted beside a discrete card, a discrete Arc named generically classified integrated) written out 2026-12-08**, each with a tested diff in `deploy/localai/upstream/localai-integrated-gpu-beside-discrete/`; **B29 (v5.2.0: one slow first clinfo hides an Intel GPU until the next restart) written out 2026-12-08**, its tested diff in `deploy/localai/upstream/localai-clinfo-failure-kept/` |
 | [k2-fsa-omnivoice.md](k2-fsa-omnivoice.md) | k2-fsa/OmniVoice | the fade-out that cuts a sentence's last word: known upstream (#116, #245) without a fix, so a COMMENT on #245 with ours (2026-11-26) |
 | [khronos-sycl-docs.md](khronos-sycl-docs.md) | KhronosGroup/SYCL-Docs | a COMMENT on the open #1092 (`sycl_khr_virtual_mem`): a property to place `physical_mem` in host memory (2026-12-06; post it first) |
 | [intel-llvm.md](intel-llvm.md) | intel/llvm | a feature request: the same property for `sycl_ext_oneapi_virtual_mem` and Unified Runtime, linking the comment (2026-12-06) |
@@ -79,3 +79,17 @@ defect is known:
   Neither is about its name.
 - Nothing found on `isSharedMemoryGPU`, `unifiedNamePatterns`, or an
   integrated GPU in the VRAM totals beside a discrete card.
+
+**Checked on 2026-12-08, for B29.** GitHub's search of mudler/LocalAI
+(issues and pull requests) for clinfo, a clinfo timeout, `xsysinfo` with
+Intel, and fdinfo. Nobody reports the failure kept:
+- LocalAI #9944 (merged 2026-05-25) added the clinfo fallback, with its
+  2 s timeout and its `sync.OnceValue`. B29 names it.
+- LocalAI #10941 (closed 2026-07-19): "No GPU detected" on an A310 under
+  v4.7.1, while `clinfo -l` in the container listed it. Its log shows an
+  empty GPU vendor, which B29 does not explain. Its two comments could not
+  be read here (the API refuses this session the repository).
+- LocalAI #12206 (closed): a startup hang on `intel_gpu_top`, a timeout of
+  another tool.
+- Nothing found on a GPU detection failure being cached, or on the cached
+  list's usage.
