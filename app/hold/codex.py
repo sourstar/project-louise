@@ -1499,7 +1499,7 @@ def _validate_step(codex: Codex) -> None:
 
 #: a record path a step-sister's check reads: a §9.5 key or `extra.<key>`
 _RECORD_PATH_RE = re.compile(r"^(?:creators|date|extra\.[A-Za-z0-9_]+)$")
-#: what a check's `fields.object` may read: the record's title too (version 2)
+#: what a check's `fields.object` may read: the record's title too (version 2 on)
 _OBJECT_PATH_RE = re.compile(r"^(?:title|extra\.[A-Za-z0-9_]+)$")
 
 

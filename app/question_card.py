@@ -299,8 +299,12 @@ def _lru_room(server: str, need: int, protect: set, for_what: str) -> bool:
     as before. Never raises."""
     try:
         from app import model_evict
+        # a busy model the question does not use gives way too (operator, 2026-12-07:
+        # "the query should have the highest priority"; model_evict.make_room `preempt`)
+        # (and every model this process's questions asked for: a second person's busy one stays)
+        keep = set(protect) | (model_evict.question_asked(server, None) or set())
         return bool(model_evict.make_room(server, need=need, horizon=time.time(), for_what=for_what,
-                                          protect=protect).fits)
+                                          protect=keep, preempt=True).fits)
     except Exception:   # noqa: BLE001 — the spec's order then
         return False
 

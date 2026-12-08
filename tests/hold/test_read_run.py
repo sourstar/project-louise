@@ -382,3 +382,64 @@ def test_an_unreadable_collection_file_refuses_the_hand_read_and_prunes_nothing(
     with pytest.raises(read_run.SlicesUnreadable):
         read_run.read(node["root"], "met-described", **kw)
     assert sorted(corpus.rglob("*.json")) == held
+
+
+def test_only_reads_the_listed_records_writes_no_progress_and_the_whole_pass_carries_them(
+        node, monkeypatch, tmp_path):
+    data = [_jpeg(i * 40) for i in range(4)]
+    figs = [dsc.Figure(f"met:{i}", "e" * 32, "2026-12", hashlib.sha256(b).hexdigest(), (lambda b=b: b))
+            for i, b in enumerate(data)]
+    asked = []
+
+    def source_figures(root, src, snap, fields=None, slices=None, only=None):
+        asked.append((only, slices))
+        return iter([f for f in figs if only is None or f.source_uid in only])
+    monkeypatch.setattr(read_run, "source_figures", source_figures)
+    corpus = tmp_path / "c"
+    kw = dict(corpus_root=corpus, server="http://m", model="describer", vega_url="http://v",
+              get=node["get"], post=node["post"], snapshot="2026-12")
+    _gate(node)
+    # a new step-sister holds no slice: the list is read all the same
+    out = read_run.read(node["root"], "met-described", only=frozenset({"met:1", "met:3", "met:9"}),
+                        slices=(), **kw)
+    assert (out["written"], out["removed"]) == (2, 0)
+    # a listed record the snapshot does not hold is named, never passed over in silence
+    assert (out["listed"], out["unread"]) == (3, ["met:9"])
+    assert read_run.progress(node["root"], "met-described") is None, "a listed pass is not a pass"
+    assert not read_run.ready_to_snapshot(node["root"], "met-described")[0]
+    out = read_run.read(node["root"], "met-described", slices=None, **kw)
+    assert (out["written"], out["carried"]) == (2, 2)
+    assert asked[0] == (frozenset({"met:1", "met:3", "met:9"}), None)
+
+
+def test_the_only_walk_yields_the_listed_records_and_stops_once_each_is_met(monkeypatch, tmp_path):
+    from app.hold import seed
+    from app.pack import records
+    shards = [SimpleNamespace(slice="all", n=i, path=f"shards/all/{i:05}.jsonl.zst") for i in (1, 2, 3)]
+    monkeypatch.setattr(seed, "latest_snapshot", lambda root, name, snap: SimpleNamespace(shards=shards))
+    monkeypatch.setattr(read_run.col, "shard_dir_of", lambda root, name: tmp_path)
+    monkeypatch.setattr(read_run.col, "read", lambda root, name: SimpleNamespace(plugin="met"))
+
+    def rec(uid, h):
+        return {"uid": uid, "content_hash": "e" * 32, "extra": {},
+                "figures": [{"hash": f"sha256:{h * 64}", "seq": 0, "carried": True}]}
+    parts = {"00001": [rec("met:1", "1"), rec("met:2", "2")], "00002": [rec("met:3", "3")],
+             "00003": [rec("met:4", "4")]}
+    opened = []
+
+    def iter_records(path):
+        key = path.name.split(".")[0]
+        opened.append(key)
+        return iter(parts[key])
+    monkeypatch.setattr(records, "iter_records", iter_records)
+    got = [f.source_uid for f in read_run.source_figures(tmp_path, "met", "2026-12",
+                                                         only=frozenset({"met:2", "met:3"}))]
+    assert got == ["met:2", "met:3"]
+    assert opened == ["00001", "00002"], "the part after the last listed record is never read"
+
+
+def test_the_only_list_takes_uids_or_bare_ids_and_refuses_an_empty_one():
+    assert read_run.only_uids("436535\nmet:12  # a comment\n\n# none\n", "met") == frozenset(
+        {"met:436535", "met:12"})
+    with pytest.raises(CodexError, match="names no record"):
+        read_run.only_uids("# nothing\n\n", "met")

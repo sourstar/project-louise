@@ -811,7 +811,7 @@ class _Room:
         self.callers: set[str] = set()
         self.out = self.granted = 0
 
-    def __call__(self, need, *, wait_s=0.0, beside=None):
+    def __call__(self, need, *, wait_s=0.0, beside=None, who=None):
         import sys
         import time as _time
         self.callers.add(sys._getframe(2).f_code.co_name)
@@ -821,7 +821,7 @@ class _Room:
             refuse = len(self.asked) <= self.refusals or (self.grants is not None and self.granted >= self.grants)
         real = None
         if not refuse and self.real is not None:
-            real = self.real(need, wait_s=wait_s)
+            real = self.real(need, wait_s=wait_s, who=who)
             refuse = real is None
         if refuse:
             _time.sleep(min(wait_s, 0.01))
@@ -1023,9 +1023,9 @@ def test_what_the_pack_holds_in_the_main_process_is_counted_until_it_is_written(
     real_hold = parallel.hold
     held: list[int] = []
 
-    def hold(n):
+    def hold(n, who="bytes a pass holds"):
         held.append(n)
-        return real_hold(n)
+        return real_hold(n, who)
     monkeypatch.setattr(parallel, "hold", hold)
     rows: list[int] = []
     real_rows = pack._rows_bytes

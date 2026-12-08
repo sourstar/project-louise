@@ -1033,6 +1033,8 @@ def ensure_loaded(url: str, model: str | None, warm: Callable[[float], object], 
         from .rage import dispatch
         max_age_s = INTERACTIVE_TTL_S if dispatch.current()[0] > dispatch.Level.CORPUS else SYSTEM_TTL_S
     server = server_of(url)
+    from app import model_evict
+    model_evict.question_asked(server, model)        # a question's own model, loaded or not
     ids = loaded_models(server, max_age_s)
     if ids is None:
         return None

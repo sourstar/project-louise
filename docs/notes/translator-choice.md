@@ -500,3 +500,45 @@ the F16 cache, `parallel:7`. The gain through Louise is a fifth, not the
 4.7× of the idle card: a question's six languages cost torch one batched call
 of 1.85 s, and the wave 1.44 s beside the embedder. The idle 0.68 s says the
 rest is the card's sharing, scheduling.md's business, not the translator's.
+
+## 2026-12-08: query mode's 35B — MADLAD or the chat model? (choice C, open)
+
+Query mode's chat model is now a 35B (Qwen3.6-35B-A3B, or Qwen4-35B-A3B
+as chat_large). The operator asked whether MADLAD still earns its place on
+the query path. They chose C: measure first, then choose between A (MADLAD
+stays) and B (the 35B translates the query in query mode). They added: "pre
+load MADLAD in query mode and page it eventually".
+
+**The preload.** Query mode's 35B left MADLAD outside the keeper's budget, so
+each Quality search paid MADLAD's cold load. Query mode now preloads it past
+the card and pages it, never unloading anything for it (app/resident.py, "IN
+QUERY MODE THE TRANSLATION MODEL IS PRELOADED OVER THE CARD";
+`model_evict.make_room(page_only=True)`).
+
+**The measurement.** `tools/measure/translator_query_mode.py` runs in the app
+container, on the node, in query mode. It uses the product's own calls:
+`translate.translate` for MADLAD, as Quality asks it, and
+`llm.translate_query` for the 35B, as Speed asks it. It translates each
+query of the live re-check with both models, alternating which goes first,
+with both warm. It uses two target sets:
+- `gutenberg`: October's en, fr, fi, de, zh, ja, ko, never the query's own
+  language. These rows are scored with the harness above: paired MRR,
+  R@10 and R@50 at the work level, and the same vector leg for both models.
+- `node`: what an Ask over every collection the node holds goes out in
+  today. These rows are timed only.
+
+To run it:
+- `python -m tools.measure.translator_query_mode --queries live_results.jsonl --out DIR`
+  - Resumable. `touch DIR/STOP` ends it.
+- `translator_choice_build.py live_results.jsonl DIR translator_choice_search.py OUT.py madlad-now chat-<model>`
+- `one_language_rep_run.sh OUT.py > search.jsonl`
+- `translator_choice_score.py --old … --live … --results search.jsonl --base madlad-now --times DIR`
+
+**What decides:**
+- B only if the 35B is not worse on MRR (paired, p ≥ 0.05, the subset of
+  non-English queries without an edition included) AND a question's
+  translation is faster on the `node` targets. The 35B is parallel:1: its
+  translation and the answer queue on one slot.
+- A otherwise.
+
+The results go here.

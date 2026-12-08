@@ -176,6 +176,10 @@ def test_the_score_names_the_precision_its_interval_the_gap_and_raises_the_relia
     gb.score(tmp_path, [v1, v2])
     assert (tmp_path / "checks.jsonl").read_text(encoding="utf-8") == before
     assert "precision (95 % CI)" in (tmp_path / "score.md").read_text(encoding="utf-8")
+    # the reliability index beside it (tools/measure/gdata_index.py): these runs state no method, so no key
+    idx = json.loads((tmp_path / "index.json").read_text(encoding="utf-8"))
+    assert idx["a"]["method_digest"] is None and [x["R"] for x in idx["a"]["shown"]] == [1.0]
+    assert idx["a"]["entries"][0]["rubric"]["text"] == gb.RUBRIC and sum(map(sum, idx["a"]["entries"][0]["units"])) == 30
 
 
 def test_the_pilot_picks_by_another_seed_and_never_an_excluded_book(tmp_path, monkeypatch):

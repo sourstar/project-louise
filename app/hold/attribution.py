@@ -60,8 +60,14 @@ from . import object_check
 #: against the record's object names and medium (app/hold/object_check.py),
 #: where the method's fields name them; a version-1 method names neither and
 #: is checked as it was
-VERSION = 2
-VERSIONS = (1, 2)
+#: 3 (operator, 2026-12-07, "Run unattended", after campaign 2 measured
+#: version 2 fresh: half its flags false, a fifth of the record's errors
+#: caught): open media, parts, abalone; fibres, print techniques, more
+#: materials and kinds (app/hold/object_check.py). Version 2 was never held
+#: by a collection (met-described stayed at 1), so it is not kept: a
+#: node applies the rules of the versions it lists, and only those
+VERSION = 3
+VERSIONS = (1, 3)
 
 #: the record paths a check reads, by default (a §9.5 key, or `extra.<key>`):
 #: a source plugin that states its own (`attribution_fields`) wins
@@ -415,6 +421,7 @@ def disagreements(text: str, a: Attribution) -> list[Disagreement]:
         out += [Disagreement("object", said, s, e) for s, e, said in object_check.objects(text, a.objects)]
     if a.medium:
         out += [Disagreement("material", said, s, e) for s, e, said in object_check.materials(text, a.medium)]
+        out += [Disagreement("material", said, s, e) for s, e, said in object_check.techniques(text, a.medium)]
     return sorted(out, key=lambda d: (d.start, d.end))
 
 

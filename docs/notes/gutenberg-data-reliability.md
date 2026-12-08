@@ -76,3 +76,16 @@ The JSON-LD form is to be adopted when checks travel.
 
 (a) fits the operator's "the community will contribute… to the subsequent review". Its cost is a new claim type in
 09 §9.5.
+
+## 4. The reliability index
+
+The spec is docs/notes/reliability-index.md and 09 §9.3 `reliability` (Codex 14, #1277). For gutenberg-data:
+- The method is `gutenberg_data_pilot.method_block`: the model, every prompt, the decoding, max_tokens, and the
+  digest of the correction code. Each book a run writes carries it.
+- The stratum is `{lang, derive:work-century@1}`, read from the book's own record. The derivation is the century
+  of the work's year as app/reading.py `year_of` places it, "unplaced" where the record does not. It is a named
+  platform derivation (architecture, #1279).
+- `tools/measure/gdata_index.py` writes the run's §9.3 entries beside the blind test's score (OUT/index.json,
+  OUT/index.md): units per book, the sample, the rubric (`gdata_blind.RUBRIC`), the date. R and the interval are
+  computed with 09 §9.3's own draws: the HMAC counter stream, exact fractions, bounds at 250 and 9749 (0.36 s for
+  30 books). It is to call architecture's reader once that is built.

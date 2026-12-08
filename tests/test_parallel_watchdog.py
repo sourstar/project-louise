@@ -402,6 +402,6 @@ def test_the_waits_for_the_lane_and_for_room_end_with_the_stop(here, monkeypatch
     threading.Timer(0.2, stop.set).start()
     t0 = time.monotonic()
     with parallel.controlled(stop=stop):
-        assert parallel._reserve(5, wait=True, until=time.monotonic() + 60) is False
+        assert parallel._reserve(5, wait=True, until=time.monotonic() + 60) is None
     assert time.monotonic() - t0 < 2
     monkeypatch.setattr(parallel, "_reserved", 0)

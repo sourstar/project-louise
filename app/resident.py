@@ -166,6 +166,15 @@ first, which the system decides (RULE 2: no list typed):
   tiers above it left — tier 1 is never pushed out by another. The LOADS
   run in the same order (`_warm_all` takes them by rank): after a boot the
   question path is warm first, chat first, and MADLAD is never first.
+- IN QUERY MODE THE TRANSLATION MODEL IS PRELOADED OVER THE CARD
+  (operator, 2026-12-08: "pre load MADLAD in query mode and page it
+  eventually"). The mode's 35B leaves no room in the budget for MADLAD,
+  which every Quality search asks: left out, each question paid its cold
+  load. Placed past the budget (`Placed.over`, `OVER_THE_CARD_IN_QUERY_MODE`),
+  it takes room from nobody — `taken` does not count it — and its load is
+  made ONLY by paging (`model_evict.make_room(page_only=True)`): never an
+  unload, never beside work, never past the host's floor; where it cannot
+  page it stays unloaded until it can. The chat model is never over.
 - A MODEL NEVER SEEN counts at the MEDIAN of the set's known sizes rather
   than being left out until seen: left out, a model LocalAI has not served
   since the file began would never be preloaded, and its first question
@@ -361,6 +370,20 @@ TIER_OF: dict[str, tuple[int, int]] = {
     "chat": (1, 0), "translation": (1, 1), "text to speech": (1, 2), "reranker": (1, 3),
     "speech to text": (1, 4), "voice activity": (1, 5), "query encoder": (2, 0), "encoder": (3, 0)}
 TIERS = {1: "chat, translation, speech and rerankers", 2: "query encoders", 3: "document encoders"}
+#: PRELOADED OVER THE CARD, TO BE PAGED, IN QUERY MODE (operator, 2026-12-08:
+#: "pre load MADLAD in query mode and page it eventually"). In query mode the
+#: 35B takes the card's budget, and the translation model was "not preloaded":
+#: every question after a quiet spell paid its cold load on the language step
+#: (8.5 s on 11-09; 32.7 s in embed mode). Query mode pages instead of
+#: unloading (`model_evict.rule`, operator 2026-11-25, "A for paging"), so a
+#: model of these roles the budget does not hold is preloaded all the same,
+#: over the card: its bytes are taken from nobody in the budget (every model
+#: below it is placed as before), its load is made ONLY by paging
+#: (`model_evict.make_room(page_only=True)`: never by unloading another, never
+#: beside work, never past the host's floor), and the driver pages its idle
+#: memory to the host when the card needs the room. Never the chat model,
+#: whose room is its own (`plan`).
+OVER_THE_CARD_IN_QUERY_MODE = frozenset({"translation"})
 
 
 @dataclass(frozen=True)
@@ -437,6 +460,8 @@ _wall: Callable[[], float] = time.time
 _memory: "Memory | None" = None
 #: the models the event log last said are out of the budget
 _out_said: frozenset[tuple[str, str]] = frozenset()
+#: the models the event log last said are preloaded over the card
+_over_card_said: frozenset[tuple[str, str]] = frozenset()
 #: a write of the memory that failed, said once
 _write_failed = False
 
@@ -450,7 +475,7 @@ def set_log(fn: Callable[[str, str], None]) -> None:
 def reset() -> None:
     """Forget the last beat, every model's history and the budget's memory
     as this process holds it — the file stays, as a restart finds it (tests)."""
-    global _last, _last_why, _last_switches, _memory, _out_said, _write_failed, _orphans_at, _pids_seen
+    global _last, _last_why, _last_switches, _memory, _out_said, _over_card_said, _write_failed, _orphans_at, _pids_seen
     global _over_said
     with _lock:
         _over_said = None
@@ -462,7 +487,7 @@ def reset() -> None:
         _pids_seen = (frozenset(), frozenset())
         _last, _last_why, _last_switches = {}, None, Switches()
         _track.clear()
-        _memory, _out_said, _write_failed = None, frozenset(), False
+        _memory, _out_said, _over_card_said, _write_failed = None, frozenset(), frozenset(), False
         _orphans_at = None
         _rested.clear()
     global _first_beat, _last_beat_wall
@@ -1228,6 +1253,9 @@ class Placed:
     fits: bool
     why: str                     # in words, the budget included
     detail: str = ""             # out of the budget: why, the budget left out (the event log's line)
+    #: preloaded OVER the card, to be paged (`OVER_THE_CARD_IN_QUERY_MODE`): out of
+    #: the budget, its bytes taken from nobody, its load made only by paging
+    over: bool = False
 
 
 @dataclass(frozen=True)
@@ -1290,13 +1318,15 @@ def _ago(seconds: float) -> str:
 
 def plan(want: Iterable[Resident], mem: Memory, *, threshold: float,
          used: dict[tuple[str, str], float], now: float, reserved: int = 0,
-         reserve: int | None = None) -> Plan:
+         reserve: int | None = None, over: frozenset[str] = frozenset()) -> Plan:
     """THE BUDGET, filled: the set in priority order (`tier_of`; within a
     tier the most recently used first, then the never used, smaller first),
     each at its AT-REST size (never seen: the median of the set's known
     sizes, else nothing), placed first-fit under threshold × total − the
-    margin − the eviction penalty. Pure: the caller reads the card, the
-    threshold and the use."""
+    margin − the eviction penalty. `over`: the roles a model the budget does
+    not hold is preloaded for all the same, over the card, to be paged
+    (`OVER_THE_CARD_IN_QUERY_MODE`; never the chat model). Pure: the caller
+    reads the card, the threshold, the use and the mode."""
     want = list(want)
     sizes = {r.key: _rest_size(r, mem) for r in want}
     known = sorted(v for v in sizes.values() if v)
@@ -1356,6 +1386,17 @@ def plan(want: Iterable[Resident], mem: Memory, *, threshold: float,
                 # rest may be nothing.
                 taken += need
                 detail += "; its room is kept for it — nothing below it is preloaded into it"
+            elif over.intersection(r.roles):
+                # OVER THE CARD, TO BE PAGED (the constant's comment): in the
+                # set, its bytes taken from nobody below it
+                placed.append(Placed(r, rank, tier, size, _size(r, mem), need, t, True, (
+                    f"preloaded over the card, to be paged — {head.says()}; rank {rank} of {len(ranked)}, "
+                    f"{_tier_says(tier)}; the models placed above it take {taken // MIB:,} MiB and it needs "
+                    f"{need // MIB:,} MiB" + (f" ({seen})" if seen else "")
+                    + " — query mode pages instead of unloading: loaded only where the driver can page for "
+                      "it, and its idle memory paged to the host when the card needs the room (operator, "
+                      "2026-12-08)"), over=True))
+                continue
             fits, why = False, f"not preloaded — {head.says()}; {detail}"
         placed.append(Placed(r, rank, tier, size, _size(r, mem), need, t, fits, why, detail))
     return Plan(tuple(placed), line, threshold, margin, measured, median, penalty, keep, contexts)
@@ -1374,7 +1415,17 @@ def _plan_now(want: Iterable[Resident], mem: Memory | None = None) -> Plan:
         held = sum(_reserved.values())
     t = min((_threshold(s) for s in sorted({r.server for r in want})), default=DEFAULT_THRESHOLD) \
         if mem.total else DEFAULT_THRESHOLD
-    return plan(want, mem, threshold=t, used=_last_used(), now=_wall(), reserved=held)
+    return plan(want, mem, threshold=t, used=_last_used(), now=_wall(), reserved=held, over=_over_roles())
+
+
+def _over_roles() -> frozenset[str]:
+    """The roles preloaded over the card now: `OVER_THE_CARD_IN_QUERY_MODE`
+    in query mode, none otherwise (an unread mode: none, the budget's word)."""
+    from app import model_evict
+    try:
+        return OVER_THE_CARD_IN_QUERY_MODE if model_evict.query_mode() else frozenset()
+    except Exception:   # noqa: BLE001
+        return frozenset()
 
 
 # ---- room held for a gate's twin (app/gate_twin.py) ---------------------------------
@@ -1689,18 +1740,24 @@ def _say_budget(p: Plan) -> None:
     """The event log, once per change: the models that fell out of the
     budget, each with why, and the ones back in it."""
     global _out_said
+    global _over_card_said
     out = {pl.resident.key: pl for pl in p.placed if not pl.fits}
+    over = {pl.resident.key: pl for pl in p.placed if pl.over}
     with _lock:
-        before = _out_said
-        _out_said = frozenset(out)
+        before, over_before = _out_said, _over_card_said
+        _out_said, _over_card_said = frozenset(out), frozenset(over)
     fell = [out[k] for k in out if k not in before]
-    back = [pl for pl in p.placed if pl.fits and pl.resident.key in before]
+    back = [pl for pl in p.placed if pl.fits and not pl.over and pl.resident.key in before]
+    went_over = [over[k] for k in over if k not in over_before]
     if fell:
         _say("info", f"resident: not preloaded — {p.says()}: "
                      + "; ".join(f"{pl.resident.model} — {pl.resident.says()} — {pl.detail}" for pl in fell))
     if back:
         _say("info", f"resident: back in the budget — {p.says()}: "
                      + ", ".join(f"{pl.resident.model} (rank {pl.rank})" for pl in back))
+    if went_over:
+        _say("info", "resident: " + "; ".join(f"{pl.resident.model} — {pl.resident.says()} — {pl.why}"
+                                              for pl in went_over))
 
 
 def _penalize(r: Resident, stayed_s: float) -> None:
@@ -1866,7 +1923,7 @@ def beat(served: Iterable[Any], *, embed_mode: Callable[[Any], str], state: str 
     2026-11-16). Pins nothing; unloads only for a load's room. Returns what
     it did. Never raises
     past a model."""
-    global _last, _last_why, _out_said
+    global _last, _last_why, _out_said, _over_card_said
     sw = switches()
     ok, why = preloads(state)
     want = wanted(served, embed_mode=embed_mode, sw=sw, embeds=node_embeds(state)) if ok else []
@@ -1916,7 +1973,7 @@ def beat(served: Iterable[Any], *, embed_mode: Callable[[Any], str], state: str 
             model_evict.host_leftovers((r.server for r in want), by_key)
     else:
         with _lock:
-            _out_said = frozenset()
+            _out_said = _over_card_said = frozenset()
     fits = p.fitting if p is not None else frozenset()
     rank = {pl.resident.key: pl.rank for pl in p.placed} if p is not None else {}
     wanted_now = sorted((r for r in missing if r.key in fits), key=lambda r: rank.get(r.key, 0))
@@ -2114,6 +2171,10 @@ def _warm_all(items: list[Resident], stop: Callable[[], bool]) -> None:
             _say_budget(p)
             if r.key not in p.fitting:
                 continue                   # out of the budget now: loaded at its first request
+        # OVER THE CARD (`OVER_THE_CARD_IN_QUERY_MODE`): its room only by paging;
+        # a plan that could not be made: the mode's roles, on the side of caution
+        over = (any(pl.over for pl in p.placed if pl.resident.key == r.key) if p is not None
+                else bool(_over_roles().intersection(r.roles)))
         got = room(r)
         made = None
         if got is not None and not got.fits:
@@ -2121,7 +2182,7 @@ def _warm_all(items: list[Resident], stop: Callable[[], bool]) -> None:
             # (operator, 2026-11-16; app/model_evict.py): the room is made by
             # unloading the models last used before this one was — never one
             # used since, so a preload never evicts what is actively used
-            made = _make_room(r, got)
+            made = _make_room(r, got, page_only=over)
         with _lock:
             t = _track.setdefault(r.key, _Track())
             short = got is not None and not got.fits and not (made is not None and made.fits)
@@ -2233,13 +2294,16 @@ def _make_room_shown(want: list[Resident]) -> dict[str, Any]:
     return out
 
 
-def _make_room(r: Resident, got: Room):
+def _make_room(r: Resident, got: Room, *, page_only: bool = False):
     """`model_evict.make_room` for the preload of `r`: horizon its own last
-    real use (never used: nothing used gives way to it). Never raises."""
+    real use (never used: nothing used gives way to it); `page_only`: a model
+    preloaded over the card, whose room is made by paging or not at all.
+    Never raises."""
     from app import model_evict
     try:
         return model_evict.make_room(r.server, need=got.needs, horizon=_last_used().get(r.key),
-                                     for_what=f"the preload of {r.model}", exclude=(r.model,))
+                                     for_what=f"the preload of {r.model}", exclude=(r.model,),
+                                     page_only=page_only)
     except Exception:   # noqa: BLE001 — nothing made: the room check's word stands
         return None
 
@@ -2248,11 +2312,11 @@ def clear() -> None:
     """The set forgotten (a worker that stops): a load behind the last beat
     makes no other. Nothing is pinned to give back, nothing is unloaded; the
     budget's memory stays in its file for the next worker."""
-    global _last, _out_said
+    global _last, _out_said, _over_card_said
     with _lock:
         _last = {}
         _track.clear()
-        _out_said = frozenset()
+        _out_said = _over_card_said = frozenset()
 
 
 def wait_warm(timeout: float) -> None:
@@ -2332,7 +2396,7 @@ def show() -> dict[str, Any]:
                      "size_mib": None if pl.largest is None else pl.largest // MIB,
                      "rest_mib": None if pl.size is None else pl.size // MIB,
                      "counted_mib": pl.counted // MIB,
-                     "in_budget": pl.fits, "why": pl.why,
+                     "in_budget": pl.fits and not pl.over, "over_the_card": pl.over, "why": pl.why,
                      "last_used": None if pl.last_used is None else
                      time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(pl.last_used)),
                      "pinned": model_pins.read_pinned(r.server, r.model),
@@ -2368,7 +2432,7 @@ def show() -> dict[str, Any]:
                                f"halved after each {PENALTY_HALVING_S / 3600:.0f} h without another"
                                if p.penalty else "none: no preloaded model evicted lately"),
                    "budget_mib": None if p.budget is None else max(0, p.budget) // MIB,
-                   "taken_mib": sum(pl.counted for pl in p.placed if pl.fits) // MIB,
+                   "taken_mib": sum(pl.counted for pl in p.placed if pl.fits and not pl.over) // MIB,
                    "median_mib": None if p.median is None else p.median // MIB,
                    "memory": str(memory_path())},
         "models": rows,
