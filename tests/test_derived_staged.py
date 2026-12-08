@@ -119,3 +119,102 @@ def test_the_data_dump_reads_its_zips_from_the_files_cache(caches, tmp_path):
         [z.filename for z in dump.zips]
     dumps.mtd_tree("u")
     assert all(str(z.filename).startswith(str(caches)) for z in dumps._mtd)
+
+
+# ---- the copy is never made inside a pool child, and a killed copy resumes -------------
+#
+# München, 2026-12-08: wikipedia's isolated parts (app/parallel.py `_isolated`,
+# a 130 s bound each) each began the whole 27 GB copy of enwiki's dump, were
+# killed at ~7.5 GB, and the next began from zero — the build never ended.
+
+
+@pytest.fixture
+def room(monkeypatch):
+    big = shutil._ntuple_diskusage(total=1 << 40, used=1 << 30, free=(1 << 40) - (1 << 30))
+    monkeypatch.setattr(derived.shutil, "disk_usage", lambda p: big)
+
+
+def test_a_pool_child_starts_a_copier_and_reads_the_origin(caches, tmp_path, monkeypatch):
+    o = _origin(tmp_path)
+    monkeypatch.setattr(derived, "_in_pool_child", lambda: True)
+    started: list[list[str]] = []
+    import subprocess
+    monkeypatch.setattr(subprocess, "Popen", lambda args, **kw: started.append(args))
+    derived._copiers.clear()
+    assert derived.staged(o) == o, "the child reads the origin, never copies"
+    assert derived.staged(o) == o
+    assert len(started) == 1 and started[0][-3:] == ["app.derived", "stage", str(o)][-3:], started
+    assert not (derived.place(derived.ORIGIN_COPY, o) / o.name).exists()
+
+
+def test_a_pool_child_starts_no_copier_while_one_holds_the_lock(caches, tmp_path, monkeypatch):
+    import fcntl
+    import subprocess
+    o = _origin(tmp_path)
+    monkeypatch.setattr(derived, "_in_pool_child", lambda: True)
+    started: list = []
+    monkeypatch.setattr(subprocess, "Popen", lambda args, **kw: started.append(args))
+    derived._copiers.clear()
+    copy = derived.place(derived.ORIGIN_COPY, o) / o.name
+    copy.parent.mkdir(parents=True, exist_ok=True)
+    with open(copy.with_name(copy.name + ".lock"), "a+b") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        assert derived.staged(o) == o and started == []
+
+
+def test_a_pool_child_reads_a_current_copy(caches, tmp_path, monkeypatch):
+    o = _origin(tmp_path)
+    copy = derived.staged(o)
+    monkeypatch.setattr(derived, "_in_pool_child", lambda: True)
+    assert derived.staged(o) == copy
+
+
+def test_a_killed_copy_resumes_from_its_bytes(caches, room, tmp_path):
+    data = os.urandom(3 * 1024 * 1024 + 17)
+    o = _origin(tmp_path, data)
+    copy = derived.place(derived.ORIGIN_COPY, o) / o.name
+    copy.parent.mkdir(parents=True, exist_ok=True)
+    partial = copy.with_name(copy.name + derived.PARTIAL)
+    partial.write_bytes(data[:2 * 1024 * 1024])
+    partial.with_name(partial.name + ".json").write_text(
+        json.dumps(derived._partial_meta(o.stat())))
+    said: list[str] = []
+    assert derived.staged(o, log=said.append) == copy
+    assert copy.read_bytes() == data and int(copy.stat().st_mtime) == int(o.stat().st_mtime)
+    assert any("resumed" in s for s in said), said
+    assert not partial.exists() and not partial.with_name(partial.name + ".json").exists()
+
+
+@pytest.mark.parametrize("why", ["other-version", "wrong-bytes"])
+def test_a_partial_of_another_version_or_wrong_bytes_starts_again(caches, room, tmp_path, why):
+    data = os.urandom(2 * 1024 * 1024)
+    o = _origin(tmp_path, data)
+    copy = derived.place(derived.ORIGIN_COPY, o) / o.name
+    copy.parent.mkdir(parents=True, exist_ok=True)
+    partial = copy.with_name(copy.name + derived.PARTIAL)
+    meta = derived._partial_meta(o.stat())
+    if why == "other-version":
+        partial.write_bytes(data[:1024 * 1024])
+        meta["mtime_ns"] += 1
+    else:
+        partial.write_bytes(b"x" * (1024 * 1024))
+    partial.with_name(partial.name + ".json").write_text(json.dumps(meta))
+    said: list[str] = []
+    assert derived.staged(o, log=said.append) == copy and copy.read_bytes() == data
+    assert not any("resumed" in s for s in said), said
+
+
+def test_the_detached_copier_makes_the_copy(caches, room, tmp_path, monkeypatch):
+    # its entry point, run as `python -m app.derived stage <origin>` runs it
+    # (in-process: the files cache's room is the test's, never the machine's)
+    import runpy
+    import sys
+    import warnings
+    o = _origin(tmp_path, b"bulk" * 1000)
+    assert derived.COPIER[:2] == ("-m", "app.derived")
+    monkeypatch.setattr(sys, "argv", ["app/derived.py", *derived.COPIER[2:], str(o)])
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)     # app.derived is already imported
+        runpy.run_module("app.derived", run_name="__main__")
+    copy = derived.place(derived.ORIGIN_COPY, o) / o.name
+    assert copy.read_bytes() == o.read_bytes()
