@@ -284,7 +284,7 @@ grep -q "^def _slim(record: dict) -> dict:" "$ROOT/src.new/app/pack/build.py"   
 grep -q "^def part_writer_pool():" "$ROOT/src.new/app/pack/build.py"                        # 9797782 (325aa08): parts written by processes
 grep -q "^FIRST_DELTA_READERS = " "$ROOT/src.new/app/hold/snapshot.py"                      # 6f7232b (478e160): a first snapshot's delta from the parts' indexes, by threads
 grep -q ':root\[data-theme="kelsch"\]' "$ROOT/src.new/app/static/admin.css"                 # 474fa3e (9abeeb3): four colour themes
-test -s "$ROOT/src.new/deploy/vega/stage/models/louise-translate-madlad-torch.yaml"        # 931887e
+test ! -e "$ROOT/src.new/deploy/vega/stage/models/louise-translate-madlad-torch.yaml"      # 931887e kept it; removed 2026-12-08 (operator: "Delete the file")
 ! grep -q 'cache_type_' "$ROOT/src.new/deploy/vega/stage/models/louise-translate-madlad.yaml"   # d372ba5: the F16 cache (P5); b68820c had f32
 test ! -e "$ROOT/src.new/deploy/reference"
 grep -q '^def journal_in(d: Path' "$ROOT/src.new/app/hold/cpu_reference.py"   # #231: the CPU reference's roles journalled (in the node's store)
