@@ -5,7 +5,7 @@ The operator, 2026-12-08: "I want to update localai to the latest version v5.2.0
 | | base | patches | tree after the last |
 |---|---|---|---|
 | engine (`../staged/engine-520.series`) | LocalAI v5.2.0 `238b1cbd` (2026-12-05), llama.cpp `a4e5552d` (2026-12-04) | P1 + 33 | `7b3c4939` |
-| server (`server.series`) | the same | P1 + 10 | `90d13fad` (`bcb67a05` before 0011) |
+| server (`server.series`) | the same | P1 + 12 | `db6e0222` (`68ce6144` before 0013, `90d13fad` before 0012, `bcb67a05` before 0011) |
 
 The engine is `engine-qwen4-fa.series` carried over line by line. The server is the node's server tree carried
 over the same way. Applying the files with `git am` onto `238b1cbd` gives both trees byte for byte.
@@ -66,8 +66,20 @@ clinfo once, with a 2 s timeout, and keeps a failure for the life of the process
 container took 10.68 s, later ones 0.15 s (München). `0011` is the diff written out for upstream
 (`../../upstream/localai-clinfo-failure-kept/`), unchanged: an answer is kept, a failure is asked again after 30 s,
 doubling to 10 min, a run may take 15 s, and each caller gets its own copy of the list. `pkg/xsysinfo` passes 189
-specs under `-race` on this series. Until a server built with it is live, the B70 comes back with a LocalAI restart
+specs under `-race` with 0011 last. Until a server built with it is live, the B70 comes back with a LocalAI restart
 in a container where clinfo has already run once (warm).
+
+## Server 0012 and 0013: the B70 is discrete, and the iGPU stays out of the totals (B28, B27)
+
+`/api/resources` on the node read 66.3 GB of GPU memory, "unified", device "AMD Raphael": the Raphael iGPU's
+33.77 GB (its GTT pool, the host's RAM, #12058) added to the B70's 32.53 GB, and the B70 classified integrated by
+its name, "Intel(R) Graphics [0xe223]". `0012` (B28) takes the memory kind from clinfo's `DedicatedMemory`, which
+wins over the name; `0013` (B27) leaves an integrated GPU out of `totalVRAM`, `MinPerGPUTotalVRAM` and
+`aggregateGPUInfo` when a discrete one is there. Both are the diffs written out for upstream
+(`../../upstream/localai-integrated-gpu-beside-discrete/`, diff 1 and diff 2), unchanged. The iGPU's own entry
+still lists its pool (33.77 GB, `shared_memory: true`); its dedicated carve-out is 512 MB, which no API of
+amdgpu's that LocalAI reads names. `pkg/xsysinfo` passes 199 specs under `-race` on this series; `core/config`
+and `pkg/model` pass too.
 
 ## Not done here
 

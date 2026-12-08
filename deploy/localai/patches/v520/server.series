@@ -4,6 +4,10 @@
 # 0010 (2026-12-08): park_host_floor_bytes has a scope, which v5.2.0's guard test asks of every runtime setting.
 # 0011 (2026-12-08): B29, a clinfo that failed is asked again instead of kept for the process (the B70 left
 # out of /api/resources after a cold first clinfo). The tree after 0011 is 90d13fad.
+# 0012 (2026-12-08): B28, a GPU whose driver says its memory is its own is discrete, whatever its name (the B70
+# reads "Intel(R) Graphics [0xe223]"). The tree after 0012 is 68ce6144.
+# 0013 (2026-12-08): B27, an integrated GPU beside a discrete one stays out of the VRAM totals (Raphael's GTT pool
+# added to the B70's VRAM). The tree after 0013 is db6e0222.
 base 238b1cbdb5d3c60cb33e62f3afef347c520a6921
 v520/server/0001-feat-system-list-the-options-each-loaded-model-was-g.patch
 v520/server/0002-fix-config-tts.voice_cloning-is-honoured-for-a-backe.patch
@@ -16,3 +20,5 @@ v520/server/0008-feat-model-every-backend-can-read-the-host-s-floor-t.patch
 v520/server/0009-feat-model-every-backend-knows-its-model-s-name-the-.patch
 v520/server/0010-fix-config-park_host_floor_bytes-is-kept-by-each-fro.patch
 v520/server/0011-fix-xsysinfo-a-clinfo-that-failed-is-asked-again-not.patch
+v520/server/0012-fix-xsysinfo-a-GPU-whose-driver-says-its-memory-is-i.patch
+v520/server/0013-fix-xsysinfo-an-integrated-GPU-beside-a-discrete-one.patch

@@ -137,15 +137,38 @@ def test_the_fixes_made_on_master_add_one_inner_patch_each_after_every_other():
         before |= added
 
 
+def _carries_as_filed(patch: str, filed_path: Path) -> None:
+    """Every changed line of the diff written out for upstream is in the carried patch, file for file."""
+    carried = (PATCHES / patch).read_text(encoding="utf-8")
+    filed = filed_path.read_text(encoding="utf-8")
+    hunks = [l for l in filed.splitlines() if l.startswith(("+", "-")) and not l.startswith(("+++", "---"))]
+    assert hunks and all(h in carried.splitlines() for h in hunks), patch
+    assert carried.count("\ndiff --git ") + carried.startswith("diff --git ") == filed.count("diff --git "), patch
+
+
+UPSTREAM = PATCHES.parent / "upstream"
+
+
 def test_the_server_carries_b29_s_fix_as_filed():
     """B29 (2026-12-08): a cold first clinfo hid the B70 from /api/resources until the next restart. The server
-    series carries the diff written out for upstream, line for line, last, and the README names the tree after it."""
+    series carries the diff written out for upstream, line for line, after 0010."""
     lines = _lines(SERVER)[1]
-    assert lines[-1] == "v520/server/0011-fix-xsysinfo-a-clinfo-that-failed-is-asked-again-not.patch"
-    carried = (PATCHES / lines[-1]).read_text(encoding="utf-8")
-    filed = (PATCHES.parent / "upstream" / "localai-clinfo-failure-kept" / "clinfo-failure-not-kept.diff").read_text(
-        encoding="utf-8")
-    hunks = [l for l in filed.splitlines() if l.startswith(("+", "-")) and not l.startswith(("+++", "---"))]
-    assert hunks and all(h in carried.splitlines() for h in hunks)
-    assert carried.count("\ndiff --git ") + carried.startswith("diff --git ") == filed.count("diff --git ")
-    assert "| server (`server.series`) | the same | P1 + 10 | `90d13fad` (`bcb67a05` before 0011) |" in README
+    patch = "v520/server/0011-fix-xsysinfo-a-clinfo-that-failed-is-asked-again-not.patch"
+    assert lines.index(patch) == lines.index(
+        "v520/server/0010-fix-config-park_host_floor_bytes-is-kept-by-each-fro.patch") + 1
+    _carries_as_filed(patch, UPSTREAM / "localai-clinfo-failure-kept" / "clinfo-failure-not-kept.diff")
+
+
+def test_the_server_carries_b28_and_b27_s_fixes_as_filed():
+    """B28 and B27 (2026-12-08, München: one LocalAI rebuild for B27, B28 and B29): the B70 read as integrated by
+    its name, and the Raphael iGPU's GTT pool added to the VRAM totals. The series ends 0011, 0012 (B28, diff 1),
+    0013 (B27, diff 2): B27's fix reads the memory kind B28's sets. The README names the tree after each."""
+    lines = _lines(SERVER)[1]
+    b28 = "v520/server/0012-fix-xsysinfo-a-GPU-whose-driver-says-its-memory-is-i.patch"
+    b27 = "v520/server/0013-fix-xsysinfo-an-integrated-GPU-beside-a-discrete-one.patch"
+    assert lines[-3:] == ["v520/server/0011-fix-xsysinfo-a-clinfo-that-failed-is-asked-again-not.patch", b28, b27]
+    filed = UPSTREAM / "localai-integrated-gpu-beside-discrete"
+    _carries_as_filed(b28, filed / "1-dedicated-memory-from-the-driver.diff")
+    _carries_as_filed(b27, filed / "2-integrated-gpu-out-of-the-totals.diff")
+    assert ("| server (`server.series`) | the same | P1 + 12 | `db6e0222` (`68ce6144` before 0013, `90d13fad` "
+            "before 0012, `bcb67a05` before 0011) |") in README

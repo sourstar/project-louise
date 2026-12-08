@@ -49,6 +49,9 @@ measured (published figures disagree).
   - **For the operator to file.**
   - **Carried as server `v520/server/0011`** (the operator: "Fucking fix it!"), for the next server build.
     Until then: restart LocalAI where clinfo is already warm, and check that both GPUs are listed (München).
+  - **B28 and B27 carried too, as server `0012` and `0013`** (München's ask: one LocalAI rebuild
+    fixes all three). Tree `db6e0222`; `pkg/xsysinfo` 199 specs under `-race`, `core/config` and `pkg/model`
+    pass. The rebuild and install wait for the operator's word.
 
 ### 2026-12-07
 
