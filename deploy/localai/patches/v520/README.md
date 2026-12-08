@@ -82,7 +82,19 @@ v5.2.0's own patches turn several things on by default. Each can be turned off b
 - `fit_stream` and the MoE prefetch (auto);
 - backend sampling under load.
 
-Which of them the node runs with is the operator's decision (asked 2026-12-08). Whatever is chosen, the gates measure it as deployed, never assumed (invariant 12).
+The operator's decision (2026-12-08, choice B): **upstream's defaults stay on**, and the engine is gated with them all on together. Nothing in our series or in the model files turns them off.
+
+The options put to the operator:
+
+- A: turn each one off until it is measured on its own;
+- B: keep them and gate them together (chosen);
+- C: stay on the previous LocalAI.
+
+What B costs, and what the swap checks:
+
+- A gate that fails does not say which default caused it. Find the cause by turning the defaults off one at a time (each `LLAMA_LOCALAI_*` variable or `localai_*` option) on the failing run only, never by switching them off for every model.
+- The gates measure the engine as deployed, never assumed (invariant 12). `exactness = "exact"` collections still take bytes or nothing.
+- Memory at load can change: paged serving, graph arenas and the warmup batch all do this. The keeper remembers a model's size as the smallest reading it has seen, and keeps it after an engine swap. So after the swap, each model's at-rest size under the new engine is compared with the remembered one. A larger one means the keeper under-counts that model until it learns the new size.
 
 ## llama.cpp master (`7c02357`, 2026-12-08) instead of `a4e5552d`
 

@@ -67,7 +67,7 @@ def test_the_engine_carries_every_inner_patch_of_qwen4_fa_renumbered():
 
 def test_the_readme_says_what_left_and_why():
     for said in ("c02884fb", "a4e5552d", "freeByStopping", "no fuzz", "invariant 12", "7c02357",
-                 "0080-moe-cache-disk-host", "München"):
+                 "0080-moe-cache-disk-host", "München", "choice B", "at-rest size"):
         assert said in README, said
 
 
