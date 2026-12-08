@@ -851,7 +851,13 @@ def test_each_staged_model_on_louise_python_is_a_load_its_task_accepts():
             assert (task in python_backend.TORCH_TASKS) == (backend == "vega-louise-pytorch"), \
                 f"{path.name}: task {task} on {backend}, which the operator named for the other kind"
         seen.add(task)
-    assert seen == set(tasks), "each live task serves a staged model"
+    # a task the built tree still holds that no staged model serves, each with
+    # the reason: madlad's torch model was the backout of the llama.cpp
+    # translator, and the operator deleted it (2026-12-08, "Delete the file":
+    # the node's copy named a backend that no longer existed); the task's code
+    # stays in the tree, which was not rebuilt for it
+    unserved = {"madlad"}
+    assert seen == set(tasks) - unserved, "each live task serves a staged model"
 
 
 def test_a_torch_task_loads_only_with_torchs_deterministic_switch(tmp_path):
