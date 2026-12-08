@@ -4,12 +4,13 @@
 # - the portable CPython LocalAI's own python backends carry
 #   (python-build-standalone, checked against the release's SHA256SUMS);
 # - LocalAI's grpc_auth.py, model_identity.py, parent_watch.py at the release
-#   the LocalAI app runs (v4.11.0), printed with their sha256.
+#   the LocalAI app runs (v5.2.0; byte-identical to v4.11.0's and v5.0.1's),
+#   printed with their sha256.
 # Runs in the pinned python:3.12-slim with /cache mounted:
 #   docker run --rm -v /tmp/vega-stage/cache:/cache -v /tmp/vega-stage/src:/src:ro \
 #     python@sha256:54c85f3c… sh /src/deploy/vega/stage/fetch.sh
 set -eu
-LOCALAI_TAG=v4.11.0
+LOCALAI_TAG=v5.2.0
 PBS_TAG=20250818
 PBS_FILE=cpython-3.12.11+${PBS_TAG}-x86_64-unknown-linux-gnu-install_only.tar.gz
 PBS_URL=https://github.com/astral-sh/python-build-standalone/releases/download/${PBS_TAG}
@@ -33,7 +34,10 @@ for f in ("grpc_auth.py", "model_identity.py", "parent_watch.py"):
     open("/cache/common/" + f, "wb").write(b)
     print(f, "sha256", hashlib.sha256(b).hexdigest())
 PY
-# stubs from LocalAI's backend.proto at v4.11.0 (the fixture is byte-identical)
+# stubs from LocalAI's backend.proto at v5.2.0 (the fixture is byte-identical):
+# v5.2.0 sends ModelOptions 78-81 for a file that leaves batch, mmap, threads
+# or context_size to LocalAI; a wrapper on older stubs cannot name them and
+# refuses that load. v5.2.0's are a superset, so they serve v5.0.1 too
 pip install --no-cache-dir -q grpcio-tools==1.84.0
 rm -rf /cache/stubs && mkdir -p /cache/stubs
 python -m grpc_tools.protoc -I/src/tests/fixtures/vega --python_out=/cache/stubs \

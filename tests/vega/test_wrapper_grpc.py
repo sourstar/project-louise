@@ -371,6 +371,27 @@ def test_load_options_the_proto_cannot_name_are_refused(make_node):
     assert node.calls("LoadModel") == [], "refused before the backend loads anything"
 
 
+def test_the_load_options_localai_v5_2_0_adds_are_named_and_stated(make_node):
+    """LocalAI v5.2.0 sends four ModelOptions fields v5.0.1 did not (78-81), each
+    for a setting a model file leaves to LocalAI: `batch` (BatchManaged), `mmap`
+    (MMapManaged), `threads` (ThreadsManaged), `context_size` (AutoContextTarget).
+    The node's eight torch and OpenVINO files set no `mmap`, so stubs older than
+    v5.2.0's backend.proto refused their loads ("cannot name"). The fixture is
+    v5.2.0's: the four are named and stated."""
+    managed = {"BatchManaged": True, "MMapManaged": True, "AutoContextTarget": 8192,
+               "ThreadsManaged": True}
+    node = make_node(extra=managed)                     # LocalAI's fake sends them on the wire
+    assert bytes([0xF0, 0x04, 0x01]) in node.stubs.pb.ModelOptions(**node.options) \
+        .SerializeToString(), "field 78, varint true, as v5.2.0 writes it"
+    batch, r = node.embed(["hello"])
+    assert r.status_code == 200, r.text
+    _vectors, (run_id,) = node.verify(batch, r)
+    stated = node.vega_http.get(f"/vega/runs/{run_id}").json()["engine"]["options"]
+    assert {k: stated.get(k) for k in managed} == {
+        "BatchManaged": True, "MMapManaged": True, "AutoContextTarget": 8192,
+        "ThreadsManaged": True}, stated
+
+
 def test_an_upgraded_backend_is_a_new_run_from_its_next_load(make_node):
     """The tree is read at every load: files changed on disk make the next
     load another run, and only the changed files are read again."""
