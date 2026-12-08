@@ -6,7 +6,7 @@
     "LOUISE_TORCH_DETERMINISTIC": "1",
     "NEO_CACHE_DIR": "/data/louise-cache/neo-cache"
   },
-  "mmap": false,
+  "mmap": true,
   "gpu_layers": 0,
   "name": "vega-dar-legal-it",
   "options": [

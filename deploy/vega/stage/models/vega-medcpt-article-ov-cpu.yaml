@@ -7,7 +7,7 @@
     "NEO_CACHE_DIR": "/data/louise-cache/neo-cache",
     "OV_CACHE_DIR": "/data/louise-cache/ov-cache"
   },
-  "mmap": false,
+  "mmap": true,
   "gpu_layers": 0,
   "name": "vega-medcpt-article-ov-cpu",
   "options": [
