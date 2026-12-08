@@ -110,3 +110,32 @@ def test_the_card_reads_them_read_only_without_the_schema_script(tmp_path, monke
     monkeypatch.setattr(web, "_scanned_counts", lambda collection: ({"total": 2, "rdf_done": 0}, 5.0))
     counts, _age = web._document_counts(c)
     assert counts["rdf_done"] == 2
+
+
+def test_live_counts_are_dated_now_for_the_rates(monkeypatch):
+    """2026-12-08 (München, wikidata): the live counts moved at every write
+    while the rate sampler dated them by the last scan (06:44:32Z), so each
+    window's progress was divided by a 1 s span: "+13.717.055/h, ETA ~7 min"
+    on a card embedding ~16k/h."""
+    import types
+    from app import status, web
+    assert web._counts_age_for_rates({"embed_done": 5, "live": 1}, 12_000.0) == 0.0
+    assert web._counts_age_for_rates({"embed_done": 5}, 600.0) == 600.0
+    now = 1_796_724_400
+    monkeypatch.setattr(status, "time", types.SimpleNamespace(time=lambda: float(now)))
+    stages = status.STAGES
+    cur = {k: 0 for k in stages} | {"embed": 40_234_159}
+    rec = {**{k: 0 for k in stages}, "embed": 40_231_433, "ts": now - 600, "clock": status.RATE_CLOCK,
+           **{k + "_ph": None for k in stages}, **{k + "_n": 0 for k in stages},
+           "embed_pts": now - 600, "embed_pc": 40_231_433}
+    status.STAGE_RATE_MEMO["m"] = dict(rec)
+    work = {k: 0 for k in stages} | {"embed": 35_000_000}
+    rates, *_ = status.rates(None, "m", cur, work, work, counts_age=0.0, sample_write=lambda *a: None,
+                             live=True)
+    assert rates["embed"] == 16_356, "2,726 documents over the 600 s they took"
+    # a record sampled on the scan's clock over live counts: baselined, never decayed from
+    status.STAGE_RATE_MEMO["m"] = {**rec, "clock": None, "embed_ph": 13_717_055, "embed_n": 5}
+    rates, etas, why, _ = status.rates(None, "m", cur, work, work, counts_age=0.0,
+                                       sample_write=lambda *a: None, live=True)
+    assert rates["embed"] is None and why["embed"] == "measuring — no rate yet"
+    status.STAGE_RATE_MEMO.pop("m", None)

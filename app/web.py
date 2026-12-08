@@ -3055,6 +3055,18 @@ def _counts_ttl_for(name: str) -> float:
     return max(_COUNTS_TTL_S, took / _COUNTS_MAX_DUTY)
 
 
+def _counts_age_for_rates(counts: dict, age: float) -> float:
+    """How old the stage counts the rates are measured on are: 0 where the
+    live counts lay over them (they are as of now), the scan's age otherwise.
+
+    2026-12-08 (München, wikidata): the live counts moved at every write
+    while the sampler dated them by the last SCAN (06:44:32Z, the base), so
+    each window's progress was divided by the 1 s floor of a span that
+    never grew — "+13.717.055/h, ETA ~7 min" on a card embedding ~16k/h —
+    and a node idle for hours was never seen to stall."""
+    return 0.0 if counts.get("live") else age
+
+
 def _with_live(collection, got: tuple[dict | None, float]) -> tuple[dict | None, float]:
     """The counts with the LIVE ones laid over them (app/live_counts.py): the
     total, in scope, parsed, indexed and embedded current at every write; the
@@ -3077,7 +3089,9 @@ def _with_live(collection, got: tuple[dict | None, float]) -> tuple[dict | None,
         return got
     if live is None:
         return got
-    return {**counts, **live}, age
+    # `live`: these five are as of NOW, whatever the scan's age says — the
+    # rate sampler dates them by it (`_counts_age_for_rates`)
+    return {**counts, **live, "live": 1}, age
 
 
 def _document_counts(collection) -> tuple[dict | None, float]:
@@ -3688,7 +3702,8 @@ def _collection_shelf(collection: collections_mod.Collection,
             stages, fetched=fetched, embed_mode=embed_mode)
         stage_rates, stage_etas, stage_eta_why, _samples = status_mod.rates(
             con, str(collection.manifest_path), cur, remaining, workable,
-            counts_age=counts_age, sample_write=_sample_write)
+            counts_age=_counts_age_for_rates(counts, counts_age), sample_write=_sample_write,
+            live=bool(counts.get("live")))
         # rdf is not stalled when it is simply AHEAD: the worker gives the
         # thread to fts whenever a full batch is ready (_next_book), so a
         # stage whose output already outruns its consumer by a batch or

@@ -18,6 +18,14 @@ from app.rage import card_record
 
 from tests.test_library_card_eta import _render, _seed, _STAGES
 
+
+@pytest.fixture(autouse=True)
+def _scan_dated_counts(monkeypatch):
+    """These tests date the stage counts by the SCAN (its age, a stored
+    sample's clock): the live counts' overlay (app/live_counts.py), dated
+    now, is tested in tests/test_live_counts.py."""
+    monkeypatch.setattr(web, "_with_live", lambda collection, got: got)
+
 CSS = (Path(web.__file__).parent / "static" / "admin.css").read_text(encoding="utf-8")
 
 

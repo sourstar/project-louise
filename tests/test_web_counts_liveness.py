@@ -20,6 +20,14 @@ import pytest
 from app import collections as collections_mod, db, web
 
 
+@pytest.fixture(autouse=True)
+def _scan_dated_counts(monkeypatch):
+    """These tests date the stage counts by the SCAN (its age, a stored
+    sample's clock): the live counts' overlay (app/live_counts.py), dated
+    now, is tested in tests/test_live_counts.py."""
+    monkeypatch.setattr(web, "_with_live", lambda collection, got: got)
+
+
 @pytest.fixture
 def col(isolated_config):
     c = collections_mod.default_collection()

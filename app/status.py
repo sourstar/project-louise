@@ -877,8 +877,13 @@ def progress(stages: dict[str, StageStatus], *, fetched: dict | None, embed_mode
     return cur, target, remaining, workable
 
 
+#: the clock the samples are dated by: 2 since live counts are dated now
+#: (2026-12-08); a record of another clock is baselined afresh
+RATE_CLOCK = 2
+
+
 def rates(con, memo_key: str, cur: dict[str, int], remaining: dict[str, int],
-          workable: dict[str, int], *, counts_age: float, sample_write
+          workable: dict[str, int], *, counts_age: float, sample_write, live: bool = False
           ) -> tuple[dict, dict, dict, dict]:
     """(rate per hour, ETA, the ETA's reason, samples) per stage, from the
     samples persisted for this manifest (`STAGE_RATE_KEY`, memory first).
@@ -924,9 +929,14 @@ def rates(con, memo_key: str, cur: dict[str, int], remaining: dict[str, int],
             except (ValueError, TypeError):
                 rec_sr = None
     samples = {k: 0 for k in STAGES}
+    # A RECORD SAMPLED ON THE SCAN'S CLOCK OVER LIVE COUNTS (before
+    # RATE_CLOCK 2) holds a rate measured over a 1 s span (web
+    # `_counts_age_for_rates`): baselined afresh, never decayed from
+    if live and rec_sr is not None and rec_sr.get("clock") != RATE_CLOCK:
+        rec_sr = None
     if rec_sr is None or any(k not in rec_sr for k in STAGES):
         # first sight or a pre-upgrade record: fresh baseline
-        baseline = {**cur, "ts": now_i,
+        baseline = {**cur, "ts": now_i, "clock": RATE_CLOCK,
                     **{k + "_pts": seen_at[k] for k in STAGES},
                     **{k + "_pc": cur[k] for k in STAGES}}
         STAGE_RATE_MEMO[memo_key] = baseline
@@ -998,7 +1008,7 @@ def rates(con, memo_key: str, cur: dict[str, int], remaining: dict[str, int],
                 samples[k] = 0
                 stalled[k] = True
             progress_ts[k], progress_count[k] = p_ts, p_count
-        updated = {**cur, "ts": now_i,
+        updated = {**cur, "ts": now_i, "clock": RATE_CLOCK,
                    **{k + "_ph": stage_rates[k] for k in STAGES},
                    **{k + "_n": samples[k] for k in STAGES},
                    # PERSISTED, because the stall has to outlive the render
