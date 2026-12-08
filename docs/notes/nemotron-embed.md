@@ -1271,3 +1271,11 @@ install body, sha256 checked by the gallery (Q4_0 18,898,091,616 B, mtp 2,175,71
 dflash 1,185,033,472, dspark 1,357,001,280), the three arm files placed, the models
 reloaded. `/v1/models` lists `louise-chat-nemotron-lightning-q4` and its `-mtp`, `-dflash`
 and `-dspark` arms. None loaded; `CHAT_MODEL` the 35B.
+
+**The three drafting arms discarded (the operator, 2026-12-08):** "Delete them, they had
+been tested as chat candidates but discarded". The `-mtp`, `-dflash` and `-dspark` files are
+deleted from the node (2,353 / 2,428 / 2,361 B) and from main's staged files, and their drafts
+are removed from the install body, which now names the Q4_0 alone. Their node copies no longer
+parsed by then: a YAML `concurrency_groups` tail had been appended after the JSON on 11-29, so
+LocalAI skipped them. The plain arm, the Q4_0 and the three draft GGUFs on the node are
+outside that word.
