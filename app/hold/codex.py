@@ -43,7 +43,7 @@ CODEX_VERSION = 5
 #: so inside `collection_id` — changing it does not upgrade a collection, it
 #: names a different one" (§9.3). So 1 and 2 are read forever and never
 #: rewritten.
-CODEX_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13)
+CODEX_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14)
 
 #: THE ENGINE AMENDMENT (0d85f7f; 02 §2.4, 09 §9.3). From this version a
 #: space's encoder is `{weights, engine, label}`: the ENGINE the reference
@@ -199,6 +199,17 @@ SELECT_VERSION = 12
 #: `space.document` are required, its `slicing.container` too — and it carries
 #: no `annotates`.
 STEP_VERSION = 13
+#: THE RELIABILITY AMENDMENT (operator, 2026-12-07: "Embed the default
+#: reliability index in the codex"; 09 §9.3, docs/notes/reliability-index.md):
+#: version 14 is the object a DERIVED WORK's Codex would otherwise be written
+#: as, with `reliability` — written for a derived work that carries a scored
+#: campaign and for no other, so no Codex, space or `collection_id` already
+#: written moves. THIS BUILD writes and reads it for a STEP-SISTER (version 13
+#: plus `reliability`); an annotations Codex at 14 is refused until its
+#: campaign exists (it would be the version-9 or -12 object plus the key).
+RELIABILITY_VERSION = 14
+#: the versions a step-sister is written at: 13, or 14 with her index
+STEP_VERSIONS = (STEP_VERSION, RELIABILITY_VERSION)
 #: The plugin (uid prefix) of every step-sister, as `annotations` is of every
 #: annotations collection; her uids are `step:<n>` (app/plugins/step.py).
 STEP_PLUGIN = "step"
@@ -948,6 +959,11 @@ class Codex:
     #: written; present exactly on a step-sister Codex, ABSENT from the object
     #: everywhere else. `_validate_step` holds its shape.
     step_of: dict[str, Any] | None = None
+    #: 09 §9.3's `reliability` (RELIABILITY_VERSION): the default reliability
+    #: index, its entries as written, sorted; present exactly at version 14,
+    #: ABSENT from the object everywhere else. `reliability.validate` holds
+    #: their shape.
+    reliability: tuple[dict[str, Any], ...] | None = None
 
     def __post_init__(self) -> None:
         """`record_line` follows `version`, so no construction has to spell
@@ -1037,10 +1053,20 @@ class Codex:
             # a LIST, even of one target (09 §9.3, amended 2026-10-20)
             out["annotates"] = [a.to_dict() for a in self.annotates]
         if self.step_of is not None:
-            if self.version != STEP_VERSION:
-                raise CodexError(f"`step_of` is carried by a version {STEP_VERSION} Codex alone "
-                                 f"(09 §9.3, the step-sister); this one is version {self.version}")
+            if self.version not in STEP_VERSIONS:
+                raise CodexError(f"`step_of` is carried by a version {STEP_VERSION} Codex alone, or "
+                                 f"{RELIABILITY_VERSION} with her reliability index (09 §9.3, the "
+                                 f"step-sister); this one is version {self.version}")
             out["step_of"] = self.step_of
+        if self.version == RELIABILITY_VERSION:
+            # PRESENT exactly at 14 and ABSENT below it, never null or empty
+            if not self.reliability:
+                raise CodexError(f"a version {RELIABILITY_VERSION} Codex carries `reliability`, "
+                                 f"at least one entry (09 §9.3)")
+            out["reliability"] = [dict(e) for e in self.reliability]
+        elif self.reliability is not None:
+            raise CodexError(f"`reliability` is carried by a version {RELIABILITY_VERSION} Codex "
+                             f"alone (09 §9.3); this one is version {self.version}")
         return out
 
     def identity_dict(self) -> dict[str, Any]:
@@ -1213,8 +1239,8 @@ def written_version(space: Space, version: int) -> int:
 
     A step-sister stays at STEP_VERSION: it is the version that carries
     `step_of`, whatever its space declares."""
-    if version == STEP_VERSION:
-        return STEP_VERSION
+    if version in STEP_VERSIONS:
+        return version
     if space.document_instruction is not None:
         return DOCUMENT_VERSION             # a document instruction makes a Codex 11
     if space.exactness is not None:
@@ -1337,11 +1363,12 @@ def validate(codex: Codex, predecessor: Codex | None = None) -> None:
     if mpi is not None and codex.continues is None:
         raise CodexError("toolchain.mother_platform_image is null except on a daughter")
 
-    if codex.version == STEP_VERSION or codex.step_of is not None or codex.plugin == STEP_PLUGIN:
+    if codex.version in STEP_VERSIONS or codex.step_of is not None or codex.plugin == STEP_PLUGIN:
         _validate_step(codex)
     elif codex.origin.unit not in ("file", "container-member", "index-page"):
         raise CodexError("origin.unit must be file|container-member|index-page, "
                          f"got {codex.origin.unit!r}")
+    _validate_reliability(codex)
     if codex.origin.cutoff_rule not in ("dated-dumps", "update-files", "record-date"):
         raise CodexError("origin.cutoff_rule must be dated-dumps|update-files|record-date, "
                          f"got {codex.origin.cutoff_rule!r}")
@@ -1387,14 +1414,33 @@ def validate(codex: Codex, predecessor: Codex | None = None) -> None:
 ANNOTATIONS_CHECKS = ("roots", "records", "license", "signature")
 
 
+def _validate_reliability(codex: Codex) -> None:
+    """09 §9.3 `reliability` (RELIABILITY_VERSION): present exactly at 14, on
+    a derived work this build writes at 14 (a step-sister), its entries
+    valid, sorted and nested, and each of the method her claims carry."""
+    if codex.version != RELIABILITY_VERSION:
+        if codex.reliability is not None:
+            raise CodexError(f"`reliability` is carried by a version {RELIABILITY_VERSION} Codex "
+                             f"alone (09 §9.3)")
+        return
+    if codex.step_of is None:
+        raise CodexError(f"a version {RELIABILITY_VERSION} Codex is a derived work's with its "
+                         f"reliability index; this build writes it for a step-sister alone (an "
+                         f"annotations collection's is not built yet)")
+    from . import reliability as rel
+    rel.validate(list(codex.reliability or ()),
+                 methods=(rel.method_digest(codex.step_of.get("method") or {}),))
+
+
 def _validate_step(codex: Codex) -> None:
     """The step-sister's fixed fields and `step_of` (STEP_VERSION; 02 §2.7 as
     amended, docs/notes/derived-reading-amendment.md). The rest of the Codex —
     layers, space, licence, plan — is validated as any embedded collection's
     by `validate`, after this."""
-    if codex.version != STEP_VERSION or not isinstance(codex.step_of, dict):
-        raise CodexError(f"`step_of` is carried exactly by a version {STEP_VERSION} Codex, and a "
-                         f"version {STEP_VERSION} Codex is a step-sister (09 §9.3)")
+    if codex.version not in STEP_VERSIONS or not isinstance(codex.step_of, dict):
+        raise CodexError(f"`step_of` is carried exactly by a version {STEP_VERSION} Codex (or "
+                         f"{RELIABILITY_VERSION}, with her reliability index), and a version "
+                         f"{STEP_VERSION} Codex is a step-sister (09 §9.3)")
     if codex.annotates is not None:
         raise CodexError("a step-sister is not an annotations collection: it carries no `annotates`")
     if codex.plugin != STEP_PLUGIN:
@@ -2353,6 +2399,8 @@ _TOP_V7 = _TOP + ("annotates",)
 #: 09 §9.3, STEP_VERSION: a step-sister Codex is this object WITH `step_of`
 #: (and no `annotates`).
 _TOP_V13 = _TOP + ("step_of",)
+#: RELIABILITY_VERSION: a step-sister's object WITH `reliability`.
+_TOP_V14_STEP = _TOP_V13 + ("reliability",)
 
 
 def from_dict(d: dict[str, Any]) -> Codex:
@@ -2374,8 +2422,12 @@ def from_dict(d: dict[str, Any]) -> Codex:
             "`version` is inside `collection_id`, so adding the key does not "
             "upgrade a collection, it names a different one")
     graph = version >= GRAPH_VERSION
-    step = version == STEP_VERSION
-    _only(d, (_TOP_V13 if step
+    if version == RELIABILITY_VERSION and "step_of" not in d:
+        raise CodexError(f"a version {RELIABILITY_VERSION} Codex is a derived work's with its "
+                         f"reliability index; this build reads it for a step-sister alone")
+    step = version in STEP_VERSIONS
+    _only(d, (_TOP_V14_STEP if version == RELIABILITY_VERSION
+              else _TOP_V13 if step
               else _TOP_V7 if version == ANNOTATIONS_VERSION or (graph and "annotates" in d)
               else _TOP if version >= 2 else _TOP_V1), "codex")
     annotations = not step and (version == ANNOTATIONS_VERSION or (graph and "annotates" in d))
@@ -2456,8 +2508,8 @@ def from_dict(d: dict[str, Any]) -> Codex:
         an = [_only(t, tkeys, f"annotates[{i}]", optional=("select",) if version >= SELECT_VERSION else ())
               if isinstance(t, dict) else _bad_target(i, t) for i, t in enumerate(d["annotates"])]
     va = _only(d["validation"], ("checks", "sample", "required"), "validation")
-    li = _only(d["license"], ("class", "terms_sha256") + (("terms",) if version == STEP_VERSION else ()),
-               "license", optional=("terms",) if version == STEP_VERSION else ())
+    li = _only(d["license"], ("class", "terms_sha256") + (("terms",) if version in STEP_VERSIONS else ()),
+               "license", optional=("terms",) if version in STEP_VERSIONS else ())
     up = _only(d["update"], ("cadence", "day", "grace_days"), "update")
 
     return Codex(
@@ -2503,7 +2555,17 @@ def from_dict(d: dict[str, Any]) -> Codex:
                                                            _select(t.get("select"), i))
                                                  for i, t in enumerate(an)),
         step_of=d["step_of"] if step else None,
+        reliability=(tuple(_reliability(d["reliability"])) if version == RELIABILITY_VERSION
+                     else None),
     )
+
+
+def _reliability(entries: Any) -> list[dict[str, Any]]:
+    """`reliability` as written: a list of entry objects (their shape is
+    `reliability.validate`'s, run by `validate`)."""
+    if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
+        raise CodexError("reliability is a list of entry objects (09 §9.3)")
+    return entries
 
 
 def _select(sel: Any, i: int) -> Select | None:

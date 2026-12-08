@@ -1135,7 +1135,8 @@ def _sweep_table(root: Path, name: str, old_id: str, *, key, latest: str | None,
 
 def plan(root, name: str, layers, *, key=None, window: int = WINDOW, processes: int | None = None,
          dry: bool = False, affected_max: int | None = None,
-         log: Callable[[str], None] = print) -> dict[str, Any]:
+         log: Callable[[str], None] = print,
+         make: Callable[[Codex], Codex] | None = None) -> dict[str, Any]:
     """EVERYTHING THAT CAN REFUSE, decided before the first write (pin-run's
     rule, pin_run.py `plan`): the identity's rules (an official publication,
     a shared text index), the node key, the other collections naming the old
@@ -1143,7 +1144,12 @@ def plan(root, name: str, layers, *, key=None, window: int = WINDOW, processes: 
     signed again or set aside), the build database, the platform file, the
     text index's writers. Nothing written, no lock taken. With `dry`, every
     refusal is collected in `refusals` as (exit code, why) rather than the
-    first raised."""
+    first raised.
+
+    `make`: the new Codex from the old where the change is not the layers'
+    — a step-sister's reliability index (`reliability.with_index`, 09 §9.3
+    version 14): no record byte and no cut moves, so no document is
+    affected; the identity is replaced as for a window (2026-12-08)."""
     from . import collection as col, records as rec
     root = Path(root)
     refusals: list[tuple[int, str]] = []
@@ -1153,7 +1159,7 @@ def plan(root, name: str, layers, *, key=None, window: int = WINDOW, processes: 
             raise _refused(why, code)
         refusals.append((code, why))
     _, old = col.resolve(root, name)
-    new = new_codex(old, layers)
+    new = make(old) if make is not None else new_codex(old, layers)
     running = worker_runs(root) if dry else None
     if running:
         refuse(f"{running}: the refit is offline only — {STAY_DOWN}", 2)
@@ -1193,7 +1199,11 @@ def plan(root, name: str, layers, *, key=None, window: int = WINDOW, processes: 
         why = _recodex_refusal(root, n, to)
         if why:
             refuse(why)
-    changed, counts = _changed_of(root, name, old, new, window=window, processes=processes, log=log)
+    if make is not None:                             # no cut moves: nothing to read
+        changed, counts = [], {"documents": 0, "errors": 0, "first_error": None, "failed": [], "uncut": [],
+                               "first_uncut": None}
+    else:
+        changed, counts = _changed_of(root, name, old, new, window=window, processes=processes, log=log)
     if counts["errors"]:
         refuse(f"the new layers fail to cut {counts['errors']} document(s) ({', '.join(counts['failed'][:10])}"
                f"{' …' if counts['errors'] > 10 else ''}); the first: {counts['first_error']} — a document that "
@@ -1213,7 +1223,7 @@ def plan(root, name: str, layers, *, key=None, window: int = WINDOW, processes: 
     unheld = [d for d in uncut if d[1] not in held_set]
     changed += [d[:3] for d in unheld if d[3]]           # its first cut: a change, counted BEFORE "nothing"
     unchanged = [d[1] for d in unheld if not d[3]]
-    if not changed and not counts["errors"]:
+    if not changed and not counts["errors"] and make is None:
         refuse("the new window cuts no document otherwise: there is nothing to refit")
     bound = affected_bound(counts["documents"], affected_max)
     if len(changed) > bound:
@@ -1352,7 +1362,8 @@ def predecessor(root, name: str) -> Codex:
 
 
 def run(root, name: str, layers, *, key=None, now: str, window: int = WINDOW, processes: int | None = None,
-        affected_max: int | None = None, log: Callable[[str], None] = print) -> dict[str, Any]:
+        affected_max: int | None = None, log: Callable[[str], None] = print,
+        make: Callable[[Codex], Codex] | None = None) -> dict[str, Any]:
     """The steps (module docstring), from where `state/refit.json` says,
     under the worker's node-wide lock and every affected collection's."""
     from . import collection as col, records as rec
@@ -1363,7 +1374,7 @@ def run(root, name: str, layers, *, key=None, now: str, window: int = WINDOW, pr
         log(f"[refit] {name}: done already ({m['to'][:23]}…)")
         return m
     old = _predecessor(root, name, m)
-    new = new_codex(old, layers)
+    new = make(old) if make is not None else new_codex(old, layers)
     if m is not None and m["to"] != new.collection_id:
         raise CodexError(f"refit: {name} records a refit to {m['to']}; these params make {new.collection_id}")
     names = [name, *(m["others"] if m is not None else _others(root, name, old.collection_id))]
@@ -1374,7 +1385,7 @@ def run(root, name: str, layers, *, key=None, now: str, window: int = WINDOW, pr
             raise _refused(NO_KEY)
         if m is None:
             p = plan(root, name, layers, key=key, window=window, processes=processes,
-                     affected_max=affected_max, log=log)
+                     affected_max=affected_max, log=log, make=make)
             # the index writers TAKEN before the marker is saved: decided first, saved after
             _index_writers(coll, p["changed"])
             m = {"kind": "louise-refit", "from": old.collection_id, "to": new.collection_id,

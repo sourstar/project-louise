@@ -127,7 +127,11 @@ louise hold
                                                                        Every case keeps the new collection PAUSED from before her file exists until her gate has run
                                                                        (added 2026-11-08: legi's gate lost her writer to the worker), then resumes her, unless the operator
                                                                        had paused her; a worker already holding her writer is waited for, at most 600 s
-              refit <collection> --layer-param KEY=VALUE [--layer-param …] [--processes N] [--affected-max N] [--dry-run]
+              refit <collection> --layer-param KEY=VALUE [--layer-param …] | --reliability FILE [--processes N] [--affected-max N] [--dry-run]
+                (--reliability, added 2026-12-08, the operator: "Build the reliability writer yourself"): a step-sister's
+                 default reliability index, a JSON list of 09 §9.3 entries, written into her Codex at version 14 —
+                 the same offline pass, no document reset and no part cut again (the index is in no record byte),
+                 her identity replaced everywhere as below; the dry run prints each entry's R and interval
                 (amendment A1l, OFFLINE, 2026-11-27; the operator: "you fucking stop the node, delete the vectors
                  and the indexing of the only book that is affected by the change, change the chunker offline,
                  rewrite the codex and regenerate the collection's identity, then replace it's identity
