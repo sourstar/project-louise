@@ -39,6 +39,7 @@ import argparse
 import hashlib
 import json
 import math
+import time
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
@@ -47,6 +48,14 @@ from tools.measure import gdata_reliability as rel
 SEED = "gdata-blind-1"
 N = 100
 PARTS = ("stated", "subject", "property", "object")
+#: THE RUBRIC, the judge's instructions byte for byte: the reliability index
+#: carries it (09 §9.3 `reliability.rubric`, its text and sha256)
+RUBRIC = ("Judge each fact against its passage only. RIGHT when all four hold: the passage states it; the "
+          "subject is the item meant; the property says what the passage says, in its direction; the object "
+          "or value is the one meant. Otherwise WRONG, with the first part that fails "
+          f"({' | '.join(PARTS)}). UNSURE counts for neither side.\n\n"
+          'Answer one JSON line per row: {"id": …, "verdict": "right|wrong|unsure", "part": …, '
+          '"by": {"kind": "model|person", "id": …}}')
 #: the passage shown around a fact: its sentences, and at most this many characters
 PASSAGE_CHARS = 900
 Z = 1.959963984540054
@@ -146,7 +155,8 @@ def blind_row(row: dict, text: str, entity: Callable[[str], dict | None],
     return out
 
 
-def write_sheet(rows: list[dict], blind: list[dict], out: Path, populations: dict[str, dict]) -> None:
+def write_sheet(rows: list[dict], blind: list[dict], out: Path, populations: dict[str, dict],
+                sample_id: str | None = None) -> None:
     """OUT/sheet.jsonl (the judge's rows), OUT/sheet.md (the same, to read),
     OUT/key.json (row → run, book, chunk, statement, fact key: never shown to
     the judge)."""
@@ -154,13 +164,7 @@ def write_sheet(rows: list[dict], blind: list[dict], out: Path, populations: dic
     with open(out / "sheet.jsonl", "w", encoding="utf-8") as f:
         for b in blind:
             f.write(json.dumps(b, ensure_ascii=False) + "\n")
-    lines = ["# gutenberg-data blind sheet", "",
-             "Judge each fact against its passage only. RIGHT when all four hold: the passage states it; the "
-             "subject is the item meant; the property says what the passage says, in its direction; the object "
-             "or value is the one meant. Otherwise WRONG, with the first part that fails "
-             f"({' | '.join(PARTS)}). UNSURE counts for neither side.", "",
-             'Answer one JSON line per row: {"id": …, "verdict": "right|wrong|unsure", "part": …, '
-             '"by": {"kind": "model|person", "id": …}}', ""]
+    lines = ["# gutenberg-data blind sheet", "", RUBRIC, ""]
     for b in blind:
         def said(e):
             if e is None:
@@ -177,9 +181,10 @@ def write_sheet(rows: list[dict], blind: list[dict], out: Path, populations: dic
                   ""]
     (out / "sheet.md").write_text("\n".join(lines), encoding="utf-8")
     key = {r["id"]: {"run": r["run"], "uid": r["uid"], "index": r["index"], "statement": r["statement"],
-                     "key": r["key"], "extractor": r["extractor"],
+                     "key": r["key"], "extractor": r["extractor"], "stratum": r.get("stratum"),
                      "auto_ok": ((r["st"].get("constraints") or {}).get("verdict") == "ok")} for r in rows}
-    (out / "key.json").write_text(json.dumps({"rows": key, "populations": populations}, ensure_ascii=False,
+    (out / "key.json").write_text(json.dumps({"rows": key, "populations": populations,
+                                              **({"sample": sample_id} if sample_id else {})}, ensure_ascii=False,
                                              indent=1), encoding="utf-8")
 
 
@@ -291,6 +296,17 @@ def score(out: Path, verdict_files: list[Path], at: str = "") -> dict:
             t = rel.reliability(row["auto_ok"], checks.get(row["key"], []), row.get("extractor")).tag
             levels[t] = levels.get(t, 0) + 1
         res["runs"][run]["reliability"] = dict(sorted(levels.items()))
+    # THE RELIABILITY INDEX (tools/measure/gdata_index.py): the deciding judge's
+    # verdicts counted per (method, stratum), beside the score
+    from tools.measure import gdata_index
+    in_order = [first[i] for i in keyed if i in first]          # the sample's order
+    idx = gdata_index.index(keyed, in_order, {run: pops[run].get("method") for run in runs},
+                            sample={"id": str(doc.get("sample") or out.name), "seed": None}, rubric=RUBRIC,
+                            scored=(at or time.strftime("%Y-%m-%d"))[:10])
+    gdata_index.write(out, idx)
+    res["index"] = {run: {"method_digest": v["method_digest"],
+                          "strata": {gdata_index.said(x["stratum"]): x["R"] for x in v["shown"]}}
+                    for run, v in idx.items()}
     (out / "score.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
     (out / "score.md").write_text("\n".join(report(res)), encoding="utf-8")
     return res
@@ -343,13 +359,18 @@ def sheet_on_node(run_dirs: dict[str, Path], n: int, out: Path, root: Path, name
     checker = pilot._checker(root)
     runs = {run: [json.loads(p.read_text(encoding="utf-8")) for p in pilot._book_paths(d)]
             for run, d in run_dirs.items()}
+    from tools.measure import gdata_index as gindex
     parts: dict[str, str] = {}
+    strata: dict[str, str] = {}
     texts: dict[tuple[str, int], str] = {}
     for books in runs.values():
         for b in books:
             if b["uid"] not in parts:
                 parts[b["uid"]] = _part_of(root, name, b["uid"])
-            rec = pack_records.read_fields(Path(parts[b["uid"]]), b["uid"], ("uid", "native_id", "sections", "lang"))
+            rec = pack_records.read_fields(Path(parts[b["uid"]]), b["uid"],
+                                           ("uid", "native_id", "sections", "lang", "title", "date", "creators",
+                                            "extra"))
+            strata[b["uid"]] = gindex.stratum(rec)
             cut = list(annotations.chunks_of(codex, rec).items())
             for ch in b["chunks"]:
                 i = ch.get("index")
@@ -358,13 +379,16 @@ def sheet_on_node(run_dirs: dict[str, Path], n: int, out: Path, root: Path, name
                 else:
                     print(f"{b['uid']} chunk {i}: not the cut's own any more, left out")
                     ch["statements"] = []
-    rows = sample(runs, n, seed)
+    rows = [{**r, "stratum": strata.get(r["uid"])} for r in sample(runs, n, seed)]
     blind = [blind_row(r, texts[(r["uid"], r["index"])], checker.entity, pilot._sentence) for r in rows]
     pops = {run: {"model": (books[0].get("model") if books else None),
+                  # the run's method, where every book states the same one (gdata_index's key)
+                  "method": (books[0].get("method") if books and all(b.get("method") == books[0].get("method")
+                                                                      for b in books) else None),
                   "chunks": sum(len(b["chunks"]) for b in books),
                   "kept": sum(len(kept(b)) for b in books),
                   "sampled": sum(1 for r in rows if r["run"] == run)} for run, books in runs.items()}
-    write_sheet(rows, blind, out, pops)
+    write_sheet(rows, blind, out, pops, sample_id=f"{seed} n={n}")
     return rows
 
 
