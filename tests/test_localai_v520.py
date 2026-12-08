@@ -3,7 +3,9 @@ port the patches"; deploy/localai/patches/v520/README.md).
 
 Held here: both series name their files and v5.2.0 as their base; every patch is a mail under LocalAI's policy; the
 engine carries every inner llama.cpp patch of engine-qwen4-fa (renumbered 1000 up, after LocalAI's own 0001-0090)
-but those the README names as upstream's; no inner patch keeps a number LocalAI's own could take; the engine's name."""
+but those the README names as upstream's; no inner patch keeps a number LocalAI's own could take; the engine's name.
+The engine on llama.cpp master (the operator, 2026-12-08: "Llama.cpp switch to master and fix latest localai") is the
+same series plus one commit that moves LLAMA_VERSION to master and carries the patches onto it."""
 import os
 import re
 import subprocess
@@ -12,6 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PATCHES = ROOT / "deploy" / "localai" / "patches"
 ENGINE = PATCHES / "staged" / "engine-520.series"
+MASTER = PATCHES / "staged" / "engine-520-master.series"
 SERVER = PATCHES / "v520" / "server.series"
 OLD_ENGINE = PATCHES / "staged" / "engine-qwen4-fa.series"
 README = " ".join((PATCHES / "v520" / "README.md").read_text(encoding="utf-8").split())
@@ -19,6 +22,8 @@ BASE = "238b1cbdb5d3c60cb33e62f3afef347c520a6921"   # LocalAI v5.2.0
 INNER_DIR = "backend/cpp/llama-cpp/patches/"
 UPSTREAM_HAS = {"0032-model-qwen4.patch"}           # qwen4_moe is in llama.cpp a4e5552d
 NAME = "01c13f31ac00"
+MASTER_NAME = "0249e25fa4d6"
+LLAMA_MASTER = "7c02357ab206c079d3aa1a7b58fb8319126ac7c4"
 
 
 def _lines(series: Path) -> tuple[str, list[str]]:
@@ -34,7 +39,7 @@ def _inner_added(patch: Path) -> set[str]:
 
 
 def test_both_series_are_on_v5_2_0_and_name_files_that_exist():
-    for series in (ENGINE, SERVER):
+    for series in (ENGINE, SERVER, MASTER):
         base, lines = _lines(series)
         assert base == BASE
         assert lines and all((PATCHES / l).is_file() for l in lines), series.name
@@ -43,7 +48,7 @@ def test_both_series_are_on_v5_2_0_and_name_files_that_exist():
 
 
 def test_every_patch_is_a_mail_under_localai_s_policy():
-    for series in (ENGINE, SERVER):
+    for series in (ENGINE, SERVER, MASTER):
         for line in _lines(series)[1]:
             text = (PATCHES / line).read_text(encoding="utf-8")
             assert text.startswith("From 0000000000000000000000000000000000000000 "), line
@@ -67,12 +72,38 @@ def test_the_engine_carries_every_inner_patch_of_qwen4_fa_renumbered():
 
 def test_the_readme_says_what_left_and_why():
     for said in ("c02884fb", "a4e5552d", "freeByStopping", "no fuzz", "invariant 12", "7c02357",
-                 "0080-moe-cache-disk-host", "München", "choice B", "at-rest size"):
+                 "0080-moe-cache-disk-host", "München", "choice B", "at-rest size", "#33697", "#33698", "1035",
+                 "GGML_SYCL_DISABLE_TOP_K_MASK", "fallback"):
         assert said in README, said
 
 
 def test_the_engine_s_name_is_held():
-    done = subprocess.run(["sh", str(ROOT / "deploy" / "localai" / "llama-cpp" / "build.sh"), "sycl_f16", "/nonexistent"],
-                          capture_output=True, text=True, check=False,
-                          env=dict(os.environ, SERIES_FILE=str(ENGINE), NAME_ONLY="1"), cwd=ROOT)
-    assert done.stdout.strip() == NAME, done.stderr
+    for series, name in ((ENGINE, NAME), (MASTER, MASTER_NAME)):
+        done = subprocess.run(["sh", str(ROOT / "deploy" / "localai" / "llama-cpp" / "build.sh"), "sycl_f16",
+                               "/nonexistent"], capture_output=True, text=True, check=False,
+                              env=dict(os.environ, SERIES_FILE=str(series), NAME_ONLY="1"), cwd=ROOT)
+        assert done.stdout.strip() == name, (series.name, done.stderr)
+
+
+def _inner_deleted(patch: Path) -> set[str]:
+    text = patch.read_text(encoding="utf-8")
+    return set(re.findall(r"(?m)^diff --git a/" + re.escape(INNER_DIR) + r"(\S+) b/\S+\ndeleted file mode", text))
+
+
+def test_the_master_engine_is_the_engine_plus_one_commit_that_moves_llama_cpp_to_master():
+    engine, master = _lines(ENGINE)[1], _lines(MASTER)[1]
+    assert master[:-1] == engine and len(master) == len(engine) + 1
+    last = (PATCHES / master[-1]).read_text(encoding="utf-8")
+    assert re.search(r"(?m)^\+LLAMA_VERSION\?=" + LLAMA_MASTER + "$", last)
+    assert re.search(r"(?m)^-LLAMA_VERSION\?=a4e5552d", last)
+    before = set()
+    for line in engine:
+        before |= _inner_added(PATCHES / line)
+    added, deleted = _inner_added(PATCHES / master[-1]), _inner_deleted(PATCHES / master[-1])
+    # master has the SYCL top-k mask kernel (#33697): our port leaves, its switch stays; 1035 keeps a group with the
+    # RAM tier unpinned (master pins mmap'd experts in place, #33612)
+    assert deleted == {"1033-sycl-top-k-mask.patch"} and deleted <= before
+    assert added == {"1033-sycl-top-k-mask-switch.patch", "1035-moe-cache-host-tier-not-pinned.patch"}
+    assert all(re.match(r"1\d{3}-", n) for n in added)
+    switch = last[last.index("b/" + INNER_DIR + "1033-sycl-top-k-mask-switch.patch"):]
+    assert "GGML_SYCL_DISABLE_TOP_K_MASK" in switch.split("\ndiff --git ", 1)[0]
