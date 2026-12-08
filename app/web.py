@@ -2230,7 +2230,7 @@ class UserPatch(BaseModel):
     last_name: str | None = None
     hide_collections: list[str] | None = None     # collection ids
     hide_annotations: list[str] | None = None     # annotations collection ids
-    voices: list[str] | None = None               # the voices enabled; none by default
+    voices: list[str] | None = None               # the voices enabled beside the node's default
 
 
 class GuestPatch(BaseModel):
@@ -2301,8 +2301,10 @@ def users_page(request: Request, u: str | None = None):
     the top — their first name and name, the admin flag, and the collections,
     annotations collections and voices, each with its flag (a collection or an
     annotations collection hidden from them: off by default; a voice enabled
-    for them: off by default — no voice, no read-aloud). The first entry is
-    the readers with no account."""
+    for them: off by default, but for the node's default voice, `tts_voice`,
+    on for every reader and not a box to clear — operator, 2026-12-08: "at
+    least one default voice shall be selected, and by default it's HAL"). The
+    first entry is the readers with no account."""
     from app import users, voice as voice_mod
     try:
         accounts = sorted(users.load(), key=lambda x: x.name)
@@ -2325,7 +2327,7 @@ def users_page(request: Request, u: str | None = None):
         "who": who, "unreadable": unreadable,
         "collections": collections, "annotations": annotations, "voices": voice_mod.all_voices(),
         "hide_collections": set(lists.hide_collections), "hide_annotations": set(lists.hide_annotations),
-        "enabled_voices": set(lists.voices)})
+        "enabled_voices": set(lists.voices), "default_voice": users.default_voice()})
 
 
 @admin_router.post("/api/users/{name}/reissue")
@@ -5723,7 +5725,9 @@ MODEL_FIELDS = (
     ("stt_model", "speech to text", "platform.toml [speech]"),
     ("vad_model", "voice activity", "platform.toml [speech]"),
     ("tts_model", "text to speech", "platform.toml [speech]"),
-    ("tts_voice", "text to speech: an admin's voice", "platform.toml [speech]"),
+    ("tts_voice", "text to speech: an admin's voice, and everyone's fallback", "platform.toml [speech]"),
+    ("admin_voices", "text to speech: an admin's voice by language, before that one (it=…)",
+     "platform.toml [speech]"),
     ("synthetic_voices", "text to speech: everyone else's, by language (it=…, en=…)",
      "platform.toml [speech]"),
     ("tts_steps", "text to speech: the steps of one synthesis (4–64; empty, the model's own 32)",

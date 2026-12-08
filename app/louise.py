@@ -1316,16 +1316,25 @@ def cmd_collection_refit(a) -> int:
     restart the node and it's done"). Exit 3 while the worker runs. A rerun
     continues where a crash stopped it. No rollback in code: the ZFS
     snapshot taken first is the rollback."""
-    from app.hold import refit as refit_mod
+    from app.hold import refit as refit_mod, reliability as rel
     root = Path(a.root)
     name = a.collection
     params = _layer_params(a.layer_param)
-    if not params:
-        raise CodexError("refit: at least one --layer-param KEY=VALUE — the encoder window, "
-                         "max_tokens=N and tokenizer=sha256:… together")
+    given = getattr(a, "reliability", None)
+    if bool(params) == bool(given):
+        raise CodexError("refit: --layer-param KEY=VALUE (the encoder window, max_tokens=N and "
+                         "tokenizer=sha256:… together) or --reliability FILE (a step-sister's default "
+                         "reliability index, 09 §9.3 version 14), one of the two")
     old = refit_mod.predecessor(root, name)
-    layers = _layers_with(old, params)
-    refit_mod.new_codex(old, layers)              # refused in words before anything
+    make = None
+    if given:
+        entries = rel.load(given)
+        make = lambda c: rel.with_index(c, entries)     # noqa: E731
+        layers = old.layers
+        make(old)                                       # refused in words before anything
+    else:
+        layers = _layers_with(old, params)
+        refit_mod.new_codex(old, layers)              # refused in words before anything
     key = None
     try:
         from app.bundles import keys as node_keys
@@ -1335,13 +1344,18 @@ def cmd_collection_refit(a) -> int:
     log = lambda m: print(m, flush=True)        # noqa: E731
     if a.dry_run:
         pl = refit_mod.plan(root, name, layers, key=key, processes=a.processes, dry=True,
-                            affected_max=a.affected_max, log=log)
+                            affected_max=a.affected_max, log=log, make=make)
         print(f"refit {name} (a dry run: nothing written)")
         print(f"  from        {pl['from']}")
         print(f"  to          {pl['to']}")
-        print(f"  affected    {len(pl['changed'])} of {pl['documents']} document(s) (bound {pl['bound']}): "
-              + (", ".join(c[1] for c in pl["changed"][:10]) + (" …" if len(pl["changed"]) > 10 else "")
-                 if pl["changed"] else "none — nothing to refit"))
+        if make is not None:
+            for e in pl["codex"].reliability or ():
+                print(f"  index       {e['method'][:23]}… {e['stratum'] or 'all records'}: {rel.shown(e)}")
+            print("  affected    none: the index is in no record byte and moves no cut")
+        else:
+            print(f"  affected    {len(pl['changed'])} of {pl['documents']} document(s) (bound {pl['bound']}): "
+                  + (", ".join(c[1] for c in pl["changed"][:10]) + (" …" if len(pl["changed"]) > 10 else "")
+                     if pl["changed"] else "none — nothing to refit"))
         if pl["uncut"]:
             print(f"  uncut       {len(pl['uncut'])} document(s) uncut at both layers, holding nothing: unchanged "
                   f"({', '.join(pl['uncut'][:10])}{' …' if len(pl['uncut']) > 10 else ''}; the first: "
@@ -1374,7 +1388,7 @@ def cmd_collection_refit(a) -> int:
               "replace the old id everywhere, re-key the others and platform.toml, attest; then restart the node")
         return 0
     refit_mod.run(root, name, layers, key=key, now=_utc_now(), processes=a.processes,
-                  affected_max=a.affected_max, log=log)
+                  affected_max=a.affected_max, log=log, make=make)
     return 0
 
 
@@ -9069,8 +9083,11 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--tts", dest="tts_model", default=None, metavar="MODEL",
                    help="text to speech (/v1/audio/speech): the answer is read aloud with it")
     q.add_argument("--voice", dest="tts_voice", default=None, metavar="VOICE",
-                   help="an admin's voice, for every language; unset, the model server's first voice "
-                        "profile")
+                   help="an admin's voice, for every language --admin-voices does not name, and every "
+                        "reader's fallback where their language has no voice; unset, the model server's "
+                        "first voice profile")
+    q.add_argument("--admin-voices", dest="admin_voices", default=None, metavar="LANG=VOICE,…",
+                   help="an admin's voice in a language, before --voice (\"it=<voice>\")")
     q.add_argument("--synthetic", dest="synthetic_voices", default=None, metavar="LANG=VOICE,…",
                    help="the synthetic voice of each language, which every reader but an admin hears "
                         "(\"it=<voice>, en=<voice>\"); unset, the answer is read aloud to admins only")
@@ -9372,6 +9389,10 @@ def build_parser() -> argparse.ArgumentParser:
                                        "ZFS snapshot first")
     root_arg(p)
     p.add_argument("collection")
+    p.add_argument("--reliability", default=None, metavar="FILE",
+                   help="instead of --layer-param: a step-sister's default reliability index (a JSON list "
+                        "of 09 §9.3 entries), written into her Codex at version 14 — her identity replaced "
+                        "everywhere, no record or cut moved")
     p.add_argument("--layer-param", dest="layer_param", action="append", default=None, metavar="KEY=VALUE",
                    help="the `fixed` layer's encoder window: max_tokens=N and tokenizer=sha256:…. Repeatable")
     p.add_argument("--dry-run", dest="dry_run", action="store_true",

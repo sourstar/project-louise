@@ -464,7 +464,10 @@ torch's 3.2 s** — 2.9× faster, at 29.2 ms per token (the f32 cache's +79 %
 over the F16 kernels the card cannot run right for several slots). Cold load
 ~10 s against 17–38 s, 6.3 GB plus ~2 GB of cache against 7.2 GB. The torch
 model stays installed as `louise-translate-madlad-torch` for backout. Details:
-localai-bugs.md P4 "Measured on the card".
+localai-bugs.md P4 "Measured on the card". (2026-12-08, operator: "Delete the
+file" — the node's copy named a backend that no longer existed,
+`vega-louise-python-20261021a`, so it could not load; removed from the node
+and from deploy/vega/stage/models. Its last form is in git history.)
 
 **The first switch was backed out at 10:47 (torch live) on a client defect**
 — the shape probe read LocalAI's `/v1/tokenize` answer for `<2en>` as two

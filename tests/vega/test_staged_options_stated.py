@@ -48,7 +48,7 @@ def test_a_vega_file_leaves_nothing_to_localai(path):
                                   f"v5.2.0 then sends a field v5.0.1 did not, and the run moves")
 
 
-@pytest.mark.parametrize("name", ["louise-rerank-medcpt", "louise-translate-madlad-torch",
+@pytest.mark.parametrize("name", ["louise-rerank-medcpt",  # madlad-torch: removed by #1309
                                   "vega-dar-legal-it", "vega-dar-legal-it-cpu", "vega-jina-v3",
                                   "vega-jina-v3-query", "vega-medcpt-article-ov", "vega-medcpt-article-ov-cpu"])
 def test_the_files_that_left_mmap_say_what_v5_0_1_sent(name):

@@ -570,19 +570,26 @@ def reader_voice(lang: str | None, held: list[dict], node: Any, *, asked: Any = 
     the ONE resolution (`synthesize_timed`; the phrases that cover the wait,
     app/fillers.py). An admin: the voice asked for (the request's — the Ask
     page's choice, a client's own), else the one the account keeps, unless
-    it names a profile the server no longer holds; else the node's
-    `tts_voice`; else the first profile recorded (`voice_for`). Any other
-    reader: the node's synthetic voice of `lang` (`synthetic_for`), whatever
-    is asked. (True, voice) — None being the model's own; (False, None):
-    nothing is read to this reader (no synthetic voice held)."""
+    it names a profile the server no longer holds; else the admins' voice of
+    `lang` (`admin_voices`); else the node's `tts_voice`; else the first
+    profile recorded (`voice_for`). Any other reader, among the voices the
+    Users tab enables for them: the one asked, the account's, the language's
+    synthetic voice, then THE NODE'S `tts_voice`, then the profiles
+    recorded, oldest first, then any synthetic voice (operator, 2026-12-08:
+    "Make HAL the fallback and default voice for everyone including admin;
+    keep admin's choice of Philippe for italian"); with no profile list, the node's synthetic voice of `lang`
+    (`synthetic_for`), whatever is asked. (True, voice) — None being the
+    model's own; (False, None): nothing is read to this reader."""
     from app import voice as node_voice
     if admin:
-        mine = next((v for v in (asked or None, account_voice or None) if v and held_profile(v, held)), None)
+        mine = next((v for v in (asked or None, account_voice or None, node_voice.admin(node).get(lang or ""))
+                     if v and held_profile(v, held)), None)
         return True, voice_for(mine or node.tts_voice or None, held)
     # THE USERS TAB (operator, 2026-11-28: "every voice disabled by default: if
     # there is no voice, the read aloud feature is disabled"): only the voices
     # this reader's account (or the guests' entry) enables, recorded or
-    # synthetic alike — the one asked, the account's, the language's, the first
+    # synthetic alike — the one asked, the account's, the language's, the node's
+    # default (`tts_voice`, the fallback before any other recorded voice), the first
     from app import users, viewing
     allowed = users.voices_allowed(viewing.current())
     synthetic = node_voice.synthetic(node)
@@ -591,7 +598,7 @@ def reader_voice(lang: str | None, held: list[dict], node: Any, *, asked: Any = 
             return bool(v) and v in allowed and held_profile(v, held)
         recorded = [p.get("voice") for p in sorted(held, key=lambda p: str(p.get("created_at") or ""))]
         voice = next((v for v in (asked or None, account_voice or None, synthetic.get(lang or ""),
-                                  *recorded, *synthetic.values()) if ok(v)), None)
+                                  node.tts_voice or None, *recorded, *synthetic.values()) if ok(v)), None)
         return voice is not None, voice
     # the voice of that same language: voice and tag never disagree
     voice = synthetic_for(lang, synthetic, held)
@@ -1007,7 +1014,7 @@ def _synthesize_call(url: str, model: str | None, out: dict, *, last: bool = Fal
             r = httpc.post(f"{url}/v1/audio/speech", json=out, timeout=CALL_TIMEOUT_S)
         else:
             with pinned(url, [model]):
-                r = httpc.post(f"{url}/v1/audio/speech", json=out, timeout=CALL_TIMEOUT_S)
+                r = _spoken(url, model, out, background=background)
     if r.status_code == 200:
         from app import model_use
         model_use.touch(url, model or out.get("model"))     # a sentence spoken (app/model_use.py)
@@ -1016,6 +1023,26 @@ def _synthesize_call(url: str, model: str | None, out: dict, *, last: bool = Fal
     if clip is not None:
         timing.append(("audio", clip))
     return r.status_code, r.content, r.headers.get("content-type", "application/octet-stream"), timing
+
+
+def _spoken(url: str, model: str, out: dict, *, background: bool = False) -> Any:
+    """One sentence asked of the speech model. THE CARD REFUSED IT MEMORY,
+    AND IT IS ASKED ONCE MORE (operator, 2026-11-29, "B": "Louise unloads its
+    own least recently used idle model, then asks once more"; extended on
+    2026-11-30 to every model a question asks): the speech model makes its
+    backbone context for each request, sized to the sentence and the voice
+    clip (1,024 rows for a 27.75 s clip), and the card can refuse it at that
+    moment — Philippe's sentences, 2026-12-08. The engine answers that 503
+    `no_room_on_device` (engine 0036, inner 1040), and the reader's sentence
+    makes room as the chat's does (`model_evict.ask_once_more`). Work for no
+    reader (`background`, the fillers) unloads nobody's model: its refusal
+    comes back as it came, a deferral."""
+    def post() -> Any:
+        return httpc.post(f"{url}/v1/audio/speech", json=out, timeout=CALL_TIMEOUT_S)
+    if background:
+        return post()
+    from app import model_evict
+    return model_evict.ask_once_more(url, model, post)
 
 
 @contextmanager

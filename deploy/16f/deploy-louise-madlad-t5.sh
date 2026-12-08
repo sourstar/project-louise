@@ -235,7 +235,7 @@ grep -q "^def settle_stopped(collection, state_dir: Path, con, log=None) -> bool
 grep -q "^def _profile_held(collection" "$ROOT/src.new/app/web.py"   # #156: held languages checked in grow
 grep -q "^def held(recipe, \*, holder: str" "$ROOT/src.new/app/encoder_use.py"   # #157 (103c22a): embedder commands hold the encoder lease for their whole run
 grep -q '^def _exactness(raw: dict, where: str) -> str:' "$ROOT/src.new/app/collections.py"   # #160 (55840ac): a collection's exactness; its default is "exact" again since #244 (marker below)
-grep -q "^CODEX_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13)" "$ROOT/src.new/app/hold/codex.py"   # #161 (5b2698e): Codex 10, space.exactness; 11 since #252; 12 since 2026-11-18 (annotates[].select); 13 since 2026-11-29 (step_of)
+grep -q "^CODEX_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14)" "$ROOT/src.new/app/hold/codex.py"   # #161 (5b2698e): Codex 10, space.exactness; 11 since #252; 12 since 2026-11-18 (annotates[].select); 13 since 2026-11-29 (step_of); 14 since 2026-12-08 (reliability)
 grep -q "^def unchanged_books(table, rows, natives) -> set\[int\]:" "$ROOT/src.new/app/bundles/genesis.py"   # #162 (b50a3be): genesis skips byte-identical re-imports; own statements first
 grep -q "^def parse_counters(text: str) -> Counters | None:" "$ROOT/src.new/app/gpu_busy.py"   # #164: the card's busy time (I1-I3)
 grep -q '^CARRIED = ("GPU_PROBE_URL",)' "$ROOT/src.new/deploy/16f/set_platform_image.py"   # #165: the worker gets GPU_PROBE_URL in the image's app.update
@@ -284,7 +284,7 @@ grep -q "^def _slim(record: dict) -> dict:" "$ROOT/src.new/app/pack/build.py"   
 grep -q "^def part_writer_pool():" "$ROOT/src.new/app/pack/build.py"                        # 9797782 (325aa08): parts written by processes
 grep -q "^FIRST_DELTA_READERS = " "$ROOT/src.new/app/hold/snapshot.py"                      # 6f7232b (478e160): a first snapshot's delta from the parts' indexes, by threads
 grep -q ':root\[data-theme="kelsch"\]' "$ROOT/src.new/app/static/admin.css"                 # 474fa3e (9abeeb3): four colour themes
-test -s "$ROOT/src.new/deploy/vega/stage/models/louise-translate-madlad-torch.yaml"        # 931887e
+test ! -e "$ROOT/src.new/deploy/vega/stage/models/louise-translate-madlad-torch.yaml"      # 931887e kept it; removed 2026-12-08 (operator: "Delete the file")
 ! grep -q 'cache_type_' "$ROOT/src.new/deploy/vega/stage/models/louise-translate-madlad.yaml"   # d372ba5: the F16 cache (P5); b68820c had f32
 test ! -e "$ROOT/src.new/deploy/reference"
 grep -q '^def journal_in(d: Path' "$ROOT/src.new/app/hold/cpu_reference.py"   # #231: the CPU reference's roles journalled (in the node's store)
