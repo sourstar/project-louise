@@ -328,9 +328,17 @@ def test_a_material_said_of_the_work_by_its_noun_is_not_a_parts(text, medium):
     ("It is likely a lithograph.", "Commercial color lithograph"),
     ("It may be an etching or aquatint.", "Etching and aquatint"),
     ("It is likely an etching.", "Oil on canvas"),                     # the medium names no technique
+    # the Met's own words for a chromolithograph (Architecture's review of #1286)
+    ("It is likely a chromolithograph.", "Lithograph printed in colors"),
+    ("It is likely a chromolithograph.", "Lithograph printed in five colors; second state"),
 ])
 def test_a_technique_the_medium_names_or_covers_agrees(text, medium):
     assert said(text, rec(medium=medium)) == []
+
+
+@pytest.mark.parametrize("medium", ["Lithograph, hand-colored", "Lithograph", "Etching printed in colors"])
+def test_colours_added_by_hand_or_another_technique_are_not_a_chromolithograph(medium):
+    assert {k for k, _ in said("It is likely a chromolithograph.", rec(medium=medium))} == {"material"}
 
 
 @pytest.mark.parametrize("text, objects", [

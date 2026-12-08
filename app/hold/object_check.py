@@ -191,6 +191,9 @@ TECH_COVERS: dict[str, set[str]] = {
     "chromolithograph": {"lithograph"}, "color lithograph": {"lithograph", "chromolithograph"},
     "colour lithograph": {"lithograph", "chromolithograph"}, "lithography": {"lithograph"},
     "screen print": {"screenprint"}, "photogravure": {"engraving"}, "linoleum cut": {"linocut"}}
+#: the Met's own words for a lithograph whose colours were PRINTED ("Lithograph printed in
+#: colors", "... in five colors"): a chromolithograph; a hand-coloured one is not
+_PRINTED_IN_COLOURS = re.compile(r"\blithograph(?:y|s)?\b[^;]*?\bprinted in (?:[a-z]+ )?colou?rs?\b")
 _TECHW = "|".join(sorted(map(re.escape, TECH), key=len, reverse=True))
 _SAID_TECH = re.compile(
     r"\b(?:(?:appears?|seems?) to be|(?:may|might|could) be|(?:is|are) (?:likely|probably|possibly)|likely|probably|possibly|"
@@ -209,6 +212,8 @@ def techniques(text: str, medium: str) -> list[tuple[int, int, str]]:
     for k, v in TECH_COVERS.items():
         if re.search(rf"\b{re.escape(k)}\b", m_):
             have |= v | ({k} if k in TECH else set())
+    if _PRINTED_IN_COLOURS.search(m_):
+        have |= {"lithograph", "chromolithograph"}
     if not have:
         return []
     out = []
@@ -323,4 +328,4 @@ def rules_digest() -> str:
 
 
 #: `attribution.VERSION` -> the rules' digest it names
-DIGESTS: dict[int, str] = {3: "30888ebe5ef0767d56d49d6e8d50faea54797ce69bc170ffac497a657a54c81b"}
+DIGESTS: dict[int, str] = {3: "d3bf2f9b71e7eaa3cda8ee07ddcdc267dbcc71bea06a79c314109aa84c07ca45"}
