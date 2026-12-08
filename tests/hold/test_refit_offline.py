@@ -1410,3 +1410,17 @@ def test_a_refit_that_would_change_the_licence_is_refused(held_gb, capsys):
     make = lambda c: dataclasses.replace(c, license=dataclasses.replace(c.license, terms_sha256="sha256:" + "22" * 32))  # noqa: E731
     pl = refit_mod.plan(root, NAME, old.layers, key=KEY, dry=True, log=lambda m: None, make=make)
     assert any("does not change the licence" in why for _c, why in pl["refusals"]), pl["refusals"]
+
+
+def test_an_acknowledgement_in_bare_hex_is_kept_as_licensing_reads_it(held_gb, monkeypatch):
+    """Architecture, 2026-12-08: `licensing` compares the hashes with the
+    "sha256:" prefix removed; a record written bare acknowledges the same text."""
+    root, old, *_ = held_gb
+    monkeypatch.setattr(refit_mod, "_pinned_terms", lambda r, n: "sha256:" + "97" * 32)
+    _ack(root, old, "97" * 32)
+    assert refit_mod._ack_kept(root, NAME) is None
+    monkeypatch.setattr(refit_mod, "_pinned_terms", lambda r, n: "97" * 32)
+    _ack(root, old, "sha256:" + "97" * 32)
+    assert refit_mod._ack_kept(root, NAME) is None
+    _ack(root, old, "11" * 32)
+    assert "hold collection ack" in refit_mod._ack_kept(root, NAME)
