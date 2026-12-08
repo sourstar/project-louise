@@ -1468,7 +1468,9 @@ reader needs at the command line:
   reader's (RULE 2): `--stt` speech to text (`POST /v1/audio/transcriptions`),
   `--vad` voice activity (LocalAI's `POST /v1/vad`), `--tts` text to speech
   (`POST /v1/audio/speech`), `--voice` an admin's voice for every language
-  (unset, the server's first voice profile), `--synthetic "it=<voice>,
+  (unset, the server's first voice profile), `--admin-voices "it=<voice>"`
+  an admin's voice in a language, before `--voice` (*amended 2026-12-08*,
+  operator: "keep admin's choice of Philippe for italian"), `--synthetic "it=<voice>,
   en=<voice>"` the synthetic voice of each language that every other reader
   hears (*amended 2026-11-16*, operator: "limit the cloned voices to the
   admin account … For the users account allow only synthetic voices
@@ -1937,7 +1939,14 @@ collection a reader's lists hide does not exist for that reader, exactly
 as a hidden one (§7.8 `hidden`): not listed, searched, read nor consulted.
 A reader who is not an admin is read to only in a voice enabled for them,
 recorded or synthetic alike — the one chosen, else the answer language's,
-else the first — and with none enabled the page offers no reading aloud.
+else the node's default, else the first. THE NODE'S DEFAULT VOICE
+(`[speech] tts_voice`) IS ENABLED FOR EVERY READER (*amended 2026-12-08*,
+operator: "Make HAL the fallback and default voice for everyone including
+admin"; "Yes for everyone; at least one default voice shall be selected,
+and by default it's HAL"): the tab shows it on and not to be cleared, and
+it is not written into a reader's `voices`, so a new default follows
+`tts_voice`. Only on a node that names no `tts_voice` does a reader with no
+voice enabled get no reading aloud.
 An admin sees and hears everything; the last admin keeps the flag while no
 admin token is set. This supersedes the 2026-11-16 rule that a regular
 reader hears the synthetic voice of the answer's language.
@@ -2735,16 +2744,20 @@ variable, a file, a log line or a message.
              # two reads when unset — so a file that names only `chat` answers with it in every mode — before the
              # environment's
 [speech]     stt_model = "whisper-large-v3"   vad_model = "silero-vad"   tts_model = "omnivoice-cpp"
-             tts_voice = "localai://voice-profiles/<id>"   synthetic_voices = "it=<voice>, en=<voice>"
-             tts_steps = "24"
+             tts_voice = "localai://voice-profiles/<id>"   admin_voices = "it=<voice>"
+             synthetic_voices = "it=<voice>, en=<voice>"   tts_steps = "24"
              # the Ask page's voice, on CHAT_URL's model server (§7.4 "Speech"; added 2026-11-07): speech to text,
              # voice activity (a clip trimmed to its speech, silence never transcribed), text to speech and its
              # voice. Each optional: a model unset is a voice the page does not offer. `node speech set` writes here.
              # A READER HEARS THE VOICES THEIR PROFILE ENABLES (operator, 2026-12-06: "Users can use cloned
              # voices now if they are enabled in their profile"; replacing 11-16's admin only): an admin hears
-             # `tts_voice` or the voice chosen; every other reader the voice they chose among those their Users-tab
-             # row enables, else the enabled synthetic voice of the answer's language (`synthetic_voices`), and
-             # with none enabled is not read to (`node speech show` says so)
+             # the voice chosen, else `admin_voices`' voice of the language ("it=<voice>"), else `tts_voice`
+             # (operator, 2026-12-08: "Make HAL the fallback and default voice for everyone including admin;
+             # keep admin's choice of Philippe for italian"); every other reader the voice they chose among those their
+             # Users-tab
+             # row enables, else the enabled synthetic voice of the answer's language (`synthetic_voices`), else
+             # `tts_voice` (enabled for every reader), else the oldest enabled recorded voice; with no `tts_voice`
+             # and none enabled, not read to (`node speech show` says so)
              # `tts_steps` (added 2026-11-25, operator): the steps of one synthesis, 4 to 64, sent with every
              # request to the text-to-speech model; fewer are faster and coarser; unset, the model's own (32).
              # A reading's pieces are made at half of it, then 4 more a piece up to it (16, 20, 24, 28, 32;

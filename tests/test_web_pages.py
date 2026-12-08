@@ -470,7 +470,7 @@ def test_system_page_shows_the_node_models(models_page):
     # the two chat settings (operator, 2026-11-25), each the environment's until set
     assert _model_inputs(html) == {"chat_large": "chat-env", "chat_small": "chat-env", "chat": "chat-env",
                                    "translate": "madlad-env", "image_to_text": "", "reading": "",
-                                   "stt_model": "stt-x", "vad_model": "vad-x", "tts_model": "", "tts_voice": "",
+                                   "stt_model": "stt-x", "vad_model": "vad-x", "tts_model": "", "tts_voice": "", "admin_voices": "",
                                    "synthetic_voices": "", "tts_steps": ""}, \
         "the readers' synthetic voices too (2026-11-16), and the steps of a synthesis (2026-11-25)"
     # the steps are a NUMBER the admin picks, within the range the file accepts (operator, 2026-11-25:

@@ -570,19 +570,26 @@ def reader_voice(lang: str | None, held: list[dict], node: Any, *, asked: Any = 
     the ONE resolution (`synthesize_timed`; the phrases that cover the wait,
     app/fillers.py). An admin: the voice asked for (the request's — the Ask
     page's choice, a client's own), else the one the account keeps, unless
-    it names a profile the server no longer holds; else the node's
-    `tts_voice`; else the first profile recorded (`voice_for`). Any other
-    reader: the node's synthetic voice of `lang` (`synthetic_for`), whatever
-    is asked. (True, voice) — None being the model's own; (False, None):
-    nothing is read to this reader (no synthetic voice held)."""
+    it names a profile the server no longer holds; else the admins' voice of
+    `lang` (`admin_voices`); else the node's `tts_voice`; else the first
+    profile recorded (`voice_for`). Any other reader, among the voices the
+    Users tab enables for them: the one asked, the account's, the language's
+    synthetic voice, then THE NODE'S `tts_voice`, then the profiles
+    recorded, oldest first, then any synthetic voice (operator, 2026-12-08:
+    "Make HAL the fallback and default voice for everyone including admin;
+    keep admin's choice of Philippe for italian"); with no profile list, the node's synthetic voice of `lang`
+    (`synthetic_for`), whatever is asked. (True, voice) — None being the
+    model's own; (False, None): nothing is read to this reader."""
     from app import voice as node_voice
     if admin:
-        mine = next((v for v in (asked or None, account_voice or None) if v and held_profile(v, held)), None)
+        mine = next((v for v in (asked or None, account_voice or None, node_voice.admin(node).get(lang or ""))
+                     if v and held_profile(v, held)), None)
         return True, voice_for(mine or node.tts_voice or None, held)
     # THE USERS TAB (operator, 2026-11-28: "every voice disabled by default: if
     # there is no voice, the read aloud feature is disabled"): only the voices
     # this reader's account (or the guests' entry) enables, recorded or
-    # synthetic alike — the one asked, the account's, the language's, the first
+    # synthetic alike — the one asked, the account's, the language's, the node's
+    # default (`tts_voice`, the fallback before any other recorded voice), the first
     from app import users, viewing
     allowed = users.voices_allowed(viewing.current())
     synthetic = node_voice.synthetic(node)
@@ -591,7 +598,7 @@ def reader_voice(lang: str | None, held: list[dict], node: Any, *, asked: Any = 
             return bool(v) and v in allowed and held_profile(v, held)
         recorded = [p.get("voice") for p in sorted(held, key=lambda p: str(p.get("created_at") or ""))]
         voice = next((v for v in (asked or None, account_voice or None, synthetic.get(lang or ""),
-                                  *recorded, *synthetic.values()) if ok(v)), None)
+                                  node.tts_voice or None, *recorded, *synthetic.values()) if ok(v)), None)
         return voice is not None, voice
     # the voice of that same language: voice and tag never disagree
     voice = synthetic_for(lang, synthetic, held)
