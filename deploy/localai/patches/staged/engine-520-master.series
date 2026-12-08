@@ -2,8 +2,9 @@
 # master and fix latest localai"). engine-520.series plus one LocalAI commit, v520/engine/0034: LLAMA_VERSION moves
 # from a4e5552d to master 7c02357ab206 (111 commits later) and the patches are carried onto it. LocalAI's 0080 is
 # rebased over master's own MoE cache work (#33698, #33612, #33966), 0082 and our 1017 with it; our 1033 keeps only
-# its switch (master has the kernel, #33697); a new fix-up, 1035, leaves a host-tier group unpinned. All 66 apply to
-# 7c02357 with no fuzz; v520/README.md says what each merge decided.
+# its switch (master has the kernel, #33697); a new fix-up, 1035, leaves a host-tier group unpinned. All 67 apply to
+# 7c02357 with no fuzz (1039, engine-520's 0035, at line offsets only); v520/README.md says what each merge decided.
+# 0035 comes before 0034 here, as in the LocalAI branch: the engine's commits, then the move to master.
 # Built by München (and Docker Desktop):
 #   SERIES_FILE=deploy/localai/patches/staged/engine-520-master.series \
 #     sh deploy/localai/llama-cpp/build.sh sycl_f16 <out dir>
@@ -43,4 +44,5 @@ v520/engine/0030-fix-llama-cpp-a-vision-tower-s-attention-on-XMX-an-e.patch
 v520/engine/0031-fix-llama-cpp-out-of-device-memory-is-a-refusal-howe.patch
 v520/engine/0032-feat-llama-cpp-SYCL-s-fused-top-k-mask-Qwen4-s-spars.patch
 v520/engine/0033-fix-llama-cpp-SYCL-flash-attention-refuses-MLA-at-a-.patch
+v520/engine/0035-fix-llama-cpp-SYCL-binary-ops-offered-only-for-the-t.patch
 v520/engine/0034-chore-llama-cpp-build-llama.cpp-master-7c02357-patch.patch

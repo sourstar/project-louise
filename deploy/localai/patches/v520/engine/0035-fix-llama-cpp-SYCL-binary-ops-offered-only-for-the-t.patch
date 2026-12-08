@@ -1,0 +1,129 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 11:45:45 +0000
+Subject: [PATCH] fix(llama-cpp): SYCL binary ops offered only for the types
+ they run
+
+Carried as a llama.cpp patch beside the others
+(patches/1039-sycl-bin-bcast-types.patch), after 1035.
+
+SYCL's supports_op offers ADD, SUB, MUL and DIV of any types and its
+kernel aborts on the combinations it lacks. test-backend-ops reaches one
+since upstream's ggml_add_cast case (F16 + F32 -> F32, ggml-org/llama.cpp
+#32582): on a B70 the ADD run ends there ("unsupported types",
+binbcast.cpp:319, on a4e5552d and on master 7c02357 alike) and the cases
+after it are never run. The kernel now takes that combination, as CUDA's
+does, and supports_op declines the others, which go to another backend
+instead.
+
+Checked: the patch applies with patch -p1, no fuzz, after 1035 on
+a4e5552d with LocalAI's 0001-0090, and with line offsets only on master
+7c02357. Built and run on llama.cpp 8e23278c with the qwen4 patches
+(icpx 2025.3, SYCL's OpenCL CPU device: add_cast passes; ADD 68/68,
+SUB 47/47, MUL 48/48, DIV 47/47 of F32; the support mode offers all 615
+cases). Not built here on a4e5552d or master, not run on a card.
+
+Assisted-by: Claude Code
+---
+ .../patches/1039-sycl-bin-bcast-types.patch   | 89 +++++++++++++++++++
+ 1 file changed, 89 insertions(+)
+ create mode 100644 backend/cpp/llama-cpp/patches/1039-sycl-bin-bcast-types.patch
+
+diff --git a/backend/cpp/llama-cpp/patches/1039-sycl-bin-bcast-types.patch b/backend/cpp/llama-cpp/patches/1039-sycl-bin-bcast-types.patch
+new file mode 100644
+index 00000000..9cbcb8be
+--- /dev/null
++++ b/backend/cpp/llama-cpp/patches/1039-sycl-bin-bcast-types.patch
+@@ -0,0 +1,89 @@
++ggml-sycl: binary ops offered for the types their kernel runs, F16 + F32 -> F32 among them
++
++supports_op said yes to ADD, SUB, MUL and DIV of any types, and
++ggml_sycl_op_bin_bcast aborted on a combination it has no kernel for
++("unsupported types", binbcast.cpp). test-backend-ops reaches one since
++ggml-org/llama.cpp#32582 (2026-11-25): ggml_add_cast of F16 and F32 into
++F32, which CUDA's ggml_cuda_op_bin_bcast runs. The abort ends the run, so
++every ADD case after it goes unchecked.
++
++So the kernel takes F16 with F32 into F32, as CUDA's does, and
++supports_op answers ADD, SUB, MUL and DIV with the combinations the
++dispatch runs (ggml_sycl_bin_bcast_supports: the add() kernel's set, F8
++E4M3 with F32, and this one); any other is left to another backend
++instead of the abort. The fusions that take these ops check types inside
++that set (F32, or F16 for unary+mul), so none is declined by this.
++
++Checked on llama.cpp 8e23278c with the qwen4 patches (Louise's staged
++0051): builds with icpx 2025.3 (spir64, JIT). On SYCL's OpenCL CPU
++device: the ggml_add_cast case (F16 + F32 -> F32) passes; ADD 68/68,
++SUB 47/47, MUL 48/48 and DIV 47/47 of F32; test-backend-ops' support
++mode offers all 615 ADD, SUB, MUL and DIV cases, none declined.
++---
++Rebased 2026-12-08 onto llama.cpp a4e5552d after LocalAI v5.2.0's patches
++0001-0090 and ours to 1035: the hunks unchanged, line numbers only. On
++llama.cpp master 7c02357 it applies after the same patches with line
++offsets only; master's binbcast.cpp has the same dispatch, BF16 inside
++ggml_sycl_add_kernel_supports on both. Not built here, not run on a card.
++
++diff --git a/ggml/src/ggml-sycl/binbcast.cpp b/ggml/src/ggml-sycl/binbcast.cpp
++index e8f40d2..c01a321 100644
++--- a/ggml/src/ggml-sycl/binbcast.cpp
+++++ b/ggml/src/ggml-sycl/binbcast.cpp
++@@ -286,6 +286,12 @@ inline void ggml_sycl_op_bin_bcast(ggml_backend_sycl_context & ctx, const ggml_t
++              ne03, ne10, ne11, ne12, ne13, ne0, ne1, ne2, ne3, nb00, nb01, nb02, nb03, nb10, nb11, nb12, nb13, nb0, nb1,
++              nb2, nb3, ggml_is_contiguous(src0), ggml_is_contiguous(src1), ggml_is_permuted(src0), ggml_is_permuted(src1),
++              main_stream);
+++    } else if (src0->type == GGML_TYPE_F16 && src1->type == GGML_TYPE_F32 && dst->type == GGML_TYPE_F32) {
+++        // ggml_add_cast(F16, F32) into F32, as CUDA's ggml_cuda_op_bin_bcast runs it
+++        op()((const sycl::half *) src0->data, (const float *) src1->data, (float *) dst->data, ne00, ne01, ne02,
+++             ne03, ne10, ne11, ne12, ne13, ne0, ne1, ne2, ne3, nb00, nb01, nb02, nb03, nb10, nb11, nb12, nb13, nb0, nb1,
+++             nb2, nb3, ggml_is_contiguous(src0), ggml_is_contiguous(src1), ggml_is_permuted(src0), ggml_is_permuted(src1),
+++             main_stream);
++     } else if (src0->type == GGML_TYPE_I32 && src1->type == GGML_TYPE_I32 && dst->type == GGML_TYPE_I32) {
++         op()((const int32_t *) src0->data, (const int32_t *) src1->data, (int32_t *) dst->data, ne00, ne01, ne02, ne03,
++              ne10, ne11, ne12, ne13, ne0, ne1, ne2, ne3, nb00, nb01, nb02, nb03, nb10, nb11, nb12, nb13, nb0, nb1, nb2,
++diff --git a/ggml/src/ggml-sycl/binbcast.hpp b/ggml/src/ggml-sycl/binbcast.hpp
++index 0e5a5ca..1180215 100644
++--- a/ggml/src/ggml-sycl/binbcast.hpp
+++++ b/ggml/src/ggml-sycl/binbcast.hpp
++@@ -65,5 +65,14 @@ inline bool ggml_sycl_add_kernel_supports(enum ggml_type src0, enum ggml_type sr
++     return false;
++ }
++ 
+++// Type combinations ggml_sycl_op_bin_bcast() runs for ADD, SUB, MUL and DIV: the add() kernel's above, F8_E4M3
+++// with an F32 operand, and F16 with F32 into F32 (ggml_add_cast; CUDA's ggml_cuda_op_bin_bcast runs it).
+++// supports_op answers with it: upstream said yes to every combination and aborted on the rest ("unsupported types").
+++inline bool ggml_sycl_bin_bcast_supports(enum ggml_type src0, enum ggml_type src1, enum ggml_type dst) {
+++    return ggml_sycl_add_kernel_supports(src0, src1, dst) ||
+++           (src0 == GGML_TYPE_F8_E4M3 && src1 == GGML_TYPE_F32 && dst == GGML_TYPE_F8_E4M3) ||
+++           (src0 == GGML_TYPE_F16 && src1 == GGML_TYPE_F32 && dst == GGML_TYPE_F32);
+++}
+++
++ #endif //GGML_SYCL_BINBCAST_HPP
++ 
++diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
++index 91323a9..8ecfeaa 100644
++--- a/ggml/src/ggml-sycl/ggml-sycl.cpp
+++++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
++@@ -8202,14 +8202,16 @@ static bool do_ggml_backend_sycl_device_supports_op(ggml_backend_dev_t dev, cons
++         case GGML_OP_VIEW:
++         case GGML_OP_PERMUTE:
++         case GGML_OP_TRANSPOSE:
++-        case GGML_OP_ADD:
++         case GGML_OP_ADD_ID:
++-        case GGML_OP_SUB:
++         case GGML_OP_COUNT_EQUAL:
++-        case GGML_OP_MUL:
++-        case GGML_OP_DIV:
++         case GGML_OP_REPEAT:
++             return true;
+++        case GGML_OP_ADD:
+++        case GGML_OP_SUB:
+++        case GGML_OP_MUL:
+++        case GGML_OP_DIV:
+++            // what ggml_sycl_op_bin_bcast() runs; any other combination went on to its abort
+++            return ggml_sycl_bin_bcast_supports(op->src[0]->type, op->src[1]->type, op->type);
++         case GGML_OP_PAD_REFLECT_1D:
++             return ggml_is_contiguous(op->src[0]) && op-> type == GGML_TYPE_F32 && op->src[0]->type == GGML_TYPE_F32;
++         case GGML_OP_SQR:
+-- 
+2.43.0
+
