@@ -2547,6 +2547,7 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
     # connections across calls, which this change does not touch.
     writer = None                   # ThreadPoolExecutor(1), made with the first batch
     writing = None                  # the future of the batch being written
+    writing_uids: set = set()       # its documents, unmarked until it lands (`refill`)
     wcon: list = []                 # the writer's connection, opened on its own thread
 
     def writer_con():
@@ -2590,6 +2591,7 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
         if writing is None or (not block and not writing.done()):
             return
         fut, writing = writing, None
+        writing_uids.clear()
         ok, dfr = fut.result()
         done += ok
         deferred += dfr
@@ -2610,6 +2612,7 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
             writer = ThreadPoolExecutor(max_workers=1,
                                         thread_name_prefix=f"embed-write-{collection.name}")
         import contextvars
+        writing_uids.update(batch.values())
         writing = writer.submit(contextvars.copy_context().run, write_batch, batch, docs)
         if final:
             collect_write(True)
@@ -2658,8 +2661,13 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
                 # candidates committed by THIS thread are already out of the
                 # selection; the ones in flight or awaiting their batch's
                 # commit are not, hence `seen`
-                fresh = [r for r in _embed_candidates(con, scope, group, collection)
-                         if r["uid"] not in seen]
+                # ...and with the batch written off the stream, the ones
+                # being written are not either: the read is widened by as
+                # many unmarked documents as the call holds, so it is handed
+                # the next group and not the same one again (2026-12-08)
+                unmarked = len(in_flight) + len(awaiting) + len(writing_uids)
+                fresh = [r for r in _embed_candidates(con, scope, group + unmarked, collection)
+                         if r["uid"] not in seen][:group]
                 if not fresh:
                     stats.recorder().set_backlog(collection.name, False)
                     return
