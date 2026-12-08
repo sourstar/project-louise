@@ -9069,8 +9069,11 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--tts", dest="tts_model", default=None, metavar="MODEL",
                    help="text to speech (/v1/audio/speech): the answer is read aloud with it")
     q.add_argument("--voice", dest="tts_voice", default=None, metavar="VOICE",
-                   help="an admin's voice, for every language; unset, the model server's first voice "
-                        "profile")
+                   help="an admin's voice, for every language --admin-voices does not name, and every "
+                        "reader's fallback where their language has no voice; unset, the model server's "
+                        "first voice profile")
+    q.add_argument("--admin-voices", dest="admin_voices", default=None, metavar="LANG=VOICE,…",
+                   help="an admin's voice in a language, before --voice (\"it=<voice>\")")
     q.add_argument("--synthetic", dest="synthetic_voices", default=None, metavar="LANG=VOICE,…",
                    help="the synthetic voice of each language, which every reader but an admin hears "
                         "(\"it=<voice>, en=<voice>\"); unset, the answer is read aloud to admins only")

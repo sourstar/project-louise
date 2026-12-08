@@ -369,44 +369,57 @@ def test_a_synthetic_voice_no_longer_held_gives_way_and_none_held_reads_nothing(
 
 
 def test_the_routes_read_to_each_reader_by_role(node):
-    calls, _, _ = node
+    calls, held, _ = node
+    other = "localai://voice-profiles/bbbb2222"
+    held.append({"name": "Other", "voice": other, "created_at": "2026-10-07"})
     c = TestClient(api.app)
     _, user = users.add("bea")
     _, admin_user = users.add("ada", role="admin")
     as_user, as_admin_user = {"Authorization": f"Bearer {user}"}, {"Authorization": f"Bearer {admin_user}"}
-    # the users tab (2026-11-28): no voice enabled, nothing read aloud
-    assert c.post("/v1/audio/speech", headers=as_user, json={"input": IT}).status_code == 409
+    # the users tab (2026-11-28) with no voice enabled: the node's default voice, every
+    # reader's (operator, 2026-12-08: "at least one default voice shall be selected")
+    assert c.post("/v1/audio/speech", headers=as_user, json={"input": IT}).status_code == 200
+    assert calls[-1]["voice"] == RECORDED
     users.set_profile("bea", voices=[SYNTH_IT, SYNTH_EN])
-    for h, want in ((as_user, SYNTH_IT), ({}, None), (ADMIN, RECORDED), (as_admin_user, RECORDED)):
-        r = c.post("/v1/audio/speech", headers=h, json={"input": IT, "voice": RECORDED})
+    for h, want in ((as_user, SYNTH_IT), ({}, None), (ADMIN, other), (as_admin_user, other)):
+        r = c.post("/v1/audio/speech", headers=h, json={"input": IT, "voice": other})
         if want is None:
             assert r.status_code == 401, "a guest, once a user exists: nobody"
             continue
         assert r.status_code == 200 and calls[-1]["voice"] == want, (h, calls[-1])
-    users.set_voice("bea", RECORDED)                       # not enabled for her: not used
+    users.set_voice("bea", other)                          # not enabled for her: not used
     c.post("/v1/audio/speech", headers=as_user, json={"input": EN})
     assert calls[-1]["voice"] == SYNTH_EN
 
 
-def test_a_user_chooses_among_the_voices_the_users_tab_enables_and_none_by_default(node):
+def test_a_user_chooses_among_the_voices_the_users_tab_enables_and_the_nodes_default(node, config_dir):
     """Operator, 2026-11-28: "every voice disabled by default: if there is no
     voice, the read aloud feature is disabled (not shown)"; recorded or
-    synthetic alike ("I don't want to keep track of synthetic vs cloned")."""
+    synthetic alike ("I don't want to keep track of synthetic vs cloned").
+    Amended 2026-12-08: "at least one default voice shall be selected, and by
+    default it's HAL" — the node's `tts_voice` is enabled for every reader;
+    only a node that names none leaves a reader with no voice."""
     c = TestClient(api.app)
     _, token = users.add("bea")
     h = {"Authorization": f"Bearer {token}"}
     got = c.get("/ask/voices", headers=h).json()
+    assert [v["voice"] for v in got["voices"]] == [RECORDED] and got["default"] == RECORDED
+    assert c.get("/ask/voice", headers=h).json()["output"]["available"] is True
+    assert 'id="speak"' in c.get("/ask", headers=h).text, "the node's default voice: read-aloud shown"
+    assert c.post("/ask/voice", headers=h, json={"voice": RECORDED}).status_code == 200
+    users.set_profile("bea", voices=[SYNTH_IT])
+    assert users.voice_of("bea") == RECORDED, "the node's default stays enabled"
+    assert [v["voice"] for v in c.get("/ask/voices", headers=h).json()["voices"]] == [RECORDED, SYNTH_IT]
+    assert c.post("/ask/voice", headers=h, json={"voice": SYNTH_IT}).status_code == 200
+    assert c.post("/ask/voice", headers=h, json={"voice": SYNTH_EN}).status_code == 403, "not enabled for her"
+    users.set_profile("bea", voices=[])
+    assert users.voice_of("bea") is None, "a chosen voice no longer enabled is dropped"
+    (config_dir / "platform.toml").write_text(TABLE.replace(f'tts_voice = "{RECORDED}"\n', ""), encoding="utf-8")
+    got = c.get("/ask/voices", headers=h).json()
     assert got["voices"] == [] and got["default"] is None and got["by_language"] == []
     assert c.get("/ask/voice", headers=h).json()["output"]["available"] is False
-    assert 'id="speak"' not in c.get("/ask", headers=h).text, "no voice, no read-aloud shown"
-    assert c.post("/ask/voice", headers=h, json={"voice": RECORDED}).status_code == 403
-    users.set_profile("bea", voices=[RECORDED, SYNTH_IT])
-    assert [v["voice"] for v in c.get("/ask/voices", headers=h).json()["voices"]] == [RECORDED, SYNTH_IT]
-    assert c.post("/ask/voice", headers=h, json={"voice": RECORDED}).status_code == 200
-    assert users.voice_of("bea") == RECORDED
-    assert c.post("/ask/voice", headers=h, json={"voice": SYNTH_EN}).status_code == 403, "not enabled for her"
-    users.set_profile("bea", voices=[SYNTH_IT])
-    assert users.voice_of("bea") is None, "a chosen voice no longer enabled is dropped"
+    assert 'id="speak"' not in c.get("/ask", headers=h).text, "no default and no voice: no read-aloud shown"
+    (config_dir / "platform.toml").write_text(TABLE, encoding="utf-8")
     names = [v["name"] for v in c.get("/ask/voices", headers=ADMIN).json()["voices"]]
     assert names == ["Recorded", "Synthetic it", "Synthetic en"], "an admin chooses among them all"
 
@@ -441,16 +454,18 @@ def test_a_users_chosen_voice_reads_to_a_client_that_names_none(node, monkeypatc
         "the phrases that cover the wait are asked in the same voice"
     users.set_profile("bea", voices=[SYNTH_IT, SYNTH_EN])
     c.post("/v1/audio/speech", headers=h, json={"input": EN})
-    assert calls[-1]["voice"] == SYNTH_EN, "no longer enabled: the language's again"
+    assert calls[-1]["voice"] == RECORDED, "the node's default voice stays enabled for every reader (2026-12-08)"
 
 
 def test_the_nodes_default_voice_is_the_fallback_before_any_other_recorded_voice(node, config_dir):
-    """Operator, 2026-12-08: "Use HAL as the default fallback voice". A reader
+    """Operator, 2026-12-08: "Make HAL the fallback and default voice for
+    everyone including admin". A reader
     whose language has no synthetic voice enabled is read to in the node's
     `tts_voice` where their profile enables it — not in the oldest recorded
     voice, which was Philippe for a Spanish sentence on the node. The
     language's own voice still comes first, and a reader who does not enable
-    the node's voice keeps the oldest one they enable."""
+    the node's voice still hears it: "Yes for everyone; at least one default
+    voice shall be selected, and by default it's HAL"."""
     calls, held, _ = node
     hal = "localai://voice-profiles/4a10ba5e"
     held.append({"name": "HAL", "voice": hal, "created_at": "2026-12-08"})
@@ -466,12 +481,43 @@ def test_the_nodes_default_voice_is_the_fallback_before_any_other_recorded_voice
     assert calls[-1]["voice"] == SYNTH_IT, "the language's own voice comes first"
     users.set_profile("bea", voices=[RECORDED, SYNTH_IT])
     c.post("/v1/audio/speech", headers=h, json={"input": FR})
-    assert calls[-1]["voice"] == RECORDED, "the node's default not enabled: the oldest enabled recorded voice"
+    assert calls[-1]["voice"] == hal, "the node's default is every reader's, whatever their row lists"
+
+
+def test_an_admin_hears_the_admin_voice_of_the_language_then_the_nodes_default(node, config_dir):
+    """Operator, 2026-12-08: "Make HAL the fallback and default voice for
+    everyone including admin; keep admin's choice of Philippe for italian".
+    `[speech] admin_voices` names an admin's voice in a language, before
+    `tts_voice`; a voice asked for still wins, and an entry naming a profile
+    the server no longer holds gives way to `tts_voice`."""
+    calls, held, _ = node
+    hal = "localai://voice-profiles/4a10ba5e"
+    held.append({"name": "HAL", "voice": hal, "created_at": "2026-12-08"})
+    (config_dir / "platform.toml").write_text(
+        TABLE.replace(f'tts_voice = "{RECORDED}"', f'tts_voice = "{hal}"\nadmin_voices = "it={RECORDED}"'),
+        encoding="utf-8")
+    assert voice.admin() == {"it": RECORDED}
+    for text, heard in ((IT, RECORDED), (EN, hal), (FR, hal)):
+        assert speech.synthesize({"input": text}, url="http://ai")[0] == 200
+        assert calls[-1]["voice"] == heard, (text, calls[-1]["voice"])
+    speech.synthesize({"input": IT, "voice": SYNTH_IT}, url="http://ai")
+    assert calls[-1]["voice"] == SYNTH_IT, "a voice asked for wins"
+    (config_dir / "platform.toml").write_text(
+        TABLE.replace(f'tts_voice = "{RECORDED}"',
+                      f'tts_voice = "{hal}"\nadmin_voices = "it={speech.PROFILE_PREFIX}gone"'),
+        encoding="utf-8")
+    speech.synthesize({"input": IT}, url="http://ai")
+    assert calls[-1]["voice"] == hal, "a profile the server no longer holds gives way to tts_voice"
+    (config_dir / "platform.toml").write_text(TABLE + 'admin_voices = "italiano=x"\n', encoding="utf-8")
+    with pytest.raises(platform_config.schedule_mod.ScheduleError, match="speech.admin_voices"):
+        platform_config.load()
 
 
 def test_a_guest_is_read_to_only_in_the_voices_the_guests_entry_enables(node, config_dir):
     c = TestClient(api.app)
-    assert c.get("/ask/voice").json()["output"]["available"] is False, "none by default"
+    assert c.get("/ask/voice").json()["output"]["available"] is True, "the node's default voice (2026-12-08)"
+    (config_dir / "platform.toml").write_text(TABLE.replace(f'tts_voice = "{RECORDED}"\n', ""), encoding="utf-8")
+    assert c.get("/ask/voice").json()["output"]["available"] is False, "no default: none until enabled"
     assert 'id="speak"' not in c.get("/ask").text
     users.set_guest(voices=[SYNTH_IT])
     assert c.get("/ask/voice").json()["output"]["available"] is True
