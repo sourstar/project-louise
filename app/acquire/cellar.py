@@ -78,6 +78,8 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 from urllib.parse import quote
 
+from app import fetch_identity
+
 import httpx
 
 from ..transfer.manager import current_handle
@@ -126,8 +128,6 @@ _HREF = re.compile(r"""(?P<href>https?://[^\s"'<>]+?/DOC_\d+)(?![\w])""")
 _DISPOSITION = re.compile(r"""filename\*?=(?:UTF-8'')?["']?(?P<name>[^"';]+)""", re.IGNORECASE)
 _TAGS = re.compile(r"<[^>]+>")
 _LANG_PATTERN = re.compile(r"^(?:history/)?lang=(?P<lang>[a-z]{2})/")
-_USER_AGENT = (f"louise-rag/0.1 (+https://github.com/sourstar/project-louise) "
-               f"httpx/{httpx.__version__}")
 
 
 # ---- the units, as the engine sees them ---------------------------------------------------
@@ -191,7 +191,7 @@ def _stop_check() -> None:
 
 
 def _headers(extra: dict | None = None) -> dict:
-    return {"User-Agent": _USER_AGENT, **(extra or {})}
+    return {"User-Agent": fetch_identity.user_agent(f"httpx/{httpx.__version__}"), **(extra or {})}
 
 
 def _policy():

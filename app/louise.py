@@ -311,10 +311,25 @@ def cmd_create_step(a) -> int:
     server = config.CHAT_URL.removesuffix("/v1")
     root = a.root or _default_root()
     given = getattr(a, "prompt_file", None)
+    if getattr(a, "dry_run", False):
+        # SAID BEFORE IT HAPPENS (München's review, 2026-12-08: a dry run on the
+        # node cold-loaded the 35B describer and unloaded the chat model): her
+        # Codex names the describer's run, read from VeGa, which knows it only
+        # for a LOADED model — so a dry run loads it too, and writes nothing
+        print(f"dry run: {model} is loaded where it is not, to read its run "
+              f"(another model may be unloaded for it); nothing is written", file=sys.stderr)
     codex = step_create.build(Path(root), a.step_of, server=server, model=model,
                               vega_url=config.VEGA_URL,
                               prompt=step_create.prompt_file(given) if given else None,
                               say=lambda line: print(line, file=sys.stderr))
+    if getattr(a, "dry_run", False):
+        # 2026-12-08 (München, on the node): --dry-run was never read here, and
+        # `create step --of met --name met-described --dry-run` created her —
+        # half, from the web container, dying on a read-only /corpora. A dry
+        # run builds and prints her Codex, and writes nothing
+        sys.stdout.write(cx.dumps(codex).decode("utf-8") + "\n")
+        print(f"dry run: nothing written; `{a.name}` would be {codex.collection_id}", file=sys.stderr)
+        return 0
     created = col.create(root, codex, name=a.name)
     for member, src in col.complete_members(root, created):
         print(f"member: {member} — from {src}", file=sys.stderr)
@@ -4961,6 +4976,27 @@ def cmd_node_title(a) -> int:
         return 2
 
 
+def cmd_node_identity(a) -> int:
+    """`node identity show|set|reset` (07 §7.3): the name this node declares
+    to an origin that asks a client who it is — the User-Agent, NCBI's
+    `tool` — in platform.toml `[node] fetch_identity` (07 §7.8;
+    app/fetch_identity.py; operator, 2026-12-08). Unset, it is the node's
+    peer id. In force at the next request, no restart (a torrent session's
+    trackers: at its next start)."""
+    from app import fetch_identity, platform_config
+    try:
+        if a.identity_verb == "show":
+            shown, source = fetch_identity.resolved()
+            _print({"identity": shown, "from": source, "user_agent": fetch_identity.user_agent(),
+                    "peer_id": fetch_identity.peer_id(), "file": str(platform_config.platform_path())})
+            return 0
+        _print(fetch_identity.write(a.text if a.identity_verb == "set" else None))
+        return 0
+    except (ValueError, platform_config.schedule_mod.ScheduleError) as e:
+        print(f"louise node identity {a.identity_verb}: {e}", file=sys.stderr)
+        return 2
+
+
 def cmd_node_pins(a) -> int:
     """`node pins` (07 §7.3): the models Louise holds pinned in LocalAI now,
     each with its holders and since when, those left pinned whose restore is
@@ -9076,6 +9112,19 @@ def build_parser() -> argparse.ArgumentParser:
     q.set_defaults(fn=cmd_node_title)
     q = tverbs.add_parser("reset", help='remove [node] title: "Project Louise" again')
     q.set_defaults(fn=cmd_node_title)
+
+    p = nverbs.add_parser("identity", help="the name this node declares to an origin that asks who is fetching "
+                                           "(User-Agent, NCBI's tool), in platform.toml [node] fetch_identity")
+    iverbs = p.add_subparsers(dest="identity_verb", required=True)
+    q = iverbs.add_parser("show", help="the name declared now, where it comes from (yours or the peer id), "
+                                       "and the User-Agent it makes")
+    q.set_defaults(fn=cmd_node_identity)
+    q = iverbs.add_parser("set", help="write your own name into platform.toml [node] fetch_identity; one line "
+                                      "of printable ASCII, at most 100 characters")
+    q.add_argument("text", help='the name, e.g. "Project Louise"')
+    q.set_defaults(fn=cmd_node_identity)
+    q = iverbs.add_parser("reset", help="remove [node] fetch_identity: the node's peer id again")
+    q.set_defaults(fn=cmd_node_identity)
 
     p = nverbs.add_parser("pins", help="the models Louise holds pinned in LocalAI: holders, stuck restores, "
                                        "failures (state/model-pins.json); read-only")

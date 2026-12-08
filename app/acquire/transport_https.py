@@ -55,7 +55,8 @@ FSYNC_EVERY_BYTES = 8 << 20
 # live against dumps.wikimedia.org. The policy asks for a descriptive product
 # string with a contact URL and the underlying library; other mirrors simply
 # ignore the header, so it is sent unconditionally.
-_USER_AGENT = origin_client.USER_AGENT
+def _user_agent() -> str:
+    return origin_client.user_agent()
 
 
 # ONE STEADY CLIENT PER ORIGIN, RAGE's (app/rage/origin_client.py): every GET
@@ -148,7 +149,7 @@ def _same_bytes(a: Path, b: Path, block: int = 8 << 20) -> bool:
 def headers_for(endpoint: Endpoint) -> dict:
     """The request headers every GET of this transport sends: the product
     string, and the bearer token read from its path (invariant 8)."""
-    headers = {"User-Agent": _USER_AGENT}
+    headers = {"User-Agent": _user_agent()}
     if endpoint.auth_token_path is not None:
         headers["Authorization"] = f"Bearer {endpoint.auth_token_path.read_text().strip()}"
     return headers
@@ -255,7 +256,7 @@ class HttpsTransport:
         listing and the path are what say a held copy is current there.
         The ENGINE decides that, from the spec's `Inventory`
         (`built_on_request`); this only answers the HEAD."""
-        headers = {"User-Agent": _USER_AGENT}
+        headers = {"User-Agent": _user_agent()}
         if endpoint.auth_token_path is not None:
             headers["Authorization"] = f"Bearer {endpoint.auth_token_path.read_text().strip()}"
         try:
@@ -332,7 +333,7 @@ class HttpsTransport:
         part = dest.with_name(dest.name + ".part")
         part.parent.mkdir(parents=True, exist_ok=True)
         url = _url(endpoint, remote)
-        headers = {"User-Agent": _USER_AGENT}
+        headers = {"User-Agent": _user_agent()}
         mode = "wb"
         if resume_from > 0 and part.is_file():
             headers["Range"] = f"bytes={resume_from}-"
@@ -705,7 +706,7 @@ def _fetch_segmented(transport, endpoint: Endpoint, remote: RemoteFile,
             f.truncate(total)
 
     url = _url(endpoint, remote)
-    headers = {"User-Agent": _USER_AGENT}
+    headers = {"User-Agent": _user_agent()}
     if endpoint.auth_token_path is not None:
         headers["Authorization"] = f"Bearer {endpoint.auth_token_path.read_text().strip()}"
 

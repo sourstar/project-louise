@@ -470,6 +470,10 @@ class PlatformConfig:
     # [node] title — the label at the top left of every page, the browser tab's
     # name and a saved PDF's header (operator, 2026-11-11); app/site_title.py
     title: str = DEFAULT_TITLE
+    # [node] fetch_identity — the name the node declares to an origin that asks a
+    # client who it is (operator, 2026-12-08); None: the peer id
+    # (app/fetch_identity.py, `louise node identity`, the Network tab)
+    fetch_identity: str | None = None
     # [encoder_defaults.<plugin>] -> the raw [encoder]-shaped table. Kept
     # RAW here on purpose: app/collections.py owns EmbedRecipe and parses
     # it, and importing that module from this one would close an import
@@ -899,6 +903,14 @@ def _load_one(path: Path) -> PlatformConfig:
             "node.quarantine_in_use_before must be a list of collection ids, each "
             f"\"sha256:\" and 64 hex digits (`louise hold collection show`), got {before_raw!r}")
 
+    fetch_identity_raw = node_raw.get("fetch_identity")
+    if fetch_identity_raw is not None:
+        from app import fetch_identity as fetch_identity_mod
+        if not fetch_identity_mod.valid(fetch_identity_raw):
+            raise schedule_mod.ScheduleError(
+                f"[node] fetch_identity is one line of printable ASCII, 1-{fetch_identity_mod.MAX_CHARS} "
+                f"characters: the name this node declares to an origin (`louise node identity set`)")
+
     deposit = _deposit(raw.get("deposit") or {}, path)
     peers_raw = raw.get("peers") or {}
     addresses_raw = peers_raw.get("addresses", []) if isinstance(peers_raw, dict) else None
@@ -945,6 +957,7 @@ def _load_one(path: Path) -> PlatformConfig:
                           modes=modes,
                           speech=speech,
                           title=title_raw.strip(),
+                          fetch_identity=fetch_identity_raw,
                           certifier=certifier,
                           embed_defaults=embed_raw,
                           codex_only=codex_only_raw,

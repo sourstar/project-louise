@@ -56,6 +56,7 @@ from . import display_names
 from . import node_mode
 from .ask_pdf import AskPdf
 from . import site_title as site_title_mod
+from . import fetch_identity
 # the collection file's one writer, moved to app/collection_file.py (2026-10-25);
 # the names stay importable from here
 from .collection_file import _codex_id, _write_collection_toml  # noqa: F401
@@ -5323,7 +5324,44 @@ async def collection_bundle_import(name: str, request: Request,
 
 @admin_router.get("/network", response_class=HTMLResponse)
 def network_page(request: Request):
-    return TEMPLATES.TemplateResponse(request, "network.html", {"active": "network"})
+    return TEMPLATES.TemplateResponse(request, "network.html", {"active": "network",
+                                                                "identity": _fetch_identity()})
+
+
+def _fetch_identity() -> dict:
+    """The Network tab's "Identity to origins" (operator, 2026-12-08): the
+    name declared to an origin that asks who is fetching, where it comes
+    from, and the User-Agent it makes (app/fetch_identity.py)."""
+    shown, source = fetch_identity.resolved()
+    return {"identity": shown, "from": source, "custom": source == fetch_identity.CUSTOM,
+            "peer_id": fetch_identity.peer_id(), "user_agent": fetch_identity.user_agent(),
+            "max_chars": fetch_identity.MAX_CHARS}
+
+
+class FetchIdentityBody(BaseModel):
+    identity: str | None = None      # None or blank: the peer id again
+
+
+@admin_router.get("/network/identity")
+def get_fetch_identity():
+    return _fetch_identity()
+
+
+@admin_router.post("/network/identity")
+def set_fetch_identity(body: FetchIdentityBody):
+    """Writes platform.toml `[node] fetch_identity` (desired state, invariant
+    10) through its one writer, `fetch_identity.write`; in force at the next
+    request in every process, no restart."""
+    value = (body.identity or "").strip() or None
+    try:
+        out = fetch_identity.write(value)
+    except (ValueError, platform_config.schedule_mod.ScheduleError) as e:
+        raise HTTPException(400, str(e)) from None
+    if out["changed"]:
+        from . import model_pins
+        model_pins.node_event("info", f"identity to origins set from the Network tab: {out['identity']} "
+                                      f"({out['from']})")
+    return {**_fetch_identity(), "changed": out["changed"]}
 
 
 def _bandwidth_payload() -> dict:
@@ -5843,7 +5881,13 @@ async def system_mode_set(request: Request):
     if got["changed"]:
         model_pins.node_event("info", f"node switched to {mode} mode from the System page "
                                       f"(was {got['before']}); run mode {got['run']}")
-    return RedirectResponse("/admin/system?mode_saved=1#sys-mode", status_code=303)
+    # SWITCHED, NOT SAVED (operator, 2026-12-08: "When embed/query or custom
+    # mode is selected, the per-mode setting is expanded"): `mode_saved` opens
+    # the per-mode settings, for the form that wrote them; a switch keeps them
+    # collapsed
+    # the mode it was in already: said so, never "switched"
+    return RedirectResponse(f"/admin/system?mode_switched={1 if got['changed'] else 0}#sys-mode",
+                            status_code=303)
 
 
 @admin_router.post("/system/modes")
@@ -5903,6 +5947,7 @@ def system_page(request: Request):
         "node_modes": _node_modes(),
         "mode_error": request.query_params.get("mode_error"),
         "mode_saved": request.query_params.get("mode_saved"),
+        "mode_switched": request.query_params.get("mode_switched"),
         "tts_steps_range": platform_config.TTS_STEPS,     # the Models panel's number field for [speech] tts_steps
         # the model server's names, as the inputs' suggestions; [] when it does not answer
         "server_models": _models_at(config.CHAT_URL, timeout=1.5) if config.CHAT_URL else [],

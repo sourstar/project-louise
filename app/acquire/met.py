@@ -389,7 +389,7 @@ class MetListing:
 
     def __init__(self, *, client_factory=None) -> None:
         # THE PROJECT'S USER-AGENT, as every other acquisition GET sends it
-        # (transport_https._USER_AGENT): the Met's API sits behind Imperva,
+        # (transport_https._user_agent()): the Met's API sits behind Imperva,
         # which answers httpx's default "python-httpx/…" with 403 (München,
         # measured from the node 2026-11-30; this session the same day: the
         # project's string gets 200 from the API and the image host)

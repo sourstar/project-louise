@@ -49,6 +49,8 @@ import time
 import tomllib
 from contextlib import closing
 from pathlib import Path
+
+from app import fetch_identity
 from typing import Any
 from xml.etree import ElementTree
 
@@ -70,7 +72,6 @@ MAX_CLONE_BYTES = 2 * 2**30
 CLONE_POLL_S = 0.5
 DEFAULT_INTERVAL_MIN = 60
 
-_USER_AGENT = "louise-rag/0.1 (+https://github.com/sourstar/project-louise)"
 
 #: LocalRecall's `isTextFile`, by extension, exactly (rag/sources/git.go).
 TEXT_EXTENSIONS = frozenset((
@@ -252,7 +253,7 @@ def _get(url: str) -> bytes:
     from app.acquire import budget
     out = bytearray()
     with httpx.Client(timeout=PAGE_TIMEOUT_S, follow_redirects=True,
-                      headers={"User-Agent": _USER_AGENT}) as client:
+                      headers={"User-Agent": fetch_identity.user_agent()}) as client:
         with client.stream("GET", url) as r:
             if r.status_code != 200:
                 raise SourceError(f"{url}: HTTP {r.status_code}")

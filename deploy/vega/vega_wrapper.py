@@ -224,6 +224,11 @@ MODEL_NAME_ENV = "LOCALAI_MODEL_NAME"
 #: LOAD_FRESH_S, three times this, so a wrapper gone or cut off leaves none
 #: standing, and a restarted service knows the load again within this.
 LOAD_EVERY_S = 5.0
+#: A SERVICE THAT DOES NOT TAKE THE LOAD (one before /vega/loads) is asked
+#: again after this, never given up on: upgraded under a loaded model
+#: (München, 2026-12-08: VeGa a6e20fe redeployed at 30072c9), it is told the
+#: load within this, not at the model's next reload.
+LOADS_OLD_RETRY_S = 600.0
 GAP_BOUNDS = tuple(2 ** k for k in range(17))        # under 1 ms … under 65,536 ms
 GAP_BUCKETS = tuple(str(b) for b in GAP_BOUNDS) + ("more",)
 #: As LocalAI's own Python backends.
@@ -1748,6 +1753,10 @@ class Gate:
         self._loads_wake = threading.Event()
         self._loads_thread: threading.Thread | None = None
         self._loads_off = False
+        #: monotonic time before which a service that refused the kind is not
+        #: asked again (`LOADS_OLD_RETRY_S`); 0: it takes them, as far as known
+        self._loads_old_until = 0.0
+        self.loads_old_retry_s = LOADS_OLD_RETRY_S
         self._loads_unreached = False
         self._loads_unnamed = False
 
@@ -2035,15 +2044,18 @@ class Gate:
                     f"({MODEL_NAME_ENV}): no load in force is told, and VeGa names none")
                 self._loads_unnamed = True
             return
+        if self._loads_old_until and time.monotonic() < self._loads_old_until:
+            return                                   # an older service: asked again later
         msg = {"kind": "load", "model": state.model, "run_id": state.run_id, "pid": state.pid,
                "since": state.since_ms}
         try:
             self.receipts.publish_load(msg, state.run_id, state.run)
         except ReceiptRefused as e:
             if "kind is run, receipt" in str(e):  # a service before the loads
-                log(f"{self.backend.name}: the receipts service does not take the load in force "
-                    f"(an older one): not sent again ({e})")
-                self._loads_off = True
+                if not self._loads_old_until:        # said once, not at every ask
+                    log(f"{self.backend.name}: the receipts service does not take the load in force "
+                        f"(an older one): asked again every {self.loads_old_retry_s:.0f} s ({e})")
+                self._loads_old_until = time.monotonic() + self.loads_old_retry_s
                 return
             log(f"{self.backend.name}: the load in force was refused: {e}")
         except Unavailable as e:
@@ -2053,6 +2065,9 @@ class Gate:
                 self._loads_unreached = True
         else:
             self._loads_unreached = False
+            if self._loads_old_until:
+                log(f"{self.backend.name}: the receipts service takes the load in force now: told")
+                self._loads_old_until = 0.0
 
     def stop_telling(self) -> None:
         """No load told after this (the wrapper is stopping): VeGa lets it go
