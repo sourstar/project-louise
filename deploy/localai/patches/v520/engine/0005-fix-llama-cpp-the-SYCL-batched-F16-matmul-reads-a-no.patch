@@ -1,0 +1,84 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 21 Nov 2026 02:55:05 +0000
+Subject: [PATCH 05/33] fix(llama-cpp): the SYCL batched F16 matmul reads a
+ non-contiguous src1 right without oneDNN
+
+Carried as a llama.cpp patch beside the others
+(patches/0005-sycl-batched-mul-mat-src1-strides.patch). ggml-sycl's
+ggml_sycl_mul_mat_batched_sycl, in a build with oneDNN compiled in, made a
+flat copy of src1 and then, when the oneMKL GEMM ran instead of oneDNN's
+(GGML_SYCL_ENABLE_DNN=0, the bit-reproducible mode; or no optimized oneDNN
+GEMM for the device), read it with contiguous strides. The KQ product of a
+decoder step with two or more tokens over an F16 K cache read the wrong
+queries: on the Intel Arc Pro B70 a T5 (MADLAD-400) decoding several slots
+in one batch produced wrong text, alone it was right, and test-backend-ops
+failed its 32 strided F16xF32 cases with ne13 > 1 (on compute-runtime 26.27
+and 26.35 alike). The conversion now matches the GEMM that runs; the patch
+adds the decoder KQ shapes to test-backend-ops.
+
+Rebased 2026-11-21 onto LocalAI v5.0.1 (llama.cpp 78e0529): the
+llama.cpp patch's context lines refreshed, its code unchanged.
+
+Assisted-by: Claude Code
+---
+ ...05-sycl-batched-mul-mat-src1-strides.patch | 50 +++++++++++++++++++
+ 1 file changed, 50 insertions(+)
+ create mode 100644 backend/cpp/llama-cpp/patches/1005-sycl-batched-mul-mat-src1-strides.patch
+
+diff --git a/backend/cpp/llama-cpp/patches/1005-sycl-batched-mul-mat-src1-strides.patch b/backend/cpp/llama-cpp/patches/1005-sycl-batched-mul-mat-src1-strides.patch
+new file mode 100644
+index 00000000..6b66d2b6
+--- /dev/null
++++ b/backend/cpp/llama-cpp/patches/1005-sycl-batched-mul-mat-src1-strides.patch
+@@ -0,0 +1,50 @@
++sycl: convert a non-contiguous src1 for the GEMM that will run (batched F16 mul_mat)
++
++ggml_sycl_mul_mat_batched_sycl (F16 src0, F32 src1: the KQ product over an
++F16 K cache, the KQV product over an F16 V cache) converts src1 to F16
++before the GEMM. A build with oneDNN (GGML_SYCL_DNNL) made a flat copy of
++src1's whole extent - right for the oneDNN GEMM, which reads src1's own
++strides - and then set s11/s12/s13 to the CONTIGUOUS strides and
++is_src1_cont_2 = true whichever GEMM ran. With oneDNN disabled at run time
++(GGML_SYCL_ENABLE_DNN=0, needed for bit-reproducible results) or no
++optimized oneDNN GEMM for the device, the oneMKL gemm_batch calls read the
++flat copy as contiguous: wrong data for every non-contiguous src1 - the
++permuted queries of a decoder step with two or more tokens (a T5 decoding
++several sequences in one batch produced wrong text on an Intel Arc Pro B70;
++one sequence alone takes mul_mat_vec_p021 and is right; an F32 K cache
++takes another path and is right), and test-backend-ops' strided F16xF32
++views whenever ne13 > 1 (32 FAIL on the B70 at c0fd786, on compute-runtime
++26.27 and 26.35 alike).
++
++The choice of GEMM is now made once, before the conversion: the flat copy
++only when the oneDNN GEMM will run (src1's strides stay as they are), the
++gather (to_fp16_nc_sycl) with the contiguous strides otherwise. Since
++bdca38376 (sycl: Hotfix for non dnnl codepath, #14677, 2025-07-14) for a
++oneDNN build with GGML_SYCL_DISABLE_DNN=1 / GGML_SYCL_ENABLE_DNN=0, and
++since the has_optimized_gemm gate for devices without one.
++
++test-backend-ops: the decoder KQ shape (F16 a and F32 b permuted
++[0, 2, 1, 3], 16 heads, n = 2, 4, 7). The suite's permuted F16xF32 cases
++all had n = 1, where the permuted b's layout is the contiguous one.
++
++Rebased 2026-12-08 onto llama.cpp a4e5552d after LocalAI v5.2.0's patches 0001-0090: resolved, the ggml-sycl.cpp hunk is dropped because llama.cpp a4e5552 already keeps src1's own strides after the oneDNN build's flat copy, for the oneMKL GEMMs too, so only the test-backend-ops cases remain.
++
++diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
++index ee481f5..21998bc 100644
++--- a/tests/test-backend-ops.cpp
+++++ b/tests/test-backend-ops.cpp
++@@ -14389,6 +14389,14 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
++     }
++ #endif
++ 
+++    // the KQ product of a decoder step with several tokens: the F16 K cache view and the F32
+++    // queries, both permuted [0, 2, 1, 3], one head per batch (a non-contiguous F32 src1 for the
+++    // F16 batched path; the cases above with a permuted src1 all have n = 1, where its layout
+++    // happens to be the contiguous one)
+++    for (int64_t n : {2, 4, 7}) {
+++        test_cases.emplace_back(new test_mul_mat(GGML_TYPE_F16, GGML_TYPE_F32, 64, n, 128, {16, 1}, {1, 1}, {0, 2, 1, 3}));
+++    }
+++
++     for (auto bs2 : {1,3}) {
++         for (auto bs : {1,2,4,8}) {
++             for (auto nr : {1,4}) {
