@@ -7,6 +7,8 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
+
 DEPLOY = Path(__file__).resolve().parents[1] / "deploy" / "watchdog"
 
 FAKE_DOCKER = """#!/bin/bash
@@ -84,12 +86,17 @@ def test_only_louise_units_are_stopped_never_the_watchdog_and_a_refusal_is_said(
     assert calls[-1].endswith("watch --after 2h --json"), "the state is restored all the same"
 
 
-def test_a_worker_that_is_not_running_is_said_and_nothing_is_started(tmp_path):
-    p, calls, log = _run(tmp_path, _node(tmp_path, running="false"))
+@pytest.mark.parametrize("answer", [
+    "false",
+    "Error response from daemon: No such container: ix-louise-rag-worker-1",
+    "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?"])
+def test_a_worker_that_is_not_running_is_said_and_nothing_is_started(tmp_path, answer):
+    p, calls, log = _run(tmp_path, _node(tmp_path, running=answer))
     # exit 0: at boot the timer runs before TrueNAS starts the app (2026-12-08,
-    # a failed unit in the boot log), and a stopped node is not a failed watchdog
+    # a failed unit in the boot log), and a stopped node is not a failed watchdog;
+    # what docker said is what the log says (a daemon not up is not a missing app)
     assert p.returncode == 0 and len(calls) == 1 and calls[0].startswith("docker inspect")
-    assert "is not running (false)" in log and "apps are not started from here" in log
+    assert f"is not running ({answer})" in log and "apps are not started from here" in log
 
 
 def test_a_failed_restore_or_watch_is_exit_one(tmp_path):

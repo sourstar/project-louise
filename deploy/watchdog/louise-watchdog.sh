@@ -40,14 +40,16 @@ d = json.loads(sys.argv[1] or "{}")
 v = d.get(sys.argv[2])
 print("\n".join(v) if isinstance(v, list) else ("" if v is None else v))' "$1" "$2" 2>/dev/null; }
 
-running=$(docker inspect -f '{{.State.Running}}' "$C" 2>/dev/null)
+# docker's own words when it cannot answer: at boot the daemon may not be up
+# yet, which is not "no such container" (2026-12-08 review)
+running=$(docker inspect -f '{{.State.Running}}' "$C" 2>&1 | tail -n 1)
 if [ "$running" != "true" ]; then
     # NOT A FAILURE (2026-12-08, a failed louise-watchdog unit in TrueNAS's boot
     # log): the timer is Persistent, so it runs at boot before TrueNAS starts
     # the app, and a node stopped on purpose ("the node can be stopped any
     # time", RULE 1) has nothing to watch either. Said, exit 0; the next run
     # checks again. Nothing can be restored without the worker anyway.
-    say "the worker container $C is not running (${running:-no such container}): nothing checked, nothing stopped; apps are not started from here"
+    say "the worker container $C is not running (${running:-no answer from docker}): nothing checked, nothing stopped; apps are not started from here"
     exit 0
 fi
 
