@@ -172,3 +172,18 @@ manifest, the text index and the Lance table.
    inside ssd3 (storage-tiering.md §5, 2026-10-31) and capped by ssd3's
    158 MiB/s sustained writes when it lands there; the Archive tab shows how
    far it is (the journal's bytes against the folder's).
+
+   **First real boxings, read on the node (München, 2026-12-07).** The
+   operator boxed four collections from the Archive tab (POST 20:02:01Z);
+   the mover pruned them one a beat:
+
+   | Collection | pruned at (Z) | text index | documents | Lance indexes dropped |
+   |---|---|---|---|---|
+   | Normattiva | 20:02:16 | 8.8 GiB | 342,082 | 3 |
+   | legi_F | 20:04:05 | 3.8 GiB | 2,396,458 | 3 |
+   | EUR-Lex5 | 20:06:08 | 28.1 GiB | 933,246 | 3 |
+   | NeuRIS | 20:06:11 | 110.2 MiB | 5,536 | 0 |
+
+   EUR-Lex5's `index/` reads 0 bytes after. No folder moved: the node names
+   no archive root (`LOUISE_ARCHIVE_ROOT` unset), so the move's MiB/s, the
+   seeder's let-go and the deferrals are still unread; RSS was not sampled.
