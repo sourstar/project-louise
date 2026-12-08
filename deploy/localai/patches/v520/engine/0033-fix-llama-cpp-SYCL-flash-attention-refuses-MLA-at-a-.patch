@@ -1,0 +1,70 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 4 Dec 2026 22:20:44 +0000
+Subject: [PATCH 33/33] fix(llama-cpp): SYCL flash attention refuses MLA at a
+ GQA ratio below 4 instead of aborting
+
+Carried as a llama.cpp patch beside the others
+(patches/0034-sycl-fa-mla-gqa-below-4.patch), after 0033.
+
+The SYCL dispatch sent DeepSeek-style MLA (D 576 for K, 512 for V) to the
+TILE kernel at any GQA ratio of 2 or more, while TILE has that shape only
+at ncols2 = 4, 8 and 16: at a ratio of 2 or 3 it reached GGML_ABORT
+(fattn-tile.hpp:1228). llama.cpp 8e23278c's test-backend-ops added those
+ratios ("MLA with a GQA ratio below 4"), so on SYCL the FLASH_ATTN_EXT
+run ended there, every later case unrun. The gap is older than the test:
+78e0529 and upstream master dispatch the same way. The shape is now not
+supported; a ratio that is a multiple of 4 takes the same kernel as
+before.
+
+Checked: the hunk applies with patch -p1 on llama.cpp 8e23278c after
+0030 (fattn.cpp's blob d7b4d90, the one 0030 leaves). Not built here, not
+run on a card.
+
+Assisted-by: Claude Code
+---
+ .../1034-sycl-fa-mla-gqa-below-4.patch        | 35 +++++++++++++++++++
+ 1 file changed, 35 insertions(+)
+ create mode 100644 backend/cpp/llama-cpp/patches/1034-sycl-fa-mla-gqa-below-4.patch
+
+diff --git a/backend/cpp/llama-cpp/patches/1034-sycl-fa-mla-gqa-below-4.patch b/backend/cpp/llama-cpp/patches/1034-sycl-fa-mla-gqa-below-4.patch
+new file mode 100644
+index 00000000..f84fbd8c
+--- /dev/null
++++ b/backend/cpp/llama-cpp/patches/1034-sycl-fa-mla-gqa-below-4.patch
+@@ -0,0 +1,35 @@
++ggml-sycl: flash attention refuses MLA at a GQA ratio that is not a multiple of 4 - no abort
++
++The dispatch took DeepSeek-style MLA (D 576 for K, 512 for V) to the TILE
++kernel whenever its GQA optimization applied, i.e. at any GQA ratio of 2
++or more. TILE has only its GQA-optimized variants for that shape, at
++ncols2 = 4, 8 and 16; at a ratio of 2 or 3 the ncols2 switch fell through
++to GGML_ABORT (fattn-tile.hpp, launch_fattn_tile_switch_ncols2), and VEC
++takes no D above 512. test-backend-ops's eval gained those ratios ("MLA
++with a GQA ratio below 4"): the SYCL run of FLASH_ATTN_EXT ended there,
++every later case unrun. The shape is now not supported, as any other
++shape no SYCL kernel has; a ratio that is a multiple of 4 (DeepSeek's 16
++or 128, GLM-4.7 Flash's 20) takes the same kernel as before.
++---
++Rebased 2026-12-08 onto llama.cpp a4e5552d after LocalAI v5.2.0's patches 0001-0090: clean.
++
++diff --git a/ggml/src/ggml-sycl/fattn.cpp b/ggml/src/ggml-sycl/fattn.cpp
++index b799445..5724b7e 100644
++--- a/ggml/src/ggml-sycl/fattn.cpp
+++++ b/ggml/src/ggml-sycl/fattn.cpp
++@@ -250,7 +250,14 @@ static best_fattn_kernel ggml_sycl_get_best_fattn_kernel(const int device, const
++             if (V->ne[0] != 512) {
++                 return BEST_FATTN_KERNEL_NONE;
++             }
++-            if (!gqa_opt_applies) {
+++            // MLA (DeepSeek, GLM-4.7 Flash): the TILE kernel has only its
+++            // GQA-optimized variants for 576/512, at ncols2 = 4, 8 and 16
+++            // (fattn-tile.hpp launch_fattn_tile_switch_ncols2), and VEC takes
+++            // no D above 512. A GQA ratio that is not a multiple of 4 (the
+++            // eval's "MLA with a GQA ratio below 4", 2 and 3) reached the end
+++            // of that switch: GGML_ABORT, the process gone (exit 139). It is
+++            // now not supported, as every other shape no kernel has.
+++            if (!gqa_opt_applies || gqa_ratio % 4 != 0) {
++                 return BEST_FATTN_KERNEL_NONE;
++             }
++             break;
