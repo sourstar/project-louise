@@ -5881,7 +5881,11 @@ async def system_mode_set(request: Request):
     if got["changed"]:
         model_pins.node_event("info", f"node switched to {mode} mode from the System page "
                                       f"(was {got['before']}); run mode {got['run']}")
-    return RedirectResponse("/admin/system?mode_saved=1#sys-mode", status_code=303)
+    # SWITCHED, NOT SAVED (operator, 2026-12-08: "When embed/query or custom
+    # mode is selected, the per-mode setting is expanded"): `mode_saved` opens
+    # the per-mode settings, for the form that wrote them; a switch keeps them
+    # collapsed
+    return RedirectResponse("/admin/system?mode_switched=1#sys-mode", status_code=303)
 
 
 @admin_router.post("/system/modes")
@@ -5941,6 +5945,7 @@ def system_page(request: Request):
         "node_modes": _node_modes(),
         "mode_error": request.query_params.get("mode_error"),
         "mode_saved": request.query_params.get("mode_saved"),
+        "mode_switched": request.query_params.get("mode_switched"),
         "tts_steps_range": platform_config.TTS_STEPS,     # the Models panel's number field for [speech] tts_steps
         # the model server's names, as the inputs' suggestions; [] when it does not answer
         "server_models": _models_at(config.CHAT_URL, timeout=1.5) if config.CHAT_URL else [],
