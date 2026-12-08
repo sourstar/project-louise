@@ -525,6 +525,16 @@ are the ones that have drifted; prefer to add a test when you touch them.
 - Caches, cursors and bookkeeping key on physical identity (a path), never
   on a name. Two objects can share a name and point at different files.
 - Telemetry is published by someone other than the thread doing the work.
+- **A COUNT TRAVELS WITH THE TIME IT WAS TRUE** (operator, 2026-12-08:
+  "Fix it at the architecture level", after wikidata's card said
+  "+13.717.055/h, ETA ~7 min" while it embedded ~16k/h). A rate divides a
+  count's change by the time between the moments each count was TRUE —
+  never by a clock borrowed from another source. The live counts are true
+  when read, a scan's at its scan; dating the live ones by the scan's age
+  divided hours of progress by a 1 s span and hid a 3.4 h stall. Where two
+  sources are merged, which value came from which travels beside them
+  (`web._document_counts_dated`, `status.rates(live_stages=)`). *Enforced:
+  test (tests/test_live_counts.py).*
 - A writer that reads first takes `BEGIN IMMEDIATE`. Under WAL a deferred
   transaction that has read fails its upgrade to write INSTANTLY if anyone
   committed meanwhile — the busy handler never runs. Long non-DB work
