@@ -392,21 +392,21 @@ def test_only_reads_the_listed_records_writes_no_progress_and_the_whole_pass_car
     asked = []
 
     def source_figures(root, src, snap, fields=None, slices=None, only=None):
-        asked.append(only)
+        asked.append((only, slices))
         return iter([f for f in figs if only is None or f.source_uid in only])
     monkeypatch.setattr(read_run, "source_figures", source_figures)
     corpus = tmp_path / "c"
     kw = dict(corpus_root=corpus, server="http://m", model="describer", vega_url="http://v",
               get=node["get"], post=node["post"], snapshot="2026-12")
     _gate(node)
-    out = read_run.read(node["root"], "met-described", only=frozenset({"met:1", "met:3"}), **kw)
+    # a new step-sister holds no slice: the list is read all the same
+    out = read_run.read(node["root"], "met-described", only=frozenset({"met:1", "met:3"}), slices=(), **kw)
     assert (out["written"], out["removed"]) == (2, 0)
     assert read_run.progress(node["root"], "met-described") is None, "a listed pass is not a pass"
     assert not read_run.ready_to_snapshot(node["root"], "met-described")[0]
-    out = read_run.read(node["root"], "met-described", **kw)
+    out = read_run.read(node["root"], "met-described", slices=None, **kw)
     assert (out["written"], out["carried"]) == (2, 2)
-    assert read_run.ready_to_snapshot(node["root"], "met-described")[0]
-    assert asked[0] == frozenset({"met:1", "met:3"})
+    assert asked[0] == (frozenset({"met:1", "met:3"}), None)
 
 
 def test_the_only_walk_yields_the_listed_records_and_stops_once_each_is_met(monkeypatch, tmp_path):

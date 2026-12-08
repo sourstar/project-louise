@@ -530,7 +530,8 @@ def read(root: Path, name: str, *, corpus_root: Path, server: str, model: str, v
 
     `only` (`hold collection read N --only FILE`, the campaign objects
     first; operator, 2026-12-08): the figures of these records alone, under
-    the same gate and checks, within her slices. Such a pass is never whole
+    the same gate and checks, WHATEVER her slices (a new step-sister holds
+    none until she is grown, and the list is the operator's own). Such a pass is never whole
     and is not a pass over her source: it writes no progress and prunes
     nothing, so the stage's pass and the completeness gate are as they were;
     the stage then carries what it read (the same key)."""
@@ -560,7 +561,9 @@ def _read(root: Path, name: str, *, corpus_root: Path, server: str, model: str, 
     if snapshot is None:
         ids = seed.snapshot_ids(root, source)
         snapshot = ids[-1] if ids else so["snapshot"]
-    if slices == "file":
+    if only is not None:
+        slices = None
+    elif slices == "file":
         slices = held_slices(name)
     describer = dsc.Describer(server, model, m, post=post)
     total = dsc.BatchResult()

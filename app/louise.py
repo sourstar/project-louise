@@ -9243,8 +9243,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--batch", type=int, default=16, help="figures per batch (each checked before and after)")
     p.add_argument("--limit", type=int, default=None, help="read at most this many figures in this pass")
     p.add_argument("--only", metavar="FILE", default=None,
-                   help="read only the figures of these records (one uid or native id a line), before "
-                        "her whole pass; writes no progress and prunes nothing")
+                   help="read only the figures of these records (one uid or native id a line), whatever "
+                        "her slices, before her whole pass; writes no progress and prunes nothing")
     p.set_defaults(fn=cmd_collection_read)
 
     p = verbs.add_parser("derive", help="a sister: her sister's corpus, with a new space, layers, "
