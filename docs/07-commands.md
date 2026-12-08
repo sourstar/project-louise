@@ -1468,7 +1468,9 @@ reader needs at the command line:
   reader's (RULE 2): `--stt` speech to text (`POST /v1/audio/transcriptions`),
   `--vad` voice activity (LocalAI's `POST /v1/vad`), `--tts` text to speech
   (`POST /v1/audio/speech`), `--voice` an admin's voice for every language
-  (unset, the server's first voice profile), `--synthetic "it=<voice>,
+  (unset, the server's first voice profile), `--admin-voices "it=<voice>"`
+  an admin's voice in a language, before `--voice` (*amended 2026-12-08*,
+  operator: "keep admin's choice of Philippe for italian"), `--synthetic "it=<voice>,
   en=<voice>"` the synthetic voice of each language that every other reader
   hears (*amended 2026-11-16*, operator: "limit the cloned voices to the
   admin account … For the users account allow only synthetic voices
