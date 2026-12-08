@@ -17,7 +17,7 @@ ARG PYTHON_IMAGE=python:3.12-slim-bookworm@sha256:54c85f3c47607a77f32adec749d3c8
 FROM ${PYTHON_IMAGE} AS build
 ARG VARIANT=intel
 # LocalAI's release the stubs and its common/ files come from: the app's
-ARG LOCALAI_TAG=v4.11.0
+ARG LOCALAI_TAG=v5.2.0
 ARG GRPCIO_TOOLS_VERSION=1.84.0
 # the portable CPython LocalAI's own Python backends carry
 ARG PBS_TAG=20250818
@@ -25,7 +25,7 @@ ARG PBS_FILE=cpython-3.12.11+20250818-x86_64-unknown-linux-gnu-install_only.tar.
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1
 COPY deploy/localai/backends/requirements-grpc.txt /src/requirements-grpc.txt
 RUN pip install -q "grpcio-tools==${GRPCIO_TOOLS_VERSION}" -r /src/requirements-grpc.txt
-# LocalAI's backend.proto at v4.11.0, byte for byte (tests/fixtures/vega)
+# LocalAI's backend.proto at v5.2.0, byte for byte (tests/fixtures/vega)
 COPY tests/fixtures/vega/backend.proto /proto/backend.proto
 RUN set -eu; mkdir -p /out; python - <<PY
 import hashlib, urllib.request

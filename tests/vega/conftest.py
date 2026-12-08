@@ -1,6 +1,6 @@
 """What VeGa's tests share: the receipts intake on a thread of its own, and
-LocalAI's gRPC stubs generated from its backend.proto (58830f7, which is
-v4.11.0), for the tests that run real gRPC.
+LocalAI's gRPC stubs generated from its backend.proto (238b1cb, which is
+v5.2.0; v4.11.0's, 58830f7, until 2026-12-08), for the tests that run real gRPC.
 
 THE gRPC TESTS NEED grpcio, protobuf and grpcio-tools, which the development
 image does not carry (deploy/localai/backends/requirements-grpc.txt pins
