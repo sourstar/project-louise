@@ -706,7 +706,8 @@ def _ack_kept(root: Path, name: str) -> str | None:
         return f"{name}/{ACK} does not read"
     want = _pinned_terms(root, name)
     got = body.get("terms_sha256") if isinstance(body, dict) else None
-    if want and got == want:
+    bare = lambda h: str(h or "").replace("sha256:", "")  # noqa: E731 — licensing's own normalisation
+    if want and bare(got) == bare(want):
         return None
     return (f"{name}/{ACK} acknowledges {str(got)[:23]}…, the Codex pins {str(want)[:23]}… — "
             f"`louise hold collection ack {name}` first")
