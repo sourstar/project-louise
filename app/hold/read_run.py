@@ -587,11 +587,13 @@ def _read(root: Path, name: str, *, corpus_root: Path, server: str, model: str, 
     whole = True
     walk = (source_figures(root, source, snapshot, check_fields(m), slices) if only is None
             else source_figures(root, source, snapshot, check_fields(m), slices, only=only))
+    met: set[str] = set()
     for f in walk:
         if limit is not None and seen >= limit:
             whole = False
             break
         seen += 1
+        met.add(f.source_uid)
         pending.append(f)
         if len(pending) >= batch and not flush():
             whole = False
@@ -599,8 +601,12 @@ def _read(root: Path, name: str, *, corpus_root: Path, server: str, model: str, 
     if pending:
         whole = flush() and whole
     if only is not None:
+        # a listed record this pass read no figure of — not in the snapshot,
+        # no figure, or not reached (a deferral, `--limit`) — is NAMED: a list
+        # read short must not read as read
         return {"written": total.written, "carried": total.carried, "deferred": total.deferred,
-                "waiting": total.waiting, "errors": total.errors, "removed": 0, "why": total.why}
+                "waiting": total.waiting, "errors": total.errors, "removed": 0, "why": total.why,
+                "listed": len(only), "unread": sorted(only - met)}
     complete = whole and total.deferred == 0 and total.waiting == 0
     # SLICES LIMIT WHAT IS READ, NEVER WHAT IS KEPT (Architecture's B2,
     # 2026-12-07): `keep` is every figure of the source snapshot, so prune

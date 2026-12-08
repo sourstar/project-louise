@@ -400,13 +400,16 @@ def test_only_reads_the_listed_records_writes_no_progress_and_the_whole_pass_car
               get=node["get"], post=node["post"], snapshot="2026-12")
     _gate(node)
     # a new step-sister holds no slice: the list is read all the same
-    out = read_run.read(node["root"], "met-described", only=frozenset({"met:1", "met:3"}), slices=(), **kw)
+    out = read_run.read(node["root"], "met-described", only=frozenset({"met:1", "met:3", "met:9"}),
+                        slices=(), **kw)
     assert (out["written"], out["removed"]) == (2, 0)
+    # a listed record the snapshot does not hold is named, never passed over in silence
+    assert (out["listed"], out["unread"]) == (3, ["met:9"])
     assert read_run.progress(node["root"], "met-described") is None, "a listed pass is not a pass"
     assert not read_run.ready_to_snapshot(node["root"], "met-described")[0]
     out = read_run.read(node["root"], "met-described", slices=None, **kw)
     assert (out["written"], out["carried"]) == (2, 2)
-    assert asked[0] == (frozenset({"met:1", "met:3"}), None)
+    assert asked[0] == (frozenset({"met:1", "met:3", "met:9"}), None)
 
 
 def test_the_only_walk_yields_the_listed_records_and_stops_once_each_is_met(monkeypatch, tmp_path):

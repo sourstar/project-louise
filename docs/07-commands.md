@@ -216,7 +216,7 @@ louise hold
                                                                        deferral (app/hold/read_run.py)
                                                                        --only FILE: the figures of the records listed (a uid or native id a line) alone, under
                                                                        the same gate and checks, whatever her slices; it writes no progress and prunes nothing, and
-                                                                       the whole pass then carries what it read (added 2026-12-08: the scoring campaign first)
+                                                                       the whole pass then carries what it read; it names the listed records it read no figure of (`unread`) (added 2026-12-08: the scoring campaign first)
               create annotations --claims FILE --name N [--annotates C [--from-snapshot S] [--annotates C2 --from-snapshot S2 …]] [--title T] [--summary S] [--annotator A] [--snapshot ID] [--container jsonl|parquet] [--repin] [--select FILE|- …] [--dry-run]
                                                                        an annotations collection (02 §2.10; amended 2026-10-09): no recipe, no encoder; each claim's
                                                                        target hashes read from C's snapshot S; writes the parts, the relations, the first snapshot
