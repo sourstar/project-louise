@@ -227,6 +227,22 @@ def test_a_pass_beside_the_pool_has_its_idle_childrens_keep_given_back(monkeypat
         other()
 
 
+@pytest.mark.parametrize("used", [6, 18.6])
+def test_an_ask_beside_the_pool_granted_at_once_reserves_its_need_once(monkeypatch, used):
+    # 2026-12-08, München 05:27Z: 11.0 GiB reserved and 0.0 held, no child
+    # alive. The first, no-wait try beside the pool took the room when it was
+    # free and the ask took it again, with one release: 1.1 GiB per child for
+    # ever. 18.6 GiB used leaves room for ONE child under 20.4 — the live case:
+    # the second take was refused, the ask returned None, and the first stayed
+    _cgroup(monkeypatch, used=int(used * GB))
+    child = int(1.1 * GB)
+    give = parallel.reserve(child, wait_s=0.2, beside="the wikidata pack's child (d)")
+    assert give is not None, "the room for one child is granted"
+    assert parallel.reserved() == child, "reserved once"
+    give()
+    assert parallel.reserved() == 0, "and given back whole"
+
+
 def test_the_keep_is_not_given_back_under_a_part_in_the_pool(monkeypatch):
     state = _node(monkeypatch)
     parallel._occupy("pubmed", 1)
