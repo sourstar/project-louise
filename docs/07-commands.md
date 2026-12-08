@@ -913,7 +913,12 @@ reader needs at the command line:
   (09 §9.4). Re-run for an existing id: identical bytes → nothing to do,
   exit 0; different bytes → refused, exit 2, the differing part named;
   a snapshot is not created while the fetch for its cutoff is
-  incomplete — exit 3.
+  incomplete — exit 3. `--snapshot 2026-11.01` freezes what the build
+  holds beyond 2026-11 as a snapshot WITHIN the open period (09 §9.4,
+  *amended 2026-12-08*): refused, exit 2, nothing written, on an
+  annotations collection, where a later snapshot is held, where the one
+  before it is not the newest held, and once the next period has closed;
+  the "different bytes" refusal names the id to give.
 - **`certify`.** Appends the certifier's signature to the sidecar and
   writes the pointer of 03 §3.7 (09 §9.11) for `share` to publish.
   Refuses (exit 2) when this peer's key is not the Codex's

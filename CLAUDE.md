@@ -524,7 +524,29 @@ are the ones that have drifted; prefer to add a test when you touch them.
   cannot honour SIGTERM.
 - Caches, cursors and bookkeeping key on physical identity (a path), never
   on a name. Two objects can share a name and point at different files.
+- **A FILE'S CHANGE IS JUDGED BY ITS CONTENT, NEVER BY ITS SIZE AND TICK**
+  (operator, 2026-12-07: "Make the content-identity rule architectural
+  now"; the Met's CSV, app/acquire/met.py `csv_identity`). Whatever a
+  decision, a ledger or a record is judged against — "the file I saw last
+  time" — is a hash of its bytes. Two files of one size land within one
+  tick of a file system's clock (München's deploy gate of 7bae1059: an
+  object whose row moved stayed left out), and an inode number is reused.
+  Size and mtime may only decide WHEN to look again, or key a cache of
+  something derived whose stale hit is verified or harmless — never whether
+  the content changed. *Enforced: review; the existing size-and-mtime keys
+  (app/collections.py, app/hold/origin_run.py, app/plugins/*/source.py and
+  others) are audited against it as they are touched.*
 - Telemetry is published by someone other than the thread doing the work.
+- **A COUNT TRAVELS WITH THE TIME IT WAS TRUE** (operator, 2026-12-08:
+  "Fix it at the architecture level", after wikidata's card said
+  "+13.717.055/h, ETA ~7 min" while it embedded ~16k/h). A rate divides a
+  count's change by the time between the moments each count was TRUE —
+  never by a clock borrowed from another source. The live counts are true
+  when read, a scan's at its scan; dating the live ones by the scan's age
+  divided hours of progress by a 1 s span and hid a 3.4 h stall. Where two
+  sources are merged, which value came from which travels beside them
+  (`web._document_counts_dated`, `status.rates(live_stages=)`). *Enforced:
+  test (tests/test_live_counts.py).*
 - A writer that reads first takes `BEGIN IMMEDIATE`. Under WAL a deferred
   transaction that has read fails its upgrade to write INSTANTLY if anyone
   committed meanwhile — the busy handler never runs. Long non-DB work

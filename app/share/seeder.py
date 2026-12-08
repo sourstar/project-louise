@@ -465,9 +465,13 @@ def served(con) -> dict[str, Any] | None:
 
 
 def keys_for(codex, snapshot: sn.Snapshot, resolve) -> list[bytes]:
-    """The collection key and the lineage key of a served snapshot (04 §4.2)."""
-    return [mem.collection_key(codex.collection_id, snapshot.snapshot_id),
-            mem.lineage_key(_lineage_id(codex, resolve), snapshot.snapshot_id)]
+    """The collection key and the lineage key of a served snapshot (04 §4.2),
+    under its PERIOD's id: one made within a period (`2026-11.01`, 09 §9.4,
+    amended 2026-12-08) is announced where a searcher with no Codex probes
+    (`fetch.probe_ids`: periods only), and the pull then answers the newest."""
+    sid = sn.period_of(snapshot.snapshot_id)
+    return [mem.collection_key(codex.collection_id, sid),
+            mem.lineage_key(_lineage_id(codex, resolve), sid)]
 
 
 def swarm_port(session, configured: int | None) -> int | None:
