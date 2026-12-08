@@ -414,7 +414,10 @@ def _pool_now() -> dict[str, Any]:
         for part in parts:
             k = f"{part.get('collection')}:{part.get('kind')}"
             by[k] = by.get(k, 0) + 1
-        return {"reserved": parallel.reserved(), "in_flight": len(parts), "in_flight_by": by}
+        # who holds the reservations, oldest first (2026-12-08: 11.0 GiB
+        # reserved, 0.0 held, and nothing said whose)
+        return {"reserved": parallel.reserved(), "in_flight": len(parts), "in_flight_by": by,
+                "reservations": parallel.reservations()[:12]}
     except Exception:   # noqa: BLE001 — a sample never fails the watcher
         return {}
 
