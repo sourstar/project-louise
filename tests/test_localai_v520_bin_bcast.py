@@ -86,5 +86,5 @@ def test_supports_op_answers_with_the_kernel_s_own_list():
 def test_both_series_carry_it_the_master_series_before_its_move_to_master():
     line = "v520/engine/" + OUTER.name
     engine, master = _series("engine-520.series"), _series("engine-520-master.series")
-    assert engine[-1] == line
+    assert engine[-2] == line   # 0036 (upstream's top-k mask kernel) after it
     assert master[-2] == line and master[-1].startswith("v520/engine/0034-chore-llama-cpp-build-llama.cpp-master")

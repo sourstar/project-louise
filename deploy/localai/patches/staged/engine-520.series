@@ -13,6 +13,10 @@
 # v520/engine/0035 (2026-12-08, München's ops gate: ADD aborted at binbcast.cpp:319 on F16 + F32 -> F32): SYCL's
 # ADD/SUB/MUL/DIV run that combination, as CUDA's, and supports_op offers only what the kernel runs (inner 1039;
 # qwen4-launches' staged 0051 carried over).
+# v520/engine/0036 (2026-12-08, the operator: "Use master's kernel"): SYCL's top-k mask is upstream's kernel
+# (ggml-org/llama.cpp#33697, fd214da backported, inner 1033-sycl-top-k-mask-33697) in place of our port, and our
+# switch GGML_SYCL_DISABLE_TOP_K_MASK stays (1033-sycl-top-k-mask-switch, master's change at this pin's lines).
+# engine-520-master.series leaves 0036 out: master has #33697 itself, and its 0034 drops our port.
 base 238b1cbdb5d3c60cb33e62f3afef347c520a6921
 v520/server/0001-feat-system-list-the-options-each-loaded-model-was-g.patch
 v520/engine/0002-fix-llama-cpp-embed-the-token-ids-Embedding-is-given.patch
@@ -48,3 +52,4 @@ v520/engine/0031-fix-llama-cpp-out-of-device-memory-is-a-refusal-howe.patch
 v520/engine/0032-feat-llama-cpp-SYCL-s-fused-top-k-mask-Qwen4-s-spars.patch
 v520/engine/0033-fix-llama-cpp-SYCL-flash-attention-refuses-MLA-at-a-.patch
 v520/engine/0035-fix-llama-cpp-SYCL-binary-ops-offered-only-for-the-t.patch
+v520/engine/0036-fix-llama-cpp-SYCL-s-top-k-mask-is-upstream-s-kernel.patch

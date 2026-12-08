@@ -3,9 +3,11 @@ port the patches"; deploy/localai/patches/v520/README.md).
 
 Held here: both series name their files and v5.2.0 as their base; every patch is a mail under LocalAI's policy; the
 engine carries every inner llama.cpp patch of engine-qwen4-fa (renumbered 1000 up, after LocalAI's own 0001-0090)
-but those the README names as upstream's, plus the SYCL binary-op fix (1039); no inner patch keeps a number LocalAI's own could take; the engine's name.
+but those the README names as upstream's, plus the SYCL binary-op fix (1039), our top-k mask port replaced by
+upstream's kernel and its switch (0036); no inner patch keeps a number LocalAI's own could take; the engine's name.
 The engine on llama.cpp master (the operator, 2026-12-08: "Llama.cpp switch to master and fix latest localai") is the
-same series plus one commit that moves LLAMA_VERSION to master and carries the patches onto it."""
+same series, without 0036 (master has #33697 itself), plus one commit that moves LLAMA_VERSION to master and carries
+the patches onto it."""
 import os
 import re
 import subprocess
@@ -21,10 +23,13 @@ README = " ".join((PATCHES / "v520" / "README.md").read_text(encoding="utf-8").s
 BASE = "238b1cbdb5d3c60cb33e62f3afef347c520a6921"   # LocalAI v5.2.0
 INNER_DIR = "backend/cpp/llama-cpp/patches/"
 UPSTREAM_HAS = {"0032-model-qwen4.patch"}           # qwen4_moe is in llama.cpp a4e5552d
-NAME = "39a02113713c"
+NAME = "e547963cc382"
 MASTER_NAME = "4d8f9df56a8c"
 # added on v5.2.0, not in qwen4-fa: the SYCL binary-op fix (v520/engine/0035; qwen4-launches' staged 0051, inner 0039)
-ADDED_ON_520 = {"1039-sycl-bin-bcast-types.patch"}
+ADDED_ON_520 = {"1039-sycl-bin-bcast-types.patch",
+                # v520/engine/0036 (the operator, 2026-12-08: "Use master's kernel"): upstream's top-k mask kernel
+                "1033-sycl-top-k-mask-33697.patch", "1033-sycl-top-k-mask-switch.patch"}
+REPLACED_ON_520 = {"1033-sycl-top-k-mask.patch"}   # our port, which 0036 replaces
 LLAMA_MASTER = "7c02357ab206c079d3aa1a7b58fb8319126ac7c4"
 
 
@@ -72,10 +77,11 @@ def test_the_engine_carries_every_inner_patch_of_qwen4_fa_renumbered():
         old |= _inner_added(PATCHES / line)
     new = set()
     for line in _lines(ENGINE)[1]:
-        new |= _inner_added(PATCHES / line)
+        new = (new | _inner_added(PATCHES / line)) - _inner_deleted(PATCHES / line)
     assert all(re.match(r"1\d{3}-", n) for n in new), "after LocalAI's own 0001-0090 in prepare.sh's glob order"
     carried = {"1" + n[1:] for n in old - UPSTREAM_HAS}
-    want = carried | ADDED_ON_520
+    assert REPLACED_ON_520 <= carried
+    want = (carried - REPLACED_ON_520) | ADDED_ON_520
     assert new == want, (sorted(want - new), sorted(new - want))
     for gone in UPSTREAM_HAS:
         assert gone.split("-", 1)[0] in README or "qwen4_moe" in README
@@ -85,7 +91,8 @@ def test_the_readme_says_what_left_and_why():
     for said in ("c02884fb", "a4e5552d", "freeByStopping", "no fuzz", "invariant 12", "7c02357",
                  "0080-moe-cache-disk-host", "München", "choice B", "at-rest size", "#33697", "#33698", "1035",
                  "GGML_SYCL_DISABLE_TOP_K_MASK", "fallback", "park_host_floor_bytes", "option A", "1039",
-                 "binbcast.cpp:319", "#32582", "ggml_sycl_bin_bcast_supports"):
+                 "binbcast.cpp:319", "#32582", "ggml_sycl_bin_bcast_supports", "0036", "fd214da", "Use master's kernel",
+                 "e547963cc382", "1033-sycl-top-k-mask-33697"):
         assert said in README, said
 
 
@@ -104,6 +111,9 @@ def _inner_deleted(patch: Path) -> set[str]:
 
 def test_the_master_engine_is_the_engine_plus_one_commit_that_moves_llama_cpp_to_master():
     engine, master = _lines(ENGINE)[1], _lines(MASTER)[1]
+    # engine-520's last commit, 0036, brings upstream's top-k mask kernel (#33697) to a4e5552d: master has it itself
+    assert engine[-1].startswith("v520/engine/0036-")
+    engine = engine[:-1]
     assert master[:-1] == engine and len(master) == len(engine) + 1
     last = (PATCHES / master[-1]).read_text(encoding="utf-8")
     assert re.search(r"(?m)^\+LLAMA_VERSION\?=" + LLAMA_MASTER + "$", last)
