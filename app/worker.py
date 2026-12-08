@@ -2159,6 +2159,10 @@ EMBED_PREPARE_MAX_CHUNKS = 64
 #: across documents (`embeddings.Coalescer`): enough for `slots` requests of
 #: the gated batch at one chunk a document (wikidata: 4 × 16), no more
 EMBED_COALESCE_DOCS = 64
+#: groups of embedded documents that may gather while one batch is written
+#: on the writer thread (`_embed_parallel`'s `flush`); past them the stream
+#: waits for the write — bounded memory, never an unbounded queue
+EMBED_WRITE_BACKLOG = 4
 
 
 def batch_rate(chunks: int, seconds: float) -> str:
@@ -2480,23 +2484,25 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
     #: its mark is written only while the version table holds them (V6)
     cols_of: dict[str, dict] = {}
 
-    def mark_done(uids) -> None:
+    def mark_done(uids, c=None) -> None:
         # the rows just written carry the version table's columns: synced
         # (app/validity.py), as stage_embed marks them — each only while they
-        # are still its columns (V6)
+        # are still its columns (V6). `c`: the connection whose transaction
+        # wrote them (the batch writer's, `write_batch`), this thread's otherwise
         from app import embed_marks
-        embed_marks.mark_embedded(con, collection, uids, synced=versioned,
+        embed_marks.mark_embedded(c or con, collection, uids, synced=versioned,
                                   columns={u: cols_of.pop(u) for u in uids if u in cols_of} or None)
 
-    def record_error(uid, err) -> None:
+    def record_error(uid, err, c=None) -> None:
+        c = c or con
         missing = origin_missing.path_of(err)
-        con.execute(
+        c.execute(
             "UPDATE documents SET retries=retries+1, error=?, updated_at=? "
             "WHERE uid=?", (f"embed: {origin_missing.message(missing) if missing else err}"[:500],
                             int(time.time()), uid))
         if missing:
-            _say_origin_missing(con, collection, "embed", missing)
-        db.log_event(con, "error", "embed", err, uid)
+            _say_origin_missing(c, collection, "embed", missing)
+        db.log_event(c, "error", "embed", err, uid)
 
     def commit(row, n, err, buffered) -> None:
         nonlocal done, deferred, waiting_since
@@ -2520,40 +2526,93 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
             mark_done([row["uid"]])
             done += 1
 
-    def flush() -> None:
-        """ONE Lance commit for every document embedded since the last,
-        marked done inside the same manifest transaction."""
-        nonlocal done, deferred
-        if not awaiting:
+    # THE BATCH IS WRITTEN OFF THE STREAM (München, 2026-12-08; the operator:
+    # "Fix the gpu idle"). The commit ran on THIS thread, and while it waited
+    # for the manifest's write lock (`vector_write_lock`, BEGIN IMMEDIATE,
+    # held meanwhile by the corpus scan's batches and a compaction) no
+    # finished document was collected and none submitted: the window drained
+    # and the encoder sat idle. Measured live on wikidata, 32 py-spy samples
+    # of this thread over a minute: 34 % in the flush (31 % on the lock
+    # alone) with 0 documents at the encoder, 13 % with the window full; the
+    # card busy 18 % over 10 min (schedule-report --gpu) while the engine
+    # alone embeds 72-76 texts/s; passes of 1.5 to 34 chunks/s.
+    # Now ONE writer thread, on its own manifest connection, commits a batch
+    # while this thread keeps collecting and refilling; at most one batch is
+    # being written and the next one gathers meanwhile. Unchanged: one Lance
+    # commit and one transaction per batch, the marks inside it (invariant
+    # 2), batches committed in order. Back-pressure: past
+    # EMBED_WRITE_BACKLOG groups awaiting, this thread waits for the write.
+    # The standard form is a single-writer queue (the "group commit" of
+    # databases); a fuller one would also keep the pool and the lent
+    # connections across calls, which this change does not touch.
+    writer = None                   # ThreadPoolExecutor(1), made with the first batch
+    writing = None                  # the future of the batch being written
+    wcon: list = []                 # the writer's connection, opened on its own thread
+
+    def writer_con():
+        if not wcon:
+            wcon.append(db.connect(collection, shared=True))
+        return wcon[0]
+
+    def write_batch(batch, docs) -> tuple[int, int]:
+        """On the writer thread: ONE Lance commit for the batch, marked done
+        inside the same manifest transaction. Returns (written, deferred)."""
+        c = writer_con()
+        uids = [batch[d.book_id] for d in docs]
+        try:
+            embeddings.write_pending(docs, collection, lock_con=c,
+                                     on_written=lambda: mark_done(uids, c))
+            return len(uids), 0
+        except Exception as e:  # noqa: BLE001
+            if transient_failure(e):
+                # nothing marked: embedded again later
+                why_deferred(f"the write: {type(e).__name__}: {e}", len(uids))
+                return 0, len(uids)
+        # not the moment's fault: one document at a time, so that only the
+        # one at fault is recorded as such
+        ok = dfr = 0
+        for doc in docs:
+            uid = batch[doc.book_id]
+            try:
+                embeddings.write_pending([doc], collection, lock_con=c,
+                                         on_written=lambda u=uid: mark_done([u], c))
+                ok += 1
+            except Exception as e:  # noqa: BLE001
+                if transient_failure(e):
+                    dfr += 1
+                    why_deferred(f"the write: {type(e).__name__}: {e}")
+                else:
+                    record_error(uid, f"{type(e).__name__}: {e}"[:400], c)
+        return ok, dfr
+
+    def collect_write(block: bool) -> None:
+        nonlocal writing, done, deferred
+        if writing is None or (not block and not writing.done()):
+            return
+        fut, writing = writing, None
+        ok, dfr = fut.result()
+        done += ok
+        deferred += dfr
+
+    def flush(block: bool = False, final: bool = False) -> None:
+        """Hand what was embedded since the last batch to the writer, unless
+        a batch is being written: then it keeps gathering. `block`: wait for
+        the batch being written first (back-pressure); `final`: and for this
+        one too (the call's end, SIGTERM included)."""
+        nonlocal writer, writing
+        collect_write(block or final)
+        if writing is not None or not awaiting:
             return
         batch = dict(awaiting)
         awaiting.clear()
         docs = sink.take(list(batch))
-        uids = [batch[d.book_id] for d in docs]
-        try:
-            embeddings.write_pending(docs, collection, lock_con=con,
-                                     on_written=lambda: mark_done(uids))
-            done += len(uids)
-            return
-        except Exception as e:  # noqa: BLE001
-            if transient_failure(e):
-                deferred += len(uids)       # nothing marked: embedded again later
-                why_deferred(f"the write: {type(e).__name__}: {e}", len(uids))
-                return
-        # not the moment's fault: one document at a time, so that only the
-        # one at fault is recorded as such
-        for doc in docs:
-            uid = batch[doc.book_id]
-            try:
-                embeddings.write_pending([doc], collection, lock_con=con,
-                                         on_written=lambda u=uid: mark_done([u]))
-                done += 1
-            except Exception as e:  # noqa: BLE001
-                if transient_failure(e):
-                    deferred += 1
-                    why_deferred(f"the write: {type(e).__name__}: {e}")
-                else:
-                    record_error(uid, f"{type(e).__name__}: {e}"[:400])
+        if writer is None:
+            writer = ThreadPoolExecutor(max_workers=1,
+                                        thread_name_prefix=f"embed-write-{collection.name}")
+        import contextvars
+        writing = writer.submit(contextvars.copy_context().run, write_batch, batch, docs)
+        if final:
+            collect_write(True)
 
     def settle_empty(group_rows, held) -> list:
         """The candidates the CURRENT chunker cut to nothing (`chunks` = 0,
@@ -2634,7 +2693,10 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
                     commit(*fut.result())
                 if len(awaiting) >= group or (
                         awaiting and time.time() - waiting_since >= config.EMBED_COMMIT_S):
-                    flush()
+                    # the writer behind by EMBED_WRITE_BACKLOG groups: wait for it
+                    flush(block=len(awaiting) >= EMBED_WRITE_BACKLOG * group)
+                else:
+                    collect_write(False)
                 # a dead encoder must not be walked document by document:
                 # stop refilling as soon as a deferral shows up; and when a
                 # whole group's worth has waited for the platform with nothing
@@ -2642,8 +2704,13 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
                 if deferred == 0 and not (len(platform_waits) >= group and not done and not awaiting):
                     refill(pool)
                 stats.recorder().set_in_flight(collection.name, len(in_flight))
-        flush()         # what was embedded is written, SIGTERM included
+        flush(final=True)   # what was embedded is written, SIGTERM included
     finally:
+        if writer is not None:
+            # a batch being written ends its transaction before the call returns
+            writer.shutdown(wait=True)
+        for c in wcon:
+            c.close()
         if co is not None:
             co.close()
             db.log_event(con, "info", "embed",
