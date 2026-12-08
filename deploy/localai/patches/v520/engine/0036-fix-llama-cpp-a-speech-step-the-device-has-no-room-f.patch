@@ -1,0 +1,206 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 17:23:07 +0000
+Subject: [PATCH] fix(llama-cpp): a speech step the device has no room for
+ answers no_room_on_device
+
+Carried as a llama.cpp patch beside the others
+(patches/1040-mtmd-omnivoice-no-room.patch), after 1039.
+
+OmniVoice creates its backbone context for each request, sized to the
+request's rows, and frees it when the speech is done. On a card shared
+with other models the device can refuse that memory when the request
+comes. The SYCL pool's refusal already fails the graph (1014/1018/1028/
+1031), but the speech path answered it 500 "TTS prompt processing
+failed", which no client can tell from a fault. A node, 2026-12-08: a
+cloned voice of 27.75 s (1,024 rows) refused 2 MiB; the same request a
+minute later was served.
+
+The OmniVoice pipeline now returns MTMD_HELPER_GEN_AUDIO_NO_ROOM from
+step_prompt() when the backbone context cannot be created or a graph
+returns LLAMA_PROCESS_NO_MEMORY. The server answers it
+ERROR_TYPE_NO_ROOM_ON_DEVICE, which LocalAI answers 503 no_room_on_device
+with a Retry-After, as for every other refusal of the moment. A failed
+backbone context is freed at once. Every other failure stays a 500.
+
+Checked: the two changed files compile on a CPU build (g++, -Wall
+-Wextra -Wpedantic, no new warning) on llama.cpp master 7c02357 after
+the patches to 1035. Its test on a card is 1022's switch: the model
+started with GGML_SYCL_GRAPH_REFUSE=1 and GGML_SYCL_GRAPH_REFUSE_ARM=
+<file>, the file created, one speech request: it is answered 503
+no_room_on_device by the same process, and the next one is served.
+
+Assisted-by: Claude Code
+---
+ .../patches/1040-mtmd-omnivoice-no-room.patch | 159 ++++++++++++++++++
+ 1 file changed, 159 insertions(+)
+ create mode 100644 backend/cpp/llama-cpp/patches/1040-mtmd-omnivoice-no-room.patch
+
+diff --git a/backend/cpp/llama-cpp/patches/1040-mtmd-omnivoice-no-room.patch b/backend/cpp/llama-cpp/patches/1040-mtmd-omnivoice-no-room.patch
+new file mode 100644
+index 00000000..d5e785c7
+--- /dev/null
++++ b/backend/cpp/llama-cpp/patches/1040-mtmd-omnivoice-no-room.patch
+@@ -0,0 +1,159 @@
++mtmd omnivoice: a step the device has no room for answers no_room_on_device
++
++OmniVoice's backbone context is the request's: it is created for the
++request's rows (text, voice clip, twice the target frames, padded to 256)
++and freed when the speech is done. On a card shared with other models the
++device can refuse that memory at the moment the request comes: a node,
++2026-12-08, a cloned voice of 27.75 s needing 1,024 rows, the SYCL pool
++refused 2 MiB (UR_RESULT_ERROR_OUT_OF_DEVICE_MEMORY), the graph failed
++(LLAMA_PROCESS_NO_MEMORY, after 1028/1031) and the server answered 500
++"TTS prompt processing failed" - which no client can tell from a fault.
++The same request with the card as it was a minute later was served.
++
++step_prompt() now returns MTMD_HELPER_GEN_AUDIO_NO_ROOM (-2) when the
++step failed for the device's memory: the backbone context could not be
++created (its parameters are the model's and the rows', as for the
++server's context made on demand), or a backbone graph returned
++LLAMA_PROCESS_NO_MEMORY. The server answers it as every other refusal of
++the moment, ERROR_TYPE_NO_ROOM_ON_DEVICE: 503 no_room_on_device with a
++Retry-After through LocalAI, and a client may make room and ask again.
++A failed backbone context is freed at once instead of at the next
++request. Every other failure is -1 and the 500 it was; the other
++pipelines return -1 as before.
++
++Checked: mtmd-helper-gen.cpp and server-context.cpp compile (CPU build,
++g++, -Wall -Wextra -Wpedantic, no new warning) on llama.cpp master
++7c02357 after LocalAI's patches and ours to 1035 (1039 touches SYCL only). Not
++run on a card.
++---
++diff --git a/tools/mtmd/mtmd-helper-gen.cpp b/tools/mtmd/mtmd-helper-gen.cpp
++index 92567fb..a7178a1 100644
++--- a/tools/mtmd/mtmd-helper-gen.cpp
+++++ b/tools/mtmd/mtmd-helper-gen.cpp
++@@ -1428,6 +1428,7 @@ public:
++         wav.clear();
++         backbone.reset();
++         n_rows_max = 0;
+++        no_room    = false;
++         t_us = {};
++         wipe(voice_rows);
++         voice_from = "";
++@@ -1574,9 +1575,11 @@ public:
++                 return -1;
++             }
++             llama_batch_ext_set_output_embd(batch.get(), 0, true);
++-            if (llama_process(lctx, LLAMA_PROCESS_TYPE_DECODE, batch.get()) != 0) {
++-                LOG_ERR("mtmd_helper_gen_audio: omnivoice backbone failed\n");
++-                return -1;
+++            const int32_t ret = llama_process(lctx, LLAMA_PROCESS_TYPE_DECODE, batch.get());
+++            if (ret != 0) {
+++                LOG_ERR("mtmd_helper_gen_audio: omnivoice backbone failed%s\n",
+++                        ret == LLAMA_PROCESS_NO_MEMORY ? ": the device has no room for it now" : "");
+++                return ret == LLAMA_PROCESS_NO_MEMORY ? MTMD_HELPER_GEN_AUDIO_NO_ROOM : -1;
++             }
++         }
++ 
++@@ -1592,7 +1595,10 @@ public:
++         const bool trace = n_done == 0 && trace_dir();
++         std::vector<int32_t> codes;
++         if (!generate(chunk.text, chunk.n_frames, codes, trace)) {
++-            return -1;
+++            // the backbone context is the request's: a failed one gives its memory back now, not at the next request
+++            backbone.reset();
+++            n_rows_max = 0;
+++            return no_room ? MTMD_HELPER_GEN_AUDIO_NO_ROOM : -1;
++         }
++         const int64_t t_dec = ggml_time_us();
++         mtmd_gen_inp inp = mtmd_gen_inp_default(mctx);
++@@ -1880,7 +1886,12 @@ private:
++         const int64_t t_start = ggml_time_us();
++         backbone.reset(llama_init_from_model(const_cast<llama_model *>(model), cparams));
++         if (!backbone) {
++-            LOG_ERR("mtmd_helper_gen_audio: omnivoice: failed to create the backbone context\n");
+++            // its parameters are the model's own and the rows': what fails here is the device's memory, as for the
+++            // server's context made on demand (the same answer, no_room_on_device)
+++            LOG_ERR("mtmd_helper_gen_audio: omnivoice: failed to create the backbone context of %d rows: the device "
+++                    "has no room for it now\n", n_rows_max);
+++            n_rows_max = 0;
+++            no_room    = true;
++             return false;
++         }
++         LOG_INF("mtmd_helper_gen_audio: omnivoice: backbone context of %d rows created in %.1f ms\n",
++@@ -2005,10 +2016,17 @@ private:
++                 audio_row(codes.data(), n_frames, t, target + (size_t) t * n_embd);
++             }
++             const int64_t t_step = ggml_time_us();
++-            if (!fill_batch() || llama_process(backbone.get(), LLAMA_PROCESS_TYPE_DECODE, batch.get()) != 0) {
+++            if (!fill_batch()) {
++                 LOG_ERR("mtmd_helper_gen_audio: omnivoice backbone failed\n");
++                 return false;
++             }
+++            const int32_t ret = llama_process(backbone.get(), LLAMA_PROCESS_TYPE_DECODE, batch.get());
+++            if (ret != 0) {
+++                no_room = ret == LLAMA_PROCESS_NO_MEMORY;
+++                LOG_ERR("mtmd_helper_gen_audio: omnivoice backbone failed%s\n",
+++                        no_room ? ": the device has no room for it now" : "");
+++                return false;
+++            }
++             for (int i = 0; i < 2 * n_frames; i++) {
++                 const float * h = llama_get_embeddings_ith(backbone.get(), n_cond - n_frames + i);
++                 if (!h) {
++@@ -2355,6 +2373,7 @@ private:
++ 
++     llama_context_ptr backbone;
++     int n_rows_max = 0;
+++    bool no_room = false; // the last failure was the device's memory (MTMD_HELPER_GEN_AUDIO_NO_ROOM)
++ 
++     // where the time of a request goes, in microseconds
++     struct {
++diff --git a/tools/mtmd/mtmd-helper.h b/tools/mtmd/mtmd-helper.h
++index 14edb32..8658a23 100644
++--- a/tools/mtmd/mtmd-helper.h
+++++ b/tools/mtmd/mtmd-helper.h
++@@ -362,8 +362,14 @@ MTMD_API int32_t mtmd_helper_gen_audio_set_input(
++ // valid until the next call on ctx
++ MTMD_API const char * mtmd_helper_gen_audio_input_error(const mtmd_helper_gen_audio * ctx);
++ 
+++// what step_prompt() returns when the device had no memory for the step at that moment: a context it could not
+++// create, a graph it could not allocate (LLAMA_PROCESS_NO_MEMORY). Nothing is wrong with the request or the model,
+++// and the same request can be sent again once the device has room
+++#define MTMD_HELPER_GEN_AUDIO_NO_ROOM (-2)
+++
++ // processes at most n_batch prompt tokens per call, n_batch must not exceed llama_n_batch() of the context
++-// returns: >0 = number of prompt tokens remaining, 0 = done, <0 = error
+++// returns: >0 = number of prompt tokens remaining, 0 = done, MTMD_HELPER_GEN_AUDIO_NO_ROOM = the device had no
+++// room for the step now, any other <0 = error
++ MTMD_API int32_t mtmd_helper_gen_audio_step_prompt(
++                         mtmd_helper_gen_audio * ctx,
++                         int32_t n_batch);
++diff --git a/tools/server/README.md b/tools/server/README.md
++index f20e3dd..9f97a34 100644
++--- a/tools/server/README.md
+++++ b/tools/server/README.md
++@@ -2667,7 +2667,7 @@ With `--context-on-demand`, on a backend whose weight buffers can leave the devi
++ - **a request never parks.** Once the weights are back they stay on the device, even if the request that brought them back is then refused its context: the weights are not copied out again, and `llamacpp:weights_parked` says where they are.
++ - a model that cannot park - no context on demand, or weights that cannot leave the device - answers `POST /park` and `POST /unpark` with `501` (`not_supported_error`) and is left as it is.
++ 
++-Error `503` with type `no_room_on_device` is one answer for every way a request finds the device full at that moment: parked weights that cannot come back, a context that cannot be created, and a computation the backend could not allocate memory for (`llama_process` returning `LLAMA_PROCESS_NO_MEMORY`; it was error `500`, "Compute error."). Nothing is wrong with the request or with the model, and the same request can be sent again. The server cannot tell a device that is full now from a request that will never fit - it does not see the device's other tenants - so a client that sends the request again bounds its own retries; `llamacpp:no_room_refusals_total` counts them.
+++Error `503` with type `no_room_on_device` is one answer for every way a request finds the device full at that moment: parked weights that cannot come back, a context that cannot be created, a computation the backend could not allocate memory for (`llama_process` returning `LLAMA_PROCESS_NO_MEMORY`; it was error `500`, "Compute error."), and a speech step that met either (OmniVoice's backbone context, made for each request; it was error `500`, "TTS prompt processing failed"). Nothing is wrong with the request or with the model, and the same request can be sent again. The server cannot tell a device that is full now from a request that will never fit - it does not see the device's other tenants - so a client that sends the request again bounds its own retries; `llamacpp:no_room_refusals_total` counts them.
++ 
++ `GET /metrics` reports `llamacpp:weights_parked` (1 while the weights are off the device), `llamacpp:weights_park_bytes` (the bytes that park, 0 for a model that cannot), `llamacpp:weights_parks_total` and `llamacpp:weights_unparks_total` (the times the weights left and came back, not the attempts), and `llamacpp:no_room_refusals_total`.
++ 
++diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
++index 51621c3..d6b8588 100644
++--- a/tools/server/server-context.cpp
+++++ b/tools/server/server-context.cpp
++@@ -5349,7 +5349,12 @@ private:
++ 
++             if (slot.state == SLOT_STATE_PROCESSING_PROMPT) {
++                 const int32_t ret = slot.tts.ctx.step_prompt(llama_n_batch(ctx_tgt));
++-                if (ret < 0) {
+++                if (ret == MTMD_HELPER_GEN_AUDIO_NO_ROOM) {
+++                    // the device had no memory for the step now: a refusal of the moment, asked again later
+++                    send_error(slot, "the device has no room for the speech now, the memory it needs may be in use: try again later",
+++                               ERROR_TYPE_NO_ROOM_ON_DEVICE);
+++                    slot.release();
+++                } else if (ret < 0) {
++                     send_error(slot, "TTS prompt processing failed", ERROR_TYPE_SERVER);
++                     slot.release();
++                 } else if (ret == 0) {
+-- 
+2.43.0
+
