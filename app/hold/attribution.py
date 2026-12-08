@@ -52,9 +52,16 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Any, Iterable
 
+from . import object_check
+
 #: `step_of.method.check.version`: what the rules above are. A change of a
 #: rule is a new version, so a new method and every figure checked again.
-VERSION = 1
+#: 2 (operator, 2026-12-07, "A"): also the work's object kind and material
+#: against the record's object names and medium (app/hold/object_check.py),
+#: where the method's fields name them; a version-1 method names neither and
+#: is checked as it was
+VERSION = 2
+VERSIONS = (1, 2)
 
 #: the record paths a check reads, by default (a §9.5 key, or `extra.<key>`):
 #: a source plugin that states its own (`attribution_fields`) wins
@@ -70,11 +77,15 @@ class Attribution:
     end: int | None
     #: the record's own display of the date, for the correction prompt
     date: str = ""
+    #: what the record names the object (version 2: its object name, title,
+    #: classification), and its medium; empty where the method reads none
+    objects: tuple[str, ...] = ()
+    medium: str = ""
 
 
 @dataclass(frozen=True)
 class Disagreement:
-    kind: str           # "maker" | "date"
+    kind: str           # "maker" | "date" | "object" | "material"
     said: str           # the description's words that disagree
     start: int          # where they are in the text
     end: int
@@ -131,18 +142,32 @@ def of_record(record: dict[str, Any], fields: dict[str, Any]) -> Attribution:
         begin, end = end, begin
     shown = _path(record, fields["date"]) if fields.get("date") else None
     date = shown.strip() if isinstance(shown, str) else ""
-    return Attribution(tuple(makers), begin, end, date)
+    objects: list[str] = []
+    for p in fields.get("object") or []:
+        v = _path(record, p)
+        for name in (v if isinstance(v, list) else [v]):
+            if isinstance(name, str) and name.strip() and name.strip() not in objects:
+                objects.append(name.strip())
+    m = _path(record, fields["medium"]) if fields.get("medium") else None
+    medium = m.strip() if isinstance(m, str) else ""
+    return Attribution(tuple(makers), begin, end, date, tuple(objects), medium)
 
 
 def as_fields(a: Attribution) -> tuple:
     """`describer.Figure.fields`: the record values a check reads, so part of
-    the carry key (a record whose maker or date moved is checked again)."""
-    return (("makers", list(a.makers)), ("begin", a.begin), ("end", a.end), ("date", a.date))
+    the carry key (a record whose maker or date moved is checked again). The
+    object names and the medium only where the method reads them, so a
+    version-1 reading's key is as it was."""
+    out: tuple = (("makers", list(a.makers)), ("begin", a.begin), ("end", a.end), ("date", a.date))
+    if a.objects or a.medium:
+        out += (("objects", list(a.objects)), ("medium", a.medium))
+    return out
 
 
 def of_fields(fields: Iterable) -> Attribution:
     d = dict((k, v) for k, v in fields)
-    return Attribution(tuple(d.get("makers") or ()), d.get("begin"), d.get("end"), d.get("date") or "")
+    return Attribution(tuple(d.get("makers") or ()), d.get("begin"), d.get("end"), d.get("date") or "",
+                       tuple(d.get("objects") or ()), d.get("medium") or "")
 
 
 # -------------------------------------------------------------- the text
@@ -386,6 +411,10 @@ def disagreements(text: str, a: Attribution) -> list[Disagreement]:
     for rs, re_, said, r in _ranges(plain, 0):
         if not _date_agrees(r, a):
             out.append(Disagreement("date", said, rs, re_))
+    if a.objects:
+        out += [Disagreement("object", said, s, e) for s, e, said in object_check.objects(text, a.objects)]
+    if a.medium:
+        out += [Disagreement("material", said, s, e) for s, e, said in object_check.materials(text, a.medium)]
     return sorted(out, key=lambda d: (d.start, d.end))
 
 
@@ -424,6 +453,10 @@ def record_lines(a: Attribution) -> str:
         lines.append(f"Date: {a.date}")
     elif a.begin is not None:
         lines.append(f"Date: {a.begin}" if a.begin == a.end else f"Date: {a.begin} to {a.end}")
+    if a.objects:
+        lines.append("Object: " + "; ".join(a.objects))
+    if a.medium:
+        lines.append(f"Medium: {a.medium}")
     return "\n".join(lines)
 
 
@@ -432,6 +465,10 @@ def disagreement_lines(ds: list[Disagreement]) -> str:
     for d in ds:
         if d.kind == "maker":
             out.append(f"- {d.said} names a maker the record does not state.")
+        elif d.kind == "object":
+            out.append(f"- {d.said} names an object the record does not state.")
+        elif d.kind == "material":
+            out.append(f"- {d.said} names a material the record does not state.")
         else:
             out.append(f"- {d.said} is a date the record does not state.")
     return "\n".join(out)

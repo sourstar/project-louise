@@ -405,7 +405,7 @@ def test_a_method_with_a_check_validates_and_the_check_is_inside_collection_id()
 
 
 @pytest.mark.parametrize("over, words", [
-    ({"version": 2}, "check.version"),
+    ({"version": 3}, "check.version"),
     ({"fields": {"makers": [], "begin": None, "end": None, "date": None}}, "makers"),
     ({"fields": {"makers": ["extra.a b"], "begin": None, "end": None, "date": None}}, "makers"),
     ({"fields": {"makers": ["creators"], "begin": "title", "end": None, "date": None}}, "begin"),
@@ -416,6 +416,23 @@ def test_a_method_with_a_check_validates_and_the_check_is_inside_collection_id()
 def test_a_malformed_check_is_refused(over, words):
     with pytest.raises(CodexError, match=re.escape(words)):
         cx.validate(cx.from_dict(_step(check=_check(**over))))
+
+
+_V1 = {"makers": ["creators"], "begin": None, "end": None, "date": None}
+
+
+def test_a_version_2_check_may_read_the_objects_names_and_medium_and_a_version_1_may_not():
+    """Operator, 2026-12-07, "A": the object kind and material against the
+    record (app/hold/object_check.py); a version-1 Codex validates as it was."""
+    v2 = _V1 | {"object": ["extra.objectName", "title"], "medium": "extra.medium"}
+    cx.validate(cx.from_dict(_step(check=_check(version=2, fields=v2))))
+    cx.validate(cx.from_dict(_step(check=_check(version=1, fields=dict(_V1)))))
+    cx.validate(cx.from_dict(_step(check=_check(version=2, fields=dict(_V1)))))
+    with pytest.raises(CodexError, match="object"):
+        cx.validate(cx.from_dict(_step(check=_check(version=1, fields=v2))))
+    for bad in ({"object": []}, {"object": ["creators"]}, {"medium": "title"}, {"medium": ["extra.medium"]}):
+        with pytest.raises(CodexError, match="object|medium"):
+            cx.validate(cx.from_dict(_step(check=_check(version=2, fields=_V1 | bad))))
 
 
 def test_a_record_keeps_its_readings_check(tmp_path):
