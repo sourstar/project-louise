@@ -4,7 +4,7 @@ The operator, 2026-12-08: "I want to update localai to the latest version v5.2.0
 
 | | base | patches | tree after the last |
 |---|---|---|---|
-| engine (`../staged/engine-520.series`) | LocalAI v5.2.0 `238b1cbd` (2026-12-05), llama.cpp `a4e5552d` (2026-12-04) | P1 + 32 | `7532024f` |
+| engine (`../staged/engine-520.series`) | LocalAI v5.2.0 `238b1cbd` (2026-12-05), llama.cpp `a4e5552d` (2026-12-04) | P1 + 33 | `7b3c4939` |
 | server (`server.series`) | the same | P1 + 9 | `bcb67a05` |
 
 The engine is `engine-qwen4-fa.series` carried over line by line. The server is the node's server tree carried
@@ -20,13 +20,13 @@ over the same way. Applying the files with `git am` onto `238b1cbd` gives both t
 | inner 0032 (#33380, #33626) | llama.cpp `a4e5552d` |
 | inside 0005: the `ggml-sycl.cpp` hunk | upstream keeps src1's strides after the flat copy. The test is kept |
 
-## Inner llama.cpp patches: renumbered 1003–1034
+## Inner llama.cpp patches: renumbered 1003–1039
 
 LocalAI v5.2.0 ships 37 llama.cpp patches of its own, numbered 0001–0090. `prepare.sh` applies `patches/*.patch` in glob order.
 
 Ours are therefore renumbered to the old number plus 1000. That way they apply after upstream's patches and never share a number with one.
 
-All 66 patches apply to a clean `a4e5552d` with no fuzz. The patched tree builds on a CPU: libllama, the server and `llama-server`.
+All 66 patches (LocalAI's 37 and our 29, 1039 included) apply to a clean `a4e5552d` with no fuzz. The patched tree builds on a CPU: libllama, the server and `llama-server` (checked before 1039, which touches SYCL only).
 
 ## Merges that took a decision
 
@@ -97,15 +97,19 @@ What B costs, and what the swap checks:
 - The gates measure the engine as deployed, never assumed (invariant 12). `exactness = "exact"` collections still take bytes or nothing.
 - Memory at load can change: paged serving, graph arenas and the warmup batch all do this. The keeper remembers a model's size as the smallest reading it has seen, and keeps it after an engine swap. So after the swap, each model's at-rest size under the new engine is compared with the remembered one. A larger one means the keeper under-counts that model until it learns the new size.
 
+## 0035: SYCL's binary ops (München's ops gate, 2026-12-08)
+
+München's `test-backend-ops -o ADD` on the card aborted on both engines: `ggml_sycl_op_bin_bcast: unsupported types: dst: f32, src0: f16, src1: f32` (`binbcast.cpp:319`). The case is upstream's `ggml_add_cast` (#32582, F16 + F32 into F32), which CUDA runs; SYCL's `supports_op` said yes to any types and its kernel aborted on the ones it lacks, so every ADD case after it went unrun. The fix was staged for the qwen4 candidate as `staged/0051` (PR #1221; inner 0039, built there with icpx and run on SYCL's OpenCL CPU device). `v520/engine/0035` carries it as inner **1039**: the kernel takes F16 with F32 into F32, as CUDA's does, and `supports_op` answers ADD, SUB, MUL and DIV with the combinations the dispatch runs (`ggml_sycl_bin_bcast_supports`); any other goes to another backend. The hunks are unchanged; they apply with no fuzz on `a4e5552d` and at line offsets only on master, whose dispatch is the same (BF16 included on both). Not built here, not run on a card: München's rebuild and ops gate owe it.
+
 ## llama.cpp master (`7c02357`, 2026-12-08)
 
 The operator, 2026-12-08: "Llama.cpp switch to master and fix latest localai".
 
 | | base | patches | tree after the last |
 |---|---|---|---|
-| engine on master (`../staged/engine-520-master.series`) | the same | P1 + 33 | `d3271783` |
+| engine on master (`../staged/engine-520-master.series`) | the same | P1 + 34 | `16f5b419` |
 
-`engine-520-master.series` is `engine-520.series` plus one LocalAI commit, `0034`. It moves `LLAMA_VERSION` from `a4e5552d` to master `7c02357ab206` (111 commits later) and carries the patches onto it. All 66 apply to `7c02357` with no fuzz. The patched tree equals a hand merge of the same changes. Every changed C/C++ file outside SYCL and Metal passes a CPU syntax check. `engine-520.series` (`a4e5552d`) stays the fallback until master passes its gates.
+`engine-520-master.series` is `engine-520.series` plus one LocalAI commit, `0034`, listed last (after `0035`). It moves `LLAMA_VERSION` from `a4e5552d` to master `7c02357ab206` (111 commits later) and carries the patches onto it. All 67 apply to `7c02357` with no fuzz (1039 at line offsets only). The patched tree equals a hand merge of the same changes. Every changed C/C++ file outside SYCL and Metal passes a CPU syntax check. `engine-520.series` (`a4e5552d`) stays the fallback until master passes its gates.
 
 What master brings that we want: SYCL `get_rows` int overflow (#33657), in-place ops on a writable backend (#33716), SYCL's top-k mask kernel (#33697).
 
