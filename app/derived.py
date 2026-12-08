@@ -560,6 +560,11 @@ def _copy_resumable(origin: Path, copy: Path, st: os.stat_result) -> int:
     return have
 
 
+def copier_log(copy: Path) -> Path:
+    """Where the detached copier of `copy` writes what it says."""
+    return copy.with_name(copy.name + ".copier.log")
+
+
 def _start_copier(origin: Path, lock: Path, log=None) -> None:
     """A detached `python -m app.derived stage <origin>`, unless one holds the
     copy's lock already (or this process started one). Never fails the reader."""
@@ -577,13 +582,18 @@ def _start_copier(origin: Path, lock: Path, log=None) -> None:
             fcntl.flock(f, fcntl.LOCK_UN)
         import subprocess
         import sys
-        subprocess.Popen([sys.executable, *COPIER, key],
-                         cwd=str(Path(__file__).resolve().parents[1]),
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+        # its lines to a file beside the copy (`copier_log`), never to the
+        # child's stdout: a detached process holding the pass's pipe would keep
+        # whoever reads it (the update keeper's `run_child`) waiting for its EOF
+        said = copier_log(lock.with_name(lock.name[:-len(".lock")]))
+        with open(said, "ab") as out:
+            subprocess.Popen([sys.executable, *COPIER, key],
+                             cwd=str(Path(__file__).resolve().parents[1]),
+                             stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                             start_new_session=True, close_fds=True)
         if log is not None:
-            log(f"[cache] {origin}: copy to the files cache started in a process of its own; "
-                f"read from its origin meanwhile")
+            log(f"[cache] {origin}: copy to the files cache started in a process of its own "
+                f"(its log: {said}); read from its origin meanwhile")
     except OSError as e:
         if log is not None:
             log(f"[cache] {origin}: no copier ({type(e).__name__}: {e}): read from its origin")
@@ -647,4 +657,5 @@ def staged(origin: Path, *, log=None) -> Path:
 if __name__ == "__main__":      # the detached copier (`COPIER`)
     import sys
     if len(sys.argv) == 3 and sys.argv[1] == "stage":
-        staged(Path(sys.argv[2]), log=print)
+        staged(Path(sys.argv[2]), log=lambda m: print(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} {m}",
+                                                      flush=True))
