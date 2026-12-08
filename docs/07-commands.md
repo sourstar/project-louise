@@ -204,7 +204,7 @@ louise hold
                                                                        the platform's where it supplies none, or `--prompt-file FILE` (operators only, never a
                                                                        dialog; operator, 2026-12-07), and which one is said. Refused before anything is made where the stated
                                                                        run lacks `parallel:1`, `cache_ram:0` or its vendor's mode (app/hold/step_create.py)
-              read N [--gate] [--batch K] [--limit L]
+              read N [--gate] [--batch K] [--limit L] [--only FILE]
                                                                        a step-sister's method run (03 §3.2): `--gate` reads the read set one at a time, in
                                                                        reverse, over three fresh loads and at the slots, and records the verdict with the run
                                                                        and the file; without it, C's snapshot figures in batches, each written only if the
@@ -214,6 +214,9 @@ louise hold
                                                                        that figure's error (`hold collection show` names it, `read` skips it until cleared).
                                                                        Refused without a passing gate on the load in force. Exit 3 on a failed gate or a
                                                                        deferral (app/hold/read_run.py)
+                                                                       --only FILE: the figures of the records listed (a uid or native id a line) alone, under
+                                                                       the same gate and checks, whatever her slices; it writes no progress and prunes nothing, and
+                                                                       the whole pass then carries what it read (added 2026-12-08: the scoring campaign first)
               create annotations --claims FILE --name N [--annotates C [--from-snapshot S] [--annotates C2 --from-snapshot S2 …]] [--title T] [--summary S] [--annotator A] [--snapshot ID] [--container jsonl|parquet] [--repin] [--select FILE|- …] [--dry-run]
                                                                        an annotations collection (02 §2.10; amended 2026-10-09): no recipe, no encoder; each claim's
                                                                        target hashes read from C's snapshot S; writes the parts, the relations, the first snapshot

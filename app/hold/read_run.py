@@ -133,16 +133,18 @@ def gate_passed(root: Path, name: str, run_id: str, config: str, *, stream: bool
 
 def source_figures(root: Path, source_name: str, snapshot_id: str,
                    fields: dict[str, Any] | None = None,
-                   slices: tuple[str, ...] | None = None) -> Iterator[dsc.Figure]:
+                   slices: tuple[str, ...] | None = None,
+                   only: frozenset[str] | None = None) -> Iterator[dsc.Figure]:
     """Every carried figure of the source snapshot's records, once per
     (record, figure) — `figures` lists appearances (09 §9.5) — in part order;
     with `fields` (`step_of.method.check.fields`), the record's maker and date
     each figure's check reads; each with HER SLICE where the source plugin
     names one (`read_slices`: the Met's view, department and photo; the
     operator, 2026-11-30). `slices`: only the figures in them
-    (`slice_scope.is_held`: a slice or under one), None for all."""
+    (`slice_scope.is_held`: a slice or under one), None for all. `only`:
+    the figures of these records alone (`only_uids`), None for all."""
     from . import figures as figs_mod
-    for at in walk_figures(root, source_name, snapshot_id, fields=fields, slices=slices):
+    for at in walk_figures(root, source_name, snapshot_id, fields=fields, slices=slices, only=only):
         yield dsc.Figure(at.uid, at.content_hash, snapshot_id, at.figure,
                          (lambda c=at.container, h=at.figure: figs_mod.read_figure(c, h)),
                          at.fields, slice=at.slice)
@@ -191,7 +193,7 @@ def _hooks(plugin) -> tuple:
 
 def _walk_part(d: Path, s, renditions, sliced, fields: dict[str, Any] | None,
                slices: tuple[str, ...] | None, skip_uid: str | None = None,
-               skip_figure: str | None = None) -> Iterator[At]:
+               skip_figure: str | None = None, only: set[str] | None = None) -> Iterator[At]:
     """One record part's figures, in its order, after the cursor's figure
     where `skip_uid` names one. A figure that is a smaller size of another
     (the Met's primaryImageSmall) is read once, whole: the plugin says which
@@ -204,6 +206,10 @@ def _walk_part(d: Path, s, renditions, sliced, fields: dict[str, Any] | None,
     for rec in records.iter_records(d / s.path):
         if skip_uid is not None and rec["uid"] != skip_uid:
             continue
+        if only is not None:
+            if rec["uid"] not in only:
+                continue
+            only.discard(rec["uid"])
         passed = skip_uid is None
         skip_uid = None
         seen: set[str] = set()
@@ -227,20 +233,25 @@ def _walk_part(d: Path, s, renditions, sliced, fields: dict[str, Any] | None,
     if skip_uid is not None:
         # the cursor's record is not in its part (never, for one snapshot's
         # immutable part): the part is walked whole, nothing is left out
-        yield from _walk_part(d, s, renditions, sliced, fields, slices)
+        yield from _walk_part(d, s, renditions, sliced, fields, slices, only=only)
 
 
 def walk_figures(root: Path, source_name: str, snapshot_id: str,
                  after: dict[str, Any] | None = None,
                  fields: dict[str, Any] | None = None,
-                 slices: tuple[str, ...] | None = None) -> Iterator[At]:
+                 slices: tuple[str, ...] | None = None,
+                 only: frozenset[str] | None = None) -> Iterator[At]:
     """`source_figures`'s walk, resumable: with `after` (a cursor, `At.position`)
     it starts at the figure after that one — the records of its part before it
     are read and skipped, never the parts before (docs/notes/step-read-stage.md
     §4: a turn costs the figures it reads, never the corpus). A cursor whose
     part this snapshot does not name starts the walk from its beginning.
-    `slices`: only the figures in her held slices, None for all."""
+    `slices`: only the figures in her held slices, None for all. `only`:
+    only the figures of these record uids; the walk stops once each is met
+    (one record per uid in a snapshot), so a short list costs the parts up
+    to its last record, never more."""
     shards, d, renditions, sliced = _snapshot_parts(root, source_name, snapshot_id)
+    left = set(only) if only is not None else None
     start, skip_uid, skip_figure = 0, None, None
     if after:
         part = tuple(after.get("part") or ())
@@ -248,8 +259,10 @@ def walk_figures(root: Path, source_name: str, snapshot_id: str,
         if found:
             start, skip_uid, skip_figure = found[0], after.get("uid"), after.get("figure")
     for i, s in enumerate(shards[start:]):
+        if left is not None and not left:
+            return
         yield from _walk_part(d, s, renditions, sliced, fields, slices,
-                              skip_uid if i == 0 else None, skip_figure if i == 0 else None)
+                              skip_uid if i == 0 else None, skip_figure if i == 0 else None, left)
 
 
 # --------------------------------------------------------------------------
@@ -417,6 +430,31 @@ def _say_slices(s) -> str:
     return "every slice" if s == "all" else (", ".join(s) if s else "no slice")
 
 
+def only_uids(text: str, source_id: str) -> frozenset[str]:
+    """`--only FILE`'s records: one a line, a uid (`met:436535`) or the bare
+    native id (`436535`, read as `<source_id>:436535`); blank lines and `#`
+    comments skipped. An empty list is refused: it would read nothing and
+    say it had."""
+    out = set()
+    for line in text.splitlines():
+        w = line.split("#", 1)[0].strip()
+        if w:
+            out.add(w if ":" in w else f"{source_id}:{w}")
+    if not out:
+        raise CodexError("the --only list names no record")
+    return frozenset(out)
+
+
+def only_list(root: Path, name: str, text: str) -> frozenset[str]:
+    """`only_uids` for her source: its plugin's `source_id` names a bare id's
+    records (the Met's `met`)."""
+    from app.collections import PLUGIN_REGISTRY
+    source = col.name_of(root, col.read(root, name).step_of["collection_id"])
+    plugin_name = getattr(col.read(root, source), "plugin", None)
+    plugin = PLUGIN_REGISTRY.get(plugin_name)
+    return only_uids(text, str(getattr(plugin, "source_id", None) or plugin_name))
+
+
 def progress_path(root: Path, name: str) -> Path:
     return Path(root) / name / "state" / PROGRESS_FILE
 
@@ -477,7 +515,8 @@ def prune(corpus_root: Path, keep: set[int]) -> int:
 
 def read(root: Path, name: str, *, corpus_root: Path, server: str, model: str, vega_url: str,
          batch: int = BATCH, get=None, post=None, limit: int | None = None,
-         snapshot: str | None = None, slices: tuple[str, ...] | None | str = "file") -> dict[str, Any]:
+         snapshot: str | None = None, slices: tuple[str, ...] | None | str = "file",
+         only: frozenset[str] | None = None) -> dict[str, Any]:
     """One read pass over her source's snapshot (`snapshot`, else the source's
     NEWEST: the cascade's): batches until it is read or a batch defers. A pass
     that reads it WHOLE prunes the readings it no longer holds and says so in
@@ -487,16 +526,25 @@ def read(root: Path, name: str, *, corpus_root: Path, server: str, model: str, v
     WHAT IT READS is her collection file's `slices` (`held_slices`; the grow
     dialog's choices, the operator, 2026-11-30): "whole" is whole WITHIN
     them, and the progress names them, so the completeness gate opens only
-    for a pass over the slices held now."""
+    for a pass over the slices held now.
+
+    `only` (`hold collection read N --only FILE`, the campaign objects
+    first; operator, 2026-12-08): the figures of these records alone, under
+    the same gate and checks, WHATEVER her slices (a new step-sister holds
+    none until she is grown, and the list is the operator's own). Such a pass is never whole
+    and is not a pass over her source: it writes no progress and prunes
+    nothing, so the stage's pass and the completeness gate are as they were;
+    the stage then carries what it read (the same key)."""
     with read_lock(root, name):
         return _read(root, name, corpus_root=corpus_root, server=server, model=model,
                      vega_url=vega_url, batch=batch, get=get, post=post, limit=limit,
-                     snapshot=snapshot, slices=slices)
+                     snapshot=snapshot, slices=slices, only=only)
 
 
 def _read(root: Path, name: str, *, corpus_root: Path, server: str, model: str, vega_url: str,
           batch: int, get, post, limit: int | None, snapshot: str | None,
-          slices: tuple[str, ...] | None | str) -> dict[str, Any]:
+          slices: tuple[str, ...] | None | str,
+          only: frozenset[str] | None = None) -> dict[str, Any]:
     from app.plugins.step import source as step_source
     from . import seed
     codex = col.read(root, name)
@@ -513,7 +561,9 @@ def _read(root: Path, name: str, *, corpus_root: Path, server: str, model: str, 
     if snapshot is None:
         ids = seed.snapshot_ids(root, source)
         snapshot = ids[-1] if ids else so["snapshot"]
-    if slices == "file":
+    if only is not None:
+        slices = None
+    elif slices == "file":
         slices = held_slices(name)
     describer = dsc.Describer(server, model, m, post=post)
     total = dsc.BatchResult()
@@ -535,7 +585,9 @@ def _read(root: Path, name: str, *, corpus_root: Path, server: str, model: str, 
     seen = 0
     keep: set[int] = set()
     whole = True
-    for f in source_figures(root, source, snapshot, check_fields(m), slices):
+    walk = (source_figures(root, source, snapshot, check_fields(m), slices) if only is None
+            else source_figures(root, source, snapshot, check_fields(m), slices, only=only))
+    for f in walk:
         if limit is not None and seen >= limit:
             whole = False
             break
@@ -546,6 +598,9 @@ def _read(root: Path, name: str, *, corpus_root: Path, server: str, model: str, 
             break
     if pending:
         whole = flush() and whole
+    if only is not None:
+        return {"written": total.written, "carried": total.carried, "deferred": total.deferred,
+                "waiting": total.waiting, "errors": total.errors, "removed": 0, "why": total.why}
     complete = whole and total.deferred == 0 and total.waiting == 0
     # SLICES LIMIT WHAT IS READ, NEVER WHAT IS KEPT (Architecture's B2,
     # 2026-12-07): `keep` is every figure of the source snapshot, so prune
