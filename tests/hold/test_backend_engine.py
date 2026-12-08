@@ -180,7 +180,9 @@ def test_an_unknown_codex_version_is_still_refused():
     # 11 the document instruction's since 2026-11-02
     # (tests/hold/test_codex_document_instruction.py), 12 the selection's since
     # 2026-11-18, for an annotations Codex alone (tests/hold/test_codex_select.py);
-    # 13 the step-sister's, with `step_of` (tests/hold/test_codex_step.py); 14 is unknown
+    # 13 the step-sister's, with `step_of` (tests/hold/test_codex_step.py); 14 a
+    # step-sister's with her reliability index (tests/hold/test_reliability.py);
+    # 15 is unknown
     d["version"] = 7
     with pytest.raises(CodexError, match="missing field.*annotates"):
         cx.loads(canonical_json(d))
@@ -194,7 +196,10 @@ def test_an_unknown_codex_version_is_still_refused():
     with pytest.raises(CodexError, match="missing field.*step_of"):
         cx.loads(canonical_json(d))
     d["version"] = 14
-    with pytest.raises(CodexError, match="unsupported Codex version 14"):
+    with pytest.raises(CodexError, match="step-sister alone"):
+        cx.loads(canonical_json(d))
+    d["version"] = 15
+    with pytest.raises(CodexError, match="unsupported Codex version 15"):
         cx.loads(canonical_json(d))
 
 
