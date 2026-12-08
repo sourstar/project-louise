@@ -744,13 +744,51 @@ def _post_with_room(post, *, answer: bool):
     return r
 
 
+def translate_budget(query: str, n: int) -> int:
+    """The answer's token cap for `n` translations of `query`. It grows with
+    the list AND with the query (München, 2026-12-08: a 25-word query in 14
+    languages was cut at 600 tokens mid-"sv", "zh" missing — 1,855
+    characters of valid JSON, unreadable whole). Each language gets twice
+    the query's own length in tokens (≈ 3 characters a token; a script
+    like zh or el costs more tokens than the Latin query it renders) and
+    16 for its key and quotes; never less than the cap it had (600, or 40
+    a language: 19 languages measured 300 tokens, 59 measured 1,020). A cap
+    is a bound, not a cost: the model stops at the closing brace."""
+    per = 16 + 2 * -(-len(query) // 3)
+    return max(600, 40 * n, n * per)
+
+
+#: one `"code": "translation"` pair of the answer's object, complete
+_PAIR = re.compile(r'"([A-Za-z][A-Za-z_-]{1,15})"\s*:\s*("(?:[^"\\]|\\.)*")')
+
+
+def _pairs(raw: str) -> dict[str, str]:
+    """Every complete pair of the answer's JSON object: the whole object
+    where it reads, else the pairs before the cut (a reply the token cap
+    ended keeps what it finished; one language lost, not all)."""
+    try:
+        obj = json.loads(raw[raw.find("{"): raw.rfind("}") + 1])
+        if isinstance(obj, dict):
+            return {k: str(v) for k, v in obj.items() if isinstance(v, str)}
+    except ValueError:
+        pass
+    got: dict[str, str] = {}
+    for key, literal in _PAIR.findall(raw):
+        try:
+            got[key] = json.loads(literal)
+        except ValueError:
+            continue
+    return got
+
+
 def translate_query(query: str, target_langs: list[str]) -> dict[str, str]:
-    """One prompt, N translations, JSON out. Failure degrades to no fan-out.
+    """One prompt, N translations, JSON out. Failure degrades to no fan-out
+    for the languages it lost, and says so (`_said_lost`): never silently.
 
     NO CAP ON N. A search goes out in every language its text indexes hold
     (docs/05 §5.2; operator, 2026-09-18), and this used to keep the first
     twelve codes it was handed, silently. The budget grows with the list
-    instead: 19 languages measured 300 tokens, 59 measured 1,020."""
+    and with the query (`translate_budget`)."""
     targets = [l for l in target_langs if l]
     if not targets:
         return {}
@@ -761,17 +799,28 @@ def translate_query(query: str, target_langs: list[str]) -> dict[str, str]:
         'Reply with ONLY a JSON object mapping language code to translation, '
         'e.g. {"fr": "...", "de": "..."}.'
     )
+    budget = translate_budget(query, len(targets))
     try:
-        raw = chat([{"role": "user", "content": prompt}], temperature=0.0,
-                   max_tokens=max(600, 40 * len(targets)), level=Level.TRANSLATE)
-        raw = raw.strip()
-        if raw.startswith("```"):
-            raw = raw.strip("`")
-            raw = raw[raw.find("{"):]
-        obj = json.loads(raw[raw.find("{"): raw.rfind("}") + 1])
-        return {k: str(v) for k, v in obj.items() if isinstance(v, str)}
-    except Exception:
+        reply = chat_reply([{"role": "user", "content": prompt}], temperature=0.0,
+                           max_tokens=budget, level=Level.TRANSLATE)
+    except Exception as e:  # noqa: BLE001 — the search goes on in the query's own language
+        _said_lost(targets, targets, f"the chat model did not answer: {type(e).__name__}: {e}"[:300])
         return {}
+    got = {k: v for k, v in _pairs(reply.text.strip()).items() if k in targets}
+    lost = [t for t in targets if t not in got]
+    if lost:
+        why = (f"its answer was cut at the {budget}-token cap" if reply.finish_reason == "length"
+               else "its answer did not hold them" + (f" (ended: {reply.finish_reason})"
+                                                       if reply.finish_reason else ""))
+        _said_lost(targets, lost, why)
+    return got
+
+
+def _said_lost(targets: list[str], lost: list[str], why: str) -> None:
+    """One line where a query's translation lost languages (the query's text
+    is not logged: the line says how much and why)."""
+    print(f"[query] the chat model translated a query into {len(targets) - len(lost)} of "
+          f"{len(targets)} languages; missing {', '.join(lost)}: {why}", flush=True)
 
 
 # A query may limit its results to documents WRITTEN IN some languages
