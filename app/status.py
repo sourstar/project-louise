@@ -949,7 +949,7 @@ def rates(con, memo_key: str, cur: dict[str, int], remaining: dict[str, int],
     samples = {k: 0 for k in STAGES}
     # A RECORD SAMPLED ON THE SCAN'S CLOCK OVER LIVE COUNTS (before
     # RATE_CLOCK 2) holds a rate measured over a 1 s span (web
-    # `_counts_age_for_rates`): baselined afresh, never decayed from
+    # `_document_counts_dated`, `live_stages`): baselined afresh, never decayed from
     if live_stages and rec_sr is not None and rec_sr.get("clock") != RATE_CLOCK:
         rec_sr = None
     if rec_sr is None or any(k not in rec_sr for k in STAGES):
