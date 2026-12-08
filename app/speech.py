@@ -1007,7 +1007,7 @@ def _synthesize_call(url: str, model: str | None, out: dict, *, last: bool = Fal
             r = httpc.post(f"{url}/v1/audio/speech", json=out, timeout=CALL_TIMEOUT_S)
         else:
             with pinned(url, [model]):
-                r = httpc.post(f"{url}/v1/audio/speech", json=out, timeout=CALL_TIMEOUT_S)
+                r = _spoken(url, model, out, background=background)
     if r.status_code == 200:
         from app import model_use
         model_use.touch(url, model or out.get("model"))     # a sentence spoken (app/model_use.py)
@@ -1016,6 +1016,26 @@ def _synthesize_call(url: str, model: str | None, out: dict, *, last: bool = Fal
     if clip is not None:
         timing.append(("audio", clip))
     return r.status_code, r.content, r.headers.get("content-type", "application/octet-stream"), timing
+
+
+def _spoken(url: str, model: str, out: dict, *, background: bool = False) -> Any:
+    """One sentence asked of the speech model. THE CARD REFUSED IT MEMORY,
+    AND IT IS ASKED ONCE MORE (operator, 2026-11-29, "B": "Louise unloads its
+    own least recently used idle model, then asks once more"; extended on
+    2026-11-30 to every model a question asks): the speech model makes its
+    backbone context for each request, sized to the sentence and the voice
+    clip (1,024 rows for a 27.75 s clip), and the card can refuse it at that
+    moment — Philippe's sentences, 2026-12-08. The engine answers that 503
+    `no_room_on_device` (engine 0036, inner 1040), and the reader's sentence
+    makes room as the chat's does (`model_evict.ask_once_more`). Work for no
+    reader (`background`, the fillers) unloads nobody's model: its refusal
+    comes back as it came, a deferral."""
+    def post() -> Any:
+        return httpc.post(f"{url}/v1/audio/speech", json=out, timeout=CALL_TIMEOUT_S)
+    if background:
+        return post()
+    from app import model_evict
+    return model_evict.ask_once_more(url, model, post)
 
 
 @contextmanager
