@@ -595,3 +595,43 @@ def test_in_embed_mode_the_keeper_preloads_only_what_was_used_in_the_last_30_min
     from app import node_mode
     node_mode.switch("query", by="test")
     assert resident._used_lately([a, b, c], now=NOW) == [a, b, c], "query mode preloads the whole set"
+
+
+# ---- page only: the keeper's preload over the card (operator, 2026-12-08) -------
+
+def test_a_page_only_room_pages_in_query_mode_and_unloads_nothing(query):
+    r = _full(query)
+    out = model_evict.make_room(S, need=6_000 * MIB, horizon=NOW, for_what="the preload of louise-translate-madlad",
+                                exclude=("louise-translate-madlad",), page_only=True)
+    assert out.fits and out.why == "paged" and out.paged > 0 and r.unloaded == []
+
+
+def test_a_page_only_room_under_the_hosts_floor_is_refused_and_unloads_nothing(query):
+    r = _full(query)
+    query.host["available"] = 12 * GIB + resident.CONTEXT_RESERVE + 1_000 * MIB    # 3 GiB over would cross it
+    out = model_evict.make_room(S, need=6_000 * MIB, horizon=NOW, for_what="the preload of louise-translate-madlad",
+                                exclude=("louise-translate-madlad",), page_only=True)
+    assert out.fits is False and out.deferred and "under its floor" in out.host
+    assert r.unloaded == [] and r.calls["shutdown"] == 0, "the oldest real use does NOT go for it"
+    assert "made only by paging" in out.why and "stays unloaded until it can be paged" in out.why
+    said = [s for s in query.said if "is not paged" in s]
+    assert len(said) == 1 and said[0].endswith("it stays unloaded until it can be paged")
+
+
+def test_a_page_only_room_beside_work_waits_and_unloads_nothing(query, monkeypatch):
+    from app import model_pins
+    r = _full(query)
+    monkeypatch.setattr(model_pins, "_applies", lambda server, model: True)
+    assert model_pins.hold(S, "vega-qwen3-embedding-4b", "worker embed wikipedia") is True
+    out = model_evict.make_room(S, need=6_000 * MIB, horizon=NOW, for_what="the preload of m", exclude=("m",),
+                                page_only=True)
+    assert out.fits is False and out.deferred and out.working == ("vega-qwen3-embedding-4b",)
+    assert r.unloaded == [] and "nothing pages beside work" in out.why
+    model_pins.release("worker embed wikipedia")
+
+
+def test_a_page_only_room_where_the_rule_unloads_is_refused(card):
+    r = _full(card)
+    out = model_evict.make_room(S, need=6_000 * MIB, horizon=NOW, for_what="the preload of m", exclude=("m",),
+                                page_only=True)
+    assert out.fits is False and r.unloaded == [], "outside a paging rule nothing pages, and nothing gives way"
