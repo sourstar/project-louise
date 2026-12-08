@@ -2091,7 +2091,15 @@ def reserve(need: int, *, wait_s: float = 0.0, beside: str | None = None) -> Cal
     if need <= 0:
         return lambda _f=None: None
     until = time.monotonic() + max(0.0, wait_s)
-    if beside is not None and wait_s > 0 and not _reserve(need, wait=False, until=until):
+    if beside is not None and wait_s > 0:
+        # ONE ASK, ONE RESERVATION (2026-12-08, München, 05:27Z: 11.0 GiB
+        # reserved, 0.0 held, no child alive, seven pipeline threads waiting
+        # for room). This first try took `need` when it was granted, and the
+        # ask below took it again: one release for two reservations, so each
+        # wikidata child asked this way while the room was free left 1.1 GiB
+        # reserved for ever, until no part of any collection could start.
+        if _reserve(need, wait=False, until=until):
+            return _reservation_releaser(need)
         _keep_given_for(need, beside)
     if not _reserve(need, wait=wait_s > 0, until=until):
         return None
