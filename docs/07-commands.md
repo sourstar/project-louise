@@ -1440,6 +1440,22 @@ reader needs at the command line:
   of the file byte for byte, reading the file back as the node reads it
   before replacing it. `reset` removes it. Every page shows it at its next
   load, with no restart (`app/site_title.py`).
+- **`node identity show`, `node identity set TEXT`, `node identity reset`.**
+  *Added 2026-12-08* (operator: "Implement the default peer id identity and
+  the customized identity"; 06 §6.2). The name this node declares to an
+  origin that asks who is fetching — the User-Agent (with the project's
+  contact URL and the client library), NCBI's `tool` (spaces as `_`). It
+  lives in platform.toml `[node] fetch_identity` (§7.8); unset, it is the
+  node's peer id, and "Project Louise" on a node with no key. `show` prints
+  the name, where it comes from, the User-Agent it makes and the peer id;
+  `set` writes that one line (printable ASCII, at most 100 characters: it
+  travels in an HTTP header) and keeps every other line of the file byte
+  for byte, reading the file back as the node reads it before replacing it;
+  `reset` removes it. In force at the next request in every process, with
+  no restart; a torrent session's trackers hear it at its next start
+  (`app/fetch_identity.py`). The Network tab's "Identity to origins" panel
+  shows and sets the same line (`POST /admin/network/identity`, admin
+  only).
 - **`node speech show`, `node speech set`.** *Added 2026-11-07* (operator:
   "voice support in Louise's web GUI, after the node's speech models run on
   the GPU"). The Ask page's microphone and speaker run on the node's model
@@ -2561,6 +2577,9 @@ variable, a file, a log line or a message.
              # fetcher with the DHT off still finds the swarm; absent, the session's own port is named when one runs
              # title = "Project Louise": the label at the top left of every page, the browser tab's name and a
              # saved PDF's header; one line, ≤ 80 characters; written by `louise node title set|reset` (added 2026-11-11)
+             # fetch_identity = "Project Louise": the name declared to an origin that asks who is fetching (User-Agent,
+             # NCBI's tool); unset, the node's peer id; one line of printable ASCII, ≤ 100 characters; written by
+             # `louise node identity set|reset` and the Network tab (added 2026-12-08; 06 §6.2)
 [budget]     down_max = "400Mbit"   up_max = "40Mbit"   schedule = "01:00-07:00 full; else 30%"
              # up_max is the swarm's upload ceiling too: the session uploads no faster (invariant 5; until
              # 2026-10-19 seeding was only counted); `[bandwidth]`, the older spelling, still loads

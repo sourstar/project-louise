@@ -58,7 +58,8 @@ FORGE_HOSTS = ("github.com",)
 HTTP_TIMEOUT_S = 60
 ATTEMPTS = 4
 _REPO = re.compile(r"^[A-Za-z0-9_.-]+$")
-_USER_AGENT = fetch_identity.user_agent("git plugin")
+def _user_agent() -> str:
+    return fetch_identity.user_agent("git plugin")
 
 
 def repo_of(url: str) -> tuple[str, str]:
@@ -94,7 +95,7 @@ def endpoint_for(url: str, token: Path | None = None) -> Endpoint:
 
 
 def _headers(endpoint: Endpoint, accept: str) -> dict[str, str]:
-    h = {"User-Agent": _USER_AGENT, "Accept": accept, "X-GitHub-Api-Version": "2022-11-28"}
+    h = {"User-Agent": _user_agent(), "Accept": accept, "X-GitHub-Api-Version": "2022-11-28"}
     if endpoint.auth_token_path is not None:
         h["Authorization"] = f"Bearer {Path(endpoint.auth_token_path).read_text().strip()}"
     return h
@@ -361,7 +362,7 @@ def lfs_endpoint(url: str, token: Path | None = None) -> tuple[str, dict[str, st
     import base64
     owner, repo = repo_of(url)
     tok = token if token is not None else token_path()
-    headers = {"User-Agent": _USER_AGENT}
+    headers = {"User-Agent": _user_agent()}
     if tok is not None:
         cred = base64.b64encode(f"x-access-token:{Path(tok).read_text().strip()}".encode()).decode()
         headers["Authorization"] = f"Basic {cred}"
@@ -375,7 +376,7 @@ def _lfs_download(http, href: str, headers: dict, oid: str, size: int, dest: Pat
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(dest.name + ".part")
     h, n = hashlib.sha256(), 0
-    with http.stream("GET", href, headers={**headers, "User-Agent": _USER_AGENT}) as r:
+    with http.stream("GET", href, headers={**headers, "User-Agent": _user_agent()}) as r:
         if r.status_code != 200:
             raise TransportError(f"git: LFS object {oid[:12]}: {r.status_code}")
         with open(part, "wb") as f:

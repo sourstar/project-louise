@@ -175,7 +175,7 @@ def wikipedia_snapshots(wiki: str = "enwiki", timeout: float = 30.0) -> tuple[st
 
     from . import budget
     url = f"https://dumps.wikimedia.org/{wiki}/"
-    headers = {"User-Agent": _WIKI_USER_AGENT}
+    headers = {"User-Agent": _wiki_user_agent()}
     with httpx.Client(timeout=timeout, follow_redirects=True) as client:
         response = client.get(url, headers=headers)
         budget.acquire_bytes(len(response.content))      # invariant 5: a listing moves bytes
@@ -188,7 +188,8 @@ def wikipedia_snapshots(wiki: str = "enwiki", timeout: float = 30.0) -> tuple[st
 # Wikimedia returns 403 to generic library user agents (learned the hard
 # way against the dumps host); the listing endpoint is under the same
 # policy as the files.
-_WIKI_USER_AGENT = fetch_identity.user_agent("httpx")
+def _wiki_user_agent() -> str:
+    return fetch_identity.user_agent("httpx")
 
 
 WIKIPEDIA_SPEC = AcquisitionSpec(
@@ -529,7 +530,7 @@ def wikidata_snapshots(timeout: float = 30.0, *, probe: int = 6) -> tuple[str, .
     import httpx
 
     from . import budget
-    headers = {"User-Agent": _WIKI_USER_AGENT}
+    headers = {"User-Agent": _wiki_user_agent()}
     with httpx.Client(timeout=timeout, follow_redirects=True) as client:
         r = client.get(f"https://dumps.wikimedia.org/{_WIKIDATA_DIR}/", headers=headers)
         budget.acquire_bytes(len(r.content))             # invariant 5: a listing moves bytes

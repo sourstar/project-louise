@@ -1,5 +1,6 @@
 """app/acquire/transport_hf_hub.py — URL construction, delegating the
 actual fetch to HttpsTransport (no huggingface_hub dependency)."""
+from app import fetch_identity
 from app.acquire.spec import Endpoint, RemoteFile, Transport
 from app.acquire.transport_hf_hub import HfHubTransport
 
@@ -86,7 +87,7 @@ def test_list_files_walks_the_tree_api_with_pagination(monkeypatch):
             return False
 
         def get(self, url):
-            assert "Project Louise" in self.headers.get("User-Agent", ""), \
+            assert self.headers.get("User-Agent", "").startswith(fetch_identity.name() + " (+"), \
                 "dynamic listing must identify itself (Wikimedia lesson)"
             return FakeResponse(url)
 

@@ -181,7 +181,8 @@ def session_settings() -> dict:
         # through (2026-10-07).
         "allow_multiple_connections_per_ip": True,
         # Identify ourselves the way the HTTPS transport does. Some trackers
-        # refuse unknown clients; all of them log.
+        # refuse unknown clients; all of them log. Read when the session
+        # starts: a changed identity reaches the trackers at the next one.
         "user_agent": fetch_identity.user_agent("libtorrent"),
     }
 

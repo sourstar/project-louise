@@ -483,10 +483,10 @@ def test_every_met_request_sends_the_projects_user_agent(monkeypatch):
     monkeypatch.setattr(origin_client, "_clients", {})
     with acquire_met.MetListing()._client_factory() as client:
         ua = client.headers["user-agent"]
-    assert ua == transport_https._USER_AGENT
+    assert ua == transport_https._user_agent()
     assert "louise" in ua and not ua.startswith("python-httpx")
     ep = ACQUIRE_REGISTRY["met"].endpoints[0]
-    assert transport_https.headers_for(ep)["User-Agent"] == transport_https._USER_AGENT
+    assert transport_https.headers_for(ep)["User-Agent"] == transport_https._user_agent()
 
 
 # AN IMAGE THE MET ANSWERS 404 FOR (München, 2026-11-30: object 4839's

@@ -34,7 +34,9 @@ TOP = 5
 CURRENT, NEWER, UNREACHABLE, UNAVAILABLE = "current", "newer-at-source", "unreachable", "unavailable"
 TEXT_CHARS = 20_000           # of the current text a fact carries
 TIMEOUT_S = 20.0
-USER_AGENT = fetch_identity.user_agent("freshness")   # 05 §5.3: the current version of one record, on request
+def user_agent() -> str:
+    """05 §5.3: the current version of one record, on request."""
+    return fetch_identity.user_agent("freshness")
 
 
 def _draw(n: int) -> None:
@@ -78,7 +80,7 @@ def check(collection, hits: list[dict[str, Any]], *, con, red: bool, client=None
     facts: list[dict[str, Any]] = []
     states: dict[str, int] = {}
     checked = 0
-    c = client or httpx.Client(timeout=TIMEOUT_S, follow_redirects=True, headers={"User-Agent": USER_AGENT})
+    c = client or httpx.Client(timeout=TIMEOUT_S, follow_redirects=True, headers={"User-Agent": user_agent()})
     try:
         for hit in hits[:TOP]:
             uid = hit.get("uid")

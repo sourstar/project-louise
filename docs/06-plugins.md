@@ -405,13 +405,20 @@ etiquette the origin asks for — connections, bandwidth, hours. Secrets
 are referenced by file path, never by value.
 
 Where an origin asks a client to declare who it is — an HTTP User-Agent,
-a request parameter (NCBI's `tool`) — the node declares **"Project
-Louise"**, with the project's contact URL and the client library where the
-origin's policy asks for them, and never a person's name or address
-(*amended 2026-12-08*, operator: "the fetch workers shall identify
-themselves as 'Project Louise' in case the fetching requires them to
-declare a user identity"). In production it becomes the node's peer id by
-default, or a name the operator sets. One module writes it
+a request parameter (NCBI's `tool`) — the node declares **its peer id**
+(its public key, 09 §9.2), or **the name its operator sets** in
+platform.toml `[node] fetch_identity` (07 §7.8; `louise node identity
+set`, or the Network tab), or "Project Louise" on a node with no key; with
+the project's contact URL and the client library where the origin's
+policy asks for them, and never a person's name or address unless the
+operator writes it (*amended 2026-12-08*, operator: "the fetch workers
+shall identify themselves as 'Project Louise' in case the fetching
+requires them to declare a user identity; in production this shall be
+changed to the peer id by default or customizable", and the same day:
+"Implement the default peer id identity and the customized identity and
+set my customized identity to 'Project Louise'"). It is read at every
+request, so a change needs no restart (a torrent session's trackers hear
+it at the session's next start). One module writes it
 (`app/fetch_identity.py`); a fetch that declares nothing stays as it is.
 
 The spec has two halves, and 09 §9.17 lists which field is in which.
