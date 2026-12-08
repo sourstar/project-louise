@@ -297,8 +297,8 @@ def test_a_part_the_budget_cannot_take_is_deferred_never_parsed_here(fake_comput
     monkeypatch.setattr(parallel, "pool_memory", lambda: 2 * K * MID)
     monkeypatch.setattr(parallel, "LARGE_WAIT_S", 0.05)
     monkeypatch.setattr(parallel, "_in_process", lambda *a: pytest.fail("parsed in the main process"))
-    assert parallel._reserve(2 * K * MID, wait=False, until=0)      # another batch's
-    give_back = parallel._reservation_releaser(2 * K * MID)
+    give_back = parallel._reserve(2 * K * MID, wait=False, until=0)      # another batch's
+    assert give_back is not None
     try:
         got = parallel.compute("fts", _coll(), _rows([MID, MID]))
     finally:
@@ -381,7 +381,7 @@ def test_the_room_is_never_exempted_where_nothing_is_reserved():
     real = sc.cgroup_memory
     sc.cgroup_memory = lambda cgroup=None: (24 * GB, 23 * GB)
     try:
-        assert parallel._reserve(K * MID, wait=False, until=0) is False
+        assert parallel._reserve(K * MID, wait=False, until=0) is None
     finally:
         sc.cgroup_memory = real
     assert parallel.reserved() == 0

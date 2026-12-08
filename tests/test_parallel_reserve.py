@@ -144,6 +144,8 @@ def test_a_preparation_is_reserved_listed_in_flight_and_given_back(monkeypatch):
     flying = parallel.in_flight()
     assert [(p["collection"], p["kind"], p["estimated_peak"]) for p in flying] == \
         [("pubmed", "prepare", UNDECLARED)] * 2, "the hold of a kill names it"
+    assert [r["who"] for r in parallel.reservations()] == ["a preparation of pubmed"] * 2, \
+        "its reservation says whose it is"
     pool.futures[0].set_result([(True, None)])
     assert parallel.reserved() == UNDECLARED and len(parallel.in_flight()) == 1
     pool.futures[1].set_exception(RuntimeError("a failed preparation"))
@@ -321,3 +323,112 @@ def test_give_back_heap_trims_this_process_and_reads_its_anon_memory():
     before, after, ms = got
     assert before > 0 and after > 0 and ms >= 0
     assert after <= before + 8 * 2 ** 20, "a trim never grows the heap"
+
+
+# A RESERVATION IS A HANDLE (2026-12-08; München, 05:27Z: 11.0 GiB reserved,
+# 0.0 held, no parse child alive, seven pipeline threads waiting for room).
+# Every grant is a `Reservation` made inside `_reserve` or `hold`; one dropped
+# without being given back is given back at the next admission and said, with
+# who took it. Age alone gives nothing back.
+
+def test_the_leak_of_2026_12_08_is_given_back_and_names_who_took_it(monkeypatch, capsys):
+    # the shape that leaked before 67a302f5: a grant tested and dropped, then a
+    # second grant kept — one release for two reservations
+    _cgroup(monkeypatch, used=6 * GB)
+    need = int(1.1 * GB)
+    if not parallel._reserve(need, wait=False, until=0, who="the wikidata pack's child (chunk 7)"):
+        pytest.fail("the room is free: granted")
+    give = parallel._reserve(need, wait=False, until=0, who="the wikidata pack's child (chunk 7)")
+    give()
+    assert parallel.reserved() == 0, "the dropped grant gave itself back"
+    err = capsys.readouterr().err
+    assert "1.10 GiB for the wikidata pack's child (chunk 7)" in err
+    assert "dropped without being given back" in err
+
+
+def test_a_dropped_hold_gives_back_its_resident_bytes_too(monkeypatch, capsys):
+    _cgroup(monkeypatch, used=6 * GB)
+    parallel.hold(2 * GB, "the test's slice")              # dropped at once
+    assert (parallel.reserved(), parallel.resident()) == (0, 0)
+    assert "the test's slice" in capsys.readouterr().err
+
+
+def test_a_handle_given_back_then_dropped_gives_nothing_twice_and_says_nothing(monkeypatch, capsys):
+    _cgroup(monkeypatch, used=6 * GB)
+    other = parallel.reserve(GB, who="another part")
+    give = parallel.reserve(2 * GB, who="this part")
+    give()
+    del give
+    import gc
+    gc.collect()
+    assert parallel.reserved() == GB, "the other part's bytes are untouched"
+    assert "dropped" not in capsys.readouterr().err
+    other()
+
+
+def test_a_handle_called_by_many_threads_at_once_gives_back_once(monkeypatch):
+    _cgroup(monkeypatch, used=6 * GB)
+    other = parallel.reserve(GB, who="another part")
+    give = parallel.reserve(2 * GB, who="this part")
+    start = threading.Barrier(8)
+
+    def call() -> None:
+        start.wait()
+        give()
+    threads = [threading.Thread(target=call) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert parallel.reserved() == GB
+    other()
+
+
+def test_age_alone_gives_nothing_back_an_old_reservation_is_said_once_and_kept(monkeypatch, capsys):
+    # a legitimate holder may be older than any bound: a 2.8 GB large part's
+    # own bound passes an hour, a prefetch across a pause has none
+    _cgroup(monkeypatch, used=6 * GB)
+    monkeypatch.setattr(parallel, "_ages_read_at", 0.0)
+    give = parallel.reserve(2 * GB, who="a 3 GB large part")
+    later = time.monotonic() + parallel.RESERVATION_SAY_S + 1
+    parallel._settle(now=later)
+    parallel._settle(now=later + parallel.RESERVATION_AGES_EVERY_S)
+    assert parallel.reserved() == 2 * GB, "kept"
+    err = capsys.readouterr().err
+    assert err.count("a 3 GB large part") == 1 and "kept (age alone gives nothing back)" in err
+    give()
+
+
+def test_the_room_said_names_who_holds_the_reservations(monkeypatch):
+    _cgroup(monkeypatch, used=6 * GB)
+    first = parallel.reserve(GB, who="a fts part of normattiva (3 rows)")
+    time.sleep(0.01)
+    slices = parallel.hold(GB, "the pack's answered slice")
+    child = parallel.reserve(2 * GB, beside="the wikidata pack's child (chunk 3)")
+    got = parallel.reservations()
+    assert [(r["who"], r["bytes"], r["resident"]) for r in got] == [
+        ("a fts part of normattiva (3 rows)", GB, False),
+        ("the pack's answered slice", GB, True),
+        ("the wikidata pack's child (chunk 3)", 2 * GB, False)], "oldest first, `beside` names it"
+    said = parallel.room_said(GB)
+    assert "a fts part of normattiva (3 rows) (1.0 GiB" in said and "the wikidata pack's child (chunk 3)" in said
+    assert "the pack's answered slice" not in said, "what is held is counted, not named as ahead"
+    for give in (first, slices, child):
+        give()
+
+
+def test_no_lock_is_taken_where_a_handle_is_dropped(monkeypatch):
+    # the finalizer runs in whatever thread drops the handle or triggers a
+    # collection: it only records, so a thread holding stderr's lock while
+    # another holds the reservations' cannot deadlock on it
+    _cgroup(monkeypatch, used=6 * GB)
+    got = parallel._reserve(GB, wait=False, until=0, who="a part")
+    holder = threading.Thread(target=lambda: (parallel._reserved_cv.acquire(), time.sleep(0.5),
+                                               parallel._reserved_cv.release()))
+    holder.start()
+    time.sleep(0.05)
+    t0 = time.monotonic()
+    del got                                             # dropped while another thread holds the lock
+    assert time.monotonic() - t0 < 0.1, "the drop did not wait for the lock"
+    holder.join()
+    assert parallel.reserved() == 0

@@ -1306,7 +1306,7 @@ def _room(computing: bool, stop: Callable[[], bool] | None, say: Callable[[str],
     waited for at this boundary in bounded slices, said once, until `stop`
     asks or ROOM_WAIT_MAX_S has passed (None: the pass ends as a stop does,
     resumable). With no limit to read, granted at once."""
-    give = parallel.reserve(CHILD_BYTES)
+    give = parallel.reserve(CHILD_BYTES, who=f"the wikidata pack's child ({what})")
     if give is not None or computing:
         return give
     say(f"[wikidata] pack: {what}: waiting for room in the worker's memory for one more child "
@@ -1861,8 +1861,8 @@ def _build_parallel(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Conn
                 _pruned, labels, codes, table = f.result()
                 with flow:
                     if not ending.is_set():
-                        rec.table_held = parallel.hold(int(table.nbytes))
-                        rec.rows_held = parallel.hold(_rows_bytes(labels, codes))
+                        rec.table_held = parallel.hold(int(table.nbytes), "the wikidata pack's answered slice")
+                        rec.rows_held = parallel.hold(_rows_bytes(labels, codes), "the wikidata pack's label rows")
         finally:
             give()
             lines_held()
@@ -1878,7 +1878,7 @@ def _build_parallel(dump: Path, d: Path, meta: dict[str, Any], con: sqlite3.Conn
 
     def submit(lines: list[bytes], line_start: int, chunk_no: int) -> None:
         give = room.pop()
-        lines_held = parallel.hold(_lines_bytes(lines))
+        lines_held = parallel.hold(_lines_bytes(lines), "the wikidata pack's lines sent to a child")
         try:
             fut = ex.submit(_rows_job, lines, line_start, languages)
         except BaseException:
