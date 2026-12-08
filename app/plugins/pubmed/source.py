@@ -52,6 +52,8 @@ import re
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+from app import fetch_identity
+
 from ...acquire.checksum import verify_sidecar
 from ...acquire.spec import ChecksumSource
 from .. import cursor
@@ -441,7 +443,7 @@ class PubmedSource:
         carry, so `parse` reads it unchanged. One article per request,
         the `tool` named as NCBI's etiquette asks."""
         r = client.get(self.EFETCH_URL, params={"db": "pubmed", "id": str(ref.native_id), "retmode": "xml",
-                                                "tool": "louise"})
+                                                "tool": fetch_identity.tool()})
         r.raise_for_status()
         root = ET.fromstring(r.content)
         article = root.find("PubmedArticle")
@@ -586,7 +588,9 @@ class PubmedSource:
         """This plugin parsing at `version`, for a collection whose Codex names
         it (`collections.plugin_at`): 9 is this one, 8 the parser before the
         other abstracts (`PubmedSourceV8`); None for any other."""
-        return {9: self, 8: _V8}.get(int(version))
+        if int(version) == int(self.PARSER_VERSION):
+            return self
+        return {8: _V8}.get(int(version))
 
 
 class PubmedSourceV8(PubmedSource):

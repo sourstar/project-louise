@@ -610,7 +610,7 @@ def test_another_model_set_meanwhile_makes_nothing_more_for_the_old_pool(node, c
 
 # ---- the routes ------------------------------------------------------------------------------
 
-def test_the_routes_answer_their_shape_to_each_reader_by_role(node, tmp_path):
+def test_the_routes_answer_their_shape_to_each_reader_by_role(node, tmp_path, config_dir):
     c = TestClient(api.app)
     got = c.get("/ask/voice/fillers?lang=it", headers=ADMIN)
     assert got.status_code == 200 and got.json()["ready"] == [] and set(got.json()) == {"lang", "voice", "ready"}
@@ -626,7 +626,11 @@ def test_the_routes_answer_their_shape_to_each_reader_by_role(node, tmp_path):
     assert c.get("/ask/voice/fillers?lang=pt", headers=ADMIN).json() == {"lang": "pt", "voice": None, "ready": []}
     assert c.get("/ask/voice/fillers", headers=ADMIN).json()["ready"] == []
     # a reader who is not an admin: only the voices the users tab enables (2026-11-28),
-    # here the two synthetic ones — the language's, never the recorded one asked for
+    # here the two synthetic ones — the language's, never the recorded one asked for. The
+    # node's default voice is every reader's (2026-12-08): here a synthetic one, so the
+    # recorded voice stays the admin's alone
+    (config_dir / "platform.toml").write_text(TABLE.replace(f'tts_voice = "{RECORDED}"', f'tts_voice = "{SYNTH_EN}"'),
+                                              encoding="utf-8")
     _, token = users.add("bea")
     users.set_profile("bea", voices=[SYNTH_IT, SYNTH_EN])
     bea = {"Authorization": f"Bearer {token}"}
@@ -666,13 +670,23 @@ def test_an_admin_with_a_kept_voice_or_a_chosen_one_gets_that_voice(node):
     assert {x["voice"] for x in node.calls[4:]} == {RECORDED}, "a voice no longer held: the node's"
 
 
-def test_a_reader_with_no_synthetic_voice_is_offered_nothing(node, config_dir):
+def test_a_reader_with_no_voice_enabled_hears_the_nodes_default_and_none_without_one(node, config_dir):
+    """Operator, 2026-12-08: "at least one default voice shall be selected,
+    and by default it's HAL": the node's `tts_voice` is every reader's. A node
+    that names none offers a reader with no voice enabled nothing."""
     (config_dir / "platform.toml").write_text(f'[speech]\ntts_model = "omnivoice-cpp"\ntts_voice = "{RECORDED}"\n',
                                               encoding="utf-8")
     _, token = users.add("bea")
-    got = TestClient(api.app).get("/ask/voice/fillers?lang=it", headers={"Authorization": f"Bearer {token}"}).json()
+    bea = {"Authorization": f"Bearer {token}"}
+    got = TestClient(api.app).get("/ask/voice/fillers?lang=it", headers=bea).json()
     node.filled()
-    assert got == {"lang": "it", "voice": None, "ready": []} and node.calls == []
+    assert got["voice"] == fillers.opaque(fillers.voice_identity(RECORDED, node.held))
+    assert {x["voice"] for x in node.calls} == {RECORDED}
+    n = len(node.calls)
+    (config_dir / "platform.toml").write_text('[speech]\ntts_model = "omnivoice-cpp"\n', encoding="utf-8")
+    got = TestClient(api.app).get("/ask/voice/fillers?lang=it", headers=bea).json()
+    node.filled()
+    assert got == {"lang": "it", "voice": None, "ready": []} and node.calls[n:] == []
 
 
 def test_speech_without_keep_neither_reads_nor_writes_the_kept_clips(node):

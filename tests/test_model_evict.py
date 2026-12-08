@@ -206,6 +206,61 @@ def test_a_busy_backend_is_left_alone(card, monkeypatch):
     assert r.unloaded == ["omnivoice-cpp"]
 
 
+def test_a_persons_question_preempts_a_busy_model_it_does_not_use_after_the_idle_ones(card, monkeypatch):
+    """Operator, 2026-12-07: "the query should have the highest priority".
+    München's describe run held the 35B describer busy; the question's query
+    encoder found no room, its cold start ran out its bound and the search
+    took 162.5 s. A question's room (`preempt`) takes a busy model it does not
+    use too — after every idle one; pinned and protected models still stay."""
+    r = card({"louise-describe-35b": 20_000, "omnivoice-cpp": 1_700}, extra_mib=8_500,
+             cpu={"louise-describe-35b": 95.0})
+    _used(louise_describe_35b=0.01, omnivoice_cpp=2)
+    _known(vega_qwen3_embedding_4b=3_900)
+    out = model_evict.make_room_for(S, "vega-qwen3-embedding-4b", horizon=NOW)
+    assert out.fits is False and r.unloaded == [], "work's load: the busy describer is left alone"
+    out = model_evict.make_room_for(S, "vega-qwen3-embedding-4b", horizon=NOW, preempt=True)
+    assert out.fits is True and r.unloaded == ["omnivoice-cpp", "louise-describe-35b"], \
+        "the idle one first, then the busy one the question does not use"
+
+
+def test_only_this_process_s_question_preempts_and_every_model_it_asked_for_stays(card, monkeypatch):
+    """Review of 08c05bc2: keyed on the node's claim, ANY load made while a
+    person asked — the describe pass's own reload, a gate, the worker — took
+    the question's priority, and could unload the question's busy reranker
+    (only chat and the translator were kept). A load pre-empts only where
+    THIS process asks, and every model its questions asked for stays."""
+    from app.rage import dispatch
+    got: list[dict] = []
+    monkeypatch.setattr(model_evict, "need_of", lambda server, model: 6_000 * MIB)
+    monkeypatch.setattr(model_evict, "make_room",
+                        lambda server, **kw: got.append(kw) or model_evict.Outcome(True))
+    monkeypatch.setattr(dispatch, "interactive_active", lambda: True)     # a person asks, elsewhere
+    card({})
+    model_evict.before_load(S, "louise-describe-35b")
+    assert got[-1]["preempt"] is False and not got[-1]["protect"], "another process's load: its own rule"
+    with dispatch.searching():
+        model_evict.question_asked(S, "louise-rerank-nemotron-1b")       # the question's reranker
+        model_evict.before_load(S, "vega-qwen3-embedding-4b")
+        assert got[-1]["preempt"] is True
+        assert (S, "louise-rerank-nemotron-1b") in set(got[-1]["protect"]), "its own busy reranker stays"
+        with model_use.not_work():
+            model_evict.before_load(S, "vega-qwen3-embedding-4b")
+        assert got[-1]["preempt"] is False, "Louise's own load (a warm, a check) keeps its rule"
+    model_evict.before_load(S, "louise-describe-35b")
+    assert got[-1]["preempt"] is False, "the question over: nothing pre-empts"
+    assert model_evict.question_asked(S, "x") is None
+
+
+def test_a_question_s_model_is_noted_by_its_load_loaded_or_not(card):
+    from app.rage import dispatch
+    card({"louise-rerank-nemotron-1b": 1_200})
+    model_load.ensure_loaded(S, "louise-rerank-nemotron-1b", lambda b: None, caller="rerank", max_age_s=0.0)
+    assert model_evict.question_asked(S, None) is None, "no question here: nothing noted"
+    with dispatch.searching():
+        model_load.ensure_loaded(S, "louise-rerank-nemotron-1b", lambda b: None, caller="rerank", max_age_s=0.0)
+        assert (S, "louise-rerank-nemotron-1b") in model_evict.question_asked(S, None)
+
+
 # ---- (b) a warm or a check is no use ----------------------------------------------
 
 def test_warm_and_check_traffic_writes_no_use(card, monkeypatch):
@@ -424,12 +479,13 @@ def test_any_other_answer_is_returned_as_it_came(monkeypatch):
 
 def test_every_model_a_question_or_a_pass_asks_goes_through_it():
     """The chat (and its tools), the reranker, the translator (warm and
-    segment), the describer: each request passes ask_once_more, as the query
+    segment), the describer, a reader's spoken sentence: each request passes ask_once_more, as the query
     encoders' refusal does (app/embeddings.py `_room_made_for`)."""
     from pathlib import Path
     root = Path(__file__).resolve().parents[1] / "app"
     # llm.py's chat and chat_tools both pass it through `_post_with_room`
-    for name, n in (("llm.py", 1), ("retrieval.py", 1), ("translate.py", 2), ("hold/describer.py", 1)):
+    for name, n in (("llm.py", 1), ("retrieval.py", 1), ("translate.py", 2), ("hold/describer.py", 1),
+                    ("speech.py", 1)):                  # a reader's sentence (engine 0036, 2026-12-08)
         assert (root / name).read_text(encoding="utf-8").count("model_evict.ask_once_more(") == n, name
 
 

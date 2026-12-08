@@ -1070,7 +1070,7 @@ def test_the_gate_report_says_the_cycles(tmp_path, monkeypatch, capsys):
     codex, run = _gate(Parking())
     now = {"run": run, "body": emb.statement(run, codex, a_key(), now="2026-11-26T09:00:00Z")["body"]}
 
-    def validate(root, name, codex_, recipe, *, role, on_run):
+    def validate(root, name, codex_, recipe, *, role, on_run, **kw):
         on_run(now["run"])
         return now["body"]
     monkeypatch.setattr(run_check, "reference", lambda *a, **k: None)

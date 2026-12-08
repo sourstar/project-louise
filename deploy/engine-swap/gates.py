@@ -6,9 +6,10 @@ run moved (635eb87f -> f1710e58), and five more collections on Nemotron - Normat
 EUR-Lex5, EUR-Lex5.next - were left holding only the old run's statement, so their vector legs were withheld on the
 new run with every check of the pass green. The list had aged unseen in a script that lived only on the node.
 
-The rule:
-  - the gate list is EVERY collection in config/collections/*.toml whose embed_model's or query_model's run moved
-    between the runs read before the swap and after it (one entry per side);
+The rule (the gate is PER EMBEDDER — operator, 2026-12-05 and 2026-12-06):
+  - the gate list is every distinct EMBEDDER (an embed_model or query_model named by config/collections/*.toml)
+    whose run moved between the runs read before the swap and after it — one line per embedder, never one per
+    collection; the pass runs `louise hold embedder check <embedder>` once per line;
   - after the gates, a collection whose NEW document run has no statement fails the pass, as a moved fingerprint
     does (`missing`).
 
@@ -19,7 +20,7 @@ Input: the config directory (the node's /config/collections), and the two run fi
 Usage, beside the pass:
     python3 gates.py list    --config /config/collections --before runs-before.txt --after runs-after.txt
     python3 gates.py missing --config /config/collections --data /data/collections --after runs-after.txt
-`list` prints "<collection> <doc|query> <model>" per gate; `missing` prints the sides lacking a statement for
+`list` prints one "<embedder>" per line, each to gate once; `missing` prints the sides lacking a statement for
 their new run (`<collection>`, `<collection>:query` for an asymmetric space's query side) and exits 1 if there is any.
 
 Standard library only (tomllib): the pass runs it on the host, outside the app's image. The standardised
@@ -61,16 +62,21 @@ def collection_models(config_dir: Path) -> dict[str, dict[str, str]]:
     return out
 
 
-def gate_list(config_dir: Path, before: dict[str, str], after: dict[str, str]) -> list[tuple[str, str, str]]:
-    """(collection, side, model) for every side whose model's run moved, or whose model has no run after the swap."""
-    gates = []
-    for name, sides in collection_models(config_dir).items():
-        for side, model in sides.items():
+def gate_list(config_dir: Path, before: dict[str, str], after: dict[str, str]) -> list[str]:
+    """THE EMBEDDERS TO GATE, each ONCE (operator, 2026-12-05: "The gate is per embedder, not per collection").
+
+    Every distinct model named as an embed_model or query_model by a held collection whose run moved, or that has
+    no run after the swap. The pass calls `louise hold embedder check <model>` once per line: one call gates that
+    embedder for every collection on it (one full gate of the run, every other space's statement derived from the
+    run's answers; app/hold), and `missing` then proves each collection holds its statement."""
+    models: set[str] = set()
+    for sides in collection_models(config_dir).values():
+        for model in sides.values():
             if model not in before and model not in after:
                 continue  # a model the pass does not run behind VeGa (none of the swap's business)
             if before.get(model) != after.get(model):
-                gates.append((name, side, model))
-    return gates
+                models.add(model)
+    return sorted(models)
 
 
 def missing(config_dir: Path, data_dir: Path, after: dict[str, str]) -> list[str]:
@@ -108,8 +114,8 @@ def main(argv: list[str] | None = None) -> int:
     m.add_argument("--after", required=True, type=Path)
     args = ap.parse_args(argv)
     if args.verb == "list":
-        for name, side, model in gate_list(args.config, read_runs(args.before), read_runs(args.after)):
-            print(name, side, model)
+        for model in gate_list(args.config, read_runs(args.before), read_runs(args.after)):
+            print(model)
         return 0
     lacking = missing(args.config, args.data, read_runs(args.after))
     for name in lacking:

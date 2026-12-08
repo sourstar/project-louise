@@ -6,6 +6,7 @@ a spec whose `Inventory` is `HtmlIndex` (LEGI), the files the directory's
 own index page lists (`list_index`), never a crawl.
 """
 import contextlib
+import email.utils
 import json
 import os
 import re
@@ -54,7 +55,8 @@ FSYNC_EVERY_BYTES = 8 << 20
 # live against dumps.wikimedia.org. The policy asks for a descriptive product
 # string with a contact URL and the underlying library; other mirrors simply
 # ignore the header, so it is sent unconditionally.
-_USER_AGENT = origin_client.USER_AGENT
+def _user_agent() -> str:
+    return origin_client.user_agent()
 
 
 # ONE STEADY CLIENT PER ORIGIN, RAGE's (app/rage/origin_client.py): every GET
@@ -65,10 +67,89 @@ _client_for = origin_client.client_for
 say_refused = origin_client.say_refused
 
 
+# THE ORIGIN'S TIME, KEPT ON OUR DISK (operator, 2026-12-07: "YOU KEEP ON OUR
+# DISK THE SAME REMOTE TIMESTAMP"): a landed file's modification time is the
+# origin's own — its `Last-Modified` (RFC 9110 §8.8.2), else the date its
+# listing gave (`RemoteFile.mtime`) — never the moment we wrote it, as
+# `wget -N`, `curl -R` and `rsync -t` keep it. A copy's timestamp then says
+# which of the origin's versions it is: two versions are two times whatever
+# the local clock's tick, and the size-and-time quick check compares like with
+# like. Neither stated: the write time stands.
+def origin_time(last_modified: str | None, remote: RemoteFile) -> float | None:
+    """The origin's time for a landed file, in epoch seconds, or None."""
+    if last_modified:
+        try:
+            return email.utils.parsedate_to_datetime(last_modified).timestamp()
+        except (TypeError, ValueError, IndexError, OverflowError):
+            pass
+    m = getattr(remote, "mtime", None)
+    return float(m) if isinstance(m, (int, float)) and not isinstance(m, bool) and m > 0 else None
+
+
+def land(part: Path, dest: Path, last_modified: str | None, remote: RemoteFile) -> None:
+    """`part` replaces `dest`, which keeps the origin's time (`origin_time`),
+    its access time now — but for ONE case: a held copy of the same size and
+    the same second as that time, whose bytes differ. Its (size, mtime) would
+    not move, and every reader that judges a file changed by them (discovery's
+    gate, a container's pack, the read stage) would keep what it made of the
+    old bytes for ever. There the write time stands and a line says so: where
+    the stamp cannot tell two versions apart the content decides, Git's
+    "racily clean" rule (Documentation/technical/racy-git.txt) applied at the
+    one place that sets a landed file's time. Setting the time never raises: a
+    time not kept is the write time."""
+    t = origin_time(last_modified, remote)
+    if t is not None and stamp_hides_a_change(part, dest, t):
+        say_write_time_kept(dest)
+        t = None
+    os.replace(part, dest)
+    if t is None:
+        return
+    try:
+        os.utime(dest, ns=(time.time_ns(), round(t * 1_000_000_000)))
+    except OSError:
+        pass
+
+
+def stamp_hides_a_change(new: Path, held: Path, t: float | None = None) -> bool:
+    """Whether `held` has `new`'s size and the second of `t` (`new`'s own
+    mtime when not given) but other bytes: `new` replacing it under that time
+    would move nothing a stamp reader sees. Compared at the second, the
+    coarsest any reader keys on; the bytes read only then — the coincidence,
+    never an ordinary landing. Also the engine's promotion of a staged copy
+    (engine._promote), which carries the time `land` gave it."""
+    try:
+        h, n = held.stat(), new.stat()
+    except OSError:
+        return False
+    if h.st_size != n.st_size or int(h.st_mtime) != int(n.st_mtime if t is None else t):
+        return False
+    return not _same_bytes(new, held)
+
+
+def say_write_time_kept(dest: Path) -> None:
+    print(f"{time.strftime('%H:%M:%S')} [{dest.name}] new bytes under the held copy's size and "
+          f"origin time: the write time kept, so the change shows", flush=True)
+
+
+def _same_bytes(a: Path, b: Path, block: int = 8 << 20) -> bool:
+    """Byte for byte. Not `filecmp.cmp`: its cache is keyed on (type, size,
+    mtime), the very stamp that cannot tell these two apart."""
+    try:
+        with open(a, "rb") as fa, open(b, "rb") as fb:
+            while True:
+                x, y = fa.read(block), fb.read(block)
+                if x != y:
+                    return False
+                if not x:
+                    return True
+    except OSError:
+        return False                      # unreadable: not shown the same, so the stamp moves
+
+
 def headers_for(endpoint: Endpoint) -> dict:
     """The request headers every GET of this transport sends: the product
     string, and the bearer token read from its path (invariant 8)."""
-    headers = {"User-Agent": _USER_AGENT}
+    headers = {"User-Agent": _user_agent()}
     if endpoint.auth_token_path is not None:
         headers["Authorization"] = f"Bearer {endpoint.auth_token_path.read_text().strip()}"
     return headers
@@ -175,7 +256,7 @@ class HttpsTransport:
         listing and the path are what say a held copy is current there.
         The ENGINE decides that, from the spec's `Inventory`
         (`built_on_request`); this only answers the HEAD."""
-        headers = {"User-Agent": _USER_AGENT}
+        headers = {"User-Agent": _user_agent()}
         if endpoint.auth_token_path is not None:
             headers["Authorization"] = f"Bearer {endpoint.auth_token_path.read_text().strip()}"
         try:
@@ -226,7 +307,7 @@ class HttpsTransport:
                 have += _stream_range(url, headers, f, have, end, whole=(have == 0 and end == total - 1))
         if have != total:
             raise TransportError(f"{url}: {have} bytes where the origin's Range says {total}")
-        os.replace(part, dest)
+        land(part, dest, None, remote)                # the listing's date: no header read here
         return have
 
     def fetch_one(self, endpoint: Endpoint, remote: RemoteFile, dest: Path,
@@ -252,7 +333,7 @@ class HttpsTransport:
         part = dest.with_name(dest.name + ".part")
         part.parent.mkdir(parents=True, exist_ok=True)
         url = _url(endpoint, remote)
-        headers = {"User-Agent": _USER_AGENT}
+        headers = {"User-Agent": _user_agent()}
         mode = "wb"
         if resume_from > 0 and part.is_file():
             headers["Range"] = f"bytes={resume_from}-"
@@ -278,6 +359,7 @@ class HttpsTransport:
                     if etag and r.status_code == 304:
                         return None, r.headers.get("etag") or etag
                     stated = r.headers.get("etag")
+                    last_modified = r.headers.get("last-modified")
                     if resume_from > 0 and r.status_code == 200:
                         # server ignored Range -> must restart from scratch
                         mode = "wb"
@@ -314,7 +396,7 @@ class HttpsTransport:
             # origin's episode, and engine.transient reads it by its name
             raise TransportError(f"{url}: {type(e).__name__}: {e}") from e
         size = part.stat().st_size
-        os.replace(part, dest)
+        land(part, dest, last_modified, remote)
         return size, stated
 
 
@@ -624,7 +706,7 @@ def _fetch_segmented(transport, endpoint: Endpoint, remote: RemoteFile,
             f.truncate(total)
 
     url = _url(endpoint, remote)
-    headers = {"User-Agent": _USER_AGENT}
+    headers = {"User-Agent": _user_agent()}
     if endpoint.auth_token_path is not None:
         headers["Authorization"] = f"Bearer {endpoint.auth_token_path.read_text().strip()}"
 
@@ -679,6 +761,6 @@ def _fetch_segmented(transport, endpoint: Endpoint, remote: RemoteFile,
         raise TransportError(
             f"{url}: segmented download ended short "
             f"({sum(done)}/{total} bytes) — not recording a partial file")
-    os.replace(part, dest)
+    land(part, dest, None, remote)
     sidecar.unlink(missing_ok=True)
     return total

@@ -50,11 +50,14 @@ TABLE_IN_RAM = "--lazy-mode:off"
 def test_each_arm_is_the_35b_s_file_but_for_its_name_and_weights(arm, name, file):
     assert arm["name"] == name
     assert arm["parameters"]["model"] == "llama-cpp/models/Qwen4-35B-A3B-GGUF/" + file
-    rest = lambda a: {**{k: v for k, v in a.items() if k not in ("name", "parameters", "reasoning_effort", "options")},
+    rest = lambda a: {**{k: v for k, v in a.items()
+                         if k not in ("name", "parameters", "reasoning_effort", "reasoning", "options")},
                       "parameters": {k: v for k, v in a["parameters"].items() if k != "model"}}
     assert rest(arm) == rest(THE_35B)
     assert arm["options"] == THE_35B["options"] + [TABLE_IN_RAM], "and the flag that holds Qwen4's table in RAM"
     assert (THE_35B["reasoning_effort"], arm["reasoning_effort"]) == ("none", "off"), "each template's word for no thinking"
+    assert ("reasoning" not in THE_35B, arm["reasoning"]) == (True, {"disable": True}), \
+        "LocalAI turns the 35B's \"none\" into its own disable; Qwen4's \"off\" it does not, so the file says it"
     assert arm["concurrency_groups"] == ["louise-large-chat"] and arm["chat_template_kwargs"] == {"enable_thinking": False}
 
 
@@ -112,6 +115,53 @@ def test_qwen4_s_n_gram_table_is_held_in_host_ram_by_upstream_s_own_flag(arm):
     flag, value = TABLE_IN_RAM.split(":", 1)
     assert flag.startswith("-") and (flag, value) == ("--lazy-mode", "off")
     assert not [o for o in THE_35B["options"] if "lazy" in o], "the 35B has no such table"
+
+
+DESCRIBER = _read(MODELS / "louise-describe-qwen4-35b-a3b.yaml")
+
+
+def _localai_kwargs(model: dict, *, supports_thinking: bool = True) -> dict:
+    """The chat_template_kwargs LocalAI v4.11.0 (the node's) sends the template for a request that names no thinking
+    setting of its own, as the describer's never does. Its steps, in its own order:
+    - core/http/middleware/request.go: `ApplyReasoningEffort(model's reasoning_effort)`: "none" sets
+      `reasoning.disable`; minimal/low/medium/high clear it unless the file set it; any other word ("off") leaves it.
+    - core/config/gguf.go `applyDetectedThinkingConfig`: a still-unset `reasoning.disable` becomes
+      `not SupportsThinking`, which the backend reads from the template: Qwen4's supports thinking.
+    - core/backend/options.go: metadata `enable_thinking` from `reasoning.disable`, `reasoning_effort` as is.
+    - core/config/model_config.go `ResolveChatTemplateKwargs`: the file's chat_template_kwargs, then the metadata
+      OVER them, "true"/"false" made booleans."""
+    disable = (model.get("reasoning") or {}).get("disable")
+    effort = model.get("reasoning_effort", "")
+    if effort.lower() == "none":
+        disable = True
+    elif effort.lower() in ("minimal", "low", "medium", "high") and not disable:
+        disable = False
+    if disable is None:
+        disable = not supports_thinking
+    meta = {"enable_thinking": "false" if disable else "true"}
+    if effort:
+        meta["reasoning_effort"] = effort
+    coerce = {"true": True, "false": False}
+    return {**model.get("chat_template_kwargs", {}), **{k: coerce.get(v, v) for k, v in meta.items()}}
+
+
+@pytest.mark.parametrize("model", [ARM1, ARM2, ARM3, DESCRIBER], ids=["arm1", "arm2", "arm3", "describer"])
+def test_each_qwen4_file_turns_thinking_off_through_localai_as_the_node_runs_it(model):
+    """The node, 2026-12-06 (München, describe-ten-1206): every describer request HTTP 500, the template's "Conflicting
+    thinking settings: enable_thinking=true with reasoning_effort=off". The file's own `enable_thinking: false` never
+    reached the template: LocalAI's probe set thinking on, and its metadata goes over the file's kwargs. The template
+    test above rendered the file's kwargs alone and could not see it."""
+    kwargs = _localai_kwargs(model)
+    assert kwargs["enable_thinking"] is False and kwargs["reasoning_effort"] == "off"
+    assert _render(**kwargs).endswith("<|im_start|>assistant\n<think></think>")
+    shipped = {k: v for k, v in model.items() if k != "reasoning"}     # the files as they were until 2026-12-06
+    with pytest.raises(ValueError, match="Conflicting thinking settings: enable_thinking=true with reasoning_effort=off"):
+        _render(**_localai_kwargs(shipped))
+
+
+def test_the_35b_s_none_still_turns_its_thinking_off_through_localai():
+    """"none" is the one word LocalAI turns into its own disable, which is why the 35B never needed the line."""
+    assert _localai_kwargs(THE_35B)["enable_thinking"] is False
 
 
 def test_arm_3_is_arm_1_with_its_own_mtp_head_and_no_draft_file():

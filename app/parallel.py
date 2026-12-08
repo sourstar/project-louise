@@ -30,7 +30,7 @@ import sys
 import threading
 import time
 import weakref
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from concurrent.futures import FIRST_COMPLETED, CancelledError, Future, ProcessPoolExecutor, wait
 from concurrent.futures import process as _cf_process
 from concurrent.futures.process import BrokenProcessPool
@@ -803,7 +803,7 @@ class _LaneTask:
         return rows
 
 
-def recycle_for_room(name: str | None, own_slots: int = 0) -> int:
+def recycle_for_room(name: str | None, own_slots: int = 0, *, needed_by: str | None = None) -> int:
     """The pool stopped (`discard`) because its children's KEEP holds the
     room a part needs (2026-11-20: eleven children at 0.69-1.88 GB, four of
     them idle, beside a 4.12 GB main process; their plugin caches, as
@@ -826,8 +826,8 @@ def recycle_for_room(name: str | None, own_slots: int = 0) -> int:
             return 0
         ex, n, _pool, _pool_size = _pool, _pool_size, None, 0
     discard(ex)
-    print(f"{_hms()} [parse pool] its {n} children stopped: what they kept held the room a "
-          f"{name} part needed; the next batch starts fresh ones", file=sys.stderr, flush=True)
+    print(f"{_hms()} [parse pool] its {n} children stopped: what they kept held the room "
+          f"{needed_by or f'a {name} part'} needed; the next batch starts fresh ones", file=sys.stderr, flush=True)
     return n
 
 
@@ -1815,6 +1815,10 @@ POOL_MEMORY_FRACTION = NEVER_FITS_FRACTION
 #: threshold, so an ordinary part never holds more than a large row does
 PART_PEAK_BYTES = LARGE_PEAK_BYTES
 _reserved = 0
+#: of `_reserved`, what `hold` counts: bytes RESIDENT already, which the
+#: cgroup's working set holds too. Counted against the budget, never twice
+#: against the measured room (`_measured_room`).
+_resident = 0
 _reserved_cv = threading.Condition()
 
 
@@ -1886,33 +1890,43 @@ IN_PROCESS_PEAK_BYTES = 256 * 2 ** 20
 
 def _measured_room(need: int) -> bool:
     """Room in the cgroup, as measured now, for `need` beside what is in
-    flight; True where no limit reads."""
+    flight and not resident yet; True where no limit reads.
+
+    WHAT `hold` COUNTS IS IN THE WORKING SET ALREADY (2026-12-07, München,
+    11:29:38Z): the wikidata pack's answered slices, 4.6 GiB of its open chunk
+    held in the main process until the chunk is written, were counted in
+    `used` and again in `_reserved`. With nothing of the pass computing, its
+    next child (1.1 GiB) was refused for 600 s at 18.4 + 4.6 + 1.1 against
+    20.4 GiB — room it held itself and could give back only once that child
+    had answered. The pass stopped and lost the chunk's work. A part's
+    reservation is a peak still to come, so it stays beside `used`."""
     from .scheduled_checks import cgroup_memory
     got = cgroup_memory()
     if got is None:
         return True
     limit, used = got
-    return used + _reserved + need <= limit * ADMIT_FRACTION
+    return used + (_reserved - _resident) + need <= limit * ADMIT_FRACTION
 
 
-def _reserve(need: int, *, wait: bool, until: float) -> bool:
+def _reserve(need: int, *, wait: bool, until: float, who: str = "a part") -> "Reservation | None":
     """`need` bytes of the pool's budget, at once or — `wait` — until
     `until`: within the budget (granted where nothing is reserved: a part
     that fits the limit at all runs alone; `never_fits` refused the others)
     AND within the cgroup's measured room (`_measured_room`, never
     exempted: a pool whose idle children hold the room defers the part, it
-    does not start it). False when it is not to be had."""
-    global _reserved
+    does not start it). The grant is its handle (`Reservation`, `who` took
+    it), the one way to give it back; None when it is not to be had."""
     budget = pool_memory()
-    with _reserved_cv:
-        while ((budget is not None and _reserved and _reserved + need > budget)
-               or not _measured_room(need)):
+    while True:
+        _settle()                           # a dropped handle's bytes back before asking
+        with _reserved_cv:
+            if not ((budget is not None and _reserved and _reserved + need > budget)
+                    or not _measured_room(need)):
+                return Reservation(need, who)
             if not wait or time.monotonic() >= until or _stopped():
-                return False
+                return None
             _reserved_cv.wait(min(_slice(), max(0.01, until - time.monotonic())))
-            _beat()                         # a bounded wait of its own: alive
-        _reserved += need
-        return True
+        _beat()                             # a bounded wait of its own: alive
 
 
 #: a child gives back the heap a heavy part freed (glibc's `malloc_trim`,
@@ -1939,6 +1953,29 @@ def _anon_of(pid: int | str) -> int | None:
     except (OSError, ValueError):
         return None
     return None
+
+
+def give_back_heap() -> tuple[int, int, float] | None:
+    """THIS process's freed heap given back to the system: Arrow's pool
+    (`backend.release_arrow_memory`) and glibc's (`malloc_trim(0)`, the call
+    `_give_back` makes in a child and app/idle_trim.py in the web). No
+    `gc.collect`: a worker's main process holds millions of live objects, and
+    a collection would stall it for what its pass already let go.
+    (anon before, anon after, ms); None without glibc or /proc. Never raises."""
+    before = _rss_anon()
+    t0 = time.perf_counter()
+    try:
+        import ctypes
+
+        from app.backend import release_arrow_memory
+        release_arrow_memory()
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except Exception:   # noqa: BLE001 — giving memory back is never a reason to fail
+        return None
+    after = _rss_anon()
+    if before is None or after is None:
+        return None
+    return before, after, (time.perf_counter() - t0) * 1000
 
 
 #: this process's give-back threshold: TRIM_ABOVE_BYTES, raised past what a
@@ -1994,60 +2031,277 @@ def _compute_heavy(kind: str, collection, rows: list[dict]) -> list[tuple[bool, 
     return out
 
 
-def _reservation_releaser(need: int):
-    """The reservation given back ONCE: the part's future done, or its batch
-    failed (as `_lane_releaser`)."""
-    done = threading.Lock()
+# A RESERVATION IS A HANDLE (2026-12-08; the operator: "build the reservation
+# handle version of the leak guard"). München, 05:27Z: 11.0 GiB reserved, 0.0
+# of it held, no parse child alive, seven pipeline threads waiting for room —
+# bytes `_reserve` had granted that no release owned (`reserve` asked twice
+# and wrapped once; fixed by 67a302f5), and nothing could tell them from a
+# part's. Every grant is now a `Reservation` made INSIDE `_reserve` or `hold`,
+# with the counters, and entered in `_live` with who took it and when; calling
+# it is the one way to give it back. A handle dropped without being called can
+# never be given back by anyone: `weakref.finalize` records its token, and the
+# next admission (`_settle`) gives its bytes back and says who took it — that
+# leak class heals itself and names its path. The finalizer only appends to a
+# deque: it runs in whatever thread drops the handle or triggers a collection,
+# and taking `_reserved_cv` or stderr's lock there could deadlock against a
+# thread that holds one and waits for the other.
+# AGE ALONE GIVES NOTHING BACK: a large part's bound passes an hour from ~2.8 GB
+# (LARGE_SECONDS_PER_BYTE), the pack's chunk has 1,800 s, a prefetch across a
+# pause has no bound, and giving away bytes still in use admits work into
+# memory that is not free — the kill the admission exists to prevent. A
+# reservation alive past RESERVATION_SAY_S is said once, and kept.
+# Standardised: Python's own pattern for a resource dropped unclosed (CPython's
+# ResourceWarning on a file, `weakref.finalize` as its documentation advises
+# over `__del__`); C++'s RAII is the same idea.
 
-    def release(_f=None) -> None:
-        global _reserved
-        if done.acquire(blocking=False):
-            with _reserved_cv:
-                _reserved = max(0, _reserved - need)
+#: a reservation alive this long is said, once, and KEPT
+RESERVATION_SAY_S = 3600.0
+#: the ages are read at most this often (a walk of `_live`, under the lock)
+RESERVATION_AGES_EVERY_S = 60.0
+#: token -> (bytes, resident, who, monotonic time taken), every handle alive
+_live: dict[int, tuple[int, bool, str, float]] = {}
+#: tokens of handles dropped without being given back: the finalizer's only
+#: write (an append, atomic, no lock), drained by `_settle`
+_dropped_tokens: deque[int] = deque()
+_said_old: set[int] = set()
+_next_token = 0
+_ages_read_at = 0.0
+
+
+def _forget_token(token: int) -> tuple[int, bool, str, float] | None:
+    """`token`'s bytes out of the counters and `_live`, once: None when they
+    were out already. With `_reserved_cv` held."""
+    global _reserved, _resident
+    entry = _live.pop(token, None)
+    _said_old.discard(token)
+    if entry is None:
+        return None
+    need, res, _who, _at = entry
+    _reserved = max(0, _reserved - need)
+    if res:
+        _resident = max(0, _resident - need)
+    return entry
+
+
+class Reservation:
+    """`need` bytes of the pool's budget, granted to `who`; given back ONCE by
+    calling it — `give()`, or as a future's done-callback, `give(f)` — and a
+    second call gives nothing. Made only by `_reserve` and `hold`, with
+    `_reserved_cv` held: the counters and `_live` move together. Dropped
+    without being called, its bytes are given back and said (`_settle`)."""
+
+    __slots__ = ("need", "who", "_token", "_fin", "__weakref__")
+
+    def __init__(self, need: int, who: str, *, resident: bool = False) -> None:
+        global _reserved, _resident, _next_token
+        _next_token += 1
+        self.need, self.who, self._token = need, who, _next_token
+        self._fin = weakref.finalize(self, _dropped_tokens.append, self._token)
+        self._fin.atexit = False                    # an exit is not a leak
+        _live[self._token] = (need, resident, who, time.monotonic())
+        _reserved += need
+        if resident:
+            _resident += need
+
+    def __call__(self, _f=None) -> None:
+        if self._fin.detach() is None:              # one-shot: detach is atomic
+            return
+        with _reserved_cv:
+            _forget_token(self._token)
+            _reserved_cv.notify_all()
+
+    def __repr__(self) -> str:
+        return f"<Reservation {self.need / 2 ** 30:.2f} GiB for {self.who}>"
+
+
+def _settle(now: float | None = None) -> None:
+    """The handles dropped without being given back: their bytes given back
+    and SAID, with who took them; and, at most every RESERVATION_AGES_EVERY_S,
+    each reservation alive past RESERVATION_SAY_S said once and kept. The
+    lines are printed with no lock held. Never raises."""
+    global _ages_read_at
+    t = time.monotonic() if now is None else now
+    if not _dropped_tokens and t - _ages_read_at < RESERVATION_AGES_EVERY_S:
+        return
+    lines: list[str] = []
+    with _reserved_cv:
+        while _dropped_tokens:
+            entry = _forget_token(_dropped_tokens.popleft())
+            if entry is not None:
+                lines.append(f"a reservation of {entry[0] / 2 ** 30:.2f} GiB for {entry[2]}, taken "
+                             f"{(t - entry[3]) / 60:.0f} min ago, was dropped without being given back: "
+                             f"given back now — that path leaks")
                 _reserved_cv.notify_all()
-    return release
+        if t - _ages_read_at >= RESERVATION_AGES_EVERY_S:
+            _ages_read_at = t
+            for token, (need, _res, who, at) in _live.items():
+                if t - at > RESERVATION_SAY_S and token not in _said_old:
+                    _said_old.add(token)
+                    lines.append(f"a reservation of {need / 2 ** 30:.2f} GiB for {who} has been held "
+                                 f"{(t - at) / 60:.0f} min and is not given back yet: kept (age alone "
+                                 f"gives nothing back)")
+    for line in lines:
+        print(f"{_hms()} [parse pool] {line}", file=sys.stderr, flush=True)
+
+
+def reservations() -> list[dict]:
+    """Every reservation alive, oldest first: who took it, its bytes, the
+    seconds it has been held, and whether `hold` counts it (resident)."""
+    _settle()
+    t = time.monotonic()
+    with _reserved_cv:
+        alive = sorted(_live.values(), key=lambda e: e[3])
+    return [{"who": who, "bytes": need, "held_s": round(t - at, 1), "resident": res}
+            for need, res, who, at in alive]
 
 
 def reserved() -> int:
     """The bytes the parts in flight have reserved now."""
+    _settle()
     with _reserved_cv:
         return _reserved
 
 
-def reserve(need: int, *, wait_s: float = 0.0) -> Callable[[], None] | None:
+def resident() -> int:
+    """Of `reserved()`, the bytes `hold` counts: resident already."""
+    _settle()
+    with _reserved_cv:
+        return _resident
+
+
+def reserve(need: int, *, wait_s: float = 0.0, beside: str | None = None,
+            who: str | None = None) -> Callable[[], None] | None:
     """`need` bytes of the pool's memory for work in the worker's cgroup that
     is NOT one of `compute`'s parts — a pass with children of its own (the
     wikidata pack's), a prefetch — through the same admission (`_reserve`:
     the budget and the cgroup's measured room under ADMIT_FRACTION), within
-    `wait_s`. Returns the one-shot release, or None when it is not to be had.
+    `wait_s`. Returns its handle (`Reservation`, the one-shot release), or
+    None when it is not to be had. `who` names the asker in what is said of
+    the reservation (`_settle`, `room_said`); `beside` names it otherwise.
 
     WHY (2026-12-03, the third worker hold, 10:41Z): at the resume the
     admission granted eleven parts at ~6 GiB held — right by its rule — and
     then the wikidata pack pass's eleven children (4.04 GiB) and the main
     process's growth took memory nobody had asked it for; nothing the
     admission did not see could be held back. What runs beside the parts now
-    asks the same budget, so each side sees the other's reservations."""
+    asks the same budget, so each side sees the other's reservations.
+
+    `beside`: who asks, for work that runs BESIDE the pool in children of its
+    own (the wikidata pack's pass), never for work sent to the pool (a
+    prefetch). Where such an ask WAITS and the cgroup's room is what refuses
+    it, the pool's children are stopped for it when they keep at least the
+    room it is short of and no part is in them (`_keep_given_for`,
+    `recycle_for_room`).
+
+    WHY (2026-12-07, München, 10:23Z): the pack pass resumed at entity
+    19,000,000 waited 600 s for ONE child (1.1 GiB) and stopped with no
+    chunk, lap after lap. The worker's working set was 19.6 GiB against the
+    admission's 20.4 GiB line, the main process held 6.31 GiB, and fifteen
+    parse children held 12.42 GiB (0.83-0.91 each) while the pool ran 0.1-0.6
+    of its 11 slots. A parse part short of room had the keep given back
+    (`recycle_for_room`, 2026-11-20); what waited beside the pool did not,
+    and the trickle of parts kept `release_idle`'s 600 s quiet from ever
+    coming."""
     if need <= 0:
         return lambda _f=None: None
-    if not _reserve(need, wait=wait_s > 0, until=time.monotonic() + max(0.0, wait_s)):
+    label = who or beside or "work beside the pool"
+    until = time.monotonic() + max(0.0, wait_s)
+    if beside is not None and wait_s > 0:
+        # ONE ASK, ONE RESERVATION (2026-12-08, München, 05:27Z: 11.0 GiB
+        # reserved, 0.0 held, no child alive, seven pipeline threads waiting
+        # for room). This first try took `need` when it was granted, and the
+        # ask below took it again: one release for two reservations, so each
+        # wikidata child asked this way while the room was free left 1.1 GiB
+        # reserved for ever, until no part of any collection could start.
+        got = _reserve(need, wait=False, until=until, who=label)
+        if got is not None:
+            return got
+        _keep_given_for(need, beside)
+    return _reserve(need, wait=wait_s > 0, until=until, who=label)
+
+
+def pool_keep() -> tuple[int, int]:
+    """(children, the anonymous memory they keep now) of the shared parse
+    pool; (0, 0) with no pool."""
+    with _lock:
+        ex = _pool
+    if ex is None:
+        return 0, 0
+    procs = list((getattr(ex, "_processes", None) or {}).values())
+    return len(procs), sum(_anon_of(p.pid) or 0 for p in procs)
+
+
+def room_short(need: int) -> int | None:
+    """How far the cgroup's measured room (`_measured_room`) is short of
+    `need` beside what is reserved now, in bytes: 0 when it fits, None where
+    no limit reads."""
+    from .scheduled_checks import cgroup_memory
+    got = cgroup_memory()
+    if got is None:
         return None
-    return _reservation_releaser(need)
+    limit, used = got
+    _settle()
+    with _reserved_cv:
+        ahead = _reserved - _resident
+    return max(0, int(used + ahead + need - limit * ADMIT_FRACTION))
 
 
-def hold(n: int) -> Callable[[], None]:
+def _keep_given_for(need: int, who: str) -> int:
+    """The pool stopped for `who`'s `need` when what its children keep is
+    at least the room it is short of, and no part is in them
+    (`recycle_for_room` decides that last). Returns how many children it
+    had (0: nothing stopped)."""
+    short = room_short(need)
+    if not short:
+        return 0
+    n, kept = pool_keep()
+    if n == 0 or kept < short:
+        return 0
+    return recycle_for_room(who, needed_by=f"{who} ({need / 2 ** 30:.1f} GiB; {short / 2 ** 30:.1f} GiB short, "
+                                          f"{kept / 2 ** 30:.1f} GiB kept by {n} children)")
+
+
+def room_said(need: int) -> str:
+    """Who holds the room `need` waits for, in words, for the line that says
+    it waits or gives up: the working set against the admission's line,
+    what is reserved, and what the pool's children keep — with who is in
+    the pool, which is why it was not given back."""
+    from .scheduled_checks import cgroup_memory
+    words = []
+    got = cgroup_memory()
+    if got is not None:
+        limit, used = got
+        words.append(f"working set {used / 2 ** 30:.1f} GiB of {limit * ADMIT_FRACTION / 2 ** 30:.1f} admitted")
+    words.append(f"{reserved() / 2 ** 30:.1f} GiB reserved ({resident() / 2 ** 30:.1f} of it held, resident)")
+    ahead = [r for r in reservations() if not r["resident"]]
+    if ahead:
+        # WHO holds them (2026-12-08: 11.0 GiB reserved and nobody named)
+        words.append("the oldest for " + ", ".join(
+            f"{r['who']} ({r['bytes'] / 2 ** 30:.1f} GiB, {r['held_s'] / 60:.0f} min)" for r in ahead[:3])
+            + (f" and {len(ahead) - 3} more" if len(ahead) > 3 else ""))
+    n, kept = pool_keep()
+    if n:
+        inside = _in_use()
+        words.append(f"the parse pool's {n} children keep {kept / 2 ** 30:.1f} GiB"
+                     + (f", a part in it ({', '.join(inside)})" if inside else ""))
+    return "; ".join(words)
+
+
+def hold(n: int, who: str = "bytes a pass holds") -> Callable[[], None]:
     """Count `n` bytes the caller ALREADY holds as reserved, with no
     admission: they are resident, there is nothing to refuse; the one-shot
     release gives them back. For what a pass keeps after the work that made
     it was admitted and has ended — the wikidata pack's slices, from the
-    child's answer to their chunk's commit (2026-12-03, the sixth worker
+    child's answer until each is in its chunk's file, and their label rows
+    until the chunk's commit (2026-12-03, the sixth worker
     kill: 2.2 GB of them in the main process, counted nowhere), so the
-    budget and every later admission see them."""
-    global _reserved
+    budget and every later admission see them: against the budget as
+    reserved, against the cgroup's measured room once, in its working set
+    (`_resident`, `_measured_room`)."""
     if n <= 0:
         return lambda _f=None: None
     with _reserved_cv:
-        _reserved += n
-    return _reservation_releaser(n)
+        return Reservation(n, who, resident=True)
 
 
 # A ROW DEFERRED IS ASKED AGAIN, NEVER WAITED FOR AGAIN (2026-11-23, defect 3
@@ -2635,8 +2889,10 @@ def compute(kind: str, collection, rows, *, wait_for_room: bool = True) -> list[
                 if need:
                     # THE POOL'S MEMORY: the estimates of every part in flight
                     # within the budget, waited for as the lane is
-                    if not _reserve(need, wait=ask and not futures,
-                                    until=time.monotonic() + LARGE_WAIT_S):
+                    got = _reserve(need, wait=ask and not futures, until=time.monotonic() + LARGE_WAIT_S,
+                                   who=f"a {kind} part of {getattr(collection, 'name', '?')} "
+                                       f"({len(part)} row{'s' if len(part) != 1 else ''})")
+                    if got is None:
                         for give in gives:
                             give()
                         if futures or _stopped():
@@ -2651,7 +2907,7 @@ def compute(kind: str, collection, rows, *, wait_for_room: bool = True) -> list[
                                                         f"at {need / 2 ** 30:.1f} GB {_waited(again, wait_for_room)}")))
                         nxt += 1
                         continue
-                    gives.append(_reservation_releaser(need))
+                    gives.append(got)
                 if again:
                     _note_deferred(collection, part, deferred=False)     # admitted: forgotten
                 lanes.extend(gives)
@@ -3126,7 +3382,7 @@ def prefetch(collection, rows) -> list[str]:
         # hold saw it. It reserves the undeclared part's default, never waits
         # (refused: not sent, and the stage pays for it later, as before
         # prefetch existed), is in flight until done, and gives back its heap
-        give = reserve(UNDECLARED_PART_PEAK_BYTES)
+        give = reserve(UNDECLARED_PART_PEAK_BYTES, who=f"a preparation of {collection.name}")
         if give is None:
             with _lock:
                 _prefetched.pop(memo_key, None)

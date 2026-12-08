@@ -17,6 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from app import fetch_identity
 from app.hold import update
 from app.plugins.wikidata import completion
 
@@ -202,6 +203,6 @@ def test_the_pass_mends_a_dump_off_its_md5_by_its_bad_block_never_fetching_it_wh
         assert dump.read_bytes() == good
         asked = origin.range_requests[rel]
         assert asked[0] == "bytes=0-0" and len(asked) == 2, asked
-        assert origin.last_user_agent[rel].startswith("louise-rag/")
+        assert origin.last_user_agent[rel].startswith(fetch_identity.name() + " (+")
     finally:
         origin.httpd.shutdown()

@@ -346,6 +346,7 @@ def test_a_known_total_is_shown_as_a_fetch_bar_whoever_fetches(client):
     assert "fetch stage: off" not in text and ">fetched (" in text
     i = text.index(">fetched (")
     assert "/ 503.521" in text[i:i + 600], text[i:i + 600]
+    assert "/ 503.521 · 0,0 %" in text[i:i + 600], "its share, as the other stages show it (2026-12-06)"
 
 
 def test_network_page_honest_empty_state(client):
@@ -469,7 +470,7 @@ def test_system_page_shows_the_node_models(models_page):
     # the two chat settings (operator, 2026-11-25), each the environment's until set
     assert _model_inputs(html) == {"chat_large": "chat-env", "chat_small": "chat-env", "chat": "chat-env",
                                    "translate": "madlad-env", "image_to_text": "", "reading": "",
-                                   "stt_model": "stt-x", "vad_model": "vad-x", "tts_model": "", "tts_voice": "",
+                                   "stt_model": "stt-x", "vad_model": "vad-x", "tts_model": "", "tts_voice": "", "admin_voices": "",
                                    "synthetic_voices": "", "tts_steps": ""}, \
         "the readers' synthetic voices too (2026-11-16), and the steps of a synthesis (2026-11-25)"
     # the steps are a NUMBER the admin picks, within the range the file accepts (operator, 2026-11-25:
@@ -1693,7 +1694,15 @@ def test_the_mode_is_switched_from_the_system_page(models_page):
                     encoding="utf-8")
     r = client.post("/admin/system/mode", data={"mode": "query"}, headers={"X-Admin-Token": "sekrit"},
                     follow_redirects=False)
-    assert r.status_code == 303 and "mode_saved=1" in r.headers["location"]
+    # a switch keeps the per-mode settings collapsed (operator, 2026-12-08)
+    assert r.status_code == 303 and "mode_switched=1" in r.headers["location"]
+    page = client.get(r.headers["location"], headers={"X-Admin-Token": "sekrit"}).text
+    assert '<details class="more" id="sys-mode-settings">' in page and "switched</span>" in page
+    again = client.post("/admin/system/mode", data={"mode": "query"}, headers={"X-Admin-Token": "sekrit"},
+                        follow_redirects=False)
+    assert "mode_switched=0" in again.headers["location"], "the mode it was in: unchanged, not switched"
+    page = client.get(again.headers["location"], headers={"X-Admin-Token": "sekrit"}).text
+    assert "unchanged</span>" in page and "switched</span>" not in page
     assert node_mode.current() == "query" and node_state.worker_state() == "acquire-only"
     assert config.CHAT_MODEL == "chat-35b"
     assert "the System page" in node_mode.history()[-1]["by"]

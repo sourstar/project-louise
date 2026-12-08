@@ -1,5 +1,9 @@
 # The step-sister amendment — DRAFT for Architecture's review
 
+> **2026-12-06: partly superseded, pending the operator's review**: the step-sister is tied to her
+> embedder only, and each description carries its own two tags
+> ([step-sister-authors-amendment.md](step-sister-authors-amendment.md) §9 names what it replaces).
+
 *The operator, 2026-11-29: "Step sister it is, inform the image session.
 Build both met and its step-sister, propose a name".*
 
@@ -158,6 +162,25 @@ figures".
 - She is never a partial reading presented as whole: a snapshot is
   published only when every figure of the pinned source snapshot is read or
   named unread.
+  *Amended 2026-11-30* (the operator, met-described's grow options): she
+  holds SLICES (her collection file's `slices`, 07 §7.8) — the objects on
+  view or not, by department, one photo each or all — and "every figure" is
+  every figure of the slices she holds, each slice whole: a pass is complete
+  only over the slices held now (`read-progress.json` names them; the gate
+  stays shut after a grow until the next pass has read what was added). A
+  new step-sister holds none (`slices = []`) until the Library's grow adds
+  some (`app/hold/read_run.py` `grow_options`, `/admin/library/<name>/grow/read`).
+  The worker's read stage (`app/hold/read_stage.py`) and a hand read take
+  the same slices (`read_run.walk_figures(..., slices=)`); a change of the
+  slices held begins a stage pass of its own, which carries what is held
+  and reads what was added. SLICES LIMIT WHAT IS READ, NEVER WHAT IS KEPT
+  (Architecture, 2026-12-07, B2): a whole pass prunes only the readings of
+  figures her source's snapshot no longer holds; a reading of a slice no
+  longer held stays until the operator deletes it, told its size. Her
+  collection file unreadable is a WAIT (the stage) or a refusal (a hand
+  read), never "every slice" or "none" (B1). Every reading made before
+  slices has no `slice` in its `source`: each is carried once, a rewrite
+  of its file with no model asked, and her records' bytes change.
 
 **Built (stage (d), 2026-11-29; Architecture's review the same day):**
 - `step_of.snapshot` is her FIRST source snapshot, inside `collection_id`
@@ -340,3 +363,84 @@ BOOK's summary is hers.
 - **Ask's "summarise this book"** shows her record. Before she holds the book it says, in plain words,
   that it is not summarised yet and how far her pass is. The manifest's `summaries` table and its
   on-demand job are retired: a derived cache, nothing published holds it.
+
+## 11. The attribution check (operator, 2026-12-06, "B")
+
+The operator: "After tonight's testing, for the image description workflow, cross check that in the
+description the name of the author and the date of the artefact, if any, match the metadata,
+otherwise fix it", and, of three choices (cut only / check then the model corrects / the record's
+values written in), "B".
+
+**Why.** 2026-12-06's ten Met masterpieces: Carpeaux's *Ugolino and His Sons* (met:204812, 1865–67)
+was read as signed "A. Cain" by Qwen4 and "A. Rodin" by the 11-30 describer. The prompt already
+forbids naming anyone unless it is written in the image; a misread signature is written, wrongly.
+
+**What it is** (09 §9.3 `step_of.method.check`, §9.5 `extra.check`; app/hold/attribution.py):
+
+- The record's makers and date are read from the SOURCE record by the paths the Codex names (the
+  source plugin's `attribution_fields`; the Met's artist and its begin and end years). Nothing outside
+  the corpus is read (CLAUDE.md's fundamental rule): the check compares two things the corpus holds.
+- A deterministic matcher, pure function of (text, record values): a quoted signature (its nearest
+  cue a signature word) or an authorship phrase ("painted by", "the sculptor X") names a maker; a year,
+  decade or century outside quotes, or inside a signature or a "dated" quote, names a date. A quote cued
+  as a title, caption or plain text is never checked; what the record does not state is never
+  contradicted. Initials agree when they are, in order, a maker's initials; "Carp." agrees with
+  Carpeaux.
+- On a disagreement the model is asked ONCE more, in the reading's own exchange (the method's prompt
+  with the figure, its own text, then the correction prompt naming the record's values and what
+  disagreed), greedy as the read. The correction prompt tells it to quote an inscription only as it
+  can read it, and otherwise to say there is one without quoting it, and never to copy the record's
+  values anywhere else: the record's values are the yardstick, never written into her text by Louise.
+- What still disagrees is CUT, sentence by sentence (the operator's B, its failure path). A
+  correction refused, empty or cut at `max_tokens` cuts from the first text.
+- The reading file and her record keep the first text and what was done (`check`), so a verifier
+  reproduces both answers and the cut (invariant 11).
+- **The gate is unchanged.** It validates the RUN (03 §3.2); the correction is one more prompt on the
+  same run, as deterministic as the first.
+- **The carry (RULE 1).** A reading's `read_key` is its figure and the method without the check. Where
+  only the record's maker or date moved (or the check changed), the FIRST text is re-checked: still
+  agreeing, the reading is rewritten with no model asked (the bytes a fresh read writes — tested);
+  disagreeing, the figure is read again.
+
+**Cost, counted** (the ten masterpieces' twenty readings against the Met's own records, 2026-12-06,
+the Met's `attribution_fields`): 1 of 10 for each describer disagrees — the Ugolino, "A. Cain" and
+"A. Rodin" — and none of the other 18 (Rembrandt's "Rembrandt f.", Bruegel, Vermeer, the kouros and the
+hippo with no maker stated). So one more call per ten readings here; the matcher itself is microseconds.
+
+**Considered and not adopted.** NER and record linkage (spaCy, Fellegi–Sunter): the case is narrow (the
+describer is told to name no one), and a second model would put its version inside every verdict.
+Writing the record's values into the text (choice C) was not chosen: it is the record's information
+re-stated as the describer's, which her method never read.
+
+**Where it applies.** A step-sister created after this change, by `create step`: met-described's
+re-creation (owed anyway, task #138) takes it, so no reading is redone for it.
+
+## 12. The prompt per source (operator, 2026-12-07)
+
+The operator: "I agree, each source supplies its own prompt, with an operator option. Test the
+prompt only with the selected imager".
+
+- **Her prompt** (09 §9.3 `step_of.method.prompt`, inside `collection_id`) is her source plugin's own
+  `describe_prompt` (the Met's: an art object's materials, figures, inscriptions), the platform's
+  `describe/method.json` where the source supplies none, or `create step --prompt-file FILE`
+  (operators, the command line only: RULE 2, the Library never asks). `create step` says which.
+- **No bytes move with the change** (RULE 1): the Met's own prompt is the platform's text every Met
+  step-sister was made with, until the test names a better one.
+- **The test** (München, the selected describer only: Qwen3.6-35B-A3B Q4, 1024 px, greedy): today's
+  prompt against a candidate written against the shoot-out's mistakes (invented objects, figures
+  miscounted, eyes misread, a misread signature), on the ten masterpieces and, held out, the read set's
+  16 figures. The candidate is adopted as the Met's prompt only if it makes fewer invented or wrong
+  details on both sets and loses no true detail that matters; met-described's re-creation (owed
+  anyway) takes the winner, so no reading is redone for it.
+- **A source with no prompt of its own** (EUR-Lex's figures: tables, diagrams, formulas) is read with
+  the platform's until its plugin supplies one, measured on its own figures.
+- **The test, counted** (München, 2026-12-07, the operator's "Run it"; Qwen3.6-35B-A3B Q4, 52 answers,
+  all ended by the model; A's ten texts byte-identical to 12-06's): **A STAYS.** The ten masterpieces,
+  which B was written against: B 4, A 3, parity 3, about 8 invented or wrong each. B kept the errors it
+  targeted (the open box lid, six Ugolino figures, "appears to read A. Rodin", the closed kouros eyes,
+  one cypress), and lost the armour's fleurs-de-lis and the Bruegel's drinkers. The 16 held-out
+  figures: A 6, B 3, parity 7. B named an artist ("J. Constable"), misread an engraving's church, and
+  saw motifs and arcs that are not there. B's own failure: told to say an inscription is there but
+  unreadable, it invents unreadable inscriptions where none are. Speed is about even (masterpieces
+  5.45 / 4.85 s, figures 3.45 / 3.40 s). A prompt alone does not fix the counting or the signatures;
+  the attribution check (§11) is the tool for signatures.

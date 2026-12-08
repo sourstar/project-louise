@@ -1193,13 +1193,22 @@ def test_another_load_is_another_moment_and_a_batch_between_them_is_found_out(ma
     assert after["run_id"] != before["run_id"] and after["since"] > before["since"]
 
 
-def test_a_service_without_loads_is_not_told_them_again(make_node, vega):
+def test_a_service_without_loads_is_asked_again_later_and_told_once_it_takes_them(make_node, vega):
+    """2026-12-08 (München): VeGa upgraded under loaded models; the wrappers
+    an older service had refused told no load until their model reloaded."""
+    loads = vega.intake.intake.loads
     vega.intake.intake.loads = None                      # an older service: the kind is not taken
     node = make_node(load_every_s=0.2)
     node.healthy()
     stub = node.stubs.rpc.BackendStub(node.channel())
+    gate = node.running.gate
+    gate.loads_old_retry_s = 0.5
     assert stub.LoadModel(node.stubs.pb.ModelOptions(**node.options), timeout=60).success
-    assert _wait_for(lambda: node.running.gate._loads_off, timeout=5)
+    assert _wait_for(lambda: gate._loads_old_until > 0, timeout=5)
+    assert not gate._loads_off, "never given up on"
+    vega.intake.intake.loads = loads                     # the service upgraded, the model still loaded
+    assert _wait_for(lambda: _load_of(node).status_code == 200, timeout=10)
+    assert gate._loads_old_until == 0.0
     assert node.stubs.pb.Reply is not None and stub.Predict(node.stubs.pb.PredictOptions(Prompt="hi"),
                                                             timeout=10).message == b"echo:hi"
 

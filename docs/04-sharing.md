@@ -400,7 +400,11 @@ null` and no terms member. The members a peer may fetch before it has
 acknowledged anything are exactly `codex.json`, `snapshots/*` and
 `LICENSE-TERMS`: enough to read what one would be agreeing to. The
 `license` check (03 §3.2) hashes that member, and a member whose hash
-differs from the Codex is refused at promotion.
+differs from the Codex is refused at promotion. A step-sister (02 §2.7)
+has a second terms member, `LICENSE-TERMS-OWN`, her own licence (the ODbL
+1.0), fetched before the acknowledgement with `LICENSE-TERMS` and checked
+against its own pin; one acknowledgement covers both (09 §9.13, *amended
+2026-12-06*).
 
 **The record.** `hold collection ack <collection>` prints the terms and
 records the acknowledgement — the time and the terms hash — in the
@@ -437,6 +441,36 @@ never announced in the DHT and shared, in digests and members, only with
 peers on the local trust list; *never-share* — no `share` at all: not
 announced, not served, not named in any digest. The plugin declares the
 default and a collection may tighten it, never loosen it.
+
+**Below half precision is not shared** (operator, 2026-12-06: "anything
+below half precision is not shareable"; the same day, B: "anyone if free
+to create a local sister with a lower quantization, but only half
+precision and above can be shared in p2p"). A collection whose space's
+encoder weights — document or query side — are stated below 16 bits
+(Q8_0 and every lower level; F16, BF16 and F32 are shared), or whose
+vectors are stored below 16 bits (`dtype` i8, i5, i4: 09 §9.6), is held
+and searched where it was made: not seeded, not announced, not led
+(§4.5), no bundle published or taken, never pulled from or by a peer,
+and `p2p` runs as `all`. Local stays open: anyone may make such a sister
+(02 §2.7), and a shelved or boxed collection is exported and imported at
+any precision, as are bundles moved by hand (`hold vectors
+export|import`) — none of that is p2p. "A peer for performance purposes
+can lower locally the precision of a fetched collection with a cheap
+numerical conversion" (operator, 2026-12-06), in two forms: the vector
+index's product-quantised codes, which every node builds and never
+shares (app/vector_index.py: 96 B a vector, re-ranked on the 16-bit
+vectors, which stay, so the collection is still shared); or a quantised
+sister (02 §2.7) that keeps only 8- or 4-bit vectors, which that peer
+then holds locally and does not share. Why: for quantized weights the
+CPU twin rounds activations a card does not, so a correct card vector
+sits about 0.009 from its twin (docs/notes/near-exact-runs.md §2) — a
+gap in which numerical verification between peers (03 §3.5) cannot tell
+a right vector from a slightly wrong one. The level is the Codex's: the
+weights file its reference engine loaded (`space.encoder.engine.options
+.Model`), else the encoder's `label`, read by the gate's tag rule; a
+Codex naming neither is full precision. `app/share/precision.py` is the
+one resolution, and the Library shows its words. Re-embedding with a
+16-bit encoder (a new collection, 02 §2.7) makes the content shareable.
 
 **Erasure.** A collection also declares how content may leave it
 (`erasure`, 02 §2.1): *append-only* — nothing leaves without a trace,

@@ -491,6 +491,30 @@ on this peer, is offline, or is hidden from the reader, her hit says "source
 not available here" and shows none of its fields. A stale record (02 §2.7)
 is shown and labelled stale.
 
+**Reliability** (*amended 2026-12-07*, operator; 02 §2.10,
+docs/notes/reliability-index.md).
+
+- **What every machine claim shows.** A step-sister's text and an
+  annotations claim made by a model show their method's R for the claim's
+  stratum: the most specific `reliability` entry the source record matches.
+  It reads "machine reading, 82 % (77–88 %, 14 objects)", or "not measured".
+  The interval is the bootstrap over the units that the note fixes.
+  - The signed reviews of the same method and stratum (09 §9.8) are listed
+    under it, each by its signer.
+  - The source's own fields and a person's claims show no number: they are
+    the source.
+- **R orders nothing.** It is shown, never used as a weight; using it as one
+  would need invariant 4's five conditions.
+- **The fold** (operator: "B: fold it under the fact"). A machine claim that
+  DISAGREES with a fact the source states is folded under that fact: "1
+  machine reading disagrees", and one click opens it.
+  - Nothing is removed, so invariant 4 (4) holds.
+  - "Disagrees" is the method's own test: `step_of.method.check` for a
+    describer, the annotations method's dispute rule for its claims. A
+    method with none folds nothing.
+  - Two facts the source states that disagree are shown together, the
+    disagreement highlighted.
+
 Which claims apply:
 
 - **Collection.** The claim belongs to an annotations collection that this

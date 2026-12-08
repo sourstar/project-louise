@@ -137,6 +137,50 @@ def test_a_real_tokenizer_file_is_loaded_by_its_sha256(tmp_path, monkeypatch, wo
         chunker.tokenizer_for(sha)
 
 
+
+def test_threads_that_miss_a_cold_tokenizer_build_it_once_and_share_it(tmp_path, monkeypatch, word_tokenizer):
+    """2026-12-07, 07:27:29-35Z: the embed-chunks threads all missed the cold
+    registry and each built the 17 MB tokenizer.json (+281 MiB apiece for
+    jina's, measured), +4.3 GB in 6 s on the worker's main process. One
+    builds it; the others are handed it."""
+    import threading
+    import time
+
+    import tokenizers
+
+    from app import config
+    path = tmp_path / "tok.json"
+    word_tokenizer.save(str(path))
+    sha = chunker.sha256_of(path)
+    (tmp_path / f"{sha[7:]}.json").write_bytes(path.read_bytes())
+    monkeypatch.setattr(config, "TOKENIZERS_DIR", tmp_path)
+    chunker._tokenizers.pop(sha, None)
+    built, real = [], tokenizers.Tokenizer.from_file
+
+    def slow_build(p: str):
+        built.append(p)
+        time.sleep(0.2)                 # the build's seconds: every thread misses meanwhile
+        return real(p)
+    monkeypatch.setattr(tokenizers.Tokenizer, "from_file", staticmethod(slow_build))
+    n = 12
+    start, got = threading.Barrier(n), []
+
+    def one() -> None:
+        start.wait()
+        got.append(chunker.tokenizer_for(sha))
+    threads = [threading.Thread(target=one) for _ in range(n)]
+    try:
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(10)
+        assert len(got) == n
+        assert len(built) == 1
+        assert all(tok is got[0] for tok in got)
+        assert chunker.tokenizer_for(sha) is got[0] and len(built) == 1
+    finally:
+        chunker._tokenizers.pop(sha, None)
+
 def test_the_slicing_scheme_is_the_id_range():
     scheme = slicing.scheme_for("wikidata")
     assert scheme.keys == ("range",) and scheme.records_per_shard == 20_000

@@ -1,0 +1,34 @@
+{# A COLLECTION'S STATE CHANGED — the Library's shelf… and the Archive's
+   unshelf…, box…, unbox… (operator, 2026-12-07: "Any change of state must be
+   confirmed"). What the act does is asked of the node first
+   (GET /admin/library/<name>/state/plan, app/archive.py `plan`, nothing
+   written) and shown with Cancel focused, as confirmAction does; a refusal
+   is shown in the dialog, with no button to go on. #}
+<script>
+async function changeState(name,to){
+  toast('reading what this changes for '+name+'…');
+  let p;
+  try{
+    const r=await fetch('/admin/library/'+encodeURIComponent(name)+'/state/plan?to='+encodeURIComponent(to));
+    p=await r.json().catch(()=>({}));
+    if(!r.ok) throw (p.detail||r.statusText);
+  }catch(e){toast('refused: '+e);return}
+  showModal(`<h2>${esc(p.title)}</h2>
+    ${(p.lines||[]).map(l=>`<div class="note">${esc(l)}</div>`).join('')}
+    ${p.refusal?`<div class="note" data-refusal><span class="badge err">refused</span> ${esc(p.refusal)}</div>`:''}
+    <div class="actions">
+      <button class="primary" id="confirm-cancel" onclick="hideModal()">Cancel</button>
+      ${p.refusal?'':`<button class="danger" id="confirm-go">${esc(p.go)}</button>`}
+    </div>`);
+  const go=document.getElementById('confirm-go');
+  if(go) go.onclick=async()=>{
+    hideModal();
+    try{const d=await postJSON('/admin/library/'+encodeURIComponent(name)+'/state',{to});
+      toast(d.says+' — saved to collections/'+name+'.toml');
+      // the card moves (to the Archive, or back to the Library): after the toast has been read
+      setTimeout(()=>location.reload(),2500)}
+    catch(e){toast('refused: '+e)}
+  };
+  document.getElementById('confirm-cancel').focus();
+}
+</script>

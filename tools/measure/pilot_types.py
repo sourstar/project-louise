@@ -72,6 +72,18 @@ def fit(qid: str | None, typ: str | None, reaches: Callable[..., bool | None], e
         return None
 
 
+def asks(listed: dict[str, list[dict]], items: dict[str, dict]) -> list[tuple[str, frozenset[str], str]]:
+    """The walks `fit` will ask for these items' candidates, as
+    (qid, roots, relation): run them ahead together (`Checker.reaches_all`)."""
+    from tools.measure import wikidata_constraints as wc
+    out = []
+    for iid, cands in listed.items():
+        roots = ROOTS.get(str(items.get(iid, {}).get("type") or "").strip().lower())
+        if roots:
+            out += [(c["qid"], roots, wc.REL_INSTANCE) for c in cands if c.get("qid")]
+    return list(dict.fromkeys(out))
+
+
 def by_type(cands: list[dict], typ: str | None,
             reaches: Callable[..., bool | None], entity=None) -> tuple[list[dict], dict | None]:
     """The candidates the type admits — those of its kind first, then those

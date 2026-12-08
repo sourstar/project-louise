@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any, Iterable
 
-from .codex import canonical_json, digest, CodexError
+from .codex import SNAPSHOT_ID_FORM, canonical_json, digest, CodexError
 
 SNAPSHOT_KIND = "louise-snapshot"
 #: 09 §9.4: "version 1 is this object without `figures`. A platform writing
@@ -419,6 +419,9 @@ def cutoff_instant(snapshot_id: str, *, cadence: str, day: int, clock: str) -> d
     form = {"monthly": r"^\d{4}-(0[1-9]|1[0-2])$", "weekly": r"^\d{4}-W\d{2}$"}.get(cadence)
     if form is None:
         raise CodexError(f"cadence must be monthly|weekly, got {cadence!r}")
+    if is_within(snapshot_id or ""):
+        raise CodexError(f"snapshot {snapshot_id!r} is made within a period: its cutoff is the instant it "
+                         f"was made, not one an id names (09 §9.4, amended 2026-12-08)")
     if not re.match(form, snapshot_id or ""):
         raise CodexError(f"snapshot {snapshot_id!r} is not a {cadence} snapshot id "
                          f"({'2026-09' if cadence == 'monthly' else '2026-W36'}; 07 §7.7)")
@@ -436,12 +439,88 @@ def cutoff_instant(snapshot_id: str, *, cadence: str, day: int, clock: str) -> d
 
 
 def next_snapshot_id(snapshot_id: str) -> str:
-    """The next period of the same cadence, read off the id's own form."""
+    """The next period of the same cadence, read off the id's own form. For
+    a snapshot made within a period (`2026-11.01`), the next period of the
+    one it extends: `2026-12`."""
+    snapshot_id = period_of(snapshot_id)
     if "-W" in snapshot_id:
         y, w = snapshot_id.split("-W")
         return _iso_week_id(int(y), int(w), +1)
     y, m = (int(x) for x in snapshot_id.split("-"))
     return f"{y + 1:04d}-01" if m == 12 else f"{y:04d}-{m + 1:02d}"
+
+
+# SNAPSHOTS WITHIN A PERIOD (09 §9.4, amended 2026-12-08; the operator, via
+# München: the Met's 174 objects fetched after 2026-11's cutoff, which a
+# step-sister reads only from a snapshot). `2026-11.01` is made after
+# 2026-11, while 2026-12 is still open; `2026-11.02` follows it; 2026-12
+# follows the last of them. The ids sort as text in chain order, which is
+# all a path, a DHT key or a "newest" needs of them.
+
+#: a snapshot id: a period of either cadence, or a period and `.NN` (01–99)
+ID_FORM = SNAPSHOT_ID_FORM
+WITHIN_MAX = 99
+
+
+def is_within(snapshot_id: str) -> bool:
+    """A snapshot made within the period after the one its id names."""
+    return "." in snapshot_id
+
+
+def period_of(snapshot_id: str) -> str:
+    """The period an id names: itself, or the one a snapshot within extends."""
+    return snapshot_id.split(".", 1)[0]
+
+
+def within_number(snapshot_id: str) -> int:
+    """`.NN` of a snapshot within a period; 0 for a period's own."""
+    return int(snapshot_id.split(".", 1)[1]) if is_within(snapshot_id) else 0
+
+
+def next_within_id(snapshot_id: str) -> str:
+    """The id of the next snapshot within the same period: `2026-11` and
+    `2026-11.01` are followed within it by `2026-11.01` and `2026-11.02`."""
+    n = within_number(snapshot_id) + 1
+    if n > WITHIN_MAX:
+        raise CodexError(f"{snapshot_id}: {WITHIN_MAX} snapshots within one period are the most an id "
+                         f"holds (09 §9.4)")
+    return f"{period_of(snapshot_id)}.{n:02d}"
+
+
+def follows(previous_id: str, snapshot_id: str) -> bool:
+    """Whether `snapshot_id` may come right after `previous_id` in a chain:
+    the next snapshot within the period, or the next period (09 §9.4)."""
+    if snapshot_id == next_snapshot_id(previous_id):
+        return True
+    return is_within(snapshot_id) and within_number(snapshot_id) == within_number(previous_id) + 1 \
+        and period_of(snapshot_id) == period_of(previous_id)
+
+
+def next_in_chain(previous_id: str, held) -> str:
+    """The id after `previous_id` in a chain, `held(id)` saying which ids a
+    peer holds: the next snapshot within the period where it is held, the
+    next period otherwise. A within snapshot not held reads as the next
+    period's, whose `previous` hash then names the gap (`chain.walk`)."""
+    try:
+        within = next_within_id(previous_id)
+    except CodexError:
+        within = None
+    return within if within is not None and held(within) else next_snapshot_id(previous_id)
+
+
+def previous_candidates(snapshot_id: str) -> list[str]:
+    """The ids that may come right before `snapshot_id`, most likely first:
+    for `2026-11.02` only `2026-11.01`, for `2026-11.01` only `2026-11`; for
+    a period, the period before — or the last snapshot made within that
+    period, which only a listing or a probe can name (`share fetch`)."""
+    if is_within(snapshot_id):
+        n = within_number(snapshot_id)
+        return [period_of(snapshot_id) if n == 1 else f"{period_of(snapshot_id)}.{n - 1:02d}"]
+    if "-W" in snapshot_id:
+        y, w = snapshot_id.split("-W")
+        return [_iso_week_id(int(y), int(w), -1)]
+    y, m = (int(x) for x in snapshot_id.split("-"))
+    return [f"{y - 1:04d}-12" if m == 1 else f"{y:04d}-{m - 1:02d}"]
 
 
 def cadence_of(snapshot_id: str) -> str:
@@ -473,7 +552,8 @@ def compute_delta(previous: dict[str, str] | None, current: dict[str, str], *,
 
 def verify_chain(snapshots: Iterable[Snapshot]) -> None:
     """Oldest first: each names the hash of the one before, ids are
-    consecutive periods of one cadence, and all belong to one collection."""
+    consecutive periods of one cadence — or consecutive snapshots within a
+    period (`follows`) — and all belong to one collection."""
     prev: Snapshot | None = None
     for s in snapshots:
         if prev is None:
@@ -487,9 +567,9 @@ def verify_chain(snapshots: Iterable[Snapshot]) -> None:
                 raise CodexError(f"{s.snapshot_id}: the cadence changes mid-chain; "
                                  f"a chain is one cadence and only a sister, who "
                                  f"begins her own, may change it (09 §9.3)")
-            if s.snapshot_id != next_snapshot_id(prev.snapshot_id):
+            if not follows(prev.snapshot_id, s.snapshot_id):
                 raise CodexError(f"{s.snapshot_id}: not the period after "
-                                 f"{prev.snapshot_id}")
+                                 f"{prev.snapshot_id}, nor the next snapshot within it")
             if s.collection_id != prev.collection_id:
                 raise CodexError(f"{s.snapshot_id}: collection changes mid-chain")
         prev = s
@@ -566,6 +646,9 @@ def create(root, ref: str, *, snapshot_id: str | None = None, log=print,
     if snapshot_id is None:
         clock = ZoneInfo(codex.origin.clock)
         snapshot_id = snapshot_id_for(datetime.now(clock), codex.update.cadence)
+    # 09 §9.4's form, and a snapshot within a period only where the chain can
+    # take it: refused before a part is read (amended 2026-12-08)
+    check_id(shard_dir, codex, name, snapshot_id)
 
     con = sqlite3.connect(db_path)
     con.row_factory = sqlite3.Row
@@ -681,10 +764,13 @@ def create(root, ref: str, *, snapshot_id: str | None = None, log=print,
             drop_replaced(shard_dir, previous, snap)
             _say_past_baseline(name, drop_past_baseline(shard_dir, previous, snap), log)
             return snap
+        within = within_hint(shard_dir, codex, snapshot_id)
         raise CodexError(
             f"{name}: {snapshot_id} exists with different bytes. A snapshot is "
             f"content-addressed and is written once; two under one id is a "
-            f"dispute between peers (04 §4.3), not something to overwrite here")
+            f"dispute between peers (04 §4.3), not something to overwrite here"
+            + (f". What the build holds beyond it is a snapshot within the period: "
+               f"`--snapshot {within}` (09 §9.4)" if within else ""))
     # ATOMIC: a snapshot killed while its file was being written (wikipedia-
     # v8's is ~2 GB) left a truncated file, and the re-run was then refused
     # as "two different snapshots under one id". Written beside, then renamed.
@@ -833,6 +919,82 @@ def sign_snapshot(root, name: str, snapshot: "Snapshot", key, *,
         print(f"note: {name}: snapshot {snapshot.snapshot_id} is signed, and its published marker was not "
               f"written ({e}); the cascade's keeper writes it from the signature", file=sys.stderr)
     return doc
+
+
+def held_ids(shard_dir) -> list[str]:
+    """The ids of the snapshots the SHARD holds, in chain order (the ids sort
+    as text in it, 09 §9.4): their files' names, nothing read."""
+    import re
+    from pathlib import Path
+    d = Path(shard_dir) / "snapshots"
+    if not d.is_dir():
+        return []
+    return sorted(p.name[:-len(".json")] for p in d.glob("*.json")
+                  if not p.name.endswith(".sig.json") and re.fullmatch(ID_FORM, p.name[:-len(".json")]))
+
+
+def check_id(shard_dir, codex, name: str, snapshot_id: str, *, now: datetime | None = None) -> None:
+    """Whether `create` may write `snapshot_id` (09 §9.4, amended 2026-12-08).
+
+    Any id of 09 §9.4's form. One WITHIN a period (`2026-11.01`), only where
+    it is new to the chain and the chain can take it: the collection is not
+    an annotations collection (it writes its open period during it, so it
+    never needs one); nothing after it is held; and where it extends a chain
+    — the collection holds a snapshot before it — the one right before it is
+    held (`2026-11` for `.01`, `2026-11.01` for `.02`) and the next period's
+    cutoff has not passed: once it has, the next period's own snapshot is the
+    one to make. A FIRST snapshot takes the id it is given, as a period's
+    does: a carry or a re-creation names its predecessor's (line_carry,
+    recreate, refit). An id already written is not asked again: its re-run
+    compares bytes, as every re-run does."""
+    import re
+    from pathlib import Path
+    from zoneinfo import ZoneInfo
+    from .codex import is_annotations
+    if not re.fullmatch(ID_FORM, snapshot_id or ""):
+        raise CodexError(f"{name}: {snapshot_id!r} is not a snapshot id: 2026-11, 2026-W48, or 2026-11.01 "
+                         f"for one made within the next period (09 §9.4; nothing was written)")
+    if not is_within(snapshot_id):
+        return
+    if (Path(shard_dir) / "snapshots" / f"{snapshot_id}.json").is_file():
+        return
+    refused = f"{name}: snapshot {snapshot_id} refused (nothing was written)"
+    if is_annotations(codex):
+        raise CodexError(f"{refused}: an annotations collection writes the period that is open, during it "
+                         f"(`hold annotations update`), so it never makes a snapshot within one (09 §9.4)")
+    held = held_ids(shard_dir)
+    before = previous_candidates(snapshot_id)[0]
+    after = [i for i in held if i > snapshot_id]
+    if after:
+        raise CodexError(f"{refused}: {after[0]} is held already, and a snapshot within "
+                         f"{period_of(snapshot_id)} comes before it in the chain (09 §9.4)")
+    have = [i for i in held if i < snapshot_id]
+    if not have:
+        return                                   # a first snapshot: its predecessor's id, or the one given
+    if have[-1] != before:
+        raise CodexError(f"{refused}: the snapshot before it is {before}, and the newest this collection "
+                         f"holds is {have[-1]} — a chain has no gap (09 §9.4)")
+    nxt = next_snapshot_id(snapshot_id)
+    closes = cutoff_instant(nxt, cadence=codex.update.cadence, day=codex.update.day, clock=codex.origin.clock)
+    at = now or datetime.now(ZoneInfo(codex.origin.clock))
+    if at >= closes:
+        raise CodexError(f"{refused}: {nxt} closed at {closes.isoformat()}, so what was added since "
+                         f"{before} is {nxt}'s own snapshot: `hold snapshot create {name}` (09 §9.4)")
+
+
+def within_hint(shard_dir, codex, snapshot_id: str, *, now: datetime | None = None) -> str | None:
+    """The id a snapshot within the period would take after `snapshot_id`,
+    where `check_id` would accept it — for a refusal to name; None where it
+    would not."""
+    try:
+        held = held_ids(shard_dir)
+        if not held or held[-1] < snapshot_id or period_of(held[-1]) != period_of(snapshot_id):
+            return None
+        sid = next_within_id(held[-1])
+        check_id(shard_dir, codex, "", sid, now=now)
+        return sid
+    except (CodexError, ValueError, AttributeError):
+        return None
 
 
 def _previous(shard_dir, snapshot_id: str) -> "Snapshot | None":
@@ -1379,7 +1541,9 @@ def _files(shard_dir, codex, snapshot_id: str | None = None) -> dict:
     named = slicing_mod.family_map_of(getattr(codex, "slicing", None))
     if named is not None:
         required.append(slicing_mod.map_member(named))
-    nullable = [shard_mod.TERMS_PATH]
+    # `LICENSE-TERMS`, and a step-sister's `LICENSE-TERMS-OWN` beside it (09
+    # §9.4, §9.13, amended 2026-12-06): null where green, absent elsewhere
+    nullable = [path for path, _pin in shard_mod.terms_members(codex)]
     if snapshot_id is not None:
         nullable.append(shard_mod.seals_path(snapshot_id))
         required += _seal_lists(Path(shard_dir), snapshot_id)

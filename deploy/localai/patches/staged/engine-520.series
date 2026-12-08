@@ -1,0 +1,50 @@
+# THE ENGINE ON LOCALAI v5.2.0 (2026-12-08; the operator: "update localai to the latest version v5.2.0, port the patches").
+# engine-qwen4-fa.series (790799dea196's chain + 0046) carried onto LocalAI v5.2.0 (238b1cbd, 2026-12-05), whose
+# LLAMA_VERSION is a4e5552d (2026-12-04): 1,236 LocalAI commits and LocalAI's own 37 llama.cpp patches later.
+# Each line is the qwen4-fa line of the same name, rebased; v520/README.md says what changed in each and what left:
+#   gone, upstream has it: 0037 (the llama.cpp bump; its decision-audio fix is LocalAI's own since), 0044's inner
+#   patch (qwen4_moe is in a4e5552d), and inside 0005 the ggml-sycl.cpp hunk (upstream keeps src1's strides).
+# The inner llama.cpp patches are renumbered 1003-1034 (the old 00NN + 1000) so they apply after LocalAI's own
+# 0001-0090 in prepare.sh's glob order; all 66 apply to a4e5552d with no fuzz.
+# Built by München (and Docker Desktop):
+#   SERIES_FILE=deploy/localai/patches/staged/engine-520.series \
+#     sh deploy/localai/llama-cpp/build.sh sycl_f16 <out dir>
+# then every gate, as for a new engine. NOT built here: no SYCL toolchain, and the disk of this container.
+# v520/engine/0035 (2026-12-08, München's ops gate: ADD aborted at binbcast.cpp:319 on F16 + F32 -> F32): SYCL's
+# ADD/SUB/MUL/DIV run that combination, as CUDA's, and supports_op offers only what the kernel runs (inner 1039;
+# qwen4-launches' staged 0051 carried over).
+base 238b1cbdb5d3c60cb33e62f3afef347c520a6921
+v520/server/0001-feat-system-list-the-options-each-loaded-model-was-g.patch
+v520/engine/0002-fix-llama-cpp-embed-the-token-ids-Embedding-is-given.patch
+v520/engine/0003-fix-llama-cpp-run-the-encoder-of-encoder-decoder-mod.patch
+v520/engine/0004-fix-llama-cpp-encode-encoder-decoder-slots-together-.patch
+v520/engine/0005-fix-llama-cpp-the-SYCL-batched-F16-matmul-reads-a-no.patch
+v520/engine/0006-fix-llama-cpp-parse-Command-R7B-Command-A-tool-calls.patch
+v520/engine/0007-feat-llama-cpp-rank-with-nvidia-llama-nemotron-reran.patch
+v520/engine/0008-feat-llama-cpp-context-on-demand-a-model-keeps-its-w.patch
+v520/engine/0009-feat-llama-cpp-speak-with-OmniVoice-on-llama.cpp-s-o.patch
+v520/engine/0010-feat-llama-cpp-TTS-takes-a-voice-profile-s-transcrip.patch
+v520/engine/0011-feat-llama-cpp-GGML_SYCL_REORDER_EXPERTS-to-compare-.patch
+v520/engine/0012-fix-llama-cpp-a-device-memory-refusal-during-a-reque.patch
+v520/engine/0013-fix-llama-cpp-a-second-termination-signal-leaves-at-.patch
+v520/engine/0014-feat-llama-cpp-a-prototype-a-model-s-weights-leave-t.patch
+v520/engine/0015-test-llama-cpp-a-switch-that-refuses-a-SYCL-pool-com.patch
+v520/engine/0016-feat-llama-cpp-the-MoE-cache-starts-from-a-record-of.patch
+v520/engine/0017-fix-llama-cpp-the-SYCL-pool-s-refusal-reaches-the-gr.patch
+v520/engine/0018-fix-llama-cpp-OmniVoice-keeps-nothing-of-a-saved-voi.patch
+v520/engine/0019-feat-llama-cpp-on-SYCL-a-model-pages-by-default-inst.patch
+v520/engine/0020-fix-llama-cpp-OmniVoice-reads-a-language-tag-it-IT-a.patch
+v520/engine/0021-fix-llama-cpp-a-stream-that-fails-after-its-first-ch.patch
+v520/engine/0022-test-llama-cpp-a-switch-that-refuses-a-SYCL-graph-on.patch
+v520/engine/0023-feat-llama-cpp-Free-parks-a-model-that-can-park-and-.patch
+v520/engine/0024-fix-llama-cpp-OmniVoice-keeps-a-clip-s-last-word-the.patch
+v520/engine/0025-fix-llama-cpp-every-park-waits-for-the-host-s-reserv.patch
+v520/engine/0026-feat-llama-cpp-a-BERT-text-pair-for-embedding-and-re.patch
+v520/engine/0027-fix-llama-cpp-a-refused-speech-input-says-why-not-sp.patch
+v520/engine/0028-fix-llama-cpp-a-full-card-fails-the-request-inside-a.patch
+v520/engine/0029-fix-llama-cpp-paging-bounded-by-the-host-s-floor-and.patch
+v520/engine/0030-fix-llama-cpp-a-vision-tower-s-attention-on-XMX-an-e.patch
+v520/engine/0031-fix-llama-cpp-out-of-device-memory-is-a-refusal-howe.patch
+v520/engine/0032-feat-llama-cpp-SYCL-s-fused-top-k-mask-Qwen4-s-spars.patch
+v520/engine/0033-fix-llama-cpp-SYCL-flash-attention-refuses-MLA-at-a-.patch
+v520/engine/0035-fix-llama-cpp-SYCL-binary-ops-offered-only-for-the-t.patch

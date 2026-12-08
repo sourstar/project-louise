@@ -43,7 +43,7 @@ CODEX_VERSION = 5
 #: so inside `collection_id` — changing it does not upgrade a collection, it
 #: names a different one" (§9.3). So 1 and 2 are read forever and never
 #: rewritten.
-CODEX_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13)
+CODEX_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14)
 
 #: THE ENGINE AMENDMENT (0d85f7f; 02 §2.4, 09 §9.3). From this version a
 #: space's encoder is `{weights, engine, label}`: the ENGINE the reference
@@ -199,6 +199,17 @@ SELECT_VERSION = 12
 #: `space.document` are required, its `slicing.container` too — and it carries
 #: no `annotates`.
 STEP_VERSION = 13
+#: THE RELIABILITY AMENDMENT (operator, 2026-12-07: "Embed the default
+#: reliability index in the codex"; 09 §9.3, docs/notes/reliability-index.md):
+#: version 14 is the object a DERIVED WORK's Codex would otherwise be written
+#: as, with `reliability` — written for a derived work that carries a scored
+#: campaign and for no other, so no Codex, space or `collection_id` already
+#: written moves. THIS BUILD writes and reads it for a STEP-SISTER (version 13
+#: plus `reliability`); an annotations Codex at 14 is refused until its
+#: campaign exists (it would be the version-9 or -12 object plus the key).
+RELIABILITY_VERSION = 14
+#: the versions a step-sister is written at: 13, or 14 with her index
+STEP_VERSIONS = (STEP_VERSION, RELIABILITY_VERSION)
 #: The plugin (uid prefix) of every step-sister, as `annotations` is of every
 #: annotations collection; her uids are `step:<n>` (app/plugins/step.py).
 STEP_PLUGIN = "step"
@@ -290,8 +301,12 @@ _DECIMAL_RE = re.compile(r"^-?(0|[1-9][0-9]*)(\.[0-9]+)?$")
 _ANCHOR_RE = re.compile(r"^https://[^\s/]+/.+$")
 _DURATION_RE = re.compile(r"^P(?!$)(\d+Y)?(\d+M)?(\d+W)?(\d+D)?"
                           r"(T(?!$)(\d+H)?(\d+M)?(\d+S)?)?$")
-#: 09 §9.4's two snapshot-id forms: `YYYY-MM` (monthly), `YYYY-Www` (weekly).
-_SNAPSHOT_ID_RE = re.compile(r"^[0-9]{4}-([0-9]{2}|W[0-9]{2})$")
+#: 09 §9.4's snapshot ids: `YYYY-MM` (monthly), `YYYY-Www` (weekly), and a
+#: snapshot made within the next period, `YYYY-MM.NN` or `YYYY-Www.NN` with NN
+#: 01–99 (amended 2026-12-08; app/hold/snapshot.py `is_within`). THE one form:
+#: every module that reads a snapshot id takes it from here.
+SNAPSHOT_ID_FORM = r"[0-9]{4}-(?:[0-9]{2}|W[0-9]{2})(?:\.(?:0[1-9]|[1-9][0-9]))?"
+_SNAPSHOT_ID_RE = re.compile(rf"^{SNAPSHOT_ID_FORM}$")
 _HEX32_RE = re.compile(r"^[0-9a-f]{32}$")
 
 # The checks a plan may name (03 §3.2). §9.8's table is wider: it adds the
@@ -660,8 +675,10 @@ class Validation:
 class License:
     cls: str                 # "green" | "yellow" | "red"; `class` in the file
     terms_sha256: str | None = None
-    #: a step-sister's two terms texts, `[{of: "source"|"method", sha256}]`
-    #: (09 §9.3, amended 2026-11-29, "Option A"); ABSENT on every other Codex
+    #: a step-sister's two terms texts, `[{of: "source"|"own", sha256}]`
+    #: (09 §9.3, amended 2026-11-29, "Option A", and 2026-12-06: her own is
+    #: ODbL 1.0, docs/notes/step-sister-authors-amendment.md §6); ABSENT on
+    #: every other Codex
     terms: tuple | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -942,6 +959,11 @@ class Codex:
     #: written; present exactly on a step-sister Codex, ABSENT from the object
     #: everywhere else. `_validate_step` holds its shape.
     step_of: dict[str, Any] | None = None
+    #: 09 §9.3's `reliability` (RELIABILITY_VERSION): the default reliability
+    #: index, its entries as written, sorted; present exactly at version 14,
+    #: ABSENT from the object everywhere else. `reliability.validate` holds
+    #: their shape.
+    reliability: tuple[dict[str, Any], ...] | None = None
 
     def __post_init__(self) -> None:
         """`record_line` follows `version`, so no construction has to spell
@@ -1031,10 +1053,20 @@ class Codex:
             # a LIST, even of one target (09 §9.3, amended 2026-10-20)
             out["annotates"] = [a.to_dict() for a in self.annotates]
         if self.step_of is not None:
-            if self.version != STEP_VERSION:
-                raise CodexError(f"`step_of` is carried by a version {STEP_VERSION} Codex alone "
-                                 f"(09 §9.3, the step-sister); this one is version {self.version}")
+            if self.version not in STEP_VERSIONS:
+                raise CodexError(f"`step_of` is carried by a version {STEP_VERSION} Codex alone, or "
+                                 f"{RELIABILITY_VERSION} with her reliability index (09 §9.3, the "
+                                 f"step-sister); this one is version {self.version}")
             out["step_of"] = self.step_of
+        if self.version == RELIABILITY_VERSION:
+            # PRESENT exactly at 14 and ABSENT below it, never null or empty
+            if not self.reliability:
+                raise CodexError(f"a version {RELIABILITY_VERSION} Codex carries `reliability`, "
+                                 f"at least one entry (09 §9.3)")
+            out["reliability"] = [dict(e) for e in self.reliability]
+        elif self.reliability is not None:
+            raise CodexError(f"`reliability` is carried by a version {RELIABILITY_VERSION} Codex "
+                             f"alone (09 §9.3); this one is version {self.version}")
         return out
 
     def identity_dict(self) -> dict[str, Any]:
@@ -1207,8 +1239,8 @@ def written_version(space: Space, version: int) -> int:
 
     A step-sister stays at STEP_VERSION: it is the version that carries
     `step_of`, whatever its space declares."""
-    if version == STEP_VERSION:
-        return STEP_VERSION
+    if version in STEP_VERSIONS:
+        return version
     if space.document_instruction is not None:
         return DOCUMENT_VERSION             # a document instruction makes a Codex 11
     if space.exactness is not None:
@@ -1331,11 +1363,12 @@ def validate(codex: Codex, predecessor: Codex | None = None) -> None:
     if mpi is not None and codex.continues is None:
         raise CodexError("toolchain.mother_platform_image is null except on a daughter")
 
-    if codex.version == STEP_VERSION or codex.step_of is not None or codex.plugin == STEP_PLUGIN:
+    if codex.version in STEP_VERSIONS or codex.step_of is not None or codex.plugin == STEP_PLUGIN:
         _validate_step(codex)
     elif codex.origin.unit not in ("file", "container-member", "index-page"):
         raise CodexError("origin.unit must be file|container-member|index-page, "
                          f"got {codex.origin.unit!r}")
+    _validate_reliability(codex)
     if codex.origin.cutoff_rule not in ("dated-dumps", "update-files", "record-date"):
         raise CodexError("origin.cutoff_rule must be dated-dumps|update-files|record-date, "
                          f"got {codex.origin.cutoff_rule!r}")
@@ -1381,14 +1414,33 @@ def validate(codex: Codex, predecessor: Codex | None = None) -> None:
 ANNOTATIONS_CHECKS = ("roots", "records", "license", "signature")
 
 
+def _validate_reliability(codex: Codex) -> None:
+    """09 §9.3 `reliability` (RELIABILITY_VERSION): present exactly at 14, on
+    a derived work this build writes at 14 (a step-sister), its entries
+    valid, sorted and nested, and each of the method her claims carry."""
+    if codex.version != RELIABILITY_VERSION:
+        if codex.reliability is not None:
+            raise CodexError(f"`reliability` is carried by a version {RELIABILITY_VERSION} Codex "
+                             f"alone (09 §9.3)")
+        return
+    if codex.step_of is None:
+        raise CodexError(f"a version {RELIABILITY_VERSION} Codex is a derived work's with its "
+                         f"reliability index; this build writes it for a step-sister alone (an "
+                         f"annotations collection's is not built yet)")
+    from . import reliability as rel
+    rel.validate(list(codex.reliability or ()),
+                 methods=(rel.method_digest(codex.step_of.get("method") or {}),))
+
+
 def _validate_step(codex: Codex) -> None:
     """The step-sister's fixed fields and `step_of` (STEP_VERSION; 02 §2.7 as
     amended, docs/notes/derived-reading-amendment.md). The rest of the Codex —
     layers, space, licence, plan — is validated as any embedded collection's
     by `validate`, after this."""
-    if codex.version != STEP_VERSION or not isinstance(codex.step_of, dict):
-        raise CodexError(f"`step_of` is carried exactly by a version {STEP_VERSION} Codex, and a "
-                         f"version {STEP_VERSION} Codex is a step-sister (09 §9.3)")
+    if codex.version not in STEP_VERSIONS or not isinstance(codex.step_of, dict):
+        raise CodexError(f"`step_of` is carried exactly by a version {STEP_VERSION} Codex (or "
+                         f"{RELIABILITY_VERSION}, with her reliability index), and a version "
+                         f"{STEP_VERSION} Codex is a step-sister (09 §9.3)")
     if codex.annotates is not None:
         raise CodexError("a step-sister is not an annotations collection: it carries no `annotates`")
     if codex.plugin != STEP_PLUGIN:
@@ -1423,13 +1475,13 @@ def _validate_step(codex: Codex) -> None:
         raise CodexError(f"step_of.collection_id is the source's collection_id, sha256:<64 hex>; "
                          f"got {so['collection_id']!r}")
     if not _SNAPSHOT_ID_RE.match(str(so["snapshot"] or "")):
-        raise CodexError(f"step_of.snapshot is the source snapshot read, YYYY-MM or YYYY-Www; "
+        raise CodexError(f"step_of.snapshot is the source snapshot read, YYYY-MM or YYYY-Www, or either with .NN; "
                          f"got {so['snapshot']!r}")
     m = so["method"]
     if not isinstance(m, dict):
         raise CodexError("step_of.method is an object")
-    _only(m, ("kind", "mode", "model", "engine", "prompt", "decoding", "input", "set", "config"),
-          "step_of.method")
+    _only(m, ("kind", "mode", "model", "engine", "prompt", "decoding", "input", "set", "config",
+              "check"), "step_of.method", optional=("check",))
     if m["kind"] != "model":
         raise CodexError(f'step_of.method.kind is "model"; got {m["kind"]!r}')
     if m["mode"] not in STEP_MODES:
@@ -1491,6 +1543,57 @@ def _validate_step(codex: Codex) -> None:
     if not isinstance(m["config"], str) or not _DIGEST_RE.match(m["config"]):
         raise CodexError("step_of.method.config is the describer's model file (its YAML) "
                          "pinned by sha256:<64 hex>")
+    if "check" in m:
+        _validate_step_check(m["check"])
+
+
+#: a record path a step-sister's check reads: a §9.5 key or `extra.<key>`
+_RECORD_PATH_RE = re.compile(r"^(?:creators|date|extra\.[A-Za-z0-9_]+)$")
+#: what a check's `fields.object` may read: the record's title too (version 2 on)
+_OBJECT_PATH_RE = re.compile(r"^(?:title|extra\.[A-Za-z0-9_]+)$")
+
+
+def _validate_step_check(c: Any) -> None:
+    """09 §9.3 `step_of.method.check` (amended 2026-12-06, operator "B";
+    app/hold/attribution.py): `{version, fields: {makers, begin, end, date},
+    prompt: {sha256, text}}`; version 2 (operator, 2026-12-07, "A") may add
+    `fields.object` (record paths) and `fields.medium` (a record path)."""
+    if not isinstance(c, dict):
+        raise CodexError("step_of.method.check is {version, fields, prompt}")
+    _only(c, ("version", "fields", "prompt"), "step_of.method.check")
+    from . import attribution
+    if c["version"] not in attribution.VERSIONS or isinstance(c["version"], bool):
+        raise CodexError(f"step_of.method.check.version is one of {list(attribution.VERSIONS)}, the "
+                         f"rules this node applies; got {c['version']!r}")
+    f = c["fields"]
+    if not isinstance(f, dict):
+        raise CodexError("step_of.method.check.fields is {makers, begin, end, date}")
+    v2 = ("object", "medium") if c["version"] >= 2 else ()
+    _only(f, ("makers", "begin", "end", "date") + v2, "step_of.method.check.fields", optional=v2)
+    if "object" in f and (not isinstance(f["object"], list) or not f["object"]
+                          or not all(isinstance(x, str) and _OBJECT_PATH_RE.match(x) for x in f["object"])):
+        raise CodexError("step_of.method.check.fields.object is a list of record paths "
+                         "(title or extra.<key>)")
+    if "medium" in f and not (isinstance(f["medium"], str) and f["medium"].startswith("extra.")
+                              and _RECORD_PATH_RE.match(f["medium"])):
+        raise CodexError("step_of.method.check.fields.medium is a record path (extra.<key>)")
+    if (not isinstance(f["makers"], list) or not f["makers"]
+            or not all(isinstance(x, str) and _RECORD_PATH_RE.match(x) for x in f["makers"])):
+        raise CodexError("step_of.method.check.fields.makers is a list of record paths "
+                         "(creators, date or extra.<key>)")
+    for k in ("begin", "end", "date"):
+        if f[k] is not None and not (isinstance(f[k], str) and _RECORD_PATH_RE.match(f[k])):
+            raise CodexError(f"step_of.method.check.fields.{k} is a record path or null")
+    pr = c["prompt"]
+    if not isinstance(pr, dict):
+        raise CodexError("step_of.method.check.prompt is {sha256, text}")
+    _only(pr, ("sha256", "text"), "step_of.method.check.prompt")
+    if not isinstance(pr["text"], str) or "{record}" not in pr["text"] \
+            or "{disagreements}" not in pr["text"]:
+        raise CodexError("step_of.method.check.prompt.text is the correction prompt, byte-exact, "
+                         "with its {record} and {disagreements} places")
+    if pr["sha256"] != hashlib.sha256(pr["text"].encode("utf-8")).hexdigest():
+        raise CodexError("step_of.method.check.prompt.sha256 is not the sha256 of its text")
 
 
 def _validate_container(codex: Codex) -> None:
@@ -1555,8 +1658,8 @@ def _validate_annotations(codex: Codex) -> None:
             raise CodexError(f"{where}.collection_id is the target's collection_id, "
                              f"sha256:<64 hex>; got {a.collection_id!r}")
         if not _SNAPSHOT_ID_RE.match(a.from_snapshot or ""):
-            raise CodexError(f"{where}.from_snapshot is a target snapshot id, YYYY-MM or "
-                             f"YYYY-Www (09 §9.4); got {a.from_snapshot!r}")
+            raise CodexError(f"{where}.from_snapshot is a target snapshot id, YYYY-MM, YYYY-Www or either with .NN "
+                             f"(09 §9.4); got {a.from_snapshot!r}")
         if a.collection_id in seen:
             raise CodexError(f"{where}: {a.collection_id} is annotated twice; one entry per target")
         seen.add(a.collection_id)
@@ -1878,17 +1981,20 @@ def _validate_space(codex: Codex) -> None:
 _RESIZER_RE = re.compile(r"^pillow-[0-9]+\.[0-9]+\.[0-9]+/lanczos$")
 
 
-def combined_terms_sha256(source, method) -> str | None:
+def combined_terms_sha256(source, own) -> str | None:
     """ONE acknowledgement over a step-sister's TWO terms texts (operator,
     2026-11-29, "Option A"; 09 §9.3, §9.13): `H` over the canonical JSON
     (§9.1) of the Codex's `license.terms` list,
-    `[{"of": "source", "sha256": …}, {"of": "method", "sha256": …}]`, each
-    sha256 `sha256:<hex>` or null where that text's class is green. Defined
+    `[{"of": "source", "sha256": …}, {"of": "own", "sha256": …}]`, each
+    sha256 `sha256:<hex>` or null where that text's class is green. Her OWN
+    text is the licence she is published under, ODbL 1.0 (operator,
+    2026-12-06; it replaced her method's weights' terms when the method left
+    her Codex, docs/notes/step-sister-authors-amendment.md §6). Defined
     with any mix of nulls; None only where both are null (no ack is owed).
     The Codex's `license.terms_sha256`, the ack record and `state_for` keep
     their one-hash shape, and every ack already written keeps its bytes."""
     terms = []
-    for of, d in (("source", source), ("method", method)):
+    for of, d in (("source", source), ("own", own)):
         if d is None:
             terms.append({"of": of, "sha256": None})
             continue
@@ -1903,14 +2009,14 @@ def combined_terms_sha256(source, method) -> str | None:
 
 def _validate_step_terms(lic: License) -> None:
     """A step-sister's `license.terms` (09 §9.3, "Option A"): her source's
-    terms, then her method's, each `sha256:<hex>` or null, and
-    `terms_sha256` the hash over that list (`combined_terms_sha256` above, the one
-    resolution), null only where both are."""
+    terms, then her own, each `sha256:<hex>` or null, and `terms_sha256` the
+    hash over that list (`combined_terms_sha256` above, the one resolution),
+    null only where both are."""
     t = lic.terms
     if not isinstance(t, tuple) or [x.get("of") if isinstance(x, dict) else None for x in t] != [
-            "source", "method"]:
+            "source", "own"]:
         raise CodexError("a step-sister's license.terms is [{of: \"source\", sha256}, "
-                         "{of: \"method\", sha256}], in that order (09 §9.3)")
+                         "{of: \"own\", sha256}], in that order (09 §9.3)")
     for x in t:
         if set(x) != {"of", "sha256"} or not (x["sha256"] is None or _DIGEST_RE.match(str(x["sha256"]))):
             raise CodexError(f"license.terms entry {x!r}: {{of, sha256}}, sha256:<64 hex> or null")
@@ -2293,6 +2399,8 @@ _TOP_V7 = _TOP + ("annotates",)
 #: 09 §9.3, STEP_VERSION: a step-sister Codex is this object WITH `step_of`
 #: (and no `annotates`).
 _TOP_V13 = _TOP + ("step_of",)
+#: RELIABILITY_VERSION: a step-sister's object WITH `reliability`.
+_TOP_V14_STEP = _TOP_V13 + ("reliability",)
 
 
 def from_dict(d: dict[str, Any]) -> Codex:
@@ -2314,8 +2422,12 @@ def from_dict(d: dict[str, Any]) -> Codex:
             "`version` is inside `collection_id`, so adding the key does not "
             "upgrade a collection, it names a different one")
     graph = version >= GRAPH_VERSION
-    step = version == STEP_VERSION
-    _only(d, (_TOP_V13 if step
+    if version == RELIABILITY_VERSION and "step_of" not in d:
+        raise CodexError(f"a version {RELIABILITY_VERSION} Codex is a derived work's with its "
+                         f"reliability index; this build reads it for a step-sister alone")
+    step = version in STEP_VERSIONS
+    _only(d, (_TOP_V14_STEP if version == RELIABILITY_VERSION
+              else _TOP_V13 if step
               else _TOP_V7 if version == ANNOTATIONS_VERSION or (graph and "annotates" in d)
               else _TOP if version >= 2 else _TOP_V1), "codex")
     annotations = not step and (version == ANNOTATIONS_VERSION or (graph and "annotates" in d))
@@ -2396,8 +2508,8 @@ def from_dict(d: dict[str, Any]) -> Codex:
         an = [_only(t, tkeys, f"annotates[{i}]", optional=("select",) if version >= SELECT_VERSION else ())
               if isinstance(t, dict) else _bad_target(i, t) for i, t in enumerate(d["annotates"])]
     va = _only(d["validation"], ("checks", "sample", "required"), "validation")
-    li = _only(d["license"], ("class", "terms_sha256") + (("terms",) if version == STEP_VERSION else ()),
-               "license", optional=("terms",) if version == STEP_VERSION else ())
+    li = _only(d["license"], ("class", "terms_sha256") + (("terms",) if version in STEP_VERSIONS else ()),
+               "license", optional=("terms",) if version in STEP_VERSIONS else ())
     up = _only(d["update"], ("cadence", "day", "grace_days"), "update")
 
     return Codex(
@@ -2443,7 +2555,17 @@ def from_dict(d: dict[str, Any]) -> Codex:
                                                            _select(t.get("select"), i))
                                                  for i, t in enumerate(an)),
         step_of=d["step_of"] if step else None,
+        reliability=(tuple(_reliability(d["reliability"])) if version == RELIABILITY_VERSION
+                     else None),
     )
+
+
+def _reliability(entries: Any) -> list[dict[str, Any]]:
+    """`reliability` as written: a list of entry objects (their shape is
+    `reliability.validate`'s, run by `validate`)."""
+    if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
+        raise CodexError("reliability is a list of entry objects (09 §9.3)")
+    return entries
 
 
 def _select(sel: Any, i: int) -> Select | None:

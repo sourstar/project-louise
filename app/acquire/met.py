@@ -302,15 +302,62 @@ def write_owed(corpus: Path, units: list[str]) -> None:
 #: object wins; a torn line is that answer lost, and the object asked again
 UNSERVED = ".met-unserved.jsonl"
 
+#: THESE OBJECTS FIRST (operator, 2026-12-07, through München: "Build a
+#: 'these objects first' option"; the describer campaign's 12 departments the
+#: node held no on-view image for): a list of objectIDs the pass takes before
+#: the rest, written by `louise dev fetch-first`. It ORDERS the pass and
+#: nothing else: the listed objects go through the same unit fetch (images
+#: first, the JSON last, the transfer budget, the etiquette), a held one is
+#: not asked again, and an id the Met does not list is not invented. The CSV
+#: still comes first (the bulk first). Read at the start of a pass (`prepare`),
+#: so a running pass takes a new list once restarted (RULE 1). The standard
+#: alternative is a priority queue in the engine for every plugin (cellar's
+#: `sort_key` is the second user of the hook); it would pay at a third.
+FIRST = ".met-first.json"
 
-def csv_identity(held: Path) -> list[int] | None:
-    """The held CSV as a file (size, mtime_ns): a CSV landed since — an
-    update — is another file. Bookkeeping keys on physical identity."""
+
+def read_first(corpus: Path) -> list[int]:
+    """The listed objectIDs in their order, each once; none when the file
+    is absent. A file that is not a list of whole numbers raises."""
+    path = Path(corpus) / FIRST
+    if not path.is_file():
+        return []
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    ids = doc.get("objects") if isinstance(doc, dict) else None
+    if not isinstance(ids, list) or not all(isinstance(i, int) and not isinstance(i, bool) for i in ids):
+        raise ValueError(f"{path}: 'objects' is not a list of objectIDs")
+    return list(dict.fromkeys(ids))
+
+
+def write_first(corpus: Path, ids: list[int]) -> None:
+    """The list, replacing any before it; an empty one removes the file."""
+    path = Path(corpus) / FIRST
+    ids = list(dict.fromkeys(int(i) for i in ids))
+    if not ids:
+        path.unlink(missing_ok=True)
+        return
+    _write_json(path, {"objects": ids, "at": int(time.time())})
+
+
+def csv_identity(held: Path) -> list | None:
+    """The held CSV as CONTENT: [size, BLAKE2b-128 of its bytes]. A CSV
+    landed since — an update — is another identity even where it has the same
+    size and lands within the same tick of the file system's clock (München's
+    deploy gate, 2026-12-07: two CSVs of one size written within a tick read
+    as one under (size, mtime_ns), and an object whose row moved stayed left
+    out). Not memoised: no key short of the bytes tells two such files apart
+    (an inode number is reused). ~0.1 s for the Met's 54 MB, once a pass
+    (`MetUnits._held_identity`)."""
     try:
-        st = held.stat()
+        h = hashlib.blake2b(digest_size=16)
+        size = 0
+        with open(held, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                h.update(chunk)
+                size += len(chunk)
     except FileNotFoundError:
         return None
-    return [st.st_size, st.st_mtime_ns]
+    return [size, h.hexdigest()]
 
 
 def read_unserved(corpus: Path) -> tuple[dict[int, dict], bool]:
@@ -342,7 +389,7 @@ class MetListing:
 
     def __init__(self, *, client_factory=None) -> None:
         # THE PROJECT'S USER-AGENT, as every other acquisition GET sends it
-        # (transport_https._USER_AGENT): the Met's API sits behind Imperva,
+        # (transport_https._user_agent()): the Met's API sits behind Imperva,
         # which answers httpx's default "python-httpx/…" with 403 (München,
         # measured from the node 2026-11-30; this session the same day: the
         # project's string gets 200 from the API and the image host)
@@ -402,8 +449,27 @@ class MetUnits:
         self._transport = transport
         self._rows: dict[int, bytes] | None = None
         self._rows_from: Path | None = None
+        #: (the held CSV's path, its content identity) as this pass landed or
+        #: found it: the CSV moves only in `prepare`, so it is hashed once a
+        #: pass, not once per unserved object recorded (architecture's nit on
+        #: 10f86add, 2026-12-07)
+        self._csv_id: tuple[Path, list | None] | None = None
         self._rows_lock = threading.Lock()
         self._unserved_lock = threading.Lock()
+        #: FIRST's objects, each to its place in the list (`prepare`)
+        self._first: dict[int, int] = {}
+
+    def sort_key(self, f: RemoteFile):
+        """The engine's order of the pass (spec.UnitFetcher, optional): the
+        CSV, then the objects `FIRST` lists in its order, then the rest by
+        objectID — the listing's own order."""
+        if f.rel_path == CSV_PATH:
+            return (0, 0, 0)
+        oid = object_id_of(f.rel_path)
+        if oid is None:
+            return (3, 0, f.rel_path)
+        i = self._first.get(oid)
+        return (1, i, 0) if i is not None else (2, oid, 0)
 
     def _t(self):
         if self._transport is None:
@@ -424,6 +490,16 @@ class MetUnits:
         held = corpus / CSV_PATH
         nxt = corpus / (CSV_PATH + ".next")
         self._csv_landed = None
+        try:
+            self._first = {oid: i for i, oid in enumerate(read_first(corpus))}
+        except (OSError, ValueError) as e:
+            # AN ORDER, NEVER THE PASS (Architecture's review, 2026-12-07): a
+            # list that cannot be read orders nothing, and the bulk below is
+            # landed all the same — raising here skipped the CSV's landing
+            self._first = {}
+            import sys
+            print(f"[met] {FIRST} not read, the pass in its own order: {type(e).__name__}: {e}",
+                  file=sys.stderr, flush=True)
         listed = {f.rel_path for f in files}
         owed = still_owed(corpus)
         moved: int | None = None
@@ -465,6 +541,7 @@ class MetUnits:
         if asked:
             _write_json(corpus / CSV_ASKED, {"at": time.time()})   # answered: 304 or landed
         self._csv_landed = held        # this pass's CSV fetch moves nothing more
+        self._csv_id = (held, csv_identity(held))
         return revised
 
     def unserved(self, files: list[RemoteFile], collection) -> set[str]:
@@ -480,7 +557,7 @@ class MetUnits:
             ledger, torn = read_unserved(corpus)
             if not ledger and not torn:
                 return set()
-            now = csv_identity(corpus / CSV_PATH)
+            now = self._held_identity(corpus)
             keep: dict[int, dict] = {}
             changed = torn
             for oid, entry in ledger.items():
@@ -502,11 +579,18 @@ class MetUnits:
         given = {f.rel_path for f in files}
         return {rel for rel in (unit_path(oid) for oid in keep) if rel in given}
 
+    def _held_identity(self, corpus: Path) -> list | None:
+        """The held CSV's content identity: this pass's (`prepare`), else read."""
+        held = corpus / CSV_PATH
+        if self._csv_id is not None and self._csv_id[0] == held:
+            return self._csv_id[1]
+        return csv_identity(held)
+
     def _record_unserved(self, corpus: Path, oid: int, status: int, why: str) -> None:
         """One answer saying the API does not serve the object, appended."""
         row = self._row_of(oid)
         line = json.dumps({"oid": oid, "status": status, "why": why, "row": row.hex() if row else None,
-                           "csv": csv_identity(corpus / CSV_PATH), "at": int(time.time())})
+                           "csv": self._held_identity(corpus), "at": int(time.time())})
         with self._unserved_lock, open(corpus / UNSERVED, "a", encoding="utf-8") as fh:
             fh.write(line + "\n")
 

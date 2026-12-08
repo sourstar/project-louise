@@ -931,7 +931,8 @@ builds its own from the records (09 §9.6, *amended 2026-10-08*). Green collecti
 (`license.terms_sha256: null`); for every other class the members
 fetchable before the acknowledgement of §4.4 is recorded are exactly
 `codex.json`, `snapshots/*` and `LICENSE-TERMS` (04 §4.4, 07 §7.3,
-09 §9.13). `validation.json` is a member like any other and waits for
+09 §9.13), and a step-sister's `LICENSE-TERMS-OWN`, her own licence
+(*amended 2026-12-06*). `validation.json` is a member like any other and waits for
 the ack with them: it is the Codex's `validation` block written out, so
 a peer that has `codex.json` already holds every byte of it and fetching
 it early would buy nothing but a fourth thing to keep consistent.
@@ -1027,9 +1028,12 @@ text a frozen model writes on reading each figure of the Met's collection
   in its corpus — holds for both: her corpus is her method's output.
 - **Her state is her own** (07 §7.8): when her source goes offline she keeps
   it, and the cascade waits, as for a locked source.
-- **Her licence** is the stricter class of the source's and the method's
-  weights', and BOTH terms texts travel in her SHARD, one acknowledgement
-  over both (operator, 2026-11-29, "Option A"; 09 §9.13).
+- **Her licence** is the stricter class of her source's and her own, the
+  ODbL 1.0 (yellow: share-alike), and BOTH terms texts travel in her SHARD,
+  one acknowledgement over both (operator, 2026-11-29, "Option A";
+  2026-12-06, "ODbL 1.0 the seeding of a corrected part is the easiest way
+  to comply"; 09 §9.13). Who publicly uses a database made from her, or a
+  work produced from one, offers the corrections.
 - **Her checks** are consistency, signature and vectors; the match of a
   text to its picture is qualitative and reported as such (03 §3.2;
   operator, 2026-11-28).
@@ -1268,7 +1272,10 @@ symmetric absmax. Anything that needed the text back would be
 re-embedding under another name and is not admissible here.
 
 Whether to derive, and whether the result is worth its loss, is the new
-sister's creator's to judge. Two things they should know. A quantised
+sister's creator's to judge. A quantised sister (`dtype` i8, i5, i4)
+stays LOCAL: anyone may make and search one, export and import it, and
+no peer is offered it (04 §4.4: below half precision is not shared;
+operator, 2026-12-06). Two things they should know. A quantised
 sister usually needs a LOOSER `tolerance` than her sister: two honest
 peers whose vectors agree within her sister's tolerance can quantise to
 values a whole step apart, and at four bits the grid is coarse enough
@@ -1877,3 +1884,22 @@ acknowledged where the class needs it.
   `records`, and `verified` at eight.
 - Believing the claims is the adopting peer's decision: a peer that holds
   the collection adopts them, and one that does not, does not.
+
+**The reliability index** (*amended 2026-12-07*, operator: "this
+reliability index must be adopted globally"; docs/notes/reliability-index.md).
+A derived work, whether an annotations collection or a step-sister (§2.7),
+says how often its machine methods read their source right.
+
+- Its Codex carries the DEFAULT index (09 §9.3 `reliability`, Codex version
+  14): the author's scored campaign per method and per stratum of the
+  source's own records, as counts per sampled unit.
+- R is the share of a method's claims that say what the source says. It is
+  not the truth of the source, whose kind (fiction, memoir) is a label read
+  from its own record.
+- A claim the source states, and a person's claim, are 1.0 by rule. A method
+  or stratum with no campaign is "not measured", never a borrowed score.
+- A chain of methods is scored end to end.
+- A later scoring, by any peer including the author, is a signed review
+  (09 §9.8 `reliability`) shown beside the default, never replacing it.
+- The index is never written into the collection the work describes, and it
+  orders nothing (05 §5.3).

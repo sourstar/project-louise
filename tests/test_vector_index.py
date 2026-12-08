@@ -1139,3 +1139,30 @@ def test_an_idle_indexed_table_is_compacted_and_its_index_still_answers(collecti
     tbl = embeddings._conn(collection).open_table(embeddings.TABLE)
     probed = [r["id"] for r in vector_index.query(tbl.search(vecs[3]), collection).limit(5).to_list()]
     assert probed[0] == "c3" and set(probed) == set(_flat_top(collection, vecs[3]))
+
+
+def test_a_shape_an_idle_compaction_left_is_not_compacted_again_after_a_restart(collection, monkeypatch):
+    """München, 2026-12-07: eurlex5-nemo-1024's "compacted 10 small fragment(s)
+    of 13 into 13" ran at every one of the day's 8 worker restarts — the
+    'once per shape' memory was the process's alone."""
+    clock = _clock(monkeypatch)
+    st = {"rows": 883_002, "fragments": 13}
+    monkeypatch.setattr(config, "VECTOR_INDEX_FRAGMENT_ROWS", 1_048_576)
+    calls = []
+    monkeypatch.setattr(vector_index, "compact", lambda c, con=None, **k: calls.append(1) or
+                        {"compacted": True, "after": dict(st)})
+    vector_index.idle_compact_due(collection, st)
+    clock[0] += 1800
+    assert vector_index._idle_compact(collection, None, st)["compacted"]
+    # a restart: the process's memory gone
+    vector_index._idle_compacted.clear()
+    vector_index._shape_seen.clear()
+    assert not vector_index.idle_compact_due(collection, st)
+    clock[0] += 1800
+    assert not vector_index.idle_compact_due(collection, st), "the record beside the table says it was left so"
+    assert len(calls) == 1
+    # a write changes the shape: due again once idle
+    st2 = {"rows": 883_100, "fragments": 14}
+    vector_index.idle_compact_due(collection, st2)
+    clock[0] += 1800
+    assert vector_index.idle_compact_due(collection, st2)

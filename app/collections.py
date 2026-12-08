@@ -573,13 +573,20 @@ class Collection:
 def plugin_at(plugin, version: int):
     """`plugin` parsing at parser `version`: itself at its own
     PARSER_VERSION, the earlier version it still carries
-    (`at_parser_version`), or None where it carries none."""
+    (`at_parser_version`), or None where it carries none. Whatever answers
+    parses AT `version` by its own PARSER_VERSION, or it is None: a plugin's
+    map that names its current version by number ("13: self") kept answering
+    for 13 after a bump, and the image claimed a parser it no longer carried
+    (invariant 3; `equivalence.equivalent_by_versions`, 2026-12-07)."""
     if plugin is None:
         return None
     if int(getattr(plugin, "PARSER_VERSION", -1)) == int(version):
         return plugin
     older = getattr(plugin, "at_parser_version", None)
-    return older(int(version)) if callable(older) else None
+    found = older(int(version)) if callable(older) else None
+    if found is None or int(getattr(found, "PARSER_VERSION", -1)) != int(version):
+        return None
+    return found
 
 
 def _control_fallback() -> Collection:
@@ -800,6 +807,15 @@ def _codex_collection(path: Path, raw: dict[str, Any], name: str) -> Collection:
 
     embed_mode, embed_note = effective_embed_mode(
         _embed_mode(raw.get("embed", raw.get("embed_mode")), path), share, where)
+    if embed_mode == "p2p":
+        # BELOW HALF PRECISION IS NOT SHAREABLE (operator, 2026-12-06): p2p
+        # publishes what it embeds, so a space that is never shared embeds
+        # every part here — never parts left to peers that cannot take them
+        from .share import precision
+        refused = precision.refusal(codex)
+        if refused is not None:
+            embed_mode, embed_note = "all", (f"{where}: embed = \"p2p\" and the collection is {refused} "
+                                             f"So the node embeds as all local.")
     # THE VECTOR TABLE'S PATH (app/vector_place.py): beside the collection, or
     # a link into the build area — one that does not reach its table (the
     # area not mounted) refuses THIS collection, never a warning: searched,
@@ -919,12 +935,24 @@ def is_offline_collection(collection) -> bool:
     return getattr(collection, "state", None) in OFFLINE_STATES
 
 
+def coming_back(name: str) -> bool:
+    """COMING BACK ONLINE (operator, 2026-12-07, "C"): its file says an online
+    state while its folder is still on the archive root, or a move of it is
+    begun, or its vector table is still owed its place — the worker's mover
+    brings it back (app/shelf_mover.py). Three stats."""
+    from . import shelf_mover
+    return shelf_mover.coming_back(louise_root() / "collections", name)
+
+
 def kept(collection) -> bool:
-    """KEPT AS IT IS: locked (07 §7.8 `locked`), or offline (`state`). Both
-    are the one policy refusal of `load_all` and `load_annotations` — not
-    searched, nothing fetched or processed for it, its models not loaded —
-    and an offline collection still seeds (`share.seeder.with_annotations`)."""
-    return bool(getattr(collection, "locked", False)) or is_offline_collection(collection)
+    """KEPT AS IT IS: locked (07 §7.8 `locked`), offline (`state`), or coming
+    back online (`coming_back`). The one policy refusal of `load_all` and
+    `load_annotations` — not searched, nothing fetched or processed for it,
+    its models not loaded — and an offline collection still seeds
+    (`share.seeder.with_annotations`)."""
+    name = getattr(collection, "name", None)
+    return (bool(getattr(collection, "locked", False)) or is_offline_collection(collection)
+            or (name is not None and coming_back(name)))
 
 
 def _parse_hidden(raw: dict[str, Any], where) -> bool:
@@ -1073,6 +1101,10 @@ def locked_says(name: str) -> str:
     words with the way back (RULE 2): what `refusals()`, the Library and
     `hold collection show` say."""
     state = state_in_file(name)
+    if state not in OFFLINE_STATES and coming_back(name):
+        return (f"{name} is coming back online ({state or 'ready'}): the worker moves its folder back from "
+                f"the archive root to the data pool, then serves it; nobody searches it until then. The "
+                f"Archive tab shows how far it is")
     if state in OFFLINE_STATES:
         seeds = ("It is locked as well, so it is not shared either." if has_lock(name)
                  else "It still seeds, as its file's share says.")
@@ -1248,7 +1280,8 @@ def desired_embed_mode(collection, *, mode: str | None = None,
         return own, None
     said = f"embed mode's embedding choice is {dict(platform_config.EMBEDDING_LABELS)[choice]} " \
            f'([modes] embed_embedding = "{choice}")'
-    if choice == "p2p" and not getattr(collection, "share", False):
+    from .share import precision as precision_mod
+    if choice == "p2p" and not precision_mod.shares(collection):
         return "all", (f"{said}, but this collection is not shared and p2p publishes what it embeds: "
                        f"it embeds all local until sharing is turned on")
     wanted = "all" if choice == "local" else "p2p"
@@ -1647,7 +1680,7 @@ def load_locked() -> list:
     for p in sorted(cfg_dir.glob("*.toml")):
         try:
             with open(p, "rb") as f:
-                if not _kept_in(tomllib.load(f)):
+                if not _kept_in(tomllib.load(f), p.stem):
                     continue                    # the file read once, cheaply, for the many served
             c = _load_one(p)
         except Exception:                               # noqa: BLE001
@@ -1664,6 +1697,13 @@ def load_offline() -> list:
     return [c for c in load_locked() if is_offline_collection(c)]
 
 
+def load_coming_back() -> list:
+    """The collections held here whose file says online while the worker's
+    mover still brings them back (`coming_back`): the Archive tab's, until
+    they are served again."""
+    return [c for c in load_locked() if not is_offline_collection(c) and coming_back(c.name)]
+
+
 def locked_by_name(name: str) -> Collection | None:
     """Collection `name` when it is held and KEPT (locked or offline), else
     None — for the three acts a kept collection allows (rename, export,
@@ -1677,8 +1717,9 @@ def locked_by_name(name: str) -> Collection | None:
     return c if kept(c) else None
 
 
-def _kept_in(raw: dict) -> bool:
-    return raw.get("locked") is True or raw.get("state") in OFFLINE_STATES
+def _kept_in(raw: dict, name: str | None = None) -> bool:
+    return raw.get("locked") is True or raw.get("state") in OFFLINE_STATES or (
+        name is not None and coming_back(name))
 
 
 def _file_of(name: str) -> dict | None:
@@ -1695,7 +1736,7 @@ def is_locked(name: str) -> bool:
     it acts); False where there is no file or it does not parse — the command
     then says that itself. The lock's own flag alone is `has_lock`."""
     raw = _file_of(name)
-    return raw is not None and _kept_in(raw)
+    return raw is not None and _kept_in(raw, name)
 
 
 def has_lock(name: str) -> bool:

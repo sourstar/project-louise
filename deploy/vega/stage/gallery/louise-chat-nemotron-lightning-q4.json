@@ -25,7 +25,7 @@
   ],
   "overrides": {
     "backend": "vega-louise-llama-cpp",
-    "context_size": 16384,
+    "context_size": 131072,
     "env": {
       "GGML_SYCL_ENABLE_DNN": "0",
       "GGML_SYCL_FA_ONEDNN": "0",

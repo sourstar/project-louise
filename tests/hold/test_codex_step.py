@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -48,7 +49,7 @@ def _step(**method) -> dict:
     m.update(method)
     d["step_of"] = {"collection_id": SOURCE_ID, "snapshot": "2026-11", "method": m}
     d["license"] = {"class": "green", "terms_sha256": None,
-                    "terms": [{"of": "source", "sha256": None}, {"of": "method", "sha256": None}]}
+                    "terms": [{"of": "source", "sha256": None}, {"of": "own", "sha256": None}]}
     return d
 
 
@@ -250,7 +251,7 @@ def test_one_ack_covers_both_terms_texts(tmp_path):
     assert combined == licensing.combined_terms_sha256(a, f"sha256:{b}")
     # 09 §9.3: H over the canonical JSON of the terms list
     assert combined == hashlib.sha256(canonical_json(
-        [{"of": "source", "sha256": f"sha256:{a}"}, {"of": "method", "sha256": f"sha256:{b}"}])).hexdigest()
+        [{"of": "source", "sha256": f"sha256:{a}"}, {"of": "own", "sha256": f"sha256:{b}"}])).hexdigest()
     assert licensing.combined_terms_of(mod, src) != combined, "the order is source, then method"
     mod.write_bytes(b"the model's licence, changed\n")
     assert licensing.combined_terms_of(src, mod) != combined, "a changed text asks again"
@@ -355,7 +356,7 @@ def test_her_license_names_both_terms_in_order_and_their_combined_hash():
     d = _step()
     t = "sha256:" + "2" * 64
     d["license"] = {"class": "yellow", "terms_sha256": "sha256:" + "0" * 64,
-                    "terms": [{"of": "source", "sha256": None}, {"of": "method", "sha256": t}]}
+                    "terms": [{"of": "source", "sha256": None}, {"of": "own", "sha256": t}]}
     with pytest.raises(CodexError, match="H over the canonical"):
         cx.validate(cx.from_dict(d))
     d["license"]["terms_sha256"] = "sha256:" + licensing.combined_terms_sha256(None, t)
@@ -379,3 +380,77 @@ def test_a_thumbnail_in_her_method_is_refused():
     d["record_line"] = 2
     with pytest.raises(CodexError, match="record_line is 1"):
         cx.validate(cx.from_dict(d))
+
+
+# --- the attribution check (operator, 2026-12-06, "B"; 09 §9.3 step_of.method.check)
+
+CHECK_TEXT = "The record states:\n{record}\nIt disagrees:\n{disagreements}\nRewrite it."
+
+
+def _check(**over) -> dict:
+    from app.hold import attribution
+    c = {"version": attribution.VERSION,
+         "fields": {"makers": ["creators", "extra.artistDisplayName"], "begin": "extra.objectBeginDate",
+                    "end": "extra.objectEndDate", "date": None},
+         "prompt": {"sha256": hashlib.sha256(CHECK_TEXT.encode()).hexdigest(), "text": CHECK_TEXT}}
+    c.update(over)
+    return c
+
+
+def test_a_method_with_a_check_validates_and_the_check_is_inside_collection_id():
+    with_ = cx.from_dict(_step(check=_check()))
+    cx.validate(with_)
+    without = cx.from_dict(_step())
+    assert with_.collection_id != without.collection_id and with_.space_id == without.space_id
+
+
+@pytest.mark.parametrize("over, words", [
+    ({"version": 4}, "check.version"),
+    ({"fields": {"makers": [], "begin": None, "end": None, "date": None}}, "makers"),
+    ({"fields": {"makers": ["extra.a b"], "begin": None, "end": None, "date": None}}, "makers"),
+    ({"fields": {"makers": ["creators"], "begin": "title", "end": None, "date": None}}, "begin"),
+    ({"prompt": {"sha256": hashlib.sha256(b"Rewrite.").hexdigest(), "text": "Rewrite."}}, "{record}"),
+    ({"prompt": {"sha256": "0" * 64, "text": CHECK_TEXT}}, "sha256"),
+    ({"extra": 1}, "check"),
+])
+def test_a_malformed_check_is_refused(over, words):
+    with pytest.raises(CodexError, match=re.escape(words)):
+        cx.validate(cx.from_dict(_step(check=_check(**over))))
+
+
+_V1 = {"makers": ["creators"], "begin": None, "end": None, "date": None}
+
+
+def test_a_version_2_check_may_read_the_objects_names_and_medium_and_a_version_1_may_not():
+    """(Version 3 since 2026-12-07: version 2 was never held and is not kept.)"""
+    """Operator, 2026-12-07, "A": the object kind and material against the
+    record (app/hold/object_check.py); a version-1 Codex validates as it was."""
+    from app.hold import attribution
+    at_v = attribution.VERSION
+    v2 = _V1 | {"object": ["extra.objectName", "title"], "medium": "extra.medium"}
+    cx.validate(cx.from_dict(_step(check=_check(version=at_v, fields=v2))))
+    cx.validate(cx.from_dict(_step(check=_check(version=1, fields=dict(_V1)))))
+    cx.validate(cx.from_dict(_step(check=_check(version=at_v, fields=dict(_V1)))))
+    with pytest.raises(CodexError, match="object"):
+        cx.validate(cx.from_dict(_step(check=_check(version=1, fields=v2))))
+    for bad in ({"object": []}, {"object": ["creators"]}, {"medium": "title"}, {"medium": ["extra.medium"]}):
+        with pytest.raises(CodexError, match="object|medium"):
+            cx.validate(cx.from_dict(_step(check=_check(version=at_v, fields=_V1 | bad))))
+
+
+def test_a_record_keeps_its_readings_check(tmp_path):
+    chk = {"version": 1, "read": 'Signed "A. Cain".', "disagreed": [{"kind": "maker", "said": '"A. Cain"'}],
+           "corrected": "Signed.", "correction": None, "still": [], "cut": []}
+    _write_reading(tmp_path, text="Signed.", check=chk, read_key="9" * 64)
+    [(_, _, doc)] = _docs(tmp_path)
+    assert doc.extra["check"] == chk and set(doc.extra) == set(step.source.CHECK_EXTRA_KEYS)
+    _write_reading(tmp_path, text="Signed.", check={"read": 3})
+    with pytest.raises(step.source.UnindexableDocument, match="check"):
+        _docs(tmp_path)
+
+
+def test_version_2_was_never_held_and_is_refused():
+    from app.hold import attribution
+    assert attribution.VERSIONS == (1, 3)
+    with pytest.raises(CodexError, match="check.version"):
+        cx.validate(cx.from_dict(_step(check=_check(version=2, fields=dict(_V1)))))

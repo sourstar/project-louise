@@ -1043,8 +1043,9 @@ def describe(root, name: str, codex=None) -> dict[str, Any]:
         counts = ((mk.get("steps") or {}).get("snapshot") or {}).get("counts") or {}
         changed = sum(int(counts.get(k) or 0) for k in ("added", "changed", "tombstoned"))
         fin = _local_hhmm(mk.get("finished"))
+        from . import snapshot as sn
         nxt = (f"; next update {period[1]} after {period[2]:%Y-%m-%d}" if period is not None
-               and period[0] == mk.get("period") else "")
+               and sn.period_of(period[0]) == mk.get("period") else "")   # a snapshot within it too
         out["says"] = f"{head}: done {fin}, {_count(changed)} records changed{nxt}"
         return out
     if step == "due":

@@ -74,8 +74,8 @@
      the card's figures in sight, its models one click away.
      Kept open across the 5 s refresh by system.html (`data-keep-open`) #}
   {% if d.vram_total and mb %}
-  <details class="more" id="gpu-models-{{ d.pdev }}" data-keep-open><summary>models · {{ cm.rows|length }} loaded{% set npaged = cm.rows|selectattr('paged')|list|length %}{% if npaged %}, {{ npaged }} paged{% endif %}</summary>
-  <table><tr><th>model</th><th>used by</th><th>backend</th><th>VRAM</th><th>of card</th><th>paged</th></tr>
+  <details class="more" id="gpu-models-{{ d.pdev }}" data-keep-open><summary>models · {{ cm.rows|length }} loaded{% set npaged = cm.rows|selectattr('paged')|list|length %}{% if npaged %}, {{ npaged }} in RAM{% endif %}</summary>
+  <table><tr><th>model</th><th>used by</th><th>backend</th><th>VRAM</th><th>of card</th><th>in RAM</th></tr>
     {% for r in cm.rows %}
     <tr><td>{{ r.model }}</td>
       <td>{% if r.louise %}<span class="swatch louise"></span>{% for u in r.uses %}<div class="use">{{ u }}</div>{% endfor %}{% else %}<span class="swatch others"></span>other{% endif %}</td>
@@ -94,12 +94,38 @@
   {# TAGGED as the card is, with the host's CPU, and with the card's legend
      (operator, 2026-12-01: "Paging RAM [<CPU model>]") #}
   <div style="margin-top:8px"><b>Paging RAM [{{ pg.cpu or 'CPU' }}]</b></div>
-  <div class="gpu-bar whose paging" title="{{ '%.1f'|format(pg.paged_pct) }}% of system RAM paged from the card"><span class="paged" style="width:{{ '%.1f'|format(pg.paged_pct) }}%" title="paged from the card: {{ pg.paged|size }}"></span><span class="ram" style="width:{{ '%.1f'|format(pg.other_pct) }}%" title="the rest of the RAM in use"></span></div>
-  <div class="legend note"><div><span class="swatch paged"></span>paged from the card {{ pg.paged|size }}</div><div><span class="swatch ram"></span>the rest in use {{ pg.other|size }}</div><div><span class="swatch free"></span>available {{ pg.available|size }}</div></div>
+  {# "IN RAM", NOT "PAGED" (operator, 2026-12-08: "models being still paged
+     while there is plenty of space in vram"; München read 0.6–0.7 GB of
+     drm-resident-gtt per llama.cpp backend with 22.7 GB of the card free).
+     What the probe reads (fdinfo's non-vram regions, GTT) is the system RAM a
+     backend holds for the card: its host-visible buffers, allocated there by
+     design, AND whatever the driver paged out. fdinfo cannot tell the two
+     apart, so it is named for what it is #}
+  <div class="gpu-bar whose paging" title="{{ '%.1f'|format(pg.paged_pct) }}% of system RAM held for the card"><span class="paged" style="width:{{ '%.1f'|format(pg.paged_pct) }}%" title="held in RAM for the card: {{ pg.paged|size }}"></span><span class="ram" style="width:{{ '%.1f'|format(pg.other_pct) }}%" title="the rest of the RAM in use"></span></div>
+  <div class="legend note"><div><span class="swatch paged"></span>held in RAM for the card {{ pg.paged|size }}</div><div><span class="swatch ram"></span>the rest in use {{ pg.other|size }}</div><div><span class="swatch free"></span>available {{ pg.available|size }}</div></div>
   {# COMPACT (operator, 2026-12-03: "RAM 0.94/49.89 GiB"): paged against the
      host's RAM less the keeper's floor (`scale`); the RAM's total and
      available are in the bar and legend #}
-  <div title="paged from the card {{ pg.paged|size }}; system RAM {{ pg.total|size }}, {{ pg.available|size }} available{% if pg.floor %}; floor {{ pg.floor|size }}{% endif %}">RAM {{ gib_of(pg.paged, pg.scale) }}</div>
+  <div title="held in RAM for the card {{ pg.paged|size }}; system RAM {{ pg.total|size }}, {{ pg.available|size }} available{% if pg.floor %}; floor {{ pg.floor|size }}{% endif %}">RAM {{ gib_of(pg.paged, pg.scale) }}</div>
+  {# ITS MODELS (operator, 2026-12-06: "Paging RAM, the paged models are not
+     listed"): each model with memory paged from the card, largest first, and
+     what the probe counts paged that no model listed holds #}
+  {% set paged_rows = (cm.rows|selectattr('paged')|sort(attribute='paged', reverse=true)|list) if cm else [] %}
+  {% set paged_named = paged_rows|sum(attribute='paged') %}
+  {% if paged_rows or pg.paged %}
+  <details class="more" id="paged-models-{{ d.pdev }}" data-keep-open><summary>models in RAM · {{ paged_rows|length }}</summary>
+  <table><tr><th>model</th><th>used by</th><th>in RAM</th></tr>
+    {% for r in paged_rows %}
+    <tr><td>{{ r.model }}{% if r.parked %} <span class="note">parked</span>{% endif %}</td>
+      <td>{% if r.louise %}<span class="swatch louise"></span>{% for u in r.uses %}<div class="use">{{ u }}</div>{% endfor %}{% else %}<span class="swatch others"></span>other{% endif %}</td>
+      <td>{{ r.paged|size }}</td></tr>
+    {% endfor %}
+    {% if pg.paged > paged_named %}
+    <tr class="note"><td>held by no model listed</td><td>the driver, or another program</td><td>{{ (pg.paged - paged_named)|size }}</td></tr>
+    {% endif %}
+  </table>
+  </details>
+  {% endif %}
   {% endif %}
   {# NO "MEMORY BY MODEL" TABLE (operator, 2026-11-11: "Remove the 'memory by
      model' section, it is totally useless"), and no "pushed off the card"

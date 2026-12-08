@@ -72,6 +72,10 @@ DEFERRED = "__deferred__"   # a work() result that must not be recorded
 WAITS_PLATFORM = "__waits_platform__"
 
 _stop = threading.Event()
+# a vector write waiting out a compaction or an index build gives up its wait
+# at a stop (app/vector_index.py `set_stop`): never a stop held by a rewrite
+from . import vector_index as _vector_index_stop  # noqa: E402
+_vector_index_stop.set_stop(lambda: _stop.is_set())
 
 def _handle_sigterm(signum, frame):
     _stop.set()
@@ -3649,6 +3653,36 @@ def _update_keeper() -> None:
         _stop.wait(config.UPDATE_BEAT_S)
 
 
+def _give_back_day_pauses(root, log) -> list[str]:
+    """OUTSIDE THE NIGHT, NO PAUSE OF THE KEEPER'S IS KEPT (operator,
+    2026-12-07: "Check Wikipedia parsing, it looks stuck"). A pass stopped
+    in a step that needs the writers — Wikipedia's records build, SIGKILLed
+    at 03:36Z for a deploy — left its pause, and the keeper, which does
+    nothing by day, gave it back only at the next night: the collection
+    parsed nothing for a whole day. The step is resumable (its marker names
+    it), and the next night's beat pauses the collection again for it; by
+    day, a pause of the keeper's whose pass no longer runs (its update lock
+    is free: the kernel drops a flock with its holder) is given back."""
+    from .hold import lock as lock_mod
+    from .hold import update as update_mod
+    given: list[str] = []
+    for name in sorted(node_state.paused_collections()):
+        pause = node_state.pause_of(name)
+        if pause is None or UPDATE_PAUSE_BY not in str(pause.get("by") or ""):
+            continue                          # the operator's: left alone
+        try:
+            running = lock_mod.holder(lock_mod.state_dir(root, name), file=update_mod.UPDATE_LOCK) is not None
+        except Exception:   # noqa: BLE001 — unread: kept, the next beat looks again
+            continue
+        if running:
+            continue
+        node_state.set_paused(name, False, by=UPDATE_PAUSE_BY)
+        given.append(name)
+        log(f"{name}: the update pass's pause given back for the day — the pass does not run (its step "
+            f"resumes tonight, pausing it again)")
+    return given
+
+
 def _update_beat(rechecked: dict[str, float], *, run_child=None) -> list[dict]:
     """One beat of the keeper: what it ran, per collection."""
     from .hold import lock as lock_mod
@@ -3658,9 +3692,10 @@ def _update_beat(rechecked: dict[str, float], *, run_child=None) -> list[dict]:
         print(f"{time.strftime('%H:%M:%S')} [node info:update] {m}", flush=True)
     run_child = run_child or update_mod.run_child
     ok, why = update_mod.window_open()
-    if not ok:
-        return []
     root = collections_mod.louise_root() / "collections"
+    if not ok:
+        _give_back_day_pauses(root, log)
+        return []
     done: list[dict] = []
     for c in collections_mod.load_all():
         if _stop.is_set():
@@ -6534,6 +6569,124 @@ def _sync_embed_producers(collections) -> None:
             thread.start()
 
 
+# --------------------------------------------------------------------------
+# THE MODEL PASS: a step-sister's figures read between questions
+# (docs/notes/step-read-stage.md; app/hold/model_pass.py, app/hold/read_stage.py)
+
+#: the pass (one, the node's), its thread, and each step-sister's producer by
+#: name: (what the name holds, the describer it asks, the producer)
+_model_pass = None
+_model_pass_thread: threading.Thread | None = None
+_readers: dict[str, tuple[tuple[str, str, str], Any]] = {}
+#: what each flow last said (`_say_read`)
+_read_said: dict[str, str | None] = {}
+_read_logs: dict[str, Any] = {}
+
+
+def _read_log(collection):
+    """The reader's log line on its collection (`db.log_event`, stage `read`):
+    one connection, opened on first use by the pass, shared with its prepare
+    thread under a lock."""
+    lock = threading.Lock()
+    held: dict[str, Any] = {}
+
+    def log(level: str, msg: str) -> None:
+        with lock:
+            con = held.get("con")
+            if con is None:
+                try:
+                    con = held["con"] = db.connect(collection, shared=True)
+                except Exception as e:   # noqa: BLE001 — the line still goes out
+                    print(f"[{collection.name} {level}:read] {msg} (log store: {e})", flush=True)
+                    return
+            db.log_event(con, level, "read", msg[:1500])
+    return log
+
+
+def _say_read(name: str, why: str | None) -> None:
+    """A flow's reason to stand aside, said ONCE per change (and its end)."""
+    if _read_said.get(name) == why:
+        return
+    was = _read_said.get(name)
+    _read_said[name] = why
+    log = _read_logs.get(name)
+    if log is None:
+        print(f"{time.strftime('%H:%M:%S')} [node info:read] {name}: {why}", flush=True)
+        return
+    if why is not None:
+        log("info", f"reader idle: {why}")
+    elif was is not None:
+        log("info", "reader reads again")
+
+
+def _reader_stands_down(collection) -> str | None:
+    """What holds a step-sister's reading beside the mode rule (the producer's
+    own): the run mode — paused and seed-only run nothing; query mode's
+    acquire-only reads, as its chat model is resident there (§3) — the node
+    profile's quiet hours, and her licence (invariant 9)."""
+    from . import licensing
+    try:
+        state = node_state.worker_state()
+    except Exception:   # noqa: BLE001 — an unreadable state runs nothing
+        return "the node's run mode could not be read"
+    if state not in ("running", "acquire-only"):
+        return f"the node's run mode is {state}: no figure is read"
+    if not node_state.profile_runs(node_state.EMBED):
+        return "the node profile in force holds model work now"
+    try:
+        if licensing.state_for(collection) == licensing.MISSING:
+            return "her licence terms are not acknowledged (invariant 9)"
+    except Exception as e:   # noqa: BLE001 — fail closed
+        return f"her licence state cannot be judged ({type(e).__name__}: {e})"
+    return None
+
+
+def _mode_chats() -> tuple[str, dict[str, str]]:
+    """The node's mode of use, and each mode's chat model (`[models]`)."""
+    from . import node_mode
+    return node_mode.current(), {m: config.chat_model_for(m) for m in node_mode.MODES}
+
+
+def _sync_model_pass(collections) -> None:
+    """Offer the pass a READ PRODUCER per step-sister the node runs now (a
+    paused or unlocked one is not in `collections`, so it leaves the pass),
+    and start the pass's thread at the first. No I/O here: the pass resolves
+    each producer's card group on its own thread."""
+    global _model_pass, _model_pass_thread
+    from .hold import codex as cx, model_pass, read_stage
+    steps = [c for c in collections if c.plugin == cx.STEP_PLUGIN]
+    if not steps and _model_pass is None:
+        return
+    describer = config.image_to_text_model() or ""
+    server = config.CHAT_URL.removesuffix("/v1")
+    root = collections_mod.louise_root() / "collections"
+    live: dict[str, tuple[tuple[str, str, str], Any]] = {}
+    for c in steps:
+        if not describer:
+            _say_read(c.name, "no describer is named (platform.toml [models] image_to_text): "
+                              "no figure is read")
+            continue
+        key = (_identity(c), describer, server)
+        held = _readers.get(c.name)
+        if held is None or held[0] != key:
+            _read_logs[c.name] = _read_log(c)
+            held = (key, read_stage.ReadProducer(
+                root, c.name, corpus_root=Path(c.corpus_dir), server=server, model=describer,
+                vega_url=config.VEGA_URL, mode_chat=_mode_chats,
+                stands_down=lambda c=c: _reader_stands_down(c), log=_read_logs[c.name]))
+        live[c.name] = held
+    _readers.clear()
+    _readers.update(live)
+    if _model_pass is None:
+        _model_pass = model_pass.Pass(question=dispatch.interactive_active, stop=_stop.is_set,
+                                      say=_say_read)
+    _model_pass.offer([p for _, p in live.values()])
+    if live and (_model_pass_thread is None or not _model_pass_thread.is_alive()):
+        _model_pass_thread = threading.Thread(target=_model_pass.run, kwargs={"sleep": _stop.wait},
+                                              name="model-pass", daemon=True)
+        _model_pass_thread.start()
+
+
 def _join_pipeline_threads(timeout: float = 90.0) -> None:
     """Shutdown: each thread finishes its current document and exits (the
     stop event is checked between documents). The deadline is shared, and
@@ -6551,6 +6704,10 @@ def _join_pipeline_threads(timeout: float = 90.0) -> None:
     # at its next slice) and is committed before the process exits
     for thread, _ in list(_embed_producers.values()):
         _joined(thread.join, left)
+    # the model pass: a figure in flight finishes and is committed (its rename
+    # is its mark), or, past the deadline, is abandoned unwritten and read again
+    if _model_pass_thread is not None:
+        _joined(_model_pass_thread.join, left)
     # a run check's look runs on a thread of its own (app/run_check.py `_Look`):
     # its gate asks the stop between slices and ends at the next one, keeping
     # nothing, its twin let go and its claim released
@@ -7076,6 +7233,7 @@ def read_cache_line(stats: dict) -> str | None:
             f"{stats['units']} units, {stats['evictions']} evictions, {stats['releases']} Arrow releases; "
             + "; ".join(f"{n}: {r['bytes'] / mib:.1f} MiB in {r['units']} units, "
                         f"{r['hits']:,} hits / {r['misses']:,} misses since start"
+                        + (f" ({r['joined']:,} of them joined a load in flight)" if r.get("joined") else "")
                         for n, r in sorted(readers.items())))
 
 
@@ -7647,6 +7805,8 @@ def _node_line(stage: str):
     return log
 
 
+#: how long the exit waits for the shelf mover's copy to stop at its block
+SHELF_STOP_WAIT_S = 30.0
 #: how often the publisher looks for finished led parts (config.PUBLISH_BEAT_S)
 PUBLISH_BEAT_S = config.PUBLISH_BEAT_S
 #: the publisher's last pass per collection, for whoever asks; written by the
@@ -7711,7 +7871,8 @@ def _publish_pass(collection, codex, con, *, stop, log) -> dict:
                                                  holder=holder, log=log)
     now = time.time()
     # 04 §4.2: announced only where it is served — the file shares and the mode seeds
-    serving = bool(getattr(collection, "share", False)) and \
+    from .share import precision as precision_mod
+    serving = precision_mod.shares(collection) and \
         node_state.runs(node_state.worker_state(), node_state.SEED)
     # A FROZEN collection bundles only its parts still current upstream (04
     # §4.3, §4.5, amended 2026-11-07): judged against the newest snapshot it
@@ -7768,8 +7929,10 @@ def _publisher_beat(budget_s: float | None = None) -> dict[str, dict]:
         codex = getattr(c, "codex", None)
         if codex is None or getattr(codex, "privacy", "public") != "public":
             continue
-        if not getattr(c, "share", False):
-            continue                         # 04 §4.2: nothing leaves a node that does not serve it
+        from .share import precision as precision_mod
+        if not precision_mod.shares(c):
+            continue                         # 04 §4.2: nothing leaves a node that does not serve it,
+            #                                  nor one whose space is below half precision (2026-12-06)
         con = None
         try:
             con = db.connect(c)
@@ -8454,6 +8617,14 @@ def run_forever():
     # this node holds, bundled and announced as the embed stage finishes
     # them (`_publisher`); its own thread, a pass is minutes of IO and hashing
     threading.Thread(target=_publisher, name="publisher", daemon=True).start()
+    # 07 §7.8 `state`, the bytes (operator, 2026-12-07, "C"): an offline
+    # collection's folder to the archive root and back, a box's indexes
+    # pruned, in the background (app/shelf_mover.py); its own thread, a move
+    # is minutes to hours of copying, one collection at a time
+    from . import shelf_mover
+    shelf_thread = threading.Thread(target=shelf_mover.loop, args=(_stop, _node_line("shelf")),
+                                    name="shelf-mover", daemon=True)
+    shelf_thread.start()
     # 03 §3.2: the plan, once per cadence per collection, in a child process,
     # one at a time (app/scheduled_checks.py)
     from . import scheduled_checks
@@ -8502,6 +8673,12 @@ def run_forever():
             # paused or another writer holds is not run this round
             active = _hold_locks(all_collections,
                                  node_state.paused_collections(node_con), cons)
+            # the step-sisters' read stage (the model pass), in every run mode:
+            # the pass stands aside by its own rules (`_reader_stands_down`)
+            try:
+                _sync_model_pass(active)
+            except Exception as e:   # noqa: BLE001 — never the round's end
+                print(f"[warn:read] the model pass was not synced: {type(e).__name__}: {e}", flush=True)
             # the frozen set, once a round, as the pause is (07 §7.3 `node freeze`)
             _sync_frozen(node_con)
             _finish_completed_acquires(cons, all_collections, last_discover,
@@ -8636,6 +8813,9 @@ def run_forever():
     # its started marker: waited for, so the next start never takes this stop
     # for a run the worker died under (app/scheduled_checks.py)
     check_thread.join(timeout=CHECK_STOP_WAIT_S)
+    # a folder's copy ends within a block (vector_place._copy_one), its
+    # journal kept: the next start resumes it
+    shelf_thread.join(timeout=SHELF_STOP_WAIT_S)
     _release_locks()                     # the node holds a lock only while it runs
     # the resident keeper's last load ends (app/resident.py)
     if resident_thread is not None:

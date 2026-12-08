@@ -373,7 +373,7 @@ def set_profile(name: str, *, first_name=..., last_name=..., hide_collections=..
                        ("voices", voices)):
             if v is not ...:
                 changes[key] = _id_list(v, key)
-        if "voices" in changes and u.voice and u.voice not in changes["voices"]:
+        if "voices" in changes and u.voice and u.voice not in (*changes["voices"], default_voice()):
             changes["voice"] = None             # a chosen voice no longer allowed: the default again
         users[i] = replace(u, **changes)
         return users[i]
@@ -419,11 +419,29 @@ def hidden_ids(viewer) -> frozenset[str]:
     return frozenset() if got is None else frozenset((*got.hide_collections, *got.hide_annotations))
 
 
+def default_voice() -> str | None:
+    """THE NODE'S DEFAULT VOICE (`[speech] tts_voice`), enabled for every
+    reader whatever their row lists (operator, 2026-12-08: "Make HAL the
+    fallback and default voice for everyone including admin"; asked whether
+    a reader's row must enable it: "Yes for everyone; at least one default
+    voice shall be selected, and by default it's HAL"). None where the node
+    names none: then a row with no voice is still no read-aloud."""
+    from app import voice
+    return voice.settings_or_none().tts_voice or None
+
+
 def voices_allowed(viewer) -> frozenset[str] | None:
-    """The voices `viewer` may be read to in (none by default: no voice, no
-    read-aloud); None for one who may use every voice (an admin)."""
+    """The voices `viewer` may be read to in: those their row (or the guests'
+    entry) enables, and always the node's default voice (`default_voice`);
+    none at all only where the node names no default. None for one who may
+    use every voice (an admin). The depositor (LocalAGI) reads nothing aloud."""
     got = _lists_of(viewer)
-    return None if got is None else frozenset(got.voices)
+    if got is None:
+        return None
+    if viewer is not None and getattr(viewer, "role", None) == "deposit":
+        return frozenset()
+    default = default_voice()
+    return frozenset((*got.voices, *((default,) if default else ())))
 
 
 def set_expiry(name: str, expires: str | None) -> User:

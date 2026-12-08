@@ -226,7 +226,7 @@ def unlock(name: str) -> dict[str, Any]:
                     f"its file says, fetched for and processed, its models loaded when it needs them"}
 
 
-def set_state(name: str, state: str) -> dict[str, Any]:
+def set_state(name: str, state: str, *, dry_run: bool = False) -> dict[str, Any]:
     """Collection `name`'s 07 §7.8 `state` (operator, 2026-11-29;
     docs/notes/collection-states.md): `ready` or `lazy`, online; `shelved`
     or `boxed`, offline — the worker lets it go at its next round as for a
@@ -234,7 +234,9 @@ def set_state(name: str, state: str) -> dict[str, Any]:
     once, the keeper unloads what only it used, and it still seeds. The
     bytes do not move yet (the note's §5, steps 2–4). LockRefused, nothing
     written, where it would change something for a collection still served
-    (`why_not_lock`, `why_not_unlock`: the file's writer asks them)."""
+    (`why_not_lock`, `why_not_unlock`: the file's writer asks them).
+    `dry_run`: the same refusals asked, nothing written (a confirmation's
+    preview, app/archive.py)."""
     from . import collection_file
     if not collections_mod.config_toml_path(name).is_file():
         raise LockRefused(f"{name}: no such collection on this node "
@@ -244,9 +246,11 @@ def set_state(name: str, state: str) -> dict[str, Any]:
     if collections_mod.state_in_file(name) == state:
         return {"collection": name, "state": state, "says": f"{name} was already {state}"}
     try:
-        written = collection_file.set_values(name, {"state": state})
+        written = collection_file.set_values(name, {"state": state}, dry_run=dry_run)
     except collection_file.SetRefused as e:
         raise LockRefused(str(e)) from None
+    if dry_run:
+        return {"collection": name, "state": state, "dry_run": True}
     if collections_mod.is_locked(name):
         says = collections_mod.locked_says(name)
     else:

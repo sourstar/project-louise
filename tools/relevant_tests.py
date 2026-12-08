@@ -32,7 +32,26 @@ when:
      model's YAML — by its path or its file name;
   5. the guards (tests/test_invariant_*.py, tests/test_no_hard_links.py), which
      scan the whole tree, for any changed Python file under app/, tools/ or
-     deploy/.
+     deploy/;
+  6. it reaches a PLUGIN through the registry, for any changed Python file
+     under app/plugins/: it names `PLUGIN_REGISTRY` or `plugin_at(`, an
+     indirection the import rule cannot follow (2026-12-07: test_quarantine's
+     invariant-3 test reaches gutenberg's source by
+     `collections.PLUGIN_REGISTRY[codex.plugin]`; de5267fd's gate left it out
+     and f78b93c7's deploy failed on it); or it names the plugin by its
+     REGISTRY KEY, a string (`create_from_recipe(root, "gutenberg", …)`), and
+     pins a digest — a 64-hex literal, the golden bytes or ids the plugin's
+     version enters (2026-12-07: test_pair_calibration pins gutenberg's
+     collection_id, which parser 13 moved; 18c7df8c's deploy failed on it).
+     Narrow on purpose: naming the key alone picks 315 of 986 files for
+     gutenberg; with a pinned digest, 2 (at most 3 for any plugin). A
+     behaviour reached by the key with no digest pinned is the full suite's;
+  7. tests/test_deploy_stage1_checks.py, for any changed file a stage-1 check
+     of the deploy script reads (`"$ROOT/src.new/<path>"`): the test runs
+     every check against the tree, and a check names a file by a path inside
+     the script, which no test names (2026-12-07: #1280 moved
+     `REWRITE_WAIT_S = 60.0` in app/vector_index.py, the gate left the
+     check's test out, and ac9337aa's deploy stopped at staging).
 
 And the FULL SUITE where a change moves every test's ground: the root
 conftest.py, requirements*.txt, constraints.txt, the Dockerfile, the pytest
@@ -81,6 +100,15 @@ GUARDS: tuple[str, ...] | str = ("tests/test_invariant_*.py", "tests/test_no_har
 GUARDED = ("app/", "tools/", "deploy/")
 #: modules nearly everything imports: counted by the names a change touches
 HUBS = ("app/config.py",)
+#: rule 6: a test that reaches a plugin through the registry
+_REGISTRY = re.compile(r"\bPLUGIN_REGISTRY\b|\bplugin_at\(")
+#: rule 6, by the key: a pinned digest (the golden a plugin's version moves)
+_PINNED = re.compile(r"[\"'](?:sha256:)?[0-9a-f]{64}[\"']")
+#: rule 7: the deploy script whose stage-1 checks read files of the staged
+#: tree, the test that runs them, and a path a check reads
+DEPLOY_SCRIPT = "deploy/16f/deploy-louise-madlad-t5.sh"
+STAGE1_TEST = "tests/test_deploy_stage1_checks.py"
+_STAGED_PATH = re.compile(r'"\$ROOT/src\.new/([^"\s]+)"')
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 _INCLUDE = re.compile(r"""{%-?\s*(?:include|extends|import|from)\s+["']([^"']+)["']""")
 _ROUTE_DECORATORS = {"get", "post", "put", "delete", "patch", "api_route", "websocket"}
@@ -340,6 +368,9 @@ def select(changed: list[str], root: Path = ROOT, names: dict[str, set[str] | No
             texts[t] = t.read_text(encoding="utf-8", errors="replace")
         return texts[t]
 
+    script = root / DEPLOY_SCRIPT
+    staged_checked = (set(_STAGED_PATH.findall(script.read_text(encoding="utf-8", errors="replace")))
+                      if script.exists() else set())
     covered: set[str] = set()
     for f in sel.changed:
         path = root / f
@@ -421,6 +452,23 @@ def select(changed: list[str], root: Path = ROOT, names: dict[str, set[str] | No
                 if f in body or (distinctive and name in body):
                     sel.pick(rel[t], f"names {f if f in body else name}")
                     covered.add(f)
+        # 6. a plugin, through the registry (the module's docstring)
+        if f.startswith("app/plugins/") and f.endswith(".py"):
+            parts = Path(f).parts
+            key = parts[2] if len(parts) > 3 else None
+            named = re.compile(r"[\"']" + re.escape(key) + r"[\"']") if key else None
+            for t in tests:
+                m = _REGISTRY.search(text(t))
+                if m:
+                    sel.pick(rel[t], f"reaches a plugin through {m[0].rstrip('(')} ({f} changed)")
+                    covered.add(f)
+                elif named is not None and named.search(text(t)) and _PINNED.search(text(t)):
+                    sel.pick(rel[t], f"names the plugin {key!r} and pins a digest ({f} changed)")
+                    covered.add(f)
+        # 7. a file the deploy's stage-1 checks read
+        if f in staged_checked and (root / STAGE1_TEST).exists():
+            sel.pick(STAGE1_TEST, f"the deploy's stage-1 checks read {f} (changed)")
+            covered.add(f)
         # 5. the guards
         if f.endswith(".py") and f.startswith(GUARDED):
             for pattern in ((GUARDS,) if isinstance(GUARDS, str) else GUARDS):

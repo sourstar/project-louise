@@ -340,7 +340,7 @@ def compact(name: str, result: Any) -> Any:
 
 #: THE CONVERSATION FITS THE MODEL'S CONTEXT (2026-11-03, Ask's benchmark: 7 of
 #: 50 answers failed with a 400 once several searches' results outgrew it).
-#: The chat model's context_size (every louise-chat-* model file), the room kept
+#: Ask's budget, at most the chat model's context_size (app/llm.py), the room kept
 #: for its answer (llm.chat_tools' max_tokens) and for its template's own tokens.
 #: One definition with the answer path's (app/llm.py, 2026-11-16).
 CONTEXT_TOKENS = llm.CONTEXT_TOKENS

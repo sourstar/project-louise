@@ -327,8 +327,15 @@ class SpeechConfig:
     stt_model: str | None = None
     vad_model: str | None = None
     tts_model: str | None = None
-    #: the voice an ADMIN hears when none is chosen (a recorded profile)
+    #: the voice an ADMIN hears when none is chosen (a recorded profile), and
+    #: every reader's fallback where their language has no voice of its own
+    #: (operator, 2026-12-08: "Make HAL the fallback and default voice for
+    #: everyone including admin")
     tts_voice: str | None = None
+    #: an ADMIN's voice for some languages, before `tts_voice`: "it=<voice>"
+    #: (operator, the same day: "keep admin's choice of Philippe for italian";
+    #: `admin_voices`, app/voice.py `admin`)
+    admin_voices: str | None = None
     #: the voices every other reader hears, one per language the answer is in
     #: — synthetic voices, never a recorded person's: "it=<voice>, en=<voice>"
     #: (`synthetic_voices`, app/voice.py `synthetic`)
@@ -343,8 +350,8 @@ class SpeechConfig:
     wake_name: str | None = None
 
 
-SPEECH_KEYS = ("stt_model", "vad_model", "tts_model", "tts_voice", "synthetic_voices", "tts_steps",
-               "wake_name")
+SPEECH_KEYS = ("stt_model", "vad_model", "tts_model", "tts_voice", "admin_voices", "synthetic_voices",
+               "tts_steps", "wake_name")
 #: `[speech] tts_steps`: the range a synthesis is asked for (the model's
 #: default is 32, and 16 and 32 are what was measured; the bounds only refuse a typo)
 TTS_STEPS = (4, 64)
@@ -364,11 +371,12 @@ def tts_steps(text: str | None) -> int | None:
     return int(t)
 
 
-def synthetic_voices(text: str | None) -> dict[str, str]:
+def synthetic_voices(text: str | None, key: str = "synthetic_voices") -> dict[str, str]:
     """`[speech] synthetic_voices` read: each language's voice, in the order
     written (the first is said for a language that has none). Raises
     ScheduleError, naming the entry, for one that is not `language=voice`.
-    A language is its primary tag, lower case ("it-IT" is "it")."""
+    A language is its primary tag, lower case ("it-IT" is "it"). `key`:
+    the setting named in the error — `admin_voices` reads the same way."""
     out: dict[str, str] = {}
     for part in (text or "").split(","):
         if not part.strip():
@@ -377,10 +385,10 @@ def synthetic_voices(text: str | None) -> dict[str, str]:
         lang = lang.strip().lower().replace("_", "-").split("-")[0]
         if not sep or not v.strip() or not lang.isalpha() or not 2 <= len(lang) <= 3:
             raise schedule_mod.ScheduleError(
-                f"speech.synthetic_voices: {part.strip()!r} is not language=voice "
+                f"speech.{key}: {part.strip()!r} is not language=voice "
                 f"(\"it=<voice>, en=<voice>\", a language by its ISO code)")
         if lang in out:
-            raise schedule_mod.ScheduleError(f"speech.synthetic_voices: {lang!r} is given twice")
+            raise schedule_mod.ScheduleError(f"speech.{key}: {lang!r} is given twice")
         out[lang] = v.strip()
     return out
 
@@ -470,6 +478,10 @@ class PlatformConfig:
     # [node] title — the label at the top left of every page, the browser tab's
     # name and a saved PDF's header (operator, 2026-11-11); app/site_title.py
     title: str = DEFAULT_TITLE
+    # [node] fetch_identity — the name the node declares to an origin that asks a
+    # client who it is (operator, 2026-12-08); None: the peer id
+    # (app/fetch_identity.py, `louise node identity`, the Network tab)
+    fetch_identity: str | None = None
     # [encoder_defaults.<plugin>] -> the raw [encoder]-shaped table. Kept
     # RAW here on purpose: app/collections.py owns EmbedRecipe and parses
     # it, and importing that module from this one would close an import
@@ -899,6 +911,14 @@ def _load_one(path: Path) -> PlatformConfig:
             "node.quarantine_in_use_before must be a list of collection ids, each "
             f"\"sha256:\" and 64 hex digits (`louise hold collection show`), got {before_raw!r}")
 
+    fetch_identity_raw = node_raw.get("fetch_identity")
+    if fetch_identity_raw is not None:
+        from app import fetch_identity as fetch_identity_mod
+        if not fetch_identity_mod.valid(fetch_identity_raw):
+            raise schedule_mod.ScheduleError(
+                f"[node] fetch_identity is one line of printable ASCII, 1-{fetch_identity_mod.MAX_CHARS} "
+                f"characters: the name this node declares to an origin (`louise node identity set`)")
+
     deposit = _deposit(raw.get("deposit") or {}, path)
     peers_raw = raw.get("peers") or {}
     addresses_raw = peers_raw.get("addresses", []) if isinstance(peers_raw, dict) else None
@@ -945,6 +965,7 @@ def _load_one(path: Path) -> PlatformConfig:
                           modes=modes,
                           speech=speech,
                           title=title_raw.strip(),
+                          fetch_identity=fetch_identity_raw,
                           certifier=certifier,
                           embed_defaults=embed_raw,
                           codex_only=codex_only_raw,
@@ -1028,6 +1049,7 @@ def _speech(raw: Any) -> SpeechConfig:
             raise schedule_mod.ScheduleError(
                 f"speech.{k} is a model's (or a voice's) name, a non-empty string, got {v!r}")
     synthetic_voices(raw.get("synthetic_voices"))       # refused at load, not at a reading
+    synthetic_voices(raw.get("admin_voices"), "admin_voices")
     tts_steps(raw.get("tts_steps"))
     return SpeechConfig(**{k: raw[k].strip() for k in raw})
 

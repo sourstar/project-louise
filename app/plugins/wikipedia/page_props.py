@@ -431,11 +431,11 @@ def _lookup(pack: Path, page: int, groups=None) -> tuple[int, int, bytes] | None
     g = bisect_right(bounds, page) - 1
     if g < 0:
         return None
-    group = groups.get((pk, g))
-    if group is None:
+    def load() -> tuple[dict, int]:
         with pq.ParquetFile(pack) as pf:
             t = pf.read_row_group(g)
-        group = groups.put((pk, g), {p: (s, e, r) for p, s, e, r in zip(
+        return {p: (s, e, r) for p, s, e, r in zip(
             t.column("page").to_pylist(), t.column("start").to_pylist(),
-            t.column("end").to_pylist(), t.column("rows").to_pylist())}, t.nbytes)
-    return group.get(page)
+            t.column("end").to_pylist(), t.column("rows").to_pylist())}, t.nbytes
+    # one read per group at a time (app/backend.py `get_or_load`)
+    return groups.get_or_load((pk, g), load).get(page)

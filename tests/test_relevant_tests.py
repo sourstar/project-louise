@@ -176,3 +176,71 @@ def test_the_hard_link_scan_is_a_guard_for_any_python_change(tmp_path):
     (tmp_path / "tests" / "test_invariant_guards.py").write_text("", encoding="utf-8")
     sel = rt.select(["tools/x.py"], tmp_path)
     assert {"tests/test_no_hard_links.py", "tests/test_invariant_guards.py"} <= set(sel.tests)
+
+
+def test_a_plugin_change_picks_the_tests_that_reach_a_plugin_through_the_registry(tmp_path):
+    _write(tmp_path, {
+        "app/__init__.py": "",
+        "app/plugins/__init__.py": "",
+        "app/plugins/books/__init__.py": "",
+        "app/plugins/books/source.py": "PARSER_VERSION = 2\n",
+        "tests/test_quarantine.py": "def test_x():\n    from app import collections\n"
+                                    "    collections.PLUGIN_REGISTRY['books']\n",
+        "tests/test_at.py": "def test_y():\n    from app import collections\n    collections.plugin_at(None, 1)\n",
+        "tests/test_other.py": "def test_z():\n    from app import collections\n",
+    })
+    sel = rt.select(["app/plugins/books/source.py"], tmp_path)
+    assert {"tests/test_quarantine.py", "tests/test_at.py"} <= _picked(sel)
+    assert "tests/test_other.py" not in _picked(sel)
+    assert "PLUGIN_REGISTRY" in "; ".join(sel.tests["tests/test_quarantine.py"])
+    assert "app/plugins/books/source.py" not in sel.uncovered
+    assert "tests/test_quarantine.py" not in _picked(rt.select(["app/a.py"], tmp_path))
+
+
+def test_a_plugin_change_picks_a_test_that_names_its_key_and_pins_a_digest(tmp_path):
+    """2026-12-07: test_pair_calibration creates a gutenberg collection by its
+    registry key and pins its collection_id; gutenberg's parser 13 moved it,
+    and no rule picked the test (18c7df8c's deploy failed on it)."""
+    pin = "sha256:" + "9" * 64
+    _write(tmp_path, {
+        "app/__init__.py": "",
+        "app/plugins/__init__.py": "",
+        "app/plugins/books/__init__.py": "",
+        "app/plugins/books/source.py": "PARSER_VERSION = 13\n",
+        "tests/test_golden.py": f"def test_x():\n    create(root, 'books')\n    assert cid == '{pin}'\n",
+        "tests/test_named.py": "def test_y():\n    create(root, \"books\")\n",
+        "tests/test_other_pin.py": f"def test_z():\n    create(root, 'films')\n    assert cid == '{pin}'\n",
+    })
+    sel = rt.select(["app/plugins/books/source.py"], tmp_path)
+    assert "tests/test_golden.py" in _picked(sel)
+    assert "'books'" in "; ".join(sel.tests["tests/test_golden.py"])
+    assert "tests/test_named.py" not in _picked(sel), "the key alone is a third of the suite"
+    assert "tests/test_other_pin.py" not in _picked(sel), "another plugin's golden"
+    assert "app/plugins/books/source.py" not in sel.uncovered
+
+
+def test_a_file_the_deploy_s_stage_one_checks_read_picks_their_test(tmp_path):
+    """2026-12-07: #1280 changed `REWRITE_WAIT_S = 60.0` in app/vector_index.py,
+    which a stage-1 check of the deploy script greps for; no test names the
+    module's path, the gate left test_deploy_stage1_checks out, and
+    ac9337aa's deploy stopped at staging."""
+    _write(tmp_path, {
+        "app/__init__.py": "",
+        "app/vector_index.py": "REWRITE_WAIT_S = 1800.0\n",
+        "app/other.py": "X = 1\n",
+        rt.DEPLOY_SCRIPT: 'grep -q "^REWRITE_WAIT_S = 60.0" "$ROOT/src.new/app/vector_index.py"   # #106\n'
+                          'test -s "$ROOT/src.new/tools/measure/x.py"\n',
+        rt.STAGE1_TEST: "def test_x():\n    pass\n",
+    })
+    sel = rt.select(["app/vector_index.py"], tmp_path)
+    assert rt.STAGE1_TEST in _picked(sel)
+    assert "stage-1 checks read app/vector_index.py" in "; ".join(sel.tests[rt.STAGE1_TEST])
+    assert "app/vector_index.py" not in sel.uncovered
+    assert rt.STAGE1_TEST not in _picked(rt.select(["app/other.py"], tmp_path)), "a file no check reads"
+
+
+def test_the_real_deploy_script_s_checks_are_read_as_paths():
+    """The pattern reads the real script: the file #1280 moved is among its paths."""
+    script = (rt.ROOT / rt.DEPLOY_SCRIPT).read_text(encoding="utf-8")
+    paths = set(rt._STAGED_PATH.findall(script))
+    assert "app/vector_index.py" in paths and len(paths) > 50

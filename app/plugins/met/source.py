@@ -173,6 +173,16 @@ def date_of(obj: dict) -> str | None:
     return f"{y:04d}" if isinstance(y, int) and 1 <= y <= 9999 else None
 
 
+def slice_token(value) -> str:
+    """A department as a slice segment (09 §9.3's safe characters): its
+    words joined by `_`, accents folded, anything else dropped —
+    "Arts of Africa, Oceania, and the Americas" is
+    `Arts_of_Africa_Oceania_and_the_Americas`; none stated is `unknown`."""
+    s = unicodedata.normalize("NFKD", str(value or "")).encode("ascii", "ignore").decode("ascii")
+    words = "".join(c if c.isalnum() else " " for c in s).split()
+    return "_".join(words) or "unknown"
+
+
 def origin_hash(data: bytes) -> str:
     return hashlib.blake2b(data, digest_size=16).hexdigest()
 
@@ -201,6 +211,25 @@ class MetSource:
     modality = Modality.TEXT
     erasure = Erasure.RETRACTABLE          # an object the Met no longer lists
     native_id_order = "numeric"            # the Met's objectID
+    #: what a step-sister's attribution check reads of a record (operator,
+    #: 2026-12-06, "B"; app/hold/attribution.py): every constituent and the
+    #: Met's artist as it displays and sorts it; its begin and end years and
+    #: its own display of the date
+    attribution_fields = {"makers": ["creators", "extra.artistDisplayName", "extra.artistAlphaSort"],
+                          "begin": "extra.objectBeginDate", "end": "extra.objectEndDate",
+                          "date": "extra.objectDate",
+                          # version 2 (operator, 2026-12-07, "A"): what the Met names the
+                          # object and its medium (app/hold/object_check.py)
+                          "object": ["extra.objectName", "title", "extra.classification"],
+                          "medium": "extra.medium"}
+    #: the prompt a step-sister's describer reads each of its figures with
+    #: (operator, 2026-12-07: "each source supplies its own prompt"; 09 §9.3
+    #: step_of.method.prompt): the platform's text of 2026-11-29 until the
+    #: prompt test on the selected describer names a better one
+    describe_prompt = ("Describe what is visible in this image, plainly and completely: the object or "
+                       "scene, its materials, colours, shapes, figures and their actions, any text that "
+                       "is legible in it (quoted exactly), and its condition. Do not name the work, the "
+                       "artist, a person, a place or a date unless it is written in the image itself.")
     default_facets = [
         {"field": "date", "kind": "range", "separator": None, "authority": None},
         {"field": "extra.classification", "kind": "flat", "separator": None, "authority": None},
@@ -348,6 +377,39 @@ class MetSource:
         gave."""
         i = acquire_met.small_rendition_index(record.get("extra") or {})
         return set() if i is None else {i}
+
+    def read_slices(self, record: dict) -> dict[int, str]:
+        """WHAT A STEP-SISTER READS, BY SLICE (the operator, 2026-11-30: her
+        grow options are the objects on view, one photo each or all of them,
+        and those not on view by department, the same two ways): `{seq:
+        slice}` of every figure a describer reads of this record (its
+        renditions left out, as `renditions` says), each in exactly one slice
+
+            view=on/photo=first                       on view, its first photo
+            view=on/photo=more                        on view, its other photos
+            view=off/department=<dept>/photo=first    not on view, by department
+            view=off/department=<dept>/photo=more
+
+        ON VIEW is the record's own `GalleryNumber` (the Met names a gallery
+        for an object it shows: 36 of 37 objects its on-view search listed,
+        3 of 80 it did not, measured 2026-11-30 — those three most likely on
+        view, the search's listing being cut at 10,000 a query). The
+        department is the record's own `department`, as a slice segment
+        (`slice_token`); none stated is `unknown`. "First" is the first
+        figure read, in the record's order: the primary image where the Met
+        served it. Read from the record's `extra` alone, so the same record
+        gives the same slices on every node."""
+        x = record.get("extra") or {}
+        small = self.renditions(record)
+        seqs = sorted(f["seq"] for f in (record.get("figures") or [])
+                      if f.get("carried", True) and f.get("seq") not in small)
+        if not seqs:
+            return {}
+        if str(x.get("GalleryNumber") or "").strip():
+            base = "view=on"
+        else:
+            base = f"view=off/department={slice_token(x.get('department'))}"
+        return {s: f"{base}/photo={'first' if i == 0 else 'more'}" for i, s in enumerate(seqs)}
 
     def read_figures(self, path: Path, native_id: int, hrefs: dict[str, str]) -> dict[str, bytes]:
         """`{sha256: href}` -> `{sha256: bytes}` for one object (plugin_io)."""

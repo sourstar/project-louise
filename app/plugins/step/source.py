@@ -14,12 +14,21 @@ where `n` is the record's native id, a FUNCTION of its identity (`native_id`
 below), never a counter, so a re-run, a recovered build or a second producer
 never renumbers and `records_root` stays put. A reading file is:
 
-    {"source": {"uid", "content_hash", "snapshot"},
+    {"source": {"uid", "content_hash", "snapshot"[, "slice"]},
      "figure_sha256": <64 hex>,
      "figure_origin_hash": <BLAKE2b-128 of the figure's bytes, 32 hex>,
      "text": <the method's output, byte-exact>,
      "consistency": {"input_sha256", "output_sha256"},
-     "unread": null | "refused" | "empty"}
+     "unread": null | "refused" | "empty",
+     "carry_key": <describer.carry_key>,
+     "check": null | {"version", "read", "disagreed", "corrected", "correction",
+                      "still", "cut"},          # where her method has a check
+     "read_key": <describer.read_key>}          # the same
+
+`text` is what she holds; under an attribution check (app/hold/attribution.py)
+it is the first text where the record agreed with it, else the model's
+correction, minus any sentence that still disagreed, the first text kept in
+`check.read`.
 
 The record (09 §9.5, "A step-sister's record") carries `extra` `{source,
 consistency, unread}` and NAMES NO RUN: her method is the Codex's
@@ -60,6 +69,11 @@ from ..base import (PROTOCOL_VERSION, CanonicalDoc, DiscoverState, DocRef, Erasu
 SOURCE_ID = "step"
 #: `extra`'s keys, fixed for the collection's life (09 §9.5)
 EXTRA_KEYS = ("source", "consistency", "unread")
+#: ... and hers where her method has an attribution check
+#: (`step_of.method.check`, operator 2026-12-06, "B"): every reading then
+#: carries `check` (null where nothing disagreed), a collection made without
+#: one never does
+CHECK_EXTRA_KEYS = EXTRA_KEYS + ("check",)
 #: the corpus directory the read run writes under
 READINGS = "readings"
 #: what a reading's `unread` may say (Architecture, item 2)
@@ -231,9 +245,27 @@ class StepSource:
         if cons.get("output_sha256") != hashlib.sha256(text.encode("utf-8")).hexdigest():
             raise UnindexableDocument(f"reading {raw.ref.native_id}: its text is not the one its "
                                       f"consistency names")
-        extra = {"source": {k: src.get(k) for k in ("uid", "content_hash", "snapshot")},
+        source = {k: src.get(k) for k in ("uid", "content_hash", "snapshot")}
+        if src.get("slice") is not None:
+            # HER SLICE (the operator, 2026-11-30): the source plugin's
+            # `read_slices`, written by the read run — her records' slicing
+            # (app/pack/slicing.py `step_slice`), a 09 §9.3 slice name
+            from app.pack import slicing
+            try:
+                source["slice"] = slicing.check_slice_name(str(src["slice"]))
+            except ValueError as e:
+                raise UnindexableDocument(f"reading {raw.ref.native_id}: {e}") from e
+        extra = {"source": source,
                  "consistency": {k: cons.get(k) for k in ("input_sha256", "output_sha256")},
                  "unread": unread}
+        if "check" in r:
+            # what the attribution check found and did, the first text with
+            # it (invariant 11: nothing of the reading file is dropped)
+            chk = r["check"]
+            if chk is not None and not (isinstance(chk, dict) and isinstance(chk.get("read"), str)):
+                raise UnindexableDocument(f"reading {raw.ref.native_id}: its check is an object "
+                                          f"naming the first text, or null")
+            extra["check"] = chk
         # `title` "" — the hit names the source record at ask time, by key
         # (Architecture, Q2): a step-sister shows no fact of her source's
         return CanonicalDoc(uid=f"{self.source_id}:{n}", title="", creators=[], language="und",

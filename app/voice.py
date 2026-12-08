@@ -13,23 +13,30 @@ the Ask page, `louise node speech show` and the System page's GPU panel.
     stt_model = "whisper-large-v3"   # speech to text: POST /v1/audio/transcriptions
     vad_model = "silero-vad"         # voice activity: POST /v1/vad, a clip trimmed to its speech
     tts_model = "omnivoice-cpp"      # text to speech: POST /v1/audio/speech
-    tts_voice = "localai://voice-profiles/<id>"            # an admin's, when none is chosen
+    tts_voice = "localai://voice-profiles/<id>"            # an admin's, and everyone's fallback
+    admin_voices = "it=<voice>"                            # an admin's in a language, before tts_voice
     synthetic_voices = "it=<voice>, en=<voice>"            # everyone else's, by language
     tts_steps = "24"                 # the steps of one synthesis; unset, the model's own (32)
 
-A RECORDED VOICE IS THE ADMIN'S ONLY (operator, 2026-11-16: "limit the
-cloned voices to the admin account … For the users account allow only
-synthetic voices according to the language spoken"). An admin — the admin
-token, or a user whose role is `admin` — chooses among the voice profiles
-the model server holds (each a recorded person, by name), and hears the
-node's `tts_voice` when none is chosen. Every other reader — a user, a
-guest — hears the SYNTHETIC voice the node names for the language the
-answer is in (`synthetic_voices`), chooses none, and is never read to in a
-recorded one: a voice the request or the account names is not used, and
-where the node names no synthetic voice the answer is not read aloud for
-them (`offered` says why). Which voices are synthetic is the node's word,
-in its own platform.toml; nothing here names a recorded voice. The model
-stays the node's.
+A READER HEARS THE VOICES THEIR PROFILE ENABLES (operator, 2026-12-06:
+"Users can use cloned voices now if they are enabled in their profile";
+the Users tab, 2026-11-28; replacing 2026-11-16's "limit the cloned voices
+to the admin account"). An admin — the admin token, or a user whose role is
+`admin` — chooses among the voice profiles the model server holds (each a
+recorded person, by name), and hears, when none is chosen, the language's
+`admin_voices` entry, else the node's `tts_voice` (operator, 2026-12-08:
+"Make HAL the fallback and default voice for everyone including admin;
+keep admin's choice of Philippe for italian"). Every other reader — a
+user, a guest — chooses among the voices their Users-tab row (or the
+guests' entry) enables, recorded or synthetic alike, and always the node's
+`tts_voice` (app/users.py `default_voice`: "Yes for everyone; at least one
+default voice shall be selected, and by default it's HAL"), and hears the
+chosen one in every client; none chosen, the enabled synthetic voice of the
+answer's language (`synthetic_voices`), else `tts_voice`. On a node with no
+`tts_voice` and a reader with no voice enabled, the answer is not read
+aloud for them (`offered` says why). Which voices are synthetic is the
+node's word, in its own platform.toml; nothing here names a recorded voice.
+The model stays the node's.
 
 A model unset is a voice the page does not offer: no button, no form, and
 nothing asks. `offered` says why in the operator's words, with the command
@@ -58,9 +65,10 @@ from app.platform_config import SPEECH_KEYS, SpeechConfig
 
 #: the command line's word for each key (`node speech set --stt …`)
 FLAGS = {"stt_model": "--stt", "vad_model": "--vad", "tts_model": "--tts", "tts_voice": "--voice",
-         "synthetic_voices": "--synthetic", "tts_steps": "--steps", "wake_name": "--name"}
+         "admin_voices": "--admin-voices", "synthetic_voices": "--synthetic", "tts_steps": "--steps",
+         "wake_name": "--name"}
 #: the keys that name no model: `show` does not look them up on the server
-NOT_MODELS = ("tts_voice", "synthetic_voices", "tts_steps", "wake_name")
+NOT_MODELS = ("tts_voice", "admin_voices", "synthetic_voices", "tts_steps", "wake_name")
 #: `GET /v1/models` of the model server, for `show`: a typo is seen at once
 LIST_TIMEOUT_S = 5.0
 #: what the browser needs before it lets a page open the microphone
@@ -104,6 +112,17 @@ def synthetic(s: SpeechConfig | None = None) -> dict[str, str]:
     in the order written; {} when none is set or the file does not load."""
     try:
         return platform_config.synthetic_voices((s if s is not None else settings()).synthetic_voices)
+    except LOAD_ERRORS:
+        return {}
+
+
+def admin(s: SpeechConfig | None = None) -> dict[str, str]:
+    """An admin's voice in each language that has one of its own (`[speech]
+    admin_voices`, before `tts_voice`); {} when none is set or the file does
+    not load."""
+    try:
+        return platform_config.synthetic_voices((s if s is not None else settings()).admin_voices,
+                                                "admin_voices")
     except LOAD_ERRORS:
         return {}
 

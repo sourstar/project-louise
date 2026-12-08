@@ -56,8 +56,12 @@ def test_check_takes_the_spaces_statement_and_re_checks_it(node, endpoint, tmp_p
     out = capsys.readouterr().out
     roles = 2 if made.space.query.encoder is not None else 1
     assert measured == [], "no gate measured"
-    assert out.count("PASS") == roles and out.count("taken       the space's statement") == roles
-    assert endpoint.texts - before <= roles * (1 + 16), "the probe and the sixteen texts, no more"
+    # the check is the EMBEDDER's: gutenberg and neuris, each taking the
+    # space's statement; the sixteen re-checked once on this load, neuris
+    # served them (gate_answers) and asked only which run answers
+    assert out.count("PASS  ") == 2 * roles + 1
+    assert out.count("taken       the space's statement") == 2 * roles
+    assert endpoint.texts - before <= roles * (1 + 16) + roles, "the probes and the sixteen texts, once"
     for role in ("document",) + (("query",) if roles == 2 else ()):
         assert hold_runs.path_for(root, "neuris", run_check.answering_run(
             collections_mod.recipe_for(next(c for c in collections_mod.load_all()
@@ -83,7 +87,8 @@ def test_remeasure_gates_the_run_again(node, endpoint, tmp_path, capsys, monkeyp
 
 def test_a_space_with_no_statement_for_the_run_is_gated(node, endpoint, tmp_path, capsys,
                                                        monkeypatch):
-    """Nothing to take: the gate measures, exactly as before."""
+    """Nothing to take: the embedder's gate measures, ONCE — on gutenberg —
+    and neuris, in the same space, takes the statement it kept."""
     root, collection, codex = node
     _second_in_the_space(root, tmp_path, codex)
     run_check.reset_cache()
@@ -92,4 +97,8 @@ def test_a_space_with_no_statement_for_the_run_is_gated(node, endpoint, tmp_path
     monkeypatch.setattr(run_check, "validate",
                         lambda *a, **k: measured.append(k.get("role")) or real(*a, **k))
     assert louise.main(["hold", "embedder", "check", "neuris", "--root", str(root)]) == 0
-    assert measured and "taken" not in capsys.readouterr().out
+    out = capsys.readouterr().out
+    roles = 2 if codex.space.query.encoder is not None else 1
+    assert len(measured) == roles, "one gate of the run, per side"
+    gate, taken = out.split("== neuris")
+    assert "taken" not in gate and taken.count("taken       the space's statement") == roles

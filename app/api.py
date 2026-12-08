@@ -41,7 +41,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from . import auth, cancel, collections as collections_mod, query_service, web
 from . import config, db, discovery, retrieval, llm, summarize, embeddings, fts, spaces
-from . import idle_trim, node_state, speech
+from . import idle_trim, node_state, plain_chat, speech
 
 STATIC = Path(__file__).parent / "static"
 
@@ -108,6 +108,10 @@ app = FastAPI(title="louise-rag", lifespan=lifespan)
 app.add_middleware(auth.ViewerGate)
 # every request notes the time, for the idle trim (app/idle_trim.py)
 app.add_middleware(idle_trim.IdleClock)
+# while a gate measures an engine, Ask's questions wait and every page stays up
+# (operator, 2026-12-06: "B it is better for any user trying to connect"; app/ask_hold.py)
+from . import ask_hold  # noqa: E402
+app.add_middleware(ask_hold.AskHold)
 
 def _con():
     # one connection per request keeps things simple; SQLite WAL handles it.
@@ -124,8 +128,11 @@ def _con():
 
 def _log_con():
     """state/node.sqlite, where the query log lives (`db.control`; operator,
-    2026-11-28, choice A), whoever asks."""
-    return db.control()
+    2026-11-28, choice A), whoever asks. Shared: an async route opens it and
+    the threadpool writes it, an answer's stream writes it from whichever
+    thread runs each iteration — one at a time, never two at once (the
+    answer's pump thread reads the model, never this)."""
+    return db.control(shared=True)
 
 
 def _collection():
@@ -1292,6 +1299,29 @@ class ChatBody(BaseModel):
     # named, its spelling modernised for the model, its translation pointed
     # at (app/historical.py; operator, 2026-11-16); Speed skips it
     speed: bool = False
+    # `louise-chat` (app/plain_chat.py, operator 2026-12-05): the client's own
+    # sampling, passed to the chat model as sent; a search's answer ignores them
+    max_tokens: int | None = None
+    max_completion_tokens: int | None = None
+    top_p: float | None = None
+    top_k: int | None = None
+    min_p: float | None = None
+    presence_penalty: float | None = None
+    frequency_penalty: float | None = None
+    repeat_penalty: float | None = None
+    seed: int | None = None
+    # and its native function calling (operator, 2026-12-05, "B"): the
+    # client's tools, sent as given; the calls come back as OpenAI's
+    tools: list[dict] | None = None
+    tool_choice: str | dict | None = None
+    parallel_tool_calls: bool | None = None
+    # and how hard it thinks (operator, 2026-12-06): Open WebUI's "Reasoning
+    # Effort"; none sent, the model's card's level for common tasks (app/plain_chat.py)
+    reasoning_effort: str | None = None
+
+#: what `louise-chat` passes on of a body, when the client sent it
+_PLAIN_FIELDS = frozenset(llm.SAMPLING_KEYS | {"max_tokens", "max_completion_tokens", "reasoning_effort"}
+                          | plain_chat.TOOL_FIELDS)
 
 def _text_of(content) -> str:
     """A message's text: a string, or OpenAI's list of parts (Open WebUI
@@ -1304,6 +1334,8 @@ def _text_of(content) -> str:
 
 @app.post("/v1/chat/completions")
 async def chat_completions(body: ChatBody, request: Request):
+    if body.model == plain_chat.MODEL_ID:
+        return await _plain_chat(body)
     user_msgs = [m for m in body.messages if m.get("role") == "user"]
     if not user_msgs:
         raise HTTPException(400, "no user message")
@@ -1349,6 +1381,22 @@ async def chat_completions(body: ChatBody, request: Request):
     return await run_in_threadpool(_chat_answer_traced, body, query, result, t0, trace, False)
 
 
+async def _plain_chat(body: ChatBody):
+    """`louise-chat`: the conversation to the chat model of the node's mode,
+    no search, through Louise's own client (app/plain_chat.py)."""
+    if not body.messages:
+        raise HTTPException(400, "no message")
+    fields = {k: getattr(body, k) for k in body.model_fields_set if k in _PLAIN_FIELDS}
+    refused = plain_chat.refusal(fields)            # before a stream begins: a status, not a text
+    if refused is not None:
+        return JSONResponse(refused[1], status_code=refused[0])
+    con = _log_con()
+    if body.stream:
+        return StreamingResponse(plain_chat.chunks(body.messages, fields, con), media_type="text/event-stream")
+    status, out = await run_in_threadpool(plain_chat.complete, body.messages, fields, con)
+    return JSONResponse(out, status_code=status)
+
+
 def _chat_answer_traced(body: "ChatBody", query: str, result: dict, t0: float, trace, reused: bool):
     """`_chat_answer`, an admin's traced: the search's results noted, then the
     answer's words (the stream's, as they go; the whole answer's at once)."""
@@ -1389,12 +1437,15 @@ async def audio_speech(request: Request):
     header = request.headers.get("louise-reading")
     reading, n = speech.reading_turn(header)
     last = speech.reading_last(header)
-    # the voice the asker's account keeps, where the request names none — an
-    # admin's; anyone else hears the synthetic voice of the text's language
+    # the voice the asker's account keeps, where the request names none
+    # (operator, 2026-11-11: "every browser and client of the account hears
+    # it" — Open WebUI names none): an admin's as kept, a user's while the
+    # Users tab enables it for them (`speech.reader_voice`). Read for an admin
+    # only until 2026-12-06, so a user's choice reached the Ask page alone.
     from . import auth, users
     viewer = getattr(request.state, "viewer", None)
     admin = auth.admin(viewer)
-    mine = users.voice_of(auth.account(viewer)) if admin else None
+    mine = users.voice_of(auth.account(viewer))
     status, content, ctype, timing = await run_in_threadpool(
         lambda: speech.synthesize_timed(body, reading=reading, n=n, last=last, account_voice=mine,
                                         admin=admin))

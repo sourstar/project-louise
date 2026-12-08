@@ -3742,3 +3742,74 @@ After the first burst the pass adopted 2,775 held units and fetched 45 in 18.9 m
 **AFTER.** Owed after the deploy:
 - the next Met pass's "pass:" lines, with the adoptions per minute until the held units are done;
 - the time from the planning line to the first fetched unit.
+
+## 2026-12-06 — the read stage: a step-sister's figures read by the worker, between questions
+
+**BEFORE.** Nothing ran on its own. met-described's figures were read only by hand
+(`louise hold collection read`), in batches, each batch walking her source's snapshot from its start. No
+numbers have been measured for this stage yet; §7 of docs/notes/step-read-stage.md lists the ones owed.
+
+**THE SCENARIO.** The Met's ~517k figures, read on the 35B's weights (`group:louise-large-chat`), while people
+ask questions on the same card.
+
+**THE CHANGE.** One model pass in the worker (`app/hold/model_pass.py`, a DRR flow per producer on the card's
+group) with met-described's read as its producer (`app/hold/read_stage.py`):
+- one figure is a unit, and it is checked twice: the served file and the load in force, before the turn's
+  first figure and after each;
+- the next figure is prepared on its own thread;
+- a question stops a turn between figures and closes a figure's stream;
+- figures done without the model (carried, faulted, not held yet) are charged their time but teach the floor
+  nothing, at most 2,000 a turn;
+- the walk resumes from the cursor;
+- what is not held waits on a bounded list, tried again only when its container's stamp moves;
+- a turn with nothing to read releases idle.
+
+**WHAT IT COSTS.**
+- A turn costs the figures it reads: one reading-file read each (`carry`), one container index read per part
+  (cached by stamp, 4 kept).
+- When nothing is to read, a probe about once a minute costs a stat per container on the waiting list (at most
+  5,000 entries).
+- Reaching the end costs one walk of the snapshot's record parts, to prune.
+- A deferral waits 60 s, doubling to 900 s.
+
+**AFTER.** Owed after the deploy, the streamed gate and the 100-image test:
+- seconds per figure (median, p90) from the "read … in Ns" lines;
+- the check calls' cost per figure;
+- a question's first-token latency in three cases: idle, reading, and reading with the cancel;
+- the worker's peak RSS;
+- the share of figures refused or empty;
+- the gate's time.
+
+## 2026-12-07 — the shelf mover: an offline collection's folder moved by the running worker
+
+**BEFORE.** A collection's state changed by its file (the Archive tab's buttons, `hold collection state`) and
+nothing moved: the folder went to the archive root, and came back, only at `hold collection state … --apply`,
+an offline pass under the node-wide worker lock — the node stopped for each click.
+
+**THE SCENARIO.** The operator shelves, boxes, unshelves or unboxes a collection from the Archive tab while the
+node runs its others (operator, 2026-12-07, "C": "One click, nothing stops").
+
+**THE CHANGE.** A worker thread, `shelf_mover.loop` (app/shelf_mover.py), a beat a minute:
+- each collection file read once; a collection that owes nothing costs about three stats (its folder, its
+  move record, its `.back`; a boxed one also walks its emptied `index/` and each table's `_indices`);
+- one owed collection at a time: the missing mount and the room asked BEFORE anything is taken; then its own
+  lock, its mark (the seeder lists it without a manifest connection, its torrents go on), the seeder's handle
+  waited for (`LET_GO_S` = 120 s, then deferred), no SQLite file of the folder open in the process
+  (`/proc/self/fd`), and the move: `shelf.move`, the same copy, verify, exchange and journal as `--apply`;
+- a SIGTERM or the file turned stops the copy within a block (`vector_place._copy_one`, `_sha`); a move not
+  yet switched is given up (`shelf.abort`);
+- a deferral is said once (log, the Archive card) and asked again the next beat; an error, after an hour.
+
+**WHAT IT COSTS.**
+- Idle: one TOML parse and about three stats per collection file per minute — no manifest opened, no lock.
+- A move: the copy is `vector_place`'s, ~11 GiB/min inside ssd3 (storage-tiering.md §5, 2026-10-31), bounded
+  by ssd3's 158 MiB/s sustained writes when it lands there and by tank1's sequential read (460–473 MiB/s)
+  on the way back; one collection's folder at a time, the beat held for its length.
+- While it moves: that collection is not served (offline or coming back) and seeds without its manifest
+  connection; nothing else waits on it.
+
+**AFTER.** Owed after the deploy, on the first shelf of a real collection:
+- the copy's MiB/s from the journal's bytes and its times, against the figures above;
+- the let-go's seconds (the seeder's handle closed);
+- any deferral line and its cause;
+- the worker's RSS during the copy (no growth expected: the copy streams blocks).

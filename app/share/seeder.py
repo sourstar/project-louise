@@ -23,6 +23,7 @@ the worker does the rest at its next beat.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import threading
 import time
@@ -464,9 +465,13 @@ def served(con) -> dict[str, Any] | None:
 
 
 def keys_for(codex, snapshot: sn.Snapshot, resolve) -> list[bytes]:
-    """The collection key and the lineage key of a served snapshot (04 §4.2)."""
-    return [mem.collection_key(codex.collection_id, snapshot.snapshot_id),
-            mem.lineage_key(_lineage_id(codex, resolve), snapshot.snapshot_id)]
+    """The collection key and the lineage key of a served snapshot (04 §4.2),
+    under its PERIOD's id: one made within a period (`2026-11.01`, 09 §9.4,
+    amended 2026-12-08) is announced where a searcher with no Codex probes
+    (`fetch.probe_ids`: periods only), and the pull then answers the newest."""
+    sid = sn.period_of(snapshot.snapshot_id)
+    return [mem.collection_key(codex.collection_id, sid),
+            mem.lineage_key(_lineage_id(codex, resolve), sid)]
 
 
 def swarm_port(session, configured: int | None) -> int | None:
@@ -582,11 +587,13 @@ def settle_stopped(collection, state_dir: Path, con, log=None) -> bool:
 
 
 def wants_serving(collection) -> bool:
-    """`share = true` in its file, a public Codex, and in use on this peer
-    (03 §3.6; 04 §4.3)."""
+    """`share = true` in its file, a public Codex whose space is half
+    precision or better (app/share/precision.py; operator, 2026-12-06), and
+    in use on this peer (03 §3.6; 04 §4.3)."""
     from app import copy_state
+    from app.share import precision
     codex = getattr(collection, "codex", None)
-    if codex is None or not getattr(collection, "share", False):
+    if codex is None or not precision.shares(collection):
         return False
     if getattr(codex, "privacy", "public") != "public":
         return False
@@ -626,14 +633,24 @@ def with_annotations(collections, cons: dict) -> tuple[list, dict]:
         pass
     tid = threading.get_ident()
     live, merged = set(), dict(cons)
+    from app import shelf_mover
     for a in extra:
         k = (tid, str(a.manifest_path))
-        live.add(k)
-        if k not in _annotation_cons:
-            try:
-                _annotation_cons[k] = db.connect(a)
-            except Exception:   # noqa: BLE001 — one manifest, not the beat
+        # ITS FOLDER MOVES (app/shelf_mover.py, operator 2026-12-07 "C"):
+        # listed — its torrents go on, reading — but WITHOUT a manifest
+        # connection, the one this thread held closed below, so nothing holds
+        # the manifest while it is copied and switched. The look and the
+        # connect are one step against the mover's mark (`still`): a mark
+        # after the look finds the connection, and waits for it to close
+        with shelf_mover.still(a.name) as still:
+            if not still:
                 continue
+            live.add(k)
+            if k not in _annotation_cons:
+                try:
+                    _annotation_cons[k] = db.connect(a)
+                except Exception:   # noqa: BLE001 — one manifest, not the beat
+                    continue
         merged[a.name] = _annotation_cons[k]
     for k in [k for k in _annotation_cons if k[0] == tid and k not in live]:
         try:
@@ -641,6 +658,14 @@ def with_annotations(collections, cons: dict) -> tuple[list, dict]:
         except Exception:   # noqa: BLE001
             _annotation_cons.pop(k, None)
     return list(collections) + extra, merged
+
+
+def holds(manifest_path) -> bool:
+    """Does a seeder's thread hold a connection on `manifest_path` now
+    (`with_annotations`)? What the shelf mover waits on before a byte of
+    an offline collection's folder moves (app/shelf_mover.py)."""
+    want = os.path.normpath(str(manifest_path))
+    return any(os.path.normpath(k[1]) == want for k in list(_annotation_cons))
 
 
 def sync(collections, cons: dict, control_con, worker_state: str, *,

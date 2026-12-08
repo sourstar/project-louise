@@ -1,0 +1,324 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 4 Dec 2026 15:19:55 +0000
+Subject: [PATCH 32/33] feat(llama-cpp): SYCL's fused top-k mask - Qwen4's
+ sparse attention selection in one kernel
+
+Carried as a llama.cpp patch beside the others
+(patches/0033-sycl-top-k-mask.patch), after 0032 (Qwen4).
+
+GGML_OP_TOP_K_MASK builds a sparse attention layer's mask: each row -inf,
+then the mask cells of the row's live picks and extra cells copied. CPU,
+CUDA, OpenCL, Vulkan and Metal had it; SYCL did not, and llama.cpp's probe
+then built the same mask from generic ops - about fifteen more kernels for
+each of Qwen4's ten sparse attention layers and a larger compute buffer.
+This is a port of the CUDA kernel: one work-group per row fills it with
+-inf, then one work-item per pick or extra cell copies its cells. F16 and
+F32 masks. GGML_SYCL_DISABLE_TOP_K_MASK=1 reports it unsupported, so the
+same engine measures the fused kernel against the generic path.
+
+Checked: test-backend-ops on the SYCL backend, on the OpenCL CPU device,
+TOP_K_MASK 38/38 against the CPU; with the switch every case is not
+supported. Not run on a card.
+
+Assisted-by: Claude Code
+---
+ .../patches/1033-sycl-top-k-mask.patch        | 289 ++++++++++++++++++
+ 1 file changed, 289 insertions(+)
+ create mode 100644 backend/cpp/llama-cpp/patches/1033-sycl-top-k-mask.patch
+
+diff --git a/backend/cpp/llama-cpp/patches/1033-sycl-top-k-mask.patch b/backend/cpp/llama-cpp/patches/1033-sycl-top-k-mask.patch
+new file mode 100644
+index 00000000..809f693a
+--- /dev/null
++++ b/backend/cpp/llama-cpp/patches/1033-sycl-top-k-mask.patch
+@@ -0,0 +1,289 @@
++From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
++From: Claude <noreply@anthropic.com>
++Date: Fri, 4 Dec 2026 14:59:16 +0000
++Subject: [PATCH] ggml-sycl: the fused top-k mask - Qwen4's sparse attention
++ selection on the card in one kernel
++
++GGML_OP_TOP_K_MASK (ggml_top_k_mask): each row of a sparse attention
++layer's mask filled with -inf, then the mask cells of the row's live picks
++and of its extra cells copied. CPU, CUDA, OpenCL, Vulkan and Metal had it;
++SYCL did not, and llama.cpp's probe at context creation then built the
++same mask from generic ops - about fifteen more kernels for each of
++Qwen4's ten sparse attention layers, and a compute buffer of
++(n_kv + n_sel) x n_ubatch, twice over.
++
++A port of the CUDA kernel (top-k-mask.cu): one work-group per row fills
++it with -inf (16-byte stores where every row is aligned), a work-group
++barrier, then one work-item per pick or extra cell copies the cells it
++keeps; a cell kept twice gets the same value. F16 and F32 masks.
++
++GGML_SYCL_DISABLE_TOP_K_MASK=1 reports the op unsupported, so the same
++engine measures the fused kernel against llama.cpp's generic path.
++
++Checked: test-backend-ops on the SYCL backend (spir64), on the OpenCL
++CPU device: TOP_K_MASK 38/38 against the CPU (19 cases each for F16 and
++F32 masks, broadcast included); with GGML_SYCL_DISABLE_TOP_K_MASK=1 every
++case is "not supported". Not run on a card.
++---
++ ggml/src/ggml-sycl/backend.hpp    |   1 +
++ ggml/src/ggml-sycl/common.hpp     |   1 +
++ ggml/src/ggml-sycl/ggml-sycl.cpp  |  15 +++
++ ggml/src/ggml-sycl/top-k-mask.cpp | 153 ++++++++++++++++++++++++++++++
++ ggml/src/ggml-sycl/top-k-mask.hpp |   8 ++
++ 5 files changed, 178 insertions(+)
++ create mode 100644 ggml/src/ggml-sycl/top-k-mask.cpp
++ create mode 100644 ggml/src/ggml-sycl/top-k-mask.hpp
++
++Rebased 2026-12-08 onto llama.cpp a4e5552d after LocalAI v5.2.0's patches 0001-0090: clean.
++
++diff --git a/ggml/src/ggml-sycl/backend.hpp b/ggml/src/ggml-sycl/backend.hpp
++index ab80a2a..c6cc43a 100644
++--- a/ggml/src/ggml-sycl/backend.hpp
+++++ b/ggml/src/ggml-sycl/backend.hpp
++@@ -45,6 +45,7 @@
++ #include "softmax.hpp"
++ #include "topk-moe.hpp"
++ #include "topk-radix.hpp"
+++#include "top-k-mask.hpp"
++ #include "tsembd.hpp"
++ #include "upscale.hpp"
++ #include "wkv.hpp"
++diff --git a/ggml/src/ggml-sycl/common.hpp b/ggml/src/ggml-sycl/common.hpp
++index 375064e..7145001 100644
++--- a/ggml/src/ggml-sycl/common.hpp
+++++ b/ggml/src/ggml-sycl/common.hpp
++@@ -148,6 +148,7 @@ extern int g_ggml_sycl_dev2dev_memcpy;
++ extern int g_ggml_sycl_fa_onednn;
++ extern int g_ggml_sycl_fa_onednn_max_kv;
++ extern int g_ggml_sycl_enable_mkl_fa;
+++extern int g_ggml_sycl_disable_top_k_mask;
++ extern int g_ggml_sycl_fa_dpas;
++ extern int g_ggml_sycl_memtrace;
++ extern int g_ggml_sycl_memtrace_step;
++diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
++index 88bc058..91323a9 100644
++--- a/ggml/src/ggml-sycl/ggml-sycl.cpp
+++++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
++@@ -110,6 +110,7 @@ int g_ggml_sycl_enable_dnn = 1;
++ int g_ggml_sycl_fa_onednn = 1;
++ int g_ggml_sycl_fa_onednn_max_kv = 0;
++ int g_ggml_sycl_enable_mkl_fa = 1;
+++int g_ggml_sycl_disable_top_k_mask = 0;   // 1: the fused top-k mask is reported unsupported (a measurement)
++ int g_ggml_sycl_fa_dpas = 1;
++ int g_ggml_sycl_memtrace = 0;
++ int g_ggml_sycl_memtrace_step = 64;
++@@ -467,6 +468,7 @@ static void ggml_check_sycl() try {
++         g_ggml_sycl_fa_onednn = ggml_sycl_get_env("GGML_SYCL_FA_ONEDNN", 1);
++         g_ggml_sycl_fa_onednn_max_kv = ggml_sycl_get_env("GGML_SYCL_FA_ONEDNN_MAX_KV", 0);
++         g_ggml_sycl_enable_mkl_fa = ggml_sycl_get_env("GGML_SYCL_ENABLE_MKL_FA", 1);
+++        g_ggml_sycl_disable_top_k_mask = ggml_sycl_get_env("GGML_SYCL_DISABLE_TOP_K_MASK", 0);
++         g_ggml_sycl_fa_dpas = ggml_sycl_get_env("GGML_SYCL_FA_DPAS", 1);
++         g_ggml_sycl_memtrace = ggml_sycl_get_env("GGML_SYCL_MEMTRACE", 0);
++         g_ggml_sycl_memtrace_step = ggml_sycl_get_env("GGML_SYCL_MEMTRACE_STEP", 64);
++@@ -610,6 +612,7 @@ static void ggml_check_sycl() try {
++ #endif
++         GGML_LOG_INFO("  GGML_SYCL_FA_ONEDNN_MAX_KV: %d\n", g_ggml_sycl_fa_onednn_max_kv);
++         GGML_LOG_INFO("  GGML_SYCL_ENABLE_MKL_FA: %d\n", g_ggml_sycl_enable_mkl_fa);
+++        GGML_LOG_INFO("  GGML_SYCL_DISABLE_TOP_K_MASK: %d\n", g_ggml_sycl_disable_top_k_mask);
++         GGML_LOG_INFO("  GGML_SYCL_FA_DPAS: %d\n", g_ggml_sycl_fa_dpas);
++         GGML_LOG_INFO("  GGML_SYCL_MEMTRACE: %d\n", g_ggml_sycl_memtrace);
++         GGML_LOG_INFO("  GGML_SYCL_MEMTRACE_STEP: %d\n", g_ggml_sycl_memtrace_step);
++@@ -6890,6 +6893,9 @@ static bool ggml_sycl_compute_forward(ggml_backend_sycl_context & ctx, struct gg
++         case GGML_OP_FILL:
++             ggml_sycl_fill(ctx, dst);
++             break;
+++        case GGML_OP_TOP_K_MASK:
+++            ggml_sycl_top_k_mask(ctx, dst);
+++            break;
++         case GGML_OP_CUMSUM:
++             ggml_sycl_cumsum(ctx, dst);
++             break;
++@@ -8321,6 +8327,15 @@ static bool do_ggml_backend_sycl_device_supports_op(ggml_backend_dev_t dev, cons
++             }
++         case GGML_OP_FILL:
++             return op->type == GGML_TYPE_F32 || op->type == GGML_TYPE_F16;
+++        case GGML_OP_TOP_K_MASK:
+++            // GGML_SYCL_DISABLE_TOP_K_MASK=1: unsupported, and llama.cpp builds the mask from generic ops
+++            return !g_ggml_sycl_disable_top_k_mask &&
+++                (op->type == GGML_TYPE_F16 || op->type == GGML_TYPE_F32) && op->src[0]->type == op->type &&
+++                op->nb[0] == ggml_type_size(op->type) && op->src[0]->nb[0] == ggml_type_size(op->type) &&
+++                op->src[1]->type == GGML_TYPE_I32 &&
+++                (op->src[2] == nullptr || op->src[2]->type == GGML_TYPE_F32) &&
+++                (op->src[3] == nullptr || op->src[3]->type == GGML_TYPE_I32) &&
+++                (op->src[4] == nullptr || op->src[4]->type == GGML_TYPE_I32);
++         case GGML_OP_CUMSUM:
++         case GGML_OP_DIAG:
++             return op->src[0]->type == GGML_TYPE_F32;
++diff --git a/ggml/src/ggml-sycl/top-k-mask.cpp b/ggml/src/ggml-sycl/top-k-mask.cpp
++new file mode 100644
++index 0000000..84f72c1
++--- /dev/null
+++++ b/ggml/src/ggml-sycl/top-k-mask.cpp
++@@ -0,0 +1,153 @@
+++#include "top-k-mask.hpp"
+++#include "common.hpp"
+++
+++// a port of the CUDA backend's top-k-mask.cu: one work-group per row fills the row with -inf, then one work-item
+++// per pick (or extra cell) copies the mask cells it keeps. Cells kept twice get the same value.
+++#define SYCL_TOP_K_MASK_BLOCK_SIZE 256
+++
+++template <typename T>
+++static void top_k_mask_kernel(
+++        const T * mask, const int32_t * top_k, const float * score, const int32_t * blocks, const int32_t * extra, T * dst,
+++        const int64_t n_kv, const int64_t ne1, const int64_t ne2,
+++        const int64_t m1, const int64_t m2, const int64_t m3,
+++        const int64_t n_top, const int64_t n_pick, const int64_t n_blk, const int64_t n_extra,
+++        const int64_t sm1, const int64_t sm2, const int64_t sm3,
+++        const int64_t sd1, const int64_t sd2, const int64_t sd3,
+++        const int64_t sk0, const int64_t sk1, const int64_t sk2, const int64_t sk3,
+++        const int64_t ss0, const int64_t ss1, const int64_t ss2, const int64_t ss3,
+++        const int64_t sb0, const int64_t sb1,
+++        const int64_t se0, const int64_t se1, const int64_t se2, const int64_t se3,
+++        const bool vec, const sycl::nd_item<1> & item) {
+++    const int64_t ir = item.get_group(0);
+++    const int64_t i1 = ir % ne1;
+++    const int64_t i2 = (ir / ne1) % ne2;
+++    const int64_t i3 = ir / (ne1*ne2);
+++
+++    const T       * mask_row  = mask  + (i1 % m1)*sm1 + (i2 % m2)*sm2 + (i3 % m3)*sm3;
+++    T             * dst_row   = dst   + i1*sd1 + i2*sd2 + i3*sd3;
+++    const int32_t * top_k_row = top_k + i1*sk1 + i2*sk2 + i3*sk3;
+++
+++    const int64_t tid = item.get_local_id(0);
+++    const int64_t nth = item.get_local_range(0);
+++
+++    const T ninf = T(-INFINITY);
+++    if (vec) {
+++        // 16-byte stores: every dst row is aligned (checked by the caller)
+++        constexpr int nv = sizeof(sycl::uint4)/sizeof(T);
+++        T fill[nv];
+++#pragma unroll
+++        for (int j = 0; j < nv; ++j) {
+++            fill[j] = ninf;
+++        }
+++        sycl::uint4 fill4;
+++        std::memcpy(&fill4, fill, sizeof(fill4));
+++        for (int64_t i = tid; i < n_kv/nv; i += nth) {
+++            ((sycl::uint4 *) dst_row)[i] = fill4;
+++        }
+++    } else {
+++        for (int64_t i = tid; i < n_kv; i += nth) {
+++            dst_row[i] = ninf;
+++        }
+++    }
+++
+++    // the fill is seen by every work-item of the row before any kept cell is written over it
+++    sycl::group_barrier(item.get_group());
+++
+++    for (int64_t i = tid; i < n_top + n_extra; i += nth) {
+++        if (i >= n_top) {
+++            const int32_t c = extra[(i - n_top)*se0 + i1*se1 + i2*se2 + i3*se3];
+++            if (c >= 0 && c < n_kv) {
+++                dst_row[c] = mask_row[c];
+++            }
+++            continue;
+++        }
+++
+++        const int32_t p = top_k_row[i*sk0];
+++        if (p < 0 || p >= n_pick) {
+++            continue;
+++        }
+++        if (score && !(score[p*ss0 + i1*ss1 + i2*ss2 + i3*ss3] > -INFINITY)) {
+++            continue;
+++        }
+++        if (!blocks) {
+++            if (p < n_kv) {
+++                dst_row[p] = mask_row[p];
+++            }
+++            continue;
+++        }
+++        for (int64_t k = 0; k < n_blk; ++k) {
+++            const int32_t c = blocks[k*sb0 + p*sb1];
+++            if (c >= 0 && c < n_kv) {
+++                dst_row[c] = mask_row[c];
+++            }
+++        }
+++    }
+++}
+++
+++template <typename T>
+++static void top_k_mask_sycl(ggml_backend_sycl_context & ctx, ggml_tensor * dst) {
+++    const ggml_tensor * mask   = dst->src[0];
+++    const ggml_tensor * top_k  = dst->src[1];
+++    const ggml_tensor * score  = dst->src[2];
+++    const ggml_tensor * blocks = dst->src[3];
+++    const ggml_tensor * extra  = dst->src[4];
+++
+++    const int64_t n_kv = mask->ne[0];
+++
+++    GGML_ASSERT(dst->nb[0] == sizeof(T) && mask->nb[0] == sizeof(T));
+++    GGML_ASSERT(dst->nb[1] % sizeof(T) == 0 && mask->nb[1] % sizeof(T) == 0);
+++
+++    const bool vec = (n_kv*sizeof(T)) % sizeof(sycl::uint4) == 0 &&
+++        dst->nb[1] % sizeof(sycl::uint4) == 0 && dst->nb[2] % sizeof(sycl::uint4) == 0 &&
+++        dst->nb[3] % sizeof(sycl::uint4) == 0 && (uintptr_t) dst->data % sizeof(sycl::uint4) == 0;
+++
+++    const int64_t n_pick = blocks ? blocks->ne[1] : score ? score->ne[0] : n_kv;
+++
+++    const size_t si = sizeof(int32_t);
+++    const size_t sf = sizeof(float);
+++
+++    const T       * mask_d   = (const T *) mask->data;
+++    const int32_t * top_k_d  = (const int32_t *) top_k->data;
+++    const float   * score_d  = score  ? (const float   *) score->data  : nullptr;
+++    const int32_t * blocks_d = blocks ? (const int32_t *) blocks->data : nullptr;
+++    const int32_t * extra_d  = extra  ? (const int32_t *) extra->data  : nullptr;
+++    T             * dst_d    = (T *) dst->data;
+++
+++    const int64_t ne1 = dst->ne[1], ne2 = dst->ne[2];
+++    const int64_t m1 = mask->ne[1], m2 = mask->ne[2], m3 = mask->ne[3];
+++    const int64_t n_top = top_k->ne[0], n_blk = blocks ? blocks->ne[0] : 1, n_extra = extra ? extra->ne[0] : 0;
+++    const int64_t sm1 = mask->nb[1]/sizeof(T), sm2 = mask->nb[2]/sizeof(T), sm3 = mask->nb[3]/sizeof(T);
+++    const int64_t sd1 = dst->nb[1]/sizeof(T),  sd2 = dst->nb[2]/sizeof(T),  sd3 = dst->nb[3]/sizeof(T);
+++    const int64_t sk0 = top_k->nb[0]/si, sk1 = top_k->nb[1]/si, sk2 = top_k->nb[2]/si, sk3 = top_k->nb[3]/si;
+++    const int64_t ss0 = score  ? score->nb[0]/sf  : 0, ss1 = score ? score->nb[1]/sf : 0;
+++    const int64_t ss2 = score  ? score->nb[2]/sf  : 0, ss3 = score ? score->nb[3]/sf : 0;
+++    const int64_t sb0 = blocks ? blocks->nb[0]/si : 0, sb1 = blocks ? blocks->nb[1]/si : 0;
+++    const int64_t se0 = extra  ? extra->nb[0]/si  : 0, se1 = extra ? extra->nb[1]/si : 0;
+++    const int64_t se2 = extra  ? extra->nb[2]/si  : 0, se3 = extra ? extra->nb[3]/si : 0;
+++
+++    const int64_t nrows = ggml_nrows(dst);
+++    dpct::queue_ptr stream = ctx.stream();
+++    stream->parallel_for(
+++        sycl::nd_range<1>(nrows * SYCL_TOP_K_MASK_BLOCK_SIZE, SYCL_TOP_K_MASK_BLOCK_SIZE),
+++        [=](sycl::nd_item<1> item) {
+++            top_k_mask_kernel<T>(mask_d, top_k_d, score_d, blocks_d, extra_d, dst_d,
+++                n_kv, ne1, ne2, m1, m2, m3, n_top, n_pick, n_blk, n_extra,
+++                sm1, sm2, sm3, sd1, sd2, sd3, sk0, sk1, sk2, sk3, ss0, ss1, ss2, ss3,
+++                sb0, sb1, se0, se1, se2, se3, vec, item);
+++        });
+++}
+++
+++void ggml_sycl_top_k_mask(ggml_backend_sycl_context & ctx, ggml_tensor * dst) {
+++    scope_op_debug_print scope_dbg_print(__func__, dst, /*num_src=*/5);
+++    SYCL_CHECK(ggml_sycl_set_device(ctx.device));
+++    switch (dst->type) {
+++        case GGML_TYPE_F16:
+++            top_k_mask_sycl<sycl::half>(ctx, dst);
+++            break;
+++        case GGML_TYPE_F32:
+++            top_k_mask_sycl<float>(ctx, dst);
+++            break;
+++        default:
+++            GGML_ABORT("unsupported type");
+++    }
+++}
++diff --git a/ggml/src/ggml-sycl/top-k-mask.hpp b/ggml/src/ggml-sycl/top-k-mask.hpp
++new file mode 100644
++index 0000000..81a1e1c
++--- /dev/null
+++++ b/ggml/src/ggml-sycl/top-k-mask.hpp
++@@ -0,0 +1,8 @@
+++#pragma once
+++
+++#include "common.hpp"
+++
+++// the top-k sparse attention mask (ggml_top_k_mask, ggml.h): each row -inf, then the mask cells of the row's live
+++// picks and of its extra cells copied - Qwen4's sparse attention selection. GGML_SYCL_DISABLE_TOP_K_MASK=1 reports it
+++// unsupported, so llama.cpp builds the same mask from generic ops (a measurement against the fused kernel)
+++void ggml_sycl_top_k_mask(ggml_backend_sycl_context & ctx, ggml_tensor * dst);

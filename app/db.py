@@ -355,6 +355,34 @@ CREATE TABLE IF NOT EXISTS issues (
   PRIMARY KEY (uid, code)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_issues_code ON issues(code, uid);
+-- LIVE COUNTS (operator, 2026-12-07: "Can't the parsing update a counter?",
+-- then "B, do it now"; app/live_counts.py): the documents' total, in scope,
+-- parsed, indexed and embedded, kept by SQLite TRIGGERS in the same
+-- transaction as every write to `documents` — every path that marks a stage
+-- (the parser, the indexer, the encoder, bundle imports, resets) without
+-- touching it. The row holds the triggers' DELTAS since it was created and
+-- the BASE a full scan set (`base + delta` is the count); the triggers write
+-- one row per changed document. No row: nothing counted yet (the card reads
+-- the full scan, as before). Local state, never travels.
+CREATE TABLE IF NOT EXISTS live_counts (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  d_total INTEGER NOT NULL DEFAULT 0, d_in_scope INTEGER NOT NULL DEFAULT 0,
+  d_rdf INTEGER NOT NULL DEFAULT 0, d_fts INTEGER NOT NULL DEFAULT 0, d_embed INTEGER NOT NULL DEFAULT 0,
+  b_total INTEGER, b_in_scope INTEGER, b_rdf INTEGER, b_fts INTEGER, b_embed INTEGER,
+  based_at REAL
+);
+CREATE TRIGGER IF NOT EXISTS live_counts_ins AFTER INSERT ON documents BEGIN
+  UPDATE live_counts SET d_total=d_total+1, d_in_scope=d_in_scope+(IFNULL(NEW.in_scope,0)=1), d_rdf=d_rdf+(IFNULL(NEW.in_scope,0)=1 AND IFNULL(NEW.rdf_done,0)=1), d_fts=d_fts+(IFNULL(NEW.in_scope,0)=1 AND IFNULL(NEW.fts_done,0)=1), d_embed=d_embed+(IFNULL(NEW.in_scope,0)=1 AND IFNULL(NEW.embed_done,0)=1) WHERE id = 1;
+END;
+CREATE TRIGGER IF NOT EXISTS live_counts_del AFTER DELETE ON documents BEGIN
+  UPDATE live_counts SET d_total=d_total-1, d_in_scope=d_in_scope-(IFNULL(OLD.in_scope,0)=1), d_rdf=d_rdf-(IFNULL(OLD.in_scope,0)=1 AND IFNULL(OLD.rdf_done,0)=1), d_fts=d_fts-(IFNULL(OLD.in_scope,0)=1 AND IFNULL(OLD.fts_done,0)=1), d_embed=d_embed-(IFNULL(OLD.in_scope,0)=1 AND IFNULL(OLD.embed_done,0)=1) WHERE id = 1;
+END;
+CREATE TRIGGER IF NOT EXISTS live_counts_upd AFTER UPDATE OF in_scope, rdf_done, fts_done, embed_done
+  ON documents
+  WHEN OLD.in_scope IS NOT NEW.in_scope OR OLD.rdf_done IS NOT NEW.rdf_done
+    OR OLD.fts_done IS NOT NEW.fts_done OR OLD.embed_done IS NOT NEW.embed_done BEGIN
+  UPDATE live_counts SET d_in_scope=d_in_scope+(IFNULL(NEW.in_scope,0)=1)-(IFNULL(OLD.in_scope,0)=1), d_rdf=d_rdf+(IFNULL(NEW.in_scope,0)=1 AND IFNULL(NEW.rdf_done,0)=1)-(IFNULL(OLD.in_scope,0)=1 AND IFNULL(OLD.rdf_done,0)=1), d_fts=d_fts+(IFNULL(NEW.in_scope,0)=1 AND IFNULL(NEW.fts_done,0)=1)-(IFNULL(OLD.in_scope,0)=1 AND IFNULL(OLD.fts_done,0)=1), d_embed=d_embed+(IFNULL(NEW.in_scope,0)=1 AND IFNULL(NEW.embed_done,0)=1)-(IFNULL(OLD.in_scope,0)=1 AND IFNULL(OLD.embed_done,0)=1) WHERE id = 1;
+END;
 """
 
 class ManifestConnection(sqlite3.Connection):
@@ -403,17 +431,25 @@ def unreadable(e: BaseException) -> str | None:
     return None
 
 
-def control() -> sqlite3.Connection:
+def control(*, shared: bool = False) -> sqlite3.Connection:
     """THE NODE'S OWN TELEMETRY: `state/node.sqlite` (operator, 2026-11-28,
     choice A) — the query log, the node-wide events, the worker's published
     samples (rates, stats, model pins, the seeding table). Never a
     collection's manifest: they followed the first collection, and EUR-Lex5
     .next's overwritten header failed the System tab with it. A manifest
-    connection's class, so `log_event` says `node`."""
+    connection's class, so `log_event` says `node`.
+
+    `shared`, as `connect`'s: the connection may be handed from one thread
+    to another, never used by two at once — a request's log connection is
+    opened by its route and written by the threadpool or by a stream's
+    iterations, which Starlette runs on no fixed thread (2026-12-05: every
+    `louise-chat` answer's line refused, "SQLite objects created in a thread
+    can only be used in that same thread")."""
     from . import node_state
     p = node_state.path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(p, timeout=60, isolation_level=None, factory=ManifestConnection)
+    con = sqlite3.connect(p, timeout=60, isolation_level=None, factory=ManifestConnection,
+                          check_same_thread=not shared)
     con.collection_name = "node"
     con.row_factory = sqlite3.Row
     wal(con)

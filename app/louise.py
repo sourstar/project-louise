@@ -103,6 +103,9 @@ def cmd_create(a) -> int:
         return cmd_create_annotations(a)
     if a.plugin == cx.STEP_PLUGIN:
         return cmd_create_step(a)
+    if getattr(a, "prompt_file", None):
+        raise CodexError("--prompt-file belongs to `create step`: the prompt her describer reads "
+                         "each figure with")
     if getattr(a, "dry_run", False):
         # 2026-10-27: the flag was read by `create annotations` alone, and a
         # plain create given it minted a collection (wikidata-p2 on the node)
@@ -285,8 +288,10 @@ def cmd_create_step(a) -> int:
     node (RULE 2; app/hold/step_create.py): her source's latest snapshot and
     space, the describer `[models] image_to_text` names and the run its load
     stated, its model file as served, the platform's default method and read
-    set. Her space is her source's, so its calibration member is the source's
-    bytes, copied (RULE 1). Prints her collection_id."""
+    set. Her prompt is her source's own, the platform's where it supplies
+    none, or an operator's `--prompt-file` (operator, 2026-12-07); which one
+    is said. Her space is her source's, so its calibration member is the
+    source's bytes, copied (RULE 1). Prints her collection_id."""
     from app import collections as collections_mod, config
     from app.hold import step_create
     if a.recipe:
@@ -305,8 +310,26 @@ def cmd_create_step(a) -> int:
                          "it nothing pins what wrote her records")
     server = config.CHAT_URL.removesuffix("/v1")
     root = a.root or _default_root()
+    given = getattr(a, "prompt_file", None)
+    if getattr(a, "dry_run", False):
+        # SAID BEFORE IT HAPPENS (München's review, 2026-12-08: a dry run on the
+        # node cold-loaded the 35B describer and unloaded the chat model): her
+        # Codex names the describer's run, read from VeGa, which knows it only
+        # for a LOADED model — so a dry run loads it too, and writes nothing
+        print(f"dry run: {model} is loaded where it is not, to read its run "
+              f"(another model may be unloaded for it); nothing is written", file=sys.stderr)
     codex = step_create.build(Path(root), a.step_of, server=server, model=model,
-                              vega_url=config.VEGA_URL)
+                              vega_url=config.VEGA_URL,
+                              prompt=step_create.prompt_file(given) if given else None,
+                              say=lambda line: print(line, file=sys.stderr))
+    if getattr(a, "dry_run", False):
+        # 2026-12-08 (München, on the node): --dry-run was never read here, and
+        # `create step --of met --name met-described --dry-run` created her —
+        # half, from the web container, dying on a read-only /corpora. A dry
+        # run builds and prints her Codex, and writes nothing
+        sys.stdout.write(cx.dumps(codex).decode("utf-8") + "\n")
+        print(f"dry run: nothing written; `{a.name}` would be {codex.collection_id}", file=sys.stderr)
+        return 0
     created = col.create(root, codex, name=a.name)
     for member, src in col.complete_members(root, created):
         print(f"member: {member} — from {src}", file=sys.stderr)
@@ -341,8 +364,11 @@ def cmd_collection_read(a) -> int:
     c = collections_mod.by_name(a.name)
     if c is None:
         raise CodexError(f"no collection named {a.name} is held here")
+    only = None
+    if getattr(a, "only", None):
+        only = read_run.only_list(root, a.name, Path(a.only).read_text(encoding="utf-8"))
     out = read_run.read(root, a.name, corpus_root=Path(c.corpus_dir), server=server, model=model,
-                        vega_url=config.VEGA_URL, batch=a.batch, limit=a.limit)
+                        vega_url=config.VEGA_URL, batch=a.batch, limit=a.limit, only=only)
     _print(out)
     return 3 if out["deferred"] else 0
 
@@ -1210,9 +1236,11 @@ def _new_reference_and_gate(a, run, name: str, say) -> tuple[int, bool]:
     run.record("cpu-reference")
     run.at("gate", "hold embedder check")
     with _sub_command():
+        # her statement only: the embedder's run is judged against her
+        # reference, from its kept answers where another space gated it
         rc = cmd_embedder_check(argparse.Namespace(root=a.root, collection=name, accept=False,
                                                    model=None, query_model=None,
-                                                   remeasure=False))
+                                                   remeasure=False, only=True))
     run.record("gate", {"rc": rc})
     say(f"{name}: {'the gate PASSED; embedding stays off until the operator turns it on' if rc == 0 else f'the gate exited {rc}: nothing may be embedded'}")
     return rc, False
@@ -1288,16 +1316,25 @@ def cmd_collection_refit(a) -> int:
     restart the node and it's done"). Exit 3 while the worker runs. A rerun
     continues where a crash stopped it. No rollback in code: the ZFS
     snapshot taken first is the rollback."""
-    from app.hold import refit as refit_mod
+    from app.hold import refit as refit_mod, reliability as rel
     root = Path(a.root)
     name = a.collection
     params = _layer_params(a.layer_param)
-    if not params:
-        raise CodexError("refit: at least one --layer-param KEY=VALUE — the encoder window, "
-                         "max_tokens=N and tokenizer=sha256:… together")
+    given = getattr(a, "reliability", None)
+    if bool(params) == bool(given):
+        raise CodexError("refit: --layer-param KEY=VALUE (the encoder window, max_tokens=N and "
+                         "tokenizer=sha256:… together) or --reliability FILE (a step-sister's default "
+                         "reliability index, 09 §9.3 version 14), one of the two")
     old = refit_mod.predecessor(root, name)
-    layers = _layers_with(old, params)
-    refit_mod.new_codex(old, layers)              # refused in words before anything
+    make = None
+    if given:
+        entries = rel.load(given)
+        make = lambda c: rel.with_index(c, entries)     # noqa: E731
+        layers = old.layers
+        make(old)                                       # refused in words before anything
+    else:
+        layers = _layers_with(old, params)
+        refit_mod.new_codex(old, layers)              # refused in words before anything
     key = None
     try:
         from app.bundles import keys as node_keys
@@ -1307,13 +1344,18 @@ def cmd_collection_refit(a) -> int:
     log = lambda m: print(m, flush=True)        # noqa: E731
     if a.dry_run:
         pl = refit_mod.plan(root, name, layers, key=key, processes=a.processes, dry=True,
-                            affected_max=a.affected_max, log=log)
+                            affected_max=a.affected_max, log=log, make=make)
         print(f"refit {name} (a dry run: nothing written)")
         print(f"  from        {pl['from']}")
         print(f"  to          {pl['to']}")
-        print(f"  affected    {len(pl['changed'])} of {pl['documents']} document(s) (bound {pl['bound']}): "
-              + (", ".join(c[1] for c in pl["changed"][:10]) + (" …" if len(pl["changed"]) > 10 else "")
-                 if pl["changed"] else "none — nothing to refit"))
+        if make is not None:
+            for e in pl["codex"].reliability or ():
+                print(f"  index       {e['method'][:23]}… {e['stratum'] or 'all records'}: {rel.shown(e)}")
+            print("  affected    none: the index is in no record byte and moves no cut")
+        else:
+            print(f"  affected    {len(pl['changed'])} of {pl['documents']} document(s) (bound {pl['bound']}): "
+                  + (", ".join(c[1] for c in pl["changed"][:10]) + (" …" if len(pl["changed"]) > 10 else "")
+                     if pl["changed"] else "none — nothing to refit"))
         if pl["uncut"]:
             print(f"  uncut       {len(pl['uncut'])} document(s) uncut at both layers, holding nothing: unchanged "
                   f"({', '.join(pl['uncut'][:10])}{' …' if len(pl['uncut']) > 10 else ''}; the first: "
@@ -1346,7 +1388,7 @@ def cmd_collection_refit(a) -> int:
               "replace the old id everywhere, re-key the others and platform.toml, attest; then restart the node")
         return 0
     refit_mod.run(root, name, layers, key=key, now=_utc_now(), processes=a.processes,
-                  affected_max=a.affected_max, log=log)
+                  affected_max=a.affected_max, log=log, make=make)
     return 0
 
 
@@ -3567,6 +3609,11 @@ _LOCK_ALLOWS = frozenset({
     "cmd_deposit_erase",                                 # a removal, and a privacy duty (02 §2.9)
     "cmd_collection_lock", "cmd_collection_unlock",
     "cmd_collection_state",                              # online again, or the other offline state
+    # a pause LIFTED from a kept collection works on nothing: it stays kept by its
+    # lock or its state, and a pause left from before is not left for ever
+    # (operator, 2026-12-07, "A": Normattiva-DAR's, left by its boxing on 11-29,
+    # refused here as "not worked on"). `node pause` of one stays refused
+    "cmd_node_resume",
     # read only
     "cmd_source_list", "cmd_deposit_list", "cmd_deposit_show",
     "cmd_records_show", "cmd_issues_list", "cmd_config_show", "cmd_rage_settings_show",
@@ -3756,6 +3803,22 @@ def _run_releasing(a) -> int:
             signal.signal(signal.SIGTERM, before)
 
 
+def cmd_node_ask_hold(a) -> int:
+    """`node ask-hold --minutes N [--why …] | --off` (app/ask_hold.py): Ask's
+    questions answered "on hold" with the reason, every page up — what a gate
+    sets instead of stopping the web container (operator, 2026-12-06)."""
+    from app import ask_hold, node_state
+    if a.off:
+        ask_hold.clear()
+        _print({"ask_hold": None})
+        return 0
+    if not a.minutes or a.minutes <= 0:
+        print("node ask-hold: give --minutes N (it is lifted by itself after them), or --off", file=sys.stderr)
+        return 2
+    _print({"ask_hold": ask_hold.set_hold(a.minutes, a.why, by=f"louise node ask-hold ({node_state.invoker()})")})
+    return 0
+
+
 def cmd_node_pause(a) -> int:
     """`node pause [<collection>] [--acquire-only | --seed-only] [--wait S]`
     (07 §7.3): the node's mode, or one collection — whose write lock the
@@ -3902,6 +3965,40 @@ def cmd_dev_embed_first(a) -> int:
         got = embed_first.queue(con, uids)
         waiting = con.execute("SELECT COUNT(*) FROM embed_queue").fetchone()[0]
     print(json.dumps({"collection": c.name, "read": read[0], **got.as_dict(), "queue_now": waiting}, indent=2))
+    return 0
+
+
+def cmd_dev_fetch_first(a) -> int:
+    """`louise dev fetch-first <collection> --ids FILE | --clear` (app/acquire/
+    met.py `FIRST`; operator, 2026-12-07): these Met objects taken first by
+    the collection's next acquisition pass, through its own unit fetch. Writes
+    the list beside the corpus; a running pass takes it once restarted."""
+    from app import collections as _cm
+    from app.acquire import met as _met
+    c = _cm.by_name(a.collection)
+    if c is None:
+        raise CodexError(f"{a.collection}: not a collection this node holds")
+    if c.plugin != "met":
+        raise CodexError(f"{c.name}: fetch-first orders the Met's pass only (its plugin is {c.plugin})")
+    if a.clear == (a.ids is not None):
+        raise CodexError("give one of --ids FILE and --clear")
+    corpus = Path(c.corpus_dir)
+    ids: list[int] = []
+    if a.ids is not None:
+        with open(a.ids, encoding="utf-8") as f:
+            for line in f:
+                s = line.split("#", 1)[0].strip().removeprefix("met:")
+                if not s:
+                    continue
+                if not s.isdigit():
+                    raise CodexError(f"{a.ids}: {s!r} is not an objectID")
+                ids.append(int(s))
+    _met.write_first(corpus, ids)
+    ids = list(dict.fromkeys(ids))
+    held = sum((corpus / _met.unit_path(i)).is_file() for i in ids)
+    print(json.dumps({"collection": c.name, "first": len(ids), "held_already": held,
+                      "to_fetch": len(ids) - held,
+                      "note": "taken at the start of the next pass; restart a running one"}, indent=2))
     return 0
 
 
@@ -4890,6 +4987,27 @@ def cmd_node_title(a) -> int:
         return 0
     except platform_config.schedule_mod.ScheduleError as e:
         print(f"louise node title {a.title_verb}: {e}", file=sys.stderr)
+        return 2
+
+
+def cmd_node_identity(a) -> int:
+    """`node identity show|set|reset` (07 §7.3): the name this node declares
+    to an origin that asks a client who it is — the User-Agent, NCBI's
+    `tool` — in platform.toml `[node] fetch_identity` (07 §7.8;
+    app/fetch_identity.py; operator, 2026-12-08). Unset, it is the node's
+    peer id. In force at the next request, no restart (a torrent session's
+    trackers: at its next start)."""
+    from app import fetch_identity, platform_config
+    try:
+        if a.identity_verb == "show":
+            shown, source = fetch_identity.resolved()
+            _print({"identity": shown, "from": source, "user_agent": fetch_identity.user_agent(),
+                    "peer_id": fetch_identity.peer_id(), "file": str(platform_config.platform_path())})
+            return 0
+        _print(fetch_identity.write(a.text if a.identity_verb == "set" else None))
+        return 0
+    except (ValueError, platform_config.schedule_mod.ScheduleError) as e:
+        print(f"louise node identity {a.identity_verb}: {e}", file=sys.stderr)
         return 2
 
 
@@ -6293,26 +6411,36 @@ def cmd_collection_ack(a) -> int:
               f"there is nothing to acknowledge (09 §9.13)")
         return 0
 
-    terms = a.root / name / "shard" / "LICENSE-TERMS"
-    if not terms.is_file():
-        raise CodexError(
-            f"{name}: the Codex pins terms {want[:23]}… and this copy has no "
-            f"shard/LICENSE-TERMS. It is one of the three members fetchable "
-            f"BEFORE an acknowledgement (04 §4.4), so a copy without it "
-            f"cannot be acknowledged — fetch it first")
-
+    # every terms text the Codex pins (`shard.terms_members`): one, or a
+    # step-sister's two — her source's and her own, ODbL 1.0 — under ONE
+    # acknowledgement whose hash is the Codex's `terms_sha256` (09 §9.13)
     import hashlib
-    got = "sha256:" + hashlib.sha256(terms.read_bytes()).hexdigest()
-    if got != want:
-        raise CodexError(
-            f"{name}: shard/LICENSE-TERMS hashes to {got[:23]}… and the Codex "
-            f"pins {want[:23]}…. Terms are byte-exact and never converted — a "
-            f"CRLF checkout silently invalidates every recorded ack (09 §9.13). "
-            f"Nothing is recorded")
+    texts: list[tuple[str, Path]] = []
+    for member, pin in shard_mod.terms_members(codex):
+        if not pin:
+            continue
+        terms = a.root / name / "shard" / member
+        if not terms.is_file():
+            raise CodexError(
+                f"{name}: the Codex pins terms {pin[:23]}… and this copy has no "
+                f"shard/{member}. It is one of the members fetchable BEFORE an "
+                f"acknowledgement (04 §4.4), so a copy without it cannot be "
+                f"acknowledged — fetch it first")
+        got = "sha256:" + hashlib.sha256(terms.read_bytes()).hexdigest()
+        if got != pin:
+            raise CodexError(
+                f"{name}: shard/{member} hashes to {got[:23]}… and the Codex "
+                f"pins {pin[:23]}…. Terms are byte-exact and never converted — a "
+                f"CRLF checkout silently invalidates every recorded ack (09 §9.13). "
+                f"Nothing is recorded")
+        texts.append((member, terms))
 
     if not a.yes:
-        print(terms.read_text(encoding="utf-8", errors="replace"))
-        print("-" * 72)
+        for member, terms in texts:
+            if len(texts) > 1:
+                print(f"== {member} " + "=" * max(0, 68 - len(member)))
+            print(terms.read_text(encoding="utf-8", errors="replace"))
+            print("-" * 72)
         reply = _ask(f"Acknowledge these terms for {name}? [y/N] ")
         if reply not in ("y", "yes"):
             print("not acknowledged; nothing was written", file=sys.stderr)
@@ -7635,19 +7763,115 @@ def _read_member(member):
 
 
 def cmd_embedder_check(a) -> int:
-    """`hold embedder check` — the calibration gate of 03 §3.3.
+    """`hold embedder check <embedder>` — the calibration gate of 03 §3.3,
+    PER EMBEDDER (operator, 2026-12-05: "The gate is per embedder, not per
+    collection"; 2026-12-06: "delete any trace of the per collection
+    gating").
 
-    Exit 0 on a pass, 1 on a fail, 3 when the encoder was unreachable:
-    03 §3.1's third outcome is INCONCLUSIVE, "neither a failure nor a
-    pass", and 07 §7.7 reserves 3 for exactly that. A gate that exited 1
-    on an unreachable endpoint would flag a collection for a network
-    problem.
+    `<embedder>` is the encoder's model as the collection files name it
+    (`embed_model`), or any held collection on it. ONE call gates the
+    embedder for every held collection on it: the run is measured once, on
+    the collection with the longest window (its sweep covers every other's),
+    and every other collection's statement is that run's answers judged
+    against its own reference — the answers kept on the node
+    (app/hold/gate_answers.py), so the encoder is asked only for a request
+    the run never answered. `collection new` gates its one new collection the
+    same way (`only`).
+
+    Exit 0 when every collection passed, 1 when one failed, 2 for a rule in
+    the way, 3 when the encoder could not be asked: 03 §3.1's third outcome
+    is INCONCLUSIVE, "neither a failure nor a pass", and 07 §7.7 reserves 3
+    for exactly that. A deferral ends the call: the next collection would
+    meet the same encoder.
     """
-    from app.hold import collection as col, embedder as emb, runs as hold_runs
-    name, codex = col.resolve(a.root, a.collection)
+    # a CANDIDATE model (`--model`, `--query-model`) is gated for the one
+    # collection named: no held collection is on it yet
+    members = _embedder_members(a.root, a.collection,
+                                only=bool(getattr(a, "only", False) or getattr(a, "model", None)
+                                          or getattr(a, "query_model", None)))
+    if isinstance(members, int):
+        return members
+    worst = 0
+    for i, (name, codex, roles) in enumerate(members):
+        if len(members) > 1:
+            print(f"== {name}" + (f" ({', '.join(roles)})" if roles else "")
+                  + ("" if i else "  — the embedder's gate"))
+        rc = _embedder_check_one(a, name, codex, served=i > 0, roles=roles)
+        worst = max(worst, rc)
+        if rc == 3:
+            break
+    if len(members) > 1:
+        print(f"{'PASS' if worst == 0 else 'NOT ALL PASSED'}  {len(members)} collection(s) on the "
+              f"embedder, one gate of its run")
+    return worst
+
+
+def _embedders_of(name: str, codex) -> dict[str, str]:
+    """{role: model} — the embedder each side of the collection asks, as its
+    file names it (the document side's `embed_model`, the query side's
+    `query_model` where the space has one); empty where the file names none."""
+    from app import embeddings
+    try:
+        recipe = _recipe_for(codex, name)
+        doc = getattr(recipe, "model", None)
+        out = {"document": doc} if doc else {}
+        if codex.space.query.encoder is not None:
+            q = getattr(embeddings._side(recipe, True), "model", None)
+            if q:
+                out["query"] = q
+    except Exception:       # noqa: BLE001 — no file, no encoder named: on no embedder,
+        return {}           # and the collection is checked alone (its refusal says why)
+    return out
+
+
+def _embedder_members(root, arg: str, *, only: bool = False):
+    """The held collections a gate of `arg` covers, each with the sides
+    (roles) that ask the embedder, the run measured on the first: `arg` an
+    embedder's model name (a document or a query model), or a held
+    collection — its embedders, or the collection alone with `only`. Ordered
+    by window, longest first (`runs.carrier` carries a sweep only to windows
+    it reached), then a collection that already holds statements (its
+    statement of the run, when it has one, is taken and re-checked rather
+    than the run measured again), then name. An int (exit 2) where nothing
+    is held on it."""
+    from app.hold import collection as col
+    from app.hold import runs as hold_runs
+    root = Path(root) if root else _default_root()
+    try:
+        name, codex = col.resolve(root, arg)
+    except Exception:       # noqa: BLE001 — not a collection: an embedder's name
+        name, codex = None, None
+    if name is not None and (only or not hold_runs.applies(codex)):
+        return [(name, codex, None)]
+    models = set(_embedders_of(name, codex).values()) if name is not None else {arg}
+    if not models:
+        return [(name, codex, None)]         # its own refusal says why (no encoder named)
+    members = []
+    for n, c in col._held(root):
+        if not hold_runs.applies(c):
+            continue
+        roles = [r for r, m in _embedders_of(n, c).items() if m in models]
+        if roles:
+            members.append((n, c, roles))
+    if not members:
+        print(f"louise: no held collection embeds with {arg!r}: name a collection, or a model "
+              f"its file names (`embed_model`, `query_model`)", file=sys.stderr)
+        return 2
+    def stated(n: str) -> bool:
+        return any((root / n / "state" / "calibration").glob("*.json"))
+    return sorted(members, key=lambda m: (-int(m[1].space.ctx), not stated(m[0]), m[0]))
+
+
+def _embedder_check_one(a, name: str, codex, *, served: bool = False,
+                        roles: list[str] | None = None) -> int:
+    """One collection of the embedder's gate, on the sides that ask it
+    (`roles`, all where None). `served`: the embedder's run was asked
+    earlier in this call, so what this collection asks of it is taken from
+    the run's kept answers where it is the same request."""
+    from app.hold import embedder as emb, runs as hold_runs
     _take_write_lock(a.root, name, "hold embedder check")     # it writes a statement (07 §7.7)
     if hold_runs.applies(codex):
-        return _embedder_check_runs(a, name, codex)
+        return _embedder_check_runs(a, name, codex, served=served, only_roles=roles)
     if a.model or a.query_model:
         print(f"louise: {name} is a Codex version {codex.version} collection: a candidate "
               f"model is gated as a RUN, and only a version-3 collection states runs",
@@ -7676,7 +7900,7 @@ def cmd_embedder_check(a) -> int:
     return 0
 
 
-def _space_statement(root, name: str, codex, recipe, role: str) -> dict | None:
+def _space_statement(root, name: str, codex, recipe, role: str, *, serve: bool = False) -> dict | None:
     """The space's passing statement for the run answering now, taken as
     the worker takes it (`run_check._look`): this collection's or another's
     of the same space (`runs.statements_for_space`, one borrowed is one
@@ -7696,6 +7920,23 @@ def _space_statement(root, name: str, codex, recipe, role: str) -> dict | None:
         run_id = run_check.answering_run(recipe, query=query,
                                          probe_item=run_check.probe_for(codex, role))
         who = run_check.signer()
+        # `serve`: the embedder's run was asked earlier in this call, so its
+        # sixteen are not asked of it again for this space (gate_answers)
+        from app.hold import gate_answers
+        carried = (hold_runs.carrier(root, name, codex, role, run_id, signer=who, loads_wanted=1)
+                   if serve else None)
+        with gate_answers.session(root, run_id, serve=carried is not None,
+                                  batches=bool(carried is not None and carried.batch_invariant)):
+            return _space_statement_of(root, name, codex, recipe, role, run_id, who)
+    except Exception:                       # noqa: BLE001 — nothing taken: the gate decides
+        return None
+
+
+def _space_statement_of(root, name: str, codex, recipe, role: str, run_id: str, who) -> dict | None:
+    from app import run_check
+    from app.hold import runs as hold_runs
+    query = role == "query"
+    try:
         if query:
             kept = hold_runs.statements_for_space(root, name, codex, role, signer=who)
             if run_id not in kept or not hold_runs.passing(kept[run_id], codex):
@@ -7712,7 +7953,8 @@ def _space_statement(root, name: str, codex, recipe, role: str) -> dict | None:
         return None
 
 
-def _embedder_check_runs(a, name, codex) -> int:
+def _embedder_check_runs(a, name, codex, *, served: bool = False,
+                         only_roles: list[str] | None = None) -> int:
     """`hold embedder check` for a version-3 collection: the gate against
     THE RUN THAT ANSWERS NOW, for the document encoder and — in an
     asymmetric space — the query encoder, each a run of its own (03 §3.3).
@@ -7727,6 +7969,8 @@ def _embedder_check_runs(a, name, codex) -> int:
     from app.hold import embedder as emb, runs as hold_runs
 
     roles = ["document"] + (["query"] if codex.space.query.encoder is not None else [])
+    if only_roles is not None:
+        roles = [r for r in roles if r in only_roles]
     # THE MEMBER FIRST, before the encoder is even looked for: without it
     # there is nothing to compare against, which is a rule in the way (exit
     # 2) and never a deferral. Asked in the other order, a node with no
@@ -7754,9 +7998,10 @@ def _embedder_check_runs(a, name, codex) -> int:
             with encoder_use.held(recipe, query=role == "query", collection=name,
                                   holder=_lease_holder("hold embedder check")):
                 if not getattr(a, "remeasure", False):
-                    taken = _space_statement(a.root, name, codex, recipe, role)
+                    taken = _space_statement(a.root, name, codex, recipe, role, serve=served)
                 body = taken or run_check.validate(a.root, name, codex, recipe, role=role,
-                                                   on_run=passes.append)
+                                                   on_run=passes.append,
+                                                   carry=not getattr(a, "remeasure", False))
         except emb.GateDeferred as e:
             print(f"louise: deferred: {role}: {e}", file=sys.stderr)
             return 3
@@ -7780,6 +8025,15 @@ def _embedder_check_runs(a, name, codex) -> int:
         if "exactness" in body:
             print(f"  exactness   {body['exactness']}, {body['loads']} fresh load(s), "
                   f"closest answers {body['load_variation']}")
+        # THE GATE PER EMBEDDER (operator, 2026-12-05): the run's own
+        # measurements carried from another collection's full gate of it
+        carried = None if taken is not None else hold_runs.carried_measured(a.root, name, role, body["run"])
+        if carried and carried.get("from"):
+            print(f"  embedder    this run was gated under {carried['from']}: its {carried.get('loads')} "
+                  f"fresh load(s), {carried.get('contexts')} fresh context(s)"
+                  + (f", {carried['parks']} park cycles" if carried.get("parks") else "")
+                  + " and its answers, judged here against this space's reference (the gate per "
+                  "embedder, 03 §3.3); `--remeasure` asks the encoder again")
         # the fresh contexts, counted by the engine: the signed statement's
         # (version 6), else the pass's own; a report that carries neither says none
         n, closest = body.get("contexts"), body.get("context_variation")
@@ -8726,6 +8980,12 @@ def build_parser() -> argparse.ArgumentParser:
                    help=f"one collection's pause: wait at most this long for the worker to let go of its "
                         f"write lock (default {PAUSE_WAIT_S:g}; 0: do not wait); exit 3 past it")
     p.set_defaults(fn=cmd_node_pause)
+    p = nverbs.add_parser("ask-hold", help="Ask's questions wait, every page stays up (a gate measuring an "
+                                          "engine): for at most MINUTES, or --off")
+    p.add_argument("--minutes", type=float, default=None, help="lifted by itself after this long")
+    p.add_argument("--why", default="the node is measuring an engine", help="the reader's reason")
+    p.add_argument("--off", action="store_true", help="lift the hold now")
+    p.set_defaults(fn=cmd_node_ask_hold)
     p = nverbs.add_parser("show", help="state per collection, the current stage, the last round's cost, "
                                       "the overrides in force, the verbs running under the node")
     p.set_defaults(fn=cmd_node_show)
@@ -8823,8 +9083,11 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--tts", dest="tts_model", default=None, metavar="MODEL",
                    help="text to speech (/v1/audio/speech): the answer is read aloud with it")
     q.add_argument("--voice", dest="tts_voice", default=None, metavar="VOICE",
-                   help="an admin's voice, for every language; unset, the model server's first voice "
-                        "profile")
+                   help="an admin's voice, for every language --admin-voices does not name, and every "
+                        "reader's fallback where their language has no voice; unset, the model server's "
+                        "first voice profile")
+    q.add_argument("--admin-voices", dest="admin_voices", default=None, metavar="LANG=VOICE,…",
+                   help="an admin's voice in a language, before --voice (\"it=<voice>\")")
     q.add_argument("--synthetic", dest="synthetic_voices", default=None, metavar="LANG=VOICE,…",
                    help="the synthetic voice of each language, which every reader but an admin hears "
                         "(\"it=<voice>, en=<voice>\"); unset, the answer is read aloud to admins only")
@@ -8866,6 +9129,19 @@ def build_parser() -> argparse.ArgumentParser:
     q.set_defaults(fn=cmd_node_title)
     q = tverbs.add_parser("reset", help='remove [node] title: "Project Louise" again')
     q.set_defaults(fn=cmd_node_title)
+
+    p = nverbs.add_parser("identity", help="the name this node declares to an origin that asks who is fetching "
+                                           "(User-Agent, NCBI's tool), in platform.toml [node] fetch_identity")
+    iverbs = p.add_subparsers(dest="identity_verb", required=True)
+    q = iverbs.add_parser("show", help="the name declared now, where it comes from (yours or the peer id), "
+                                       "and the User-Agent it makes")
+    q.set_defaults(fn=cmd_node_identity)
+    q = iverbs.add_parser("set", help="write your own name into platform.toml [node] fetch_identity; one line "
+                                      "of printable ASCII, at most 100 characters")
+    q.add_argument("text", help='the name, e.g. "Project Louise"')
+    q.set_defaults(fn=cmd_node_identity)
+    q = iverbs.add_parser("reset", help="remove [node] fetch_identity: the node's peer id again")
+    q.set_defaults(fn=cmd_node_identity)
 
     p = nverbs.add_parser("pins", help="the models Louise holds pinned in LocalAI: holders, stuck restores, "
                                        "failures (state/model-pins.json); read-only")
@@ -8983,6 +9259,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--of", default=None, dest="step_of", metavar="COLLECTION",
                    help="create step: the held collection her method reads (its latest snapshot); "
                         "everything else is the node's (RULE 2)")
+    p.add_argument("--prompt-file", default=None, dest="prompt_file", metavar="FILE",
+                   help="create step, operators only: the prompt her describer reads each figure "
+                        "with, instead of her source's own (or the platform's where it supplies "
+                        "none); the file's UTF-8 text, surrounding whitespace removed, byte-exact "
+                        "in her Codex (step_of.method.prompt, inside collection_id)")
     # `create annotations` (02 §2.10): claims about another collection's records
     p.add_argument("--annotates", default=None, metavar="COLLECTION", action="append",
                    help="create annotations: the collection the claims are about (id, prefix or name); "
@@ -9027,6 +9308,9 @@ def build_parser() -> argparse.ArgumentParser:
                         "to her corpus")
     p.add_argument("--batch", type=int, default=16, help="figures per batch (each checked before and after)")
     p.add_argument("--limit", type=int, default=None, help="read at most this many figures in this pass")
+    p.add_argument("--only", metavar="FILE", default=None,
+                   help="read only the figures of these records (one uid or native id a line), whatever "
+                        "her slices, before her whole pass; writes no progress and prunes nothing")
     p.set_defaults(fn=cmd_collection_read)
 
     p = verbs.add_parser("derive", help="a sister: her sister's corpus, with a new space, layers, "
@@ -9105,6 +9389,10 @@ def build_parser() -> argparse.ArgumentParser:
                                        "ZFS snapshot first")
     root_arg(p)
     p.add_argument("collection")
+    p.add_argument("--reliability", default=None, metavar="FILE",
+                   help="instead of --layer-param: a step-sister's default reliability index (a JSON list "
+                        "of 09 §9.3 entries), written into her Codex at version 14 — her identity replaced "
+                        "everywhere, no record or cut moved")
     p.add_argument("--layer-param", dest="layer_param", action="append", default=None, metavar="KEY=VALUE",
                    help="the `fixed` layer's encoder window: max_tokens=N and tokenizer=sha256:…. Repeatable")
     p.add_argument("--dry-run", dest="dry_run", action="store_true",
@@ -9501,8 +9789,12 @@ def build_parser() -> argparse.ArgumentParser:
     embd = nouns.add_parser("embedder", help="is this peer's encoder the space's?")
     everbs = embd.add_subparsers(dest="verb", required=True)
 
-    p = everbs.add_parser("check", help="the calibration gate (03 §3.3)")
-    root_arg(p); p.add_argument("collection")
+    p = everbs.add_parser("check", help="the calibration gate, per embedder (03 §3.3): one gate of "
+                                         "the run for every held collection on it")
+    root_arg(p)
+    p.add_argument("collection", metavar="EMBEDDER",
+                   help="the encoder's model as a collection file names it (`embed_model`, or "
+                        "`query_model` for a query side), or a held collection: its embedders")
     p.add_argument("--accept", action="store_true",
                    help="record a passing run as this peer's statement (09 §9.12)")
     p.add_argument("--model", metavar="NAME",
@@ -9851,6 +10143,12 @@ def build_parser() -> argparse.ArgumentParser:
                                                            "1000000000:1000099999)")
     p.add_argument("--ids", metavar="FILE", help="a file of uids or native ids, one a line")
     p.set_defaults(fn=cmd_dev_embed_first)
+    p = dverbs.add_parser("fetch-first", help="these Met objects fetched before the rest by the next "
+                                              "acquisition pass, through its own unit fetch (writes the list)")
+    root_arg(p); p.add_argument("collection")
+    p.add_argument("--ids", metavar="FILE", help="a file of objectIDs, one a line")
+    p.add_argument("--clear", action="store_true", help="remove the list")
+    p.set_defaults(fn=cmd_dev_fetch_first)
     p = dverbs.add_parser("wikipedia-coverage", help="the pages of a wikipedia collection's run that no row of its "
                                                      "manifest holds, per wiki, with a sample; read-only")
     p.add_argument("collection", nargs="?", help="the wikipedia collection (default: the node's one)")

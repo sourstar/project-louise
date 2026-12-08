@@ -434,3 +434,57 @@ def test_a_model_s_own_voice_is_sent_as_before(server):
     calls, _ = server
     speech.synthesize({"model": "kokoro", "input": "Dante.", "voice": "alloy"}, url="http://ai:8080")
     assert "language" not in calls[-1][1], "no profile, no tag to override: nothing added"
+
+
+def _no_room_answer():
+    class R:
+        status_code, content, headers = 503, b'{"error": {"type": "no_room_on_device"}}', {
+            "content-type": "application/json", "Retry-After": "1"}
+
+        def json(self):
+            return {"error": {"type": "no_room_on_device", "message": "the device has no room for the speech now"}}
+    return R()
+
+
+def test_a_sentence_the_card_refused_memory_makes_room_and_is_asked_once_more(server, monkeypatch):
+    """Philippe's sentences, 2026-12-08: the speech model's backbone context
+    is made for each sentence (1,024 rows for a 27.75 s clip) and the card
+    refused it; the engine now answers 503 no_room_on_device (0036), and the
+    reader's sentence is asked once more after the oldest idle model gave way
+    — the operator's rule B, as for the chat."""
+    from types import SimpleNamespace
+
+    from app import model_evict
+    calls, _ = server
+    answers = iter([_no_room_answer()])
+    ok = type("R", (), {"status_code": 200, "content": b"RIFF",
+                        "headers": {"content-type": "audio/wav"}, "json": lambda self: {}})()
+    monkeypatch.setattr(speech.httpc, "post", lambda url, json, **kw: calls.append((url, json)) or next(answers, ok))
+    asked = []
+    monkeypatch.setattr(model_evict, "room_for_refused", lambda url, model, protect=(): asked.append(
+        (url, model)) or SimpleNamespace(fits=True))
+    got = speech.synthesize({"model": "omnivoice-cpp", "input": "Dante wrote it.", "voice": VOICE_A},
+                            url="http://ai:8080")
+    assert got == (200, b"RIFF", "audio/wav")
+    assert len(calls) == 2 and calls[0] == calls[1], "the same sentence, asked once more"
+    assert asked == [("http://ai:8080", "omnivoice-cpp")]
+
+
+def test_a_refused_sentence_is_asked_only_once_more_and_work_for_no_reader_unloads_nothing(server, monkeypatch):
+    """Never twice: a second refusal is the answer (a deferral the page
+    retries). The fillers (`background`) take nobody's room: their refusal
+    comes back as it came."""
+    from types import SimpleNamespace
+
+    from app import model_evict
+    calls, _ = server
+    monkeypatch.setattr(speech.httpc, "post", lambda url, json, **kw: calls.append(url) or _no_room_answer())
+    asked = []
+    monkeypatch.setattr(model_evict, "room_for_refused", lambda url, model, protect=(): asked.append(
+        model) or SimpleNamespace(fits=True))
+    status = speech._synthesize_call("http://ai", "omnivoice-cpp", {"model": "omnivoice-cpp", "input": "x"})[0]
+    assert status == 503 and len(calls) == 2 and asked == ["omnivoice-cpp"]
+    calls.clear(), asked.clear()
+    status = speech._synthesize_call("http://ai", "omnivoice-cpp", {"model": "omnivoice-cpp", "input": "x"},
+                                     background=True)[0]
+    assert status == 503 and len(calls) == 1 and asked == [], "a filler unloads nobody's model"

@@ -706,7 +706,9 @@ class NormattivaSource:
         it (`collections.plugin_at`): 10 is this one, 9 the parser before the
         null headings (`NormattivaSourceV9`), 8 the one before the
         inserted-article labels (`NormattivaSourceV8`); None for any other.""" 
-        return {10: self, 9: _V9, 8: _V8}.get(int(version))
+        if int(version) == int(self.PARSER_VERSION):
+            return self
+        return {9: _V9, 8: _V8}.get(int(version))
 
 
 class NormattivaSourceV9(NormattivaSource):

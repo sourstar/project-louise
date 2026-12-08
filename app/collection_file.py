@@ -749,10 +749,12 @@ def _reranker(c, sets: dict[str, Any]):
     return dataclasses.replace(have, **{fields[k]: v for k, v in sets.items()})
 
 
-def set_values(name: str, values: dict[str, str]) -> dict[str, Any]:
+def set_values(name: str, values: dict[str, str], *, dry_run: bool = False) -> dict[str, Any]:
     """`hold config apply --set KEY=VALUE …` (07 §7.8 "Pickup"): the values
     written into `collections/<name>.toml`, together, in one rename — or
-    nothing written and `SetRefused`. Returns what the file says now."""
+    nothing written and `SetRefused`. Returns what the file says now.
+    `dry_run`: every refusal asked, nothing written — what a confirmation
+    shows before the write (the Archive tab, app/archive.py)."""
     c, raw, path = load(name)
     where = str(path)
     parsed = {k: _parse(k, v, where) for k, v in values.items()}
@@ -775,6 +777,15 @@ def set_values(name: str, values: dict[str, str]) -> dict[str, Any]:
                else collection_lock.why_not_unlock(c.name, after=after))
         if why:
             raise SetRefused(why)
+    if parsed.get("share") is True or parsed.get("embed") == "p2p":
+        # BELOW HALF PRECISION IS NOT SHAREABLE (operator, 2026-12-06): its
+        # file is never told to share it, by the box, the p2p mode or --set
+        from .share import precision
+        refused = precision.refusal(getattr(c, "codex", None))
+        if refused is not None:
+            raise SetRefused(f"{c.name} is {refused}")
+    if dry_run:
+        return {"collection": c.name, "dry_run": True, **parsed}
     return _apply(c, raw, path, parsed)
 
 

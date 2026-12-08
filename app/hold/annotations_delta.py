@@ -113,7 +113,8 @@ class Touched:
 
 def chain(shard_tree: Path, pinned: str, to: str) -> list:
     """The deltas of the snapshots after `pinned` up to `to`, in order. Each
-    must be held here: a chain is consecutive periods (09 §9.4), so a
+    must be held here: a chain is consecutive periods, or snapshots within
+    one (09 §9.4), so a
     snapshot missing between them is a gap no delta covers, and the target
     is read whole."""
     from . import shard as shard_mod
@@ -123,7 +124,8 @@ def chain(shard_tree: Path, pinned: str, to: str) -> list:
     ids: list[str] = []
     s = pinned
     while s < to:
-        s = sn.next_snapshot_id(s)
+        # within the period where one is held (09 §9.4, amended 2026-12-08)
+        s = sn.next_in_chain(s, lambda i: (Path(shard_tree) / shard_mod.snapshot_path(i)).is_file())
         ids.append(s)
         if len(ids) > 520:                      # ten years of weeks: not a chain
             raise ReadWhole(f"no chain of snapshots leads from {pinned} to {to}")

@@ -436,7 +436,7 @@ def test_the_gate_report_says_the_count(tmp_path, monkeypatch, capsys):
     codex, run = _gate(model)
     now = {"run": run, "body": emb.statement(run, codex, a_key(), now="2026-11-11T09:00:00Z")["body"]}
 
-    def validate(root, name, codex_, recipe, *, role, on_run):
+    def validate(root, name, codex_, recipe, *, role, on_run, **kw):
         on_run(now["run"])
         return now["body"]
     monkeypatch.setattr(run_check, "reference", lambda *a, **k: None)
@@ -530,7 +530,7 @@ def test_the_report_reads_a_stub_pass_without_the_count(tmp_path, monkeypatch, c
     body = {k: v for k, v in emb.statement(run, codex, a_key(), now="2026-11-11T09:00:00Z")["body"].items()
             if k not in emb.CONTEXTS_KEYS}
 
-    def validate(root, name, codex_, recipe, *, role, on_run):
+    def validate(root, name, codex_, recipe, *, role, on_run, **kw):
         on_run(SimpleNamespace(all_cosines=(1.0, 0.999)))
         return body
     monkeypatch.setattr(run_check, "reference", lambda *a, **k: None)

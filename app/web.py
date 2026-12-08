@@ -56,6 +56,7 @@ from . import display_names
 from . import node_mode
 from .ask_pdf import AskPdf
 from . import site_title as site_title_mod
+from . import fetch_identity
 # the collection file's one writer, moved to app/collection_file.py (2026-10-25);
 # the names stay importable from here
 from .collection_file import _codex_id, _write_collection_toml  # noqa: F401
@@ -69,6 +70,7 @@ from .acquire.specs import ACQUIRE_REGISTRY
 from .verify import backend_gate
 from . import stats as stats_mod
 from .rage import fetch_progress
+from . import live_counts
 from . import status as status_mod
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
@@ -564,12 +566,12 @@ async def ask_voice_report(request: Request):
 
 
 def _filler_reader(request: Request) -> tuple[bool, str | None]:
-    """(admin, the voice the account keeps — an admin's only), as
-    `/v1/audio/speech` reads them (app/api.py `audio_speech`)."""
+    """(admin, the voice the account keeps — a user's counts where the Users
+    tab enables it, `speech.reader_voice`), as `/v1/audio/speech` reads
+    them (app/api.py `audio_speech`)."""
     from . import auth, users
     v = getattr(request.state, "viewer", None)
-    admin = auth.admin(v)
-    return admin, (users.voice_of(auth.account(v)) if admin else None)
+    return auth.admin(v), users.voice_of(auth.account(v))
 
 
 class FillersAskBody(BaseModel):
@@ -1279,6 +1281,7 @@ def read_document(request: Request, collection: str, book_id: int,
     if doc is None:
         raise HTTPException(404, f"{collection} does not hold #{book_id}")
     highlights = [h for h in hl.split(",") if h]
+    reader.footnotes(doc)               # a book's notes at their markers: a view
     _reader_plates(c, doc)
     return TEMPLATES.TemplateResponse(request, "reader.html", {
         "active": "ask", "collection": c.name, "book_id": book_id,
@@ -1345,6 +1348,7 @@ def read_screen(collection: str, book_id: int, hl: str = "", chars: int = 3000):
     doc = reader.document(c, book_id)
     if doc is None:
         raise HTTPException(404, f"{collection} does not hold #{book_id}")
+    reader.footnotes(doc)               # what the page renders, so what is translated
     chars = max(200, min(int(chars), 20000))
     return JSONResponse({"lang": (doc["header"].get("lang") or "?").lower(),
                          "texts": reader.first_screen(doc, [h for h in hl.split(",") if h], chars)})
@@ -2199,8 +2203,11 @@ def connect_skill_zip(request: Request):
 def model_ids() -> list[str]:
     """`/v1/models`: `louise` (every collection) and `louise/<name>` per
     collection a search may use — choosing the model chooses what is
-    searched, where a client sends no other field (Open WebUI)."""
-    out = ["louise"]
+    searched, where a client sends no other field (Open WebUI) — and
+    `louise-chat`, the chat model of the node's mode with no search
+    (app/plain_chat.py, operator 2026-12-05)."""
+    from . import plain_chat
+    out = ["louise", plain_chat.MODEL_ID]
     try:
         out += [f"louise/{c.name}" for c in query_service.resolve_collections(None)]
     except Exception:   # noqa: BLE001 — a node with nothing listable still answers
@@ -2223,7 +2230,7 @@ class UserPatch(BaseModel):
     last_name: str | None = None
     hide_collections: list[str] | None = None     # collection ids
     hide_annotations: list[str] | None = None     # annotations collection ids
-    voices: list[str] | None = None               # the voices enabled; none by default
+    voices: list[str] | None = None               # the voices enabled beside the node's default
 
 
 class GuestPatch(BaseModel):
@@ -2294,8 +2301,10 @@ def users_page(request: Request, u: str | None = None):
     the top — their first name and name, the admin flag, and the collections,
     annotations collections and voices, each with its flag (a collection or an
     annotations collection hidden from them: off by default; a voice enabled
-    for them: off by default — no voice, no read-aloud). The first entry is
-    the readers with no account."""
+    for them: off by default, but for the node's default voice, `tts_voice`,
+    on for every reader and not a box to clear — operator, 2026-12-08: "at
+    least one default voice shall be selected, and by default it's HAL"). The
+    first entry is the readers with no account."""
     from app import users, voice as voice_mod
     try:
         accounts = sorted(users.load(), key=lambda x: x.name)
@@ -2318,7 +2327,7 @@ def users_page(request: Request, u: str | None = None):
         "who": who, "unreadable": unreadable,
         "collections": collections, "annotations": annotations, "voices": voice_mod.all_voices(),
         "hide_collections": set(lists.hide_collections), "hide_annotations": set(lists.hide_annotations),
-        "enabled_voices": set(lists.voices)})
+        "enabled_voices": set(lists.voices), "default_voice": users.default_voice()})
 
 
 @admin_router.post("/api/users/{name}/reissue")
@@ -2522,6 +2531,69 @@ def _embed_slices_view(collection, declined: int | None = None) -> dict | None:
             # choice of what to hold, only this one (operator, 2026-11-07)
             "one_archive": collection.plugin in slice_scope.ONE_ORIGIN,
             "total": len(spec.slice_profiles) if spec is not None else len(held)}
+
+
+#: step-sisters whose slices are being counted now (`_read_grow_view`)
+_counting: set[str] = set()
+_counting_lock = threading.Lock()
+
+
+def _count_slices_job(name: str) -> None:
+    from .ask import results as ask_results
+    from .hold import read_run
+    try:
+        read_run.count_slices(ask_results._root(), name)
+    except Exception as e:  # noqa: BLE001 — a background job must not fail silently
+        print(f"counting {name}'s slices failed: {type(e).__name__}: {e}", flush=True)
+    finally:
+        with _counting_lock:
+            _counting.discard(name)
+
+
+def _read_grow_view(collection) -> dict | None:
+    """A STEP-SISTER'S GROW (the operator, 2026-11-30, met-described): what
+    she reads of her source — the objects on view, one photo each or all,
+    and those not on view by department, the same two ways
+    (`read_run.grow_options`), with what she holds checked. The counts come
+    from her source's newest snapshot, counted in the background the first
+    time and again when a newer snapshot is out; meanwhile the dialog says
+    so. None for any other collection."""
+    from .ask import results as ask_results
+    from .hold import codex as cx, read_run, seed
+    codex = getattr(collection, "codex", None)
+    if codex is None or not cx.is_step(codex):
+        return None
+    root = ask_results._root()
+    counted = read_run.counted_slices(root, collection.name)
+    try:
+        from .hold import collection as col
+        source = col.name_of(root, codex.step_of["collection_id"])
+        # only a source whose plugin names her slices (the Met's `read_slices`)
+        # offers a choice: any other step-sister reads every figure
+        src_plugin = collections_mod.PLUGIN_REGISTRY.get(getattr(col.read(root, source), "plugin", None))
+        if not callable(getattr(src_plugin, "read_slices", None)):
+            return None
+        ids = seed.snapshot_ids(root, source)
+        newest = ids[-1] if ids else None
+    except Exception:  # noqa: BLE001 — her source not held here: nothing to count
+        source, newest = None, None
+    counting = False
+    if newest is not None and (counted is None or counted.get("snapshot") != newest):
+        with _counting_lock:
+            if collection.name not in _counting:
+                _counting.add(collection.name)
+                threading.Thread(target=_count_slices_job, args=(collection.name,), daemon=True,
+                                 name=f"count-slices-{collection.name}").start()
+        counting = True
+    held = getattr(collection, "slices", None)
+    return {"options": read_run.grow_options(counted),
+            "held": "all" if held is None or held == "all" else list(held),
+            "source": source,
+            "note": (None if newest is not None and not counting else
+                     f"{source or 'her source'} holds no snapshot yet: the departments of the objects "
+                     f"not on view appear once it does." if newest is None else
+                     f"counting {source}'s objects by department; reopen this in a minute "
+                     f"for the departments and the numbers.")}
 
 
 def _grow_view(collection) -> dict:
@@ -2922,8 +2994,25 @@ def _document_counts_query(collection) -> dict:
         con.set_progress_handler(lambda: (progress(), 0)[1], _COUNTS_PROGRESS_STEPS)
     spans = _archive_spans(collection)
     sql, params = _document_counts_sql(spans)
-    row = con.execute(sql, params).fetchone()
+    # THE LIVE COUNTS' BASE (app/live_counts.py): the triggers' deltas and the
+    # scan read in ONE snapshot, so base = scan − deltas is exact afterwards
+    try:
+        live_counts.ensure(con)
+    except Exception:   # noqa: BLE001 — a manifest that cannot take the row: the scan alone
+        pass
+    con.execute("BEGIN")
+    try:
+        at_scan = live_counts.deltas(con)
+        row = con.execute(sql, params).fetchone()
+    finally:
+        con.execute("COMMIT")
     counts = {k: (row[k] or 0) for k in row.keys()}
+    if at_scan is not None:
+        try:
+            live_counts.rebase(con, counts, at_scan)
+        except Exception as e:   # noqa: BLE001 — the card keeps the scan's counts
+            print(f"{time.strftime('%H:%M:%S')} [{collection.name} warn:library] live counts not rebased: "
+                  f"{type(e).__name__}: {e}"[:300], flush=True)
     if spans:
         # which range these two counts are over: a stored row from before
         # the declaration changed must not be read as today's range
@@ -2968,7 +3057,46 @@ def _counts_ttl_for(name: str) -> float:
     return max(_COUNTS_TTL_S, took / _COUNTS_MAX_DUTY)
 
 
+def _with_live(collection, got: tuple[dict | None, float]
+               ) -> tuple[dict | None, float, frozenset[str]]:
+    """The counts with the LIVE ones laid over them (app/live_counts.py): the
+    total, in scope, parsed, indexed and embedded current at every write; the
+    rest the last scan's. A manifest with no base yet: the scan's alone.
+    Returns (counts, the scan's age, the keys that are LIVE — true now, not
+    at the scan: `status.rates` dates each stage by its own count)."""
+    counts, age = got
+    if counts is None:
+        return counts, age, frozenset()
+    # read-only (db.read_only_connect): one row on every card of every
+    # Library render, never the schema script and the migrations `connect`
+    # runs (1.27 ms against 0.56 ms a manifest, measured on a small one)
+    try:
+        con = db.read_only_connect(collection)
+        if con is None:
+            return counts, age, frozenset()
+        try:
+            live = live_counts.read(con)
+        finally:
+            con.close()
+    except Exception:   # noqa: BLE001 — the scan's counts, as before
+        return counts, age, frozenset()
+    if live is None:
+        return counts, age, frozenset()
+    return {**counts, **live}, age, frozenset(live)
+
+
 def _document_counts(collection) -> tuple[dict | None, float]:
+    """The last scan's counts with the live ones over them (`_with_live`)."""
+    return _document_counts_dated(collection)[:2]
+
+
+def _document_counts_dated(collection) -> tuple[dict | None, float, frozenset[str]]:
+    """(counts, the scan's age, the count keys that are live, true now) —
+    what a RATE needs: each count with the time it was true."""
+    return _with_live(collection, _scanned_counts(collection))
+
+
+def _scanned_counts(collection) -> tuple[dict | None, float]:
     """(counts, age_seconds). Serves a cached value immediately and refreshes
     behind it. A COLD cache no longer blocks for long: seven collections at
     ~25 s of full scan each made the first Library view after a restart a
@@ -3419,7 +3547,7 @@ def _collection_shelf(collection: collections_mod.Collection,
     # Counts come from the shared cache (see _document_counts): one scan per
     # collection, reused by the Stats page, refreshed behind the request
     # rather than in front of it.
-    counts, counts_age = _document_counts(collection)
+    counts, counts_age, live_keys = _document_counts_dated(collection)
     counts_pending = counts is None
     if counts_pending:
         counts = {k: 0 for k in _COUNT_KEYS}
@@ -3571,7 +3699,8 @@ def _collection_shelf(collection: collections_mod.Collection,
             stages, fetched=fetched, embed_mode=embed_mode)
         stage_rates, stage_etas, stage_eta_why, _samples = status_mod.rates(
             con, str(collection.manifest_path), cur, remaining, workable,
-            counts_age=counts_age, sample_write=_sample_write)
+            counts_age=counts_age, sample_write=_sample_write,
+            live_stages=status_mod.live_stages(live_keys))
         # rdf is not stalled when it is simply AHEAD: the worker gives the
         # thread to fts whenever a full batch is ready (_next_book), so a
         # stage whose output already outruns its consumer by a batch or
@@ -3687,6 +3816,9 @@ def _collection_shelf(collection: collections_mod.Collection,
         # Codex, 04 §4.3) — never only where the p2p line happens to be
         # cached (operator, 2026-11-01: "some collections are missing it")
         "shareable": _shareable(collection),
+        # below half precision (operator, 2026-12-06): the box is shown
+        # disabled with the reason, and p2p is not offered
+        "share_refused": _share_refused(collection),
         "p2p": _p2p_summary(collection),
         "name": collection.name, "plugin": collection.plugin,
         "plugin_label": _plugin_label(collection.plugin),
@@ -3703,6 +3835,7 @@ def _collection_shelf(collection: collections_mod.Collection,
         "embed_slices": _embed_slices_view(collection,
                                            None if counts_pending else counts.get("declined")),
         "grow": _grow_view(collection),
+        "read_grow": _read_grow_view(collection),
         "stage_rates": stage_rates,
         "stage_etas": stage_etas,
         # the embedded stage's ETA row: best (the whole card) and current
@@ -4176,14 +4309,20 @@ def library_page(request: Request):
     # this node runs, or another refusal — is shown HERE with the reason in
     # plain words, where the operator looks, not only on the System page
     # LOCKED (07 §7.8 `locked`): on their own cards, with the three acts a
-    # locked collection allows — not among the collections waiting for a cause
-    # OFFLINE (07 §7.8 `state`, 2026-11-29) is kept the same way, and says so
+    # locked collection allows — not among the collections waiting for a cause.
+    # OFFLINE (07 §7.8 `state`) is on the Archive tab (operator, 2026-12-07:
+    # "The collection is not visible anymore in library but in archive"), so
+    # the cards here are the LOCKED ones only — and one COMING BACK online is
+    # on the Archive tab too, until the worker's mover has brought its folder
+    # back (app/shelf_mover.py)
+    held_kept = collections_mod.load_locked()
+    archived = {c.name for c in held_kept
+                if collections_mod.is_offline_collection(c) or collections_mod.coming_back(c.name)}
     locked = [{"name": c.name, "source": c.source, "reason": collections_mod.locked_says(c.name),
                "annotations": collections_mod.is_annotations(c),
-               "lock": bool(getattr(c, "locked", False)),
-               "offline": getattr(c, "state", None) if collections_mod.is_offline_collection(c) else None}
-              for c in collections_mod.load_locked()]
-    locked_names = {x["name"] for x in locked}
+               "lock": bool(getattr(c, "locked", False))}
+              for c in held_kept if c.name not in archived]
+    locked_names = {x["name"] for x in locked} | archived
     refused = [{"name": r.name, "reason": r.reason} for r in [*collections_mod.refusals(), *left_out]
                if r.name not in locked_names] + broken
     return TEMPLATES.TemplateResponse(request, "library.html", {
@@ -4308,6 +4447,40 @@ def grow_run(name: str, body: GrowBody):
     return {"ok": True, "profile": body.profile,
             "note": "Profile declared; the worker starts fetching within one "
                      "round (watch the System log / the fetched bar)."}
+
+
+class ReadGrowBody(BaseModel):
+    slices: list[str]
+
+
+@admin_router.post("/library/{name}/grow/read")
+def grow_read(name: str, body: ReadGrowBody):
+    """A STEP-SISTER GROWS by what she reads (`_read_grow_view`): the chosen
+    slices ADDED to her file's `slices` (07 §7.8; the file's one writer,
+    app/collection_file.py), never one removed — growing only adds. The
+    worker's read stage then reads what was added, by itself (RULE 2)."""
+    from .hold import codex as cx, read_run
+    from .ask import results as ask_results
+    collection = _collection_or_404(name)
+    codex = getattr(collection, "codex", None)
+    if codex is None or not cx.is_step(codex):
+        raise HTTPException(400, f"{name} is not a step-sister: it grows by its profiles")
+    offered = {o["name"] for o in read_run.grow_options(read_run.counted_slices(ask_results._root(), name))}
+    unknown = [s for s in body.slices if s not in offered]
+    if unknown:
+        raise HTTPException(400, f"not a choice {name} offers: {', '.join(unknown)}")
+    held = collection.slices
+    if held is None or held == "all":
+        return {"ok": True, "slices": "all", "note": f"{name} already reads every object and photo."}
+    slices = list(held) + [s for s in body.slices if s not in held]
+    if not collections_mod.config_toml_path(name).exists():
+        raise HTTPException(400, f"{name!r} has no collection file to declare her slices in")
+    collection_file.rewrite(collection, slices=tuple(slices))
+    con = db.connect(collection)
+    db.log_event(con, "info", "control", f"reads {', '.join(slices)} via admin UI")
+    return {"ok": True, "slices": slices,
+            "note": f"{name} now reads {len(slices)} choice(s); the node describes what was "
+                    f"added by itself, as it runs."}
 
 
 class LibraryResetBody(BaseModel):
@@ -4836,6 +5009,55 @@ def collection_hide_box(name: str, body: HiddenBody):
     return {"ok": True, "persisted": True, "hidden": bool(out.get("hidden", body.hidden))}
 
 
+class StateBody(BaseModel):
+    to: str
+
+
+@admin_router.get("/library/{name}/state/plan")
+def collection_state_plan(name: str, to: str):
+    """What a shelf, box, unshelf or unbox does to `name`, in plain words,
+    for its confirmation (operator, 2026-12-07: "Any change of state must be
+    confirmed"); nothing written (app/archive.py `plan`). 400 for an act not
+    offered from the state it is in."""
+    from . import archive
+    _held_or_404(name, locked_ok=True)
+    try:
+        return archive.plan(archive.held_root(), name, to)
+    except archive.Refused as e:
+        raise HTTPException(400, str(e)) from None
+
+
+@admin_router.post("/library/{name}/state")
+def collection_state_change(name: str, body: StateBody):
+    """The Library's shelf button and the Archive's unshelf, box and unbox
+    (operator, 2026-12-07; 07 §7.8 `state`): the state written to the
+    collection's file as `hold collection state` writes it — the worker lets
+    it go, or takes it back, at its next round; the bytes move at the offline
+    pass (app/archive.py). 400 with the reason where it is refused."""
+    from . import archive, collection_lock
+    _held_or_404(name, locked_ok=True)
+    try:
+        out = archive.apply(archive.held_root(), name, body.to)
+    except (archive.Refused, collection_lock.LockRefused) as e:
+        raise HTTPException(400, str(e)) from None
+    display_names.invalidate()
+    try:
+        node_state.request_digest()       # 04 §4.5: what this node serves changed
+    except Exception:   # noqa: BLE001
+        pass
+    return {"ok": True, "persisted": True, **out}
+
+
+@admin_router.get("/archive", response_class=HTMLResponse)
+def archive_page(request: Request):
+    """The Archive tab (operator, 2026-12-07): the offline collections,
+    shelved and boxed, each with its acts — unshelf and box when shelved,
+    unbox when boxed (app/archive.py)."""
+    from . import archive
+    return TEMPLATES.TemplateResponse(request, "archive.html", {
+        "active": "archive", "cards": archive.cards()})
+
+
 _p2p_cache: dict[str, tuple[float, dict | None]] = {}
 _P2P_TTL_S = 120.0
 
@@ -4843,6 +5065,16 @@ _P2P_TTL_S = 120.0
 def _shareable(collection) -> bool:
     codex = getattr(collection, "codex", None)
     return codex is not None and getattr(codex, "privacy", "public") == "public"
+
+
+def _share_refused(collection) -> str | None:
+    """Why this collection is never shared, in plain words (app/share/precision.py);
+    None where it may be. Never breaks the page."""
+    from .share import precision
+    try:
+        return precision.refusal(getattr(collection, "codex", None))
+    except Exception:  # noqa: BLE001 — an older Codex shape: nothing stated
+        return None
 
 
 def _p2p_summary(collection) -> dict | None:
@@ -5104,7 +5336,44 @@ async def collection_bundle_import(name: str, request: Request,
 
 @admin_router.get("/network", response_class=HTMLResponse)
 def network_page(request: Request):
-    return TEMPLATES.TemplateResponse(request, "network.html", {"active": "network"})
+    return TEMPLATES.TemplateResponse(request, "network.html", {"active": "network",
+                                                                "identity": _fetch_identity()})
+
+
+def _fetch_identity() -> dict:
+    """The Network tab's "Identity to origins" (operator, 2026-12-08): the
+    name declared to an origin that asks who is fetching, where it comes
+    from, and the User-Agent it makes (app/fetch_identity.py)."""
+    shown, source = fetch_identity.resolved()
+    return {"identity": shown, "from": source, "custom": source == fetch_identity.CUSTOM,
+            "peer_id": fetch_identity.peer_id(), "user_agent": fetch_identity.user_agent(),
+            "max_chars": fetch_identity.MAX_CHARS}
+
+
+class FetchIdentityBody(BaseModel):
+    identity: str | None = None      # None or blank: the peer id again
+
+
+@admin_router.get("/network/identity")
+def get_fetch_identity():
+    return _fetch_identity()
+
+
+@admin_router.post("/network/identity")
+def set_fetch_identity(body: FetchIdentityBody):
+    """Writes platform.toml `[node] fetch_identity` (desired state, invariant
+    10) through its one writer, `fetch_identity.write`; in force at the next
+    request in every process, no restart."""
+    value = (body.identity or "").strip() or None
+    try:
+        out = fetch_identity.write(value)
+    except (ValueError, platform_config.schedule_mod.ScheduleError) as e:
+        raise HTTPException(400, str(e)) from None
+    if out["changed"]:
+        from . import model_pins
+        model_pins.node_event("info", f"identity to origins set from the Network tab: {out['identity']} "
+                                      f"({out['from']})")
+    return {**_fetch_identity(), "changed": out["changed"]}
 
 
 def _bandwidth_payload() -> dict:
@@ -5456,7 +5725,9 @@ MODEL_FIELDS = (
     ("stt_model", "speech to text", "platform.toml [speech]"),
     ("vad_model", "voice activity", "platform.toml [speech]"),
     ("tts_model", "text to speech", "platform.toml [speech]"),
-    ("tts_voice", "text to speech: an admin's voice", "platform.toml [speech]"),
+    ("tts_voice", "text to speech: an admin's voice, and everyone's fallback", "platform.toml [speech]"),
+    ("admin_voices", "text to speech: an admin's voice by language, before that one (it=…)",
+     "platform.toml [speech]"),
     ("synthetic_voices", "text to speech: everyone else's, by language (it=…, en=…)",
      "platform.toml [speech]"),
     ("tts_steps", "text to speech: the steps of one synthesis (4–64; empty, the model's own 32)",
@@ -5624,7 +5895,13 @@ async def system_mode_set(request: Request):
     if got["changed"]:
         model_pins.node_event("info", f"node switched to {mode} mode from the System page "
                                       f"(was {got['before']}); run mode {got['run']}")
-    return RedirectResponse("/admin/system?mode_saved=1#sys-mode", status_code=303)
+    # SWITCHED, NOT SAVED (operator, 2026-12-08: "When embed/query or custom
+    # mode is selected, the per-mode setting is expanded"): `mode_saved` opens
+    # the per-mode settings, for the form that wrote them; a switch keeps them
+    # collapsed
+    # the mode it was in already: said so, never "switched"
+    return RedirectResponse(f"/admin/system?mode_switched={1 if got['changed'] else 0}#sys-mode",
+                            status_code=303)
 
 
 @admin_router.post("/system/modes")
@@ -5684,6 +5961,7 @@ def system_page(request: Request):
         "node_modes": _node_modes(),
         "mode_error": request.query_params.get("mode_error"),
         "mode_saved": request.query_params.get("mode_saved"),
+        "mode_switched": request.query_params.get("mode_switched"),
         "tts_steps_range": platform_config.TTS_STEPS,     # the Models panel's number field for [speech] tts_steps
         # the model server's names, as the inputs' suggestions; [] when it does not answer
         "server_models": _models_at(config.CHAT_URL, timeout=1.5) if config.CHAT_URL else [],

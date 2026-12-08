@@ -15,6 +15,9 @@ model:
 A chunk starts from the clock at the end of the chunk before it, which is
 scanned even when the sample does not read it (`Clock.to`); the book's
 catalogue span is the last resort, before the text has stated anything.
+A CHAPTER whose heading or summary states years sets the clock at its first
+chunk (`chapter_period`; the operator, 2026-12-07, "A"), and only the body's
+chunks move it: a title page's printing year is not the narrative's time.
 
 Within a chunk an item is judged by the date nearest it (`at`): the last
 one before it in its sentence, else the first after it there, else the last
@@ -33,6 +36,7 @@ stage, or when its day and month precision matters (here a year is enough).
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from tools.measure import periods
@@ -192,28 +196,67 @@ def at(points: list[Point], lo: int, hi: int, pos: int, start: periods.Period | 
     return start
 
 
+#: a heading said in a period's source, cut to this many characters
+HEADING_SAID = 80
+
+
+def chapter_period(heading: str, summaries: list[str]) -> periods.Period | None:
+    """A CHAPTER'S PERIOD (the operator, 2026-12-07, "A"): the years its
+    heading states ("Capitolo III — 1494-1500") and its summary states
+    ("1494. — La discesa di Carlo VIII…", the role `argument`,
+    app/plugins/gutenberg/structure.py), as one span. None where neither
+    states a year. It ORDERS a chapter's candidates and removes none, and is
+    never a fact's own date: the passage did not state it for the fact."""
+    h = " ".join(str(heading or "").split())
+    own = periods.period_of([h], "")
+    summary = periods.period_of(summaries, "")
+    got = [p for p in (own, summary) if p is not None]
+    if not got:
+        return None
+    said = (h if len(h) <= HEADING_SAID else h[:HEADING_SAID - 1] + "…")
+    source = ("the chapter's heading and summary" if own and summary else
+              "the chapter's heading" if own else "the chapter's summary")
+    return periods.Period(min(p.lo for p in got), max(p.hi for p in got),
+                          f"{source}" + (f" «{said}»" if own else ""))
+
+
 class Clock:
     """A book's clock over its chunks in book order (`to`): every chunk
     before the one asked is scanned, read by the sample or not — a pure
-    function of the texts, so a resumed run gets the same clock."""
+    function of the texts, so a resumed run gets the same clock.
 
-    def __init__(self) -> None:
+    `chapters` (`chapter_period`): a chapter's period keyed by its first
+    chunk, which sets the clock there as a date the text states would — the
+    dates its passages state move it on from it, as before. `moves(j)`: does
+    chunk j's text move the clock — the body's chunks do; a title page's
+    printing year, a contents line's dates and a summary (already in its
+    chapter's period) do not. Without either, every chunk moves it and no
+    chapter sets it (the clock before 2026-12-07)."""
+
+    def __init__(self, chapters: dict[int, periods.Period] | None = None,
+                 moves: Callable[[int], bool] | None = None) -> None:
         self.done = 0
-        self.state: tuple[int, int, int, str] | None = None     # lo, hi, the chunk that stated it, how
+        self.state: tuple[int, int, str] | None = None     # lo, hi, the source said
+        self.chapters = dict(chapters or {})
+        self.moves = moves or (lambda j: True)
 
     def to(self, i: int, cut: list[tuple[str, str]]) -> periods.Period | None:
         """The clock at the start of chunk `i`."""
-        for j in range(self.done, i):
-            pts = walk(cut[j][1], self.period())
-            if pts:
-                p = pts[-1]
-                self.state = (p.lo, p.hi, j, p.how)
+        for j in range(self.done, i + 1):
+            ch = self.chapters.get(j)
+            if ch is not None:       # idempotent: at j the state is the chapter's until j is walked
+                self.state = (ch.lo, ch.hi, f"{ch.source}, from chunk {j}")
+            if j < i and self.moves(j):
+                pts = walk(cut[j][1], self.period())
+                if pts:
+                    p = pts[-1]
+                    self.state = (p.lo, p.hi, f"the narrative clock from chunk {j}"
+                                  + ("" if p.how == "absolute" else f" ({p.how})"))
         self.done = max(self.done, i)
         return self.period()
 
     def period(self) -> periods.Period | None:
         if self.state is None:
             return None
-        lo, hi, j, how = self.state
-        return periods.Period(lo, hi, f"the narrative clock from chunk {j}"
-                              + ("" if how == "absolute" else f" ({how})"))
+        lo, hi, source = self.state
+        return periods.Period(lo, hi, source)

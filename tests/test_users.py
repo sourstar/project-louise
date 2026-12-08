@@ -175,7 +175,8 @@ def test_me_says_who_is_asking(client):
 def test_models_name_every_collection_and_a_model_chooses_what_is_searched(client):
     from app import api
     ids = [m["id"] for m in client.get("/v1/models").json()["data"]]
-    assert ids[0] == "louise" and all(i.startswith("louise/") for i in ids[1:]) and len(ids) >= 2
+    # and `louise-chat`, the chat model itself (app/plain_chat.py, operator 2026-12-05)
+    assert ids[:2] == ["louise", "louise-chat"] and all(i.startswith("louise/") for i in ids[2:]) and len(ids) >= 3
     assert api.collections_for_model("louise", None) is None
     assert api.collections_for_model("gutenberg-rag", None) is None, "the old name still answers"
     assert api.collections_for_model("louise/gutenberg", None) == ["gutenberg"]

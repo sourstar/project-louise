@@ -314,12 +314,14 @@ def read_index(path: Path) -> dict[str, Entry]:
     return out
 
 
-def read_figure(path: Path, sha256: str) -> bytes:
+def read_figure(path: Path, sha256: str, index: dict[str, Entry] | None = None) -> bytes:
     """One plate's bytes, by hash. Raises FigureError when the container
     does not hold it, or when what it holds does not hash to its key —
-    the check `hold check`'s `figures` row runs over every entry."""
+    the check `hold check`'s `figures` row runs over every entry. `index`:
+    the container's `read_index`, where the caller holds it already (the
+    read stage reads a part's figures one by one, app/hold/read_stage.py)."""
     want = bare(sha256)
-    entry = read_index(path).get(want)
+    entry = (read_index(path) if index is None else index).get(want)
     if entry is None:
         raise FigureError(f"{Path(path).name}: holds no figure {want[:12]}…")
     with open(path, "rb") as f:

@@ -40,6 +40,14 @@ import pytest
 
 from app import collections as collections_mod, db, web
 
+
+@pytest.fixture(autouse=True)
+def _scan_dated_counts(monkeypatch):
+    """These tests date the stage counts by the SCAN (its age, a stored
+    sample's clock): the live counts' overlay (app/live_counts.py), dated
+    now, is tested in tests/test_live_counts.py."""
+    monkeypatch.setattr(web, "_with_live", lambda collection, got: (*got, frozenset()))
+
 _STAGES = ("fetch", "rdf", "fts", "embed")
 
 _SLOT = re.compile(
@@ -311,7 +319,8 @@ def test_a_leaf_directory_is_one_fetched_document(isolated_config, monkeypatch):
     assert (f["docs_done"], f["docs_total"]) == (2, 3), "directories, not files"
     assert (f["done"], f["total"]) == (5, 7) and not f["containers"]
     html = _render(shelf)
-    assert "2 / 3 (5/7)" in html and "fetched (data)" in html
+    # the share after the documents (bb1b0ed2: "the fetched row shows its share")
+    assert "2 / 3 · 66,7 % (5/7)" in html and "fetched (data)" in html
     assert NEURIS_SPEC.docs_by_leaf_dir and NEURIS_SPEC.layout == "container-files", \
         "the Codex's layout (09 §9.17) is unchanged"
 

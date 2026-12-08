@@ -3,6 +3,7 @@ the mode and every runtime override in force, each collection's state and
 stage, the last round as the worker logged it, the verbs running under the
 node; read-only — a show on a node that never booted creates nothing."""
 import json
+from types import SimpleNamespace
 
 from app import db, jobs, node_show, node_state
 from app import collections as collections_mod
@@ -12,7 +13,7 @@ def test_a_show_on_a_node_that_never_booted_creates_nothing(isolated_config):
     out = node_show.show()
     assert not node_state.path().exists(), "peeked, never opened for writing"
     assert out["mode"] == "paused" and out["overrides"] == {"mode": "paused", "mode_of_use": "custom",
-                                                            "paused_collections": [],
+                                                            "paused_collections": [], "offline_collections": {},
                                                             "bandwidth_bps": None,
                                                             "mode_writes": [], "paused_by": {}}
     (row,) = out["collections"]
@@ -54,3 +55,32 @@ def test_the_route_is_registered_behind_the_admin_token():
     from app import api
     route = next(r for r in api.app.routes if getattr(r, "path", "") == "/api/node/show")
     assert "GET" in route.methods and route.dependant.dependencies, "admin only"
+
+
+def test_a_shelved_collection_is_reported_offline_never_paused(monkeypatch, isolated_config):
+    """Operator, 2026-12-07: "Shelved means shelved, paused is paused".
+    Normattiva-DAR was boxed on 11-29 with `node pause` as one of its steps,
+    and every override reader listed it as paused."""
+    from types import SimpleNamespace
+    from app import collections as collections_mod, node_show, node_state
+    node_state.set_paused("Normattiva-DAR", True, by="louise node pause Normattiva-DAR (user root)")
+    node_state.set_paused("wikipedia", True, by="louise node pause wikipedia (the operator)")
+    monkeypatch.setattr(collections_mod, "load_offline",
+                        lambda: [SimpleNamespace(name="Normattiva-DAR", state="boxed")])
+    ov = node_show.overrides()
+    assert ov["paused_collections"] == ["wikipedia"]
+    assert ov["offline_collections"] == {"Normattiva-DAR": "boxed"}
+    assert "Normattiva-DAR" not in ov["paused_by"]
+
+
+def test_a_kept_collections_pause_can_be_lifted_and_it_stays_kept(monkeypatch, isolated_config):
+    """Operator, 2026-12-07, "A": Normattiva-DAR's pause, left by its boxing,
+    was refused by `node resume` ("offline, so it is not worked on")."""
+    from app import collection_lock, louise, node_state
+    node_state.set_paused("Normattiva-DAR", True, by="louise node pause Normattiva-DAR (user root)")
+    monkeypatch.setattr(collection_lock, "refusal",
+                        lambda name, what: "Normattiva-DAR is offline (boxed), so it is not worked on")
+    assert louise.main(["node", "resume", "Normattiva-DAR"]) == 0
+    assert "Normattiva-DAR" not in node_state.paused_collections()
+    assert louise._locked_refusal(SimpleNamespace(fn=louise.cmd_node_pause, collection="Normattiva-DAR")), \
+        "a pause of a kept collection stays refused"

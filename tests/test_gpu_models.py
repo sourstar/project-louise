@@ -225,6 +225,11 @@ def test_a_paged_model_shows_what_is_paged_and_a_parked_one_is_never_the_cpus():
     body = web.TEMPLATES.get_template("_fragments/gpu.html").render(
         state="ok", url="x", devices=(b70,), notes=(), models=models, cards=cards, model_bar=gm.bar,
         governor=None, paging=lambda d: gpu.paging(d, {"total": 64 * GIB, "available": 40 * GIB}, 12 * GIB))
-    assert "models · 2 loaded, 2 paged" in body and "<th>paged</th>" in body
+    assert "models · 2 loaded, 2 in RAM" in body and "<th>in RAM</th>" in body
     assert "600 MiB <span class=\"note\">parked</span>" in body
     assert body.index('id="gpu-models-0000:03:00.0"') < body.index("<b>Paging RAM ["), "before the Paging RAM"
+    # and the Paging RAM section lists them (operator, 2026-12-06)
+    paging = body[body.index("<b>Paging RAM ["):]
+    assert "models in RAM · 2" in paging
+    assert paging.index("vega-qwen3") < paging.index("vega-bge-m3"), "the largest first"
+    assert "2.00 GiB" in paging and "600 MiB" in paging

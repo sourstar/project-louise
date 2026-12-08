@@ -62,6 +62,11 @@ class Unreachable(FetchError):
     exit_code = 3
 
 
+class NotShareable(FetchError):
+    """The Codex's space is below half precision (app/share/precision.py;
+    operator, 2026-12-06): never taken, from this peer or any other."""
+
+
 @dataclass
 class Source:
     address: str
@@ -74,12 +79,9 @@ class Source:
 
 def previous_snapshot_id(snapshot_id: str) -> str:
     """The period before, read off the id's own form — the inverse of
-    snapshot.next_snapshot_id."""
-    if "-W" in snapshot_id:
-        y, w = snapshot_id.split("-W")
-        return sn._iso_week_id(int(y), int(w), -1)
-    y, m = (int(x) for x in snapshot_id.split("-"))
-    return f"{y - 1:04d}-12" if m == 1 else f"{y:04d}-{m - 1:02d}"
+    snapshot.next_snapshot_id. For a snapshot made within a period, the
+    period before the one it extends: a period's own (09 §9.4)."""
+    return sn.previous_candidates(sn.period_of(snapshot_id))[0]
 
 
 def probe_ids(now: datetime | None = None) -> list[str]:
@@ -335,6 +337,51 @@ class Pulled:
         return bool(self.keys)
 
 
+def _read_snapshot(p: Puller, source: Source, codex: cx.Codex, sid: str | None):
+    """(path, bytes, the items, the snapshot) of one snapshot pulled — the
+    peer's latest where `sid` is None — or None where the peer holds none."""
+    items = dict(p.pull(source, "snapshot", codex.collection_id, snapshot_id=sid))
+    paths = [k for k in items if k.startswith("snapshots/") and k.endswith(".json")
+             and not k.endswith(".sig.json")]
+    if not paths:
+        return None
+    if len(paths) != 1:
+        raise FetchError(f"{source.address}: a pull of one snapshot answered {len(paths)}")
+    data = items[paths[0]]
+    try:
+        snap = sn._load(data)
+    except (CodexError, KeyError, TypeError, ValueError) as e:
+        raise FetchError(f"{source.address}: {paths[0]}: {e}") from None
+    if snap.collection_id != codex.collection_id \
+            or paths[0] != shard_mod.snapshot_path(snap.snapshot_id):
+        raise FetchError(f"{source.address}: {paths[0]} is not the snapshot asked for")
+    return paths[0], data, items, snap
+
+
+def _before_period(snap: sn.Snapshot, codex: cx.Codex, read) -> str:
+    """The id right before the period snapshot `snap`: the period before,
+    or the last snapshot made within it (09 §9.4, amended 2026-12-08) —
+    which only the peer can say. Asked in chain order, from the period's
+    own (or past the mother's, for a daughter that continues through one of
+    them) until one hashes to `snap.previous` or the peer holds no more; the
+    period's own where none does, which the walk then refuses as before."""
+    period = sn.previous_candidates(snap.snapshot_id)[0]
+    mother = codex.continues_through if codex.continues else None
+    from_mother = bool(mother) and sn.period_of(mother) == period
+    cand: str | None = sn.next_within_id(mother) if from_mother else period
+    while cand is not None:
+        got = read(cand)
+        if got is None:
+            break
+        if got[3].hash == snap.previous:
+            return cand
+        try:
+            cand = sn.next_within_id(cand)
+        except CodexError:
+            cand = None
+    return mother if from_mother else period
+
+
 def pull_snapshots(p: Puller, source: Source, codex: cx.Codex, *,
                    snapshot_id: str | None = None,
                    held: dict[str, str] | None = None) -> list[Pulled]:
@@ -344,27 +391,27 @@ def pull_snapshots(p: Puller, source: Source, codex: cx.Codex, *,
     peer holds already; each links by hash to the one before (09 §9.4)."""
     held = held or {}
     out: list[Pulled] = []
+    # each id is asked of the peer once: the walk back across a period asks
+    # the ids within the one before in order (`_before_period`), and then
+    # takes the ones it walks through from here
+    asked: dict[str | None, tuple[str, bytes, dict[str, bytes], sn.Snapshot] | None] = {}
+
+    def read(sid: str | None):
+        if sid not in asked:
+            asked[sid] = _read_snapshot(p, source, codex, sid)
+        return asked[sid]
+
     sid, expect = snapshot_id, None
     for _ in range(MAX_CHAIN):
-        items = dict(p.pull(source, "snapshot", codex.collection_id, snapshot_id=sid))
-        paths = [k for k in items if k.startswith("snapshots/") and k.endswith(".json")
-                 and not k.endswith(".sig.json")]
-        if not paths:
+        got = read(sid)
+        if got is None:
             if sid is None:
                 raise NotHeld(f"{source.address} holds no snapshot of {codex.collection_id}")
             raise FetchError(f"{source.address} holds no snapshot {sid}, which the chain "
                              f"needs (09 §9.4)")
-        if len(paths) != 1:
-            raise FetchError(f"{source.address}: a pull of one snapshot answered {len(paths)}")
-        data = items[paths[0]]
-        try:
-            snap = sn._load(data)
-        except (CodexError, KeyError, TypeError, ValueError) as e:
-            raise FetchError(f"{source.address}: {paths[0]}: {e}") from None
-        if snap.collection_id != codex.collection_id \
-                or paths[0] != shard_mod.snapshot_path(snap.snapshot_id) \
-                or (sid is not None and snap.snapshot_id != sid):
-            raise FetchError(f"{source.address}: {paths[0]} is not the snapshot asked for")
+        path, data, items, snap = got
+        if sid is not None and snap.snapshot_id != sid:
+            raise FetchError(f"{source.address}: {path} is not the snapshot asked for")
         if expect is not None and snap.hash != expect:
             raise FetchError(f"{source.address}: snapshot {snap.snapshot_id} hashes "
                              f"{snap.hash[:23]}… and the one after it names {expect[:23]}…: "
@@ -391,11 +438,12 @@ def pull_snapshots(p: Puller, source: Source, codex: cx.Codex, *,
         out.append(Pulled(snap, data, sidecar, keys, complaints))
         if snap.previous is None:
             break
-        prev_id = previous_snapshot_id(snap.snapshot_id)
+        if snap.previous in held.values():
+            break                                   # the rest of the chain is held here
+        prev_id = (sn.previous_candidates(snap.snapshot_id)[0] if sn.is_within(snap.snapshot_id)
+                   else _before_period(snap, codex, read))
         if codex.continues and prev_id == codex.continues_through:
             break                                   # the mother's snapshot: hers to hold
-        if held.get(prev_id) == snap.previous:
-            break                                   # the rest of the chain is held here
         sid, expect = prev_id, snap.previous
     else:
         raise FetchError(f"{source.address}: {MAX_CHAIN} snapshots back and no first: refused")
@@ -567,6 +615,10 @@ def fetch(root: Path, ref: str, *, snapshot_id: str | None = None,
         for source in found:
             try:
                 chain = pull_codex(p, source, cid)
+                from app.share import precision
+                refused = precision.refusal(chain[0][0])
+                if refused is not None:
+                    raise NotShareable(f"{cid}: {refused}")
                 # 03 §3.7: for a certified collection the certifier's pointer
                 # says which snapshot is current — the DHT, else the anchor
                 # domain's well-known path; what is pulled must be that one
@@ -586,6 +638,8 @@ def fetch(root: Path, ref: str, *, snapshot_id: str | None = None,
                 unreachable += 1
                 tried.append(str(e))
                 continue
+            except NotShareable:
+                raise                        # the collection's own Codex says so: no other peer changes it
             except FetchError as e:          # NotHeld, a lie, a chain that does not link
                 tried.append(str(e))
                 if log and not isinstance(e, NotHeld):

@@ -132,7 +132,9 @@
         {# display names; the STORED values stay "lazy" / "all" / "p2p" (TOML /
            API compatibility — same pattern as plugin display labels) #}
         {% for m, label in [('off', 'off'), ('lazy', 'on-demand'), ('all', 'all local'), ('p2p', 'all p2p')] %}
+        {% if not (m == 'p2p' and c.share_refused) or c.embed_mode == m %}
         <option value="{{ m }}" {{ 'selected' if c.embed_mode == m }}>{{ label }}</option>
+        {% endif %}
         {% endfor %}
       </select></div>
     {% if c.embed_select %}
@@ -156,9 +158,15 @@
        line (operator, 2026-11-01); unchecked, the transfers under way
        finish and nothing new starts (app/acquire/seeding.py `drain`) #}
     <div style="flex:0 0 auto;min-width:0;align-self:flex-end;padding-bottom:6px">
+      {% if c.share_refused %}
+      {# below half precision (operator, 2026-12-06): never shared, and why #}
+      <label class="check" data-share-refused title="{{ c.share_refused }}">
+        <input type="checkbox" disabled>not shareable</label>
+      {% else %}
       <label class="check" title="serve this collection's records and the embeddings held here as bundles (04 §4.3); all p2p needs it. Unchecked: nothing new is served, the transfers under way finish first">
         <input type="checkbox" {{ 'checked' if c.share }}
                onchange="setShare('{{ c.name }}', this.checked, '{{ c.embed_mode_file or '' }}')">share</label>
+      {% endif %}
     </div>
     {% endif %}
     {# THE LOCK (operator, 2026-11-27; 07 §7.8 `locked`): kept as it is —
@@ -279,6 +287,10 @@
       <button onclick="confirmAction('rescan', '{{ c.name }}')"{% if not mode_scans %} disabled title="a scan is parsing, and this mode parses nothing"{% endif %}>rescan…</button>
       <button title="the name pages show; its folders, files and the command line keep {{ c.name }}"
               onclick="renameCollection('{{ c.name }}', {{ label(c.name)|tojson|forceescape }})">rename…</button>
+      {# SHELF (operator, 2026-12-07): offline, to the Archive tab — asked
+         first, the confirmation saying what it does (app/archive.py) #}
+      <button data-shelf title="offline: nobody searches it, nothing is fetched or processed for it; it still seeds. It moves to the Archive tab"
+              onclick="changeState('{{ c.name }}', 'shelved')">shelf…</button>
     </div>
     <div class="actions">
       {% if c.paused %}
@@ -437,6 +449,9 @@
              onchange="if(this.files[0])updateAnnotations('{{ a.name }}', this.files[0]); this.value=''">
       <button title="the name pages show; its folders, files and the command line keep {{ a.name }}"
               onclick="renameCollection('{{ a.name }}', {{ label(a.name)|tojson|forceescape }})">rename…</button>
+      {# SHELF (operator, 2026-12-07): offline, to the Archive tab #}
+      <button data-shelf title="offline: its claims are attached for nobody; it still seeds. It moves to the Archive tab"
+              onclick="changeState('{{ a.name }}', 'shelved')">shelf…</button>
       <button onclick="removeCollection('{{ a.name }}', '{{ a.source }}')">remove…</button>
     </div>
     <template data-confirm="remove" data-for="{{ a.name }}">
@@ -467,18 +482,18 @@
    seen by the scripts block #}
 <div class="panel" id="offer">
   {# LOCKED (07 §7.8 `locked`): held, kept as it is, and allowed three acts —
-     rename… (the name pages show), export bundle, remove… — and its lock box #}
+     rename… (the name pages show), export bundle, remove… — and its lock box.
+     An OFFLINE collection (07 §7.8 `state`) is on the Archive tab
+     (operator, 2026-12-07), locked or not #}
   {% if locked|default([], true) %}
-  <h2>Locked or offline <span class="badge">{{ locked|length }}</span></h2>
+  <h2>Locked <span class="badge">{{ locked|length }}</span></h2>
   {% for l in locked|default([], true) %}
-  {# OFFLINE (07 §7.8 `state`, 2026-11-29): kept the same way, still seeding;
-     brought online by `louise hold collection state <name> ready` #}
-  <div class="panel" data-collection="{{ l.name }}" data-kind="locked"{% if l.offline %} data-offline="{{ l.offline }}"{% endif %}>
-    <h2><span data-label title="local name {{ l.name }}">{{ label(l.name) }}</span>{% if l.lock|default(true) %} <span class="badge brass">locked</span>{% endif %}{% if l.offline %} <span class="badge">offline · {{ l.offline }}</span>{% endif %}{% if l.annotations %} <span class="badge">annotations</span>{% endif %}</h2>
+  <div class="panel" data-collection="{{ l.name }}" data-kind="locked">
+    <h2><span data-label title="local name {{ l.name }}">{{ label(l.name) }}</span>{% if l.lock|default(true) %} <span class="badge brass">locked</span>{% endif %}{% if l.annotations %} <span class="badge">annotations</span>{% endif %}</h2>
     <div class="note">{{ l.reason }}</div>
     <div class="row">
       <div>
-        <label class="check" title="{% if l.offline %}locked as well, it is not shared either; offline, it still seeds{% else %}untick to serve it again: searched, shared as its file says, fetched for and processed from the worker's next round{% endif %}">
+        <label class="check" title="untick to serve it again: searched, shared as its file says, fetched for and processed from the worker's next round">
           <input type="checkbox" data-lock{% if l.lock|default(true) %} checked{% endif %} onchange="setLocked('{{ l.name }}', this.checked, this)">lock</label>
       </div>
     </div>
@@ -625,6 +640,7 @@
 </div>
 {% endblock %}
 {% block scripts %}
+{% include "_fragments/state_change.html" %}
 <script>
 let WORKER_STATE="{{ worker_state }}";
 const GROW_OPTIONS={};
@@ -636,7 +652,9 @@ const EXTRAS_OFFERED={};
 const EXTRAS_HELD={};
 const EMBED_SLICES={};
 const GROW={};
+const READ_GROW={};
 {% for c in shelves %}GROW_OPTIONS["{{ c.name }}"]={{ c.grow_options|tojson }};
+READ_GROW["{{ c.name }}"]={{ c.read_grow|tojson }};
 EMBED_SLICES["{{ c.name }}"]={{ c.embed_slices|tojson }};
 GROW["{{ c.name }}"]={{ c.grow|tojson }};
 PROFILE_MODE["{{ c.name }}"]={{ c.profile_mode|tojson }};
@@ -770,6 +788,10 @@ function openGrow(name){
   // dump, every family): nothing is chosen to hold, so no false choice is
   // shown; what is chosen is what to embed (operator, 2026-11-07)
   if((GROW[name]||{}).one_archive){openGrowOneArchive(name);return}
+  // A STEP-SISTER grows by what she reads of her source (operator,
+  // 2026-11-30: met-described — on view or not, by department, one photo
+  // each or all): app/web.py `_read_grow_view`
+  if(READ_GROW[name]){openGrowRead(name);return}
   if(!opts.length){
     showModal(`<h2>Grow ${esc(name)}</h2>
       <div class="note">no acquisition profiles (hand-populated corpus) — grow does not apply.</div>
@@ -843,6 +865,38 @@ function openGrowAdditive(name,opts){
     </div>
     <div id="grow_result"></div>
     ${embedSlicesBlock(name)}`);
+}
+function openGrowRead(name){
+  const g=READ_GROW[name];
+  const all=g.held==='all', held=new Set(all?[]:g.held);
+  // a choice is held where it or the slice above it is ("all photos" holds "1 photo")
+  const isHeld=n=>all||[...held].some(h=>n===h||n.startsWith(h+'/'));
+  const num=o=>o.figures==null?'':` <span class="note" style="display:inline">${o.figures.toLocaleString()} photos${o.records!=null?`, ${o.records.toLocaleString()} objects`:''}</span>`;
+  const rows=g.options.map(o=>{
+    const h=isHeld(o.name);
+    return `<label style="text-transform:none;letter-spacing:0;display:flex;align-items:center;gap:8px;margin:2px 0">
+       <input type="checkbox" class="grow_read" value="${esc(o.name)}" style="width:auto"
+              ${h?'checked disabled':''}> ${esc(o.label)}${num(o)}
+       ${h?'<span class="badge ok">held</span>':''}
+     </label>`}).join('');
+  showModal(`<h2>Grow ${esc(name)}</h2>
+    <div class="note">What she describes of ${esc(g.source||'her source')}. Checked and greyed: described here already; grow only adds.</div>
+    ${g.note?`<div class="note" data-grow-read-note>${esc(g.note)}</div>`:''}
+    ${groupTag('describe + embed')}
+    <div data-grow-group="read" style="max-height:320px;overflow-y:auto;margin:4px 0 8px">${rows}</div>
+    <div class="actions">
+      <button class="primary" onclick="saveGrowRead('${esc(name)}')">Grow</button>
+      <button onclick="hideModal()">Cancel</button>
+    </div>
+    <div id="grow_result"></div>`);
+}
+async function saveGrowRead(name){
+  const slices=[...document.querySelectorAll('.grow_read:checked:not(:disabled)')].map(e=>e.value);
+  if(!slices.length){toast('nothing new is checked');return}
+  try{
+    const r=await postJSON('/admin/library/'+encodeURIComponent(name)+'/grow/read',{slices});
+    document.getElementById('grow_result').innerHTML=`<div class="note">${esc(r.note)}</div>`;
+  }catch(e){toast('grow failed: '+e)}
 }
 function openGrowOneArchive(name){
   // one archive: downloaded whole, every slice in it held and searched by

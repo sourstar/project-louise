@@ -6,7 +6,9 @@
 - 30 Gated DeltaNet layers and 10 Qwen Sparse Attention (QSA) layers;
 - 4-branch hyper-connections;
 - a 20B per-layer n-gram table (the "engram");
-- one MTP layer and a vision tower.
+- one MTP layer and a vision tower: an unmodified Qwen3-VL ViT (0044's converter), 27 layers, head dim 72. Its
+  projector is bartowski's `mmproj-Qwen4-35B-A3B-f16.gguf` at the same commit; the describer
+  `louise-describe-qwen4-35b-a3b` loads it (the operator, 2026-12-06, "Option C"; step-read-stage.md).
 
 llama.cpp runs it as the `qwen4exp` architecture, which both our engine bases already have. GGUFs converted for
 Qwen4 need two later upstream commits:
@@ -104,6 +106,17 @@ That workaround is in no patch, as for 0040.
   - With `enable_thinking: false`, Qwen4's template takes "off" or no effort at all. Either gives an empty think block,
     `<think></think>`.
   - Tested on the template the pinned file carries (`tests/fixtures/qwen4/chat_template.jinja`).
+- **And `reasoning.disable: true`, or LocalAI turns thinking back ON** (2026-12-06, München's describe-ten-1206: all ten
+  describer requests HTTP 500, "Conflicting thinking settings: enable_thinking=true with reasoning_effort=off").
+  - LocalAI v4.11.0 maps only `"none"` to its own `reasoning.disable`. `"off"` it forwards to the template and leaves
+    `reasoning.disable` unset.
+  - Its load probe then fills the unset slot from the template (`applyDetectedThinkingConfig`: Qwen4 supports
+    thinking, so disable = false), and its metadata `enable_thinking: true` goes OVER the file's `chat_template_kwargs`
+    (`ResolveChatTemplateKwargs`). The 35B never met this: its `"none"` is LocalAI's word too.
+  - The fix is `"reasoning": {"disable": true}` in all four Qwen4 files and both installs. `reasoning.disable` also
+    stops LocalAI prefilling a `<think>` tag on the answer (pkg/reasoning).
+  - The 12-04 test rendered the file's kwargs alone and could not see it. `tests/test_staged_qwen4_chat.py` now
+    resolves them as LocalAI v4.11.0 does, and shows the shipped files raise the node's very error.
 - Both arms are the 35B's file but for their name and weights: 16k context, the SYCL set, thinking off, Qwen4's
   non-thinking sampling.
 - Both load only on `engine-qwen4` (`790799dea196`) or later.

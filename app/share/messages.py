@@ -14,13 +14,17 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 import time
 from pathlib import Path
 from typing import Any
 
 from app.hold import shard as shard_mod, envelope as env, snapshot as sn
-from app.hold.codex import CodexError, canonical_json
+from app.hold.codex import SNAPSHOT_ID_FORM, CodexError, canonical_json
 from app.share import peers
+
+#: a pull's snapshot id (09 §9.4): checked before it names a file
+_SNAPSHOT_ID_RE = re.compile(SNAPSHOT_ID_FORM)
 
 DIGEST_KIND, EVENT_KIND, PULL_KIND = "louise-digest", "louise-event", "louise-pull"
 DIGEST_VERSION, EVENT_VERSION, PULL_VERSION = 2, 1, 1
@@ -217,6 +221,16 @@ def _chain(root: Path, codex, resolve) -> list:
     return out
 
 
+def unserved(codex) -> bool:
+    """A pull is never answered for a never-share collection (04 §4.4: "not
+    served") nor for one below half precision (04 §4.4, operator 2026-12-06;
+    app/share/precision.py): the same empty answer as a collection not held,
+    so the asker moves on to nothing. Found 2026-12-06: the answer served any
+    held collection asked for by id."""
+    from app.share import precision
+    return getattr(codex, "privacy", "public") == "never-share" or precision.refusal(codex) is not None
+
+
 def answer_pull(root: Path, body: dict[str, Any]) -> dict[str, Any]:
     """`{"items": [...]}` — the exact stored bytes of what was asked, or an
     empty list for a collection this peer does not hold."""
@@ -226,6 +240,8 @@ def answer_pull(root: Path, body: dict[str, Any]) -> dict[str, Any]:
         name = col.name_of(root, body["collection_id"])
         codex = col.read(root, name)
     except (CodexError, FileNotFoundError, OSError):
+        return {"items": []}
+    if unserved(codex):
         return {"items": []}
     shard_tree = col.shard_dir_of(root, name)
     what = body["what"]
@@ -241,6 +257,8 @@ def answer_pull(root: Path, body: dict[str, Any]) -> dict[str, Any]:
         return {"items": items}
     if what == "snapshot":
         sid = body.get("snapshot_id")
+        if sid is not None and not (isinstance(sid, str) and _SNAPSHOT_ID_RE.fullmatch(sid)):
+            return {"items": []}             # 09 §9.4's form only: never a path of the asker's
         if sid is None:
             from app.share import seeder
             snap = seeder.current_snapshot(shard_tree)
@@ -281,6 +299,8 @@ def _answer_patch(root: Path, name: str, shard_tree: Path, body: dict[str, Any])
     from app import platform_config
     sid, part = body["snapshot_id"], body["part"]
     kind = body.get("part_kind", "records")
+    if not _SNAPSHOT_ID_RE.fullmatch(sid):
+        return []                            # 09 §9.4's form only: never a path of the asker's
     snap_path = shard_tree / shard_mod.snapshot_path(sid)
     if not snap_path.is_file():
         return []
