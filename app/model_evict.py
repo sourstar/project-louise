@@ -424,9 +424,10 @@ def committed(server: str) -> int | None:
 
 
 def _page(server: str, *, need: int, free: int, total: int, used: int, t: float, for_what: str,
-          loading: Iterable[str]) -> Outcome | None:
+          loading: Iterable[str], then: str = "room is made by unloading, as before") -> Outcome | None:
     """PAGE INSTEAD OF UNLOAD (the module's docstring): the Outcome of a
-    load let over the line, or None where today's rule applies."""
+    load let over the line, or None where today's rule applies. `then`: what
+    follows a refusal, in the line that says it."""
     from app import resident
     mode, floor, over_max = rule()
     if mode != "page":
@@ -451,7 +452,7 @@ def _page(server: str, *, need: int, free: int, total: int, used: int, t: float,
     if why is not None:
         _say_once("not paged", f"{server}\n{for_what}\n{why.split(' ', 3)[:3]}", "info",
                   f"card: {for_what} is {short // MIB:,} MiB over the {t:.2f} line and is not paged — "
-                  f"{why}: room is made by unloading, as before")
+                  f"{why}: {then}")
         return None
     _paged.update(keys)
     # once a minute: a switch waiting for a call asks this at each poll (the
@@ -569,6 +570,7 @@ def need_of(server: str, model: str) -> int | None:
 def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
               protect: Iterable[tuple[str, str]] = (), exclude: Iterable[str] = (),
               page: bool = False, unload: bool = False, preempt: bool = False,
+              page_only: bool = False,
               sleep: Callable[[float], None] = time.sleep,
               clock: Callable[[], float] = time.monotonic) -> Outcome:
     """Room for `need` bytes on `server`'s card under the reclaimer's line,
@@ -586,7 +588,11 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
     cold start ran out its 105 s bound, the search 162.5 s): a busy model the
     question does not use is unloaded too, after every idle one, and nothing
     pages beside it — the question's load waits for no other work. Pinned
-    models (a gate's, a pass's) and `protect` still stay. Never raises."""
+    models (a gate's, a pass's) and `protect` still stay. `page_only`: the
+    room is made by PAGING OR NOT AT ALL — never by unloading another model,
+    never beside work, never past the host's floor (the keeper's preload of
+    a model over the card, resident.OVER_THE_CARD_IN_QUERY_MODE; operator,
+    2026-12-08). Never raises."""
     from app import gate_twin, model_load, model_pins, model_use, resident
     server = model_load.server_of(server)
     try:
@@ -612,6 +618,21 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
         embed = embed_mode() and not unload
         if embed and horizon is not None:
             horizon = min(horizon, time.time() - RECENT_S)
+        if page_only:
+            # OVER THE CARD: paged, or left unloaded — nothing gives way to it
+            if working:
+                return Outcome(False, need, free, working=working,
+                               why=f"{', '.join(working)} work on the card, and nothing pages beside work")
+            then = "it stays unloaded until it can be paged"
+            paged = None if unload or embed else _page(
+                server, need=need, free=free, total=total, used=used, t=t, for_what=for_what,
+                loading=tuple(exclude), then=then)
+            if paged is not None:
+                return paged
+            host = host_short(need - free)
+            return Outcome(False, need, free, host=host,
+                           why=f"{for_what} is made only by paging, and it cannot page now"
+                               + (f": {host}" if host else "") + f" — {then}")
         if preempt:
             working = ()                    # the question goes first: what works gives way, never pages
         # in query mode every load pages, the keeper's own too (`rule`), unless a model works

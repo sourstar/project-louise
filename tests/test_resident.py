@@ -1656,3 +1656,98 @@ def test_an_over_committed_card_is_said_not_warned_of_where_the_rule_in_force_pa
         assert lv == level, mode
         assert ("the rule in force here" in text) == (mode != "custom")
     resident.set_log(lambda level, text: None)
+
+
+# ---- query mode: the translation model preloaded over the card, to be paged -----
+# operator, 2026-12-08: "pre load MADLAD in query mode and page it eventually". In
+# query mode the 35B takes the card's budget and MADLAD was "not preloaded": a
+# question after a quiet spell paid its cold load on the language step.
+
+def _query_budget_mem(now):
+    chat, madlad, tts = (SERVER, "louise-chat"), (SERVER, "louise-translate"), (SERVER, "omnivoice")
+    total, margin = 32_656, 4_000
+    budget = int(0.98 * total * MIB) - margin * MIB - resident.CONTEXT_RESERVE
+    mem = resident.Memory(sizes={chat: budget - 2_000 * MIB, madlad: 4_850 * MIB, tts: 1_672 * MIB},
+                          total=total * MIB, peaks={int(now // 600 * 600): margin * MIB})
+    return mem, budget
+
+
+def test_in_query_mode_the_translation_model_is_preloaded_over_the_card_and_takes_room_from_nobody(tmp_path, node):
+    now = 1_800_000_000.0
+    mem, budget = _query_budget_mem(now)
+    want = [_r("louise-chat", "chat"), _r("louise-translate", "translation"), _r("omnivoice", "text to speech")]
+    before = resident.plan(want, mem, threshold=0.98, used={}, now=now)
+    after = resident.plan(want, mem, threshold=0.98, used={}, now=now, over=resident.OVER_THE_CARD_IN_QUERY_MODE)
+    assert [(x.resident.model, x.fits, x.over) for x in before.placed] == [
+        ("louise-chat", True, False), ("louise-translate", False, False), ("omnivoice", True, False)], \
+        "the budget's word: 2,000 MiB left after the chat model, MADLAD needs 4,850, speech 1,672"
+    assert [(x.resident.model, x.fits, x.over) for x in after.placed] == [
+        ("louise-chat", True, False), ("louise-translate", True, True), ("omnivoice", True, False)]
+    madlad = after.placed[1]
+    assert madlad.why.startswith("preloaded over the card, to be paged — the budget is ")
+    assert "it needs 4,850 MiB" in madlad.why and "operator, 2026-12-08" in madlad.why
+    assert (SERVER, "louise-translate") in after.fitting
+    # its bytes are taken from nobody: what is placed below it is placed as without it
+    assert [x.why for x in after.placed[2:]] == [x.why for x in before.placed[2:]]
+
+
+def test_the_chat_model_is_never_preloaded_over_the_card(tmp_path, node):
+    now = 1_800_000_000.0
+    mem = resident.Memory(sizes={(SERVER, "louise-chat"): 40_000 * MIB}, total=32_656 * MIB)
+    p = resident.plan([_r("louise-chat", "chat", "translation")], mem, threshold=0.98, used={}, now=now,
+                      over=frozenset({"chat", "translation"}))
+    assert not p.placed[0].fits and not p.placed[0].over and "its room is kept for it" in p.placed[0].detail
+
+
+def test_only_query_mode_preloads_over_the_card(tmp_path, node, monkeypatch):
+    from app import model_evict
+    now = resident._wall()
+    mem, _budget = _query_budget_mem(now)
+    want = [_r("louise-chat", "chat"), _r("louise-translate", "translation")]
+    for query, over in ((False, False), (True, True)):
+        monkeypatch.setattr(model_evict, "query_mode", lambda q=query: q)
+        assert resident._plan_now(want, mem).placed[1].over is over, query
+    monkeypatch.setattr(model_evict, "query_mode", lambda: 1 / 0)
+    assert resident._plan_now(want, mem).placed[1].over is False, "an unread mode: the budget's word"
+
+
+def _query_card(monkeypatch, node):
+    """The node in query mode: the 35B loaded, the card 4,000 MiB fuller than its models, MADLAD out."""
+    from app import node_mode
+    node_mode.switch("query", by="test")
+    node.held |= {"louise-chat"}
+    _system(monkeypatch, node, {"louise-chat": 21_449})
+    _known(louise_chat=21_449, louise_translate=8_005)
+    _card(monkeypatch, 32_656, 21_449 + 4_000)
+
+
+def test_the_keepers_preload_over_the_card_is_made_only_by_paging(tmp_path, node, monkeypatch):
+    from app import model_evict
+    _query_card(monkeypatch, node)
+    asked = []
+
+    def make_room(server, **kw):
+        asked.append((kw["for_what"], kw.get("page_only")))
+        return model_evict.Outcome(True, kw["need"], 0, why="paged", paged=kw["need"])
+    monkeypatch.setattr(model_evict, "make_room", make_room)
+    out = _beat([])
+    assert "louise-translate" in node.warmed and (SERVER, "louise-translate") not in out["out_of_budget"]
+    assert asked == [("the preload of louise-translate", True)], "its room by paging only"
+    said = [t for _, t in node.said if "preloaded over the card, to be paged" in t]
+    assert len(said) == 1 and said[0].startswith("resident: louise-translate — translation — ")
+    node.held.discard("louise-translate")
+    node.warmed.clear()
+    _beat([])
+    assert len([t for _, t in node.said if "preloaded over the card, to be paged" in t]) == 1, "said once"
+
+
+def test_a_preload_over_the_card_that_cannot_page_stays_unloaded_and_unloads_nothing(tmp_path, node, monkeypatch):
+    from app import model_evict
+    _query_card(monkeypatch, node)
+    monkeypatch.setattr(model_evict, "make_room", lambda server, **kw: model_evict.Outcome(
+        False, kw["need"], 0, host="the host is short",
+        why="the preload of louise-translate is made only by paging, and it cannot page now"))
+    _beat([])
+    assert "louise-translate" not in node.warmed and node.unloads == []
+    assert any("louise-translate" in t and "stays unloaded" in t and "made only by paging" in t
+               for _, t in node.said)
