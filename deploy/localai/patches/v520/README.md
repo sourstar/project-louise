@@ -97,11 +97,31 @@ What B costs, and what the swap checks:
 - The gates measure the engine as deployed, never assumed (invariant 12). `exactness = "exact"` collections still take bytes or nothing.
 - Memory at load can change: paged serving, graph arenas and the warmup batch all do this. The keeper remembers a model's size as the smallest reading it has seen, and keeps it after an engine swap. So after the swap, each model's at-rest size under the new engine is compared with the remembered one. A larger one means the keeper under-counts that model until it learns the new size.
 
-## llama.cpp master (`7c02357`, 2026-12-08) instead of `a4e5552d`
+## llama.cpp master (`7c02357`, 2026-12-08)
 
-Tried on the same day. Master is 111 commits later.
+The operator, 2026-12-08: "Llama.cpp switch to master and fix latest localai".
 
-- LocalAI's patches: 29 of 37 apply. `0080-moe-cache-disk-host` conflicts with master's rewrite of the same MoE cache (6–7 Dec: #33698, #33612, #33966). These are two designs for the same disk-to-device path. `0081`–`0084` and our 1017 build on it.
-- Master holds fixes we would want: SYCL `get_rows` int overflow (#33657), in-place ops on a writable backend (#33716), our top-k mask upstream (#33697).
+| | base | patches | tree after the last |
+|---|---|---|---|
+| engine on master (`../staged/engine-520-master.series`) | the same | P1 + 33 | `d3271783` |
 
-The pin stays LocalAI's tested one. A move to master waits for LocalAI's next bump, which will do its own merge of the MoE cache.
+`engine-520-master.series` is `engine-520.series` plus one LocalAI commit, `0034`. It moves `LLAMA_VERSION` from `a4e5552d` to master `7c02357ab206` (111 commits later) and carries the patches onto it. All 66 apply to `7c02357` with no fuzz. The patched tree equals a hand merge of the same changes. Every changed C/C++ file outside SYCL and Metal passes a CPU syntax check. `engine-520.series` (`a4e5552d`) stays the fallback until master passes its gates.
+
+What master brings that we want: SYCL `get_rows` int overflow (#33657), in-place ops on a writable backend (#33716), SYCL's top-k mask kernel (#33697).
+
+| patch | what the move to master decided |
+|---|---|
+| LocalAI `0080-moe-cache-disk-host` (the RAM tier of the MoE cache) | Master rewrote the same MoE cache on 6–7 Dec: a pipelined direct I/O reader for the uploaded experts (#33698), and mmap'd experts pinned in place with `-lm auto` (#33612, #33966). Both paths stay. A group with the RAM tier uploads from its host cache. Every other upload goes through master's reader where master turns it on, or a plain copy. 0080 stays a pure rebase, as LocalAI's PATCHES.md asks of a backport. |
+| 1035, new | A group with the RAM tier is not pinned in place: pinning would read all its experts into RAM, which the tier is there to avoid. Other groups are pinned as master pins them. |
+| LocalAI 0082 (prompt streaming) | The copy callback asks the streaming engine first (file-backed experts), then master's reader, then copies. Both flush at its end. |
+| 1017 (our MoE record) | The cache's constructor pins and opens master's reader first, then fills from the record. |
+| 1033 | Master has the kernel, so our port is dropped and upstream's kernel runs. Only our switch stays: `GGML_SYCL_DISABLE_TOP_K_MASK=1` reports the op unsupported, so the generic path can still be measured against the kernel on the card (docs/notes/qwen4.md). |
+| 0014, 1008, 1012, 1028 | The hunks moved; the change is the same. |
+
+The MoE cache is **option A** (the operator, 2026-12-08: "keep option A"): both designs stay, and the memory decides which runs. Master's runs where the experts fit in RAM: they are left in the file, pinned where RAM allows, and uploaded from there. LocalAI's runs for a model larger than RAM: its own RAM cache, kept to a memory budget and sized by itself, with its faster prompt reads. The rejected options were master's design alone (B: LocalAI's RAM tier and its prompt speed-ups lost, and a fork of LocalAI's fit code to carry) and staying on `a4e5552d` (C). `LLAMA_LOCALAI_MOE_STREAM=0` runs master's design alone, so B can be measured on the card without a build. No model on the node uses the MoE cache today: they all fit on the card.
+
+The top-k mask waits for München's `test-backend-ops perf -o TOP_K_MASK` on the card: master's kernel against the generic path. The two kernels compute the same mask (each cell is −inf or a copy of the input), and they differ only in threads per row (ours 256, master's 512, capped at the card's maximum).
+
+Not checked here: the SYCL build, the gRPC server build and its tests, and `test-backend-ops` TOP_K_MASK on the card. München owes these, then every gate as for a new engine. Two behaviours are new and are measured, not assumed:
+- the MoE cache's upload order: the RAM tier, then the streaming engine, then master's reader;
+- master's chat path, where a media marker is now a part of the prompt.
