@@ -31,8 +31,9 @@ def _load(root: Path, name: str, snapshot_id: str) -> snap.Snapshot | None:
 
 def walk(root: Path, name: str, from_id: str, to_id: str) -> list[snap.Snapshot]:
     """`from` … `to`, oldest first, each linked to the one before by its
-    `previous` hash and its id the next period. CodexError (exit 2) on a
-    snapshot not held, a gap or a broken link."""
+    `previous` hash and its id the next period, or the next snapshot within
+    the period (09 §9.4). CodexError (exit 2) on a snapshot not held, a gap
+    or a broken link."""
     first = _load(root, name, from_id)
     if first is None:
         raise CodexError(f"{name} holds no snapshot {from_id!r} "
@@ -46,7 +47,9 @@ def walk(root: Path, name: str, from_id: str, to_id: str) -> list[snap.Snapshot]
     chain = [first]
     while chain[-1].snapshot_id != to_id:
         prev = chain[-1]
-        nid = snap.next_snapshot_id(prev.snapshot_id)
+        # a snapshot within the period where one is held (09 §9.4, amended
+        # 2026-12-08), the next period otherwise
+        nid = snap.next_in_chain(prev.snapshot_id, lambda i: _load(root, name, i) is not None)
         if nid > to_id:
             raise CodexError(f"{to_id!r} is not a period of {from_id!r}'s chain "
                              f"(after {prev.snapshot_id} comes {nid})")
@@ -58,7 +61,8 @@ def walk(root: Path, name: str, from_id: str, to_id: str) -> list[snap.Snapshot]
                              f"fetches a snapshot and its chain)")
         if cur.previous != prev.hash:
             raise CodexError(f"the chain is broken at {nid}: its `previous` is not "
-                             f"the hash of {prev.snapshot_id} (09 §9.4)")
+                             f"the hash of {prev.snapshot_id} (09 §9.4) — a snapshot within "
+                             f"{snap.period_of(prev.snapshot_id)} that {name} does not hold, or a fork")
         chain.append(cur)
     return chain
 

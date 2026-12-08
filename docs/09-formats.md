@@ -681,6 +681,33 @@ annotator, whose claims at the time of writing are the state, so no
 cutoff passes over anything. Still one snapshot per period, consecutive in
 the chain, and never ahead of the period open now.
 
+*Amended 2026-12-08* (operator, through München: the Met's 174 objects
+fetched after 2026-11's cutoff, which a step-sister reads only from a
+snapshot). **A snapshot WITHIN a period.** After period `P`'s snapshot,
+and while the next period `P+1` is still open, a collection may freeze
+what it holds beyond `P` as a snapshot of its own, named `P.NN`:
+
+| id | made | its `previous` | example |
+|---|---|---|---|
+| `YYYY-MM.NN`, `YYYY-Www.NN`, `NN` 01–99 | at any instant after `P`'s cutoff and before `P+1`'s: that instant is its cutoff | `P` for `.01`, `P.(NN-1)` after | `"2026-11.01"`, made 2026-12-08, follows `"2026-11"` |
+
+The id sorts after `P` and before `P+1` (`"2026-11" < "2026-11.01" <
+"2026-11.02" < "2026-12"`), so every rule above that reads "the newest"
+or "the chain's order" off the ids holds unchanged, and a step-sister's
+read takes it as her source's latest. `P+1`'s `previous` is the last
+`P.NN`. Nothing in the snapshot changes: no field records the instant,
+so an as-of day (05) resolves to period snapshots only, and `P.NN`
+answers none. Refused, nothing written (`hold snapshot create
+--snapshot P.NN`, 07 §7.3): on an annotations collection (it writes the
+open period during it and never needs one); where a later snapshot is
+held; where it extends a chain whose newest is not the one right before
+it; and once `P+1`'s cutoff has passed — `P+1`'s own snapshot is then
+the one to make. A FIRST snapshot takes the id it is given, as a
+period's does (a carry names its predecessor's). It is announced in the
+DHT under `P`'s keys (04 §4.2), where a searcher probes; a pull then
+answers the newest. A fetcher walking back from `P+1` asks `P`,
+`P.01`, … in order until one hashes to `P+1`'s `previous`.
+
 **Fields.**
 
 | field | type | required | meaning |
@@ -688,7 +715,7 @@ the chain, and never ahead of the period open now.
 | `kind` | `"louise-snapshot"` | yes | |
 | `version` | `2` | yes | version 1 is this object without `figures`. A platform writing this document's format writes 2 for every collection, with `figures: []` where there are none; snapshots already written stay 1, and a chain links by `previous` hash rather than by version, so nothing is re-issued (§9.18) |
 | `collection_id` | id | yes | the Codex this snapshot applies |
-| `snapshot_id` | `YYYY-MM` or `YYYY-Www` | yes | by the cadence, below |
+| `snapshot_id` | `YYYY-MM` or `YYYY-Www`, or either with `.NN` | yes | by the cadence, above; `.NN` for a snapshot within a period (*amended 2026-12-08*) |
 | `previous` | id or null | yes | the hash of the snapshot before; `null` on a root's first; on a daughter's first, the hash of the snapshot named by the Codex's `continues_through` |
 | `origin_run` | string | no | for a dated-dump origin, the run this snapshot's records were built from (Wikimedia's `20261101`): the last run before the cutoff (02 §2.2) that carries the collection's files, or, while that run is not complete, a newer one that completes first — never an older one (*amended 2026-11-17*, operator: "if the current dump fails, don't use an old dump"; docs/notes/collection-updates.md §6). Absent for other origins, and on snapshots made before the field: their run is the Codex's `files` (*amended 2026-11-17*, operator: B) |
 | `shards` | list of part | yes | every record part the snapshot consists of, sorted by (`slice` bytes, `n`); the key keeps the old word |
@@ -747,7 +774,9 @@ in `previous`; nothing lists it separately.
 
 **Chain rules.** Consecutive snapshots have consecutive ids — the next
 period of the collection's cadence, `2026-08` then `2026-09`,
-`2026-W36` then `2026-W37`; each names
+`2026-W36` then `2026-W37`, or the next snapshot within the period,
+`2026-08` then `2026-08.01` then `2026-08.02` then `2026-09`
+(*amended 2026-12-08*); each names
 the hash of the one before; all name one `collection_id`, except a
 daughter's first, whose `previous` belongs to the Codex named by
 `continues` and whose inherited parts carry the mother's roots and
@@ -756,8 +785,10 @@ one `previous` names.
 
 **Re-running `hold snapshot create`.** For an id that exists: identical
 bytes → nothing to do, exit 0; different bytes → refused, exit 2, the
-first differing part named; while the fetch for that cutoff is
-incomplete → deferred, exit 3 (07 §7.7).
+first differing part named, and the id a snapshot within the period
+would take where one may be made (`--snapshot 2026-11.01`, *amended
+2026-12-08*); while the fetch for that cutoff is incomplete → deferred,
+exit 3 (07 §7.7).
 
 **The sidecar.**
 
@@ -1410,7 +1441,7 @@ uids); no floats anywhere.
 | `version` | `2` | yes | version 1 is this header with `encoder_image`, the engine's image digest alone, in place of `encoder_engine` |
 | `collection` | id | yes | the collection the producer embedded for. Provenance, never a gate: a bundle is admissible in any collection whose `space_id` it matches (03 §3.5) |
 | `space_id` | id | yes | the space, and the gate: a bundle whose `space_id` is not the importing collection's is refused at T0, before any tier runs |
-| `snapshot_id` | `YYYY-MM` or `YYYY-Www` | yes | the snapshot whose records were embedded. Provenance, never a gate: an unchanged record keeps its vectors across snapshots (02 §2.2), and `possession.json` — not this field — decides whether a row still matches the text |
+| `snapshot_id` | a snapshot id (§9.4) | yes | the snapshot whose records were embedded. Provenance, never a gate: an unchanged record keeps its vectors across snapshots (02 §2.2), and `possession.json` — not this field — decides whether a row still matches the text |
 | `shard` | string | yes | `"<slice>/<n>"` — the record part the chunks come from; one part per bundle. The key keeps the old word |
 | `uids` | list of strings | yes | the uids whose chunks the bundle covers, every chunk of each, sorted by bytes, no duplicates: the bundle's chunk range |
 | `chunk_count` | integer | yes | rows in `vectors.parquet` after the challenge rows |
@@ -1521,7 +1552,7 @@ run — *inconclusive* (03 §3.1) — produces no attestation.
 | `kind` | `"louise-attestation"` | yes | |
 | `version` | `4` | yes | version 3 is this body without the `reliability` check and the `declares` result (*amended 2026-12-07*); version 2 is this body with `encoder_image`, the engine's image digest alone, in place of `encoder_engine`; version 1 is version 2 without the `figures` check |
 | `collection_id` | id | yes | |
-| `snapshot_id` | `YYYY-MM` or `YYYY-Www` | yes | |
+| `snapshot_id` | a snapshot id (§9.4) | yes | |
 | `snapshot_hash` | id | yes | which of two snapshots under one id was checked |
 | `check` | string | yes | the check, below |
 | `seed` | 64 hex or null | yes | the 32-byte seed of §9.1's sampler; `null` for an exhaustive or deterministic check |
@@ -1672,7 +1703,7 @@ seen, decrements `hops` and forwards to its neighbours while `hops > 0`.
 | `key`, `time` | | yes | |
 | `what` | `"codex"` · `"snapshot"` · `"attestations"` · `"patch"` | yes | |
 | `collection_id` | id | yes | |
-| `snapshot_id` | `YYYY-MM` or `YYYY-Www`, or null | yes | for `snapshot`; `null` means the latest the responder holds |
+| `snapshot_id` | a snapshot id (§9.4), or null | yes | for `snapshot`; `null` means the latest the responder holds |
 | `since` | time or null | yes | for `attestations`: only those with `time` after it |
 | `part` | string | for `patch` | the record part, `<slice>/<NNNNN>` |
 | `have` | list of hex | for `patch` | SHA-256 of each line (without its newline) of the version the asker holds — for a plates container, the plate hashes it holds — at most 200,000 |
@@ -1808,7 +1839,7 @@ it that no other valid key also made.
 | `kind` | `"louise-pointer"` | yes | |
 | `version` | `1` | yes | |
 | `collection_id` | id | yes | |
-| `snapshot_id` | `YYYY-MM` or `YYYY-Www` | yes | the current certified snapshot |
+| `snapshot_id` | a snapshot id (§9.4) | yes | the current certified snapshot |
 | `snapshot_hash` | id | yes | |
 | `seq` | integer | yes | strictly increasing per collection; a peer keeps the highest verified `seq` and discards lower ones. The BEP 44 item's own `seq` is the DHT's: the libtorrent binding manages it (*amended 2026-10-07*: `dht_put_mutable_item` takes none and increments the stored one), so a peer judges by this field, which the certifier signed, and the DHT's only keeps the newest put winning |
 | `key` | key | yes | the certifier's key |
@@ -2409,7 +2440,7 @@ record).
 | `from` | uid | yes | a record of this collection, in this part |
 | `to` | string | yes | a uid of this collection, or a canonical id `<namespace>:<id>` left unresolved |
 | `type` | string | yes | `<prefix>:<name>`, registered by the plugin: a standard vocabulary's prefix and property where one fits — `eli:cites`, `eli:amends`, `eli:repeals` (ELI), `bf:otherEdition` (BIBFRAME 2.0), `foaf:isPrimaryTopicOf` (FOAF) — else the plugin's own, `pubmed:cites`, `pubmed:ErratumIn` (*amended 2026-11-12*: the practice since the legal plugins, written down) |
-| `snapshot` | `YYYY-MM` or `YYYY-Www` | yes | the snapshot in which the edge was first listed |
+| `snapshot` | a snapshot id (§9.4) | yes | the snapshot in which the edge was first listed |
 
 **An annotations collection's edges** (*amended 2026-10-09*; 02 §2.10,
 05 §5.5) are its claims, one per claim record, `from` = the claim's
