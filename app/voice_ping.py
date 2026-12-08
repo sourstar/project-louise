@@ -93,7 +93,11 @@ def wanted(speech_cfg: Any, account_voices: list[str], profiles: list[dict]) -> 
         synthetic = list(platform_config.synthetic_voices(speech_cfg.synthetic_voices).values())
     except Exception:   # noqa: BLE001 — a setting that does not read names no voice
         synthetic = []
-    asked = [speech.voice_for(speech_cfg.tts_voice or None, profiles), *synthetic, *account_voices]
+    try:
+        admins = list(platform_config.synthetic_voices(speech_cfg.admin_voices, "admin_voices").values())
+    except Exception:   # noqa: BLE001 — a setting that does not read names no voice
+        admins = []
+    asked = [speech.voice_for(speech_cfg.tts_voice or None, profiles), *admins, *synthetic, *account_voices]
     out: list[str] = []
     for v in asked:
         if v and v in held and v not in out:

@@ -50,10 +50,14 @@
   {% else %}<div class="note">No annotations collection is held.</div>{% endfor %}
 
   <h2>Voices</h2>
-  <div class="note">Every voice is off until enabled here; with none, the answer is not read aloud.</div>
+  <div class="note">{% if default_voice %}The node's default voice is on for every reader; every other voice is off until enabled here.{% else %}Every voice is off until enabled here; with none, the answer is not read aloud.{% endif %}</div>
   {% for v in voices %}
+  {% if v.voice == default_voice %}
+  <label class="check" title="the node's default voice ([speech] tts_voice): on for every reader"><input type="checkbox" value="{{ v.voice }}" checked disabled>on</label> {{ v.name }}{% if v.language %} <span class="note">({{ v.language }})</span>{% endif %} <span class="badge brass">default</span><br>
+  {% else %}
   <label class="check"><input type="checkbox" data-list="voices" value="{{ v.voice }}" {{ 'checked' if v.voice in enabled_voices }}
            onchange="saveList('voices')">on</label> {{ v.name }}{% if v.language %} <span class="note">({{ v.language }})</span>{% endif %}<br>
+  {% endif %}
   {% else %}<div class="note">The node offers no voice.</div>{% endfor %}
 </div>
 {% endblock %}

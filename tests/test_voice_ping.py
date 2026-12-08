@@ -135,6 +135,9 @@ def test_the_voices_looked_at_are_the_profiles_the_node_is_set_to_use(node):
     # a voice named twice is pinged once
     s = SpeechConfig(tts_model=TTS, tts_voice="alloy", synthetic_voices=f"it={IT}, de={speech.PROFILE_PREFIX}gone")
     assert voice_ping.wanted(s, [IT, EN, EN], profiles) == [IT, EN]
+    # an admin's voice of a language is one the node is set to use (operator, 2026-12-08)
+    s = SpeechConfig(tts_model=TTS, tts_voice=EN, admin_voices=f"it={PHILIPPE}", synthetic_voices=f"it={IT}")
+    assert voice_ping.wanted(s, [], profiles) == [EN, PHILIPPE, IT]
 
 
 def test_a_ping_never_loads_the_speech_model(node):
