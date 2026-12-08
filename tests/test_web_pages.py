@@ -1694,7 +1694,15 @@ def test_the_mode_is_switched_from_the_system_page(models_page):
                     encoding="utf-8")
     r = client.post("/admin/system/mode", data={"mode": "query"}, headers={"X-Admin-Token": "sekrit"},
                     follow_redirects=False)
-    assert r.status_code == 303 and "mode_saved=1" in r.headers["location"]
+    # a switch keeps the per-mode settings collapsed (operator, 2026-12-08)
+    assert r.status_code == 303 and "mode_switched=1" in r.headers["location"]
+    page = client.get(r.headers["location"], headers={"X-Admin-Token": "sekrit"}).text
+    assert '<details class="more" id="sys-mode-settings">' in page and "switched</span>" in page
+    again = client.post("/admin/system/mode", data={"mode": "query"}, headers={"X-Admin-Token": "sekrit"},
+                        follow_redirects=False)
+    assert "mode_switched=0" in again.headers["location"], "the mode it was in: unchanged, not switched"
+    page = client.get(again.headers["location"], headers={"X-Admin-Token": "sekrit"}).text
+    assert "unchanged</span>" in page and "switched</span>" not in page
     assert node_mode.current() == "query" and node_state.worker_state() == "acquire-only"
     assert config.CHAT_MODEL == "chat-35b"
     assert "the System page" in node_mode.history()[-1]["by"]

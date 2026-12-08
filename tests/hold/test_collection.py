@@ -316,6 +316,21 @@ def test_with_shared_roots_a_new_collection_links_its_shard_and_origin(tmp_path,
     assert not col.shard_dir_of(other, "gutenberg").is_symlink() and not (other / "gutenberg" / "origin").exists()
 
 
+def test_a_create_that_died_after_its_shard_link_is_made_again(tmp_path, codex, monkeypatch):
+    """2026-12-08 (München): a create died after linking `shard` (mkdir on a
+    read-only /corpora), and its rerun failed on the link it had made itself.
+    Its own link, to the same target, is kept."""
+    node = tmp_path / "data"
+    monkeypatch.setenv("LOUISE_ROOT", str(node))
+    monkeypatch.setenv("SHARDS_ROOT", str(tmp_path / "shards"))
+    root = node / "collections"
+    (tmp_path / "shards" / "gutenberg").mkdir(parents=True)
+    (root / "gutenberg").mkdir(parents=True)
+    (root / "gutenberg" / "shard").symlink_to(tmp_path / "shards" / "gutenberg", target_is_directory=True)
+    col.create(root, codex, name="gutenberg")
+    assert (tmp_path / "shards" / "gutenberg" / "codex.json").is_file()
+
+
 def test_a_shared_root_folder_that_already_holds_files_is_never_linked_over(tmp_path, codex, monkeypatch):
     node = tmp_path / "data"
     monkeypatch.setenv("LOUISE_ROOT", str(node))
