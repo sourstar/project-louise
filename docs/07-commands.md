@@ -132,6 +132,9 @@ louise hold
                  default reliability index, a JSON list of 09 §9.3 entries, written into her Codex at version 14 —
                  the same offline pass, no document reset and no part cut again (the index is in no record byte),
                  her identity replaced everywhere as below; the dry run prints each entry's R and interval
+                 (2026-12-08, München's dry run of met-described): state/ack.json is KEPT byte for byte while it
+                 acknowledges the terms the Codex pins — an acknowledgement is of a text (09 §9.13) — refused
+                 otherwise (`hold collection ack`); a refit never changes the licence
                 (amendment A1l, OFFLINE, 2026-11-27; the operator: "you fucking stop the node, delete the vectors
                  and the indexing of the only book that is affected by the change, change the chunker offline,
                  rewrite the codex and regenerate the collection's identity, then replace it's identity
