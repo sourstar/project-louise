@@ -1,0 +1,120 @@
+diff --git a/pkg/xsysinfo/gpu.go b/pkg/xsysinfo/gpu.go
+index 6daa9d1..42cfeb6 100644
+--- a/pkg/xsysinfo/gpu.go
++++ b/pkg/xsysinfo/gpu.go
+@@ -156,7 +156,7 @@ func TotalAvailableVRAM() (uint64, error) {
+ // cannot share system memory (see ghwCardMemory).
+ func totalVRAM(infos []GPUMemoryInfo, cards []*gpu.GraphicsCard) uint64 {
+ 	var total uint64
+-	for _, info := range plausibleDevices(infos) {
++	for _, info := range modelDevices(plausibleDevices(infos)) {
+ 		total += info.TotalVRAM
+ 	}
+ 	if total > 0 {
+@@ -190,7 +190,7 @@ func MinPerGPUVRAM() (uint64, error) {
+ // VRAM of the smallest GPU, which does not change while the process runs.
+ // With LOCALAI_VRAM_TOTAL set, it is that total split over the GPUs.
+ func MinPerGPUTotalVRAM() uint64 {
+-	infos := plausibleDevices(GetGPUMemoryUsage())
++	infos := modelDevices(plausibleDevices(GetGPUMemoryUsage()))
+ 	if total := VRAMTotalOverride(); total > 0 {
+ 		cards, _ := GPUs()
+ 		return perGPUOverride(total, infos, gpuCountForOverride(infos, cards))
+@@ -414,7 +414,7 @@ func GetGPUAggregateInfo() GPUAggregateInfo {
+ // it is set (LOCALAI_VRAM_TOTAL), and then applies the VRAM budget b.
+ func aggregateGPUInfo(gpus []GPUMemoryInfo, totalOverride uint64, b vrambudget.Budget) GPUAggregateInfo {
+ 	var aggregate GPUAggregateInfo
+-	gpus = plausibleDevices(gpus)
++	gpus = modelDevices(plausibleDevices(gpus))
+ 	aggregate.GPUCount = len(gpus)
+ 
+ 	for _, gpu := range gpus {
+diff --git a/pkg/xsysinfo/vramtotal.go b/pkg/xsysinfo/vramtotal.go
+index 2be3dc9..c71d792 100644
+--- a/pkg/xsysinfo/vramtotal.go
++++ b/pkg/xsysinfo/vramtotal.go
+@@ -84,6 +84,32 @@ func plausibleDevices(infos []GPUMemoryInfo) []GPUMemoryInfo {
+ 	return out
+ }
+ 
++// modelDevices returns the GPUs a model is loaded on, of those given: the
++// discrete ones, when there is any. llama.cpp adds an integrated GPU to a
++// model's devices only when it finds no discrete one (src/llama.cpp,
++// llama_model_load_from_file_impl), the rule ClassifyMemory follows, and an
++// integrated GPU's memory is the system memory: counted beside a discrete
++// card, it adds the host's RAM to the card's VRAM. A host whose GPUs all
++// share the system memory keeps them all.
++func modelDevices(infos []GPUMemoryInfo) []GPUMemoryInfo {
++	discrete := make([]GPUMemoryInfo, 0, len(infos))
++	for _, info := range infos {
++		if !isSharedMemoryGPU(info) {
++			discrete = append(discrete, info)
++		}
++	}
++	if len(discrete) == 0 || len(discrete) == len(infos) {
++		return infos
++	}
++	for _, info := range infos {
++		if isSharedMemoryGPU(info) {
++			warnOnce("shared-beside-discrete:"+info.Name, "Leaving an integrated GPU out of the VRAM totals: models load on the discrete GPU beside it. Set LOCALAI_VRAM_TOTAL if detection is wrong",
++				"device", info.Name, "vendor", info.Vendor, "total_vram", info.TotalVRAM)
++		}
++	}
++	return discrete
++}
++
+ // ghwCardMemory returns the memory ghw attributes to each card it can use.
+ //
+ // ghw has no VRAM field. GraphicsCard.Node is the NUMA node the card is
+diff --git a/pkg/xsysinfo/vramtotal_internal_test.go b/pkg/xsysinfo/vramtotal_internal_test.go
+index f3fd92c..7e35e66 100644
+--- a/pkg/xsysinfo/vramtotal_internal_test.go
++++ b/pkg/xsysinfo/vramtotal_internal_test.go
+@@ -124,3 +124,47 @@ var _ = Describe("aggregateGPUInfo with an implausible device", func() {
+ 		Expect(agg.FreeVRAM).To(BeZero())
+ 	})
+ })
++
++var _ = Describe("an integrated GPU beside a discrete one", func() {
++	const gb = uint64(1000 * 1000 * 1000)
++	// An AMD APU whose GTT pool is its total (#12058), beside a discrete
++	// card: models load on the card, the APU's figure is the host's RAM.
++	apu := GPUMemoryInfo{Vendor: VendorAMD, Name: "AMD Raphael", SharedMemory: true,
++		TotalVRAM: 34 * gb, UsedVRAM: 1 * gb, FreeVRAM: 33 * gb}
++	card := GPUMemoryInfo{Vendor: VendorAMD, Name: "AMD Radeon RX 7900 XTX",
++		TotalVRAM: 24 * gb, UsedVRAM: 12 * gb, FreeVRAM: 12 * gb}
++	both := []GPUMemoryInfo{apu, card}
++
++	It("is left out of the VRAM total", func() {
++		Expect(totalVRAM(both, nil)).To(Equal(24 * gb))
++	})
++
++	It("is left out of the aggregate, whose usage is then the card's", func() {
++		agg := aggregateGPUInfo(both, 0, vrambudget.Budget{})
++		Expect(agg.TotalVRAM).To(Equal(24 * gb))
++		Expect(agg.UsedVRAM).To(Equal(12 * gb))
++		Expect(agg.UsagePercent).To(BeNumerically("~", 50, 0.001))
++		Expect(agg.GPUCount).To(Equal(1))
++	})
++
++	It("does not take a share of LOCALAI_VRAM_TOTAL", func() {
++		infos := modelDevices(both)
++		Expect(perGPUOverride(40*gb, infos, gpuCountForOverride(infos, nil))).To(Equal(24 * gb))
++	})
++
++	It("is left out when only its name says it is integrated", func() {
++		igpu := GPUMemoryInfo{Vendor: VendorAMD, Name: "AMD Radeon 780M", TotalVRAM: 16 * gb}
++		Expect(totalVRAM([]GPUMemoryInfo{igpu, card}, nil)).To(Equal(24 * gb))
++	})
++
++	It("is counted on a host whose GPUs all share the system memory", func() {
++		other := GPUMemoryInfo{Vendor: VendorAMD, Name: "AMD Radeon 780M", TotalVRAM: 8 * gb}
++		Expect(totalVRAM([]GPUMemoryInfo{apu, other}, nil)).To(Equal(42 * gb))
++		Expect(modelDevices([]GPUMemoryInfo{apu, other})).To(HaveLen(2))
++	})
++
++	It("keeps every discrete card", func() {
++		second := GPUMemoryInfo{Vendor: VendorAMD, Name: "AMD Radeon RX 6700 XT", TotalVRAM: 12 * gb}
++		Expect(totalVRAM([]GPUMemoryInfo{apu, card, second}, nil)).To(Equal(36 * gb))
++	})
++})

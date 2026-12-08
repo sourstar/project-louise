@@ -18,6 +18,43 @@ build at 12 cores, the GPU uncapped. The card's noise (operator): 0.2 sone
 idle, 3.1 sone at full load, coil whine ~0.9 sone; its fan range is being
 measured (published figures disagree).
 
+### 2026-12-08
+
+- **LocalAI v5.2.0's GPU memory: two upstream defects, written out to file**
+  (localai-bugs.md B27, B28; upstream-reports/mudler-localai.md). Both are
+  unchanged on master `b545034b`.
+  - **B27.** The VRAM totals add the Raphael iGPU's 33.77 GB, which is host
+    RAM, to the B70's 32.53 GB, giving 66.3 GB.
+  - **B28.** The B70, which clinfo names "Intel(R) Graphics [0xe223]", is
+    classified integrated by that name.
+  - **No effect today:** the node's memory reclaimer is off.
+  - **Each fix is a tested diff** (`deploy/localai/upstream/localai-integrated-gpu-beside-discrete/`).
+    LocalAI's own suites pass with each diff alone and with both. 8 of the
+    10 new specs fail without the logic.
+  - **The node needs both.**
+  - **For the operator to file.**
+- **B29: why the B70 was missing from LocalAI's `/api/resources` after the
+  22:24:01Z restart** (localai-bugs.md B29; upstream-reports/mudler-localai.md).
+  - **The cause.** LocalAI asks clinfo once, with a 2 s timeout, and keeps a
+    failure for the life of the process. The first clinfo in the container
+    took 10.68 s; the next ones took 0.15 s (München).
+  - **The bench of that hour is void.** Workaround: restart LocalAI with
+    the card quiet, then check both GPUs. Nothing of Louise's reads
+    `/api/resources`.
+  - **The fix is a tested diff**
+    (`deploy/localai/upstream/localai-clinfo-failure-kept/`). It keeps an
+    answer, retries a failure, allows 15 s and gives each caller a copy.
+    177 specs pass under `-race`, 187 on top of B28 and B27. 4 of the 10 new
+    specs fail without the logic.
+  - **For the operator to file.**
+  - **Carried as server `v520/server/0011`** (the operator: "Fucking fix it!"), for the next server build.
+    Until then: restart LocalAI where clinfo is already warm, and check that both GPUs are listed (München).
+  - **B28 and B27 carried too, as server `0012` and `0013`** (München's ask: one LocalAI rebuild
+    fixes all three). Tree `db6e0222`; `pkg/xsysinfo` 199 specs under `-race`, `core/config` and `pkg/model`
+    pass. The rebuild and install wait for the operator's word.
+  - **B30 carried as server `0014`** (the operator: "do it"): Raphael's entry reports its 512 MB carve-out,
+    the GTT pool beside it as `shared_pool_total`; the totals count both only where an APU is alone. Tree `bf476753`.
+
 ### 2026-12-07
 
 - **THE WORKER'S MEMORY KILL OF 00:26:42Z — NAMED AND FIXED: ONE RECORDS FRAME DECODED BY 37 THREADS AT ONCE.**
@@ -372,8 +409,19 @@ measured (published figures disagree).
   probe up, 100 % and 7 W with it stopped. Live 08:56Z (28fcdcb), it FLAPPED: the second after each close was
   judged a wake (RC6 1 %, 59 W). Second cut: that second is a baseline, a GT wakes the counters only once seen asleep.
   The second cut LIVE since 14:32Z (1ba2f96): idle with 9 models loaded, RC6 97 %, 8 W, 0 MHz; the operator's idle test.
-- **LIVE: engine `ab5574b6d386` (`engine-host.series`: engine-memory + 0038) WITH LOCALAI 0039, NOTHING PAGES PAST THE
-  HOST'S FLOOR** (paging-bounded.md, "The live engine"; the operator: "Do it", after the global OOM of 2026-11-30 22:04Z).
+- **LIVE since 2026-12-06 08:12:42Z: engine `54b5ded537bc` (`engine-qwen4-launches.series`) FOR EVERY LLAMA.CPP MODEL,
+  GRAPHS ON FOR THE 35B, WITH LOCALAI 0053: A LOAD WAITS FOR THE CARD** (qwen4.md, "Both done"; the operator: "Both,
+  0053 then the swap").
+  - Check 3 against live 0053: the twin waited 2 m 28 s for the busy 35B, then paged with no reset.
+  - The gates passed, exact. MADLAD's reference is now 54b5's output (the operator).
+  - Rollback: engine `ab5574b6d386` (`localai-backends-bak-54b5-202612060805`) and server image `…-0039`.
+  - 0054 (the engine pages its own overflow) passed its card checks twice, the second cut (`2f16ea32`, package
+    `c6d47f77c3ce`) with the pool under the overflow; no reset, no cost on the card (qwen4.md). The operator chose A (2026-12-06):
+    `c6d47f77c3ce` live with `GGML_SYCL_HOST_OVERFLOW: "1"` for the card's models. The swap was STOPPED at 12:37Z
+    (the operator: "Stop now"): the pass gated per collection again, against 519b7ba9's rule. Undone: 54b5 live, no
+    overflow line. It resumes on the operator's word, once pass-0054.sh gates once per embedder (qwen4.md).
+- **Live until 2026-12-06 08:12:42Z: engine `ab5574b6d386` (`engine-host.series`: engine-memory + 0038) WITH LOCALAI
+  0039, NOTHING PAGES PAST THE HOST'S FLOOR** (paging-bounded.md, "The live engine"; the operator: "Do it", after the global OOM of 2026-11-30 22:04Z).
   - The three card checks passed (23:54–23:57Z): a paging load at a floor of 8 GiB went ahead; at 60 GiB it was refused 503
     with Retry-After while the resident answered with its pid unchanged; back at 8 GiB the next load had no cooldown.
   - The swap pass: the byte check identical; five gates exact over three fresh loads, fingerprints identical (wikipedia

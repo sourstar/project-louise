@@ -1,0 +1,1278 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 6 Dec 2026 06:27:05 +0000
+Subject: [PATCH] feat(model): a load waits until no other model is computing
+
+On a driver that pages device memory to the host (Intel's xe, which
+llama.cpp's SYCL backend uses when its VRAM check is off), a load that
+needs more room than the device has free makes the driver move another
+process's memory off the device. When that process is computing, the
+move does not start, the driver's job times out after 5 s and the GPU is
+reset: every model on the device loses it, the busy one first. On an Arc
+Pro B70, a 35B decoding while a second copy of it loaded lost the device
+twice in two tries; with the first one idle, the same load paged 14.9 GB
+to the host and passed.
+
+So a load - a backend started and its LoadModel, or a parked model's
+weights brought back - now waits until no inference call runs on any
+other model the loader started, and the calls that come meanwhile wait
+behind it until it is done: the readers-writers lock with writer
+preference (Courtois, Heymans and Parnas, 1971), on
+golang.org/x/sync/semaphore.Weighted, whose waiters are served in order
+and whose waits end with their context. A call is a reader and takes one
+unit, a load takes all of them. The client a request is given wraps the
+backend's as core/services/nodes.InFlightTrackingClient does, embedding
+only ControlBackend, so an inference method left out fails the build;
+control calls (a load, a park, a status) pass. A call whose model was
+parked or stopped while it waited is not sent - a parked model would
+bring its weights back by itself, outside the gate - and is answered
+no_room_on_device, as is a load still waiting after LOCALAI_CARD_LOAD_WAIT
+(5m unset; 0 turns the gate off): 503 with Retry-After, no load-failure
+cooldown, nothing started.
+
+Not covered, because the server does not see it: memory a backend
+allocates during a request (a context made on demand, a buffer that
+grows), and the driver bringing a moved-out model's memory back when it
+computes again. A call made while another call holds the gate (one
+model's stream feeding another's) waits behind a waiting load, which is
+refused at its bound.
+
+Checked: 18 specs (the gate's order and bound, every inference method
+through reflection, control calls passing, a call to a model parked
+while it waited, a load through the loader and a parked model's return
+held by a running request, the setting), pkg/model's 301 under -race; go
+vet clean. A data race in process_exit_test.go (the logger put back while
+a backend's stderr follower logs) shows in some runs with and without
+this change.
+
+Assisted-by: Claude Code
+---
+ core/application/failover.go         |   2 +-
+ pkg/model/card_gate.go               | 468 ++++++++++++++++++++
+ pkg/model/card_gate_internal_test.go | 618 +++++++++++++++++++++++++++
+ pkg/model/initializers.go            |  16 +-
+ pkg/model/loader.go                  |   4 +
+ pkg/model/model.go                   |   3 +
+ pkg/model/park.go                    |  10 +
+ 7 files changed, 1118 insertions(+), 3 deletions(-)
+ create mode 100644 pkg/model/card_gate.go
+ create mode 100644 pkg/model/card_gate_internal_test.go
+
+diff --git a/core/application/failover.go b/core/application/failover.go
+index 8952c86..42c7f7c 100644
+--- a/core/application/failover.go
++++ b/core/application/failover.go
+@@ -61,6 +61,6 @@ func failoverLoadedBackend(ml *model.ModelLoader) failover.LoadedFunc {
+ 		}
+ 		// Load always enables parallel requests; match it in case this is
+ 		// the first client built for the model.
+-		return m.GRPC(true, ml.GetWatchDog())
++		return ml.InferenceClient(m, true)
+ 	}
+ }
+diff --git a/pkg/model/card_gate.go b/pkg/model/card_gate.go
+new file mode 100644
+index 0000000..97a200e
+--- /dev/null
++++ b/pkg/model/card_gate.go
+@@ -0,0 +1,468 @@
++package model
++
++import (
++	"context"
++	"fmt"
++	"os"
++	"sync"
++	"time"
++
++	"github.com/mudler/LocalAI/pkg/grpc"
++	pb "github.com/mudler/LocalAI/pkg/grpc/proto"
++	"github.com/mudler/xlog"
++	"golang.org/x/sync/semaphore"
++	ggrpc "google.golang.org/grpc"
++)
++
++// THE CARD GATE: a load waits until no other model is computing.
++//
++// On a driver that pages device memory to the host (Intel's xe), a load that
++// needs more room than the device has free makes the driver move another
++// process's memory off the device. When that process is computing at that
++// moment, the move does not start, the driver's job times out and the GPU is
++// reset: every model on the device loses it (UR_RESULT_ERROR_DEVICE_LOST), the
++// busy one first. With the other models idle the same load pages and passes.
++// So a load - a backend started and its LoadModel, or a parked model's weights
++// brought back - waits until no request runs on any other model, and the
++// requests that come meanwhile wait behind it until it is done.
++//
++// It is the readers-writers lock with writer preference (Courtois, Heymans
++// and Parnas, 1971): a request is a reader, a load the writer, and a load that
++// waits holds back the requests that come after it, or a busy server would
++// starve it. It is built on golang.org/x/sync/semaphore.Weighted, which serves
++// its waiters in order and ends a wait with its context: a request takes one
++// unit, a load all of them. sync.RWMutex has the same preference but no wait
++// a context can end, and a load must be refused after a bound.
++//
++// What it does not cover, because the server does not see it: memory a
++// backend allocates during a request (a context made on demand, a buffer that
++// grows), and the driver bringing back a moved-out model's memory when that
++// model computes again. A call to a model made while another call holds the
++// gate (one model's stream feeding another's) waits behind a waiting load like
++// any other, and that load is refused at its bound.
++//
++// CardLoadWaitEnv sets how long a load waits for the other models before it
++// is refused with no_room_on_device (503 and Retry-After): a duration, 5m
++// unset; 0 turns the gate off.
++const CardLoadWaitEnv = "LOCALAI_CARD_LOAD_WAIT"
++
++const defaultCardLoadWait = 5 * time.Minute
++
++// cardGateUnits is the requests the gate admits at once: without a limit in
++// practice. A load takes them all.
++const cardGateUnits int64 = 1 << 40
++
++type cardGate struct {
++	units *semaphore.Weighted
++	wait  time.Duration
++}
++
++// newCardGate is the gate loads wait at for no longer than wait; nil, no gate,
++// for a wait of 0.
++func newCardGate(wait time.Duration) *cardGate {
++	if wait <= 0 {
++		return nil
++	}
++	return &cardGate{units: semaphore.NewWeighted(cardGateUnits), wait: wait}
++}
++
++// cardLoadWaitFrom reads CardLoadWaitEnv's value: unset is the default, and a
++// value that is not a duration is said and taken as the default.
++func cardLoadWaitFrom(value string) time.Duration {
++	if value == "" {
++		return defaultCardLoadWait
++	}
++	wait, err := time.ParseDuration(value)
++	if err != nil || wait < 0 {
++		xlog.Warn("Not a duration; a load waits for the other models as by default",
++			"variable", CardLoadWaitEnv, "value", value, "default", defaultCardLoadWait)
++		return defaultCardLoadWait
++	}
++	return wait
++}
++
++func cardGateFromEnv() *cardGate {
++	return newCardGate(cardLoadWaitFrom(os.Getenv(CardLoadWaitEnv)))
++}
++
++// request waits while a load holds the gate or waits for it, then counts one
++// request until the returned release is called. ctx ends the wait.
++func (g *cardGate) request(ctx context.Context) (func(), error) {
++	if err := g.units.Acquire(ctx, 1); err != nil {
++		return nil, err
++	}
++	var once sync.Once
++	return func() { once.Do(func() { g.units.Release(1) }) }, nil
++}
++
++// load waits until no request runs, holding back those that come after it,
++// for no longer than the gate's wait; the returned release lets them go. A
++// load that could not have the gate is a refusal of the moment
++// (*NoRoomOnDeviceError): nothing failed, and the next request asks again - so
++// the loader neither stops the model nor puts it in a cooldown.
++func (g *cardGate) load(ctx context.Context, modelID string) (func(), error) {
++	if ctx == nil {
++		ctx = context.Background()
++	}
++	waitCtx, cancel := context.WithTimeout(ctx, g.wait)
++	defer cancel()
++	began := time.Now()
++	if err := g.units.Acquire(waitCtx, cardGateUnits); err != nil {
++		if ctx.Err() != nil {
++			return nil, &NoRoomOnDeviceError{Model: modelID, Message: fmt.Sprintf(
++				"the load's request went away after %s, while the device's other models were computing", time.Since(began).Round(time.Millisecond))}
++		}
++		xlog.Warn("A load was refused: the device's other models were still computing", "model", modelID, "waited", g.wait)
++		return nil, &NoRoomOnDeviceError{Model: modelID, Message: fmt.Sprintf(
++			"the device's other models were still computing after %s; a load waits until they are idle, because the driver moving their memory while they compute resets the device", g.wait)}
++	}
++	if waited := time.Since(began); waited >= time.Second {
++		xlog.Info("A load waited for the device's other models to be idle", "model", modelID, "waited", waited.Round(time.Millisecond))
++	}
++	var once sync.Once
++	return func() { once.Do(func() { g.units.Release(cardGateUnits) }) }, nil
++}
++
++// cardGatedModel marks m as one whose loads and requests pass the card gate:
++// a model this loader started.
++func (m *Model) cardGatedModel() {
++	m.Lock()
++	defer m.Unlock()
++	m.cardGated = true
++}
++
++func (m *Model) isCardGated() bool {
++	m.Lock()
++	defer m.Unlock()
++	return m.cardGated
++}
++
++// InferenceClient is the client a request is given for m. Its inference calls
++// pass the card gate when the gate is on and m is a model this loader
++// started; its control calls - a load, a park, a status - do not.
++func (ml *ModelLoader) InferenceClient(m *Model, parallel bool) grpc.Backend {
++	client := m.GRPC(parallel, ml.wd)
++	if ml.card == nil || !m.isCardGated() {
++		return client
++	}
++	return &cardGatedClient{ControlBackend: client, inner: client, gate: ml.card, model: m, holds: ml.holdsUnparked}
++}
++
++// holdsUnparked says whether m is still the loaded model under its id, its
++// weights on the device.
++func (ml *ModelLoader) holdsUnparked(m *Model) bool {
++	ml.mu.Lock()
++	store := ml.store
++	ml.mu.Unlock()
++	held, ok := store.Get(m.ID)
++	return ok && held == m && !m.ParkedState().Parked
++}
++
++// loadOnCard takes the card gate for a load of a model this loader starts or
++// brings back; the release is a no-op when the gate is off.
++func (ml *ModelLoader) loadOnCard(ctx context.Context, modelID string) (func(), error) {
++	if ml.card == nil {
++		return func() {}, nil
++	}
++	return ml.card.load(ctx, modelID)
++}
++
++// cardGatedClient passes every inference call through the card gate. As
++// core/services/nodes.InFlightTrackingClient, it embeds only ControlBackend:
++// an inference method left out of it fails the build (the assertion below).
++type cardGatedClient struct {
++	grpc.ControlBackend
++	inner grpc.InferenceBackend
++	gate  *cardGate
++	model *Model
++	holds func(*Model) bool
++}
++
++var _ grpc.Backend = (*cardGatedClient)(nil)
++
++// enter takes the gate for one call. A model parked or stopped while its call
++// waited behind a load is not sent the call: sent, a parked model would bring
++// its weights back by itself, outside the gate; the request is answered
++// no_room_on_device and its next attempt loads it as a load.
++func (c *cardGatedClient) enter(ctx context.Context) (func(), error) {
++	release, err := c.gate.request(ctx)
++	if err != nil {
++		return nil, err
++	}
++	if !c.holds(c.model) {
++		release()
++		return nil, &NoRoomOnDeviceError{Model: c.model.ID,
++			Message: "the model was parked or stopped while its request waited for a load on the device"}
++	}
++	return release, nil
++}
++
++func (c *cardGatedClient) Embeddings(ctx context.Context, in *pb.PredictOptions, opts ...ggrpc.CallOption) (*pb.EmbeddingResult, error) {
++	release, err := c.enter(ctx)
++	if err != nil {
++		return nil, err
++	}
++	defer release()
++	return c.inner.Embeddings(ctx, in, opts...)
++}
++
++func (c *cardGatedClient) PredictStream(ctx context.Context, in *pb.PredictOptions, f func(reply *pb.Reply), opts ...ggrpc.CallOption) error {
++	release, err := c.enter(ctx)
++	if err != nil {
++		return err
++	}
++	defer release()
++	return c.inner.PredictStream(ctx, in, f, opts...)
++}
++
++func (c *cardGatedClient) Predict(ctx context.Context, in *pb.PredictOptions, opts ...ggrpc.CallOption) (*pb.Reply, error) {
++	release, err := c.enter(ctx)
++	if err != nil {
++		return nil, err
++	}
++	defer release()
++	return c.inner.Predict(ctx, in, opts...)
++}
++
++func (c *cardGatedClient) GenerateImage(ctx context.Context, in *pb.GenerateImageRequest, opts ...ggrpc.CallOption) (*pb.Result, error) {
++	release, err := c.enter(ctx)
++	if err != nil {
++		return nil, err
++	}
++	defer release()
++	return c.inner.GenerateImage(ctx, in, opts...)
++}
++
++func (c *cardGatedClient) UpscaleImage(ctx context.Context, in *pb.UpscaleImageRequest, opts ...ggrpc.CallOption) (*pb.Result, error) {
++	release, err := c.enter(ctx)
++	if err != nil {
++		return nil, err
++	}
++	defer release()
++	return c.inner.UpscaleImage(ctx, in, opts...)
++}
++
++func (c *cardGatedClient) GenerateVideo(ctx context.Context, in *pb.GenerateVideoRequest, opts ...ggrpc.CallOption) (*pb.Result, error) {
++	release, err := c.enter(ctx)
++	if err != nil {
++		return nil, err
++	}
++	defer release()
++	return c.inner.GenerateVideo(ctx, in, opts...)
++}
++
++func (c *cardGatedClient) Generate3D(ctx context.Context, in *pb.Generate3DRequest, opts ...ggrpc.CallOption) (*pb.Result, error) {
++	release, err := c.enter(ctx)
++	if err != nil {
++		return nil, err
++	}
++	defer release()
++	return c.inner.Generate3D(ctx, in, opts...)
++}
++
++func (c *cardGatedClient) Animate3D(ctx context.Context, in *pb.Animate3DRequest, opts ...ggrpc.CallOption) (*pb.Result, error) {
++	release, err := c.enter(ctx)
++	if err != nil {
++		return nil, err
++	}
++	defer release()
++	return c.inner.Animate3D(ctx, in, opts...)
++}
++
++func (c *cardGatedClient) TTS(ctx context.Context, in *pb.TTSRequest, opts ...ggrpc.CallOption) (*pb.Result, error) {
++	release, err := c.enter(ctx)
++	if err != nil {
++		return nil, err
++	}
++	defer release()
++	return c.inner.TTS(ctx, in, opts...)
++}
++
++func (c *cardGatedClient) TTSStream(ctx context.Context, in *pb.TTSRequest, f func(reply *pb.Reply), opts ...ggrpc.CallOption) error {
++	release, err := c.enter(ctx)
++	if err != nil {
++		return err
++	}
++	defer release()
++	return c.inner.TTSStream(ctx, in, f, opts...)
++}
++
++func (c *cardGatedClient) SoundGeneration(ctx context.Context, in *pb.SoundGenerationRequest, opts ...ggrpc.CallOption) (*pb.Result, error) {
++	release, err := c.enter(ctx)
++	if err != nil {
++		return nil, err
++	}
++	defer release()
++	return c.inner.SoundGeneration(ctx, in, opts...)
++}
++
++func (c *cardGatedClient) AudioTranscription(ctx context.Context, in *pb.TranscriptRequest, opts ...ggrpc.CallOption) (*pb.TranscriptResult, error) {
++	release, err := c.enter(ctx)
++	if err != nil {
++		return nil, err
++	}
++	defer release()
++	return c.inner.AudioTranscription(ctx, in, opts...)
++}
++
++func (c *cardGatedClient) AudioTranscriptionStream(ctx context.Context, in *pb.TranscriptRequest, f func(chunk *pb.TranscriptStreamResponse), opts ...ggrpc.CallOption) error {
++	release, err := c.enter(ctx)
++	if err != nil {
++		return err
++	}
++	defer release()
++	return c.inner.AudioTranscriptionStream(ctx, in, f, opts...)
++}
++
++func (c *cardGatedClient) Detect(ctx context.Context, in *pb.DetectOptions, opts ...ggrpc.CallOption) (*pb.DetectResponse, error) {
++	release, err := c.enter(ctx)
++	if err != nil {
++		return nil, err
++	}
++	defer release()
++	return c.inner.Detect(ctx, in, opts...)
++}
++
++func (c *cardGatedClient) Depth(ctx context.Context, in *pb.DepthRequest, opts ...ggrpc.CallOption) (*pb.DepthResponse, error) {
++	release, err := c.enter(ctx)
++	if err != nil {
++		return nil, err
++	}
++	defer release()
++	return c.inner.Depth(ctx, in, opts...)
++}
++
++func (c *cardGatedClient) Forecast(ctx context.Context, in *pb.ForecastRequest, opts ...ggrpc.CallOption) (*pb.ForecastResponse, error) {
++	release, err := c.enter(ctx)
++	if err != nil {
++		return nil, err
++	}
++	defer release()
++	return c.inner.Forecast(ctx, in, opts...)
++}
++
++func (c *cardGatedClient) FaceVerify(ctx context.Context, in *pb.FaceVerifyRequest, opts ...ggrpc.CallOption) (*pb.FaceVerifyResponse, error) {
++	release, err := c.enter(ctx)
++	if err != nil {
++		return nil, err
++	}
++	defer release()
++	return c.inner.FaceVerify(ctx, in, opts...)
++}
++
++func (c *cardGatedClient) FaceAnalyze(ctx context.Context, in *pb.FaceAnalyzeRequest, opts ...ggrpc.CallOption) (*pb.FaceAnalyzeResponse, error) {
++	release, err := c.enter(ctx)
++	if err != nil {
++		return nil, err
++	}
++	defer release()
++	return c.inner.FaceAnalyze(ctx, in, opts...)
++}
++
++func (c *cardGatedClient) VoiceVerify(ctx context.Context, in *pb.VoiceVerifyRequest, opts ...ggrpc.CallOption) (*pb.VoiceVerifyResponse, error) {
++	release, err := c.enter(ctx)
++	if err != nil {
++		return nil, err
++	}
++	defer release()
++	return c.inner.VoiceVerify(ctx, in, opts...)
++}
++
++func (c *cardGatedClient) VoiceAnalyze(ctx context.Context, in *pb.VoiceAnalyzeRequest, opts ...ggrpc.CallOption) (*pb.VoiceAnalyzeResponse, error) {
++	release, err := c.enter(ctx)
++	if err != nil {
++		return nil, err
++	}
++	defer release()
++	return c.inner.VoiceAnalyze(ctx, in, opts...)
++}
++
++func (c *cardGatedClient) VoiceEmbed(ctx context.Context, in *pb.VoiceEmbedRequest, opts ...ggrpc.CallOption) (*pb.VoiceEmbedResponse, error) {
++	release, err := c.enter(ctx)
++	if err != nil {
++		return nil, err
++	}
++	defer release()
++	return c.inner.VoiceEmbed(ctx, in, opts...)
++}
++
++func (c *cardGatedClient) Rerank(ctx context.Context, in *pb.RerankRequest, opts ...ggrpc.CallOption) (*pb.RerankResult, error) {
++	release, err := c.enter(ctx)
++	if err != nil {
++		return nil, err
++	}
++	defer release()
++	return c.inner.Rerank(ctx, in, opts...)
++}
++
++func (c *cardGatedClient) TokenClassify(ctx context.Context, in *pb.TokenClassifyRequest, opts ...ggrpc.CallOption) (*pb.TokenClassifyResponse, error) {
++	release, err := c.enter(ctx)
++	if err != nil {
++		return nil, err
++	}
++	defer release()
++	return c.inner.TokenClassify(ctx, in, opts...)
++}
++
++func (c *cardGatedClient) Score(ctx context.Context, in *pb.ScoreRequest, opts ...ggrpc.CallOption) (*pb.ScoreResponse, error) {
++	release, err := c.enter(ctx)
++	if err != nil {
++		return nil, err
++	}
++	defer release()
++	return c.inner.Score(ctx, in, opts...)
++}
++
++func (c *cardGatedClient) VAD(ctx context.Context, in *pb.VADRequest, opts ...ggrpc.CallOption) (*pb.VADResponse, error) {
++	release, err := c.enter(ctx)
++	if err != nil {
++		return nil, err
++	}
++	defer release()
++	return c.inner.VAD(ctx, in, opts...)
++}
++
++func (c *cardGatedClient) Diarize(ctx context.Context, in *pb.DiarizeRequest, opts ...ggrpc.CallOption) (*pb.DiarizeResponse, error) {
++	release, err := c.enter(ctx)
++	if err != nil {
++		return nil, err
++	}
++	defer release()
++	return c.inner.Diarize(ctx, in, opts...)
++}
++
++func (c *cardGatedClient) SoundDetection(ctx context.Context, in *pb.SoundDetectionRequest, opts ...ggrpc.CallOption) (*pb.SoundDetectionResponse, error) {
++	release, err := c.enter(ctx)
++	if err != nil {
++		return nil, err
++	}
++	defer release()
++	return c.inner.SoundDetection(ctx, in, opts...)
++}
++
++func (c *cardGatedClient) AudioEncode(ctx context.Context, in *pb.AudioEncodeRequest, opts ...ggrpc.CallOption) (*pb.AudioEncodeResult, error) {
++	release, err := c.enter(ctx)
++	if err != nil {
++		return nil, err
++	}
++	defer release()
++	return c.inner.AudioEncode(ctx, in, opts...)
++}
++
++func (c *cardGatedClient) AudioDecode(ctx context.Context, in *pb.AudioDecodeRequest, opts ...ggrpc.CallOption) (*pb.AudioDecodeResult, error) {
++	release, err := c.enter(ctx)
++	if err != nil {
++		return nil, err
++	}
++	defer release()
++	return c.inner.AudioDecode(ctx, in, opts...)
++}
++
++func (c *cardGatedClient) AudioTransform(ctx context.Context, in *pb.AudioTransformRequest, opts ...ggrpc.CallOption) (*pb.AudioTransformResult, error) {
++	release, err := c.enter(ctx)
++	if err != nil {
++		return nil, err
++	}
++	defer release()
++	return c.inner.AudioTransform(ctx, in, opts...)
++}
+diff --git a/pkg/model/card_gate_internal_test.go b/pkg/model/card_gate_internal_test.go
+new file mode 100644
+index 0000000..9b3c6a9
+--- /dev/null
++++ b/pkg/model/card_gate_internal_test.go
+@@ -0,0 +1,618 @@
++package model
++
++import (
++	"context"
++	"net"
++	"reflect"
++	"sync"
++	"time"
++
++	"github.com/mudler/LocalAI/pkg/grpc"
++	pb "github.com/mudler/LocalAI/pkg/grpc/proto"
++	"github.com/mudler/LocalAI/pkg/system"
++	. "github.com/onsi/ginkgo/v2"
++	. "github.com/onsi/gomega"
++	ggrpc "google.golang.org/grpc"
++)
++
++// countingInference answers every inference call with nothing and counts it.
++type countingInference struct {
++	mu    sync.Mutex
++	calls map[string]int
++}
++
++func newCountingInference() *countingInference {
++	return &countingInference{calls: map[string]int{}}
++}
++
++func (b *countingInference) called(name string) {
++	b.mu.Lock()
++	defer b.mu.Unlock()
++	b.calls[name]++
++}
++
++func (b *countingInference) count(name string) int {
++	b.mu.Lock()
++	defer b.mu.Unlock()
++	return b.calls[name]
++}
++
++func (b *countingInference) total() int {
++	b.mu.Lock()
++	defer b.mu.Unlock()
++	n := 0
++	for _, c := range b.calls {
++		n += c
++	}
++	return n
++}
++
++// controlOnly answers the control calls a test makes, and counts its loads.
++type controlOnly struct {
++	grpc.ControlBackend
++	mu    sync.Mutex
++	loads int
++}
++
++func (c *controlOnly) IsBusy() bool { return false }
++func (c *controlOnly) HealthCheck(context.Context) (bool, error) {
++	return true, nil
++}
++func (c *controlOnly) Status(context.Context) (*pb.StatusResponse, error) {
++	return &pb.StatusResponse{}, nil
++}
++func (c *controlOnly) LoadModel(context.Context, *pb.ModelOptions, ...ggrpc.CallOption) (*pb.Result, error) {
++	c.mu.Lock()
++	defer c.mu.Unlock()
++	c.loads++
++	return &pb.Result{Success: true}, nil
++}
++
++// returnsWithin says whether f returned within d.
++func returnsWithin(d time.Duration, f func()) bool {
++	finished := make(chan struct{})
++	go func() {
++		f()
++		close(finished)
++	}()
++	select {
++	case <-finished:
++		return true
++	case <-time.After(d):
++		return false
++	}
++}
++
++// callAll sends every inference method of grpc.Backend to client, each in its
++// own goroutine, with a background context and zero values.
++func callAll(client grpc.Backend) []string {
++	t := reflect.TypeOf((*grpc.InferenceBackend)(nil)).Elem()
++	v := reflect.ValueOf(client)
++	names := make([]string, 0, t.NumMethod())
++	for i := 0; i < t.NumMethod(); i++ {
++		method := v.MethodByName(t.Method(i).Name)
++		args := make([]reflect.Value, 0, method.Type().NumIn())
++		for j := 0; j < method.Type().NumIn(); j++ {
++			in := method.Type().In(j)
++			if method.Type().IsVariadic() && j == method.Type().NumIn()-1 {
++				break
++			}
++			if j == 0 {
++				args = append(args, reflect.ValueOf(context.Background()))
++				continue
++			}
++			args = append(args, reflect.Zero(in))
++		}
++		names = append(names, t.Method(i).Name)
++		go method.Call(args)
++	}
++	return names
++}
++
++var _ = Describe("The card gate", func() {
++	ctx := context.Background()
++
++	Describe("a load and the requests", func() {
++		var gate *cardGate
++
++		BeforeEach(func() {
++			gate = newCardGate(time.Minute)
++		})
++
++		It("lets a load go at once when no request runs", func() {
++			release, err := gate.load(ctx, "twin")
++			Expect(err).ToNot(HaveOccurred())
++			release()
++		})
++
++		It("makes a load wait until the requests running on the device end", func() {
++			running, err := gate.request(ctx)
++			Expect(err).ToNot(HaveOccurred())
++
++			loaded := make(chan func())
++			go func() {
++				release, err := gate.load(ctx, "twin")
++				Expect(err).ToNot(HaveOccurred())
++				loaded <- release
++			}()
++			Consistently(loaded, 150*time.Millisecond).ShouldNot(Receive(), "a request still runs")
++
++			running()
++			var release func()
++			Eventually(loaded).Should(Receive(&release), "the request ended")
++			release()
++		})
++
++		It("holds back a request that comes while a load waits, until the load is done", func() {
++			running, err := gate.request(ctx)
++			Expect(err).ToNot(HaveOccurred())
++
++			loaded := make(chan func(), 1)
++			go func() {
++				release, err := gate.load(ctx, "twin")
++				Expect(err).ToNot(HaveOccurred())
++				loaded <- release
++			}()
++			Eventually(func() bool {
++				// the load is waiting once a new request no longer gets in
++				return !returnsWithin(20*time.Millisecond, func() {
++					probe, err := gate.request(context.Background())
++					if err == nil {
++						probe()
++					}
++				})
++			}).Should(BeTrue())
++
++			later := make(chan func(), 1)
++			go func() {
++				release, err := gate.request(ctx)
++				Expect(err).ToNot(HaveOccurred())
++				later <- release
++			}()
++			Consistently(later, 100*time.Millisecond).ShouldNot(Receive(), "a load waits: requests after it wait behind it")
++
++			running()
++			var releaseLoad func()
++			Eventually(loaded).Should(Receive(&releaseLoad))
++			Consistently(later, 100*time.Millisecond).ShouldNot(Receive(), "the load holds the device")
++
++			releaseLoad()
++			var releaseLater func()
++			Eventually(later).Should(Receive(&releaseLater), "the load is done")
++			releaseLater()
++		})
++
++		It("never lets two loads overlap", func() {
++			first, err := gate.load(ctx, "a")
++			Expect(err).ToNot(HaveOccurred())
++			second := make(chan func(), 1)
++			go func() {
++				release, err := gate.load(ctx, "b")
++				Expect(err).ToNot(HaveOccurred())
++				second <- release
++			}()
++			Consistently(second, 100*time.Millisecond).ShouldNot(Receive())
++			first()
++			var release func()
++			Eventually(second).Should(Receive(&release))
++			release()
++		})
++
++		It("ends a request's wait with its context", func() {
++			release, err := gate.load(ctx, "twin")
++			Expect(err).ToNot(HaveOccurred())
++			defer release()
++			short, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
++			defer cancel()
++			_, err = gate.request(short)
++			Expect(err).To(MatchError(context.DeadlineExceeded))
++		})
++	})
++
++	Describe("a load that cannot have the device", func() {
++		It("is refused at its bound as no_room_on_device, and the requests it held back go on", func() {
++			gate := newCardGate(150 * time.Millisecond)
++			running, err := gate.request(ctx)
++			Expect(err).ToNot(HaveOccurred())
++			defer running()
++
++			began := time.Now()
++			_, err = gate.load(ctx, "twin")
++			Expect(time.Since(began)).To(BeNumerically(">=", 150*time.Millisecond))
++			message, noRoom := NoRoomOnDevice(err)
++			Expect(noRoom).To(BeTrue(), "a deferral: 503 with Retry-After, no cooldown")
++			Expect(message).To(ContainSubstring("still computing after 150ms"))
++			Expect(err.Error()).To(HavePrefix("twin: "))
++
++			Expect(returnsWithin(time.Second, func() {
++				release, err := gate.request(ctx)
++				Expect(err).ToNot(HaveOccurred())
++				release()
++			})).To(BeTrue(), "a refused load holds nothing back")
++		})
++
++		It("is a deferral too when its request goes away", func() {
++			gate := newCardGate(time.Minute)
++			running, err := gate.request(ctx)
++			Expect(err).ToNot(HaveOccurred())
++			defer running()
++			gone, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
++			defer cancel()
++			_, err = gate.load(gone, "twin")
++			message, noRoom := NoRoomOnDevice(err)
++			Expect(noRoom).To(BeTrue())
++			Expect(message).To(ContainSubstring("request went away"))
++		})
++	})
++
++	Describe("its setting", func() {
++		It("is five minutes unset, a duration when set, off at 0", func() {
++			Expect(cardLoadWaitFrom("")).To(Equal(5 * time.Minute))
++			Expect(cardLoadWaitFrom("90s")).To(Equal(90 * time.Second))
++			Expect(cardLoadWaitFrom("0")).To(Equal(time.Duration(0)))
++			Expect(newCardGate(cardLoadWaitFrom("0"))).To(BeNil())
++		})
++
++		It("takes the default for a value that is not a duration", func() {
++			Expect(cardLoadWaitFrom("five")).To(Equal(5 * time.Minute))
++			Expect(cardLoadWaitFrom("-1s")).To(Equal(5 * time.Minute))
++		})
++
++		It("is read by a new loader", func() {
++			GinkgoT().Setenv(CardLoadWaitEnv, "0")
++			Expect(NewModelLoader(&system.SystemState{}).card).To(BeNil())
++			GinkgoT().Setenv(CardLoadWaitEnv, "2m")
++			Expect(NewModelLoader(&system.SystemState{}).card.wait).To(Equal(2 * time.Minute))
++		})
++	})
++
++	Describe("the client a request is given", func() {
++		var (
++			gate    *cardGate
++			inner   *countingInference
++			control *controlOnly
++			model   *Model
++			holds   bool
++			client  *cardGatedClient
++		)
++
++		BeforeEach(func() {
++			gate = newCardGate(time.Minute)
++			inner = newCountingInference()
++			control = &controlOnly{}
++			model = NewModel("embedder", "addr", nil)
++			holds = true
++			client = &cardGatedClient{ControlBackend: control, inner: inner, gate: gate, model: model,
++				holds: func(*Model) bool { return holds }}
++		})
++
++		It("sends every inference call through the gate", func() {
++			release, err := gate.load(ctx, "twin")
++			Expect(err).ToNot(HaveOccurred())
++
++			names := callAll(client)
++			Expect(names).To(HaveLen(reflect.TypeOf((*grpc.InferenceBackend)(nil)).Elem().NumMethod()))
++			Consistently(inner.total, 150*time.Millisecond).Should(BeZero(), "a load holds the device")
++
++			release()
++			for _, name := range names {
++				Eventually(func() int { return inner.count(name) }).Should(Equal(1), name)
++			}
++		})
++
++		It("lets control calls pass while a load holds the device", func() {
++			release, err := gate.load(ctx, "twin")
++			Expect(err).ToNot(HaveOccurred())
++			defer release()
++			Expect(returnsWithin(time.Second, func() {
++				_, _ = client.HealthCheck(ctx)
++				_, _ = client.Status(ctx)
++				_ = client.IsBusy()
++				_, _ = client.LoadModel(ctx, &pb.ModelOptions{})
++			})).To(BeTrue())
++			Expect(control.loads).To(Equal(1))
++		})
++
++		It("does not send a call whose model was parked or stopped while it waited", func() {
++			release, err := gate.load(ctx, "twin")
++			Expect(err).ToNot(HaveOccurred())
++			answered := make(chan error, 1)
++			go func() {
++				_, err := client.Embeddings(ctx, &pb.PredictOptions{})
++				answered <- err
++			}()
++			Consistently(answered, 100*time.Millisecond).ShouldNot(Receive())
++			holds = false // parked meanwhile
++			release()
++
++			var got error
++			Eventually(answered).Should(Receive(&got))
++			_, noRoom := NoRoomOnDevice(got)
++			Expect(noRoom).To(BeTrue(), "the next attempt brings it back as a load")
++			Expect(inner.total()).To(BeZero(), "sent, a parked model would come back by itself, outside the gate")
++
++			Expect(returnsWithin(time.Second, func() {
++				r, err := gate.load(ctx, "next")
++				Expect(err).ToNot(HaveOccurred())
++				r()
++			})).To(BeTrue(), "the refused call let its unit go")
++		})
++	})
++
++	Describe("the loader", func() {
++		var (
++			ml   *ModelLoader
++			lis  net.Listener
++			back *recordingBackend
++		)
++
++		BeforeEach(func() {
++			var err error
++			lis, err = net.Listen("tcp", "127.0.0.1:0")
++			Expect(err).ToNot(HaveOccurred())
++			back = &recordingBackend{}
++			server := ggrpc.NewServer()
++			pb.RegisterBackendServer(server, back)
++			go func() { _ = server.Serve(lis) }()
++			DeferCleanup(server.Stop)
++
++			state, err := system.GetSystemState(system.WithModelPath(GinkgoT().TempDir()))
++			Expect(err).ToNot(HaveOccurred())
++			ml = NewModelLoader(state)
++			ml.card = newCardGate(time.Minute)
++			ml.SetExternalBackend("recording", lis.Addr().String())
++		})
++
++		received := func() *pb.ModelOptions {
++			back.mu.Lock()
++			defer back.mu.Unlock()
++			return back.received
++		}
++		load := func() (grpc.Backend, error) {
++			return ml.backendLoader(WithModelID("twin"), WithModel("twin.gguf"), WithBackendString("recording"))
++		}
++
++		It("sends a load's LoadModel only once no other model computes, and gives requests a gated client", func() {
++			running, err := ml.card.request(ctx) // the resident's decode
++			Expect(err).ToNot(HaveOccurred())
++
++			loaded := make(chan grpc.Backend, 1)
++			go func() {
++				client, err := load()
++				Expect(err).ToNot(HaveOccurred())
++				loaded <- client
++			}()
++			Consistently(received, 200*time.Millisecond).Should(BeNil(), "the resident computes")
++
++			running()
++			var client grpc.Backend
++			Eventually(loaded, 5*time.Second).Should(Receive(&client))
++			Expect(received()).ToNot(BeNil())
++			Expect(client).To(BeAssignableToTypeOf(&cardGatedClient{}))
++			Expect(ml.CheckIsLoaded("twin").isCardGated()).To(BeTrue())
++		})
++
++		It("refuses a load that cannot have the device as a deferral, with no cooldown", func() {
++			ml.card = newCardGate(100 * time.Millisecond)
++			running, err := ml.card.request(ctx)
++			Expect(err).ToNot(HaveOccurred())
++
++			_, err = load()
++			_, noRoom := NoRoomOnDevice(err)
++			Expect(noRoom).To(BeTrue())
++			Expect(received()).To(BeNil(), "nothing was sent")
++			Expect(ml.CheckIsLoaded("twin")).To(BeNil())
++
++			running()
++			_, err = load()
++			Expect(err).ToNot(HaveOccurred(), "no cooldown: the next attempt loads")
++		})
++
++		It("is not there when the setting is 0: the client is the backend's own", func() {
++			ml.card = nil
++			client, err := load()
++			Expect(err).ToNot(HaveOccurred())
++			Expect(client).ToNot(BeAssignableToTypeOf(&cardGatedClient{}))
++		})
++	})
++
++	Describe("a parked model's return", func() {
++		var (
++			ml      *ModelLoader
++			backend *parkBackend
++			m       *Model
++		)
++
++		BeforeEach(func() {
++			ml = NewModelLoader(&system.SystemState{})
++			ml.card = newCardGate(time.Minute)
++			backend = newParkBackend()
++			m = NewModelWithClient("m", "addr", backend)
++			m.MarkHealthy()
++			m.SetParks(true)
++			m.SetLoadOptions(&pb.ModelOptions{Model: "m", ModelFile: "m.gguf"})
++			m.markParked(6<<30, time.Now())
++			m.cardGatedModel()
++			ml.store.Set("m", m)
++		})
++
++		It("waits until no other model computes", func() {
++			running, err := ml.card.request(ctx)
++			Expect(err).ToNot(HaveOccurred())
++
++			back := make(chan error, 1)
++			go func() { back <- ml.unpark(ctx, m) }()
++			Consistently(back, 150*time.Millisecond).ShouldNot(Receive())
++			Expect(backend.loads).To(BeZero())
++
++			running()
++			Eventually(back).Should(Receive(BeNil()))
++			Expect(backend.loads).To(Equal(1))
++			Expect(m.ParkedState().Parked).To(BeFalse())
++		})
++
++		It("stays parked when it cannot have the device: a deferral", func() {
++			ml.card = newCardGate(100 * time.Millisecond)
++			running, err := ml.card.request(ctx)
++			Expect(err).ToNot(HaveOccurred())
++			defer running()
++
++			err = ml.unpark(ctx, m)
++			_, noRoom := NoRoomOnDevice(err)
++			Expect(noRoom).To(BeTrue())
++			Expect(backend.loads).To(BeZero())
++			Expect(m.ParkedState().Parked).To(BeTrue())
++			Expect(ml.CheckIsLoaded("m")).To(BeIdenticalTo(m), "kept, not stopped")
++		})
++	})
++})
++
++func (b *countingInference) Embeddings(_ context.Context, _ *pb.PredictOptions, _ ...ggrpc.CallOption) (*pb.EmbeddingResult, error) {
++	b.called("Embeddings")
++	return nil, nil
++}
++
++func (b *countingInference) PredictStream(_ context.Context, _ *pb.PredictOptions, _ func(reply *pb.Reply), _ ...ggrpc.CallOption) error {
++	b.called("PredictStream")
++	return nil
++}
++
++func (b *countingInference) Predict(_ context.Context, _ *pb.PredictOptions, _ ...ggrpc.CallOption) (*pb.Reply, error) {
++	b.called("Predict")
++	return nil, nil
++}
++
++func (b *countingInference) GenerateImage(_ context.Context, _ *pb.GenerateImageRequest, _ ...ggrpc.CallOption) (*pb.Result, error) {
++	b.called("GenerateImage")
++	return nil, nil
++}
++
++func (b *countingInference) UpscaleImage(_ context.Context, _ *pb.UpscaleImageRequest, _ ...ggrpc.CallOption) (*pb.Result, error) {
++	b.called("UpscaleImage")
++	return nil, nil
++}
++
++func (b *countingInference) GenerateVideo(_ context.Context, _ *pb.GenerateVideoRequest, _ ...ggrpc.CallOption) (*pb.Result, error) {
++	b.called("GenerateVideo")
++	return nil, nil
++}
++
++func (b *countingInference) Generate3D(_ context.Context, _ *pb.Generate3DRequest, _ ...ggrpc.CallOption) (*pb.Result, error) {
++	b.called("Generate3D")
++	return nil, nil
++}
++
++func (b *countingInference) Animate3D(_ context.Context, _ *pb.Animate3DRequest, _ ...ggrpc.CallOption) (*pb.Result, error) {
++	b.called("Animate3D")
++	return nil, nil
++}
++
++func (b *countingInference) TTS(_ context.Context, _ *pb.TTSRequest, _ ...ggrpc.CallOption) (*pb.Result, error) {
++	b.called("TTS")
++	return nil, nil
++}
++
++func (b *countingInference) TTSStream(_ context.Context, _ *pb.TTSRequest, _ func(reply *pb.Reply), _ ...ggrpc.CallOption) error {
++	b.called("TTSStream")
++	return nil
++}
++
++func (b *countingInference) SoundGeneration(_ context.Context, _ *pb.SoundGenerationRequest, _ ...ggrpc.CallOption) (*pb.Result, error) {
++	b.called("SoundGeneration")
++	return nil, nil
++}
++
++func (b *countingInference) AudioTranscription(_ context.Context, _ *pb.TranscriptRequest, _ ...ggrpc.CallOption) (*pb.TranscriptResult, error) {
++	b.called("AudioTranscription")
++	return nil, nil
++}
++
++func (b *countingInference) AudioTranscriptionStream(_ context.Context, _ *pb.TranscriptRequest, _ func(chunk *pb.TranscriptStreamResponse), _ ...ggrpc.CallOption) error {
++	b.called("AudioTranscriptionStream")
++	return nil
++}
++
++func (b *countingInference) Detect(_ context.Context, _ *pb.DetectOptions, _ ...ggrpc.CallOption) (*pb.DetectResponse, error) {
++	b.called("Detect")
++	return nil, nil
++}
++
++func (b *countingInference) Depth(_ context.Context, _ *pb.DepthRequest, _ ...ggrpc.CallOption) (*pb.DepthResponse, error) {
++	b.called("Depth")
++	return nil, nil
++}
++
++func (b *countingInference) Forecast(_ context.Context, _ *pb.ForecastRequest, _ ...ggrpc.CallOption) (*pb.ForecastResponse, error) {
++	b.called("Forecast")
++	return nil, nil
++}
++
++func (b *countingInference) FaceVerify(_ context.Context, _ *pb.FaceVerifyRequest, _ ...ggrpc.CallOption) (*pb.FaceVerifyResponse, error) {
++	b.called("FaceVerify")
++	return nil, nil
++}
++
++func (b *countingInference) FaceAnalyze(_ context.Context, _ *pb.FaceAnalyzeRequest, _ ...ggrpc.CallOption) (*pb.FaceAnalyzeResponse, error) {
++	b.called("FaceAnalyze")
++	return nil, nil
++}
++
++func (b *countingInference) VoiceVerify(_ context.Context, _ *pb.VoiceVerifyRequest, _ ...ggrpc.CallOption) (*pb.VoiceVerifyResponse, error) {
++	b.called("VoiceVerify")
++	return nil, nil
++}
++
++func (b *countingInference) VoiceAnalyze(_ context.Context, _ *pb.VoiceAnalyzeRequest, _ ...ggrpc.CallOption) (*pb.VoiceAnalyzeResponse, error) {
++	b.called("VoiceAnalyze")
++	return nil, nil
++}
++
++func (b *countingInference) VoiceEmbed(_ context.Context, _ *pb.VoiceEmbedRequest, _ ...ggrpc.CallOption) (*pb.VoiceEmbedResponse, error) {
++	b.called("VoiceEmbed")
++	return nil, nil
++}
++
++func (b *countingInference) Rerank(_ context.Context, _ *pb.RerankRequest, _ ...ggrpc.CallOption) (*pb.RerankResult, error) {
++	b.called("Rerank")
++	return nil, nil
++}
++
++func (b *countingInference) TokenClassify(_ context.Context, _ *pb.TokenClassifyRequest, _ ...ggrpc.CallOption) (*pb.TokenClassifyResponse, error) {
++	b.called("TokenClassify")
++	return nil, nil
++}
++
++func (b *countingInference) Score(_ context.Context, _ *pb.ScoreRequest, _ ...ggrpc.CallOption) (*pb.ScoreResponse, error) {
++	b.called("Score")
++	return nil, nil
++}
++
++func (b *countingInference) VAD(_ context.Context, _ *pb.VADRequest, _ ...ggrpc.CallOption) (*pb.VADResponse, error) {
++	b.called("VAD")
++	return nil, nil
++}
++
++func (b *countingInference) Diarize(_ context.Context, _ *pb.DiarizeRequest, _ ...ggrpc.CallOption) (*pb.DiarizeResponse, error) {
++	b.called("Diarize")
++	return nil, nil
++}
++
++func (b *countingInference) SoundDetection(_ context.Context, _ *pb.SoundDetectionRequest, _ ...ggrpc.CallOption) (*pb.SoundDetectionResponse, error) {
++	b.called("SoundDetection")
++	return nil, nil
++}
++
++func (b *countingInference) AudioEncode(_ context.Context, _ *pb.AudioEncodeRequest, _ ...ggrpc.CallOption) (*pb.AudioEncodeResult, error) {
++	b.called("AudioEncode")
++	return nil, nil
++}
++
++func (b *countingInference) AudioDecode(_ context.Context, _ *pb.AudioDecodeRequest, _ ...ggrpc.CallOption) (*pb.AudioDecodeResult, error) {
++	b.called("AudioDecode")
++	return nil, nil
++}
++
++func (b *countingInference) AudioTransform(_ context.Context, _ *pb.AudioTransformRequest, _ ...ggrpc.CallOption) (*pb.AudioTransformResult, error) {
++	b.called("AudioTransform")
++	return nil, nil
++}
+diff --git a/pkg/model/initializers.go b/pkg/model/initializers.go
+index 5cb2ede..a6a7149 100644
+--- a/pkg/model/initializers.go
++++ b/pkg/model/initializers.go
+@@ -203,6 +203,17 @@ func (ml *ModelLoader) spawnGRPCModel(backend, uri string, o *Options, modelID,
+ 		}
+ 	}
+ 
++	// The card gate (card_gate.go): from before the backend starts until its
++	// LoadModel has answered, no other model computes. A refusal of the gate
++	// is a deferral: nothing was started.
++	if uri != "" {
++		release, err := ml.loadOnCard(o.context, modelID)
++		if err != nil {
++			return nil, err
++		}
++		defer release()
++	}
++
+ 	// Check if the backend is provided as external
+ 	if uri != "" {
+ 		xlog.Debug("Loading external backend", "uri", uri)
+@@ -277,6 +288,7 @@ func (ml *ModelLoader) spawnGRPCModel(backend, uri string, o *Options, modelID,
+ 	// (computed via pkg/vram, which handles multi-file and non-GGUF models).
+ 	client.SetParks(o.park)
+ 	client.setSizeEstimate(o.modelSizeBytes)
++	client.cardGatedModel()
+ 
+ 	if ml.wd != nil && o.modelSizeBytes > 0 {
+ 		ml.wd.RegisterModelSize(modelID, o.modelSizeBytes)
+@@ -435,7 +447,7 @@ func (ml *ModelLoader) backendLoader(opts ...Option) (client grpc.Backend, err e
+ 		return nil, err
+ 	}
+ 
+-	return model.GRPC(o.parallelRequests, ml.wd), nil
++	return ml.InferenceClient(model, o.parallelRequests), nil
+ }
+ 
+ // retryEnforce repeatedly invokes fn until it returns NeedMore=false or the
+@@ -570,7 +582,7 @@ func (ml *ModelLoader) Load(opts ...Option) (grpc.Backend, error) {
+ 		xlog.Debug("Model already loaded", "model", o.modelID)
+ 		// Update last used time for LRU tracking
+ 		ml.updateModelLastUsed(m)
+-		client := m.GRPC(o.parallelRequests, ml.wd)
++		client := ml.InferenceClient(m, o.parallelRequests)
+ 		// Wrap remote models so connection errors during inference trigger eviction
+ 		if m.Process() == nil {
+ 			client = newConnectionEvictingClient(client, o.modelID, func() {
+diff --git a/pkg/model/loader.go b/pkg/model/loader.go
+index c47c7ee..5103233 100644
+--- a/pkg/model/loader.go
++++ b/pkg/model/loader.go
+@@ -127,6 +127,9 @@ type ModelLoader struct {
+ 	loadFailures            map[string]*loadFailureState
+ 	loadFailureBaseCooldown time.Duration // first cooldown after a failure
+ 	loadFailureMaxCooldown  time.Duration // cap for the exponential backoff
++	// card is the gate a load waits at until no other model computes
++	// (card_gate.go); nil when CardLoadWaitEnv is 0.
++	card *cardGate
+ }
+ 
+ // loadFailureState tracks consecutive load failures for a single modelID and
+@@ -189,6 +192,7 @@ func NewModelLoader(system *system.SystemState) *ModelLoader {
+ 		loadFailures:             make(map[string]*loadFailureState),
+ 		loadFailureBaseCooldown:  10 * time.Second, // Default: 10s after the first failure
+ 		loadFailureMaxCooldown:   5 * time.Minute,  // Default cap for the backoff
++		card:                     cardGateFromEnv(),
+ 	}
+ 
+ 	return nml
+diff --git a/pkg/model/model.go b/pkg/model/model.go
+index d45f4d9..09f2f9c 100644
+--- a/pkg/model/model.go
++++ b/pkg/model/model.go
+@@ -35,6 +35,9 @@ type Model struct {
+ 	// the load, kept so that a model coming back from a park is registered
+ 	// with it again.
+ 	sizeBytes int64
++	// cardGated: a model this loader started, whose loads and requests pass
++	// the card gate (card_gate.go).
++	cardGated bool
+ 	sync.Mutex
+ }
+ 
+diff --git a/pkg/model/park.go b/pkg/model/park.go
+index a974394..4a34bab 100644
+--- a/pkg/model/park.go
++++ b/pkg/model/park.go
+@@ -447,6 +447,16 @@ func (ml *ModelLoader) unpark(ctx context.Context, m *Model) error {
+ 	ml.enforceGroupExclusivity(m.ID)
+ 	ml.enforceLRULimit()
+ 
++	// The card gate, as for a load (card_gate.go): the weights come back while
++	// no other model computes. Refused, the model stays parked: a deferral.
++	if m.isCardGated() {
++		release, err := ml.loadOnCard(ctx, m.ID)
++		if err != nil {
++			return err
++		}
++		defer release()
++	}
++
+ 	// One of the loaded models from here on, before its weights move.
+ 	if wd != nil {
+ 		if p := m.Process(); p != nil {
+-- 
+2.43.0
+

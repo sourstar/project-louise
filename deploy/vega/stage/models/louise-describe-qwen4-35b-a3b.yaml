@@ -10,6 +10,8 @@
 # cache_prompt false. Its binding settings (derived-reading-amendment.md §9), checked at `create step`: `parallel:1`,
 # the prompt cache off (`cache_ram:0`), GGML_SYCL_ENABLE_DNN=0 (invariant 12). LOADS ONLY ON engine-qwen4
 # (790799dea196) OR LATER.
+# QWEN4'S N-GRAM TABLE IN HOST RAM, as the chat file (the operator, 2026-12-05: "Load it into RAM, our file (14 GB)"):
+# `--lazy-mode:off`, the same file's same flag (docs/notes/qwen4.md).
 # THINKING OFF IS `reasoning.disable: true` (2026-12-06; docs/notes/qwen4.md). LocalAI v4.11.0 turns only "none"
 # into its own disable; Qwen4's "off" it forwards and leaves thinking unset, its probe then sets it ON from the
 # template, and that goes OVER `chat_template_kwargs`: the template refused every request (enable_thinking=true
@@ -50,7 +52,8 @@
     "use_jinja:true",
     "parallel:1",
     "cache_ram:0",
-    "ubatch:512"
+    "ubatch:512",
+    "--lazy-mode:off"
   ],
   "parameters": {
     "seed": 0,

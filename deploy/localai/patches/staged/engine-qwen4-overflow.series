@@ -1,0 +1,59 @@
+# THE QWEN4 CANDIDATE THAT PAGES ITS OWN OVERFLOW (2026-12-06, the operator: "Option B and work on the improvement
+# of the paging to allow A keeping the paging"; docs/notes/qwen4.md, "The engine's part: A that keeps paging").
+# engine-qwen4-launches.series line for line (the candidate 54b5ded537bc), then:
+#   0054  SYCL: GGML_SYCL_HOST_OVERFLOW=1 allocates every buffer as a reserved range in pieces, on the card as far as
+#         its usable memory goes less GGML_SYCL_HOST_OVERFLOW_MARGIN_MB (1024), in Level Zero host physical memory
+#         after that (bounded by the host's floor), so the driver never evicts another process's memory. Between two
+#         graphs, at most once a second, host pieces go back to the card when it has room, at the same addresses, and
+#         SYCL graphs are made again. The processes on a card take its memory one at a time (flock, /dev/shm). Off
+#         unset: the engine is 54b5ded537bc's then, but for the pieces of parkable buffers counted as held.
+#   SERIES_FILE=deploy/localai/patches/staged/engine-qwen4-overflow.series \
+#     sh deploy/localai/llama-cpp/build.sh sycl_f16 <out dir>
+# Card checks, in order (docs/notes/qwen4.md, "The engine's part"): the startup line says "GGML_SYCL_HOST_OVERFLOW: 1"
+# (not "not available"); with the margin at 31000, a small model's buffers all on the host compute the same text and
+# embeddings as on the card, at what speed; the 35B loaded with another model on the card, the other one busy: no
+# reset, the log's card/host split; that other model unloaded: "back on the card from the host", the speed back, and
+# the same text; GGML_SYCL_ENABLE_GRAPH=1 across a move; a park and unpark; two processes loading at once (the lock).
+base dd5780aa904d132c784867d37fc713df8d984c8a
+0001-system-list-load-options.patch
+0002-llama-cpp-embed-token-ids.patch
+0003-llama-cpp-encoder-decoder.patch
+0004-llama-cpp-encoder-decoder-waves.patch
+0005-llama-cpp-sycl-batched-mul-mat-src1.patch
+0006-llama-cpp-chat-cohere-command3.patch
+0007-llama-cpp-nemotron-rerank.patch
+0008-llama-cpp-context-on-demand.patch
+staged/0009-llama-cpp-omnivoice.patch
+staged/0010-llama-cpp-tts-voice-modes.patch
+staged/0012-llama-cpp-sycl-reorder-experts-switch.patch
+staged/0013-llama-cpp-sycl-pool-refusal.patch
+staged/0014-llama-cpp-second-signal-exit.patch
+staged/0015-llama-cpp-park-weights.patch
+staged/0016-llama-cpp-sycl-pool-refuse-switch.patch
+staged/0017-llama-cpp-moe-record.patch
+staged/0018-llama-cpp-sycl-pool-refusal-reaches-the-graph.patch
+staged/0020-llama-cpp-omnivoice-nothing-kept-between-requests.patch
+staged/0021-llama-cpp-sycl-paging-is-the-default.patch
+staged/0022-llama-cpp-omnivoice-language-tag.patch
+staged/0025-llama-cpp-stream-fails-after-its-first-chunk.patch
+staged/0026-llama-cpp-sycl-graph-refuse-switch.patch
+staged/0023-llama-cpp-park-when-told.patch
+staged/0030-llama-cpp-omnivoice-fade-out-ends-with-the-kept-silence.patch
+staged/0033-llama-cpp-sycl-park-paced-by-the-host-reserve.patch
+staged/0034-llama-cpp-bert-text-pairs.patch
+staged/0035-llama-cpp-speech-refusal-says-why.patch
+staged/0036-llama-cpp-sycl-op-refusal-fails-the-request.patch
+staged/0037-llama-cpp-upstream-8e23278c.patch
+staged/0038-llama-cpp-sycl-paging-bounded-by-the-host.patch
+staged/0040-llama-cpp-sycl-fa-encoder-on-mkl.patch
+staged/0042-llama-cpp-sycl-out-of-memory-is-a-refusal-upstream.patch
+staged/0044-llama-cpp-model-qwen4.patch
+staged/0045-llama-cpp-sycl-top-k-mask.patch
+staged/0046-llama-cpp-sycl-fa-mla-gqa-below-4.patch
+staged/0047-llama-cpp-sycl-qwen4-hc-fusions.patch
+staged/0048-llama-cpp-sycl-moe-small-launches.patch
+staged/0049-llama-cpp-sycl-graph-execs-per-topology.patch
+staged/0050-llama-cpp-sycl-q8-1-block-sum.patch
+staged/0051-llama-cpp-sycl-bin-bcast-types.patch
+staged/0052-llama-cpp-sycl-graph-updatable-copies.patch
+staged/0054-llama-cpp-sycl-host-overflow.patch

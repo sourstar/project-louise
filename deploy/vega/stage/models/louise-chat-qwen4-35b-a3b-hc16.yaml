@@ -37,7 +37,8 @@
     "use_jinja:true",
     "parallel:1",
     "cache_ram:0",
-    "ubatch:512"
+    "ubatch:512",
+    "--lazy-mode:off"
   ],
   "parameters": {
     "seed": 0,
