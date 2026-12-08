@@ -12,6 +12,7 @@
   "backend": "vega-louise-pytorch",
   "context_size": 512,
   "threads": 6,
+  "mmap": false,
   "gpu_layers": 0,
   "parameters": {
     "model": "weights/madlad/madlad400-3b-mt-bf16",

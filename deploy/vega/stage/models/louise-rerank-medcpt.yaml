@@ -11,6 +11,7 @@
   "reranking": true,
   "context_size": 512,
   "threads": 6,
+  "mmap": false,
   "gpu_layers": 0,
   "parameters": {
     "model": "weights/medcpt/medcpt-cross-ov",
