@@ -2743,8 +2743,9 @@ variable, a file, a log line or a message.
              # A READER HEARS THE VOICES THEIR PROFILE ENABLES (operator, 2026-12-06: "Users can use cloned
              # voices now if they are enabled in their profile"; replacing 11-16's admin only): an admin hears
              # `tts_voice` or the voice chosen; every other reader the voice they chose among those their Users-tab
-             # row enables, else the enabled synthetic voice of the answer's language (`synthetic_voices`), and
-             # with none enabled is not read to (`node speech show` says so)
+             # row enables, else the enabled synthetic voice of the answer's language (`synthetic_voices`), else
+             # `tts_voice` where enabled (operator, 2026-12-08: "Use HAL as the default fallback voice"), else the
+             # oldest enabled recorded voice, and with none enabled is not read to (`node speech show` says so)
              # `tts_steps` (added 2026-11-25, operator): the steps of one synthesis, 4 to 64, sent with every
              # request to the text-to-speech model; fewer are faster and coarser; unset, the model's own (32).
              # A reading's pieces are made at half of it, then 4 more a piece up to it (16, 20, 24, 28, 32;

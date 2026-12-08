@@ -444,6 +444,31 @@ def test_a_users_chosen_voice_reads_to_a_client_that_names_none(node, monkeypatc
     assert calls[-1]["voice"] == SYNTH_EN, "no longer enabled: the language's again"
 
 
+def test_the_nodes_default_voice_is_the_fallback_before_any_other_recorded_voice(node, config_dir):
+    """Operator, 2026-12-08: "Use HAL as the default fallback voice". A reader
+    whose language has no synthetic voice enabled is read to in the node's
+    `tts_voice` where their profile enables it — not in the oldest recorded
+    voice, which was Philippe for a Spanish sentence on the node. The
+    language's own voice still comes first, and a reader who does not enable
+    the node's voice keeps the oldest one they enable."""
+    calls, held, _ = node
+    hal = "localai://voice-profiles/4a10ba5e"
+    held.append({"name": "HAL", "voice": hal, "created_at": "2026-12-08"})
+    (config_dir / "platform.toml").write_text(TABLE.replace(f'tts_voice = "{RECORDED}"', f'tts_voice = "{hal}"'),
+                                              encoding="utf-8")
+    c = TestClient(api.app)
+    _, token = users.add("bea")
+    h = {"Authorization": f"Bearer {token}"}
+    users.set_profile("bea", voices=[RECORDED, hal, SYNTH_IT])
+    assert c.post("/v1/audio/speech", headers=h, json={"input": FR}).status_code == 200
+    assert calls[-1]["voice"] == hal, "no French voice: the node's default, not the oldest recorded"
+    c.post("/v1/audio/speech", headers=h, json={"input": IT})
+    assert calls[-1]["voice"] == SYNTH_IT, "the language's own voice comes first"
+    users.set_profile("bea", voices=[RECORDED, SYNTH_IT])
+    c.post("/v1/audio/speech", headers=h, json={"input": FR})
+    assert calls[-1]["voice"] == RECORDED, "the node's default not enabled: the oldest enabled recorded voice"
+
+
 def test_a_guest_is_read_to_only_in_the_voices_the_guests_entry_enables(node, config_dir):
     c = TestClient(api.app)
     assert c.get("/ask/voice").json()["output"]["available"] is False, "none by default"
