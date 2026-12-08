@@ -18,6 +18,22 @@ build at 12 cores, the GPU uncapped. The card's noise (operator): 0.2 sone
 idle, 3.1 sone at full load, coil whine ~0.9 sone; its fan range is being
 measured (published figures disagree).
 
+### 2026-12-08
+
+- **LocalAI v5.2.0's GPU memory: two upstream defects, written out to file**
+  (localai-bugs.md B27, B28; upstream-reports/mudler-localai.md). Both are
+  unchanged on master `b545034b`.
+  - **B27.** The VRAM totals add the Raphael iGPU's 33.77 GB, which is host
+    RAM, to the B70's 32.53 GB, giving 66.3 GB.
+  - **B28.** The B70, which clinfo names "Intel(R) Graphics [0xe223]", is
+    classified integrated by that name.
+  - **No effect today:** the node's memory reclaimer is off.
+  - **Each fix is a tested diff** (`deploy/localai/upstream/localai-integrated-gpu-beside-discrete/`).
+    LocalAI's own suites pass with each diff alone and with both. 8 of the
+    10 new specs fail without the logic.
+  - **The node needs both.**
+  - **For the operator to file.**
+
 ### 2026-12-07
 
 - **THE WORKER'S MEMORY KILL OF 00:26:42Z — NAMED AND FIXED: ONE RECORDS FRAME DECODED BY 37 THREADS AT ONCE.**

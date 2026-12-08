@@ -27,7 +27,7 @@ ggml-org/llama.cpp and mudler/LocalAI. The near hits, and why they differ:
 | [wmde-wikidata-textifier.md](wmde-wikidata-textifier.md) | wmde/WikidataTextifier | random alias order; formatter failures silently drop values |
 | [wmde-wikidata-embedding-project.md](wmde-wikidata-embedding-project.md) | philippesaade-wmde (WikidataTextEmbedding and the HF datasets) | stale vectors kept as current (~14 %); text depends on a live wiki page; the corpus drops entity data; the card's counts |
 | [ggml-llama-cpp-sycl.md](ggml-llama-cpp-sycl.md) | ggml-org/llama.cpp | SYCL embeddings non-reproducible through oneDNN's GEMM; F16×F32 batched matmul wrong for a non-contiguous `a` on the Arc Pro B70 (upstream-bugs.md S1; the same on runtimes 26.27 and 26.35, added 2026-10-28); **a refused pool commit aborts the process (localai-bugs.md B18), written out 2026-11-26** |
-| [mudler-localai.md](mudler-localai.md) | mudler/LocalAI | B1–B14 of localai-bugs.md, condensed; **B17, B19, B20, B21, B22, B24, B25, B26 written out to be filed as they are** (2026-11-26; B17 as a feature request) |
+| [mudler-localai.md](mudler-localai.md) | mudler/LocalAI | B1–B14 of localai-bugs.md, condensed; **B17, B19, B20, B21, B22, B24, B25, B26 written out to be filed as they are** (2026-11-26; B17 as a feature request); **B27 and B28 (v5.2.0: an integrated GPU counted beside a discrete card, a discrete Arc named generically classified integrated) written out 2026-12-08**, each with a tested diff in `deploy/localai/upstream/localai-integrated-gpu-beside-discrete/` |
 | [k2-fsa-omnivoice.md](k2-fsa-omnivoice.md) | k2-fsa/OmniVoice | the fade-out that cuts a sentence's last word: known upstream (#116, #245) without a fix, so a COMMENT on #245 with ours (2026-11-26) |
 | [khronos-sycl-docs.md](khronos-sycl-docs.md) | KhronosGroup/SYCL-Docs | a COMMENT on the open #1092 (`sycl_khr_virtual_mem`): a property to place `physical_mem` in host memory (2026-12-06; post it first) |
 | [intel-llvm.md](intel-llvm.md) | intel/llvm | a feature request: the same property for `sycl_ext_oneapi_virtual_mem` and Unified Runtime, linking the comment (2026-12-06) |
@@ -63,3 +63,19 @@ level-zero-spec and intel/compute-runtime, and the sources on intel/llvm's
 `ENABLE_IPC` alone. The Khronos draft #1092 defines no property, and nobody
 on it has asked (read 2026-12-06). Hence a comment there, and an issue to
 intel/llvm.
+
+**Checked on 2026-12-08, for B27 and B28.** GitHub's search of
+mudler/LocalAI (issues and pull requests), and the threads read. Neither
+defect is known:
+- LocalAI #13694 (open, 2026-12-05) counts an iGPU whose render node was not
+  passed into the container. Its fix (keep only the cards whose render node
+  exists) leaves B27, whose iGPU is passed in and is still not where models
+  load. B27 names it.
+- LocalAI #12058 (closed) gave an APU its GTT pool as its total. That is
+  right for an APU alone, and it is how the host's RAM gets into B27's sums.
+- LocalAI #13537 (merged) made the model editor's quick setup follow the
+  memory kind, which B28 gets wrong.
+- LocalAI #9540 and #11077 (closed): a B70 not detected, or not supported.
+  Neither is about its name.
+- Nothing found on `isSharedMemoryGPU`, `unifiedNamePatterns`, or an
+  integrated GPU in the VRAM totals beside a discrete card.

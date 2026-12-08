@@ -26,7 +26,7 @@ PRIVATE = ("Louise", "louise", "München", "Munchen", "Tensor", "sourstar", "VeG
 
 def test_every_unfiled_upstream_defect_after_b14_has_its_issue():
     assert sorted(dict(BLOCK.findall(LOCALAI)), key=lambda b: int(b[1:])) == \
-        ["B17", "B19", "B20", "B21", "B22", "B24", "B25", "B26"]
+        ["B17", "B19", "B20", "B21", "B22", "B24", "B25", "B26", "B27", "B28"]
     assert list(dict(BLOCK.findall(LLAMA))) == ["B18"]
     # and why the others have none
     for said in ("B15 is fixed upstream (v5.0.0, #13186)", "B16 is known to\nllama.cpp (#5763, #26565)",
@@ -48,7 +48,7 @@ def test_an_issue_is_a_title_and_a_body_and_names_nothing_of_ours(bug):
         assert word not in ISSUES[bug], f"{bug}: {word!r} is ours, not for a public tracker"
     assert not re.search(r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b", ISSUES[bug]), "no address"
     # it says what version it is about, and what is asked
-    assert "v5.0.1" in ISSUES[bug] or "78e0529" in ISSUES[bug]
+    assert "v5.0.1" in ISSUES[bug] or "78e0529" in ISSUES[bug] or "v5.2.0" in ISSUES[bug]
     assert any(h in body for h in ("**Suggested fix.**", "**Fix we run.**", "**Describe the solution you'd like.**"))
 
 
@@ -100,9 +100,43 @@ def test_what_an_issue_quotes_of_the_code_is_in_the_patch_that_fixes_it():
     assert "GGML_STATUS_ALLOC_FAILED" in ISSUES["B18"] and "static_assert" in pool
 
 
+UPSTREAM = ROOT / "deploy" / "localai" / "upstream" / "localai-integrated-gpu-beside-discrete"
+
+
+def test_b27_and_b28_each_propose_the_code_of_their_own_tested_diff():
+    """Found on v5.2.0 (2026-12-08): an integrated GPU summed with the discrete card beside it (B27), and a discrete
+    Arc named generically classified integrated (B28). Each issue's code is in its diff, each diff applies alone to
+    v5.2.0 and to master (the files are the same), and each says the version and the commit it was read at."""
+    fix27 = (UPSTREAM / "2-integrated-gpu-out-of-the-totals.diff").read_text(encoding="utf-8")
+    fix28 = (UPSTREAM / "1-dedicated-memory-from-the-driver.diff").read_text(encoding="utf-8")
+    for diff in (fix27, fix28):
+        files = re.findall(r"^diff --git a/(\S+) b/", diff, re.MULTILINE)
+        assert files and all(f.startswith("pkg/xsysinfo/") for f in files), files
+        assert any(f.endswith("_test.go") for f in files), "a diff ships its specs"
+    assert "+func modelDevices(infos []GPUMemoryInfo) []GPUMemoryInfo {" in fix27
+    assert fix27.count("modelDevices(plausibleDevices(") == 3, "totalVRAM, MinPerGPUTotalVRAM, aggregateGPUInfo"
+    assert "DedicatedMemory" not in fix27.replace("isSharedMemoryGPU", ""), "diff 2 stands without diff 1"
+    for line in ("func modelDevices(infos []GPUMemoryInfo) []GPUMemoryInfo {",
+                 "if !isSharedMemoryGPU(info) {", "if len(discrete) == 0 || len(discrete) == len(infos) {"):
+        assert line in ISSUES["B27"] and line in fix27, line
+    for line in ('DedicatedMemory bool `json:"dedicated_memory,omitempty"`', "DedicatedMemory: true,",
+                 "if g.DedicatedMemory {"):
+        assert line in ISSUES["B28"] and line in fix28, line
+    for bug in ("B27", "B28"):
+        assert "v5.2.0" in ISSUES[bug] and "b545034b" in ISSUES[bug]
+    # the rule both lean on, in llama.cpp's own words, and the near hit B27 is not
+    assert '"integrated GPUs only if no discrete GPUs\nwere found"' in ISSUES["B27"] and "#13694" in ISSUES["B27"]
+    assert "Intel(R) Graphics [0xe223]" in ISSUES["B28"] and "CL_DEVICE_HOST_UNIFIED_MEMORY" in ISSUES["B28"]
+    guide = (UPSTREAM / "READING-GUIDE.md").read_text(encoding="utf-8")
+    for said in ("171 specs with diff 1 alone", "173 with diff 2", "177 with both", "8 of the\n    10 new specs fail"):
+        assert said in guide, said
+
+
 def test_the_index_says_what_is_written_and_what_upstream_already_has():
     readme = (REPORTS / "README.md").read_text(encoding="utf-8")
     assert "**B17, B19, B20, B21, B22, B24, B25, B26 written out to be filed as they are**" in readme
+    assert "**B27 and B28 (v5.2.0: an integrated GPU counted beside a discrete card" in readme
+    assert "**Checked on 2026-12-08, for B27 and B28.**" in readme and "LocalAI #13694 (open, 2026-12-05)" in readme
     assert "Nothing here has been filed yet." in readme
     for near in ("LocalAI #11970", "LocalAI #12204 and #12425", "llama.cpp #29581", "llama.cpp #27595",
                  "Nothing found for B20, B22, B24, B25, or B17's request."):

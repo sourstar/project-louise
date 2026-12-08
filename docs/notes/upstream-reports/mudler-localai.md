@@ -444,3 +444,175 @@ does know. Without the key, nothing changes.
 profiles are closed to it. A small patch is available.
 <!-- /issue -->
 
+
+# Found on v5.2.0: an integrated GPU beside a discrete card (2026-12-08)
+
+Two issues, one per defect, written out to be filed as they are, the same
+way as the sections above. Each claim about LocalAI's code was read in
+v5.2.0's source (`238b1cbd`). The seven files involved are byte-identical
+on master `b545034b` (2026-12-08). The figures are what the node's
+`/api/resources` reported on 2026-12-08 (München). The tracker was searched
+the same day (README.md lists the near hits).
+
+On this node both fixes are needed. With B27's fix alone, the B70 still
+reads as integrated, so no discrete GPU is found and nothing is left out.
+File them together. Each issue's diff applies alone and is tested alone
+(`deploy/localai/upstream/localai-integrated-gpu-beside-discrete/`,
+READING-GUIDE.md).
+
+## B27 — the VRAM totals add an integrated GPU's shared memory to a discrete card's
+
+*For the filer: no effect on the node today, because its memory reclaimer
+is off (the keeper's "page" rule). The fix is
+`2-integrated-gpu-out-of-the-totals.diff` (a new function, three call
+sites, six Ginkgo specs). The near hit is #13694 (open): there the iGPU is
+NOT passed into the container. Here it is passed (the speech-to-text model
+was pinned to it on 2026-11-11, STATUS), so #13694's fix does not cover this
+case. The issue names #13694 so the two are not merged.*
+
+<!-- issue:B27 -->
+VRAM totals add an integrated GPU's shared memory to a discrete card's VRAM on an APU + dGPU host
+
+**LocalAI version:** v5.2.0 (`pkg/xsysinfo`), unchanged on master `b545034b`.
+
+**Describe the bug.** `totalVRAM`, `MinPerGPUTotalVRAM` and
+`aggregateGPUInfo` take every GPU that `GetGPUMemoryUsage` lists. On a host
+with an AMD APU and a discrete card, the APU is listed with
+`shared_memory: true` and its GTT pool as its total (#12058), and that pool
+is system RAM. So the host's RAM is added to the card's VRAM in
+`TotalAvailableVRAM`, `GetGPUAggregateInfo` and `GetResourceAggregateInfo`.
+
+llama.cpp does not load a model on such a GPU while a discrete one is
+present: `src/llama.cpp` adds "integrated GPUs only if no discrete GPUs
+were found". `ClassifyMemory` states the same rule ("A discrete GPU wins
+over an integrated one"), but the totals do not follow it.
+
+Seen on v5.2.0 (the Intel image), on a Ryzen host with its Raphael iGPU and
+a 32 GB discrete card. The iGPU's render node is passed into the container,
+so a small model can be pinned to it; the models load on the card.
+`/api/resources`:
+- `gpus[0]`, the iGPU: `shared_memory: true`, about 33.8 GB (the GTT pool);
+- `gpus[1]`, the card: about 32.5 GB, 15.9 GB used;
+- `aggregate`: 66.3 GB.
+
+**Impact.**
+- The memory reclaimer (`checkMemory`) compares
+  `GetResourceAggregateInfo().UsagePercent` with its threshold. With the
+  card full, that usage reads about 50 %, so at any threshold above 50 %
+  the reclaimer never fires for the card.
+- `LOCALAI_VRAM_TOTAL` is split over both devices by `perGPUOverride`, so
+  a total meant for the card is halved.
+- `MinPerGPUTotalVRAM` is the iGPU's figure whenever the GTT pool is
+  smaller than the card. The per-device decisions (the parallel-slot tier,
+  the batch headroom guard) then size the card by the APU.
+- The context-size warning (`warnIfContextExceedsVRAM`) compares against
+  the sum.
+
+This is not #13694. There, the iGPU is not passed into the container, and
+the fix proposed there (report a card only if its render node exists)
+leaves this case untouched: here the iGPU is usable and passed in, and
+models still load on the card.
+
+**To reproduce.** Without a host, use the specs in the patch. Take an APU
+entry (`SharedMemory: true`, 34 GB, 1 GB used) and a discrete card (24 GB,
+12 GB used):
+- before the fix, `totalVRAM` is 58 GB and the aggregate reads 58 GB at
+  22 %;
+- after the fix, both are 24 GB, at 50 %.
+
+**Expected behavior.** When a discrete GPU is present, the shared-memory
+GPUs are left out of the totals, the minimum and the override's split. A
+host whose GPUs all share system memory keeps them all.
+
+**Suggested fix.** Filter after `plausibleDevices` at the three call sites
+(`totalVRAM`, `MinPerGPUTotalVRAM`, `aggregateGPUInfo`):
+
+```go
+func modelDevices(infos []GPUMemoryInfo) []GPUMemoryInfo {
+	discrete := make([]GPUMemoryInfo, 0, len(infos))
+	for _, info := range infos {
+		if !isSharedMemoryGPU(info) {
+			discrete = append(discrete, info)
+		}
+	}
+	if len(discrete) == 0 || len(discrete) == len(infos) {
+		return infos
+	}
+	return discrete
+}
+```
+
+The patch also logs, once per device, that a device was left out. A patch
+with this change and six Ginkgo specs is available. With it, `pkg/xsysinfo`
+passes (173 specs), and so do `core/config` and `pkg/model`.
+<!-- /issue -->
+
+## B28 — a discrete Intel card named "Intel(R) Graphics [0x…]" is classified integrated
+
+*For the filer: on the node this is why `/api/resources` says memory kind
+"unified", device "AMD Raphael". It is also why B27's fix alone would
+leave the B70 out of nothing. The fix is
+`1-dedicated-memory-from-the-driver.diff` (a field, set in one place and
+read in one; four specs). The near hits are #9540 and #11077 (closed): the B70
+not detected, or not supported. Neither of them is about its name.*
+
+<!-- issue:B28 -->
+A discrete Intel card that the compute runtime names "Intel(R) Graphics [0x<id>]" is classified as an integrated GPU
+
+**LocalAI version:** v5.2.0 (`pkg/xsysinfo/memorykind.go`, `clinfo.go`),
+unchanged on master `b545034b`.
+
+**Describe the bug.** `isSharedMemoryGPU` matches the device name against
+`unifiedNamePatterns`, and the Intel pattern includes
+`intel\(r\) graphics`. Intel's compute runtime names a device it has no
+marketing name for `Intel(R) Graphics [0x<PCI device id>]`. Under the
+v5.2.0 Intel image, an Arc Pro B70 (device id 0xe223) is listed as
+`"Intel(R) Graphics [0xe223]"` (vendor `intel`, bdf `0000:03:00.0`, read
+through clinfo), so it is classified as integrated.
+
+The entry comes from clinfo. `parseCLInfoJSON` has already skipped every
+GPU whose driver reports `CL_DEVICE_HOST_UNIFIED_MEMORY`, so the driver has
+said that this device's memory is its own. The name pattern then overrides
+the driver.
+
+**Impact.**
+- `ClassifyMemory` finds no discrete GPU. With this card alone,
+  `HostMemoryOf` reports kind `unified` and the system memory as the total.
+- With an AMD APU beside the card, it reports kind `unified` and the APU as
+  the device.
+- Everything that reads the memory kind (the model editor's quick setup,
+  #13537) treats a 32 GB card as system memory.
+- It also defeats the companion fix for the totals (an integrated GPU
+  counted beside a discrete one): with both devices classified as shared,
+  nothing is left out.
+
+**To reproduce.** `parseCLInfoJSON` on one clinfo device: name
+`Intel(R) Graphics [0xe223]`, `CL_DEVICE_TYPE_GPU`,
+`CL_DEVICE_HOST_UNIFIED_MEMORY: false`. Then `isSharedMemoryGPU` of the
+result returns true.
+
+**Expected behavior.** A device whose driver states that its memory is its
+own is discrete, whatever its name. The name patterns stay for the sources
+that say nothing, such as a Windows adapter or a name-only entry.
+
+**Suggested fix.** Add a field to `GPUMemoryInfo` and set it where the
+driver has said so:
+
+```go
+// GPUMemoryInfo
+DedicatedMemory bool `json:"dedicated_memory,omitempty"`
+
+// parseCLInfoJSON: every device kept here has CL_DEVICE_HOST_UNIFIED_MEMORY false
+DedicatedMemory: true,
+
+// isSharedMemoryGPU, after the Apple / SharedMemory test and before the names
+if g.DedicatedMemory {
+	return false
+}
+```
+
+A patch with this change and four Ginkgo specs is available. With it,
+`pkg/xsysinfo` passes (171 specs). The specs include the APU beside the
+card, where `ClassifyMemory` now names the card, and the same name without
+the driver's word, which stays integrated.
+<!-- /issue -->

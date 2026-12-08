@@ -27,7 +27,7 @@ def _text() -> str:
 
 def _sections() -> dict[str, str]:
     text = _text()
-    parts = re.split(r"^diff --git a/(\S+) b/\S+\n", text[text.index("\n---\n"):], flags=re.M)
+    parts = re.split(r"^diff --git a/(\S+) b/\S+\n", text[text.index("\n---\n"):], flags=re.MULTILINE)
     return dict(zip(parts[1::2], parts[2::2]))
 
 
@@ -43,8 +43,8 @@ def test_it_is_a_mail_under_localai_s_policy_for_the_server_alone():
     text = _text()
     assert text.startswith("From 0000000000000000000000000000000000000000 ")
     message = text[:text.index("\n---\n")]
-    assert re.search(r"^Assisted-by: ", message, re.M)
-    assert not re.search(r"^(Signed-off-by|Co-Authored-By):", message, re.M | re.I)
+    assert re.search(r"^Assisted-by: ", message, re.MULTILINE)
+    assert not re.search(r"^(Signed-off-by|Co-Authored-By):", message, re.MULTILINE | re.IGNORECASE)
     files = set(_sections())
     assert not any(f.startswith("backend/") for f in files), "the server's Go: no engine is rebuilt for it"
     assert {"pkg/model/park.go", "pkg/model/park_internal_test.go", "pkg/model/watchdog_park_internal_test.go",
@@ -174,7 +174,7 @@ def test_what_the_independent_reading_found_is_fixed():
     # 8: Free is skipped only where there is a process to stop
     process = s["pkg/model/process.go"]
     assert re.search(r"^-\tif !force \{\n(?:\+.*\n)+\+\tif !force && !\(model\.Parks\(\) && model\.Process\(\) != nil\) \{",
-                     process, re.M)
+                     process, re.MULTILINE)
     # 9: a model that does not park is answered before the lock is looked at
     at = park[park.index("func (ml *ModelLoader) ParkModelAtAddress(modelName, address string) (bool, error) {"):]
     assert at.index("return false, ErrModelCannotPark") < at.index("ml.operations.tryAcquire(modelName, true)")
@@ -272,7 +272,7 @@ def test_the_note_carries_both_readings_and_what_the_review_asked_to_have_writte
     assert "`size_vram` in `GET /system` is the LIVE reading" in stale and "`xsysinfo.ProcessVRAM`" in stale
     # the independent reading: every finding answered, the kept one said
     table = section[section.index("**The independent reading, finding by finding**"):section.index("**Stated limits")]
-    rows = re.findall(r"^\| (\d+) \|", table, re.M)
+    rows = re.findall(r"^\| (\d+) \|", table, re.MULTILINE)
     assert rows == ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "12", "13", "14", "15", "16"]
     assert "Kept, and said: **11**" in table and "force_eviction_when_busy" in table
     # the limits it leaves, and what could not run here
@@ -412,7 +412,7 @@ def test_a_pinned_model_is_parked_when_told_and_never_by_the_watchdog_itself():
     # §10's first step says what the route answers where there are no counts, as measured
     assert "the route answers HTTP 500 for it (§12;" in NOTE
     bugs = (ROOT / "docs" / "notes" / "localai-bugs.md").read_text(encoding="utf-8")
-    assert "defects found (B1–B26)" in bugs
+    assert "defects found (B1–B28)" in bugs, "B26 is in the log, and B27–B28 after it"
     row = next(line for line in bugs.splitlines() if line.startswith("| B26 | defect |"))
     assert "`config.Model + \".bin\"`" in row and "**to file upstream**" in row
 
