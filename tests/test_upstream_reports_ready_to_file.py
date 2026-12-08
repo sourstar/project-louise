@@ -30,12 +30,13 @@ def test_every_unfiled_upstream_defect_after_b14_has_its_issue():
     assert list(dict(BLOCK.findall(LLAMA))) == ["B18"]
     # and why the others have none
     for said in ("B15 is fixed upstream (v5.0.0, #13186)", "B16 is known to\nllama.cpp (#5763, #26565)",
-                 "B23 was a defect of our\nown patch, not of LocalAI"):
+                 "B23 was a defect of our\nown patch, not of LocalAI",
+                 "B30 (an APU's GTT pool reported as its VRAM) is\nupstream's choice in #12058"):
         assert said in LOCALAI, said
     bugs = (ROOT / "docs" / "notes" / "localai-bugs.md").read_text(encoding="utf-8")
     rows = {m.group(1) for m in re.finditer(r"^\| (B\d+) \| defect", bugs, re.MULTILINE)}
     after_14 = {b for b in rows if int(b[1:]) > 14}
-    assert after_14 == set(ISSUES) | {"B15", "B16", "B23"}, "a defect logged since has neither an issue nor a reason"
+    assert after_14 == set(ISSUES) | {"B15", "B16", "B23", "B30"}, "a defect logged since has neither an issue nor a reason"
     assert "B17–B26 written out to\nbe filed as they are" in bugs
 
 

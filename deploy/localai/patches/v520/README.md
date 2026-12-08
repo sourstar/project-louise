@@ -5,7 +5,7 @@ The operator, 2026-12-08: "I want to update localai to the latest version v5.2.0
 | | base | patches | tree after the last |
 |---|---|---|---|
 | engine (`../staged/engine-520.series`) | LocalAI v5.2.0 `238b1cbd` (2026-12-05), llama.cpp `a4e5552d` (2026-12-04) | P1 + 33 | `7b3c4939` |
-| server (`server.series`) | the same | P1 + 12 | `db6e0222` (`68ce6144` before 0013, `90d13fad` before 0012, `bcb67a05` before 0011) |
+| server (`server.series`) | the same | P1 + 13 | `bf476753` (`db6e0222` before 0014, `68ce6144` before 0013, `90d13fad` before 0012, `bcb67a05` before 0011) |
 
 The engine is `engine-qwen4-fa.series` carried over line by line. The server is the node's server tree carried
 over the same way. Applying the files with `git am` onto `238b1cbd` gives both trees byte for byte.
@@ -77,9 +77,18 @@ its name, "Intel(R) Graphics [0xe223]". `0012` (B28) takes the memory kind from 
 wins over the name; `0013` (B27) leaves an integrated GPU out of `totalVRAM`, `MinPerGPUTotalVRAM` and
 `aggregateGPUInfo` when a discrete one is there. Both are the diffs written out for upstream
 (`../../upstream/localai-integrated-gpu-beside-discrete/`, diff 1 and diff 2), unchanged. The iGPU's own entry
-still lists its pool (33.77 GB, `shared_memory: true`); its dedicated carve-out is 512 MB, which no API of
-amdgpu's that LocalAI reads names. `pkg/xsysinfo` passes 199 specs under `-race` on this series; `core/config`
+lists its pool until 0014 (below). `pkg/xsysinfo` passes 199 specs under `-race` on this series; `core/config`
 and `pkg/model` pass too.
+
+## Server 0014: Raphael reports its 512 MB (B30)
+
+The operator: "AMD Raphael has only 512 MB", then "do it". amdgpu states the carve-out in `mem_info_vram_total`
+and the GTT pool in `mem_info_gtt_total`, and LocalAI already reads both; it folded the pool into the entry's
+`total_vram` (#12058). `0014` reports the carve-out as the entry's VRAM and the pool as `shared_pool_total` and
+`shared_pool_used`. The totals (`totalVRAM`, `MinPerGPUTotalVRAM`, `aggregateGPUInfo`) and the addon's per-GPU
+memory count both (`UsableVRAM`), so a host with only an APU sees the same totals as before; beside the B70 the APU
+stays out of them (0013). `pkg/xsysinfo` passes 200 specs under `-race`, one new: Raphael's figures beside a B70;
+without the fold in the totals 2 fail. `core/config` and `pkg/model` pass.
 
 ## Not done here
 

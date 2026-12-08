@@ -52,6 +52,8 @@ measured (published figures disagree).
   - **B28 and B27 carried too, as server `0012` and `0013`** (München's ask: one LocalAI rebuild
     fixes all three). Tree `db6e0222`; `pkg/xsysinfo` 199 specs under `-race`, `core/config` and `pkg/model`
     pass. The rebuild and install wait for the operator's word.
+  - **B30 carried as server `0014`** (the operator: "do it"): Raphael's entry reports its 512 MB carve-out,
+    the GTT pool beside it as `shared_pool_total`; the totals count both only where an APU is alone. Tree `bf476753`.
 
 ### 2026-12-07
 

@@ -97,7 +97,8 @@ hits).
 Not here, and why: B15 is fixed upstream (v5.0.0, #13186); B16 is known to
 llama.cpp (#5763, #26565); B18 is llama.cpp's and is in
 [ggml-llama-cpp-sycl.md](ggml-llama-cpp-sycl.md); B23 was a defect of our
-own patch, not of LocalAI.
+own patch, not of LocalAI; B30 (an APU's GTT pool reported as its VRAM) is
+upstream's choice in #12058, and naming the pool apart adds fields to the JSON.
 
 ## B21 — a stream that fails after its first chunk ends as a complete answer
 
