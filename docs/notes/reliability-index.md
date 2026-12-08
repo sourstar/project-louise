@@ -158,3 +158,41 @@ independent: one image, one pass.
 
   A method that defines no test folds nothing. Two 1.0 sources that disagree
   are shown together, the disagreement highlighted.
+
+## 8. met-described's default (2026-12-08)
+
+The first entry written, whole in `docs/notes/reliability/met-described-2026-12-08.json`
+(`hold collection refit met-described --reliability` reads it; its units are the golden
+test's, `tests/fixtures/reliability/`):
+
+- `method` sha256:0accbd10…9978, H of her `step_of.method` (check v3) as her
+  Codex holds it on the node; `stratum` {} (the operator: "let's group all the
+  scores and use that value"); `rubric` sha256 9eb43bdb…; `scored` 2026-12-08;
+  `carried_from` null.
+- `sample` "met-campaign-1+met-campaign-2", `seed` null: two draws, neither by
+  §9.1's sampler. Campaign 1 (2026-12-07): 88 objects held on view, up to 10
+  per department (4,469 candidates). Campaign 2: 133 public-domain objects, up
+  to 10 in each of 14 departments (three drawn objects not held, replaced by
+  the next drawn). `units` are campaign 1's in its draw order, then
+  campaign 2's.
+- WHAT WAS SCORED: her production readings over the 221 (the `--only` pass,
+  snapshot 2026-11.01). Her first readings equal the campaign's, byte for byte,
+  on all 219 objects that had one (two campaign-2 objects were read again).
+  170 corrected texts equal the texts scored before: their counts are carried
+  (RULE 1, per unit). The 51 others were scored afresh, with the same rubric,
+  by a new scorer pass; part of their move (R 76.6 → 80.5) is the scorer's.
+- R 80.9 [79.6, 82.1] (3533/4369; bounds 3502/4399, 3681/4484);
+  good/(good+wrong) 89.9.
+
+Pooled against weighted (Architecture, from the same counts; outside the
+Codex, which holds the pooled entry alone):
+
+| | R |
+|---|---|
+| pooled, 221 objects | 80.9 |
+| mean of the 19 departments' R, equal weights | 81.1 |
+| the same, weighted by objects sampled | 81.0 |
+| departments' range | 76.4 (Egyptian Art) – 86.4 (European Sculpture and Decorative Arts) |
+
+The difference, 0.2 points, lies well inside the interval.
+

@@ -1331,3 +1331,42 @@ def test_an_annotations_collection_left_out_mid_refit_is_said_wherever_one_is_re
             return c.get("/admin/library").text
     text = as_the_node(page)
     assert "gb-editions" in text and "under way" in text
+
+
+def test_a_codex_change_no_record_or_cut_reads_replaces_the_identity_and_resets_nothing(held_gb):
+    """`make` (2026-12-08: a step-sister's reliability index, `--reliability`):
+    the new Codex from the old where the change moves no record and no cut —
+    no document reset, no part written again, the identity replaced
+    everywhere as for a window."""
+    import dataclasses
+    root, old, held, ed = held_gb
+    before = _marks(root)
+    make = lambda c: dataclasses.replace(c, update=dataclasses.replace(c.update, grace_days=c.update.grace_days + 1))  # noqa: E731
+    pl = refit_mod.plan(root, NAME, old.layers, key=KEY, dry=True, log=lambda m: None, make=make)
+    assert pl["refusals"] == [] and pl["changed"] == [] and pl["parts"] == []
+    refit_mod.run(root, NAME, old.layers, key=KEY, now=NOW, log=lambda m: None, make=make)
+    _, new = col.resolve(root, NAME)
+    assert new.collection_id == make(old).collection_id != old.collection_id
+    assert new.space_id == old.space_id
+    assert _marks(root) == before, "no document reset"
+    assert all(_rows(root, [b])[b] == held[b] for b in held), "every vector row untouched"
+    assert (root / f"{NAME}.toml").read_text().count(new.collection_id) == 1
+    assert _naming_left(root, NAME, old.collection_id) == []
+    _, ed_now = col.resolve(root, "gb-editions")
+    assert [t.collection_id for t in cx.targets_of(ed_now)] == [new.collection_id]
+
+
+def test_refit_takes_a_reliability_file_or_layer_params_one_of_the_two(held_gb, tmp_path, monkeypatch, capsys):
+    root, old, *_ = held_gb
+    f = tmp_path / "rel.json"
+    f.write_text("[]", encoding="utf-8")
+    assert _refit(root, *FIT, extra=("--reliability", str(f))) == 2
+    assert "one of the two" in capsys.readouterr().err
+    assert _refit(root) == 2
+    # gutenberg is no step-sister: refused in words, nothing written
+    from tests.hold.test_reliability import _entry
+    f.write_text(json.dumps([_entry()]), encoding="utf-8")
+    tree = _tree(root)
+    assert _refit(root, extra=("--reliability", str(f))) == 2
+    assert "step-sister" in capsys.readouterr().err
+    assert _tree(root) == tree
