@@ -255,3 +255,27 @@ def test_the_prompt_file_belongs_to_create_step(tmp_path):
                            root=str(tmp_path))
     with pytest.raises(CodexError, match="--prompt-file belongs to `create step`"):
         louise.cmd_create(a)
+
+
+def test_a_dry_run_builds_and_prints_her_codex_and_writes_nothing(monkeypatch, tmp_path, capsys):
+    """2026-12-08 (München, on the node): `create step --of met --name
+    met-described --dry-run` created her, half, and died on a read-only
+    /corpora. A dry run prints her Codex and her id, and writes nothing."""
+    import argparse
+    import json
+    from app import config, louise
+    from app.hold import collection as col
+    codex, _ = _built(monkeypatch, "met")
+    monkeypatch.setattr(config, "image_to_text_model", lambda: "d")
+    monkeypatch.setattr(config, "VEGA_URL", "http://v")
+    monkeypatch.setattr(config, "CHAT_URL", "http://m/v1")
+    monkeypatch.setattr(sc, "build", lambda *a, **k: codex)
+    monkeypatch.setattr(col, "create", lambda *a, **k: pytest.fail("a dry run created her"))
+    a = argparse.Namespace(plugin="step", recipe=None, step_of="met", name="met-described",
+                           dry_run=True, root=str(tmp_path), prompt_file=None)
+    assert louise.cmd_create_step(a) == 0
+    out, err = capsys.readouterr()
+    assert json.loads(out)["step_of"] == json.loads(codex.canonical())["step_of"], "her Codex, printed"
+    assert codex.collection_id in err and "nothing written" in err
+    assert "is loaded where it is not, to read its run" in err, "the load it costs, said first"
+    assert list(tmp_path.iterdir()) == []

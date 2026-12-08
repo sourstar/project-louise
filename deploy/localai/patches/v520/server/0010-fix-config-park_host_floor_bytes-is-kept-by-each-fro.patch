@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 10:21:43 +0000
+Subject: [PATCH] fix(config): park_host_floor_bytes is kept by each frontend,
+ as before
+
+v5.2.0's guard test ("classifies every runtime setting exactly once",
+core/config/setting_scopes_internal_test.go) fails on our parking
+setting: it has no scope. The setting is the RAM a park leaves free on a
+host, and each host has its own RAM, so it is an instance setting. Each
+frontend keeps it in its own runtime_settings.json, which is where every
+setting lived before the cluster settings, so nothing changes for a
+standalone node. The table of instance settings in the distributed-mode
+page names it.
+
+Not run here: the Go tests of core/config. The build host runs them.
+
+Assisted-by: Claude Code
+---
+ core/config/setting_scopes.go                   | 1 +
+ docs/content/administration/distributed-mode.md | 1 +
+ 2 files changed, 2 insertions(+)
+
+diff --git a/core/config/setting_scopes.go b/core/config/setting_scopes.go
+index 7fbbf237..3e52dd06 100644
+--- a/core/config/setting_scopes.go
++++ b/core/config/setting_scopes.go
+@@ -54,6 +54,7 @@ var instanceSettingReasons = map[string]string{
+ 	"p2p_relay_mode":                    "whether this host serves as a relay depends on its own reachability and bandwidth",
+ 	"p2p_relay_rate_limit":              "the bandwidth this host gives to its relay",
+ 	"p2p_mdns":                          "announces this host on its own local network",
++	"park_host_floor_bytes":             "the RAM a park leaves free on this host, which has its own RAM",
+ }
+ 
+ // clusterSettingKeys are the ScopeCluster settings: what users and clients
+diff --git a/docs/content/administration/distributed-mode.md b/docs/content/administration/distributed-mode.md
+index 56a47319..1fcac45d 100644
+--- a/docs/content/administration/distributed-mode.md
++++ b/docs/content/administration/distributed-mode.md
+@@ -1080,6 +1080,7 @@ Some settings stay with each frontend, in its own `runtime_settings.json`, becau
+ | `mitm_listen` | A listener on the host. |
+ | `p2p_relays`, `p2p_relay_paired` | The relay manager of each frontend's P2P host keeps this list. |
+ | `p2p_relay_mode`, `p2p_relay_rate_limit`, `p2p_mdns` | The relay service and the local network announce of each host. |
++| `park_host_floor_bytes` | The RAM a park leaves free on the host. |
+ | `logo_file`, `logo_horizontal_file`, `favicon_file` | Set by the branding upload, not by `POST /api/settings`. The uploaded files stay on the frontend that took the upload. |
+ 
+ - **Where they live.** In the same `cluster_shared_settings` table as the memory settings, in a document of their own (`runtime`) with its own revision. Each frontend also keeps a copy of the last document it applied in `cluster_settings_cache.json` in its configuration directory (mode `0600`). A frontend that starts while the database cannot be reached runs with that copy, not with the built-in defaults.
+-- 
+2.43.0
+

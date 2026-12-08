@@ -47,6 +47,14 @@ def test_both_series_are_on_v5_2_0_and_name_files_that_exist():
     assert _lines(ENGINE)[1][0] == _lines(SERVER)[1][0], "P1 heads both, one file"
 
 
+def test_the_server_s_parking_floor_has_a_scope():
+    """v5.2.0 asks every runtime setting for its scope in a cluster (core/config/setting_scopes.go's guard test):
+    the server series gives our parking floor one, as each frontend's own, and says so in the docs table."""
+    patches = "".join((PATCHES / l).read_text(encoding="utf-8") for l in _lines(SERVER)[1])
+    assert re.search(r'(?m)^\+\t"park_host_floor_bytes": +"[^"]+",$', patches)
+    assert "+| `park_host_floor_bytes` |" in patches
+
+
 def test_every_patch_is_a_mail_under_localai_s_policy():
     for series in (ENGINE, SERVER, MASTER):
         for line in _lines(series)[1]:
@@ -73,7 +81,7 @@ def test_the_engine_carries_every_inner_patch_of_qwen4_fa_renumbered():
 def test_the_readme_says_what_left_and_why():
     for said in ("c02884fb", "a4e5552d", "freeByStopping", "no fuzz", "invariant 12", "7c02357",
                  "0080-moe-cache-disk-host", "München", "choice B", "at-rest size", "#33697", "#33698", "1035",
-                 "GGML_SYCL_DISABLE_TOP_K_MASK", "fallback"):
+                 "GGML_SYCL_DISABLE_TOP_K_MASK", "fallback", "park_host_floor_bytes", "option A"):
         assert said in README, said
 
 

@@ -5,7 +5,7 @@ The operator, 2026-12-08: "I want to update localai to the latest version v5.2.0
 | | base | patches | tree after the last |
 |---|---|---|---|
 | engine (`../staged/engine-520.series`) | LocalAI v5.2.0 `238b1cbd` (2026-12-05), llama.cpp `a4e5552d` (2026-12-04) | P1 + 32 | `7532024f` |
-| server (`server.series`) | the same | P1 + 8 | `3add7288` |
+| server (`server.series`) | the same | P1 + 9 | `bcb67a05` |
 
 The engine is `engine-qwen4-fa.series` carried over line by line. The server is the node's server tree carried
 over the same way. Applying the files with `git am` onto `238b1cbd` gives both trees byte for byte.
@@ -57,6 +57,7 @@ Upstream added `configure_backend_sampling` and request priority. These now sit 
 - A load refused for room (`no_room_on_device`) records no load failure, inside upstream's new load goroutine.
 - `withNodeEnv` (upstream's prompt-cache env) comes before our model-name env.
 - `applyNoAvailableNodes` comes before our `applyNoRoomOnDevice`.
+- `park_host_floor_bytes` is an instance setting (0010). v5.2.0's guard test asks every runtime setting for its scope in a cluster; the floor is the RAM a park leaves free on its own host, so each frontend keeps it, as every setting was kept before. München's build of the server tree found it: one `core/config` test failed, and it passes on the base.
 
 ## Not done here
 
@@ -116,6 +117,10 @@ What master brings that we want: SYCL `get_rows` int overflow (#33657), in-place
 | 1017 (our MoE record) | The cache's constructor pins and opens master's reader first, then fills from the record. |
 | 1033 | Master has the kernel, so our port is dropped and upstream's kernel runs. Only our switch stays: `GGML_SYCL_DISABLE_TOP_K_MASK=1` reports the op unsupported, so the generic path can still be measured against the kernel on the card (docs/notes/qwen4.md). |
 | 0014, 1008, 1012, 1028 | The hunks moved; the change is the same. |
+
+The MoE cache is **option A** (the operator, 2026-12-08: "keep option A"): both designs stay, and the memory decides which runs. Master's runs where the experts fit in RAM: they are left in the file, pinned where RAM allows, and uploaded from there. LocalAI's runs for a model larger than RAM: its own RAM cache, kept to a memory budget and sized by itself, with its faster prompt reads. The rejected options were master's design alone (B: LocalAI's RAM tier and its prompt speed-ups lost, and a fork of LocalAI's fit code to carry) and staying on `a4e5552d` (C). `LLAMA_LOCALAI_MOE_STREAM=0` runs master's design alone, so B can be measured on the card without a build. No model on the node uses the MoE cache today: they all fit on the card.
+
+The top-k mask waits for München's `test-backend-ops perf -o TOP_K_MASK` on the card: master's kernel against the generic path. The two kernels compute the same mask (each cell is −inf or a copy of the input), and they differ only in threads per row (ours 256, master's 512, capped at the card's maximum).
 
 Not checked here: the SYCL build, the gRPC server build and its tests, and `test-backend-ops` TOP_K_MASK on the card. München owes these, then every gate as for a new engine. Two behaviours are new and are measured, not assumed:
 - the MoE cache's upload order: the RAM tier, then the streaming engine, then master's reader;

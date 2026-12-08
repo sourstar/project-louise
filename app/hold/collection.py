@@ -135,7 +135,12 @@ def link_shared_roots(root: Path, name: str) -> bool:
                              f"this name? Nothing is linked over it")
         target.mkdir(parents=True, exist_ok=True)
         base.mkdir(parents=True, exist_ok=True)
-        (base / SHARD_DIR).symlink_to(target, target_is_directory=True)
+        link = base / SHARD_DIR
+        # ITS OWN LINK, LEFT BY A RUN THAT DIED AFTER IT (2026-12-08, München:
+        # a rerun of a half-made create failed on FileExistsError): kept; a
+        # link elsewhere, or a directory, is still refused by symlink_to
+        if not (link.is_symlink() and os.readlink(link) == str(target)):
+            link.symlink_to(target, target_is_directory=True)
         linked = True
     origins = os.getenv("ORIGINS_ROOT", "").strip()
     link = base / "origin"
