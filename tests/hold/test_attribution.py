@@ -310,6 +310,20 @@ def test_campaign_2s_record_contradictions_disagree(text, medium):
 
 
 @pytest.mark.parametrize("text, medium", [
+    ("This is likely a bronze sculpture of a horse.", "Marble"),
+    ("It appears to be a marble statue.", "Bronze"),
+    ("It is likely a terracotta vessel.", "Bronze"),
+    ("This is likely carved wood figurine.", "Limestone"),
+    ("It is possibly ivory or bone figurine.", "Wood"),
+])
+def test_a_material_said_of_the_work_by_its_noun_is_not_a_parts(text, medium):
+    """Architecture's review of #1286: version 3's part rule read the noun
+    that names the work ("a bronze sculpture") as a part, and silenced the
+    plainest contradictions version 2 flagged."""
+    assert {k for k, _ in said(text, rec(medium=medium))} == {"material"}
+
+
+@pytest.mark.parametrize("text, medium", [
     ("The print is likely an engraving.", "Wood engraving"),
     ("It is likely a lithograph.", "Commercial color lithograph"),
     ("It may be an etching or aquatint.", "Etching and aquatint"),

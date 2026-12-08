@@ -120,8 +120,10 @@ _SAID = re.compile(
     rf"|\b{_GILT}({_MATW})\s+{_IDENT_NOUNS}\b",
     re.I)
 #: after the said material and its alternatives, a noun that is not the work
-#: makes the material a part's ("ivory or bone pads", version 3)
-_PART_AFTER = re.compile(r"^\s+(?!and\b|with\b|or\b|in\b|of\b|that\b|which\b)[a-z]", re.I)
+#: makes the material a part's ("ivory or bone pads", version 3); a noun that
+#: names the work itself ("a bronze sculpture", "a marble statue") does not
+#: (Architecture's review of #1286: the first version silenced those)
+_PART_AFTER = re.compile(rf"^\s+(?!and\b|with\b|or\b|in\b|of\b|that\b|which\b|{_IDENT_NOUNS}\b)[a-z]", re.I)
 #: the alternatives that follow a said material: "basalt or similar volcanic rock"
 _ALT = re.compile(rf"^(?:\s*(?:,|or|,\s*or)\s+(?:(?:a|an)\s+)?(?:[\w-]+\s+)?({_MATW})\b)", re.I)
 _FLAT = re.compile(r"\bon (?:canvas|panel|paper|wood|silk|vellum|parchment|copper)\b|\bprint\b|photograph", re.I)
@@ -321,4 +323,4 @@ def rules_digest() -> str:
 
 
 #: `attribution.VERSION` -> the rules' digest it names
-DIGESTS: dict[int, str] = {3: "bc9eccd62447a72a53273df9b8f2922c41fafc10cf3fe3ca64d11fe9716132f8"}
+DIGESTS: dict[int, str] = {3: "30888ebe5ef0767d56d49d6e8d50faea54797ce69bc170ffac497a657a54c81b"}
