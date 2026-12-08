@@ -107,9 +107,11 @@ The operator, 2026-12-08: "Llama.cpp switch to master and fix latest localai".
 
 | | base | patches | tree after the last |
 |---|---|---|---|
-| engine on master (`../staged/engine-520-master.series`) | the same | P1 + 34 | `16f5b419` |
+| engine on master (`../staged/engine-520-master.series`) | the same | P1 + 35 | `6a50f490` (`16f5b419` before 0036) |
 
 `engine-520-master.series` is `engine-520.series` plus one LocalAI commit, `0034`, listed last (after `0035`). It moves `LLAMA_VERSION` from `a4e5552d` to master `7c02357ab206` (111 commits later) and carries the patches onto it. All 67 apply to `7c02357` with no fuzz (1039 at line offsets only). The patched tree equals a hand merge of the same changes. Every changed C/C++ file outside SYCL and Metal passes a CPU syntax check. `engine-520.series` (`a4e5552d`) stays the fallback until master passes its gates.
+
+After `0034` come the fixes made on master alone, which the fallback does not carry: **`0036`** (inner **1040**, PR #1308). A speech step the device had no room for (OmniVoice's backbone context, made for each request, or a graph it could not allocate) failed as error `500`, "TTS prompt processing failed". It now answers `no_room_on_device` (`503`), the server keeps serving, and `app/speech.py` makes room and asks once more (rule B). München's card test (2026-12-08, `sycl_f16-9aac1aeea700`, card full): armed refusal → `503` in 59 ms from the same process; the next sentence `200` in 1.8 s.
 
 What master brings that we want: SYCL `get_rows` int overflow (#33657), in-place ops on a writable backend (#33716), SYCL's top-k mask kernel (#33697).
 

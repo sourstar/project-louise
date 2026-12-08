@@ -5,7 +5,8 @@ Held here: both series name their files and v5.2.0 as their base; every patch is
 engine carries every inner llama.cpp patch of engine-qwen4-fa (renumbered 1000 up, after LocalAI's own 0001-0090)
 but those the README names as upstream's, plus the SYCL binary-op fix (1039); no inner patch keeps a number LocalAI's own could take; the engine's name.
 The engine on llama.cpp master (the operator, 2026-12-08: "Llama.cpp switch to master and fix latest localai") is the
-same series plus one commit that moves LLAMA_VERSION to master and carries the patches onto it."""
+same series plus one commit that moves LLAMA_VERSION to master and carries the patches onto it, then the fixes made on
+master alone (0036, inner 1040: a speech step the device has no room for answers no_room_on_device)."""
 import os
 import re
 import subprocess
@@ -22,7 +23,9 @@ BASE = "238b1cbdb5d3c60cb33e62f3afef347c520a6921"   # LocalAI v5.2.0
 INNER_DIR = "backend/cpp/llama-cpp/patches/"
 UPSTREAM_HAS = {"0032-model-qwen4.patch"}           # qwen4_moe is in llama.cpp a4e5552d
 NAME = "39a02113713c"
-MASTER_NAME = "4d8f9df56a8c"
+MASTER_NAME = "9aac1aeea700"
+# made on master after its move, in no fallback: a speech step the device has no room for (inner 1040; PR #1308)
+MASTER_ONLY = ["v520/engine/0036-fix-llama-cpp-a-speech-step-the-device-has-no-room-f.patch"]
 # added on v5.2.0, not in qwen4-fa: the SYCL binary-op fix (v520/engine/0035; qwen4-launches' staged 0051, inner 0039)
 ADDED_ON_520 = {"1039-sycl-bin-bcast-types.patch"}
 LLAMA_MASTER = "7c02357ab206c079d3aa1a7b58fb8319126ac7c4"
@@ -104,14 +107,15 @@ def _inner_deleted(patch: Path) -> set[str]:
 
 def test_the_master_engine_is_the_engine_plus_one_commit_that_moves_llama_cpp_to_master():
     engine, master = _lines(ENGINE)[1], _lines(MASTER)[1]
-    assert master[:-1] == engine and len(master) == len(engine) + 1
-    last = (PATCHES / master[-1]).read_text(encoding="utf-8")
+    move = master[len(engine)]
+    assert master[:len(engine)] == engine and master[len(engine) + 1:] == MASTER_ONLY
+    last = (PATCHES / move).read_text(encoding="utf-8")
     assert re.search(r"(?m)^\+LLAMA_VERSION\?=" + LLAMA_MASTER + "$", last)
     assert re.search(r"(?m)^-LLAMA_VERSION\?=a4e5552d", last)
     before = set()
     for line in engine:
         before |= _inner_added(PATCHES / line)
-    added, deleted = _inner_added(PATCHES / master[-1]), _inner_deleted(PATCHES / master[-1])
+    added, deleted = _inner_added(PATCHES / move), _inner_deleted(PATCHES / move)
     # master has the SYCL top-k mask kernel (#33697): our port leaves, its switch stays; 1035 keeps a group with the
     # RAM tier unpinned (master pins mmap'd experts in place, #33612)
     assert deleted == {"1033-sycl-top-k-mask.patch"} and deleted <= before
@@ -119,3 +123,15 @@ def test_the_master_engine_is_the_engine_plus_one_commit_that_moves_llama_cpp_to
     assert all(re.match(r"1\d{3}-", n) for n in added)
     switch = last[last.index("b/" + INNER_DIR + "1033-sycl-top-k-mask-switch.patch"):]
     assert "GGML_SYCL_DISABLE_TOP_K_MASK" in switch.split("\ndiff --git ", 1)[0]
+
+
+def test_the_fixes_made_on_master_add_one_inner_patch_each_after_every_other():
+    """0036 carries inner 1040 alone, numbered after every inner patch before it (prepare.sh's glob order)."""
+    before = set()
+    for line in _lines(MASTER)[1][:-len(MASTER_ONLY)]:
+        before |= _inner_added(PATCHES / line)
+    for line in MASTER_ONLY:
+        added = _inner_added(PATCHES / line)
+        assert added == {"1040-mtmd-omnivoice-no-room.patch"}, (line, added)
+        assert max(before) < min(added)
+        before |= added
