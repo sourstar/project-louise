@@ -277,4 +277,5 @@ def test_a_dry_run_builds_and_prints_her_codex_and_writes_nothing(monkeypatch, t
     out, err = capsys.readouterr()
     assert json.loads(out)["step_of"] == json.loads(codex.canonical())["step_of"], "her Codex, printed"
     assert codex.collection_id in err and "nothing written" in err
+    assert "is loaded where it is not, to read its run" in err, "the load it costs, said first"
     assert list(tmp_path.iterdir()) == []

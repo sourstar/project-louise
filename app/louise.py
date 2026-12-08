@@ -311,6 +311,13 @@ def cmd_create_step(a) -> int:
     server = config.CHAT_URL.removesuffix("/v1")
     root = a.root or _default_root()
     given = getattr(a, "prompt_file", None)
+    if getattr(a, "dry_run", False):
+        # SAID BEFORE IT HAPPENS (München's review, 2026-12-08: a dry run on the
+        # node cold-loaded the 35B describer and unloaded the chat model): her
+        # Codex names the describer's run, read from VeGa, which knows it only
+        # for a LOADED model — so a dry run loads it too, and writes nothing
+        print(f"dry run: {model} is loaded where it is not, to read its run "
+              f"(another model may be unloaded for it); nothing is written", file=sys.stderr)
     codex = step_create.build(Path(root), a.step_of, server=server, model=model,
                               vega_url=config.VEGA_URL,
                               prompt=step_create.prompt_file(given) if given else None,
