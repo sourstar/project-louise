@@ -22,8 +22,9 @@
 #      behind a closed checkpoint
 #
 #   exit 0   nothing to do, or the units stopped and the state restored
-#   exit 1   the worker container is not running (apps are never started from here), docker
-#            failed, a unit was refused or would not stop, or the restore failed (the
+#   exit 0   also: the worker container is not running (at boot, before TrueNAS starts the
+#            app, or stopped on purpose) — said, nothing checked; apps are never started here
+#   exit 1   docker failed, a unit was refused or would not stop, or the restore failed (the
 #            checkpoint stays open; the next run tries again)
 #
 #   CONTAINER  the worker (ix-louise-rag-worker-1)   AFTER  2h   LOG  /root/measure/watchdog.log
@@ -41,8 +42,13 @@ print("\n".join(v) if isinstance(v, list) else ("" if v is None else v))' "$1" "
 
 running=$(docker inspect -f '{{.State.Running}}' "$C" 2>/dev/null)
 if [ "$running" != "true" ]; then
+    # NOT A FAILURE (2026-12-08, a failed louise-watchdog unit in TrueNAS's boot
+    # log): the timer is Persistent, so it runs at boot before TrueNAS starts
+    # the app, and a node stopped on purpose ("the node can be stopped any
+    # time", RULE 1) has nothing to watch either. Said, exit 0; the next run
+    # checks again. Nothing can be restored without the worker anyway.
     say "the worker container $C is not running (${running:-no such container}): nothing checked, nothing stopped; apps are not started from here"
-    exit 1
+    exit 0
 fi
 
 out=$(checkpoint watch --after "$AFTER" --dry-run --json); code=$?

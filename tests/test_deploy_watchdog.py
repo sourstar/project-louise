@@ -86,7 +86,9 @@ def test_only_louise_units_are_stopped_never_the_watchdog_and_a_refusal_is_said(
 
 def test_a_worker_that_is_not_running_is_said_and_nothing_is_started(tmp_path):
     p, calls, log = _run(tmp_path, _node(tmp_path, running="false"))
-    assert p.returncode == 1 and len(calls) == 1 and calls[0].startswith("docker inspect")
+    # exit 0: at boot the timer runs before TrueNAS starts the app (2026-12-08,
+    # a failed unit in the boot log), and a stopped node is not a failed watchdog
+    assert p.returncode == 0 and len(calls) == 1 and calls[0].startswith("docker inspect")
     assert "is not running (false)" in log and "apps are not started from here" in log
 
 
