@@ -26,8 +26,9 @@ louise-watchdog.timer`, then remove the two unit files.
 ## What a run does
 
 Every 10 minutes (`louise-watchdog.sh`): if the worker container
-`ix-louise-rag-worker-1` is not running it logs that and exits 1 — it never
-starts an app. Otherwise it asks `checkpoint watch --dry-run`; when a
+`ix-louise-rag-worker-1` is not running it logs that and exits 0 — at boot
+the timer runs before TrueNAS starts the app, and a stopped node is not a
+failed watchdog — and it never starts an app. Otherwise it asks `checkpoint watch --dry-run`; when a
 checkpoint is open and no beat has come for 2 h (and no declared step is
 still running), it `systemctl stop`s each dev unit — `louise-…` names only,
 never `louise-watchdog`, anything else refused and logged — and then
