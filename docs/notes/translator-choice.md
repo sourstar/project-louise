@@ -501,7 +501,7 @@ the F16 cache, `parallel:7`. The gain through Louise is a fifth, not the
 of 1.85 s, and the wave 1.44 s beside the embedder. The idle 0.68 s says the
 rest is the card's sharing, scheduling.md's business, not the translator's.
 
-## 2026-12-08: query mode's 35B — MADLAD or the chat model? (choice C, open)
+## 2026-12-08: query mode's 35B — MADLAD or the chat model? (choice C: A, MADLAD stays)
 
 Query mode's chat model is now a 35B (Qwen3.6-35B-A3B, or Qwen4-35B-A3B
 as chat_large). The operator asked whether MADLAD still earns its place on
@@ -541,4 +541,56 @@ To run it:
   translation and the answer queue on one slot.
 - A otherwise.
 
-The results go here.
+**Result (München, on the node, 2026-12-08; ended 08:11Z): A, MADLAD stays.**
+- Data: 490 rows per file, all in query mode.
+- Code: 67a302f until 07:33Z, then 30072c9 from 07:40Z; the run stopped
+  cleanly between the two.
+- The preload's line, logged at 07:34:18Z: `louise-translate-madlad`
+  "preloaded over the card, to be paged".
+
+The 35B is not worse on MRR: no row reaches p < 0.05. But it is slower on
+the `node` targets, and B needed both.
+
+Fused list before the reranker, work level; each cell is MRR / R@10 / R@50:
+
+| queries | n | madlad-now | chat-35b | wins (35B +/−) | p |
+|---|---|---|---|---|---|
+| descriptive | 451 | 0.256 / 0.448 / 0.630 | 0.263 / 0.459 / 0.643 | +35/−30 | 0.620 |
+| English | 150 | 0.227 / 0.400 / 0.560 | 0.229 / 0.407 / 0.567 | +6/−8 | 0.791 |
+| not English | 301 | 0.270 / 0.472 / 0.664 | 0.279 / 0.485 / 0.681 | +29/−22 | 0.401 |
+| not English, no edition | 110 | 0.188 / 0.364 / 0.582 | 0.207 / 0.400 / 0.636 | +17/−9 | 0.169 |
+| titles | 39 | 0.515 / 0.821 / 0.923 | 0.516 / 0.769 / 0.923 | +3/−5 | 0.727 |
+
+`madlad-recheck` matches `madlad-now` (+1/−3, p = 0.625), so the index and
+the harness reproduce.
+
+Seconds per query, median (p10–p90):
+
+| targets | madlad-now | chat-35b |
+|---|---|---|
+| `node` | 2.45 (1.62–3.27) | 3.42 (2.56–4.22) |
+| `gutenberg` | 1.11 (0.73–1.54) | 1.55 (1.12–1.93) |
+
+The trend favours the 35B on queries that are not English and have no
+edition: +0.019 MRR, 17 wins against 9, but p = 0.169. It is worth taking
+again if the 35B gets faster, or as the larger set grows.
+
+**A defect the run found, fixed the same day.** WQ1157010-en came back empty
+from the 35B both times it was asked, the second time alone, in 5.27 s and
+with no exception.
+- What happened: the answer's token cap, max(600, 40·N), was 600 for 14
+  targets. It grew with the number of languages but not with the query's
+  length (25 words). The answer, 1,855 characters of valid JSON, was cut
+  mid-"sv" with "zh" never begun. `json.loads` failed, and the `except`
+  returned {} without a word.
+- Why it matters: in the product this path is the fallback whenever MADLAD
+  fails or lacks a language. Every long query reaching it lost all its
+  translations, silently.
+- The fix (`llm.translate_budget`, `llm._pairs`,
+  tests/test_translate_query_budget.py):
+  - Each language now gets twice the query's length in tokens, plus 16.
+    The cap is never lower than before, and it is 1,736 tokens for this
+    query.
+  - A cut answer keeps every pair it finished.
+  - Whatever is lost is named in one `[query]` line, with the reason. The
+    query's text is not logged.
