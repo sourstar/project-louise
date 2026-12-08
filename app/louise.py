@@ -315,6 +315,14 @@ def cmd_create_step(a) -> int:
                               vega_url=config.VEGA_URL,
                               prompt=step_create.prompt_file(given) if given else None,
                               say=lambda line: print(line, file=sys.stderr))
+    if getattr(a, "dry_run", False):
+        # 2026-12-08 (München, on the node): --dry-run was never read here, and
+        # `create step --of met --name met-described --dry-run` created her —
+        # half, from the web container, dying on a read-only /corpora. A dry
+        # run builds and prints her Codex, and writes nothing
+        sys.stdout.write(cx.dumps(codex).decode("utf-8") + "\n")
+        print(f"dry run: nothing written; `{a.name}` would be {codex.collection_id}", file=sys.stderr)
+        return 0
     created = col.create(root, codex, name=a.name)
     for member, src in col.complete_members(root, created):
         print(f"member: {member} — from {src}", file=sys.stderr)
