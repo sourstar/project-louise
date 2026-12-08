@@ -5,7 +5,7 @@ The operator, 2026-12-08: "I want to update localai to the latest version v5.2.0
 | | base | patches | tree after the last |
 |---|---|---|---|
 | engine (`../staged/engine-520.series`) | LocalAI v5.2.0 `238b1cbd` (2026-12-05), llama.cpp `a4e5552d` (2026-12-04) | P1 + 32 | `7532024f` |
-| server (`server.series`) | the same | P1 + 8 | `3add7288` |
+| server (`server.series`) | the same | P1 + 9 | `bcb67a05` |
 
 The engine is `engine-qwen4-fa.series` carried over line by line. The server is the node's server tree carried
 over the same way. Applying the files with `git am` onto `238b1cbd` gives both trees byte for byte.
@@ -57,6 +57,7 @@ Upstream added `configure_backend_sampling` and request priority. These now sit 
 - A load refused for room (`no_room_on_device`) records no load failure, inside upstream's new load goroutine.
 - `withNodeEnv` (upstream's prompt-cache env) comes before our model-name env.
 - `applyNoAvailableNodes` comes before our `applyNoRoomOnDevice`.
+- `park_host_floor_bytes` is an instance setting (0010). v5.2.0's guard test asks every runtime setting for its scope in a cluster; the floor is the RAM a park leaves free on its own host, so each frontend keeps it, as every setting was kept before. München's build of the server tree found it: one `core/config` test failed, and it passes on the base.
 
 ## Not done here
 
