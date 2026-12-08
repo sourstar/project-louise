@@ -3055,47 +3055,42 @@ def _counts_ttl_for(name: str) -> float:
     return max(_COUNTS_TTL_S, took / _COUNTS_MAX_DUTY)
 
 
-def _counts_age_for_rates(counts: dict, age: float) -> float:
-    """How old the stage counts the rates are measured on are: 0 where the
-    live counts lay over them (they are as of now), the scan's age otherwise.
-
-    2026-12-08 (München, wikidata): the live counts moved at every write
-    while the sampler dated them by the last SCAN (06:44:32Z, the base), so
-    each window's progress was divided by the 1 s floor of a span that
-    never grew — "+13.717.055/h, ETA ~7 min" on a card embedding ~16k/h —
-    and a node idle for hours was never seen to stall."""
-    return 0.0 if counts.get("live") else age
-
-
-def _with_live(collection, got: tuple[dict | None, float]) -> tuple[dict | None, float]:
+def _with_live(collection, got: tuple[dict | None, float]
+               ) -> tuple[dict | None, float, frozenset[str]]:
     """The counts with the LIVE ones laid over them (app/live_counts.py): the
     total, in scope, parsed, indexed and embedded current at every write; the
-    rest the last scan's. A manifest with no base yet: the scan's alone."""
+    rest the last scan's. A manifest with no base yet: the scan's alone.
+    Returns (counts, the scan's age, the keys that are LIVE — true now, not
+    at the scan: `status.rates` dates each stage by its own count)."""
     counts, age = got
     if counts is None:
-        return got
+        return counts, age, frozenset()
     # read-only (db.read_only_connect): one row on every card of every
     # Library render, never the schema script and the migrations `connect`
     # runs (1.27 ms against 0.56 ms a manifest, measured on a small one)
     try:
         con = db.read_only_connect(collection)
         if con is None:
-            return got
+            return counts, age, frozenset()
         try:
             live = live_counts.read(con)
         finally:
             con.close()
     except Exception:   # noqa: BLE001 — the scan's counts, as before
-        return got
+        return counts, age, frozenset()
     if live is None:
-        return got
-    # `live`: these five are as of NOW, whatever the scan's age says — the
-    # rate sampler dates them by it (`_counts_age_for_rates`)
-    return {**counts, **live, "live": 1}, age
+        return counts, age, frozenset()
+    return {**counts, **live}, age, frozenset(live)
 
 
 def _document_counts(collection) -> tuple[dict | None, float]:
     """The last scan's counts with the live ones over them (`_with_live`)."""
+    return _document_counts_dated(collection)[:2]
+
+
+def _document_counts_dated(collection) -> tuple[dict | None, float, frozenset[str]]:
+    """(counts, the scan's age, the count keys that are live, true now) —
+    what a RATE needs: each count with the time it was true."""
     return _with_live(collection, _scanned_counts(collection))
 
 
@@ -3550,7 +3545,7 @@ def _collection_shelf(collection: collections_mod.Collection,
     # Counts come from the shared cache (see _document_counts): one scan per
     # collection, reused by the Stats page, refreshed behind the request
     # rather than in front of it.
-    counts, counts_age = _document_counts(collection)
+    counts, counts_age, live_keys = _document_counts_dated(collection)
     counts_pending = counts is None
     if counts_pending:
         counts = {k: 0 for k in _COUNT_KEYS}
@@ -3702,8 +3697,8 @@ def _collection_shelf(collection: collections_mod.Collection,
             stages, fetched=fetched, embed_mode=embed_mode)
         stage_rates, stage_etas, stage_eta_why, _samples = status_mod.rates(
             con, str(collection.manifest_path), cur, remaining, workable,
-            counts_age=_counts_age_for_rates(counts, counts_age), sample_write=_sample_write,
-            live=bool(counts.get("live")))
+            counts_age=counts_age, sample_write=_sample_write,
+            live_stages=status_mod.live_stages(live_keys))
         # rdf is not stalled when it is simply AHEAD: the worker gives the
         # thread to fts whenever a full batch is ready (_next_book), so a
         # stage whose output already outruns its consumer by a batch or

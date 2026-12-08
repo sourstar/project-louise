@@ -86,6 +86,10 @@ def test_the_card_reads_the_live_counts_over_the_scans(tmp_path, monkeypatch):
     monkeypatch.setattr(web, "_scanned_counts", lambda collection: ({"total": 3, "rdf_done": 0, "blocked": 7}, 900.0))
     counts, age = web._document_counts(c)
     assert counts["rdf_done"] == 3 and counts["blocked"] == 7 and age == 900.0
+    # each count with the time it was true: the live keys beside the counts,
+    # never a marker inside them (München's review: it reached /api/status)
+    counts, age, live = web._document_counts_dated(c)
+    assert live == {"total", "in_scope", "rdf_done", "fts_done", "embed_done"} and "live" not in counts
 
 
 def test_the_card_reads_them_read_only_without_the_schema_script(tmp_path, monkeypatch):
@@ -118,9 +122,9 @@ def test_live_counts_are_dated_now_for_the_rates(monkeypatch):
     window's progress was divided by a 1 s span: "+13.717.055/h, ETA ~7 min"
     on a card embedding ~16k/h."""
     import types
-    from app import status, web
-    assert web._counts_age_for_rates({"embed_done": 5, "live": 1}, 12_000.0) == 0.0
-    assert web._counts_age_for_rates({"embed_done": 5}, 600.0) == 600.0
+    from app import status
+    assert status.live_stages({"total", "in_scope", "rdf_done", "fts_done", "embed_done"}) == \
+        {"rdf", "fts", "embed"}
     now = 1_796_724_400
     monkeypatch.setattr(status, "time", types.SimpleNamespace(time=lambda: float(now)))
     stages = status.STAGES
@@ -130,12 +134,14 @@ def test_live_counts_are_dated_now_for_the_rates(monkeypatch):
            "embed_pts": now - 600, "embed_pc": 40_231_433}
     status.STAGE_RATE_MEMO["m"] = dict(rec)
     work = {k: 0 for k in stages} | {"embed": 35_000_000}
-    rates, *_ = status.rates(None, "m", cur, work, work, counts_age=0.0, sample_write=lambda *a: None,
-                             live=True)
+    rates, *_ = status.rates(None, "m", cur, work, work, counts_age=12_000.0,
+                             sample_write=lambda *a: None, live_stages=frozenset({"embed"}))
+    # the scan 12,000 s old: the live embed count is dated now, never by it
     assert rates["embed"] == 16_356, "2,726 documents over the 600 s they took"
     # a record sampled on the scan's clock over live counts: baselined, never decayed from
     status.STAGE_RATE_MEMO["m"] = {**rec, "clock": None, "embed_ph": 13_717_055, "embed_n": 5}
-    rates, etas, why, _ = status.rates(None, "m", cur, work, work, counts_age=0.0,
-                                       sample_write=lambda *a: None, live=True)
+    rates, etas, why, _ = status.rates(None, "m", cur, work, work, counts_age=12_000.0,
+                                       sample_write=lambda *a: None, live_stages=frozenset({"embed"}))
     assert rates["embed"] is None and why["embed"] == "measuring — no rate yet"
     status.STAGE_RATE_MEMO.pop("m", None)
+

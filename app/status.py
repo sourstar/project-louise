@@ -877,13 +877,22 @@ def progress(stages: dict[str, StageStatus], *, fetched: dict | None, embed_mode
     return cur, target, remaining, workable
 
 
-#: the clock the samples are dated by: 2 since live counts are dated now
-#: (2026-12-08); a record of another clock is baselined afresh
+#: the clock the samples are dated by: 2 since each stage is dated by its
+#: own count (2026-12-08); a record of another clock is baselined afresh
 RATE_CLOCK = 2
+#: the stage each count key measures
+STAGE_OF_KEY = {"rdf_done": "rdf", "fts_done": "fts", "embed_done": "embed"}
+
+
+def live_stages(live_keys) -> frozenset[str]:
+    """The document stages whose counts are LIVE (app/live_counts.py): true
+    at the moment they are read, whatever the scan's age."""
+    return frozenset(STAGE_OF_KEY[k] for k in live_keys if k in STAGE_OF_KEY)
 
 
 def rates(con, memo_key: str, cur: dict[str, int], remaining: dict[str, int],
-          workable: dict[str, int], *, counts_age: float, sample_write, live: bool = False
+          workable: dict[str, int], *, counts_age: float, sample_write,
+          live_stages: frozenset[str] = frozenset()
           ) -> tuple[dict, dict, dict, dict]:
     """(rate per hour, ETA, the ETA's reason, samples) per stage, from the
     samples persisted for this manifest (`STAGE_RATE_KEY`, memory first).
@@ -917,8 +926,17 @@ def rates(con, memo_key: str, cur: dict[str, int], remaining: dict[str, int],
     # the first window after a restart — baselined on stored counts
     # minutes old — read 1.5x high. A stage's sample carries the time its
     # count was taken; the fetch counter is read live, at now.
+    #
+    # EACH STAGE BY ITS OWN COUNT (2026-12-08, München, wikidata: "+13.717.055/h,
+    # ETA ~7 min" on a card embedding ~16k/h). The live counts
+    # (app/live_counts.py) are true when READ, but all three stages were dated
+    # by the scan's age: the base's 06:44:32Z for ever, so every window's
+    # progress went over a 1 s span that never grew, and 3.4 h of no
+    # embedding never read as a stall. A count and the time it was true
+    # travel together: `live_stages` are dated now, the scanned ones at their
+    # scan; the fetch counter is read live.
     counted_at = now_i - int(counts_age or 0)
-    seen_at = {"rdf": counted_at, "fts": counted_at, "embed": counted_at, "fetch": now_i}
+    seen_at = {"fetch": now_i, **{k: now_i if k in live_stages else counted_at for k in DOC_STAGES}}
     rec_sr = STAGE_RATE_MEMO.get(memo_key)
     if rec_sr is None:
         # warm start after a web restart: the last persisted sample
@@ -932,7 +950,7 @@ def rates(con, memo_key: str, cur: dict[str, int], remaining: dict[str, int],
     # A RECORD SAMPLED ON THE SCAN'S CLOCK OVER LIVE COUNTS (before
     # RATE_CLOCK 2) holds a rate measured over a 1 s span (web
     # `_counts_age_for_rates`): baselined afresh, never decayed from
-    if live and rec_sr is not None and rec_sr.get("clock") != RATE_CLOCK:
+    if live_stages and rec_sr is not None and rec_sr.get("clock") != RATE_CLOCK:
         rec_sr = None
     if rec_sr is None or any(k not in rec_sr for k in STAGES):
         # first sight or a pre-upgrade record: fresh baseline
