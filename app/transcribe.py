@@ -18,6 +18,9 @@ request names none (`[speech] stt_model`), after what only Louise adds:
 - THE MODELS STAY LOADED WHILE A READER SPEAKS: both pinned
   (app/model_pins.py) from the first clip and released speech.IDLE_S after
   the end of the last (`speech.pinned`, HOLDER).
+- NO SPEAKER LABELS UNLESS ASKED: `diarize=false` is sent where the
+  request does not say (`DIARIZE_DEFAULT`); a model file with a diarization
+  companion otherwise runs it on every clip.
 - A VAD THAT FAILS COSTS THE TRIM, NOT THE QUESTION: an error status (400
   for a model or audio it refuses, 500 for its backend), no answer or one
   that cannot be read sends the clip on whole — never an empty transcript —
@@ -57,6 +60,8 @@ CALL_TIMEOUT_S = 180.0
 #: the VAD of one clip (silero: milliseconds a second of audio, plus a load)
 VAD_TIMEOUT_S = 60.0
 HOLDER = "speech-input"
+#: what is sent for `diarize` where the request says nothing
+DIARIZE_DEFAULT = "false"
 JSON = "application/json"
 TEXT = "text/plain; charset=utf-8"
 
@@ -239,6 +244,12 @@ def transcribe(audio: bytes, filename: str, content_type: str, fields: list[tupl
         return _error(400, "no speech-to-text model is set on this node: "
                            "`louise node speech set --stt <model>`", "off")
     form["model"] = model
+    # NO DIARIZATION UNLESS ASKED: LocalAI runs a model file's diarization
+    # companion on every transcription unless the request says
+    # `diarize=false` — on the node's STT a Sortformer pass nobody read,
+    # ~25 % of each clip (speechbrain-stt-and-speaker-id.md §4). A client
+    # that asks for it (`diarize=true`) still gets it.
+    form.setdefault("diarize", DIARIZE_DEFAULT)
     if not audio:
         return _error(400, "the upload holds no audio", "off")
     fmt = str(form.get("response_format") or "json")

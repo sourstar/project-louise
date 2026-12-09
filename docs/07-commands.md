@@ -2141,7 +2141,10 @@ fast drive, or where the voice's recording is not listed, none is kept and
 none offered. `POST /v1/audio/transcriptions` (multipart `file`,
 `model`, `language`, `response_format`, … — OpenAI's shape; at most 25 MB,
 413 above): the node's `stt_model` where none is named, 400 where there is
-neither. Where `[speech] vad_model` is set, a clip that is a WAV of 16-bit
+neither; `diarize=false` where the request does not say, so a model with a
+diarization companion labels speakers only when asked (*amended
+2026-12-09*: ~25 % of each clip went to an unread diarization;
+docs/notes/speechbrain-stt-and-speaker-id.md §4.1). Where `[speech] vad_model` is set, a clip that is a WAV of 16-bit
 samples at 16 kHz, mono (the Ask page's) goes first to LocalAI's `POST
 /v1/vad` (`{model, audio: [float32 samples]}` → `{segments: [{start, end}]}`
 in seconds, an `end` of 0 being a segment still open at the clip's end), and
