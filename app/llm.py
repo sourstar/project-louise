@@ -171,7 +171,8 @@ def warm(level: Level = Level.CHAT) -> None:
         url, body = _request([{"role": "user", "content": "OK"}], stream=False,
                              temperature=0.0, max_tokens=1, num_ctx=0)
         with dispatch.interactive(level):
-            return httpx.post(url, json=body, timeout=bound_s, headers=dispatch.level_headers())
+            return httpx.post(url, json=body, timeout=bound_s, headers=dispatch.level_headers(),
+                              auth=httpc.AUTH)
 
     model_load.ensure_loaded(config.CHAT_URL, config.CHAT_MODEL, send,
                              caller=level.name.lower(), max_age_s=0.0)
@@ -413,7 +414,7 @@ def chat_reply(messages: list[dict], temperature: float | None = 0.3, max_tokens
                          max_tokens=max_tokens, num_ctx=num_ctx, sampling=sampling, think=think)
     body.update(fields or {})
     with dispatch.call(config.CHAT_URL, level, timeout=timeout), \
-            httpx.Client(timeout=timeout) as client:
+            httpx.Client(timeout=timeout, auth=httpc.AUTH) as client:
         # the card refused the chat its memory: room made, asked again — an
         # ANSWER until room is made (operator, 2026-11-30), a short call once more
         r = _post_with_room(lambda: client.post(url, json=body, headers=dispatch.level_headers()),
@@ -551,7 +552,7 @@ def chat_tools(messages: list[dict], tools: list[dict] | None, temperature: floa
     if tools:
         body["tools"] = tools
     with dispatch.call(config.CHAT_URL, level, timeout=config.LLM_TIMEOUT), \
-            httpx.Client(timeout=config.LLM_TIMEOUT) as client:
+            httpx.Client(timeout=config.LLM_TIMEOUT, auth=httpc.AUTH) as client:
         # the card refused the chat its memory: room made, asked again (an answer)
         r = _post_with_room(lambda: client.post(url, json=body, headers=dispatch.level_headers()),
                             answer=True)
@@ -647,7 +648,7 @@ def _stream(messages: list[dict], temperature: float | None, max_tokens: int | N
             return False
 
     with dispatch.call(config.CHAT_URL, level, timeout=config.LLM_TIMEOUT), \
-            httpx.Client(timeout=config.LLM_TIMEOUT) as client:
+            httpx.Client(timeout=config.LLM_TIMEOUT, auth=httpc.AUTH) as client:
         # AN ANSWER IS NEVER REFUSED FOR ROOM (operator, 2026-11-30: "The
         # refusal of an answer summary must not happen"): where the card
         # refused it its memory before a token went out, room is made — the

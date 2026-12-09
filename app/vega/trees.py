@@ -80,7 +80,9 @@ def read(source: str, *, vega_url: str | None = None,
         url = f"{vega_url.rstrip('/')}/vega/trees/{source}"
         if get is None:
             import httpx
-            r = httpx.get(url, timeout=120.0)
+
+            from .. import httpc       # LocalAI's key goes to LocalAI's origins only
+            r = httpx.get(url, timeout=120.0, auth=httpc.AUTH)
             if r.status_code == 404:
                 raise ValueError(f"VeGa was never told the tree {source[:23]}…")
             r.raise_for_status()

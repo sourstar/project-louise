@@ -19,7 +19,7 @@ from pathlib import Path
 
 import httpx
 
-from . import config, db
+from . import config, db, httpc
 
 
 class BootValidationError(RuntimeError):
@@ -74,7 +74,7 @@ def resolve_embed_model_hash(recipe=None) -> tuple[str, bool]:
             "its own, and there is no default")
     if recipe.api == "ollama":
         try:
-            with httpx.Client(timeout=10) as client:
+            with httpx.Client(timeout=10, auth=httpc.AUTH) as client:
                 r = client.post(f"{recipe.url}/api/show",
                                  json={"model": recipe.model})
                 r.raise_for_status()
@@ -92,7 +92,7 @@ def resolve_embed_model_hash(recipe=None) -> tuple[str, bool]:
         # has no /info route: the 404 falls through to the weak hash,
         # exactly as before this branch existed.
         try:
-            with httpx.Client(timeout=10) as client:
+            with httpx.Client(timeout=10, auth=httpc.AUTH) as client:
                 r = client.get(f"{recipe.url}/info")
                 r.raise_for_status()
                 info = r.json()

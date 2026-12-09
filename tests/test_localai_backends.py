@@ -395,7 +395,7 @@ def test_the_platforms_client_and_the_backend_agree_on_the_one_prompt(tmp_path, 
     s = _loaded_madlad(tmp_path, seen, options=("device:cpu",))
     asked = []
 
-    def localai(url, json=None, timeout=None, headers=None):
+    def localai(url, json=None, timeout=None, headers=None, auth=None):
         assert url == "http://models:8080/upstream/madlad/v1/completions"
         asked.append(json)
         reply = s.Predict(SimpleNamespace(Prompt=json["prompt"]), Context())

@@ -19,7 +19,7 @@ class _FakeClient:
         self._responses = responses
         self._calls = calls
 
-    def __call__(self, timeout=None):
+    def __call__(self, timeout=None, auth=None):
         return self
 
     def __enter__(self):

@@ -325,6 +325,53 @@ def _resolve_deposit_token(env) -> str:
 
 DEPOSIT_TOKEN = _resolve_deposit_token(os.environ)
 
+
+# LOCALAI'S SIGN-IN, the client's half (operator, 2026-12-09: "LocalAI runs
+# with sign-in off: I want to sign in"). The key LocalAI gave the node's
+# service account is a SECRET held by PATH (invariant 8), read when first
+# needed and again after a 401 (app/localai_key.py), never here and never
+# logged: the file may be written after the deploy. It goes to the ORIGINS
+# listed in LOCALAI_KEY_ORIGINS and to no other host — not a peer's encoder,
+# not VeGa's receipts, not the gpu-probe. A key without an origin to send it
+# to is a startup error, never a silent no-op; no key file, nothing sent.
+LOCALAI_KEY_FILE = os.environ.get("LOCALAI_KEY_FILE", "")
+
+_ORIGIN_PORTS = {"http": 80, "https": 443}
+
+
+def origin_of(url) -> tuple[str, str, int] | None:
+    """(scheme, host, port) of an http(s) URL, the default port filled in;
+    None for anything else. Hosts compare lower-case."""
+    from urllib.parse import urlsplit
+    try:
+        u = urlsplit(str(url))
+        scheme, host, port = u.scheme.lower(), (u.hostname or "").lower(), u.port
+    except ValueError:
+        return None
+    if scheme not in _ORIGIN_PORTS or not host:
+        return None
+    return scheme, host, port or _ORIGIN_PORTS[scheme]
+
+
+def _resolve_localai_key_origins(env) -> tuple[tuple[str, str, int], ...]:
+    raw = env.get("LOCALAI_KEY_ORIGINS", "")
+    out: list[tuple[str, str, int]] = []
+    for part in raw.replace(",", " ").split():
+        o = origin_of(part)
+        if o is None:
+            raise RuntimeError(f"LOCALAI_KEY_ORIGINS: {part!r} is not an http(s) origin "
+                               f"(e.g. http://192.168.178.10:30286)")
+        if o not in out:
+            out.append(o)
+    if env.get("LOCALAI_KEY_FILE") and not out:
+        raise RuntimeError("LOCALAI_KEY_FILE is set but LOCALAI_KEY_ORIGINS names no origin: "
+                           "the key would be sent nowhere (name LocalAI's, e.g. "
+                           "http://192.168.178.10:30286)")
+    return tuple(out)
+
+
+LOCALAI_KEY_ORIGINS = _resolve_localai_key_origins(os.environ)
+
 # The SSH key a deposit collection's `.git` sources are cloned with (06
 # §6.7): a PATH (invariant 8), handed to ssh as `-i`, never read here.
 GIT_PRIVATE_KEY_FILE = os.environ.get("GIT_PRIVATE_KEY_FILE") or None

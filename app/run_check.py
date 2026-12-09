@@ -55,7 +55,7 @@ from typing import Any, Callable
 import httpx
 
 from . import collections as collections_mod
-from . import config, embeddings
+from . import config, embeddings, httpc
 from .hold import calibration as cal, shard as shard_mod, embedder as emb, runs as runs_mod
 from .hold.codex import Codex
 
@@ -204,6 +204,12 @@ def creates_per_request(recipe, stated=None, *, query: bool = False, name: str =
     return listed
 
 
+def _get(url: str, **kw: Any) -> httpx.Response:
+    """httpx's GET with LocalAI's key, sent to LocalAI's origins only (app/localai_key.py):
+    a run's description on the encoder's own endpoint, VeGa's counts beside it."""
+    return httpx.get(url, auth=httpc.AUTH, **kw)
+
+
 #: how long the fresh-context pass waits, at most, for a keep its own earlier
 #: passes left on the model to run out before its first round: RAGE's ceiling
 #: is 2 s (app/rage/keep.py `CEILING_MS`)
@@ -211,7 +217,7 @@ SETTLE_TRIES, SETTLE_WAIT_S = 6, 0.5
 
 
 def creations_of(recipe, stated, probe: Callable[[], Any], *,
-                 get=httpx.get, sleep: Callable[[float], None] = time.sleep):
+                 get=_get, sleep: Callable[[float], None] = time.sleep):
     """THE ENGINE'S COUNT OF ITS CREATIONS, as the gate's fresh-context pass
     reads it (`embedder.fresh_contexts` `counted`): a function giving
     `(calls, creations)` of the run that answers, since its load — every
@@ -628,9 +634,9 @@ def describe_run(recipe, run_id: str, *, query: bool = False) -> emb.StatedRun:
     (`hold collection create` holds the runs that embedded its reference to
     the recipe's engine with it, docs/notes/v5-migration.md G5)."""
     if getattr(recipe, "api", None) == embeddings.VEGA:
-        return runs_mod.describe(_endpoint(recipe, query), run_id, get=httpx.get,
+        return runs_mod.describe(_endpoint(recipe, query), run_id, get=_get,
                                  at=f"{config.VEGA_URL}/vega/runs/{run_id}")
-    return runs_mod.describe(_endpoint(recipe, query), run_id, get=httpx.get)
+    return runs_mod.describe(_endpoint(recipe, query), run_id, get=_get)
 
 
 # ---- the gate against the run that answers ------------------------------------
@@ -1805,7 +1811,7 @@ def _note_options(recipe, answered: set, known: dict[str, dict[str, Any]], *,
 COUNTS_TIMEOUT_S = 2.0
 
 
-def engine_counts(get=httpx.get) -> dict[tuple[str, str], dict[str, Any]]:
+def engine_counts(get=_get) -> dict[tuple[str, str], dict[str, Any]]:
     """(endpoint, model) -> the VeGa wrapper's count for the run that
     endpoint's answers last named, since its load (`GET <VEGA_URL>/vega/keeps`,
     docs/notes/vega.md §2): the engine's own word on the contexts it created,

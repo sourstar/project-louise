@@ -648,6 +648,9 @@ say "6a'. LocalAI's runtime settings Louise depends on (deploy/vega/stage/locala
 # off — a card paging idle models reads full at every tick): the mode is read from the live file, so this
 # stage applies and checks the mode the node is in and never puts the other back
 PLATFORM_ARG=""; [ -r "$ROOT/config/platform.toml" ] && PLATFORM_ARG="--platform $ROOT/config/platform.toml"
+# LocalAI's sign-in: /api/settings takes an admin's key, the one Louise holds (app/localai_key.py), by its
+# host path; no file there = nothing sent, as before sign-in
+export LOCALAI_KEY_FILE="${LOCALAI_KEY_FILE:-/mnt/ssd4/apps/louise-rag/secrets/localai/key}"
 python3 "$ROOT/src/deploy/vega/stage/localai_settings.py" $PLATFORM_ARG "${LOCALAI_URL:-http://127.0.0.1:30286}" \
   || { echo "LocalAI did not take the settings Louise depends on (above)"; exit 1; }
 python3 "$ROOT/src/deploy/vega/stage/localai_settings.py" $PLATFORM_ARG --check "${LOCALAI_URL:-http://127.0.0.1:30286}"

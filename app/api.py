@@ -740,8 +740,10 @@ def _models_at(url: str, timeout: float = 3.0) -> list[str]:
     the OpenAI shape LocalAI and VeGa answer); [] when it does not answer —
     then the name is typed, as before."""
     import httpx
+
+    from . import httpc
     try:
-        r = httpx.get(f"{url.rstrip('/')}/v1/models", timeout=timeout)
+        r = httpx.get(f"{url.rstrip('/')}/v1/models", timeout=timeout, auth=httpc.AUTH)
         r.raise_for_status()
         data = r.json().get("data") or []
         return sorted({str(m.get("id")) for m in data if isinstance(m, dict) and m.get("id")})

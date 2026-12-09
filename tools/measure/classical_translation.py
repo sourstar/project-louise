@@ -37,7 +37,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import translate_before_embed as tbe                     # noqa: E402  (the earlier method)
 
 from app import collections as collections_mod          # noqa: E402
-from app import embeddings, translate  # noqa: E402
+from app import embeddings, httpc, translate  # noqa: E402
 from app.rage import dispatch
 
 LLM_URL = "http://192.168.178.10:30286"
@@ -63,7 +63,7 @@ def safe(model: str) -> str:
 
 def llm(model: str, prompt: str, max_tokens: int) -> dict:
     t0 = time.monotonic()
-    r = httpx.post(f"{LLM_URL}/v1/chat/completions", timeout=1800, json={
+    r = httpx.post(f"{LLM_URL}/v1/chat/completions", timeout=1800, auth=httpc.AUTH, json={
         "model": model, "messages": [{"role": "user", "content": prompt}],
         "temperature": 0, "top_k": 1, "top_p": 1.0, "seed": 0, "max_tokens": max_tokens})
     dt = time.monotonic() - t0

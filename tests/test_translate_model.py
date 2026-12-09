@@ -45,7 +45,7 @@ def _server(monkeypatch, known=("de", "en", "fr", "it", "la", "eo", "ja", "zh", 
     for an unknown code."""
     monkeypatch.setattr(config, "TRANSLATE_URL", "http://gpu:30448")
 
-    def post(url, json=None, timeout=None, headers=None):
+    def post(url, json=None, timeout=None, headers=None, auth=None):
         assert url.endswith("/v1/completions"), url
         asked = _json.loads(json["prompt"])
         if fail:
@@ -221,7 +221,7 @@ def test_under_localai_it_speaks_completions_and_a_failure_is_still_empty(monkey
     monkeypatch.setattr(config, "TRANSLATE_URL", "http://nas:30437/upstream/madlad")
     answers = iter(['{"translations": ["ciao"]}', "not json", '{"no": "translations"}'])
 
-    def post(url, json=None, timeout=None, headers=None):
+    def post(url, json=None, timeout=None, headers=None, auth=None):
         assert url.endswith("/v1/completions") and "items" in __import__("json").loads(
             json["prompt"])
         return httpx.Response(200, json={"choices": [{"text": next(answers)}]},
@@ -255,7 +255,7 @@ def test_the_completion_names_translate_model_only_when_set(monkeypatch, model):
     set; unset, no model is named (a URL that names its model, `…/upstream/<model>`)."""
     seen = {}
 
-    def post(url, json=None, timeout=None, headers=None):
+    def post(url, json=None, timeout=None, headers=None, auth=None):
         seen["url"], seen["body"] = url, json
         return _Resp({"choices": [{"text": _json.dumps({"ok": True})}]})
 
@@ -287,7 +287,7 @@ def test_a_latin_passage_is_read_through_its_reading_model_and_the_rest_through_
     madlad = mt.httpx.post
     asked = []
 
-    def post(url, json=None, timeout=None, headers=None):
+    def post(url, json=None, timeout=None, headers=None, auth=None):
         if json.get("model") == "index-translate-9b":
             asked.append(json["prompt"])
             return _Resp({"choices": [{"text": "  Gallia est omnis divisa (it)  "}]})
@@ -309,7 +309,7 @@ def test_a_reading_model_that_fails_hands_the_item_to_madlad(client, monkeypatch
     _server(monkeypatch, calls=calls)
     madlad = mt.httpx.post
 
-    def post(url, json=None, timeout=None, headers=None):
+    def post(url, json=None, timeout=None, headers=None, auth=None):
         if json.get("model") == "index-translate-9b":
             raise httpx.ConnectError("refused")
         return madlad(url, json=json, timeout=timeout, headers=headers)

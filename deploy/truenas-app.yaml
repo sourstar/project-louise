@@ -189,6 +189,12 @@ services:
       DISCOVER_INTERVAL_MIN: '360'
       # ── platform ──
       ADMIN_TOKEN_FILE: /run/louise/admin/admin-token
+      # LocalAI's sign-in (app/localai_key.py, invariant 8): the key by PATH,
+      # sent as Bearer to LocalAI's own origins only. No file = nothing sent:
+      # deployed before LocalAI's LOCALAI_AUTH=true, the key written after
+      # (secrets/localai/key, one line, mode 0400) is read at LocalAI's first 401
+      LOCALAI_KEY_FILE: /run/louise/localai/key
+      LOCALAI_KEY_ORIGINS: http://192.168.178.10:30286
       # glibc's cap on its per-thread heaps, for the web too (operator,
       # 2026-11-22: the web "should be less than 1GB"): 1,780 -> 983 MiB anon
       # warm on the same queries (München, the live image). The worker sets
@@ -204,6 +210,7 @@ services:
       - /mnt/ssd4/apps/louise-rag/config:/config
       - /mnt/ssd4/apps/louise-rag/secrets/public:/run/louise/public:ro
       - /mnt/ssd4/apps/louise-rag/secrets/admin:/run/louise/admin:ro
+      - /mnt/ssd4/apps/louise-rag/secrets/localai:/run/louise/localai:ro
     healthcheck:
       test: ['CMD', 'curl', '-sf', 'http://localhost:8742/healthz']
       interval: 30s

@@ -291,7 +291,9 @@ def unloader(url: str, model: str, timeout: float = 120.0) -> Callable[[], None]
     base = url.split("/v1/")[0]
 
     def reload() -> None:
-        r = httpx.post(f"{base}/backend/shutdown", json={"model": model}, timeout=timeout)
+        from app import httpc  # LocalAI's key, to LocalAI's origins only (app/localai_key.py)
+        r = httpx.post(f"{base}/backend/shutdown", json={"model": model}, timeout=timeout,
+                       auth=httpc.AUTH)
         r.raise_for_status()
     return reload
 

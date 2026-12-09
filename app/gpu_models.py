@@ -211,7 +211,9 @@ def _get_json(url: str):
     """Split out so tests stub the network without patching httpx, which
     TestClient itself runs on (as app/gpu.py does)."""
     import httpx
-    r = httpx.get(url, timeout=TIMEOUT_S)
+
+    from . import httpc
+    r = httpx.get(url, timeout=TIMEOUT_S, auth=httpc.AUTH)
     r.raise_for_status()
     return r.json()
 

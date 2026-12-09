@@ -21,6 +21,7 @@ from typing import Any, Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from app import httpc  # noqa: E402 — the pooled client, LocalAI's key on it
 from app.vega import client  # noqa: E402
 from tools.measure import jsonl  # noqa: E402
 
@@ -52,10 +53,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--texts", type=Path, default=Path("calibration/text.jsonl"),
                    help="JSON lines with `text` (and `i`)")
     args = p.parse_args(argv)
-    import httpx
     texts = [json.loads(line) for line in jsonl.lines(args.texts.read_text(encoding="utf-8"))
              if line.strip()]
-    refused = scan(texts, url=args.url, model=args.model, window=args.window, post=httpx.post)
+    refused = scan(texts, url=args.url, model=args.model, window=args.window, post=httpc.post)
     for r in refused:
         print(json.dumps(r, ensure_ascii=False))
     print(f"{len(refused)} of {len(texts)} refused at window {args.window} by {args.model}")

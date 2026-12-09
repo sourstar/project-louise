@@ -21,6 +21,11 @@ Not a general HTTP layer: acquisition has its own transports with their own
 budgets and retries (`app/acquire/`), and nothing here touches the transfer
 manager's byte budget (invariant 5) — these calls carry model input and
 output, which the budget has never covered.
+
+LocalAI's key rides on the client (`AUTH`, app/localai_key.py): sent to
+LocalAI's own origins only, nothing when no key file is held. A model call
+that builds its own httpx client or calls httpx's module functions passes
+`auth=httpc.AUTH` (tests/test_localai_key.py guards it).
 """
 from __future__ import annotations
 
@@ -28,6 +33,8 @@ import threading
 from typing import Any
 
 import httpx
+
+from .localai_key import AUTH  # noqa: F401 — re-exported: `auth=httpc.AUTH`
 
 #: The pool. Sized for the callers that share it: a few model endpoints, each
 #: with its own dispatch gate bounding how many requests can be in flight
@@ -46,7 +53,7 @@ def client() -> httpx.Client:
     if _client is None:
         with _lock:
             if _client is None:
-                _client = httpx.Client(limits=LIMITS, follow_redirects=False)
+                _client = httpx.Client(limits=LIMITS, follow_redirects=False, auth=AUTH)
     return _client
 
 

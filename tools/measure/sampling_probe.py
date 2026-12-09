@@ -76,11 +76,11 @@ def http_post(url: str, body: dict[str, Any]) -> tuple[int, Any]:
     headers), returning the status and the JSON, or the text."""
     import httpx
 
-    from app import config
+    from app import config, httpc
     from app.rage import dispatch
     from app.rage.dispatch import Level
     with dispatch.call(config.CHAT_URL, Level.CHAT, timeout=config.LLM_TIMEOUT), \
-            httpx.Client(timeout=config.LLM_TIMEOUT) as client:
+            httpx.Client(timeout=config.LLM_TIMEOUT, auth=httpc.AUTH) as client:
         r = client.post(url, json=body, headers=dispatch.level_headers())
     try:
         return r.status_code, r.json()
@@ -91,9 +91,9 @@ def http_post(url: str, body: dict[str, Any]) -> tuple[int, Any]:
 def localai_version() -> str | None:
     import httpx
 
-    from app import config
+    from app import config, httpc
     try:
-        r = httpx.get(f"{config.CHAT_URL}/version", timeout=10)
+        r = httpx.get(f"{config.CHAT_URL}/version", timeout=10, auth=httpc.AUTH)
         return r.json().get("version") if r.status_code == 200 else None
     except Exception:   # noqa: BLE001 — the version is evidence, not a condition
         return None

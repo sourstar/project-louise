@@ -131,20 +131,18 @@ def test_a_model_still_loading_is_waited_for_and_one_that_never_loads_is_not_mea
 
 
 def test_the_exit_code_says_reproducible_differ_or_not_measured(tmp_path, monkeypatch, capsys):
-    import sys
-    import types
     f = tmp_path / "t.jsonl"
     f.write_text("\n".join(json.dumps({"text": t}) for t in TEXTS), encoding="utf-8")
     monkeypatch.setattr(vega_repro_check.time, "sleep", lambda s: None)
     args = ["--url", "http://localai:30286", "--model", "m", "--texts", str(f), "--sweep", "0",
             "--loads", "1", "--repeats", "1"]
     post, _ = backend()
-    monkeypatch.setitem(sys.modules, "httpx", types.SimpleNamespace(post=post))
+    monkeypatch.setattr(vega_repro_check.httpc, "post", post)
     assert vega_repro_check.main(args) == 0 and "REPRODUCIBLE" in capsys.readouterr().out
 
     def refused(url, json, timeout):
         return Answer(200, {}) if url.endswith("/shutdown") else Answer(400, {"error": "bad"})
-    monkeypatch.setitem(sys.modules, "httpx", types.SimpleNamespace(post=refused))
+    monkeypatch.setattr(vega_repro_check.httpc, "post", refused)
     assert vega_repro_check.main(args) == 2 and "NOT MEASURED" in capsys.readouterr().out
 
 
@@ -152,8 +150,6 @@ def test_a_nan_that_comes_back_the_same_on_every_load_is_not_reproducible(tmp_pa
     """München, 2026-10-31: a NaN identical on every load is one byte string,
     and read as "identical" — a wrong answer passing as clean."""
     import struct
-    import sys
-    import types
     good, _ = backend()
 
     def nan_for_one(url, json, timeout):
@@ -170,7 +166,7 @@ def test_a_nan_that_comes_back_the_same_on_every_load_is_not_reproducible(tmp_pa
     f = tmp_path / "t.jsonl"
     f.write_text("\n".join(json.dumps({"text": t}) for t in TEXTS), encoding="utf-8")
     monkeypatch.setattr(vega_repro_check.time, "sleep", lambda s: None)
-    monkeypatch.setitem(sys.modules, "httpx", types.SimpleNamespace(post=nan_for_one))
+    monkeypatch.setattr(vega_repro_check.httpc, "post", nan_for_one)
     args = ["--url", "http://localai:30286", "--model", "m", "--texts", str(f), "--sweep", "0",
             "--loads", "1", "--repeats", "1"]
     assert vega_repro_check.main(args) == 1
@@ -181,8 +177,6 @@ def test_the_model_is_leased_for_the_whole_measurement(tmp_path, monkeypatch, ca
     """2026-11-02: each beat, the worker unloads every vega- model no held
     collection names unless a process leases it — harrier, named by none, was
     stopped 112 times in two hours under this check."""
-    import sys
-    import types
     from contextlib import contextmanager
     from app import encoder_use
     held = []
@@ -201,7 +195,7 @@ def test_the_model_is_leased_for_the_whole_measurement(tmp_path, monkeypatch, ca
     f = tmp_path / "t.jsonl"
     f.write_text("\n".join(json.dumps({"text": t}) for t in TEXTS), encoding="utf-8")
     monkeypatch.setattr(vega_repro_check.time, "sleep", lambda s: None)
-    monkeypatch.setitem(sys.modules, "httpx", types.SimpleNamespace(post=inside))
+    monkeypatch.setattr(vega_repro_check.httpc, "post", inside)
     args = ["--url", "http://localai:30286", "--model", "m", "--texts", str(f), "--sweep", "0",
             "--loads", "2", "--repeats", "1"]
     assert vega_repro_check.main(args) == 0 and log["shutdowns"] == 2

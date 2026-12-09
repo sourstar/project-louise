@@ -218,6 +218,8 @@ def line(label: str, s: dict) -> str:
 
 
 def main(argv=None) -> int:
+    from app import localai_key
+    localai_key.install_urllib()       # LocalAI's key to LocalAI's origins (app/localai_key.py)
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--embed-url", required=True,
                     help="an OpenAI-compatible /v1/embeddings endpoint")

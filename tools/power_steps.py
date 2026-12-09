@@ -11,6 +11,7 @@ from pathlib import Path
 
 import httpx
 
+from app import httpc
 from app.vega import client as vclient
 
 H = Path(sys.argv[1])
@@ -25,7 +26,7 @@ stop = threading.Event()
 
 
 def load() -> None:
-    with httpx.Client(timeout=120) as c:
+    with httpx.Client(timeout=120, auth=httpc.AUTH) as c:
         while not stop.is_set():
             r = c.post(URL, json={"model": "vega-qwen3-embedding-4b", "input": list(vclient.tag_batch([TEXT] * 16).inputs)})
             if r.status_code == 200:

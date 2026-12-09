@@ -155,6 +155,12 @@ def release_loop() -> None:
 
 
 def main() -> None:
+    try:                               # LocalAI's key to LocalAI's origins (app/localai_key.py)
+        from app import localai_key
+        localai_key.install_urllib()
+    except ImportError:                # run outside the repository: no key; a signed-in LocalAI says 401
+        print("no app.localai_key here (run with python -m from the repository): LocalAI's key not sent",
+              file=sys.stderr)
     HOLD.write_text(json.dumps({"t": time.time(), "reason": "start"}))
     log(f"guard up for {sorted(MINE)} ({NEED} MiB)")
     for f in (watch_log, watch_card):
