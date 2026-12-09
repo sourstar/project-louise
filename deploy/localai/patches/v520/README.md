@@ -103,7 +103,7 @@ key in the account database, usable or not); where the auth middleware did not r
 it counts as one, as before. The same check guards Studio's share and consent routes, and does the same with sign-in
 on, so turning sign-in on would not have cured it. `core/http/endpoints/addons` and `core/http/auth` pass, 14 new
 specs among them (`token_cookie_test.go`). Written out for upstream as
-`../../upstream/localai-token-cookie-other-app/`.
+`../../upstream/localai-token-cookie-other-app/`. Live since 2026-12-09 01:13Z (München, image `04120e838a91`).
 
 ## Not done here
 

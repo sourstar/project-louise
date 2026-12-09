@@ -76,7 +76,11 @@ measured (published figures disagree).
   - **B31, the studio add-on refused, carried as server `0015`.** Open WebUI keeps its sign-in in a cookie named
     `token`; cookies ignore ports, so it reached LocalAI's add-on check, which took any `token` cookie for a key.
     Now it refuses only a cookie that is a key of this server, or when that cannot be checked. Tree `53b00359`;
-    14 new Go specs. München reviews, builds 0001-0015 on ssd4 and installs it (standing word). For the operator to file.
+    14 new Go specs. For the operator to file.
+    **Live 2026-12-09 01:13Z** (München: image `04120e838a91`, v5.2.0-15-g4c45e87ef; auth 58/58, addons 138/138,
+    xsysinfo 200/200, pkg/model 342/342, core/config 1191 + 1 skipped). `Cookie: token=x` now meets the sign-in-off
+    lock, not `not_human_surface`. The lock still admits an install that names no host access, which studio's
+    manifest declares none of. The last check is the operator's own studio install from the browser.
 
 ### 2026-12-07
 
