@@ -588,6 +588,42 @@ measurement it names; nothing here is measured yet.*
   typed identical question searched fresh; a voice pick only with
   `choices`; the setting with an account and without; the suggestions'
   check.
+- *As built (2026-12-09, operator: Q1 A, Q2 A):* app/followups.py
+  (`suggest`, `parse`, `check`, `spoken`, `run`, `promote`, `cancel_for`,
+  the tally, `week`); app/rage/dispatch.py `Level.AHEAD` (between corpus and
+  translate; 09 §9.12 amended), `ahead()`, `declared()`, `person_busy()`
+  (moved from fillers); routes `GET|POST /ask/followups`, `POST
+  /ask/suggest`, the relay's kind `ahead` and `reuse` (docs/07 §7.4);
+  voice_wake `PICKS` and `heard(choices=)`; the page's block "FOLLOW-UPS" in
+  ask.html, `louiseVoice.answerTail` in voice.js. Where it differs from the
+  proposal or adds to it:
+  - an `ahead` job has **no grace** (`relay.Job.grace` False): it runs for
+    nobody by design, so the 120 s without a listener never cancels it; it
+    ends by its own bounds (10 min to start, 10 min kept), by the owner's
+    next search or answer, by Abort or a new conversation (the page's
+    `DELETE`, sent `keepalive` on leaving too);
+  - the context crosses threads: `cancel.carry` and `question_kind`'s pool
+    take the caller's `contextvars`, so a pool thread's model calls declare
+    `ahead` and claim nothing (tested in each);
+  - `dispatch.searching()` holds nothing inside an unpromoted `ahead`, the
+    same rule as `question()` and `interactive()`; a waited pick is promoted
+    and its remaining calls are the person's (tested: `[ahead, query]`);
+  - found missing on the way: the translator's `/v1/tokenize` and
+    `/v1/detokenize` probes sent no `Louise-Level` at all (09 §9.12 says
+    every model request carries one); they now send the caller's;
+  - no question card and no phrases for a pre-run (it is not a person's
+    question); a pick sends `history: []` (each suggestion is written to
+    stand alone, so no condense), its answer still carries the conversation;
+  - the spoken offer is appended only while the answer is being read aloud
+    in the answer's language; otherwise it is shown only;
+  - "picked N of M this week" is the NODE's week (`ask-pick` lines over the
+    suggestions made, `ask-suggested`'s results): the query log has no owner
+    column, and adding one is a schema change (ask first). It is read from
+    the first row of the week, found by a binary search on the rowid (no
+    index on `ts`), never a scan of the log;
+  - an anonymous page's owner is "nobody", shared by every anonymous page:
+    one anonymous reader's next question cancels another's pre-runs. Their
+    cost is a search made again, never a wrong one.
 
 ### 10.3 What the operator decides
 

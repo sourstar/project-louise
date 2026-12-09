@@ -66,11 +66,17 @@ from .. import config
 
 class Level(IntEnum):
     CORPUS = 0
+    # A SEARCH MADE AHEAD of a question nobody has asked yet — a suggested
+    # follow-up's pre-run (docs/notes/hands-free-voice.md §10.2; operator,
+    # 2026-12-09, Q1 A): above the corpus, so the corpus's stand-aside for a
+    # person's linger does not hold it back, and below every step of a
+    # person's question, so at a shared gate any person goes first (`ahead`)
+    AHEAD = 1
     # a query's steps, in order: the later step goes first
-    TRANSLATE = 1
-    QUERY = 2
-    RERANK = 3
-    CHAT = 4
+    TRANSLATE = 2
+    QUERY = 3
+    RERANK = 4
+    CHAT = 5
 
 
 class GateTimeout(httpx.ConnectTimeout):
@@ -98,7 +104,24 @@ def set_default_level(level: Level) -> None:
 
 def current() -> tuple[Level, str]:
     got = _ctx.get()
-    return got if got is not None else (_default_level, "")
+    level, plugin = got if got is not None else (_default_level, "")
+    return declared(level), plugin
+
+
+def declared(level: Level) -> Level:
+    """`level` as this caller declares it: AHEAD for every step of a
+    person's question made inside `ahead()` (until a person picks it,
+    `Ahead.promote`); the corpus stays the corpus."""
+    a = _ahead.get()
+    if a is not None and not a.promoted and level > Level.CORPUS:
+        return Level.AHEAD
+    return Level(level)
+
+
+def header_for(level: Level) -> dict[str, str]:
+    """The `Louise-Level` header of a request at `level` made outside the
+    caller's declaration (a load's warm request), as this caller declares it."""
+    return {LEVEL_HEADER: declared(level).name.lower()}
 
 
 #: docs/09-formats.md §9.12, *the request's level*
@@ -107,7 +130,7 @@ LEVEL_HEADER = "Louise-Level"
 
 def level_headers() -> dict[str, str]:
     """The header every request to a model endpoint carries: this caller's
-    level, by name (`corpus`, `translate`, `chat`, `rerank`, `query`).
+    level, by name (`corpus`, `ahead`, `translate`, `query`, `rerank`, `chat`).
 
     ADVISORY, as the spec says: a model container may hold the card's clock
     while a request at `translate` or above is in flight (the model pool's front did,
@@ -272,7 +295,7 @@ class Gate:
     def admit(self, level: Level | None = None, plugin: str | None = None, *,
               timeout: float | None = None):
         lvl, plg = current()
-        lvl = Level(level) if level is not None else lvl
+        lvl = declared(level) if level is not None else lvl
         plg = plugin if plugin is not None else plg
         w = _Waiter(lvl, plg, next(self._seq))
         started = time.monotonic()
@@ -661,7 +684,11 @@ def searching():
     (only the Ask page's relay does), so between their model calls nothing
     else says one runs. Takes NO claim and declares no level: it changes
     nothing a search waits for or what stands aside for it (scheduling.md
-    §12); it is read by `quiet_s` alone. A harness's searches count too."""
+    §12); it is read by `quiet_s` alone. A harness's searches count too; a
+    search made `ahead` does not until a person picks it: it is nobody's yet."""
+    if _unclaimed():
+        yield
+        return
     with _board.lock:
         _searches["live"] += 1
     try:
@@ -763,8 +790,9 @@ def question(linger: float | None = None):
     took the question's own models — chat and qwen3-4b, then MADLAD and chat
     — 2–3 cold loads of 6.5–12.3 s each. Declares no level: each call
     inside still declares its own (`interactive`, `call`). A harness
-    (`as_harness`) holds none."""
-    if _harness:
+    (`as_harness`) holds none, nor a search made `ahead` before a person
+    picks it."""
+    if _harness or _unclaimed():
         yield
         return
     _board.enter()
@@ -798,8 +826,9 @@ def interactive(level: Level):
     """An interactive model call at `level`: declares the level for the
     requests inside, and holds the node's claim for as long as the call
     runs — the GPU governor keeps the card's clock at its maximum while it
-    is held. A harness (`as_harness`) declares the level and holds no claim."""
-    if _harness:
+    is held. A harness (`as_harness`) declares the level and holds no claim;
+    a call made `ahead` (not yet picked) declares AHEAD and holds none."""
+    if _harness or _unclaimed():
         with working_as(level):
             yield
         return
@@ -818,3 +847,73 @@ def call(url: str, level: Level, *, timeout: float | None = None):
     with interactive(level):
         with gate(url, configured_capacity(url)).admit(level, timeout=timeout):
             yield
+
+
+# ---- a search made ahead of the question (Q1 A) ----------------------------
+
+@dataclass
+class Ahead:
+    """One search made AHEAD of a question nobody has asked yet: a suggested
+    follow-up's pre-run (docs/notes/hands-free-voice.md §10.2). Until a
+    person picks it, every model call inside declares Level.AHEAD and holds
+    no claim, and its search is not a person's (`searching`, `quiet_s`).
+    PICKED (`promote`), the steps it has not yet begun run at the person's
+    own levels and hold the claim — a request already sent finishes at the
+    level it was sent with (a GPU request is not pre-empted)."""
+    promoted: bool = False
+
+    def promote(self) -> None:
+        self.promoted = True
+
+
+_ahead: contextvars.ContextVar[Ahead | None] = contextvars.ContextVar("louise_ahead", default=None)
+
+
+def _unclaimed() -> bool:
+    a = _ahead.get()
+    return a is not None and not a.promoted
+
+
+def ahead_now() -> Ahead | None:
+    """The `Ahead` this caller runs inside, or None — for a pool thread to
+    carry (app/cancel.py `carry`), as it carries the cancel token."""
+    return _ahead.get()
+
+
+@contextmanager
+def ahead(handle: Ahead | None = None):
+    """Everything inside is made ahead (`Ahead`); `handle` given, inside that
+    one (a pool thread carrying its caller's). Yields the handle."""
+    a = handle if handle is not None else Ahead()
+    token = _ahead.set(a)
+    try:
+        yield a
+    finally:
+        try:
+            _ahead.reset(token)
+        except ValueError:      # left in another context (see `working_as`)
+            pass
+
+
+#: what holds the card for a person, the phrases' rule (app/fillers.py, which
+#: had it as `_busy`) and the pre-runs': a step of a question in this process
+#: within this many seconds, or a reading within it of its last sentence
+PERSON_QUIET_S = 5.0
+
+
+def person_busy(quiet: float = PERSON_QUIET_S) -> str | None:
+    """WHAT HOLDS THE CARD FOR A PERSON NOW, in words, or None: a search or a
+    step of a question in this process within `quiet` seconds (`quiet_s`), a
+    reading in progress or within `quiet` of its last sentence
+    (app/speech.py), an interactive call live in any process of the node
+    (`live_anywhere`). Work made for no person NOW — the phrases that cover
+    a wait (app/fillers.py), a suggested follow-up's pre-run
+    (app/followups.py) — starts only while this is None."""
+    from app import speech
+    if quiet_s() < quiet:
+        return "a search or a step of a question runs in this process"
+    if speech.reading_quiet_s() < quiet:
+        return "an answer is being read aloud"
+    if live_anywhere():
+        return "an interactive call runs on the node"
+    return None

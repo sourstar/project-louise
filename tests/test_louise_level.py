@@ -195,7 +195,7 @@ def test_a_streamed_answer_is_read_in_either_protocol(chat_server, monkeypatch):
 
 def test_the_levels_header_names_are_the_specs():
     assert dispatch.LEVEL_HEADER == "Louise-Level"
-    assert [l.name.lower() for l in Level] == ["corpus", "translate", "query", "rerank", "chat"]
+    assert [l.name.lower() for l in Level] == ["corpus", "ahead", "translate", "query", "rerank", "chat"]
 
 
 # ---- a chat request gives its context back (operator, 2026-11-11: "Wire chat to release the

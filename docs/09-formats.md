@@ -2222,11 +2222,16 @@ refusal.
 
 **The request's level.** Every request a node makes to a model endpoint
 — an encoder, a reranker, the chat model, the translation model —
-carries the request header `Louise-Level`, one of `corpus` ·
+carries the request header `Louise-Level`, one of `corpus` · `ahead` ·
 `translate` · `query` · `rerank` · `chat`, lowest first: the node's own
-order of model work — corpus embedding, then a query's steps in their order,
-so a query further along goes first (*amended 2026-10-25, operator*: the
-same five values; the order was corpus · translate · chat · rerank · query).
+order of model work — corpus embedding, then work done for a question no one
+has asked yet, then a query's steps in their order, so a query further along
+goes first (*amended 2026-10-25, operator*: the same five values; the order
+was corpus · translate · chat · rerank · query. *Amended 2026-12-09,
+operator, Q1 A*: `ahead` added, the level of every step of a suggested
+follow-up searched before a reader picks it, docs/notes/hands-free-voice.md
+§10.2 — below every person's step, above the corpus; a picked one's steps
+not yet begun go at their own level).
 It is advisory. A model platform may use it to hold the device's
 clock while a person waits, and for nothing an answer
 depends on: the same request gives the same answer at every level, and

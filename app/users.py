@@ -65,6 +65,9 @@ class User:
     #: the phrases that cover the wait (docs/notes/hands-free-voice.md §7): False
     #: = turned off, the tone instead; None = not chosen, on by default
     phrases: bool | None = None
+    #: the follow-up questions proposed under an answer (docs/notes/
+    #: hands-free-voice.md §10.2): True on; None = not chosen, off by default
+    followups: bool | None = None
     #: the name hands-free is called by, the reader's own (operator,
     #: 2026-11-27: "the activation name can be customized"); None: the node's
     wake_name: str | None = None
@@ -89,7 +92,7 @@ class User:
     def public(self, seen: dict[str, str] | None = None) -> dict:
         """What may be shown: everything but the token's hash."""
         return {"name": self.name, "role": self.role, "created": self.created, "expires": self.expires,
-                "revoked": self.revoked, "state": self.state(), "voice": self.voice, "phrases": self.phrases, "wake_name": self.wake_name,
+                "revoked": self.revoked, "state": self.state(), "voice": self.voice, "phrases": self.phrases, "followups": self.followups, "wake_name": self.wake_name,
                 "first_name": self.first_name, "last_name": self.last_name,
                 "hide_collections": list(self.hide_collections), "hide_annotations": list(self.hide_annotations),
                 "voices": list(self.voices),
@@ -191,6 +194,8 @@ def _dump(users: list[User], guest: "Guest | None" = None) -> bytes:
             out.append(f"voice = {_q(u.voice)}")
         if u.phrases is not None:
             out.append(f"phrases = {'true' if u.phrases else 'false'}")
+        if u.followups is not None:
+            out.append(f"followups = {'true' if u.followups else 'false'}")
         if u.wake_name:
             out.append(f"wake_name = {_q(u.wake_name)}")
         if u.first_name:
@@ -234,6 +239,7 @@ def _parse(raw: bytes) -> list[User]:
                         created=str(row.get("created") or ""), expires=row.get("expires") or None,
                         revoked=row.get("revoked") or None, voice=str(row.get("voice") or "") or None,
                         phrases=row["phrases"] if isinstance(row.get("phrases"), bool) else None,
+                        followups=row["followups"] if isinstance(row.get("followups"), bool) else None,
                         wake_name=str(row.get("wake_name") or "") or None,
                         first_name=str(row.get("first_name") or "") or None,
                         last_name=str(row.get("last_name") or "") or None,
@@ -488,6 +494,27 @@ def set_phrases(name: str, on: bool | None) -> User:
         i = _index(users, name)
         users[i] = replace(users[i], phrases=on)
         return users[i]
+
+
+def set_followups(name: str, on: bool | None) -> User:
+    """Whether this user is proposed follow-up questions; None: the default (off)."""
+    if on is not None and not isinstance(on, bool):
+        raise UserError("followups is on or off")
+    with _editing() as users:
+        i = _index(users, name)
+        users[i] = replace(users[i], followups=on)
+        return users[i]
+
+
+def followups_of(name: str | None) -> bool | None:
+    """The account's choice of the follow-up questions, None for no account or
+    none made; a users file that does not read gives None, never an error."""
+    if not name:
+        return None
+    try:
+        return next((u.followups for u in load() if u.name == name), None)
+    except UserError:
+        return None
 
 
 def set_wake_name(name: str, wake: str | None) -> User:

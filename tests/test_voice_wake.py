@@ -306,3 +306,30 @@ def test_users_toml_keeps_the_name(isolated_config, tmp_path, monkeypatch):
     assert users._parse(users._dump([u]))[0].wake_name == "Louise"
     assert users._parse(users._dump([users.User(name="b", role="user", token_sha256="0" * 64,
                                                 created="2026-11-27T00:00:00Z")]))[0].wake_name is None
+
+
+# ---- a suggested follow-up picked by its number (§10.2, Decision 6) ----------
+
+@pytest.mark.parametrize("said, n", [
+    ("Philippe, la seconda", 2), ("Philippe, numero due", 2), ("Philippe, the second one", 2),
+    ("Philippe, la deuxième", 2), ("Philippe, die zweite", 2), ("Philippe, la segunda", 2),
+    ("Philippe, uno", 1), ("Philippe, the first", 1), ("Philippe, la première", 1), ("Philippe, eins", 1),
+    ("Philippe, tre", 3), ("Philippe, die dritte", 3), ("Philippe, la tercera", 3)])
+def test_a_suggestion_is_picked_by_its_number_in_five_languages(said, n):
+    assert heard(said, choices=3).as_dict() == {"addressed": True, "command": "pick", "text": None, "pick": n}
+
+
+def test_a_number_is_a_pick_only_while_that_many_show():
+    assert heard("Philippe, la seconda", choices=0).text == "la seconda", "none showing: a question"
+    assert heard("Philippe, la terza", choices=2).text == "la terza", "two showing: the third is no pick"
+    assert heard("la seconda", follow=True, choices=2).pick == 2, "in the continuation window, no name"
+    assert heard("la seconda", choices=2).addressed is False, "nor without the name outside it"
+    assert heard("Philippe, la seconda guerra mondiale", choices=3).text == "la seconda guerra mondiale"
+
+
+def test_the_route_reads_how_many_show(route):
+    c, said = route
+    said["text"] = "Philippe, la seconda"
+    assert _post(c, choices="2").json() == {"addressed": True, "command": "pick", "text": None, "pick": 2}
+    assert _post(c).json()["text"] == "la seconda", "the page says none show: a question"
+    assert _post(c, choices="many").json()["text"] == "la seconda", "an unreadable count is none"

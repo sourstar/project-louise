@@ -145,10 +145,17 @@ def carry(fn: Callable[..., Any]) -> Callable[..., Any]:
     # request's, never the process default's
     from app import viewing
     seen = viewing.captured()
+    # and a search made ahead (app/rage/dispatch.py `ahead`): a pool thread's
+    # model calls are the pre-run's, at its level and with no claim
+    from app.rage import dispatch
+    made_ahead = dispatch.ahead_now()
 
     def carried(*args: Any, **kwargs: Any) -> Any:
         with viewing.restored(seen):
-            return run(token, fn, *args, **kwargs)
+            if made_ahead is None:
+                return run(token, fn, *args, **kwargs)
+            with dispatch.ahead(made_ahead):
+                return run(token, fn, *args, **kwargs)
     return carried
 
 

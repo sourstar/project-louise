@@ -81,6 +81,11 @@ class Job:
     watchers: int = 0
     unwatched_since: float | None = field(default_factory=time.monotonic)
     stuck: bool = False
+    #: cancelled when nobody has listened for GRACE_S; False: never for that
+    #: (a suggested follow-up's pre-run, which nobody watches: it has its own
+    #: bound, app/followups.py START_MAX_S, and the page cancels it when it
+    #: leaves)
+    grace: bool = True
     events: list[Event] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -133,7 +138,8 @@ def _say(level: str, msg: str) -> None:
 
 
 def start(kind: str, owner: str | None, fn: Callable[[Job], None], *,
-          label: str = "", replaces: list[str] | None = None) -> Job:
+          label: str = "", replaces: list[str] | None = None,
+          grace: bool = True) -> Job:
     """`fn(job)` in a thread of its own, under the job's cancellation token.
     `fn` emits what the page shows; the end is emitted here, whatever
     happened: `end` with the state (done, failed, dropped) and why.
@@ -141,7 +147,7 @@ def start(kind: str, owner: str | None, fn: Callable[[Job], None], *,
     one search, and the model is one queue."""
     for old in replaces or []:
         cancel_job(old, owner, "replaced by a new question")
-    job = Job(secrets.token_urlsafe(16), kind, owner)
+    job = Job(secrets.token_urlsafe(16), kind, owner, grace=grace)
     with _lock:
         _jobs[job.id] = job
         _evict()
@@ -183,6 +189,12 @@ def get(job_id: str, owner: str | None) -> Job | None:
     return job if job is not None and job.owner == owner else None
 
 
+def jobs_of(owner: str | None, kind: str) -> list[Job]:
+    """This owner's jobs of `kind` still running."""
+    with _lock:
+        return [j for j in _jobs.values() if j.owner == owner and j.kind == kind and j.state == RUNNING]
+
+
 def cancel_job(job_id: str, owner: str | None, reason: str) -> bool:
     job = get(job_id, owner)
     if job is None or job.state != RUNNING:
@@ -218,7 +230,7 @@ def tick(now: float | None = None) -> None:
             continue
         with job.lock:
             unwatched = job.unwatched_since
-        if unwatched is not None and now - unwatched >= GRACE_S:
+        if unwatched is not None and job.grace and now - unwatched >= GRACE_S:
             job.reason = f"nobody listened to it for {GRACE_S:.0f} s"
             job.token.cancel()
             continue

@@ -2103,6 +2103,33 @@ node's `[speech] wake_name` (`node speech set --name`; unset, Philippe).
 `GET /ask/voice/name` → `{wake_name, forms, mine}`: the page mutes
 hands-free while a sentence holding one of the forms is read aloud, and
 600 ms after it.
+**SUGGESTED FOLLOW-UPS** (*added 2026-12-09*, operator: "A", Q1 A, Q2 A;
+docs/notes/hands-free-voice.md §6b Decision 6, §10.2): a reader's setting,
+off by default, kept with the account as `followups` in `users.toml` (`POST
+/ask/followups {on}` → `{followups}`; 409 without an account, whose browser
+keeps it); `GET /ask/followups` → `{on, account, picked, made}`, the last two
+the node's week (`ask-pick` lines; the questions `ask-suggested` gave). On,
+the Ask page asks when an answer's text ends: `POST /ask/suggest {question,
+answer, lang}` → `{suggestions, by, ms, lang, spoken}` — one call to the
+mode's chat model (bounded at 15 s, its JSON asked through `response_format`
+where the server is OpenAI's shape), 2–3 questions in the answer's language,
+each standing alone, checked (8–200 characters, distinct, none the question
+asked), else none and `by` says why ("none: …"); `spoken` is the sentence that offers them aloud
+in it/en/fr/de/es, else null. Logged as `ask-suggested`, with no words of the
+answer. The page shows them under the answer, "suggested by the model", and
+starts one relay job of kind `ahead` per suggestion (`{"kind": "ahead",
+"search": <the last question's search body, the suggestion as its query,
+history []>}`): its search waits until no person is busy on the card, runs
+one at a time for the node, declares `ahead` on every model call (09 §9.12)
+and holds no claim; logged as `ask-ahead`; never cancelled for having no
+listener; cancelled by the owner's next search or answer job, else by its
+own bounds (10 minutes to start, its result kept 10 minutes). A pick, tapped
+or said (`POST /ask/voice/heard` with `choices` 1–3, the suggestions
+showing: `command` `pick` and `pick` its number, "the second", "la seconda",
+"numero due" …, in the five languages), is a search job with `"reuse": <the
+ahead job's id>`: a finished one is answered from its result at once, a
+running one is waited for and then runs at the person's levels, any other is
+searched afresh; logged as `ask-pick`. A typed question never reuses.
 `POST /ask/voice/fillers/used` `{ids}` (at most 16) → `{removed}`: a clip
 is played once; each reported goes, and its kind is remade from another
 text, as a new synthesis, never a kept clip. The pools are derived data

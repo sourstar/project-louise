@@ -20,6 +20,7 @@ chat call missing its bound often.
 """
 from __future__ import annotations
 
+import contextvars
 import json
 import threading
 import time
@@ -104,7 +105,9 @@ def start(query: str) -> Callable[[], tuple[str, str]]:
     if hit is not None:
         return lambda: (hit, "the question")
     deadline = time.monotonic() + TIMEOUT_S
-    fut: Future = _pool.submit(ask, query)
+    # the caller's context goes with the call: a search made ahead
+    # (dispatch.ahead) asks at its level and with no claim
+    fut: Future = _pool.submit(contextvars.copy_context().run, ask, query)
     # A LATE ANSWER IS REMEMBERED (architecture's read of 2643e7d8, 4): with a
     # chat model slower than the bound, this search goes on as all, and the
     # next one with the same question has its kind

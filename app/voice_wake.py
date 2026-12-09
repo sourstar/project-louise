@@ -19,7 +19,8 @@ is dropped, whatever it starts with.
 
 Decision 3 — THE COMMANDS, a short closed list after the name (`COMMANDS`):
 wait, resume, stop; the name alone is `listen` (the next utterance needs
-no name); anything else is a question. CONTINUATION: within the window the
+no name); while suggested follow-ups show, their number is `pick` (`PICKS`,
+§10.2); anything else is a question. CONTINUATION: within the window the
 page keeps after an addressed utterance (`follow`), an utterance is taken
 without the name.
 
@@ -50,6 +51,29 @@ COMMANDS: dict[str, tuple[str, ...]] = {
                "vas y", "continue", "continuez", "reprends"),
     "stop": ("stop", "stop it", "enough", "basta", "fermati", "ferma", "arrete", "arretez", "stoppe"),
 }
+#: A SUGGESTION PICKED BY ITS NUMBER (docs/notes/hands-free-voice.md §10.2:
+#: "la seconda", "the second", "numero due", "la deuxième", "die zweite",
+#: "la segunda"), folded, in the five languages the offer is spoken in
+#: (app/followups.py SPOKEN) — a pick only while that many are showing
+#: (`heard(choices=)`), otherwise a question
+PICKS: dict[int, tuple[str, ...]] = {
+    1: ("one", "the first", "the first one", "first", "number one",
+        "uno", "la prima", "il primo", "prima", "primo", "numero uno",
+        "un", "une", "la premiere", "le premier", "premiere", "premier", "numero un",
+        "eins", "die erste", "der erste", "erste", "nummer eins",
+        "la primera", "el primero", "primera", "primero"),
+    2: ("two", "the second", "the second one", "second", "number two",
+        "due", "la seconda", "il secondo", "seconda", "secondo", "numero due",
+        "deux", "la deuxieme", "le deuxieme", "deuxieme", "la seconde", "le second", "numero deux",
+        "zwei", "die zweite", "der zweite", "zweite", "nummer zwei",
+        "dos", "la segunda", "el segundo", "segunda", "segundo", "numero dos"),
+    3: ("three", "the third", "the third one", "third", "number three",
+        "tre", "la terza", "il terzo", "terza", "terzo", "numero tre",
+        "trois", "la troisieme", "le troisieme", "troisieme", "numero trois",
+        "drei", "die dritte", "der dritte", "dritte", "nummer drei",
+        "tres", "la tercera", "el tercero", "tercera", "tercero", "numero tres"),
+}
+
 #: a share of an utterance's words found in what was just read, at or over
 #: which it is the node's own voice (Decision 2A)
 ECHO_SHARE = 0.8
@@ -109,15 +133,18 @@ def forms_of(name: str | None) -> tuple[str, ...]:
 @dataclass(frozen=True)
 class Heard:
     addressed: bool
-    #: "wait" | "resume" | "stop" | "listen" | None (a question)
+    #: "wait" | "resume" | "stop" | "listen" | "pick" | None (a question)
     command: str | None = None
     #: the question, without the name; None for a command or an unaddressed utterance
     text: str | None = None
     #: why it was dropped, for the page's counts — never its words
     dropped: str | None = None
+    #: the suggestion picked, 1–3, for the command "pick"
+    pick: int | None = None
 
     def as_dict(self) -> dict:
         return {"addressed": self.addressed, "command": self.command, "text": self.text,
+                **({"pick": self.pick} if self.pick else {}),
                 **({"dropped": self.dropped} if self.dropped else {})}
 
 
@@ -156,7 +183,19 @@ def _command(rest: str) -> str | None:
     return None
 
 
-def heard(text: str, *, name: str | None = None, follow: bool = False, said: str = "") -> Heard:
+def _pick(rest: str, choices: int) -> int | None:
+    """The number of the suggestion `rest` names, when 1..choices are showing."""
+    if choices < 1:
+        return None
+    f = fold(rest)
+    for n, phrases in PICKS.items():
+        if n <= choices and f in phrases:
+            return n
+    return None
+
+
+def heard(text: str, *, name: str | None = None, follow: bool = False, said: str = "",
+          choices: int = 0) -> Heard:
     """What the utterance `text` is: addressed by the name (or `follow`, in
     the continuation window), a command or a question; the node's own voice
     (`said`, what was just read) or not addressed is dropped, with no text.
@@ -191,6 +230,10 @@ def heard(text: str, *, name: str | None = None, follow: bool = False, said: str
     cmd = _command(rest)
     if cmd:
         return Heard(True, command=cmd)
+    # a suggestion's number, while `choices` are showing (the page says how many)
+    n = _pick(rest, choices)
+    if n is not None:
+        return Heard(True, command="pick", pick=n)
     if _echo(fold(rest).split(), said):
         return Heard(False, dropped="echo")
     return Heard(True, text=rest)
