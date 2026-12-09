@@ -412,8 +412,14 @@ class GutenbergSource:
         # THE SCAN UNIT, and its bound: one book directory, one ref
         progress = cursor.Progress(state, self.source_id, members=True)
         stubs = 0
-        for entry in root.iterdir():
-            if not entry.is_dir() or not entry.name.isdigit():
+        # STATAHEAD (cursor.Progress.ahead): threads stat the next books'
+        # directories and members while this loop judges the current one, so
+        # the disks are asked for many at once, not one at a time (the scan
+        # waited ~60 % of its wall in stat, 2026-12-09). Only book-shaped
+        # names are walked, so nothing else is stat-ed ahead.
+        books = (e for e in root.iterdir() if e.name.isdigit())
+        for entry in progress.ahead(books):
+            if not entry.is_dir():
                 continue
             if progress.unchanged(entry):
                 continue

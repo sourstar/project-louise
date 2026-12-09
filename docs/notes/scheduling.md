@@ -724,6 +724,24 @@ the cure to itself. → The worker sets `GIL_SWITCH_S` (0.5 ms) at start
 DISK, MULTIPLY ITS SYSCALLS BY THE SWITCH INTERVAL; where a sweep still costs
 after that, it belongs in a child process (RAGE's scan, rage-scan.md B).
 
+**30. A scan that asked the disk one stat at a time.** 2026-12-09, after
+pitfall 29's cure went live: München sampled gutenberg's pass in /proc and
+found ~60 % of its wall in `newfstatat` waiting on the disk (D state), ~35 %
+in futex and ~3 % in Python. `zpool iostat` on tank showed 246 reads/s of
+~30 KB, ~60 per disk. That is an HDD's latency at queue depth 1, not its
+throughput: a loop that stats, judges and then stats the next book keeps one
+request in flight. The ARC did not hold the metadata between passes either.
+It sat at 6.5 GB of a 16 GiB cap, held there by `zfs_arc_sys_free` (14 GiB,
+TrueNAS's init script), with dnodes at 265 MB of 1.72 GB allowed. →
+`cursor.Progress.ahead`: sixteen threads stat the next 64 containers and
+the members their entries name, and the scan takes its own stat as before.
+This is Lustre's statahead. The threads' answers are thrown away, so the
+scan's answers are the same, and the scan never waits on them
+(tests/test_scan_statahead.py). The rule: A SCAN ON SPINNING DISKS KEEPS
+MANY REQUESTS IN FLIGHT. One stat after another measures the disk's seek
+time, never its capacity, and "threads for I/O" (CLAUDE.md) applies to
+metadata too.
+
 ## 6. Before you change the scheduler — the checklist
 
 1. **Read the worker log as a time series first.** It is the first

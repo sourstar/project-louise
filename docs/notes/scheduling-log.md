@@ -3846,3 +3846,47 @@ change, alone in its deploy (§6, 8).
 - py-spy `--gil` over 30 s at the same point after the restart;
 - the throughput lines over the same hour, so a cost to the CPU-bound work
   shows: wikidata's chunks/s and embed tok/s, the pack's entities/s.
+
+## 2026-12-09 — statahead: a scan's stats asked for ahead of it (gutenberg)
+
+**BEFORE** (München, gutenberg's pass after the 13:37Z deploy, main
+90a19d2 with the GIL switch live; it began ~13:44Z and overlapped the
+13:48–14:08Z engine build, so its SECONDS are not clean):
+- /proc sampling of the scan thread: ~60 % of wall in `newfstatat`
+  waiting on the disk (D state), ~35 % futex, ~3 % Python;
+- `zpool iostat -v tank 5` ×6 mid-pass: 246 reads/s and 8 MB/s on the
+  raidz1, ~55–66 reads/s per disk at ~30 KB each. These are small random
+  metadata reads at a disk's queue-depth-1 rate;
+- ARC at 14:01:29Z: 6.49 GB against c_max 16 GiB, held down by
+  `zfs_arc_sys_free` 14 GiB; metadata 1.31 GB, arc_meta_used 1.89 GB;
+  dnodes 265 MB against arc_dnode_limit 1.72 GB. Demand metadata is 99.4 %
+  hit since boot, so that number cannot say this pass's misses.
+- discovery-done seconds: owed. The clean set is the passes after
+  this one, with the server build held (gutenberg-nemo, gutenberg, eurlex5,
+  met), and the GIL switch row above takes the same set.
+
+**THE SCENARIO.** Owed with the AFTER for both windows: the node's mode,
+what else ran, and whether an engine build ran.
+
+**THE CHANGE.** `cursor.Progress.ahead` (AHEAD 64 containers, AHEAD_THREADS
+16), wrapped around gutenberg's walk of its book directories. This is
+pitfall 30. The scan's answers are unchanged, because the threads' stats
+are thrown away. One change, alone in its deploy (§6, 8).
+EUR-Lex's unit walk is not wrapped yet; it takes the same method once this
+row shows the gain.
+
+**AFTER.** Owed, for the first clean gutenberg and gutenberg-nemo passes
+after the deploy:
+- discovery-done seconds against the clean BEFORE set;
+- `zpool iostat -v tank 5` mid-pass. A deeper queue shows as more than ~60
+  reads/s per disk. If it stays ~60, the vdev's queue was not the limit
+  and the gain is elsewhere;
+- the scan thread's /proc sample (D state share);
+- arcstats demand_metadata_misses, after minus before the pass;
+- one wikidata chunks/s line over the same hour, so a cost to the
+  CPU-bound work shows.
+
+**THE NEXT LEVER, not changed here.** An ARC that keeps gutenberg's
+dnodes between passes would turn its disk reads into memory hits. That
+means `zfs_arc_sys_free` or a metadata limit on the host, which is the
+operator's call, asked with these numbers once this row is complete.
