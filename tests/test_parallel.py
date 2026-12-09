@@ -274,7 +274,7 @@ def test_the_build_thread_names_uids_and_gets_back_lines(isolated_config, tmp_pa
     r = pack_build.build(c, held_dir, records_per_shard=2, sign=False, log=lambda *_: None,
                          held=pack_build.HeldRecords(source, parts))
     assert r.records == 3
-    assert sent and all(set(row) == {"uid", pack_build.HELD_DB, pack_build.HELD_DIR} for row in sent)
+    assert sent and all(set(row) == {"uid", pack_build.HELD_INDEX, pack_build.HELD_DIR} for row in sent)
     assert written and all(lines is not None for _recs, lines in written)
     assert all(set(rec) <= set(pack_build.PARENT_KEYS) | {"extra"} for recs, _ in written for rec in recs)
     for rel in parts:
