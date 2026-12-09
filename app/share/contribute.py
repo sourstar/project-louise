@@ -47,8 +47,10 @@ bundled, accepted by its own ladder, and announced.
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
+import threading
 import time
 from pathlib import Path
 from typing import Any, Callable, Sequence
@@ -577,7 +579,35 @@ def part_keys(root: Path, name: str, snapshot: sn.Snapshot, sid: str) -> list[di
     decoded whole, 9.9 % of the worker's wall under its GIL)."""
     from app.pack import records as pack_records
     entry = exp._shard_of(snapshot, sid)
-    return list(pack_records.iter_keys(col.shard_dir_of(Path(root), name) / entry.path))
+    tree = col.shard_dir_of(Path(root), name)
+    cache = PART_KEYS.file(PART_KEYS.store(tree), entry)
+    try:
+        return [{"uid": u, "native_id": n, "content_hash": h}
+                for u, n, h in json.loads(cache.read_bytes())]
+    except (OSError, ValueError, TypeError):
+        pass
+    keys = list(pack_records.iter_keys(tree / entry.path))
+    try:
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        tmp = cache.with_name(f".{cache.name}.{os.getpid()}.{threading.get_ident()}")
+        tmp.write_text(json.dumps([[r["uid"], r["native_id"], r["content_hash"]] for r in keys]),
+                       encoding="utf-8")
+        tmp.replace(cache)
+    except OSError:
+        pass                            # derived: read from the part again next time
+    return keys
+
+
+#: A PART'S KEYS, READ ONCE (München's py-spy, 2026-12-09, 005cbb7e: the
+#: publisher read every part's keys on every pass, 14.6 % of the worker's
+#: wall under its GIL even line by line). Kept per part in a file named by
+#: the part's ROOT — the BitTorrent v2 pieces root of its bytes, which the
+#: snapshot records — so a file is keyed on the part's content, never stale
+#: (CLAUDE.md's content rule), and a new version of the part is another file.
+#: Derived and re-creatable: on the fast drive when named (invariant 6,
+#: app/ask/part_cache.py's store), rebuilt from the part on a miss.
+from app.ask.part_cache import PartCache  # noqa: E402
+PART_KEYS = PartCache("part-keys", 1)
 
 
 def claimed_uids(root: Path, name: str, codex, con, sid: str, *, own_key: str | None = None,
@@ -850,7 +880,7 @@ def once(root: Path, name: str, codex, *, key, own_key: str | None, embed, vecto
     me_live = list(live)
     from app.share import accept, counting, deprecate as deprecate_mod
     deprecated = deprecate_mod.deprecated(root, name, codex)
-    view = counting.view_kwargs(root, name, codex, con)
+    view = counting.view_kwargs(root, name, codex, con, snapshot=snapshot)
     mine, others = open_shards(codex, snapshot, con, me=own_key, live=me_live, now=now, **view)
     withheld: list[str] = []
     if parts is not None:
