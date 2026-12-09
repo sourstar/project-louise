@@ -3138,38 +3138,69 @@ def _submit(ex, kind, collection, part):
 #: grew to the whole quota whatever a child weighed. Now a part that would
 #: START a child (none idle, the pool below its size) is submitted only
 #: where the measured room (`_measured_room`, the working set under
-#: ADMIT_FRACTION) holds one more child at the largest child's weight —
-#: read off the pool's children, CHILD_GUESS_BYTES before any has run. An
+#: ADMIT_FRACTION) holds one more child at a child's WEIGHT, plus what the
+#: YOUNG children will still grow by. A child is young until it has run
+#: CHILD_MATURE_CPU_S of CPU: a fresh child weighs ~50 MB and reaches its
+#: weight only parsing, so at a pass's start, when every child is new, the
+#: working set says nothing of them and twelve would start at once. Each
+#: young child counts at the weight; a mature one as measured (its RssAnon,
+#: in the working set). The weight is the largest high-water mark (VmHWM) of
+#: a mature child seen by this process, CHILD_GUESS_BYTES before one is —
+#: so a pass whose children stay light learns it and starts them all. An
 #: idle child always takes a part, and one child always runs: the pass never
 #: stalls on its own room. München's formula, children = (cap − the rest) /
 #: a child, measured as the pool grows instead of guessed before it starts.
 #: The standard alternative: a cgroup per child (`memory.max`), which needs
 #: the container's cgroup delegated (see `_LaneTask`).
 CHILD_GUESS_BYTES = UNDECLARED_PART_PEAK_BYTES
-_child_heaviest = 0                       # the largest child seen by this process, bytes (RssAnon)
+#: the CPU seconds after which a child's high-water mark is its weight
+CHILD_MATURE_CPU_S = 30.0
+_child_weight = 0                         # the largest VmHWM of a mature child seen here, bytes
 _child_room_said: tuple[int, int] | None = None
+
+
+def _cpu_of(pid: int | str) -> float | None:
+    """A process's CPU seconds so far (proc(5) stat: utime + stime), or
+    None where it does not read."""
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as f:
+            rest = f.read()
+        rest = rest[rest.rindex(b")") + 2:].split()      # the name may hold spaces and parentheses
+        return (int(rest[11]) + int(rest[12])) / os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, IndexError):
+        return None
 
 
 def _room_for_a_child(ex, running: int, name: str | None = None) -> bool:
     """Whether a part submitted now may run: True where an idle child takes
     it, where the pool is at its size (the part queues), where nothing of
     this stream runs, or where the cgroup's measured room holds one more
-    child at the heaviest child's weight. Said once each time it holds the
-    pool below its size."""
-    global _child_heaviest, _child_room_said
+    child at a child's weight plus what the young ones will grow by. Said
+    once each time it holds the pool below its size."""
+    global _child_weight, _child_room_said
+    from .pool_progress import peak_of_pid
     procs = list((getattr(ex, "_processes", None) or {}).values())
     alive = len(procs)
-    if running == 0 or running < alive or alive >= int(getattr(ex, "_max_workers", alive + 1)):
+    size = int(getattr(ex, "_max_workers", alive + 1))
+    if running == 0 or running < alive or alive >= size:
         return True
-    heaviest = max([_anon_of(p.pid) or 0 for p in procs] + [_child_heaviest])
-    _child_heaviest = heaviest
-    need = heaviest or CHILD_GUESS_BYTES
+    young: list[int] = []
+    for proc in procs:
+        cpu = _cpu_of(proc.pid)
+        if cpu is not None and cpu >= CHILD_MATURE_CPU_S:
+            _child_weight = max(_child_weight, peak_of_pid(proc.pid) or 0)
+        else:
+            young.append(_anon_of(proc.pid) or 0)
+    weight = _child_weight or CHILD_GUESS_BYTES
+    growth = sum(max(0, weight - anon) for anon in young)
     with _reserved_cv:
-        fits = _measured_room(need)
-    if not fits and _child_room_said != (alive, getattr(ex, "_max_workers", 0)):
-        _child_room_said = (alive, getattr(ex, "_max_workers", 0))
-        print(f"{_hms()} [parse pool] {name or '?'}: {alive} of {_child_room_said[1]} children — the room "
-              f"holds no other at {need / 2 ** 30:.2f} GiB ({room_said(need)})", file=sys.stderr, flush=True)
+        fits = _measured_room(weight + growth)
+    if not fits and _child_room_said != (alive, size):
+        _child_room_said = (alive, size)
+        print(f"{_hms()} [parse pool] {name or '?'}: {alive} of {size} children — the room holds no other "
+              f"at {weight / 2 ** 30:.2f} GiB a child"
+              + (f", {len(young)} young of them to grow by {growth / 2 ** 30:.2f} GiB" if young else "")
+              + f" ({room_said(weight + growth)})", file=sys.stderr, flush=True)
     return fits
 
 

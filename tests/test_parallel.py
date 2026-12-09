@@ -1434,13 +1434,15 @@ def test_the_stream_starts_a_child_only_where_the_container_holds_one_more(isola
     """München, 2026-12-09, 18:20:32Z: the wikidata retry's build ran twelve
     ~1 GB parse children in a 16 GiB container and the kernel killed a part
     writer at 15.57 GiB. The stream starts a child only where the cgroup's
-    measured room holds one more at the heaviest child's weight: here the
-    room holds two of the pool's four; the results are the serial ones."""
+    measured room holds one more at a child's weight, plus what the young
+    children will grow by: a fresh child weighs ~50 MB, so at a pass's start
+    the working set alone would let all four start. The results are the
+    serial ones whatever the room."""
     import threading
     import types
     from concurrent.futures import Future
 
-    from app import scheduled_checks
+    from app import pool_progress, scheduled_checks
     c, rows = _gutenberg(tmp_path, corpus_dir)
     rows = [dict(r) for r in (rows * 20)[:60]]
     pages = [rows[i:i + 12] for i in range(0, 60, 12)]
@@ -1468,24 +1470,40 @@ def test_the_stream_starts_a_child_only_where_the_container_holds_one_more(isola
             threading.Timer(0.02, lambda: f.set_result(real(kind, collection, part))).start()
             return f
 
-    def run(limit: int) -> Pool:
+    def run(admitted: float, *, cpu: float, anon: float) -> Pool:
+        """A pool whose children have run `cpu` seconds and hold `anon` GiB
+        (their high-water mark too), beside 1 GiB of the rest."""
         pool = Pool()
+        ours = (lambda pid: int(pid) >= 900_000)
         monkeypatch.setattr(parallel, "pool", lambda: pool)
-        monkeypatch.setattr(parallel, "_child_heaviest", 0)
+        monkeypatch.setattr(parallel, "_child_weight", 0)
         monkeypatch.setattr(parallel, "_child_room_said", None)
-        monkeypatch.setattr(parallel, "_anon_of", lambda pid: gib if int(pid) >= 900_000 else None)
-        # the working set: 1 GiB of the rest, and 1 GiB a child
+        monkeypatch.setattr(parallel, "_anon_of", lambda pid: int(anon * gib) if ours(pid) else None)
+        monkeypatch.setattr(pool_progress, "peak_of_pid", lambda pid: int(anon * gib) if ours(pid) else None)
+        monkeypatch.setattr(parallel, "_cpu_of", lambda pid: cpu if ours(pid) else None)
         monkeypatch.setattr(scheduled_checks, "cgroup_memory",
-                            lambda cgroup=None: (limit, gib + len(pool._processes) * gib))
+                            lambda cgroup=None: (int(admitted * gib / parallel.ADMIT_FRACTION),
+                                                 gib + int(len(pool._processes) * anon * gib)))
         parallel.forget_users()
         assert list(parallel.compute_pages("chunks", c, iter(pages))) == truth
         return pool
 
     monkeypatch.setattr(config, "PARSE_PROCESSES", 4)
-    tight = run(int(3.5 * gib / parallel.ADMIT_FRACTION))     # 1 + 2 children + 1 more > 3.5 admitted
-    assert tight.most == 2, f"the room held two children, the pool grew to {tight.most}"
+    # mature children of 1 GiB: 1 + 2 children + one more > 3.5 admitted
+    heavy = run(3.5, cpu=60, anon=1)
+    assert heavy.most == 2, f"the room held two children, the pool grew to {heavy.most}"
     said = capsys.readouterr().err
-    assert "g: 2 of 4 children — the room holds no other at 1.00 GiB (working set 3.0 GiB of 3.5 admitted" in said
-    roomy = run(64 * gib)
+    assert ("g: 2 of 4 children — the room holds no other at 1.00 GiB a child "
+            "(working set 3.0 GiB of 3.5 admitted") in said, said
+    # THE START: four fresh children of 50 MiB fit the working set, but each
+    # grows to a child's weight (1.1 GiB before one is known): two fit
+    fresh = run(3.5, cpu=0, anon=50 / 1024)
+    assert fresh.most == 2, f"young children count at the weight they reach; the pool grew to {fresh.most}"
+    said = capsys.readouterr().err
+    assert "g: 2 of 4 children — the room holds no other at 1.10 GiB a child, 2 young of them to grow by" in said
+    # children that stay light, once known: the pool is whole in the same room
+    light = run(3.5, cpu=60, anon=0.3)
+    assert light.most == 4, f"a light child's weight is learnt; the pool grew to {light.most} only"
+    roomy = run(64, cpu=0, anon=1)
     assert roomy.most == 4, "where the room holds them all, the pool is whole"
     assert parallel.held() == {} and parallel.wanting() == {}, "every slot given back"

@@ -3919,9 +3919,17 @@ family=event/range=13, shard 12):
 gate on the page stream (`parallel._room_for_a_child`). It is München's
 formula, children = min(cores, room / child RSS), taken one child at a
 time. A new child is started only when every live child is busy and
-`_measured_room` holds one more at the heaviest child's measured anon
-(1.1 GiB, UNDECLARED_PART_PEAK_BYTES, until one is measured). It says
-once per (alive, max) when it holds back. The two other changes ride
+`_measured_room` holds one more at a child's weight, plus what the young
+children will still grow by:
+- a child is young until it has run 30 s of CPU. A fresh child weighs
+  ~50 MB, so at a pass's start the working set alone would have let all
+  twelve start. Each young child counts at the weight;
+- the weight is the largest VmHWM of a mature child, and 1.1 GiB
+  (UNDECLARED_PART_PEAK_BYTES) before one is mature. A pass whose
+  children stay light learns it and starts them all.
+It says once per (alive, max) when it holds back. For München's 16 GiB:
+(13.6 GiB admitted − ~3 GiB main and writers) / 1.1 GiB ≈ 9 children at
+the start, against 12. The two other changes ride
 in the same commit and change no order of work:
 - the writer streams its lines, one expanded batch at a time
   (byte-identical: the same sha256 on the synthetic part; +86 MiB,
