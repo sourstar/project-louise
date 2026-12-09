@@ -15,9 +15,12 @@ collection's data directory wipes its cursor with it.
 """
 import hashlib
 import json
+import os
 import time
 import weakref
 import zlib
+from collections import deque
+from collections.abc import Iterable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -458,6 +461,38 @@ def _threads() -> int:
         return 4
 
 
+#: STATAHEAD (`Progress.ahead`): how many containers ahead of the scan their
+#: stats are asked for, and by how many threads. Gutenberg's scan of tank's
+#: HDD raidz waited ~60 % of its wall in stat, ONE at a time (München,
+#: 2026-12-09: newfstatat in D state; `zpool iostat` 246 reads/s of ~30 KB,
+#: ~60 per disk — a disk's latency at queue depth 1, not its throughput).
+#: Sixteen threads give each disk of the vdev several reads to order at
+#: once; 64 gutenberg books are ~190 stats (a directory and its two
+#: members), about a second of the scan ahead at today's rate.
+#: The name and the method are Lustre's statahead (the same as `fd`'s and
+#: ripgrep's parallel walkers). THE STANDARD ALTERNATIVE: io_uring's
+#: IORING_OP_STATX (Linux 5.6) issues the batch from one thread, without a
+#: pool; it needs liburing bindings (a new dependency) and pays only when
+#: sixteen threads' cost shows, which beside a disk's milliseconds it does
+#: not.
+AHEAD = 64
+AHEAD_THREADS = 16
+
+
+def _warm(path: str, members) -> None:
+    """Stat `path` and its `members` only to bring their inodes into
+    memory; what comes back is thrown away (STATAHEAD)."""
+    try:
+        os.stat(path)
+    except OSError:
+        return
+    for name in members or ():
+        try:
+            os.stat(os.path.join(path, name))
+        except OSError:
+            pass
+
+
 class Progress:
     """Incremental, commit-safe cursor persistence for a streaming scan.
 
@@ -651,6 +686,37 @@ class Progress:
             self._at[k] = [(at, p) for at, p in staged if at > committed]
             self.positions[k] = {"sha256": f.result(), "position": done[-1]}
             self._positions_dirty = True
+
+    def ahead(self, paths: Iterable[Path]) -> Iterator[Path]:
+        """`paths`, in their order, while AHEAD_THREADS threads take — up
+        to AHEAD paths in advance — the stats `unchanged` will take of each:
+        the container and the members its entry names (STATAHEAD, above).
+        What they read is thrown away and `unchanged` takes its own stat, so
+        every answer is the one the scan gives without them; only the wait
+        on the disk moves off the scan's thread. The scan never waits on
+        them: a path it reaches first has its stat cancelled, or finished
+        by a thread to no one. Closing the walk drops what is queued."""
+        it = iter(paths)
+        queue: deque[tuple[Path, Future]] = deque()
+        pool = ThreadPoolExecutor(max_workers=AHEAD_THREADS,
+                                  thread_name_prefix=f"statahead-{self.plugin}")
+        try:
+            more = True
+            while True:
+                while more and len(queue) < AHEAD:
+                    p = next(it, None)
+                    if p is None:
+                        more = False
+                        break
+                    named = self._named(self._entry(key(p, self.root), p))
+                    queue.append((p, pool.submit(_warm, os.fspath(p), named)))
+                if not queue:
+                    return
+                p, f = queue.popleft()
+                f.cancel()
+                yield p
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
 
     def unchanged(self, path: Path) -> bool:
         """Whether `path` holds the bytes the cursor recorded (above, "THE
