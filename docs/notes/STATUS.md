@@ -32,7 +32,14 @@ measured (published figures disagree).
   - Through the VeGa wrapper: the new wrapper (417a731) and the old one (d4e1419) are equal, 62-77 texts/s.
   - What is left predates the update: in both wrappers, some passes lose ~15-18 % (36-45 ms per request
     outside the engine, engine busy ~83 %). Each coincides with a VeGa context re-created after living
-    only 18-27 s under load (München's reading: a keep expiring while in use). Not yet taken up.
+    only 18-27 s under load (München's reading: a keep expiring while in use).
+  - **Taken up 2026-12-09 (the operator: "Investigate").** Ruled out on the CPU (our backend at `2e4a80`,
+    context_on_demand, 16 callers, a keep of 50 ms): a re-created context is not slower (29.8 texts/s before a
+    forced re-creation, 30.6 after); VeGa's receipts intake is not the limit (~7,300 receipts/s from 16 clients,
+    p99.9 6.4 ms, the node needs ~76/s). W0's one idle gap of 64 ms or more was under 256 ms: it let the 50 ms keep
+    run out, so the re-creation is a symptom. The ~5 s lost per bad pass goes while calls are in flight, and the bad
+    passes fall at different positions in W0 and W1, so the suspect is the host at that time. Asked of München:
+    pass and context timestamps, and one W0 repeat with per-second host CPU, pressure and card busy.
 - **#66, the live engine's five launch patches the v5.2.0 port left out, carried onto master:**
   `engine-520-launches.series`, engine `23c894a110b0`, v520/engine `0037`-`0041` (inner 1041-1045).
   - On SYCL's OpenCL CPU device, every case they add that the device can run passes
