@@ -24,6 +24,37 @@ def _not_racy(monkeypatch):
     monkeypatch.setattr(cursor, "RACY_NS", 0)
 
 
+class _Coarse:
+    """A stat whose ctime_ns is the one the coarse clock gave."""
+    def __init__(self, st, ctime_ns: int):
+        self._st, self.st_ctime_ns = st, ctime_ns
+
+    def __getattr__(self, name):
+        return getattr(self._st, name)
+
+
+@pytest.fixture(params=["fine", "coarse"])
+def ctime_clock(request, monkeypatch):
+    """The two ctimes a node meets, the production RACY_NS on both. "coarse"
+    is ZFS's (München, 2026-12-09: a file rewritten in place right after its
+    write kept its ctime_ns 20 times in 20): an inode's ctime stays the one
+    first seen while the real one is within a 1 s tick of it — coarser than
+    any kernel's tick, under RACY_NS — so a test's rewrites keep the stamp."""
+    if request.param == "coarse":
+        seen: dict[int, int] = {}
+        real = Path.stat
+
+        def stat(self, *, follow_symlinks=True):
+            st = real(self, follow_symlinks=follow_symlinks)
+            first = seen.setdefault(st.st_ino, st.st_ctime_ns)
+            if st.st_ctime_ns - first >= 1_000_000_000:
+                first = seen[st.st_ino] = st.st_ctime_ns
+            return _Coarse(st, first)
+        monkeypatch.setattr(Path, "stat", stat)
+    monkeypatch.setattr(cursor, "RACY_NS", 2_000_000_000)
+    return request.param
+
+
 def _state(root: Path, state_dir: Path) -> DiscoverState:
     return DiscoverState(corpus_root=root, state_dir=state_dir)
 
@@ -145,13 +176,15 @@ def test_a_changed_container_is_hashed_once_not_again_at_staging(tmp_path, monke
     assert cursor.load_digests(sd, "fake")["a.bin"]["sha256"] == hashlib.sha256(b"y" * 120).hexdigest()
 
 
-def test_a_container_written_after_its_hash_is_hashed_again_at_staging(tmp_path, monkeypatch):
+def test_a_container_written_after_its_hash_is_hashed_again_at_staging(tmp_path, ctime_clock):
+    """On a coarse ctime (ZFS) the rewrite keeps the whole stat, and the
+    digest `unchanged` took is not reused: it was taken within RACY_NS of
+    the file's last write."""
     root, sd = tmp_path / "c", tmp_path / "s"
     root.mkdir(); sd.mkdir()
     f = root / "a.bin"; f.write_bytes(b"x" * 100); _old(f)
     _scan_once(root, sd, f)
     f.write_bytes(b"y" * 120); _old(f, 60)
-    monkeypatch.setattr(cursor, "RACY_NS", 0)
     p = cursor.Progress(_state(root, sd), "fake")
     p.started_ns = time.time_ns() + 10**12
     assert p.unchanged(f) is False
@@ -162,9 +195,11 @@ def test_a_container_written_after_its_hash_is_hashed_again_at_staging(tmp_path,
     assert cursor.load_digests(sd, "fake")["a.bin"]["sha256"] == hashlib.sha256(b"z" * 120).hexdigest()
 
 
-def test_bytes_rewritten_under_the_same_mtime_and_size_are_seen_at_once(tmp_path):
+def test_bytes_rewritten_under_the_same_mtime_and_size_are_seen_at_once(tmp_path, ctime_clock):
     """Two files of one size within one tick (München, 7bae1059): mtime and
-    size stay, the ctime moves — the stamp sees it without waiting."""
+    size stay. A fine ctime moves, and the stamp sees it; a coarse one (ZFS)
+    stays, and the racy rule sees it — the entry was hashed within RACY_NS
+    of its write — at the next look, without waiting for the scrub."""
     root, sd = tmp_path / "c", tmp_path / "s"
     root.mkdir(); sd.mkdir()
     f = root / "a.bin"; f.write_bytes(b"x" * 100); _old(f)
@@ -269,3 +304,34 @@ def test_a_member_rewritten_in_place_under_its_old_stat_is_seen(tmp_path):
     m.write_bytes(b"<b/>"); os.utime(m, ns=(s.st_atime_ns, s.st_mtime_ns))
     assert cursor.Progress(_state(root, sd), "fake", members=True).unchanged(book) is False
 
+
+
+def test_a_rewrite_in_the_stamps_tick_during_a_long_hash_stays_racy(tmp_path, monkeypatch):
+    """A coarse ctime (ZFS): the file was written in the tick its stamp was
+    taken in, and written again in that tick while a long hash ran. The
+    whole stat is the same before and after the hash, so the entry is
+    recorded; it is racy against when the hash BEGAN — judged against when
+    it ended, it was trusted and the old digest kept."""
+    root, sd = tmp_path / "c", tmp_path / "s"
+    root.mkdir(); sd.mkdir()
+    f = root / "a.bin"; f.write_bytes(b"x" * 100)
+    seen: dict[int, int] = {}
+    real_stat = Path.stat
+    monkeypatch.setattr(Path, "stat", lambda self, *, follow_symlinks=True: _Coarse(
+        real_stat(self, follow_symlinks=follow_symlinks),
+        seen.setdefault(real_stat(self).st_ino, real_stat(self).st_ctime_ns)))   # one long tick
+    monkeypatch.setattr(cursor, "RACY_NS", 50_000_000)
+    real = cursor.content_digest
+
+    def slow_and_rewritten(path, members=None, stop=None, pace=None):
+        out = real(path, members, stop, pace)
+        st = real_stat(f)
+        f.write_bytes(b"y" * 100)
+        os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns))
+        time.sleep(0.2)                               # longer than RACY_NS
+        return out
+    monkeypatch.setattr(cursor, "content_digest", slow_and_rewritten)
+    _scan_once(root, sd, f)
+    assert "a.bin" in cursor.load(sd, "fake"), "the stat did not move: recorded"
+    monkeypatch.setattr(cursor, "content_digest", real)
+    assert cursor.Progress(_state(root, sd), "fake").unchanged(f) is False

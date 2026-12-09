@@ -1385,3 +1385,45 @@ def test_an_unordered_pass_survives_a_child_the_kernel_killed_and_ends_on_a_memo
     with pytest.raises(parallel.MemoryKilled, match="oom_kill 7 -> 8"):
         for _ in parallel.each_part_unordered(_dies_for_memory, [(str(cg / "memory.events"), i) for i in range(12)]):
             pass
+
+
+def _square(i: int) -> int:
+    return i * i
+
+
+class _BreaksAtASubmit:
+    """A pool the kernel broke between two submits: the third submit of the
+    first pool raises BrokenProcessPool (München, 2026-12-09: the deploy's run
+    of the test above under load, raised from `each_part`'s submit)."""
+    made: list = []
+
+    def __init__(self, *a, **k):
+        self.first, self.n = not _BreaksAtASubmit.made, 0
+        _BreaksAtASubmit.made.append(self)
+
+    def submit(self, fn, *a):
+        from concurrent.futures import Future
+        from concurrent.futures.process import BrokenProcessPool
+        self.n += 1
+        if self.first and self.n == 3:
+            raise BrokenProcessPool("a child was killed")
+        f = Future()
+        f.set_result(fn(*a))
+        return f
+
+    def shutdown(self, *a, **k):
+        pass
+
+
+@pytest.mark.parametrize("unordered", [False, True])
+def test_a_kill_noticed_at_a_submit_is_recovered(monkeypatch, unordered):
+    monkeypatch.setattr(config, "PARSE_PROCESSES", 4)
+    _BreaksAtASubmit.made = []
+    monkeypatch.setattr(parallel, "ProcessPoolExecutor", _BreaksAtASubmit)
+    tasks = [(i,) for i in range(12)]
+    if unordered:
+        got = sorted(parallel.each_part_unordered(_square, tasks))
+        assert got == [(i, i * i) for i in range(12)]
+    else:
+        assert list(parallel.each_part(_square, tasks)) == [i * i for i in range(12)]
+    assert len(_BreaksAtASubmit.made) == 2, "the unanswered went again on a second pool"
