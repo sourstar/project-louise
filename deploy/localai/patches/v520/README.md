@@ -5,7 +5,7 @@ The operator, 2026-12-08: "I want to update localai to the latest version v5.2.0
 | | base | patches | tree after the last |
 |---|---|---|---|
 | engine (`../staged/engine-520.series`) | LocalAI v5.2.0 `238b1cbd` (2026-12-05), llama.cpp `a4e5552d` (2026-12-04) | P1 + 33 | `7b3c4939` |
-| server (`server.series`) | the same | P1 + 13 | `bf476753` (`db6e0222` before 0014, `68ce6144` before 0013, `90d13fad` before 0012, `bcb67a05` before 0011) |
+| server (`server.series`) | the same | P1 + 14 | `53b00359` (`bf476753` before 0015, `db6e0222` before 0014, `68ce6144` before 0013, `90d13fad` before 0012, `bcb67a05` before 0011) |
 
 The engine is `engine-qwen4-fa.series` carried over line by line. The server is the node's server tree carried
 over the same way. Applying the files with `git am` onto `238b1cbd` gives both trees byte for byte.
@@ -89,6 +89,21 @@ and the GTT pool in `mem_info_gtt_total`, and LocalAI already reads both; it fol
 memory count both (`UsableVRAM`), so a host with only an APU sees the same totals as before; beside the B70 the APU
 stays out of them (0013). `pkg/xsysinfo` passes 200 specs under `-race`, one new: Raphael's figures beside a B70;
 without the fold in the totals 2 fail. `core/config` and `pkg/model` pass.
+
+## Server 0015: another app's token cookie no longer refuses the administrator's tab (B31)
+
+Since v5.2.0 the studio add-on could not be installed from the UI: "An administrator must make this change in this
+browser. An API key or a tool cannot." That is the browser-session check (`ownTab`), not the deployment lock: it
+refused any request carrying a non-empty `token` cookie unless the cookie was the launcher's legacy key. Open WebUI
+runs on another port of the node's address and keeps its sign-in in a cookie named `token`; cookies do not isolate
+ports (RFC 6265 §8.5), so every browser signed in to Open WebUI sent it to LocalAI. Checked live by München on
+2026-12-09 (0001-0014): `Cookie: token=x` on a host-grants write answers `not_human_surface`; without it the write
+reaches the owner. `0015` refuses the cookie only when it is a credential of this server (a legacy key, or a named
+key in the account database, usable or not); where the auth middleware did not run, or the database cannot answer,
+it counts as one, as before. The same check guards Studio's share and consent routes, and does the same with sign-in
+on, so turning sign-in on would not have cured it. `core/http/endpoints/addons` and `core/http/auth` pass, 14 new
+specs among them (`token_cookie_test.go`). Written out for upstream as
+`../../upstream/localai-token-cookie-other-app/`.
 
 ## Not done here
 

@@ -54,6 +54,10 @@ measured (published figures disagree).
     pass. The rebuild and install wait for the operator's word.
   - **B30 carried as server `0014`** (the operator: "do it"): Raphael's entry reports its 512 MB carve-out,
     the GTT pool beside it as `shared_pool_total`; the totals count both only where an APU is alone. Tree `bf476753`.
+  - **B31, the studio add-on refused, carried as server `0015`.** Open WebUI keeps its sign-in in a cookie named
+    `token`; cookies ignore ports, so it reached LocalAI's add-on check, which took any `token` cookie for a key.
+    Now it refuses only a cookie that is a key of this server, or when that cannot be checked. Tree `53b00359`;
+    14 new Go specs. München reviews, builds 0001-0015 on ssd4 and installs it (standing word). For the operator to file.
 
 ### 2026-12-07
 

@@ -26,7 +26,7 @@ PRIVATE = ("Louise", "louise", "München", "Munchen", "Tensor", "sourstar", "VeG
 
 def test_every_unfiled_upstream_defect_after_b14_has_its_issue():
     assert sorted(dict(BLOCK.findall(LOCALAI)), key=lambda b: int(b[1:])) == \
-        ["B17", "B19", "B20", "B21", "B22", "B24", "B25", "B26", "B27", "B28", "B29"]
+        ["B17", "B19", "B20", "B21", "B22", "B24", "B25", "B26", "B27", "B28", "B29", "B31"]
     assert list(dict(BLOCK.findall(LLAMA))) == ["B18"]
     # and why the others have none
     for said in ("B15 is fixed upstream (v5.0.0, #13186)", "B16 is known to\nllama.cpp (#5763, #26565)",
