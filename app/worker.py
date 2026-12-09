@@ -8184,22 +8184,27 @@ def _settle_runs_for_search() -> None:
                                       f"held collection")
         except Exception:   # noqa: BLE001 — never the thread
             pass
-        # A SETTLE EMBEDS (sixteen texts, a whole set for a new run), so it is
-        # the EMBED activity of the node's mode, as the embed stage is
-        # (app/node_state.py): seed-only or paused, the encoder is not loaded
-        # for it (operator, 2026-10-23: the node suspended because the
-        # operator needs the GPU). Nor for a collection the node has paused.
+        # A SETTLE SERVES SEARCH, so it runs in every mode but the node's
+        # PAUSE — `node pause` or seed-only, the modes that fetch nothing
+        # (`_looks_held`, 16138515): there the encoder is not loaded for it
+        # (operator, 2026-10-23: the node suspended because the operator
+        # needs the GPU). Download only is QUERY MODE's run mode
+        # (app/node_mode.py QUERY_RUN): held to EMBED here, as it was, no
+        # start re-checked a kept statement there, and the web withheld
+        # every vector leg for the whole of query mode (the node, 2026-12-09
+        # 19:47Z, deploy 656832ab: pubmed and wikidata on the text leg alone).
+        # Nor for a collection the node has paused.
         # The vector leg of an unsettled collection waits; search answers
         # from its other legs meanwhile. The node's MODE alone, not the
         # profile's: a settle serves searches, and a profile never limits a
         # query (decision 6) — a worker restarted in a quiet window would
         # otherwise answer without its vector leg until the window ended.
         try:
-            embeds = node_state.mode_runs(node_state.worker_state(), node_state.EMBED)
+            settles = node_state.mode_runs(node_state.worker_state(), node_state.FETCH)
             paused = node_state.paused_collections()
         except Exception:   # noqa: BLE001 — unreadable: runs nothing, as everywhere
-            embeds, paused = False, set()
-        if not embeds:
+            settles, paused = False, set()
+        if not settles:
             continue
         for c in collections:
             if _stop.is_set():
