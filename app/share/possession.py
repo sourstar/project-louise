@@ -429,9 +429,8 @@ def explain_part(root: Path, name: str, codex, con, part: str, snapshot=None) ->
     - `uids`, `same_hash`: of this part's records, how many uids the bundle
       holds, and how many with the record's CURRENT content hash.
     Then the part's own figures: records, chunks, and what `covered` gives."""
-    from app.hold import seed
     from app.share import contribute
-    snapshot = snapshot or seed.latest_snapshot(Path(root), name)
+    snapshot = snapshot or newest_snapshot(root, name)
     sl, n = part.rsplit("/", 1)
     shard = next(s for s in snapshot.shards if s.slice == sl and s.n == int(n))
     recs = part_records(root, name, snapshot, shard)
@@ -477,9 +476,8 @@ def covered_uids(held: dict[str, list[str]], records: Iterable[tuple[str, str]])
 def covered(root: Path, name: str, codex, con, snapshot=None) -> dict[str, int]:
     """shard id -> chunks covered by possession, for EVERY part of the
     snapshot (0 included): what `coverage.shards_view` takes as `union`."""
-    from app.hold import seed
     from app.share import coverage as cov
-    snapshot = snapshot or seed.latest_snapshot(Path(root), name)
+    snapshot = snapshot or newest_snapshot(root, name)
     # a round's view costs the fingerprint query alone while nothing changed
     memo_key = (str(Path(root) / name), _fingerprint_of(root, name, codex, con), snapshot.snapshot_id)
     if memo_key in _covered_memo:
@@ -580,9 +578,8 @@ def offered_by_part(root: Path, name: str, codex, con, snapshot=None) -> dict[st
     (09 §9.9), so a fetcher of this collection takes them, admitted by what
     they were computed from (03 §3.5). From the possession cache and the
     per-part uid files; memoised per fingerprint and snapshot."""
-    from app.hold import seed
     from app.share import coverage as cov
-    snapshot = snapshot or seed.latest_snapshot(Path(root), name)
+    snapshot = snapshot or newest_snapshot(root, name)
     key = (str(Path(root) / name), _fingerprint_of(root, name, codex, con), snapshot.snapshot_id)
     if key in _offered_memo:
         return _offered_memo[key]
@@ -632,9 +629,8 @@ def record_hashes(root: Path, name: str) -> dict[str, str]:
     in this process. Perugia, 2026-10-23: the manifest's `content_hash`
     column was NULL on all 79,659 rows there, so a lookup by it matched
     nothing and 921 chunks a node bundle held for fi/00008 were embedded."""
-    from app.hold import seed
     try:
-        snap = seed.latest_snapshot(Path(root), name)
+        snap = newest_snapshot(root, name)
     except Exception:   # noqa: BLE001 — no SHARD here: nothing is known
         return {}
     if snap is None:
@@ -656,6 +652,18 @@ def record_hashes(root: Path, name: str) -> dict[str, str]:
 #: part order, so a part is read once for its documents)
 _part_memo: dict[str, dict[str, str]] = {}
 _PART_KEEP = 4
+
+
+def newest_snapshot(root: Path, name: str):
+    """`seed.latest_snapshot` for the passes over every part, from THE ONE
+    SHARED LOAD (`current_snapshot`): one load per file identity, then a
+    view. München's py-spy --gil (2026-12-09, 90a19d2): the stats-publisher
+    at ~14 % of wall, ~12 % of it `snapshot._load_lazy` under
+    `offered_by_part` ← the digest's `coverage_of`, reloading the newest
+    snapshot from disk every beat. Where none is shared (no SHARD, no
+    snapshot), `seed.latest_snapshot` answers, and raises, as before."""
+    from app.hold import seed
+    return current_snapshot(root, name) or seed.latest_snapshot(Path(root), name)
 
 
 def current_snapshot(root: Path, name: str):

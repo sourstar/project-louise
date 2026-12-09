@@ -159,12 +159,11 @@ def view_kwargs(root: Path, name: str, codex, con, rows: Sequence[Mapping[str, A
     if contribute.predecessors(root, name):
         # re-minted in the same space: every part counted BY POSSESSION, the
         # predecessor's bundles included (app/share/possession.py, 2026-10-22)
-        from app.hold import seed
         from app.hold.codex import CodexError
         from app.share import possession
         if snapshot is None:
             try:
-                snapshot = seed.latest_snapshot(Path(root), name)
+                snapshot = possession.newest_snapshot(root, name)
             except CodexError:
                 snapshot = None         # no snapshot yet: no parts, and the rows are all there is
         if snapshot is not None:

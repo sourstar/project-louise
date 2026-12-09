@@ -272,3 +272,24 @@ def test_a_part_nothing_held_meets_is_never_read(world, monkeypatch):
     out = possession.covered(w.root, w.name, CODEX, w.con, Snap([lone]))
     assert reads == [] and list(out.values()) == [0]
     assert possession.offered_by_part(w.root, w.name, CODEX, w.con, Snap([lone])) == {} and reads == []
+
+
+def test_the_passes_take_the_newest_snapshot_from_the_one_shared_load(monkeypatch, tmp_path):
+    """München's py-spy --gil (2026-12-09, 90a19d2): ~12 % of the
+    stats-publisher's wall in snapshot._load_lazy under offered_by_part <-
+    the digest's coverage_of: seed.latest_snapshot loaded the newest snapshot
+    from disk every beat. The passes ask `newest_snapshot`, the shared
+    single-flight load, and fall back to seed's only where none is shared."""
+    import inspect
+    from app.hold import seed
+    shared = SimpleNamespace(snapshot_id="s1", shards=[])
+    loads: list = []
+    monkeypatch.setattr(possession, "current_snapshot", lambda root, name: shared)
+    monkeypatch.setattr(seed, "latest_snapshot", lambda *a, **k: loads.append(a) or shared)
+    assert possession.newest_snapshot(tmp_path, "c") is shared and loads == []
+    monkeypatch.setattr(possession, "current_snapshot", lambda root, name: None)
+    assert possession.newest_snapshot(tmp_path, "c") is shared and len(loads) == 1, "none shared: seed's"
+    from app.share import contribute, counting
+    for mod in (possession, counting, contribute):
+        src = inspect.getsource(mod).replace(inspect.getsource(possession.newest_snapshot), "")
+        assert "seed.latest_snapshot(" not in src, mod.__name__
