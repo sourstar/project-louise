@@ -479,12 +479,32 @@ def evict_due(*, now: float | None = None, log=None) -> list[dict]:
 STAGE_FREE = 0.10
 
 
+#: beside a finished copy: the origin's identity it was copied from
+#: (`_identity`), what `_current` compares
+IDENTITY = ".identity.json"
+
+
+def _identity_file(copy: Path) -> Path:
+    return copy.with_name(copy.name + IDENTITY)
+
+
 def _current(copy: Path, st: os.stat_result) -> bool:
+    """The copy is of THIS origin: its length, and the origin's (size,
+    mtime_ns, inode) recorded beside it when it was finished equal the
+    origin's now. Until 2026-12-09 it was size + WHOLE-SECOND mtime, the
+    pattern CLAUDE.md's content rule names (two writes within one tick; an
+    inode reused). A copy with no record (made before) is copied again once.
+    RESIDUAL: this is the origin's IDENTITY, not its content — a file
+    rewritten in place within one nanosecond tick at the same size keeps it.
+    The standard alternative is a content hash of the origin recorded at
+    acquisition (a run's own checksums, e.g. Wikimedia's sha1sums), compared
+    here; it pays once every origin file carries one in its ledger."""
     try:
         c = copy.stat()
-    except OSError:
+        rec = json.loads(_identity_file(copy).read_text())
+    except (OSError, ValueError):
         return False
-    return c.st_size == st.st_size and int(c.st_mtime) == int(st.st_mtime)
+    return c.st_size == st.st_size and rec == _identity(st)
 
 
 #: the copy is made by ONE PROCESS OF ITS OWN, never inside a pool child
@@ -513,7 +533,7 @@ def _in_pool_child() -> bool:
     return multiprocessing.parent_process() is not None
 
 
-def _partial_meta(st: os.stat_result) -> dict:
+def _identity(st: os.stat_result) -> dict:
     return {"size": st.st_size, "mtime_ns": st.st_mtime_ns, "ino": st.st_ino}
 
 
@@ -526,7 +546,7 @@ def _resume_from(origin: Path, partial: Path, st: os.stat_result) -> int:
     meta = partial.with_name(partial.name + ".json")
     try:
         have = partial.stat().st_size
-        if json.loads(meta.read_text()) != _partial_meta(st) or have > st.st_size:
+        if json.loads(meta.read_text()) != _identity(st) or have > st.st_size:
             return 0
         n = min(RESUME_CHECK, have)
         with open(partial, "rb") as a, open(origin, "rb") as b:
@@ -546,17 +566,20 @@ def _copy_resumable(origin: Path, copy: Path, st: os.stat_result) -> int:
     have = _resume_from(origin, partial, st)
     if have == 0:
         partial.unlink(missing_ok=True)
-        meta.write_text(json.dumps(_partial_meta(st)))
+        meta.write_text(json.dumps(_identity(st)))
     with open(origin, "rb") as src, open(partial, "r+b" if have else "wb") as dst:
         src.seek(have)
         dst.seek(have)
         dst.truncate(have)
         shutil.copyfileobj(src, dst, _COPY_BUF)
-    if partial.stat().st_size != st.st_size:
+    if partial.stat().st_size != st.st_size or _identity(origin.stat()) != _identity(st):
         raise OSError(f"{origin} changed while it was copied")
     shutil.copystat(origin, partial)
+    # the old record goes first: a kill between the two renames leaves a copy
+    # with no record, copied again — never a record naming another version
+    _identity_file(copy).unlink(missing_ok=True)
     os.replace(partial, copy)
-    meta.unlink(missing_ok=True)
+    os.replace(meta, _identity_file(copy))
     return have
 
 
@@ -567,7 +590,10 @@ def copier_log(copy: Path) -> Path:
 
 def _start_copier(origin: Path, lock: Path, log=None) -> None:
     """A detached `python -m app.derived stage <origin>`, unless one holds the
-    copy's lock already (or this process started one). Never fails the reader."""
+    copy's lock already (or this process started one). Never fails the reader.
+    In its own session, it OUTLIVES `louise node stop` and the worker, and
+    keeps writing to the files cache until the copy is whole: harmless, the
+    copy being resumable and read by no one until renamed whole."""
     key = str(origin)
     if key in _copiers:
         return
