@@ -156,3 +156,50 @@ def test_a_quiet_profile_still_settles_for_search(tmp_path, monkeypatch):
     monkeypatch.setattr(worker, "_stop", Stop())
     worker._settle_runs_for_search()
     assert settled == ["a"]
+
+
+def test_query_mode_s_download_only_settles_and_fills_the_record_search_reads(tmp_path, monkeypatch):
+    """The node, 2026-12-09 19:47Z (deploy 656832ab): restarted in query mode
+    (download only), the worker emptied its re-check record and nothing
+    re-checked — the settle was held to EMBED — so the web withheld the vector
+    leg of pubmed and wikidata for the whole of query mode. Download only is
+    not the node's pause (16138515): the settle runs, and what it re-checks is
+    in the record the web reads."""
+    from app import collections as collections_mod, node_state
+    monkeypatch.setattr(collections_mod, "louise_root", lambda: tmp_path)
+    held = tmp_path / "held"
+    (held / "lance" / "chunks.lance").mkdir(parents=True)
+    a = SimpleNamespace(name="a", manifest_path=held / "manifest.sqlite", lance_dir=held / "lance")
+    monkeypatch.setattr(worker.collections_mod, "load_all", lambda: [a])
+    monkeypatch.setattr(run_check, "applies", lambda c: True)
+    monkeypatch.setattr(worker.db, "connect", lambda c: SimpleNamespace(close=lambda: None))
+    monkeypatch.setattr(worker, "_settled_for_search", set())
+    monkeypatch.setattr(worker, "_sweep_unheld_embedders", lambda collections: [])
+    monkeypatch.setattr(worker, "_release_embedder", lambda *a, **k: None)
+    monkeypatch.setattr(node_state, "worker_state", lambda *a: "acquire-only")
+    monkeypatch.setattr(node_state, "paused_collections", lambda *a: set())
+    codex = SimpleNamespace(space_id="sha256:space")
+    body = {"run": "sha256:095dbeec", "verdict": "pass"}
+    monkeypatch.setattr(run_check, "_publishing", [])
+    monkeypatch.setattr(run_check, "_rechecked", set())
+    run_check.publish_rechecks()                    # the worker's start: the record, empty
+    assert not run_check.worker_rechecked(codex, "query", "sha256:095dbeec", body)
+
+    def recheck_by_the_settle(con, collection, *, stop=None):
+        run_check._mark(codex, "query", "sha256:095dbeec", body)   # what a held re-check marks
+        return True
+    monkeypatch.setattr(run_check, "embed_allowed", recheck_by_the_settle)
+
+    class Stop:
+        n = 0
+
+        def wait(self, s):
+            Stop.n += 1
+            return Stop.n > 1
+
+        def is_set(self):
+            return False
+    monkeypatch.setattr(worker, "_stop", Stop())
+    worker._settle_runs_for_search()
+    assert run_check.worker_rechecked(codex, "query", "sha256:095dbeec", body), \
+        "query mode's start re-checks, and search relies on the kept statement"
