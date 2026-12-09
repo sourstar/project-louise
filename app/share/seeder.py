@@ -89,14 +89,14 @@ def current_snapshot(shard_dir: Path) -> sn.Snapshot | None:
 
 #: shard tree -> (newest snapshot file, its stamp, the Snapshot: its header,
 #: the delta never read in it)
-_SNAPS: "OrderedDict[str, tuple[str, tuple[int, int, int], sn.Snapshot]]" = OrderedDict()
+_SNAPS: "OrderedDict[str, tuple[str, tuple[int, int, int, int], sn.Snapshot]]" = OrderedDict()
 _SNAPS_MAX = 32
 _snaps_lock = threading.Lock()
 #: (shard tree, file, stamp) -> the lock its one loader holds (single flight)
 _loading: dict[tuple, threading.Lock] = {}
 
 
-def _newest(shard_dir: Path) -> tuple[Path, tuple[int, int, int]] | None:
+def _newest(shard_dir: Path) -> tuple[Path, tuple[int, int, int, int]] | None:
     d = Path(shard_dir) / "snapshots"
     try:
         ids = sorted(p.name[:-5] for p in d.glob("*.json") if not p.name.endswith(".sig.json"))
@@ -106,7 +106,7 @@ def _newest(shard_dir: Path) -> tuple[Path, tuple[int, int, int]] | None:
         st = path.stat()
     except OSError:
         return None
-    return path, (st.st_ino, st.st_size, st.st_mtime_ns)
+    return path, (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)   # `cursor.full_stat`
 
 
 def _held(key: str, path: Path, stamp) -> sn.Snapshot | None:
@@ -124,7 +124,7 @@ def _covers(entry, path: Path, stamp) -> bool:
     the caller's stat was taken before a re-stamp, and loading what it saw
     would put an older entry over a newer one, and the next caller would
     load the newer again (measured: 5–7 loads for 3 re-stamps)."""
-    held_path, (ino, size, mtime), _snap = entry
+    held_path, (ino, size, mtime, _ctime), _snap = entry
     return held_path == str(path) and (entry[1] == stamp or (ino == stamp[0] and mtime > stamp[2]))
 
 

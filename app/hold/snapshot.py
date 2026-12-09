@@ -13,6 +13,7 @@ are not in a member that depends on an encoder.
 from __future__ import annotations
 
 import os
+import threading
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any, Iterable
@@ -1315,17 +1316,95 @@ def _load(raw: bytes, container: str = "jsonl") -> Snapshot:
         origin_run=d.get("origin_run"))
 
 
+#: (file, container) -> (its full stat when read, the header: the delta
+#: never read in it); a few files, the last used kept
+_LOADED: "dict[tuple[str, str], tuple[tuple[int, int, int, int], Snapshot]]" = {}
+_LOADED_MAX = 8
+_loaded_lock = threading.Lock()
+#: (file, container, full stat) -> the lock its one reader holds (single flight)
+_reading: dict[tuple, threading.Lock] = {}
+
+
+def _full_stat(p) -> tuple[int, int, int, int]:
+    """(inode, size, mtime_ns, ctime_ns) — `cursor.full_stat`'s key, git's
+    index fields: a rename brings another inode, and ctime cannot be set
+    back by utime()."""
+    st = os.stat(p)
+    return (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+
+def _view(snap: Snapshot) -> Snapshot:
+    """A caller's own view of a SHARED header: the immutable lists shared,
+    the delta a fresh `LazyDelta` (a delta it reads is parsed into its view
+    and leaves with it, never held by the cache)."""
+    import copy
+    view = copy.copy(snap)
+    object.__setattr__(view, "delta", snap.delta.fresh())   # type: ignore[union-attr]
+    return view
+
+
 def load(path, container: str | None = None) -> Snapshot:
     """A snapshot from its file. A file in canonical form (every file this
     platform writes) is read with its delta left in the file (`LazyDelta`)
     and its hash taken from its bytes; anything else is parsed whole. The
     parts' container is the Codex's beside the file (`container_beside`)
-    unless the caller says."""
-    import mmap
+    unless the caller says.
+
+    ONE READ PER FILE IDENTITY, SHARED (München and architecture,
+    2026-12-09: 30 callers each loaded and hashed the file anew — the
+    promotion of wikipedia's 26,776 parts read its 1.32 GB 2026-10.json once
+    a part, the stats-publisher the newest snapshot once a beat). A canonical
+    file's header is kept by its full stat (`_full_stat`) and read by one
+    caller at a time (single flight); every caller gets its own VIEW
+    (`_view`): the frozen lists and `files` shared — no caller writes them —
+    the delta its own. A file parsed whole (not canonical) holds its delta
+    in memory and is never kept. A file that changed while it was read is
+    not kept either."""
     from pathlib import Path
     p = Path(path)
     if container is None:
         container = container_beside(p)
+    try:
+        ident = _full_stat(p)
+    except OSError:
+        return _read(p, container)                      # its own error, as before
+    key = (str(p), container)
+    with _loaded_lock:
+        hit = _LOADED.get(key)
+        if hit is not None and hit[0] == ident:
+            _LOADED[key] = _LOADED.pop(key)              # the last used
+            return _view(hit[1])
+        flight = (*key, ident)
+        lock = _reading.setdefault(flight, threading.Lock())
+    try:
+        with lock:
+            with _loaded_lock:
+                hit = _LOADED.get(key)
+            if hit is not None and hit[0] == ident:
+                return _view(hit[1])
+            snap = _read(p, container)
+            if not isinstance(snap.delta, LazyDelta):
+                return snap
+            try:
+                same = _full_stat(p) == ident
+            except OSError:
+                same = False
+            if same:
+                with _loaded_lock:
+                    _LOADED.pop(key, None)
+                    _LOADED[key] = (ident, snap)
+                    while len(_LOADED) > _LOADED_MAX:
+                        _LOADED.pop(next(iter(_LOADED)))
+            return _view(snap)
+    finally:
+        with _loaded_lock:
+            if _reading.get(flight) is lock:
+                del _reading[flight]
+
+
+def _read(p, container: str) -> Snapshot:
+    """`load`'s read of the file itself."""
+    import mmap
     with open(p, "rb") as f:
         if p.stat().st_size == 0:
             return _load(b"", container)

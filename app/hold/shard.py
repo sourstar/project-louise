@@ -439,7 +439,7 @@ _listings_lock = threading.Lock()
 def _listing(path: Path) -> "dict[str, list[tuple[str, int]]] | None":
     """Every path a snapshot file lists, with its roots and sizes, in the
     order `last_listing` read them (shards, relations, figures). Keyed by the
-    file's physical identity (inode, size, mtime_ns): a snapshot is written
+    file's full stat (inode, size, mtime_ns, ctime_ns): a snapshot is written
     once under its id and never edited, so the key only says WHEN to read
     again — a cache of something derived (CLAUDE.md, the content rule), and
     a file replaced under its name has another inode. None where it does not
@@ -449,7 +449,7 @@ def _listing(path: Path) -> "dict[str, list[tuple[str, int]]] | None":
         st = path.stat()
     except OSError:
         return None
-    ident = (st.st_ino, st.st_size, st.st_mtime_ns)
+    ident = (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
     key = str(path)
     with _listings_lock:
         hit = _LISTINGS.get(key)
