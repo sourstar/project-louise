@@ -334,12 +334,13 @@ class PageTable:
         """One streaming pass over `origin` into `dest`, written whole."""
         return self.pack.write(origin, dest, _schema(), _tables(origin, self.units), self.version)
 
-    def ensure(self, origin: Path) -> Path:
+    def ensure(self, origin: Path, content=None) -> Path:
         """The pack of `origin`, built if missing or stale; one builder across
-        threads and processes."""
+        threads and processes. `content`: the scan cursor's word that the
+        origin's bytes moved (app/container_pack.py, "THE CONTENT RULE")."""
         return self.pack.ensure(origin, lambda: self.candidates(origin), version=self.version,
                                 build=lambda o, d: self.build(o, d), ready=self._ready,
-                                where=self.where(origin))
+                                where=self.where(origin), content=content)
 
     def _ready(self, pack: Path) -> None:
         """A pack newly confirmed or built: what was cached from an older one goes."""
@@ -352,10 +353,10 @@ class PageTable:
         has no row for it."""
         return _lookup(self.ensure(origin), page, self.groups)
 
-    def reader(self, origin: Path):
+    def reader(self, origin: Path, content=None):
         """`unit_of` over one file for a whole scan: the pack confirmed once,
         not stat-ed per page."""
-        pack = self.ensure(origin)
+        pack = self.ensure(origin, content)
         return lambda page: _lookup(pack, page, self.groups)
 
 
@@ -376,7 +377,8 @@ def _pack_dirs(props: Path) -> list[Path]:
 _PACK = ContainerPack("wikipedia page_props", "pages", _META_VERSION)
 _TABLE = PageTable(_PACK, PACK_VERSION, dirs=lambda p: _pack_dirs(p),
                    where=lambda p: derived.place_kept("wikipedia-page-props", p.parent))
-#: (props, where) -> (signature, version, pack path) of the pack found fresh
+#: (props, where) -> (signature, version, pack path, its identity, its
+#: recorded digest) of the pack found fresh
 _fresh = _PACK.fresh
 #: wikipedia's read cache, "wikipedia page_props" (it held 4 groups, then 64 MiB of its own)
 _groups = _TABLE.groups
@@ -396,10 +398,11 @@ def build(props: Path, dest: Path) -> int:
     return _TABLE.build(props, dest)
 
 
-def ensure(props: Path) -> Path:
+def ensure(props: Path, content=None) -> Path:
     """The pack of `props`, built if missing or stale; one builder across
-    threads and processes (app/container_pack.py)."""
-    return _TABLE.ensure(props)
+    threads and processes (app/container_pack.py). `content` as
+    `_Table.ensure`'s."""
+    return _TABLE.ensure(props, content)
 
 
 def unit_of(props: Path, page: int) -> tuple[int, int, bytes] | None:
@@ -408,10 +411,10 @@ def unit_of(props: Path, page: int) -> tuple[int, int, bytes] | None:
     return _TABLE.unit_of(props, page)
 
 
-def reader(props: Path):
+def reader(props: Path, content=None):
     """`unit_of` over one file for a whole scan: the pack confirmed once,
-    not stat-ed per page."""
-    return _TABLE.reader(props)
+    not stat-ed per page. `content` as `_Table.ensure`'s."""
+    return _TABLE.reader(props, content)
 
 
 def _lookup(pack: Path, page: int, groups=None) -> tuple[int, int, bytes] | None:

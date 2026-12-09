@@ -180,17 +180,20 @@ def authors_of(elem: ET.Element) -> str:
     return "; ".join(out)
 
 
-def ensure(container: Path) -> Path:
+def ensure(container: Path, content=None) -> Path:
     """The pack for `container`, built or rebuilt if missing or stale —
     one builder across threads and processes, the others wait and reuse
-    (app/container_pack.py)."""
+    (app/container_pack.py). `content`: the scan cursor's word that the
+    container's bytes moved, with what it read of them — a pack not built
+    from those bytes is built again (container_pack, "THE CONTENT RULE")."""
     from app import derived
     return _PACK.ensure(container, lambda: [pack_path(container)], version=PACK_VERSION,
-                        build=lambda c, d: build(c, d), ready=_forget,
+                        build=lambda c, d: build(c, d), ready=_forget, content=content,
                         where=(config.PUBMED_PACK_DIR, derived.place_kept("pubmed-pack", container.parent)))
 
 
-#: (container, where) -> (signature, version, pack path) of the pack found fresh
+#: (container, where) -> (signature, version, pack path, its identity, its
+#: recorded digest) of the pack found fresh
 _fresh = _PACK.fresh
 
 
@@ -214,10 +217,11 @@ def _open(path: Path) -> pq.ParquetFile:
     return pq.ParquetFile(path)
 
 
-def index_columns(container: Path) -> list[tuple[int, str, str | None, list[str]]]:
+def index_columns(container: Path, content=None) -> list[tuple[int, str, str | None, list[str]]]:
     """(index, tag, pmid, delete_pmids) for every child, in order — what
-    discovery enumerates. Three small columns, never the XML."""
-    with _open(ensure(container)) as pf:
+    discovery enumerates. Three small columns, never the XML. `content` as
+    `ensure`'s."""
+    with _open(ensure(container, content)) as pf:
         table = pf.read(columns=["index", "tag", "pmid", "delete_pmids"])
     out = []
     for idx, tag, pmid, dels in zip(table.column("index").to_pylist(),

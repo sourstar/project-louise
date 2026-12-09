@@ -396,6 +396,28 @@ def _superseded(order, ref, row) -> bool:
     return here is not None and held is not None and here < held
 
 
+def _withdrawn_later(plugin, order, ref, row) -> bool:
+    """A DELETION the origin made AFTER the unit this ref comes from: the
+    row is a tombstone (the plugin's `tombstone_reason` names its error) and
+    the ref's place in the origin's order is not after the unit the row
+    still names. A tombstone keeps the locator of the last unit that
+    supplied the record (02 §2.2), and under in-order application every
+    unit between that one and the deletion would have moved it, so only a
+    LATER unit re-adds the record. Without this a PubMed baseline file
+    walked again — its stamp moved, or the cursor's word (`DocRef.look`) —
+    revived every article a later update file had retracted: its fetch
+    hashed against the tombstone's empty hash read as changed and cleared
+    the error, and the update file that deleted it, unchanged, was not
+    walked again."""
+    if order is None or row is None or not row["path"] or row["error"] is None:
+        return False
+    reason = getattr(plugin, "tombstone_reason", None)
+    if reason is None or reason(row["error"]) is None:
+        return False
+    here, held = order(ref.locator), order(row["path"])
+    return here is not None and held is not None and here <= held
+
+
 def _other_unit(order, ref, row) -> bool:
     """The ref names ANOTHER origin unit than the row (a PubMed record in a
     later update file), which is a content question whatever the two
@@ -596,7 +618,7 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
             continue
         uid = f"{ref.source_id}:{ref.native_id}"
         row = rows_of[uid]
-        if _superseded(order, ref, row):
+        if _superseded(order, ref, row) or _withdrawn_later(plugin, order, ref, row):
             continue
         if row is None or adopt:
             if _racy(ref, now):
@@ -757,6 +779,8 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
             else:
                 writes.append(("UPDATE documents SET mtime=?,size=? WHERE uid=?",
                                (scan.recorded(ref.mtime, now), ref.size, uid)))
+        elif _withdrawn_later(plugin, order, ref, row) and _looks(order, ref, row):
+            local["superseded"] += 1                # the origin deleted it after this unit
         elif _looks(order, ref, row):
             if uid in hashed:                       # the pool's (`_hashes`), no lock held
                 raw_hash, held_of = hashed[uid]
