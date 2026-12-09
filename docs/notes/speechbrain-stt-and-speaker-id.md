@@ -37,7 +37,7 @@ The operator, 2026-12-09:
   - WeSpeaker ResNet34: a speaker encoder;
   - CED-Tiny: sound events.
 
-  The live model's own file on the node is not read yet (§4).
+  The live model's own file names both companions (§4.1).
 - **Speech over speech is not resolved.** Sortformer can mark two people
   active in the same frame, but the transcript is one stream: words spoken
   over each other are lost or given to one of them. LocalAI says so:
@@ -119,7 +119,7 @@ so the token stays the only authority (that note §2, and 07 §7.4).
 | choice | pros | cons |
 |---|---|---|
 | Status quo: no speaker recognition; the token is the reader | Nothing to build. No biometric data. No wrong names. | A shared device greets its token's owner, whoever speaks. The admin token greets nobody. |
-| **A. The live STT bundle's own encoder (WeSpeaker ResNet34), recommended** | No new model, backend or process. It runs where the STT runs, on the iGPU, and its vector can come out of the same request (`include_speaker_profiles`). It names speakers inside diarization (§3.1 step 3). | Not the operator's named model. Its published EER on VoxCeleb1-O is 0.97–1.05 %, against ECAPA's 0.80 %; on 2–6 s questions in noise, both will be several times worse than that (inferred). CC-BY-4.0: attribution. Whether the node's file carries it, and whether the Vulkan build runs it, is unknown (§4). |
+| **A. The live STT bundle's own encoder (WeSpeaker ResNet34), recommended** | No new model, backend or process. It runs where the STT runs, on the iGPU, and its vector can come out of the same request (`include_speaker_profiles`). It names speakers inside diarization (§3.1 step 3). | Not the operator's named model. Its published EER on VoxCeleb1-O is 0.97–1.05 %, against ECAPA's 0.80 %; on 2–6 s questions in noise, both will be several times worse than that (inferred). CC-BY-4.0: attribution. The node's file carries it (§4.1); whether it runs on the iGPU or the CPU is unknown. |
 | B. SpeechBrain ECAPA-TDNN on LocalAI's `speaker-recognition` (Python) backend | The operator's named model. Apache 2.0. The best published EER of the three (0.80 %). It also estimates age, gender and emotion. | A Python/torch backend image to install, pin and qualify beside ours. It runs on the CPU. It is a second call per question. Its vectors cannot name segments inside parakeet's diarization. |
 | C. The same ECAPA weights on LocalAI's native `voice-detect` (ggml) backend | No Python. ECAPA's EER. | Another backend package. The newest of the three (June 2026), and unmeasured anywhere we know. |
 
@@ -156,6 +156,39 @@ built and nothing is installed.
 3. **Whether the Vulkan build runs the companions on the iGPU**, read in
    the backend's log, and their memory beside the 516 MB carve-out (it is
    already full: stt-on-igpu.md §6).
+
+### 4.1 Results (München, 2026-12-09; /root/measure/stt-diarize-check/ on the node)
+
+1. **The file.**
+   - `parakeet-cpp-multilingual-diarization-speakers-igpu`: backend
+     `vulkan-parakeet-cpp`, RADV only.
+   - `known_usecases` [transcript, diarization].
+   - The model: `parakeet-cpp/tdt-0.6b-v3-f16.gguf`.
+   - Both companions are named: `diarization_model`
+     `parakeet-cpp/nemotron-3-diarization-q8_0.gguf` and `speaker_model`
+     `voice-detect-wespeaker-resnet34.gguf`.
+2. **Every question paid the Sortformer pass.** The 21 §6 clips, two warm
+   rounds each (n = 42 per mode), with the node running:
+
+   | | RTF median | RTF mean | segments |
+   |---|---|---|---|
+   | the default (as Louise sent it) | 0.306 | 0.333 | every one `"speaker": "0"` |
+   | `diarize=false` | 0.230 | 0.255 | the same text and timings, no speaker |
+
+   - About 25 % of each transcription went to a diarization nobody read.
+   - Both modes ran in the same busy window (gutenberg-nemo embedding,
+     scans), which is why both are above §6's 0.161.
+   - **Fixed:** app/transcribe.py sends `diarize=false` where the request
+     says nothing, and a client that asks for it keeps it
+     (`DIARIZE_DEFAULT`, tests/test_transcribe.py).
+3. **Memory (amdgpu).**
+   - Before: 29 MiB VRAM, 13 MiB GTT.
+   - After either mode: 493 MiB VRAM and 1,258 MiB GTT, the same with
+     `diarize=false`. The companions load with the model.
+   - The backend's log names no device per companion, so whether
+     Sortformer and WeSpeaker run on the iGPU or the CPU is still unknown.
+   - Harmless noise at every load: LocalAI fails to read
+     `/models/._gallery_parakeet-cpp-multilingual-diarization-speakers-{b70,igpu}.yaml`.
 
 ## Sources
 
