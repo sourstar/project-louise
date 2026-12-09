@@ -8147,6 +8147,10 @@ def _publisher() -> None:
             pass
 
 
+#: paused collections whose kept statements this process re-checked for search
+_rechecked_paused: set[str] = set()
+
+
 def _settle_runs_for_search() -> None:
     """03 §3.3: a kept statement is re-checked once per process before the
     vector leg relies on it, and the re-check ran only inside the embed
@@ -8210,7 +8214,19 @@ def _settle_runs_for_search() -> None:
             if _stop.is_set():
                 return
             key = str(getattr(c, "manifest_path", c.name))
-            if c.name in paused or not run_check.applies(c) or not holds_vectors(c):
+            if not run_check.applies(c) or not holds_vectors(c):
+                continue
+            if c.name in paused:
+                # PAUSED, STILL SEARCHED: its kept statements re-checked read
+                # only, nothing gated or written (`run_check.recheck_paused`);
+                # once per process, a deferral asked again at the next beat
+                if key not in _rechecked_paused:
+                    try:
+                        if run_check.recheck_paused(c, stop=_stop.is_set,
+                                                    log=lambda m, n=c.name: _node_line("control")(f"{n}: {m}")):
+                            _rechecked_paused.add(key)
+                    except Exception:   # noqa: BLE001 — the encoder away: the next beat
+                        pass
                 continue
             if key in _settled_for_search:
                 # SETTLED ONCE, AND STILL HELD TO THE RUNS HEARD SINCE (the seventh

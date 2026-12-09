@@ -203,3 +203,45 @@ def test_query_mode_s_download_only_settles_and_fills_the_record_search_reads(tm
     worker._settle_runs_for_search()
     assert run_check.worker_rechecked(codex, "query", "sha256:095dbeec", body), \
         "query mode's start re-checks, and search relies on the kept statement"
+
+
+def test_a_paused_collection_is_re_checked_read_only_and_never_gated(tmp_path, monkeypatch):
+    """A collection pause stops its work, not its readers (wikidata, paused
+    for its update --retry, 2026-12-09: vector leg withheld throughout)."""
+    from app import node_state
+    held = tmp_path / "held"
+    (held / "lance" / "chunks.lance").mkdir(parents=True)
+    p = SimpleNamespace(name="p", manifest_path=held / "manifest.sqlite", lance_dir=held / "lance")
+    monkeypatch.setattr(worker.collections_mod, "load_all", lambda: [p])
+    monkeypatch.setattr(run_check, "applies", lambda c: True)
+    monkeypatch.setattr(worker, "_settled_for_search", set())
+    monkeypatch.setattr(worker, "_rechecked_paused", set())
+    monkeypatch.setattr(worker, "_sweep_unheld_embedders", lambda collections: [])
+    monkeypatch.setattr(node_state, "worker_state", lambda *a: "acquire-only")
+    monkeypatch.setattr(node_state, "paused_collections", lambda *a: {"p"})
+    gated, rechecked = [], []
+    monkeypatch.setattr(run_check, "embed_allowed",
+                        lambda con, collection, *, stop=None: gated.append(collection.name) or True)
+    answers = [RuntimeError("encoder away"), True]
+
+    def read_only(c, *, stop=None, log=None):
+        rechecked.append(c.name)
+        a = answers.pop(0)
+        if isinstance(a, Exception):
+            raise a
+        return a
+    monkeypatch.setattr(run_check, "recheck_paused", read_only)
+
+    class Stop:
+        n = 0
+
+        def wait(self, s):
+            Stop.n += 1
+            return Stop.n > 3
+
+        def is_set(self):
+            return False
+    monkeypatch.setattr(worker, "_stop", Stop())
+    worker._settle_runs_for_search()
+    assert gated == [], "a paused collection is never gated"
+    assert rechecked == ["p", "p"], "re-checked; the encoder away once, asked again, then left"
