@@ -41,7 +41,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from . import auth, cancel, collections as collections_mod, query_service, web
 from . import config, db, discovery, retrieval, llm, summarize, embeddings, fts, spaces
-from . import idle_trim, node_state, plain_chat, speech
+from . import condense, idle_trim, node_state, plain_chat, speech
 
 STATIC = Path(__file__).parent / "static"
 
@@ -1353,6 +1353,10 @@ async def chat_completions(body: ChatBody, request: Request):
         # the page's hits, untouched; this request's own timings start at 0
         result = {**kept, "timings": {"total": 0.0, "search": "reused"}}
         return await run_in_threadpool(_chat_answer_traced, body, query, result, t0, trace, True)
+    # A FOLLOW-UP IS SEARCHED STANDING ALONE (app/condense.py): every client
+    # that sends its conversation — Open WebUI's pipe, LocalAGI, the MCP —
+    # had its search made on the last message alone
+    standing = await run_in_threadpool(condense.standalone, condense.turns_of(body.messages), query)
     # The SEARCH stops if the caller goes (app/cancel.py). The answer after
     # it is one call to the model, which nothing can interrupt midway; it
     # runs in a worker thread so this endpoint never blocks the loop.
@@ -1363,7 +1367,7 @@ async def chat_completions(body: ChatBody, request: Request):
             # the reader's Quality/Speed, set in the worker thread the search runs in;
             # the search's own arguments unchanged
             request, functools.partial(reading.under, not body.speed, _run_search),
-            searched, query, body.limit, "hybrid", True,
+            searched, standing.text, body.limit, "hybrid", True,
             verify=body.verify, rerank_depth=body.rerank_depth,
             all_languages=body.all_languages, kind=body.kind,
             # the page's own "show results in", so a work's one hit is the
@@ -1378,6 +1382,7 @@ async def chat_completions(body: ChatBody, request: Request):
         if trace is not None:
             trace.end(error=f"{type(e).__name__}: {e}")
         raise
+    condense.mark(result, standing)
     return await run_in_threadpool(_chat_answer_traced, body, query, result, t0, trace, False)
 
 
@@ -1406,7 +1411,7 @@ def _chat_answer_traced(body: "ChatBody", query: str, result: dict, t0: float, t
     trace.mark("search_done")
     trace.note(search_reused=reused, model=body.model, collections=body.collections, stream=body.stream,
                answer_lang=body.answer_lang, timings=result.get("timings"), results=query_trace.hits_of(result),
-                   **query_trace.kind_of(result))
+               **query_trace.kind_of(result), **query_trace.condensed_of(result))
     try:
         out = _chat_answer(body, query, result, t0, trace=trace)
     except BaseException as e:
@@ -1579,6 +1584,10 @@ def _prompt_tokens(messages: list[dict]) -> int:
 def _build_answer(body: ChatBody, query: str, result: dict, source_chars: int,
                   history: int) -> AnswerPrompt:
     reads: list = []
+    # THE SOURCES TURN ASKS WHAT WAS SEARCHED (app/condense.py): a follow-up's
+    # standalone form, so the answer stays right where the turns below are
+    # dropped to fit the context
+    query = condense.searched(result, query)
     if not body.speed:
         from . import historical
         result, reads = historical.prepare(result, query, body.answer_lang, budget=source_chars)
@@ -1587,10 +1596,21 @@ def _build_answer(body: ChatBody, query: str, result: dict, source_chars: int,
     used = retrieval.answer_hits_shown(result["hits"], source_chars) if result["hits"] else 0
     # keep prior turns for conversational context (before the sources turn)
     turns = [m for m in body.messages[:-1] if m.get("role") in ("user", "assistant")]
-    turns = turns[-history:] if history > 0 else []
+    turns = [_uncited(m) for m in turns[-history:]] if history > 0 else []
     # the turns actually kept, so a refit never spends a try on turns that are not there
     return AnswerPrompt([messages[0]] + turns + [messages[1]], used, source_chars, len(turns),
                         [r for r in reads if r.n <= used])
+
+
+def _uncited(turn: dict) -> dict:
+    """An earlier answer without its [n]: they numbered THAT answer's
+    sources, and copied into this one they would link to this search's hit
+    n — a link that looks right and opens the wrong document (ask.html,
+    `search`). A follow-up's conversation is sent back whole
+    (app/condense.py), so every earlier answer comes with its markers."""
+    if turn.get("role") != "assistant" or not isinstance(turn.get("content"), str):
+        return turn
+    return {**turn, "content": condense.uncited(turn["content"])}
 
 
 def _passage_chars(result: dict, used: int) -> int:
@@ -1724,7 +1744,7 @@ def _chat_answer(body: ChatBody, query: str, result: dict, t0: float, trace=None
         _log_reads(con, reads)
         result["timings"]["llm"] = round((time.time() - t0) * 1000 - result["timings"]["total"], 1)
         result["timings"]["total"] = round((time.time() - t0) * 1000, 1)
-        db.log_query(con, "chat", query, "hybrid", body.limit, result["timings"],
+        db.log_query(con, "chat", condense.searched(result, query), "hybrid", body.limit, result["timings"],
                      len(result["hits"]), _source_qualified_ids(result["hits"]))
         out = {
             "id": rid, "object": "chat.completion", "created": int(time.time()),
@@ -1972,7 +1992,7 @@ def answer_parts(body: ChatBody, query: str, result: dict, t0: float, *,
                      f"answer: {chars} chars in {secs:.1f} s, first word at {first:.1f} s{spent}"[:900])
     timings = dict(result["timings"])
     timings["total"] = round((time.time() - t0) * 1000, 1)
-    db.log_query(con, "chat", query, "hybrid", body.limit, timings,
+    db.log_query(con, "chat", condense.searched(result, query), "hybrid", body.limit, timings,
                  len(result["hits"]), _source_qualified_ids(result["hits"]))
     if body.sources and written:
         # THE PDF BESIDE THE SOURCES (operator, 2026-11-11: "The links to the

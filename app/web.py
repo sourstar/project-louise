@@ -50,6 +50,7 @@ from starlette.background import BackgroundTask
 from . import (auth, cancel, collections as collections_mod, config, db, discovery, gpu, llm,
                 node_state, platform_config, query_service, reader, relay, retrieval, spaces)
 from . import translate as mt
+from . import condense
 from . import collection_file
 from . import file_copy
 from . import display_names
@@ -409,6 +410,12 @@ def _spec_or_400(collection: collections_mod.Collection):
 
 # ---------------- Ask (open, read-only) ----------------
 
+class Turn(BaseModel):
+    """One earlier message of the conversation (`AskQueryBody.history`)."""
+    role: Literal["user", "assistant"]
+    content: str = Field(max_length=40_000)
+
+
 class AskQueryBody(BaseModel):
     query: str
     # the reader's "Quality / Speed" (operator, 2026-11-09): Speed translates
@@ -441,6 +448,12 @@ class AskQueryBody(BaseModel):
     # search leg (invariant 4): it decides whether their work claims group
     # editions into one hit and whether their claims are shown beside hits
     annotations: list[str] | None = None
+    # THE CONVERSATION BEFORE THIS QUESTION (docs/notes/hands-free-voice.md
+    # §6, Decision 4A; operator, 2026-12-09): its earlier user and assistant
+    # turns, oldest first, as the answer's `messages` carry them. With an
+    # earlier question in it, the question is rewritten to stand alone before
+    # it is searched (app/condense.py), and the result says what was searched
+    history: list[Turn] = Field(default_factory=list, max_length=2 * condense.TURNS)
 
 
 # "show results in" — the CONTENT languages the Ask page offers. The
@@ -1388,7 +1401,7 @@ async def ask_query(request: Request, body: AskQueryBody):
         trace.search_id = sid
         trace.note(speed=body.speed, collections=body.collections, timings=result.get("timings"),
                    results=query_trace.hits_of(result),
-                   **query_trace.kind_of(result))
+                   **query_trace.kind_of(result), **query_trace.condensed_of(result))
         trace.end()
     resp = TEMPLATES.TemplateResponse(request, "_ask_results.html", {"result": result})
     resp.headers["X-Louise-Search"] = sid
@@ -1529,7 +1542,7 @@ def _relay_search(job: relay.Job, body: AskQueryBody, admin: bool | None = None)
         trace.note(speed=body.speed, collections=body.collections, timings=result.get("timings"),
                    reranked=result.get("reranked"), rerank_withheld=result.get("rerank_withheld"),
                    results=query_trace.hits_of(result),
-                   **query_trace.kind_of(result))
+                   **query_trace.kind_of(result), **query_trace.condensed_of(result))
         trace.end()
 
 
@@ -1589,18 +1602,20 @@ def _relay_answer(job: relay.Job, chat, trace=None) -> None:
     if kept is not None:
         result = {**kept, "timings": {"total": 0.0, "search": "reused"}}
     else:
-        result = api._run_search(
-            api.collections_for_model(chat.model, chat.collections), query, chat.limit, "hybrid", True,
+        # a follow-up searched standing alone, as /v1 does it (app/condense.py)
+        standing = condense.standalone(condense.turns_of(chat.messages), query)
+        result = condense.mark(api._run_search(
+            api.collections_for_model(chat.model, chat.collections), standing.text, chat.limit, "hybrid", True,
             verify=chat.verify, rerank_depth=chat.rerank_depth, all_languages=chat.all_languages,
             kind=chat.kind,
             **({"show_in": chat.answer_lang} if chat.answer_lang else {}),
-            **({"annotations": chat.annotations} if chat.annotations is not None else {}))
+            **({"annotations": chat.annotations} if chat.annotations is not None else {})), standing)
     if trace is not None:
         trace.mark("search_done")
         trace.note(search_reused=kept is not None, model=chat.model, collections=chat.collections,
                    answer_lang=chat.answer_lang, timings=result.get("timings"),
                    results=query_trace.hits_of(result),
-                   **query_trace.kind_of(result))
+                   **query_trace.kind_of(result), **query_trace.condensed_of(result))
     job.touch("answer: waiting for the model")
     with contextlib.closing(api.answer_parts(chat, query, result, t0)) as parts:
         for kind, value in parts:
@@ -1894,6 +1909,17 @@ def kept_search(sid: str | None, query: str) -> dict | None:
 
 
 def _ask_result(body: AskQueryBody) -> dict:
+    # A FOLLOW-UP IS SEARCHED STANDING ALONE (app/condense.py): everything
+    # below — the search, the EU act's history, the query log — is made on
+    # the question as searched; the caller keeps the reader's own words
+    # (`keep_search`), which the answer's last message names
+    s = condense.standalone([t.model_dump() for t in body.history], body.query)
+    if s.changed:
+        body = body.model_copy(update={"query": s.text})
+    return condense.mark(_ask_searched(body), s)
+
+
+def _ask_searched(body: AskQueryBody) -> dict:
     chosen = {"annotations": body.annotations} if body.annotations is not None else {}
     from . import language_plan
     with language_plan.quick(body.quick):

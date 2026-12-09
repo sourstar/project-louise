@@ -459,7 +459,11 @@ in its call profile. The 5-s switch happens once, not at each question.
 But the reading goes through the car in call quality (mono, 16 kHz at
 best), not in its media quality as today. M1 hears it.
 
-## 10. Step 3, as proposed (2026-12-09; not built)
+## 10. Step 3, as proposed (2026-12-09)
+
+**DECIDED (operator, 2026-12-09: "A"):** Q1 A, the sixth level `ahead`;
+Q2 A, the suggestions asked when the answer's text ends (§10.3). 10.1 is
+built (below, *as built*); 10.2 follows it.
 
 *The operator: "Propose an implementation of the follow up questions".
 Read from main ae8d6f04. Every time below is the note's own estimate or a
@@ -491,8 +495,8 @@ measurement it names; nothing here is measured yet.*
     the reader's words as asked, and the page says why.
 - **WHAT IS SEARCHED IS SHOWN**: the result carries `searched_as`; the
   page shows "searched as: «…»" above the hits whenever it differs from
-  the words asked. The query log and an admin's trace keep both, and the
-  condense's milliseconds.
+  the words asked. An admin's trace keeps both, and the condense's
+  milliseconds; the query log, what was searched.
 - **THE KEPT SEARCH IS KEYED ON THE READER'S WORDS** (`web.keep_search`),
   as the answer's last user message names them, so the answer is written
   from the page's hits as today.
@@ -505,6 +509,18 @@ measurement it names; nothing here is measured yet.*
   and the MCP send their conversation to `/v1/chat/completions`, whose
   search today reads the last message alone, the same defect. Con: their
   follow-ups also pay the condense call.
+- *As built (2026-12-09):* app/condense.py (`standalone`, `turns_of`, `mark`,
+  `searched`); `/ask/query`'s `history` (`web.Turn`, at most 12) and the
+  page's answer job (`web._relay_answer`) and `/v1` without a kept search
+  (`api.chat_completions`) condense alike; `api._build_answer` asks
+  `condense.searched`; the query log keeps the question AS SEARCHED (its
+  hits and timings are that question's; no column was added), an admin's
+  trace both (`query_trace.condensed_of`); `_ask_results.html` "searched
+  as" (`#searched-as`); the page (ask.html "the conversation"): only an
+  answer that ended whole joins, a reload keeps it, "new conversation"
+  (`#new-convo`, beside "read aloud" and "save pdf": the question's form
+  keeps its one button) ends it. docs/07 says the same. Tests:
+  tests/test_condense.py, tests/test_ask_followup_browser.py.
 - **MEASURED (M6)**, on 20 follow-ups and 10 standalone questions on the
   node: the condense's milliseconds; how many standalone questions it
   changed (target 0); the follow-ups whose rewrite the operator reads as
