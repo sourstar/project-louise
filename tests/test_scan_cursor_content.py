@@ -292,7 +292,10 @@ def test_a_stamped_entry_takes_its_baseline_from_the_scrub(tmp_path, monkeypatch
     assert cursor.load_digests(sd, "fake")["a.bin"]["sha256"] == hashlib.sha256(b"x" * 100).hexdigest()
 
 
-def test_a_member_rewritten_in_place_under_its_old_stat_is_seen(tmp_path):
+def test_a_member_rewritten_in_place_under_its_old_stat_is_seen(tmp_path, ctime_clock):
+    """A fine ctime moves the member's stamp; a coarse one (ZFS) keeps it, and
+    the racy rule sees it (architecture's 1 s coarse-ctime run, 2026-12-09:
+    at RACY_NS = 0 this test passed or failed with the kernel's tick)."""
     root, sd = tmp_path / "c", tmp_path / "s"
     book = root / "10"; book.mkdir(parents=True); sd.mkdir()
     m = book / "pg10.rdf"; m.write_bytes(b"<a/>"); _old(m); _old(book)
