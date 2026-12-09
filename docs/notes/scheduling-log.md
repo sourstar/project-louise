@@ -3891,6 +3891,31 @@ dnodes between passes would turn its disk reads into memory hits. That
 means `zfs_arc_sys_free` or a metadata limit on the host, which is the
 operator's call, asked with these numbers once this row is complete.
 
+**AFTER, IN PART** (München, scanrows2, `/root/measure/scanrows2/summary.txt`,
+2026-12-09 evening). Clean conditions: no retry (held after its OOM), no
+builds, the node acquire-only, tank at 94 r/s before. All four passes
+saw 0, added 0, changed 0.
+
+| pass | build | ARC | seconds | demand_metadata misses | r/s per disk |
+|---|---|---|---|---|---|
+| 1 | A, 90a19d2 (no statahead) | cold | 1,148.6 | 170,275 (147/s) | 38 / 20 / 37 / 19 |
+| 2 | B, 926318e (statahead) | warm | 8.3 | 107 (~0/s) | 0 |
+| 3 | A | warm | 4.3 | 10 | 0 |
+| 4 | B | warm | 8.4 | 48 | 0 |
+
+- The gutenberg scan IS the ARC. Cold, it is ~1,150 s of metadata misses
+  at the disks' queue depth 1. Warm, it is 4–8 s with no disk read.
+  Today's 862 / 1,820 / 2,179 s passes were cold ones: the metadata was
+  evicted between passes. The ARC is held at no_grow by
+  `zfs_arc_sys_free` 14 GiB, at ~6.5–10.4 GB of a 16 GiB c_max.
+- Statahead is not judged. The only cold pass was A. Warm, B costs
+  +4 s, its 16 threads' overhead with nothing to wait for. A cold B pass
+  comes only after the metadata is evicted again. Dropping the ARC by
+  hand means `zpool export`, which is not done live.
+- So 926318ef stays unmerged until the ARC question below is answered. If
+  the metadata is kept resident, every pass is warm and statahead only
+  costs: it is closed. If not, the next naturally cold B pass judges it.
+
 ## 2026-12-09 — a pass's parse pool starts a child only where the container holds one more
 
 **BEFORE** (München, the wikidata retry, a 16 GiB container, pack build
