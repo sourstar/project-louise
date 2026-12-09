@@ -403,3 +403,55 @@ def test_each_sample_says_what_the_kernel_counts_and_what_the_pool_reserved(tmp_
     assert sample["pool"] == {"reserved": 5 * 2 ** 30, "in_flight": 3,
                               "in_flight_by": {"pubmed:prepare": 1, "eurlex5:fts": 2},
                               "reservations": held}, "who holds the reservations (2026-12-08)"
+
+
+def test_the_watcher_writes_the_cgroup_s_climb_down_and_every_hold_carries_it(tmp_path, monkeypatch, capfd):
+    """Operator, 2026-12-09, "Make it part of RAGE": the watcher's sample lived
+    in the worker alone, and a kill of its main process took it. Each sample
+    now also goes, compact, into state/memory-cgroup.json — a ring of the
+    last SERIES_KEPT — which the guard's hold carries, and `describe` names
+    the highest against the cap, who held it and what was in flight."""
+    from collections import deque
+
+    from app import parallel
+    cg = _cgroup(tmp_path)
+    (cg / "memory.max").write_text(f"{16 * 2 ** 30}\n")
+    (cg / "memory.current").write_text(f"{10 * 2 ** 30}\n")
+    (cg / "memory.stat").write_text(f"anon {13 * 2 ** 30}\nfile {2 ** 30}\nfile_dirty 0\nkernel 0\n")
+    monkeypatch.setattr(oom_hold, "CGROUP_DIR", str(cg))
+    monkeypatch.setattr(oom_hold, "_series", deque(maxlen=4))
+    monkeypatch.setattr(oom_hold, "processes", lambda cgroup=None: [
+        {"pid": 9, "comm": "louise-parse", "rss_anon": 3 * 2 ** 30}, {"pid": 7, "comm": "python", "rss_anon": 2 ** 30}])
+    monkeypatch.setattr(parallel, "in_flight", lambda: [{"collection": "wikidata", "kind": "pack"}])
+    currents = iter([10, 15, 12, 11, 11, 11, 11, 11, 11, 11, 11, 11] + [11] * 500)
+    real_stat = oom_hold.memory_stat
+    monkeypatch.setattr(oom_hold, "memory_stat", lambda cgroup=None: {**real_stat(cgroup),
+                                                                     "current": next(currents) * 2 ** 30})
+    stop = threading.Event()
+    t = threading.Thread(target=oom_hold.watch, args=(stop, lambda b, a: None), kwargs={"every_s": 0.01})
+    t.start()
+    end = time.monotonic() + 5
+    while len(oom_hold.series_now()) < 4 and time.monotonic() < end:
+        time.sleep(0.01)
+    stop.set()
+    t.join(5)
+    written = oom_hold.series_read()
+    assert len(written) == 4, "the last SERIES_KEPT, no more"
+    assert written[-1]["max"] == 16 * 2 ** 30 and written[-1]["anon"] == 13 * 2 ** 30
+    assert written[-1]["top"] == [["louise-parse", 9, 3 * 2 ** 30], ["python", 7, 2 ** 30]]
+    assert written[-1]["in_flight_by"] == {"wikidata:pack": 1}
+    # the guard's hold, the worker's main process killed: the series from the file
+    oom_hold._reset()
+    rc, runs = _guard(tmp_path, monkeypatch, "oom,0",
+                      then=_when_held(lambda: (time.sleep(0.2), oom_hold.release(cause="the pack pass"))))
+    assert rc == 0 and runs == 2
+    entry = json.loads((oom_hold.state_dir() / oom_hold.LOG_FILE).read_text().splitlines()[0])
+    assert entry["held"]["cgroup_series"] == written, "the hold carries the cgroup's climb"
+    said = oom_hold.series_said([written[0], {**written[1], "current": 16 * 2 ** 30 - 2 ** 27, "at": "T-peak"},
+                                 *written[2:]])
+    assert said.startswith("the cgroup's highest sample 15.88 GiB of 16.00 GiB at T-peak (anon 13.00 GiB"), said
+    assert f", its last {written[-1]['current'] / 2 ** 30:.2f} GiB of 16.00 GiB at {written[-1]['at']}" in said
+    assert "largest louise-parse 9 3.00 GiB, python 7 1.00 GiB; in flight wikidata:pack 1" in said
+    assert "The cgroup's highest sample" in oom_hold.describe({"kind": "worker", "at": "now",
+                                                               "cgroup_series": written})
+    assert oom_hold.series_said([]) == "" and oom_hold.series_read(tmp_path / "nowhere") == []
