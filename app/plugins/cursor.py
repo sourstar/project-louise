@@ -199,7 +199,11 @@ def save(state_dir: Path | None, plugin: str, cursor: dict) -> None:
 #: a digest sidecar beside each `<plugin>_scan_cursor.json`
 DIGESTS = "_scan_digests.json"
 #: a stamp taken this close to a write is not trusted: a file system's tick
-#: is up to 2 s (FAT), 1 ns..10 ms on ext4/xfs/zfs
+#: is up to 2 s (FAT), 1 ns..10 ms on ext4/xfs. ZFS's ctime is COARSE (the
+#: kernel's tick; München, 2026-12-09: a 120-byte file rewritten in place
+#: right after its write kept its ctime_ns 20 times in 20, on every pool and
+#: through overlay): a rewrite in the tick of the last write keeps the whole
+#: stamp, and only this rule sees it
 RACY_NS = 2_000_000_000
 #: every entry the walk asks about is hashed again within a week (spread over
 #: its second half by key)
@@ -280,6 +284,11 @@ def _fstat(path: Path) -> tuple[int, int, int, int]:
     set back by utime(), and a rename landing brings another inode."""
     st = path.stat()
     return (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+
+#: the public name: what a cache DERIVED from a container keys on where its
+#: stale hit must be caught (app/container_pack.py, pubmed's .md5 check)
+full_stat = _fstat
 
 
 def hashed(path: Path, members=None, stop=None) -> tuple[str, tuple | None, int]:
@@ -485,7 +494,7 @@ class Progress:
         self.cursor = load(state.state_dir, plugin)
         self.digests = load_digests(state.state_dir, plugin)
         self.started_ns = time.time_ns()
-        self._staged: list[tuple[int, Path, list, tuple[str, int, list]]] = []
+        self._staged: list[tuple[int, Path, list, tuple[str, int, list, int]]] = []
         self._dirty = False
         self._pool: ThreadPoolExecutor | None = None
         self.positions = load_positions(state.state_dir, plugin)
@@ -494,6 +503,9 @@ class Progress:
         self._known: dict[str, tuple[str, tuple | None, int]] = {}
         self._at: dict[str, list[tuple[int, Any]]] = {}   # key -> staged (at, position)
         self._positions_dirty = False
+        #: keys the scrub found holding other bytes, dropped from the cursor
+        #: before this scan began (`moved`)
+        self._dropped: set[str] = set()
         if state.on_commit is not None:
             state.on_commit.append(self.flush)
         self._take_scrub()
@@ -529,6 +541,7 @@ class Progress:
             else:
                 self.cursor.pop(k, None)
                 self.digests.pop(k, None)
+                self._dropped.add(k)
             self._dirty = True
 
     def _racy(self, entry, d: dict) -> bool:
@@ -673,6 +686,69 @@ class Progress:
             return True
         return self._same_bytes(k, path, named, d, now)
 
+    def moved(self, path: Path) -> bool:
+        """THE CURSOR'S WORD TO THE DISCOVERY GATE (`DocRef.look`,
+        app/rage/scan.py; architecture with the Bug session, 2026-12-09),
+        asked once `unchanged(path)` has answered False: whether the
+        container's bytes may differ from the ones recorded. A container
+        plugin's refs carry the container's stat, so bytes that moved under
+        an unchanged whole-second mtime and size (the stamp, the scrub) were
+        walked here and then dropped by the gate.
+
+        True where the cursor recorded the container's DIGEST — the scrub's
+        finding included, whose entry is gone by now — unless this scan read
+        its bytes and they are the recorded ones (a container still being
+        written, its bytes the same). False where the cursor has no word about
+        the bytes, and the gate judges the refs by their own stamps, as before:
+          - an entry never recorded (a new container, a cleared cursor);
+          - an entry with no digest yet. The content rule holds from a
+            container's first digest on; before it the cursor itself takes the
+            bytes on trust (its scrub records the first digest, compared with
+            nothing), and a look at a row that never recorded a hash reads as
+            changed (app/discovery.py `_held_hash`) — a corpus moved to another
+            drive (new inodes) in the week before its scrub was re-derived
+            whole;
+          - an entry recorded before members were kept (gutenberg before
+            2026-10-22): re-examined for the cursor's own shape, its digest
+            names members the entry no longer lists, so nothing was compared
+            (tests/test_gutenberg_scan_signature.py).
+
+        THE RESIDUAL, chosen (Bug session's review of #1318, 2026-12-09): an
+        entry not yet scrubbed whose bytes are rewritten IN PLACE with the
+        same size within the same mtime second is never caught — the gate
+        sees its refs' stamps unchanged, and the scrub's first digest is a
+        baseline compared with nothing. It closes for each entry at its first
+        digest (its first walk, or its scrub within VERIFY_S of the deploy).
+        Taken over the alternative, which re-derived every never-hashed row
+        of a container whose stamp moved, on no evidence of a change."""
+        k = key(path, self.root)
+        if k in self._dropped:
+            return True
+        entry = self._entry(k, path)
+        if entry is None or (self.members and self._named(entry) is None):
+            return False
+        d = self.digests.get(k)
+        if not isinstance(d, dict) or d.get("sha256") is None:
+            return False
+        got = self._known.get(k)
+        return got is None or got[0] != d["sha256"]
+
+    def content(self, path: Path) -> tuple[str, tuple | None, int] | None:
+        """What this scan read of `path` — `hashed`'s answer: its SHA-256,
+        its full stat then, when the read began — for a cache DERIVED from
+        the container, asked when `moved` says its bytes moved
+        (app/container_pack.py `ensure(content=)`: a pack built before them
+        is not read). Reused where the stat has not moved since, else read
+        now and kept, so `stage` does not read it again. None where it
+        cannot be had (the stop, a read error) or for a container with
+        members."""
+        if self.members:
+            return None
+        k = key(path, self.root)
+        if self._reuse(k, path) is None and self._digest(k, path, None) is None:
+            return None
+        return self._known.get(k)
+
     def _same_bytes(self, k: str, path: Path, named, d: dict, now: int, moved: bool = True) -> bool:
         """Hash the container now: True, and its record refreshed, if it
         holds the bytes recorded; False (walk it) otherwise. `moved`: its
@@ -706,6 +782,10 @@ class Progress:
                                             for m in sig[3:]):
             return                      # modified during the scan: re-examine next time
         k = key(path, self.root)
+        # the racy rule judges the stamp against when the hash BEGAN: a
+        # rewrite in the stamp's own tick (a coarse ctime: ZFS, München
+        # 2026-12-09, 20 of 20) during a long hash is then still racy
+        began_ns = time.time_ns()
         try:
             st = stamp(path, named)
         except OSError:
@@ -723,7 +803,7 @@ class Progress:
             return
         hashed_ns = time.time_ns()
         at = self.state.received if complete_at is None else complete_at
-        self._staged.append((at, path, sig, (digest, hashed_ns, st)))
+        self._staged.append((at, path, sig, (digest, hashed_ns, st, began_ns)))
 
     def flush(self) -> None:
         """Promote every staged container whose last ref is committed, and
@@ -736,7 +816,7 @@ class Progress:
                 _record(self.cursor, path, self.root, sig)
                 k = key(path, self.root)
                 self.digests[k] = {"sha256": digest[0], "verified": digest[1],
-                                   "stat": digest[2], "at": digest[1]}
+                                   "stat": digest[2], "at": digest[3]}
                 self._at.pop(k, None)
                 if self.positions.pop(k, None) is not None:
                     self._positions_dirty = True

@@ -15,6 +15,7 @@ from typing import Any
 from . import db
 from .plugins.base import DiscoverState, DocRef
 from .plugins import cursor
+from .rage import rows as _rows
 from .rage import scan
 
 
@@ -396,6 +397,28 @@ def _superseded(order, ref, row) -> bool:
     return here is not None and held is not None and here < held
 
 
+def _withdrawn_later(plugin, order, ref, row) -> bool:
+    """A DELETION the origin made AFTER the unit this ref comes from: the
+    row is a tombstone (the plugin's `tombstone_reason` names its error) and
+    the ref's place in the origin's order is not after the unit the row
+    still names. A tombstone keeps the locator of the last unit that
+    supplied the record (02 §2.2), and under in-order application every
+    unit between that one and the deletion would have moved it, so only a
+    LATER unit re-adds the record. Without this a PubMed baseline file
+    walked again — its stamp moved, or the cursor's word (`DocRef.look`) —
+    revived every article a later update file had retracted: its fetch
+    hashed against the tombstone's empty hash read as changed and cleared
+    the error, and the update file that deleted it, unchanged, was not
+    walked again."""
+    if order is None or row is None or not row["path"] or row["error"] is None:
+        return False
+    reason = getattr(plugin, "tombstone_reason", None)
+    if reason is None or reason(row["error"]) is None:
+        return False
+    here, held = order(ref.locator), order(row["path"])
+    return here is not None and held is not None and here <= held
+
+
 def _other_unit(order, ref, row) -> bool:
     """The ref names ANOTHER origin unit than the row (a PubMed record in a
     later update file), which is a content question whatever the two
@@ -521,6 +544,17 @@ def _forget_validity_many(con, uids: list[str], day: int | None = None) -> None:
     validity.forget_many(con, uids, day=day)
 
 
+ROWS_AT_ONCE = _rows.AT_ONCE
+_ROW_COLS = ("path,mtime,size,txt_hash,lang,fts_done,fts_version,native_id,error,in_scope,"
+             "rdf_done,embed_done")
+
+
+def _rows_of(con, uids: list[str]) -> dict[str, Any]:
+    """Every uid's documents row, None where it has none: RAGE's batched
+    read (app/rage/rows.py), not one point read per ref."""
+    return _rows.by_key(con, "documents", "uid", _ROW_COLS.split(","), uids)
+
+
 def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
                  withdraw, collection, adopt: bool = False, superseded: bool = True) -> bool:
     """Apply one batch of refs to the manifest. Two phases, so the write
@@ -565,23 +599,31 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
     # at once on the parse pool (`_hashes`) — the per-ref decisions below are
     # the same, in the same order, from the same values (nothing is written
     # before phase 2, so a row read here is the row the loop would read)
-    rows_of: dict[str, Any] = {}
+    rows_of: dict[str, Any] = _rows_of(con, [
+        f"{r.source_id}:{r.native_id}" for r in batch if r.scope != "container" and (
+            not r.error or order is not None or getattr(r, "deleted", False))])
     need: list = []
+    # the ids a NEW or revived unit could have had (`superseded_ids`, asked
+    # once per ref — EUR-Lex's dates its unit) and their rows, read with the
+    # batch like the rest
+    alts_fn = getattr(plugin, "superseded_ids", None) if superseded else None
+    alts_of: dict[int, list[str]] = {}
     for ref in batch:
         if ref.scope == "container" or ref.error:
             continue
         uid = f"{ref.source_id}:{ref.native_id}"
-        row = con.execute("SELECT path,mtime,size,txt_hash,lang,fts_done,fts_version,native_id,error,in_scope "
-                          "FROM documents WHERE uid=?", (uid,)).fetchone()
-        rows_of[uid] = row
-        if _superseded(order, ref, row):
+        row = rows_of[uid]
+        if _superseded(order, ref, row) or _withdrawn_later(plugin, order, ref, row):
             continue
+        if alts_fn is not None and (row is None or db.is_degraded(row)):
+            alts_of[id(ref)] = [u for u in (f"{ref.source_id}:{a}" for a in alts_fn(ref)) if u != uid]
         if row is None or adopt:
             if _racy(ref, now):
                 need.append((uid, ref, row))     # its hash goes with its NULL stamp
             continue
         if not _carried(order, ref, row, now) and _looks(order, ref, row):
             need.append((uid, ref, row))
+    alt_rows = _rows_of(con, [u for us in alts_of.values() for u in us])
     hashed = _hashes(plugin, collection, need)
 
     def racy_hash(uid: str, ref) -> str | None:
@@ -607,9 +649,7 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
         if ref.error:
             held = None
             if order is not None or getattr(ref, "deleted", False):
-                held = con.execute(
-                    "SELECT path,error,rdf_done,fts_done,embed_done FROM documents WHERE uid=?",
-                    (uid,)).fetchone()
+                held = rows_of[uid]          # read with the batch, before any write
             if _superseded(order, ref, held):
                 local["superseded"] += 1
                 continue
@@ -651,10 +691,7 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
         # answers from the locator or a derived index; gutenberg's was the
         # one that could not.
         lang = ref.extra.get("lang")
-        row = rows_of[uid] if uid in rows_of else con.execute(
-            "SELECT path,mtime,size,txt_hash,lang,fts_done,fts_version,native_id,error,in_scope FROM documents "
-            "WHERE uid=?",
-            (uid,)).fetchone()
+        row = rows_of[uid]
         if _superseded(order, ref, row):
             local["superseded"] += 1
             continue
@@ -689,13 +726,8 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
             # empty when the scan began holds none (architecture's review of
             # #799, 2026-11-23: EUR-Lex's answer unpacks the package and
             # parses the tree again, doubling a first scan on its one thread)
-            alts = getattr(plugin, "superseded_ids", None) if superseded else None
-            for alt in (alts(ref) if alts is not None else ()):
-                uid_alt = f"{ref.source_id}:{alt}"
-                if uid_alt == uid:
-                    continue
-                held = con.execute("SELECT path,error,rdf_done,fts_done,embed_done,in_scope FROM documents "
-                                   "WHERE uid=?", (uid_alt,)).fetchone()
+            for uid_alt in alts_of.get(id(ref), ()):
+                held = alt_rows[uid_alt]     # read with the batch, before any write
                 if held is None or held["path"] != ref.locator or db.is_degraded(held):
                     continue
                 if held["rdf_done"] or held["fts_done"] or held["embed_done"]:
@@ -735,6 +767,8 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
             else:
                 writes.append(("UPDATE documents SET mtime=?,size=? WHERE uid=?",
                                (scan.recorded(ref.mtime, now), ref.size, uid)))
+        elif _withdrawn_later(plugin, order, ref, row) and _looks(order, ref, row):
+            local["superseded"] += 1                # the origin deleted it after this unit
         elif _looks(order, ref, row):
             if uid in hashed:                       # the pool's (`_hashes`), no lock held
                 raw_hash, held_of = hashed[uid]

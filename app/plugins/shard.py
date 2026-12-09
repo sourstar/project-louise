@@ -97,13 +97,14 @@ class ShardSource:
             if progress.unchanged(shard):
                 continue
             stp = scan.stamp(shard)
+            look = progress.moved(shard)         # the cursor's word to the gate (DocRef.look)
             for record in pack_records.iter_records(shard):
                 uid = str(record.get("uid") or "")
                 native_id = str(record.get("native_id") or uid.rsplit(":", 1)[-1])
                 if not uid or not native_id:
                     continue
                 yield DocRef(source_id=self.source_id, native_id=native_id,
-                             locator=f"{shard}{SEP}{uid}", mtime=stp.mtime, size=stp.size,
+                             locator=f"{shard}{SEP}{uid}", mtime=stp.mtime, size=stp.size, look=look,
                              extra={"lang": record.get("lang"), "shard": shard.name})
             # staged when its last ref has been taken; promoted into the saved
             # cursor only once the orchestrator has committed that far
