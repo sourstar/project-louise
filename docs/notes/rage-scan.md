@@ -1,11 +1,29 @@
 # RAGE's scan: the Bug session's rules, made common
 
-*Proposal. The operator, 2026-12-09: "The improvement rules found by bug
-session must become part of RAGE API"; then "Propose what makes sense".
-Under RAGE's ingestion rule (rage.md §1), what more than one collection does
-with its origin is built once in RAGE, and a second copy in a plugin is a
-defect. NOTHING IS BUILT until the operator chooses (§5), except what §5
-marks as a defect fix.*
+*The operator, 2026-12-09: "The improvement rules found by bug session must
+become part of RAGE API"; then "Propose what makes sense". Under RAGE's
+ingestion rule (rage.md §1), what more than one collection does with its
+origin is built once in RAGE, and a second copy in a plugin is a defect.*
+
+**Built by the Bug session (the operator chose its option A, 2026-12-09;
+branch `ccr-97590d8f-j56u36`, which München deploys one commit at a time):**
+
+- **64e2ff86 — the container cursor's content rule.**
+  - Each cursor gets a sidecar, `<plugin>_scan_digests.json`, holding each
+    entry's SHA-256 and when it was hashed.
+  - The stat decides only when to look again. An entry is hashed when its
+    stat moved, when it was written within 2 s of being hashed (git's racy
+    rule), or when its daily period is due (a scrub, spread by key).
+  - Entries up to 1 GiB are hashed on threads ahead of the walk.
+- **8ee9c6bd — the bounded scan unit.**
+  - `Progress.resume_at` and `stage_position` keep a position inside a long
+    container, with the digest of the bytes walked.
+  - Wikipedia's dump walk resumes at the first stream not committed.
+  - `tests/test_scan_unit_bounded.py` binds every caller of `cursor.Progress(`.
+- **7e524ed9 — the publisher.** A part's keys are cached by its content root.
+
+These are R1 and R2 for the CONTAINER CURSOR. What follows is what they do not
+cover. §3 A–C below are narrowed to it.
 
 ## 1. The rules
 
@@ -35,9 +53,9 @@ where they were found.
   The gate has no settled-time guard. So a unit rewritten in the same second
   with the same size is never looked at again. This is R1's fault, in the
   gate every collection uses.
-- **The container skip** (`cursor.signature`, `(mtime_ns, size)`). Its
-  settled-time guard (`mark_if_settled`) covers a scan that runs for minutes,
-  but not the timestamp tick itself; its docstring says so.
+- **The container skip** (`cursor.signature`, `(mtime_ns, size)`): its
+  settled-time guard did not cover the timestamp tick. **Fixed by 64e2ff86**
+  (SHA-256 sidecar, racy rule, daily scrub).
 - **Copies of the cursor:**
   - legi keeps its own cursor file (`legi_scan_cursor.json`, all or nothing);
   - wikisource has its own `_signature` (whole seconds);
@@ -62,17 +80,17 @@ where they were found.
   - This closes the one case size and mtime cannot see: two writes within
     one tick.
   - It is `mark_if_settled`'s guard, carried down to every document.
-- `identity(path)` is the content: BLAKE2b-128 of the bytes, as Met's CSV
-  uses, or the transport's sha256 where it landed the file. It is what
-  decides "changed" wherever a decision or a ledger is kept.
+- Content identity for containers is 64e2ff86's `content_digest`. A document
+  inside a container is covered by its container's digest. So the gate needs
+  no daily rehash per document: the racy rule alone closes the tick.
 - **Carried (RULE 1).** A manifest row whose stored whole-second mtime equals
   the new stamp, truncated, is rewritten without a fetch. A deploy re-reads
   no corpus.
 
-### B. `app/rage/scan.py`: resume and skip (R2)
+### B. RAGE's scan for every plugin (R2)
 
-- `cursor.Progress` moves under RAGE. `app/plugins/cursor.py` re-exports it
-  (wrap, do not rewrite).
+- `cursor.Progress` (with 64e2ff86 and 8ee9c6bd) is RAGE's scan. It stays
+  in `app/plugins/cursor.py`; rage.md §4 names it there (wrap, do not move).
 - Units nest, dump → chunk → …, as wikidata's do now.
 - Every plugin's discover yields through it:
   - legi's own cursor and wikisource's own signature move onto it;
@@ -95,10 +113,19 @@ that a new plugin finds them.
 - every registered plugin's discover goes through `app.rage.scan`, or names
   its exemption with a reason.
 
+**Two review points sent to the Bug session on 64e2ff86 (cost, not
+correctness):**
+- the daily scrub reads every held container once a day. Its bytes per day
+  on this node and its read rate are owed before it runs; with `ctime_ns`
+  and `ino` in the stat, as git's index keeps them, the period is the
+  operator's call;
+- a changed container is read three times (the hash, the walk, then
+  `stage()`'s own hash). `stage()` could take the digest already made.
+
 ## 4. Costs
 
 - **A** touches 13 plugins' discover. Each must give the same refs as
-  before, under a test per plugin.
+  before, under a test per plugin. It does not touch the cursor (64e2ff86).
   - After deploy there is no fetch for an unchanged row (the carry).
   - Racy units, those that landed in the last tick, are fetched once more.
 - **B** asks each plugin to name its units. A plugin's first scan after
@@ -114,8 +141,8 @@ origin changed?" and "where did the last scan stop?", or calls RAGE's one.
 | choice | effect | pros | cons |
 |---|---|---|---|
 | status quo | the rules stay where they were found | no change | **Not offered.** The gate's blind spot (§2) is a known defect in every collection, and "fix it after" is never an option. Plugins keep copying whichever neighbour they start from. |
-| **A** (defect fix) | one stamp and identity, the racy rule, the carry | closes R1 in all 13 gates; no corpus re-read | 13 plugins' discover touched; racy units fetched once more |
-| **A + B** (recommended) | A, then RAGE's scan for every plugin, plus the guard | every collection resumes after a restart and skips what is unchanged; the guard stops a new copy | the largest change: two PRs; B's order needs each plugin's scan cost measured |
+| **A** (defect fix) | one document stamp, the racy rule, the carry | closes R1 in all 13 gates; no corpus re-read | 13 plugins' discover touched; racy units fetched once more |
+| **A + B** (recommended) | A, then the eight plugins without Progress (and legi's own cursor) moved onto it, plus the guard | every collection resumes after a restart and skips what is unchanged; the guard stops a new copy | the largest change: two PRs; B's order needs each plugin's scan cost measured |
 | A + B + C | as above, and R3/R4 named in rage.md §4 | a new author finds all four rules in one place | naming only; nothing runs faster |
 
 **Recommendation: A + B + C**, as two PRs: A (with C's two lines) first,
