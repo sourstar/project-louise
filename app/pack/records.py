@@ -590,6 +590,57 @@ def iter_records(path: Path) -> Iterator[dict]:
             yield json.loads(line)
 
 
+_HEAD = b'{"uid":'
+_ID = ',"native_id":'
+_HASH = b',"content_hash":'
+_ORIGIN_HASH = ',"origin_hash":'
+_scan = json.JSONDecoder()
+
+
+def line_keys(line: bytes) -> dict:
+    """`{uid, native_id, content_hash}` of one record line WITHOUT decoding
+    its body (München's py-spy, 2026-12-09: the publisher's `part_keys`
+    decoded every wikidata record whole for three fields — JSON raw_decode
+    9.9 % of the worker's wall, under its GIL, beside the embed lanes).
+
+    09 §9.5's line is `canonical_line`'s: its keys in RECORD_KEYS order, so
+    `uid` and `native_id` open it and `content_hash` is the next-to-last,
+    `origin_hash` the last, in every shape (lines 2 and 3 add keys between).
+    Inside a JSON string a quote is always escaped, so the bytes `,"content_hash":`
+    with a bare quote are structural; the LAST of them is the top-level key,
+    any nested one coming earlier. Each value is decoded alone. A line that
+    does not have exactly this shape is decoded whole, so the answer is
+    always `json.loads(line)`'s."""
+    try:
+        if line.startswith(_HEAD):
+            text = line.decode("utf-8")
+            uid, i = _scan.raw_decode(text, len(_HEAD))
+            if text.startswith(_ID, i):
+                nid, _ = _scan.raw_decode(text, i + len(_ID))
+                j = line.rfind(_HASH)
+                if j > 0:
+                    # a byte offset: the text's is the same up to there only
+                    # for ASCII, so the tail is decoded from the bytes
+                    tail = line[j + len(_HASH):].decode("utf-8")
+                    ch, m = _scan.raw_decode(tail, 0)
+                    if (tail.startswith(_ORIGIN_HASH, m) and isinstance(uid, str)
+                            and (ch is None or isinstance(ch, str))):
+                        return {"uid": uid, "native_id": nid, "content_hash": ch}
+    except (ValueError, UnicodeDecodeError):
+        pass
+    r = json.loads(line)
+    return {"uid": r.get("uid"), "native_id": r.get("native_id"), "content_hash": r.get("content_hash")}
+
+
+def iter_keys(path: Path) -> Iterator[dict]:
+    """`line_keys` of every record of a shard, in order: `iter_records`
+    for three fields, one frame at a time."""
+    index = read_index(path)
+    for k in range(len(index.frames)):
+        for line in read_frame(path, index, k):
+            yield line_keys(line)
+
+
 # ---- cached single-record access (the reader panel, the packed source) ----
 
 _lock = threading.Lock()

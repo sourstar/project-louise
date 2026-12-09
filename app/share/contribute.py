@@ -572,9 +572,12 @@ def part_keys(root: Path, name: str, snapshot: sn.Snapshot, sid: str) -> list[di
     stream=True)`): one record decoded at a time, never the part whole —
     a wikidata part decoded whole was +4.8 GiB of the worker's main process
     (2026-12-03). Python's small objects live outside glibc's malloc, so no
-    heap count showed it (app/memory_trace.py)."""
-    return [{k: r.get(k) for k in KEY_FIELDS}
-            for r in landing.records_for(root, name, snapshot, sid, None, stream=True)]
+    heap count showed it (app/memory_trace.py). Each line's three fields
+    read without decoding its body (`pack_records.line_keys`, 2026-12-09:
+    decoded whole, 9.9 % of the worker's wall under its GIL)."""
+    from app.pack import records as pack_records
+    entry = exp._shard_of(snapshot, sid)
+    return list(pack_records.iter_keys(col.shard_dir_of(Path(root), name) / entry.path))
 
 
 def claimed_uids(root: Path, name: str, codex, con, sid: str, *, own_key: str | None = None,

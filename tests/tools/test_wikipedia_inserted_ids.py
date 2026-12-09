@@ -30,12 +30,13 @@ def test_it_counts_the_ids_the_build_refuses(tmp_path, monkeypatch, capsys):
     con.commit()
     con.close()
     monkeypatch.setattr(collections_mod, "louise_root", lambda: root)
-    monkeypatch.setattr(seeder, "current_snapshot", lambda d: SimpleNamespace(id="2026-10"))
+    monkeypatch.setattr(seeder, "current_snapshot", lambda d: SimpleNamespace(snapshot_id="2026-10"))
     closed = {"lang=en/pages=80M": {43: (en(80371000), en(80371800)), 44: (en(80371872), en(80371990))}}
     monkeypatch.setattr(sn, "closed_parts", lambda snap, rps: closed)
     before = (state / "manifest.sqlite").read_bytes()
     assert tool.main([]) == 0
     out = capsys.readouterr().out
+    assert out.startswith("snapshot 2026-10:"), out
     assert "manifest rows the plan keeps in lang=en/*: 3" in out, out
     assert "in a GAP between closed parts (refused until 2026-12-09; now re-issue the part below): 1" in out and "inside a closed part's range (placed in it): 1" in out
     assert "(appended): 1" in out and "Promoted draft" in out and "00044" in out and "after 00043" in out
