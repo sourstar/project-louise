@@ -348,6 +348,22 @@ def _restore(st: dict, entry: dict, holder: str, now: float) -> bool:
                      + (f" (after {entry['restore_attempts']} failed attempt(s))"
                         if entry.get("restore_attempts") else ""))
         return True
+    # NOTHING LEFT TO UNPIN (the System page, 2026-12-09: vega-nemotron-3-
+    # embed-1b--bcsB "left pinned, the restore retried every minute", 2,749
+    # attempts): the unpin failed, so the runner is asked what it holds. A
+    # model it no longer serves (404: a swap's variant, removed with its
+    # YAML) or one already unpinned (its YAML rewritten) is restored — no
+    # pin is left to take back. A pin that comes back with the model, held
+    # by no record, is the orphan check's (`release_orphans`). An answer it
+    # cannot give (down, a 500) keeps the entry, retried as before.
+    pinned, unread = _read(entry["server"], entry["model"])
+    if pinned is False or unread == "HTTP 404":
+        _say("info", f"model pin: {entry['model']} at {entry['server']} "
+                     + ("is no longer served there" if pinned is None else "is unpinned already")
+                     + f" (the unpin answered {why}): nothing left pinned to restore"
+                     + (f", after {entry['restore_attempts']} failed attempt(s)"
+                        if entry.get("restore_attempts") else ""))
+        return True
     n = entry["restore_attempts"] = int(entry.get("restore_attempts", 0)) + 1
     _fail(st, "restore", entry["server"], entry["model"], holder, why,
           f"the model stays pinned though it was not before; retried at every "
