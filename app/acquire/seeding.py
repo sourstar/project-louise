@@ -60,18 +60,32 @@ def record_published(con, entry: dict) -> None:
     db.set_control(con, TORRENT_PUBLISHED_KEY, json.dumps(entries))
 
 
+#: the published list's text -> its entries, per process, for the beat
+#: (`tick`): decoded again only when the text changes (München's py-spy,
+#: 2026-12-09: the stats publisher 8.2 % of the worker's GIL, decoding each
+#: collection's whole list every 10 s). Keyed on the text itself: equal text,
+#: equal entries — a content key (CLAUDE.md), compared in C
+_published: dict[int, tuple[str, list[dict]]] = {}
+
+
 def read_published(con) -> list[dict]:
     """Every torrent this collection has published (older records held a
-    single dict — read as a one-entry list)."""
+    single dict — read as a one-entry list). The same list object is given
+    back while the stored text is unchanged: callers read it, never change it."""
     raw = db.get_control(con, TORRENT_PUBLISHED_KEY)
     if not raw:
         return []
+    hit = _published.get(id(con))
+    if hit is not None and hit[0] == raw:
+        return hit[1]
     try:
         value = json.loads(raw)
     except (ValueError, TypeError):
         return []
     entries = value if isinstance(value, list) else [value]
-    return [e for e in entries if isinstance(e, dict) and e.get("torrent_path")]
+    got = [e for e in entries if isinstance(e, dict) and e.get("torrent_path")]
+    _published[id(con)] = (raw, got)
+    return got
 
 
 #: the longest a graceful stop (`Seeder.drain`) waits for its peers'
@@ -115,9 +129,15 @@ class Seeder:
         """Seed `entry` if not already; False when the .torrent is gone
         (the operator deleted it — that IS how seeding is stopped)."""
         torrent_path = Path(entry["torrent_path"])
+        key = entry.get("info_hash") or str(torrent_path)
+        with self._lock:
+            # a handle already started: no stat. The file is consulted only
+            # for a handle not started (as `retain` says), and a stat per
+            # published entry every beat cost a list-sized pass (2026-12-09)
+            if key in self._handles:
+                return True
         if not torrent_path.is_file():
             return False
-        key = entry.get("info_hash") or str(torrent_path)
         with self._lock:
             if key in self._handles:
                 return True
@@ -290,15 +310,31 @@ class Seeder:
 
     # ---------------- accounting ----------------
 
-    def account(self) -> int:
-        """Bytes uploaded since the last call, credited to the UP bucket
-        under SEEDING. Returns the delta (tests read it)."""
+    def statuses(self) -> dict:
+        """Every handle's `status()`, ONE call a handle (live and draining),
+        for `account` and `table` to share: the beat asked each handle twice
+        (2026-12-09). A handle that cannot answer is absent. The standard
+        alternative, when the torrent count makes even one call a handle
+        cost: libtorrent's `post_torrent_updates`, whose alert carries only
+        the torrents whose status changed."""
         with self._lock:
             items = list(self._handles.items()) + [(k, h) for k, (h, _) in self._draining.items()]
-        total_delta = 0
+        out = {}
         for key, handle in items:
             try:
-                now_total = int(handle.status().total_upload)
+                out[key] = handle.status()
+            except Exception:   # noqa: BLE001
+                continue
+        return out
+
+    def account(self, statuses: dict | None = None) -> int:
+        """Bytes uploaded since the last call, credited to the UP bucket
+        under SEEDING. Returns the delta (tests read it)."""
+        statuses = self.statuses() if statuses is None else statuses
+        total_delta = 0
+        for key, st in statuses.items():
+            try:
+                now_total = int(st.total_upload)
             except Exception:   # noqa: BLE001
                 continue
             with self._lock:
@@ -309,7 +345,7 @@ class Seeder:
                 total_delta += delta
         return total_delta
 
-    def table(self) -> list[dict]:
+    def table(self, statuses: dict | None = None) -> list[dict]:
         with self._lock:
             items = list(self._handles.items())
             stopping = set(self._draining)
@@ -318,7 +354,7 @@ class Seeder:
         for key, handle in items:
             meta = self._meta.get(key, {})
             try:
-                st = handle.status()
+                st = statuses[key] if statuses is not None and key in statuses else handle.status()
                 rows.append({
                     "collection": meta.get("collection"),
                     "name": meta.get("name"),
@@ -409,9 +445,10 @@ def tick(collections, cons: dict, control_con, worker_state: str) -> None:
         from . import transport_torrent as tt
         if tt._session is not None:
             seeder.limit_upload(tt._session)
-        seeder.account()
+        statuses = seeder.statuses()
+        seeder.account(statuses)
         db.set_control(control_con, SEEDING_TABLE_KEY,
-                       json.dumps({"at": time.time(), "rows": seeder.table()}))
+                       json.dumps({"at": time.time(), "rows": seeder.table(statuses)}))
     except Exception:   # noqa: BLE001 — telemetry must never kill the worker
         pass
 
