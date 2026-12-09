@@ -61,6 +61,7 @@ from pathlib import Path
 from app import chunking
 from app.hold.codex import canonical_json
 from app.backend import OriginForm, Template
+from app.rage import scan
 from ..base import (PROTOCOL_VERSION, CanonicalDoc, DiscoverState, DocRef, Erasure,
                     LicenseClass, Modality, Mutability, PrivacyClass, RawDoc,
                     UnindexableDocument)
@@ -198,9 +199,9 @@ class StepSource:
                     found[int(stem)] = f
         for n in sorted(found):
             path = found[n]
-            st = path.stat()
+            stp = scan.stamp(path)
             yield DocRef(source_id=self.source_id, native_id=str(n), locator=str(path),
-                         mtime=int(st.st_mtime), size=st.st_size)
+                         mtime=stp.mtime, size=stp.size)
 
     def fetch(self, ref: DocRef) -> RawDoc:
         path = Path(ref.locator)

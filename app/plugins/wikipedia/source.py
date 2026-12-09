@@ -71,6 +71,7 @@ from xml.etree import ElementTree as ET
 
 from ... import chunking
 from .. import cursor
+from app.rage import scan
 from app import derived
 from app.backend import OriginForm, Template
 from app.keyed_origin import KeyedOrigin
@@ -625,11 +626,9 @@ class WikipediaSource:
             if progress.unchanged(dump) and progress.unchanged(index) \
                     and progress.unchanged(props):
                 continue     # already enumerated at this (mtime, size)
-            st = dump.stat()
             # THE SIGNATURE COVERS THE page_props FILE TOO: a record holds its
             # rows, so a new table must rebuild it (tests/origin_coverage.py)
-            pst = props.stat()
-            sig = (int(max(st.st_mtime, pst.st_mtime)), st.st_size + pst.st_size)
+            sig = tuple(scan.stamp(dump, props))
             unit_of = page_props.reader(props)
             lang = _lang_of(dump.name)
             # articles only, by THIS wiki's own namespace names
@@ -853,13 +852,13 @@ class WikipediaSource:
             return DocRef(source_id=self.source_id, native_id=str(pending.get("article")),
                           locator=archive.join_segments(pending["segments"]),
                           error=f"malformed article id {pending.get('article')!r}")
-        pst = props.stat()
+        pstp = scan.stamp(props)
         return DocRef(
             source_id=self.source_id,
             native_id=str(native_id_of(lang, page_id, archive=True)),
             locator=_with_props(archive.join_segments(pending["segments"]), props,
                                 unit_of(page_id)),
-            mtime=int(max(pending["mtime"], pst.st_mtime)), size=pending["rows"] + pst.st_size,
+            mtime=max(pending["mtime"], pstp.mtime), size=pending["rows"] + pstp.size,
             extra={"title": pending["title"], "lang": lang, "page_id": str(page_id),
                    "source": "archive"})
 

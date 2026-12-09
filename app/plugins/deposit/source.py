@@ -45,6 +45,7 @@ from pathlib import Path
 from app import chunking
 
 from app.backend import OriginForm, Template
+from app.rage import scan
 from ..base import (PROTOCOL_VERSION, CanonicalDoc, DiscoverState, DocRef,
                     Erasure, LicenseClass, Modality, Mutability, PrivacyClass,
                     RawDoc, UnindexableDocument)
@@ -257,9 +258,9 @@ class DepositSource:
             f = d / meta["key"]
             if not f.is_file():
                 continue
-            st = f.stat()
+            stp = scan.stamp(f)
             yield DocRef(source_id=self.source_id, native_id=d.name,
-                         locator=str(f), mtime=int(st.st_mtime), size=st.st_size)
+                         locator=str(f), mtime=stp.mtime, size=stp.size)
 
     def fetch(self, ref: DocRef) -> RawDoc:
         p = Path(ref.locator)

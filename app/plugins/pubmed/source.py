@@ -53,6 +53,7 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 from app import fetch_identity
+from app.rage import scan
 
 from ...acquire.checksum import verify_sidecar
 from ...acquire.spec import ChecksumSource
@@ -356,7 +357,7 @@ class PubmedSource:
                 ready.add(seq)
             if progress.unchanged(container):
                 continue     # already enumerated at this (mtime, size)
-            st = container.stat()
+            stp = scan.stamp(container)
             try:
                 # builds the pack on first sight (one streaming pass — the
                 # only full read a container ever gets), then enumerates
@@ -378,13 +379,13 @@ class PubmedSource:
                         continue
                     yield DocRef(source_id=self.source_id, native_id=pmid,
                                  locator=f"{container}{_LOCATOR_SEP}{i}",
-                                 mtime=int(st.st_mtime), size=st.st_size,
+                                 mtime=stp.mtime, size=stp.size,
                                  extra={"record_index": i, "kind": "article"})
                 elif tag == "DeleteCitation":
                     for pmid in delete_pmids:
                         yield DocRef(source_id=self.source_id, native_id=pmid,
                                      locator=f"{container}{_LOCATOR_SEP}{i}",
-                                     mtime=int(st.st_mtime), size=st.st_size,
+                                     mtime=stp.mtime, size=stp.size,
                                      error=DELETE_MARKER, deleted=True,
                                      extra={"record_index": i, "kind": "delete",
                                             "reason": DELETE_REASON})

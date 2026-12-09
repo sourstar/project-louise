@@ -68,6 +68,7 @@ from pathlib import Path
 
 from app import derived
 from app.backend import OriginForm, Template
+from app.rage import scan
 from app.keyed_origin import KeyedOrigin
 from ... import chunking
 from ..base import (CanonicalDoc, DiscoverState, DocRef, Erasure, Issue, LicenseClass, Modality, Mutability,
@@ -187,8 +188,7 @@ def _signature(files) -> tuple[int, int]:
     """Discovery's (mtime, size) of a run: the dump's and its tables' — a
     record holds rows of each, so a new file must rebuild it
     (tests/origin_coverage.py)."""
-    sts = [Path(f).stat() for f in files]
-    return int(max(st.st_mtime for st in sts)), sum(st.st_size for st in sts)
+    return tuple(scan.stamp(*files))
 
 
 class WikisourceSource:
