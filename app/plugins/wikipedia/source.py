@@ -583,6 +583,7 @@ class WikipediaSource:
             a_progress.stage(props_of[lang])
         a_progress.flush()
         readers.clear()
+        # THE SCAN UNIT, and its bound: a dump's streams, by position (`resume_at`, cursor.POSITION_EVERY refs); an archive shard (above), one parquet file
         progress = cursor.Progress(state, self.source_id)
         seen_wikis: set[str] = set()
         # EVERY WIKI OF THE COLLECTION, apart by id (06 §6.1: refuse a
@@ -640,6 +641,12 @@ class WikipediaSource:
             # the pages this run holds, for the ones the run before it held
             # and this one does not (`_gone_since`); a run's own pages only
             held = array("q") if pin else None
+            # THE SCAN UNIT (cursor.Progress.resume_at): a dump is one
+            # language, millions of pages, and an interrupted walk began it
+            # again at its first page (operator, 2026-12-09, choice A). The
+            # walk resumes at the first stream not committed — the index is
+            # still read whole, for `held`, and yields nothing before it
+            resume = progress.resume_at(dump, index, props)
             try:
                 with bz2.open(index, "rt", encoding="utf-8", errors="replace") as f:
                     for line in f:
@@ -651,12 +658,16 @@ class WikipediaSource:
                         if offset != last_offset and pending:
                             yield from self._flush(pending, offset, dump, sig, lang, covered, props, unit_of)
                             pending = []
+                            # every page of a stream before `offset` is out
+                            progress.stage_position(dump, offset)
                         last_offset = offset
                         if (title.startswith(skip) if skip else _SKIP_TITLE.match(title)):
                             continue
-                        pending.append((offset, page_id, title))
                         if held is not None:
                             held.append(int(page_id))
+                        if resume is not None and offset < resume:
+                            continue        # committed before the interruption
+                        pending.append((offset, page_id, title))
             except Exception as e:  # noqa: BLE001 — truncated/corrupt index: one
                 # error ref, never a dead scan (same rule as pubmed containers)
                 yield DocRef(source_id=self.source_id, native_id=dump.name,

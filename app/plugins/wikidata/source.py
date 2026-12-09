@@ -397,6 +397,7 @@ class WikidataSource:
         dumps = find_dumps(state.corpus_root, state.snapshot)
         if state.snapshot is None and len(dumps) > 1:
             dumps = dumps[:1]                     # one dump at a time: two dumps mint the same ids
+        # THE SCAN UNIT, and its bound: one pack chunk (pack.CHUNK entities, `chunks` below); the dump is recorded whole at the end
         progress = cursor.Progress(state, self.source_id)
         # THE WALK RESUMES BY PACK CHUNK (München's py-spy, 2026-12-09:
         # scan-wikidata 18.9 % of the worker's GIL, "corpus scan: still

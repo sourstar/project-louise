@@ -89,6 +89,7 @@ class ShardSource:
     # ---- the three methods --------------------------------------------------
 
     def discover(self, state: DiscoverState) -> Iterator[DocRef]:
+        # THE SCAN UNIT, and its bound: one SHARD part, shard_records records
         progress = cursor.Progress(state, self.source_id + "@shard")
         for shard in shard_files(self.shard_dir):
             if self.skip and shard.relative_to(self.shard_dir).as_posix() in self.skip:
