@@ -13,8 +13,12 @@ discover() yields and never prunes unseen documents, so skipping yields
 nothing to un-know. The cursor lives beside the manifest, so wiping a
 collection's data directory wipes its cursor with it.
 """
+import hashlib
 import json
 import time
+import weakref
+import zlib
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
 
@@ -168,6 +172,124 @@ def save(state_dir: Path | None, plugin: str, cursor: dict) -> None:
     tmp.replace(path)
 
 
+# ---- THE CONTENT RULE (operator, 2026-12-07; CLAUDE.md "A FILE'S CHANGE IS
+# JUDGED BY ITS CONTENT, NEVER BY ITS SIZE AND TICK"; operator 2026-12-09,
+# choice A) ---------------------------------------------------------------
+# A container's (mtime_ns, size) decides only WHEN to look at it again; WHETHER
+# it changed is its SHA-256. Beside each cursor, `<plugin>_scan_digests.json`
+# keeps, per entry, the digest of the bytes the scan read and when they were
+# last hashed. An entry is skipped on its stat alone only while (1) its stat
+# is unchanged, (2) it is not RACY — modified within RACY_NS of being hashed,
+# where a second write in the same tick keeps the stat — and (3) it was
+# hashed within its VERIFY period; otherwise it is hashed, and skipped only
+# if the bytes are the ones recorded. A stat that moved over identical bytes
+# (a copy, a `touch`) is refreshed and costs no walk.
+#
+# The standard: git's index — the stat as a cache of the content hash, with
+# the "racy git" rule (Documentation/technical/racy-git.txt). Git trusts an
+# unchanged, non-racy stat for ever; the content rule does not, so every
+# entry is hashed again within VERIFY_S (one day, spread by key so a corpus
+# recorded in one scan is not hashed in one), as a scrub is (ZFS, btrfs).
+# The hashing runs on threads (hashlib releases the GIL), up to the CPUs
+# this process may use, ahead of the walk.
+
+#: a digest sidecar beside each `<plugin>_scan_cursor.json`
+DIGESTS = "_scan_digests.json"
+#: an entry whose bytes are this close to being hashed is hashed again: a
+#: file system's tick is up to 2 s (FAT), 1 ns..10 ms on ext4/xfs
+RACY_NS = 2_000_000_000
+#: every entry is hashed again within a day (spread over the second half of it)
+VERIFY_S = 86_400
+#: hashed AHEAD only up to this size: a container the walk may not reach (a
+#: superseded dump still in the corpus, a language the node does not hold)
+#: costs no read; a bigger one is hashed when the walk asks about it
+AHEAD_MAX = 1 << 30
+_BLOCK = 8 << 20
+
+
+class Interrupted(Exception):
+    """The scan's stop was set while a container was being hashed."""
+
+
+def _verify_after_ns(k: str) -> int:
+    """This entry's verification period: between half a day and a day,
+    fixed by its key, so entries recorded together come due apart."""
+    half = VERIFY_S // 2
+    return (half + zlib.crc32(k.encode("utf-8")) % half) * 1_000_000_000
+
+
+def file_digest(path: Path, stop=None) -> str:
+    """SHA-256 of `path`'s bytes, read in blocks; `stop` is checked between
+    blocks (hashlib.file_digest is the standard call, and cannot be stopped
+    in a 25 GB dump)."""
+    h = hashlib.sha256()
+    buf = bytearray(_BLOCK)
+    view = memoryview(buf)
+    with open(path, "rb", buffering=0) as f:
+        while True:
+            n = f.readinto(buf)
+            if not n:
+                break
+            h.update(view[:n])
+            if n == _BLOCK and stop is not None and stop.is_set():
+                raise Interrupted(str(path))    # between blocks, never for a small file
+    return h.hexdigest()
+
+
+def content_digest(path: Path, members=None, stop=None) -> str:
+    """The digest of what the scan reads at `path`: the file's bytes, or —
+    a container recorded with its members (gutenberg's book directories) —
+    each member's name and bytes, in the recorded order; a member gone
+    hashes as absent, which never equals what was recorded."""
+    if members is None:
+        return file_digest(path, stop)
+    h = hashlib.sha256(MEMBERS.encode())
+    for name in members:
+        try:
+            d = file_digest(path / name, stop)
+        except FileNotFoundError:
+            d = "-"
+        h.update(f"\0{name}\0{d}".encode("utf-8"))
+    return h.hexdigest()
+
+
+def _newest_ns(entry) -> int:
+    """The newest modification time an entry's stat records."""
+    if not isinstance(entry, list) or not entry:
+        return 0
+    newest = entry[0] if isinstance(entry[0], int) else 0
+    for m in entry[3:] if _members_of(entry) is not None else ():
+        if isinstance(m, list) and len(m) > 1 and isinstance(m[1], int):
+            newest = max(newest, m[1])
+    return newest
+
+
+def load_digests(state_dir: Path | None, plugin: str) -> dict:
+    if state_dir is None:
+        return {}
+    try:
+        return json.loads((state_dir / f"{plugin}{DIGESTS}").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def save_digests(state_dir: Path | None, plugin: str, digests: dict) -> None:
+    if state_dir is None:
+        return
+    path = state_dir / f"{plugin}{DIGESTS}"
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(digests), encoding="utf-8")
+    tmp.replace(path)
+
+
+def _threads() -> int:
+    try:
+        from app.config import available_cpus
+        return available_cpus()
+    except Exception:   # noqa: BLE001 — a bare test import: a few threads
+        return 4
+
+
 class Progress:
     """Incremental, commit-safe cursor persistence for a streaming scan.
 
@@ -202,13 +324,111 @@ class Progress:
         # one name are two entries
         self.root = root if root is not None else state.corpus_root
         self.cursor = load(state.state_dir, plugin)
+        self.digests = load_digests(state.state_dir, plugin)
         self.started_ns = time.time_ns()
-        self._staged: list[tuple[int, Path, list]] = []
+        self._staged: list[tuple[int, Path, list, tuple[str, int]]] = []
+        self._dirty = False
+        self._ahead: dict[str, Future] = {}
+        self._pool: ThreadPoolExecutor | None = None
         if state.on_commit is not None:
             state.on_commit.append(self.flush)
+        self._hash_ahead()
+
+    # ---- the content rule ---------------------------------------------------
+    def _stop(self):
+        return getattr(self.state, "stop", None)
+
+    def _entry(self, k: str, path: Path):
+        entry = self.cursor.get(k)
+        return entry if entry is not None else self.cursor.get(path.name)
+
+    def _named(self, entry) -> list[str] | None:
+        return _members_of(entry) if self.members else None
+
+    def _due(self, k: str, entry, now_ns: int) -> bool:
+        """Hashed again this scan, whatever its stat says: no digest yet
+        (a cursor written before digests), racy, or past its period."""
+        d = self.digests.get(k)
+        if not isinstance(d, dict) or "sha256" not in d:
+            return True
+        verified = int(d.get("verified", 0))
+        return (_newest_ns(entry) + RACY_NS >= verified
+                or now_ns - verified >= _verify_after_ns(k))
+
+    def _hash_ahead(self) -> None:
+        """Hash every entry due this scan on threads, ahead of the walk
+        (CLAUDE.md: multi-threading is a must); `unchanged` takes the
+        answer, or hashes in place a container the walk reaches first."""
+        if self.root is None or not self.cursor:
+            return
+        now = time.time_ns()
+        due = [(k, e) for k, e in self.cursor.items()
+               if self._due(k, e, now) and not (isinstance(e, list) and len(e) > 1
+                                                 and isinstance(e[1], int) and e[1] > AHEAD_MAX
+                                                 and _members_of(e) is None)]
+        if not due:
+            return
+        self._pool = ThreadPoolExecutor(max_workers=min(len(due), _threads()),
+                                        thread_name_prefix=f"digest-{self.plugin}")
+        weakref.finalize(self, self._pool.shutdown, wait=False, cancel_futures=True)
+        stop, members = self._stop(), self.members
+        for k, e in due:
+            named = _members_of(e) if members else None
+            self._ahead[k] = self._pool.submit(content_digest, self.root / k, named, stop)
+
+    def _digest(self, k: str, path: Path, named) -> str | None:
+        """The container's digest now, or None where it cannot be had (the
+        stop, a read error): the caller then walks it, which is safe."""
+        f = self._ahead.pop(k, None)
+        try:
+            if f is not None and not f.cancel():
+                return f.result()
+            return content_digest(path, named, self._stop())
+        except (Interrupted, OSError):
+            return None
+
+    def _remember(self, k: str, digest: str, at_ns: int) -> None:
+        self.digests[k] = {"sha256": digest, "verified": at_ns}
+        self._dirty = True
 
     def unchanged(self, path: Path) -> bool:
-        return unchanged(self.cursor, path, self.root, members=self.members)
+        """Whether `path` holds the bytes the cursor recorded: its stat
+        says when to look (above, "THE CONTENT RULE"), its digest whether
+        it changed."""
+        k = key(path, self.root)
+        entry = self._entry(k, path)
+        if entry is None:
+            return False
+        stat_same = unchanged(self.cursor, path, self.root, members=self.members)
+        now = time.time_ns()
+        d = self.digests.get(k)
+        if stat_same and not self._due(k, entry, now):
+            self._ahead.pop(k, None)
+            return True
+        named = self._named(entry)
+        if self.members and named is None:
+            return False                # recorded before members were kept
+        digest = self._digest(k, path, named)
+        if digest is None:
+            return False
+        if not isinstance(d, dict) or "sha256" not in d:
+            # a cursor written before digests: its stat was the judge until
+            # now, and these bytes are its baseline from here on
+            if not stat_same:
+                return False
+            self._remember(k, digest, now)
+            return True
+        if digest != d["sha256"]:
+            return False
+        if not stat_same:
+            # the same bytes under a new stat (a copy, a touch): refreshed,
+            # not walked
+            sig = signature(path, named)
+            if sig[0] >= now - RACY_NS:
+                return False            # still being written: look next scan
+            _record(self.cursor, path, self.root, sig)
+        self._remember(k, digest, now)
+        return True
 
     def stage(self, path: Path, complete_at: int | None = None, members=()) -> None:
         """The plugin has yielded every ref of `path`. `complete_at` is the
@@ -218,12 +438,22 @@ class Progress:
         then taken exactly that many refs). `members`: under
         `Progress(..., members=True)`, the files inside `path` that decide
         its record, recorded with it (none for a stub)."""
-        sig = signature(path, list(members) if self.members else None)
+        named = list(members) if self.members else None
+        sig = signature(path, named)
         if sig[0] >= self.started_ns or any(m[1] is None or m[1] >= self.started_ns
                                             for m in sig[3:]):
             return                      # modified during the scan: re-examine next time
+        k = key(path, self.root)
+        self._ahead.pop(k, None)
+        try:
+            digest = content_digest(path, named, self._stop())
+        except (Interrupted, OSError):
+            return                      # not known whole: re-examine next time
+        if signature(path, named) != sig:
+            return                      # changed while hashed: re-examine next time
+        hashed_ns = time.time_ns()
         at = self.state.received if complete_at is None else complete_at
-        self._staged.append((at, path, sig))
+        self._staged.append((at, path, sig, (digest, hashed_ns)))
 
     def flush(self) -> None:
         """Promote every staged container whose last ref is committed, and
@@ -231,15 +461,18 @@ class Progress:
         hook; safe to call any time."""
         committed = self.state.committed
         keep, promoted = [], False
-        for at, path, sig in self._staged:
+        for at, path, sig, digest in self._staged:
             if at <= committed:
                 _record(self.cursor, path, self.root, sig)
+                self.digests[key(path, self.root)] = {"sha256": digest[0], "verified": digest[1]}
                 promoted = True
             else:
-                keep.append((at, path, sig))
+                keep.append((at, path, sig, digest))
         self._staged = keep
-        if promoted:
+        if promoted or self._dirty:
             save(self.state.state_dir, self.plugin, self.cursor)
+            save_digests(self.state.state_dir, self.plugin, self.digests)
+            self._dirty = False
 
 
 def clear(state_dir: Path | None, plugin: str) -> bool:
@@ -266,7 +499,9 @@ def clear(state_dir: Path | None, plugin: str) -> bool:
         return False
     cleared = False
     for path in (state_dir / f"{plugin}_scan_cursor.json",
-                 *state_dir.glob(f"{plugin}-*_scan_cursor.json")):
+                 *state_dir.glob(f"{plugin}-*_scan_cursor.json"),
+                 state_dir / f"{plugin}{DIGESTS}",
+                 *state_dir.glob(f"{plugin}-*{DIGESTS}")):
         try:
             path.unlink()
             cleared = True
