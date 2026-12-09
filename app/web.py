@@ -5971,7 +5971,11 @@ def system_page(request: Request):
         # what load_all refused, and why — Refusal's own docstring promised
         # this page and nothing showed it; a collection naming no encoder is
         # one (operator, 2026-09-18: "a non compliant collection")
-        "refusals": collections_mod.refusals(),
+        # FAULTS only (operator, 2026-12-09: "the offline collections shall
+        # not be listed"): a collection kept on purpose — offline, coming
+        # back, locked — is the operator's act, shown on the Archive tab and
+        # its Library card, never among the refused (as the Library does)
+        "refusals": collections_mod.faults(),
         "effective": _effective_config(),
         "boot_report": spaces.report_boot_status(collections),
         "health": _health_pings(),
