@@ -535,7 +535,8 @@ are the ones that have drifted; prefer to add a test when you touch them.
   something derived whose stale hit is verified or harmless — never whether
   the content changed. *Enforced: review; the scan cursor by test
   (`tests/test_scan_cursor_content.py`, `tests/test_scan_unit_bounded.py`;
-  operator, 2026-12-09, A); the existing size-and-mtime keys
+  operator, 2026-12-09, A); the discovery gate by test
+  (`tests/test_rage_scan.py`, `tests/test_rage_scan_rules.py`); the existing size-and-mtime keys
   (app/collections.py, app/hold/origin_run.py, app/plugins/*/source.py and
   others) are audited against it as they are touched.*
 - Telemetry is published by someone other than the thread doing the work.
