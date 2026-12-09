@@ -458,3 +458,147 @@ How it runs:
 in its call profile. The 5-s switch happens once, not at each question.
 But the reading goes through the car in call quality (mono, 16 kHz at
 best), not in its media quality as today. M1 hears it.
+
+## 10. Step 3, as proposed (2026-12-09; not built)
+
+*The operator: "Propose an implementation of the follow up questions".
+Read from main ae8d6f04. Every time below is the note's own estimate or a
+measurement it names; nothing here is measured yet.*
+
+### 10.1 The follow-up (Decision 4A) — its own PR, first
+
+- **THE PAGE KEEPS THE CONVERSATION** (app/templates/ask.html): each
+  answered question adds `{user: q}` and `{assistant: <the answer as
+  written>}`, kept in sessionStorage beside the relay's state, so a reload
+  keeps it. Both of a question's jobs send the last `HISTORY_TURNS` (6):
+  the search's as `history`, the answer's as `messages`, as the API
+  already takes them (app/api.py `_build_answer`). A **"new
+  conversation"** control beside Ask empties it; nothing else does. A
+  question asked with no turns costs nothing more than today.
+- **THE SEARCH CONDENSES** (new app/condense.py, called from
+  `web._ask_result` and from `api.chat_completions` when it has no kept
+  search):
+  - one call to the mode's chat model (`config.CHAT_MODEL`, the answer's
+    own: nothing more is loaded), at `Level.TRANSLATE`, the lowest of a
+    question's steps, inside the question's claim; temperature 0,
+    `max_tokens` 128, bounded at 8 s;
+  - the prompt is the standard "condense question" step (LangChain's
+    `CONDENSE_QUESTION_PROMPT`, ConversationalRetrievalChain): rewrite the
+    last question to stand alone, in its own language, and return it
+    unchanged if it already does;
+  - checked: one line, not empty, at most 4× the question plus 200
+    characters. Anything else — a timeout, a busy gate, a refusal — searches
+    the reader's words as asked, and the page says why.
+- **WHAT IS SEARCHED IS SHOWN**: the result carries `searched_as`; the
+  page shows "searched as: «…»" above the hits whenever it differs from
+  the words asked. The query log and an admin's trace keep both, and the
+  condense's milliseconds.
+- **THE KEPT SEARCH IS KEYED ON THE READER'S WORDS** (`web.keep_search`),
+  as the answer's last user message names them, so the answer is written
+  from the page's hits as today.
+- **THE ANSWER'S SOURCES TURN ASKS THE STANDALONE QUESTION**
+  (`retrieval.build_answer_messages(searched_as, …)`), the prior turns
+  before it as today. `_fit_answer` drops turns when the prompt is too
+  long; with the reader's own "and his brother?" there, the answer would
+  then be about nothing.
+- **EVERY CLIENT THAT SENDS TURNS GETS IT**: Open WebUI's pipe, LocalAGI
+  and the MCP send their conversation to `/v1/chat/completions`, whose
+  search today reads the last message alone, the same defect. Con: their
+  follow-ups also pay the condense call.
+- **MEASURED (M6)**, on 20 follow-ups and 10 standalone questions on the
+  node: the condense's milliseconds; how many standalone questions it
+  changed (target 0); the follow-ups whose rewrite the operator reads as
+  wrong.
+- **TESTS**: the prompt, the check and each fallback (a fake chat server);
+  the page sends the turns and "new conversation" empties them
+  (tests/browser); `/ask/query` with turns searches `searched_as`; the kept
+  key; `/v1` with turns; the sources turn after `_fit_answer` dropped every
+  turn.
+
+### 10.2 Proactive follow-ups (Decision 6) — the second PR
+
+- **THE SETTING**: `followups` in users.toml beside `phrases`
+  (`POST /ask/followups {on}`, app/users.py `set_followups`), else
+  localStorage; off by default; "suggest follow-up questions" in Settings.
+- **THE SUGGESTIONS** (new app/followups.py, `POST /ask/suggest
+  {question, answer, lang}` → `{suggestions: [..]}`):
+  - one chat call at `Level.CHAT`, inside the question's claim: 2–3
+    questions in the answer's language, each written to stand alone;
+  - asked for as a JSON array of strings through `response_format`
+    (`json_schema`), which LocalAI passes to llama.cpp's grammar-constrained
+    decoding; where the server ignores it, a plain list is parsed;
+  - checked: 2–3, each 8–200 characters, distinct, none the question
+    itself. Otherwise none is shown, and the log says why;
+  - shown as buttons under the answer, marked "suggested by the model".
+- **SPOKEN, in hands-free**: one sentence appended to the reading, in the
+  answer's language where it is one of the five ("Vuoi sapere anche: uno,
+  …; due, …?"), else shown only. The echo guard already knows it: it is a
+  sentence read.
+- **PICKED BY VOICE**: `voice_wake` gains a `pick` command with its number,
+  1–3, in the five languages ("la seconda", "the second", "numero due",
+  "la deuxième", "die zweite", "la segunda"). The page sends `choices=n` to
+  `/ask/voice/heard`, so it is a pick only while n suggestions are
+  showing; otherwise it is a question.
+- **PRE-RUN**: for each suggestion, in the order shown, the page starts a
+  relay job of a new kind, `ahead`, with the last question's search body
+  (its scope, kind, limit, depth, languages, `show_in`, Quick) and the
+  suggestion's text. On the node (app/followups.py):
+  - one pre-run at a time for the node, first come first served;
+  - each STARTS only when nothing holds the card for a person, the
+    phrases' rule (`fillers._busy`, moved to dispatch as
+    `person_busy()`), checked again just before;
+  - it runs under `dispatch.ahead()`: every model call it makes declares
+    the level of Decision Q1 below and holds no claim, and its search is
+    not counted as a person's (`searching`), so it delays neither the
+    phrases nor the next pre-run's start;
+  - its result is kept under its own search id for `SEARCH_TTL_S`
+    (600 s, the note's 10 min), for the reader it was made for (`_looker`);
+  - cancelled by any new search or answer job of the same page (server
+    side, by owner, whatever the page sends), by Abort, and dropped if not
+    started within 10 min.
+- **THE PICK** (tap or voice) asks the suggestion with `reuse: <job id>`:
+  a finished pre-run is shown at once, without search or condense; a
+  running one is waited for, and the answer then runs at the person's
+  levels; one not started or cancelled is searched fresh. A typed
+  question never sends `reuse`, even letter for letter the same.
+- **COUNTED** (Decision 6's measure): one line per answer (`followups:
+  made 3, pre-run 2 (card 26.1 s), cancelled 1`) and one per pick
+  (`reused, saved 12.8 s` | `waited 4.1 s` | `fresh`); the Settings switch
+  shows "picked N of M this week" from the query log.
+- **TESTS**: under `dispatch.ahead()`, every model call of `run_search`,
+  its threads included, declares the level and takes no claim (a fake
+  server recording `Louise-Level`); the quiet start; one at a time;
+  cancelled by a new question; kept 600 s; pick reused, waited, fresh; a
+  typed identical question searched fresh; a voice pick only with
+  `choices`; the setting with an account and without; the suggestions'
+  check.
+
+### 10.3 What the operator decides
+
+**Q1. The pre-runs' level.** A pre-run must yield to any person's step at
+every model's gate (Decision 6). The gates know five levels, and the
+lowest, `corpus`, stands aside for the whole of a person's 5-min linger,
+so a pre-run there would not run at all.
+
+| choice | pros | cons |
+|---|---|---|
+| **A. A sixth level, `ahead`, between `corpus` and `translate`** (recommended) | At a shared gate any person's step goes first, another reader's included. One context (`dispatch.ahead()`) covers every call. | 09 §9.12's advisory header gains a sixth value (a wire document change; no endpoint reads it today: LocalAI ignores it). |
+| B. The person's own levels, protected only by the quiet start and the cancel | No new level. | Another reader's question meets a pre-run at its own level, and a pre-run further along (its rerank) goes first. |
+| Status quo: no pre-run (suggestions only) | Nothing on the card. | A pick waits the whole search (~13 s). |
+
+Default if nothing is said: A.
+
+**Q2. When the suggestions are asked.** §6b says when the answer ends,
+"its reading too, where it is read".
+
+| choice | pros | cons |
+|---|---|---|
+| **A. When the answer's TEXT ends** (recommended) | In hands-free they are ready for the reading's last sentence and spoken without a gap. | A chat call (~1–3 s, an estimate) on the card while sentences are synthesised: one sentence may start that much later. |
+| B. When the reading ends, as written | Nothing beside the reading. | In hands-free: silence for the call and the sentence's synthesis (1.5–2× its length), roughly 7–10 s, before "Vuoi sapere anche…". |
+
+For an answer that is not read the two are the same. Default if nothing is
+said: A.
+
+**Decided without asking** (§9's order): 4A ships first and alone, measured
+by M6; Decision 6 follows. The conversation ends only at "new
+conversation".
