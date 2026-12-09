@@ -1,9 +1,15 @@
 # RAGE's scan: the Bug session's rules, made common
 
 *The operator, 2026-12-09: "The improvement rules found by bug session must
-become part of RAGE API"; then "Propose what makes sense". Under RAGE's
-ingestion rule (rage.md §1), what more than one collection does with its
-origin is built once in RAGE, and a second copy in a plugin is a defect.*
+become part of RAGE API"; then "Propose what makes sense"; then **"A+B+C"**
+(§5). Under RAGE's ingestion rule (rage.md §1), what more than one collection
+does with its origin is built once in RAGE, and a second copy in a plugin is
+a defect.*
+
+**Who builds what** (agreed with the Bug session through München, 12-09): the
+Bug session owns the container cursor (below) and docs 02/07 for it;
+architecture owns A (§3), B, C and these notes. One hash, SHA-256 (the
+cursor's `content_digest`): A adds no hash of its own.
 
 **Built by the Bug session (the operator chose its option A, 2026-12-09;
 branch `ccr-97590d8f-j56u36`, which München deploys one commit at a time):**
@@ -36,9 +42,15 @@ measured fault.
 | R2 | **A scan resumes at its last committed unit, at every depth, and does not walk an unchanged unit again.** | Wikidata, 12-09: 18.9 % of the worker's GIL went to one manifest read per ref, over a dump already scanned, because a restart began again at the first ref. | `cursor.Progress(root=)` (wikidata's chunk sub-cursor) |
 | R3 | **A count travels with the time it was true** (CLAUDE.md, 12-08). | The Library card said "+13.7 M/h" while about 16 k/h were embedded. | `status.rates`; enforced by test |
 | R4 | **A pass costs what changed.** Read only the keys you need; a beat over unchanged state costs nothing. | Publisher: 9.9 % of the GIL, and `line_keys` is 265× faster. Seeding: 8 % of the GIL. | `pack/records.line_keys`, `acquire/seeding` |
+| R5 | **What a closed file yields is computed once, keyed by its content identity.** | Publisher: 14.6 % of the GIL re-reading every part's keys on every pass. | `share/contribute.part_keys`, keyed by the part's BitTorrent v2 root (32740191) |
+| R6 | **A pass reuses what its caller loaded.** | Publisher: 5.8 % loading the newest snapshot again after the pass had loaded it. | `share/counting.view_kwargs(snapshot=)` (32740191) |
 
-R3 and R4 are already common code. R1 and R2 each live in the one plugin
-where they were found.
+The Bug session adds, 12-09: R1 needs a periodic re-hash (a stat can stay
+while bytes change: 64e2ff86's daily scrub, its cost the operator's call); R2
+holds inside a file too (8ee9c6bd's position inside a container).
+
+R3–R6 are already common code. R1 and R2 each lived in the one plugin where
+they were found.
 
 ## 2. What the plugins do today (audit of main 005cbb7e)
 
@@ -68,24 +80,34 @@ where they were found.
 
 ## 3. The proposal: two RAGE parts and a guard
 
-### A. `app/rage/origin.py`: the stamp and the identity (R1)
+### A. `app/rage/scan.py`: the discovery gate, built once (R1) — BUILT
 
-- `stamp(paths)` is the discovery gate, built one way for every plugin: the
-  newest `mtime_ns`, the total size and the inodes of the files that decide
-  the unit. No plugin reads `st_mtime` or `st_size` for the gate again.
-- **The racy rule** follows git's index (`Documentation/technical/racy-git.txt`):
-  - A stamp whose newest mtime is not older than the moment it was recorded,
-    minus one tick, is not trusted. The unit is fetched and hashed again on
-    the next scan, until a scan records it settled.
-  - This closes the one case size and mtime cannot see: two writes within
-    one tick.
-  - It is `mark_if_settled`'s guard, carried down to every document.
-- Content identity for containers is 64e2ff86's `content_digest`. A document
-  inside a container is covered by its container's digest. So the gate needs
-  no daily rehash per document: the racy rule alone closes the tick.
-- **Carried (RULE 1).** A manifest row whose stored whole-second mtime equals
-  the new stamp, truncated, is rewritten without a fetch. A deploy re-reads
-  no corpus.
+- `scan.stamp(paths)` / `scan.of_stats(stats)`: the newest whole-second
+  mtime and the total size of the files that decide a unit. The 13 plugins'
+  own formulas are replaced; where theirs were the same value
+  (`int(max(st_mtime))`, the sum of sizes) the manifest keeps its stamps.
+  Whole seconds, not `mtime_ns` and inodes: the manifest's two columns stay
+  as they are (no schema change); the racy rule closes the tick.
+- **The racy rule** (git's index, `Documentation/technical/racy-git.txt`):
+  `scan.recorded(mtime, now)` stores a stamp only once it is more than
+  `RACY_S` = 2 s behind the gate's own clock; until then the row keeps NULL,
+  which equals no ref's stamp, so the next scan looks again. A new, revived
+  or re-signed row recorded NULL gets its content hash at once, so that look
+  finds the same bytes instead of an unhashed row read as "changed".
+- **The cursor's word**, `DocRef.look`: a container plugin's refs carry the
+  CONTAINER's stat, so bytes that moved under an unchanged stat (64e2ff86's
+  digests) were seen by the cursor and dropped by the gate. `look` forces the
+  fetch and hash. Set from `Progress` in B.
+- **Carried (RULE 1)**, `DocRef.carried_from`: a plugin whose stamp VALUE
+  changed names the one it recorded before; a row holding exactly it, for the
+  same unit, with no `look` and a settled new stamp, is re-stamped without a
+  fetch. met (the SUM of its files' mtimes: never a time, so the racy rule
+  would never settle it) and eurlex (seconds floored from nanoseconds, which
+  can differ by one) carry theirs. A deploy re-reads no corpus.
+- Archive member times (normattiva's zip DOS time, legi's tar header) are
+  the origin's, not a stat; they stay.
+- Tests: `tests/test_rage_scan.py` (the defect itself, racy units keep
+  their stages, `look`, the carry and where it gives way).
 
 ### B. RAGE's scan for every plugin (R2)
 
@@ -100,7 +122,7 @@ where they were found.
     `--gil` sample, as wikidata's was;
   - each commit carries its plugin's before and after.
 
-### C. Named, not moved (R3, R4)
+### C. Named, not moved (R3–R6)
 
 They are already shared and tested. RAGE's table (rage.md §4) lists them so
 that a new plugin finds them.
@@ -108,10 +130,13 @@ that a new plugin finds them.
 ### The guard
 
 `tests/test_rage_scan_rules.py`, shaped like invariant 5's guard:
-- no module under `app/plugins/` reads `st_mtime`, `st_size` or `getmtime`
-  except through `app.rage.origin`;
-- every registered plugin's discover goes through `app.rage.scan`, or names
-  its exemption with a reason.
+- BUILT with A: no module under `app/plugins/` reads a whole-second time
+  itself (`st_mtime`, nanoseconds floored to seconds, `getmtime`), except the
+  two carried stamps, each named with its reason; an allowance whose line is
+  gone fails. Every stamp discovery writes goes through `scan.recorded`.
+  Nanosecond times kept whole key caches by physical identity and stay.
+- With B: every registered plugin's discover goes through `Progress`, or
+  names its exemption with a reason.
 
 **Two review points sent to the Bug session on 64e2ff86 (cost, not
 correctness):**
@@ -124,27 +149,21 @@ correctness):**
 
 ## 4. Costs
 
-- **A** touches 13 plugins' discover. Each must give the same refs as
-  before, under a test per plugin. It does not touch the cursor (64e2ff86).
+- **A** touches 13 plugins' discover. Each gives the same refs as before
+  (their tests unchanged); it does not touch the cursor (64e2ff86).
   - After deploy there is no fetch for an unchanged row (the carry).
-  - Racy units, those that landed in the last tick, are fetched once more.
+  - A racy unit is hashed once when first seen and once when it settles.
+    Few are: acquisition gives a landed file the origin's Last-Modified
+    (#1268), so it is settled the moment it lands; only a file the node
+    writes itself, or one rewritten in place, is ever racy.
 - **B** asks each plugin to name its units. A plugin's first scan after
   deploy walks once, as today; after that, a restart resumes.
 - **Not known yet:** the scan cost of each plugin other than wikidata.
   B's order waits on it, but B's build does not.
 
-## 5. Choices
+## 5. Decision
 
-What this is: whether each collection writes its own check for "has the
-origin changed?" and "where did the last scan stop?", or calls RAGE's one.
-
-| choice | effect | pros | cons |
-|---|---|---|---|
-| status quo | the rules stay where they were found | no change | **Not offered.** The gate's blind spot (§2) is a known defect in every collection, and "fix it after" is never an option. Plugins keep copying whichever neighbour they start from. |
-| **A** (defect fix) | one document stamp, the racy rule, the carry | closes R1 in all 13 gates; no corpus re-read | 13 plugins' discover touched; racy units fetched once more |
-| **A + B** (recommended) | A, then the eight plugins without Progress (and legi's own cursor) moved onto it, plus the guard | every collection resumes after a restart and skips what is unchanged; the guard stops a new copy | the largest change: two PRs; B's order needs each plugin's scan cost measured |
-| A + B + C | as above, and R3/R4 named in rage.md §4 | a new author finds all four rules in one place | naming only; nothing runs faster |
-
-**Recommendation: A + B + C**, as two PRs: A (with C's two lines) first,
-then B plugin by plugin in measured order. **If the operator says nothing:**
-A is built now, because it is a defect fix; B waits for the word.
+**The operator chose A + B + C (2026-12-09).** A is built (§3). B follows
+plugin by plugin on top of the Bug session's cursor branch once it is in
+main, normattiva first (20.9 % of the scan cost measured), then met (17.6 %),
+each commit with its before and after. C is rage.md §4's rows.
