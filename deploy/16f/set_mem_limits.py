@@ -38,6 +38,14 @@ ENV = {"worker": {"MALLOC_ARENA_MAX": "2"},
 #: EMFILE at it, and the worker builds the same indexes. Hard = the daemon's own
 NOFILE = {"soft": 65536, "hard": 524288}
 ULIMITS = {"web": {"nofile": NOFILE}, "worker": {"nofile": NOFILE}}
+#: deploy/truenas-app.yaml's CPU pin (operator, 2026-12-09: "yes" to making
+#: the pins permanent). The worker shares physical cores 2-5 (logical
+#: 2,8,3,9,4,10,5,11 on this 6-core/12-thread node) with LocalAI, away from
+#: cores 0-1, where an operator pass (Wikipedia's update) runs. München's
+#: measurement the same day, Wikipedia parsing: card 38-55 % unpinned, 92.8 %
+#: pinned (with the GIL fixes). Kernel-enforced (cgroup cpuset), unlike a
+#: quota. Compose's `cpuset`, which `docker update --cpuset-cpus` sets live.
+CPUSET = {"worker": "2,8,3,9,4,10,5,11"}
 
 
 def apply(cfg: dict, limits: dict[str, str] = LIMITS) -> dict[str, tuple]:
@@ -101,6 +109,21 @@ def apply_ulimits(cfg: dict, ulimits: dict[str, dict] = ULIMITS) -> dict[str, di
     return before
 
 
+def apply_cpuset(cfg: dict, cpuset: dict[str, str] = CPUSET) -> dict[str, str | None]:
+    """Set each service's `cpuset`, in place; return what each held before
+    (None where unset)."""
+    services = cfg.get("services")
+    if not isinstance(services, dict):
+        raise ValueError("the app config has no services mapping; not touched")
+    for name in cpuset:
+        if not isinstance(services.get(name), dict):
+            raise ValueError(f"{name}: no such service; not touched")
+    before = {name: services[name].get("cpuset") for name in cpuset}
+    for name, cpus in cpuset.items():
+        services[name]["cpuset"] = cpus
+    return before
+
+
 def _env_of(service: dict) -> dict:
     e = service.get("environment") or {}
     if isinstance(e, list):
@@ -116,6 +139,7 @@ def main(argv: list[str]) -> int:
             before = apply(cfg)
             env_before = apply_env(cfg)
             ul_before = apply_ulimits(cfg)
+            cs_before = apply_cpuset(cfg)
         except ValueError as e:
             print(f"set_mem_limits: {e}", file=sys.stderr)
             return 2
@@ -127,9 +151,12 @@ def main(argv: list[str]) -> int:
         for name, want in ULIMITS.items():
             for k, v in want.items():
                 print(f"{name:7} ulimits.{k} {ul_before[name][k]} -> {v}")
+        for name, cpus in CPUSET.items():
+            print(f"{name:7} cpuset {cs_before[name]} -> {cpus}")
         if (all(before[name] == (cap, cap) for name, cap in LIMITS.items())
                 and all(env_before[name][k] == v for name, want in ENV.items() for k, v in want.items())
-                and all(ul_before[name][k] == v for name, want in ULIMITS.items() for k, v in want.items())):
+                and all(ul_before[name][k] == v for name, want in ULIMITS.items() for k, v in want.items())
+                and all(cs_before[name] == cpus for name, cpus in CPUSET.items())):
             print("unchanged")
             return 0
         try:
@@ -156,6 +183,11 @@ def main(argv: list[str]) -> int:
                  if ((services.get(name) or {}).get("ulimits") or {}).get(k) != v]
         if wrong:
             print(f"set_mem_limits: NOT set: {', '.join(wrong)}", file=sys.stderr)
+            return 1
+        unpinned = [f"{name}.cpuset" for name, cpus in CPUSET.items()
+                    if (services.get(name) or {}).get("cpuset") != cpus]
+        if unpinned:
+            print(f"set_mem_limits: NOT set: {', '.join(unpinned)}", file=sys.stderr)
             return 1
         print("set")
         return 0
