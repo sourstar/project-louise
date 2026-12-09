@@ -210,8 +210,9 @@ def engine_scorer(url: str, model: str, timeout: float = 300.0) -> Callable[[str
     import httpx
 
     def score(query: str, docs: list[str]) -> list[float]:
+        from app import httpc  # LocalAI's key, to LocalAI's origins only (app/localai_key.py)
         r = httpx.post(url, json={"model": model, "query": query, "documents": docs, "top_n": len(docs)},
-                       timeout=timeout)
+                       timeout=timeout, auth=httpc.AUTH)
         r.raise_for_status()
         got = {int(x["index"]): float(x["relevance_score"]) for x in r.json()["results"]}
         return [got[i] for i in range(len(docs))]

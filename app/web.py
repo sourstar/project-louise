@@ -5636,7 +5636,8 @@ def _ping(url: str) -> bool:
     without touching httpx.Client globally (which would also break
     TestClient itself, since it's httpx-based)."""
     try:
-        with httpx.Client(timeout=1.5) as client:
+        from . import httpc
+        with httpx.Client(timeout=1.5, auth=httpc.AUTH) as client:
             return client.get(url).status_code < 500
     except Exception:
         return False

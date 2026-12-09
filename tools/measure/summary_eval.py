@@ -213,7 +213,8 @@ def jobs_of(items: list[dict[str, Any]]) -> list[tuple[str, str]]:
 def chat_http(url: str, model: str, extra: dict[str, Any], timeout: float = 900.0
               ) -> Callable[[str], dict[str, Any]]:
     import httpx
-    client = httpx.Client(timeout=timeout)
+    from app import httpc  # LocalAI's key, to LocalAI's origins only (app/localai_key.py)
+    client = httpx.Client(timeout=timeout, auth=httpc.AUTH)
 
     def ask(prompt: str) -> dict[str, Any]:
         body = {"model": model, "temperature": 0, "seed": 0, "max_tokens": MAX_TOKENS,

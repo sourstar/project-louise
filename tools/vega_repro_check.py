@@ -39,6 +39,7 @@ from typing import Any, Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from app import httpc  # noqa: E402 — the pooled client, LocalAI's key on it
 from app.vega import client  # noqa: E402
 
 
@@ -171,7 +172,6 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--sweep", type=int, default=512,
                    help="prefixes of the longest text, one word up to the window (0: none)")
     args = p.parse_args(argv)
-    import httpx
     every = [item(json.loads(line)) for line in
              args.texts.read_text(encoding="utf-8").splitlines() if line.strip()]
     texts = spread(every, args.n) + sweep(every, args.sweep, args.window)
@@ -186,7 +186,7 @@ def main(argv: list[str] | None = None) -> int:
         with encoder_use.held(SimpleNamespace(model=args.model, url=args.url),
                               holder=encoder_use.holder("vega_repro_check")):
             out = measure(texts, url=args.url, model=args.model, loads=args.loads,
-                          repeats=args.repeats, window=args.window, post=httpx.post)
+                          repeats=args.repeats, window=args.window, post=httpc.post)
     except Exception as e:                       # noqa: BLE001 — said, and not clean
         print(f"{args.model}: NOT MEASURED: {type(e).__name__}: {e}")
         return 2

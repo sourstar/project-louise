@@ -427,6 +427,8 @@ def _env(pairs: list[str]) -> dict[str, str]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from app import localai_key
+    localai_key.install_urllib()       # LocalAI's key to LocalAI's origins (app/localai_key.py)
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     y = sub.add_parser("yaml", help="the STT's twin on a GPU build (and a CPU source pinned to the CPU build)")

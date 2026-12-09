@@ -229,6 +229,8 @@ def run_ids(receipts: Receipts, ids) -> set[str]:
 
 
 def main() -> int:
+    from app import localai_key
+    localai_key.install_urllib()       # LocalAI's key to LocalAI's origins (app/localai_key.py)
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("local_ai", type=Path)
     ap.add_argument("grpc_server", type=Path)

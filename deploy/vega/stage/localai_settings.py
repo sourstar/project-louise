@@ -10,6 +10,11 @@ documented to leave the rest alone) and reads them again to verify. Nothing
 is printed but the keys it manages, because the object also carries
 `api_keys` and `p2p_token`. Applied live, no restart.
 
+With LocalAI's sign-in on, /api/settings takes an admin's key: the key the
+node's Louise sends (invariant 8, by PATH: LOCALAI_KEY_FILE, here the host's
+path to it) goes as `Authorization: Bearer` to the one server this script is
+pointed at. No variable or no file: nothing sent, as before sign-in.
+
 memory_reclaimer_threshold, 0.68 → 0.85 (operator, 2026-10-23): the WatchDog
 evicts the least recently used model once the card passes it. Measured on the
 B70 (32,656 MiB): all eight models Louise loads take 26,693 MiB (82 %) —
@@ -92,8 +97,10 @@ is neither written nor counted as drift. The threshold stays this script's.
 from __future__ import annotations
 
 import json
+import os
 import sys
 import urllib.request
+from pathlib import Path
 from typing import Any
 
 #: the reclaimer's switch: the keeper's once LocalAI has a value for it
@@ -184,10 +191,26 @@ def _said(current: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _key_header() -> dict[str, str]:
+    """LocalAI's key from the file LOCALAI_KEY_FILE names; {} with no variable
+    or no file. The value is never printed: an unreadable file is named by
+    its path and the kind of failure."""
+    path = os.environ.get("LOCALAI_KEY_FILE", "")
+    if not path:
+        return {}
+    try:
+        key = Path(path).read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return {}
+    except OSError as e:
+        raise SystemExit(f"LOCALAI_KEY_FILE is set but unreadable: {path} ({type(e).__name__})") from None
+    return {"Authorization": f"Bearer {key}"} if key else {}
+
+
 def _call(url: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
     data = None if body is None else json.dumps(body).encode()
     req = urllib.request.Request(url, data=data, method="GET" if body is None else "POST",
-                                 headers={"Content-Type": "application/json"})
+                                 headers={"Content-Type": "application/json", **_key_header()})
     with urllib.request.urlopen(req, timeout=30) as r:
         return json.loads(r.read() or b"{}")
 

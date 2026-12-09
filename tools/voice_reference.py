@@ -715,6 +715,12 @@ def analyse(a: Audio, transcript: str | None, texts: list[str] | None,
 
 
 def main(argv: list[str] | None = None) -> int:
+    try:                               # LocalAI's key to LocalAI's origins (app/localai_key.py)
+        from app import localai_key
+        localai_key.install_urllib()
+    except ImportError:                # run outside the repository: no key; a signed-in LocalAI says 401
+        print("no app.localai_key here (run with python -m from the repository): LocalAI's key not sent",
+              file=sys.stderr)
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     a1 = sub.add_parser("analyse", help="find the parts, their pauses and their words")

@@ -512,6 +512,8 @@ def bounds(profile: dict, source: str) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from app import localai_key
+    localai_key.install_urllib()       # LocalAI's key to LocalAI's origins (app/localai_key.py)
     if argv is None and len(sys.argv) > 1 and sys.argv[1] == "bounds":
         # tools/profile_models.py bounds PROFILE.json OUT.json
         _, _, src, dst = sys.argv

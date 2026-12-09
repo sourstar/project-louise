@@ -191,7 +191,8 @@ def run(out: Path, models: Sequence[str], seconds: float, max_tokens: int, busy_
     url = config.CHAT_URL
     server = model_load.server_of(url)
     arms: dict[str, dict[str, Any]] = {}
-    with httpx.Client(timeout=600.0) as client:
+    from app import httpc  # LocalAI's key, to LocalAI's origins only (app/localai_key.py)
+    with httpx.Client(timeout=600.0, auth=httpc.AUTH) as client:
         for m in models:
             # Each arm alone on the card. A pin keeps a model loaded past its arm, and two large chat models do not
             # fit (the node, 2026-12-04: arm 2's load refused with no_room_on_device while arm 1 was still loaded).

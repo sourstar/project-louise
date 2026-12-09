@@ -198,7 +198,8 @@ def parse_choice(answer: str, n: int) -> int | None:
 
 def llm_picker(url: str, model: str, extra: dict[str, Any]) -> Callable[[str, list[str]], int | None]:
     import httpx
-    client = httpx.Client(timeout=600)
+    from app import httpc  # LocalAI's key, to LocalAI's origins only (app/localai_key.py)
+    client = httpx.Client(timeout=600, auth=httpc.AUTH)
 
     def pick(mention: str, docs: list[str]) -> int | None:
         body = {"model": model, "temperature": 0, "seed": 0, "max_tokens": 64,
@@ -212,7 +213,8 @@ def llm_picker(url: str, model: str, extra: dict[str, Any]) -> Callable[[str, li
 
 def rerank_picker(url: str, model: str, extra: dict[str, Any]) -> Callable[[str, list[str]], int | None]:
     import httpx
-    client = httpx.Client(timeout=600)
+    from app import httpc  # LocalAI's key, to LocalAI's origins only (app/localai_key.py)
+    client = httpx.Client(timeout=600, auth=httpc.AUTH)
 
     def pick(mention: str, docs: list[str]) -> int | None:
         surface, context = surface_and_context(mention)

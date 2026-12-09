@@ -72,8 +72,10 @@ _PROMPT_EVAL = re.compile(r"prompt eval time\s*=\s*[\d.]+ ms /\s*(\d+) tokens")
 
 def http_get(url: str) -> tuple[int, Any]:
     import httpx
+
+    from app import httpc
     try:
-        r = httpx.get(url, timeout=20)
+        r = httpx.get(url, timeout=20, auth=httpc.AUTH)
     except httpx.HTTPError as e:
         return 0, str(e)
     try:

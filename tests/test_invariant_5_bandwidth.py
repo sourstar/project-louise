@@ -36,6 +36,8 @@ EXEMPT: dict[str, str] = {
     "app/rage/origin_client.py": "it MAKES the one client per origin and moves no byte itself: every "
                                  "request through it is made, and drawn, by its caller "
                                  "(app/acquire/transport_https.py, app/acquire/met.py)",
+    "app/localai_key.py": "it builds urllib's opener for the tools that call LocalAI (its key's header "
+                          "to LocalAI's origins) and moves no byte itself",
     "app/embeddings.py": f"{MODEL_CALLS} — the encoder",
     "app/spaces.py": f"{MODEL_CALLS} — the encoder's weights digest at boot",
     "app/retrieval.py": f"{MODEL_CALLS} — the reranker and the encoder's tokenizer",

@@ -279,7 +279,8 @@ def gib_of(used: int | None, total: int | None) -> str:
 def _get_json(url: str) -> dict:
     """Split out so tests stub the network without patching httpx, which
     TestClient itself runs on."""
-    response = httpx.get(url, timeout=TIMEOUT_S)
+    from . import httpc        # LocalAI's key goes to LocalAI's origins only: nothing here
+    response = httpx.get(url, timeout=TIMEOUT_S, auth=httpc.AUTH)
     response.raise_for_status()
     return response.json()
 

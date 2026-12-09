@@ -570,6 +570,8 @@ def busy(server: Server, model: str, sentences: int = 2048, lead: float = 0.2) -
 
 
 def main() -> int:
+    from app import localai_key
+    localai_key.install_urllib()       # LocalAI's key to LocalAI's origins (app/localai_key.py)
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--token-file", help="the file that holds LocalAI's API key")
     ap.add_argument("--vega", action="store_true", help="tag every input as Louise's client does (a model behind VeGa's wrapper)")

@@ -95,7 +95,7 @@ def _completion(request: dict, timeout: float, headers: dict[str, str] | None = 
     if config.TRANSLATE_MODEL:
         body["model"] = config.TRANSLATE_MODEL
     r = httpx.post(f"{config.TRANSLATE_URL}/v1/completions", json=body,
-                   timeout=timeout, headers=headers or {})
+                   timeout=timeout, headers=headers or {}, auth=httpc.AUTH)
     httpc.raise_for_status(r)
     return json.loads(r.json()["choices"][0]["text"])
 
@@ -302,7 +302,7 @@ def _tokenize(text: str, timeout: float) -> list[int] | None:
     body = {"content": text}
     if config.TRANSLATE_MODEL:
         body["model"] = config.TRANSLATE_MODEL
-    r = httpx.post(f"{config.TRANSLATE_URL}/v1/tokenize", json=body, timeout=timeout)
+    r = httpx.post(f"{config.TRANSLATE_URL}/v1/tokenize", json=body, timeout=timeout, auth=httpc.AUTH)
     if r.status_code != 200:
         return None
     tokens = r.json().get("tokens")
@@ -511,7 +511,8 @@ def _t5_completion(code: str, segment: str, timeout: float, headers: dict[str, s
     if warm:
         from . import model_evict
         r = model_evict.ask_once_more(config.TRANSLATE_URL, config.TRANSLATE_MODEL, lambda: httpx.post(
-            url, json={**body, **rage_keep.warm_body()}, timeout=timeout, headers=headers or {}))
+            url, json={**body, **rage_keep.warm_body()}, timeout=timeout, headers=headers or {},
+            auth=httpc.AUTH))
         httpc.raise_for_status(r)
     else:
         # named here: a segment runs on a pool thread, which carries no level
@@ -520,7 +521,8 @@ def _t5_completion(code: str, segment: str, timeout: float, headers: dict[str, s
             # the card refused the translator its memory: the oldest idle model unloaded, asked once more
             from . import model_evict
             r = model_evict.ask_once_more(config.TRANSLATE_URL, config.TRANSLATE_MODEL, lambda: httpx.post(
-                url, json={**body, **kept.body}, timeout=timeout, headers=headers or {}))
+                url, json={**body, **kept.body}, timeout=timeout, headers=headers or {},
+                auth=httpc.AUTH))
             httpc.raise_for_status(r)
     return clean_up(r.json()["choices"][0]["text"])
 
@@ -538,7 +540,7 @@ def _t5_languages(timeout: float = 30.0) -> frozenset[str]:
         body: dict = {"tokens": list(range(start, start + step))}
         if config.TRANSLATE_MODEL:
             body["model"] = config.TRANSLATE_MODEL
-        r = httpx.post(f"{config.TRANSLATE_URL}/v1/detokenize", json=body, timeout=timeout)
+        r = httpx.post(f"{config.TRANSLATE_URL}/v1/detokenize", json=body, timeout=timeout, auth=httpc.AUTH)
         if r.status_code != 200:
             step //= 2                       # past the end: narrow the chunk
             continue
@@ -675,7 +677,7 @@ def translate_reading(model: str, text: str, src: str, to: str) -> str | None:
 
     def call(timeout: float) -> dict:
         r = httpx.post(f"{config.TRANSLATE_URL}{path}", json=body, timeout=timeout,
-                       headers=dispatch.level_headers())
+                       headers=dispatch.level_headers(), auth=httpc.AUTH)
         httpc.raise_for_status(r)
         return r.json()
     try:
@@ -694,5 +696,5 @@ def translate_reading(model: str, text: str, src: str, to: str) -> str | None:
 def _reading_warm(model: str, bound_s: float) -> None:
     path, body = _reading_request(model, "OK", "en", "it") or ("/v1/completions", {"model": model, "prompt": "OK"})
     r = httpx.post(f"{config.TRANSLATE_URL}{path}", json={**body, "max_tokens": 4},
-                   timeout=bound_s, headers={dispatch.LEVEL_HEADER: "translate"})
+                   timeout=bound_s, headers={dispatch.LEVEL_HEADER: "translate"}, auth=httpc.AUTH)
     httpc.raise_for_status(r)

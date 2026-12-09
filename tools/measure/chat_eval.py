@@ -823,7 +823,8 @@ def answer_checks(answer: str) -> dict[str, Any]:
 def _warm_up(url: str, model: str) -> None:
     """One throwaway answer, so the first timed question finds the model loaded."""
     import httpx
-    httpx.post(f"{url}/v1/chat/completions", timeout=900,
+    from app import httpc  # LocalAI's key, to LocalAI's origins only (app/localai_key.py)
+    httpx.post(f"{url}/v1/chat/completions", timeout=900, auth=httpc.AUTH,
                json={"model": model, "messages": [{"role": "user", "content": "Say OK."}],
                      "max_tokens": 1})
 

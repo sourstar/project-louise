@@ -132,7 +132,8 @@ def main(argv: list[str] | None = None) -> int:
     texts = make_texts(args.texts, args.chars)
     print(f"{args.texts} texts x ~{args.chars} chars against {args.url}")
 
-    with httpx.Client() as client:
+    from app import httpc  # LocalAI's key, to LocalAI's origins only (app/localai_key.py)
+    with httpx.Client(auth=httpc.AUTH) as client:
         print("sequential baseline (correctness reference) ...")
         t0 = time.perf_counter()
         baseline = [embed_one(client, args.url, args.model, t)[0] for t in texts]

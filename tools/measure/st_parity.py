@@ -229,7 +229,8 @@ def main(argv: list[str] | None = None) -> int:
         texts = [t for d in a.sample for t in sample_texts(d)] + (read_texts(a.texts) if a.texts else [])
         recipe = ab._recipe(a.encoder)
         tok = Tokenizer.from_file(str(a.tokenizer))
-        with httpx.Client(timeout=60.0) as http:
+        from app import httpc  # LocalAI's key, to LocalAI's origins only (app/localai_key.py)
+        with httpx.Client(timeout=60.0, auth=httpc.AUTH) as http:
             def engine(s: str) -> list[int]:
                 r = http.post(f"{recipe.url}/v1/tokenize", json={"model": recipe.model, "content": s})
                 r.raise_for_status()
