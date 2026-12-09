@@ -1218,7 +1218,7 @@ def test_a_held_part_is_looked_up_in_two_queries_not_two_a_record(isolated_confi
             self.con = con
 
         def execute(self, sql, *a):
-            if "WHERE uid=?" in sql:
+            if "uid=?" in sql:              # held (b=? AND uid=?) or manifest, one record each
                 point.append(sql)
             return self.con.execute(sql, *a)
     monkeypatch.setattr(pack_build, "_ro", lambda path: Counting(real_ro(path)))

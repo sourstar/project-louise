@@ -26,6 +26,7 @@ import os
 import shutil
 import sqlite3
 import time
+import zlib
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -315,18 +316,67 @@ def held_records_of(root: Path, name: str, *, parser_from: int | None = None) ->
 #: one transaction per part, which is what makes the pass resumable
 HELD_INDEX_READERS = 8
 
+#: THE HELD INDEX IN BUCKETS (2026-12-09). Each part's uids were inserted
+#: straight into one uid-keyed table: they land all over its B-tree, so every
+#: part's commit rewrote most of the leaves it touched — wikidata's 2026-11
+#: update, 76.4 M records in 4,009 parts, kept ssd3 at 2.3 K reads/s and
+#: 2.6 K writes/s for ~27 min (München, 17:12Z); measured here, 11.4 M rows
+#: wrote 88 GB for a 560 MB table in 215 s, and the cost per part grows with
+#: the table. Now: (1) each part's rows are APPENDED to `held_in`, keyed
+#: (bucket, part, uid), so a part writes at one edge per bucket; (2) each
+#: bucket is copied, sorted by uid, into `held` keyed (bucket, uid) and its
+#: `held_in` rows deleted — every write lands at an edge, every unit is a
+#: part or a bucket, bounded and resumable (11.4 M rows: 55 s, 4.8 GB).
+#: The bucket is crc32(uid) mod `held_buckets`, fixed in the build's meta.
+#: THE STANDARD (SQLite's own advice for a bulk load): load unindexed, then
+#: CREATE INDEX — one external sort. Not taken: its sort is one statement of
+#: minutes on 76 M rows (a stop would wait for it, invariant 2) and spills to
+#: SQLite's temp directory, the container's root, unless SQLITE_TMPDIR names
+#: the data disk at process start. It would pay if a build ran with
+#: SQLITE_TMPDIR on its own disk and a stop could wait minutes.
+HELD_BUCKET_ROWS = 300_000
+HELD_BUCKETS_MAX = 1024
+#: the `held` table's layout; a build database with another is indexed again
+HELD_LAYOUT = "2"
 
-def _held_index(con_build, held: HeldRecords, log) -> None:
+
+def held_bucket(uid: str, buckets: int) -> int:
+    """The held index's bucket of `uid` (crc32, stable across processes)."""
+    return zlib.crc32(uid.encode("utf-8")) % buckets
+
+
+def _held_index(con_build, held: HeldRecords, log, stop=None) -> bool:
     """uid → (part, frame, line) over every part `held` lists, from each
-    part's own trailing index (no record decoded); resumable at a part.
-    The indexes are read by HELD_INDEX_READERS threads, a bounded window
-    ahead of the inserts (operator, 2026-10-30: "multi threading is a must,
-    not an option")."""
-    from collections import deque
-    from concurrent.futures import ThreadPoolExecutor
-    con_build.execute("CREATE TABLE IF NOT EXISTS held(uid TEXT PRIMARY KEY, path TEXT NOT NULL, "
-                      "frame INTEGER NOT NULL, line INTEGER NOT NULL) WITHOUT ROWID")
+    part's own trailing index (no record decoded); resumable at a part, then
+    at a bucket (HELD_BUCKET_ROWS above). The indexes are read by
+    HELD_INDEX_READERS threads, a bounded window ahead of the inserts
+    (operator, 2026-10-30: "multi threading is a must, not an option").
+    False when `stop` was set: what is committed stays, the next build
+    resumes there."""
+    def stopped() -> bool:
+        return stop is not None and stop.is_set()
+
+    # the bucket's sort, in memory: ~HELD_BUCKET_ROWS rows of ~80 bytes
+    con_build.execute("PRAGMA cache_size=-65536")
+    if _meta(con_build, "held_layout") != HELD_LAYOUT:
+        planned = con_build.execute("SELECT COUNT(*) FROM plan").fetchone()[0]
+        buckets = max(1, min(HELD_BUCKETS_MAX, -(-int(planned) // HELD_BUCKET_ROWS)))
+        con_build.execute("BEGIN IMMEDIATE")
+        # an index in the layout before buckets is not continued: indexed again
+        con_build.execute("DROP TABLE IF EXISTS held")
+        con_build.execute("DROP TABLE IF EXISTS held_in")
+        con_build.execute("CREATE TABLE held_in(b INTEGER NOT NULL, k INTEGER NOT NULL, uid TEXT NOT NULL, "
+                          "path TEXT NOT NULL, frame INTEGER NOT NULL, line INTEGER NOT NULL, "
+                          "PRIMARY KEY(b, k, uid)) WITHOUT ROWID")
+        con_build.execute("CREATE TABLE held(b INTEGER NOT NULL, uid TEXT NOT NULL, path TEXT NOT NULL, "
+                          "frame INTEGER NOT NULL, line INTEGER NOT NULL, PRIMARY KEY(b, uid)) WITHOUT ROWID")
+        for key, value in (("held_buckets", buckets), ("held_parts", 0), ("held_copied", 0),
+                           ("held_layout", HELD_LAYOUT)):
+            _set_meta(con_build, key, value)
+        con_build.execute("COMMIT")
+    buckets = int(_meta(con_build, "held_buckets"))
     done = int(_meta(con_build, "held_parts", 0))
+    copied = int(_meta(con_build, "held_copied", 0))
     todo = range(done, len(held.paths))
     with ThreadPoolExecutor(max_workers=HELD_INDEX_READERS, thread_name_prefix="held-index") as ex:
         window: deque = deque()
@@ -336,18 +386,73 @@ def _held_index(con_build, held: HeldRecords, log) -> None:
             if len(window) >= 2 * HELD_INDEX_READERS:
                 break
         while window:
+            if stopped():
+                for _k, f in window:
+                    f.cancel()
+                return False
             k, fut = window.popleft()
             nxt = next(ahead, None)
             if nxt is not None:
                 window.append((nxt, ex.submit(records.read_index, held.shard_dir / held.paths[nxt])))
             index, rel = fut.result(), held.paths[k]
+            rows = sorted((held_bucket(uid, buckets), k, uid, rel, fl[0], fl[1])
+                          for uid, fl in index.uids.items())
             con_build.execute("BEGIN IMMEDIATE")
-            con_build.executemany("INSERT OR REPLACE INTO held(uid,path,frame,line) VALUES(?,?,?,?)",
-                                  [(uid, rel, fl[0], fl[1]) for uid, fl in index.uids.items()])
+            con_build.executemany("INSERT OR REPLACE INTO held_in(b,k,uid,path,frame,line) "
+                                  "VALUES(?,?,?,?,?,?)", rows)
             _set_meta(con_build, "held_parts", k + 1)
             con_build.execute("COMMIT")
-    if done < len(held.paths):
-        log(f"[pack build] the records of {len(held.paths)} held part(s) indexed for reuse")
+    for b in range(copied, buckets):
+        if stopped():
+            return False
+        con_build.execute("BEGIN IMMEDIATE")
+        # the LAST part that holds a uid gives its line, as the inserts in
+        # part order did before the buckets
+        con_build.execute(
+            "INSERT OR REPLACE INTO held(b,uid,path,frame,line) "
+            "SELECT b, uid, path, frame, line FROM ("
+            "  SELECT b, uid, path, frame, line, "
+            "         row_number() OVER (PARTITION BY uid ORDER BY k DESC) AS rn "
+            "  FROM held_in WHERE b=?) WHERE rn=1 ORDER BY uid", (b,))
+        con_build.execute("DELETE FROM held_in WHERE b=?", (b,))
+        _set_meta(con_build, "held_copied", b + 1)
+        con_build.execute("COMMIT")
+    if done < len(held.paths) or copied < buckets:
+        log(f"[pack build] the records of {len(held.paths)} held part(s) indexed for reuse "
+            f"({buckets} bucket(s))")
+    return True
+
+
+def _held_buckets(db_path: str) -> int | None:
+    """The bucket count of the held index at `db_path`; None for the layout
+    before buckets (a build database an older build wrote)."""
+    con = _ro(db_path)
+    rows = dict(con.execute("SELECT key, value FROM meta WHERE key IN ('held_layout', 'held_buckets')"
+                            ).fetchall())
+    return int(rows["held_buckets"]) if rows.get("held_layout") == HELD_LAYOUT else None
+
+
+def _held_rows(db_path: str, uids: list[str]):
+    """The `held` rows (uid, path, frame, line) of `uids`: per bucket, 900
+    uids an `IN` — never a point query a record (`prefetch_held`)."""
+    con = _ro(db_path)
+    buckets = _held_buckets(db_path)
+    if buckets is None:
+        groups: list[tuple[int | None, list[str]]] = [(None, list(uids))]
+    else:
+        by: dict[int, list[str]] = {}
+        for u in uids:
+            by.setdefault(held_bucket(u, buckets), []).append(u)
+        groups = sorted(by.items())
+    for b, us in groups:
+        for i in range(0, len(us), 900):
+            part = us[i:i + 900]
+            marks = ",".join("?" * len(part))
+            if b is None:
+                yield from con.execute(f"SELECT uid, path, frame, line FROM held WHERE uid IN ({marks})", part)
+            else:
+                yield from con.execute(f"SELECT uid, path, frame, line FROM held WHERE b=? AND uid IN ({marks})",
+                                       (b, *part))
 
 
 #: a held build's task row names its document and where the children look
@@ -376,7 +481,7 @@ HELD_AT, HELD_SRC = "_held_at", "_held_src"
 
 
 def prefetch_held(collection, rows: list[dict]) -> None:
-    """A part's held rows and manifest rows in two `IN` queries, attached to
+    """A part's held rows and manifest rows in `IN` queries, attached to
     each row (HELD_AT, HELD_SRC) — `held_or_parsed` looked each up alone:
     two point queries a record, 34 % of a busy child in wikidata-bge's
     build (München's py-spy, 2026-10-31). In the child, on its own copies."""
@@ -387,11 +492,11 @@ def prefetch_held(collection, rows: list[dict]) -> None:
     held: dict[str, dict] = {}
     src: dict[str, dict] = {}
     man = _ro(str(collection.manifest_path))
+    for r in _held_rows(db, uids):
+        held[r["uid"]] = dict(r)
     for i in range(0, len(uids), 900):
         part = uids[i:i + 900]
         marks = ",".join("?" * len(part))
-        for r in _ro(db).execute(f"SELECT uid, path, frame, line FROM held WHERE uid IN ({marks})", part):
-            held[r["uid"]] = dict(r)
         for r in man.execute("SELECT uid, native_id, path, lang, txt_hash FROM documents "
                              f"WHERE uid IN ({marks})", part):
             src[r["uid"]] = dict(r)
@@ -411,8 +516,7 @@ def held_or_parsed(collection, plugin, row: dict) -> tuple[dict, int, bytes, dic
     wikipedia-v8's rebuild of 52.9 M records ran on one core of the eight
     the profile allowed (München, 2026-10-30: 75-97 % of one core, ~9 k
     records/s), the second time a records build ran single-threaded."""
-    at = row[HELD_AT] if HELD_AT in row else _ro(row[HELD_DB]).execute(
-        "SELECT path, frame, line FROM held WHERE uid=?", (row["uid"],)).fetchone()
+    at = row[HELD_AT] if HELD_AT in row else next(_held_rows(row[HELD_DB], [row["uid"]]), None)
     src = None
     if at is not None:
         line = records.read_record_at(os.path.join(row[HELD_DIR], at["path"]), int(at["frame"]),
@@ -1659,7 +1763,9 @@ def build(collection, pack_dir: Path, *, snapshot: str | None = None, name: str 
             if int(getattr(getattr(collection, "codex", None), "record_line", 1) or 1) != 1:
                 raise BuildError(f"{collection.name}: records with figures are not reused from held "
                                  f"parts (their figure containers would have to travel too)")
-            _held_index(con_build, held, log)
+            if not _held_index(con_build, held, log, stop=stop):
+                log("[pack build] stop requested while indexing the held records; resumes")
+                return BuildResult(pack_dir, 0, 0, 0, 0, 0, True, None)
         written, n_rec, n_chunks, n_skip, interrupted = pack_slices(
             collection, con_src, con_build, pack_dir, records_per_shard=rps, until=until,
             log=log, stop=stop, closed=closed, held=held)
