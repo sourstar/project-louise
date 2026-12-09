@@ -2511,11 +2511,14 @@ signal does not shorten that. The unit per stage:
 A re-run after 130 continues from the last committed unit and writes the
 same bytes it would have written uninterrupted.
 
-*Amended 2026-12-09 (operator, choice A).* The scan's cursor judges a
-container by its content: its stat (size, modification time) decides only
-when to look again, its SHA-256 whether it changed, and every container is
-hashed again within a period even when its stat has not moved, since a
-stat can stay the same over new bytes (CLAUDE.md, the content rule). A
+*Amended 2026-12-09 (operator, choices A then B).* The scan's cursor
+judges a container by its content: its stat (size, modification time) and
+its stamp (inode, change time — a write after the record always moves it)
+decide only when to look again, its SHA-256 whether it changed. What no
+stat can show — new bytes under an identical stamp — is a weekly scrub's:
+every container the scan walks is hashed again within seven days, in the
+background at no more than 50 MB/s, and one found changed is walked at the
+next scan (CLAUDE.md, the content rule). A
 scan resumed over a container whose bytes are not the ones its position was
 taken over walks it from its start. The node stops every
 collection at its unit and exits 130 on a signal, 0 on `node stop`.
