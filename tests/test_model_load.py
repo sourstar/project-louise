@@ -269,7 +269,7 @@ def test_chat_timeout_excludes_the_load(runner, monkeypatch):
     monkeypatch.setattr(llm.httpx, "post", runner.post)
 
     class Client:
-        def __init__(self, timeout=None):
+        def __init__(self, timeout=None, auth=None):
             self.timeout = timeout
 
         def __enter__(self):

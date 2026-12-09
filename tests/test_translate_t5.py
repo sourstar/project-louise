@@ -51,7 +51,7 @@ def _t5_server(monkeypatch, *, vocab=5000, lang_ids=None, calls=None, fail_after
     in_flight = {"now": 0, "max": 0}
     lock = threading.Lock()
 
-    def post(url, json=None, timeout=None, headers=None):
+    def post(url, json=None, timeout=None, headers=None, auth=None):
         if calls is not None:
             calls.append((url.rsplit("/", 1)[-1], json))
         if url.endswith("/v1/tokenize"):
@@ -114,12 +114,12 @@ def test_the_shape_is_read_off_the_server_and_cached(monkeypatch):
     assert mt.shape() == mt.SHAPE_BATCH
     mt.reset()
     # the python backend has no tokenizer route: the batch shape
-    monkeypatch.setattr(mt.httpx, "post", lambda url, json=None, timeout=None, headers=None: _Resp({"error": "unimplemented"}, 500))
+    monkeypatch.setattr(mt.httpx, "post", lambda url, json=None, timeout=None, headers=None, auth=None: _Resp({"error": "unimplemented"}, 500))
     assert mt.shape() == mt.SHAPE_BATCH
     mt.reset()
     # a server that cannot be asked: the batch shape for this call, not cached
 
-    def down(url, json=None, timeout=None, headers=None):
+    def down(url, json=None, timeout=None, headers=None, auth=None):
         raise httpx.ConnectError("refused")
     monkeypatch.setattr(mt.httpx, "post", down)
     assert mt.shape() == mt.SHAPE_BATCH
@@ -220,7 +220,7 @@ def test_the_batch_shape_is_untouched(monkeypatch):
     seen = []
     bodies = []
 
-    def post(url, json=None, timeout=None, headers=None):
+    def post(url, json=None, timeout=None, headers=None, auth=None):
         seen.append(url.rsplit("/", 1)[-1])
         if url.endswith("/v1/tokenize"):
             return _Resp({"error": "unimplemented"}, 500)

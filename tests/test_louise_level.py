@@ -245,7 +245,7 @@ def test_the_warm_of_the_chat_model_carries_it_too(monkeypatch, isolated_config)
         send(5.0)
     monkeypatch.setattr(model_load, "speaks_localai", lambda server: None)
     monkeypatch.setattr(model_load, "ensure_loaded", ensure_loaded)
-    monkeypatch.setattr(llm.httpx, "post", lambda url, json=None, timeout=None, headers=None:
+    monkeypatch.setattr(llm.httpx, "post", lambda url, json=None, timeout=None, headers=None, auth=None:
                         sent.append((url, json)))
     llm.warm()
     (url, body), = sent

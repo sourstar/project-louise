@@ -23,7 +23,7 @@ def test_the_chat_call_asks_ollama_to_keep_the_model_loaded(monkeypatch):
             return {"message": {"content": "ok"}}
 
     class FakeClient:
-        def __init__(self, timeout=None):
+        def __init__(self, timeout=None, auth=None):
             pass
 
         def __enter__(self):
