@@ -36,6 +36,16 @@ measured (published figures disagree).
     quantizer are the card's to run.
   - Needed by the 35B (graphs on) and Qwen4, not by nemotron. München builds and gates it; the swap needs
     the operator's own word.
+- **#69, #70, parakeet's diarizer on our engine** (the operator: "unknown model architecture: 'parakeet'", "I want to
+  use our engine"). `engine-520-speech.series`, engine `12008e68e3f4` = launches + v520/engine `0042`-`0044`
+  (inner 1046 the architecture, 1047 the archs test), server `0016` (llama-cpp lists Diarize).
+  - parakeet.cpp's Nemotron-3-Diarization GGUF loads as shipped. Against parakeet.cpp on the CPU: the mel identical,
+    f16 segments identical, q8_0 one 10 ms edge, the same speed on 4 threads.
+  - The backend answers Diarize as parakeet-cpp does, with a context per request so the weights can park. Checked
+    end to end over gRPC on the CPU and on SYCL's CPU device (docs/notes/parakeet-on-our-backend.md §4-§5).
+  - Found on the way: `test-llama-archs` stopped at OmniVoice (exit 255) and tested nothing after it; 1047 fixes it.
+  - Not run here: the B70, the park cycle, the full fixture on SYCL. München builds and gates; the swap and the card
+    that runs speech need the operator's word.
 
 ### 2026-12-08
 

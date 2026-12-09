@@ -5,7 +5,7 @@ The operator, 2026-12-08: "I want to update localai to the latest version v5.2.0
 | | base | patches | tree after the last |
 |---|---|---|---|
 | engine (`../staged/engine-520.series`) | LocalAI v5.2.0 `238b1cbd` (2026-12-05), llama.cpp `a4e5552d` (2026-12-04) | P1 + 33 | `7b3c4939` |
-| server (`server.series`) | the same | P1 + 14 | `53b00359` (`bf476753` before 0015, `db6e0222` before 0014, `68ce6144` before 0013, `90d13fad` before 0012, `bcb67a05` before 0011) |
+| server (`server.series`) | the same | P1 + 15 | `89fbd5e8` (`53b00359` before 0016, `bf476753` before 0015, `db6e0222` before 0014, `68ce6144` before 0013, `90d13fad` before 0012, `bcb67a05` before 0011) |
 
 The engine is `engine-qwen4-fa.series` carried over line by line. The server is the node's server tree carried
 over the same way. Applying the files with `git am` onto `238b1cbd` gives both trees byte for byte.
@@ -211,3 +211,36 @@ Checked here: the 73 inner patches apply to `7c02357` with no fuzz; the changed 
 | FLASH_ATTN_EXT | SIGFPE in its host launcher on that device (rc 136), f16 and q4_0 K alike: not runnable there |
 
 Not checked here: flash attention, graph update and the switch between kept executables, and the reorder layout's q4_0 quantizer. These run only on a card. München builds it, then every gate, as for a new engine. The swap needs the operator's own word.
+
+## Speaker diarization on our engine (`engine-520-speech`, 2026-12-09)
+
+The operator, 2026-12-09: "I want to load a parakeet model in localai with our llama.cpp engine but there is an error:
+… unknown model architecture: 'parakeet'", then "I want to use our engine because of the many memory management and
+performance improvements".
+
+| | base | patches | tree after the last |
+|---|---|---|---|
+| engine with diarization (`../staged/engine-520-speech.series`) | the same | P1 + 43 | `b91bef7c` (`e89f2589` before 0042) |
+
+`engine-520-speech.series` is `engine-520-launches.series` plus three commits:
+
+| commit | inner | what it does |
+|---|---|---|
+| `0042` | 1046 | the architecture `parakeet`: parakeet.cpp's Nemotron-3-Diarization GGUF read as shipped, its graph, the host side (`common/diarize.{h,cpp}`), `llama-diarize`, `test-diarize` |
+| `0043` | 1047 | `test-llama-archs` skips OmniVoice (1012): it stopped there, exit 255, and tested nothing after it |
+| `0044` | — | the backend's `Diarize` RPC: a context per request, so the weights can park; every other RPC answers "Diarize only" |
+
+Server `0016` lists `Diarize` and the `diarization` usecase for llama-cpp. A model file declares `backend: llama-cpp` and
+`known_usecases: [diarization]`; the backend's default usecase stays chat, and no other model changes.
+
+Engine name `12008e68e3f4` (`NAME_ONLY=1`): `sycl_f16-12008e68e3f4`.
+
+Checked here (`docs/notes/parakeet-on-our-backend.md` has every row): the 75 inner patches apply to `7c02357` with no
+fuzz and give the tested tree. Against parakeet.cpp on its fixture, on the CPU: the same segments (f16), one 10 ms edge
+(q8_0), the same speed on 4 threads. `test-diarize` passes, and `test-llama-archs` passes all 162 tests. End to end over
+gRPC: the `Diarize` answers, the refusals and the other RPCs' answers, on the CPU and with the weights on SYCL's OpenCL
+CPU device (a 4 s cut). The server's `core/config` passes.
+
+Not checked here: the park cycle (that device has no virtual memory), the whole fixture on SYCL (it did not finish in
+30 minutes on that device), and anything on a card. München builds it and runs the gates as for a new engine. The swap
+needs the operator's own word, and so does the card that runs speech.

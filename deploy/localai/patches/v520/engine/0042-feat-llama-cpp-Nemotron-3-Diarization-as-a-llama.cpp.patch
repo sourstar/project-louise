@@ -1,0 +1,2215 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 12:31:11 +0000
+Subject: [PATCH] feat(llama-cpp): Nemotron-3-Diarization as a llama.cpp model,
+ read from parakeet.cpp's GGUF as shipped
+
+Carried as a llama.cpp patch beside the others
+(patches/1046-parakeet-diarization.patch), after 1045.
+
+parakeet.cpp's Nemotron-3-Diarization GGUF (general.architecture
+"parakeet", NeMo's tensor names) failed its load in this backend:
+"unknown model architecture: 'parakeet'". Only the parakeet-cpp backend
+read it, without this backend's memory handling (parking, paging, the
+refusals for room). It is now a llama.cpp model: the architecture
+"parakeet" (encoder-only, no memory, no vocabulary), an adapter that reads
+the file as it is shipped, the graph op for op parakeet.cpp's, and the host
+side in common/diarize.{h,cpp} (mel, the streaming speaker cache, the
+segments), with llama-diarize and test-diarize.
+
+Checked against parakeet.cpp 01abde80 on its two_speakers.wav fixture
+(23.6 s), CPU: the mel identical byte for byte; f16 segments identical
+(largest probability difference 0.00079); q8_0 one segment edge 10 ms
+apart (0.017, half of parakeet.cpp's own q8_0 against f16). Same speed on
+4 threads (f16 848 ms against 833, q8_0 957 against 920). On SYCL's
+OpenCL CPU device the whole graph runs in one split, and a 4 s cut gives
+the same segments, also with 4 windows and the speaker cache compressed.
+The inner patch says each measurement.
+
+Assisted-by: Claude Code
+---
+ .../patches/1046-parakeet-diarization.patch   | 2172 +++++++++++++++++
+ 1 file changed, 2172 insertions(+)
+ create mode 100644 backend/cpp/llama-cpp/patches/1046-parakeet-diarization.patch
+
+diff --git a/backend/cpp/llama-cpp/patches/1046-parakeet-diarization.patch b/backend/cpp/llama-cpp/patches/1046-parakeet-diarization.patch
+new file mode 100644
+index 0000000..95ae658
+--- /dev/null
++++ b/backend/cpp/llama-cpp/patches/1046-parakeet-diarization.patch
+@@ -0,0 +1,2172 @@
++model: parakeet - Sortformer speaker diarization, read from parakeet.cpp's GGUF
++
++parakeet.cpp (github.com/mudler/parakeet.cpp, MIT) ships NVIDIA's
++Nemotron-3-Diarization (streaming Sortformer, 8 speakers) as a GGUF of its
++own: general.architecture "parakeet", parakeet.arch "diarization", NeMo's
++tensor names. llama.cpp refused it ("unknown model architecture:
++'parakeet'"). It is now a libllama model, so it runs on every backend
++and with what the engine does for any model (devices, offload, threads),
++and the file loads as it is shipped.
++
++- src/models/parakeet.cpp: the graph, op for op parakeet.cpp's
++  DiarizationEncoder::build_blocks and DiarizationHead::forward: the
++  input projection of 8 stacked mel frames, 31 pre-norm transformer blocks
++  (NEOX rope, non-causal attention, GELU FFN), the head's projection,
++  subpixel conv back to 10 ms frames, two ReLU layers and a sigmoid.
++  Encoder-only, no memory, no vocabulary: an input row is a step's 1,024
++  stacked mel values and a flag (n_embd_inp 1,025), the output 64 values a
++  step, the 8 speakers' probabilities at each of its 8 frames
++  (llama_get_embeddings, pooling none).
++- llama_model_loader::parakeet_adapt: the file's keys are restated under
++  llama.cpp's, its tensors renamed, the mel window and filter bank (read by
++  the host) and the unused activity head left out of the index. Any variant
++  the graph does not compute (another parakeet.arch, conv blocks or conv
++  subsampling, qk-norm, qkv bias, xscaling, attention other than rope,
++  upsampling other than the subsampling) is refused by name.
++- common/diarize.{h,cpp}: the host side, ported from parakeet.cpp type for
++  type: the log-mel front end and its FFT, run_streaming with the AOSC
++  speaker cache (streaming_update, compress_spkcache) and the segments.
++  The cache holds mel rows, not projections: the projection has no bias, so
++  projecting a cached row again gives the same bytes, and a reserved
++  silence slot is a row whose flag is 1 (the graph takes the learned
++  silence embedding for it). One window, [cache | fifo | chunk], at most
++  528 steps here, is one non-causal ubatch: the head's conv reads each
++  step's neighbours, so it is not split. Per-feature normalization,
++  offline checkpoints and caches without the learned silence embedding are
++  refused, not approximated.
++- tools/diarize (llama-diarize -m model.gguf -f audio.wav): parakeet.cpp's
++  JSON; --dump writes the mel and the 10 ms probabilities.
++- tests/test-diarize.cpp: the settings read from a file and each refusal,
++  the mel against a direct DFT, the WAV reader (PCM 16 stereo, float at
++  8 kHz, an unsupported format), the resampler. test-llama-archs skips
++  the arch: it has no vocabulary to make a random model from.
++- The flag column is made contiguous before its SCALE, so that a backend
++  whose SCALE reads its source flat (SYCL) keeps the whole graph: one
++  split.
++
++parakeet.cpp computes the tanh GELU unless the file says gelu_erf, and the
++shipped files say nothing; this does the same. NeMo's own is the erf GELU:
++the same file declaring gelu_erf moves the f16 probabilities on the fixture
++below by at most 0.0037 (q8_0: 0.021) and no segment, in both engines.
++
++Checked: CPU build (g++, Release); llama.cpp master 7c02357 with LocalAI's
++patches and ours to 1045. Against parakeet.cpp 01abde80's run_streaming on
++its two_speakers.wav fixture (23.6 s, 2 speakers, 2,360 frames of 10 ms):
++the mel is identical byte for byte; f16: the 5 segments identical, the
++largest probability difference 0.00079; q8_0: one segment edge 10 ms apart
++(a frame at p = 0.4953 against 0.5005, the threshold 0.5), the largest
++difference 0.017 - half of parakeet.cpp's own q8_0 against its own f16
++(0.036). The first q8_0 mat-mul gives identical bytes; the difference comes
++from float-order differences of ~1e-7 crossing the activations' q8_0
++rounding over 31 blocks. Flash attention on or off: the same. On 4
++threads (the machine's 4 cores, idle, 7 runs each alternating, median):
++f16 848 ms against parakeet.cpp's 833 ms, q8_0 957 against 920 (ours
++counts the mel, parakeet.cpp's figure does not).
++With gelu_erf declared, against parakeet.cpp with the same file: f16
++segments identical (0.00095).
++
++SYCL (icpx 2025.3, spir64 JIT) on its OpenCL CPU device, oneDNN off,
++flash attention off (that device's FA launcher traps): the whole graph in
++one split. A 4 s cut of the fixture (4.0-8.0 s, both speakers): segments
++identical to the CPU's and parakeet.cpp's, largest difference f16 0.00053,
++q8_0 0.013. The same cut with the file's chunk_len 13, spkcache_len 32 and
++update period 13 (4 windows, the speaker cache compressed): segments
++identical to parakeet.cpp's with that file, f16 0.00045, q8_0 0.013.
++The whole fixture (two windows of up to 528 steps) did not finish there in
++30 minutes; a 50-step window takes 8 s on that device. It is the card's
++to run.
++
++test-diarize passes; test-llama-archs passes (162 tests) once the next
++patch skips OmniVoice.
++The inner patch applies with patch -p1 after 1045.
++---
++diff --git a/common/CMakeLists.txt b/common/CMakeLists.txt
++index 70f93364..589403d5 100644
++--- a/common/CMakeLists.txt
+++++ b/common/CMakeLists.txt
++@@ -78,6 +78,8 @@ add_library(${TARGET}
++     console.h
++     debug.cpp
++     debug.h
+++    diarize.cpp
+++    diarize.h
++     download.cpp
++     download.h
++     fit.cpp
++diff --git a/common/diarize.cpp b/common/diarize.cpp
++new file mode 100644
++index 00000000..cbf39f51
++--- /dev/null
+++++ b/common/diarize.cpp
++@@ -0,0 +1,943 @@
+++// Speaker diarization's host side (diarize.h). The front end and the streaming speaker cache are ports of
+++// mudler/parakeet.cpp at 01abde80 (MIT, Copyright (c) the parakeet.cpp authors): src/fft.cpp, src/mel.cpp,
+++// src/audio_io.cpp (resample_linear), src/diarization.cpp (run_streaming) and src/diarization_streaming.cpp. The
+++// arithmetic is kept as it is there, type for type, so the features are the same bytes and the cache picks the same
+++// frames; only the speaker cache's rows change form: they are stacked mel frames (the model projects them again)
+++// instead of their projections, which is the same since the projection is linear and has no bias.
+++
+++#include "diarize.h"
+++
+++#include "ggml.h"
+++#include "gguf.h"
+++
+++#include <algorithm>
+++#include <cmath>
+++#include <cstdint>
+++#include <cstdio>
+++#include <cstring>
+++#include <limits>
+++#include <memory>
+++#include <utility>
+++
+++#ifndef M_PI
+++#define M_PI 3.14159265358979323846
+++#endif
+++
+++//
+++// config
+++//
+++
+++namespace {
+++
+++struct gguf_closer {
+++    void operator()(gguf_context * g) const { gguf_free(g); }
+++};
+++struct ggml_closer {
+++    void operator()(ggml_context * c) const { ggml_free(c); }
+++};
+++
+++bool kv_int(const gguf_context * g, const char * key, int & out, std::string & err) {
+++    const int64_t id = gguf_find_key(g, key);
+++    if (id < 0) {
+++        err = std::string("missing key ") + key;
+++        return false;
+++    }
+++    switch (gguf_get_kv_type(g, id)) {
+++        case GGUF_TYPE_UINT8:  out = (int) gguf_get_val_u8 (g, id); return true;
+++        case GGUF_TYPE_INT8:   out = (int) gguf_get_val_i8 (g, id); return true;
+++        case GGUF_TYPE_UINT16: out = (int) gguf_get_val_u16(g, id); return true;
+++        case GGUF_TYPE_INT16:  out = (int) gguf_get_val_i16(g, id); return true;
+++        case GGUF_TYPE_UINT32: out = (int) gguf_get_val_u32(g, id); return true;
+++        case GGUF_TYPE_INT32:  out = (int) gguf_get_val_i32(g, id); return true;
+++        case GGUF_TYPE_UINT64: out = (int) gguf_get_val_u64(g, id); return true;
+++        case GGUF_TYPE_INT64:  out = (int) gguf_get_val_i64(g, id); return true;
+++        default: break;
+++    }
+++    err = std::string("key ") + key + " is not an integer";
+++    return false;
+++}
+++
+++bool kv_float(const gguf_context * g, const char * key, float & out, std::string & err) {
+++    const int64_t id = gguf_find_key(g, key);
+++    if (id < 0) {
+++        err = std::string("missing key ") + key;
+++        return false;
+++    }
+++    switch (gguf_get_kv_type(g, id)) {
+++        case GGUF_TYPE_FLOAT32: out = gguf_get_val_f32(g, id); return true;
+++        case GGUF_TYPE_FLOAT64: out = (float) gguf_get_val_f64(g, id); return true;
+++        default: break;
+++    }
+++    int i = 0;
+++    if (kv_int(g, key, i, err)) {
+++        out = (float) i;
+++        return true;
+++    }
+++    err = std::string("key ") + key + " is not a number";
+++    return false;
+++}
+++
+++bool kv_bool(const gguf_context * g, const char * key, bool & out, std::string & err) {
+++    const int64_t id = gguf_find_key(g, key);
+++    if (id < 0) {
+++        err = std::string("missing key ") + key;
+++        return false;
+++    }
+++    if (gguf_get_kv_type(g, id) != GGUF_TYPE_BOOL) {
+++        err = std::string("key ") + key + " is not a boolean";
+++        return false;
+++    }
+++    out = gguf_get_val_bool(g, id);
+++    return true;
+++}
+++
+++bool kv_str(const gguf_context * g, const char * key, std::string & out, std::string & err) {
+++    const int64_t id = gguf_find_key(g, key);
+++    if (id < 0) {
+++        err = std::string("missing key ") + key;
+++        return false;
+++    }
+++    if (gguf_get_kv_type(g, id) != GGUF_TYPE_STRING) {
+++        err = std::string("key ") + key + " is not a string";
+++        return false;
+++    }
+++    out = gguf_get_val_str(g, id);
+++    return true;
+++}
+++
+++// an F32 tensor's data, read from the file at its offset
+++bool read_f32_tensor(const std::string & path, const gguf_context * g, const ggml_context * meta, const char * name,
+++                     std::vector<float> & out, std::string & err) {
+++    const int64_t id = gguf_find_tensor(g, name);
+++    if (id < 0) {
+++        err = std::string("missing tensor ") + name;
+++        return false;
+++    }
+++    const ggml_tensor * t = ggml_get_tensor(const_cast<ggml_context *>(meta), name);
+++    if (!t || t->type != GGML_TYPE_F32) {
+++        err = std::string("tensor ") + name + " is not F32";
+++        return false;
+++    }
+++    out.resize((size_t) ggml_nelements(t));
+++    std::unique_ptr<FILE, int (*)(FILE *)> f(std::fopen(path.c_str(), "rb"), &std::fclose);
+++    if (!f) {
+++        err = "cannot open " + path;
+++        return false;
+++    }
+++    const size_t off = gguf_get_data_offset(g) + gguf_get_tensor_offset(g, id);
+++#ifdef _WIN32
+++    const int seek = _fseeki64(f.get(), (long long) off, SEEK_SET);
+++#else
+++    const int seek = fseeko(f.get(), (off_t) off, SEEK_SET);
+++#endif
+++    if (seek != 0 || std::fread(out.data(), sizeof(float), out.size(), f.get()) != out.size()) {
+++        err = std::string("cannot read tensor ") + name;
+++        return false;
+++    }
+++    return true;
+++}
+++
+++} // namespace
+++
+++bool common_diarize_load_config(const std::string & path, common_diarize_config & cfg, std::string & err) {
+++    ggml_context * meta_raw = nullptr;
+++    gguf_init_params params = { /*.no_alloc =*/ true, /*.ctx =*/ &meta_raw };
+++    std::unique_ptr<gguf_context, gguf_closer> g(gguf_init_from_file(path.c_str(), params));
+++    std::unique_ptr<ggml_context, ggml_closer> meta(meta_raw);
+++    if (!g) {
+++        err = "cannot read " + path + " as GGUF";
+++        return false;
+++    }
+++
+++    std::string arch, kind;
+++    if (!kv_str(g.get(), "general.architecture", arch, err)) {
+++        return false;
+++    }
+++    if (arch != "parakeet" || !kv_str(g.get(), "parakeet.arch", kind, err) || kind != "diarization") {
+++        err = path + " is not a parakeet diarization model";
+++        return false;
+++    }
+++
+++    common_diarize_config c;
+++    bool use_learnable_sil = false;
+++    const bool ok =
+++        kv_int  (g.get(), "parakeet.preprocessor.sample_rate",    c.sample_rate,  err) &&
+++        kv_int  (g.get(), "parakeet.preprocessor.n_mels",         c.n_mels,       err) &&
+++        kv_int  (g.get(), "parakeet.preprocessor.n_fft",          c.n_fft,        err) &&
+++        kv_int  (g.get(), "parakeet.preprocessor.win_length",     c.win_length,   err) &&
+++        kv_int  (g.get(), "parakeet.preprocessor.hop_length",     c.hop_length,   err) &&
+++        kv_float(g.get(), "parakeet.preprocessor.preemph",        c.preemph,      err) &&
+++        kv_float(g.get(), "parakeet.preprocessor.mag_power",      c.mag_power,    err) &&
+++        kv_float(g.get(), "parakeet.preprocessor.log_zero_guard", c.log_guard,    err) &&
+++        kv_str  (g.get(), "parakeet.preprocessor.normalize",      c.normalize,    err) &&
+++        kv_int  (g.get(), "parakeet.encoder.subsampling_factor",  c.subsampling,  err) &&
+++        kv_int  (g.get(), "parakeet.diar.n_speakers",             c.n_spk,        err) &&
+++        kv_int  (g.get(), "parakeet.diar.upsample_factor",        c.upsample,     err) &&
+++        kv_float(g.get(), "parakeet.diar.frame_resolution_sec",   c.frame_sec,    err) &&
+++        kv_float(g.get(), "parakeet.diar.onset_threshold",        c.onset,        err) &&
+++        kv_float(g.get(), "parakeet.diar.offset_threshold",       c.offset,       err) &&
+++        kv_bool (g.get(), "parakeet.diar.streaming_mode",         c.streaming,    err) &&
+++        kv_int  (g.get(), "parakeet.diar.chunk_len",              c.chunk_len,    err) &&
+++        kv_int  (g.get(), "parakeet.diar.spkcache_len",           c.spkcache_len, err) &&
+++        kv_int  (g.get(), "parakeet.diar.fifo_len",               c.fifo_len,     err) &&
+++        kv_int  (g.get(), "parakeet.diar.spkcache_update_period", c.update_period, err) &&
+++        kv_int  (g.get(), "parakeet.diar.spkcache_sil_frames_per_spk", c.sil_frames_per_spk, err) &&
+++        kv_float(g.get(), "parakeet.diar.pred_score_threshold",   c.pred_score_threshold, err) &&
+++        kv_float(g.get(), "parakeet.diar.scores_boost_latest",    c.scores_boost_latest,  err) &&
+++        kv_float(g.get(), "parakeet.diar.strong_boost_rate",      c.strong_boost_rate,    err) &&
+++        kv_float(g.get(), "parakeet.diar.weak_boost_rate",        c.weak_boost_rate,      err) &&
+++        kv_float(g.get(), "parakeet.diar.min_pos_scores_rate",    c.min_pos_scores_rate,  err) &&
+++        kv_bool (g.get(), "parakeet.diar.use_learnable_sil_emb",  use_learnable_sil,      err);
+++    if (!ok) {
+++        return false;
+++    }
+++
+++    // what this port computes; a checkpoint asking for anything else is refused, never approximated
+++    if (c.normalize != "NA") {
+++        err = "feature normalization '" + c.normalize + "' is not ported (only NA)";
+++        return false;
+++    }
+++    if (!c.streaming) {
+++        err = "offline (non-streaming) diarization checkpoints are not ported";
+++        return false;
+++    }
+++    if (!use_learnable_sil) {
+++        err = "a speaker cache without the learned silence embedding is not ported";
+++        return false;
+++    }
+++    if (c.n_fft <= 0 || (c.n_fft & (c.n_fft - 1)) != 0 || c.hop_length <= 0 || c.n_mels <= 0 || c.subsampling <= 0 ||
+++        c.n_spk <= 0 || c.upsample != c.subsampling || c.chunk_len <= 0 || c.spkcache_len <= 0 || c.fifo_len < 0 ||
+++        c.update_period <= 0 || c.spkcache_len / c.n_spk - c.sil_frames_per_spk <= 0) {
+++        err = "invalid diarization configuration";
+++        return false;
+++    }
+++
+++    // the Hann window, zero-padded to n_fft and centred (torch.stft with win_length < n_fft)
+++    std::vector<float> w;
+++    if (!read_f32_tensor(path, g.get(), meta.get(), "preprocessor.featurizer.window", w, err)) {
+++        return false;
+++    }
+++    if ((int) w.size() > c.n_fft) {
+++        err = "the window is wider than n_fft";
+++        return false;
+++    }
+++    c.window.assign(c.n_fft, 0.0f);
+++    const int left = (c.n_fft - (int) w.size())/2;
+++    std::copy(w.begin(), w.end(), c.window.begin() + left);
+++
+++    // the filter bank, ggml [n_bins, n_mels, 1]: fb[m*n_bins + b]
+++    if (!read_f32_tensor(path, g.get(), meta.get(), "preprocessor.featurizer.fb", c.fb, err)) {
+++        return false;
+++    }
+++    if (c.fb.size() != (size_t) c.n_mels*(c.n_fft/2 + 1)) {
+++        err = "the filter bank's shape is not [n_fft/2 + 1, n_mels]";
+++        return false;
+++    }
+++
+++    cfg = std::move(c);
+++    return true;
+++}
+++
+++uint32_t common_diarize_window_max(const common_diarize_config & cfg) {
+++    return (uint32_t) (cfg.spkcache_len + cfg.fifo_len + cfg.left_context + cfg.chunk_len + cfg.right_context);
+++}
+++
+++void common_diarize_context_params(const common_diarize_config & cfg, llama_context_params & cparams) {
+++    const uint32_t n = common_diarize_window_max(cfg);
+++    cparams.embeddings   = true;
+++    cparams.pooling_type = LLAMA_POOLING_TYPE_NONE;
+++    cparams.n_ctx        = std::max(cparams.n_ctx, n);
+++    cparams.n_batch      = std::max(cparams.n_batch, n);
+++    cparams.n_ubatch     = std::max(cparams.n_ubatch, n);
+++    cparams.n_seq_max    = 1;
+++}
+++
+++//
+++// front end (parakeet.cpp src/fft.cpp, src/mel.cpp)
+++//
+++
+++namespace {
+++
+++// radix-2 Cooley-Tukey in double, twiddles advanced by complex multiplication as parakeet.cpp's FftPlan does
+++class fft_plan {
+++public:
+++    explicit fft_plan(int n) : n_(n) {
+++        rev_.resize((size_t) n);
+++        for (int i = 1, j = 0; i < n; ++i) {
+++            int bit = n >> 1;
+++            for (; j & bit; bit >>= 1) {
+++                j ^= bit;
+++            }
+++            j ^= bit;
+++            rev_[i] = j;
+++        }
+++        stage_off_.push_back(0);
+++        for (int len = 2; len <= n; len <<= 1) {
+++            const double ang = -2.0*M_PI/len;
+++            const double wr = std::cos(ang);
+++            const double wi = std::sin(ang);
+++            double cur_wr = 1.0, cur_wi = 0.0;
+++            for (int k = 0; k < len/2; ++k) {
+++                tw_r_.push_back(cur_wr);
+++                tw_i_.push_back(cur_wi);
+++                const double new_wr = cur_wr*wr - cur_wi*wi;
+++                const double new_wi = cur_wr*wi + cur_wi*wr;
+++                cur_wr = new_wr;
+++                cur_wi = new_wi;
+++            }
+++            stage_off_.push_back((int) tw_r_.size());
+++        }
+++    }
+++
+++    void apply(const float * in, std::vector<float> & re, std::vector<float> & im) {
+++        const int n = n_;
+++        d_re_.resize((size_t) n);
+++        d_im_.resize((size_t) n);
+++        for (int i = 0; i < n; ++i) {
+++            d_re_[(size_t) rev_[i]] = (double) in[i];
+++            d_im_[(size_t) rev_[i]] = 0.0;
+++        }
+++        double * re0 = d_re_.data();
+++        double * im0 = d_im_.data();
+++        int st = 0;
+++        for (int len = 2; len <= n; len <<= 1, ++st) {
+++            const int half = len >> 1;
+++            const double * wr = tw_r_.data() + stage_off_[st];
+++            const double * wi = tw_i_.data() + stage_off_[st];
+++            for (int i = 0; i < n; i += len) {
+++                for (int k = 0; k < half; ++k) {
+++                    const int u = i + k;
+++                    const int v = u + half;
+++                    const double tr = wr[k]*re0[v] - wi[k]*im0[v];
+++                    const double ti = wr[k]*im0[v] + wi[k]*re0[v];
+++                    re0[v] = re0[u] - tr;
+++                    im0[v] = im0[u] - ti;
+++                    re0[u] = re0[u] + tr;
+++                    im0[u] = im0[u] + ti;
+++                }
+++            }
+++        }
+++        const int n_bins = n/2 + 1;
+++        re.resize((size_t) n_bins);
+++        im.resize((size_t) n_bins);
+++        for (int b = 0; b < n_bins; ++b) {
+++            re[(size_t) b] = (float) d_re_[b];
+++            im[(size_t) b] = (float) d_im_[b];
+++        }
+++    }
+++
+++private:
+++    int n_;
+++    std::vector<int> rev_;
+++    std::vector<double> tw_r_, tw_i_;
+++    std::vector<int> stage_off_;
+++    std::vector<double> d_re_, d_im_;
+++};
+++
+++} // namespace
+++
+++void common_diarize_mel(const common_diarize_config & cfg, const std::vector<float> & samples, std::vector<float> & mel, int & T_out) {
+++    const int n_fft  = cfg.n_fft;
+++    const int hop    = cfg.hop_length;
+++    const int n_mels = cfg.n_mels;
+++    const int n_bins = n_fft/2 + 1;
+++
+++    mel.clear();
+++    T_out = 0;
+++    if (samples.empty()) {
+++        return;
+++    }
+++    const int S = (int) samples.size();
+++
+++    // preemphasis, the first sample unchanged
+++    std::vector<double> x((size_t) S);
+++    if (cfg.preemph > 0.0f) {
+++        x[0] = samples[0];
+++        for (int t = 1; t < S; ++t) {
+++            x[t] = (double) samples[t] - (double) cfg.preemph*(double) samples[t - 1];
+++        }
+++    } else {
+++        for (int t = 0; t < S; ++t) {
+++            x[t] = samples[t];
+++        }
+++    }
+++
+++    // the centred STFT pads n_fft/2 zeros on each side (NeMo's pad_mode "constant")
+++    const int pad        = n_fft/2;
+++    const int padded_len = S + 2*pad;
+++    const int n_frames   = padded_len >= n_fft ? 1 + (padded_len - n_fft)/hop : 0;
+++    std::vector<double> padded((size_t) padded_len, 0.0);
+++    for (int j = 0; j < S; ++j) {
+++        padded[pad + j] = x[j];
+++    }
+++
+++    // the filter bank's nonzero weights (the dense sum adds exact zeros for the rest)
+++    std::vector<int32_t> nz_off((size_t) n_mels + 1, 0);
+++    std::vector<int32_t> nz_idx;
+++    std::vector<float>   nz_val;
+++    for (int m = 0; m < n_mels; ++m) {
+++        const float * fbm = &cfg.fb[(size_t) m*n_bins];
+++        for (int b = 0; b < n_bins; ++b) {
+++            if (fbm[b] != 0.0f) {
+++                nz_idx.push_back(b);
+++                nz_val.push_back(fbm[b]);
+++            }
+++        }
+++        nz_off[m + 1] = (int32_t) nz_idx.size();
+++    }
+++
+++    // NeMo's valid length: floor(S / hop) frames, the centred STFT's last one dropped
+++    const int T = std::min(n_frames, S/hop);
+++    mel.assign((size_t) n_mels*T, 0.0f);
+++
+++    fft_plan plan(n_fft);
+++    std::vector<float> frame((size_t) n_fft), re, im;
+++    std::vector<double> power((size_t) n_bins);
+++    for (int t = 0; t < T; ++t) {
+++        const double * in = &padded[(size_t) t*hop];
+++        for (int i = 0; i < n_fft; ++i) {
+++            frame[i] = (float) (in[i]*(double) cfg.window[i]);
+++        }
+++        plan.apply(frame.data(), re, im);
+++        for (int b = 0; b < n_bins; ++b) {
+++            const double mag = std::sqrt((double) re[b]*re[b] + (double) im[b]*im[b]);
+++            power[b] = cfg.mag_power == 1.0f ? mag : std::pow(mag, (double) cfg.mag_power);
+++        }
+++        for (int m = 0; m < n_mels; ++m) {
+++            double acc = 0.0;
+++            for (int32_t k = nz_off[m]; k < nz_off[m + 1]; ++k) {
+++                acc += (double) nz_val[k]*power[nz_idx[k]];
+++            }
+++            mel[(size_t) m*T + t] = (float) std::log(acc + (double) cfg.log_guard);
+++        }
+++    }
+++    T_out = T;
+++}
+++
+++//
+++// streaming (parakeet.cpp src/diarization_streaming.cpp, NeMo forward_streaming_step in sync mode)
+++//
+++
+++namespace {
+++
+++constexpr float k_inf = std::numeric_limits<float>::infinity();
+++
+++float round2(float x) { return std::round(x*100.0f)/100.0f; }
+++
+++void append_rows(std::vector<float> & dst, const std::vector<float> & src, int width, int lo, int hi) {
+++    dst.insert(dst.end(), src.begin() + (size_t) lo*width, src.begin() + (size_t) hi*width);
+++}
+++
+++void drop_rows(std::vector<float> & v, int width, int n) {
+++    v.erase(v.begin(), v.begin() + (size_t) n*width);
+++}
+++
+++class streaming_diarizer {
+++public:
+++    streaming_diarizer(llama_context * ctx, const common_diarize_config & cfg) : ctx_(ctx), cfg_(cfg) {
+++        ns_   = cfg.n_spk;
+++        sub_  = cfg.subsampling;
+++        up_   = cfg.upsample;
+++        nm_   = cfg.n_mels;
+++        rw_   = nm_*sub_ + 1;
+++        active_.assign(ns_, 0);
+++        start_frame_.assign(ns_, 0);
+++        batch_ = llama_batch_ext_init(ctx);
+++    }
+++
+++    ~streaming_diarizer() {
+++        llama_batch_ext_free(batch_);
+++    }
+++
+++    // llama_process's code when a step was refused, else 0
+++    int32_t process_rc() const { return process_rc_; }
+++
+++    // the whole clip in one feed, frame-major mel [T][n_mels], as DiarizationModel::run_streaming does
+++    bool run(const std::vector<float> & mel_fm, int T, common_diarize_result & res, std::string & err) {
+++        buf_ = &mel_fm;
+++        frames_in_ = T;
+++        std::vector<std::vector<float>> out(ns_);
+++        std::vector<common_diarize_segment> closed;
+++        const long long cm = (long long) cfg_.chunk_len*sub_;
+++        const long long lc = (long long) cfg_.left_context*sub_;
+++        const long long rc = (long long) cfg_.right_context*sub_;
+++        long long next_stt = 0;
+++        for (;;) {
+++            const long long stt = next_stt;
+++            if (stt >= frames_in_) {
+++                break;
+++            }
+++            const long long end = std::min(stt + cm, frames_in_);
+++            const int left  = (int) std::min(lc, stt);
+++            const int right = (int) std::min(rc, frames_in_ - end);
+++            const bool final_chunk = end == frames_in_;
+++            if (!step(stt, end, left, right, final_chunk, closed, err)) {
+++                return false;
+++            }
+++            const int n = (int) (end - stt);
+++            for (int s = 0; s < ns_; ++s) {
+++                out[s].insert(out[s].end(), last_probs_.begin() + (size_t) s*n, last_probs_.begin() + (size_t) (s + 1)*n);
+++            }
+++            next_stt = end;
+++        }
+++        std::vector<float> none;
+++        track_segments(none, 0, true, closed);
+++        std::sort(closed.begin(), closed.end(), [](const common_diarize_segment & a, const common_diarize_segment & b) {
+++            return a.start != b.start ? a.start < b.start : a.speaker < b.speaker;
+++        });
+++
+++        res.n_speakers = ns_;
+++        res.segments   = std::move(closed);
+++        res.n_frames   = (int) frames_in_;
+++        res.probs.clear();
+++        for (int s = 0; s < ns_; ++s) {
+++            res.probs.insert(res.probs.end(), out[s].begin(), out[s].end());
+++        }
+++        return true;
+++    }
+++
+++private:
+++    // one row per 80 ms step: the step's mel frames (zeros past the window's end), then the silence flag 0
+++    void pre_encode(long long w0, int n_win, std::vector<float> & emb, int & T_c) const {
+++        T_c = (n_win + sub_ - 1)/sub_;
+++        emb.assign((size_t) T_c*rw_, 0.0f);
+++        for (int j = 0; j < T_c; ++j) {
+++            for (int k = 0; k < sub_; ++k) {
+++                const int t = j*sub_ + k;
+++                if (t < n_win) {
+++                    std::copy_n(buf_->begin() + (size_t) (w0 + t)*nm_, nm_, emb.begin() + (size_t) j*rw_ + (size_t) k*nm_);
+++                }
+++            }
+++        }
+++    }
+++
+++    // the model over [spkcache | fifo | window]: hp [n_spk][total*up]
+++    bool forward(const std::vector<float> & seq, int total, std::vector<float> & hp, std::string & err) {
+++        llama_batch_ext_clear(batch_);
+++        for (int t = 0; t < total; ++t) {
+++            const llama_embd row = { seq.data() + (size_t) t*rw_, 1, (size_t) rw_ };
+++            const int32_t idx = llama_batch_ext_add_embd(batch_, 0, row);
+++            if (idx < 0) {
+++                err = "the diarization window does not fit the batch (" + std::to_string(idx) + ")";
+++                return false;
+++            }
+++            const llama_pos pos = t;
+++            llama_batch_ext_set_pos(batch_, idx, &pos);
+++            llama_batch_ext_set_output_embd(batch_, idx, true);
+++        }
+++        const int32_t rc = llama_process(ctx_, LLAMA_PROCESS_TYPE_ENCODE, batch_);
+++        if (rc != 0) {
+++            process_rc_ = rc;
+++            err = "llama_process failed (" + std::to_string(rc) + ")";
+++            return false;
+++        }
+++        const float * e = llama_get_embeddings(ctx_);
+++        if (!e) {
+++            err = "the context gave no embeddings";
+++            return false;
+++        }
+++        // e[t][u][s] -> hp[s][t*up + u]
+++        const int T_hr = total*up_;
+++        hp.resize((size_t) ns_*T_hr);
+++        for (int t = 0; t < total; ++t) {
+++            for (int u = 0; u < up_; ++u) {
+++                for (int s = 0; s < ns_; ++s) {
+++                    hp[(size_t) s*T_hr + (size_t) t*up_ + u] = e[(size_t) t*up_*ns_ + (size_t) u*ns_ + s];
+++                }
+++            }
+++        }
+++        return true;
+++    }
+++
+++    bool step(long long stt, long long end, int left, int right, bool final_chunk,
+++              std::vector<common_diarize_segment> & closed, std::string & err) {
+++        const int n_win = left + (int) (end - stt) + right;
+++        const long long w0 = stt - left;
+++
+++        // 1. the window's rows
+++        std::vector<float> emb;
+++        int T_c = 0;
+++        pre_encode(w0, n_win, emb, T_c);
+++        const int lc_enc = (int) std::lround((double) left/sub_);
+++        const int rc_enc = (right + sub_ - 1)/sub_;
+++        const int cl = T_c - lc_enc - rc_enc;
+++
+++        // 2. the model over [spkcache | fifo | window]
+++        const int S = (int) (spkcache_.size()/rw_);
+++        const int F = (int) (fifo_.size()/rw_);
+++        const int total = S + F + T_c;
+++        std::vector<float> seq;
+++        seq.reserve((size_t) total*rw_);
+++        seq.insert(seq.end(), spkcache_.begin(), spkcache_.end());
+++        seq.insert(seq.end(), fifo_.begin(), fifo_.end());
+++        seq.insert(seq.end(), emb.begin(), emb.end());
+++
+++        std::vector<float> hp;
+++        if (!forward(seq, total, hp, err)) {
+++            return false;
+++        }
+++        const int T_hr = total*up_;
+++
+++        // 3. the predictions at the step's resolution: the mean of its `up` frames (NeMo downsample_preds)
+++        std::vector<float> preds((size_t) total*ns_);
+++        for (int t = 0; t < total; ++t) {
+++            for (int s = 0; s < ns_; ++s) {
+++                double acc = 0.0;
+++                for (int u = 0; u < up_; ++u) {
+++                    acc += hp[(size_t) s*T_hr + t*up_ + u];
+++                }
+++                preds[(size_t) t*ns_ + s] = (float) (acc/up_);
+++            }
+++        }
+++
+++        // 4. the chunk's 10 ms slice, past the left context, cut to its real mel frames
+++        const int n = (int) (end - stt);
+++        const size_t hr0 = (size_t) (S + F + lc_enc)*up_;
+++        last_probs_.resize((size_t) ns_*n);
+++        for (int s = 0; s < ns_; ++s) {
+++            std::copy_n(hp.begin() + (size_t) s*T_hr + hr0, n, last_probs_.begin() + (size_t) s*n);
+++        }
+++
+++        // 5. the cache for the next chunk
+++        if (!final_chunk) {
+++            streaming_update(emb, lc_enc, cl, preds, S, F);
+++        }
+++
+++        track_segments(last_probs_, n, false, closed);
+++        return true;
+++    }
+++
+++    // SortformerModules.streaming_update (sync mode), with the learned silence embedding
+++    void streaming_update(const std::vector<float> & emb, int lc, int cl, const std::vector<float> & preds, int S, int F) {
+++        const int d = rw_, ns = ns_;
+++        fifo_preds_.assign(preds.begin() + (size_t) S*ns, preds.begin() + (size_t) (S + F)*ns);
+++        append_rows(fifo_, emb, d, lc, lc + cl);
+++        append_rows(fifo_preds_, preds, ns, S + F + lc, S + F + lc + cl);
+++
+++        if (F + cl <= cfg_.fifo_len) {
+++            return;
+++        }
+++
+++        int pop = std::max(cfg_.update_period, cl - cfg_.fifo_len + F);
+++        pop = std::min(pop, F + cl);
+++
+++        if (!spkcache_compressed_) {
+++            spkcache_preds_.assign(preds.begin(), preds.begin() + (size_t) S*ns);
+++        }
+++        append_rows(spkcache_, fifo_, d, 0, pop);
+++        append_rows(spkcache_preds_, fifo_preds_, ns, 0, pop);
+++        drop_rows(fifo_, d, pop);
+++        drop_rows(fifo_preds_, ns, pop);
+++
+++        if ((int) (spkcache_.size()/d) > cfg_.spkcache_len) {
+++            compress_spkcache();
+++            spkcache_compressed_ = true;
+++        }
+++    }
+++
+++    // SortformerModules._compress_spkcache (eval: no speaker permutation, no noise)
+++    void compress_spkcache() {
+++        const int d = rw_, ns = ns_;
+++        const int n = (int) (spkcache_preds_.size()/ns);
+++        const int per_spk  = cfg_.spkcache_len/ns - cfg_.sil_frames_per_spk;
+++        const int strong_k = (int) std::floor(per_spk*cfg_.strong_boost_rate);
+++        const int weak_k   = (int) std::floor(per_spk*cfg_.weak_boost_rate);
+++        const int min_pos  = (int) std::floor(per_spk*cfg_.min_pos_scores_rate);
+++        const float thr = cfg_.pred_score_threshold;
+++        const float * P = spkcache_preds_.data();
+++
+++        // _get_log_pred_scores
+++        std::vector<float> sc((size_t) n*ns);
+++        for (int t = 0; t < n; ++t) {
+++            float log1_sum = 0.0f;
+++            for (int s = 0; s < ns; ++s) {
+++                log1_sum += std::log(std::max(1.0f - P[(size_t) t*ns + s], thr));
+++            }
+++            for (int s = 0; s < ns; ++s) {
+++                const float p = P[(size_t) t*ns + s];
+++                sc[(size_t) t*ns + s] = std::log(std::max(p, thr)) - std::log(std::max(1.0f - p, thr)) + log1_sum - std::log(0.5f);
+++            }
+++        }
+++
+++        // _disable_low_scores
+++        for (int s = 0; s < ns; ++s) {
+++            int pos = 0;
+++            for (int t = 0; t < n; ++t) {
+++                float & v = sc[(size_t) t*ns + s];
+++                if (!(P[(size_t) t*ns + s] > 0.5f)) {
+++                    v = -k_inf;
+++                }
+++                if (v > 0.0f) {
+++                    ++pos;
+++                }
+++            }
+++            if (pos >= min_pos) {
+++                for (int t = 0; t < n; ++t) {
+++                    float & v = sc[(size_t) t*ns + s];
+++                    if (!(v > 0.0f) && P[(size_t) t*ns + s] > 0.5f) {
+++                        v = -k_inf;
+++                    }
+++                }
+++            }
+++        }
+++
+++        // the frames added since the last compression are boosted
+++        if (cfg_.scores_boost_latest > 0.0f) {
+++            for (size_t i = (size_t) cfg_.spkcache_len*ns; i < sc.size(); ++i) {
+++                sc[i] += cfg_.scores_boost_latest;
+++            }
+++        }
+++
+++        // _boost_topk_scores: -scale*log(0.5) on each speaker's top k frames, ties to the earlier frame
+++        auto boost = [&](int k, float scale) {
+++            k = std::min(k, n);
+++            if (k <= 0) {
+++                return;
+++            }
+++            const float add = -scale*std::log(0.5f);
+++            std::vector<int> idx(n);
+++            for (int s = 0; s < ns; ++s) {
+++                for (int t = 0; t < n; ++t) {
+++                    idx[t] = t;
+++                }
+++                std::nth_element(idx.begin(), idx.begin() + (k - 1), idx.end(), [&](int a, int b) {
+++                    const float va = sc[(size_t) a*ns + s], vb = sc[(size_t) b*ns + s];
+++                    return va != vb ? va > vb : a < b;
+++                });
+++                for (int i = 0; i < k; ++i) {
+++                    sc[(size_t) idx[i]*ns + s] += add;
+++                }
+++            }
+++        };
+++        boost(strong_k, 2.0f);
+++        boost(weak_k, 1.0f);
+++
+++        // sil_frames_per_spk reserved silence slots per speaker at +inf, then the top K over the speaker-major order
+++        const int n_tot = n + cfg_.sil_frames_per_spk;
+++        std::vector<std::pair<float, int>> flat((size_t) ns*n_tot);
+++        for (int s = 0; s < ns; ++s) {
+++            for (int t = 0; t < n_tot; ++t) {
+++                flat[(size_t) s*n_tot + t] = { t < n ? sc[(size_t) t*ns + s] : k_inf, s*n_tot + t };
+++            }
+++        }
+++        const int K = cfg_.spkcache_len;
+++        std::nth_element(flat.begin(), flat.begin() + (K - 1), flat.end(),
+++                [](const std::pair<float, int> & a, const std::pair<float, int> & b) {
+++                    return a.first != b.first ? a.first > b.first : a.second < b.second;
+++                });
+++        constexpr int k_max_index = std::numeric_limits<int>::max();
+++        std::vector<int> top(K);
+++        for (int i = 0; i < K; ++i) {
+++            top[i] = flat[i].first == -k_inf ? k_max_index : flat[i].second;
+++        }
+++        std::sort(top.begin(), top.end());
+++
+++        // _gather_spkcache_and_preds: a silence slot is a flagged row (the model puts the learned embedding there)
+++        std::vector<float> sil_row((size_t) d, 0.0f);
+++        sil_row[d - 1] = 1.0f;
+++        std::vector<float> new_rows((size_t) K*d), new_preds((size_t) K*ns, 0.0f);
+++        for (int i = 0; i < K; ++i) {
+++            const int t = top[i] == k_max_index ? -1 : top[i] % n_tot;
+++            if (t < 0 || t >= n) {
+++                std::copy(sil_row.begin(), sil_row.end(), new_rows.begin() + (size_t) i*d);
+++            } else {
+++                std::copy_n(spkcache_.begin() + (size_t) t*d, d, new_rows.begin() + (size_t) i*d);
+++                std::copy_n(spkcache_preds_.begin() + (size_t) t*ns, ns, new_preds.begin() + (size_t) i*ns);
+++            }
+++        }
+++        spkcache_.swap(new_rows);
+++        spkcache_preds_.swap(new_preds);
+++    }
+++
+++    // hysteresis carried across chunks (DiarizationModel::postprocess on the concatenated probabilities)
+++    void track_segments(const std::vector<float> & probs, int n_frames, bool is_last, std::vector<common_diarize_segment> & out) {
+++        const size_t first = out.size();
+++        for (int s = 0; s < ns_; ++s) {
+++            const float * p = probs.data() + (size_t) s*n_frames;
+++            for (int t = 0; t < n_frames; ++t) {
+++                const long long f = frames_done_ + t;
+++                if (!active_[s] && p[t] >= cfg_.onset) {
+++                    active_[s] = 1;
+++                    start_frame_[s] = f;
+++                } else if (active_[s] && p[t] < cfg_.offset) {
+++                    active_[s] = 0;
+++                    out.push_back({ s, round2(start_frame_[s]*cfg_.frame_sec), round2(f*cfg_.frame_sec) });
+++                }
+++            }
+++        }
+++        frames_done_ += n_frames;
+++        if (is_last) {
+++            for (int s = 0; s < ns_; ++s) {
+++                if (active_[s]) {
+++                    active_[s] = 0;
+++                    out.push_back({ s, round2(start_frame_[s]*cfg_.frame_sec), round2(frames_done_*cfg_.frame_sec) });
+++                }
+++            }
+++        }
+++        std::sort(out.begin() + first, out.end(), [](const common_diarize_segment & a, const common_diarize_segment & b) {
+++            return a.start != b.start ? a.start < b.start : a.speaker < b.speaker;
+++        });
+++    }
+++
+++    llama_context * ctx_;
+++    const common_diarize_config & cfg_;
+++    llama_batch_ext * batch_ = nullptr;
+++    int32_t process_rc_ = 0;
+++
+++    int ns_ = 0, sub_ = 0, up_ = 0, nm_ = 0, rw_ = 0;
+++
+++    const std::vector<float> * buf_ = nullptr;
+++    long long frames_in_ = 0;
+++
+++    std::vector<float> spkcache_, spkcache_preds_, fifo_, fifo_preds_;
+++    bool spkcache_compressed_ = false;
+++
+++    std::vector<float> last_probs_;
+++    long long frames_done_ = 0;
+++    std::vector<int> active_;
+++    std::vector<long long> start_frame_;
+++};
+++
+++} // namespace
+++
+++bool common_diarize_pcm(llama_context * ctx, const common_diarize_config & cfg, const std::vector<float> & pcm,
+++                        common_diarize_result & res, std::string & err) {
+++    res = common_diarize_result();
+++    res.n_speakers = cfg.n_spk;
+++
+++    const llama_model * model = llama_get_model(ctx);
+++    if (llama_model_n_embd_inp(model) != cfg.n_mels*cfg.subsampling + 1 || llama_model_n_embd_out(model) != cfg.n_spk*cfg.upsample) {
+++        err = "the context's model is not this diarization model";
+++        return false;
+++    }
+++    if (llama_n_ubatch(ctx) < common_diarize_window_max(cfg)) {
+++        err = "n_ubatch " + std::to_string(llama_n_ubatch(ctx)) + " is below the diarization window " +
+++              std::to_string(common_diarize_window_max(cfg));
+++        return false;
+++    }
+++
+++    // whole-clip features, not peak-normalized in streaming mode
+++    std::vector<float> mel;
+++    int T = 0;
+++    common_diarize_mel(cfg, pcm, mel, T);
+++    if (T <= 0) {
+++        return true;
+++    }
+++    std::vector<float> fm((size_t) T*cfg.n_mels);
+++    for (int m = 0; m < cfg.n_mels; ++m) {
+++        for (int t = 0; t < T; ++t) {
+++            fm[(size_t) t*cfg.n_mels + m] = mel[(size_t) m*T + t];
+++        }
+++    }
+++
+++    streaming_diarizer sd(ctx, cfg);
+++    const bool ok = sd.run(fm, T, res, err);
+++    res.process_rc = sd.process_rc();
+++    return ok;
+++}
+++
+++//
+++// audio input (parakeet.cpp src/audio_io.cpp: dr_wav's f32 conversion, the mean of the channels, linear resampling)
+++//
+++
+++std::vector<float> common_diarize_resample(const std::vector<float> & in, int in_sr, int out_sr) {
+++    if (in_sr == out_sr || in.empty()) {
+++        return in;
+++    }
+++    const double ratio = (double) out_sr/(double) in_sr;
+++    const size_t n_out = (size_t) std::floor(in.size()*ratio);
+++    std::vector<float> out(n_out);
+++    for (size_t i = 0; i < n_out; ++i) {
+++        const double src  = i/ratio;
+++        const size_t i0   = (size_t) src;
+++        const double frac = src - i0;
+++        const float a = in[i0];
+++        const float b = i0 + 1 < in.size() ? in[i0 + 1] : a;
+++        out[i] = (float) (a + (b - a)*frac);
+++    }
+++    return out;
+++}
+++
+++bool common_diarize_read_wav(const std::string & path, std::vector<float> & pcm16k, std::string & err) {
+++    std::unique_ptr<FILE, int (*)(FILE *)> f(std::fopen(path.c_str(), "rb"), &std::fclose);
+++    if (!f) {
+++        err = "cannot open " + path;
+++        return false;
+++    }
+++    std::vector<uint8_t> data;
+++    {
+++        uint8_t tmp[1 << 16];
+++        size_t n;
+++        while ((n = std::fread(tmp, 1, sizeof(tmp), f.get())) > 0) {
+++            data.insert(data.end(), tmp, tmp + n);
+++        }
+++    }
+++    auto u16 = [&](size_t o) { return (uint32_t) data[o] | ((uint32_t) data[o + 1] << 8); };
+++    auto u32 = [&](size_t o) { return u16(o) | (u16(o + 2) << 16); };
+++    if (data.size() < 12 || std::memcmp(data.data(), "RIFF", 4) != 0 || std::memcmp(data.data() + 8, "WAVE", 4) != 0) {
+++        err = path + " is not a WAV file";
+++        return false;
+++    }
+++    uint32_t fmt = 0, ch = 0, sr = 0, bits = 0;
+++    const uint8_t * pcm = nullptr;
+++    size_t pcm_bytes = 0;
+++    for (size_t o = 12; o + 8 <= data.size();) {
+++        const uint32_t sz = u32(o + 4);
+++        const size_t body = o + 8;
+++        if (body + sz > data.size() && std::memcmp(data.data() + o, "data", 4) != 0) {
+++            break;
+++        }
+++        if (std::memcmp(data.data() + o, "fmt ", 4) == 0 && sz >= 16) {
+++            fmt  = u16(body);
+++            ch   = u16(body + 2);
+++            sr   = u32(body + 4);
+++            bits = u16(body + 14);
+++            if (fmt == 0xFFFE && sz >= 26) {
+++                fmt = u16(body + 24); // WAVE_FORMAT_EXTENSIBLE: the sub-format's first two bytes
+++            }
+++        } else if (std::memcmp(data.data() + o, "data", 4) == 0) {
+++            pcm = data.data() + body;
+++            pcm_bytes = std::min<size_t>(sz, data.size() - body);
+++            break;
+++        }
+++        o = body + sz + (sz & 1);
+++    }
+++    if (!pcm || ch == 0 || sr == 0) {
+++        err = path + ": no audio data";
+++        return false;
+++    }
+++    const size_t bps = bits/8;
+++    if (!((fmt == 1 && (bits == 16 || bits == 24 || bits == 32)) || (fmt == 3 && (bits == 32 || bits == 64)))) {
+++        err = path + ": WAV sample format " + std::to_string(fmt) + "/" + std::to_string(bits) + " bits is not read";
+++        return false;
+++    }
+++    const size_t frames = pcm_bytes/(bps*ch);
+++    std::vector<float> mono(frames);
+++    for (size_t i = 0; i < frames; ++i) {
+++        double acc = 0;
+++        for (uint32_t c = 0; c < ch; ++c) {
+++            const uint8_t * p = pcm + (i*ch + c)*bps;
+++            float v = 0.0f;
+++            if (fmt == 1 && bits == 16) {
+++                v = (float) (int16_t) (p[0] | (p[1] << 8))*0.000030517578125f;
+++            } else if (fmt == 1 && bits == 24) {
+++                const int32_t s = (int32_t) (((uint32_t) p[0] << 8) | ((uint32_t) p[1] << 16) | ((uint32_t) p[2] << 24)) >> 8;
+++                v = (float) s*0.00000011920928955078125f;
+++            } else if (fmt == 1 && bits == 32) {
+++                int32_t s;
+++                std::memcpy(&s, p, 4);
+++                v = (float) (s/2147483648.0);
+++            } else if (fmt == 3 && bits == 32) {
+++                std::memcpy(&v, p, 4);
+++            } else {
+++                double dv;
+++                std::memcpy(&dv, p, 8);
+++                v = (float) dv;
+++            }
+++            acc += v;
+++        }
+++        mono[i] = (float) (acc/ch);
+++    }
+++    pcm16k = common_diarize_resample(mono, (int) sr, 16000);
+++    return true;
+++}
++diff --git a/common/diarize.h b/common/diarize.h
++new file mode 100644
++index 00000000..c11d529d
++--- /dev/null
+++++ b/common/diarize.h
++@@ -0,0 +1,89 @@
+++#pragma once
+++
+++// Speaker diarization with a Sortformer model (nvidia/Nemotron-3-Diarization) run by libllama (arch "parakeet",
+++// src/models/parakeet.cpp), from the GGUF parakeet.cpp ships.
+++//
+++// The host side here is a port of mudler/parakeet.cpp (MIT): the log-mel front end (src/mel.cpp, src/fft.cpp) and the
+++// streaming speaker cache (src/diarization_streaming.cpp, NeMo's SortformerModules.streaming_update and
+++// _compress_spkcache, sync mode). Each streaming step is one llama_process() of a window [speaker cache | FIFO | chunk]
+++// whose rows are stacked mel frames; the model gives back each step's speaker probabilities at 10 ms.
+++
+++#include "llama.h"
+++
+++#include <string>
+++#include <vector>
+++
+++struct common_diarize_segment {
+++    int   speaker = 0;
+++    float start   = 0.0f; // seconds, rounded to 10 ms as NeMo does
+++    float end     = 0.0f;
+++};
+++
+++// The model's settings, read from the GGUF's parakeet.* keys and its featurizer tensors
+++struct common_diarize_config {
+++    // front end
+++    int         sample_rate = 16000;
+++    int         n_mels      = 0;
+++    int         n_fft       = 0;
+++    int         win_length  = 0;
+++    int         hop_length  = 0;
+++    float       preemph     = 0.0f;
+++    float       mag_power   = 2.0f;
+++    float       log_guard   = 0.0f;
+++    std::string normalize;
+++    std::vector<float> window; // n_fft, the Hann window centred
+++    std::vector<float> fb;     // [n_mels][n_fft/2 + 1]
+++
+++    // model
+++    int   subsampling   = 0;
+++    int   n_spk         = 0;
+++    int   upsample      = 0;
+++    float frame_sec     = 0.0f;
+++    float onset         = 0.5f;
+++    float offset        = 0.5f;
+++    bool  streaming     = true;
+++
+++    // streaming speaker cache (the checkpoint's own configuration)
+++    int   chunk_len             = 0;
+++    int   spkcache_len          = 0;
+++    int   fifo_len              = 0;
+++    int   update_period         = 0;
+++    int   left_context          = 0;
+++    int   right_context         = 0;
+++    int   sil_frames_per_spk    = 0;
+++    float pred_score_threshold  = 0.0f;
+++    float scores_boost_latest   = 0.0f;
+++    float strong_boost_rate     = 0.0f;
+++    float weak_boost_rate       = 0.0f;
+++    float min_pos_scores_rate   = 0.0f;
+++};
+++
+++struct common_diarize_result {
+++    int n_speakers = 0;
+++    std::vector<common_diarize_segment> segments;
+++    int n_frames = 0;
+++    std::vector<float> probs; // [n_speakers][n_frames], one per 10 ms mel frame
+++    int32_t process_rc = 0;   // llama_process's code when a step was refused (LLAMA_PROCESS_NO_MEMORY: no room)
+++};
+++
+++// Reads the diarization settings of a parakeet GGUF. False, with err, when the file is not a diarization model or it
+++// asks for something this port does not compute.
+++bool common_diarize_load_config(const std::string & path, common_diarize_config & cfg, std::string & err);
+++
+++// The widest window a streaming step processes: the context's n_ubatch (and n_batch, n_ctx) must reach it, since a
+++// non-causal window is one ubatch.
+++uint32_t common_diarize_window_max(const common_diarize_config & cfg);
+++
+++// The context parameters a diarizer needs (embeddings, no pooling, the window in one ubatch)
+++void common_diarize_context_params(const common_diarize_config & cfg, llama_context_params & cparams);
+++
+++// Log-mel features of 16 kHz mono audio, [n_mels][T] with T = samples / hop (NeMo's valid length)
+++void common_diarize_mel(const common_diarize_config & cfg, const std::vector<float> & pcm, std::vector<float> & mel, int & T);
+++
+++// Diarizes 16 kHz mono audio. False, with err, when the context refuses a step (its code in res.process_rc).
+++bool common_diarize_pcm(llama_context * ctx, const common_diarize_config & cfg, const std::vector<float> & pcm,
+++                        common_diarize_result & res, std::string & err);
+++
+++// parakeet.cpp's audio input: a WAV file mixed down to mono and linearly resampled to 16 kHz
+++bool common_diarize_read_wav(const std::string & path, std::vector<float> & pcm16k, std::string & err);
+++std::vector<float> common_diarize_resample(const std::vector<float> & in, int in_sr, int out_sr);
++diff --git a/src/llama-arch.cpp b/src/llama-arch.cpp
++index 7764a893..ff0be46b 100644
++--- a/src/llama-arch.cpp
+++++ b/src/llama-arch.cpp
++@@ -185,6 +185,7 @@ static const std::map<llm_arch, const char *> LLM_ARCH_NAMES = {
++     { LLM_ARCH_KOKORO,           "kokoro"           },
++     { LLM_ARCH_TINY_VOCA,        "tiny-voca"        },
++     { LLM_ARCH_OMNIVOICE,        "omnivoice"        },
+++    { LLM_ARCH_PARAKEET,         "parakeet"         },
++     { LLM_ARCH_K2_HORIZON,       "k2-horizon"       },
++     { LLM_ARCH_BEAM,             "beam"             },
++     { LLM_ARCH_ERGO,             "ergo"             },
++@@ -878,6 +879,13 @@ static const std::map<llm_tensor, const char *> LLM_TENSOR_NAMES = {
++     { LLM_TENSOR_CONVNEXT_PW1,                           "convnext.%d.pw1" },
++     { LLM_TENSOR_CONVNEXT_PW2,                           "convnext.%d.pw2" },
++     { LLM_TENSOR_CONVNEXT_GAMMA,                         "convnext.%d.gamma" },
+++    { LLM_TENSOR_SPK_INP_PROJ,                           "spk_inp_proj" },
+++    { LLM_TENSOR_SPK_INP_NORM,                           "spk_inp_norm" },
+++    { LLM_TENSOR_SPK_SIL_EMB,                            "spk_sil_emb" },
+++    { LLM_TENSOR_SPK_HEAD_PROJ,                          "spk_head_proj" },
+++    { LLM_TENSOR_SPK_HEAD_UP,                            "spk_head_up" },
+++    { LLM_TENSOR_SPK_HEAD_FC1,                           "spk_head_fc1" },
+++    { LLM_TENSOR_SPK_HEAD_FC2,                           "spk_head_fc2" },
++     { LLM_TENSOR_POS_NET_CONV1,                          "posnet.%d.conv1" },
++     { LLM_TENSOR_POS_NET_CONV2,                          "posnet.%d.conv2" },
++     { LLM_TENSOR_POS_NET_NORM,                           "posnet.%d.norm" },
++@@ -1265,6 +1273,14 @@ static const std::map<llm_tensor, llm_tensor_info> LLM_TENSOR_INFOS = {
++     {LLM_TENSOR_CONVNEXT_PW1,               {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
++     {LLM_TENSOR_CONVNEXT_PW2,               {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
++     {LLM_TENSOR_CONVNEXT_GAMMA,             {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL}},
+++    // parakeet: on the output layer's device, beside the blocks, never on the input layer's (the CPU)
+++    {LLM_TENSOR_SPK_INP_PROJ,               {LLM_TENSOR_LAYER_OUTPUT,    GGML_OP_MUL_MAT}},
+++    {LLM_TENSOR_SPK_INP_NORM,               {LLM_TENSOR_LAYER_OUTPUT,    GGML_OP_MUL}},
+++    {LLM_TENSOR_SPK_SIL_EMB,                {LLM_TENSOR_LAYER_OUTPUT,    GGML_OP_MUL}},
+++    {LLM_TENSOR_SPK_HEAD_PROJ,              {LLM_TENSOR_LAYER_OUTPUT,    GGML_OP_MUL_MAT}},
+++    {LLM_TENSOR_SPK_HEAD_UP,                {LLM_TENSOR_LAYER_OUTPUT,    GGML_OP_MUL_MAT}},
+++    {LLM_TENSOR_SPK_HEAD_FC1,               {LLM_TENSOR_LAYER_OUTPUT,    GGML_OP_MUL_MAT}},
+++    {LLM_TENSOR_SPK_HEAD_FC2,               {LLM_TENSOR_LAYER_OUTPUT,    GGML_OP_MUL_MAT}},
++     {LLM_TENSOR_SHORTCONV_CONV,             {LLM_TENSOR_LAYER_REPEATING, GGML_OP_SSM_CONV}},
++     {LLM_TENSOR_SHORTCONV_INPROJ,           {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
++     {LLM_TENSOR_SHORTCONV_OUTPROJ,          {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
++diff --git a/src/llama-arch.h b/src/llama-arch.h
++index 5f6193e6..143f20ba 100644
++--- a/src/llama-arch.h
+++++ b/src/llama-arch.h
++@@ -186,6 +186,7 @@ enum llm_arch {
++     LLM_ARCH_KOKORO,
++     LLM_ARCH_TINY_VOCA,
++     LLM_ARCH_OMNIVOICE,
+++    LLM_ARCH_PARAKEET,
++     LLM_ARCH_MINIMAX_01,
++     LLM_ARCH_HRM_TEXT,
++     LLM_ARCH_K2_HORIZON,
++@@ -874,6 +875,13 @@ enum llm_tensor {
++     LLM_TENSOR_CONVNEXT_PW1,
++     LLM_TENSOR_CONVNEXT_PW2,
++     LLM_TENSOR_CONVNEXT_GAMMA,
+++    LLM_TENSOR_SPK_INP_PROJ,    // parakeet (Sortformer): stacked mel to d_model
+++    LLM_TENSOR_SPK_INP_NORM,    // parakeet: the encoder's norm before its first block
+++    LLM_TENSOR_SPK_SIL_EMB,     // parakeet: the learned silence row of the speaker cache
+++    LLM_TENSOR_SPK_HEAD_PROJ,   // parakeet: d_model to the head's width
+++    LLM_TENSOR_SPK_HEAD_UP,     // parakeet: the subpixel conv back to 10 ms frames
+++    LLM_TENSOR_SPK_HEAD_FC1,
+++    LLM_TENSOR_SPK_HEAD_FC2,
++     LLM_TENSOR_POS_NET_CONV1,
++     LLM_TENSOR_POS_NET_CONV2,
++     LLM_TENSOR_POS_NET_NORM,
++diff --git a/src/llama-model-loader.cpp b/src/llama-model-loader.cpp
++index 3fb7e98b..9dafa00f 100644
++--- a/src/llama-model-loader.cpp
+++++ b/src/llama-model-loader.cpp
++@@ -536,6 +536,146 @@ namespace GGUFMeta {
++     template bool llama_model_loader::get_key_or_arr<std::array<float,    512>>(enum llm_kv kid, std::array<float,    512> & result, uint32_t n, bool required);
++ 
++ 
+++// parakeet.cpp (github.com/mudler/parakeet.cpp, MIT) writes its GGUF with its own keys and tensor names.
+++// Only its diarization model (parakeet.arch "diarization": Sortformer, Nemotron-3-Diarization) is read
+++// here; a file of another kind, or one whose encoder is not the RoPE transformer that model has, is
+++// refused by name. The keys libllama reads are added from parakeet's own, the tensors are renamed, and
+++// the three groups the model's graph does not use are dropped from the index: the mel window and filter
+++// bank (the host's mel reads them from the file, common/diarize.cpp) and the activity head, which
+++// parakeet.cpp does not run either.
+++//
+++// The standard alternative is a converted file (convert_hf_to_gguf.py writing llama.cpp's names). It would
+++// hold the same bytes under other names, and a second file of the same model for every operator to make;
+++// reading the shipped file keeps the model plug and play.
+++void llama_model_loader::parakeet_adapt() {
+++    gguf_context * meta = metadata;
+++    auto key_str = [&](const char * k) -> std::string {
+++        const int64_t id = gguf_find_key(meta, k);
+++        if (id < 0 || gguf_get_kv_type(meta, id) != GGUF_TYPE_STRING) {
+++            return "";
+++        }
+++        return gguf_get_val_str(meta, id);
+++    };
+++    auto key_u32 = [&](const char * k) -> uint32_t {
+++        const int64_t id = gguf_find_key(meta, k);
+++        if (id < 0) {
+++            throw std::runtime_error(format("parakeet: the file has no '%s'", k));
+++        }
+++        switch (gguf_get_kv_type(meta, id)) {
+++            case GGUF_TYPE_UINT32: return gguf_get_val_u32(meta, id);
+++            case GGUF_TYPE_INT32:  return (uint32_t) gguf_get_val_i32(meta, id);
+++            case GGUF_TYPE_UINT64: return (uint32_t) gguf_get_val_u64(meta, id);
+++            case GGUF_TYPE_INT64:  return (uint32_t) gguf_get_val_i64(meta, id);
+++            default: throw std::runtime_error(format("parakeet: '%s' is not an integer", k));
+++        }
+++    };
+++    auto key_f32 = [&](const char * k, float dflt) -> float {
+++        const int64_t id = gguf_find_key(meta, k);
+++        if (id < 0) {
+++            return dflt;
+++        }
+++        switch (gguf_get_kv_type(meta, id)) {
+++            case GGUF_TYPE_FLOAT32: return gguf_get_val_f32(meta, id);
+++            case GGUF_TYPE_FLOAT64: return (float) gguf_get_val_f64(meta, id);
+++            default: throw std::runtime_error(format("parakeet: '%s' is not a number", k));
+++        }
+++    };
+++    auto key_bool = [&](const char * k, bool dflt) -> bool {
+++        const int64_t id = gguf_find_key(meta, k);
+++        return id < 0 ? dflt : gguf_get_val_bool(meta, id);
+++    };
+++
+++    const std::string kind = key_str("parakeet.arch");
+++    if (kind != "diarization") {
+++        throw std::runtime_error(format("parakeet: this file is a parakeet '%s' model; this engine runs parakeet's "
+++                                        "diarization model only (parakeet.arch \"diarization\")", kind.c_str()));
+++    }
+++    const std::string attn = key_str("parakeet.encoder.self_attention_model");
+++    if (!attn.empty() && attn != "rope") {
+++        throw std::runtime_error(format("parakeet: the encoder's attention is '%s'; only 'rope' is read", attn.c_str()));
+++    }
+++    if (key_u32("parakeet.encoder.conv_kernel") != 0 || key_u32("parakeet.encoder.subsampling_conv_channels") != 0) {
+++        throw std::runtime_error("parakeet: a conformer encoder (conv module or conv subsampling) is not read, only feature stacking and transformer blocks");
+++    }
+++    if (!key_bool("parakeet.encoder.pre_block_norm", true) || key_bool("parakeet.encoder.qk_norm", false) ||
+++        key_bool("parakeet.encoder.qkv_bias", false) || key_bool("parakeet.encoder.xscaling", false)) {
+++        throw std::runtime_error("parakeet: the encoder has an option this engine does not read (pre_block_norm off, qk_norm, qkv_bias or xscaling)");
+++    }
+++
+++    const uint32_t d_model = key_u32("parakeet.encoder.d_model");
+++    const uint32_t n_head  = key_u32("parakeet.encoder.n_heads");
+++    const uint32_t n_spk   = key_u32("parakeet.diar.n_speakers");
+++    const uint32_t up      = key_u32("parakeet.diar.upsample_factor");
+++    if (n_head == 0 || d_model % n_head != 0 || n_spk == 0 || up != key_u32("parakeet.encoder.subsampling_factor")) {
+++        throw std::runtime_error("parakeet: invalid diarization config (heads, speakers or upsampling)");
+++    }
+++    const float rot = key_f32("parakeet.encoder.rotary_fraction", 1.0f);
+++
+++    // the keys llama_model_base::load_hparams reads, under the arch's prefix "parakeet."
+++    gguf_set_val_u32 (meta, "parakeet.context_length",              key_u32("parakeet.encoder.pos_emb_max_len"));
+++    gguf_set_val_u32 (meta, "parakeet.embedding_length",            d_model);
+++    gguf_set_val_u32 (meta, "parakeet.embedding_length_out",        n_spk * up);
+++    gguf_set_val_u32 (meta, "parakeet.block_count",                 key_u32("parakeet.encoder.n_layers"));
+++    gguf_set_val_u32 (meta, "parakeet.feed_forward_length",         key_u32("parakeet.encoder.ff_dim"));
+++    gguf_set_val_u32 (meta, "parakeet.attention.head_count",        n_head);
+++    gguf_set_val_f32 (meta, "parakeet.attention.layer_norm_epsilon", 1e-5f);
+++    gguf_set_val_bool(meta, "parakeet.attention.causal",            false);
+++    gguf_set_val_u32 (meta, "parakeet.pooling_type",                0); // LLAMA_POOLING_TYPE_NONE: one output per 80 ms step
+++    gguf_set_val_f32 (meta, "parakeet.rope.freq_base",              key_f32("parakeet.encoder.rope_base", 10000.0f));
+++    gguf_set_val_u32 (meta, "parakeet.rope.dimension_count",        (uint32_t) ((float) (d_model / n_head) * rot));
+++    if (gguf_find_key(meta, "tokenizer.ggml.model") < 0) {
+++        gguf_set_val_str(meta, "tokenizer.ggml.model", "no_vocab");
+++    }
+++
+++    static const std::vector<std::pair<std::regex, std::string>> renames = {
+++        { std::regex(R"(^encoder\.pre_encode\.proj\.weight$)"),                         "spk_inp_proj.weight" },
+++        { std::regex(R"(^encoder\.embed_norm\.(weight|bias)$)"),                        "spk_inp_norm.$1" },
+++        { std::regex(R"(^encoder\.layers\.(\d+)\.norm1\.(weight|bias)$)"),              "blk.$1.attn_norm.$2" },
+++        { std::regex(R"(^encoder\.layers\.(\d+)\.attn\.w_qkv\.(weight|bias)$)"),        "blk.$1.attn_qkv.$2" },
+++        { std::regex(R"(^encoder\.layers\.(\d+)\.attn\.out_proj\.(weight|bias)$)"),     "blk.$1.attn_output.$2" },
+++        { std::regex(R"(^encoder\.layers\.(\d+)\.norm2\.(weight|bias)$)"),              "blk.$1.ffn_norm.$2" },
+++        { std::regex(R"(^encoder\.layers\.(\d+)\.ffn\.net\.0\.(weight|bias)$)"),        "blk.$1.ffn_up.$2" },
+++        { std::regex(R"(^encoder\.layers\.(\d+)\.ffn\.net\.3\.(weight|bias)$)"),        "blk.$1.ffn_down.$2" },
+++        { std::regex(R"(^encoder\.final_norm\.(weight|bias)$)"),                        "output_norm.$1" },
+++        { std::regex(R"(^sortformer_modules\.learnable_sil_emb$)"),                     "spk_sil_emb.weight" },
+++        { std::regex(R"(^sortformer_modules\.encoder_proj\.(weight|bias)$)"),           "spk_head_proj.$1" },
+++        { std::regex(R"(^sortformer_modules\.subpixel_upsample\.(weight|bias)$)"),      "spk_head_up.$1" },
+++        { std::regex(R"(^sortformer_modules\.first_hidden_to_hidden\.(weight|bias)$)"), "spk_head_fc1.$1" },
+++        { std::regex(R"(^sortformer_modules\.single_hidden_to_spks\.(weight|bias)$)"),  "spk_head_fc2.$1" },
+++    };
+++    static const std::regex dropped(R"(^(preprocessor\.featurizer\.(window|fb)|sortformer_modules\.activity_head\..*)$)");
+++
+++    std::vector<std::string> names;
+++    for (const auto & it : weights_map) {
+++        names.push_back(it.first);
+++    }
+++    for (const std::string & name : names) {
+++        auto it = weights_map.find(name);
+++        if (std::regex_match(name, dropped)) {
+++            n_elements -= ggml_nelements(it->second.tensor);
+++            n_bytes    -= ggml_nbytes(it->second.tensor);
+++            weights_map.erase(it);
+++            continue;
+++        }
+++        std::string to;
+++        for (const auto & r : renames) {
+++            if (std::regex_match(name, r.first)) {
+++                to = std::regex_replace(name, r.first, r.second);
+++                break;
+++            }
+++        }
+++        if (to.empty()) {
+++            throw std::runtime_error(format("parakeet: tensor '%s' is not one of the diarization model's", name.c_str()));
+++        }
+++        llama_tensor_weight w = it->second;
+++        weights_map.erase(it);
+++        ggml_set_name(w.tensor, to.c_str());
+++        if (!weights_map.emplace(to, w).second) {
+++            throw std::runtime_error(format("parakeet: tensor '%s' is duplicated", to.c_str()));
+++        }
+++    }
+++}
+++
++ llama_model_loader::llama_model_loader(
++         struct gguf_context * meta,
++         llama_model_set_tensor_data_t set_tensor_data,
++@@ -803,6 +943,12 @@ llama_model_loader::llama_model_loader(
++         llm_kv = LLM_KV(llm_arch_from_string(arch_name));
++     }
++ 
+++    // parakeet.cpp's own GGUF (general.architecture "parakeet") is read as it is shipped: its keys and
+++    // tensor names are given their llama.cpp names here, so the gallery's file loads unchanged
+++    if (arch_name == "parakeet") {
+++        parakeet_adapt();
+++    }
+++
++     n_kv      = gguf_get_n_kv(metadata);
++     n_tensors = weights_map.size();
++ 
++diff --git a/src/llama-model-loader.h b/src/llama-model-loader.h
++index 118da32d..f07835b0 100644
++--- a/src/llama-model-loader.h
+++++ b/src/llama-model-loader.h
++@@ -223,6 +223,9 @@ struct llama_model_loader {
++ 
++     std::string get_arch_name() const;
++ 
+++    // parakeet.cpp's diarization GGUF read under llama.cpp's keys and tensor names (llama-model-loader.cpp)
+++    void parakeet_adapt();
+++
++     enum llm_arch get_arch() const;
++ 
++     const llama_tensor_weight * get_weight(const char * name) const;
++diff --git a/src/llama-model.cpp b/src/llama-model.cpp
++index 936a8211..ec295898 100644
++--- a/src/llama-model.cpp
+++++ b/src/llama-model.cpp
++@@ -288,6 +288,8 @@ static llama_model * llama_model_mapping(llm_arch arch, const llama_model_params
++             return new llama_model_chameleon(params);
++         case LLM_ARCH_WAVTOKENIZER_DEC:
++             return new llama_model_wavtokenizer_dec(params);
+++        case LLM_ARCH_PARAKEET:
+++            return new llama_model_parakeet(params);
++         case LLM_ARCH_PLM:
++             return new llama_model_plm(params);
++         case LLM_ARCH_BAILINGMOE:
++@@ -3145,6 +3147,7 @@ llama_memory_i * llama_model::create_memory(const llama_memory_params & params,
++         case LLM_ARCH_KOKORO:
++         case LLM_ARCH_TINY_VOCA:
++         case LLM_ARCH_OMNIVOICE:
+++        case LLM_ARCH_PARAKEET:
++             {
++                 res = nullptr;
++             } break;
++@@ -3991,6 +3994,7 @@ llama_rope_type llama_model_rope_type(const llama_model * model) {
++         case LLM_ARCH_QWEN2MOE:
++         case LLM_ARCH_QWEN3:
++         case LLM_ARCH_OMNIVOICE:
+++        case LLM_ARCH_PARAKEET:
++         case LLM_ARCH_VLLM_DECISION2:
++         case LLM_ARCH_FLINT:
++         case LLM_ARCH_QWEN3MOE:
++diff --git a/src/models/models.h b/src/models/models.h
++index 4e032d39..794cb8bc 100644
++--- a/src/models/models.h
+++++ b/src/models/models.h
++@@ -853,6 +853,40 @@ struct llama_model_omnivoice : public llama_model_qwen3 {
++     std::unique_ptr<llm_graph_context> build_arch_graph(const llm_graph_params & params) const override;
++ };
++ 
+++// parakeet.cpp's Sortformer diarization model (Nemotron-3-Diarization), read from parakeet's own GGUF
+++// (llama_model_loader::parakeet_adapt). Input: per 80 ms step, the stacked mel frames and a silence
+++// flag; output: per step, the speakers' probabilities at 10 ms, [upsample][speaker]. The streaming
+++// speaker cache and the mel are the host's (common/diarize.cpp).
+++struct llama_model_parakeet : public llama_model_base {
+++    llama_model_parakeet(const struct llama_model_params & params) : llama_model_base(params) {}
+++    void load_arch_hparams(llama_model_loader & ml) override;
+++    void load_arch_tensors(llama_model_loader & ml) override;
+++
+++    bool     gelu_erf = false; // parakeet.encoder.activation: "gelu" (tanh, parakeet.cpp's default) or "gelu_erf"
+++    uint32_t n_spk    = 0;
+++    uint32_t n_up     = 0;     // 10 ms frames per 80 ms step
+++    uint32_t d_head   = 0;     // the head's width (parakeet.diar.tf_d_model)
+++
+++    ggml_tensor * spk_inp_proj   = nullptr;
+++    ggml_tensor * spk_inp_norm   = nullptr;
+++    ggml_tensor * spk_inp_norm_b = nullptr;
+++    ggml_tensor * spk_sil_emb    = nullptr;
+++    ggml_tensor * spk_head_proj   = nullptr;
+++    ggml_tensor * spk_head_proj_b = nullptr;
+++    ggml_tensor * spk_head_up     = nullptr;
+++    ggml_tensor * spk_head_up_b   = nullptr;
+++    ggml_tensor * spk_head_fc1    = nullptr;
+++    ggml_tensor * spk_head_fc1_b  = nullptr;
+++    ggml_tensor * spk_head_fc2    = nullptr;
+++    ggml_tensor * spk_head_fc2_b  = nullptr;
+++
+++    struct graph : public llm_graph_context {
+++        graph(const llm_graph_params & params, const llama_model_parakeet & m);
+++    };
+++
+++    std::unique_ptr<llm_graph_context> build_arch_graph(const llm_graph_params & params) const override;
+++};
+++
++ struct llama_model_tiny_voca : public llama_model_base {
++     llama_model_tiny_voca(const struct llama_model_params & params) : llama_model_base(params) {}
++     void load_arch_hparams(llama_model_loader & ml) override;
++diff --git a/src/models/parakeet.cpp b/src/models/parakeet.cpp
++new file mode 100644
++index 00000000..33eab3ea
++--- /dev/null
+++++ b/src/models/parakeet.cpp
++@@ -0,0 +1,226 @@
+++#include "models.h"
+++
+++// parakeet.cpp's Sortformer speaker diarization model (nvidia/Nemotron-3-Diarization), read from the GGUF parakeet.cpp
+++// ships (llama_model_loader::parakeet_adapt renames its tensors and states its hparams in llama.cpp's keys).
+++//
+++// The graph is parakeet.cpp's DiarizationEncoder::build_blocks + DiarizationHead::forward
+++// (mudler/parakeet.cpp src/diarization_encoder.cpp, src/diarization_head.cpp, MIT), over one streaming window:
+++//
+++// - input, per 80 ms step: the `subsampling` stacked mel frames ([frame 0 mels, frame 1 mels, ...], NeMo's
+++//   FeatureStacking) and a silence flag. The pre-encoder is a linear map without a bias, so the speaker cache and the
+++//   FIFO are held as these mel rows by the host and projected again here: the same bytes as projecting them once. A
+++//   flagged row is a reserved silence slot of the compressed speaker cache: it takes the learned silence embedding.
+++// - output, per step: the speakers' sigmoid probabilities at 10 ms, [upsample][speaker] (n_embd_out = n_spk * up).
+++//   The head's convolution reads the neighbouring steps, so a window is one ubatch (non-causal, no cache).
+++//
+++// The mel, the speaker cache's compression and the segments are the host's (common/diarize.cpp).
+++
+++static uint32_t parakeet_u32(const llama_model_loader & ml, const char * key) {
+++    const int64_t id = gguf_find_key(ml.metadata, key);
+++    if (id < 0) {
+++        throw std::runtime_error(std::string("parakeet: missing key ") + key);
+++    }
+++    switch (gguf_get_kv_type(ml.metadata, id)) {
+++        case GGUF_TYPE_UINT32: return gguf_get_val_u32(ml.metadata, id);
+++        case GGUF_TYPE_INT32:  return (uint32_t) gguf_get_val_i32(ml.metadata, id);
+++        case GGUF_TYPE_UINT64: return (uint32_t) gguf_get_val_u64(ml.metadata, id);
+++        case GGUF_TYPE_INT64:  return (uint32_t) gguf_get_val_i64(ml.metadata, id);
+++        default: throw std::runtime_error(std::string("parakeet: key ") + key + " is not an integer");
+++    }
+++}
+++
+++void llama_model_parakeet::load_arch_hparams(llama_model_loader & ml) {
+++    ml.get_key(LLM_KV_ATTENTION_LAYERNORM_EPS, hparams.f_norm_eps);
+++
+++    const uint32_t n_mels = parakeet_u32(ml, "parakeet.encoder.feat_in");
+++    const uint32_t sub    = parakeet_u32(ml, "parakeet.encoder.subsampling_factor");
+++    n_spk  = parakeet_u32(ml, "parakeet.diar.n_speakers");
+++    n_up   = parakeet_u32(ml, "parakeet.diar.upsample_factor");
+++    d_head = parakeet_u32(ml, "parakeet.diar.tf_d_model");
+++
+++    if (n_mels == 0 || sub == 0 || n_spk == 0 || n_up == 0 || d_head == 0) {
+++        throw std::runtime_error("parakeet: a diarization size is zero");
+++    }
+++    // the input row: the stacked mel frames of one step, then the silence flag
+++    hparams.n_embd_inp_impl = n_mels*sub + 1;
+++    if (hparams.n_embd_out() != n_spk*n_up) {
+++        throw std::runtime_error("parakeet: the output width is not n_speakers * upsample_factor");
+++    }
+++
+++    // parakeet.cpp's reading: the tanh GELU unless the file says "gelu_erf" (NeMo's own is the erf GELU)
+++    const int64_t act = gguf_find_key(ml.metadata, "parakeet.encoder.activation");
+++    if (act >= 0) {
+++        const std::string a = gguf_get_val_str(ml.metadata, act);
+++        if (a == "gelu_erf") {
+++            gelu_erf = true;
+++        } else if (a != "gelu") {
+++            throw std::runtime_error("parakeet: activation '" + a + "' is not one this graph computes");
+++        }
+++    }
+++
+++    hparams.causal_attn = false;
+++    type = LLM_TYPE_UNKNOWN;
+++}
+++
+++void llama_model_parakeet::load_arch_tensors(llama_model_loader &) {
+++    LLAMA_LOAD_LOCALS;
+++
+++    const int64_t n_mel_rows = hparams.n_embd_inp() - 1;
+++
+++    spk_inp_proj   = create_tensor(tn(LLM_TENSOR_SPK_INP_PROJ, "weight"), {n_mel_rows, n_embd}, 0);
+++    spk_inp_norm   = create_tensor(tn(LLM_TENSOR_SPK_INP_NORM, "weight"), {n_embd}, 0);
+++    spk_inp_norm_b = create_tensor(tn(LLM_TENSOR_SPK_INP_NORM, "bias"),   {n_embd}, 0);
+++    spk_sil_emb    = create_tensor(tn(LLM_TENSOR_SPK_SIL_EMB,  "weight"), {n_embd}, 0);
+++
+++    for (int i = 0; i < n_layer; ++i) {
+++        auto & layer = layers[i];
+++
+++        layer.attn_norm   = create_tensor(tn(LLM_TENSOR_ATTN_NORM, "weight", i), {n_embd}, 0);
+++        layer.attn_norm_b = create_tensor(tn(LLM_TENSOR_ATTN_NORM, "bias",   i), {n_embd}, 0);
+++
+++        create_tensor_qkv(layer, i, n_embd, n_embd, n_embd, n_embd, 0);
+++
+++        layer.wo   = create_tensor(tn(LLM_TENSOR_ATTN_OUT, "weight", i), {n_embd, n_embd}, 0);
+++        layer.wo_b = create_tensor(tn(LLM_TENSOR_ATTN_OUT, "bias",   i), {n_embd}, TENSOR_NOT_REQUIRED);
+++
+++        layer.ffn_norm   = create_tensor(tn(LLM_TENSOR_FFN_NORM, "weight", i), {n_embd}, 0);
+++        layer.ffn_norm_b = create_tensor(tn(LLM_TENSOR_FFN_NORM, "bias",   i), {n_embd}, 0);
+++
+++        layer.ffn_up     = create_tensor(tn(LLM_TENSOR_FFN_UP,   "weight", i), {n_embd, n_ff}, 0);
+++        layer.ffn_up_b   = create_tensor(tn(LLM_TENSOR_FFN_UP,   "bias",   i), {n_ff}, TENSOR_NOT_REQUIRED);
+++        layer.ffn_down   = create_tensor(tn(LLM_TENSOR_FFN_DOWN, "weight", i), {n_ff, n_embd}, 0);
+++        layer.ffn_down_b = create_tensor(tn(LLM_TENSOR_FFN_DOWN, "bias",   i), {n_embd}, TENSOR_NOT_REQUIRED);
+++    }
+++
+++    output_norm   = create_tensor(tn(LLM_TENSOR_OUTPUT_NORM, "weight"), {n_embd}, 0);
+++    output_norm_b = create_tensor(tn(LLM_TENSOR_OUTPUT_NORM, "bias"),   {n_embd}, 0);
+++
+++    const int64_t dh = d_head;
+++    spk_head_proj   = create_tensor(tn(LLM_TENSOR_SPK_HEAD_PROJ, "weight"), {n_embd, dh}, 0);
+++    spk_head_proj_b = create_tensor(tn(LLM_TENSOR_SPK_HEAD_PROJ, "bias"),   {dh}, TENSOR_NOT_REQUIRED);
+++    // PyTorch's Conv1d weight [out, in, k] is ggml's [k, in, out]
+++    spk_head_up     = create_tensor(tn(LLM_TENSOR_SPK_HEAD_UP,   "weight"), {3, dh, dh*n_up}, 0);
+++    spk_head_up_b   = create_tensor(tn(LLM_TENSOR_SPK_HEAD_UP,   "bias"),   {dh*n_up}, TENSOR_NOT_REQUIRED);
+++    spk_head_fc1    = create_tensor(tn(LLM_TENSOR_SPK_HEAD_FC1,  "weight"), {dh, dh}, 0);
+++    spk_head_fc1_b  = create_tensor(tn(LLM_TENSOR_SPK_HEAD_FC1,  "bias"),   {dh}, TENSOR_NOT_REQUIRED);
+++    spk_head_fc2    = create_tensor(tn(LLM_TENSOR_SPK_HEAD_FC2,  "weight"), {dh, n_spk}, 0);
+++    spk_head_fc2_b  = create_tensor(tn(LLM_TENSOR_SPK_HEAD_FC2,  "bias"),   {n_spk}, TENSOR_NOT_REQUIRED);
+++}
+++
+++std::unique_ptr<llm_graph_context> llama_model_parakeet::build_arch_graph(const llm_graph_params & params) const {
+++    return std::make_unique<graph>(params, *this);
+++}
+++
+++static ggml_tensor * parakeet_add_opt(ggml_context * ctx, ggml_tensor * x, ggml_tensor * b) {
+++    return b ? ggml_add(ctx, x, b) : x;
+++}
+++
+++llama_model_parakeet::graph::graph(const llm_graph_params & params, const llama_model_parakeet & m) : llm_graph_context(params) {
+++    const int64_t n_embd_head = hparams.n_embd_head_v();
+++    const int64_t n_embd_inp  = hparams.n_embd_inp();
+++    const int64_t n_mel_rows  = n_embd_inp - 1;
+++    const int64_t dh          = m.d_head;
+++    const int64_t up          = m.n_up;
+++
+++    GGML_ASSERT(n_embd_head == hparams.n_embd_head_k());
+++    // the input rows: no token table, so the plain embd input (llm_graph_input_embd without its token path); a
+++    // token batch never gets here, the model has no vocabulary (the graph reserve's token ubatch only sizes it)
+++    auto inp = std::make_unique<llm_graph_input_embd>(n_embd_inp);
+++    inp->embd = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, n_embd_inp, n_tokens);
+++    cb(inp->embd, "inp_embd", -1);
+++    ggml_set_input(inp->embd);
+++    ggml_tensor * rows = inp->embd;
+++    res->add_input(std::move(inp));
+++
+++    ggml_tensor * mel  = ggml_cont(ctx0, ggml_view_2d(ctx0, rows, n_mel_rows, n_tokens, rows->nb[1], 0));
+++    // contiguous, so that a backend whose SCALE reads its source flat keeps it (no split to the CPU)
+++    ggml_tensor * flag = ggml_cont(ctx0, ggml_view_2d(ctx0, rows, 1, n_tokens, rows->nb[1], n_mel_rows*ggml_element_size(rows)));
+++
+++    // pre_encode: the stacked frames' projection (no bias)
+++    ggml_tensor * cur = build_lora_mm(m.spk_inp_proj, mel);
+++    cb(cur, "pre_encode", -1);
+++
+++    // the reserved silence slots take the learned silence embedding: x*(1 - flag) + sil*flag, exact for a 0/1 flag
+++    {
+++        ggml_tensor * keep = ggml_scale_bias(ctx0, flag, -1.0f, 1.0f);
+++        ggml_tensor * sil  = ggml_mul(ctx0, ggml_repeat_4d(ctx0, flag, n_embd, n_tokens, 1, 1), m.spk_sil_emb);
+++        cur = ggml_add(ctx0, ggml_mul(ctx0, cur, keep), sil);
+++        cb(cur, "inp_sil", -1);
+++    }
+++
+++    cur = build_norm(cur, m.spk_inp_norm, m.spk_inp_norm_b, LLM_NORM, -1);
+++    cb(cur, "inp_norm", -1);
+++
+++    ggml_tensor * inp_pos  = build_inp_pos();
+++    auto        * inp_attn = build_attn_inp_no_cache();
+++
+++    const llm_ffn_op_type ffn_op = m.gelu_erf ? LLM_FFN_GELU_ERF : LLM_FFN_GELU;
+++    const float kq_scale = 1.0f/sqrtf(float(n_embd_head));
+++
+++    ggml_tensor * inpL = cur;
+++    for (int il = 0; il < n_layer; ++il) {
+++        const auto & layer = model.layers[il];
+++
+++        cur = build_norm(inpL, layer.attn_norm, layer.attn_norm_b, LLM_NORM, il);
+++        cb(cur, "attn_norm", il);
+++        {
+++            auto [Qcur, Kcur, Vcur] = build_qkv(layer, cur, n_embd_head, n_head, n_head_kv, il);
+++
+++            Qcur = build_rope(Qcur, inp_pos, il);
+++            Kcur = build_rope(Kcur, inp_pos, il);
+++
+++            cb(Qcur, "Qcur", il);
+++            cb(Kcur, "Kcur", il);
+++            cb(Vcur, "Vcur", il);
+++
+++            cur = build_attn(inp_attn, layer.wo, layer.wo_b, Qcur, Kcur, Vcur, nullptr, nullptr, nullptr, kq_scale, il);
+++            cb(cur, "attn_out", il);
+++        }
+++        ggml_tensor * ffn_inp = ggml_add(ctx0, cur, inpL);
+++        cb(ffn_inp, "ffn_inp", il);
+++
+++        cur = build_norm(ffn_inp, layer.ffn_norm, layer.ffn_norm_b, LLM_NORM, il);
+++        cb(cur, "ffn_norm", il);
+++        cur = build_ffn(cur,
+++                layer.ffn_up, layer.ffn_up_b,
+++                nullptr, nullptr,
+++                layer.ffn_down, layer.ffn_down_b,
+++                nullptr, ffn_op, LLM_FFN_SEQ, il);
+++        cb(cur, "ffn_out", il);
+++
+++        inpL = ggml_add(ctx0, cur, ffn_inp);
+++        cb(inpL, "l_out", il);
+++    }
+++
+++    cur = build_norm(inpL, model.output_norm, model.output_norm_b, LLM_NORM, -1);
+++    cb(cur, "result_norm", -1);
+++
+++    // the head (DiarizationHead::forward): encoder_proj, the subpixel upsampling Conv1d(k=3, pad=1) as an F32 im2col
+++    // and a mat-mul, relu, Linear, relu, Linear, sigmoid
+++    cur = parakeet_add_opt(ctx0, build_lora_mm(m.spk_head_proj, cur), m.spk_head_proj_b);       // [dh, T]
+++    {
+++        ggml_tensor * conv_in = ggml_reshape_3d(ctx0, ggml_cont(ctx0, ggml_transpose(ctx0, cur)), n_tokens, dh, 1);
+++        ggml_tensor * cols    = ggml_im2col(ctx0, m.spk_head_up, conv_in, 1, 0, 1, 0, 1, 0, false, GGML_TYPE_F32);
+++        cols = ggml_reshape_2d(ctx0, cols, cols->ne[0], n_tokens);                                 // [3*dh, T]
+++        ggml_tensor * w = m.spk_head_up->type == GGML_TYPE_F32 ? m.spk_head_up : ggml_cast(ctx0, m.spk_head_up, GGML_TYPE_F32);
+++        w = ggml_reshape_2d(ctx0, w, m.spk_head_up->ne[0]*m.spk_head_up->ne[1], m.spk_head_up->ne[2]);
+++        cur = parakeet_add_opt(ctx0, ggml_mul_mat(ctx0, w, cols), m.spk_head_up_b);               // [dh*up, T]
+++    }
+++    // the subpixel shuffle: output frame t*up + u reads channel u*dh + h of step t, a plain reshape
+++    cur = ggml_reshape_2d(ctx0, cur, dh, n_tokens*up);
+++    cur = ggml_relu(ctx0, cur);
+++    cur = parakeet_add_opt(ctx0, build_lora_mm(m.spk_head_fc1, cur), m.spk_head_fc1_b);
+++    cur = ggml_relu(ctx0, cur);
+++    cur = parakeet_add_opt(ctx0, build_lora_mm(m.spk_head_fc2, cur), m.spk_head_fc2_b);         // [n_spk, T*up]
+++    cur = ggml_sigmoid(ctx0, cur);
+++    cur = ggml_reshape_2d(ctx0, cur, m.n_spk*up, n_tokens);                                       // [up*n_spk, T]
+++
+++    // the rows asked for, after the head (its convolution reads the neighbours of each)
+++    ggml_tensor * inp_out_ids = build_inp_out_ids();
+++    cur = ggml_get_rows(ctx0, cur, inp_out_ids);
+++
+++    cb(cur, "result_embd", -1);
+++    res->t_embd = cur;
+++
+++    ggml_build_forward_expand(gf, cur);
+++}
++diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
++index 1d6269e7..6ad98b10 100644
++--- a/tests/CMakeLists.txt
+++++ b/tests/CMakeLists.txt
++@@ -195,6 +195,8 @@ if (NOT WIN32 OR NOT BUILD_SHARED_LIBS)
++     # the record of the experts a MoE model used (src/llama-moe-record.h): standard library only
++     llama_build_and_test(test-moe-record.cpp LABEL behavior)
++     target_include_directories(test-moe-record PRIVATE ${PROJECT_SOURCE_DIR}/src)
+++    # speaker diarization's host side (common/diarize.h) without a model
+++    llama_build_and_test(test-diarize.cpp LABEL behavior)
++     llama_build_and_test(test-chat.cpp  LABEL behavior  WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
++     target_include_directories(test-chat PRIVATE ${PROJECT_SOURCE_DIR}/tools/server)
++     target_link_libraries(test-chat PRIVATE server-context)
++diff --git a/tests/test-diarize.cpp b/tests/test-diarize.cpp
++new file mode 100644
++index 00000000..50aba258
++--- /dev/null
+++++ b/tests/test-diarize.cpp
++@@ -0,0 +1,279 @@
+++// common/diarize.h's host side without a model: the GGUF settings and their refusals, the log-mel front end against
+++// a direct DFT, the WAV reader's mixdown and the linear resampler.
+++
+++#include "diarize.h"
+++
+++#include "ggml.h"
+++#include "gguf.h"
+++
+++#include <cmath>
+++#include <cstdint>
+++#include <cstdio>
+++#include <cstdlib>
+++#include <cstring>
+++#include <random>
+++#include <string>
+++#include <vector>
+++
+++#ifndef M_PI
+++#define M_PI 3.14159265358979323846
+++#endif
+++
+++static int n_failed = 0;
+++
+++#define CHECK(cond) do { if (!(cond)) { std::fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #cond); ++n_failed; } } while (0)
+++
+++static std::string tmp_path(const char * name) {
+++    const char * dir = std::getenv("TMPDIR");
+++    return std::string(dir ? dir : "/tmp") + "/test-diarize-" + name;
+++}
+++
+++// a parakeet diarization GGUF with the keys the port reads; `edit` changes one before writing
+++static std::string write_gguf(const char * name, void (*edit)(gguf_context *)) {
+++    gguf_context * g = gguf_init_empty();
+++    gguf_set_val_str (g, "general.architecture", "parakeet");
+++    gguf_set_val_str (g, "parakeet.arch", "diarization");
+++    gguf_set_val_u32 (g, "parakeet.preprocessor.sample_rate", 16000);
+++    gguf_set_val_u32 (g, "parakeet.preprocessor.n_mels", 2);
+++    gguf_set_val_u32 (g, "parakeet.preprocessor.n_fft", 16);
+++    gguf_set_val_u32 (g, "parakeet.preprocessor.win_length", 12);
+++    gguf_set_val_u32 (g, "parakeet.preprocessor.hop_length", 4);
+++    gguf_set_val_f32 (g, "parakeet.preprocessor.preemph", 0.97f);
+++    gguf_set_val_f32 (g, "parakeet.preprocessor.mag_power", 2.0f);
+++    gguf_set_val_f32 (g, "parakeet.preprocessor.log_zero_guard", 5.960464477539063e-08f);
+++    gguf_set_val_str (g, "parakeet.preprocessor.normalize", "NA");
+++    gguf_set_val_u32 (g, "parakeet.encoder.subsampling_factor", 8);
+++    gguf_set_val_u32 (g, "parakeet.diar.n_speakers", 4);
+++    gguf_set_val_u32 (g, "parakeet.diar.upsample_factor", 8);
+++    gguf_set_val_f32 (g, "parakeet.diar.frame_resolution_sec", 0.01f);
+++    gguf_set_val_f32 (g, "parakeet.diar.onset_threshold", 0.5f);
+++    gguf_set_val_f32 (g, "parakeet.diar.offset_threshold", 0.5f);
+++    gguf_set_val_bool(g, "parakeet.diar.streaming_mode", true);
+++    gguf_set_val_u32 (g, "parakeet.diar.chunk_len", 264);
+++    gguf_set_val_u32 (g, "parakeet.diar.spkcache_len", 264);
+++    gguf_set_val_u32 (g, "parakeet.diar.fifo_len", 0);
+++    gguf_set_val_u32 (g, "parakeet.diar.spkcache_update_period", 264);
+++    gguf_set_val_u32 (g, "parakeet.diar.spkcache_sil_frames_per_spk", 1);
+++    gguf_set_val_f32 (g, "parakeet.diar.sil_threshold", 0.2f);
+++    gguf_set_val_f32 (g, "parakeet.diar.pred_score_threshold", 0.25f);
+++    gguf_set_val_f32 (g, "parakeet.diar.scores_boost_latest", 0.05f);
+++    gguf_set_val_f32 (g, "parakeet.diar.strong_boost_rate", 0.75f);
+++    gguf_set_val_f32 (g, "parakeet.diar.weak_boost_rate", 1.5f);
+++    gguf_set_val_f32 (g, "parakeet.diar.min_pos_scores_rate", 0.5f);
+++    gguf_set_val_bool(g, "parakeet.diar.use_learnable_sil_emb", true);
+++    if (edit) {
+++        edit(g);
+++    }
+++
+++    // the featurizer: a 12-point window and a 2-mel bank over the 9 bins
+++    ggml_init_params ip = { 1 << 16, nullptr, false };
+++    ggml_context * ctx = ggml_init(ip);
+++    ggml_tensor * w  = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, 12);
+++    ggml_tensor * fb = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, 9, 2, 1);
+++    ggml_set_name(w,  "preprocessor.featurizer.window");
+++    ggml_set_name(fb, "preprocessor.featurizer.fb");
+++    float * wd = (float *) w->data;
+++    for (int i = 0; i < 12; ++i) {
+++        wd[i] = 0.5f - 0.5f*std::cos(2.0f*(float) M_PI*i/11.0f);
+++    }
+++    float * fd = (float *) fb->data;
+++    for (int i = 0; i < 18; ++i) {
+++        fd[i] = 0.0f;
+++    }
+++    fd[0*9 + 1] = 1.0f;                     // mel 0: bin 1
+++    fd[1*9 + 2] = 0.5f; fd[1*9 + 3] = 0.25f; // mel 1: bins 2 and 3
+++    gguf_add_tensor(g, w);
+++    gguf_add_tensor(g, fb);
+++
+++    const std::string path = tmp_path(name);
+++    CHECK(gguf_write_to_file(g, path.c_str(), false));
+++    gguf_free(g);
+++    ggml_free(ctx);
+++    return path;
+++}
+++
+++static void test_config() {
+++    std::string err;
+++    common_diarize_config cfg;
+++    const std::string ok = write_gguf("ok.gguf", nullptr);
+++    CHECK(common_diarize_load_config(ok, cfg, err));
+++    CHECK(cfg.n_mels == 2 && cfg.n_fft == 16 && cfg.hop_length == 4 && cfg.n_spk == 4 && cfg.upsample == 8);
+++    CHECK(cfg.window.size() == 16 && cfg.window[0] == 0.0f && cfg.window[1] == 0.0f && cfg.window[14] == 0.0f);
+++    CHECK(cfg.window[2] == 0.0f && cfg.window[7] > 0.9f); // the 12-point window centred in 16: 2 zeros each side
+++    CHECK(cfg.fb.size() == 18 && cfg.fb[1] == 1.0f && cfg.fb[9 + 3] == 0.25f);
+++    // the window a step reads: the speaker cache, the FIFO and the chunk
+++    CHECK(common_diarize_window_max(cfg) == 528);
+++
+++    llama_context_params cp = llama_context_default_params();
+++    cp.n_ubatch = 64;
+++    common_diarize_context_params(cfg, cp);
+++    CHECK(cp.embeddings && cp.pooling_type == LLAMA_POOLING_TYPE_NONE && cp.n_ubatch >= 528 && cp.n_batch >= 528);
+++
+++    // what the port does not compute is refused, with a reason
+++    struct refusal { const char * name; void (*edit)(gguf_context *); const char * says; };
+++    const refusal refusals[] = {
+++        { "per_feature.gguf", [](gguf_context * g) { gguf_set_val_str (g, "parakeet.preprocessor.normalize", "per_feature"); }, "normalization" },
+++        { "offline.gguf",     [](gguf_context * g) { gguf_set_val_bool(g, "parakeet.diar.streaming_mode", false); },          "offline" },
+++        { "meansil.gguf",     [](gguf_context * g) { gguf_set_val_bool(g, "parakeet.diar.use_learnable_sil_emb", false); },   "silence" },
+++        { "asr.gguf",         [](gguf_context * g) { gguf_set_val_str (g, "parakeet.arch", "tdt"); },                         "not a parakeet diarization" },
+++        { "upsample.gguf",    [](gguf_context * g) { gguf_set_val_u32 (g, "parakeet.diar.upsample_factor", 4); },             "invalid" },
+++        { "nochunk.gguf",     [](gguf_context * g) { gguf_remove_key  (g, "parakeet.diar.chunk_len"); },                      "chunk_len" },
+++    };
+++    for (const auto & r : refusals) {
+++        const std::string p = write_gguf(r.name, r.edit);
+++        err.clear();
+++        const bool loaded = common_diarize_load_config(p, cfg, err);
+++        CHECK(!loaded);
+++        if (err.find(r.says) == std::string::npos) {
+++            std::fprintf(stderr, "%s: '%s' does not say '%s'\n", r.name, err.c_str(), r.says);
+++            ++n_failed;
+++        }
+++        std::remove(p.c_str());
+++    }
+++    std::remove(ok.c_str());
+++}
+++
+++// the mel against a direct DFT of the same preemphasized, zero-padded, windowed frames
+++static void test_mel() {
+++    std::string err;
+++    common_diarize_config cfg;
+++    const std::string p = write_gguf("mel.gguf", nullptr);
+++    CHECK(common_diarize_load_config(p, cfg, err));
+++    std::remove(p.c_str());
+++
+++    std::mt19937 rng(42);
+++    std::uniform_real_distribution<float> u(-1.0f, 1.0f);
+++    std::vector<float> pcm(203);
+++    for (auto & v : pcm) {
+++        v = u(rng);
+++    }
+++    std::vector<float> mel;
+++    int T = 0;
+++    common_diarize_mel(cfg, pcm, mel, T);
+++    CHECK(T == 203/4); // NeMo's valid length, floor(S / hop)
+++    CHECK(mel.size() == (size_t) 2*T);
+++
+++    const int n = cfg.n_fft, S = (int) pcm.size(), pad = n/2;
+++    std::vector<double> x(S);
+++    x[0] = pcm[0];
+++    for (int t = 1; t < S; ++t) {
+++        x[t] = (double) pcm[t] - 0.97*(double) pcm[t - 1];
+++    }
+++    double worst = 0.0;
+++    for (int t = 0; t < T; ++t) {
+++        std::vector<double> power(n/2 + 1);
+++        for (int b = 0; b <= n/2; ++b) {
+++            double re = 0.0, im = 0.0;
+++            for (int i = 0; i < n; ++i) {
+++                const int j = t*cfg.hop_length + i - pad;
+++                const double v = j >= 0 && j < S ? x[j]*cfg.window[i] : 0.0;
+++                re += v*std::cos(2.0*M_PI*b*i/n);
+++                im -= v*std::sin(2.0*M_PI*b*i/n);
+++            }
+++            power[b] = re*re + im*im;
+++        }
+++        const double want0 = std::log(power[1] + 5.960464477539063e-08);
+++        const double want1 = std::log(0.5*power[2] + 0.25*power[3] + 5.960464477539063e-08);
+++        worst = std::max(worst, std::fabs(want0 - mel[0*T + t]));
+++        worst = std::max(worst, std::fabs(want1 - mel[1*T + t]));
+++    }
+++    if (!(worst < 1e-4)) {
+++        std::fprintf(stderr, "mel: worst |log difference| %g\n", worst);
+++        ++n_failed;
+++    }
+++
+++    // no audio, no frames; less than one hop, no frames
+++    common_diarize_mel(cfg, std::vector<float>(), mel, T);
+++    CHECK(T == 0 && mel.empty());
+++    common_diarize_mel(cfg, std::vector<float>(3, 0.1f), mel, T);
+++    CHECK(T == 0);
+++}
+++
+++static void put16(std::vector<uint8_t> & b, uint32_t v) { b.push_back(v & 0xff); b.push_back((v >> 8) & 0xff); }
+++static void put32(std::vector<uint8_t> & b, uint32_t v) { put16(b, v & 0xffff); put16(b, v >> 16); }
+++
+++static std::string write_wav(const char * name, uint16_t fmt, uint16_t ch, uint32_t sr, uint16_t bits, const std::vector<uint8_t> & data) {
+++    std::vector<uint8_t> b;
+++    b.insert(b.end(), { 'R', 'I', 'F', 'F' });
+++    put32(b, 4 + 8 + 16 + 8 + 4 + 8 + (uint32_t) data.size());
+++    b.insert(b.end(), { 'W', 'A', 'V', 'E', 'f', 'm', 't', ' ' });
+++    put32(b, 16);
+++    put16(b, fmt);
+++    put16(b, ch);
+++    put32(b, sr);
+++    put32(b, sr*ch*bits/8);
+++    put16(b, ch*bits/8);
+++    put16(b, bits);
+++    b.insert(b.end(), { 'L', 'I', 'S', 'T' }); // a chunk to skip
+++    put32(b, 4);
+++    put32(b, 0);
+++    b.insert(b.end(), { 'd', 'a', 't', 'a' });
+++    put32(b, (uint32_t) data.size());
+++    b.insert(b.end(), data.begin(), data.end());
+++    const std::string path = tmp_path(name);
+++    FILE * f = std::fopen(path.c_str(), "wb");
+++    std::fwrite(b.data(), 1, b.size(), f);
+++    std::fclose(f);
+++    return path;
+++}
+++
+++static void test_wav() {
+++    std::string err;
+++    std::vector<float> pcm;
+++
+++    // 16 kHz stereo PCM16: the mean of the channels, each sample / 32768
+++    {
+++        std::vector<uint8_t> d;
+++        const int16_t l[3] = { 16384, -32768, 100 }, r[3] = { 0, -32768, -300 };
+++        for (int i = 0; i < 3; ++i) {
+++            put16(d, (uint16_t) l[i]);
+++            put16(d, (uint16_t) r[i]);
+++        }
+++        const std::string p = write_wav("s16.wav", 1, 2, 16000, 16, d);
+++        CHECK(common_diarize_read_wav(p, pcm, err));
+++        CHECK(pcm.size() == 3);
+++        CHECK(pcm[0] == 0.25f && pcm[1] == -1.0f && pcm[2] == (float) ((100*0.000030517578125f + -300*0.000030517578125f)/2.0));
+++        std::remove(p.c_str());
+++    }
+++    // 8 kHz mono float: resampled to 16 kHz by linear interpolation
+++    {
+++        std::vector<uint8_t> d;
+++        const float v[4] = { 0.0f, 1.0f, -1.0f, 0.5f };
+++        for (float f : v) {
+++            uint32_t u;
+++            std::memcpy(&u, &f, 4);
+++            put32(d, u);
+++        }
+++        const std::string p = write_wav("f32.wav", 3, 1, 8000, 32, d);
+++        CHECK(common_diarize_read_wav(p, pcm, err));
+++        CHECK(pcm.size() == 8);
+++        CHECK(pcm[0] == 0.0f && pcm[1] == 0.5f && pcm[2] == 1.0f && pcm[3] == 0.0f && pcm[6] == 0.5f && pcm[7] == 0.5f);
+++        std::remove(p.c_str());
+++    }
+++    // a format it does not read is refused, with the format named
+++    {
+++        const std::string p = write_wav("alaw.wav", 6, 1, 8000, 8, std::vector<uint8_t>(16, 0));
+++        err.clear();
+++        CHECK(!common_diarize_read_wav(p, pcm, err));
+++        CHECK(err.find("6/8") != std::string::npos);
+++        std::remove(p.c_str());
+++    }
+++    CHECK(!common_diarize_read_wav(tmp_path("missing.wav"), pcm, err));
+++
+++    // the resampler keeps a same-rate signal as it is
+++    const std::vector<float> same = { 0.1f, 0.2f, 0.3f };
+++    CHECK(common_diarize_resample(same, 16000, 16000) == same);
+++    CHECK(common_diarize_resample(std::vector<float>(48000, 0.0f), 48000, 16000).size() == 16000);
+++}
+++
+++int main() {
+++    test_config();
+++    test_mel();
+++    test_wav();
+++    if (n_failed) {
+++        std::fprintf(stderr, "test-diarize: %d checks failed\n", n_failed);
+++        return 1;
+++    }
+++    std::printf("test-diarize: OK\n");
+++    return 0;
+++}
++diff --git a/tests/test-llama-archs.cpp b/tests/test-llama-archs.cpp
++index 290dc9e3..9a719233 100644
++--- a/tests/test-llama-archs.cpp
+++++ b/tests/test-llama-archs.cpp
++@@ -1315,6 +1315,9 @@ static bool arch_supported(const llm_arch arch) {
++     if (arch == LLM_ARCH_KOKORO || arch == LLM_ARCH_TINY_VOCA) {
++         return false; // TODO encoder without memory, a sequence must fit in one ubatch
++     }
+++    if (arch == LLM_ARCH_PARAKEET) {
+++        return false; // an encoder without memory or vocabulary, read from parakeet.cpp's GGUF (common/diarize.h)
+++    }
++     if (arch == LLM_ARCH_PLM) {
++         return false; // TODO tensor shapes
++     }
++diff --git a/tools/CMakeLists.txt b/tools/CMakeLists.txt
++index 57d53df2..1cedb635 100644
++--- a/tools/CMakeLists.txt
+++++ b/tools/CMakeLists.txt
++@@ -15,6 +15,7 @@ llama_add_compile_flags()
++ if (EMSCRIPTEN)
++ else()
++     add_subdirectory(batched-bench)
+++    add_subdirectory(diarize)
++     add_subdirectory(gguf-split)
++     add_subdirectory(imatrix)
++     add_subdirectory(llama-bench)
++diff --git a/tools/diarize/CMakeLists.txt b/tools/diarize/CMakeLists.txt
++new file mode 100644
++index 00000000..4abf8a4e
++--- /dev/null
+++++ b/tools/diarize/CMakeLists.txt
++@@ -0,0 +1,7 @@
+++set(TARGET llama-diarize)
+++add_executable(${TARGET} diarize.cpp)
+++if(LLAMA_TOOLS_INSTALL)
+++    install(TARGETS ${TARGET} RUNTIME)
+++endif()
+++target_link_libraries(${TARGET} PRIVATE llama-common llama ${CMAKE_THREAD_LIBS_INIT})
+++target_compile_features(${TARGET} PRIVATE cxx_std_17)
++diff --git a/tools/diarize/diarize.cpp b/tools/diarize/diarize.cpp
++new file mode 100644
++index 00000000..6854c881
++--- /dev/null
+++++ b/tools/diarize/diarize.cpp
++@@ -0,0 +1,139 @@
+++// Speaker diarization of a WAV file with a Sortformer model (a parakeet.cpp diarization GGUF), common/diarize.h.
+++// Prints {"speakers":N,"segments":[{"speaker","start","end"}, ...]} as parakeet.cpp's diarize tool does.
+++//
+++// usage: llama-diarize -m model.gguf -f audio.wav [-t threads] [-ngl n] [-fa on|off|auto] [--dump prefix]
+++//   --dump writes prefix.mel (f32 [n_mels][T]) and prefix.probs (f32 [n_speakers][T]) for a parity check
+++
+++#include "diarize.h"
+++#include "llama.h"
+++
+++#include <chrono>
+++#include <cstdio>
+++#include <cstdlib>
+++#include <cstring>
+++#include <string>
+++#include <vector>
+++
+++static void usage(const char * argv0) {
+++    std::fprintf(stderr, "usage: %s -m model.gguf -f audio.wav [-t threads] [-ngl n] [-fa on|off|auto] [--dump prefix]\n", argv0);
+++}
+++
+++static bool write_f32(const std::string & path, const std::vector<float> & v) {
+++    FILE * f = std::fopen(path.c_str(), "wb");
+++    if (!f) {
+++        return false;
+++    }
+++    const bool ok = std::fwrite(v.data(), sizeof(float), v.size(), f) == v.size();
+++    return std::fclose(f) == 0 && ok;
+++}
+++
+++int main(int argc, char ** argv) {
+++    std::string model_path, wav_path, dump;
+++    int n_threads = 0;
+++    int n_gpu_layers = -1;
+++    llama_flash_attn_type fa = LLAMA_FLASH_ATTN_TYPE_AUTO;
+++
+++    for (int i = 1; i < argc; ++i) {
+++        const std::string a = argv[i];
+++        auto next = [&]() -> const char * {
+++            if (i + 1 >= argc) {
+++                usage(argv[0]);
+++                std::exit(1);
+++            }
+++            return argv[++i];
+++        };
+++        if (a == "-m" || a == "--model") {
+++            model_path = next();
+++        } else if (a == "-f" || a == "--file") {
+++            wav_path = next();
+++        } else if (a == "-t" || a == "--threads") {
+++            n_threads = std::atoi(next());
+++        } else if (a == "-ngl" || a == "--n-gpu-layers") {
+++            n_gpu_layers = std::atoi(next());
+++        } else if (a == "-fa" || a == "--flash-attn") {
+++            const std::string v = next();
+++            fa = v == "on" ? LLAMA_FLASH_ATTN_TYPE_ENABLED : v == "off" ? LLAMA_FLASH_ATTN_TYPE_DISABLED : LLAMA_FLASH_ATTN_TYPE_AUTO;
+++        } else if (a == "--dump") {
+++            dump = next();
+++        } else {
+++            usage(argv[0]);
+++            return 1;
+++        }
+++    }
+++    if (model_path.empty() || wav_path.empty()) {
+++        usage(argv[0]);
+++        return 1;
+++    }
+++
+++    std::string err;
+++    common_diarize_config cfg;
+++    if (!common_diarize_load_config(model_path, cfg, err)) {
+++        std::fprintf(stderr, "error: %s\n", err.c_str());
+++        return 1;
+++    }
+++    std::vector<float> pcm;
+++    if (!common_diarize_read_wav(wav_path, pcm, err)) {
+++        std::fprintf(stderr, "error: %s\n", err.c_str());
+++        return 1;
+++    }
+++
+++    llama_backend_init();
+++
+++    llama_model_params mparams = llama_model_default_params();
+++    mparams.n_gpu_layers = n_gpu_layers;
+++    llama_model * model = llama_model_load_from_file(model_path.c_str(), mparams);
+++    if (!model) {
+++        std::fprintf(stderr, "error: cannot load %s\n", model_path.c_str());
+++        return 1;
+++    }
+++
+++    llama_context_params cparams = llama_context_default_params();
+++    cparams.n_ctx = 0;
+++    cparams.n_batch = 0;
+++    cparams.n_ubatch = 0;
+++    common_diarize_context_params(cfg, cparams);
+++    cparams.flash_attn_type = fa;
+++    if (n_threads > 0) {
+++        cparams.n_threads = n_threads;
+++        cparams.n_threads_batch = n_threads;
+++    }
+++    llama_context * ctx = llama_init_from_model(model, cparams);
+++    if (!ctx) {
+++        std::fprintf(stderr, "error: cannot create a context\n");
+++        llama_model_free(model);
+++        return 1;
+++    }
+++
+++    const auto t0 = std::chrono::steady_clock::now();
+++    common_diarize_result res;
+++    const bool ok = common_diarize_pcm(ctx, cfg, pcm, res, err);
+++    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+++    if (!ok) {
+++        std::fprintf(stderr, "error: %s\n", err.c_str());
+++        llama_free(ctx);
+++        llama_model_free(model);
+++        return 1;
+++    }
+++    std::fprintf(stderr, "diarized %.2f s of audio in %.1f ms (%d frames)\n", pcm.size()/16000.0, ms, res.n_frames);
+++
+++    if (!dump.empty()) {
+++        std::vector<float> mel;
+++        int T = 0;
+++        common_diarize_mel(cfg, pcm, mel, T);
+++        if (!write_f32(dump + ".mel", mel) || !write_f32(dump + ".probs", res.probs)) {
+++            std::fprintf(stderr, "error: cannot write %s.*\n", dump.c_str());
+++        }
+++    }
+++
+++    std::printf("{\"speakers\":%d,\"segments\":[", res.n_speakers);
+++    for (size_t i = 0; i < res.segments.size(); ++i) {
+++        const auto & s = res.segments[i];
+++        std::printf("%s{\"speaker\":%d,\"start\":%.2f,\"end\":%.2f}", i ? "," : "", s.speaker, s.start, s.end);
+++    }
+++    std::printf("]}\n");
+++
+++    llama_free(ctx);
+++    llama_model_free(model);
+++    llama_backend_free();
+++    return 0;
+++}
+-- 
+2.43.0
+

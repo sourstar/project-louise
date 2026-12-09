@@ -196,8 +196,8 @@ def test_the_server_ignores_another_app_s_token_cookie():
     the cookie refuses only when it is a credential of this server, and counts as one where that cannot be told."""
     lines = _lines(SERVER)[1]
     patch = "v520/server/0015-fix-addons-another-app-s-token-cookie-does-not-refus.patch"
-    assert lines[-1] == patch
-    assert lines[-2] == "v520/server/0014-fix-xsysinfo-an-APU-s-carve-out-is-its-VRAM-its-GTT-.patch"
+    assert lines.index(patch) == lines.index(
+        "v520/server/0014-fix-xsysinfo-an-APU-s-carve-out-is-its-VRAM-its-GTT-.patch") + 1
     _carries_as_filed(patch, UPSTREAM / "localai-token-cookie-other-app" / "token-cookie-not-a-credential.diff")
     carried = (PATCHES / patch).read_text(encoding="utf-8")
     for said in ("func TokenCookieIsCredential(c echo.Context) bool", "c.Set(contextKeyCredentialCheck, credential)",
@@ -207,7 +207,7 @@ def test_the_server_ignores_another_app_s_token_cookie():
                  "refuses any token cookie where the auth middleware did not run",
                  "refuses the session with a named key of this server in the token cookie"):
         assert said in carried, said
-    assert "| server (`server.series`) | the same | P1 + 14 | `53b00359` (`bf476753` before 0015," in README
+    assert "`53b00359` before 0016, `bf476753` before 0015," in README
     assert "The tree after 0015 is 53b00359." in " ".join(SERVER.read_text(encoding="utf-8").split())
 
 
@@ -341,3 +341,119 @@ def test_each_carried_patch_says_what_it_passed_on_the_cpu_device():
         assert re.search(r"\b(\d+)/\1\b", said[said.index("the carried tree's"):]), new
     q8 = (PATCHES / LEFT_OUT["staged/0050-llama-cpp-sycl-q8-1-block-sum.patch"]).read_text(encoding="utf-8")
     assert "FLASH_ATTN_EXT stops on SIGFPE" in " ".join(q8.split())
+
+
+def test_the_server_offers_llama_cpp_for_diarization():
+    """#70 (2026-12-09, the operator: "I want to load a parakeet model in localai with our llama.cpp engine"): the
+    server's capability table lets llama-cpp answer Diarize, and a model that declares known_usecases:
+    [diarization] is offered for it; the backend's default usecase stays chat. Carried last, as 0016."""
+    lines = _lines(SERVER)[1]
+    patch = "v520/server/0016-feat-config-llama-cpp-answers-speaker-diarization-Ne.patch"
+    assert lines[-1] == patch
+    assert lines[-2] == "v520/server/0015-fix-addons-another-app-s-token-cookie-does-not-refus.patch"
+    carried = (PATCHES / patch).read_text(encoding="utf-8")
+    for said in ("MethodAudioTranscription, MethodAudioToAudioStream, MethodDiarize},",
+                 "UsecaseTranscript, UsecaseRealtimeAudio, UsecaseDiarization},",
+                 'Describe("llama-cpp diarization"', "known_usecases: [diarization]"):
+        assert said in carried, said
+    assert not re.search(r"(?m)^\+.*DefaultUsecases:", carried), "the default usecase is not touched"
+    assert "| server (`server.series`) | the same | P1 + 15 | `89fbd5e8` (`53b00359` before 0016," in README
+    assert "The tree after 0016 is 89fbd5e8." in " ".join(SERVER.read_text(encoding="utf-8").split())
+
+
+# Speaker diarization on our engine (#69, #70; the operator, 2026-12-09: "I want to load a parakeet model in localai
+# with our llama.cpp engine", "because of the many memory management and performance improvements").
+SPEECH = PATCHES / "staged" / "engine-520-speech.series"
+SPEECH_NAME = "12008e68e3f4"
+SPEECH_ADDS = {   # commit -> the inner patch it adds (None: the backend's own files)
+    "v520/engine/0042-feat-llama-cpp-Nemotron-3-Diarization-as-a-llama.cpp.patch": "1046-parakeet-diarization.patch",
+    "v520/engine/0043-fix-llama-cpp-test-llama-archs-skips-OmniVoice-whose.patch": "1047-tests-archs-skip-omnivoice.patch",
+    "v520/engine/0044-feat-llama-cpp-the-Diarize-RPC-for-a-speaker-diariza.patch": None,
+}
+# what goes to llama.cpp and to LocalAI upstream names nothing of ours (tests/test_upstream_reports_ready_to_file.py)
+PRIVATE = ("Louise", "louise", "München", "Munchen", "Tensor", "sourstar", "VeGa", "vega", "keeper",
+           "192.168.", "localai-bugs", "deploy/", "docs/notes", "Claude", "the node", "TrueNAS")
+
+
+def _added_code(patch: Path) -> str:
+    """The lines a LocalAI patch adds, without its mail header (the From: line names the author)."""
+    text = patch.read_text(encoding="utf-8")
+    return "\n".join(l[1:] for l in text[text.index("\n---\n"):].split("\n") if l.startswith("+") and not l.startswith("+++"))
+
+
+def test_the_speech_engine_is_launches_plus_diarization():
+    """engine-520-speech = engine-520-launches (23c894a110b0) + 0042-0044, with the inner patches numbered after
+    every other (1046, 1047); 0044 adds the backend's files and no inner patch."""
+    launches, speech = _lines(LAUNCHES), _lines(SPEECH)
+    assert speech[0] == launches[0] == BASE
+    assert speech[1] == launches[1] + list(SPEECH_ADDS)
+    before = set()
+    for line in launches[1]:
+        before |= _inner_added(PATCHES / line)
+    for line, inner in SPEECH_ADDS.items():
+        added = _inner_added(PATCHES / line)
+        if inner is None:
+            assert not added, line
+        else:
+            assert added == {inner} and max(before) < inner, line
+            before.add(inner)
+
+
+def test_inner_1046_reads_parakeet_cpp_s_file_as_shipped_and_says_what_it_checked():
+    inner = _inner_content(PATCHES / "v520/engine/0042-feat-llama-cpp-Nemotron-3-Diarization-as-a-llama.cpp.patch")
+    for said in ("LLM_ARCH_PARAKEET", "parakeet_adapt", "bool common_diarize_pcm(", "compress_spkcache",
+                 "tests/test-diarize.cpp", "tools/diarize/diarize.cpp",
+                 # the flag column contiguous: SYCL's SCALE reads its source flat, so the graph stays on the device
+                 "ggml_tensor * flag = ggml_cont(ctx0, ggml_view_2d(",
+                 "Per-feature normalization", "the 5 segments identical", "f16 848 ms against parakeet.cpp's 833 ms",
+                 "segments identical to parakeet.cpp's with that file", "It is the card's to run."):
+        assert said in " ".join(inner.split()) or said in inner, said
+    assert inner.isascii()
+    for word in PRIVATE:
+        assert word not in inner, word
+
+
+def test_inner_1047_skips_omnivoice_in_the_archs_test():
+    """test-llama-archs stopped at omnivoice (exit 255) and tested nothing after it, parakeet's skip included."""
+    inner = _inner_content(PATCHES / "v520/engine/0043-fix-llama-cpp-test-llama-archs-skips-OmniVoice-whose.patch")
+    assert "+    if (arch == LLM_ARCH_OMNIVOICE) {\n+        return false;" in inner
+    assert "all 162 tests passed" in inner and inner.isascii()
+    for word in PRIVATE:
+        assert word not in inner, word
+
+
+def test_the_backend_answers_diarize_and_nothing_else_for_a_diarizer():
+    """0044: Diarize for a parakeet file, refusals by name, the other RPCs Unimplemented, Free and Status by the park;
+    prepare.sh switches it on only for a llama.cpp that has it, and the reply logic has its unit test."""
+    patch = PATCHES / "v520/engine/0044-feat-llama-cpp-the-Diarize-RPC-for-a-speaker-diariza.patch"
+    code = _added_code(patch)
+    for said in ("grpc::Status Diarize(", "#if LOCALAI_HAS_DIARIZE", "gguf_is_parakeet(params.model.path)",
+                 "include_sounds: this backend has no sound-event model", "it answers Diarize only",
+                 "diarize_postprocess(", "freeDiarizer(", "statusDiarizer(",
+                 'grep -q "common_diarize_pcm" llama.cpp/common/diarize.h', "#define LOCALAI_HAS_DIARIZE ${HAS_DIARIZE}",
+                 "add_test(NAME diarize_reply_test COMMAND diarize_reply_test)", "cp -r diarize_model.h"):
+        assert said in code, said
+    # every RPC a chat model answers refuses a diarizer first, after its auth check
+    assert code.count("if (loaded_diarizer) return diarizer_only();") == 14
+    text = patch.read_text(encoding="utf-8")
+    for new in ("diarize_reply.h", "diarize_reply_test.cpp", "diarize_model.h"):
+        assert re.search(rf"(?m)^diff --git a/backend/cpp/llama-cpp/{new} b/\S+\nnew file mode", text), new
+    for word in PRIVATE:
+        assert word not in code, word
+
+
+def test_the_speech_engine_is_a_series_of_mails_with_its_name_held():
+    base, lines = _lines(SPEECH)
+    assert base == BASE and all((PATCHES / l).is_file() for l in lines) and len(lines) == len(set(lines))
+    for line in SPEECH_ADDS:
+        text = (PATCHES / line).read_text(encoding="utf-8")
+        assert text.startswith("From 0000000000000000000000000000000000000000 "), line
+        assert not re.search(r"^(Signed-off-by|Co-Authored-By):", text[:text.index("\n---\n")],
+                             re.MULTILINE | re.IGNORECASE)
+    done = subprocess.run(["sh", str(ROOT / "deploy" / "localai" / "llama-cpp" / "build.sh"), "sycl_f16",
+                           "/nonexistent"], capture_output=True, text=True, check=False,
+                          env=dict(os.environ, SERIES_FILE=str(SPEECH), NAME_ONLY="1"), cwd=ROOT)
+    assert done.stdout.strip() == SPEECH_NAME, done.stderr
+    assert SPEECH_NAME in README and "engine-520-speech" in README
+    assert "| P1 + 43 | `b91bef7c` (`e89f2589` before 0042) |" in README
+    assert "The swap needs the operator's own word" in README

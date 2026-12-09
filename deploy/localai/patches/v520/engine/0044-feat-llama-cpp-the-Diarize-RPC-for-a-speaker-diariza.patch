@@ -1,0 +1,1036 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 12:31:22 +0000
+Subject: [PATCH] feat(llama-cpp): the Diarize RPC for a speaker diarization
+ model (Nemotron-3-Diarization)
+
+With a llama.cpp that has the "parakeet" architecture (1046), a model
+whose file says general.architecture "parakeet" loads as a diarizer, and
+the backend answers Diarize for it, as the parakeet-cpp backend does:
+
+- the segments of each speaker, merged within min_duration_off and then
+  those shorter than min_duration_on dropped (NeMo's order), ids in start
+  order; num_speakers counts the speakers present, not the 8 slots;
+  duration is the audio's;
+- include_speaker_profiles and include_sounds are refused by name
+  (Unimplemented: no speaker encoder, no sound-event model), never answered
+  with empty lists; num/min/max_speakers, clustering_threshold,
+  include_text and known_voices are served and logged as ignored;
+- a missing or unreadable audio file is InvalidArgument; no room on the
+  device for the context or a step is ResourceExhausted, as for any model.
+
+The model is not a server_context model: a context is made for each
+request and freed after it, so the weights alone stay on the device and
+can park. Free parks them where they can park (Free's FREE_PARKED, Status
+names parks, unparks and no_room), and the next request or LoadModel
+brings them back; where they cannot, Free and Status answer as for a chat
+model that cannot park. Every other RPC answers Unimplemented ("it answers
+Diarize only"); Health, ModelMetadata and GetMetrics answer OK. A
+llama.cpp without the architecture leaves all of this out
+(LOCALAI_HAS_DIARIZE 0): the file fails its load as before.
+
+diarize_reply.h holds the post-processing and the request fields, with its
+unit test (diarize_reply_test, on the fixture's real segments);
+diarize_model.h holds the model, its context per request and its park.
+
+Checked: the backend builds on a CPU (g++, gRPC 1.51); diarize_reply_test
+passes. End to end over gRPC with parakeet.cpp's two_speakers.wav (23.6 s):
+LoadModel twice, Diarize gives llama-diarize's 5 segments (f16 and q8_0),
+the filters, the refusals, InvalidArgument, the other RPCs' answers,
+Free and Status on the CPU, SIGTERM. The same with the weights on SYCL's
+OpenCL CPU device on a 4 s cut (flash attention off: that device's
+launcher traps). The park cycle needs device virtual memory, which that
+device lacks: it is the card's to run.
+
+Assisted-by: Claude Code
+---
+ backend/cpp/llama-cpp/CMakeLists.txt         |   6 +
+ backend/cpp/llama-cpp/diarize_model.h        | 173 ++++++++++++
+ backend/cpp/llama-cpp/diarize_reply.h        | 150 +++++++++++
+ backend/cpp/llama-cpp/diarize_reply_test.cpp | 117 +++++++++
+ backend/cpp/llama-cpp/grpc-server.cpp        | 263 ++++++++++++++++++-
+ backend/cpp/llama-cpp/prepare.sh             |  14 +
+ 6 files changed, 720 insertions(+), 3 deletions(-)
+ create mode 100644 backend/cpp/llama-cpp/diarize_model.h
+ create mode 100644 backend/cpp/llama-cpp/diarize_reply.h
+ create mode 100644 backend/cpp/llama-cpp/diarize_reply_test.cpp
+
+diff --git a/backend/cpp/llama-cpp/CMakeLists.txt b/backend/cpp/llama-cpp/CMakeLists.txt
+index fc7b184..b233ad3 100644
+--- a/backend/cpp/llama-cpp/CMakeLists.txt
++++ b/backend/cpp/llama-cpp/CMakeLists.txt
+@@ -136,6 +136,12 @@ if(LLAMA_GRPC_BUILD_TESTS)
+     target_compile_features(park_reply_test PRIVATE cxx_std_17)
+     add_test(NAME park_reply_test COMMAND park_reply_test)
+ 
++    # The Diarize RPC's post-processing and request fields (diarize_reply.h) — standard library only.
++    add_executable(diarize_reply_test diarize_reply_test.cpp diarize_reply.h)
++    target_include_directories(diarize_reply_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
++    target_compile_features(diarize_reply_test PRIVATE cxx_std_17)
++    add_test(NAME diarize_reply_test COMMAND diarize_reply_test)
++
+     add_executable(passthrough_options_test passthrough_options_test.cpp passthrough_options.h)
+     target_include_directories(passthrough_options_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+     target_compile_features(passthrough_options_test PRIVATE cxx_std_17)
+diff --git a/backend/cpp/llama-cpp/diarize_model.h b/backend/cpp/llama-cpp/diarize_model.h
+new file mode 100644
+index 0000000..33bdc11
+--- /dev/null
++++ b/backend/cpp/llama-cpp/diarize_model.h
+@@ -0,0 +1,173 @@
++// A speaker diarization model held by the backend: llama.cpp's architecture
++// "parakeet" (parakeet.cpp's Nemotron-3-Diarization GGUF, read as shipped),
++// run by common/diarize.h.
++//
++// It is not a server_context model: it has no vocabulary, no slots and no
++// text. The process holds the model; a context is made for each request and
++// freed after it (the context on demand every model here has: between
++// requests the device holds the weights only), so the weights can park
++// (llama_model_park needs no context to exist) and come back. One request at
++// a time: a window is one ubatch and the context is the request's.
++//
++// No gRPC here: grpc-server.cpp maps the outcomes to codes.
++#pragma once
++
++#include "diarize.h"   // common/diarize.h
++#include "gguf.h"
++#include "llama.h"
++
++#include <mutex>
++#include <string>
++#include <vector>
++
++namespace llama_grpc {
++
++// The file's general.architecture is "parakeet": read from the header only,
++// no tensor is loaded.
++inline bool gguf_is_parakeet(const std::string & path) {
++    gguf_init_params ip = { /*.no_alloc =*/ true, /*.ctx =*/ nullptr };
++    gguf_context * g = gguf_init_from_file(path.c_str(), ip);
++    if (g == nullptr) {
++        return false;
++    }
++    const int64_t id = gguf_find_key(g, "general.architecture");
++    const bool yes = id >= 0 && gguf_get_kv_type(g, id) == GGUF_TYPE_STRING &&
++                     std::string(gguf_get_val_str(g, id)) == "parakeet";
++    gguf_free(g);
++    return yes;
++}
++
++enum class diarize_outcome {
++    ok,
++    no_room,   // the device had no memory for the context, a step or the weights' return: a refusal of the moment
++    busy,      // a request is running (park only): not now
++    failed,    // anything else, with its message
++};
++
++class diarize_model {
++public:
++    diarize_model() = default;
++    diarize_model(const diarize_model &) = delete;
++    diarize_model & operator=(const diarize_model &) = delete;
++    ~diarize_model() {
++        if (model_ != nullptr) {
++            llama_model_free(model_);
++        }
++    }
++
++    bool loaded() const { return model_ != nullptr; }
++
++    // Loads the model with the load's model parameters and keeps the
++    // context parameters for the requests (the diarization window in one
++    // ubatch, embeddings, no pooling). A context is made once here and freed,
++    // so that a model whose context cannot be made fails its load, not its
++    // first request.
++    diarize_outcome load(const std::string & path, const llama_model_params & mparams, const llama_context_params & cbase,
++                         std::string & err) {
++        if (!common_diarize_load_config(path, cfg_, err)) {
++            return diarize_outcome::failed;
++        }
++        model_ = llama_model_load_from_file(path.c_str(), mparams);
++        if (model_ == nullptr) {
++            err = "the model could not be loaded: " + path;
++            return diarize_outcome::failed;
++        }
++        cparams_ = cbase;
++        common_diarize_context_params(cfg_, cparams_);
++        llama_context * ctx = llama_init_from_model(model_, cparams_);
++        if (ctx == nullptr) {
++            err = "no context could be made for the model (n_ubatch " + std::to_string(cparams_.n_ubatch) + ")";
++            llama_model_free(model_);
++            model_ = nullptr;
++            return diarize_outcome::no_room;
++        }
++        llama_free(ctx);
++        return diarize_outcome::ok;
++    }
++
++    // Diarizes 16 kHz mono audio. The weights come back first if they were
++    // parked. n_threads <= 0: the load's.
++    diarize_outcome run(const std::vector<float> & pcm16k, int n_threads, common_diarize_result & res, std::string & err) {
++        std::lock_guard<std::mutex> lock(mu_);
++        if (model_ == nullptr) {
++            err = "no diarization model is loaded";
++            return diarize_outcome::failed;
++        }
++        if (llama_model_is_parked(model_)) {
++            const diarize_outcome back = unpark_locked(err);
++            if (back != diarize_outcome::ok) {
++                return back;
++            }
++        }
++        llama_context_params cp = cparams_;
++        if (n_threads > 0) {
++            cp.n_threads = n_threads;
++            cp.n_threads_batch = n_threads;
++        }
++        llama_context * ctx = llama_init_from_model(model_, cp);
++        if (ctx == nullptr) {
++            err = "no room on the device for the diarization context";
++            return diarize_outcome::no_room;
++        }
++        const bool ok = common_diarize_pcm(ctx, cfg_, pcm16k, res, err);
++        llama_free(ctx);
++        if (ok) {
++            return diarize_outcome::ok;
++        }
++        return res.process_rc == LLAMA_PROCESS_NO_MEMORY ? diarize_outcome::no_room : diarize_outcome::failed;
++    }
++
++    bool can_park() const { return model_ != nullptr && llama_model_can_park(model_); }
++    bool is_parked() const { return model_ != nullptr && llama_model_is_parked(model_); }
++    uint64_t park_size() const { return model_ != nullptr ? llama_model_park_size(model_) : 0; }
++    bool busy() {
++        std::unique_lock<std::mutex> lock(mu_, std::try_to_lock);
++        return !lock.owns_lock();
++    }
++
++    // The weights leave the device. Not while a request runs (busy): Free
++    // answers "not now" and the model stays.
++    diarize_outcome park(std::string & err) {
++        std::unique_lock<std::mutex> lock(mu_, std::try_to_lock);
++        if (!lock.owns_lock()) {
++            err = "busy: a diarization request is running";
++            return diarize_outcome::busy;
++        }
++        switch (llama_model_park(model_)) {
++            case GGML_BACKEND_PARK_OK:        n_park_++; return diarize_outcome::ok;
++            case GGML_BACKEND_PARK_NO_MEMORY: err = "the host has no room for the weights"; return diarize_outcome::no_room;
++            default:                          err = "the weights could not be parked"; return diarize_outcome::failed;
++        }
++    }
++
++    // The weights come back (a LoadModel for the model already held).
++    diarize_outcome unpark(std::string & err) {
++        std::lock_guard<std::mutex> lock(mu_);
++        return unpark_locked(err);
++    }
++
++    uint64_t n_park() const { return n_park_; }
++    uint64_t n_unpark() const { return n_unpark_; }
++    uint64_t n_no_room() const { return n_no_room_; }
++    void count_no_room() { n_no_room_++; }
++
++private:
++    diarize_outcome unpark_locked(std::string & err) {
++        if (!llama_model_is_parked(model_)) {
++            return diarize_outcome::ok;
++        }
++        switch (llama_model_unpark(model_)) {
++            case GGML_BACKEND_PARK_OK:        n_unpark_++; return diarize_outcome::ok;
++            case GGML_BACKEND_PARK_NO_MEMORY: err = "no room on the device for the weights to come back"; return diarize_outcome::no_room;
++            default:                          err = "the weights could not come back to the device"; return diarize_outcome::failed;
++        }
++    }
++
++    llama_model *         model_ = nullptr;
++    common_diarize_config cfg_;
++    llama_context_params  cparams_ = {};
++    std::mutex            mu_;
++    uint64_t              n_park_ = 0, n_unpark_ = 0, n_no_room_ = 0;
++};
++
++} // namespace llama_grpc
+diff --git a/backend/cpp/llama-cpp/diarize_reply.h b/backend/cpp/llama-cpp/diarize_reply.h
+new file mode 100644
+index 0000000..36cbce9
+--- /dev/null
++++ b/backend/cpp/llama-cpp/diarize_reply.h
+@@ -0,0 +1,150 @@
++// Speaker diarization: what the Diarize RPC does with the model's segments,
++// and which request fields it reads.
++//
++// A Sortformer diarization model (parakeet.cpp's GGUF, loaded by libllama as
++// architecture "parakeet", llama.cpp's common/diarize.h) labels who spoke
++// when. The RPC answers as the parakeet-cpp backend does for the same model:
++// the same post-processing, in the same order, and the same fields read or
++// refused. This header holds that, apart from grpc-server.cpp, so that it is
++// tested without a model.
++//
++// Standard library only.
++#pragma once
++
++#include <algorithm>
++#include <map>
++#include <set>
++#include <string>
++#include <vector>
++
++namespace llama_grpc {
++
++struct diarize_segment {
++    int         id = 0;
++    float       start = 0.0f; // seconds
++    float       end   = 0.0f; // seconds
++    std::string speaker;      // the model's slot, as a decimal string ("0", "1", ...)
++};
++
++// What a request asks that this model cannot give.
++struct diarize_request_fields {
++    int   num_speakers = 0;
++    int   min_speakers = 0;
++    int   max_speakers = 0;
++    float clustering_threshold = 0.0f;
++    bool  include_text = false;
++    bool  include_speaker_profiles = false;
++    bool  include_sounds = false;
++    bool  known_voices = false;
++};
++
++// The fields refused: the proto says a backend without the capability must
++// reject them, never answer without (speaker profiles: "unsupported backends
++// must reject"; sounds: "must reject, never return an empty list"). Empty
++// when the request is served.
++inline std::string diarize_refused(const diarize_request_fields & f) {
++    if (f.include_speaker_profiles) {
++        return "include_speaker_profiles: this backend has no speaker encoder to make speaker profiles";
++    }
++    if (f.include_sounds) {
++        return "include_sounds: this backend has no sound-event model";
++    }
++    return "";
++}
++
++// The fields read as parakeet-cpp reads them for this model and logged, not
++// refused: Sortformer is end to end with a fixed number of speaker slots, so
++// it has no speaker count or clustering distance to set; text comes only from
++// a speech recognizer beside it, and names only from a speaker encoder, which
++// this backend does not load (segments carry neither, as parakeet-cpp's do
++// without them).
++inline std::vector<std::string> diarize_ignored(const diarize_request_fields & f) {
++    std::vector<std::string> out;
++    if (f.num_speakers != 0)            out.push_back("num_speakers");
++    if (f.min_speakers != 0)            out.push_back("min_speakers");
++    if (f.max_speakers != 0)            out.push_back("max_speakers");
++    if (f.clustering_threshold != 0.0f) out.push_back("clustering_threshold");
++    if (f.include_text)                 out.push_back("include_text");
++    if (f.known_voices)                 out.push_back("known_voices");
++    return out;
++}
++
++// Same-speaker segments whose gap is shorter than min_off become one. Grouped
++// by speaker first, in first-seen order, so that A, B, A still merges the two
++// A's; then sorted again by start (a stable sort: equal starts keep their
++// order). Different speakers are never merged. min_off <= 0: no merging.
++inline std::vector<diarize_segment> diarize_merge_close(std::vector<diarize_segment> segs, float min_off) {
++    if (min_off <= 0.0f || segs.size() < 2) {
++        return segs;
++    }
++    std::vector<std::string> order;
++    std::map<std::string, std::vector<diarize_segment>> by_speaker;
++    for (const auto & s : segs) {
++        if (by_speaker.find(s.speaker) == by_speaker.end()) {
++            order.push_back(s.speaker);
++        }
++        by_speaker[s.speaker].push_back(s);
++    }
++    std::vector<diarize_segment> out;
++    out.reserve(segs.size());
++    for (const auto & speaker : order) {
++        const auto & group = by_speaker[speaker];
++        std::vector<diarize_segment> merged = { group[0] };
++        for (size_t i = 1; i < group.size(); i++) {
++            diarize_segment & prev = merged.back();
++            if (group[i].start - prev.end < min_off) {
++                prev.end = std::max(prev.end, group[i].end);
++                continue;
++            }
++            merged.push_back(group[i]);
++        }
++        out.insert(out.end(), merged.begin(), merged.end());
++    }
++    std::stable_sort(out.begin(), out.end(),
++                     [](const diarize_segment & a, const diarize_segment & b) { return a.start < b.start; });
++    return out;
++}
++
++// Segments shorter than min_on are dropped. min_on <= 0: none.
++inline std::vector<diarize_segment> diarize_drop_short(std::vector<diarize_segment> segs, float min_on) {
++    if (min_on <= 0.0f) {
++        return segs;
++    }
++    segs.erase(std::remove_if(segs.begin(), segs.end(),
++                              [&](const diarize_segment & s) { return s.end - s.start < min_on; }),
++               segs.end());
++    return segs;
++}
++
++// The request's post-processing, in NeMo's order: merge first, then drop (a
++// drop first would leave gaps it made unmerged); then ids 0, 1, ... on what
++// is left.
++inline std::vector<diarize_segment> diarize_postprocess(std::vector<diarize_segment> segs, float min_on, float min_off) {
++    segs = diarize_drop_short(diarize_merge_close(std::move(segs), min_off), min_on);
++    for (size_t i = 0; i < segs.size(); i++) {
++        segs[i].id = (int) i;
++    }
++    return segs;
++}
++
++// num_speakers of the answer: the distinct labels present, not the model's
++// number of slots.
++inline int diarize_distinct_speakers(const std::vector<diarize_segment> & segs) {
++    std::set<std::string> seen;
++    for (const auto & s : segs) {
++        seen.insert(s.speaker);
++    }
++    return (int) seen.size();
++}
++
++// The answer of an RPC that is not Diarize while a diarization model is
++// loaded: the model has no vocabulary and no text, so nothing else can run
++// on it (UNIMPLEMENTED: the same answer every time).
++inline constexpr const char * DIARIZER_ONLY =
++    "llama-cpp: the loaded model is a speaker diarization model, it answers Diarize only";
++
++// The answer of Diarize when the loaded model is not a diarization model.
++inline constexpr const char * NOT_A_DIARIZER =
++    "llama-cpp: the loaded model is not a speaker diarization model";
++
++} // namespace llama_grpc
+diff --git a/backend/cpp/llama-cpp/diarize_reply_test.cpp b/backend/cpp/llama-cpp/diarize_reply_test.cpp
+new file mode 100644
+index 0000000..3574d85
+--- /dev/null
++++ b/backend/cpp/llama-cpp/diarize_reply_test.cpp
+@@ -0,0 +1,117 @@
++// Unit test for the Diarize RPC's post-processing and request fields (diarize_reply.h).
++//
++// Build & run standalone (standard library only):
++//   g++ -std=c++17 diarize_reply_test.cpp -o t && ./t
++
++#include <cstdio>
++#include <string>
++#include <vector>
++
++#include "diarize_reply.h"
++
++using llama_grpc::diarize_segment;
++
++static int failures = 0;
++
++static void check(bool ok, const std::string & name) {
++    if (!ok) {
++        failures++;
++        fprintf(stderr, "FAIL: %s\n", name.c_str());
++    } else {
++        fprintf(stderr, "ok:   %s\n", name.c_str());
++    }
++}
++
++static diarize_segment seg(float start, float end, const char * speaker) {
++    diarize_segment s;
++    s.start = start;
++    s.end = end;
++    s.speaker = speaker;
++    return s;
++}
++
++static std::string show(const std::vector<diarize_segment> & segs) {
++    std::string out;
++    char buf[64];
++    for (const auto & s : segs) {
++        snprintf(buf, sizeof(buf), "%s%d:%s[%.2f,%.2f]", out.empty() ? "" : " ", s.id, s.speaker.c_str(), s.start, s.end);
++        out += buf;
++    }
++    return out;
++}
++
++int main() {
++    // the segments of parakeet.cpp's two_speakers.wav fixture, as the model gives them
++    const std::vector<diarize_segment> clip = {
++        seg(0.50f, 5.52f, "0"), seg(6.85f, 10.81f, "1"), seg(11.38f, 13.49f, "1"),
++        seg(14.78f, 18.75f, "0"), seg(20.10f, 23.60f, "1"),
++    };
++
++    // no filter: the segments as they are, numbered
++    auto out = llama_grpc::diarize_postprocess(clip, 0.0f, 0.0f);
++    check(show(out) == "0:0[0.50,5.52] 1:1[6.85,10.81] 2:1[11.38,13.49] 3:0[14.78,18.75] 4:1[20.10,23.60]",
++          "no filter: every segment, ids 0.. in start order: " + show(out));
++    check(llama_grpc::diarize_distinct_speakers(out) == 2, "num_speakers: the distinct labels present (2), not the slots (8)");
++
++    // min_duration_off merges within a speaker only, across another speaker's turn
++    out = llama_grpc::diarize_postprocess(clip, 0.0f, 0.5f);
++    check(show(out) == "0:0[0.50,5.52] 1:1[6.85,10.81] 2:1[11.38,13.49] 3:0[14.78,18.75] 4:1[20.10,23.60]",
++          "min_duration_off 0.5: speaker 1's gap of 0.57 s stays: " + show(out));
++    out = llama_grpc::diarize_postprocess(clip, 0.0f, 0.6f);
++    check(show(out) == "0:0[0.50,5.52] 1:1[6.85,13.49] 2:0[14.78,18.75] 3:1[20.10,23.60]",
++          "min_duration_off 0.6: speaker 1's gap of 0.57 s merges: " + show(out));
++    out = llama_grpc::diarize_postprocess(clip, 0.0f, 9.5f);
++    check(show(out) == "0:0[0.50,18.75] 1:1[6.85,23.60]",
++          "min_duration_off 9.5: each speaker's gaps merge across the other's turns: " + show(out));
++    {
++        std::vector<diarize_segment> two = { seg(0.0f, 1.0f, "0"), seg(1.1f, 2.0f, "1") };
++        out = llama_grpc::diarize_postprocess(two, 0.0f, 10.0f);
++        check(out.size() == 2, "different speakers are never merged, whatever the gap");
++    }
++    {
++        std::vector<diarize_segment> inside = { seg(0.0f, 5.0f, "0"), seg(1.0f, 2.0f, "0") };
++        out = llama_grpc::diarize_postprocess(inside, 0.0f, 0.1f);
++        check(show(out) == "0:0[0.00,5.00]", "a segment inside the one before merges without shortening it: " + show(out));
++    }
++
++    // min_duration_on drops, after the merge
++    out = llama_grpc::diarize_postprocess(clip, 2.2f, 0.0f);
++    check(show(out) == "0:0[0.50,5.52] 1:1[6.85,10.81] 2:0[14.78,18.75] 3:1[20.10,23.60]",
++          "min_duration_on 2.2: the 2.11 s segment is dropped and the ids follow: " + show(out));
++    out = llama_grpc::diarize_postprocess(clip, 2.2f, 0.6f);
++    check(show(out) == "0:0[0.50,5.52] 1:1[6.85,13.49] 2:0[14.78,18.75] 3:1[20.10,23.60]",
++          "both: the 2.11 s segment is merged first, and the merged one is long enough: " + show(out));
++    {
++        // two short pieces of one speaker: merged first they pass, dropped first they would be lost
++        std::vector<diarize_segment> pieces = { seg(0.0f, 0.3f, "0"), seg(0.4f, 0.7f, "0") };
++        out = llama_grpc::diarize_postprocess(pieces, 0.5f, 0.2f);
++        check(show(out) == "0:0[0.00,0.70]", "merge before drop (NeMo's order): " + show(out));
++    }
++    check(llama_grpc::diarize_postprocess({}, 1.0f, 1.0f).empty(), "no segments: none, nothing fails");
++    check(llama_grpc::diarize_distinct_speakers({}) == 0, "no segments: no speakers");
++
++    // the request's fields
++    llama_grpc::diarize_request_fields f;
++    check(llama_grpc::diarize_refused(f).empty() && llama_grpc::diarize_ignored(f).empty(), "a plain request: served, nothing ignored");
++    f.include_speaker_profiles = true;
++    check(llama_grpc::diarize_refused(f).rfind("include_speaker_profiles:", 0) == 0, "speaker profiles: refused by name");
++    f = {};
++    f.include_sounds = true;
++    check(llama_grpc::diarize_refused(f).rfind("include_sounds:", 0) == 0, "sounds: refused by name, never an empty list");
++    f = {};
++    f.num_speakers = 2; f.min_speakers = 1; f.max_speakers = 3; f.clustering_threshold = 0.7f;
++    f.include_text = true; f.known_voices = true;
++    const auto ignored = llama_grpc::diarize_ignored(f);
++    check(llama_grpc::diarize_refused(f).empty() && ignored.size() == 6 && ignored.front() == "num_speakers" &&
++          ignored.back() == "known_voices",
++          "speaker counts, clustering, text and known voices: served and logged as ignored, as parakeet-cpp does");
++
++    check(std::string(llama_grpc::DIARIZER_ONLY).find("Diarize only") != std::string::npos, "the other RPCs say what the model answers");
++
++    if (failures) {
++        fprintf(stderr, "%d failure(s)\n", failures);
++        return 1;
++    }
++    fprintf(stderr, "all passed\n");
++    return 0;
++}
+diff --git a/backend/cpp/llama-cpp/grpc-server.cpp b/backend/cpp/llama-cpp/grpc-server.cpp
+index 47284a4..9e31739 100644
+--- a/backend/cpp/llama-cpp/grpc-server.cpp
++++ b/backend/cpp/llama-cpp/grpc-server.cpp
+@@ -104,6 +104,10 @@
+ #include "tts_voice_cache.h"
+ #include "embedding_tokens.h"
+ #include "transcription_prompt.h"
++#include "diarize_reply.h"
++#if LOCALAI_HAS_DIARIZE
++#include "diarize_model.h"
++#endif
+ #include <getopt.h>
+ #include <grpcpp/ext/proto_server_reflection_plugin.h>
+ #include <grpcpp/grpcpp.h>
+@@ -346,6 +350,9 @@ static std::string base64_encode_bytes(const unsigned char* data, size_t len) {
+ // while LoadModel runs on a gRPC thread; LoadModel itself is serialized by
+ // load_model_mutex in BackendServiceImpl.
+ std::atomic<bool> loaded_model{false};
++// The loaded model is a speaker diarization model (diarize_model.h): it has no server loop, and answers Diarize
++// and the lifecycle RPCs only. Set with loaded_model.
++std::atomic<bool> loaded_diarizer{false};
+ 
+ // Set when start_loop() returns, so Free() knows the server loop no longer
+ // touches the slots and the prompt cache.
+@@ -538,8 +545,25 @@ static void start_llama_server(server_context& ctx_server) {
+     SetConsoleCtrlHandler(reinterpret_cast<PHANDLER_ROUTINE>(console_ctrl_handler), true);
+ #endif
+ 
+-    // this call blocks the main thread until ctx_server.terminate() is called
+-    ctx_server.start_loop();
++    if (loaded_diarizer) {
++        // A diarization model has no server loop (no slots, no tasks): the main thread waits for the signal that
++        // would have ended the loop, and ends the same way.
++        static std::mutex              stop_mtx;
++        static std::condition_variable stop_cv;
++        static bool                    stop = false;
++        shutdown_handler = [](int) {
++            {
++                std::lock_guard<std::mutex> lk(stop_mtx);
++                stop = true;
++            }
++            stop_cv.notify_all();
++        };
++        std::unique_lock<std::mutex> lk(stop_mtx);
++        stop_cv.wait(lk, []() { return stop; });
++    } else {
++        // this call blocks the main thread until ctx_server.terminate() is called
++        ctx_server.start_loop();
++    }
+ 
+     {
+         std::lock_guard<std::mutex> lk(loop_exit_mtx);
+@@ -3605,10 +3629,21 @@ private:
+     // Progress of the load, for the LoadProgress RPC. It has its own mutex:
+     // the RPC must answer while LoadModel holds load_model_mutex.
+     llama_grpc::LoadProgressTracker load_progress;
++#if LOCALAI_HAS_DIARIZE
++    // A speaker diarization model, held instead of a server_context model (diarize_model.h). Loaded once, under
++    // LoadModel; loaded_diarizer says it is.
++    llama_grpc::diarize_model diarizer;
++#endif
+ 
+ public:
+     BackendServiceImpl(server_context& ctx) : ctx_server(ctx) {}
+ 
++    // The other RPCs of a process holding a diarization model: nothing but Diarize can run on it (no vocabulary,
++    // no text, no server loop to post to), so each says so at once instead of waiting on a loop that never runs.
++    static grpc::Status diarizer_only() {
++        return grpc::Status(grpc::StatusCode::UNIMPLEMENTED, llama_grpc::DIARIZER_ONLY);
++    }
++
+     // checkModelIdentity mirrors pkg/grpc/server.go and
+     // backend/python/common/model_identity.py. Either side being empty means
+     // "skip": the request side is empty for a controller that predates the
+@@ -3646,7 +3681,7 @@ public:
+     // comes here only for one that cannot: its process is the one stopped.
+     grpc::Status freeByStopping(backend::Result* result, const char * unimplemented) {
+ #if LOCALAI_HAS_PROMPT_CACHE_DISK
+-        if (loaded_model && ctx_server.impl->has_prompt_cache_disk()) {
++        if (loaded_model && !loaded_diarizer && ctx_server.impl->has_prompt_cache_disk()) {
+             const int64_t deadline = ggml_time_us() + prompt_cache_free_budget_us;
+ 
+             ctx_server.terminate();
+@@ -3676,10 +3711,64 @@ public:
+         return grpc::Status(grpc::StatusCode::UNIMPLEMENTED, unimplemented);
+     }
+ 
++#if LOCALAI_HAS_DIARIZE
++    // Free for a diarization model: its weights park (no context exists between requests), as a server_context
++    // model's do, with the same words and codes (park_reply.h); one that cannot park stops with its process.
++    grpc::Status freeDiarizer(backend::Result* result) {
++        if (!diarizer.can_park()) {
++            return grpc::Status(grpc::StatusCode::UNIMPLEMENTED, "llama-cpp: this model cannot park, stop the process to free the device");
++        }
++        const int64_t t_start = ggml_time_us();
++        std::string err;
++        switch (diarizer.park(err)) {
++            case llama_grpc::diarize_outcome::ok:
++                break;
++            case llama_grpc::diarize_outcome::busy:
++                result->set_message(err);
++                result->set_success(false);
++                return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, err);
++            default:
++                result->set_message(err);
++                result->set_success(false);
++                return grpc::Status(grpc::StatusCode::INTERNAL, err);
++        }
++        result->set_message(llama_grpc::FREE_PARKED);
++        result->set_success(true);
++        result->set_metadata(json{ { "parked", true }, { "park_size", diarizer.park_size() },
++                                   { "ms", (ggml_time_us() - t_start) / 1000 } }.dump());
++        return Status::OK;
++    }
++
++    // Status for a diarization model: the same breakdown as a server_context model that can park.
++    grpc::Status statusDiarizer(backend::StatusResponse* response) {
++        if (!diarizer.can_park()) {
++            return grpc::Status(grpc::StatusCode::UNIMPLEMENTED, "llama-cpp: no status for a model that cannot park");
++        }
++        response->set_state(diarizer.busy() ? backend::StatusResponse::BUSY : backend::StatusResponse::READY);
++        auto * memory = response->mutable_memory();
++        uint64_t virtual_bytes = 0, resident_bytes = 0;
++        if (process_memory(virtual_bytes, resident_bytes)) {
++            memory->set_total(virtual_bytes);
++            (*memory->mutable_breakdown())["rss"] = resident_bytes;
++        }
++        const bool parked = diarizer.is_parked();
++        (*memory->mutable_breakdown())["parked"]      = parked ? 1 : 0;
++        (*memory->mutable_breakdown())["park_size"]   = diarizer.park_size();
++        (*memory->mutable_breakdown())["parked_host"] = parked ? diarizer.park_size() : 0;
++        (*memory->mutable_breakdown())["parks"]       = diarizer.n_park();
++        (*memory->mutable_breakdown())["unparks"]     = diarizer.n_unpark();
++        (*memory->mutable_breakdown())["no_room"]     = diarizer.n_no_room();
++        return Status::OK;
++    }
++#endif
++
+ #if !LOCALAI_HAS_PARK
+     grpc::Status Free(ServerContext* context, const backend::HealthMessage* /*request*/, backend::Result* result) override {
+         auto auth = checkAuth(context);
+         if (!auth.ok()) return auth;
++        if (loaded_diarizer) {
++            return grpc::Status(grpc::StatusCode::UNIMPLEMENTED, "llama-cpp frees its memory when the process stops");
++        }
+         return freeByStopping(result, "llama-cpp frees its memory when the process stops");
+     }
+ #endif
+@@ -3859,6 +3948,11 @@ public:
+             }
+             return grpc::Status(grpc::StatusCode::UNIMPLEMENTED, "llama-cpp: no model is loaded, nothing to free");
+         }
++#if LOCALAI_HAS_DIARIZE
++        if (loaded_diarizer) {
++            return freeDiarizer(result);
++        }
++#endif
+         if (!ctx_server.get_meta().can_park) {
+             return freeByStopping(result, "llama-cpp: this model cannot park, stop the process to free the device");
+         }
+@@ -3892,6 +3986,11 @@ public:
+         auto auth = checkAuth(context);
+         if (!auth.ok()) return auth;
+ 
++#if LOCALAI_HAS_DIARIZE
++        if (loaded_diarizer) {
++            return statusDiarizer(response);
++        }
++#endif
+         if (!loaded_model || !ctx_server.get_meta().can_park) {
+             return grpc::Status(grpc::StatusCode::UNIMPLEMENTED, "llama-cpp: no status for a model that cannot park");
+         }
+@@ -3966,6 +4065,23 @@ public:
+                 // serialized by the server's own thread, so the load lock is
+                 // not held over it: two returns at once are both answered.
+                 load_lock.unlock();
++#if LOCALAI_HAS_DIARIZE
++                if (loaded_diarizer) {
++                    std::string err;
++                    const llama_grpc::diarize_outcome back = diarizer.unpark(err);
++                    if (back != llama_grpc::diarize_outcome::ok) {
++                        const grpc::Status refused = back == llama_grpc::diarize_outcome::no_room
++                            ? grpc::Status(grpc::StatusCode::RESOURCE_EXHAUSTED, llama_grpc::no_room_message(err))
++                            : grpc::Status(grpc::StatusCode::INTERNAL, "llama-cpp: " + err);
++                        result->set_message(refused.error_message());
++                        result->set_success(false);
++                        return refused;
++                    }
++                    result->set_message(llama_grpc::LOAD_ALREADY_LOADED);
++                    result->set_success(true);
++                    return Status::OK;
++                }
++#endif
+ #if LOCALAI_HAS_PARK
+                 if (ctx_server.get_meta().can_park) {
+                     server_task_result_ptr parked = runPark(false);
+@@ -4074,6 +4190,44 @@ public:
+                 capture->original_callback(level, text, capture->original_user_data);
+             }
+         }, &error_capture_data);
++
++#if LOCALAI_HAS_DIARIZE
++        // A speaker diarization model (general.architecture "parakeet": parakeet.cpp's Nemotron-3-Diarization GGUF,
++        // read as shipped) is not a server_context model: it is held here and answers Diarize (diarize_model.h).
++        if (llama_grpc::gguf_is_parakeet(params.model.path)) {
++            std::string err;
++            const llama_grpc::diarize_outcome loaded = diarizer.load(
++                params.model.path, common_model_params_to_llama(params), common_context_params_to_llama(params), err);
++            llama_log_set(error_capture_data.original_callback, error_capture_data.original_user_data);
++            if (loaded != llama_grpc::diarize_outcome::ok) {
++                std::string error_msg = "Failed to load model: " + params.model.path + ". Error: " + err;
++                std::string no_room;
++                {
++                    std::lock_guard<std::mutex> lock(error_capture_data.error_mutex);
++                    if (!error_capture_data.captured_error.empty()) {
++                        error_msg += "; " + localai::model_load_error_with_hint(error_capture_data.captured_error);
++                    }
++                    no_room = llama_grpc::no_room_reason_of_load(error_capture_data.captured_error);
++                }
++                result->set_message(error_msg);
++                result->set_success(false);
++                if (!no_room.empty() || loaded == llama_grpc::diarize_outcome::no_room) {
++                    return grpc::Status(grpc::StatusCode::RESOURCE_EXHAUSTED,
++                                        llama_grpc::no_room_message(no_room.empty() ? err : no_room));
++                }
++                return grpc::Status(grpc::StatusCode::INTERNAL, error_msg);
++            }
++            LOG_INF("speaker diarization model loaded: %s (it answers Diarize only)\n", params.model.path.c_str());
++            load_progress.finish();
++            result->set_message("Loading succeeded");
++            result->set_success(true);
++            loaded_options.CopyFrom(*request);
++            loaded_model_identity = request->model();
++            loaded_diarizer = true;
++            loaded_model = true;
++            return Status::OK;
++        }
++#endif
+         
+         // Report the load progress llama.cpp measures. server_context sets
+         // its own progress callback on the model params and forwards each
+@@ -4307,6 +4461,7 @@ public:
+     grpc::Status PredictStream(grpc::ServerContext* context, const backend::PredictOptions* request, grpc::ServerWriter<backend::Reply>* writer) override {
+         auto auth = checkAuth(context);
+         if (!auth.ok()) return auth;
++        if (loaded_diarizer) return diarizer_only();
+         auto identity = checkModelIdentity(request);
+         if (!identity.ok()) return identity;
+         completion_in_flight in_flight;
+@@ -4931,6 +5086,7 @@ public:
+     grpc::Status Predict(ServerContext* context, const backend::PredictOptions* request, backend::Reply* reply) override {
+          auto auth = checkAuth(context);
+          if (!auth.ok()) return auth;
++        if (loaded_diarizer) return diarizer_only();
+          auto identity = checkModelIdentity(request);
+          if (!identity.ok()) return identity;
+          completion_in_flight in_flight;
+@@ -5533,6 +5689,7 @@ public:
+     grpc::Status Embedding(ServerContext* context, const backend::PredictOptions* request, backend::EmbeddingResult* embeddingResult) override {
+         auto auth = checkAuth(context);
+         if (!auth.ok()) return auth;
++        if (loaded_diarizer) return diarizer_only();
+         auto identity = checkModelIdentity(request);
+         if (!identity.ok()) return identity;
+         if (params_base.model.path.empty()) {
+@@ -5952,6 +6109,7 @@ public:
+     grpc::Status TTS(ServerContext* context, const backend::TTSRequest* request, backend::Result* result) override {
+         auto auth = checkAuth(context);
+         if (!auth.ok()) return auth;
++        if (loaded_diarizer) return diarizer_only();
+         auto identity = checkModelIdentity(request);
+         if (!identity.ok()) return identity;
+         if (params_base.model.path.empty()) {
+@@ -6014,6 +6172,7 @@ public:
+     grpc::Status TTSStream(ServerContext* context, const backend::TTSRequest* request, grpc::ServerWriter<backend::Reply>* writer) override {
+         auto auth = checkAuth(context);
+         if (!auth.ok()) return auth;
++        if (loaded_diarizer) return diarizer_only();
+         auto identity = checkModelIdentity(request);
+         if (!identity.ok()) return identity;
+         if (params_base.model.path.empty()) {
+@@ -6082,6 +6241,7 @@ public:
+     grpc::Status TTS(ServerContext* context, const backend::TTSRequest* request, backend::Result* result) override {
+         auto auth = checkAuth(context);
+         if (!auth.ok()) return auth;
++        if (loaded_diarizer) return diarizer_only();
+         (void) request;
+         (void) result;
+         return grpc::Status(grpc::StatusCode::UNIMPLEMENTED,
+@@ -6091,6 +6251,7 @@ public:
+     grpc::Status TTSStream(ServerContext* context, const backend::TTSRequest* request, grpc::ServerWriter<backend::Reply>* writer) override {
+         auto auth = checkAuth(context);
+         if (!auth.ok()) return auth;
++        if (loaded_diarizer) return diarizer_only();
+         (void) request;
+         (void) writer;
+         return grpc::Status(grpc::StatusCode::UNIMPLEMENTED,
+@@ -6107,6 +6268,7 @@ public:
+                                     grpc::ServerReaderWriter<backend::AudioToAudioResponse, backend::AudioToAudioRequest>* stream) override {
+         auto auth = checkAuth(context);
+         if (!auth.ok()) return auth;
++        if (loaded_diarizer) return diarizer_only();
+         if (params_base.model.path.empty()) {
+             return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, "Model not loaded");
+         }
+@@ -6238,6 +6400,7 @@ public:
+     grpc::Status Score(ServerContext* context, const backend::ScoreRequest* request, backend::ScoreResponse* response) override {
+         auto auth = checkAuth(context);
+         if (!auth.ok()) return auth;
++        if (loaded_diarizer) return diarizer_only();
+         auto identity = checkModelIdentity(request);
+         if (!identity.ok()) return identity;
+         if (params_base.model.path.empty()) {
+@@ -6492,6 +6655,7 @@ public:
+     grpc::Status TokenizeString(ServerContext* context, const backend::PredictOptions* request, backend::TokenizationResponse* response) override {
+         auto auth = checkAuth(context);
+         if (!auth.ok()) return auth;
++        if (loaded_diarizer) return diarizer_only();
+         auto identity = checkModelIdentity(request);
+         if (!identity.ok()) return identity;
+         if (params_base.model.path.empty()) {
+@@ -6540,6 +6704,7 @@ public:
+ #else
+         auto auth = checkAuth(context);
+         if (!auth.ok()) return auth;
++        if (loaded_diarizer) return diarizer_only();
+         // Same rule as checkModelIdentity; written out because this request
+         // names the field model_identity, so it has no modelidentity().
+         if (!request->model_identity().empty() && !loaded_model_identity.empty() &&
+@@ -6670,6 +6835,7 @@ public:
+     grpc::Status Detokenize(ServerContext* context, const backend::DetokenizeRequest* request, backend::DetokenizeResponse* response) override {
+         auto auth = checkAuth(context);
+         if (!auth.ok()) return auth;
++        if (loaded_diarizer) return diarizer_only();
+         if (params_base.model.path.empty()) {
+             return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, "Model not loaded");
+         }
+@@ -6683,6 +6849,9 @@ public:
+     }
+ 
+     grpc::Status GetMetrics(ServerContext* /*context*/, const backend::MetricsRequest* /*request*/, backend::MetricsResponse* response) override {
++        if (loaded_diarizer) {
++            return grpc::Status::OK; // no slots, no tokens: nothing to count
++        }
+ 
+ 
+ // request slots data using task queue
+@@ -6731,6 +6900,9 @@ public:
+     }
+ 
+     grpc::Status ModelMetadata(ServerContext* /*context*/, const backend::ModelOptions* /*request*/, backend::ModelMetadataResponse* response) override {
++        if (loaded_diarizer) {
++            return grpc::Status::OK; // no template, no thinking, no media marker; "not loaded" would read as a stale backend
++        }
+         // Check if model is loaded
+         if (params_base.model.path.empty()) {
+             return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, "Model not loaded");
+@@ -6962,6 +7134,7 @@ public:
+                                     backend::TranscriptResult* response) override {
+         auto auth = checkAuth(context);
+         if (!auth.ok()) return auth;
++        if (loaded_diarizer) return diarizer_only();
+         auto identity = checkModelIdentity(request);
+         if (!identity.ok()) return identity;
+ 
+@@ -6977,11 +7150,95 @@ public:
+         return grpc::Status::OK;
+     }
+ 
++    // Diarize: who spoke when, by a speaker diarization model (diarize_model.h), answered as the parakeet-cpp
++    // backend answers for the same model (diarize_reply.h): the same segments, post-processing and refusals.
++    grpc::Status Diarize(ServerContext* context, const backend::DiarizeRequest* request,
++                         backend::DiarizeResponse* response) override {
++        auto auth = checkAuth(context);
++        if (!auth.ok()) return auth;
++        auto identity = checkModelIdentity(request);
++        if (!identity.ok()) return identity;
++#if LOCALAI_HAS_DIARIZE
++        if (!loaded_diarizer) {
++            return grpc::Status(grpc::StatusCode::UNIMPLEMENTED, llama_grpc::NOT_A_DIARIZER);
++        }
++        llama_grpc::diarize_request_fields fields;
++        fields.num_speakers             = request->num_speakers();
++        fields.min_speakers             = request->min_speakers();
++        fields.max_speakers             = request->max_speakers();
++        fields.clustering_threshold     = request->clustering_threshold();
++        fields.include_text             = request->include_text();
++        fields.include_speaker_profiles = request->include_speaker_profiles();
++        fields.include_sounds           = request->include_sounds();
++        fields.known_voices             = request->known_voices_size() > 0;
++        const std::string refused = llama_grpc::diarize_refused(fields);
++        if (!refused.empty()) {
++            return grpc::Status(grpc::StatusCode::UNIMPLEMENTED, "llama-cpp: " + refused);
++        }
++        for (const std::string & field : llama_grpc::diarize_ignored(fields)) {
++            LOG_INF("diarize: %s is not read by this model (end-to-end speaker slots, no recognizer or speaker encoder)\n", field.c_str());
++        }
++        if (request->dst().empty()) {
++            return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "llama-cpp: DiarizeRequest.dst (audio path) is required");
++        }
++        std::vector<float> pcm;
++        std::string err;
++        if (!common_diarize_read_wav(request->dst(), pcm, err)) {
++            return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "llama-cpp: decode audio: " + err);
++        }
++        if (pcm.empty()) {
++            return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "llama-cpp: empty audio");
++        }
++
++        const int64_t t_start = ggml_time_us();
++        common_diarize_result res;
++        switch (diarizer.run(pcm, (int) request->threads(), res, err)) {
++            case llama_grpc::diarize_outcome::ok:
++                break;
++            case llama_grpc::diarize_outcome::no_room:
++                diarizer.count_no_room();
++                return grpc::Status(grpc::StatusCode::RESOURCE_EXHAUSTED, llama_grpc::no_room_message(err));
++            default:
++                return grpc::Status(grpc::StatusCode::INTERNAL, "llama-cpp: diarize failed: " + err);
++        }
++
++        std::vector<llama_grpc::diarize_segment> segments;
++        segments.reserve(res.segments.size());
++        for (const auto & seg : res.segments) {
++            llama_grpc::diarize_segment out;
++            out.start   = seg.start;
++            out.end     = seg.end;
++            out.speaker = std::to_string(seg.speaker);
++            segments.push_back(out);
++        }
++        segments = llama_grpc::diarize_postprocess(std::move(segments), request->min_duration_on(), request->min_duration_off());
++        for (const auto & seg : segments) {
++            backend::DiarizeSegment * out = response->add_segments();
++            out->set_id(seg.id);
++            out->set_start(seg.start);
++            out->set_end(seg.end);
++            out->set_speaker(seg.speaker);
++        }
++        const float duration = (float) pcm.size() / 16000.0f;
++        response->set_num_speakers(llama_grpc::diarize_distinct_speakers(segments));
++        response->set_duration(duration);
++        LOG_INF("diarize: %.2f s of audio, %zu segments, %d speakers, in %.1f ms\n", duration, segments.size(),
++                response->num_speakers(), (ggml_time_us() - t_start) / 1000.0);
++        return grpc::Status::OK;
++#else
++        (void) request;
++        (void) response;
++        return grpc::Status(grpc::StatusCode::UNIMPLEMENTED,
++                            "llama-cpp: this build's llama.cpp has no speaker diarization (common/diarize.h)");
++#endif
++    }
++
+     grpc::Status AudioTranscriptionStream(ServerContext* context,
+                                           const backend::TranscriptRequest* request,
+                                           grpc::ServerWriter<backend::TranscriptStreamResponse>* writer) override {
+         auto auth = checkAuth(context);
+         if (!auth.ok()) return auth;
++        if (loaded_diarizer) return diarizer_only();
+         auto identity = checkModelIdentity(request);
+         if (!identity.ok()) return identity;
+ 
+diff --git a/backend/cpp/llama-cpp/prepare.sh b/backend/cpp/llama-cpp/prepare.sh
+index d1da6c6..2999f74 100644
+--- a/backend/cpp/llama-cpp/prepare.sh
++++ b/backend/cpp/llama-cpp/prepare.sh
+@@ -163,6 +163,11 @@ cp -r second_signal_test.cpp llama.cpp/tools/grpc-server/
+ # and its standalone unit test.
+ cp -r park_reply.h llama.cpp/tools/grpc-server/
+ cp -r park_reply_test.cpp llama.cpp/tools/grpc-server/
++# Speaker diarization (diarize_reply.h: the RPC's post-processing and request fields;
++# diarize_model.h: the model held in place of a server_context model).
++cp -r diarize_reply.h llama.cpp/tools/grpc-server/
++cp -r diarize_reply_test.cpp llama.cpp/tools/grpc-server/
++cp -r diarize_model.h llama.cpp/tools/grpc-server/
+ # A text pair as a BERT reads it, with pairs:true (included by grpc-server.cpp)
+ # and its standalone unit test.
+ cp -r text_pair.h llama.cpp/tools/grpc-server/
+@@ -469,6 +474,14 @@ if grep -q "pair_segments" llama.cpp/common/common.h; then
+ else
+     HAS_PAIR_SEGMENTS=0
+ fi
++# Speaker diarization (common/diarize.h: the parakeet architecture, parakeet.cpp's
++# Nemotron-3-Diarization GGUF). Without it a parakeet file fails its load as an
++# unknown architecture, as before, and Diarize answers Unimplemented.
++if grep -q "common_diarize_pcm" llama.cpp/common/diarize.h 2>/dev/null; then
++    HAS_DIARIZE=1
++else
++    HAS_DIARIZE=0
++fi
+ cat > llama.cpp/tools/grpc-server/llama_compat.h <<EOF
+ // Generated by backend/cpp/llama-cpp/prepare.sh. Do not edit.
+ #pragma once
+@@ -514,6 +527,7 @@ cat > llama.cpp/tools/grpc-server/llama_compat.h <<EOF
+ #define LOCALAI_HAS_MODEL_DEVICES ${HAS_MODEL_DEVICES}
+ #define LOCALAI_HAS_PARK ${HAS_PARK}
+ #define LOCALAI_HAS_PAIR_SEGMENTS ${HAS_PAIR_SEGMENTS}
++#define LOCALAI_HAS_DIARIZE ${HAS_DIARIZE}
+ EOF
+ 
+ set +e
+-- 
+2.43.0
+
