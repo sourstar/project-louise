@@ -20,6 +20,9 @@ measured (published figures disagree).
 
 ### 2026-12-09
 
+- **What cost time:** wikidata 2026-11 update stopped 4 days (12-05..12-09): a resumable first-sight pack
+  build counted as a failed try ("container not enumerable: pack build stopped before the end; resumes next
+  scan" scored as a strike, three strikes to the human stop). Fixed in 12739145 (+3dea7166 names the files).
 - **#64, nemotron slower after the 20:19Z update: the update is cleared.** Measured by München on 2,000
   wikidata chunks (~174 tokens), 16 × 4, two loads, forward and reverse:
   - Raw engines: old `54b5ded537bc` 73.8-75.6 texts/s, new `9aac1aeea700` 74.5-75.6, the same with
