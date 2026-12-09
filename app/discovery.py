@@ -15,6 +15,7 @@ from typing import Any
 from . import db
 from .plugins.base import DiscoverState, DocRef
 from .plugins import cursor
+from .rage import rows as _rows
 from .rage import scan
 
 
@@ -521,27 +522,15 @@ def _forget_validity_many(con, uids: list[str], day: int | None = None) -> None:
     validity.forget_many(con, uids, day=day)
 
 
-#: uids a row read asks for at once (SQLite's bound-parameter limit is 32,766
-#: since 3.32; a page of the uid index per few hundred is what is gained)
-ROWS_AT_ONCE = 500
-_ROW_COLS = "path,mtime,size,txt_hash,lang,fts_done,fts_version,native_id,error,in_scope"
+ROWS_AT_ONCE = _rows.AT_ONCE
+_ROW_COLS = ("path,mtime,size,txt_hash,lang,fts_done,fts_version,native_id,error,in_scope,"
+             "rdf_done,embed_done")
 
 
 def _rows_of(con, uids: list[str]) -> dict[str, Any]:
-    """Every uid's documents row, None where it has none: read in SORTED
-    windows of ROWS_AT_ONCE by `uid IN (...)` (the uid index walked in order),
-    not one point read per ref (München, 2026-12-09 07:57Z: wikidata's scan at
-    26k refs/min, its top stack the per-ref SELECT in `_apply_batch`, the
-    index cold on the HDD pool after a restart — every read a seek). The
-    rows are the same, so every decision below is."""
-    out: dict[str, Any] = dict.fromkeys(uids)
-    todo = sorted(set(uids))
-    for i in range(0, len(todo), ROWS_AT_ONCE):
-        window = todo[i:i + ROWS_AT_ONCE]
-        marks = ",".join("?" * len(window))
-        for r in con.execute(f"SELECT uid,{_ROW_COLS} FROM documents WHERE uid IN ({marks})", window):
-            out[r["uid"]] = r
-    return out
+    """Every uid's documents row, None where it has none: RAGE's batched
+    read (app/rage/rows.py), not one point read per ref."""
+    return _rows.by_key(con, "documents", "uid", _ROW_COLS.split(","), uids)
 
 
 def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
@@ -588,9 +577,15 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
     # at once on the parse pool (`_hashes`) — the per-ref decisions below are
     # the same, in the same order, from the same values (nothing is written
     # before phase 2, so a row read here is the row the loop would read)
-    rows_of: dict[str, Any] = _rows_of(con, [f"{r.source_id}:{r.native_id}" for r in batch
-                                             if r.scope != "container" and not r.error])
+    rows_of: dict[str, Any] = _rows_of(con, [
+        f"{r.source_id}:{r.native_id}" for r in batch if r.scope != "container" and (
+            not r.error or order is not None or getattr(r, "deleted", False))])
     need: list = []
+    # the ids a NEW or revived unit could have had (`superseded_ids`, asked
+    # once per ref — EUR-Lex's dates its unit) and their rows, read with the
+    # batch like the rest
+    alts_fn = getattr(plugin, "superseded_ids", None) if superseded else None
+    alts_of: dict[int, list[str]] = {}
     for ref in batch:
         if ref.scope == "container" or ref.error:
             continue
@@ -598,12 +593,15 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
         row = rows_of[uid]
         if _superseded(order, ref, row):
             continue
+        if alts_fn is not None and (row is None or db.is_degraded(row)):
+            alts_of[id(ref)] = [u for u in (f"{ref.source_id}:{a}" for a in alts_fn(ref)) if u != uid]
         if row is None or adopt:
             if _racy(ref, now):
                 need.append((uid, ref, row))     # its hash goes with its NULL stamp
             continue
         if not _carried(order, ref, row, now) and _looks(order, ref, row):
             need.append((uid, ref, row))
+    alt_rows = _rows_of(con, [u for us in alts_of.values() for u in us])
     hashed = _hashes(plugin, collection, need)
 
     def racy_hash(uid: str, ref) -> str | None:
@@ -629,9 +627,7 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
         if ref.error:
             held = None
             if order is not None or getattr(ref, "deleted", False):
-                held = con.execute(
-                    "SELECT path,error,rdf_done,fts_done,embed_done FROM documents WHERE uid=?",
-                    (uid,)).fetchone()
+                held = rows_of[uid]          # read with the batch, before any write
             if _superseded(order, ref, held):
                 local["superseded"] += 1
                 continue
@@ -673,10 +669,7 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
         # answers from the locator or a derived index; gutenberg's was the
         # one that could not.
         lang = ref.extra.get("lang")
-        row = rows_of[uid] if uid in rows_of else con.execute(
-            "SELECT path,mtime,size,txt_hash,lang,fts_done,fts_version,native_id,error,in_scope FROM documents "
-            "WHERE uid=?",
-            (uid,)).fetchone()
+        row = rows_of[uid]
         if _superseded(order, ref, row):
             local["superseded"] += 1
             continue
@@ -711,13 +704,8 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
             # empty when the scan began holds none (architecture's review of
             # #799, 2026-11-23: EUR-Lex's answer unpacks the package and
             # parses the tree again, doubling a first scan on its one thread)
-            alts = getattr(plugin, "superseded_ids", None) if superseded else None
-            for alt in (alts(ref) if alts is not None else ()):
-                uid_alt = f"{ref.source_id}:{alt}"
-                if uid_alt == uid:
-                    continue
-                held = con.execute("SELECT path,error,rdf_done,fts_done,embed_done,in_scope FROM documents "
-                                   "WHERE uid=?", (uid_alt,)).fetchone()
+            for uid_alt in alts_of.get(id(ref), ()):
+                held = alt_rows[uid_alt]     # read with the batch, before any write
                 if held is None or held["path"] != ref.locator or db.is_degraded(held):
                     continue
                 if held["rdf_done"] or held["fts_done"] or held["embed_done"]:
