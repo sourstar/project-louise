@@ -15,6 +15,7 @@ Locator: one or more segments "<shard path>::<start_row>::<end_row>" joined
 by "|" — end exclusive; a second segment covers an article whose rows
 straddle a shard boundary.
 """
+import dataclasses
 import hashlib
 import os
 import shutil
@@ -382,7 +383,12 @@ def discover_articles(state, source_id: str, progress, make_ref, ready=None):
 
     def release(ref_pending, ref_lang):
         """Yield the carried article, then stage the shards it came from."""
-        yield make_ref(ref_pending, ref_lang)
+        ref = make_ref(ref_pending, ref_lang)
+        if ref_pending.get("look") and not ref.error:
+            # the cursor's word to the gate (DocRef.look): a shard this
+            # article's rows come from holds bytes other than the recorded
+            ref = dataclasses.replace(ref, look=True)
+        yield ref
         for done in deferred:
             progress.stage(done)
         deferred.clear()
@@ -419,6 +425,7 @@ def discover_articles(state, source_id: str, progress, make_ref, ready=None):
             prev, prev_skipped = shard, True
             continue
         smtime = scan.stamp(shard).mtime
+        look = progress.moved(shard)
         try:
             pf = pq.ParquetFile(shard)
             if pending is None and prev is not None and prev_skipped \
@@ -447,12 +454,13 @@ def discover_articles(state, source_id: str, progress, make_ref, ready=None):
                             pending["segments"].append([str(shard), row, row + 1])
                         pending["rows"] += 1
                         pending["mtime"] = smtime
+                        pending["look"] = pending.get("look", False) or look
                     else:
                         if pending is not None:
                             yield from release(pending, pending_lang)
                         pending = {"article": article, "title": title or "",
                                    "segments": [[str(shard), row, row + 1]],
-                                   "rows": 1, "mtime": smtime}
+                                   "rows": 1, "mtime": smtime, "look": look}
                         pending_lang = lang
                     row += 1
         except Exception as e:  # noqa: BLE001 — a truncated/corrupt shard

@@ -442,6 +442,10 @@ class WikidataSource:
                 continue
             if unchanged:
                 continue                    # built again for a reader; nothing new in the dump
+            # the cursor's word to the gate (DocRef.look): the DUMP's bytes, the
+            # origin's — a chunk file is derived, and a pack rebuilt over the
+            # same dump moves no entity
+            look = progress.moved(dump)
             last_index = -1
             for path in pack.chunk_files(dump):
                 if chunks.unchanged(path):
@@ -455,7 +459,8 @@ class WikidataSource:
                     if pruned:
                         continue
                     yield DocRef(source_id=self.source_id, native_id=native_id,
-                                 locator=f"{dump}{_LOCATOR_SEP}{index}", extra={"modified": modified})
+                                 locator=f"{dump}{_LOCATOR_SEP}{index}", look=look,
+                                 extra={"modified": modified})
                 chunks.stage(path, complete_at=state.received)
             progress.stage(dump, complete_at=state.received)
         chunks.flush()

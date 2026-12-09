@@ -71,6 +71,7 @@ from xml.etree import ElementTree as ET
 
 from ... import chunking
 from .. import cursor
+from app.container_pack import UNREAD
 from app.rage import scan
 from app import derived
 from app.backend import OriginForm, Template
@@ -198,11 +199,33 @@ class _PropsAware:
 
     def __init__(self, progress, root: Path, props_of: dict[str, Path]):
         self.progress, self.root, self.props_of = progress, root, props_of
+        self._shard_same: tuple[Path, bool] | None = None
+        self._verified: set[Path] = set()     # page_props tables verified this scan
+
+    def _props(self, shard: Path) -> Path | None:
+        lang = archive.lang_of_shard(shard.relative_to(self.root))
+        return self.props_of.get(lang) if lang else None
 
     def unchanged(self, shard: Path) -> bool:
-        lang = archive.lang_of_shard(shard.relative_to(self.root))
-        props = self.props_of.get(lang) if lang else None
-        return self.progress.unchanged(shard) and (props is None or self.progress.unchanged(props))
+        props = self._props(shard)
+        same = self.progress.unchanged(shard)
+        self._shard_same = (shard, same)
+        return same and (props is None or self.progress.unchanged(props))
+
+    def moved(self, shard: Path) -> bool:
+        """The cursor's word (`Progress.moved`) for the shard OR its
+        page_props file, whichever `unchanged` found moved: a shard whose own
+        bytes were found the same is not reported for its table's sake."""
+        props = self._props(shard)
+        shard_moved = self._shard_same != (shard, True) and self.progress.moved(shard)
+        props_moved = props is not None and self.progress.moved(props)
+        if props_moved and props not in self._verified:
+            # the table the articles' rows are read with, verified against
+            # the bytes that moved before any is fetched (app/container_pack.py,
+            # "THE CONTENT RULE"); once a scan, not once a shard
+            page_props.ensure(props, self.progress.content(props) or UNREAD)
+            self._verified.add(props)
+        return shard_moved or props_moved
 
     def __getattr__(self, name):
         return getattr(self.progress, name)         # stage, flush: the cursor's own
@@ -630,7 +653,14 @@ class WikipediaSource:
             # THE SIGNATURE COVERS THE page_props FILE TOO: a record holds its
             # rows, so a new table must rebuild it (tests/origin_coverage.py)
             sig = tuple(scan.stamp(dump, props))
-            unit_of = page_props.reader(props)
+            # the cursor's word to the gate (DocRef.look): any of the three
+            # files the dump's records are read from
+            props_moved = progress.moved(props)
+            look = progress.moved(dump) or progress.moved(index) or props_moved
+            # a page_props table built before the bytes that moved is not
+            # read (app/container_pack.py, "THE CONTENT RULE")
+            unit_of = page_props.reader(
+                props, (progress.content(props) or UNREAD) if props_moved else None)
             lang = _lang_of(dump.name)
             # articles only, by THIS wiki's own namespace names
             skip = namespace_prefixes(dump, index)
@@ -656,7 +686,7 @@ class WikipediaSource:
                             continue
                         offset = int(offset_s)
                         if offset != last_offset and pending:
-                            yield from self._flush(pending, offset, dump, sig, lang, covered, props, unit_of)
+                            yield from self._flush(pending, offset, dump, sig, lang, covered, props, unit_of, look)
                             pending = []
                             # every page of a stream before `offset` is out
                             progress.stage_position(dump, offset)
@@ -676,7 +706,7 @@ class WikipediaSource:
                                     f"{type(e).__name__}: {e}"[:200])
                 continue
             if pending:
-                yield from self._flush(pending, 0, dump, sig, lang, covered, props, unit_of)
+                yield from self._flush(pending, 0, dump, sig, lang, covered, props, unit_of, look)
             if held is not None:
                 yield from self._gone_since(dump, pin, lang, held, covered, skip)
             # both files staged together, recorded once the dump's refs are
@@ -754,7 +784,7 @@ class WikipediaSource:
                          error=(f"{prev_index.name}: the run before {run} could not be read for the "
                                 f"pages it held ({type(e).__name__}: {e}); none withdrawn")[:300])
 
-    def _flush(self, pending, end_offset, dump, sig, lang, covered, props, unit_of):
+    def _flush(self, pending, end_offset, dump, sig, lang, covered, props, unit_of, look=False):
         for offset, page_id, title in pending:
             if archive.covers(covered, lang, int(page_id)):
                 continue            # layer 1: read from the archive, not here
@@ -762,7 +792,7 @@ class WikipediaSource:
             yield DocRef(
                 source_id=self.source_id, native_id=str(native_id_of(lang, int(page_id))),
                 locator=_with_props(locator, props, unit_of(int(page_id))),
-                mtime=sig[0], size=sig[1],
+                mtime=sig[0], size=sig[1], look=look,
                 extra={"title": title, "lang": lang, "page_id": page_id})
 
     def origin_url_of(self, rel_path: str) -> str | None:
