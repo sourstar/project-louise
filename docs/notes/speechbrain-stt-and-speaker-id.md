@@ -136,6 +136,79 @@ only if A's measured wrong-name rate fails, and then C before B.
 **If the operator says nothing:** §4's read-only checks only. Nothing is
 built and nothing is installed.
 
+### 3.3 The contract, as built (the operator, 2026-12-09, ~20:00Z: "Build step 2 and switch the voice engine")
+
+The order covers §3.1 and its per-account store. The measurement §3.2
+asked before the build is made after it, with the household's own voices:
+it sets the threshold and margin below, which ship provisional.
+
+1. **The encoder.**
+   - `[models] speaker` in platform.toml names it: choice A's WeSpeaker
+     ResNet34 on our engine (München: equal to the CPU path, cosine ≥
+     0.9999993).
+   - One client, `app/speaker.py` `embed(frames) -> list[float]`. It
+     calls the endpoint that model answers, which München names.
+   - The vector is L2-normalised by Louise.
+   - Model access stays HTTP (invariant 7).
+2. **The store.** One file per account:
+   `<LOUISE_ROOT>/state/voiceprints/<name>.json`, mode 0600, written
+   atomically.
+   - Fields: `name`, `encoder` (the model name), `dim`, `vector`,
+     `clips`, `seconds`, `enrolled_at`, and `consent` (`at` and the
+     sha256 of the consent text shown, as a licence ack is kept).
+   - Not in users.toml: that is desired state the Users tab shows and an
+     operator copies.
+   - Never in a log, a bundle, a SHARD, a peer exchange or an API answer.
+     `GET` says only whether a voiceprint exists and when it was made.
+   - No SQLite table.
+3. **Enrolment**, by the reader's own token only (consent is theirs; an
+   admin cannot enrol for anyone).
+   - `POST /ask/voiceprint`: multipart, 3 to 5 clips of 4–15 s each,
+     ≥ 20 s of speech in total after VAD, with the consent text's sha256.
+   - Each clip is embedded. The voiceprint is the normalised mean.
+   - It is refused, naming the clip, where a clip's cosine to the mean is
+     under `[speaker] enrol_min` (0.70, provisional): another voice, or
+     noise.
+   - `GET /ask/voiceprint` answers `{enrolled, enrolled_at}`.
+   - Settings shows the consent text, then records. The admin's CLI:
+     `louise user voiceprint <name>` and `--forget`.
+4. **Deletion.**
+   - By the reader (`DELETE /ask/voiceprint`) or the operator (`--forget`).
+   - With the account: `users.remove` deletes the file.
+   - At each start, a sweep deletes any voiceprint whose account is gone,
+     logging the account's name only.
+   - `revoke` keeps it: the account stays, and a reissued token finds it.
+5. **Identification**, on the Ask page's spoken question, only where a
+   voiceprint exists.
+   - The trimmed clip (`transcribe.trimmed`) is embedded beside the STT,
+     in a thread, within 2 s. A timeout, an error, under 1.5 s of speech,
+     or a voiceprint of another `encoder` all give "unknown". It never
+     delays the transcript.
+   - A name is taken where best ≥ `[speaker] threshold` (0.60) and
+     best − second ≥ `margin` (0.10), both provisional and favouring
+     "unknown". A voiceprint of another encoder is not compared, and
+     Settings asks that reader to enrol again.
+   - The answer is `speaker` (name or null) in the Ask page's own JSON,
+     not in OpenAI's `/v1/audio/transcriptions` body.
+   - One log line per identification: the best and second scores, the
+     decision, seconds of speech and ms. Names only.
+6. **What a name changes.** It changes only:
+   - the greeting (voice-greeting-and-speaker-id.md part 1);
+   - the voice read in, where the token's `voices_allowed` admits it;
+   - the reader's own toggles (phrases, follow-ups).
+
+   **Never** role, hidden collections, or any access: the token stays the
+   only authority (§3; 07 §7.4). Tests hold this, and they hold that no
+   vector reaches a log or an answer (a sentinel, as invariant 8's tests
+   do).
+7. **Not in this build.** Naming segments inside diarization (§3.1, step
+   3): the parakeet YAMLs no longer name a speaker model, and the vectors
+   must come from the diarization bundle's own encoder.
+8. **After the build, with the operator.** §3.2's household measurement:
+   enrolment, then 50 spoken questions each from the phone and the car.
+   It is read from the identification lines, and it sets `threshold` and
+   `margin` for ≤ 1 % wrong names.
+
 ## 4. Read on the node first (München, read-only)
 
 1. **The live STT model's file**:
