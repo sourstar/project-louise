@@ -1,5 +1,5 @@
-"""tools/silero_vad_gguf.py: the Silero VAD ONNX model silero-vad runs, as the GGUF our llama.cpp reads
-(docs/notes/parakeet-on-our-backend.md §11)."""
+"""tools/silero_vad_gguf.py: a Silero VAD ONNX model (silero-vad 6.2.0's, the weights the live VAD entry runs), as the
+GGUF our llama.cpp reads (docs/notes/parakeet-on-our-backend.md §11.2)."""
 from types import SimpleNamespace
 
 import numpy as np
@@ -67,6 +67,25 @@ def test_a_branchs_initializers_and_its_lstm_are_read_by_their_pytorch_names():
     # B's first half is W's biases: ONNX's i, o, f, c read as i, f, c, o
     assert out["decoder.rnn.bias_ih"][hs] == 2 * hs and out["decoder.rnn.bias_ih"][3 * hs] == hs
     assert out["decoder.rnn.bias_hh"][0] == 4 * hs
+
+
+def test_silero_releases_constant_nodes_are_read_by_their_names():
+    # silero-vad 6.x's own export: the weights as Constant nodes "...Inline_0__<name>", the LSTM's four tensors among them
+    def const(name, value):
+        return SimpleNamespace(op_type="Constant", output=[f"If_0_then_branch__Inline_0__{name}"],
+                               attribute=[SimpleNamespace(t=value)])
+    nodes = [const("decoder.rnn.weight_ih", np.full((512, 128), 2.0, np.float32)),
+             const("decoder.rnn.bias_hh", np.full(512, 3.0, np.float32)),
+             const("stft.forward_basis_buffer", np.zeros((258, 1, 256), np.float32)),
+             SimpleNamespace(op_type="Constant", output=["unrelated"], attribute=[SimpleNamespace(t=np.zeros(1))])]
+    out = sv.branch_weights(_graph(SimpleNamespace(initializer=[], node=nodes)), "then", lambda t: t)
+    assert set(out) == {"decoder.rnn.weight_ih", "decoder.rnn.bias_hh", "stft.forward_basis_buffer"}
+    assert out["decoder.rnn.weight_ih"][0, 0] == 2.0 and out["decoder.rnn.bias_hh"][0] == 3.0
+
+
+def test_the_source_is_always_named():
+    with pytest.raises(SystemExit):
+        sv.main(["in.onnx", "out.gguf", "--gguf-py", "x"])  # no --version: argparse refuses
 
 
 def test_an_lstm_whose_weights_are_not_initializers_is_refused():

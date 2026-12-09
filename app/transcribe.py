@@ -26,11 +26,13 @@ request names none (`[speech] stt_model`), after what only Louise adds:
   recording; what is speech is the node's VAD's to say.
 
 LocalAI's VAD (localai.io/features/voice-activity-detection; its schema
-core/schema/localai.go `VADRequest`/`VADResponse`, the silero-vad backend):
+core/schema/localai.go `VADRequest`/`VADResponse`, answered alike by the
+silero-vad backend and the audio-cpp one, whose bundled Silero VAD 6.2 the
+node's live entry `audio-cpp-silero-vad` runs):
 `POST /v1/vad` (also `/vad`) `{"model", "audio": [float32 PCM, 16 kHz,
 mono]}` → `{"segments": [{"start", "end"}]}` in SECONDS. A segment still open
-when the clip ends has `end` 0 — silero-vad-go leaves it unset — read here
-as "to the end of the clip". `segments` is the one function that speaks it.
+when the clip ends has `end` 0 — silero-vad-go leaves it unset; audio-cpp
+closes it at the clip's end — read here as "to the end of the clip". `segments` is the one function that speaks it.
 """
 from __future__ import annotations
 

@@ -67,6 +67,8 @@ measured (published figures disagree).
   - **#73, second cut `engine-520-speaker-im2col` (`35690b244979`):** im2col by default (B70 15.6 ms against
     100.0 ms a 3 s clip; compute buffer ~2.5x; VoiceVerify distances within 1e-4 of parakeet's, names unchanged),
     VoiceEmbed's fingerprint, `UNKNOWN` for a failed diarization (parakeet-on-our-backend.md §8).
+    **München's B70 rows on it:** names and scores equal, cosines ≥ 0.9999993, VoiceVerify within 1.7e-4; Diarize
+    with voices 81-85 ms against ~1,775 ms, VoiceEmbed 11-28 ms against ~280-300 ms (§9).
 - **#74, speech to text on our engine** (route C; the operator's goal relayed by München: "VAD, STT and ASR, running
   on llama.cpp and if possible in a single model"). `engine-520-stt.series`, engine `8806d90cd2f7` = speaker-im2col
   + v520/engine `0049` (inner 1050: the live file `tdt-0.6b-v3-f16.gguf` as shipped, encoder on any backend, decoder
@@ -78,17 +80,26 @@ measured (published figures disagree).
     (parakeet-on-our-backend.md §10).
   - Found: `ggml_conv_2d` builds its im2col in F16 (6e-4 on the input, three times parakeet.cpp's); the recognizer
     uses an F32 one, and §8's im2col explanation is corrected to this.
-  - Not run here: anything on a card. München builds and gates. The swap and the live STT entry's move need the
-    operator's word. Next: Silero VAD, then the single bundle file.
+  - **München's B70 rows on `8806d90cd2f7`:** over 21 clips and a 799.9 s file, text, segments and words identical
+    to the live parakeet-cpp, three repeats identical; 799.9 s in 6.4 s against 106.3 s, short clips 195-459 ms
+    against 179-3,172 ms; the three models park at 1,480,186,624 B (§10.4). The swap and the live STT entry's move
+    need the operator's word.
   - **VAD** (step 2): `engine-520-vad.series`, engine `99eabaac03b9` = engine-520-stt + `0051` (inner 1051:
     `common/vad`, Silero VAD in parakeet.cpp's GGUF layout) + `0052` (`VAD` as silero-vad answers it); server
     `server-vad.series` = server-speaker + `0018`. The live ONNX goes through `tools/silero_vad_gguf.py`. On 22 clips
     the segments are identical to silero-vad's, probabilities within 2.5e-6; 700 s takes 1.3 s on the CPU
     (parakeet-on-our-backend.md §11). Weights: A, today's converted (operator, 2026-12-09).
+    **Wrong reference** (München, 2026-12-09): the live VAD entry is `audio-cpp-silero-vad`, audio.cpp's bundled
+    Silero 6.2 cut as `get_speech_timestamps`, not silero-vad on the v5 ONNX. No VAD rows on `99eabaac`/`e7ef0648`.
   - **One model** (step 3): `engine-520-speech-one.series`, engine `e7ef06488d15` = engine-520-vad + `0053`. A speech
     model's `vad_model` answers `VAD` beside it, so one entry answers transcript, diarization and vad. The
-    transcription is not cut by it, unlike parakeet-cpp's, and the load's log says so (§11.1). Open: München's run;
-    moving the live entries needs the operator's word.
+    transcription is not cut by it, unlike parakeet-cpp's, and the load's log says so (§11.1).
+  - **VAD as the live entry answers it:** `engine-520-speech-vad62.series`, engine `2e4a80fb0fc3` = speech-one +
+    `0054` (inner 1052: the cut of `get_speech_timestamps`; the backend reads audio-cpp's eight options). Against
+    audio.cpp's own runtime on its bundled weights: 22 clips, 962 s, 287 segments identical in samples,
+    probabilities within 4.83e-6 (§11.2). Weights: silero-vad 6.2.0's ONNX through `tools/silero_vad_gguf.py`, or
+    parakeet.cpp's published `silero-vad-f32.gguf`, whose 16 kHz tensors are equal (RULE 1: nothing to convert).
+    Open: München's rows; moving the live entries needs the operator's word.
 
 ### 2026-12-08
 

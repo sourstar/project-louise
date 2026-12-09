@@ -336,6 +336,10 @@ live STT entry, need the operator's own word.
 The live VAD entry's model (`silero-vad`: onnx-community's Silero VAD ONNX, sha256 `a4a068cd…`) run by the llama-cpp
 backend as LocalAI's silero-vad backend runs it. A later engine than `8806d90cd2f7`, which is not touched.
 
+**Wrong reference (found 2026-12-09):** the node's live VAD entry is `audio-cpp-silero-vad` (audio.cpp's bundled Silero
+VAD 6.2, cut as silero-vad's `get_speech_timestamps`), not the silero-vad backend this engine answers as. Kept as
+written; `engine-520-speech-vad62` below answers as the live entry does.
+
 | | base | patches | tree after the last |
 |---|---|---|---|
 | VAD engine (`../staged/engine-520-vad.series`) | the same | P1 + 51 | `67272d47` (`988a7249` before 0052) |
@@ -376,3 +380,31 @@ Engine name `e7ef06488d15` (`NAME_ONLY=1`): `sycl_f16-e7ef06488d15`.
 
 Checked here, end to end over gRPC: `VAD` gives silero-vad's segments with `vad_model`, and `AudioTranscription` and
 `Diarize` give the same answers as without it; the speech-to-text end-to-end checks (40) still pass.
+
+## Speech as the live entries answer it (`engine-520-speech-vad62`, 2026-12-09)
+
+`engine-520-speech-one` plus `0054`: `VAD` answers as the live VAD entry (`audio-cpp-silero-vad`, LocalAI's audio-cpp
+backend with its bundled `silero_vad`): silero-vad 6.2's weights and the cut of silero-vad's `get_speech_timestamps`.
+
+| | base | patches | tree after the last |
+|---|---|---|---|
+| speech engine (`../staged/engine-520-speech-vad62.series`) | the same | P1 + 53 | `41946810` (`6ef227aa` before 0054) |
+
+| commit | inner | what it does |
+|---|---|---|
+| `0054` | 1052 | `common/vad`: every window, the last completed with zeros; the cut of `get_speech_timestamps` (250 ms minimum speech, a split at `max_speech_duration_s`, the padding kept within the audio, open speech ending at the audio's end), in samples. The backend reads audio-cpp's options (`threshold`, `min_speech_duration_ms`, `max_speech_duration_s`, `min_silence_duration_ms`, `speech_pad_ms`, `neg_threshold`, `min_silence_at_max_speech_ms`, `use_max_poss_sil_at_max_speech`, with or without `session.`); a value that does not parse fails the load; short audio is answered |
+
+The model file: `tools/silero_vad_gguf.py silero_vad.onnx silero-vad-6.2-f32.gguf --gguf-py <llama.cpp>/gguf-py
+--version "silero-vad 6.2.0"`, the ONNX from silero-vad 6.2.0's wheel (`silero_vad/data/silero_vad.onnx`, sha256
+`1a153a22…`), whose 16 kHz weights are byte-equal to audio.cpp's `silero_vad_16k.safetensors`. Then `backend:
+llama-cpp`, `known_usecases: [vad]`, or `vad_model:` beside a speech model; the server is `server-vad.series`.
+
+Engine name `2e4a80fb0fc3` (`NAME_ONLY=1`): `sycl_f16-2e4a80fb0fc3`.
+
+Checked here (`docs/notes/parakeet-on-our-backend.md` §11.2): the 80 inner patches apply to `7c02357` with no fuzz.
+Against audio.cpp's own Silero runtime (`f7698a7c`, CPU), 22 clips, 962 s, 287 segments: every segment identical in
+samples, probabilities within 4.8e-6. End to end over gRPC: the defaults on every clip, audio of 0 to 8,037 samples,
+options with a 3 s maximum (292 segments on 700 s), and `vad_model` beside the recognizer, whose transcription and
+`Diarize` answers are unchanged.
+
+Not checked here: anything on the node. Swapping engines and moving the live VAD entry need the operator's own word.

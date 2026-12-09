@@ -226,13 +226,23 @@ through LocalAI carried no fingerprint.
 
 ## 9. Open
 
-- **München, `engine-520-speaker-im2col` (`sycl_f16-35690b244979`) on the B70:** rows 1b-1d and 3 again with the
-  default (im2col), the VoiceEmbed fingerprint, strict mode with it; then the gates as for any new engine. The swap,
-  and moving the live entries off parakeet-cpp, need the operator's word.
+- **`engine-520-speaker-im2col` (`sycl_f16-35690b244979`) on the B70** (München, 2026-12-09, against the live
+  parakeet-cpp's CPU path; timed beside builds, so under load):
+  - names and `name_score` equal on every segment, with and without voices; profile and VoiceEmbed cosine ≥ 0.9999993,
+    the same with `LLAMA_VOICEDETECT_IM2COL=0`;
+  - VoiceVerify same-speaker 0.225198 against 0.225213 (1.5e-5), different-speaker 1.006382 against 1.006554 (1.7e-4,
+    a little over §8's ~1e-4);
+  - Diarize with voices 81-85 ms against ~1,775 ms; VoiceEmbed 11-28 ms against ~280-300 ms, 23 s in 115 ms (direct
+    376) against 1,397 ms; Diarize while parked 221 ms;
+  - the fingerprint is returned and strict mode serves voices with it, refusing others with `UNKNOWN`; the pair parks
+    at 135,032,832 B and comes back with the same names;
+  - the compute buffer was not read (its `sched_reserve` line is in `GET /api/backend-logs/<model>`).
+  
+  The swap, and moving the live entries off parakeet-cpp, need the operator's word.
 - **The live iGPU entries cannot embed a voice** (above): our engine on the B70 is the remedy on the table; an upstream
   report for voice-detect.cpp's Vulkan path is not yet written.
-- **#71:** speech recognition (parakeet TDT 0.6B v3): built and gated on the CPU, §10 (`engine-520-stt`); the card
-  rows are München's. Only then does the live STT model move, and only on the operator's word.
+- **#71:** speech recognition (parakeet TDT 0.6B v3): built, gated on the CPU (§10) and on the B70 (§10.4,
+  identical to the live parakeet-cpp). The live STT model moves only on the operator's word.
 
 ## 10. Speech to text on our engine (#74, route C): the design
 
@@ -352,20 +362,26 @@ the same as a fresh `prepare.sh` tree, and the clean export above shows that.
 
 ### 10.4 Open
 
-- **München, `sycl_f16-8806d90cd2f7` on the B70:**
-  - the gate's clips against the CPU rows above;
-  - the encoder on the card (time, and the median error);
-  - AudioTranscription through LocalAI with `diarization_model` only (the operator took WeSpeaker out of the live
-    speech entries on 2026-12-09, "for now");
-  - the park of the three models.
+- **`sycl_f16-8806d90cd2f7` on the B70** (München, 2026-12-09, over gRPC against the live parakeet-cpp;
+  `diarization_model` only, as the operator took WeSpeaker out of the live speech entries "for now"):
+  - 21 clips plus a 799.9 s file (them, six times): text, segments (text, start, end, tokens) and words with their
+    times identical on all 22, the long file's 1,847 words included; three repeats identical;
+  - AudioTranscription with diarize, and Diarize `include_text`, on a 24.87 s clip and the long file: identical;
+  - short clips 195-459 ms against 179-3,172 ms; the 799.9 s file in 6.4 s against 106.3 s; Diarize on it 6.2 s
+    against 129.4 s;
+  - the park: 1,480,186,624 B; a request while parked 910 ms, the same text; the diarizer (108,511,488 B) stays parked.
   
   The swap, and moving the live STT entry off parakeet-cpp, need the operator's own word.
-- **VAD** is §11. Then **the single file** (parakeet.cpp's bundle GGUF).
+- **VAD** is §11.2.
 
 ## 11. Voice activity detection on our engine (#74 route C, step 2, `engine-520-vad`, 2026-12-09)
 
-**What runs today.** `/v1/vad`, model `silero-vad`: LocalAI's silero-vad backend runs silero-vad-go v0.2.1 on
-onnx-community's ONNX model (sha256 `a4a068cd…`) through onnxruntime. `app/transcribe.py` reads its segments.
+**What runs today** (*corrected 2026-12-09, from München's look at the node*). `/v1/vad`, model
+`audio-cpp-silero-vad`: LocalAI's audio-cpp backend runs audio.cpp's bundled `silero_vad_16k.safetensors` (sha256
+`d7fb67a5…`), whose 16 kHz weights are byte-equal to silero-vad 6.2.0's `silero_vad.onnx` (sha256 `1a153a22…`), and
+cuts it as silero-vad's Python `get_speech_timestamps`. The node has no silero-vad backend and no onnx-community ONNX.
+**This section's gate below was taken against the wrong reference** (silero-vad-go on the v5 ONNX `a4a068cd…`); §11.2
+is the one against what runs. `app/transcribe.py` reads the segments.
 
 **What was built.** Two engine commits and one server commit (`v520/README.md`):
 
@@ -379,11 +395,12 @@ onnx-community's ONNX model (sha256 `a4a068cd…`) through onnxruntime. `app/tra
 initializers, and its LSTM is ONNX's op with gates i, o, f, c. `tools/silero_vad_gguf.py` reads both. Its output is
 byte-identical to the file gated below.
 
-parakeet.cpp's published `silero-vad-f32.gguf` (Silero 6.2.3) is a **different model**: its probabilities differ from
-the live ones by up to 0.62, and segment edges move by 32 ms. The engine reads either file; the choice is the
-operator's.
+parakeet.cpp's published `silero-vad-f32.gguf` (sha256 `1398e5ce…`, "6.2.3", converted from the ONNX `1a153a22…`)
+differs from the v5 file by up to 0.62 in probability. *Corrected 2026-12-09:* that made it "different" only from the
+wrong reference. Its 16 kHz tensors are equal to the 6.2.0 conversion, so **it holds the live weights** (§11.2).
 
-**The gate** (CPU, 4 threads). Reference: onnxruntime on the live ONNX, in silero-vad-go's loop.
+**The gate** (CPU, 4 threads). Reference: onnxruntime on the v5 ONNX, in silero-vad-go's loop (*not the live
+entry*, above).
 
 | check | result |
 |---|---|
@@ -405,10 +422,9 @@ parakeet.cpp's layout and port sit beside the recognizer that already uses them.
 
 **Open.**
 
-- München: build `sycl_f16-99eabaac03b9`, then `/v1/vad` through LocalAI (server-vad), whose segments should equal
-  today's silero-vad's on the same clips.
-- **Weights: A, today's converted** (operator, 2026-12-09, "A"): `tools/silero_vad_gguf.py` on the live ONNX, once
-  on the node. parakeet.cpp's 6.2.3 file is not used. Moving the live `silero-vad` entry still needs their word.
+- Superseded by §11.2: no VAD rows are taken on `99eabaac03b9` or `e7ef06488d15`.
+- **Weights: A, today's converted** (operator, 2026-12-09, "A"). Today's are silero-vad 6.2's (above), not the v5
+  ONNX this section first named.
 
 ### 11.1 One model for speech (step 3, `engine-520-speech-one`, `sycl_f16-e7ef06488d15`)
 
@@ -419,8 +435,45 @@ The node already pins `[speech] stt_model` and `vad_model` separately and trims 
 
 - **A deliberate difference from parakeet-cpp.** There, `vad_model` also cuts the transcription (it implies
   `vad: true`), and `VAD` uses libparakeet's own cut. Here the transcription is not cut, the load's log says so, and
-  `VAD` gives silero-vad's segments (the node's today). `vad: true` stays refused by name.
-- **Checked over gRPC (CPU).** With `vad_model`, `VAD` equals silero-vad's on 23.6 s and 700 s. `AudioTranscription`
-  and `Diarize` give the same answers as without it. The STT e2e (40 checks) still passes.
-- **Open: München.** One build of `e7ef06488d15` covers both §11's standalone model and this one. Moving the live
-  entries needs the operator's word.
+  `VAD` gives the same cut as the standalone model. `vad: true` stays refused by name.
+- **Checked over gRPC (CPU).** With `vad_model`, `AudioTranscription` and `Diarize` give the same answers as without
+  it. The STT e2e (40 checks) still passes. Its `VAD` answers here were silero-vad-go's, the wrong reference: §11.2.
+
+### 11.2 Speech as the live entries answer it (`engine-520-speech-vad62`, `sycl_f16-2e4a80fb0fc3`)
+
+`engine-520-speech-one` + `0054` (inner 1052; tree `41946810`). `VAD` answers as `audio-cpp-silero-vad` does:
+
+- **The cut:** silero-vad's `get_speech_timestamps`, as audio.cpp ports it. Every window is scored, and the last is
+  completed with zeros. Speech shorter than 250 ms is dropped. A segment is split at `max_speech_duration_s`. The
+  padding stays within the audio, and an open segment ends at the audio's end. Answers are in seconds, as audio.cpp
+  converts samples.
+- **The options:** audio-cpp's eight (`threshold`, `min_speech_duration_ms`, `max_speech_duration_s`,
+  `min_silence_duration_ms`, `speech_pad_ms`, `neg_threshold`, `min_silence_at_max_speech_ms`,
+  `use_max_poss_sil_at_max_speech`), with or without `session.`. Short audio is answered.
+- **The companion:** a speech model's `vad_model` (`0053`) answers with the same cut.
+
+**The weights.** Either of two files, with equal 16 kHz tensors:
+
+- `tools/silero_vad_gguf.py` on silero-vad 6.2.0's ONNX (`--version "silero-vad 6.2.0"`; its output is
+  byte-identical to the file gated);
+- parakeet.cpp's published `silero-vad-f32.gguf` (`1398e5ce…`). *RULE 1: no conversion is needed; this file is
+  identical where it is read.*
+
+**The gate** (CPU, 4 threads). Reference: audio.cpp `f7698a7c`'s own `SileroRuntime`, built from its source, on its
+bundled safetensors.
+
+| check | result |
+|---|---|
+| 22 clips, 962 s (§11's, including 512 and 1,025 samples) | 287 segments, identical in samples; probabilities within 4.83e-6 |
+| `test-vad`: the cut on synthetic probabilities (short speech, open speech, a dip, close segments, max speech, `neg_threshold`); the zero-completed last window | as `get_speech_timestamps` |
+| end to end over gRPC: defaults, options with and without `session.`, max speech 3 s (292 segments on 700 s), short audio | as audio.cpp's |
+| the companion `vad_model`: `AudioTranscription` and `Diarize` | unchanged |
+| 80 inner patches on `7c02357` | apply with no fuzz |
+
+**Deliberate differences from audio-cpp.**
+
+- A value that does not parse fails the load. audio-cpp fails at the first request.
+- Unknown option keys are ignored, as the backend's other options are. How audio-cpp treats them is not checked here.
+
+**Open.** München builds `2e4a80fb0fc3` and takes the VAD rows against the live `audio-cpp-silero-vad` on the same
+clips. Moving any live entry needs the operator's word.

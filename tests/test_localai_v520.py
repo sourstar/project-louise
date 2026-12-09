@@ -829,3 +829,61 @@ def test_vad_model_answers_vad_beside_a_speech_model_and_says_the_transcription_
         assert said in code, said
     for word in PRIVATE:
         assert word not in code, word
+
+
+# Speech as the live entries answer it (#74 route C, 2026-12-09): the live VAD entry is audio-cpp-silero-vad (LocalAI's
+# audio-cpp backend, its bundled silero_vad: Silero VAD 6.2, cut as get_speech_timestamps), not the silero-vad backend
+# 0051-0053 answer as. 0054 answers as the live entry; the earlier series are kept as written.
+SPEECH_VAD62 = PATCHES / "staged" / "engine-520-speech-vad62.series"
+SPEECH_VAD62_NAME = "2e4a80fb0fc3"
+VAD62_0054 = "v520/engine/0054-feat-llama-cpp-VAD-answers-as-audio-cpp-s-bundled-si.patch"
+
+
+def test_the_vad62_engine_is_the_one_model_engine_plus_audio_cpps_cut():
+    one, v62 = _lines(SPEECH_ONE), _lines(SPEECH_VAD62)
+    assert v62[0] == one[0] == BASE
+    assert v62[1] == one[1] + [VAD62_0054]
+    assert _inner_added(PATCHES / VAD62_0054) == {"1052-vad-speech-timestamps.patch"}
+    done = subprocess.run(["sh", str(ROOT / "deploy" / "localai" / "llama-cpp" / "build.sh"), "sycl_f16", "/nonexistent"],
+                          capture_output=True, text=True, check=False,
+                          env=dict(os.environ, SERIES_FILE=str(SPEECH_VAD62), NAME_ONLY="1"), cwd=ROOT)
+    assert done.stdout.strip() == SPEECH_VAD62_NAME, done.stderr
+    assert SPEECH_VAD62_NAME in README and "| P1 + 53 | `41946810` (`6ef227aa` before 0054) |" in README
+    assert "The tree after 0054 is 41946810." in " ".join(SPEECH_VAD62.read_text(encoding="utf-8").split())
+    assert "Wrong reference (found 2026-12-09)" in README
+    text = (PATCHES / VAD62_0054).read_text(encoding="utf-8")
+    assert text.startswith("From 0000000000000000000000000000000000000000 ")
+    assert not re.search(r"^(Signed-off-by|Co-Authored-By):", text[:text.index("\n---\n")], re.MULTILINE | re.IGNORECASE)
+    body = text[text.index("\n\n"):].replace("Assisted-by: Claude Code", "")
+    for word in PRIVATE:
+        assert word not in body, word
+
+
+def test_inner_1052_cuts_as_get_speech_timestamps_and_says_what_it_checked():
+    inner = _inner_content(PATCHES / VAD62_0054)
+    flat = " ".join(inner.split())
+    for said in ("get_speech_timestamps", "every segment identical in samples", "probabilities within 4.8e-6",
+                 "The inner patch applies with patch -p1 after 1051.", "common_vad_n_windows is gone"):
+        assert said in flat, said
+    for said in ("+    int    min_speech_ms                  = 250;", "-size_t common_vad_n_windows(size_t n_samples);",
+                 "+    if (triggered && n - cur.start > min_speech) {",
+                 "+            std::memcpy(x + VAD_CTX, pcm + s, std::min((size_t) VAD_CHUNK, n_samples - s)*sizeof(float));"):
+        assert said in inner, said
+    assert inner.isascii()
+    for word in PRIVATE:
+        assert word not in inner, word
+
+
+def test_the_backend_answers_vad_as_audio_cpp():
+    text = (PATCHES / VAD62_0054).read_text(encoding="utf-8")
+    code = _added_code(PATCHES / VAD62_0054)
+    for said in ('if (key.rfind("session.", 0) == 0) {', 'key == "max_speech_duration_s"', '"min_speech_duration_ms"',
+                 '"use_max_poss_sil_at_max_speech"', "out->set_start(llama_grpc::vad_seconds(seg.start));",
+                 "segs = common_vad_segments(probs, n, params);", 'if grep -q "min_speech_ms" llama.cpp/common/vad.h',
+                 '"llama-cpp: vad option " + key + ": cannot read \'" + value + "\'"'):
+        assert said in code, said
+    # short audio is answered, not refused; no threshold range is imposed (audio.cpp has none)
+    assert "-        if (n < llama_grpc::VAD_MIN_SAMPLES) {" in text
+    assert "VAD_TOO_SHORT" not in code and "invalid Threshold" not in code
+    for word in PRIVATE:
+        assert word not in code, word

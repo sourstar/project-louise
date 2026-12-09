@@ -1,21 +1,27 @@
 #!/usr/bin/env python3
-"""Convert the Silero VAD ONNX model LocalAI's silero-vad backend runs into the GGUF our llama.cpp reads.
+"""Convert a Silero VAD ONNX model into the GGUF our llama.cpp reads.
 
-  silero-vad.onnx (onnx-community/silero-vad, model.onnx: the file the gallery's silero-vad entry installs)
+  silero_vad.onnx (silero-vad 6.2.0's wheel, silero_vad/data/silero_vad.onnx, sha256 1a153a22...: its 16 kHz weights
+  are byte-equal to audio.cpp's silero_vad_16k.safetensors, which LocalAI's audio-cpp backend runs for the node's
+  live VAD entry, audio-cpp-silero-vad)
 ->
   a GGUF of general.architecture "silero_vad" in the layout parakeet.cpp ships (scripts/convert_silero_vad_to_gguf.py,
   MIT): both rates' weights in F32 under "vad16k." and "vad8k.", PyTorch's names and shapes.
 
-The weights are the same numbers, so our VAD gives silero-vad's segments (docs/notes/parakeet-on-our-backend.md §11).
-Two things differ from the file parakeet.cpp converts (Silero's own release):
-  - onnx-community's export keeps the weights as initializers of the If node's two branches, not as Constant nodes;
-  - its LSTM is ONNX's LSTM op: W [1, 4H, in], R [1, 4H, H], B [1, 8H] (W's biases, then R's), the gates in ONNX's
-    order i, o, f, c. PyTorch's weight_ih, weight_hh, bias_ih and bias_hh take them in the order i, f, g (= c), o.
+The weights are the same numbers, so our VAD gives the live entry's segments (docs/notes/parakeet-on-our-backend.md
+§11.2). Two exports are read:
+  - Silero's own release (6.x): the weights as Constant nodes of the If node's two branches, PyTorch's names;
+  - onnx-community's (onnx-community/silero-vad, v5; what LocalAI's silero-vad backend installs, which the node does
+    not run): the weights as initializers of the branches, and its LSTM as ONNX's LSTM op: W [1, 4H, in],
+    R [1, 4H, H], B [1, 8H] (W's biases, then R's), the gates in ONNX's order i, o, f, c. PyTorch's weight_ih,
+    weight_hh, bias_ih and bias_hh take them in the order i, f, g (= c), o.
 
 Needs numpy, onnx, and the gguf package of the llama.cpp tree the engine is built from (--gguf-py), as
-tools/omnivoice_repack.py does: run it once, in a throwaway venv, where the model file is.
+tools/omnivoice_repack.py does: run it once, in a throwaway venv, where the model file is. --version is recorded in the
+file beside the ONNX's sha256.
 
-    python3 tools/silero_vad_gguf.py silero-vad.onnx silero-vad-f32.gguf --gguf-py <llama.cpp>/gguf-py
+    python3 tools/silero_vad_gguf.py silero_vad.onnx silero-vad-6.2-f32.gguf --gguf-py <llama.cpp>/gguf-py \
+        --version "silero-vad 6.2.0"
 """
 from __future__ import annotations
 
@@ -97,7 +103,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("onnx", type=Path, help="the ONNX model silero-vad loads")
     ap.add_argument("output", type=Path, help="the GGUF to write")
     ap.add_argument("--gguf-py", type=Path, required=True, help="the engine's llama.cpp/gguf-py")
-    ap.add_argument("--version", default="onnx-community", help="where the ONNX file comes from, recorded in the file")
+    ap.add_argument("--version", required=True, help="where the ONNX file comes from, recorded in the file")
     args = ap.parse_args(argv)
     sys.path.insert(0, str(args.gguf_py))
     import gguf  # the engine's own copy
