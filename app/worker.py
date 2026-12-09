@@ -2177,7 +2177,7 @@ def batch_rate(chunks: int, seconds: float) -> str:
 
 
 def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
-                    keep_going=None) -> bool:
+                    keep_going=None, may_go_on=None) -> bool:
     """CPU-encoder collections (recipe.concurrency > 1) embed several WHOLE
     DOCUMENTS concurrently. Per-doc request concurrency cannot help a corpus
     whose documents are single chunks (PubMed abstracts); the unit of
@@ -2466,6 +2466,21 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
     # left `refill` nothing to submit — "0 texts in 0 request(s)", no line of
     # what became of the documents, and the same batch asked again
     deadline = time.time() + getattr(config, "EMBED_STREAM_S", 120.0)
+    # THE STREAM GOES ON ACROSS ITS DEADLINE (München, 2026-12-09; the operator:
+    # "idle gaps between jobs", then "B"): at EMBED_STREAM_S the call stopped
+    # refilling, drained its window to the last straggler, wrote its last
+    # batch, closed its pool, coalescer and connections and returned; the next
+    # call selected, read and cut a new group before its first request — the
+    # card idle at every boundary, every 2 min. Now, with `may_go_on` (the
+    # producer's own checks: embedding on, licence, vector writes, its gate,
+    # the same recipe), the deadline is a ROLLOVER: the "embedded" line is
+    # said for the window, its counters start again, `seen` is cut back to
+    # what is still unmarked, and the stream keeps its window full. It ends
+    # as before on a stop, a pause, a deferral, an empty selection, or
+    # `may_go_on` false at a rollover. Without `may_go_on` the deadline ends
+    # the call, as before.
+    ending = False
+    done_total = 0
     awaiting: dict[int, str] = {}   # book_id -> uid: embedded, its batch not yet committed
     waiting_since = 0.0
     done = deferred = 0
@@ -2656,7 +2671,7 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
     def refill(pool) -> None:
         nonlocal queue
         while len(in_flight) < window and not _stop.is_set() \
-                and time.time() < deadline and (keep_going is None or keep_going()):
+                and not ending and (keep_going is None or keep_going()):
             if not queue:
                 # candidates committed by THIS thread are already out of the
                 # selection; the ones in flight or awaiting their batch's
@@ -2685,6 +2700,40 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
             in_flight[pool.submit(work, row, held, cut)] = row["uid"]
         stats.recorder().set_in_flight(collection.name, len(in_flight))
 
+    def say_embedded() -> None:
+        # how long the batch took and its rate (operator, 2026-11-15: "shall report in how much
+        # time the chunks have been embedded and the resulting chunks/s of the batch"): the wall
+        # time from the batch's announcement (or the last rollover) to now, over the chunks the
+        # encoder embedded — reused ones cost no encoder time and are not counted in the rate
+        db.log_event(con, "info", "embed",
+                     f"embedded {done} document(s) at concurrency "
+                     f"{recipe.concurrency if slots is None else slots}: "
+                     f"{tally.embedded} chunks embedded, {tally.reused} reused"
+                     + batch_rate(tally.embedded, time.monotonic() - started))
+
+    def rollover() -> None:
+        """At the deadline: go on (the window's line said, its counters
+        started again, `seen` cut back to what is still unmarked), or end the
+        stream when the producer's checks no longer hold (`may_go_on`)."""
+        nonlocal deadline, ending, done, done_total, started, tally
+        if ending or time.time() < deadline:
+            return
+        if may_go_on is None or not may_go_on():
+            ending = True               # what is in flight finishes; nothing new is taken
+            return
+        if done:
+            say_embedded()
+        done_total += done
+        done = 0
+        with tally_lock:
+            tally = embeddings.EmbedCounts()
+        started = time.monotonic()
+        deadline = time.time() + getattr(config, "EMBED_STREAM_S", 120.0)
+        # what is marked is out of the selection by itself; `seen` keeps only
+        # what is not yet, so it never grows with the stream's length
+        seen.intersection_update(set(in_flight.values()) | set(awaiting.values()) | writing_uids
+                                 | {q[0]["uid"] for q in queue})
+
     # the first group's empty documents, as every refill's (`settle_empty`)
     left = {r["uid"] for r in settle_empty([q[0] for q in queue], first_held)}
     queue = [q for q in queue if q[0]["uid"] in left]
@@ -2709,7 +2758,9 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
                 # stop refilling as soon as a deferral shows up; and when a
                 # whole group's worth has waited for the platform with nothing
                 # embedded, the rest of the corpus is not walked this round
-                if deferred == 0 and not (len(platform_waits) >= group and not done and not awaiting):
+                rollover()
+                if deferred == 0 and not (len(platform_waits) >= group and not (done or done_total)
+                                          and not awaiting):
                     refill(pool)
                 stats.recorder().set_in_flight(collection.name, len(in_flight))
         flush(final=True)   # what was embedded is written, SIGTERM included
@@ -2736,22 +2787,14 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
         say_exhausted(con, "embed", exhausted[-1])
     if wrong_endpoint:
         _pause_embedding(con, collection, wrong_endpoint[-1])
-    elif done:
+    elif done or done_total:
         _endpoint_answered(con, collection)
     if timed_out and not answered_here:
         # timed out and answered nobody: a hung backend is sent nothing more
         # for a while (an answer to anyone else releases it)
         _hold_busy(con, collection, endpoint, timed_out[-1])
     if done:
-        # how long the batch took and its rate (operator, 2026-11-15: "shall report in how much
-        # time the chunks have been embedded and the resulting chunks/s of the batch"): the wall
-        # time from the batch's announcement to its last commit, over the chunks the encoder
-        # embedded — reused ones cost no encoder time and are not counted in the rate
-        db.log_event(con, "info", "embed",
-                     f"embedded {done} document(s) at concurrency "
-                     f"{recipe.concurrency if slots is None else slots}: "
-                     f"{tally.embedded} chunks embedded, {tally.reused} reused"
-                     + batch_rate(tally.embedded, time.monotonic() - started))
+        say_embedded()
     if platform_waits:
         # the serial path's one line, not "encoder unreachable" every round
         _say_platform_missing(con, collection, "embed", platform_waits[-1])
@@ -2766,10 +2809,10 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
     # Nothing embedded and something deferred means the endpoint is down:
     # report no work so the caller yields the round rather than spinning
     # through the rest of the corpus against a dead encoder.
-    if not done:
+    if not (done or done_total):
         _idle(f"{len(rows)} candidate(s) selected, none embedded"
               + (": each deferred (the line above says why)" if deferred else ""))
-    return bool(done)
+    return bool(done or done_total)
 
 # Acquisition runs in a BACKGROUND THREAD per collection (§5.2's "download ∥
 # checksum ∥ parse" axis). Observed live: a `grow full` on PubMed put a
@@ -6591,7 +6634,25 @@ def _producer_step(con, collection) -> bool:
         return _embed_parallel(
             con, collection, recipe, slots=slots,
             keep_going=lambda: not _embedding_stands_down()
-            and run_check.gating_elsewhere(collection) is None)
+            and run_check.gating_elsewhere(collection) is None,
+            may_go_on=lambda: _stream_may_go_on(con, collection, recipe))
+
+
+def _stream_may_go_on(con, collection, recipe) -> bool:
+    """At a stream's rollover (`_embed_parallel`): the checks `_producer_step`
+    makes before a stream, made again — embedding still on, licensed, its
+    vector writes allowed, its gate's verdict standing, the same recipe — so
+    a stream that goes on across its deadline goes on only where a new one
+    would start. Unreadable: it ends, and the next step decides as before."""
+    try:
+        live = _live_collection(collection)
+        return (db.get_scope(con)["embed_mode"] in collections_mod.EMBEDDING_MODES
+                and _license_allows(con, live, "embedding")
+                and _vector_writes_allowed(live, con)
+                and _embedding_allowed(con, live)
+                and collections_mod.recipe_for(live) == recipe)
+    except Exception:   # noqa: BLE001 — a check that cannot be made ends the stream
+        return False
 
 
 def _embed_producer(collection, gone: threading.Event) -> None:

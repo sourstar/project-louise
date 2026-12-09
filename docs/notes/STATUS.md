@@ -18,6 +18,25 @@ build at 12 cores, the GPU uncapped. The card's noise (operator): 0.2 sone
 idle, 3.1 sone at full load, coil whine ~0.9 sone; its fan range is being
 measured (published figures disagree).
 
+### 2026-12-09
+
+- **#64, nemotron slower after the 20:19Z update: the update is cleared.** Measured by München on 2,000
+  wikidata chunks (~174 tokens), 16 × 4, two loads, forward and reverse:
+  - Raw engines: old `54b5ded537bc` 73.8-75.6 texts/s, new `9aac1aeea700` 74.5-75.6, the same with
+    paged serving off 74.7-75.9. Engine time per text 10.5-10.6 ms on all three; splits 2 on all three.
+  - Through the VeGa wrapper: the new wrapper (417a731) and the old one (d4e1419) are equal, 62-77 texts/s.
+  - What is left predates the update: in both wrappers, some passes lose ~15-18 % (36-45 ms per request
+    outside the engine, engine busy ~83 %). Each coincides with a VeGa context re-created after living
+    only 18-27 s under load (München's reading: a keep expiring while in use). Not yet taken up.
+- **#66, the live engine's five launch patches the v5.2.0 port left out, carried onto master:**
+  `engine-520-launches.series`, engine `23c894a110b0`, v520/engine `0037`-`0041` (inner 1041-1045).
+  - On SYCL's OpenCL CPU device, every case they add that the device can run passes
+    (deploy/localai/patches/v520/README.md).
+  - Flash attention stops on SIGFPE in its launcher on that device, so it, graph update and the reorder
+    quantizer are the card's to run.
+  - Needed by the 35B (graphs on) and Qwen4, not by nemotron. München builds and gates it; the swap needs
+    the operator's own word.
+
 ### 2026-12-08
 
 - **LocalAI v5.2.0's GPU memory: two upstream defects, written out to file**
@@ -54,6 +73,10 @@ measured (published figures disagree).
     pass. The rebuild and install wait for the operator's word.
   - **B30 carried as server `0014`** (the operator: "do it"): Raphael's entry reports its 512 MB carve-out,
     the GTT pool beside it as `shared_pool_total`; the totals count both only where an APU is alone. Tree `bf476753`.
+  - **B31, the studio add-on refused, carried as server `0015`.** Open WebUI keeps its sign-in in a cookie named
+    `token`; cookies ignore ports, so it reached LocalAI's add-on check, which took any `token` cookie for a key.
+    Now it refuses only a cookie that is a key of this server, or when that cannot be checked. Tree `53b00359`;
+    14 new Go specs. München reviews, builds 0001-0015 on ssd4 and installs it (standing word). For the operator to file.
 
 ### 2026-12-07
 
