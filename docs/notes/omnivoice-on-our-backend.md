@@ -1134,7 +1134,9 @@ under -50 dBFS, ENDS IN SOUND; the last 5 ms -33.3 dBFS", its raw audio
   the text's, which flagged 6. All 6 are the check's own false positives:
   - 5 numbers STT wrote as digits;
   - 1 mishearing, "Monet" heard as "monnaie".
-  That comparison needs number normalisation before it can flag a cut.
+  Re-scored with numbers normalised (`/root/measure/lastword/rescore.py`
+  and `numnorm.py`, now also in `lastword.py`): 1 of 32 flagged, the
+  "monnaie" mishearing. it, en and de: 0 of 8 each.
 - Spanish was not read: no enabled voice speaks it.
 - The fade is closed. (b), the model's own length, is unchanged by it.
 
