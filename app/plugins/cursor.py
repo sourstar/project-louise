@@ -254,6 +254,25 @@ def content_digest(path: Path, members=None, stop=None) -> str:
     return h.hexdigest()
 
 
+def _fstat(path: Path) -> tuple[int, int, int, int]:
+    """(inode, size, mtime_ns, ctime_ns): git's index fields. ctime cannot be
+    set back by utime(), and a rename landing brings another inode."""
+    st = path.stat()
+    return (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+
+def hashed(path: Path, members=None, stop=None) -> tuple[str, tuple | None, int]:
+    """`content_digest`, with what lets the scan reuse it (`Progress._reuse`):
+    the file's full stat when it did not move during the read, and the
+    moment the read began; None for a container with members."""
+    t0 = time.time_ns()
+    before = _fstat(path) if members is None else None
+    digest = content_digest(path, members, stop)
+    if before is not None and _fstat(path) != before:
+        before = None                   # written while read: not reusable
+    return digest, before, t0
+
+
 def _newest_ns(entry) -> int:
     """The newest modification time an entry's stat records."""
     if not isinstance(entry, list) or not entry:
@@ -359,6 +378,8 @@ class Progress:
         self._pool: ThreadPoolExecutor | None = None
         self.positions = load_positions(state.state_dir, plugin)
         self._walks: dict[str, Future] = {}       # key -> the walked files' digest, hashing
+        #: key -> `hashed`'s answer: what this scan read of a container
+        self._known: dict[str, tuple[str, tuple | None, int]] = {}
         self._at: dict[str, list[tuple[int, Any]]] = {}   # key -> staged (at, position)
         self._positions_dirty = False
         if state.on_commit is not None:
@@ -405,18 +426,35 @@ class Progress:
         stop, members = self._stop(), self.members
         for k, e in due:
             named = _members_of(e) if members else None
-            self._ahead[k] = self._pool.submit(content_digest, self.root / k, named, stop)
+            self._ahead[k] = self._pool.submit(hashed, self.root / k, named, stop)
 
     def _digest(self, k: str, path: Path, named) -> str | None:
         """The container's digest now, or None where it cannot be had (the
         stop, a read error): the caller then walks it, which is safe."""
         f = self._ahead.pop(k, None)
         try:
-            if f is not None and not f.cancel():
-                return f.result()
-            return content_digest(path, named, self._stop())
+            got = f.result() if f is not None and not f.cancel() else hashed(path, named, self._stop())
         except (Interrupted, OSError):
             return None
+        self._known[k] = got
+        return got[0]
+
+    def _reuse(self, k: str, path: Path) -> str | None:
+        """The digest this scan already took of `path` (by `unchanged`,
+        ahead, or `resume_at`), where its full stat — inode, size, mtime,
+        ctime — has not moved since and it was not racy then: one read of a
+        changed container saved (architecture's review, 2026-12-09: a new
+        wikipedia dump was read three times). None otherwise."""
+        got = self._known.get(k)
+        if got is None or got[1] is None:
+            return None
+        digest, st, t0 = got
+        try:
+            if _fstat(path) != st:
+                return None
+        except OSError:
+            return None
+        return digest if max(st[2], st[3]) + RACY_NS < t0 else None
 
     # ---- THE SCAN UNIT: a position inside a long container ------------------
     # A container is recorded only once walked whole. Where one walk takes
@@ -436,9 +474,16 @@ class Progress:
                 self._pool = ThreadPoolExecutor(max_workers=_threads(),
                                                 thread_name_prefix=f"digest-{self.plugin}")
                 weakref.finalize(self, self._pool.shutdown, wait=False, cancel_futures=True)
-            stop = self._stop()
-            f = self._walks[k] = self._pool.submit(
-                lambda: "+".join(content_digest(p, None, stop) for p in files))
+            stop, root, known = self._stop(), self.root, self._known
+
+            def walk() -> str:
+                out = []
+                for p in files:
+                    got = hashed(p, None, stop)
+                    known[key(p, root)] = got
+                    out.append(got[0])
+                return "+".join(out)
+            f = self._walks[k] = self._pool.submit(walk)
         return f
 
     def resume_at(self, path: Path, *also: Path):
@@ -540,10 +585,12 @@ class Progress:
             return                      # modified during the scan: re-examine next time
         k = key(path, self.root)
         self._ahead.pop(k, None)
-        try:
-            digest = content_digest(path, named, self._stop())
-        except (Interrupted, OSError):
-            return                      # not known whole: re-examine next time
+        digest = self._reuse(k, path) if named is None else None
+        if digest is None:
+            try:
+                digest = content_digest(path, named, self._stop())
+            except (Interrupted, OSError):
+                return                  # not known whole: re-examine next time
         if signature(path, named) != sig:
             return                      # changed while hashed: re-examine next time
         hashed_ns = time.time_ns()

@@ -175,3 +175,46 @@ def test_a_big_container_is_hashed_only_when_the_walk_asks(tmp_path, monkeypatch
     p = cursor.Progress(_state(root, sd), "fake")
     assert set(p._ahead) == {"small.bin"}
     assert p.unchanged(big) is True, "hashed in place when asked"
+
+
+def _counting(monkeypatch):
+    reads = []
+    real = cursor.content_digest
+    monkeypatch.setattr(cursor, "content_digest",
+                        lambda path, members=None, stop=None: reads.append(path) or real(path, members, stop))
+    return reads
+
+
+def test_a_changed_container_is_hashed_once_not_again_at_staging(tmp_path, monkeypatch):
+    """architecture's review (2026-12-09): `unchanged` hashed a changed
+    container, the walk read it, and `stage` hashed it again."""
+    root, sd = tmp_path / "c", tmp_path / "s"
+    root.mkdir(); sd.mkdir()
+    f = root / "a.bin"; f.write_bytes(b"x" * 100); _old(f)
+    _scan_once(root, sd, f)
+    f.write_bytes(b"y" * 120); _old(f, 60)
+    monkeypatch.setattr(cursor, "RACY_NS", 0)
+    reads = _counting(monkeypatch)
+    p = cursor.Progress(_state(root, sd), "fake")
+    p.started_ns = time.time_ns() + 10**12
+    assert p.unchanged(f) is False
+    p.stage(f, complete_at=0); p.flush()
+    assert reads == [f], "one read of the changed container"
+    assert cursor.load_digests(sd, "fake")["a.bin"]["sha256"] == hashlib.sha256(b"y" * 120).hexdigest()
+
+
+def test_a_container_written_after_its_hash_is_hashed_again_at_staging(tmp_path, monkeypatch):
+    root, sd = tmp_path / "c", tmp_path / "s"
+    root.mkdir(); sd.mkdir()
+    f = root / "a.bin"; f.write_bytes(b"x" * 100); _old(f)
+    _scan_once(root, sd, f)
+    f.write_bytes(b"y" * 120); _old(f, 60)
+    monkeypatch.setattr(cursor, "RACY_NS", 0)
+    p = cursor.Progress(_state(root, sd), "fake")
+    p.started_ns = time.time_ns() + 10**12
+    assert p.unchanged(f) is False
+    st = f.stat()
+    f.write_bytes(b"z" * 120)                          # same size; ctime moves
+    os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns))
+    p.stage(f, complete_at=0); p.flush()
+    assert cursor.load_digests(sd, "fake")["a.bin"]["sha256"] == hashlib.sha256(b"z" * 120).hexdigest()
