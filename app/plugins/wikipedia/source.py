@@ -200,6 +200,7 @@ class _PropsAware:
     def __init__(self, progress, root: Path, props_of: dict[str, Path]):
         self.progress, self.root, self.props_of = progress, root, props_of
         self._shard_same: tuple[Path, bool] | None = None
+        self._verified: set[Path] = set()     # page_props tables verified this scan
 
     def _props(self, shard: Path) -> Path | None:
         lang = archive.lang_of_shard(shard.relative_to(self.root))
@@ -218,11 +219,12 @@ class _PropsAware:
         props = self._props(shard)
         shard_moved = self._shard_same != (shard, True) and self.progress.moved(shard)
         props_moved = props is not None and self.progress.moved(props)
-        if props_moved:
+        if props_moved and props not in self._verified:
             # the table the articles' rows are read with, verified against
             # the bytes that moved before any is fetched (app/container_pack.py,
-            # "THE CONTENT RULE"); confirmed once, then the memo answers
+            # "THE CONTENT RULE"); once a scan, not once a shard
             page_props.ensure(props, self.progress.content(props) or UNREAD)
+            self._verified.add(props)
         return shard_moved or props_moved
 
     def __getattr__(self, name):

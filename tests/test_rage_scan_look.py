@@ -341,6 +341,49 @@ def test_a_retraction_is_not_undone_when_the_retracted_records_file_moves(tmp_pa
         pack.reset_caches()
 
 
+# ── wikipedia's archive: a shard's word, and its page_props table's ──────
+
+def test_the_archive_reports_a_shard_or_its_table_moved_and_verifies_the_table_once(tmp_path, monkeypatch):
+    from app.plugins.wikipedia import page_props
+    from app.plugins.wikipedia import source as wsource
+    root = tmp_path / "corpus"
+    props = tmp_path / "enwiki-page_props.sql.gz"
+    s1, s2 = root / "en" / "a.parquet", root / "en" / "b.parquet"
+
+    class _Progress:
+        def __init__(self):
+            self.same, self.moving = {}, set()
+
+        def unchanged(self, p):
+            return self.same.get(p, False)
+
+        def moved(self, p):
+            return p in self.moving
+
+        def content(self, p):
+            return ("d" * 64, (1, 2, 3, 4), 5)
+
+    pr = _Progress()
+    monkeypatch.setattr(wsource.archive, "lang_of_shard", lambda rel: "en")
+    asked = []
+    monkeypatch.setattr(page_props, "ensure", lambda p, content=None: asked.append((p, content)))
+    aware = wsource._PropsAware(pr, root, {"en": props})
+    # the shard's own bytes found the same: not reported for its sake
+    pr.same[s1], pr.moving = True, {s1}
+    aware.unchanged(s1)
+    assert aware.moved(s1) is False and asked == []
+    # the shard moved
+    pr.same[s1] = False
+    aware.unchanged(s1)
+    assert aware.moved(s1) is True and asked == []
+    # its table moved: reported, and the table verified once a scan
+    pr.same, pr.moving = {s1: True, s2: True}, {props}
+    for shard in (s1, s2):
+        aware.unchanged(shard)
+        assert aware.moved(shard) is True
+    assert asked == [(props, ("d" * 64, (1, 2, 3, 4), 5))]
+
+
 # ── the guard: every cursor plugin gives the gate its word ───────────────
 
 #: a module that builds a Progress and hands it on, to the function that asks it
