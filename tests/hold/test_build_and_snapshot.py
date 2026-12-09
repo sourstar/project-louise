@@ -751,6 +751,57 @@ def test_a_book_gone_from_the_origin_re_issues_its_own_part_and_shifts_nothing(
     assert {s.path for s in snap2.shards} == {s.path for s in snap.shards} - {parts[0].path},         "the gone book's number left empty, never refilled"
 
 
+def test_a_record_new_to_the_run_in_a_closed_part_s_range_re_issues_that_part(
+        isolated_config, tmp_path):
+    """02 §2.2, amended 2026-12-09 (operator: "A"). A closed part owns [its
+    first id, the next closed part's first id); the first closed part also
+    owns every id below its own; past the last closed part's last id, the
+    open part fills as before. Wikipedia's 2026-11 update was refused on a
+    page new to the run with an old id, '1000080371867', between parts 00043
+    and 00044: a gap now goes to the part below, re-issued one record larger,
+    and nothing else moves. The next build maps identically."""
+    from app import db, discovery
+    from app.pack import records as pack_records
+    from tests.conftest import gutenberg_books
+    corpus = tmp_path / "corpus"
+    for book in (100, 200, 300, 400):
+        gutenberg_books(corpus, 1, first=book)      # one template: one language, one slice
+    root = _collection(tmp_path)
+    _build(root, corpus, records_per_shard=1)
+    snap = sn.create(root, "gutenberg", snapshot_id="2026-08", log=lambda *_: None)
+    shard_dir = col.shard_dir_of(root, "gutenberg")
+    slice_ = next(s.slice for s in snap.shards if s.first_id == "100")
+    parts = sorted((s for s in snap.shards if s.slice == slice_), key=lambda s: s.n)
+    # the fixture origin's own books 10001 and 10002 follow, one part each
+    assert [(s.n, s.first_id) for s in parts] == [(1, "100"), (2, "200"), (3, "300"), (4, "400"),
+                                                    (5, "10001"), (6, "10002")]
+    before = {s.path: (shard_dir / s.path).read_bytes() for s in parts}
+
+    for book in (150, 50, 450, 20000):   # two gaps, below the first part, past the last
+        gutenberg_books(corpus, 1, first=book)
+    coll = rec._local_collection(root, "gutenberg", col.read(root, "gutenberg"), corpus_dir=corpus)
+    con = db.connect(coll)
+    try:
+        discovery.sync_collection(con, coll)
+    finally:
+        con.close()
+    _build(root, corpus, records_per_shard=1)
+    snap2 = sn.create(root, "gutenberg", snapshot_id="2026-09", log=lambda *_: None)
+    got = {s.n: [r["native_id"] for r in pack_records.iter_records(shard_dir / s.path)]
+           for s in snap2.shards if s.slice == slice_}
+    assert got == {1: ["50", "100", "150"], 2: ["200"], 3: ["300"], 4: ["400", "450"],
+                   5: ["10001"], 6: ["10002"], 7: ["20000"]}, got
+    for s in parts:
+        same = (shard_dir / s.path).read_bytes() == before[s.path]
+        assert same == (s.n not in (1, 4)), f"{s.path}: only the parts a record entered are re-issued"
+    assert sorted(snap2.delta.to_dict()["added"]) == sorted(
+        f"gutenberg:{b}" for b in (50, 150, 450, 20000)), snap2.delta.to_dict()
+
+    after = {s.path: (shard_dir / s.path).read_bytes() for s in snap2.shards}
+    _build(root, corpus, records_per_shard=1)
+    assert {p: (shard_dir / p).read_bytes() for p in after} == after, "the next build maps identically"
+
+
 def test_closed_parts_are_every_part_but_an_open_last():
     e = dict(root="r", records_root="r", chunks=1, chunks_root="c", tokens=1, bytes=1)
     shards = (sn.Shard(slice="lang=en", n=1, first_id="1", last_id="9", records=2, **e),
