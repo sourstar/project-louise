@@ -200,9 +200,11 @@ built and nothing is installed.
   | `-igpu` | 0.154 | 931 ms |
 
   - The B70 runs at 1.9× the iGPU's speed.
-  - 19 of 21 texts are identical. The two that differ are French: fr-1
-    "crillo"/"crido" and fr-3 "pénales"/"pénals". The summary names
-    which side said which.
+  - 19 of 21 texts are identical. The two that differ are French:
+    - fr-3: the B70 "pénales", the correct form, against the iGPU's
+      "pénals";
+    - fr-1: the B70 "crillo" against the iGPU's "crido", neither a word.
+    Where a correct form exists, the B70 gave it.
   - No eviction and no 503. The B70's free memory went from 32,008 to
     ~31,700 MiB.
 - **Diarization on 12008e:** segments identical to the CPU rows. 7.17 s
