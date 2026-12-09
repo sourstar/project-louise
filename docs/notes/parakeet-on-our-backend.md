@@ -360,4 +360,52 @@ the same as a fresh `prepare.sh` tree, and the clean export above shows that.
   - the park of the three models.
   
   The swap, and moving the live STT entry off parakeet-cpp, need the operator's own word.
-- **Then VAD** (Silero), then **the single file** (parakeet.cpp's bundle GGUF).
+- **VAD** is §11. Then **the single file** (parakeet.cpp's bundle GGUF).
+
+## 11. Voice activity detection on our engine (#74 route C, step 2, `engine-520-vad`, 2026-12-09)
+
+**What runs today.** `/v1/vad`, model `silero-vad`: LocalAI's silero-vad backend runs silero-vad-go v0.2.1 on
+onnx-community's ONNX model (sha256 `a4a068cd…`) through onnxruntime. `app/transcribe.py` reads its segments.
+
+**What was built.** Two engine commits and one server commit (`v520/README.md`):
+
+- inner 1051, `common/vad`: a port of parakeet.cpp's `src/silero_vad.cpp` (MIT) that reads parakeet.cpp's GGUF layout.
+  The DFT, the four convolutions and the LSTM's input projection run as one CPU graph over up to 1,024 windows; the
+  recurrence runs window by window. The cut is silero-vad-go's Detector, in integer samples;
+- backend `0052`: `VAD` answered as silero-vad answers it;
+- server `0018`: llama-cpp lists `VAD`.
+
+**The weights.** parakeet.cpp's own converter cannot read the live ONNX, for two reasons: its weights are If-branch
+initializers, and its LSTM is ONNX's op with gates i, o, f, c. `tools/silero_vad_gguf.py` reads both. Its output is
+byte-identical to the file gated below.
+
+parakeet.cpp's published `silero-vad-f32.gguf` (Silero 6.2.3) is a **different model**: its probabilities differ from
+the live ones by up to 0.62, and segment edges move by 32 ms. The engine reads either file; the choice is the
+operator's.
+
+**The gate** (CPU, 4 threads). Reference: onnxruntime on the live ONNX, in silero-vad-go's loop.
+
+| check | result |
+|---|---|
+| 22 clips, 32 ms to 700 s (MLS in 7 languages, TTS, two speakers, silence, noise, 512 and 1,025 samples) | the same segments on every clip; probabilities within 2.5e-6 |
+| 700 s of audio | 1.3 s (21,874 windows) |
+| `test-vad`: random model against float64, 1,100 windows across the batch boundary | 4.1e-7 |
+| end to end over gRPC: defaults, and threshold 0.3 / 250 ms / no pad | the same segments as silero-vad's |
+| refusals: under 512 samples, a threshold outside (0, 1), other RPCs, VAD on another model | as specified |
+
+**Deliberate differences from silero-vad.**
+
+- A duration option past 37 hours is read as not parsed. In Go it overflows in samples.
+- Every RPC but `VAD` answers `UNIMPLEMENTED`, with a message saying so. silero-vad answers its Go base's defaults.
+
+**Not reinvented.** whisper.cpp has the standard alternative: a ggml Silero VAD (`whisper_vad_*`, its own
+`ggml-silero-v5.1.2.bin`, converted from PyTorch's JIT model). Adopting it would mean linking whisper.cpp into the
+llama-cpp backend and taking its file format. It would pay off if the speech models moved to whisper.cpp. Here,
+parakeet.cpp's layout and port sit beside the recognizer that already uses them.
+
+**Open.**
+
+- München: build `sycl_f16-99eabaac03b9`, then `/v1/vad` through LocalAI (server-vad), whose segments should equal
+  today's silero-vad's on the same clips.
+- The operator: which weights. Moving the live `silero-vad` entry needs their word.
+- Then the single file (step 3).

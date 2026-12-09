@@ -80,6 +80,12 @@ measured (published figures disagree).
     uses an F32 one, and §8's im2col explanation is corrected to this.
   - Not run here: anything on a card. München builds and gates. The swap and the live STT entry's move need the
     operator's word. Next: Silero VAD, then the single bundle file.
+  - **VAD** (step 2): `engine-520-vad.series`, engine `99eabaac03b9` = engine-520-stt + `0051` (inner 1051:
+    `common/vad`, Silero VAD in parakeet.cpp's GGUF layout) + `0052` (`VAD` as silero-vad answers it); server
+    `server-vad.series` = server-speaker + `0018`. The live ONNX goes through `tools/silero_vad_gguf.py`. On 22 clips
+    the segments are identical to silero-vad's, probabilities within 2.5e-6; 700 s takes 1.3 s on the CPU
+    (parakeet-on-our-backend.md §11). Open: which weights (live vs parakeet.cpp's 6.2.3), München's run, then the
+    single file.
 
 ### 2026-12-08
 

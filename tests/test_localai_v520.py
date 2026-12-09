@@ -711,3 +711,85 @@ def test_the_backend_transcribes_as_parakeet_cpp_with_its_companions():
         assert option in code, option
     for word in PRIVATE:
         assert word not in code, word
+
+
+# Voice activity detection on our engine (#74 route C step 2, 2026-12-09): the live VAD entry's weights (Silero VAD, the
+# ONNX model silero-vad loads, converted by tools/silero_vad_gguf.py) run by llama.cpp, the backend answering VAD as
+# silero-vad does. A later engine than 8806d90cd2f7, whose series is kept as München runs it.
+VAD = PATCHES / "staged" / "engine-520-vad.series"
+VAD_NAME = "99eabaac03b9"
+VAD_0051 = "v520/engine/0051-feat-llama-cpp-Silero-VAD-as-a-llama.cpp-component-t.patch"
+VAD_0052 = "v520/engine/0052-feat-llama-cpp-VAD-for-a-Silero-VAD-model-as-silero-.patch"
+VAD_ADDS = {VAD_0051: "1051-silero-vad.patch", VAD_0052: None}
+SERVER_VAD = PATCHES / "v520" / "server-vad.series"
+SERVER_0018 = "v520/server/0018-feat-config-llama-cpp-answers-VAD-for-a-Silero-VAD-m.patch"
+
+
+def test_the_vad_engine_is_the_stt_engine_plus_two_commits():
+    """engine-520-vad = engine-520-stt (8806d90cd2f7, unchanged) + 0051-0052; 1051 after every other inner patch."""
+    stt, vad = _lines(STT), _lines(VAD)
+    assert vad[0] == stt[0] == BASE
+    assert vad[1] == stt[1] + list(VAD_ADDS)
+    before = set()
+    for line in stt[1]:
+        before |= _inner_added(PATCHES / line)
+    for line, inner in VAD_ADDS.items():
+        assert _inner_added(PATCHES / line) == ({inner} if inner else set()), line
+        if inner:
+            assert max(before) < inner, line
+    for series, name in ((STT, STT_NAME), (VAD, VAD_NAME)):
+        done = subprocess.run(["sh", str(ROOT / "deploy" / "localai" / "llama-cpp" / "build.sh"), "sycl_f16",
+                               "/nonexistent"], capture_output=True, text=True, check=False,
+                              env=dict(os.environ, SERIES_FILE=str(series), NAME_ONLY="1"), cwd=ROOT)
+        assert done.stdout.strip() == name, done.stderr
+    assert VAD_NAME in README and "engine-520-vad" in README
+    assert "| P1 + 51 | `67272d47` (`988a7249` before 0052) |" in README
+    assert "the tree after 0052 is 67272d47" in " ".join(VAD.read_text(encoding="utf-8").split())
+    for line in [*VAD_ADDS, SERVER_0018]:
+        text = (PATCHES / line).read_text(encoding="utf-8")
+        assert text.startswith("From 0000000000000000000000000000000000000000 "), line
+        assert not re.search(r"^(Signed-off-by|Co-Authored-By):", text[:text.index("\n---\n")],
+                             re.MULTILINE | re.IGNORECASE)
+        body = text[text.index("\n\n"):].replace("Assisted-by: Claude Code", "")
+        for word in PRIVATE:
+            assert word not in body, (line, word)
+
+
+def test_inner_1051_is_silero_vad_cut_as_silero_vad_go_cuts_it_and_says_what_it_checked():
+    inner = _inner_content(PATCHES / VAD_0051)
+    flat = " ".join(inner.split())
+    for said in ('general.architecture "silero_vad"', "silero-vad-go's Detector", "the same segments on every clip",
+                 "probabilities within 2.5e-6", "The inner patch applies with patch -p1 after 1050."):
+        assert said in flat, said
+    for path in ("common/vad.cpp", "common/vad.h", "tests/test-vad.cpp"):
+        assert f"diff --git a/{path} b/{path}\nnew file mode" in inner, path
+    assert "VAD_BATCH = 1024" in inner and "common_vad_n_windows" in inner
+    assert inner.isascii()
+    for word in PRIVATE:
+        assert word not in inner, word
+
+
+def test_the_backend_answers_vad_as_silero_vad_and_nothing_else():
+    code = _added_code(PATCHES / VAD_0052)
+    for said in ("#define LOCALAI_HAS_VAD ${HAS_VAD}", "add_executable(vad_reply_test", "common_vad_is_silero(params.model.path)",
+                 "grpc::Status VAD(ServerContext* context, const backend::VADRequest* request",
+                 '"llama-cpp: detect: not enough samples"', "invalid Threshold: should be in range (0, 1)",
+                 "if (loaded_vad) return diarizer_only();", "min_silence_duration_ms", "speech_pad_ms"):
+        assert said in code, said
+    for word in PRIVATE:
+        assert word not in code, word
+
+
+def test_the_vad_server_is_the_speaker_server_plus_vad():
+    """server-vad.series = server-speaker.series (feb41561) + 0018: llama-cpp lists VAD and the vad usecase; the
+    default stays chat; server.series and server-speaker.series are untouched."""
+    speaker, vad = _lines(SERVER_SPEAKER), _lines(SERVER_VAD)
+    assert vad[0] == speaker[0] == BASE
+    assert vad[1] == speaker[1] + [SERVER_0018]
+    carried = (PATCHES / SERVER_0018).read_text(encoding="utf-8")
+    for said in ("MethodVoiceEmbed, MethodVoiceVerify, MethodVAD},", "UsecaseSpeakerRecognition, UsecaseVAD},",
+                 "known_usecases: [vad]", "Expect(BuildUsecaseFilterFn(FLAG_VAD)(\"silero-vad\", cfg)).To(BeTrue())"):
+        assert said in carried, said
+    assert not re.search(r"(?m)^\+.*DefaultUsecases:", carried), "the default usecase is not touched"
+    assert "The tree after 0018 is c5750f12." in " ".join(SERVER_VAD.read_text(encoding="utf-8").split())
+    assert "| P1 + 17 | `c5750f12` (`feb41561` before 0018) |" in README

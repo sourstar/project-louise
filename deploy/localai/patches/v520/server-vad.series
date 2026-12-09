@@ -1,0 +1,23 @@
+# THE SERVER FOR THE VAD ENGINE (engine-520-vad, 2026-12-09): server-speaker.series (the tree after 0017, feb41561) plus
+# 0018: llama-cpp's capability lists VAD and the vad usecase, for a Silero VAD GGUF (architecture silero_vad; inner 1051,
+# backend 0052). Default usecase still chat. It moves with that engine, on the operator's word.
+# The tree after 0018 is c5750f12.
+base 238b1cbdb5d3c60cb33e62f3afef347c520a6921
+v520/server/0001-feat-system-list-the-options-each-loaded-model-was-g.patch
+v520/server/0002-fix-config-tts.voice_cloning-is-honoured-for-a-backe.patch
+v520/server/0003-fix-voiceprofile-the-leases-of-a-process-that-is-gon.patch
+v520/server/0004-fix-model-a-started-backend-is-asked-whether-it-is-r.patch
+v520/server/0005-feat-model-a-model-that-can-park-is-parked-where-it-.patch
+v520/server/0006-fix-model-a-park-refused-for-the-host-s-memory-floor.patch
+v520/server/0007-feat-model-a-park-counts-the-ZFS-ARC-s-evictable-par.patch
+v520/server/0008-feat-model-every-backend-can-read-the-host-s-floor-t.patch
+v520/server/0009-feat-model-every-backend-knows-its-model-s-name-the-.patch
+v520/server/0010-fix-config-park_host_floor_bytes-is-kept-by-each-fro.patch
+v520/server/0011-fix-xsysinfo-a-clinfo-that-failed-is-asked-again-not.patch
+v520/server/0012-fix-xsysinfo-a-GPU-whose-driver-says-its-memory-is-i.patch
+v520/server/0013-fix-xsysinfo-an-integrated-GPU-beside-a-discrete-one.patch
+v520/server/0014-fix-xsysinfo-an-APU-s-carve-out-is-its-VRAM-its-GTT-.patch
+v520/server/0015-fix-addons-another-app-s-token-cookie-does-not-refus.patch
+v520/server/0016-feat-config-llama-cpp-answers-speaker-diarization-Ne.patch
+v520/server/0017-feat-config-llama-cpp-answers-speaker-recognition-fo.patch
+v520/server/0018-feat-config-llama-cpp-answers-VAD-for-a-Silero-VAD-m.patch

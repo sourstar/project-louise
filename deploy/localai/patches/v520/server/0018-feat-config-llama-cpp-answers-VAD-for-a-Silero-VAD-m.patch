@@ -1,0 +1,87 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 17:56:35 +0000
+Subject: [PATCH] feat(config): llama-cpp answers VAD for a Silero VAD model
+
+A llama-cpp build whose llama.cpp reads a Silero VAD GGUF (architecture
+"silero_vad") loads it and answers VAD as the silero-vad backend
+answers for the same weights, and nothing else. The backend's capability
+entry now lists MethodVAD and UsecaseVAD, so a model with
+
+    backend: llama-cpp
+    known_usecases: [vad]
+
+is offered by /v1/vad and the UI. The default usecase stays chat.
+
+Tests (core/config/backend_capabilities_test.go, "llama-cpp
+diarization"): the backend advertises the usecase and the method, and
+IsValidUsecaseForBackend accepts it; the defaults are still chat; a model
+that declares vad passes the VAD route's usecase filter and is not a
+chat model, and a llama-cpp model that does not declare it does not.
+go test -tags nosqlite,purego_utp ./core/config/ passes.
+
+Assisted-by: Claude Code
+---
+ core/config/backend_capabilities.go      | 11 +++++++----
+ core/config/backend_capabilities_test.go | 16 ++++++++++++++++
+ 2 files changed, 23 insertions(+), 4 deletions(-)
+
+diff --git a/core/config/backend_capabilities.go b/core/config/backend_capabilities.go
+index ed66d0464..2a4d9b81e 100644
+--- a/core/config/backend_capabilities.go
++++ b/core/config/backend_capabilities.go
+@@ -341,17 +341,20 @@ var BackendCapabilities = map[string]BackendCapability{
+ 	// WeSpeaker ResNet34 GGUF, architecture "voicedetect") such a model also
+ 	// names known voices in Diarize and answers VoiceEmbed and VoiceVerify, as
+ 	// parakeet-cpp does; it declares speaker_recognition in known_usecases.
+-	// VoiceAnalyze is not served.
++	// VoiceAnalyze is not served. VAD: a build whose llama.cpp reads a Silero
++	// VAD GGUF (architecture "silero_vad") answers VAD for it, and only VAD,
++	// as silero-vad answers for the same weights; such a model declares
++	// known_usecases: [vad].
+ 	"llama-cpp": {
+ 		LoadsLocalModelFile: true,
+ 		GRPCMethods: []GRPCMethod{MethodPredict, MethodPredictStream, MethodEmbedding, MethodTokenizeString, MethodScore, MethodTTS, MethodTTSStream,
+-			MethodAudioTranscription, MethodAudioToAudioStream, MethodDiarize, MethodVoiceEmbed, MethodVoiceVerify},
++			MethodAudioTranscription, MethodAudioToAudioStream, MethodDiarize, MethodVoiceEmbed, MethodVoiceVerify, MethodVAD},
+ 		PossibleUsecases: []string{UsecaseChat, UsecaseCompletion, UsecaseEdit, UsecaseEmbeddings, UsecaseTokenize, UsecaseVision, UsecaseScore, UsecaseDecisions, UsecaseTTS,
+-			UsecaseTranscript, UsecaseRealtimeAudio, UsecaseDiarization, UsecaseSpeakerRecognition},
++			UsecaseTranscript, UsecaseRealtimeAudio, UsecaseDiarization, UsecaseSpeakerRecognition, UsecaseVAD},
+ 		DefaultUsecases: []string{UsecaseChat},
+ 		AcceptsImages:   true, // requires mmproj
+ 		VoiceCloning:    referenceVoiceCloning(),
+-		Description:     "llama.cpp GGUF models: LLM inference with optional vision via mmproj, Qwen3-TTS speech with reference-audio cloning, LFM3-Audio speech recognition, text-to-speech and speech-to-speech, and Nemotron-3-Diarization speaker diarization with WeSpeaker speaker recognition",
++		Description:     "llama.cpp GGUF models: LLM inference with optional vision via mmproj, Qwen3-TTS speech with reference-audio cloning, LFM3-Audio speech recognition, text-to-speech and speech-to-speech, Nemotron-3-Diarization speaker diarization with WeSpeaker speaker recognition, and Silero voice activity detection",
+ 	},
+ 	// privacy-filter is the standalone GGML engine (backend/cpp/privacy-filter,
+ 	// wrapping privacy-filter.cpp) for the openai-privacy-filter PII/NER token
+diff --git a/core/config/backend_capabilities_test.go b/core/config/backend_capabilities_test.go
+index e1f974d03..169b2f67b 100644
+--- a/core/config/backend_capabilities_test.go
++++ b/core/config/backend_capabilities_test.go
+@@ -203,6 +203,22 @@ var _ = Describe("llama-cpp diarization", func() {
+ 		Expect(cfg.HasUsecases(FLAG_DIARIZATION)).To(BeTrue())
+ 		Expect(cfg.HasUsecases(FLAG_CHAT)).To(BeFalse())
+ 	})
++
++	It("advertises VAD for a Silero VAD model, and still defaults to chat", func() {
++		capability := GetBackendCapability("llama-cpp")
++		Expect(capability.PossibleUsecases).To(ContainElement(UsecaseVAD))
++		Expect(capability.GRPCMethods).To(ContainElement(MethodVAD))
++		Expect(IsValidUsecaseForBackend("llama-cpp", UsecaseVAD)).To(BeTrue())
++		Expect(DefaultUsecasesForBackendCap("llama-cpp")).To(Equal([]string{UsecaseChat}))
++	})
++
++	It("offers the VAD route a model that declares vad, and not as a chat model", func() {
++		flags := FLAG_VAD
++		cfg := &ModelConfig{Backend: "llama-cpp", KnownUsecases: &flags}
++		Expect(BuildUsecaseFilterFn(FLAG_VAD)("silero-vad", cfg)).To(BeTrue())
++		Expect(cfg.HasUsecases(FLAG_CHAT)).To(BeFalse())
++		Expect(BuildUsecaseFilterFn(FLAG_VAD)("chat", &ModelConfig{Backend: "llama-cpp"})).To(BeFalse())
++	})
+ })
+ 
+ var _ = Describe("MLX embedding capabilities", func() {
+-- 
+2.43.0
+

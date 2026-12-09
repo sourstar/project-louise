@@ -1,0 +1,714 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 17:55:16 +0000
+Subject: [PATCH] feat(llama-cpp): Silero VAD as a llama.cpp component, the
+ weights silero-vad runs
+
+Inner patch 1051 adds common/vad to llama.cpp: Silero VAD v5 at 16 kHz,
+read from a GGUF in the layout parakeet.cpp ships (general.architecture
+"silero_vad", F32), and the cut of silero-vad-go's Detector, the one
+LocalAI's silero-vad backend runs. The windowed DFT, the convolutions
+and the LSTM's input projection run as one ggml CPU graph over up to
+1024 windows at once; the recurrence runs window by window.
+
+Checked against onnxruntime running the ONNX model silero-vad loads
+(onnx-community/silero-vad), converted to that GGUF layout, in
+silero-vad-go's loop, on 22 clips from 32 ms to 700 s (8 languages, two
+speakers, silence, noise): the same segments on every clip,
+probabilities within 2.5e-6. 700 s of audio takes 1.3 s on 4 CPU
+threads. test-vad checks a random model against a float64 reference.
+
+Nothing reads it yet: the next commit answers VAD with it.
+
+Assisted-by: Claude Code
+---
+ .../llama-cpp/patches/1051-silero-vad.patch   | 677 ++++++++++++++++++
+ 1 file changed, 677 insertions(+)
+ create mode 100644 backend/cpp/llama-cpp/patches/1051-silero-vad.patch
+
+diff --git a/backend/cpp/llama-cpp/patches/1051-silero-vad.patch b/backend/cpp/llama-cpp/patches/1051-silero-vad.patch
+new file mode 100644
+index 0000000..7c9cd92
+--- /dev/null
++++ b/backend/cpp/llama-cpp/patches/1051-silero-vad.patch
+@@ -0,0 +1,677 @@
++common: vad - Silero VAD v5 at 16 kHz (parakeet.cpp's GGUF layout)
++
++Reads a Silero VAD GGUF in the layout parakeet.cpp ships
++(general.architecture "silero_vad", the F32 16 kHz tensors vad16k.*) and
++gives one speech probability per 512-sample window, as Silero's own loop
++feeds the model: each window read with the 64 samples before it, zeros
++before the clip, the LSTM state carried across windows.
++
++The windowed DFT, the four convolutions and the LSTM's input projection
++depend only on the audio, so they run as one ggml CPU graph over up to
++1024 windows at once; the LSTM's recurrence and the output layer run
++window by window in plain C++. Port of parakeet.cpp's src/silero_vad.cpp
++(MIT).
++
++common_vad_segments cuts the probabilities as silero-vad-go's Detector
++does (github.com/streamer45/silero-vad-go, speech/detector.go): the
++same windows (the last full window and any partial one are not read),
++threshold, threshold - 0.15, minimum silence and padding in integer
++samples, and an end of 0 for speech still open at the end.
++
++Checked against onnxruntime running Silero's ONNX model in that loop, on
++22 clips (2 s to 700 s, 8 languages, two speakers, silence, noise, 512
++and 1025 samples): the same segments on every clip, probabilities within
++2.5e-6. 700 s of audio takes 1.3 s on 4 threads. test-vad checks a
++random model against a float64 reference over 1100 windows (across the
++batch boundary), the window count, the cut, and the refusals.
++The inner patch applies with patch -p1 after 1050.
++---
++diff --git a/common/CMakeLists.txt b/common/CMakeLists.txt
++index e74dc12d..2edd6fb9 100644
++--- a/common/CMakeLists.txt
+++++ b/common/CMakeLists.txt
++@@ -84,6 +84,8 @@ add_library(${TARGET}
++     speaker.h
++     transcribe.cpp
++     transcribe.h
+++    vad.cpp
+++    vad.h
++     download.cpp
++     download.h
++     fit.cpp
++diff --git a/common/vad.cpp b/common/vad.cpp
++new file mode 100644
++index 00000000..1ba12215
++--- /dev/null
+++++ b/common/vad.cpp
++@@ -0,0 +1,299 @@
+++#include "vad.h"
+++
+++#include "ggml.h"
+++#include "ggml-alloc.h"
+++#include "ggml-backend.h"
+++#include "ggml-cpu.h"
+++#include "gguf.h"
+++
+++#include <algorithm>
+++#include <cmath>
+++#include <cstdint>
+++#include <cstdio>
+++#include <cstring>
+++#include <memory>
+++
+++// Silero's 16 kHz geometry (src/silero_vad/utils_vad.py): a window of 512 new samples read with the 64 before it and
+++// reflect-padded by 64 on the right, a windowed DFT of 256 points every 128 samples (4 frames, 129 bins), four
+++// convolutions of kernel 3 (strides 1, 2, 2, 1) down to one frame of 128 channels, an LSTM cell of 128, and a
+++// 1x1 convolution to one logit.
+++static const int VAD_CHUNK = 512, VAD_CTX = 64, VAD_RPAD = 64, VAD_IN = VAD_CTX + VAD_CHUNK + VAD_RPAD;
+++static const int VAD_NFFT = 256, VAD_HOP = 128, VAD_BINS = VAD_NFFT/2 + 1, VAD_H = 128;
+++static const int VAD_STRIDE[4] = { 1, 2, 2, 1 };
+++static const int VAD_CH_IN[4]  = { VAD_BINS, 128, 64, 64 };
+++static const int VAD_CH_OUT[4] = { 128, 64, 64, 128 };
+++// windows per graph: the graph's buffers grow with it (about 40 KiB a window)
+++static const size_t VAD_BATCH = 1024;
+++
+++struct common_vad {
+++    ggml_backend_t        cpu  = nullptr;
+++    ggml_context        * wctx = nullptr;
+++    ggml_backend_buffer_t wbuf = nullptr;
+++    ggml_tensor * stft = nullptr, * enc_w[4] = {}, * enc_b[4] = {}, * w_ih = nullptr, * b_ih = nullptr, * b_hh = nullptr;
+++    std::vector<float> w_hh;   // [4H][H], PyTorch's gate order i, f, g, o
+++    std::vector<float> w_out;  // [H]
+++    float b_out = 0.0f;
+++
+++    ~common_vad() {
+++        ggml_backend_buffer_free(wbuf);
+++        if (wctx) {
+++            ggml_free(wctx);
+++        }
+++        ggml_backend_free(cpu);
+++    }
+++};
+++
+++namespace {
+++
+++struct gguf_closer { void operator()(gguf_context * g) const { gguf_free(g); } };
+++struct ggml_closer { void operator()(ggml_context * c) const { ggml_free(c); } };
+++
+++bool kv_u32(const gguf_context * g, const char * key, uint32_t want) {
+++    const int64_t id = gguf_find_key(g, key);
+++    return id >= 0 && gguf_get_kv_type(g, id) == GGUF_TYPE_UINT32 && gguf_get_val_u32(g, id) == want;
+++}
+++
+++std::string kv_arch(const gguf_context * g) {
+++    const int64_t id = gguf_find_key(g, "general.architecture");
+++    return id >= 0 && gguf_get_kv_type(g, id) == GGUF_TYPE_STRING ? gguf_get_val_str(g, id) : "";
+++}
+++
+++// conv1d over x [L, IC, N] with kernel [K, IC, OC], stride s, zero padding p: [OL, OC, N]. The im2col is F32
+++// (ggml_conv_1d's is F16, which would round the input).
+++ggml_tensor * conv1d(ggml_context * ctx, ggml_tensor * kernel, ggml_tensor * x, int s, int p, ggml_tensor * bias) {
+++    ggml_tensor * ic = ggml_im2col(ctx, kernel, x, s, 0, p, 0, 1, 0, false, GGML_TYPE_F32); // [IC*K, OL, N]
+++    const int64_t OL = ic->ne[1], N = ic->ne[2], OC = kernel->ne[2];
+++    ggml_tensor * y = ggml_mul_mat(ctx, ggml_reshape_2d(ctx, kernel, kernel->ne[0]*kernel->ne[1], OC),
+++                                   ggml_reshape_2d(ctx, ic, ic->ne[0], OL*N));             // [OC, OL*N]
+++    y = ggml_cont(ctx, ggml_permute(ctx, ggml_reshape_3d(ctx, y, OC, OL, N), 1, 0, 2, 3)); // [OL, OC, N]
+++    if (bias) {
+++        y = ggml_add(ctx, y, ggml_reshape_3d(ctx, bias, 1, OC, 1));
+++    }
+++    return y;
+++}
+++
+++float sigmoid(float x) { return 1.0f/(1.0f + std::exp(-x)); }
+++
+++} // namespace
+++
+++bool common_vad_is_silero(const std::string & path) {
+++    gguf_init_params params = { /*.no_alloc =*/ true, /*.ctx =*/ nullptr };
+++    std::unique_ptr<gguf_context, gguf_closer> g(gguf_init_from_file(path.c_str(), params));
+++    return g && kv_arch(g.get()) == "silero_vad";
+++}
+++
+++common_vad * common_vad_init(const std::string & path, int n_threads, std::string & err) {
+++    ggml_context * data_raw = nullptr;
+++    gguf_init_params params = { /*.no_alloc =*/ false, /*.ctx =*/ &data_raw };
+++    std::unique_ptr<gguf_context, gguf_closer> g(gguf_init_from_file(path.c_str(), params));
+++    std::unique_ptr<ggml_context, ggml_closer> data(data_raw);
+++    if (!g) {
+++        err = "cannot read " + path + " as a GGUF file";
+++        return nullptr;
+++    }
+++    if (kv_arch(g.get()) != "silero_vad") {
+++        err = "general.architecture is \"" + kv_arch(g.get()) + "\", not \"silero_vad\"";
+++        return nullptr;
+++    }
+++    if (!kv_u32(g.get(), "silero_vad.lstm.hidden", VAD_H) || !kv_u32(g.get(), "silero_vad.encoder.n_layers", 4) ||
+++        !kv_u32(g.get(), "silero_vad.encoder.kernel", 3) || !kv_u32(g.get(), "silero_vad.16000.chunk_samples", VAD_CHUNK) ||
+++        !kv_u32(g.get(), "silero_vad.16000.context_samples", VAD_CTX) ||
+++        !kv_u32(g.get(), "silero_vad.16000.stft.n_fft", VAD_NFFT) || !kv_u32(g.get(), "silero_vad.16000.stft.hop", VAD_HOP) ||
+++        !kv_u32(g.get(), "silero_vad.16000.stft.right_reflect_pad", VAD_RPAD)) {
+++        err = "not the Silero VAD this port computes (4 convolutions of kernel 3, an LSTM of 128, 512-sample windows at 16 kHz)";
+++        return nullptr;
+++    }
+++    // every tensor of the 16 kHz set, F32, with its PyTorch shape reversed
+++    auto get = [&](const std::string & name, std::initializer_list<int64_t> ne) -> ggml_tensor * {
+++        ggml_tensor * t = ggml_get_tensor(data.get(), ("vad16k." + name).c_str());
+++        if (!t) {
+++            err = "missing tensor vad16k." + name;
+++            return nullptr;
+++        }
+++        if (t->type != GGML_TYPE_F32) {
+++            err = "tensor vad16k." + name + " is " + ggml_type_name(t->type) + "; this port reads the F32 file";
+++            return nullptr;
+++        }
+++        int d = 0;
+++        for (int64_t v : ne) {
+++            if (t->ne[d++] != v) {
+++                err = "tensor vad16k." + name + " has another shape";
+++                return nullptr;
+++            }
+++        }
+++        return t;
+++    };
+++    ggml_tensor * src_stft = get("stft.forward_basis_buffer", { VAD_NFFT, 1, 2*VAD_BINS });
+++    ggml_tensor * src_w[4] = {}, * src_b[4] = {};
+++    for (int i = 0; i < 4 && src_stft; ++i) {
+++        const std::string e = "encoder." + std::to_string(i) + ".reparam_conv.";
+++        if (!(src_w[i] = get(e + "weight", { 3, VAD_CH_IN[i], VAD_CH_OUT[i] })) || !(src_b[i] = get(e + "bias", { VAD_CH_OUT[i] }))) {
+++            return nullptr;
+++        }
+++    }
+++    ggml_tensor * src_ih = src_stft ? get("decoder.rnn.weight_ih", { VAD_H, 4*VAD_H }) : nullptr;
+++    ggml_tensor * src_hh = src_ih ? get("decoder.rnn.weight_hh", { VAD_H, 4*VAD_H }) : nullptr;
+++    ggml_tensor * src_bi = src_hh ? get("decoder.rnn.bias_ih", { 4*VAD_H }) : nullptr;
+++    ggml_tensor * src_bh = src_bi ? get("decoder.rnn.bias_hh", { 4*VAD_H }) : nullptr;
+++    ggml_tensor * src_wo = src_bh ? get("decoder.decoder.2.weight", { 1, VAD_H, 1 }) : nullptr;
+++    ggml_tensor * src_bo = src_wo ? get("decoder.decoder.2.bias", { 1 }) : nullptr;
+++    if (!src_bo) {
+++        return nullptr;
+++    }
+++
+++    auto vad = std::make_unique<common_vad>();
+++    ggml_backend_dev_t dev = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
+++    vad->cpu = dev ? ggml_backend_dev_init(dev, nullptr) : nullptr;
+++    if (!vad->cpu) {
+++        err = "no CPU backend";
+++        return nullptr;
+++    }
+++    if (n_threads > 0) {
+++        ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(dev);
+++        auto set_threads = (ggml_backend_set_n_threads_t) ggml_backend_reg_get_proc_address(reg, "ggml_backend_set_n_threads");
+++        if (set_threads) {
+++            set_threads(vad->cpu, n_threads);
+++        }
+++    }
+++    ggml_init_params wp = { /*.mem_size =*/ ggml_tensor_overhead()*16, nullptr, /*.no_alloc =*/ true };
+++    vad->wctx = ggml_init(wp);
+++    std::vector<std::pair<ggml_tensor *, ggml_tensor *>> copies;
+++    auto dup = [&](ggml_tensor * src) {
+++        ggml_tensor * t = ggml_dup_tensor(vad->wctx, src);
+++        copies.emplace_back(t, src);
+++        return t;
+++    };
+++    vad->stft = dup(src_stft);
+++    for (int i = 0; i < 4; ++i) {
+++        vad->enc_w[i] = dup(src_w[i]);
+++        vad->enc_b[i] = dup(src_b[i]);
+++    }
+++    vad->w_ih = dup(src_ih);
+++    vad->b_ih = dup(src_bi);
+++    vad->b_hh = dup(src_bh);
+++    vad->wbuf = ggml_backend_alloc_ctx_tensors(vad->wctx, vad->cpu);
+++    if (!vad->wbuf) {
+++        err = "cannot allocate the weights";
+++        return nullptr;
+++    }
+++    for (auto & c : copies) {
+++        ggml_backend_tensor_set(c.first, c.second->data, 0, ggml_nbytes(c.second));
+++    }
+++    vad->w_hh.assign((const float *) src_hh->data, (const float *) src_hh->data + 4*VAD_H*VAD_H);
+++    vad->w_out.assign((const float *) src_wo->data, (const float *) src_wo->data + VAD_H);
+++    vad->b_out = ((const float *) src_bo->data)[0];
+++    return vad.release();
+++}
+++
+++void common_vad_free(common_vad * vad) {
+++    delete vad;
+++}
+++
+++size_t common_vad_n_windows(size_t n) {
+++    return n > (size_t) VAD_CHUNK ? (n - VAD_CHUNK + VAD_CHUNK - 1)/VAD_CHUNK : 0;
+++}
+++
+++bool common_vad_probs(common_vad * vad, const float * pcm, size_t n_windows, std::vector<float> & probs, std::string & err) {
+++    probs.clear();
+++    probs.reserve(n_windows);
+++    std::vector<float> h(VAD_H, 0.0f), c(VAD_H, 0.0f), gates(4*VAD_H), gx, in;
+++    for (size_t w0 = 0; w0 < n_windows; w0 += VAD_BATCH) {
+++        const size_t N = std::min(VAD_BATCH, n_windows - w0);
+++        // the inputs: the 64 samples before the window (zeros before the clip), the window, the reflection of its end
+++        in.assign(N*VAD_IN, 0.0f);
+++        for (size_t n = 0; n < N; ++n) {
+++            float * x = in.data() + n*VAD_IN;
+++            const size_t s = (w0 + n)*VAD_CHUNK;
+++            for (int k = 0; k < VAD_CTX; ++k) {
+++                x[k] = s >= (size_t) (VAD_CTX - k) ? pcm[s - VAD_CTX + k] : 0.0f;
+++            }
+++            std::memcpy(x + VAD_CTX, pcm + s, VAD_CHUNK*sizeof(float));
+++            for (int k = 0; k < VAD_RPAD; ++k) {
+++                x[VAD_CTX + VAD_CHUNK + k] = x[VAD_CTX + VAD_CHUNK - 2 - k]; // torch's reflect: the edge sample not repeated
+++            }
+++        }
+++        // the windowed DFT, the encoder and the LSTM's input projection (both biases), for the N windows at once
+++        ggml_init_params gp = { /*.mem_size =*/ ggml_tensor_overhead()*64 + ggml_graph_overhead(), nullptr, /*.no_alloc =*/ true };
+++        std::unique_ptr<ggml_context, ggml_closer> ctx(ggml_init(gp));
+++        ggml_tensor * x = ggml_new_tensor_3d(ctx.get(), GGML_TYPE_F32, VAD_IN, 1, (int64_t) N);
+++        ggml_set_input(x);
+++        ggml_tensor * st = conv1d(ctx.get(), vad->stft, x, VAD_HOP, 0, nullptr);       // [4, 258, N]
+++        const int64_t T = st->ne[0];
+++        ggml_tensor * re = ggml_cont(ctx.get(), ggml_view_3d(ctx.get(), st, T, VAD_BINS, (int64_t) N, st->nb[1], st->nb[2], 0));
+++        ggml_tensor * im = ggml_cont(ctx.get(), ggml_view_3d(ctx.get(), st, T, VAD_BINS, (int64_t) N, st->nb[1], st->nb[2], VAD_BINS*st->nb[1]));
+++        ggml_tensor * cur = ggml_sqrt(ctx.get(), ggml_add(ctx.get(), ggml_mul(ctx.get(), re, re), ggml_mul(ctx.get(), im, im)));
+++        for (int i = 0; i < 4; ++i) {
+++            cur = ggml_relu(ctx.get(), conv1d(ctx.get(), vad->enc_w[i], cur, VAD_STRIDE[i], 1, vad->enc_b[i]));
+++        }
+++        // one frame of 128 channels per window: [1, 128, N] is [128, N]
+++        ggml_tensor * out = ggml_add(ctx.get(), ggml_add(ctx.get(),
+++            ggml_mul_mat(ctx.get(), vad->w_ih, ggml_reshape_2d(ctx.get(), cur, VAD_H, (int64_t) N)), vad->b_ih), vad->b_hh);
+++        ggml_set_output(out);
+++        ggml_cgraph * gf = ggml_new_graph(ctx.get());
+++        ggml_build_forward_expand(gf, out);
+++        std::unique_ptr<ggml_gallocr, decltype(&ggml_gallocr_free)> alloc(
+++            ggml_gallocr_new(ggml_backend_get_default_buffer_type(vad->cpu)), ggml_gallocr_free);
+++        if (!ggml_gallocr_alloc_graph(alloc.get(), gf)) {
+++            err = "cannot allocate the VAD's graph";
+++            return false;
+++        }
+++        ggml_backend_tensor_set(x, in.data(), 0, in.size()*sizeof(float));
+++        if (ggml_backend_graph_compute(vad->cpu, gf) != GGML_STATUS_SUCCESS) {
+++            err = "the VAD's graph failed";
+++            return false;
+++        }
+++        gx.resize(N*4*VAD_H);
+++        ggml_backend_tensor_get(out, gx.data(), 0, gx.size()*sizeof(float));
+++        // the recurrence, window by window: gates = W_ih x + b_ih + b_hh + W_hh h (PyTorch's LSTM cell)
+++        for (size_t n = 0; n < N; ++n) {
+++            for (int r = 0; r < 4*VAD_H; ++r) {
+++                const float * wr = vad->w_hh.data() + (size_t) r*VAD_H;
+++                float acc = 0.0f;
+++                for (int k = 0; k < VAD_H; ++k) {
+++                    acc += wr[k]*h[k];
+++                }
+++                gates[r] = gx[n*4*VAD_H + r] + acc;
+++            }
+++            float z = vad->b_out;
+++            for (int k = 0; k < VAD_H; ++k) {
+++                c[k] = sigmoid(gates[VAD_H + k])*c[k] + sigmoid(gates[k])*std::tanh(gates[2*VAD_H + k]);
+++                h[k] = sigmoid(gates[3*VAD_H + k])*std::tanh(c[k]);
+++                z += vad->w_out[k]*std::max(h[k], 0.0f);
+++            }
+++            probs.push_back(sigmoid(z));
+++        }
+++    }
+++    return true;
+++}
+++
+++std::vector<common_vad_segment> common_vad_segments(const std::vector<float> & probs, const common_vad_params & p) {
+++    const int SR = 16000, W = VAD_CHUNK;
+++    const int min_silence = p.min_silence_ms*SR/1000;
+++    const int pad         = p.speech_pad_ms*SR/1000;
+++    const float low = p.threshold - 0.15f;
+++    std::vector<common_vad_segment> segs;
+++    int  curr = 0, temp_end = 0;
+++    bool triggered = false;
+++    for (float prob : probs) {
+++        curr += W;
+++        if (prob >= p.threshold && temp_end != 0) {
+++            temp_end = 0;
+++        }
+++        if (prob >= p.threshold && !triggered) {
+++            triggered = true;
+++            segs.push_back({ std::max(0.0, (double) (curr - W - pad)/SR), 0.0 });
+++        }
+++        if (prob < low && triggered) {
+++            if (temp_end == 0) {
+++                temp_end = curr;
+++            }
+++            if (curr - temp_end < min_silence) {
+++                continue;
+++            }
+++            segs.back().end = (double) (temp_end + pad)/SR;
+++            temp_end  = 0;
+++            triggered = false;
+++        }
+++    }
+++    return segs;
+++}
++diff --git a/common/vad.h b/common/vad.h
++new file mode 100644
++index 00000000..8df7a041
++--- /dev/null
+++++ b/common/vad.h
++@@ -0,0 +1,49 @@
+++#pragma once
+++
+++// Voice activity detection with Silero VAD v5 (snakers4/silero-vad, MIT) at 16 kHz, from a GGUF in the layout
+++// parakeet.cpp ships (general.architecture "silero_vad", F32): the weights of a Silero ONNX model, converted.
+++//
+++// The model is ~300k parameters, run on the CPU: the windowed DFT, the four convolutions and the LSTM's input
+++// projection as one ggml graph over many windows at once (each window's input depends only on the audio), then the
+++// LSTM's recurrence and the output layer window by window. Port of parakeet.cpp's src/silero_vad.cpp (MIT).
+++
+++#include <cstddef>
+++#include <string>
+++#include <vector>
+++
+++struct common_vad;
+++
+++// Reads a Silero VAD GGUF. nullptr, with err, when the file is not one or is not the F32 16 kHz model this port
+++// computes. n_threads: the CPU threads of the batched graph (0: the default).
+++common_vad * common_vad_init(const std::string & path, int n_threads, std::string & err);
+++void common_vad_free(common_vad * vad);
+++
+++// True when the GGUF's general.architecture is "silero_vad" (any other file, or none: false)
+++bool common_vad_is_silero(const std::string & path);
+++
+++// One speech probability for each of the first n_windows windows of 512 samples of 16 kHz mono audio (32 ms each):
+++// window i is pcm[512 i, 512 (i + 1)), read with the 64 samples before it (zeros before the clip), as Silero's own
+++// loop gives the model its input. pcm must hold 512 n_windows samples. False, with err, on a compute failure.
+++bool common_vad_probs(common_vad * vad, const float * pcm, size_t n_windows, std::vector<float> & probs,
+++                      std::string & err);
+++
+++// The cut of silero-vad-go's Detector (github.com/streamer45/silero-vad-go, speech/detector.go), the one LocalAI's
+++// silero-vad backend runs: speech starts at a window whose probability reaches the threshold and ends once it stays
+++// below threshold - 0.15 for min_silence_ms, padded by speech_pad_ms on both sides (a start never before 0).
+++struct common_vad_params {
+++    float threshold      = 0.5f;
+++    int   min_silence_ms = 100;
+++    int   speech_pad_ms  = 30;
+++};
+++
+++// seconds; end is 0 for speech still going on when the audio ends (silero-vad-go leaves it unset)
+++struct common_vad_segment {
+++    double start = 0.0;
+++    double end   = 0.0;
+++};
+++
+++// The windows silero-vad-go reads from n samples: one per 512 before the last 512 (the last full window and any
+++// partial one are not read). 0 below 513 samples.
+++size_t common_vad_n_windows(size_t n_samples);
+++
+++std::vector<common_vad_segment> common_vad_segments(const std::vector<float> & probs, const common_vad_params & params);
++diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
++index 3532854d..3664649c 100644
++--- a/tests/CMakeLists.txt
+++++ b/tests/CMakeLists.txt
++@@ -201,6 +201,8 @@ if (NOT WIN32 OR NOT BUILD_SHARED_LIBS)
++     llama_build_and_test(test-speaker.cpp LABEL behavior)
++     # speech recognition's host side (common/transcribe.h) and the parakeet TDT encoder on a small random model
++     llama_build_and_test(test-transcribe.cpp LABEL behavior)
+++    # voice activity detection (common/vad.h): silero-vad-go's cut, and Silero's shapes on a small random model
+++    llama_build_and_test(test-vad.cpp LABEL behavior)
++     llama_build_and_test(test-chat.cpp  LABEL behavior  WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
++     target_include_directories(test-chat PRIVATE ${PROJECT_SOURCE_DIR}/tools/server)
++     target_link_libraries(test-chat PRIVATE server-context)
++diff --git a/tests/test-vad.cpp b/tests/test-vad.cpp
++new file mode 100644
++index 00000000..e3609560
++--- /dev/null
+++++ b/tests/test-vad.cpp
++@@ -0,0 +1,257 @@
+++// Tests for common/vad.h (Silero VAD at 16 kHz):
+++// - the windows silero-vad-go reads, and its cut (silero-vad-go's speech/detector.go) on hand-made probabilities;
+++// - a random model of Silero's shapes, written as parakeet.cpp writes its GGUF, against a float64 reference of the
+++//   model (PyTorch's ops: the windowed DFT as a strided convolution, the magnitude, four convolutions, the LSTM cell),
+++//   over more windows than one graph batch;
+++// - the refusals.
+++
+++#include "vad.h"
+++#include "ggml.h"
+++#include "gguf.h"
+++
+++#include <cmath>
+++#include <cstdio>
+++#include <cstdlib>
+++#include <cstring>
+++#include <random>
+++#include <string>
+++#include <vector>
+++
+++static int n_failed = 0;
+++
+++#define CHECK(cond, ...) do { if (!(cond)) { std::fprintf(stderr, "FAIL %s:%d: ", __FILE__, __LINE__); std::fprintf(stderr, __VA_ARGS__); std::fprintf(stderr, "\n"); ++n_failed; } } while (0)
+++
+++static std::string tmp_path(const char * name) {
+++    const char * d = getenv("TMPDIR");
+++    return std::string(d ? d : "/tmp") + "/test-vad-" + name + ".gguf";
+++}
+++
+++static void test_windows_and_cut() {
+++    CHECK(common_vad_n_windows(0) == 0 && common_vad_n_windows(512) == 0, "no window below 513 samples");
+++    CHECK(common_vad_n_windows(513) == 1 && common_vad_n_windows(1024) == 1 && common_vad_n_windows(1025) == 2,
+++          "one window per 512 before the last 512");
+++
+++    common_vad_params p; // 0.5, 100 ms, 30 ms: min silence 1600 samples (3.125 windows), pad 480
+++    // speech from window 2 to window 5, then silence: the end is the first quiet window's end + pad, once the quiet
+++    // lasts 1600 samples (4 windows: 4*512 - 512 = 1536 < 1600, the 5th is the first at 2048 >= 1600)
+++    std::vector<float> pr = { 0.1f, 0.2f, 0.9f, 0.8f, 0.6f, 0.4f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f };
+++    auto s = common_vad_segments(pr, p);
+++    CHECK(s.size() == 1, "one segment");
+++    CHECK(s.size() == 1 && std::fabs(s[0].start - (2*512 - 480)/16000.0) < 1e-12, "start = window start - pad");
+++    CHECK(s.size() == 1 && std::fabs(s[0].end - (7*512 + 480)/16000.0) < 1e-12, "end = first window below 0.35 + pad: %f", s.empty() ? 0.0 : s[0].end);
+++    // 0.4 is not below threshold - 0.15 (0.35): it neither ends nor restarts the speech
+++    pr = { 0.9f, 0.4f, 0.4f, 0.4f, 0.4f, 0.4f, 0.4f, 0.4f };
+++    s = common_vad_segments(pr, p);
+++    CHECK(s.size() == 1 && s[0].start == 0.0 && s[0].end == 0.0, "a start before 0 is 0; speech still on at the end has end 0");
+++    // a short dip is bridged: quiet for 3 windows, then speech again, resets the pending end
+++    pr = { 0.9f, 0.1f, 0.1f, 0.1f, 0.9f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f };
+++    s = common_vad_segments(pr, p);
+++    CHECK(s.size() == 1 && std::fabs(s[0].end - (6*512 + 480)/16000.0) < 1e-12, "a dip shorter than min silence is bridged");
+++    p.min_silence_ms = 0;
+++    pr = { 0.9f, 0.1f, 0.9f, 0.1f };
+++    s = common_vad_segments(pr, p);
+++    CHECK(s.size() == 2 && std::fabs(s[0].end - (2*512 + 480)/16000.0) < 1e-12, "min silence 0 ends at the first quiet window");
+++}
+++
+++//
+++// a random model of Silero's 16 kHz shapes, and its float64 reference
+++//
+++
+++struct tdef { std::string name; std::vector<int64_t> ne; std::vector<float> data; };
+++
+++static const int IN = 640, NFFT = 256, HOP = 128, BINS = 129, H = 128;
+++static const int CI[4] = { BINS, 128, 64, 64 }, CO[4] = { 128, 64, 64, 128 }, ST[4] = { 1, 2, 2, 1 };
+++
+++static std::vector<tdef> make_model(std::mt19937 & rng) {
+++    std::vector<tdef> m;
+++    auto add = [&](const std::string & name, std::vector<int64_t> ne, float scale) {
+++        size_t n = 1;
+++        for (int64_t e : ne) {
+++            n *= (size_t) e;
+++        }
+++        std::normal_distribution<float> nd(0.0f, scale);
+++        tdef d{ "vad16k." + name, ne, std::vector<float>(n) };
+++        for (auto & v : d.data) {
+++            v = nd(rng);
+++        }
+++        m.push_back(std::move(d));
+++    };
+++    add("stft.forward_basis_buffer", { NFFT, 1, 2*BINS }, 0.3f);
+++    for (int i = 0; i < 4; ++i) {
+++        add("encoder." + std::to_string(i) + ".reparam_conv.weight", { 3, CI[i], CO[i] }, 1.0f/std::sqrt(3.0f*CI[i]));
+++        add("encoder." + std::to_string(i) + ".reparam_conv.bias", { CO[i] }, 0.1f);
+++    }
+++    add("decoder.rnn.weight_ih", { H, 4*H }, 0.15f);
+++    add("decoder.rnn.weight_hh", { H, 4*H }, 0.15f);
+++    add("decoder.rnn.bias_ih", { 4*H }, 0.1f);
+++    add("decoder.rnn.bias_hh", { 4*H }, 0.1f);
+++    add("decoder.decoder.2.weight", { 1, H, 1 }, 3.0f);
+++    add("decoder.decoder.2.bias", { 1 }, 0.1f);
+++    return m;
+++}
+++
+++static std::string write_model(const char * name, const std::vector<tdef> & m, const char * arch = "silero_vad") {
+++    gguf_context * g = gguf_init_empty();
+++    gguf_set_val_str(g, "general.architecture", arch);
+++    gguf_set_val_u32(g, "silero_vad.lstm.hidden", H);
+++    gguf_set_val_u32(g, "silero_vad.encoder.n_layers", 4);
+++    gguf_set_val_u32(g, "silero_vad.encoder.kernel", 3);
+++    gguf_set_val_u32(g, "silero_vad.16000.chunk_samples", 512);
+++    gguf_set_val_u32(g, "silero_vad.16000.context_samples", 64);
+++    gguf_set_val_u32(g, "silero_vad.16000.stft.n_fft", NFFT);
+++    gguf_set_val_u32(g, "silero_vad.16000.stft.hop", HOP);
+++    gguf_set_val_u32(g, "silero_vad.16000.stft.right_reflect_pad", 64);
+++    size_t bytes = 1024*1024;
+++    for (const auto & d : m) {
+++        bytes += d.data.size()*sizeof(float) + 1024;
+++    }
+++    ggml_init_params ip = { bytes, nullptr, false };
+++    ggml_context * ctx = ggml_init(ip);
+++    for (const auto & d : m) {
+++        ggml_tensor * t = ggml_new_tensor(ctx, GGML_TYPE_F32, (int) d.ne.size(), d.ne.data());
+++        ggml_set_name(t, d.name.c_str());
+++        std::memcpy(t->data, d.data.data(), d.data.size()*sizeof(float));
+++        gguf_add_tensor(g, t);
+++    }
+++    const std::string path = tmp_path(name);
+++    gguf_write_to_file(g, path.c_str(), false);
+++    gguf_free(g);
+++    ggml_free(ctx);
+++    return path;
+++}
+++
+++static const tdef & get(const std::vector<tdef> & m, const std::string & n) {
+++    for (const auto & d : m) {
+++        if (d.name == "vad16k." + n) {
+++            return d;
+++        }
+++    }
+++    std::abort();
+++}
+++
+++// PyTorch's Silero forward in float64, window by window (torch layout: a conv weight is [out][in][k])
+++static std::vector<double> reference(const std::vector<tdef> & m, const std::vector<float> & pcm, size_t n_win) {
+++    std::vector<double> out, h(H, 0.0), c(H, 0.0);
+++    auto sig = [](double v) { return 1.0/(1.0 + std::exp(-v)); };
+++    for (size_t w = 0; w < n_win; ++w) {
+++        std::vector<double> x(IN);
+++        for (int k = 0; k < 64; ++k) {
+++            const long i = (long) (w*512) - 64 + k;
+++            x[k] = i >= 0 ? pcm[i] : 0.0;
+++        }
+++        for (int k = 0; k < 512; ++k) {
+++            x[64 + k] = pcm[w*512 + k];
+++        }
+++        for (int k = 0; k < 64; ++k) {
+++            x[576 + k] = x[574 - k];
+++        }
+++        const auto & basis = get(m, "stft.forward_basis_buffer").data; // [258][1][256]
+++        const int T = (IN - NFFT)/HOP + 1;
+++        std::vector<std::vector<double>> cur(BINS, std::vector<double>(T));
+++        for (int b = 0; b < BINS; ++b) {
+++            for (int t = 0; t < T; ++t) {
+++                double re = 0.0, im = 0.0;
+++                for (int k = 0; k < NFFT; ++k) {
+++                    re += basis[(size_t) b*NFFT + k]*x[t*HOP + k];
+++                    im += basis[(size_t) (b + BINS)*NFFT + k]*x[t*HOP + k];
+++                }
+++                cur[b][t] = std::sqrt(re*re + im*im);
+++            }
+++        }
+++        for (int l = 0; l < 4; ++l) {
+++            const auto & W = get(m, "encoder." + std::to_string(l) + ".reparam_conv.weight").data;
+++            const auto & B = get(m, "encoder." + std::to_string(l) + ".reparam_conv.bias").data;
+++            const int L = (int) cur[0].size(), OL = (L + 2 - 3)/ST[l] + 1;
+++            std::vector<std::vector<double>> nx(CO[l], std::vector<double>(OL));
+++            for (int o = 0; o < CO[l]; ++o) {
+++                for (int t = 0; t < OL; ++t) {
+++                    double acc = B[o];
+++                    for (int i = 0; i < CI[l]; ++i) {
+++                        for (int k = 0; k < 3; ++k) {
+++                            const int p = t*ST[l] + k - 1;
+++                            if (p >= 0 && p < L) {
+++                                acc += W[((size_t) o*CI[l] + i)*3 + k]*cur[i][p];
+++                            }
+++                        }
+++                    }
+++                    nx[o][t] = std::max(acc, 0.0);
+++                }
+++            }
+++            cur = nx;
+++        }
+++        const auto & wih = get(m, "decoder.rnn.weight_ih").data, & whh = get(m, "decoder.rnn.weight_hh").data;
+++        const auto & bih = get(m, "decoder.rnn.bias_ih").data, & bhh = get(m, "decoder.rnn.bias_hh").data;
+++        std::vector<double> g(4*H);
+++        for (int r = 0; r < 4*H; ++r) {
+++            double acc = bih[r] + bhh[r];
+++            for (int k = 0; k < H; ++k) {
+++                acc += wih[(size_t) r*H + k]*cur[k][0] + whh[(size_t) r*H + k]*h[k];
+++            }
+++            g[r] = acc;
+++        }
+++        double z = get(m, "decoder.decoder.2.bias").data[0];
+++        const auto & wo = get(m, "decoder.decoder.2.weight").data;
+++        for (int k = 0; k < H; ++k) {
+++            c[k] = sig(g[H + k])*c[k] + sig(g[k])*std::tanh(g[2*H + k]);
+++            h[k] = sig(g[3*H + k])*std::tanh(c[k]);
+++            z += wo[k]*std::max(h[k], 0.0);
+++        }
+++        out.push_back(sig(z));
+++    }
+++    return out;
+++}
+++
+++static void test_model() {
+++    std::mt19937 rng(7);
+++    const auto m = make_model(rng);
+++    const std::string path = write_model("random", m);
+++    CHECK(common_vad_is_silero(path), "the file is a Silero VAD");
+++    std::string err;
+++    common_vad * vad = common_vad_init(path, 2, err);
+++    CHECK(vad != nullptr, "load: %s", err.c_str());
+++    if (!vad) {
+++        return;
+++    }
+++    // more windows than one graph batch (1024), with a pause in the middle
+++    const size_t n = 1100*512 + 300;
+++    std::vector<float> pcm(n);
+++    std::normal_distribution<float> nd(0.0f, 0.2f);
+++    for (size_t i = 0; i < n; ++i) {
+++        pcm[i] = (i > 300000 && i < 330000) ? 0.0f : nd(rng);
+++    }
+++    const size_t nw = common_vad_n_windows(n);
+++    std::vector<float> probs;
+++    CHECK(common_vad_probs(vad, pcm.data(), nw, probs, err), "probs: %s", err.c_str());
+++    const auto ref = reference(m, pcm, nw);
+++    double worst = 0.0, lo = 1.0, hi = 0.0;
+++    for (size_t i = 0; i < nw && i < probs.size(); ++i) {
+++        worst = std::max(worst, std::fabs(probs[i] - ref[i]));
+++        lo = std::min(lo, ref[i]);
+++        hi = std::max(hi, ref[i]);
+++    }
+++    CHECK(probs.size() == nw && worst < 2e-6, "%zu windows, max |ours - float64| %.3g", probs.size(), worst);
+++    CHECK(hi - lo > 0.05, "the probabilities move (%.3f .. %.3f)", lo, hi);
+++    std::printf("random model: %zu windows, max |ours - float64| %.3g\n", nw, worst);
+++    common_vad_free(vad);
+++
+++    // refusals
+++    CHECK(!common_vad_is_silero(write_model("other", m, "parakeet")), "another architecture is not Silero");
+++    CHECK(common_vad_init(tmp_path("other"), 1, err) == nullptr && err.find("silero_vad") != std::string::npos,
+++          "another architecture is refused: %s", err.c_str());
+++    auto short_m = m;
+++    short_m.pop_back();
+++    CHECK(common_vad_init(write_model("missing", short_m), 1, err) == nullptr && err.find("decoder.decoder.2.bias") != std::string::npos,
+++          "a missing tensor is named: %s", err.c_str());
+++    CHECK(common_vad_init(tmp_path("nonexistent-file"), 1, err) == nullptr, "a missing file is refused");
+++}
+++
+++int main() {
+++    test_windows_and_cut();
+++    test_model();
+++    if (n_failed) {
+++        std::fprintf(stderr, "%d failed\n", n_failed);
+++        return 1;
+++    }
+++    std::printf("all passed\n");
+++    return 0;
+++}
+-- 
+2.43.0
+

@@ -330,3 +330,31 @@ word times. End to end over gRPC against parakeet.cpp's C API and parakeet-cpp's
 
 Not checked here: anything on a card. München builds it and runs the gates as for a new engine. The swap, and moving the
 live STT entry, need the operator's own word.
+
+## Voice activity detection on our engine (`engine-520-vad`, 2026-12-09)
+
+The live VAD entry's model (`silero-vad`: onnx-community's Silero VAD ONNX, sha256 `a4a068cd…`) run by the llama-cpp
+backend as LocalAI's silero-vad backend runs it. A later engine than `8806d90cd2f7`, which is not touched.
+
+| | base | patches | tree after the last |
+|---|---|---|---|
+| VAD engine (`../staged/engine-520-vad.series`) | the same | P1 + 51 | `67272d47` (`988a7249` before 0052) |
+| its server (`server-vad.series`) | the same | P1 + 17 | `c5750f12` (`feb41561` before 0018) |
+
+| commit | inner | what it does |
+|---|---|---|
+| `0051` | 1051 | `common/vad`: Silero VAD v5 at 16 kHz from a GGUF in parakeet.cpp's layout (architecture `silero_vad`, F32), the DFT, convolutions and LSTM input as one CPU graph over up to 1,024 windows; the cut of silero-vad-go's Detector; `test-vad` |
+| `0052` | — | the backend: `VAD` as silero-vad answers it (threshold, `min_silence_duration_ms`, `speech_pad_ms` read as it reads them; a threshold outside (0, 1) fails the load; under 512 samples `UNKNOWN`), the model held alone on the CPU; every other RPC `UNIMPLEMENTED` |
+| server `0018` | — | llama-cpp's capability lists `VAD` and the `vad` usecase; the default stays chat |
+
+The model file: `tools/silero_vad_gguf.py <the ONNX> silero-vad-f32.gguf --gguf-py <llama.cpp>/gguf-py` (numpy and onnx,
+in a throwaway venv), then `backend: llama-cpp`, `known_usecases: [vad]`, the same `options` as today.
+
+Engine name `99eabaac03b9` (`NAME_ONLY=1`): `sycl_f16-99eabaac03b9`.
+
+Checked here (`docs/notes/parakeet-on-our-backend.md` §11): the 79 inner patches apply to `7c02357` with no fuzz.
+Against onnxruntime running the ONNX model in silero-vad-go's loop, 22 clips from 32 ms to 700 s: the same segments,
+probabilities within 2.5e-6. End to end over gRPC: the same segments with the defaults and with every option set, and
+each refusal. `vad_reply_test`, `test-vad`, and the server's `go test ./core/config/` pass.
+
+Not checked here: anything on the node. Swapping engines and moving the live VAD entry need the operator's own word.
