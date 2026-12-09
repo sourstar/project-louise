@@ -100,6 +100,13 @@ async def lifespan(app: FastAPI):
     # an admin's query trace reads them (app/query_trace.py)
     from . import model_pins, question_card
     question_card.set_log(model_pins.node_event)
+    # A VOICEPRINT OUTLIVES NO ACCOUNT (docs/notes/speechbrain-stt-and-speaker-id.md
+    # §3.3 item 4): those whose account is gone, deleted, the account's name said
+    from . import users as _users
+    try:
+        _users.sweep_voiceprints()
+    except OSError as e:
+        print(f"the voiceprints were not swept ({type(e).__name__})", file=sys.stderr)
     yield
 
 app = FastAPI(title="louise-rag", lifespan=lifespan)

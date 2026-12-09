@@ -158,6 +158,23 @@
     <label class="inline" id="wake-choice" hidden title="the name you call hands-free by; empty: the node's">name
       <input id="wake-name" maxlength="32" style="width:8em" autocomplete="off" spellcheck="false"></label>
     {% endif %}
+    {% if speaker_offered %}
+    {# SPEAKER RECOGNITION (docs/notes/speechbrain-stt-and-speaker-id.md §3.3):
+       the reader's own voiceprint, opt-in, the consent text first; only where
+       the node names a speaker model and the reader has an account of their
+       own. A greeting, a voice and the reader's own settings — never access.
+       Filled by /static/voiceprint.js #}
+    <div id="voiceprint-choice" hidden style="flex-basis:100%">
+      recognise my voice <span id="voiceprint-state" class="note"></span>
+      <button type="button" id="voiceprint-setup" hidden>set up</button>
+      <button type="button" id="voiceprint-forget" hidden>delete my voiceprint</button>
+      <p id="voiceprint-consent" class="note" hidden></p>
+      <label class="inline check" id="voiceprint-agree-box" hidden>
+        <input type="checkbox" id="voiceprint-agree" style="width:auto"> I agree</label>
+      <button type="button" id="voiceprint-record" hidden>record</button>
+      <button type="button" id="voiceprint-save" hidden>keep my voiceprint</button>
+    </div>
+    {% endif %}
   </div>
   </details>
 </div>
@@ -761,6 +778,9 @@ let followAccount=null, followMine=null;   // the account's name, its choice (nu
 let follows=[];                            // [{text, job}] showing under the answer
 let lastSearchBody=null;                   // the last question's search, without its words
 function followupsOn(){
+  // the reader a spoken question was recognised as: their own choice (`heardSpeaker`, the voice script)
+  const sp=window.louiseSpeaker;
+  if(sp&&typeof sp.followups==='boolean')return sp.followups;
   if(followAccount)return followMine===true;
   try{return localStorage.getItem(FOLLOW_KEY)==='on'}catch(e){return false}
 }
@@ -1669,5 +1689,8 @@ fitQuestion();
 </script>
 {% if voice.input.available or voice.output.available %}
 <script src="/static/voice.js?v={{ asset_v }}"></script>
+{% endif %}
+{% if speaker_offered %}
+<script src="/static/voiceprint.js?v={{ asset_v }}"></script>
 {% endif %}
 {% endblock %}

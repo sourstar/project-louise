@@ -163,6 +163,14 @@ def image_to_text_model() -> str | None:
     return (getattr(m, "image_to_text", None) or None) if m is not None else None
 
 
+def speaker_model() -> str | None:
+    """`[models] speaker` (added 2026-12-09): the speaker encoder speaker
+    recognition embeds with (app/speaker.py), or None — speaker recognition
+    is off. Read on every call, no restart."""
+    m = _file_models()
+    return (getattr(m, "speaker", None) or None) if m is not None else None
+
+
 def chat_model_for(mode: str) -> str:
     """The chat model of one of the node's two modes (app/node_mode.py;
     operator, 2026-11-25: "The current chat model setting becomes 2 chat

@@ -68,6 +68,8 @@ EXEMPT: dict[str, str] = {
     "app/synthetic_voice.py": f"{MODEL_CALLS} — a synthetic voice made: the speech models and the voice profiles",
     "app/transcribe.py": f"{MODEL_CALLS} — the speech-to-text model and LocalAI's voice-activity /vad",
     "app/voice.py": f"{MODEL_CALLS} — the model server's /v1/models, for `node speech show`",
+    "app/speaker.py": f"{MODEL_CALLS} — the speaker encoder, LocalAI's /v1/voice/embed: one spoken "
+                      f"question's or one enrolment clip's speech in, one voice vector out",
     "app/resident.py": f"{MODEL_CALLS} — the speech models' one-request preload and the "
                        f"reclaimer's threshold (/api/settings)",
 }

@@ -1,0 +1,293 @@
+"""SPEAKER RECOGNITION: which enrolled reader asked a spoken question
+(docs/notes/speechbrain-stt-and-speaker-id.md §3.1 and §3.3; operator,
+2026-12-09: "Build step 2").
+
+IT IS NEVER A LOGIN. The node clones voices, and any replay plays "Anna", so
+the token stays the only authority (07 §7.4; voice-greeting-and-speaker-id.md
+§2). A name chooses only the greeting, the voice read in — among those the
+TOKEN's account may hear (`users.voices_allowed`) — and the reader's own
+toggles (`effects`). Never a role, a hidden collection or any access: nothing
+here returns a viewer, and nothing here is read by app/auth.py or
+app/viewing.py.
+
+OFF UNTIL NAMED. `[models] speaker` in platform.toml names the encoder
+(`settings`); unset, nothing is offered, called or logged, and a reader who
+asks is told in plain words (`OFF`, CLAUDE.md RULE 2).
+
+THE ENCODER (§3.3 item 1): LocalAI's `POST /v1/voice/embed`, its HTTP route
+onto the backend's VoiceEmbed (localai.io/docs/models/capabilities/audio/
+voice-recognition, LocalAI v5.2): `{"model", "audio"}` — audio a URL, raw
+base64 or a data URI; here a `data:audio/wav;base64,` WAV of 16-bit samples
+at 16 kHz, mono — answered `{"embedding": [float], "dim", "model"}`. The
+vector is L2-normalised here whatever the backend says (`embed`).
+LocalAI's register, identify and forget are NOT used: Louise keeps the
+vectors itself (app/voiceprints.py), and compares them itself — N ≤ 10
+cosines.
+
+IDENTIFICATION (§3.3 item 5) runs beside the STT, in a thread, bounded at
+IDENTIFY_TIMEOUT_S, and NEVER DELAYS THE TRANSCRIPT: the transcript's answer
+takes what the identification has decided by then, else "unknown"
+(`Identification.decided`). A name is taken where the best cosine is at
+least `[speaker] threshold` and beats the second by `[speaker] margin`; both
+provisional, favouring "unknown" — a wrong name is the error a reader
+notices. One line per question, names and scores only (`Decision.line`).
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import math
+import threading
+import time
+from dataclasses import dataclass
+from typing import Any, Sequence
+
+from app import config, httpc, platform_config, voiceprints
+
+#: one enrolment clip's embedding: the model may have to load first
+ENROL_TIMEOUT_S = 60.0
+#: one question's embedding (§3.3 item 5)
+IDENTIFY_TIMEOUT_S = 2.0
+#: under this much speech a question is not compared (§3.3 item 5)
+MIN_SPEECH_S = 1.5
+RATE = 16000
+JSON = "application/json"
+
+#: what a reader is told where the node names no speaker model (RULE 2)
+OFF = ("Speaker recognition is not set up on this node: it names no speaker model. "
+       "An administrator sets one (platform.toml [models] speaker, or the System page's Models).")
+
+#: THE CONSENT TEXT Settings shows before it records; its sha256 is kept with
+#: the voiceprint, as a licence acknowledgement keeps its terms' (invariant 9).
+#: Changing a word changes the hash: an enrolment must name the text in force.
+CONSENT_TEXT = (
+    "Louise will keep a voiceprint of you: a list of numbers made from these recordings, "
+    "used only to tell, when a question is spoken, that it is you who asked, so that it can "
+    "greet you, read in your voice and apply your own settings. It is never a password: your "
+    "token alone decides what you may see and do. The voiceprint stays on this node, in a file "
+    "only it reads; it is never shared with other nodes, shown or logged, and the recordings "
+    "themselves are not kept. You can delete it at any time here, and it is deleted with your "
+    "account.")
+
+
+def consent_sha256(text: str = CONSENT_TEXT) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+class EmbedFailed(Exception):
+    """The encoder gave no vector to read; the message says why (never audio)."""
+
+
+@dataclass(frozen=True)
+class Settings:
+    model: str
+    threshold: float
+    margin: float
+    enrol_min: float
+
+
+def settings() -> Settings | None:
+    """THE resolution of speaker recognition: None where `[models] speaker`
+    names no model — then nothing is offered, called or logged."""
+    model = config.speaker_model()
+    if not model:
+        return None
+    s = platform_config.seen().speaker
+    return Settings(model=model, threshold=s.threshold, margin=s.margin, enrol_min=s.enrol_min)
+
+
+def server() -> str:
+    """The model server the speaker encoder runs on: the speech models' own,
+    CHAT_URL's (app/voice.py `server`)."""
+    from app import voice
+    return voice.server().rstrip("/")
+
+
+# ---- the vectors --------------------------------------------------------------
+
+def normalised(v: Sequence[float]) -> list[float]:
+    n = math.sqrt(sum(x * x for x in v))
+    if not n or not math.isfinite(n):
+        raise EmbedFailed("the vector has no length")
+    return [x / n for x in v]
+
+
+def cosine(a: Sequence[float], b: Sequence[float]) -> float:
+    """Of two L2-normalised vectors of one encoder: their dot product."""
+    if len(a) != len(b):
+        return -1.0
+    return sum(x * y for x, y in zip(a, b))
+
+
+def mean(vectors: Sequence[Sequence[float]]) -> list[float]:
+    """The normalised mean of normalised vectors: the voiceprint (§3.3 item 3)."""
+    n = len(vectors)
+    return normalised([sum(col) / n for col in zip(*vectors)])
+
+
+def _wav_uri(frames: bytes) -> str:
+    from app import transcribe
+    return "data:audio/wav;base64," + base64.b64encode(transcribe.wav(frames)).decode("ascii")
+
+
+def embed(frames: bytes, *, model: str | None = None, url: str | None = None,
+          timeout_s: float = ENROL_TIMEOUT_S) -> list[float]:
+    """THE ONE CALL OF THE SPEAKER ENCODER: `frames` (16-bit samples, 16 kHz,
+    mono) as one L2-normalised voice vector. Raises EmbedFailed with a reason
+    that names no audio and no vector."""
+    if model is None:
+        s = settings()
+        if s is None:
+            raise EmbedFailed("no speaker model is set")
+        model = s.model
+    url = (url or server()).rstrip("/")
+    try:
+        r = httpc.post(f"{url}/v1/voice/embed", json={"model": model, "audio": _wav_uri(frames)},
+                       headers={"Content-Type": JSON}, timeout=timeout_s)
+    except Exception as e:   # noqa: BLE001 — "unknown", with the reason in the line
+        raise EmbedFailed(type(e).__name__) from None
+    if r.status_code != 200:
+        raise EmbedFailed(f"HTTP {r.status_code}")
+    try:
+        got = r.json()
+        vec = [float(x) for x in got["embedding"]]
+    except (ValueError, KeyError, TypeError):
+        raise EmbedFailed("the answer has no embedding") from None
+    if not vec or not all(math.isfinite(x) for x in vec):
+        raise EmbedFailed("the embedding is empty or not finite")
+    from app import model_use
+    model_use.touch(url, model)                 # a voice embedded (app/model_use.py)
+    return normalised(vec)
+
+
+# ---- the decision -------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Decision:
+    #: the reader's account name, or None: "unknown"
+    name: str | None
+    #: why "unknown" (`margin`, `threshold`, `timeout`, `late`, `short`, `error`, `none`), "" for a name
+    why: str = ""
+    best: tuple[str, float] | None = None
+    second: tuple[str, float] | None = None
+    seconds: float = 0.0
+    ms: float = 0.0
+
+    def line(self) -> str:
+        """The one line of a question (§3.3 item 5): the best and second
+        scores, the decision, seconds of speech and ms. Names only: never a
+        vector."""
+        def score(x: tuple[str, float] | None) -> str:
+            return f"{x[0]} {x[1]:.3f}" if x else "none"
+        verdict = self.name if self.name else f"unknown ({self.why})"
+        return (f"{time.strftime('%H:%M:%S')} [voice] speaker {verdict}: best {score(self.best)}, "
+                f"second {score(self.second)}, {self.seconds:.1f} s of speech, {round(self.ms)} ms")
+
+
+def decide(probe: Sequence[float], prints: Sequence[voiceprints.Voiceprint], threshold: float,
+           margin: float) -> Decision:
+    """The best enrolled voice, taken only at `threshold` or over and by
+    `margin` over the second; else "unknown"."""
+    scored = sorted(((vp.name, cosine(probe, vp.vector)) for vp in prints), key=lambda x: -x[1])
+    if not scored:
+        return Decision(None, "none")
+    best = scored[0]
+    second = scored[1] if len(scored) > 1 else None
+    if best[1] < threshold:
+        return Decision(None, "threshold", best, second)
+    if second is not None and best[1] - second[1] < margin:
+        return Decision(None, "margin", best, second)
+    return Decision(best[0], "", best, second)
+
+
+def candidates(model: str) -> list[voiceprints.Voiceprint]:
+    """The voiceprints a question is compared with: those in `model`'s
+    vectors (another encoder's never compare) of ACTIVE accounts — a revoked
+    or expired account is kept but never named."""
+    from app import users
+    try:
+        active = {u.name for u in users.load() if u.state() == "active"}
+    except users.UserError:
+        return []
+    return [vp for vp in voiceprints.every() if vp.encoder == model and vp.name in active]
+
+
+class Identification:
+    """One spoken question's identification: `hear` hands it the question's
+    speech (app/transcribe.py calls it beside the STT) and returns at once;
+    `decided` answers without waiting."""
+
+    def __init__(self, s: Settings, prints: list[voiceprints.Voiceprint], url: str | None = None) -> None:
+        self.settings, self.prints, self.url = s, prints, url
+        self._done = threading.Event()
+        self._decision: Decision | None = None
+        self._t0: float | None = None
+        self._seconds = 0.0
+
+    def hear(self, frames: bytes) -> None:
+        """Start, in a thread of its own: the question's speech embedded and
+        compared. Never raises, never blocks."""
+        if self._t0 is not None:
+            return
+        self._t0 = time.perf_counter()
+        self._seconds = len(frames) / 2 / RATE
+        if self._seconds < MIN_SPEECH_S:
+            self._finish(Decision(None, "short"))
+            return
+        threading.Thread(target=self._run, args=(frames,), name="speaker-id", daemon=True).start()
+
+    def _run(self, frames: bytes) -> None:
+        from app import speech, transcribe
+        url = (self.url or server()).rstrip("/")
+        try:
+            # the encoder stays loaded while a reader speaks, as the STT does
+            with speech.pinned(url, [self.settings.model], transcribe.HOLDER):
+                probe = embed(frames, model=self.settings.model, url=url, timeout_s=IDENTIFY_TIMEOUT_S)
+        except EmbedFailed as e:
+            self._finish(Decision(None, "timeout" if "Timeout" in str(e) else "error"))
+            return
+        except Exception:   # noqa: BLE001 — a thread that dies says "unknown", never a name
+            self._finish(Decision(None, "error"))
+            return
+        self._finish(decide(probe, self.prints, self.settings.threshold, self.settings.margin))
+
+    def _finish(self, d: Decision) -> None:
+        self._decision = d
+        self._done.set()
+
+    def decided(self) -> Decision:
+        """What is decided NOW — the transcript never waits for it: a
+        question whose speech never came is "unknown (none)", one still
+        being compared "unknown (late)"."""
+        ms = 0.0 if self._t0 is None else (time.perf_counter() - self._t0) * 1000.0
+        if self._t0 is None:
+            return Decision(None, "none")
+        if not self._done.is_set() or self._decision is None:
+            return Decision(None, "late", seconds=self._seconds, ms=ms)
+        d = self._decision
+        return Decision(d.name, d.why, d.best, d.second, self._seconds, ms)
+
+
+def identification(url: str | None = None) -> Identification | None:
+    """A spoken question's identification, or None where there is nothing to
+    do — no speaker model, or no voiceprint of its encoder: then no call is
+    made and no line is written (§3.3 item 5: "only where a voiceprint
+    exists")."""
+    s = settings()
+    if s is None:
+        return None
+    prints = candidates(s.model)
+    return Identification(s, prints, url) if prints else None
+
+
+def effects(viewer: Any, name: str) -> dict:
+    """WHAT A NAME CHANGES (§3.3 item 6), and nothing else: the named reader's
+    voice — only where the TOKEN's account may hear it (`voices_allowed` of
+    the viewer, never of the name) — and the named reader's own toggles. The
+    greeting takes the name itself. Never a role, a hidden collection or any
+    access: the viewer is not changed, nor anything it reads."""
+    from app import users
+    allowed = users.voices_allowed(viewer)
+    v = users.voice_of(name)
+    return {"voice": v if v and (allowed is None or v in allowed) else None,
+            "phrases": users.phrases_of(name), "followups": users.followups_of(name)}

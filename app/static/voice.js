@@ -947,7 +947,14 @@
   // app/users.py): every browser and client of the account hears it.
   const VOICE_KEY = 'louise-voice';
   let voiceIds = new Set(), account = null, accountVoice = null;
+  // THE READER A SPOKEN QUESTION WAS RECOGNISED AS (docs/notes/speechbrain-stt-
+  // and-speaker-id.md §3.3 item 6; POST /ask/voice/heard's `speaker_settings`):
+  // their voice — among the voices this token may use, which the node checks
+  // again — and their phrases and follow-ups; until the next spoken question.
+  // Never anything else: what the reader may see stays the token's.
+  let heardSpeaker = null;
   function chosenVoice() {
+    if (heardSpeaker && heardSpeaker.voice && voiceIds.has(heardSpeaker.voice)) return heardSpeaker.voice;
     let v = null;
     if (account) v = accountVoice;
     else { try { v = localStorage.getItem(VOICE_KEY); } catch (e) {} }
@@ -1161,6 +1168,7 @@
   let fillers = null, fillersFor = null, cue = null, accountPhrases = null, playedPhrases = [];
   // the reader's choice: with the account (POST /ask/voice/phrases), else this browser; on by default
   function phrasesOn() {
+    if (heardSpeaker && typeof heardSpeaker.phrases === 'boolean') return heardSpeaker.phrases;
     if (account) return accountPhrases !== false;
     try { return localStorage.getItem(PHRASES_KEY) !== 'off'; } catch (e) { return true; }
   }
@@ -1440,6 +1448,9 @@
       if (writing && typeof window.abortAsk === 'function') window.abortAsk();
       return;
     }
+    // a question: who asked it, where the node recognised the voice ('speaker'
+    // absent: speaker recognition is off, and nothing changes)
+    if ('speaker' in d) { heardSpeaker = d.speaker ? (d.speaker_settings || {}) : null; window.louiseSpeaker = heardSpeaker; }
     if (c === 'pick') {
       // A SUGGESTED FOLLOW-UP, by its number (§10.2): asked as a dictated
       // question is, its answer read by itself
