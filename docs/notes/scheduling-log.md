@@ -3813,3 +3813,36 @@ node runs its others (operator, 2026-12-07, "C": "One click, nothing stops").
 - the let-go's seconds (the seeder's handle closed);
 - any deferral line and its cause;
 - the worker's RSS during the copy (no growth expected: the copy streams blocks).
+
+## 2026-12-09 — the worker's GIL switch interval, 5 ms → 0.5 ms
+
+**BEFORE** (München, main dd7f26f0 live since 11:08:22Z; the discovery passes
+after that restart, worker log):
+- gutenberg-nemo: seen 0, 862.2 s;
+- normattiva-nemo-1024: seen 342,130, added 0, changed 0, 117.2 s; its next pass 43.8 s;
+- met: seen 145,161, added 300, changed 0, 194.9 s;
+- eurlex5-nemo-1024: seen 933,268, added 0, changed 0, 1,647.6 s. That is the
+  rest of a ONE-TIME re-read: its unit-day cache is keyed on a digest of
+  app/plugins/eurlex/*.py and base.py, which RAGE scan A edited. Its steady
+  pass is not measured yet.
+
+py-spy `--gil`, 30 s at 11:18Z: the GIL was held 90 % of wall. Shares:
+scan-gutenberg-nemo 29.7 %, scan-wikidata 14.3 %, scan-eurlex5-nemo-1024
+14.1 %, stats-publisher 6.2 %. gutenberg's stacks were in
+`cursor.sig_and_stamp` (the stats).
+
+**THE SCENARIO.** Known: wikipedia's update was running, and every
+collection's scan starts after a restart. Discovery runs at every start, after
+a fetch lands, and every DISCOVER_INTERVAL_MIN (360). Owed from München with
+the AFTER, for both windows: the node's mode and what else was running.
+
+**THE CHANGE.** `sys.setswitchinterval(GIL_SWITCH_S)`, 0.5 ms, as the first
+line of the worker's `main` (app/worker.py; scheduling.md pitfall 29). One
+change, alone in its deploy (§6, 8).
+
+**AFTER.** Owed, the first passes after the deploy, against the BEFORE lines:
+- gutenberg-nemo's pass seconds; expected about a tenth (~90 s);
+- normattiva's, met's, and eurlex5's steady pass;
+- py-spy `--gil` over 30 s at the same point after the restart;
+- the throughput lines over the same hour, so a cost to the CPU-bound work
+  shows: wikidata's chunks/s and embed tok/s, the pack's entities/s.
