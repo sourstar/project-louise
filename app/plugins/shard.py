@@ -25,6 +25,7 @@ from typing import Any, Iterator
 
 from app.pack import records as pack_records
 from app.plugins import cursor
+from app.rage import scan
 from app.plugins.base import CanonicalDoc, DiscoverState, DocRef, RawDoc
 
 SEP = "#"                      # <shard path>#<uid>; 09 §9.5's own member separator
@@ -94,14 +95,14 @@ class ShardSource:
                 continue                   # listed by no signed snapshot: never read (03 §3.8)
             if progress.unchanged(shard):
                 continue
-            st = shard.stat()
+            stp = scan.stamp(shard)
             for record in pack_records.iter_records(shard):
                 uid = str(record.get("uid") or "")
                 native_id = str(record.get("native_id") or uid.rsplit(":", 1)[-1])
                 if not uid or not native_id:
                     continue
                 yield DocRef(source_id=self.source_id, native_id=native_id,
-                             locator=f"{shard}{SEP}{uid}", mtime=int(st.st_mtime), size=st.st_size,
+                             locator=f"{shard}{SEP}{uid}", mtime=stp.mtime, size=stp.size,
                              extra={"lang": record.get("lang"), "shard": shard.name})
             # staged when its last ref has been taken; promoted into the saved
             # cursor only once the orchestrator has committed that far

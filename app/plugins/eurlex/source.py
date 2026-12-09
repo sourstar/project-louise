@@ -216,6 +216,7 @@ from typing import Any
 from app import chunking_legal
 from .. import eli
 from app.backend import OriginForm, Template
+from app.rage import scan
 from ..base import (CanonicalDoc, DiscoverState, DocRef, Edge, Erasure, Issue, LicenseClass,
                     Modality, Mutability, PROTOCOL_VERSION, PrivacyClass, RawDoc,
                     UnindexableDocument)
@@ -543,6 +544,15 @@ def wrapper_head(celex: str, entries: list[os.DirEntry], listed: set[str] | None
     with open(paths[own], "rb") as f:
         return f.read(_HEAD)
 
+
+
+def _legacy_stamp(stats) -> tuple[int, int]:
+    """The (mtime, size) this plugin recorded before RAGE's stamp
+    (app/rage/scan.py): the newest mtime floored from nanoseconds, which can
+    differ by a second from the float time's whole seconds. A row holding it is
+    re-stamped without a fetch (DocRef.carried_from, RULE 1)."""
+    stats = list(stats)
+    return (max(s.st_mtime_ns for s in stats) // 1_000_000_000, sum(s.st_size for s in stats))
 
 class _Tree:
     """A unit's tree read and decoded ONCE for its day (2026-11-25, München's
@@ -1144,9 +1154,9 @@ class EurlexSource:
         finally:
             days.close()
         for nid in sorted(held):
-            locator, mtime, size = held[nid]
+            locator, stp, legacy = held[nid]
             yield DocRef(source_id=self.source_id, native_id=str(nid), locator=locator,
-                         mtime=mtime, size=size)
+                         mtime=stp.mtime, size=stp.size, carried_from=legacy)
 
     def _walk(self, root: Path, days: "_DayCache", say, guard, held):
         walked = 0
@@ -1214,8 +1224,7 @@ class EurlexSource:
                                      error=f"native id {nid} collides: {other} and {(celex, lang, expr)}")
                         continue
                     stats = [x.stat() for x in entries]
-                    held[nid] = (str(unit), max(s.st_mtime_ns for s in stats) // 1_000_000_000,
-                                 sum(s.st_size for s in stats))
+                    held[nid] = (str(unit), scan.of_stats(stats), _legacy_stamp(stats))
 
     def superseded_ids(self, ref: DocRef) -> list[str]:
         """The ids this unit could have had under another of its forms
@@ -1299,9 +1308,9 @@ class EurlexSource:
         if nid is None:
             return None
         stats = [x.stat() for x in entries]
+        stp = scan.of_stats(stats)
         return DocRef(source_id=self.source_id, native_id=str(nid), locator=str(unit),
-                      mtime=max(s.st_mtime_ns for s in stats) // 1_000_000_000,
-                      size=sum(s.st_size for s in stats))
+                      mtime=stp.mtime, size=stp.size, carried_from=_legacy_stamp(stats))
 
     def parse_size(self, row) -> int | None:
         """The bytes a parse of this unit reads, for the parse pool's memory

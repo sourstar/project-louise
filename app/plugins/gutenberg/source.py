@@ -37,6 +37,7 @@ from pathlib import Path
 
 from .. import cursor
 from app.backend import OriginForm, Template
+from app.rage import scan
 from ..base import (CanonicalDoc, CorpusSource, DiscoverState, DocRef, Edge, Erasure,
                     Figure, Issue,
                     LicenseClass, Modality, Mutability, PROTOCOL_VERSION,
@@ -450,7 +451,7 @@ class GutenbergSource:
             # links — and a signature over the text alone never saw it, so
             # the record was never rebuilt (records-vs-origin, 2026-10-11).
             files = origin_files(entry, book_id, path)
-            stats = [p.stat() for p in files]
+            stp = scan.stamp(*files)
             # THE LANGUAGE, HERE, because `slicing.slice_hint` reads it from
             # the manifest and gutenberg slices by it. Without it the
             # planning pass of `records build` has no hint and parses every
@@ -464,8 +465,7 @@ class GutenbergSource:
             # skips the rest. A parse that would otherwise happen once per
             # book in a serial pass happens once per NEW book in the scan.
             yield DocRef(source_id=self.source_id, native_id=str(book_id),
-                         locator=str(entry), mtime=int(max(s.st_mtime for s in stats)),
-                         size=sum(s.st_size for s in stats),
+                         locator=str(entry), mtime=stp.mtime, size=stp.size,
                          extra={"txt_name": path.name, "form": form,
                                 "lang": rdf.parse(entry, book_id)["lang"]})
             progress.stage(entry, members=[p.name for p in files])

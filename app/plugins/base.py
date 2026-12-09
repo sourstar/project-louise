@@ -170,6 +170,14 @@ class DocRef:
     #: must also leave every index it is in (app/unindexable.py), which an
     #: ordinary error does not ask for.
     deleted: bool = False
+    #: THE CURSOR'S WORD (app/rage/scan.py): this ref's container changed by
+    #: CONTENT under an unchanged stat, so the gate looks at it — fetches and
+    #: hashes — whatever its (mtime, size) say
+    look: bool = False
+    #: the (mtime, size) this plugin recorded before `rage.scan.stamp` made
+    #: its stamp: a row holding exactly that is re-stamped without a fetch
+    #: (RULE 1 — the gate would have skipped it; nothing is re-read)
+    carried_from: tuple[int, int] | None = None
 
 
 class NoCurrentForm(Exception):
