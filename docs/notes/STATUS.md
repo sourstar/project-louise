@@ -20,6 +20,11 @@ measured (published figures disagree).
 
 ### 2026-12-09
 
+- **The node's LocalAI clone reset** (operator, "Reset" / "Yes, reset to live-p19"). `core-p1-v5/src-clone` on
+  `live-p19` (`3ee38c799`) held what an interrupted server step left: 1,791 entries (985 modified, 140 deleted, 666
+  untracked), 1,125 files and +64,554/-32,249 lines changed, 7.2 MiB untracked. None of it was patch work, which
+  is all in the repository's patch files. München ran `git reset --hard` and `git clean -fd`, so ignored build
+  outputs were kept; the tree is now clean.
 - **#64, nemotron slower after the 20:19Z update: the update is cleared.** Measured by München on 2,000
   wikidata chunks (~174 tokens), 16 × 4, two loads, forward and reverse:
   - Raw engines: old `54b5ded537bc` 73.8-75.6 texts/s, new `9aac1aeea700` 74.5-75.6, the same with
