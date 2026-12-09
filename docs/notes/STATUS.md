@@ -44,8 +44,11 @@ measured (published figures disagree).
   - The backend answers Diarize as parakeet-cpp does, with a context per request so the weights can park. Checked
     end to end over gRPC on the CPU and on SYCL's CPU device (docs/notes/parakeet-on-our-backend.md §4-§5).
   - Found on the way: `test-llama-archs` stopped at OmniVoice (exit 255) and tested nothing after it; 1047 fixes it.
-  - Not run here: the B70, the park cycle, the full fixture on SYCL. München builds and gates; the swap and the card
-    that runs speech need the operator's word.
+  - Not run here: the B70, the park cycle, the full fixture on SYCL. München builds and gates.
+  - **The operator, choice A ("I want to patch our default backend"; one backend for every llama.cpp model and the
+    diarizer):** the armed swap installs `12008e68e3f4` with server 0016 instead of `23c894a110b0` if its card rows
+    and gates pass before the wikipedia update ends; otherwise `23c894` as armed, then `12008e` once it passes. A
+    failed gate moves nothing to `12008e`. The diarization model's file needs `known_usecases: [diarization]`.
 
 ### 2026-12-08
 
