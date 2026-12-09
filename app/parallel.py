@@ -387,10 +387,14 @@ def each_part(fn, tasks: list[tuple], *, limit: int | None = None):
                 yield fn(*tasks[taken])
                 taken += 1
                 continue
-            while nxt < len(tasks) and len(window) < 2 * n:
-                window.append(ex.submit(fn, *tasks[nxt]))
-                nxt += 1
             try:
+                # a kill can be noticed at a SUBMIT as well as at a result
+                # (the pool marked broken in between): both are recovered
+                # (München, 2026-12-09: the deploy's run of this test under
+                # load, BrokenProcessPool raised from the submit)
+                while nxt < len(tasks) and len(window) < 2 * n:
+                    window.append(ex.submit(fn, *tasks[nxt]))
+                    nxt += 1
                 got = window[0].result()
             except BrokenProcessPool as e:
                 ex.shutdown(wait=False, cancel_futures=True)
@@ -448,11 +452,16 @@ def each_part_unordered(fn, tasks: list[tuple], *, limit: int | None = None):
                     i = todo.popleft()
                     yield i, fn(*tasks[i])
                 break
+            broken = None
             while todo and len(inflight) < 2 * n:
                 i = todo.popleft()
-                inflight[ex.submit(fn, *tasks[i])] = i
-            finished, _ = wait(list(inflight), return_when=FIRST_COMPLETED)
-            broken = None
+                try:
+                    inflight[ex.submit(fn, *tasks[i])] = i
+                except BrokenProcessPool as e:     # the kill noticed at a submit
+                    todo.appendleft(i)
+                    broken = e
+                    break
+            finished = wait(list(inflight), return_when=FIRST_COMPLETED)[0] if broken is None else ()
             for f in finished:
                 i = inflight.pop(f)
                 try:
