@@ -707,7 +707,16 @@ class Progress:
           - an entry recorded before members were kept (gutenberg before
             2026-10-22): re-examined for the cursor's own shape, its digest
             names members the entry no longer lists, so nothing was compared
-            (tests/test_gutenberg_scan_signature.py)."""
+            (tests/test_gutenberg_scan_signature.py).
+
+        THE RESIDUAL, chosen (Bug session's review of #1318, 2026-12-09): an
+        entry not yet scrubbed whose bytes are rewritten IN PLACE with the
+        same size within the same mtime second is never caught — the gate
+        sees its refs' stamps unchanged, and the scrub's first digest is a
+        baseline compared with nothing. It closes for each entry at its first
+        digest (its first walk, or its scrub within VERIFY_S of the deploy).
+        Taken over the alternative, which re-derived every never-hashed row
+        of a container whose stamp moved, on no evidence of a change."""
         k = key(path, self.root)
         if k in self._dropped:
             return True
