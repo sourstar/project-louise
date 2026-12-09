@@ -315,8 +315,9 @@ diarization entry has them. A later engine than `35690b244979`, which is not tou
 | `0049` | 1050 | Parakeet TDT as a libllama model (`parakeet.arch` `tdt` or `hybrid_tdt_ctc`; streaming, prompted and ternary files refused by name): the encoder as a graph on any backend (local attention past 8,192 frames, the subsampling tiled past 82 s, an F32 im2col), the decoder on the CPU (`common/transcribe`), `llama-transcribe`, `test-transcribe` |
 | `0050` | — | the backend: `AudioTranscription` as parakeet-cpp answers it offline (text, NeMo segments, tokens, words on request, speakers with `diarize`); `diarization_model` and `speaker_model` beside a recognizer, `asr_model` beside a diarizer; `Diarize` `include_text`; the stream `UNIMPLEMENTED`; VAD, the word filter, bundles and sounds refused by name |
 
-A model file: `backend: llama-cpp`, `known_usecases: [transcript, diarization, speaker_recognition]`,
-`options: [diarization_model:<diarizer GGUF>, speaker_model:<voice-detect GGUF>]`. The server is
+A model file: `backend: llama-cpp`, `known_usecases: [transcript, diarization]`,
+`options: [diarization_model:<diarizer GGUF>]`. `speaker_model` stays optional: the operator took WeSpeaker out of the
+live speech entries on 2026-12-09 ("for now"). The server is
 `server-speaker.series`, unchanged: llama-cpp already lists `AudioTranscription` and the transcript usecase.
 
 Engine name `8806d90cd2f7` (`NAME_ONLY=1`): `sycl_f16-8806d90cd2f7`.

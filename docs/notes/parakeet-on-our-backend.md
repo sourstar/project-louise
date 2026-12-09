@@ -355,7 +355,8 @@ the same as a fresh `prepare.sh` tree, and the clean export above shows that.
 - **München, `sycl_f16-8806d90cd2f7` on the B70:**
   - the gate's clips against the CPU rows above;
   - the encoder on the card (time, and the median error);
-  - AudioTranscription through LocalAI with the live entry's options;
+  - AudioTranscription through LocalAI with `diarization_model` only (the operator took WeSpeaker out of the live
+    speech entries on 2026-12-09, "for now");
   - the park of the three models.
   
   The swap, and moving the live STT entry off parakeet-cpp, need the operator's own word.
