@@ -39,6 +39,9 @@ from app.share import members as mem
 SHARE_DIR = "share"                   # under the collection's state/
 TORRENTS_DIR = "torrents"
 CONTROL_KEY = "share_served"          # per collection: what the worker publishes now
+#: per collection: the entries a STOP withdrew, their .torrent files kept, so
+#: serving again builds no torrent it built before (`publish`'s `previous`)
+WITHDRAWN_KEY = "share_withdrawn"
 ANNOUNCE_EVERY_S = 15 * 60            # a DHT announcement lives about that long
 _last_announce: dict[bytes, float] = {}
 #: the held bundles are listed for a change at most this often per collection
@@ -346,7 +349,11 @@ def publish(collection, snapshot: sn.Snapshot, shard_dir: Path, state_dir: Path,
     # only its link is placed under this snapshot — a twin collection's first
     # publish (A1f) re-hashes nothing (RULE 1)
     previous: dict[tuple, dict[str, Any]] = {}
-    for e in seeding.read_published(con):
+    try:
+        withdrawn = json.loads(db.get_control(con, WITHDRAWN_KEY) or "[]")
+    except ValueError:
+        withdrawn = []
+    for e in [*withdrawn, *seeding.read_published(con)]:
         k = (e.get("member"), e.get("path"))
         if k not in previous or e.get("snapshot_id") == snapshot.snapshot_id:
             previous[k] = e
@@ -425,6 +432,7 @@ def publish(collection, snapshot: sn.Snapshot, shard_dir: Path, state_dir: Path,
         if old.name not in roots:
             old.unlink(missing_ok=True)
     db.set_control(con, seeding.TORRENT_PUBLISHED_KEY, json.dumps(entries))
+    db.set_control(con, WITHDRAWN_KEY, "[]")         # its torrents are this publish's now, or gone
     record = {
         "snapshot_id": snapshot.snapshot_id, "snapshot_hash": snapshot.hash,
         "selection": selection(collection),
@@ -560,16 +568,42 @@ def unpublish(collection, state_dir: Path, con, log=None, *, graceful: bool = Fa
     n = seeder_.drain(hashes) if graceful else seeder_.drop(hashes)
     db.set_control(con, seeding.TORRENT_PUBLISHED_KEY,
                    json.dumps([e for e in entries if not e.get("member")]))
+    # what was served is remembered with its .torrent files (`remove_served`
+    # keeps them): a copy back in use — a quarantine an engine swap opened
+    # (03 §3.6) — is served again without hashing its snapshot again (RULE 1)
+    db.set_control(con, WITHDRAWN_KEY, json.dumps(mine))
     db.set_control(con, CONTROL_KEY, json.dumps({"snapshot_id": None, "torrents": 0,
                                                  "stopping": n if graceful else 0,
                                                  "at": time.time()}))
     if not graceful:
-        shutil.rmtree(Path(state_dir) / SHARE_DIR, ignore_errors=True)
+        remove_served(state_dir)
     if log is not None and mine:
         log(f"[{collection.name}] share: stopped; " + (
             f"{n} torrent(s) finish the transfers under way, nothing new is served" if graceful
             else f"{n} torrent(s) dropped"))
     return n
+
+
+def remove_served(state_dir: Path) -> None:
+    """The served tree goes; the parts' uid lists (`possession.PARTS`) and
+    the .torrent files (`TORRENTS_DIR`, named by `WITHDRAWN_KEY`) stay, as
+    `publish` keeps them across republishes. A .torrent is reused only where
+    its infohash, made from the file's root, is the one asked. Each list is keyed by its
+    part's content root, so it is derived data valid forever and not part of
+    what is served (München, 2026-12-09: wikidata's stop at 09:54Z took all
+    4,009 lists with it, and the publisher and the stats-publisher then
+    streamed every record of every part back, the card at 5.6 % for 40 min)."""
+    share = Path(state_dir) / SHARE_DIR
+    if not share.is_dir():
+        return
+    from app.share import possession
+    for child in share.iterdir():
+        if child.name in (possession.PARTS, TORRENTS_DIR):
+            continue
+        if child.is_dir() and not child.is_symlink():
+            shutil.rmtree(child, ignore_errors=True)
+        else:
+            child.unlink(missing_ok=True)
 
 
 def settle_stopped(collection, state_dir: Path, con, log=None) -> bool:
@@ -579,7 +613,7 @@ def settle_stopped(collection, state_dir: Path, con, log=None) -> bool:
     now_served = served(con) or {}
     if not now_served.get("stopping") or seeding.get_seeder().draining(collection.name):
         return False
-    shutil.rmtree(Path(state_dir) / SHARE_DIR, ignore_errors=True)
+    remove_served(state_dir)
     db.set_control(con, CONTROL_KEY, json.dumps({**now_served, "stopping": 0, "at": time.time()}))
     if log is not None:
         log(f"[{collection.name}] share: stopped; the transfers under way have finished")
