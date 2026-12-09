@@ -34,10 +34,43 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = Path(__file__).parent / "fixtures" / "pubmed-mini"
 
 
-@pytest.fixture(autouse=True)
-def _not_racy(monkeypatch):
-    """A fixture's file is rewritten a moment before it is hashed, which IS
-    racy (its ctime is now); the racy cases set the window back."""
+class _Coarse:
+    """A stat whose ctime_ns is the one the coarse clock gave."""
+    def __init__(self, st, ctime_ns: int):
+        self._st, self.st_ctime_ns = st, ctime_ns
+
+    def __getattr__(self, name):
+        return getattr(self._st, name)
+
+
+@pytest.fixture(autouse=True, params=["fine", "coarse"])
+def ctime_clock(request, monkeypatch):
+    """Every test on the two ctimes a node meets, at the production RACY_NS
+    (tests/test_scan_cursor_content.py's clock). "coarse" is ZFS's (München,
+    2026-12-09: a file rewritten in place right after its write kept its
+    ctime_ns 20 times in 20; deploy 4aa91d33's staging): an inode's ctime
+    stays the one first seen while the real one is within a 1 s tick of it,
+    so a test's rewrite keeps the whole stamp and only the racy rule sees it.
+    A step that needs a settled read (a digest reused, a pack's digest
+    recorded) sets the window to 0 AFTER the cursor has looked."""
+    if request.param == "coarse":
+        seen: dict[int, int] = {}
+        real = Path.stat
+
+        def stat(self, *, follow_symlinks=True):
+            st = real(self, follow_symlinks=follow_symlinks)
+            first = seen.setdefault(st.st_ino, st.st_ctime_ns)
+            if st.st_ctime_ns - first >= 1_000_000_000:
+                first = seen[st.st_ino] = st.st_ctime_ns
+            return _Coarse(st, first)
+        monkeypatch.setattr(Path, "stat", stat)
+    monkeypatch.setattr(cursor, "RACY_NS", 2_000_000_000)
+    return request.param
+
+
+def _settled(monkeypatch) -> None:
+    """The bytes the cursor read count as settled from here on (the racy
+    window passed): the read is reused, a pack records its digest."""
     monkeypatch.setattr(cursor, "RACY_NS", 0)
 
 
@@ -59,8 +92,8 @@ def _scan_once(root: Path, sd: Path, *paths: Path) -> None:
 
 
 def _rewrite_in_place(f: Path, data: bytes) -> None:
-    """New bytes, the same size, the old mtime put back: only the stamp
-    (inode, ctime) and the content say it moved."""
+    """New bytes, the same size, the old mtime put back: a fine ctime moves
+    the stamp; a coarse one (ZFS) keeps it, and the racy rule sees it."""
     st = f.stat()
     assert len(data) == st.st_size
     f.write_bytes(data)
@@ -163,6 +196,7 @@ def test_content_is_what_the_scan_read_with_no_second_read(held, monkeypatch):
     _rewrite_in_place(f, b"y" * 100)
     p = cursor.Progress(_state(root, sd), "fake")
     assert p.unchanged(f) is False
+    _settled(monkeypatch)
     reads = []
     real = cursor.content_digest
     monkeypatch.setattr(cursor, "content_digest", lambda *a, **k: reads.append(a) or real(*a, **k))
@@ -197,7 +231,7 @@ def _held_bytes(place: Path) -> bytes:
     return pq.read_table(place).column("data").to_pylist()[0]
 
 
-def test_a_pack_built_before_the_bytes_moved_is_rebuilt_on_the_cursors_word(held, tmp_path):
+def test_a_pack_built_before_the_bytes_moved_is_rebuilt_on_the_cursors_word(held, tmp_path, monkeypatch):
     root, sd, f = held
     cp, ensure, built, _ready, place = _pack_of(tmp_path)
     ensure(f)
@@ -209,6 +243,7 @@ def test_a_pack_built_before_the_bytes_moved_is_rebuilt_on_the_cursors_word(held
         "by its size and mtime the old pack still answers: they only say WHEN to look"
     p = cursor.Progress(_state(root, sd), "fake")
     assert p.unchanged(f) is False and p.moved(f) is True
+    _settled(monkeypatch)
     content = p.content(f)
     ensure(f, content)
     assert built[-1] == b"y" * 100 and _held_bytes(place) == b"y" * 100
@@ -234,7 +269,8 @@ def test_a_pack_that_cannot_be_verified_is_built_again(held, tmp_path):
 
 def test_a_digest_is_recorded_only_for_the_bytes_hashed(held, tmp_path):
     """Written after the cursor hashed it: the build read other bytes than
-    the digest names, so the pack records none."""
+    the digest names, so the pack records none. On a coarse ctime the second
+    rewrite keeps the whole stat, and the racy rule alone refuses it."""
     root, sd, f = held
     _rewrite_in_place(f, b"y" * 100)
     p = cursor.Progress(_state(root, sd), "fake")
