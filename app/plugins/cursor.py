@@ -20,6 +20,7 @@ import weakref
 import zlib
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 
 def load(state_dir: Path | None, plugin: str) -> dict:
@@ -282,6 +283,32 @@ def save_digests(state_dir: Path | None, plugin: str, digests: dict) -> None:
     tmp.replace(path)
 
 
+#: beside each cursor: where a container's walk had committed to, for a
+#: container whose walk is long (wikipedia's dump: one language, millions of
+#: pages), so an interrupted scan resumes INSIDE it (THE SCAN UNIT, below)
+POSITIONS = "_scan_positions.json"
+#: a position is staged at most once per this many refs taken
+POSITION_EVERY = 5_000
+
+
+def load_positions(state_dir: Path | None, plugin: str) -> dict:
+    if state_dir is None:
+        return {}
+    try:
+        return json.loads((state_dir / f"{plugin}{POSITIONS}").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def save_positions(state_dir: Path | None, plugin: str, positions: dict) -> None:
+    if state_dir is None:
+        return
+    path = state_dir / f"{plugin}{POSITIONS}"
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(positions), encoding="utf-8")
+    tmp.replace(path)
+
+
 def _threads() -> int:
     try:
         from app.config import available_cpus
@@ -330,6 +357,10 @@ class Progress:
         self._dirty = False
         self._ahead: dict[str, Future] = {}
         self._pool: ThreadPoolExecutor | None = None
+        self.positions = load_positions(state.state_dir, plugin)
+        self._walks: dict[str, Future] = {}       # key -> the walked files' digest, hashing
+        self._at: dict[str, list[tuple[int, Any]]] = {}   # key -> staged (at, position)
+        self._positions_dirty = False
         if state.on_commit is not None:
             state.on_commit.append(self.flush)
         self._hash_ahead()
@@ -386,6 +417,70 @@ class Progress:
             return content_digest(path, named, self._stop())
         except (Interrupted, OSError):
             return None
+
+    # ---- THE SCAN UNIT: a position inside a long container ------------------
+    # A container is recorded only once walked whole. Where one walk takes
+    # hours (wikipedia's dump of a language: ~7 M pages, every ref a manifest
+    # read), an interrupted scan began it again at its first page. The plugin
+    # stages where it is (a stream offset, a line), at most every
+    # POSITION_EVERY refs; a position is promoted, like a container, once
+    # every ref before it is committed, and it is kept with the DIGEST of the
+    # files the walk reads — a resumed walk starts there only if they hold
+    # the same bytes (the content rule). Recording the container whole
+    # forgets its position.
+    def _walk_digest(self, files: tuple[Path, ...]) -> Future:
+        k = key(files[0], self.root)
+        f = self._walks.get(k)
+        if f is None:
+            if self._pool is None:
+                self._pool = ThreadPoolExecutor(max_workers=_threads(),
+                                                thread_name_prefix=f"digest-{self.plugin}")
+                weakref.finalize(self, self._pool.shutdown, wait=False, cancel_futures=True)
+            stop = self._stop()
+            f = self._walks[k] = self._pool.submit(
+                lambda: "+".join(content_digest(p, None, stop) for p in files))
+        return f
+
+    def resume_at(self, path: Path, *also: Path):
+        """Where an interrupted walk of `path` (and the files it reads with
+        it, `also`) had committed to, or None: never walked, or its files'
+        bytes are not the ones the position was taken over. Hashes them —
+        on a thread when there is no position to check, for the positions
+        the walk will stage."""
+        k = key(path, self.root)
+        f = self._walk_digest((path, *also))
+        entry = self.positions.get(k)
+        if not isinstance(entry, dict) or "sha256" not in entry:
+            return None
+        try:
+            digest = f.result()
+        except (Interrupted, OSError):
+            return None
+        return entry.get("position") if digest == entry["sha256"] else None
+
+    def stage_position(self, path: Path, position, complete_at: int | None = None) -> None:
+        """Every ref of `path` before `position` has been yielded (the
+        plugin calls it as often as it likes; one in POSITION_EVERY refs is
+        kept). Needs `resume_at` first, which starts the digest."""
+        k = key(path, self.root)
+        at = self.state.received if complete_at is None else complete_at
+        staged = self._at.setdefault(k, [])
+        if staged and at - staged[-1][0] < POSITION_EVERY:
+            return
+        staged.append((at, position))
+
+    def _promote_positions(self) -> None:
+        committed = self.state.committed
+        for k, staged in list(self._at.items()):
+            done = [p for at, p in staged if at <= committed]
+            if not done:
+                continue
+            f = self._walks.get(k)
+            if f is None or not f.done() or f.cancelled() or f.exception() is not None:
+                continue                # the bytes not known yet: kept staged
+            self._at[k] = [(at, p) for at, p in staged if at > committed]
+            self.positions[k] = {"sha256": f.result(), "position": done[-1]}
+            self._positions_dirty = True
 
     def _remember(self, k: str, digest: str, at_ns: int) -> None:
         self.digests[k] = {"sha256": digest, "verified": at_ns}
@@ -464,7 +559,11 @@ class Progress:
         for at, path, sig, digest in self._staged:
             if at <= committed:
                 _record(self.cursor, path, self.root, sig)
-                self.digests[key(path, self.root)] = {"sha256": digest[0], "verified": digest[1]}
+                k = key(path, self.root)
+                self.digests[k] = {"sha256": digest[0], "verified": digest[1]}
+                self._at.pop(k, None)
+                if self.positions.pop(k, None) is not None:
+                    self._positions_dirty = True
                 promoted = True
             else:
                 keep.append((at, path, sig, digest))
@@ -473,6 +572,10 @@ class Progress:
             save(self.state.state_dir, self.plugin, self.cursor)
             save_digests(self.state.state_dir, self.plugin, self.digests)
             self._dirty = False
+        self._promote_positions()
+        if self._positions_dirty:
+            save_positions(self.state.state_dir, self.plugin, self.positions)
+            self._positions_dirty = False
 
 
 def clear(state_dir: Path | None, plugin: str) -> bool:
@@ -501,7 +604,9 @@ def clear(state_dir: Path | None, plugin: str) -> bool:
     for path in (state_dir / f"{plugin}_scan_cursor.json",
                  *state_dir.glob(f"{plugin}-*_scan_cursor.json"),
                  state_dir / f"{plugin}{DIGESTS}",
-                 *state_dir.glob(f"{plugin}-*{DIGESTS}")):
+                 *state_dir.glob(f"{plugin}-*{DIGESTS}"),
+                 state_dir / f"{plugin}{POSITIONS}",
+                 *state_dir.glob(f"{plugin}-*{POSITIONS}")):
         try:
             path.unlink()
             cleared = True

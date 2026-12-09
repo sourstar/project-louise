@@ -408,6 +408,7 @@ class GutenbergSource:
         # file `pick_form` chose (2026-10-22): a file rewritten IN PLACE
         # leaves the directory's mtime alone, and only its own stats see it.
         # Two stats more per book and scan; see cursor.signature.
+        # THE SCAN UNIT, and its bound: one book directory, one ref
         progress = cursor.Progress(state, self.source_id, members=True)
         stubs = 0
         for entry in root.iterdir():

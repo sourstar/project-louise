@@ -320,6 +320,7 @@ class PubmedSource:
         root = state.corpus_root
         if not root.is_dir():
             return
+        # THE SCAN UNIT, and its bound: one baseline or update file, ~30,000 articles
         progress = cursor.Progress(state, self.source_id)
         # the places in NLM's sequence held here: every baseline container,
         # and each update file once its predecessor is held and it checks out
