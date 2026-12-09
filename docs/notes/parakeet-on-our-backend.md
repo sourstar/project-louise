@@ -178,12 +178,55 @@ the entry to our engine without that would lose information the entry gives toda
 | a build without the architecture | compiles; a `speaker_model` fails the load and says why |
 | the series | 76 inner patches on `7c02357` with no fuzz; engine tree `a75dc8c7`, server tree `feb41561`; name `sycl_f16-2447394608c5` |
 
-## 8. Open
+## 8. On the card, and the second cut (#73)
 
-- **München, `engine-520-speaker` (`sycl_f16-2447394608c5`) with `server-speaker.series` on the B70:** the speaker
-  naming, the profiles, VoiceEmbed and VoiceVerify against the §7 rows (q8_0 diarizer: the card's edge is
-  parakeet.cpp's, so the names and profiles should match parakeet.cpp's own q8_0 run); direct conv against
-  `LLAMA_VOICEDETECT_IM2COL=1` (time and cosine); the pair's park cycle; an MP3 through the container's ffmpeg; the
-  gates as for any new engine. The swap, and moving the live entry off parakeet-cpp, need the operator's word.
+München, `sycl_f16-2447394608c5` on the B70, 2026-12-09, q8_0 diarizer, against the live parakeet-cpp binary on its
+CPU path (clips cut from the fixture: A1 0.5-5.5 s and A2 14.78-18.75 s speaker 0, B1 6.85-10.8 s speaker 1):
+
+| row | ours | parakeet-cpp |
+|---|---|---|
+| encoder | `voicedetect:wespeaker_resnet34:models/wespeaker_voxceleb_resnet34.onnx:256`, `sha256:72040372…29da`, 256 | the same |
+| profiles, no voices | speaker 0 8.99 s clean, speaker 1 9.57 s; cosine 1.000000 | — |
+| names, Ada (A1) and Bob (B1) enrolled | Ada 0.9417, Bob 0.9796 on every segment; 551 ms warm (first 6,414 ms, JIT) | identical; 1,898 ms |
+| VoiceEmbed A1, B1, A2 | cosine 1.000000 each; 148-152 ms warm (first 3,864 ms) | 229-290 ms |
+| VoiceVerify A1-A2; A1-B1 | 0.22521344, verified, 54.957314; 1.0065542, not | 0.2252134, 54.95732; the same |
+| a 3 s clip, 5 warm runs | direct 100.0 ms; `LLAMA_VOICEDETECT_IM2COL=1` 15.6 ms; cosine 0.9999995 | — |
+| park the pair | `park_size` 135,032,832 (diarizer 108,511,488 + encoder); Diarize with voices while parked 864 ms, the same names; `unparks` 1 | — |
+| MP3 44.1 kHz stereo | ffmpeg reachable from the backend; 5 segments, VoiceEmbed 256 values, as parakeet-cpp's | — |
+| refusals | as on the CPU; strict with a voice of unknown origin: the same words, `INTERNAL` | `UNKNOWN` |
+
+Found on the way: **the live `vulkan-parakeet-cpp` backend aborts in VoiceEmbed on the iGPU** (SIGABRT in
+`ggml_backend_sched_split_graph` from voice-detect's `ResNet34Encoder::forward`): the live `-igpu` entries cannot embed
+a voice today. And neither backend reported `encoder_family`/`encoder_weights` in VoiceEmbed, so voices registered
+through LocalAI carried no fingerprint.
+
+**The second cut, `engine-520-speaker-im2col` (`sycl_f16-35690b244979`):**
+
+- **im2col by default (inner 1049).** 6.4 times faster on the B70. Measured on the CPU, 4 threads, best of 3:
+
+  | clip | direct: compute buffer, time | im2col: compute buffer, time |
+  |---|---|---|
+  | 3 s | 8.9 MiB, 183 ms | 22.4 MiB, 149 ms |
+  | 23 s | 68.7 MiB, 1,431 ms | 172.9 MiB, 1,112 ms |
+  | 60 s | 179.4 MiB, 3,660 ms | 451.2 MiB, 3,426 ms |
+
+  Both grow with the clip; 1048's comment ("nine times") overstated im2col's cost, it is about 2.5 times. The direct
+  convolution reproduces voice-detect.cpp's arithmetic; im2col reorders the sums and the embedding minus the model's
+  mean embedding carries it to cosine 0.9999989: VoiceVerify distances move by about 1e-4 (0.197163 against 0.197081),
+  names and profiles do not move. `LLAMA_VOICEDETECT_IM2COL=0` keeps the direct path.
+- **VoiceEmbed's fingerprint (0048).** `encoder_family` and `encoder_weights` set, as the proto asks of a backend that
+  can tell; LocalAI's registry keeps them, so registered voices are checked by family and weights, and pass strict mode.
+- **`UNKNOWN` for "diarize failed" (0048)**, as parakeet-cpp's plain Go error; LocalAI answers 500 for either.
+- Checked end to end against parakeet.cpp's C API (f16), with each path: all passed (names, profiles, VoiceVerify within
+  1e-4 / 1e-7, the fingerprint, strict with and without it, `UNKNOWN`). 77 inner patches on `7c02357`, no fuzz; tree
+  `4926a734`.
+
+## 9. Open
+
+- **München, `engine-520-speaker-im2col` (`sycl_f16-35690b244979`) on the B70:** rows 1b-1d and 3 again with the
+  default (im2col), the VoiceEmbed fingerprint, strict mode with it; then the gates as for any new engine. The swap,
+  and moving the live entries off parakeet-cpp, need the operator's word.
+- **The live iGPU entries cannot embed a voice** (above): our engine on the B70 is the remedy on the table; an upstream
+  report for voice-detect.cpp's Vulkan path is not yet written.
 - **#71:** speech recognition (parakeet TDT 0.6B v3). Only then does the live STT model move, and only on the
   operator's word.

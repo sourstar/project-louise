@@ -59,8 +59,14 @@ measured (published figures disagree).
   - Against voice-detect.cpp: FBank byte-identical, embedding cosine 1.00000000. The naming against parakeet.cpp's
     own code: 3,000 random recordings, no difference. End to end against parakeet.cpp's C API (f16): identical
     embeddings, distances, profiles and names (docs/notes/parakeet-on-our-backend.md §7).
-  - A later engine than the armed one, which is untouched. München gates it on the B70 (§8); the swap and the
-    live entry's move off parakeet-cpp need the operator's word.
+  - A later engine than the armed one, which is untouched. The swap and the live entry's move off parakeet-cpp
+    need the operator's word.
+  - **München's B70 rows on `2447394608c5`:** names, profiles, VoiceEmbed and VoiceVerify equal to parakeet-cpp's
+    to the 4th decimal or better; the pair parks; MP3 through the container's ffmpeg. Found: the live
+    `vulkan-parakeet-cpp` aborts in VoiceEmbed on the iGPU (the live `-igpu` entries cannot embed a voice).
+  - **#73, second cut `engine-520-speaker-im2col` (`35690b244979`):** im2col by default (B70 15.6 ms against
+    100.0 ms a 3 s clip; compute buffer ~2.5x; VoiceVerify distances within 1e-4 of parakeet's, names unchanged),
+    VoiceEmbed's fingerprint, `UNKNOWN` for a failed diarization (parakeet-on-our-backend.md §8).
 
 ### 2026-12-08
 

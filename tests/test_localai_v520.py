@@ -577,3 +577,64 @@ def test_the_speaker_server_is_the_armed_server_plus_speaker_recognition():
     body = carried[carried.index("\n\n"):].replace("Assisted-by: Claude Code", "")
     for word in PRIVATE:
         assert word not in body, word
+
+
+# The speaker engine's second cut (#73, 2026-12-09), after München's card rows on 2447394608c5: im2col by default
+# (6.4 times faster on the B70), VoiceEmbed's fingerprint, a failed diarization UNKNOWN as parakeet-cpp's.
+SPEAKER_IM2COL = PATCHES / "staged" / "engine-520-speaker-im2col.series"
+SPEAKER_IM2COL_NAME = "35690b244979"
+SPEAKER_IM2COL_ADDS = {
+    "v520/engine/0047-perf-llama-cpp-the-WeSpeaker-encoder-s-convolutions-.patch": "1049-voicedetect-im2col-default.patch",
+    "v520/engine/0048-fix-llama-cpp-VoiceEmbed-reports-its-encoder-s-finge.patch": None,
+}
+
+
+def test_the_second_cut_is_the_measured_speaker_engine_plus_two_commits():
+    """The measured series (2447394608c5) is kept as München ran it; the second cut adds 0047-0048 after it."""
+    speaker, cut = _lines(SPEAKER), _lines(SPEAKER_IM2COL)
+    assert cut[0] == speaker[0] == BASE
+    assert cut[1] == speaker[1] + list(SPEAKER_IM2COL_ADDS)
+    before = set()
+    for line in speaker[1]:
+        before |= _inner_added(PATCHES / line)
+    for line, inner in SPEAKER_IM2COL_ADDS.items():
+        added = _inner_added(PATCHES / line)
+        assert added == ({inner} if inner else set()), line
+        if inner:
+            assert max(before) < inner, line
+    for series, name in ((SPEAKER, SPEAKER_NAME), (SPEAKER_IM2COL, SPEAKER_IM2COL_NAME)):
+        done = subprocess.run(["sh", str(ROOT / "deploy" / "localai" / "llama-cpp" / "build.sh"), "sycl_f16",
+                               "/nonexistent"], capture_output=True, text=True, check=False,
+                              env=dict(os.environ, SERIES_FILE=str(series), NAME_ONLY="1"), cwd=ROOT)
+        assert done.stdout.strip() == name, done.stderr
+    assert SPEAKER_IM2COL_NAME in README and "engine-520-speaker-im2col" in README
+    assert "| P1 + 47 | `4926a734` (`a75dc8c7` before 0047) |" in README
+    assert "the tree after 0048 is 4926a734" in " ".join(SPEAKER_IM2COL.read_text(encoding="utf-8").split())
+
+
+def test_inner_1049_makes_im2col_the_default_and_keeps_the_direct_convolution():
+    inner = _inner_content(PATCHES / "v520/engine/0047-perf-llama-cpp-the-WeSpeaker-encoder-s-convolutions-.patch")
+    flat = " ".join(inner.split())
+    assert "+        return e == nullptr || e[0] != '0';" in inner
+    assert "-        return e != nullptr && e[0] == '1';" in inner
+    for said in ("im2col 15.6 ms, direct 100.0 ms", "LLAMA_VOICEDETECT_IM2COL=0 takes the direct convolution",
+                 "about 2.5 times the direct one's", "a verification distance moves by about 1e-4",
+                 "test-speaker passes with either path", "The inner patch applies with patch -p1 after 1048."):
+        assert said in flat, said
+    assert inner.isascii()
+    for word in PRIVATE:
+        assert word not in inner, word
+
+
+def test_voice_embed_reports_the_fingerprint_and_a_failed_diarization_is_unknown():
+    patch = PATCHES / "v520/engine/0048-fix-llama-cpp-VoiceEmbed-reports-its-encoder-s-finge.patch"
+    code = _added_code(patch)
+    for said in ("response->set_encoder_family(enc.family);", "response->set_encoder_weights(enc.identity);",
+                 'return grpc::Status(grpc::StatusCode::UNKNOWN, "llama-cpp: diarize failed: " + why);'):
+        assert said in code, said
+    removed = "\n".join(l[1:] for l in patch.read_text(encoding="utf-8").split("\n") if l.startswith("-") and not l.startswith("---"))
+    assert removed.count('grpc::StatusCode::INTERNAL, "llama-cpp: diarize failed: "') == 2
+    assert 'grpc::StatusCode::INTERNAL, std::string("llama-cpp: diarize failed: ")' in removed
+    assert "diarize failed" not in code.replace('"llama-cpp: diarize failed: " + why', "")
+    for word in PRIVATE:
+        assert word not in code, word

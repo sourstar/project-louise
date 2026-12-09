@@ -1,0 +1,93 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 14:15:47 +0000
+Subject: [PATCH] fix(llama-cpp): VoiceEmbed reports its encoder's fingerprint;
+ a failed diarization is UNKNOWN, as parakeet-cpp's
+
+- VoiceEmbed now sets encoder_family ("voicedetect:<arch>:<name>:<dim>")
+  and encoder_weights ("sha256:<hex>" of the file), as the proto asks of
+  a backend that can tell. LocalAI's voice registry keeps them beside the
+  vector, so a voice registered through this backend is checked by family
+  and weights in Diarize, and is accepted in speaker_strict mode, instead
+  of being stored without a fingerprint and warned about. parakeet-cpp
+  leaves both empty; the vector and the model field are unchanged.
+- "llama-cpp: diarize failed: ..." (the diarizer, a registry the encoder
+  refuses, the naming) is UNKNOWN, the code parakeet-cpp's plain Go error
+  reaches its client with; it was INTERNAL. LocalAI answers 500 for both.
+
+Checked end to end over gRPC against parakeet.cpp's C API with the f16
+diarizer, im2col (the default) and the direct convolution: VoiceEmbed's
+fingerprint is the encoder's family and identity; with speaker_strict,
+voices carrying it are named as parakeet.cpp names them and voices
+without one are refused with UNKNOWN; another family is refused with
+UNKNOWN and parakeet.cpp's words; every other check as before (names and
+profiles identical; VoiceVerify within 1e-7 of parakeet.cpp's distances
+with the direct convolution, within 1e-4 with im2col).
+
+Assisted-by: Claude Code
+---
+ backend/cpp/llama-cpp/grpc-server.cpp | 20 ++++++++++++++++----
+ 1 file changed, 16 insertions(+), 4 deletions(-)
+
+diff --git a/backend/cpp/llama-cpp/grpc-server.cpp b/backend/cpp/llama-cpp/grpc-server.cpp
+index 042fc6d..00898d1 100644
+--- a/backend/cpp/llama-cpp/grpc-server.cpp
++++ b/backend/cpp/llama-cpp/grpc-server.cpp
+@@ -3658,6 +3658,12 @@ public:
+         return ok;
+     }
+ 
++    // A diarization that failed (the diarizer, a registry the encoder refuses, the naming): UNKNOWN, as
++    // parakeet-cpp's plain Go error reaches its client; LocalAI answers 500 for both UNKNOWN and INTERNAL.
++    static grpc::Status diarize_failed(const std::string & why) {
++        return grpc::Status(grpc::StatusCode::UNKNOWN, "llama-cpp: diarize failed: " + why);
++    }
++
+     // The speaker embedding of one audio file (VoiceEmbed, VoiceVerify), with parakeet-cpp's checks in its order
+     grpc::Status embedFile(const std::string & path, int n_threads, std::vector<float> & emb) {
+         if (path.empty()) {
+@@ -7307,7 +7313,7 @@ public:
+             if (named) {
+                 const llama_grpc::fingerprint_verdict v = llama_grpc::check_registry_for_encoder(registry, enc.dimension, own);
+                 if (v.is_error()) {
+-                    return grpc::Status(grpc::StatusCode::INTERNAL, "llama-cpp: diarize failed: " + v.message);
++                    return diarize_failed(v.message);
+                 }
+                 if (v.is_warning()) {
+                     LOG_WRN("diarize: warning: %s\n", v.message.c_str());
+@@ -7330,7 +7336,7 @@ public:
+                     diarizer.count_no_room();
+                     return grpc::Status(grpc::StatusCode::RESOURCE_EXHAUSTED, llama_grpc::no_room_message(err));
+                 default:
+-                    return grpc::Status(grpc::StatusCode::INTERNAL, "llama-cpp: diarize failed: " + err);
++                    return diarize_failed(err);
+             }
+             if (named || profiles_wanted) {
+                 std::vector<llama_grpc::speaker_segment_in> segs;
+@@ -7358,7 +7364,7 @@ public:
+                     diarizer.count_no_room();
+                     return grpc::Status(grpc::StatusCode::RESOURCE_EXHAUSTED, llama_grpc::no_room_message(e.why));
+                 } catch (const std::exception & e) {
+-                    return grpc::Status(grpc::StatusCode::INTERNAL, std::string("llama-cpp: diarize failed: ") + e.what());
++                    return diarize_failed(e.what());
+                 }
+             }
+         }
+@@ -7433,7 +7439,13 @@ public:
+         for (float v : emb) {
+             response->add_embedding(v);
+         }
+-        response->set_model(diarizer.speaker_info().identity);
++        // the encoder's fingerprint, as the proto asks of a backend that can tell: LocalAI's voice registry keeps it
++        // beside the vector, and Diarize then checks a known voice's family and weights instead of warning that it
++        // cannot (parakeet-cpp leaves both empty; the vector and the model are the same)
++        const llama_grpc::speaker_encoder_info enc = diarizer.speaker_info();
++        response->set_model(enc.identity);
++        response->set_encoder_family(enc.family);
++        response->set_encoder_weights(enc.identity);
+         return grpc::Status::OK;
+ #else
+         (void) request;
+-- 
+2.43.0
+

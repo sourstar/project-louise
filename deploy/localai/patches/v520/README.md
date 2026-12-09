@@ -276,3 +276,26 @@ parakeet.cpp's own code on 3,000 random recordings: no difference. End to end ov
 
 Not checked here: anything on a card (the direct conv against im2col, the pair's park, the MP3 path in the container).
 München builds it and runs the gates as for a new engine. The swap needs the operator's own word.
+
+München's card rows on `sycl_f16-2447394608c5` (B70, 2026-12-09, q8_0 diarizer): the encoder's family and identity;
+names (Ada 0.9417, Bob 0.9796), profiles (cosine 1.000000), VoiceEmbed (cosine 1.000000) and VoiceVerify (0.22521344
+against 0.2252134) equal to parakeet-cpp's; the pair parks (135,032,832 bytes) and comes back once; an MP3 through the
+container's ffmpeg; the refusals. A 3 s clip: direct 100.0 ms, `LLAMA_VOICEDETECT_IM2COL=1` 15.6 ms.
+
+### The second cut (`engine-520-speaker-im2col`)
+
+| | base | patches | tree after the last |
+|---|---|---|---|
+| speaker engine, second cut (`../staged/engine-520-speaker-im2col.series`) | the same | P1 + 47 | `4926a734` (`a75dc8c7` before 0047) |
+
+| commit | inner | what it does |
+|---|---|---|
+| `0047` | 1049 | im2col by default (B70 6.4 times faster); `LLAMA_VOICEDETECT_IM2COL=0` keeps the direct convolution, voice-detect.cpp's arithmetic. The compute buffer is about 2.5 times the direct one's; a verification distance moves by about 1e-4 |
+| `0048` | — | VoiceEmbed reports `encoder_family` and `encoder_weights` (LocalAI's registry keeps them: registered voices are checked, and pass `speaker_strict`); a failed diarization is `UNKNOWN`, as parakeet-cpp's |
+
+Engine name `35690b244979` (`NAME_ONLY=1`): `sycl_f16-35690b244979`. Server: `server-speaker.series`, unchanged.
+
+Checked here: the 77 inner patches apply to `7c02357` with no fuzz. End to end against parakeet.cpp's C API (f16), with
+im2col and with the direct convolution: names and profiles identical; VoiceVerify within 1e-4 (im2col) and 1e-7
+(direct) of parakeet.cpp's distances; the fingerprint; `speaker_strict` with and without it; `UNKNOWN`.
+`test-speaker` passes with either path. The swap needs the operator's own word.
