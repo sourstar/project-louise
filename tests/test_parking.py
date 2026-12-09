@@ -528,8 +528,10 @@ def test_the_keeper_writes_the_hosts_floor_where_a_model_parks_and_nowhere_else(
     resident._threshold(S)
     assert resident._parked_follow([S])["floor"] == [S]
     assert len(r.posted) == 1 and r.posted[0]["park_host_floor_bytes"] == floor
-    assert r.posted[0]["api_keys"] == [SECRET] and r.posted[0]["memory_reclaimer_threshold"] == 0.95, \
+    assert r.posted[0]["memory_reclaimer_threshold"] == 0.95, \
         "the object is written back whole: a partial body is not documented to leave the rest alone"
+    assert "api_keys" not in r.posted[0] and r.settings["api_keys"] == [SECRET], \
+        "all but the keys LocalAI answers in clear: its POST keeps a field it is not given (MergeNonNil)"
     assert r.settings["park_host_floor_bytes"] == floor
     said = [t for t in node.said if "park floor set" in t]
     assert len(said) == 1 and f"{floor // MIB:,} MiB" in said[0] and "vega-bge-m3" in said[0]

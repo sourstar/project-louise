@@ -22,10 +22,16 @@ budget reads it for its line.
 HOW, exactly as the stage script does: LocalAI's settings are read whole
 (`GET /api/settings`), the one key is set, the object is written back whole
 (`POST`: a partial body is not documented to leave the rest alone) and read
-again to verify. THE OBJECT CARRIES `api_keys` AND THE P2P TOKEN (invariant
-8): it passes through this function and nowhere else — nothing of it is
-kept, said or put in an error but the one key. The projection marker and
-the keys LocalAI's add-on owner holds are left out of the write, as there.
+again to verify. THE OBJECT CARRIES `api_keys` IN CLEAR (invariant 8;
+LocalAI v5.2.0 merges the env's, `api_keys.json`'s and the runtime's into
+its GET, core/config/runtime_settings_registry.go): `SECRETS` are dropped
+the moment the answer is read — never kept, said, put in an error or
+posted back. Leaving them out of the write changes nothing: LocalAI's POST
+merges only the fields it is given (`MergeNonNil`; an absent `api_keys` is
+nil, the runtime list kept as it is) and strips the env's and the file's
+keys from any list it is handed (settings.go `stripEnvAPIKeys`). The
+projection marker and the keys LocalAI's add-on owner holds are left out of
+the write, as there.
 
 The standard alternative, written down: a LocalAI setting per model state —
 the parking server part's `park_host_floor_bytes` (docs/notes/
@@ -47,6 +53,9 @@ PARK_FLOOR_KEY = "park_host_floor_bytes"
 #: as deploy/vega/stage/localai_settings.py: a marker LocalAI's GET adds while
 #: its add-on owner is on, and the keys that owner holds (POST refuses them)
 NOT_SETTINGS = ("addon_host_settings_authority",)
+#: what LocalAI's GET answers in clear and this module never keeps nor posts
+#: back (the module's docstring); `p2p_token` is the older servers' name
+SECRETS = ("api_keys", "p2p_token")
 OWNER_KEYS = ("auto_upgrade_addons",)
 TIMEOUT_S = 10.0
 
@@ -84,7 +93,8 @@ def wanted(rule: str) -> bool:
 
 def _body(current: dict[str, Any], value: Any, key: str = KEY) -> dict[str, Any]:
     held = OWNER_KEYS if current.get("addon_host_settings_authority") == "owner_required" else ()
-    out = {k: v for k, v in current.items() if k not in NOT_SETTINGS and k not in held}
+    out = {k: v for k, v in current.items()
+           if k not in NOT_SETTINGS and k not in SECRETS and k not in held}
     out[key] = value
     return out
 
@@ -125,7 +135,7 @@ def set_key(server: str, key: str, value: Any) -> bool:
             raise NotTaken(f"its settings could not be read ({type(e).__name__})") from None
         if not isinstance(got, dict):
             raise NotTaken(f"its settings could not be read (HTTP {status})")
-        return got
+        return {k: v for k, v in got.items() if k not in SECRETS}
     current = read()
     if _same(current.get(key), value):
         return False

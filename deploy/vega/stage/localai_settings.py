@@ -7,8 +7,11 @@ starts from LocalAI's defaults, never quietly brings an old value back.
 It reads the live settings (`GET /api/settings`), sets only the keys below,
 writes the whole object back (`POST /api/settings`: a partial body is not
 documented to leave the rest alone) and reads them again to verify. Nothing
-is printed but the keys it manages, because the object also carries
-`api_keys` and `p2p_token`. Applied live, no restart.
+is printed but the keys it manages. The object carries `api_keys` in clear
+(LocalAI v5.2.0 merges the env's, `api_keys.json`'s and the runtime's into
+its GET): `SECRETS` are dropped as the answer is read and never posted
+back — LocalAI's POST keeps a field it is not given (`MergeNonNil`), so the
+runtime list stays as it is. Applied live, no restart.
 
 With LocalAI's sign-in on, /api/settings takes an admin's key: the key the
 node's Louise sends (invariant 8, by PATH: LOCALAI_KEY_FILE, here the host's
@@ -116,6 +119,9 @@ DESIRED: dict[str, Any] = {
 #: what GET answers that POST must not be handed back: v5.0.1's projection
 #: marker while its add-on owner is on (core/http/endpoints/localai/settings.go)
 NOT_SETTINGS = ("addon_host_settings_authority",)
+#: what GET answers in clear and this script never keeps, prints nor posts
+#: back (the module's docstring); `p2p_token` is the older servers' name
+SECRETS = ("api_keys", "p2p_token")
 #: the managed keys LocalAI's ADD-ON OWNER holds while it runs (v5.0.1
 #: `addonHostSettingsKeys`): GET leaves them out, POST refuses them, 409 "…
 #: is set on the add-on owner, not through /api/settings" — the deploy of
@@ -169,7 +175,7 @@ def merged(current: dict[str, Any], desired: dict[str, Any] | None = None) -> di
     """`current` with the desired keys set, every other key untouched (and
     no projection marker, `NOT_SETTINGS`, nor a key the add-on owner holds)."""
     desired = desired_for(current) if desired is None else desired
-    out = {k: v for k, v in current.items() if k not in NOT_SETTINGS}
+    out = {k: v for k, v in current.items() if k not in NOT_SETTINGS and k not in SECRETS}
     out.update(desired)
     return out
 
@@ -212,7 +218,8 @@ def _call(url: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
     req = urllib.request.Request(url, data=data, method="GET" if body is None else "POST",
                                  headers={"Content-Type": "application/json", **_key_header()})
     with urllib.request.urlopen(req, timeout=30) as r:
-        return json.loads(r.read() or b"{}")
+        got = json.loads(r.read() or b"{}")
+    return {k: v for k, v in got.items() if k not in SECRETS} if isinstance(got, dict) else got
 
 
 def apply(base: str) -> dict[str, Any]:

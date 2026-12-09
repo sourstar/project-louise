@@ -63,8 +63,9 @@ def test_it_is_turned_off_by_writing_the_whole_object_back_with_one_key_changed(
     (body,) = localai.posts
     assert body["memory_reclaimer_enabled"] is False
     assert {k: v for k, v in body.items() if k != "memory_reclaimer_enabled"} == \
-        {k: v for k, v in LocalAI().settings.items() if k != "memory_reclaimer_enabled"}, \
-        "every other key as it was read — the threshold, and the keys — a partial body is not known to keep them"
+        {k: v for k, v in LocalAI().settings.items()
+         if k != "memory_reclaimer_enabled" and k not in localai_reclaimer.SECRETS}, \
+        "every other key as it was read — the threshold, all but the secrets — a partial body is not known to keep them"
     assert localai.settings["memory_reclaimer_enabled"] is False and localai.gets == 2, "read, written, read again"
     assert localai_reclaimer.set_enabled(SERVER, False) is False and len(localai.posts) == 1, "already so: no write"
 
@@ -75,6 +76,25 @@ def test_the_marker_and_the_keys_the_addon_owner_holds_are_left_out_of_the_write
     monkeypatch.setattr(httpc, "post", la.post)
     localai_reclaimer.set_enabled(SERVER, False)
     assert "addon_host_settings_authority" not in la.posts[0] and "auto_upgrade_addons" not in la.posts[0]
+
+
+@pytest.mark.parametrize("write", ["reclaimer", "park floor"])
+def test_the_keys_localai_answers_in_clear_are_never_posted_back(localai, write):
+    """LocalAI v5.2.0's GET carries `api_keys` in clear (the env's, the
+    file's, the runtime's); its POST keeps a field it is not given
+    (`MergeNonNil`). So the write leaves the secrets out and LocalAI's own
+    list stays as it was (Tensor, 2026-12-09: "an absent field costs
+    nothing")."""
+    import json
+    if write == "reclaimer":
+        assert localai_reclaimer.set_enabled(SERVER, False) is True
+    else:
+        assert localai_reclaimer.set_park_floor(SERVER, 8 << 30) is True
+    (body,) = localai.posts
+    assert SECRET not in json.dumps(body), "no byte of a key in what is posted"
+    assert not set(body) & set(localai_reclaimer.SECRETS)
+    assert localai.settings["api_keys"] == [SECRET] and localai.settings["p2p_token"] == SECRET, \
+        "LocalAI's own keys untouched by the write"
 
 
 @pytest.mark.parametrize("how", ["refused", "ignored", "unreadable"])

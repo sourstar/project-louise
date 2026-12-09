@@ -26,7 +26,8 @@ def test_a_runtime_auto_upgrade_is_drift_whatever_the_env_says():
             "auto_upgrade_backends": True, "api_keys": ["k"]}
     assert settings.drift(live) == {"auto_upgrade_backends": True, "auto_upgrade_addons": None}
     fixed = settings.merged(live)
-    assert settings.drift(fixed) == {} and fixed["api_keys"] == ["k"]
+    assert settings.drift(fixed) == {} and "api_keys" not in fixed, \
+        "never posted back: LocalAI keeps a field it is not given (MergeNonNil)"
 
 
 def test_the_line_of_before_is_drift_and_the_deploy_moves_it():
@@ -62,8 +63,44 @@ def test_only_the_managed_keys_change():
     assert out["memory_reclaimer_threshold"] == 0.98
     assert out["watchdog_idle_enabled"] is False and out["watchdog_busy_timeout"] == "10m0s"
     assert {k: v for k, v in out.items() if k not in settings.DESIRED} == \
-        {k: v for k, v in current.items() if k not in settings.DESIRED}
+        {k: v for k, v in current.items() if k not in settings.DESIRED and k not in settings.SECRETS}
+    assert "api_keys" not in out and "p2p_token" not in out, \
+        "never posted back: LocalAI keeps a field it is not given (MergeNonNil)"
     assert current["memory_reclaimer_threshold"] == 0.68, "the input is not modified"
+
+
+def test_the_keys_localai_answers_in_clear_are_neither_posted_nor_printed(monkeypatch, capsys):
+    """LocalAI v5.2.0's GET carries `api_keys` in clear: the sentinel is
+    in no request body and in nothing `apply` returns or prints."""
+    import io
+    import json as _json
+    sentinel = "sk-SENTINEL-LOCALAI-KEY"
+    live = {"memory_reclaimer_threshold": 0.68, "memory_reclaimer_enabled": True, "watchdog_idle_enabled": True,
+            "auto_upgrade_backends": True, "auto_upgrade_addons": True, "api_keys": [sentinel],
+            "p2p_token": sentinel}
+    sent: list[bytes] = []
+
+    class Answer(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def urlopen(req, timeout=None):
+        if req.data is not None:
+            sent.append(req.data)
+            live.update(_json.loads(req.data))
+            return Answer(b"{}")
+        return Answer(_json.dumps(live).encode())
+
+    monkeypatch.setattr(settings.urllib.request, "urlopen", urlopen)
+    monkeypatch.delenv("LOCALAI_KEY_FILE", raising=False)
+    got = settings.apply("http://localai.test")
+    print(got)
+    assert sent and all(sentinel.encode() not in b for b in sent), "no byte of a key in what is posted"
+    assert sentinel not in str(got) and sentinel not in capsys.readouterr().out
+    assert live["api_keys"] == [sentinel], "LocalAI's own keys untouched by the write"
 
 
 #: the encoders processing pins for its duration and restores after (app/model_pins.py;
