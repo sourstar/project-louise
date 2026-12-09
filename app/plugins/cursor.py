@@ -192,10 +192,15 @@ class Progress:
     and promotion is recorded with the signature the scan actually read.
     """
 
-    def __init__(self, state, plugin: str, *, members: bool = False) -> None:
+    def __init__(self, state, plugin: str, *, members: bool = False, root: Path | None = None) -> None:
         self.state = state
         self.plugin = plugin
         self.members = members
+        # what entries are keyed relative to: the corpus, or — a plugin's
+        # derived files walked as sub-containers (wikidata's pack chunks, in
+        # the cache) — the cache they live in, so two dumps' chunk files of
+        # one name are two entries
+        self.root = root if root is not None else state.corpus_root
         self.cursor = load(state.state_dir, plugin)
         self.started_ns = time.time_ns()
         self._staged: list[tuple[int, Path, list]] = []
@@ -203,7 +208,7 @@ class Progress:
             state.on_commit.append(self.flush)
 
     def unchanged(self, path: Path) -> bool:
-        return unchanged(self.cursor, path, self.state.corpus_root, members=self.members)
+        return unchanged(self.cursor, path, self.root, members=self.members)
 
     def stage(self, path: Path, complete_at: int | None = None, members=()) -> None:
         """The plugin has yielded every ref of `path`. `complete_at` is the
@@ -228,7 +233,7 @@ class Progress:
         keep, promoted = [], False
         for at, path, sig in self._staged:
             if at <= committed:
-                _record(self.cursor, path, self.state.corpus_root, sig)
+                _record(self.cursor, path, self.root, sig)
                 promoted = True
             else:
                 keep.append((at, path, sig))
