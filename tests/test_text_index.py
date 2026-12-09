@@ -545,8 +545,20 @@ def test_a_forget_is_refused_while_two_sisters_read_its_index(tmp_path):
     assert (root / "alpha.toml").is_file() and (a.fts_dir / "en" / "seg.store").is_file(), "nothing removed"
 
 
+def _closed(*cons) -> None:
+    """Close the test's manifest connections BEFORE a tree snapshot. Left to
+    the garbage collector, a connection is closed whenever a cycle collection
+    runs, and the last close checkpoints the WAL into the main file: alpha's
+    manifest grew from 4 KiB to 264 KiB during `settle` in the deploy's
+    full run of bd7045b (München, 2026-12-09 09:32Z), and a `gc.collect()`
+    at `settle` reproduces it on every run. No writer of the boot did it."""
+    for con in cons:
+        con.close()
+
+
 def test_an_earlier_version_s_group_is_refused_at_boot_never_migrated(tmp_path, monkeypatch):
-    root, [(a, _), (b, _)] = _discovered(tmp_path)
+    root, [(a, acon), (b, bcon)] = _discovered(tmp_path)
+    _closed(acon, bcon)
     old = root / text_index.EARLIER / "abc"
     _fake_group(old, "en", b"group")
     for n in ("alpha", "beta"):
@@ -568,9 +580,10 @@ def test_an_earlier_version_s_group_is_refused_at_boot_never_migrated(tmp_path, 
 def test_a_node_as_main_left_it_is_untouched_at_boot(tmp_path, monkeypatch):
     """Main's node layout: every collection on its own index, no placement
     (measured: no group on the node). The boot changes no byte of it."""
-    root, [(a, acon), (b, _)] = _discovered(tmp_path)
+    root, [(a, acon), (b, bcon)] = _discovered(tmp_path)
     acon.execute("UPDATE documents SET fts_done=1")
     acon.commit()
+    _closed(acon, bcon)
     _fake_group(a.fts_dir, "en", b"alpha")
     _fake_group(b.fts_dir, "en", b"beta")
     _with_identity(monkeypatch, {"alpha": "id1", "beta": "id1"})       # equal: still nothing automatic
