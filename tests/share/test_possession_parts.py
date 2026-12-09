@@ -90,6 +90,8 @@ def world(tmp_path, monkeypatch):
     possession._memo.clear()
     possession._covered_memo.clear()
     possession._offered_memo.clear()
+    possession._covered_parts.clear()
+    possession._offered_parts.clear()
     return SimpleNamespace(root=root, name=name, con=con, parts=parts, recs=recs, current=current)
 
 
@@ -219,7 +221,8 @@ def test_the_covered_memo_keeps_one_entry_per_collection(monkeypatch, tmp_path):
     monkeypatch.setattr(possession, "_covered_memo", {})
     monkeypatch.setattr(possession, "_fingerprint_of", lambda root, name, codex, con: "fp")
     monkeypatch.setattr(possession, "part_records", lambda root, name, snap, s: reads.append(name) or [])
-    monkeypatch.setattr(possession, "part_possession", lambda *a, **k: {})
+    monkeypatch.setattr(possession, "part_possession",
+                        lambda *a, **k: possession.Possession({"c:1": ["h"]}))   # held, no rows key
     monkeypatch.setattr(possession, "_key_bounds", lambda a, b: (a, b))
     monkeypatch.setattr(cov, "shard_id", lambda codex, sid: sid)
     snap = NS(snapshot_id="s1", shards=[NS(slice="lang=it", n=1, first_id="1", last_id="9", chunks=3, root="r:x")])
@@ -229,3 +232,43 @@ def test_the_covered_memo_keeps_one_entry_per_collection(monkeypatch, tmp_path):
     snap2 = NS(snapshot_id="s2", shards=snap.shards)
     possession.covered(tmp_path, "Normattiva", CODEX, None, snap2)
     assert reads[-1] == "Normattiva" and len(possession._covered_memo) == 2, "its stale entry replaced, the other kept"
+
+
+def test_a_new_bundle_costs_the_parts_it_meets_not_every_part(world, monkeypatch):
+    """München, 2026-12-09: every accepted bundle moved the fingerprint, and
+    `covered` and `offered_by_part` read every one of wikidata's 4,009 part
+    uid lists again — each in its own thread, ~45 % of the GIL. A part is
+    read again only when the accepted rows meeting it change; the answers
+    are the ones a cold pass gives."""
+    w = world
+    reads: list = []
+    real = possession.part_records
+    monkeypatch.setattr(possession, "part_records",
+                        lambda root_, name_, snap, s: reads.append((s.slice, s.n)) or real(root_, name_, snap, s))
+    snap = Snap(w.parts)
+    possession.covered(w.root, w.name, CODEX, w.con, snap)
+    possession.offered_by_part(w.root, w.name, CODEX, w.con, snap)
+    assert sorted(set(reads)) == sorted((s.slice, s.n) for s in w.parts)
+    reads.clear()
+    d = w.root / "bundles" / "lang=fr/00001" / "b-fr2"
+    d.mkdir(parents=True)
+    (d / "possession.json").write_text(json.dumps({"c:1050": "h1050-revised"}))
+    cov.record(w.con, bundle_id="b-fr2", shard=f"{OWN}/{SEG}/lang=fr/00001", producer="k",
+               uids=["c:1050"], chunks=1, tiers={}, source=cov.FETCHED, accepted_at="2026-12-09T00:00:00Z")
+    got_cov = possession.covered(w.root, w.name, CODEX, w.con, snap)
+    got_off = possession.offered_by_part(w.root, w.name, CODEX, w.con, snap)
+    assert set(reads) == {("lang=fr", 1)}, "only the part the new bundle meets is read again"
+    possession._covered_memo.clear(); possession._offered_memo.clear()
+    possession._covered_parts.clear(); possession._offered_parts.clear()
+    assert got_cov == possession.covered(w.root, w.name, CODEX, w.con, snap), "the cold pass agrees"
+    assert got_off == possession.offered_by_part(w.root, w.name, CODEX, w.con, snap)
+
+
+def test_a_part_nothing_held_meets_is_never_read(world, monkeypatch):
+    w = world
+    lone = _part("lang=de", 1, 5000, 5100)
+    reads: list = []
+    monkeypatch.setattr(possession, "part_records", lambda root_, name_, snap, s: reads.append(s.slice) or [])
+    out = possession.covered(w.root, w.name, CODEX, w.con, Snap([lone]))
+    assert reads == [] and list(out.values()) == [0]
+    assert possession.offered_by_part(w.root, w.name, CODEX, w.con, Snap([lone])) == {} and reads == []
