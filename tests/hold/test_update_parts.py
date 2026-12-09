@@ -173,3 +173,45 @@ def test_a_run_whose_scan_resumes_a_container_waits_and_spends_no_try(tmp_path, 
     marker["scan"].pop("again")
     with pytest.raises(update._Failed, match="could not enumerate"):
         update._run_moves(ctx, marker, "now")
+
+
+def _run_step_ctx(tmp_path, monkeypatch, scan_stats: dict):
+    """A pass at the run step whose scan of the moved run returns `scan_stats`,
+    told to the marker as discovery tells it (`note_scan`)."""
+    from datetime import datetime, timezone
+    import threading
+    from app import collections as collections_mod, db, discovery
+    state = tmp_path / "wikidata" / "state"
+    coll = SimpleNamespace(snapshot="20261123", manifest_path=state / "manifest.sqlite")
+    if update_state.read(tmp_path, "wikidata") is None:     # the marker carries over between passes
+        update_state.write(tmp_path, "wikidata", {"step": "run", "moved": True, "run": "20261123",
+                                                  "period": "2026-11"})
+    monkeypatch.setattr(collections_mod, "by_name", lambda n: coll)
+    monkeypatch.setattr(db, "connect", lambda c: SimpleNamespace(close=lambda: None))
+
+    def scan(con, c, stop=None):
+        update.note_scan(c, scan_stats)
+        return scan_stats
+    monkeypatch.setattr(discovery, "sync_collection", scan)
+    ctx = SimpleNamespace(root=tmp_path, name="wikidata", log=lambda *_: None, stop=threading.Event(),
+                          now=datetime(2026, 12, 9, 2, tzinfo=timezone.utc), take_lock=lambda *_: None)
+    return ctx
+
+
+def test_a_container_another_process_writes_waits_and_leaves_failure_untouched(tmp_path, monkeypatch):
+    ctx = _run_step_ctx(tmp_path, monkeypatch, {"seen": 1, "container_errors": 1,
+                                                "busy": "pack build deferred: a records build writes it"})
+    out = update._run(ctx, retry=False)
+    assert out.exit == update.EXIT_WAITING and "a records build writes it" in out.says
+    assert update_state.read(tmp_path, "wikidata").get("failure") is None
+
+
+def test_three_waits_in_a_row_never_reach_the_human_stop(tmp_path, monkeypatch):
+    for stats in ({"seen": 1, "container_errors": 1, "again": "the pack build stopped before the end"},
+                  {"seen": 1, "container_errors": 1, "busy": "pack build deferred: busy"},
+                  {"seen": 1, "container_errors": 1, "again": "the pack build stopped before the end"}):
+        ctx = _run_step_ctx(tmp_path, monkeypatch, stats)
+        out = update._run(ctx, retry=False)
+        assert out.exit == update.EXIT_WAITING, out
+        assert "waits for a human" not in out.says
+        assert update_state.read(tmp_path, "wikidata").get("failure") is None

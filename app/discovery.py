@@ -323,6 +323,8 @@ def sync_collection(con, collection, *, stop=None, adopt: bool = False) -> dict:
         stats["withdrawn"] = counts["withdrawn"]
     if state.again and not interrupted:
         stats["again"] = str(state.again)[:200]
+    if getattr(state, "busy", None) and not interrupted:
+        stats["busy"] = str(state.busy)[:200]
     if interrupted:
         stats["interrupted"] = True
         db.log_event(con, "info", "discover",
