@@ -2506,9 +2506,18 @@ signal does not shorten that. The unit per stage:
 | `forget` | the member; a member is gone entire or still there |
 | `deposit add`, `deposit erase`, `source erase` | the deposit: stored or erased entire, never half |
 | a source's refresh | the source: its deposit is replaced entire or kept as it was |
+| the corpus scan (discovery) | the plugin's SCAN UNIT, named beside its cursor and bounded: a container (a PubMed file, a Gutenberg book, a Wikidata pack chunk, a SHARD part), or a position inside one (a Wikipedia dump's stream), recorded only once every ref before it is committed, and kept with the SHA-256 of the bytes it was taken over (amended 2026-12-09, operator's choice A; app/plugins/cursor.py) |
 
 A re-run after 130 continues from the last committed unit and writes the
-same bytes it would have written uninterrupted. The node stops every
+same bytes it would have written uninterrupted.
+
+*Amended 2026-12-09 (operator, choice A).* The scan's cursor judges a
+container by its content: its stat (size, modification time) decides only
+when to look again, its SHA-256 whether it changed, and every container is
+hashed again within a period even when its stat has not moved, since a
+stat can stay the same over new bytes (CLAUDE.md, the content rule). A
+scan resumed over a container whose bytes are not the ones its position was
+taken over walks it from its start. The node stops every
 collection at its unit and exits 130 on a signal, 0 on `node stop`.
 
 *Amended 2026-10-27 (node profiles, docs/notes/node-profiles-design.md).* A
