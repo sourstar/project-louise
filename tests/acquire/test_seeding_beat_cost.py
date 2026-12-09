@@ -53,3 +53,34 @@ def test_the_published_list_is_decoded_once_while_unchanged(isolated_config, mon
     assert seeding.read_published(con) == first == entries and len(loads) == 1
     db.set_control(con, seeding.TORRENT_PUBLISHED_KEY, json.dumps(entries[:1]))
     assert seeding.read_published(con) == entries[:1] and len(loads) == 2, "a changed list is read again"
+
+
+def _seeder_with(n: int):
+    s = seeding.Seeder()
+    for i in range(n):
+        k = f"ih{i}"
+        s._handles[k] = _Handle()
+        s._meta[k] = {"collection": "c", "name": f"part {i}", "files": [f"f{j}" for j in range(50)],
+                      "bytes": 10, "members": [], "magnet": f"magnet:?xt={i}"}
+    return s
+
+
+def test_the_published_table_is_the_tables_json():
+    s = _seeder_with(4)
+    st = s.statuses()
+    assert json.loads(s.table_json(st)) == s.table(st)
+
+
+def test_a_rows_fixed_part_is_encoded_once_while_its_entry_stands(monkeypatch):
+    """München's py-spy, 2026-12-09: the beat's json.dumps of the whole table,
+    3.9 % of the worker's wall every 10 s."""
+    s = _seeder_with(3)
+    s.table_json(s.statuses())
+    sizes = []
+    real = seeding.json.dumps
+    monkeypatch.setattr(seeding.json, "dumps", lambda o, *a, **k: (sizes.append(len(o)), real(o, *a, **k))[1])
+    s.table_json(s.statuses())
+    assert sizes == [6, 6, 6], "only the six live fields of each row"
+    s._meta["ih1"] = {**s._meta["ih1"], "name": "renamed"}         # `ensure` replaces an entry
+    out = json.loads(s.table_json(s.statuses()))
+    assert [r["name"] for r in out] == ["part 0", "renamed", "part 2"]

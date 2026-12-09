@@ -383,6 +383,40 @@ class Seeder:
         return rows
 
 
+    #: the fields of a row that change between beats; the rest come from
+    #: the torrent's entry and are encoded once per entry (`table_json`)
+    _LIVE = ("uploaded", "peers", "seeding", "checking", "paused", "stopping")
+
+    def table_json(self, statuses: dict | None = None) -> str:
+        """`json.dumps(table(statuses))`, the published form, with each
+        row's FIXED part — its entry's name, files, members, magnet — encoded
+        once per entry and reused while the entry is the same object (`ensure`
+        replaces it whenever it changes). München's py-spy, 2026-12-09 07:59Z:
+        the beat's json.dumps of the whole table every 10 s was 3.9 % of the
+        worker's wall, the stats publisher 14.1 %. Only the live fields are
+        encoded each beat."""
+        cache = self.__dict__.setdefault("_fixed_json", {})
+        parts = []
+        live_keys = set(self._LIVE)
+        seen = set()
+        for row in self.table(statuses):
+            key = row.get("info_hash")
+            if "error" in row:
+                parts.append(json.dumps(row))
+                continue
+            meta = self._meta.get(key)
+            seen.add(key)
+            hit = cache.get(key)
+            if hit is None or hit[0] is not meta:
+                fixed = {k: v for k, v in row.items() if k not in live_keys}
+                hit = cache[key] = (meta, json.dumps(fixed)[:-1])
+            live = json.dumps({k: row[k] for k in self._LIVE})[1:]
+            parts.append(hit[1] + ("," + live if hit[1] != "{" else live))
+        for gone in set(cache) - seen:
+            cache.pop(gone, None)
+        return "[" + ",".join(parts) + "]"
+
+
 _seeder: Seeder | None = None
 _seeder_lock = threading.Lock()
 
@@ -448,7 +482,7 @@ def tick(collections, cons: dict, control_con, worker_state: str) -> None:
         statuses = seeder.statuses()
         seeder.account(statuses)
         db.set_control(control_con, SEEDING_TABLE_KEY,
-                       json.dumps({"at": time.time(), "rows": seeder.table(statuses)}))
+                       f'{{"at": {json.dumps(time.time())}, "rows": {seeder.table_json(statuses)}}}')
     except Exception:   # noqa: BLE001 — telemetry must never kill the worker
         pass
 
