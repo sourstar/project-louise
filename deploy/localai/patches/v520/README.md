@@ -177,3 +177,37 @@ The top-k mask waits for München's `test-backend-ops perf -o TOP_K_MASK` on the
 Not checked here: the SYCL build, the gRPC server build and its tests, and `test-backend-ops` TOP_K_MASK on the card. München owes these, then every gate as for a new engine. Two behaviours are new and are measured, not assumed:
 - the MoE cache's upload order: the RAM tier, then the streaming engine, then master's reader;
 - master's chat path, where a media marker is now a part of the prompt.
+
+## The live engine's launch patches, carried onto master (`engine-520-launches`, 2026-12-09)
+
+| | base | patches | tree after the last |
+|---|---|---|---|
+| engine with the launch patches (`../staged/engine-520-launches.series`) | the same | P1 + 40 | `e89f2589` (`6a50f490` before 0037) |
+
+The engine live before the v5.2.0 update, `54b5ded537bc` (`engine-qwen4-launches.series`), carried five patches that the v5.2.0 port left out: the port was made from `engine-qwen4-fa.series`, which never had them (found 2026-12-09, #64). `engine-520-launches.series` is `engine-520-master.series` plus `0037`-`0041`, one commit each, rebased onto `7c02357` and renumbered inner 1041-1045 (1035 and 1040 were taken):
+
+| commit | inner | staged | what it does | switch |
+|---|---|---|---|---|
+| `0037` | 1041 | 0047 | SYCL fuses Qwen4's hyper-connection small ops | `GGML_SYCL_ENABLE_FUSION=0` |
+| `0038` | 1042 | 0048 | a hybrid MoE's small decode launches, fewer and shorter; concat as CUDA's | `GGML_SYCL_DISABLE_MMVF=1` |
+| `0039` | 1043 | 0049 | SYCL graphs, one executable kept per launch topology | `GGML_SYCL_GRAPH_EXECS` |
+| `0040` | 1044 | 0050 | q8_1 block sum of the rounded values, as the CPU's | `GGML_SYCL_Q8_1_INPUT_SUM=1` |
+| `0041` | 1045 | 0052 | a graph recording's copies are kernels, so `update()` takes them | — |
+
+Each adds the very lines the live patch added. 1042 is the one exception: master already has CUDA's concat tests (#33463, #33389), so only the cases it lacks are added. Two inner patches of the live engine are not carried, because upstream has them: `qwen4_moe` (llama.cpp `a4e5552d`) and SYCL's top-k mask kernel (#33697), whose switch stays as 1033. Who needs what: the 35B (`GGML_SYCL_ENABLE_GRAPH=1`) needs `0039` and `0041`; Qwen4 and the 35B need `0037` and `0038`. Nemotron sets no graph switch, and München's raw bench found no engine regression on it.
+
+Engine name `23c894a110b0` (`NAME_ONLY=1`): `sycl_f16-23c894a110b0`.
+
+Checked here: the 73 inner patches apply to `7c02357` with no fuzz; the changed SYCL files and `test-backend-ops` build with icpx 2025.3 (spir64, JIT), oneDNN off and on. On SYCL's OpenCL CPU device:
+
+| test-backend-ops | result |
+|---|---|
+| QWEN4_HC_SUBLAYER, fusion on and off | 12/12, 12/12 |
+| DSV4_HC_POST (the q4_0 chain) | 19/19 |
+| CONCAT, ADD, ADD_RMS_NORM_MUL, ADD_CHAIN_RMS_NORM_MUL, MOE_REDUCE | 285/285, 196/196, 28/28, 7/7, 11/11 |
+| MUL_MAT_ID `type_a=f32` | 134/134 |
+| MUL_MAT `type_b=f32`, `n=1`, mat-vec on and `GGML_SYCL_DISABLE_MMVF=1` | 633/633, 633/633 |
+| `GGML_SYCL_ENABLE_GRAPH=1`: CPY, CONT, DUP, GET_ROWS | 430/430, 91/91, 10/10, 230/230 (CPY 430/430 with graphs off) |
+| FLASH_ATTN_EXT | SIGFPE in its host launcher on that device (rc 136), f16 and q4_0 K alike: not runnable there |
+
+Not checked here: flash attention, graph update and the switch between kept executables, and the reorder layout's q4_0 quantizer. These run only on a card. München builds it, then every gate, as for a new engine. The swap needs the operator's own word.
