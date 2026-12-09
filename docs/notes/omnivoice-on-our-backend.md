@@ -1128,6 +1128,16 @@ the pad, as the trim counts them, and how much is under -50 dBFS) and a raw
 under -50 dBFS, ENDS IN SOUND; the last 5 ms -33.3 dBFS", its raw audio
 "ENDS IN SOUND; the last 100 ms -22.0 dBFS".
 
+**THE LAST WORD, MEASURED AFTER THE FIX (München, 2026-12-09; /root/measure/lastword/summary.txt).**
+- 0 of 32 clips cut, and every clip's tail ends in silence.
+- The check also transcribed each clip and compared its last word with
+  the text's, which flagged 6. All 6 are the check's own false positives:
+  - 5 numbers STT wrote as digits;
+  - 1 mishearing, "Monet" heard as "monnaie".
+  That comparison needs number normalisation before it can flag a cut.
+- Spanish was not read: no enabled voice speaks it.
+- The fade is closed. (b), the model's own length, is unchanged by it.
+
 **(c)**, the phone flushing its buffer at `ended`, can still be heard on top:
 it is the voice rework's, measured on the phone after this fix.
 

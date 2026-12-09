@@ -190,6 +190,26 @@ built and nothing is installed.
    - Harmless noise at every load: LocalAI fails to read
      `/models/._gallery_parakeet-cpp-multilingual-diarization-speakers-{b70,igpu}.yaml`.
 
+### 4.2 Step 1 on the card (München, 2026-12-09; /root/measure/voicetest/summary.txt)
+
+- **STT, the 21 §6 clips, `diarize=false`:**
+
+  | | RTF | median per clip |
+  |---|---|---|
+  | `-b70` | 0.081 | 482 ms |
+  | `-igpu` | 0.154 | 931 ms |
+
+  - The B70 runs at 1.9× the iGPU's speed.
+  - 19 of 21 texts are identical. The two that differ are French: fr-1
+    "crillo"/"crido" and fr-3 "pénales"/"pénals". The summary names
+    which side said which.
+  - No eviction and no 503. The B70's free memory went from 32,008 to
+    ~31,700 MiB.
+- **Diarization on 12008e:** segments identical to the CPU rows. 7.17 s
+  cold, 0.129 s warm.
+- **Step 2** waits for the operator's Q1/Q2. Decision 6 stays off by
+  default until then.
+
 ## Sources
 
 - LocalAI, voice recognition:
