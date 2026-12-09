@@ -122,12 +122,19 @@ they were found.
     `--gil` sample, as wikidata's was;
   - each commit carries its plugin's before and after.
 
-### B/1. The cursor's word, and what is derived from a container — BUILT
+### B/1. The cursor's word, and what is derived from a container — MERGED (#1318, main cc9e3496)
 
-- `Progress.moved(path)`, asked once `unchanged` answered False: True for an
-  entry the cursor had recorded unless this scan read the recorded bytes
-  (the scrub's finding, and an entry with no digest yet, are True); False for
-  one never recorded. pubmed, gutenberg, shard, wikidata, wikipedia (dump,
+- `Progress.moved(path)`, asked once `unchanged` answered False: True where
+  the cursor recorded the container's digest and this scan did not read those
+  bytes, or the scrub dropped the entry. False with no digest yet, for an
+  entry recorded before members, and for one never recorded: the refs' own
+  stamps judge, as before. A look at a row that never recorded a hash reads
+  as changed, so "no digest = moved" re-derived a corpus moved to new inodes
+  before its scrub (`test_gutenberg_scan_signature` caught it). THE RESIDUAL,
+  chosen (the Bug session's review): an entry not yet scrubbed, rewritten in
+  place with the same size within the same mtime second, is caught only from
+  its first digest — its first walk, or its scrub within a week of the
+  deploy. pubmed, gutenberg, shard, wikidata, wikipedia (dump,
   index, page_props), the wikipedia archive and embedded through it pass it
   as `DocRef.look`. The guard: every plugin that builds a `Progress` asks it.
 - **A look must not read the old bytes.** pubmed's pack and wikipedia's
@@ -148,7 +155,7 @@ they were found.
   a later update file had retracted (the tombstone keeps the older locator
   and no hash). The gate's `_withdrawn_later`: a deletion tombstone is
   re-added only by a LATER unit in the origin's order.
-- Tests: `tests/test_rage_scan_look.py` (13). Without the look, without the
+- Tests: `tests/test_rage_scan_look.py` (15). Without the look, without the
   pack's verification, or without the tombstone rule, the end-to-end tests
   fail.
 
