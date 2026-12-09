@@ -398,6 +398,15 @@ class WikidataSource:
         if state.snapshot is None and len(dumps) > 1:
             dumps = dumps[:1]                     # one dump at a time: two dumps mint the same ids
         progress = cursor.Progress(state, self.source_id)
+        # THE WALK RESUMES BY PACK CHUNK (München's py-spy, 2026-12-09:
+        # scan-wikidata 18.9 % of the worker's GIL, "corpus scan: still
+        # walking", the per-ref manifest read of an unchanged dump). The dump
+        # was the cursor's only unit: ~110 M refs, so a scan interrupted
+        # anywhere (a deploy, a stop) began again at the first ref. Each chunk
+        # file is now staged once its refs are committed, keyed in the cache
+        # it lives in, and an unchanged chunk is not walked again; the dump is
+        # staged whole at the end, as before
+        chunks = cursor.Progress(state, f"{self.source_id}-chunks", root=derived.root("wikidata-pack"))
         for dump in dumps:
             # a dump seen whole needs no pass — unless a reader asked for its
             # pack, evicted while idle (pack.want; operator 2026-11-14: the
@@ -434,6 +443,8 @@ class WikidataSource:
                 continue                    # built again for a reader; nothing new in the dump
             last_index = -1
             for path in pack.chunk_files(dump):
+                if chunks.unchanged(path):
+                    continue
                 t = pack.index_columns(path)
                 for index, native_id, pruned, modified in zip(t.column("index").to_pylist(),
                                                                t.column("native_id").to_pylist(),
@@ -444,7 +455,9 @@ class WikidataSource:
                         continue
                     yield DocRef(source_id=self.source_id, native_id=native_id,
                                  locator=f"{dump}{_LOCATOR_SEP}{index}", extra={"modified": modified})
+                chunks.stage(path, complete_at=state.received)
             progress.stage(dump, complete_at=state.received)
+        chunks.flush()
         progress.flush()
 
     # ---- fetch / parse ----------------------------------------------------------------------
