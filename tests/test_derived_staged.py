@@ -185,7 +185,7 @@ def test_a_killed_copy_resumes_from_its_bytes(caches, room, tmp_path):
     partial = copy.with_name(copy.name + derived.PARTIAL)
     partial.write_bytes(data[:2 * 1024 * 1024])
     partial.with_name(partial.name + ".json").write_text(
-        json.dumps(derived._partial_meta(o.stat())))
+        json.dumps(derived._identity(o.stat())))
     said: list[str] = []
     assert derived.staged(o, log=said.append) == copy
     assert copy.read_bytes() == data and int(copy.stat().st_mtime) == int(o.stat().st_mtime)
@@ -200,7 +200,7 @@ def test_a_partial_of_another_version_or_wrong_bytes_starts_again(caches, room, 
     copy = derived.place(derived.ORIGIN_COPY, o) / o.name
     copy.parent.mkdir(parents=True, exist_ok=True)
     partial = copy.with_name(copy.name + derived.PARTIAL)
-    meta = derived._partial_meta(o.stat())
+    meta = derived._identity(o.stat())
     if why == "other-version":
         partial.write_bytes(data[:1024 * 1024])
         meta["mtime_ns"] += 1
@@ -226,3 +226,30 @@ def test_the_detached_copier_makes_the_copy(caches, room, tmp_path, monkeypatch)
         runpy.run_module("app.derived", run_name="__main__")
     copy = derived.place(derived.ORIGIN_COPY, o) / o.name
     assert copy.read_bytes() == o.read_bytes()
+
+
+# ---- a copy is current by the origin's identity, not size + whole second ----------------
+# (architecture's review, 2026-12-09, under CLAUDE.md "a file's change is judged by
+# its content": `_current` compared size and int(mtime))
+
+
+def test_an_origin_rewritten_within_the_same_second_at_the_same_size_is_copied_again(caches, tmp_path):
+    o = _origin(tmp_path, b"version-A")
+    t = int(time.time()) - 100
+    os.utime(o, ns=(t * 10**9 + 100, t * 10**9 + 100))
+    first = derived.staged(o)
+    assert derived._identity_file(first).exists(), "its origin's identity recorded beside it"
+    o.write_bytes(b"version-B")                                  # same size
+    os.utime(o, ns=(t * 10**9 + 900, t * 10**9 + 900))           # same whole second
+    assert derived.staged(o).read_bytes() == b"version-B"
+
+
+def test_a_copy_without_its_identity_record_is_copied_again(caches, tmp_path):
+    o = _origin(tmp_path, b"bulk")
+    copy = derived.staged(o)
+    derived._identity_file(copy).unlink()          # a copy made before the record
+    copy.write_bytes(b"BULK")                      # same size, same time: undecidable
+    os.utime(copy, ns=(o.stat().st_atime_ns, o.stat().st_mtime_ns))
+    said: list[str] = []
+    assert derived.staged(o, log=said.append) == copy and copy.read_bytes() == b"bulk"
+    assert any("staged in" in s for s in said), said

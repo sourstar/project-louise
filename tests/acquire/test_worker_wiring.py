@@ -979,20 +979,26 @@ def test_only_a_busy_manifest_is_a_deferral_retried_and_said_so(tmp_path, monkey
 def test_a_retried_fetch_never_holds_the_main_loop_on_a_busy_manifest(tmp_path, monkeypatch):
     """THE FIFTH READ, run: `_acquire` wrote its line on the main loop's
     connection to the manifest a scan starved, and the round waited the busy
-    timeout (60 s deployed)."""
+    timeout (60 s deployed).
+
+    LOAD-PROOF (2026-12-09: 0.78 s against a 0.5 s bound in a gate at load
+    15): the fetch is held on an event until the round has returned, so the
+    round waiting for it shows as a fetch already done, whatever the clock."""
     started = []
+    held = threading.Event()
     collection, con = _wired(tmp_path, monkeypatch, lambda *a, **k: _DONE)
-    monkeypatch.setattr(worker, "_acquire", lambda c, coll, why: (time.sleep(1.0), started.append(why)))
+    monkeypatch.setattr(worker, "_acquire", lambda c, coll, why: (held.wait(30), started.append(why)))
     try:
         with worker._acquire_lock:
             worker._claim_retries[collection.name] = time.time() - 1
             worker._retry_reason[collection.name] = "the manifest was busy"
-        t0 = time.monotonic()
         worker._rearm_paused_aborts([collection], {}, True, cons={collection.name: con}, known=[collection])
-        assert time.monotonic() - t0 < 0.5, "the round does not wait for it"
+        assert started == [], "the round does not wait for it"
+        held.set()
         _retries_ended()
         assert started == ["the manifest was busy"], "and the fetch says why it is asked"
     finally:
+        held.set()
         _forget_more(collection.name)
         _forget(collection)
 
