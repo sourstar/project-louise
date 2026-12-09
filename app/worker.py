@@ -8986,11 +8986,35 @@ def _warn_if_pid1() -> None:
               "(deploy/truenas-app.yaml).", file=sys.stderr, flush=True)
 
 
+#: THE GIL'S SWITCH INTERVAL IN THE WORKER (docs/notes/scheduling.md pitfall
+#: 29, 2026-12-09). A thread that releases the GIL for a system call — a stat,
+#: a read, an SQLite step, an HTTP wait — gets it back only when the thread
+#: holding it is told to drop it, after the switch interval: CPython's default
+#: 5 ms. Beside CPU-bound threads every call then costs up to 5 ms: the
+#: "convoy effect" (CPython issue 7946; Beazley, "Understanding the Python
+#: GIL", 2010). gutenberg-nemo's scan took 862 s for 79k books with nothing
+#: changed, 10.9 ms a book on the node. The same sweep (a book's directory and
+#: two members stat-ed) measured 10 µs a book alone and 10,872 µs beside two
+#: busy threads at 5 ms, but 1,036 µs at 0.5 ms; two CPU-bound threads ran no
+#: slower at 0.5 ms (1.06–1.25 s against 1.13–1.23 s). CPython's own call,
+#: `sys.setswitchinterval`, set once for the process; wikipedia_titles sets a
+#: shorter one for its own pass and restores this one after it.
+#: THE STANDARD ALTERNATIVE, written down: a sweep of many small calls run in
+#: a CHILD process, whose GIL is its own (545 µs a book beside the same two
+#: threads, ~20x; RAGE's scan, docs/notes/rage-scan.md B). It costs a process
+#: boundary in every discover, and would pay where a scan stays costly after
+#: this.
+GIL_SWITCH_S = 5e-4
+
+
 def main() -> int:
     """`python -m app.worker`. docs/07 §7.7: the node "stops every
     collection at its unit and exits 130 on a signal" — invariant 2 says
     the same — and it exited 0. `_stop` is set by the signal handler, and
     by `node stop`'s request, which exits 0 (`_stop_requested`)."""
+    # the GIL handed back within 0.5 ms, not 5 (`GIL_SWITCH_S`): before any
+    # thread starts
+    sys.setswitchinterval(GIL_SWITCH_S)
     # every line of the worker's log written whole, whichever thread prints
     # it and however (app/log_lines.py: two events on one line, 2026-11-25)
     from . import log_lines
