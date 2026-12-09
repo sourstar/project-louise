@@ -147,7 +147,11 @@ it sets the threshold and margin below, which ship provisional.
      ResNet34 on our engine (München: equal to the CPU path, cosine ≥
      0.9999993).
    - One client, `app/speaker.py` `embed(frames) -> list[float]`. It
-     calls the endpoint that model answers, which München names.
+     calls `POST /v1/voice/embed`: LocalAI v5.2's `voice_embed.go`, onto
+     the backend's VoiceEmbed gRPC, the path 35690b244979 was measured
+     through (München).
+   - LocalAI's own `/v1/voice/register`, `identify` and `forget` are not
+     used. Their registry is in memory and global (§3.1).
    - The vector is L2-normalised by Louise.
    - Model access stays HTTP (invariant 7).
 2. **The store.** One file per account:
