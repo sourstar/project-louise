@@ -199,7 +199,11 @@ def save(state_dir: Path | None, plugin: str, cursor: dict) -> None:
 #: a digest sidecar beside each `<plugin>_scan_cursor.json`
 DIGESTS = "_scan_digests.json"
 #: a stamp taken this close to a write is not trusted: a file system's tick
-#: is up to 2 s (FAT), 1 ns..10 ms on ext4/xfs/zfs
+#: is up to 2 s (FAT), 1 ns..10 ms on ext4/xfs. ZFS's ctime is COARSE (the
+#: kernel's tick; München, 2026-12-09: a 120-byte file rewritten in place
+#: right after its write kept its ctime_ns 20 times in 20, on every pool and
+#: through overlay): a rewrite in the tick of the last write keeps the whole
+#: stamp, and only this rule sees it
 RACY_NS = 2_000_000_000
 #: every entry the walk asks about is hashed again within a week (spread over
 #: its second half by key)
@@ -490,7 +494,7 @@ class Progress:
         self.cursor = load(state.state_dir, plugin)
         self.digests = load_digests(state.state_dir, plugin)
         self.started_ns = time.time_ns()
-        self._staged: list[tuple[int, Path, list, tuple[str, int, list]]] = []
+        self._staged: list[tuple[int, Path, list, tuple[str, int, list, int]]] = []
         self._dirty = False
         self._pool: ThreadPoolExecutor | None = None
         self.positions = load_positions(state.state_dir, plugin)
@@ -778,6 +782,10 @@ class Progress:
                                             for m in sig[3:]):
             return                      # modified during the scan: re-examine next time
         k = key(path, self.root)
+        # the racy rule judges the stamp against when the hash BEGAN: a
+        # rewrite in the stamp's own tick (a coarse ctime: ZFS, München
+        # 2026-12-09, 20 of 20) during a long hash is then still racy
+        began_ns = time.time_ns()
         try:
             st = stamp(path, named)
         except OSError:
@@ -795,7 +803,7 @@ class Progress:
             return
         hashed_ns = time.time_ns()
         at = self.state.received if complete_at is None else complete_at
-        self._staged.append((at, path, sig, (digest, hashed_ns, st)))
+        self._staged.append((at, path, sig, (digest, hashed_ns, st, began_ns)))
 
     def flush(self) -> None:
         """Promote every staged container whose last ref is committed, and
@@ -808,7 +816,7 @@ class Progress:
                 _record(self.cursor, path, self.root, sig)
                 k = key(path, self.root)
                 self.digests[k] = {"sha256": digest[0], "verified": digest[1],
-                                   "stat": digest[2], "at": digest[1]}
+                                   "stat": digest[2], "at": digest[3]}
                 self._at.pop(k, None)
                 if self.positions.pop(k, None) is not None:
                     self._positions_dirty = True
