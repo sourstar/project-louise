@@ -109,7 +109,7 @@ class Vega:
         reply = service.handle(canonical_json(msg), self.receipts, self.runs)
         assert reply == {"ok": True}, reply
 
-    def get(self, url, *, params=None, timeout=None):
+    def get(self, url, *, params=None, timeout=None, auth=None):   # auth: LocalAI's key hook
         if self.down:
             raise httpx.ConnectError("[Errno 111] Connection refused",
                                      request=httpx.Request("GET", url))

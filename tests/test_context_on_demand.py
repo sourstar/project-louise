@@ -431,7 +431,7 @@ def test_a_translation_s_segments_carry_the_keep_and_its_warm_zero(monkeypatch):
     from app import config, translate
     bodies: list[dict] = []
 
-    def post(url, json=None, timeout=None, headers=None):             # noqa: A002
+    def post(url, json=None, timeout=None, headers=None, auth=None):  # noqa: A002 — auth: LocalAI's key hook
         bodies.append(json)
         return httpx.Response(200, request=httpx.Request("POST", url),
                               json={"choices": [{"text": "ciao"}]})

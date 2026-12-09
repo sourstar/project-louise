@@ -120,7 +120,7 @@ class Endpoint:
             headers={"Louise-Run": run} if run else {},
             json={"data": [{"index": i, "embedding": v} for i, v in enumerate(vectors)]})
 
-    def get(self, url, *, timeout=None):
+    def get(self, url, *, timeout=None, auth=None):   # auth: LocalAI's key hook (app/localai_key.py)
         request = httpx.Request("GET", url)
         run_id = url.rsplit("/", 1)[-1]
         if not url.startswith(f"{ENDPOINT}/louise/runs/") or run_id not in self.known:
