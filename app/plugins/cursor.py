@@ -282,6 +282,11 @@ def _fstat(path: Path) -> tuple[int, int, int, int]:
     return (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
 
 
+#: the public name: what a cache DERIVED from a container keys on where its
+#: stale hit must be caught (app/container_pack.py, pubmed's .md5 check)
+full_stat = _fstat
+
+
 def hashed(path: Path, members=None, stop=None) -> tuple[str, tuple | None, int]:
     """`content_digest`, with what lets the scan reuse it (`Progress._reuse`):
     the file's full stat when it did not move during the read, and the
@@ -494,6 +499,9 @@ class Progress:
         self._known: dict[str, tuple[str, tuple | None, int]] = {}
         self._at: dict[str, list[tuple[int, Any]]] = {}   # key -> staged (at, position)
         self._positions_dirty = False
+        #: keys the scrub found holding other bytes, dropped from the cursor
+        #: before this scan began (`moved`)
+        self._dropped: set[str] = set()
         if state.on_commit is not None:
             state.on_commit.append(self.flush)
         self._take_scrub()
@@ -529,6 +537,7 @@ class Progress:
             else:
                 self.cursor.pop(k, None)
                 self.digests.pop(k, None)
+                self._dropped.add(k)
             self._dirty = True
 
     def _racy(self, entry, d: dict) -> bool:
@@ -672,6 +681,48 @@ class Progress:
                 _scrub(self.state.state_dir, self.plugin, k, path, named, st)
             return True
         return self._same_bytes(k, path, named, d, now)
+
+    def moved(self, path: Path) -> bool:
+        """THE CURSOR'S WORD TO THE DISCOVERY GATE (`DocRef.look`,
+        app/rage/scan.py; architecture with the Bug session, 2026-12-09),
+        asked once `unchanged(path)` has answered False: whether the
+        container's bytes may differ from the ones recorded. A container
+        plugin's refs carry the container's stat, so bytes that moved under
+        an unchanged whole-second mtime and size (the stamp, the scrub) were
+        walked here and then dropped by the gate.
+
+        True for every entry the cursor HAD recorded — the scrub's finding
+        included, whose entry is gone by now — unless this scan read its bytes
+        and they are the recorded ones (a container still being written, its
+        bytes the same). No digest yet (a cursor from before digests) proves
+        nothing, so it is True. False for an entry never recorded: a new
+        container, or a cleared cursor, whose refs the gate judges by their
+        own stamps."""
+        k = key(path, self.root)
+        if k in self._dropped:
+            return True
+        if self._entry(k, path) is None:
+            return False
+        d = self.digests.get(k)
+        got = self._known.get(k)
+        return not (isinstance(d, dict) and d.get("sha256") is not None
+                    and got is not None and got[0] == d["sha256"])
+
+    def content(self, path: Path) -> tuple[str, tuple | None, int] | None:
+        """What this scan read of `path` — `hashed`'s answer: its SHA-256,
+        its full stat then, when the read began — for a cache DERIVED from
+        the container, asked when `moved` says its bytes moved
+        (app/container_pack.py `ensure(content=)`: a pack built before them
+        is not read). Reused where the stat has not moved since, else read
+        now and kept, so `stage` does not read it again. None where it
+        cannot be had (the stop, a read error) or for a container with
+        members."""
+        if self.members:
+            return None
+        k = key(path, self.root)
+        if self._reuse(k, path) is None and self._digest(k, path, None) is None:
+            return None
+        return self._known.get(k)
 
     def _same_bytes(self, k: str, path: Path, named, d: dict, now: int, moved: bool = True) -> bool:
         """Hash the container now: True, and its record refreshed, if it

@@ -467,6 +467,7 @@ class GutenbergSource:
             # book in a serial pass happens once per NEW book in the scan.
             yield DocRef(source_id=self.source_id, native_id=str(book_id),
                          locator=str(entry), mtime=stp.mtime, size=stp.size,
+                         look=progress.moved(entry),     # the cursor's word (DocRef.look)
                          extra={"txt_name": path.name, "form": form,
                                 "lang": rdf.parse(entry, book_id)["lang"]})
             progress.stage(entry, members=[p.name for p in files])
