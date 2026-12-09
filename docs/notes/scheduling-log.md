@@ -3998,6 +3998,18 @@ change, alone. The operator, 2026-12-09, choosing "B" from:
 It also does, at 6 GiB rather than 4, what their 11-27 "1" had planned
 after the park acceptance and never applied.
 
+**APPLIED** (München, 2026-12-09):
+- POSTINIT id 7 changed and read back; live value 6442450944.
+- At that moment: ARC 6.89 GB, c 7.04 GB, arc_no_grow 0 (1 before),
+  memory_available 10.4 GB.
+- The containers' caps add up to ~106 GB, against 61 GB of RAM, with or
+  without the change. They were never a bound on the sum. Use is the
+  bound: today's host peak was ~46 GB, so at such a peak the ARC shrinks
+  to about 61 − 46 − 6 ≈ 9 GB, and grows back to its 16 GiB cap after.
+- The day's log: `/root/measure/arc-day/`, every 5 min (ARC size and c,
+  no_grow, MemAvailable, demand-metadata misses/s, gutenberg
+  discovery-done lines, any host oom-kill outside a container's cgroup).
+
 **AFTER.** Owed:
 - the next two gutenberg passes after a gap: seconds, and
   demand_metadata misses/s, against 1,148.6 s and 147/s;
