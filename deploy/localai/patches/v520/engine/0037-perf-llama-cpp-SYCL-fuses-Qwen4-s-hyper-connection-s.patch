@@ -1,0 +1,787 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 00:26:34 +0000
+Subject: [PATCH] perf(llama-cpp): SYCL fuses Qwen4's hyper-connection small
+ ops, four launches fewer per sublayer
+
+Carried as a llama.cpp patch beside the others
+(patches/1041-sycl-qwen4-hc-fusions.patch), after 1040.
+
+Qwen4 (qwen4exp) mixes its four residual streams around each of its 80
+sublayers with small ops; decoding on a B70 it launches 2,316 kernels a
+token against Qwen3.6-35B-A3B's 1,469. Two SYCL fusions take four of
+them off each sublayer: the hc down projection with its 1/hc scale and
+the SiLU of its down rows in one ESIMD DMMV launch (Q8_0, one column, where
+the unfused mul-mat takes that kernel), and the post gate
+{[scale,] sigmoid, scale} inside dsv4_hc_post (the Vulkan backend's
+HC_POST_GATE, ported, plus the form without the leading scale that a GGUF
+with merged hc_*_down_inject tensors builds). GGML_SYCL_ENABLE_FUSION=0
+turns both off.
+
+test-backend-ops gains QWEN4_HC_SUBLAYER, one sublayer as the model builds
+it, compared whole, and a perf case at Qwen4-35B-A3B's shape.
+
+Checked: the inner patch applies with patch -p1 on llama.cpp 8e23278c
+after 0034; dmmv.cpp, dsv4-hc.cpp, fusion.cpp, ggml-sycl.cpp and
+test-backend-ops build with icpx 2025.3 (spir64, JIT). Not run on a card.
+
+Carried 2026-12-09 onto LocalAI v5.2.0 with llama.cpp master 7c02357
+(engine-520-master): live on 54b5ded537bc (engine-qwen4-launches.series)
+and left out when the v520 engine was carried from engine-qwen4-fa.series.
+Checked: the 73 inner patches apply to 7c02357 in name order with
+patch -p1 and no fuzz, and give the tree the carry was made on; the
+changed SYCL files and test-backend-ops build with icpx 2025.3 (spir64,
+JIT), oneDNN off and on.
+On SYCL's OpenCL CPU device, the carried tree's test-backend-ops: QWEN4_HC_SUBLAYER 12/12 with
+GGML_SYCL_ENABLE_FUSION=1 and =0, DSV4_HC_POST 19/19. Not run on a card.
+
+Assisted-by: Claude Code
+---
+ .../patches/1041-sycl-qwen4-hc-fusions.patch  | 735 ++++++++++++++++++
+ 1 file changed, 735 insertions(+)
+ create mode 100644 backend/cpp/llama-cpp/patches/1041-sycl-qwen4-hc-fusions.patch
+
+diff --git a/backend/cpp/llama-cpp/patches/1041-sycl-qwen4-hc-fusions.patch b/backend/cpp/llama-cpp/patches/1041-sycl-qwen4-hc-fusions.patch
+new file mode 100644
+index 0000000..e6563ee
+--- /dev/null
++++ b/backend/cpp/llama-cpp/patches/1041-sycl-qwen4-hc-fusions.patch
+@@ -0,0 +1,735 @@
++ggml-sycl: Qwen4's hyper-connection small ops fused - {mul_mat, scale, silu} and {[scale,] sigmoid, scale, dsv4_hc_post}
++
++qwen4exp mixes its four residual streams around every attention and FFN
++block with small ops, 80 times a token: the down projection of the normed
++streams and its 1/hc scale, the SiLU of the down rows, the up projection,
++the gated pre-mix, and after the block 2*sigmoid of the inject rows and the
++post. On a B70 decoding Qwen4-35B-A3B that is 2,316 launches a token against
++Qwen3.6-35B-A3B's 1,469 (VTune gpu-offload), and a launch of a small kernel
++costs ~1.4 us of kernel time and ~1 us between kernels.
++
++Two fusions take four launches off each of the 80:
++
++- {mul_mat, scale} on a Q8_0 weight and one activation column, where the
++  unfused mul-mat takes the ESIMD DMMV kernel (ggml_sycl_mul_mat()'s
++  decision, moved unchanged into ggml_sycl_mul_mat_use_dmmv() so the
++  fusion asks the same question): that kernel, with the scale applied where
++  it stores, and the SiLU of the leading scaled rows when that SiLU is the
++  next node computed (the lo rows of a merged hc_*_down_inject tensor; the
++  inject rows stay materialised for the post). The dot products are the
++  unfused kernel's, in the same order, and the scale is the SCALE kernel's
++  expression; the SiLU takes its exponential as the fused GLU epilogue
++  does (exp2).
++- {[scale,] sigmoid, scale, dsv4_hc_post}: the Vulkan backend's
++  HC_POST_GATE, ported. The hc_post kernel computes its post weights from
++  the gate's input, each step as the unfused SCALE and SIGMOID kernels
++  compute it. It also takes the chain without the leading scale, the form
++  a GGUF with merged hc_*_down_inject tensors builds (the 1/hc scale comes
++  before the inject rows are split off). graph_optimize keeps the gate's
++  input allocated until the hc_post, where the fused kernel reads it.
++
++GGML_SYCL_ENABLE_FUSION=0 turns both off, as every other fusion.
++
++test-backend-ops: QWEN4_HC_SUBLAYER, one sublayer as qwen4exp builds it
++(merged and separate down/inject tensors; Q8_0, which the first fusion
++takes, and Q4_0, which it does not; one token and seven), compared whole;
++the existing DSV4_HC_POST gated cases now take the second fusion; a perf
++case at Qwen4-35B-A3B's shape (n_embd 2048, 256 down rows).
++
++Rebased 2026-12-09 onto llama.cpp master 7c02357, after LocalAI v5.2.0's
++0001-0090 and our 1003-1040 (old inner 0035, renumbered 1041: 1035 and
++1040 were taken): the hunks moved, the change is the same.
++---
++diff --git a/ggml/src/ggml-sycl/dmmv.cpp b/ggml/src/ggml-sycl/dmmv.cpp
++index 19af72c0..250b4cf1 100644
++--- a/ggml/src/ggml-sycl/dmmv.cpp
+++++ b/ggml/src/ggml-sycl/dmmv.cpp
++@@ -1875,6 +1875,60 @@ static void dequantize_mul_mat_vec_q8_0_sycl_reorder_esimd(const void *vx, const
++     q8_0_esimd_launch_scaled(esimd_dmmv_row_pair_policy{ vx, dst }, y, ncols, nrows, (nrows + 1) / 2, stream);
++ }
++ 
+++// {mul_mat, scale} and optionally the SiLU of a leading slice of the scaled rows, as Qwen4's
+++// hyper-connection down projection builds them: lo_inject = scale(W x), lo = silu(view(lo_inject)).
+++// The plain row-pair kernel with the scale (and the SiLU) applied where it stores, so one launch
+++// replaces up to three. The dot products are the unfused kernel's, in the same order.
+++struct esimd_dmmv_row_pair_scale_policy {
+++    const void * vx;
+++    float *      dst;
+++    float        scale;
+++    float        bias;
+++    float *      silu_dst; // nullptr: no SiLU
+++    int          n_silu;   // the SiLU covers rows [0, n_silu)
+++
+++    ESIMD_INLINE const void * w_a() const { return vx; }
+++    ESIMD_INLINE const void * w_b() const { return vx; }
+++
+++    ESIMD_INLINE int  row_a(int g) const { return g * 2; }
+++    ESIMD_INLINE int  row_b(int g) const { return g * 2 + 1; }
+++    ESIMD_INLINE bool has_b(int g, int nrows) const { return row_b(g) < nrows; }
+++
+++    ESIMD_INLINE void store(int row, float sum) const {
+++        using namespace sycl::ext::intel::esimd;
+++
+++        // the unfused scale kernel computes scale * x + bias
+++        const float v = scale * sum + bias;
+++        dst[row] = v;
+++        if (silu_dst != nullptr && row < n_silu) {
+++            // silu(v) = v * sigmoid(v), the sigmoid via exp2 as the fused GLU epilogue computes it
+++            // (width-1 simd is a degenerate case for the EM pipe, so broadcast to 16 lanes)
+++            const float NEG_LOG2E = -1.44269504088896341f;
+++            simd<float, 16> t = v * NEG_LOG2E;
+++            simd<float, 16> e = exp2(t);
+++            silu_dst[row] = v / (1.0f + e[0]);
+++        }
+++    }
+++
+++    ESIMD_INLINE void epilogue(int g, int nrows, float sum_a, float sum_b) const {
+++        store(row_a(g), sum_a);
+++        if (has_b(g, nrows)) {
+++            store(row_b(g), sum_b);
+++        }
+++    }
+++};
+++
+++bool ggml_sycl_dequantize_mul_mat_vec_q8_0_scale_esimd(const void * vx, const float * y, float * dst,
+++                                                       float scale, float bias, float * silu_dst, int n_silu,
+++                                                       int ncols, int nrows, dpct::queue_ptr stream) {
+++    if (ncols % QK8_0 != 0) {
+++        return false;
+++    }
+++    q8_0_esimd_launch_scaled(esimd_dmmv_row_pair_scale_policy{ vx, dst, scale, bias, silu_dst, n_silu },
+++                             y, ncols, nrows, (nrows + 1) / 2, stream);
+++    return true;
+++}
+++
++ // ESIMD fused gate+up+GLU on reordered K-quant SOA weights: one output row (gate
++ // and up) per work-group, two independent 32-wide accumulators per super-block.
++ // Reuses the DMMV kernels' dequant+MAC primitive (esimd_reorder_q_traits<T>::mac_pair).
++diff --git a/ggml/src/ggml-sycl/dmmv.hpp b/ggml/src/ggml-sycl/dmmv.hpp
++index 318e3489..f9a0951d 100644
++--- a/ggml/src/ggml-sycl/dmmv.hpp
+++++ b/ggml/src/ggml-sycl/dmmv.hpp
++@@ -33,4 +33,13 @@ bool ggml_sycl_dequantize_mul_mat_vec_glu_reorder_esimd(
++     const void * vx, const void * vgate, const float * y,
++     float * dst, int ncols, int nrows, dpct::queue_ptr stream);
++ 
+++// {mul_mat, scale} on a reordered Q8_0 weight and one F32 activation column, writing
+++// dst = scale * (W . y) + bias and, when silu_dst is not null, silu_dst[r] = silu(dst[r]) for
+++// r < n_silu. Only defined when GGML_SYCL_DMMV_HAS_ESIMD; returns false if ncols is not a
+++// multiple of QK8_0.
+++bool ggml_sycl_dequantize_mul_mat_vec_q8_0_scale_esimd(
+++    const void * vx, const float * y, float * dst,
+++    float scale, float bias, float * silu_dst, int n_silu,
+++    int ncols, int nrows, dpct::queue_ptr stream);
+++
++ #endif // GGML_SYCL_DMMV_HPP
++diff --git a/ggml/src/ggml-sycl/dsv4-hc.cpp b/ggml/src/ggml-sycl/dsv4-hc.cpp
++index 337f4af4..24311572 100644
++--- a/ggml/src/ggml-sycl/dsv4-hc.cpp
+++++ b/ggml/src/ggml-sycl/dsv4-hc.cpp
++@@ -1,5 +1,6 @@
++ #include "ggml-impl.h"
++ #include "dsv4-hc.hpp"
+++#include "element_wise.hpp"
++ 
++ #include <cmath>
++ #include <type_traits>
++@@ -157,7 +158,10 @@ static constexpr int dsv4_hc_post_block_size = 256;
++ 
++ // comb == nullptr is identity mixing: each destination stream keeps its own residual
++ // instead of summing across the streams.
++-template <bool has_comb>
+++// gated: post holds the gate's input p and the weight is gate_scale_out*sigmoid(gate_scale_in*p),
+++// the {[scale,] sigmoid, scale} chain fused in (the Vulkan backend's HC_POST_GATE), each step
+++// written as the unfused SCALE and SIGMOID kernels compute it.
+++template <bool has_comb, bool gated>
++ static void dsv4_hc_post_f32_sycl(
++         const float * x, const float * residual, const float * post, const float * comb, float * dst,
++         int64_t n_embd, int64_t hc, int64_t n_tokens,
++@@ -166,6 +170,7 @@ static void dsv4_hc_post_f32_sycl(
++         int64_t sp0, int64_t sp1,
++         int64_t sc0, int64_t sc1, int64_t sc2,
++         int64_t sd0, int64_t sd1, int64_t sd2,
+++        float gate_scale_in, float gate_scale_out,
++         queue_ptr stream) {
++     const int64_t nr = n_embd * hc * n_tokens;
++     const int64_t block_size = dsv4_hc_post_block_size;
++@@ -183,7 +188,12 @@ static void dsv4_hc_post_f32_sycl(
++             const int64_t idst = (ir / n_embd) % hc;
++             const int64_t it   = ir / (n_embd * hc);
++ 
++-            float sum = x[i0*sx0 + it*sx1] * post[idst*sp0 + it*sp1];
+++            float p = post[idst*sp0 + it*sp1];
+++            if constexpr (gated) {
+++                const float sig = 1.0f / (1.0f + op_exp(-(gate_scale_in * p)));
+++                p = gate_scale_out * sig;
+++            }
+++            float sum = x[i0*sx0 + it*sx1] * p;
++             if constexpr (has_comb) {
++                 for (int64_t isrc = 0; isrc < hc; ++isrc) {
++                     sum += residual[i0*sr0 + isrc*sr1 + it*sr2] * comb[idst*sc0 + isrc*sc1 + it*sc2];
++@@ -284,11 +294,11 @@ void ggml_sycl_op_dsv4_hc_comb(ggml_backend_sycl_context & ctx, ggml_tensor * ds
++             eps, n_iter, stream);
++ }
++ 
++-void ggml_sycl_op_dsv4_hc_post(ggml_backend_sycl_context & ctx, ggml_tensor * dst) {
++-    scope_op_debug_print scope_dbg_print(__func__, dst, /*num_src=*/4);
+++// post is dst->src[2], or with a fused gate the gate's input (see dsv4_hc_post_f32_sycl)
+++static void dsv4_hc_post(ggml_backend_sycl_context & ctx, ggml_tensor * dst, const ggml_tensor * post,
+++                         bool gated, float gate_scale_in, float gate_scale_out) {
++     const ggml_tensor * x        = dst->src[0];
++     const ggml_tensor * residual = dst->src[1];
++-    const ggml_tensor * post     = dst->src[2];
++     const ggml_tensor * comb     = dst->src[3];
++ 
++     GGML_ASSERT(x->type == GGML_TYPE_F32);
++@@ -317,8 +327,8 @@ void ggml_sycl_op_dsv4_hc_post(ggml_backend_sycl_context & ctx, ggml_tensor * ds
++ 
++     queue_ptr stream = ctx.stream();
++ 
++-    const auto launch = [&](auto has_comb) {
++-        dsv4_hc_post_f32_sycl<decltype(has_comb)::value>(
+++    const auto launch = [&](auto has_comb, auto has_gate) {
+++        dsv4_hc_post_f32_sycl<decltype(has_comb)::value, decltype(has_gate)::value>(
++             (const float *) x->data, (const float *) residual->data,
++             (const float *) post->data, comb ? (const float *) comb->data : nullptr, (float *) dst->data,
++             n_embd, hc, n_tokens,
++@@ -327,12 +337,32 @@ void ggml_sycl_op_dsv4_hc_post(ggml_backend_sycl_context & ctx, ggml_tensor * ds
++             nbp0 / sizeof(float), nbp1 / sizeof(float),
++             nbc0 / sizeof(float), nbc1 / sizeof(float), nbc2 / sizeof(float),
++             nbd0 / sizeof(float), nbd1 / sizeof(float), nbd2 / sizeof(float),
+++            gate_scale_in, gate_scale_out,
++             stream);
++     };
++ 
++     if (comb) {
++-        launch(std::true_type{});
+++        if (gated) {
+++            launch(std::true_type{}, std::true_type{});
+++        } else {
+++            launch(std::true_type{}, std::false_type{});
+++        }
++     } else {
++-        launch(std::false_type{});
+++        if (gated) {
+++            launch(std::false_type{}, std::true_type{});
+++        } else {
+++            launch(std::false_type{}, std::false_type{});
+++        }
++     }
++ }
+++
+++void ggml_sycl_op_dsv4_hc_post(ggml_backend_sycl_context & ctx, ggml_tensor * dst) {
+++    scope_op_debug_print scope_dbg_print(__func__, dst, /*num_src=*/4);
+++    dsv4_hc_post(ctx, dst, dst->src[2], false, 1.0f, 1.0f);
+++}
+++
+++void ggml_sycl_op_dsv4_hc_post_gated(ggml_backend_sycl_context & ctx, ggml_tensor * dst, const ggml_tensor * gate_in,
+++                                     float gate_scale_in, float gate_scale_out) {
+++    scope_op_debug_print scope_dbg_print(__func__, dst, /*num_src=*/4, " : fused with [scale +] sigmoid + scale");
+++    dsv4_hc_post(ctx, dst, gate_in, true, gate_scale_in, gate_scale_out);
+++}
++diff --git a/ggml/src/ggml-sycl/dsv4-hc.hpp b/ggml/src/ggml-sycl/dsv4-hc.hpp
++index 330518d8..fa524aeb 100644
++--- a/ggml/src/ggml-sycl/dsv4-hc.hpp
+++++ b/ggml/src/ggml-sycl/dsv4-hc.hpp
++@@ -7,4 +7,10 @@ void ggml_sycl_op_dsv4_hc_pre(ggml_backend_sycl_context & ctx, ggml_tensor * dst
++ void ggml_sycl_op_dsv4_hc_comb(ggml_backend_sycl_context & ctx, ggml_tensor * dst);
++ void ggml_sycl_op_dsv4_hc_post(ggml_backend_sycl_context & ctx, ggml_tensor * dst);
++ 
+++// dst is a DSV4_HC_POST whose post weights are gate_scale_out*sigmoid(gate_scale_in*gate_in),
+++// the chain {[scale,] sigmoid, scale} before it, which this computes in the hc_post kernel
+++// (the chain's nodes are not computed)
+++void ggml_sycl_op_dsv4_hc_post_gated(ggml_backend_sycl_context & ctx, ggml_tensor * dst, const ggml_tensor * gate_in,
+++                                     float gate_scale_in, float gate_scale_out);
+++
++ #endif // GGML_SYCL_DSV4_HC_HPP
++diff --git a/ggml/src/ggml-sycl/fusion.cpp b/ggml/src/ggml-sycl/fusion.cpp
++index e9412435..6c6b53ee 100644
++--- a/ggml/src/ggml-sycl/fusion.cpp
+++++ b/ggml/src/ggml-sycl/fusion.cpp
++@@ -147,10 +147,73 @@ bool ggml_sycl_can_fuse(const ggml_cgraph * cgraph, int node_idx, std::initializ
++         return ggml_sycl_can_fuse(cgraph, node_idx + 1, { GGML_OP_RMS_NORM, GGML_OP_MUL }, {});
++     }
++ 
+++    // {[scale,] sigmoid, scale, dsv4_hc_post}: the post weights change shape into hc_post, so
+++    // ggml_can_fuse cannot express this either: hc_post is the only materialised output.
+++    // The Vulkan backend's HC_POST_GATE, with the leading scale optional.
+++    if ((ops.size() == 3 || ops.size() == 4) && ops.end()[-1] == GGML_OP_DSV4_HC_POST &&
+++        ops.end()[-2] == GGML_OP_SCALE && ops.end()[-3] == GGML_OP_UNARY &&
+++        (ops.size() == 3 || ops.begin()[0] == GGML_OP_SCALE)) {
+++        const int n = (int) ops.size();
+++        if (!ggml_can_fuse_subgraph(cgraph, node_idx, ops, { node_idx + n - 1 })) {
+++            return false;
+++        }
+++
+++        const ggml_tensor * scale_in  = n == 4 ? cgraph->nodes[node_idx] : nullptr;
+++        const ggml_tensor * sigmoid   = cgraph->nodes[node_idx + n - 3];
+++        const ggml_tensor * scale_out = cgraph->nodes[node_idx + n - 2];
+++        const ggml_tensor * hc_post   = cgraph->nodes[node_idx + n - 1];
+++        const ggml_tensor * gate_in   = scale_in ? scale_in->src[0] : sigmoid->src[0];
+++
+++        // the chain feeds hc_post's post weights and nothing else of hc_post
+++        if (ggml_get_unary_op(sigmoid) != GGML_UNARY_OP_SIGMOID || (scale_in && sigmoid->src[0] != scale_in) ||
+++            scale_out->src[0] != sigmoid || hc_post->src[2] != scale_out) {
+++            return false;
+++        }
+++        for (int s : { 0, 1, 3 }) {
+++            const ggml_tensor * t = hc_post->src[s];
+++            if (t == scale_out || t == sigmoid || (scale_in && t == scale_in)) {
+++                return false;
+++            }
+++        }
+++
+++        // the 3-op form reads the sigmoid's input at hc_post, which only a scale-free input
+++        // is kept allocated for (the 4-op form keeps the scale's input instead; see
+++        // ggml_sycl_hc_post_gate_input)
+++        if (!scale_in && sigmoid->src[0]->op == GGML_OP_SCALE) {
+++            return false;
+++        }
+++
+++        // the kernel folds scale -> sigmoid -> scale; a bias on either scale is not handled
+++        if ((scale_in && ggml_get_op_params_f32(scale_in, 1) != 0.0f) || ggml_get_op_params_f32(scale_out, 1) != 0.0f) {
+++            return false;
+++        }
+++
+++        // the kernel reads the gate input with the post weights' indexing
+++        return gate_in->type == GGML_TYPE_F32 && sigmoid->type == GGML_TYPE_F32 && scale_out->type == GGML_TYPE_F32 &&
+++               (!scale_in || scale_in->type == GGML_TYPE_F32) && ggml_are_same_shape(gate_in, scale_out) &&
+++               gate_in->nb[0] % sizeof(float) == 0 && gate_in->nb[1] % sizeof(float) == 0;
+++    }
+++
++     if (!ggml_can_fuse(cgraph, node_idx, ops)) {
++         return false;
++     }
++ 
+++    // {mul_mat, scale} on a Q8_0 weight and one activation column (the ESIMD DMMV kernel with
+++    // the scale where it stores); the caller checks the unfused mul-mat would take that kernel.
+++    // ggml_can_fuse has pinned the chain: the scale consumes the mul-mat, its only use.
+++    if (ops.size() == 2 && ops.begin()[0] == GGML_OP_MUL_MAT && ops.begin()[1] == GGML_OP_SCALE) {
+++        const ggml_tensor * mm = cgraph->nodes[node_idx];
+++        const ggml_tensor * sc = cgraph->nodes[node_idx + 1];
+++        const ggml_tensor * w  = mm->src[0];
+++        const ggml_tensor * y  = mm->src[1];
+++
+++        // one 2D reorder-layout matrix in, one dense column out
+++        return w->type == GGML_TYPE_Q8_0 && w->ne[0] % QK8_0 == 0 && w->ne[2] == 1 && w->ne[3] == 1 &&
+++               ggml_is_contiguous(w) && y->type == GGML_TYPE_F32 && ggml_is_contiguous(y) && y->ne[1] == 1 &&
+++               y->ne[2] == 1 && y->ne[3] == 1 && mm->type == GGML_TYPE_F32 && sc->type == GGML_TYPE_F32 &&
+++               ggml_is_contiguous(sc) && w->ne[1] <= INT32_MAX && w->ne[0] <= INT32_MAX;
+++    }
+++
++     if ((ops.size() == 2 || ops.size() == 3) && ops.begin()[0] == GGML_OP_RMS_NORM && ops.begin()[1] == GGML_OP_MUL) {
++         if (ops.size() == 3 && ops.begin()[2] != GGML_OP_ADD) {
++             return false;
++diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
++index c952d1a5..b1ade63b 100644
++--- a/ggml/src/ggml-sycl/ggml-sycl.cpp
+++++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
++@@ -5634,6 +5634,43 @@ static bool can_use_mul_mat_q(const ggml_tensor * src0, const ggml_tensor * src1
++     return src1->type == GGML_TYPE_F32 && dst->type == GGML_TYPE_F32;
++ }
++ 
+++// Whether ggml_sycl_mul_mat() would take the DMMV kernels for this mul-mat (before its F16
+++// special cases, which take only F16 weights). The fusions that run a DMMV kernel in place of
+++// the unfused mul-mat ask the same question, so a fused node computes what the unfused one would.
+++static bool ggml_sycl_mul_mat_use_dmmv(ggml_backend_sycl_context & ctx, const ggml_tensor * src0,
+++                                       const ggml_tensor * src1, ggml_tensor * dst) {
+++    bool use_dequantize_mul_mat_vec = can_use_dequantize_mul_mat_vec(src0, src1, dst);
+++    if (src1->ne[1] == 1 && ggml_sycl_xmx_min_cols(src0->type) == 1 && can_use_xmx_batch(ctx.device, src0, src1)) {
+++        use_dequantize_mul_mat_vec = false;
+++    }
+++#ifdef GGML_SYCL_F16
+++    // dmmv may convert src1 to f16 in this build [TAG_GGML_PREC]
+++    use_dequantize_mul_mat_vec = use_dequantize_mul_mat_vec && ggml_sycl_src1_f16_ok(dst);
+++#endif
+++
+++    const bool use_mul_mat_vec_q = can_use_mul_mat_vec_q(ctx.device, src0, src1, dst);
+++
+++    // When reorder is enabled, both ESIMD, MMVQ and DMMV kernels may be used. For
+++    // best performance use ESIMD when supported, followed by MMVQ, and finally DMMV.
+++    // But the reordered ESIMD path cannot be used without reordered MMVQ. A later
+++    // multi-token call (ne[1] in 2..8) will take the MMVQ path and it would read the
+++    // reordered bytes as if they were still the unreordered layout.
+++
+++    if (!g_ggml_sycl_prioritize_dmmv && ((should_reorder_tensor(ctx, dst) &&
+++                                          ggml_sycl_supports_reorder_mmvq(src0->type)))) {
+++        bool use = g_ggml_sycl_enable_esimd && ggml_sycl_supports_reorder_esimd(src0->type);
+++        // Arc770 get benefit with Q4_0 by skipping MMVQ path
+++        if (!(ggml_sycl_info().devices[ctx.device].hw_info.arch ==
+++                    gpu_arch::intel_gpu_acm_g10 &&
+++                src0->type == GGML_TYPE_Q4_0)) {
+++            use = use || !use_mul_mat_vec_q;
+++        }
+++        use_dequantize_mul_mat_vec = use_dequantize_mul_mat_vec && use;
+++    }
+++
+++    return use_dequantize_mul_mat_vec;
+++}
+++
++ static void ggml_sycl_mul_mat(ggml_backend_sycl_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst) {
++     scope_op_debug_print scope_dbg_print(__func__, dst, /*num_src=*/2);
++ 
++@@ -5670,37 +5707,12 @@ static void ggml_sycl_mul_mat(ggml_backend_sycl_context & ctx, const ggml_tensor
++     }
++ 
++     // check data types and tensor shapes for custom matrix multiplication kernels:
++-    bool use_dequantize_mul_mat_vec = can_use_dequantize_mul_mat_vec(src0, src1, dst);
++-    if (src1->ne[1] == 1 && ggml_sycl_xmx_min_cols(src0->type) == 1 && can_use_xmx_batch(ctx.device, src0, src1)) {
++-        use_dequantize_mul_mat_vec = false;
++-    }
++-#ifdef GGML_SYCL_F16
++-    // dmmv may convert src1 to f16 in this build [TAG_GGML_PREC]
++-    use_dequantize_mul_mat_vec = use_dequantize_mul_mat_vec && ggml_sycl_src1_f16_ok(dst);
++-#endif
+++    const bool use_dequantize_mul_mat_vec = ggml_sycl_mul_mat_use_dmmv(ctx, src0, src1, dst);
++ 
++     bool use_mul_mat_vec_q = can_use_mul_mat_vec_q(ctx.device, src0, src1, dst);
++ 
++     bool use_mul_mat_q = can_use_mul_mat_q(src0, src1, dst);
++ 
++-    // When reorder is enabled, both ESIMD, MMVQ and DMMV kernels may be used. For
++-    // best performance use ESIMD when supported, followed by MMVQ, and finally DMMV.
++-    // But the reordered ESIMD path cannot be used without reordered MMVQ. A later
++-    // multi-token call (ne[1] in 2..8) will take the MMVQ path and it would read the
++-    // reordered bytes as if they were still the unreordered layout.
++-
++-    if (!g_ggml_sycl_prioritize_dmmv && ((should_reorder_tensor(ctx, dst) &&
++-                                          ggml_sycl_supports_reorder_mmvq(src0->type)))) {
++-        bool use = g_ggml_sycl_enable_esimd && ggml_sycl_supports_reorder_esimd(src0->type);
++-        // Arc770 get benefit with Q4_0 by skipping MMVQ path
++-        if (!(ggml_sycl_info().devices[ctx.device].hw_info.arch ==
++-                    gpu_arch::intel_gpu_acm_g10 &&
++-                src0->type == GGML_TYPE_Q4_0)) {
++-            use = use || !use_mul_mat_vec_q;
++-        }
++-        use_dequantize_mul_mat_vec = use_dequantize_mul_mat_vec && use;
++-    }
++-
++     if (!split && src0->type == GGML_TYPE_F16 && ggml_is_permuted(src0) && ggml_is_permuted(src1) && src1->ne[1] == 1) {
++         // TODO: Refactor and cleanup of mul mat dispatching.
++         if (src0->ne[3] == 1 && src1->ne[3] == 1) {
++@@ -5947,6 +5959,128 @@ static bool ggml_sycl_mul_mat_glu_fused(ggml_backend_sycl_context & ctx, ggml_cg
++                                                /*stride_col_dst=*/(int) glu->ne[0], stream);
++ }
++ 
+++static bool ggml_sycl_is_view_or_noop(const ggml_tensor * t);
+++
+++#ifdef GGML_SYCL_DMMV_HAS_ESIMD
+++// The SiLU that may join a {mul_mat, scale} fusion: SiLU of the scaled rows, or of a slice of
+++// them starting at the first row, written densely and apart from what the kernel reads and writes.
+++static bool ggml_sycl_mul_mat_scale_silu_ok(const ggml_tensor * sc, const ggml_tensor * y, const ggml_tensor * silu) {
+++    if (silu->op != GGML_OP_UNARY || ggml_get_unary_op(silu) != GGML_UNARY_OP_SILU ||
+++        (silu->flags & GGML_TENSOR_FLAG_COMPUTE) == 0 || silu->type != GGML_TYPE_F32 || !ggml_is_contiguous(silu)) {
+++        return false;
+++    }
+++
+++    const ggml_tensor * v = silu->src[0];
+++    const bool slice = v == sc || (v->op == GGML_OP_VIEW && v->view_src == sc && v->view_offs == 0 &&
+++                                   v->type == GGML_TYPE_F32 && v->nb[0] == ggml_type_size(GGML_TYPE_F32) &&
+++                                   v->ne[0] <= sc->ne[0] && ggml_nrows(v) == 1);
+++    if (!slice) {
+++        return false;
+++    }
+++
+++    const auto overlaps = [](const ggml_tensor * a, const ggml_tensor * b) {
+++        const char * ab = (const char *) a->data;
+++        const char * bb = (const char *) b->data;
+++        return ab < bb + ggml_nbytes(b) && bb < ab + ggml_nbytes(a);
+++    };
+++    return !overlaps(silu, sc) && !overlaps(silu, y);
+++}
+++
+++// {mul_mat, scale} at node_idx on a Q8_0 weight and one activation column, where the unfused
+++// mul-mat would take the ESIMD DMMV kernel; with the SiLU of the leading scaled rows when that
+++// is the next node computed. Qwen4's hyper-connection down projection is
+++//   lo_inject = scale(W x, 1/hc); lo = silu(view(lo_inject))
+++// twice per layer, three launches of which this makes one.
+++// Returns the number of following nodes it computed, 0 if it declined.
+++static int ggml_sycl_mul_mat_scale_fused(ggml_backend_sycl_context & ctx, ggml_cgraph * cgraph, int node_idx) {
+++    if (!g_ggml_sycl_enable_esimd || !ggml_sycl_can_fuse(cgraph, node_idx, { GGML_OP_MUL_MAT, GGML_OP_SCALE }, {})) {
+++        return 0;
+++    }
+++
+++    ggml_tensor *       mm = cgraph->nodes[node_idx];
+++    ggml_tensor *       sc = cgraph->nodes[node_idx + 1];
+++    const ggml_tensor * w  = mm->src[0];
+++    const ggml_tensor * y  = mm->src[1];
+++
+++    // the unfused mul-mat must be the ESIMD reorder DMMV kernel this runs: not split, not a
+++    // Hadamard hint, DMMV chosen and the reorder layout installed (as the unfused path installs it)
+++    if (ggml_backend_buffer_is_sycl_split(w->buffer) || ggml_get_op_params_i32(mm, 1) == GGML_HINT_SRC0_IS_HADAMARD ||
+++        !ggml_sycl_mul_mat_use_dmmv(ctx, w, y, mm)) {
+++        return 0;
+++    }
+++    opt_for_reorder(&ctx, w, y, mm, mul_mat_algo::DMMV);
+++    const auto * extra = static_cast<const ggml_tensor_extra_gpu *>(w->extra);
+++    if (!extra || !extra->optimized_feature.reorder) {
+++        return 0;
+++    }
+++
+++    // the kernel reads y while it writes the scaled rows
+++    const char * yb = (const char *) y->data;
+++    const char * sb = (const char *) sc->data;
+++    if (yb < sb + ggml_nbytes(sc) && sb < yb + ggml_nbytes(y)) {
+++        return 0;
+++    }
+++
+++    // the views between the scale and its SiLU compute nothing
+++    ggml_tensor * silu = nullptr;
+++    int           last = node_idx + 1;
+++    for (int k = node_idx + 2; k < cgraph->n_nodes; ++k) {
+++        ggml_tensor * n = cgraph->nodes[k];
+++        if (ggml_sycl_is_view_or_noop(n)) {
+++            continue;
+++        }
+++        if (ggml_sycl_mul_mat_scale_silu_ok(sc, y, n)) {
+++            silu = n;
+++            last = k;
+++        }
+++        break;
+++    }
+++
+++    float scale;
+++    float bias;
+++    memcpy(&scale, (const float *) sc->op_params + 0, sizeof(float));
+++    memcpy(&bias, (const float *) sc->op_params + 1, sizeof(float));
+++
+++    scope_op_debug_print scope_dbg_print(__func__, mm, /*num_src=*/2,
+++                                         silu ? " : fused with scale + SiLU (ESIMD)" : " : fused with scale (ESIMD)");
+++
+++    if (!ggml_sycl_dequantize_mul_mat_vec_q8_0_scale_esimd(w->data, (const float *) y->data, (float *) sc->data, scale,
+++                                                           bias, silu ? (float *) silu->data : nullptr,
+++                                                           silu ? (int) silu->src[0]->ne[0] : 0, (int) w->ne[0],
+++                                                           (int) w->ne[1], ctx.stream())) {
+++        return 0;
+++    }
+++    return last - node_idx;
+++}
+++#endif // GGML_SYCL_DMMV_HAS_ESIMD
+++
+++// {[scale,] sigmoid, scale, dsv4_hc_post} with the hc_post the only materialised output: the
+++// post weights 2*sigmoid(inject) of qwen4exp's build_hc_combine, computed where hc_post reads
+++// them. Ported from the Vulkan backend's HC_POST_GATE fusion; this also takes the chain without
+++// the leading scale, which is the form a GGUF with merged hc_*_down_inject tensors builds (the
+++// 1/hc scale is applied before the inject rows are split off). Returns the number of following
+++// nodes it computed, 0 if it declined.
+++static int ggml_sycl_hc_post_gate_fused(ggml_backend_sycl_context & ctx, ggml_cgraph * cgraph, int node_idx) {
+++    const ggml_tensor * node = cgraph->nodes[node_idx];
+++    if (node->op == GGML_OP_SCALE && node_idx + 1 < cgraph->n_nodes && cgraph->nodes[node_idx + 1]->op == GGML_OP_UNARY &&
+++        ggml_sycl_can_fuse(cgraph, node_idx, { GGML_OP_SCALE, GGML_OP_UNARY, GGML_OP_SCALE, GGML_OP_DSV4_HC_POST },
+++                           { GGML_UNARY_OP_SIGMOID })) {
+++        ggml_tensor * hc_post = cgraph->nodes[node_idx + 3];
+++        ggml_sycl_op_dsv4_hc_post_gated(ctx, hc_post, node->src[0], ggml_get_op_params_f32(node, 0),
+++                                        ggml_get_op_params_f32(cgraph->nodes[node_idx + 2], 0));
+++        return 3;
+++    }
+++    if (node->op == GGML_OP_UNARY &&
+++        ggml_sycl_can_fuse(cgraph, node_idx, { GGML_OP_UNARY, GGML_OP_SCALE, GGML_OP_DSV4_HC_POST },
+++                           { GGML_UNARY_OP_SIGMOID })) {
+++        ggml_tensor * hc_post = cgraph->nodes[node_idx + 2];
+++        ggml_sycl_op_dsv4_hc_post_gated(ctx, hc_post, node->src[0], 1.0f,
+++                                        ggml_get_op_params_f32(cgraph->nodes[node_idx + 1], 0));
+++        return 2;
+++    }
+++    return 0;
+++}
+++
++ // Batch the run of consecutive L2_NORM siblings starting at node_idx into one launch.
++ // Returns the number of extra graph nodes consumed, or 0 if the run is shorter than two
++ // (the caller then runs the norm through the per-tensor kernel).
++@@ -7373,6 +7507,13 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
++             i++;
++             continue;
++         }
+++        if (node->op == GGML_OP_SCALE || (node->op == GGML_OP_UNARY && ggml_get_unary_op(node) == GGML_UNARY_OP_SIGMOID)) {
+++            const int hc_post_skip = ggml_sycl_hc_post_gate_fused(*sycl_ctx, cgraph, i);
+++            if (hc_post_skip > 0) {
+++                i += hc_post_skip;
+++                continue;
+++            }
+++        }
++         if (node->op == GGML_OP_UNARY &&
++             ggml_sycl_can_fuse(cgraph, i, { GGML_OP_UNARY, GGML_OP_MUL }, { ggml_get_unary_op(node) })) {
++             ggml_sycl_op_unary_mul_fused(*sycl_ctx, node, cgraph->nodes[i + 1]);
++@@ -7420,6 +7561,16 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
++             continue;
++         }
++ 
+++#ifdef GGML_SYCL_DMMV_HAS_ESIMD
+++        if (node->op == GGML_OP_MUL_MAT) {
+++            const int mm_scale_skip = ggml_sycl_mul_mat_scale_fused(*sycl_ctx, cgraph, i);
+++            if (mm_scale_skip > 0) {
+++                i += mm_scale_skip;
+++                continue;
+++            }
+++        }
+++#endif
+++
++         bool ok = ggml_sycl_compute_forward(*sycl_ctx, node);
++         if (!ok) {
++             GGML_LOG_ERROR("%s: error: op not supported %s (%s)\n", __func__, node->name, ggml_op_name(node->op));
++@@ -7856,9 +8007,34 @@ static void ggml_backend_sycl_event_wait(ggml_backend_t backend, ggml_backend_ev
++     std::exit(1);
++ }
++ 
+++// The tensor the hc_post gate fusion (ggml_sycl_hc_post_gate_fused) reads when it runs the
+++// hc_post: the sigmoid's input, or with a leading scale that scale's input. Unfused, its last
+++// reader is the first node of the chain, so it must be kept allocated until the hc_post.
+++static ggml_tensor * ggml_sycl_hc_post_gate_input(const ggml_tensor * hc_post) {
+++    const ggml_tensor * scale_out = hc_post->src[2];
+++    if (scale_out == nullptr || scale_out->op != GGML_OP_SCALE) {
+++        return nullptr;
+++    }
+++    const ggml_tensor * sigmoid = scale_out->src[0];
+++    if (sigmoid->op != GGML_OP_UNARY || ggml_get_unary_op(sigmoid) != GGML_UNARY_OP_SIGMOID) {
+++        return nullptr;
+++    }
+++    ggml_tensor * in = sigmoid->src[0];
+++    return in->op == GGML_OP_SCALE ? in->src[0] : in;
+++}
+++
++ static void ggml_backend_sycl_graph_optimize(ggml_backend_t backend, ggml_cgraph * cgraph,
++                                               ggml_backend_graph_optimize_params * params) {
++     GGML_UNUSED(backend);
+++    for (int i = 0; i < cgraph->n_nodes; ++i) {
+++        if (cgraph->nodes[i]->op != GGML_OP_DSV4_HC_POST) {
+++            continue;
+++        }
+++        ggml_tensor * in = ggml_sycl_hc_post_gate_input(cgraph->nodes[i]);
+++        if (in != nullptr) {
+++            params->add_alloc_dep(params->user_data, in->view_src ? in->view_src : in, cgraph->nodes[i]);
+++        }
+++    }
++     for (int i = 0; i < cgraph->n_nodes; ++i) {
++         ggml_sycl_conv_window_match match;
++         if (cgraph->nodes[i]->op != GGML_OP_CONCAT || !ggml_sycl_match_conv_window(cgraph, i, match)) {
++diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
++index 1508de82..e31ec041 100644
++--- a/tests/test-backend-ops.cpp
+++++ b/tests/test-backend-ops.cpp
++@@ -5478,6 +5478,98 @@ struct test_dsv4_hc_chain : public test_case {
++ };
++ 
++ 
+++// One qwen4exp hyper-connection sublayer as build_hc_mix and build_hc_combine build it:
+++// the normed streams' down projection and inject rows in one mul-mat (merged: the GGUF's
+++// hc_*_down_inject tensor) or two (hc_*_down and hc_*_inject), the 1/hc scale, the SiLU of
+++// the down rows, the up projection, the gated pre-mix, a block, and the post with the
+++// 2*sigmoid(inject) gate. Backends fuse {mul_mat, scale, silu} and {[scale,] sigmoid, scale,
+++// dsv4_hc_post} out of it; the whole graph is compared.
+++struct test_qwen4_hc_sublayer : public test_case {
+++    const ggml_type wtype;
+++    const int64_t   n_embd;
+++    const int64_t   n_lo;
+++    const int64_t   n_tokens;
+++    const bool      merged;
+++
+++    test_qwen4_hc_sublayer(ggml_type wtype = GGML_TYPE_Q8_0, int64_t n_embd = 64, int64_t n_lo = 32,
+++                           int64_t n_tokens = 1, bool merged = true)
+++        : wtype(wtype), n_embd(n_embd), n_lo(n_lo), n_tokens(n_tokens), merged(merged) {}
+++
+++    std::string op_desc(ggml_tensor * t) override {
+++        GGML_UNUSED(t);
+++        return "QWEN4_HC_SUBLAYER";
+++    }
+++
+++    std::string vars() override {
+++        return VARS_TO_STR5(wtype, n_embd, n_lo, n_tokens, merged);
+++    }
+++
+++    bool run_whole_graph() override { return true; }
+++
+++    double max_nmse_err() override {
+++        return 5e-4;
+++    }
+++
+++    ggml_tensor * build_graph(ggml_context * ctx) override {
+++        constexpr int64_t hc     = 4;
+++        const int64_t     hc_dim = hc * n_embd;
+++
+++        ggml_tensor * x = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, n_embd, hc, n_tokens);
+++        ggml_set_name(x, "x");
+++        ggml_tensor * w_norm = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, n_embd, hc);
+++        ggml_set_name(w_norm, "w_norm");
+++
+++        ggml_tensor * xn = ggml_mul(ctx, ggml_rms_norm(ctx, x, 1e-6f), w_norm);
+++        ggml_tensor * xn_2d = ggml_reshape_2d(ctx, xn, hc_dim, n_tokens);
+++
+++        ggml_tensor * lo     = nullptr;
+++        ggml_tensor * inject = nullptr;
+++        if (merged) {
+++            ggml_tensor * w_down_inject = ggml_new_tensor_2d(ctx, wtype, hc_dim, n_lo + hc);
+++            ggml_set_name(w_down_inject, "w_down_inject");
+++            ggml_tensor * lo_inject = ggml_scale(ctx, ggml_mul_mat(ctx, w_down_inject, xn_2d), 1.0f / (float) hc);
+++            lo     = ggml_view_2d(ctx, lo_inject, n_lo, n_tokens, lo_inject->nb[1], 0);
+++            inject = ggml_view_2d(ctx, lo_inject, hc, n_tokens, lo_inject->nb[1], ggml_row_size(lo_inject->type, n_lo));
+++        } else {
+++            ggml_tensor * w_down = ggml_new_tensor_2d(ctx, wtype, hc_dim, n_lo);
+++            ggml_set_name(w_down, "w_down");
+++            lo = ggml_scale(ctx, ggml_mul_mat(ctx, w_down, xn_2d), 1.0f / (float) hc);
+++        }
+++        lo = ggml_silu(ctx, lo);
+++
+++        ggml_tensor * w_up = ggml_new_tensor_2d(ctx, wtype, n_lo, hc_dim);
+++        ggml_set_name(w_up, "w_up");
+++        ggml_tensor * gate = ggml_mul_mat(ctx, w_up, lo);
+++
+++        ggml_tensor * mixed = ggml_dsv4_hc_pre_gated(ctx, xn, ggml_reshape_3d(ctx, gate, n_embd, hc, n_tokens), 1.0f / (float) hc);
+++
+++        if (!merged) {
+++            ggml_tensor * w_inject = ggml_new_tensor_2d(ctx, wtype, hc_dim, hc);
+++            ggml_set_name(w_inject, "w_inject");
+++            inject = ggml_scale(ctx, ggml_mul_mat(ctx, w_inject, xn_2d), 1.0f / (float) hc);
+++        }
+++
+++        ggml_tensor * w_blk = ggml_new_tensor_2d(ctx, wtype, n_embd, n_embd);
+++        ggml_set_name(w_blk, "w_blk");
+++        ggml_tensor * blk_out = ggml_mul_mat(ctx, w_blk, mixed);
+++
+++        ggml_tensor * w = ggml_scale(ctx, ggml_sigmoid(ctx, inject), 2.0f);
+++        ggml_tensor * out = ggml_dsv4_hc_post(ctx, blk_out, x, w, nullptr);
+++        ggml_set_name(out, "out");
+++        return out;
+++    }
+++
+++    void initialize_tensors(ggml_context * ctx) override {
+++        for (ggml_tensor * t = ggml_get_first_tensor(ctx); t != nullptr; t = ggml_get_next_tensor(ctx, t)) {
+++            if (t->op != GGML_OP_NONE) {
+++                continue;
+++            }
+++            // weights near 1/sqrt(k), so the inject rows reach both tails of the sigmoid
+++            init_tensor_uniform(t, -0.5f, 0.5f);
+++        }
+++    }
+++};
+++
++ // GGML_OP_SSM_CONV
++ struct test_ssm_conv : public test_case {
++     const ggml_type type;
++@@ -12780,6 +12872,15 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
++             test_cases.emplace_back(new test_dsv4_hc_chain(GGML_TYPE_Q4_0, n_embd, n_tokens, false, false));
++         }
++     }
+++    // qwen4exp's sublayer: Q8_0 is what the {mul_mat, scale, silu} fusion takes (single column),
+++    // Q4_0 and the prompt batches check the paths it declines; 2048/256 is Qwen4-35B-A3B
+++    for (bool merged : {true, false}) {
+++        for (int64_t n_tokens : {1, 7}) {
+++            test_cases.emplace_back(new test_qwen4_hc_sublayer(GGML_TYPE_Q8_0, 64, 32, n_tokens, merged));
+++            test_cases.emplace_back(new test_qwen4_hc_sublayer(GGML_TYPE_Q8_0, 2048, 256, n_tokens, merged));
+++            test_cases.emplace_back(new test_qwen4_hc_sublayer(GGML_TYPE_Q4_0, 64, 32, n_tokens, merged));
+++        }
+++    }
++ 
++     for (ggml_type type : {GGML_TYPE_F16, GGML_TYPE_F32}) {
++         // blocks with extra cells and scores (k-pool)
++@@ -16482,6 +16583,9 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
++         test_cases.emplace_back(new test_dsv4_hc_post(2560, n_tokens, true));       // synthetic, Qwen4-Exp kernel without the gate chain
++     }
++ 
+++    // qwen4exp's hyper-connection sublayer as Qwen4-35B-A3B decodes it (Q8_0 hc weights)
+++    test_cases.emplace_back(new test_qwen4_hc_sublayer(GGML_TYPE_Q8_0, 2048, 256, 1, true));
+++
++     // Qwen3.8-Flash-Next pooled indexer prefill.
++     test_cases.emplace_back(new test_lightning_indexer(128, 4, 1088, 1024, 1, 1, GGML_TYPE_F32));
++     test_cases.emplace_back(new test_lightning_indexer(128, 4, 1088, 1024, 1, 1, GGML_TYPE_Q4_0));
+-- 
+2.43.0
+
