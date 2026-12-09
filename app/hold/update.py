@@ -754,10 +754,26 @@ def _run_moves(ctx: _Ctx, mk: dict, started: str) -> dict:
         mk = update_state.read(ctx.root, ctx.name) or mk
     if not _scanned(mk, run_):
         scan = mk.get("scan") or {}
-        raise _Failed(f"the scan of run {run_} met {((scan.get('counts') or {}).get('container_errors') or '?')} "
-                      f"file(s) it could not enumerate (the collection's log names them); nothing "
-                      f"is built from a run read in part")
+        if scan.get("again") and scan.get("run") == run_:
+            # a container the scan is still building (wikidata's bounded,
+            # resuming pack build: its scan says "again") is not one it
+            # could not read — a deferral, spending no try; the strikes of
+            # 2026-12-03..05 were this
+            raise _Waiting(f"the scan of run {run_} resumes a container still being built "
+                           f"({scan['again']})")
+        raise _Failed(read_in_part(run_, scan))
     return _done(ctx, mk, "run", started, dict((mk.get("scan") or {}).get("counts") or {}))
+
+
+def read_in_part(run_: str, scan: dict) -> str:
+    """Why a run read in part is refused, naming the files the scan could not
+    enumerate (`note_scan` keeps them): the log that also names them
+    rotates, and wikidata's failure of 2026-12-05 outlived it."""
+    named = scan.get("unenumerable") or []
+    where = "; ".join(named) if named else "the collection's log names them"
+    count = (scan.get("counts") or {}).get("container_errors") or "?"
+    return (f"the scan of run {run_} met {count} file(s) it could not enumerate "
+            f"({where}); nothing is built from a run read in part")
 
 
 def _scanned(mk: dict, run_: str) -> bool:
@@ -784,7 +800,12 @@ def note_scan(collection, stats: dict) -> None:
     update_state.write_at(p, {**mk, "scan": {
         "run": run_, "complete": errors == 0, "at": _iso(),
         "counts": {k: stats.get(k, 0) for k in ("seen", "added", "changed", "missing_txt", "relocated",
-                                                 "withdrawn", "container_errors")}}})
+                                                 "withdrawn", "container_errors")},
+        # which files, so the failure names them after the log rotated away
+        "unenumerable": list(stats.get("unenumerable") or []),
+        # the scan resumes a container next round (a pack still building):
+        # the run step defers instead of counting a failure
+        "again": stats.get("again")}})
 
 
 # ---- records, snapshot --------------------------------------------------------

@@ -98,6 +98,9 @@ def _clear_cursor_if_relocated(con, collection, root) -> bool:
 # batch instead of once per row). An interrupted batch re-yields next scan
 # — the cursor only advances past containers whose rows are committed.
 DISCOVER_BATCH_REFS = 2000
+# the unenumerable containers a scan's stats name (`stats["unenumerable"]`),
+# beside their count: enough to act on, bounded for a run that fails whole
+UNENUMERABLE_KEPT = 10
 
 
 #: how often a scan says where it is, at most (operator, 2026-11-25: "Every
@@ -311,6 +314,9 @@ def sync_collection(con, collection, *, stop=None, adopt: bool = False) -> dict:
         stats["resigned"] = counts["resigned"]
     if counts["container_errors"]:
         stats["container_errors"] = counts["container_errors"]
+        # their names travel with the count, so the update that refuses a
+        # run read in part names them after the log has rotated away
+        stats["unenumerable"] = list(counts.get("unenumerable") or [])
     if counts["superseded"]:
         stats["superseded"] = counts["superseded"]
     if counts["withdrawn"]:
@@ -588,7 +594,8 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
     from app import validity as _validity
     vday = _validity.today(collection) if collection is not None else None
     now = int(time.time())
-    local = {k: 0 for k in counts}
+    local = {k: 0 for k, v in counts.items() if isinstance(v, int)}
+    unenumerable: list[str] = []             # what a failed scan names (UNENUMERABLE_KEPT of them)
     writes: list[tuple[str, tuple]] = []
     order = getattr(plugin, "origin_order", None)
     to_withdraw: list[str] = []
@@ -642,6 +649,7 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
             # collection's events) and lets a later clean scan heal it by
             # simply not reporting it again.
             local["container_errors"] += 1
+            unenumerable.append(f"{ref.locator or ref.native_id}: {ref.error}"[:300])
             db.log_event(con, "warn", "discover",
                          f"container not enumerable: {ref.error}", None)
             continue      # a scan report is not a document, so it is not "seen"
@@ -918,6 +926,9 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
                                                   f"removes any stray row"[:400])
     for k, v in local.items():
         counts[k] += v
+    if unenumerable:
+        kept = counts.setdefault("unenumerable", [])
+        kept.extend(unenumerable[:max(0, UNENUMERABLE_KEPT - len(kept))])
     return True
 
 
