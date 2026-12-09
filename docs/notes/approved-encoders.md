@@ -338,7 +338,7 @@ something in it — never to make the four wrappers equal (RULE 1).
   - v5.0.1 + 0001 + 0011 + 0019 + 0024 (readiness poll) + 0027 (park) + 0029 (watchdog settings hang) + 0031 (a refused park logs its memory reading);
   - run ids the same before and after the swap; nemotron's read from `hold embedder run`, the same run as the fade pass's gate 5.
 - **0032 may now go** (the paced engine `95d9f59679df` is live; its own pass and swap first): a park counts the ZFS ARC's evictable part as room, no more than size − c_min, − 1 GiB, capped by a cgroup's room. Safe only with a paced engine.
-- **ZFS keeps 14 GiB free** (`zfs_arc_sys_free`, node-runbook.md §1), so 0032 is a second margin there.
+- **ZFS keeps 6 GiB free** (`zfs_arc_sys_free`, node-runbook.md §1; 14 GiB until the operator's "B" of 2026-12-09), so 0032 is a second margin there.
 
 The difference between the two wrappers is #882 alone, and it acts only on a
 `LoadModel` repeated for a model the process already holds — which only the

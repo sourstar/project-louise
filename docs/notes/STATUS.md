@@ -2004,7 +2004,8 @@ measured (published figures disagree).
   how to proceed": installed, no bench.
 - **SERVER 0032 LIVE AGAIN since 2026-11-28 13:46Z** (München, the operator's "Now"; wrongly rolled back by a script at
   11-27 21:51Z, the acceptance having passed, parking-step-2.md §15.1). Next: `zfs_arc_sys_free` 14 → 4 GiB on the operator's
-  word, R1 again, the 0036 card test.
+  word, R1 again, the 0036 card test. (2026-12-09: the operator's "B", 14 → 6 GiB, for gutenberg's scan — scheduling-log.md;
+  R1 again with it.)
 - **LIVE since 2026-11-29 13:59Z: engine `2730aa92d06d` (`engine-memory.series`: engine-pace + 0041), OUT OF DEVICE MEMORY IS
   A REFUSAL** (docs/notes/out-of-memory-refusal.md; the operator: "Yes to all three"). München's swap pass ended 14:31:44Z:
   "engine louise-sycl-f16-llama-cpp-2730aa92d06d-stack-7c301a7ba437 live with the vega-louise-llama-cpp package at 1ac1ecc;

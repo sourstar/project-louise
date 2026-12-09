@@ -3974,3 +3974,37 @@ retry.
 - a part writer's top RSS against 2.41 GB;
 - records/s or entities/s against the retry's run before 18:20Z, so the
   cost of fewer children shows.
+
+## 2026-12-09 — ZFS keeps 6 GiB free, not 14 (`zfs_arc_sys_free`; the operator's "B")
+
+**BEFORE** (München, scanrows2, in the statahead row above):
+- gutenberg's scan is the ARC: cold 1,148.6 s at 147 demand_metadata
+  misses/s, disks at 38 / 20 / 37 / 19 r/s; warm 4.3–8.4 s, no disk read;
+- today's passes, 862 / 1,820 / 2,179 s, were cold ones;
+- the ARC was at no_grow, 6.5–10.4 GB of its 16 GiB c_max, held there
+  by `zfs_arc_sys_free` 14 GiB.
+
+**THE SCENARIO.** The host's 61 GiB; the ARC capped at 16 GiB
+(`zfs_arc_max`). No model's YAML sets a park reserve, so the engine's
+default of 2 GiB applies. That is under 6 GiB, as parking-step-2.md §15
+requires.
+
+**THE CHANGE.** `zfs_arc_sys_free` 15,032,385,536 → 6,442,450,944 B,
+live and in TrueNAS's POSTINIT command id 7 (node-runbook.md §1). One
+change, alone. The operator, 2026-12-09, choosing "B" from:
+- A, the status quo;
+- B, 6 GiB;
+- C, metadata preferred at 14 GiB.
+It also does, at 6 GiB rather than 4, what their 11-27 "1" had planned
+after the park acceptance and never applied.
+
+**AFTER.** Owed:
+- the next two gutenberg passes after a gap: seconds, and
+  demand_metadata misses/s, against 1,148.6 s and 147/s;
+- a day of the ARC's size, and of the host's lowest MemAvailable;
+- any oom-kill outside a container's own cap (`journalctl -k`);
+- R1 of the paced-park acceptance again on `qual-bge-m3-paced` and
+  `-nores` (parking-step-2.md §15.1), judged on `park_http`'s result.
+Back to 14 GiB if host memory pressure shows. If the passes are warm,
+statahead (926318ef) is closed unmerged.
+
