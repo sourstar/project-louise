@@ -9082,7 +9082,9 @@ def _on_oom_kill(before: int, after: int) -> None:
                                    "killed": oom_hold.victim_seen(),
                                    "in_flight": parallel.in_flight(), "reserved": parallel.reserved(),
                                    "processes_before": oom_hold.last_sample(),
-                                   "processes_now": oom_hold.processes()})
+                                   "processes_now": oom_hold.processes(),
+                                   # the cgroup's last minutes, sample by sample (2026-12-09)
+                                   "cgroup_series": oom_hold.series_now()})
     print(f"[oom] {oom_hold.describe(rec)}", file=sys.stderr, flush=True)
     _oom_held.set()
     _handle_sigterm(signal.SIGTERM, None)
