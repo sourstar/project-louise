@@ -754,13 +754,15 @@ def _run_moves(ctx: _Ctx, mk: dict, started: str) -> dict:
         mk = update_state.read(ctx.root, ctx.name) or mk
     if not _scanned(mk, run_):
         scan = mk.get("scan") or {}
-        if scan.get("again") and scan.get("run") == run_:
+        waits_on = scan.get("again") or scan.get("busy")
+        if waits_on and scan.get("run") == run_:
             # a container the scan is still building (wikidata's bounded,
             # resuming pack build: its scan says "again") is not one it
             # could not read — a deferral, spending no try; the strikes of
-            # 2026-12-03..05 were this
+            # 2026-12-03..05 were this; nor is one another process is
+            # writing (its `busy`: deferral is not failure)
             raise _Waiting(f"the scan of run {run_} resumes a container still being built "
-                           f"({scan['again']})")
+                           f"({waits_on})")
         raise _Failed(read_in_part(run_, scan))
     return _done(ctx, mk, "run", started, dict((mk.get("scan") or {}).get("counts") or {}))
 
@@ -805,7 +807,10 @@ def note_scan(collection, stats: dict) -> None:
         "unenumerable": list(stats.get("unenumerable") or []),
         # the scan resumes a container next round (a pack still building):
         # the run step defers instead of counting a failure
-        "again": stats.get("again")}})
+        "again": stats.get("again"),
+        # another process writes a container (a pack under derived.Busy):
+        # the run step waits on it as on `again`
+        "busy": stats.get("busy")}})
 
 
 # ---- records, snapshot --------------------------------------------------------

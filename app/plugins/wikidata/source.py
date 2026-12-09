@@ -433,6 +433,7 @@ class WikidataSource:
             except derived.Busy as e:
                 # another process writes the pack (a records build's codes, a
                 # regroup, another collection's scan of the same dump): deferred
+                state.busy = f"pack build deferred: {e}"[:200]
                 yield DocRef(source_id=self.source_id, native_id=dump.name, locator=str(dump),
                              scope="container", error=f"pack build deferred: {e}; resumes next scan"[:300])
                 continue
