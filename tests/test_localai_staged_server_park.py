@@ -412,7 +412,8 @@ def test_a_pinned_model_is_parked_when_told_and_never_by_the_watchdog_itself():
     # §10's first step says what the route answers where there are no counts, as measured
     assert "the route answers HTTP 500 for it (§12;" in NOTE
     bugs = (ROOT / "docs" / "notes" / "localai-bugs.md").read_text(encoding="utf-8")
-    assert "defects found (B1–B30)" in bugs, "B26 is in the log, and B27–B30 after it"
+    head = re.search(r"defects found \(B1–B(\d+)\)", bugs)
+    assert head is not None and int(head.group(1)) >= 30, "B26 is in the log, and B27–B30 at least after it"
     row = next(line for line in bugs.splitlines() if line.startswith("| B26 | defect |"))
     assert "`config.Model + \".bin\"`" in row and "**to file upstream**" in row
 

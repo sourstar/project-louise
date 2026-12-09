@@ -166,7 +166,8 @@ def test_the_server_carries_b28_and_b27_s_fixes_as_filed():
     lines = _lines(SERVER)[1]
     b28 = "v520/server/0012-fix-xsysinfo-a-GPU-whose-driver-says-its-memory-is-i.patch"
     b27 = "v520/server/0013-fix-xsysinfo-an-integrated-GPU-beside-a-discrete-one.patch"
-    assert lines[-4:-1] == ["v520/server/0011-fix-xsysinfo-a-clinfo-that-failed-is-asked-again-not.patch", b28, b27]
+    i = lines.index("v520/server/0011-fix-xsysinfo-a-clinfo-that-failed-is-asked-again-not.patch")
+    assert lines[i:i + 3] == ["v520/server/0011-fix-xsysinfo-a-clinfo-that-failed-is-asked-again-not.patch", b28, b27]
     filed = UPSTREAM / "localai-integrated-gpu-beside-discrete"
     _carries_as_filed(b28, filed / "1-dedicated-memory-from-the-driver.diff")
     _carries_as_filed(b27, filed / "2-integrated-gpu-out-of-the-totals.diff")
@@ -179,10 +180,164 @@ def test_the_server_reports_raphael_s_512_mb():
     (#12058). Carried last, as 0014, with the spec of Raphael beside a B70."""
     lines = _lines(SERVER)[1]
     patch = "v520/server/0014-fix-xsysinfo-an-APU-s-carve-out-is-its-VRAM-its-GTT-.patch"
-    assert lines[-1] == patch
+    assert lines.index(patch) == lines.index("v520/server/0013-fix-xsysinfo-an-integrated-GPU-beside-a-discrete-one.patch") + 1
     carried = (PATCHES / patch).read_text(encoding="utf-8")
     for said in ('json:"shared_pool_total,omitempty"', "func (g GPUMemoryInfo) UsableVRAM() uint64",
                  "modelDevices(plausibleDevices(usableMemory(gpus)))", "VRAMBytes: g.UsableVRAM()",
                  "reports Raphael's 512 MiB beside a discrete card, and keeps it out of the totals"):
         assert said in carried, said
-    assert "| server (`server.series`) | the same | P1 + 13 | `bf476753` (" in README
+    assert "`bf476753` before 0015, `db6e0222` before 0014" in README
+
+
+def test_the_server_ignores_another_app_s_token_cookie():
+    """B31 (2026-12-09, Bug via München: "I cannot install studio addon"): the browser-session check refused every
+    request with a "token" cookie, and Open WebUI, on another port of the node's address, keeps its sign-in in one;
+    cookies do not isolate ports. The server series ends with the diff written out for upstream, line for line:
+    the cookie refuses only when it is a credential of this server, and counts as one where that cannot be told."""
+    lines = _lines(SERVER)[1]
+    patch = "v520/server/0015-fix-addons-another-app-s-token-cookie-does-not-refus.patch"
+    assert lines[-1] == patch
+    assert lines[-2] == "v520/server/0014-fix-xsysinfo-an-APU-s-carve-out-is-its-VRAM-its-GTT-.patch"
+    _carries_as_filed(patch, UPSTREAM / "localai-token-cookie-other-app" / "token-cookie-not-a-credential.diff")
+    carried = (PATCHES / patch).read_text(encoding="utf-8")
+    for said in ("func TokenCookieIsCredential(c echo.Context) bool", "c.Set(contextKeyCredentialCheck, credential)",
+                 "if !launcherTab(c, s) && auth.TokenCookieIsCredential(c) {",
+                 "return !errors.Is(err, gorm.ErrRecordNotFound)",
+                 "accepts the tab with another application's token cookie",
+                 "refuses any token cookie where the auth middleware did not run",
+                 "refuses the session with a named key of this server in the token cookie"):
+        assert said in carried, said
+    assert "| server (`server.series`) | the same | P1 + 14 | `53b00359` (`bf476753` before 0015," in README
+    assert "The tree after 0015 is 53b00359." in " ".join(SERVER.read_text(encoding="utf-8").split())
+
+
+# The engine live before the v5.2.0 update (54b5ded537bc, 2026-12-06 to 2026-12-08) and the v5.2.0 engine that
+# carries all of it. The v520 port was carried from engine-qwen4-fa.series and left out five of the live engine's
+# patches (found 2026-12-09, #64); engine-520-launches.series adds them back.
+LIVE_ENGINE = PATCHES / "staged" / "engine-qwen4-launches.series"
+LAUNCHES = PATCHES / "staged" / "engine-520-launches.series"
+LAUNCHES_NAME = "23c894a110b0"
+# the live engine's patches the port left out: staged patch -> its v520 commit (inner 1041-1045, in that order)
+LEFT_OUT = {
+    "staged/0047-llama-cpp-sycl-qwen4-hc-fusions.patch":
+        "v520/engine/0037-perf-llama-cpp-SYCL-fuses-Qwen4-s-hyper-connection-s.patch",
+    "staged/0048-llama-cpp-sycl-moe-small-launches.patch":
+        "v520/engine/0038-perf-llama-cpp-SYCL-a-hybrid-MoE-s-small-decode-laun.patch",
+    "staged/0049-llama-cpp-sycl-graph-execs-per-topology.patch":
+        "v520/engine/0039-perf-llama-cpp-SYCL-graphs-one-executable-kept-per-l.patch",
+    "staged/0050-llama-cpp-sycl-q8-1-block-sum.patch":
+        "v520/engine/0040-fix-llama-cpp-SYCL-q8_1-block-sum-of-the-rounded-val.patch",
+    "staged/0052-llama-cpp-sycl-graph-updatable-copies.patch":
+        "v520/engine/0041-fix-llama-cpp-SYCL-graphs-a-recording-s-copies-are-k.patch",
+}
+# inner patches of the live engine that no v5.2.0 engine carries, each because upstream has it
+LIVE_UPSTREAM_HAS = {
+    "model-qwen4": "qwen4_moe",            # llama.cpp a4e5552d
+    "sycl-top-k-mask": "#33697",           # master's kernel; 1033 keeps the switch (sycl-top-k-mask-switch)
+}
+
+
+def _inner_left(series: Path) -> dict[str, str]:
+    """The inner patches a series leaves in LocalAI's tree: name without its number -> file."""
+    left: dict[str, str] = {}
+    for line in _lines(series)[1]:
+        for gone in _inner_deleted(PATCHES / line):
+            left.pop(gone.split("-", 1)[1].removesuffix(".patch"), None)
+        for new in sorted(_inner_added(PATCHES / line)):
+            left[new.split("-", 1)[1].removesuffix(".patch")] = new
+    return left
+
+
+def _inner_content(patch: Path) -> str:
+    """The one inner patch file a LocalAI patch adds, as it lands in LocalAI's tree."""
+    blocks = [b for b in patch.read_text(encoding="utf-8").split("\ndiff --git ")
+              if b.startswith("a/" + INNER_DIR) and "\nnew file mode" in b]
+    assert len(blocks) == 1, patch.name
+    body = blocks[0].split("\n@@", 1)[1].split("\n", 1)[1]
+    return "\n".join(l[1:] for l in body.split("\n") if l.startswith("+"))
+
+
+def _added_lines(inner: str) -> list[str]:
+    code = inner[inner.index("\ndiff --git"):]
+    return sorted(l[1:] for l in code.split("\n") if l.startswith("+") and not l.startswith("+++"))
+
+
+def test_every_inner_patch_of_the_live_engine_is_carried_into_the_v520_engine():
+    """A port carries what is LIVE: every inner llama.cpp patch of the engine before the update is in its v5.2.0
+    successor under the same name, or upstream has it and the README says so. 9aac1aeea700 (engine-520-master)
+    lacks exactly the five LEFT_OUT; engine-520-launches lacks none."""
+    live, launches, master = _inner_left(LIVE_ENGINE), _inner_left(LAUNCHES), _inner_left(MASTER)
+    assert set(LIVE_UPSTREAM_HAS) <= set(live) and not set(LIVE_UPSTREAM_HAS) & set(launches)
+    assert set(live) - set(LIVE_UPSTREAM_HAS) <= set(launches), sorted(set(live) - set(launches))
+    left_out = {next(iter(_inner_added(PATCHES / old))).split("-", 1)[1].removesuffix(".patch") for old in LEFT_OUT}
+    assert set(live) - set(LIVE_UPSTREAM_HAS) - set(master) == left_out
+    assert "sycl-top-k-mask-switch" in launches
+    for said in LIVE_UPSTREAM_HAS.values():
+        assert said in README, said
+
+
+def test_the_launches_engine_is_master_plus_the_five_patches_the_port_left_out():
+    """engine-520-launches = engine-520-master (9aac1aeea700) + one commit per left-out patch, in qwen4-launches'
+    order, each adding its inner patch renumbered after every other (1041-1045: 1035 and 1040 were taken)."""
+    master, launches = _lines(MASTER), _lines(LAUNCHES)
+    assert launches[0] == master[0] == BASE
+    assert launches[1] == master[1] + list(LEFT_OUT.values())
+    assert [l for l in _lines(LIVE_ENGINE)[1] if l in LEFT_OUT] == list(LEFT_OUT)
+    before = set()
+    for line in master[1]:
+        before |= _inner_added(PATCHES / line)
+    for number, (old, new) in enumerate(LEFT_OUT.items(), start=1041):
+        (old_inner,), (new_inner,) = _inner_added(PATCHES / old), _inner_added(PATCHES / new)
+        assert new_inner == f"{number}-{old_inner.split('-', 1)[1]}" and max(before) < new_inner
+        before.add(new_inner)
+
+
+def test_each_left_out_patch_is_carried_with_the_same_change():
+    """The carried inner patch keeps its description and adds the very lines the live one added. The one exception
+    is 1042's concat tests: master has CUDA's (#33463, #33389), so those lines are not added twice."""
+    for old, new in LEFT_OUT.items():
+        was, now = _inner_content(PATCHES / old), _inner_content(PATCHES / new)
+        assert now.split("\n", 1)[0] == was.split("\n", 1)[0], new
+        assert "Rebased 2026-12-09 onto llama.cpp master 7c02357" in now, new
+        added_was, added_now = _added_lines(was), _added_lines(now)
+        missing = list(added_was)
+        for line in added_now:
+            assert line in missing, (new, line)
+            missing.remove(line)
+        if "moe-small-launches" in old:
+            assert missing and all(not l.strip() or l.strip() == "}" or l.strip().startswith("//")
+                                   or "test_concat(" in l or l.strip().startswith("for (int64_t ne3") for l in missing)
+        else:
+            assert not missing, (new, missing)
+    switches = "".join((PATCHES / p).read_text(encoding="utf-8") for p in LEFT_OUT.values())
+    for switch in ("GGML_SYCL_ENABLE_FUSION", "GGML_SYCL_DISABLE_MMVF", "GGML_SYCL_GRAPH_EXECS",
+                   "GGML_SYCL_Q8_1_INPUT_SUM"):
+        assert switch in switches, switch
+
+
+def test_the_launches_engine_is_a_series_of_mails_with_its_name_held():
+    base, lines = _lines(LAUNCHES)
+    assert base == BASE and all((PATCHES / l).is_file() for l in lines) and len(lines) == len(set(lines))
+    for line in lines:
+        text = (PATCHES / line).read_text(encoding="utf-8")
+        assert text.startswith("From 0000000000000000000000000000000000000000 "), line
+        assert not re.search(r"^(Signed-off-by|Co-Authored-By):", text[:text.index("\n---\n")],
+                             re.MULTILINE | re.IGNORECASE)
+    done = subprocess.run(["sh", str(ROOT / "deploy" / "localai" / "llama-cpp" / "build.sh"), "sycl_f16",
+                           "/nonexistent"], capture_output=True, text=True, check=False,
+                          env=dict(os.environ, SERIES_FILE=str(LAUNCHES), NAME_ONLY="1"), cwd=ROOT)
+    assert done.stdout.strip() == LAUNCHES_NAME, done.stderr
+    assert LAUNCHES_NAME in README and "engine-520-launches" in README
+    assert "| P1 + 40 | `e89f2589` (`6a50f490` before 0037) |" in README
+
+
+def test_each_carried_patch_says_what_it_passed_on_the_cpu_device():
+    """München asked for the name once test-backend-ops passes on SYCL's CPU device (2026-12-09): each carried
+    commit says which cases it passed there and what only a card can run, and claims no card run."""
+    for new in LEFT_OUT.values():
+        text = (PATCHES / new).read_text(encoding="utf-8")
+        said = " ".join(text[:text.index("\n---\n")].split())
+        assert "On SYCL's OpenCL CPU device, the carried tree's test-backend-ops:" in said, new
+        assert re.search(r"\b(\d+)/\1\b", said[said.index("the carried tree's"):]), new
+    q8 = (PATCHES / LEFT_OUT["staged/0050-llama-cpp-sycl-q8-1-block-sum.patch"]).read_text(encoding="utf-8")
+    assert "FLASH_ATTN_EXT stops on SIGFPE" in " ".join(q8.split())
