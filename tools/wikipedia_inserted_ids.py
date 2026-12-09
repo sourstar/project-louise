@@ -114,7 +114,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  inside a closed part's range (placed in it): {inside}")
     print(f"  past their slice's last closed part (appended): {appended}")
     print(f"  in a slice with no closed part: {no_closed}")
-    print(f"  REFUSED, between closed parts: {refused}")
+    print(f"  in a GAP between closed parts (refused until 2026-12-09; now re-issue the part below): {refused}")
     for s, n in sorted(by_slice.items(), key=lambda kv: -kv[1])[:10]:
         print(f"    {s}: {n}")
     print("examples:")
