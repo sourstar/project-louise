@@ -126,11 +126,11 @@ def warm() -> None:
         # the shape probe asks the model's tokenizer, which loads the model
         # when cold: bounded like the request that follows it
         if shape(bound_s) == SHAPE_T5:
-            _t5_completion("it", "OK", bound_s, {dispatch.LEVEL_HEADER: "translate"}, max_tokens=4,
+            _t5_completion("it", "OK", bound_s, dispatch.header_for(dispatch.Level.TRANSLATE), max_tokens=4,
                            warm=True)
         else:
             _completion({"items": [{"text": "OK", "to": "it"}]}, bound_s,
-                        {dispatch.LEVEL_HEADER: "translate"}, max_tokens=16)
+                        dispatch.header_for(dispatch.Level.TRANSLATE), max_tokens=16)
 
     model_load.ensure_loaded(config.TRANSLATE_URL, config.TRANSLATE_MODEL, warm_request,
                              caller="translation", max_age_s=0.0)
@@ -302,7 +302,9 @@ def _tokenize(text: str, timeout: float) -> list[int] | None:
     body = {"content": text}
     if config.TRANSLATE_MODEL:
         body["model"] = config.TRANSLATE_MODEL
-    r = httpx.post(f"{config.TRANSLATE_URL}/v1/tokenize", json=body, timeout=timeout)
+    # its level too (09 §9.12: every request to a model endpoint carries one)
+    r = httpx.post(f"{config.TRANSLATE_URL}/v1/tokenize", json=body, timeout=timeout,
+                   headers=dispatch.level_headers())
     if r.status_code != 200:
         return None
     tokens = r.json().get("tokens")
@@ -538,7 +540,8 @@ def _t5_languages(timeout: float = 30.0) -> frozenset[str]:
         body: dict = {"tokens": list(range(start, start + step))}
         if config.TRANSLATE_MODEL:
             body["model"] = config.TRANSLATE_MODEL
-        r = httpx.post(f"{config.TRANSLATE_URL}/v1/detokenize", json=body, timeout=timeout)
+        r = httpx.post(f"{config.TRANSLATE_URL}/v1/detokenize", json=body, timeout=timeout,
+                       headers=dispatch.level_headers())
         if r.status_code != 200:
             step //= 2                       # past the end: narrow the chunk
             continue
@@ -694,5 +697,5 @@ def translate_reading(model: str, text: str, src: str, to: str) -> str | None:
 def _reading_warm(model: str, bound_s: float) -> None:
     path, body = _reading_request(model, "OK", "en", "it") or ("/v1/completions", {"model": model, "prompt": "OK"})
     r = httpx.post(f"{config.TRANSLATE_URL}{path}", json={**body, "max_tokens": 4},
-                   timeout=bound_s, headers={dispatch.LEVEL_HEADER: "translate"})
+                   timeout=bound_s, headers=dispatch.header_for(dispatch.Level.TRANSLATE))
     httpc.raise_for_status(r)

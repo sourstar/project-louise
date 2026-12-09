@@ -35,3 +35,24 @@ def test_the_ask_page_keeps_and_sends_its_conversation(isolated_config, tmp_path
     report = run.stdout + run.stderr
     assert run.returncode == 0 and "ALL PASSED" in run.stdout, report
     assert "FAIL" not in run.stdout, report
+
+
+OFFER = Path(__file__).parent / "browser" / "ask_followups_offer.js"
+
+
+def test_the_ask_page_offers_follow_ups_searches_them_ahead_and_picks_one(isolated_config, tmp_path):
+    """docs/notes/hands-free-voice.md §10.2, Decision 6: off by default; on, an
+    answer's end asks for them; shown marked as the model's; each searched
+    ahead with the question's own settings, standing alone; a tap asks one
+    with `reuse`; a typed one never reuses; a new conversation drops them."""
+    (tmp_path / "ask.html").write_text(TestClient(app).get("/ask").text, encoding="utf-8")
+    hits = [{"chunk_id": "c:1:0:1", "book_id": 1, "source_collection": "c", "lang": "it",
+             "title": "Title 1", "authors": "", "chapter": "Chapter 1",
+             "text": "Garibaldi nacque a Nizza.", "origin_url": None}]
+    (tmp_path / "results.html").write_text(web.TEMPLATES.env.get_template("_ask_results.html").render(
+        result={"hits": hits, "timings": {"fts": 1}}), encoding="utf-8")
+    run = subprocess.run([browser_support.NODE, str(OFFER), str(tmp_path)], capture_output=True,
+                         text=True, timeout=300, env=browser_support.env())
+    report = run.stdout + run.stderr
+    assert run.returncode == 0 and "ALL PASSED" in run.stdout, report
+    assert "FAIL" not in run.stdout, report

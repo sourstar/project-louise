@@ -201,9 +201,9 @@ def test_the_page_sends_its_conversation_and_new_conversation_ends_it():
     only a whole answer joins them; "new conversation" empties them."""
     from pathlib import Path
     page = (Path(__file__).resolve().parents[1] / "app" / "templates" / "ask.html").read_text()
-    assert "history:convoTail()" in page
+    assert "history:pick?[]:convoTail()" in page, "a picked suggestion stands alone (§10.2)"
     assert "messages:[...convoTail(),{role:'user',content:q}]" in page
-    assert "end.state==='done'&&mine===goSeq)convoAdd(q,answerSrc)" in page
+    assert "end.state==='done'&&mine===goSeq){\n    convoAdd(q,answerSrc);" in page
     assert 'id="new-convo"' in page and "function newConversation(){convo=[]" in page
     assert f"CONVO_TURNS={condense.TURNS}" in page, "the page sends as many turns as the rewrite reads"
 

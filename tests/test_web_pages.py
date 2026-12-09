@@ -1342,9 +1342,9 @@ def test_ask_writes_the_answer_before_translating_the_entries(client):
     entries are minutes of it: the queue holds the page while the answer is
     written (operator, 2026-10-21: the answer box first)."""
     js = client.get("/ask").text
-    body = js[js.index("async function ask()"):]
+    body = js[js.index("async function ask(pick)"):]
     hold = body.index("tq.hold=true")
-    search = body.index("await search()")
+    search = body.index("await search(pick)")
     answer = body.index("relayStart('answer'")         # through the relay (app/relay.py)
     release = body.index("tq.hold=false")
     entries = body.index("tqPump();")
@@ -1354,7 +1354,7 @@ def test_ask_writes_the_answer_before_translating_the_entries(client):
 def test_a_new_search_or_switch_stops_the_translation_in_flight(client):
     js = client.get("/ask").text
     assert "langAbort.abort()" in js and "signal:ctl.signal" in js
-    search = js[js.index("async function search()"):js.index("async function ask()")]
+    search = js[js.index("async function search(pick)"):js.index("async function ask(pick)")]
     assert search.index("stopTranslating()") < search.index("relayStart('search'"), \
         "the model is freed before the search needs it"
 

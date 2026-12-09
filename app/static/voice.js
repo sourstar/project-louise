@@ -1410,6 +1410,9 @@
     const said = hfSaid(); if (said) fd.append('said', said);
     fd.append('page', HF_PAGE);                       // this page's own slot on the node, without an account
     if (wakeName.browser) fd.append('name', wakeName.browser); // the name this browser keeps, without an account
+    // the suggested follow-ups showing: their numbers are picks (§10.2)
+    const choices = typeof window.followupChoices === 'function' ? window.followupChoices() : 0;
+    if (choices) fd.append('choices', String(choices));
     // BOUNDED (architecture's read of 535b2f68, 3): a hung node or network
     // would hold the one clip in flight, and hands-free would hear nothing
     // new — a passenger's clip then replacing a waiting "Philippe, stop"
@@ -1435,6 +1438,17 @@
     if (c === 'stop') {
       stopReading();
       if (writing && typeof window.abortAsk === 'function') window.abortAsk();
+      return;
+    }
+    if (c === 'pick') {
+      // A SUGGESTED FOLLOW-UP, by its number (§10.2): asked as a dictated
+      // question is, its answer read by itself
+      const t = typeof window.followupText === 'function' ? window.followupText(d.pick) : null;
+      if (!t) return;
+      stopReading();
+      if (writing && typeof window.abortAsk === 'function') window.abortAsk();
+      dictated = t; hfSay('');
+      window.pickFollowup(d.pick);
       return;
     }
     if (!d.text) return;
@@ -1638,6 +1652,14 @@
       // and the next question's phrases are fetched
       if (!reading) { endCue(); reportPhrases(); }
       fillersFor = null; prefetchFillers();
+    },
+    // the answer's spoken tail grew (the follow-up offer, ask.html
+    // `offerFollowups`): a reading still under way takes it in; false when
+    // none is, and nothing is read
+    answerTail(lang) {
+      if (!reading || (lang || null) !== answerLang) return false;
+      follow();
+      return true;
     },
     answerCleared() {
       writing = false; stopReading(); dropAhead(); if (speak) speak.hidden = true;
