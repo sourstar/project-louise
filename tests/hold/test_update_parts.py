@@ -107,8 +107,13 @@ def test_a_scan_tells_the_update_only_when_it_read_the_moved_run_whole(tmp_path)
     assert update_state.read(tmp_path, "wikipedia").get("scan") is None
     update.note_scan(SimpleNamespace(snapshot="20261001", manifest_path=c.manifest_path), {"seen": 3})
     assert update_state.read(tmp_path, "wikipedia").get("scan") is None, "another run's scan"
-    update.note_scan(c, {"seen": 3, "changed": 1, "container_errors": 1})
-    assert update_state.read(tmp_path, "wikipedia")["scan"]["complete"] is False
+    update.note_scan(c, {"seen": 3, "changed": 1, "container_errors": 1,
+                         "unenumerable": ["/c/broken.json.gz: EOFError"]})
+    partial = update_state.read(tmp_path, "wikipedia")["scan"]
+    assert partial["complete"] is False
+    # the failure names the file itself: the log that also does rotates away
+    assert "/c/broken.json.gz: EOFError" in update.read_in_part("20261101", partial)
+    assert "log names them" in update.read_in_part("20261101", {"counts": {"container_errors": 1}})
     update.note_scan(c, {"seen": 3, "changed": 1})
     scan = update_state.read(tmp_path, "wikipedia")["scan"]
     assert scan["complete"] is True and scan["run"] == "20261101" and scan["counts"]["changed"] == 1

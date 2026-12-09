@@ -62,6 +62,9 @@ def test_container_failure_creates_no_document(collection):
         "a container failure must never become a document row"
     assert "scan:broken.xml.gz" not in uids
     assert stats["container_errors"] == 1
+    # named in the stats too, so an update refusing the run names it after
+    # the log rotated away (app/hold/update.py `read_in_part`)
+    assert stats["unenumerable"] == ["/c/broken.xml.gz: unparseable container broken.xml.gz: EOFError"]
     assert stats["missing_txt"] == 1        # the broken DOCUMENT still counts
 
     # it is reported, not swallowed — the System page merges every
