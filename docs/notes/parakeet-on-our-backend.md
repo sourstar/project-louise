@@ -115,11 +115,75 @@ The reference is parakeet.cpp's `DiarizationModel::run_streaming` path (whole-cl
 - **Not run here:** LocalAI's HTTP route `/v1/audio/diarization` in front of it (the capability spec says it is
   offered; the route is LocalAI's own).
 
-## 6. Open
+## 6. On the card (München, `sycl_f16-12008e68e3f4` on the B70, 2026-12-09)
 
-- **München:** build `engine-520-speech` (`sycl_f16-12008e68e3f4`) and the server with `0016`, then on the B70: the
-  whole fixture against these CPU rows, the park cycle (`GGML_SYCL_PARKABLE=1`, `E2E_PARK=1`), and the gates as for
-  any new engine. The swap needs the operator's word, and so does the card that runs speech (B70, iGPU, or staying
-  on parakeet-cpp — asked once, 2026-12-09).
-- **#71:** speech recognition (parakeet TDT 0.6B v3) and WeSpeaker. Only then does the live STT model move, and only
-  on the operator's word.
+| row | result |
+|---|---|
+| 1. the whole fixture, q8_0 | segments 0 0.50-5.52 · 1 6.85-10.81 · 1 11.38-13.49 · 0 14.78-18.75 · 1 20.10-23.60 — parakeet.cpp's, the 10.81 edge included (our CPU q8_0 gives 10.82); first request 9,119 ms (JIT), second 83 ms |
+| 2. flash attention off | the same segments; 6,049 ms first, 63 ms second |
+| 3. park cycle | `park_size` 108,511,488; Diarize while parked 173 ms; `unparks` 1 |
+| 4. the other RPCs | `UNIMPLEMENTED`, as on the CPU |
+| 5. the swap | armed with the operator's A (engine + server `0016`), after the wikipedia update and deploy-90a19d2 |
+
+The GGUF is read by the engine's user through a ZFS ACL. The armed engine reads WAV only in `Diarize`; the live entry
+stays on parakeet-cpp until the speaker engine (§7) moves, which reads any format through ffmpeg.
+
+## 7. A speaker encoder beside the diarizer (#72, `engine-520-speaker`)
+
+The live entry `parakeet-cpp-nemotron-3-diarization-speakers` names `speaker_model:voice-detect-wespeaker-resnet34.gguf`:
+parakeet-cpp names known voices with it, gives speaker profiles, and answers `VoiceEmbed` and `VoiceVerify`. Moving
+the entry to our engine without that would lose information the entry gives today, so the engine does the same.
+
+- **Inner 1048, the architecture `voicedetect`.** voice-detect.cpp's WeSpeaker ResNet34 GGUF read as shipped: its
+  keys restated, its opaque ONNX tensor names renamed through the file's own manifest, any other voice-detect model
+  (ECAPA-TDNN, CAM++, ERes2Net) refused by name. The graph is voice-detect's portable path: stem conv, BasicBlocks,
+  mean and unbiased standard deviation over time, `seg_1` minus the mean embedding; CLS pooling, one embedding per
+  clip. The convolutions are `ggml_conv_2d_direct` (memory of the activations; an im2col grows with the clip by nine
+  times the input channels); `LLAMA_VOICEDETECT_IM2COL=1` takes im2col. `common/speaker.{h,cpp}`: the Kaldi FBank
+  (povey window, pre-emphasis, snip_edges, per-clip mean normalisation) and an embedding per clip in a context made
+  for it and freed after, so the weights park between calls.
+- **Backend `0046`.** `speaker_naming.h` is a port of parakeet.cpp's `speaker_identifier.cpp` and
+  `speaker_registry.cpp` and of parakeet-cpp's Go: the registry (a name's vectors summed into a centroid of normalised
+  vectors; family, dimension and weights fingerprints; strict mode), the offline naming (each slot's clean pieces of
+  ≥ 0.2 s, ≥ 2 s in all, the newest 30 s, one embedding; the best voice must reach the accept cosine and lead the
+  runner-up by the margin), the profiles JSON, the name score (`%.4f`, read back as float32), VoiceVerify (Go's
+  `cosineDistance`, confidence 0-100). Options as parakeet-cpp reads them: `speaker_threshold` (a distance;
+  accept = 1 − d), `speaker_margin`, `voice_verify_threshold`, `speaker_strict`; `speaker_component` refused.
+  `audio_input.h`: a 16 kHz mono 16-bit WAV is read as is, anything else goes through LocalAI's own ffmpeg command.
+  The two models park and come back together; a request holds both; Status names the encoder.
+- **Server `0017`** (`v520/server-speaker.series`): llama-cpp lists `VoiceEmbed`, `VoiceVerify` and
+  `speaker_recognition` (not `VoiceAnalyze`). `server.series` stays what is armed until this engine moves.
+- **A model file** (RULE 2: the operator names it; the options are the live entry's):
+
+  ```yaml
+  name: nemotron-3-diarization-speakers
+  backend: llama-cpp
+  parameters:
+    model: parakeet-cpp/nemotron-3-diarization-q8_0.gguf
+  known_usecases: [diarization, speaker_recognition]
+  options: [speaker_model:voice-detect-wespeaker-resnet34.gguf]
+  ```
+
+| check (CPU) | result |
+|---|---|
+| FBank against voice-detect.cpp `bca46bc`, three clips | identical byte for byte |
+| embedding against voice-detect's `embed_path` | cosine 1.00000000 (network max abs 7e-7) |
+| speed, 4 threads, a 3 s clip | direct 176 ms, im2col 134 ms (cosine 0.9999989), voice-detect 56 ms (its AVX-512 kernels) |
+| `test-speaker`; `test-llama-archs` | pass; 162 tests |
+| the naming against parakeet.cpp's own C++ (differential, 3,000 random recordings) | no difference |
+| `speaker_naming_test`, `audio_input_test`, `diarize_reply_test` | 62, 12, 20 checks pass |
+| end to end over gRPC against parakeet.cpp's C API, f16 diarizer | Status's identity, family, dimension; VoiceEmbed cosine 1.00000000 (3 clips and the 23.6 s file); VoiceVerify 0.197081 and 0.803867, equal; profiles equal with and without voices; names Ada and Bob equal; another family refused with the same words; names kept through the filters; MP3 44.1 kHz stereo; a loose threshold and margin equal |
+| the same, q8_0 diarizer | 7 differences, all from the diarizer's CPU q8_0 edge (10.82 against 10.81, §3): slot 1's audio 10 ms longer, Bob 0.9809 against 0.9797, the profile at cosine 0.9967. On the B70 the edge is parakeet.cpp's (§6 row 1) |
+| without a speaker model; bad options; a missing or wrong file | `FAILED_PRECONDITION`, profiles refused, Status `UNIMPLEMENTED`; each refused with parakeet-cpp's words |
+| a build without the architecture | compiles; a `speaker_model` fails the load and says why |
+| the series | 76 inner patches on `7c02357` with no fuzz; engine tree `a75dc8c7`, server tree `feb41561`; name `sycl_f16-2447394608c5` |
+
+## 8. Open
+
+- **München, `engine-520-speaker` (`sycl_f16-2447394608c5`) with `server-speaker.series` on the B70:** the speaker
+  naming, the profiles, VoiceEmbed and VoiceVerify against the §7 rows (q8_0 diarizer: the card's edge is
+  parakeet.cpp's, so the names and profiles should match parakeet.cpp's own q8_0 run); direct conv against
+  `LLAMA_VOICEDETECT_IM2COL=1` (time and cosine); the pair's park cycle; an MP3 through the container's ffmpeg; the
+  gates as for any new engine. The swap, and moving the live entry off parakeet-cpp, need the operator's word.
+- **#71:** speech recognition (parakeet TDT 0.6B v3). Only then does the live STT model move, and only on the
+  operator's word.

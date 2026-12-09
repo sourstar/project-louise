@@ -49,6 +49,18 @@ measured (published figures disagree).
     diarizer):** the armed swap installs `12008e68e3f4` with server 0016 instead of `23c894a110b0` if its card rows
     and gates pass before the wikipedia update ends; otherwise `23c894` as armed, then `12008e` once it passes. A
     failed gate moves nothing to `12008e`. The diarization model's file needs `known_usecases: [diarization]`.
+  - **München's card rows on `12008e`, B70:** the whole fixture gives parakeet.cpp's 5 segments (its 10.81 edge
+    too), 83 ms warm (63 ms flash attention off); park 108.5 MB, Diarize while parked 173 ms; the other RPCs
+    `UNIMPLEMENTED`. Every row passed: the swap is ARMED (after the wikipedia update and deploy-90a19d2).
+- **#72, the speaker encoder beside the diarizer** (the live entry's `speaker_model`, voice-detect's WeSpeaker
+  ResNet34). `engine-520-speaker.series`, engine `2447394608c5` = speech + v520/engine `0045` (inner 1048, the
+  architecture `voicedetect`) + `0046` (the backend: names in Diarize, profiles, VoiceEmbed, VoiceVerify, any audio
+  format through ffmpeg); server `server-speaker.series` = armed + `0017` (llama-cpp lists speaker recognition).
+  - Against voice-detect.cpp: FBank byte-identical, embedding cosine 1.00000000. The naming against parakeet.cpp's
+    own code: 3,000 random recordings, no difference. End to end against parakeet.cpp's C API (f16): identical
+    embeddings, distances, profiles and names (docs/notes/parakeet-on-our-backend.md §7).
+  - A later engine than the armed one, which is untouched. München gates it on the B70 (§8); the swap and the
+    live entry's move off parakeet-cpp need the operator's word.
 
 ### 2026-12-08
 

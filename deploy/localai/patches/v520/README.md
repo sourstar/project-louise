@@ -244,3 +244,35 @@ CPU device (a 4 s cut). The server's `core/config` passes.
 Not checked here: the park cycle (that device has no virtual memory), the whole fixture on SYCL (it did not finish in
 30 minutes on that device), and anything on a card. München builds it and runs the gates as for a new engine. The swap
 needs the operator's own word, and so does the card that runs speech.
+
+## A speaker encoder beside the diarizer (`engine-520-speaker`, 2026-12-09)
+
+The live diarization entry (`parakeet-cpp-nemotron-3-diarization-speakers`) names voice-detect's WeSpeaker ResNet34
+GGUF as its `speaker_model`: parakeet-cpp names known voices with it, gives speaker profiles and answers `VoiceEmbed`
+and `VoiceVerify`. This engine does the same. It is a later engine than the armed `12008e68e3f4`, which is not touched.
+
+| | base | patches | tree after the last |
+|---|---|---|---|
+| engine with a speaker encoder (`../staged/engine-520-speaker.series`) | the same | P1 + 45 | `a75dc8c7` (`b91bef7c` before 0045) |
+| its server (`server-speaker.series`) | the same | P1 + 16 | `feb41561` (`89fbd5e8` before 0017) |
+
+| commit | inner | what it does |
+|---|---|---|
+| `0045` | 1048 | the architecture `voicedetect`: voice-detect.cpp's WeSpeaker ResNet34 GGUF read as shipped (any other voice-detect model refused by name), its graph (direct conv; `LLAMA_VOICEDETECT_IM2COL=1` for im2col), the host side (`common/speaker.{h,cpp}`: the Kaldi FBank, an embedding per clip), `test-speaker` |
+| `0046` | — | the backend: a diarizer's `speaker_model` loaded beside it and parked with it; `Diarize` names known voices and gives profiles; `VoiceEmbed`, `VoiceVerify`; the request's audio through ffmpeg unless it is a 16 kHz mono 16-bit WAV |
+| server `0017` | — | llama-cpp lists `VoiceEmbed`, `VoiceVerify` and the `speaker_recognition` usecase (not `VoiceAnalyze`); default still chat |
+
+A model file: `backend: llama-cpp`, `known_usecases: [diarization, speaker_recognition]`,
+`options: [speaker_model:<voice-detect GGUF>]`, with parakeet-cpp's `speaker_threshold`, `speaker_margin`,
+`voice_verify_threshold` and `speaker_strict` read as it reads them.
+
+Engine name `2447394608c5` (`NAME_ONLY=1`): `sycl_f16-2447394608c5`.
+
+Checked here (`docs/notes/parakeet-on-our-backend.md` §7): the 76 inner patches apply to `7c02357` with no fuzz. Against
+voice-detect.cpp on the CPU: the FBank identical byte for byte, the embedding at cosine 1.00000000. The naming against
+parakeet.cpp's own code on 3,000 random recordings: no difference. End to end over gRPC against parakeet.cpp's C API
+(f16 diarizer): embeddings, distances, profiles and names identical; MP3 input. `speaker_naming_test`,
+`audio_input_test`, `diarize_reply_test`, `test-speaker`, `test-llama-archs` (162) and the server's `core/config` pass.
+
+Not checked here: anything on a card (the direct conv against im2col, the pair's park, the MP3 path in the container).
+München builds it and runs the gates as for a new engine. The swap needs the operator's own word.

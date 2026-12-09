@@ -1,0 +1,96 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 13:42:17 +0000
+Subject: [PATCH] feat(config): llama-cpp answers speaker recognition for a
+ diarizer with a speaker encoder
+
+A llama-cpp build whose llama.cpp reads voice-detect.cpp's WeSpeaker
+ResNet34 GGUF (architecture "voicedetect") loads it beside a
+Nemotron-3-Diarization model when the model's options name it
+(speaker_model), and then answers VoiceEmbed and VoiceVerify and names
+known voices in Diarize, as parakeet-cpp does. The backend's capability
+entry now lists MethodVoiceEmbed, MethodVoiceVerify and
+UsecaseSpeakerRecognition, so a model with
+
+    backend: llama-cpp
+    known_usecases: [diarization, speaker_recognition]
+    options: [speaker_model:<speaker encoder>.gguf]
+
+is offered by the /v1/voice routes and the UI. VoiceAnalyze is not
+served and not listed. The default usecase stays chat.
+
+Tests (core/config/backend_capabilities_test.go, "llama-cpp
+diarization"): the backend advertises the usecase and the two methods,
+not VoiceAnalyze, and IsValidUsecaseForBackend accepts it; the defaults
+are still chat; a model that declares diarization and speaker
+recognition passes the voice routes' usecase filter and is not a chat
+model.
+go test -tags nosqlite,purego_utp ./core/config/ passes.
+
+Assisted-by: Claude Code
+---
+ core/config/backend_capabilities.go      | 12 ++++++++----
+ core/config/backend_capabilities_test.go | 17 +++++++++++++++++
+ 2 files changed, 25 insertions(+), 4 deletions(-)
+
+diff --git a/core/config/backend_capabilities.go b/core/config/backend_capabilities.go
+index 2fc63014c..ed66d0464 100644
+--- a/core/config/backend_capabilities.go
++++ b/core/config/backend_capabilities.go
+@@ -337,17 +337,21 @@ var BackendCapabilities = map[string]BackendCapability{
+ 	// Nemotron-3-Diarization GGUF (architecture "parakeet") answers Diarize for
+ 	// it, and only Diarize; such a model declares known_usecases:
+ 	// [diarization]. A build without it refuses the file at load, as an
+-	// unknown architecture.
++	// unknown architecture. With a speaker_model option (voice-detect.cpp's
++	// WeSpeaker ResNet34 GGUF, architecture "voicedetect") such a model also
++	// names known voices in Diarize and answers VoiceEmbed and VoiceVerify, as
++	// parakeet-cpp does; it declares speaker_recognition in known_usecases.
++	// VoiceAnalyze is not served.
+ 	"llama-cpp": {
+ 		LoadsLocalModelFile: true,
+ 		GRPCMethods: []GRPCMethod{MethodPredict, MethodPredictStream, MethodEmbedding, MethodTokenizeString, MethodScore, MethodTTS, MethodTTSStream,
+-			MethodAudioTranscription, MethodAudioToAudioStream, MethodDiarize},
++			MethodAudioTranscription, MethodAudioToAudioStream, MethodDiarize, MethodVoiceEmbed, MethodVoiceVerify},
+ 		PossibleUsecases: []string{UsecaseChat, UsecaseCompletion, UsecaseEdit, UsecaseEmbeddings, UsecaseTokenize, UsecaseVision, UsecaseScore, UsecaseDecisions, UsecaseTTS,
+-			UsecaseTranscript, UsecaseRealtimeAudio, UsecaseDiarization},
++			UsecaseTranscript, UsecaseRealtimeAudio, UsecaseDiarization, UsecaseSpeakerRecognition},
+ 		DefaultUsecases: []string{UsecaseChat},
+ 		AcceptsImages:   true, // requires mmproj
+ 		VoiceCloning:    referenceVoiceCloning(),
+-		Description:     "llama.cpp GGUF models: LLM inference with optional vision via mmproj, Qwen3-TTS speech with reference-audio cloning, LFM3-Audio speech recognition, text-to-speech and speech-to-speech, and Nemotron-3-Diarization speaker diarization",
++		Description:     "llama.cpp GGUF models: LLM inference with optional vision via mmproj, Qwen3-TTS speech with reference-audio cloning, LFM3-Audio speech recognition, text-to-speech and speech-to-speech, and Nemotron-3-Diarization speaker diarization with WeSpeaker speaker recognition",
+ 	},
+ 	// privacy-filter is the standalone GGML engine (backend/cpp/privacy-filter,
+ 	// wrapping privacy-filter.cpp) for the openai-privacy-filter PII/NER token
+diff --git a/core/config/backend_capabilities_test.go b/core/config/backend_capabilities_test.go
+index 6c0feda64..e1f974d03 100644
+--- a/core/config/backend_capabilities_test.go
++++ b/core/config/backend_capabilities_test.go
+@@ -186,6 +186,23 @@ var _ = Describe("llama-cpp diarization", func() {
+ 		Expect(cfg.HasUsecases(FLAG_DIARIZATION)).To(BeTrue())
+ 		Expect(cfg.HasUsecases(FLAG_CHAT)).To(BeFalse())
+ 	})
++
++	It("advertises speaker recognition for a diarizer with a speaker_model, VoiceAnalyze not", func() {
++		capability := GetBackendCapability("llama-cpp")
++		Expect(capability.PossibleUsecases).To(ContainElement(UsecaseSpeakerRecognition))
++		Expect(capability.GRPCMethods).To(ContainElements(MethodVoiceEmbed, MethodVoiceVerify))
++		Expect(capability.GRPCMethods).NotTo(ContainElement(MethodVoiceAnalyze))
++		Expect(IsValidUsecaseForBackend("llama-cpp", UsecaseSpeakerRecognition)).To(BeTrue())
++		Expect(DefaultUsecasesForBackendCap("llama-cpp")).To(Equal([]string{UsecaseChat}))
++	})
++
++	It("offers the voice routes a model that declares speaker recognition beside diarization", func() {
++		flags := FLAG_DIARIZATION | FLAG_SPEAKER_RECOGNITION
++		cfg := &ModelConfig{Backend: "llama-cpp", KnownUsecases: &flags}
++		Expect(BuildUsecaseFilterFn(FLAG_SPEAKER_RECOGNITION)("speakers", cfg)).To(BeTrue())
++		Expect(cfg.HasUsecases(FLAG_DIARIZATION)).To(BeTrue())
++		Expect(cfg.HasUsecases(FLAG_CHAT)).To(BeFalse())
++	})
+ })
+ 
+ var _ = Describe("MLX embedding capabilities", func() {
+-- 
+2.43.0
+
