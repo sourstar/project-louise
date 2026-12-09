@@ -51,7 +51,7 @@ def closed_bounds(shard_dir: Path, rps: int) -> tuple[str | None, dict[str, tupl
     for slice_, parts in sn.closed_parts(snap, rps).items():
         ns = sorted(parts)
         out[slice_] = ([int(parts[n][1]) for n in ns], [int(parts[n][0]) for n in ns], ns)
-    return (getattr(snap, "id", None) if snap is not None else None), out
+    return (getattr(snap, "snapshot_id", None) if snap is not None else None), out
 
 
 def main(argv: list[str] | None = None) -> int:
