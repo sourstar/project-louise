@@ -159,6 +159,7 @@ from pathlib import Path
 
 from app.acquire.neuris_listing import EXPRESSION_ELI
 from app.backend import OriginForm, Template
+from app.rage import scan
 
 from app import chunking_legal
 from .. import eli
@@ -551,10 +552,9 @@ class NeurisSource:
                              scope="container",
                              error=f"native id {nid} collides: {'/'.join(other)} and {expression}"[:200])
                 continue
-            jst, zst = zpath.with_suffix(".json").stat(), zpath.stat()
+            stp = scan.stamp(zpath, zpath.with_suffix(".json"))
             refs[nid] = DocRef(source_id=self.source_id, native_id=str(nid), locator=str(zpath),
-                               mtime=int(max(zst.st_mtime, jst.st_mtime)),
-                               size=zst.st_size + jst.st_size)
+                               mtime=stp.mtime, size=stp.size)
         for nid in sorted(refs):
             yield refs[nid]
 

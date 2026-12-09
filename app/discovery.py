@@ -15,6 +15,7 @@ from typing import Any
 from . import db
 from .plugins.base import DiscoverState, DocRef
 from .plugins import cursor
+from .rage import scan
 
 
 
@@ -407,6 +408,39 @@ def _other_unit(order, ref, row) -> bool:
     return here is not None and held is not None and here != held
 
 
+def _looks(order, ref, row) -> bool:
+    """THE GATE (RAGE's scan, app/rage/scan.py): whether a held document is
+    fetched and hashed. Its stamp moved, its unit is another, or the cursor
+    says its container's BYTES moved under an unchanged stat (`DocRef.look`)
+    — a container plugin's refs carry the container's stat, so without the
+    cursor's word the gate dropped what the cursor saw. A row whose stamp was
+    racy holds none (`scan.recorded`): NULL equals no stamp, so it is looked
+    at again."""
+    return (ref.look or row["mtime"] != ref.mtime or row["size"] != ref.size
+            or _other_unit(order, ref, row))
+
+
+def _carried(order, ref, row, now: int) -> bool:
+    """A row holding exactly the stamp this plugin recorded before RAGE's
+    (`DocRef.carried_from`), for the same unit, with no word from the cursor
+    and a settled new stamp: today's gate would have skipped it, so it is
+    re-stamped without a fetch (RULE 1 — nothing is re-read because a stamp's
+    formula changed)."""
+    return (not ref.look and ref.carried_from is not None and scan.settled(ref.mtime, now)
+            and (row["mtime"], row["size"]) == tuple(ref.carried_from)
+            and (row["mtime"], row["size"]) != (ref.mtime, ref.size)
+            and not _other_unit(order, ref, row))
+
+
+def _racy(ref, now: int) -> bool:
+    """A stamp the gate cannot record yet (`scan.recorded` keeps NULL): its
+    unit is hashed NOW wherever the write would otherwise leave `txt_hash`
+    NULL (a new row, a revived one, a re-signed one), so the next scan's
+    look finds the same bytes instead of reading an unhashed row as changed
+    — git's racily clean entry, whose content is checked, not its stat."""
+    return ref.mtime is not None and not scan.settled(ref.mtime, now)
+
+
 def _held_hash(plugin, ref, row) -> str | None:
     """THE HELD UNIT'S HASH where the row never recorded one: a row the first
     scan wrote has no `txt_hash` (discovery hashes on a LATER pass, when its
@@ -458,8 +492,8 @@ def _hashes(plugin, collection, need: list) -> dict[str, tuple[str, str | None]]
         return {}
     held_too = bool(getattr(plugin, "ORIGIN_MOVES_ALONE", False))
     tasks = [{"uid": uid, "native_id": ref.native_id, "path": ref.locator, "ref": ref,
-              "held": (row["path"] if held_too and not row["txt_hash"] and row["path"]
-                       and row["path"] != ref.locator else None)}
+              "held": (row["path"] if row is not None and held_too and not row["txt_hash"]
+                       and row["path"] and row["path"] != ref.locator else None)}
              for uid, ref, row in need]
     if collection is None:
         out = {}
@@ -540,11 +574,21 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
         row = con.execute("SELECT path,mtime,size,txt_hash,lang,fts_done,fts_version,native_id,error,in_scope "
                           "FROM documents WHERE uid=?", (uid,)).fetchone()
         rows_of[uid] = row
-        if row is None or adopt or _superseded(order, ref, row):
+        if _superseded(order, ref, row):
             continue
-        if row["mtime"] != ref.mtime or row["size"] != ref.size or _other_unit(order, ref, row):
+        if row is None or adopt:
+            if _racy(ref, now):
+                need.append((uid, ref, row))     # its hash goes with its NULL stamp
+            continue
+        if not _carried(order, ref, row, now) and _looks(order, ref, row):
             need.append((uid, ref, row))
     hashed = _hashes(plugin, collection, need)
+
+    def racy_hash(uid: str, ref) -> str | None:
+        """The hash written beside a NULL (racy) stamp (`_racy`); None for a
+        settled one, as before — or where the pool's fetch failed, which
+        leaves the row as a scan without the rule would."""
+        return hashed[uid][0] if _racy(ref, now) and uid in hashed else None
     for ref in batch:
         uid = f"{ref.source_id}:{ref.native_id}"
         if ref.scope == "container":
@@ -619,17 +663,18 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
             # a unit whose form came back to an id it had: that row is the
             # document again, derived afresh; its sibling is retired below
             writes.append((
-                "UPDATE documents SET path=?,txt_name=?,mtime=?,size=?,txt_hash=NULL,error=NULL,retries=0,"
+                "UPDATE documents SET path=?,txt_name=?,mtime=?,size=?,txt_hash=?,error=NULL,retries=0,"
                 "rdf_done=0,fts_done=0,embed_done=0,summary_done=0,in_scope=1,updated_at=? WHERE uid=?",
-                (ref.locator, txt_name, ref.mtime, ref.size, now, uid)))
+                (ref.locator, txt_name, scan.recorded(ref.mtime, now), ref.size,
+                 racy_hash(uid, ref), now, uid)))
             writes.append(("DELETE FROM degraded WHERE uid=?", (uid,)))
             local["changed"] += 1
         if row is None:
             writes.append((
                 "INSERT INTO documents(uid,source,native_id,path,txt_name,lang,"
-                "mtime,size,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                "mtime,size,txt_hash,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
                 (uid, ref.source_id, ref.native_id, ref.locator, txt_name, lang,
-                 ref.mtime, ref.size, now)))
+                 scan.recorded(ref.mtime, now), ref.size, racy_hash(uid, ref), now)))
             local["added"] += 1
         if row is None or revived:
             # ONE UNIT, ONE DOCUMENT (2026-11-21: EUR-Lex5 held 37,695 units
@@ -673,11 +718,24 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
             # caller proves the text unchanged (hold/carry.py `resign`)
             writes.append((
                 "UPDATE documents SET path=?,txt_name=?,lang=COALESCE(?,lang),"
-                "mtime=?,size=?,txt_hash=NULL,updated_at=? WHERE uid=?",
-                (ref.locator, txt_name, lang, ref.mtime, ref.size, now, uid)))
+                "mtime=?,size=?,txt_hash=?,updated_at=? WHERE uid=?",
+                (ref.locator, txt_name, lang, scan.recorded(ref.mtime, now), ref.size,
+                 racy_hash(uid, ref), now, uid)))
             local["resigned"] += 1
-        elif (row["mtime"] != ref.mtime or row["size"] != ref.size
-              or _other_unit(order, ref, row)):
+        elif _carried(order, ref, row, now):
+            # the plugin's old stamp, the same unit: re-stamped, not fetched,
+            # as the same-bytes branch below writes it; a new locator as the
+            # relocated branch does, with it
+            if row["path"] != ref.locator:
+                writes.append((
+                    "UPDATE documents SET path=?,txt_name=?,mtime=?,size=?,error=NULL,"
+                    "retries=0,updated_at=? WHERE uid=?",
+                    (ref.locator, txt_name, scan.recorded(ref.mtime, now), ref.size, now, uid)))
+                local["relocated"] += 1
+            else:
+                writes.append(("UPDATE documents SET mtime=?,size=? WHERE uid=?",
+                               (scan.recorded(ref.mtime, now), ref.size, uid)))
+        elif _looks(order, ref, row):
             if uid in hashed:                       # the pool's (`_hashes`), no lock held
                 raw_hash, held_of = hashed[uid]
             else:                                   # its task failed: here, as before
@@ -700,7 +758,7 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
                     "mtime=?,size=?,txt_hash=?,"
                     "rdf_done=0,fts_done=0,embed_done=0,summary_done=0,error=NULL,"
                     "retries=0,updated_at=? WHERE uid=?",
-                    (ref.locator, txt_name, lang, ref.mtime, ref.size,
+                    (ref.locator, txt_name, lang, scan.recorded(ref.mtime, now), ref.size,
                      raw_hash, now, uid)))
                 local["changed"] += 1
             elif row["path"] != ref.locator:
@@ -711,11 +769,12 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
                 writes.append((
                     "UPDATE documents SET path=?,txt_name=?,mtime=?,size=?,txt_hash=?,error=NULL,"
                     "retries=0,updated_at=? WHERE uid=?",
-                    (ref.locator, txt_name, ref.mtime, ref.size, raw_hash, now, uid)))
+                    (ref.locator, txt_name, scan.recorded(ref.mtime, now), ref.size, raw_hash,
+                     now, uid)))
                 local["relocated"] += 1
             else:
                 writes.append(("UPDATE documents SET mtime=?,size=? WHERE uid=?",
-                               (ref.mtime, ref.size, uid)))
+                               (scan.recorded(ref.mtime, now), ref.size, uid)))
         elif row["path"] != ref.locator:
                 # RELOCATED, not changed. The locator is an absolute path into
                 # the corpus, so remounting a dataset somewhere else — a
