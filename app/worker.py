@@ -3728,6 +3728,12 @@ def _update_keeper() -> None:
         _stop.wait(config.UPDATE_BEAT_S)
 
 
+def _pause_is_ours(name: str) -> bool:
+    """Collection `name` is paused, and its latest pause is the keeper's."""
+    pause = node_state.pause_of(name)
+    return pause is not None and UPDATE_PAUSE_BY in str(pause.get("by") or "")
+
+
 def _give_back_day_pauses(root, log) -> list[str]:
     """OUTSIDE THE NIGHT, NO PAUSE OF THE KEEPER'S IS KEPT (operator,
     2026-12-07: "Check Wikipedia parsing, it looks stuck"). A pass stopped
@@ -3811,8 +3817,12 @@ def _update_beat(rechecked: dict[str, float], *, run_child=None) -> list[dict]:
         try:
             code, out = run_child(c.name, stop=stop, grace_s=config.UPDATE_STOP_GRACE_S)
         finally:
-            if ours:                        # given back whatever the pass did: the next
-                node_state.set_paused(c.name, False, by=UPDATE_PAUSE_BY)   # beat pauses again
+            # given back whatever the pass did (the next beat pauses again) —
+            # ONLY WHILE IT IS STILL OURS (München, 2026-12-08): the operator
+            # paused wikipedia at 23:39:26Z while its pass ran, and the pass's
+            # end at 23:44:28Z resumed it. A pause taken over meanwhile is left
+            if ours and _pause_is_ours(c.name):
+                node_state.set_paused(c.name, False, by=UPDATE_PAUSE_BY)
         said = (out or {}).get("says") or f"exit {code}"
         log(f"{c.name}: update exit {code}: {said}")
         reached = (update_mod.update_state.read(root, c.name) or {}).get("step")

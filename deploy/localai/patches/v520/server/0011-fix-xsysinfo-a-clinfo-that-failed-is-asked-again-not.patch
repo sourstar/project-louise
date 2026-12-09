@@ -1,0 +1,336 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 22:55:47 +0000
+Subject: [PATCH] fix(xsysinfo): a clinfo that failed is asked again, not kept
+ for the process (B29)
+
+LocalAI asked clinfo once (sync.OnceValue) with a 2 s timeout, and kept a
+failure for the life of the process. One cold first run (10.68 s on the node,
+0.15 s warm) hid the B70 from GetGPUMemoryUsage until the next restart: after
+the 22:24:01Z restart of 2026-12-08, /api/resources listed only the
+integrated GPU.
+
+clinfoProbe keeps an answer and retries a failure after 30 s, doubling to
+10 min; a run may take 15 s; a failure is a warning, not a debug line. Each
+caller gets its own copy of the list, so the live DRM usage is per call: no
+data race between callers, and a card that went idle reads as free.
+
+The diff filed upstream (docs/notes/upstream-reports/mudler-localai.md B29),
+unchanged. pkg/xsysinfo: 189 specs pass under -race on this series.
+---
+ pkg/xsysinfo/clinfo.go            |  78 +++++++++++--
+ pkg/xsysinfo/clinfo_probe_test.go | 182 ++++++++++++++++++++++++++++++
+ 2 files changed, 249 insertions(+), 11 deletions(-)
+ create mode 100644 pkg/xsysinfo/clinfo_probe_test.go
+
+diff --git a/pkg/xsysinfo/clinfo.go b/pkg/xsysinfo/clinfo.go
+index 55bfc9343..a4f42825f 100644
+--- a/pkg/xsysinfo/clinfo.go
++++ b/pkg/xsysinfo/clinfo.go
+@@ -16,9 +16,20 @@ import (
+ 
+ const (
+ 	clDeviceTypeGPU = "CL_DEVICE_TYPE_GPU"
+-	clinfoTimeout   = 2 * time.Second
++
++	// A clinfo that failed is asked again after clinfoRetryFirst, then after
++	// twice as long each time, up to clinfoRetryMax.
++	clinfoRetryFirst = 30 * time.Second
++	clinfoRetryMax   = 10 * time.Minute
+ )
+ 
++// clinfoTimeout bounds one clinfo run. A cold clinfo initialises the OpenCL
++// driver of every platform in a new process and creates a context on each
++// device: 10.7 s for the first exec in a container on an Intel Arc Pro B70
++// with a model running on it, 0.15 s for the next. A run that is cut short is
++// asked again (clinfoProbe), so this only has to cover the usual cold start.
++var clinfoTimeout = 15 * time.Second
++
+ // clinfoOutput is the subset of `clinfo --json` we read. clinfo emits
+ // one entry under "devices" per platform, in the same order as
+ // "platforms"; live devices are under "online".
+@@ -53,13 +64,53 @@ func (t clinfoTypeProp) isGPU() bool {
+ 	return slices.Contains(t.Type, clDeviceTypeGPU)
+ }
+ 
+-// clinfoOnce caches the result for the process lifetime. GPU hardware
+-// doesn't change between calls and the subprocess is ~150 ms.
+-var clinfoOnce = sync.OnceValue(runCLInfo)
++// clinfoProbe keeps what clinfo answered. An answer is kept for the process
++// lifetime: GPU hardware does not change while it runs. A failure is not: a
++// clinfo that timed out or could not run is asked again later, so one slow
++// first run no longer hides the GPUs only clinfo lists until the next restart.
++type clinfoProbe struct {
++	run func() ([]GPUMemoryInfo, error)
++	now func() time.Time
++
++	mu       sync.Mutex
++	answered bool
++	gpus     []GPUMemoryInfo
++	nextTry  time.Time
++	backoff  time.Duration
++}
++
++// get returns the GPUs clinfo listed, asking clinfo first when it has not
++// answered yet and its retry time has come. The slice is a copy, the caller's
++// own: the live usage a caller stamps on it does not reach the next call.
++func (p *clinfoProbe) get() []GPUMemoryInfo {
++	p.mu.Lock()
++	defer p.mu.Unlock()
++	if !p.answered && !p.now().Before(p.nextTry) {
++		gpus, err := p.run()
++		if err == nil {
++			p.answered, p.gpus = true, gpus
++		} else {
++			if p.backoff == 0 {
++				p.backoff = clinfoRetryFirst
++			} else {
++				p.backoff = min(2*p.backoff, clinfoRetryMax)
++			}
++			p.nextTry = p.now().Add(p.backoff)
++			xlog.Warn("clinfo did not answer: the GPUs only it lists are left out until it does",
++				"error", err, "retry_in", p.backoff)
++		}
++	}
++	return slices.Clone(p.gpus)
++}
++
++var clinfoCache = &clinfoProbe{run: runCLInfo, now: time.Now}
+ 
+-func runCLInfo() []GPUMemoryInfo {
++// runCLInfo asks clinfo for its devices. No clinfo on the host is an answer
++// with no GPU (nothing to ask, now or later); a clinfo that ran out of time or
++// failed is an error, asked again by clinfoProbe.
++func runCLInfo() ([]GPUMemoryInfo, error) {
+ 	if _, err := exec.LookPath("clinfo"); err != nil {
+-		return nil
++		return nil, nil
+ 	}
+ 	ctx, cancel := context.WithTimeout(context.Background(), clinfoTimeout)
+ 	defer cancel()
+@@ -68,12 +119,17 @@ func runCLInfo() []GPUMemoryInfo {
+ 	cmd.Stdout = &stdout
+ 	cmd.Stderr = &stderr
+ 	if err := cmd.Run(); err != nil {
+-		xlog.Debug("clinfo failed", "error", err, "stderr", stderr.String())
+-		return nil
++		if ctx.Err() != nil {
++			err = fmt.Errorf("no answer within %s: %w", clinfoTimeout, err)
++		}
++		return nil, fmt.Errorf("clinfo --json: %w (stderr: %q)", err, strings.TrimSpace(stderr.String()))
+ 	}
+-	return parseCLInfoJSON(stdout.Bytes())
++	return parseCLInfoJSON(stdout.Bytes()), nil
+ }
+ 
++// drmUsageByBDF is the live per-GPU VRAM usage (a variable for the specs).
++var drmUsageByBDF = drmFdInfoUsageByBDF
++
+ // getCLInfoGPUMemory is a best-effort fallback for hosts where the
+ // vendor's own management binary (nvidia-smi / xpu-smi / rocm-smi)
+ // isn't installed but the OpenCL ICD is. Live used/free aren't exposed
+@@ -81,11 +137,11 @@ func runCLInfo() []GPUMemoryInfo {
+ // per-process VRAM allocations from the kernel DRM fdinfo interface
+ // to each clinfo-reported GPU via the shared PCI BDF.
+ func getCLInfoGPUMemory() []GPUMemoryInfo {
+-	gpus := clinfoOnce()
++	gpus := clinfoCache.get()
+ 	if len(gpus) == 0 {
+ 		return nil
+ 	}
+-	usage := drmFdInfoUsageByBDF()
++	usage := drmUsageByBDF()
+ 	for i := range gpus {
+ 		gpus[i] = applyDRMUsage(gpus[i], usage[gpus[i].BDF])
+ 	}
+diff --git a/pkg/xsysinfo/clinfo_probe_test.go b/pkg/xsysinfo/clinfo_probe_test.go
+new file mode 100644
+index 000000000..996953121
+--- /dev/null
++++ b/pkg/xsysinfo/clinfo_probe_test.go
+@@ -0,0 +1,182 @@
++package xsysinfo
++
++import (
++	"errors"
++	"os"
++	"path/filepath"
++	"time"
++
++	. "github.com/onsi/ginkgo/v2"
++	. "github.com/onsi/gomega"
++)
++
++// fakeClock is a clock the specs move by hand.
++type fakeClock struct{ t time.Time }
++
++func (c *fakeClock) now() time.Time          { return c.t }
++func (c *fakeClock) advance(d time.Duration) { c.t = c.t.Add(d) }
++
++var arcB70 = GPUMemoryInfo{
++	Name:      "Intel(R) Graphics [0xe223]",
++	Vendor:    VendorIntel,
++	BDF:       "0000:03:00.0",
++	TotalVRAM: 32 << 30,
++	FreeVRAM:  32 << 30,
++}
++
++// scriptedRun answers clinfo's runs in order: an error for a failed run, the
++// GPUs for an answer; it counts the runs.
++type scriptedRun struct {
++	answers []any
++	calls   int
++}
++
++func (s *scriptedRun) run() ([]GPUMemoryInfo, error) {
++	a := s.answers[min(s.calls, len(s.answers)-1)]
++	s.calls++
++	if err, ok := a.(error); ok {
++		return nil, err
++	}
++	return a.([]GPUMemoryInfo), nil
++}
++
++var errTimedOut = errors.New("clinfo --json: no answer within 15s: signal: killed")
++
++var _ = Describe("clinfoProbe", func() {
++	var clock *fakeClock
++
++	BeforeEach(func() {
++		clock = &fakeClock{t: time.Date(2026, 12, 8, 22, 24, 1, 0, time.UTC)}
++	})
++
++	It("asks clinfo once and keeps its answer for the process lifetime", func() {
++		s := &scriptedRun{answers: []any{[]GPUMemoryInfo{arcB70}}}
++		p := &clinfoProbe{run: s.run, now: clock.now}
++		for range 3 {
++			Expect(p.get()).To(Equal([]GPUMemoryInfo{arcB70}))
++			clock.advance(time.Hour)
++		}
++		Expect(s.calls).To(Equal(1))
++	})
++
++	It("keeps an answer that lists no GPU: nothing to ask again", func() {
++		s := &scriptedRun{answers: []any{[]GPUMemoryInfo(nil)}}
++		p := &clinfoProbe{run: s.run, now: clock.now}
++		Expect(p.get()).To(BeEmpty())
++		clock.advance(clinfoRetryMax)
++		Expect(p.get()).To(BeEmpty())
++		Expect(s.calls).To(Equal(1))
++	})
++
++	It("does not keep a failure: a slow first run no longer hides the GPU until the next restart", func() {
++		s := &scriptedRun{answers: []any{errTimedOut, []GPUMemoryInfo{arcB70}}}
++		p := &clinfoProbe{run: s.run, now: clock.now}
++
++		Expect(p.get()).To(BeEmpty(), "the timed-out run lists nothing")
++
++		clock.advance(clinfoRetryFirst - time.Second)
++		Expect(p.get()).To(BeEmpty(), "not asked again before its retry time")
++		Expect(s.calls).To(Equal(1))
++
++		clock.advance(time.Second)
++		Expect(p.get()).To(Equal([]GPUMemoryInfo{arcB70}), "asked again at its retry time")
++		Expect(s.calls).To(Equal(2))
++
++		clock.advance(time.Hour)
++		Expect(p.get()).To(Equal([]GPUMemoryInfo{arcB70}))
++		Expect(s.calls).To(Equal(2), "the answer is kept")
++	})
++
++	It("waits twice as long after each failure, up to clinfoRetryMax", func() {
++		s := &scriptedRun{answers: []any{errTimedOut}}
++		p := &clinfoProbe{run: s.run, now: clock.now}
++
++		p.get()
++		var waits []time.Duration
++		for range 7 {
++			waits = append(waits, p.nextTry.Sub(clock.now()))
++			clock.t = p.nextTry
++			p.get()
++		}
++		Expect(waits).To(Equal([]time.Duration{
++			30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute, 8 * time.Minute,
++			10 * time.Minute, 10 * time.Minute,
++		}))
++		Expect(s.calls).To(Equal(8))
++	})
++
++	It("gives each caller its own copy", func() {
++		s := &scriptedRun{answers: []any{[]GPUMemoryInfo{arcB70}}}
++		p := &clinfoProbe{run: s.run, now: clock.now}
++		first := p.get()
++		first[0].UsedVRAM = 1 << 30
++		Expect(p.get()[0].UsedVRAM).To(BeZero())
++	})
++})
++
++var _ = Describe("getCLInfoGPUMemory", func() {
++	var usage map[string]uint64
++
++	BeforeEach(func() {
++		usage = nil
++		savedCache, savedUsage := clinfoCache, drmUsageByBDF
++		DeferCleanup(func() { clinfoCache, drmUsageByBDF = savedCache, savedUsage })
++		drmUsageByBDF = func() map[string]uint64 { return usage }
++	})
++
++	It("reads a GPU's usage afresh on every call: a card that went idle reads as free", func() {
++		s := &scriptedRun{answers: []any{[]GPUMemoryInfo{arcB70}}}
++		clinfoCache = &clinfoProbe{run: s.run, now: time.Now}
++
++		usage = map[string]uint64{arcB70.BDF: 4 << 30}
++		busy := getCLInfoGPUMemory()
++		Expect(busy[0].UsedVRAM).To(Equal(uint64(4 << 30)))
++		Expect(busy[0].FreeVRAM).To(Equal(uint64(28 << 30)))
++
++		usage = nil
++		idle := getCLInfoGPUMemory()
++		Expect(idle[0].UsedVRAM).To(BeZero())
++		Expect(idle[0].FreeVRAM).To(Equal(uint64(32 << 30)))
++	})
++})
++
++var _ = Describe("runCLInfo", func() {
++	// writeClinfo puts an executable "clinfo" with the given body first on PATH.
++	writeClinfo := func(body string) {
++		dir := GinkgoT().TempDir()
++		Expect(os.WriteFile(filepath.Join(dir, "clinfo"), []byte("#!/bin/sh\n"+body+"\n"), 0o755)).To(Succeed())
++		GinkgoT().Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
++	}
++
++	It("reads no clinfo on the host as an answer with no GPU, not as a failure", func() {
++		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
++		gpus, err := runCLInfo()
++		Expect(err).NotTo(HaveOccurred())
++		Expect(gpus).To(BeEmpty())
++	})
++
++	It("reads clinfo's devices", func() {
++		writeClinfo("cat <<'JSON'\n" + intelArcPlusIGPUJSON + "\nJSON")
++		gpus, err := runCLInfo()
++		Expect(err).NotTo(HaveOccurred())
++		Expect(gpus).To(HaveLen(1))
++		Expect(gpus[0].Name).To(Equal("Intel(R) Arc(TM) A770 Graphics"))
++	})
++
++	It("reads a clinfo that fails as a failure", func() {
++		writeClinfo("echo 'no platform' >&2; exit 1")
++		_, err := runCLInfo()
++		Expect(err).To(MatchError(ContainSubstring("no platform")))
++	})
++
++	It("reads a clinfo that runs past its timeout as a failure that says so", func() {
++		saved := clinfoTimeout
++		DeferCleanup(func() { clinfoTimeout = saved })
++		clinfoTimeout = 200 * time.Millisecond
++		writeClinfo("exec sleep 5")
++		start := time.Now()
++		_, err := runCLInfo()
++		Expect(err).To(MatchError(ContainSubstring("no answer within 200ms")))
++		Expect(time.Since(start)).To(BeNumerically("<", 3*time.Second))
++	})
++})
+-- 
+2.43.0
+

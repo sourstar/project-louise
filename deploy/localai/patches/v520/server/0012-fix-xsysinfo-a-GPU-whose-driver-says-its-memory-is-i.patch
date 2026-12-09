@@ -1,0 +1,135 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 23:15:42 +0000
+Subject: [PATCH 12/13] fix(xsysinfo): a GPU whose driver says its memory is
+ its own is discrete, whatever its name (B28)
+
+Intel's compute runtime names a device it has no marketing name for "Intel(R)
+Graphics [0x<id>]": the B70 is "Intel(R) Graphics [0xe223]", which matches the
+name pattern of Intel's integrated GPUs, so isSharedMemoryGPU called it
+integrated. clinfo had already skipped every device whose driver reports
+CL_DEVICE_HOST_UNIFIED_MEMORY: such an entry now carries DedicatedMemory, and
+the driver's word wins over the name.
+
+The diff written out for upstream (docs/notes/upstream-reports/mudler-localai.md
+B28), unchanged.
+---
+ pkg/xsysinfo/clinfo.go                   |  3 +++
+ pkg/xsysinfo/clinfo_test.go              | 32 ++++++++++++++++++++++++
+ pkg/xsysinfo/gpu.go                      |  7 ++++++
+ pkg/xsysinfo/memorykind.go               |  9 ++++++-
+ pkg/xsysinfo/memorykind_internal_test.go |  3 +++
+ 5 files changed, 53 insertions(+), 1 deletion(-)
+
+diff --git a/pkg/xsysinfo/clinfo.go b/pkg/xsysinfo/clinfo.go
+index a4f42825f..a03831355 100644
+--- a/pkg/xsysinfo/clinfo.go
++++ b/pkg/xsysinfo/clinfo.go
+@@ -196,6 +196,9 @@ func parseCLInfoJSON(raw []byte) []GPUMemoryInfo {
+ 				BDF:       bdf,
+ 				TotalVRAM: d.GlobalMemSize,
+ 				FreeVRAM:  d.GlobalMemSize,
++				// The driver said so: a device sharing the host's
++				// memory was skipped just above.
++				DedicatedMemory: true,
+ 			}
+ 			if bdf == "" {
+ 				noBDF = append(noBDF, info)
+diff --git a/pkg/xsysinfo/clinfo_test.go b/pkg/xsysinfo/clinfo_test.go
+index c5dea34de..cf54192bc 100644
+--- a/pkg/xsysinfo/clinfo_test.go
++++ b/pkg/xsysinfo/clinfo_test.go
+@@ -125,6 +125,38 @@ const noBDFJSON = `{
+   ]
+ }`
+ 
++// intelGenericNameDGPUJSON is a discrete card the compute runtime has no
++// marketing name for: it reports "Intel(R) Graphics [0x<device id>]", the
++// name an integrated GPU can have too. Only the driver's
++// HOST_UNIFIED_MEMORY says which it is.
++const intelGenericNameDGPUJSON = `{
++  "devices": [
++    {
++      "online": [
++        {
++          "CL_DEVICE_NAME": "Intel(R) Graphics [0xe223]",
++          "CL_DEVICE_VENDOR": "Intel(R) Corporation",
++          "CL_DEVICE_VENDOR_ID": 32902,
++          "CL_DEVICE_TYPE": {"raw": 4, "type": ["CL_DEVICE_TYPE_GPU"]},
++          "CL_DEVICE_HOST_UNIFIED_MEMORY": false,
++          "CL_DEVICE_GLOBAL_MEM_SIZE": 34359738368,
++          "CL_DEVICE_PCI_BUS_INFO_KHR": "PCI-E, 0000:03:00.0"
++        }
++      ]
++    }
++  ]
++}`
++
++var _ = Describe("a clinfo device named generically", func() {
++	It("is discrete, as its driver says, whatever its name", func() {
++		got := parseCLInfoJSON([]byte(intelGenericNameDGPUJSON))
++		Expect(got).To(HaveLen(1))
++		Expect(got[0].Name).To(Equal("Intel(R) Graphics [0xe223]"))
++		Expect(got[0].DedicatedMemory).To(BeTrue())
++		Expect(isSharedMemoryGPU(got[0])).To(BeFalse())
++	})
++})
++
+ var _ = Describe("parseCLInfoJSON", func() {
+ 	DescribeTable("classifies and dedups clinfo devices",
+ 		func(input string, wantCount int, want []GPUMemoryInfo) {
+diff --git a/pkg/xsysinfo/gpu.go b/pkg/xsysinfo/gpu.go
+index 6daa9d12b..b8c16ec20 100644
+--- a/pkg/xsysinfo/gpu.go
++++ b/pkg/xsysinfo/gpu.go
+@@ -89,6 +89,13 @@ type GPUMemoryInfo struct {
+ 	// whose GTT pool dwarfs its carve-out). Name-based detection is in
+ 	// ClassifyMemory.
+ 	SharedMemory bool `json:"shared_memory,omitempty"`
++	// DedicatedMemory is set when the device's driver states that its
++	// memory is its own, not the system memory (OpenCL's
++	// CL_DEVICE_HOST_UNIFIED_MEMORY false). It wins over the names in
++	// ClassifyMemory: a driver that does not know a device's marketing
++	// name reports a generic one, the same for a discrete card as for an
++	// integrated GPU ("Intel(R) Graphics [0xe223]", an Arc Pro B70).
++	DedicatedMemory bool `json:"dedicated_memory,omitempty"`
+ }
+ 
+ // GPUAggregateInfo contains aggregate GPU information across all GPUs
+diff --git a/pkg/xsysinfo/memorykind.go b/pkg/xsysinfo/memorykind.go
+index 95db666ea..4caf6a216 100644
+--- a/pkg/xsysinfo/memorykind.go
++++ b/pkg/xsysinfo/memorykind.go
+@@ -46,7 +46,14 @@ var unifiedNamePatterns = []*regexp.Regexp{
+ 
+ // isSharedMemoryGPU reports whether a GPU shares the system memory.
+ func isSharedMemoryGPU(g GPUMemoryInfo) bool {
+-	if g.Vendor == VendorApple || g.SharedMemory || isUnifiedMemoryDevice(g.Name) {
++	if g.Vendor == VendorApple || g.SharedMemory {
++		return true
++	}
++	// Its driver said its memory is its own; a name says less.
++	if g.DedicatedMemory {
++		return false
++	}
++	if isUnifiedMemoryDevice(g.Name) {
+ 		return true
+ 	}
+ 	for _, re := range unifiedNamePatterns {
+diff --git a/pkg/xsysinfo/memorykind_internal_test.go b/pkg/xsysinfo/memorykind_internal_test.go
+index c7f955e32..38bf77fc5 100644
+--- a/pkg/xsysinfo/memorykind_internal_test.go
++++ b/pkg/xsysinfo/memorykind_internal_test.go
+@@ -27,6 +27,9 @@ var _ = Describe("ClassifyMemory", func() {
+ 		Entry("Intel integrated Arc", []GPUMemoryInfo{gpu(VendorIntel, "Intel(R) Arc(TM) Graphics")}, false, MemoryKindUnified, "Intel(R) Arc(TM) Graphics"),
+ 		Entry("Intel discrete Arc", []GPUMemoryInfo{gpu(VendorIntel, "Intel(R) Arc(TM) A770 Graphics")}, false, MemoryKindDiscrete, "Intel(R) Arc(TM) A770 Graphics"),
+ 		Entry("a discrete card beside an iGPU wins", []GPUMemoryInfo{gpu(VendorAMD, "AMD Radeon 780M"), gpu(VendorNVIDIA, "NVIDIA GeForce RTX 4090")}, false, MemoryKindDiscrete, "NVIDIA GeForce RTX 4090"),
++		Entry("a discrete card its driver names generically", []GPUMemoryInfo{{Vendor: VendorIntel, Name: "Intel(R) Graphics [0xe223]", DedicatedMemory: true}}, false, MemoryKindDiscrete, "Intel(R) Graphics [0xe223]"),
++		Entry("an APU beside that card: the card wins", []GPUMemoryInfo{{Vendor: VendorAMD, Name: "AMD Raphael", SharedMemory: true}, {Vendor: VendorIntel, Name: "Intel(R) Graphics [0xe223]", DedicatedMemory: true}}, false, MemoryKindDiscrete, "Intel(R) Graphics [0xe223]"),
++		Entry("the same name with no word from its driver is integrated", []GPUMemoryInfo{gpu(VendorIntel, "Intel(R) Graphics")}, false, MemoryKindUnified, "Intel(R) Graphics"),
+ 	)
+ })
+ 
+-- 
+2.43.0
+

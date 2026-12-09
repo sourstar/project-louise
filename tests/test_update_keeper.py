@@ -64,6 +64,20 @@ def test_an_operators_pause_is_left_alone(keeper):
     assert "the operator" in node_state.pause_of("wikipedia")["by"]
 
 
+def test_an_operators_pause_taken_while_the_pass_runs_is_kept_when_it_ends(keeper):
+    """München, 2026-12-08: wikipedia paused by the operator at 23:39:26Z
+    while its pass ran; the pass's end at 23:44:28Z resumed it, "by the
+    update pass (worker)". The keeper gives back only a pause still its own."""
+    keeper.plan["wikipedia"] = update.Next("records", "resumes 2026-11 at records")
+    inner = keeper.child
+
+    def child(name, *, stop, grace_s):
+        node_state.set_paused(name, True, by="louise node pause wikipedia (user root)")
+        return inner(name, stop=stop, grace_s=grace_s)
+    beat(SimpleNamespace(**{**vars(keeper), "child": child}))
+    assert "user root" in node_state.pause_of("wikipedia")["by"], "the operator's pause stays"
+
+
 def test_a_pause_a_stopped_worker_left_is_given_back(keeper):
     node_state.set_paused("wikipedia", True, by=worker.UPDATE_PAUSE_BY)
     keeper.plan["wikipedia"] = update.Next(None, "waits for a human")

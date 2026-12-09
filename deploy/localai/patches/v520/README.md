@@ -5,7 +5,7 @@ The operator, 2026-12-08: "I want to update localai to the latest version v5.2.0
 | | base | patches | tree after the last |
 |---|---|---|---|
 | engine (`../staged/engine-520.series`) | LocalAI v5.2.0 `238b1cbd` (2026-12-05), llama.cpp `a4e5552d` (2026-12-04) | P1 + 33 | `7b3c4939` |
-| server (`server.series`) | the same | P1 + 9 | `bcb67a05` |
+| server (`server.series`) | the same | P1 + 13 | `bf476753` (`db6e0222` before 0014, `68ce6144` before 0013, `90d13fad` before 0012, `bcb67a05` before 0011) |
 
 The engine is `engine-qwen4-fa.series` carried over line by line. The server is the node's server tree carried
 over the same way. Applying the files with `git am` onto `238b1cbd` gives both trees byte for byte.
@@ -58,6 +58,37 @@ Upstream added `configure_backend_sampling` and request priority. These now sit 
 - `withNodeEnv` (upstream's prompt-cache env) comes before our model-name env.
 - `applyNoAvailableNodes` comes before our `applyNoRoomOnDevice`.
 - `park_host_floor_bytes` is an instance setting (0010). v5.2.0's guard test asks every runtime setting for its scope in a cluster; the floor is the RAM a park leaves free on its own host, so each frontend keeps it, as every setting was kept before. München's build of the server tree found it: one `core/config` test failed, and it passes on the base.
+
+## Server 0011: a clinfo that failed is asked again (B29)
+
+After the 22:24:01Z restart of 2026-12-08, `/api/resources` listed the integrated GPU and not the B70. LocalAI asks
+clinfo once, with a 2 s timeout, and keeps a failure for the life of the process; the first `clinfo --json` in the
+container took 10.68 s, later ones 0.15 s (München). `0011` is the diff written out for upstream
+(`../../upstream/localai-clinfo-failure-kept/`), unchanged: an answer is kept, a failure is asked again after 30 s,
+doubling to 10 min, a run may take 15 s, and each caller gets its own copy of the list. `pkg/xsysinfo` passes 189
+specs under `-race` with 0011 last. Until a server built with it is live, the B70 comes back with a LocalAI restart
+in a container where clinfo has already run once (warm).
+
+## Server 0012 and 0013: the B70 is discrete, and the iGPU stays out of the totals (B28, B27)
+
+`/api/resources` on the node read 66.3 GB of GPU memory, "unified", device "AMD Raphael": the Raphael iGPU's
+33.77 GB (its GTT pool, the host's RAM, #12058) added to the B70's 32.53 GB, and the B70 classified integrated by
+its name, "Intel(R) Graphics [0xe223]". `0012` (B28) takes the memory kind from clinfo's `DedicatedMemory`, which
+wins over the name; `0013` (B27) leaves an integrated GPU out of `totalVRAM`, `MinPerGPUTotalVRAM` and
+`aggregateGPUInfo` when a discrete one is there. Both are the diffs written out for upstream
+(`../../upstream/localai-integrated-gpu-beside-discrete/`, diff 1 and diff 2), unchanged. The iGPU's own entry
+lists its pool until 0014 (below). `pkg/xsysinfo` passes 199 specs under `-race` on this series; `core/config`
+and `pkg/model` pass too.
+
+## Server 0014: Raphael reports its 512 MB (B30)
+
+The operator: "AMD Raphael has only 512 MB", then "do it". amdgpu states the carve-out in `mem_info_vram_total`
+and the GTT pool in `mem_info_gtt_total`, and LocalAI already reads both; it folded the pool into the entry's
+`total_vram` (#12058). `0014` reports the carve-out as the entry's VRAM and the pool as `shared_pool_total` and
+`shared_pool_used`. The totals (`totalVRAM`, `MinPerGPUTotalVRAM`, `aggregateGPUInfo`) and the addon's per-GPU
+memory count both (`UsableVRAM`), so a host with only an APU sees the same totals as before; beside the B70 the APU
+stays out of them (0013). `pkg/xsysinfo` passes 200 specs under `-race`, one new: Raphael's figures beside a B70;
+without the fold in the totals 2 fail. `core/config` and `pkg/model` pass.
 
 ## Not done here
 

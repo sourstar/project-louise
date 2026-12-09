@@ -97,7 +97,8 @@ hits).
 Not here, and why: B15 is fixed upstream (v5.0.0, #13186); B16 is known to
 llama.cpp (#5763, #26565); B18 is llama.cpp's and is in
 [ggml-llama-cpp-sycl.md](ggml-llama-cpp-sycl.md); B23 was a defect of our
-own patch, not of LocalAI.
+own patch, not of LocalAI; B30 (an APU's GTT pool reported as its VRAM) is
+upstream's choice in #12058, and naming the pool apart adds fields to the JSON.
 
 ## B21 — a stream that fails after its first chunk ends as a complete answer
 
@@ -444,3 +445,297 @@ does know. Without the key, nothing changes.
 profiles are closed to it. A small patch is available.
 <!-- /issue -->
 
+
+# Found on v5.2.0: an integrated GPU beside a discrete card (2026-12-08)
+
+Two issues, one per defect, written out to be filed as they are, the same
+way as the sections above. Each claim about LocalAI's code was read in
+v5.2.0's source (`238b1cbd`). The seven files involved are byte-identical
+on master `b545034b` (2026-12-08). The figures are what the node's
+`/api/resources` reported on 2026-12-08 (München). The tracker was searched
+the same day (README.md lists the near hits).
+
+On this node both fixes are needed. With B27's fix alone, the B70 still
+reads as integrated, so no discrete GPU is found and nothing is left out.
+File them together. Each issue's diff applies alone and is tested alone
+(`deploy/localai/upstream/localai-integrated-gpu-beside-discrete/`,
+READING-GUIDE.md).
+
+## B27 — the VRAM totals add an integrated GPU's shared memory to a discrete card's
+
+*For the filer: no effect on the node today, because its memory reclaimer
+is off (the keeper's "page" rule). The fix is
+`2-integrated-gpu-out-of-the-totals.diff` (a new function, three call
+sites, six Ginkgo specs). The near hit is #13694 (open): there the iGPU is
+NOT passed into the container. Here it is passed (the speech-to-text model
+was pinned to it on 2026-11-11, STATUS), so #13694's fix does not cover this
+case. The issue names #13694 so the two are not merged.*
+
+<!-- issue:B27 -->
+VRAM totals add an integrated GPU's shared memory to a discrete card's VRAM on an APU + dGPU host
+
+**LocalAI version:** v5.2.0 (`pkg/xsysinfo`), unchanged on master `b545034b`.
+
+**Describe the bug.** `totalVRAM`, `MinPerGPUTotalVRAM` and
+`aggregateGPUInfo` take every GPU that `GetGPUMemoryUsage` lists. On a host
+with an AMD APU and a discrete card, the APU is listed with
+`shared_memory: true` and its GTT pool as its total (#12058), and that pool
+is system RAM. So the host's RAM is added to the card's VRAM in
+`TotalAvailableVRAM`, `GetGPUAggregateInfo` and `GetResourceAggregateInfo`.
+
+llama.cpp does not load a model on such a GPU while a discrete one is
+present: `src/llama.cpp` adds "integrated GPUs only if no discrete GPUs
+were found". `ClassifyMemory` states the same rule ("A discrete GPU wins
+over an integrated one"), but the totals do not follow it.
+
+Seen on v5.2.0 (the Intel image), on a Ryzen host with its Raphael iGPU and
+a 32 GB discrete card. The iGPU's render node is passed into the container,
+so a small model can be pinned to it; the models load on the card.
+`/api/resources`:
+- `gpus[0]`, the iGPU: `shared_memory: true`, about 33.8 GB (the GTT pool);
+- `gpus[1]`, the card: about 32.5 GB, 15.9 GB used;
+- `aggregate`: 66.3 GB.
+
+**Impact.**
+- The memory reclaimer (`checkMemory`) compares
+  `GetResourceAggregateInfo().UsagePercent` with its threshold. With the
+  card full, that usage reads about 50 %, so at any threshold above 50 %
+  the reclaimer never fires for the card.
+- `LOCALAI_VRAM_TOTAL` is split over both devices by `perGPUOverride`, so
+  a total meant for the card is halved.
+- `MinPerGPUTotalVRAM` is the iGPU's figure whenever the GTT pool is
+  smaller than the card. The per-device decisions (the parallel-slot tier,
+  the batch headroom guard) then size the card by the APU.
+- The context-size warning (`warnIfContextExceedsVRAM`) compares against
+  the sum.
+
+This is not #13694. There, the iGPU is not passed into the container, and
+the fix proposed there (report a card only if its render node exists)
+leaves this case untouched: here the iGPU is usable and passed in, and
+models still load on the card.
+
+**To reproduce.** Without a host, use the specs in the patch. Take an APU
+entry (`SharedMemory: true`, 34 GB, 1 GB used) and a discrete card (24 GB,
+12 GB used):
+- before the fix, `totalVRAM` is 58 GB and the aggregate reads 58 GB at
+  22 %;
+- after the fix, both are 24 GB, at 50 %.
+
+**Expected behavior.** When a discrete GPU is present, the shared-memory
+GPUs are left out of the totals, the minimum and the override's split. A
+host whose GPUs all share system memory keeps them all.
+
+**Suggested fix.** Filter after `plausibleDevices` at the three call sites
+(`totalVRAM`, `MinPerGPUTotalVRAM`, `aggregateGPUInfo`):
+
+```go
+func modelDevices(infos []GPUMemoryInfo) []GPUMemoryInfo {
+	discrete := make([]GPUMemoryInfo, 0, len(infos))
+	for _, info := range infos {
+		if !isSharedMemoryGPU(info) {
+			discrete = append(discrete, info)
+		}
+	}
+	if len(discrete) == 0 || len(discrete) == len(infos) {
+		return infos
+	}
+	return discrete
+}
+```
+
+The patch also logs, once per device, that a device was left out. A patch
+with this change and six Ginkgo specs is available. With it, `pkg/xsysinfo`
+passes (173 specs), and so do `core/config` and `pkg/model`.
+<!-- /issue -->
+
+## B28 — a discrete Intel card named "Intel(R) Graphics [0x…]" is classified integrated
+
+*For the filer: on the node this is why `/api/resources` says memory kind
+"unified", device "AMD Raphael". It is also why B27's fix alone would
+leave the B70 out of nothing. The fix is
+`1-dedicated-memory-from-the-driver.diff` (a field, set in one place and
+read in one; four specs). The near hits are #9540 and #11077 (closed): the B70
+not detected, or not supported. Neither of them is about its name.*
+
+<!-- issue:B28 -->
+A discrete Intel card that the compute runtime names "Intel(R) Graphics [0x<id>]" is classified as an integrated GPU
+
+**LocalAI version:** v5.2.0 (`pkg/xsysinfo/memorykind.go`, `clinfo.go`),
+unchanged on master `b545034b`.
+
+**Describe the bug.** `isSharedMemoryGPU` matches the device name against
+`unifiedNamePatterns`, and the Intel pattern includes
+`intel\(r\) graphics`. Intel's compute runtime names a device it has no
+marketing name for `Intel(R) Graphics [0x<PCI device id>]`. Under the
+v5.2.0 Intel image, an Arc Pro B70 (device id 0xe223) is listed as
+`"Intel(R) Graphics [0xe223]"` (vendor `intel`, bdf `0000:03:00.0`, read
+through clinfo), so it is classified as integrated.
+
+The entry comes from clinfo. `parseCLInfoJSON` has already skipped every
+GPU whose driver reports `CL_DEVICE_HOST_UNIFIED_MEMORY`, so the driver has
+said that this device's memory is its own. The name pattern then overrides
+the driver.
+
+**Impact.**
+- `ClassifyMemory` finds no discrete GPU. With this card alone,
+  `HostMemoryOf` reports kind `unified` and the system memory as the total.
+- With an AMD APU beside the card, it reports kind `unified` and the APU as
+  the device.
+- Everything that reads the memory kind (the model editor's quick setup,
+  #13537) treats a 32 GB card as system memory.
+- It also defeats the companion fix for the totals (an integrated GPU
+  counted beside a discrete one): with both devices classified as shared,
+  nothing is left out.
+
+**To reproduce.** `parseCLInfoJSON` on one clinfo device: name
+`Intel(R) Graphics [0xe223]`, `CL_DEVICE_TYPE_GPU`,
+`CL_DEVICE_HOST_UNIFIED_MEMORY: false`. Then `isSharedMemoryGPU` of the
+result returns true.
+
+**Expected behavior.** A device whose driver states that its memory is its
+own is discrete, whatever its name. The name patterns stay for the sources
+that say nothing, such as a Windows adapter or a name-only entry.
+
+**Suggested fix.** Add a field to `GPUMemoryInfo` and set it where the
+driver has said so:
+
+```go
+// GPUMemoryInfo
+DedicatedMemory bool `json:"dedicated_memory,omitempty"`
+
+// parseCLInfoJSON: every device kept here has CL_DEVICE_HOST_UNIFIED_MEMORY false
+DedicatedMemory: true,
+
+// isSharedMemoryGPU, after the Apple / SharedMemory test and before the names
+if g.DedicatedMemory {
+	return false
+}
+```
+
+A patch with this change and four Ginkgo specs is available. With it,
+`pkg/xsysinfo` passes (171 specs). The specs include the APU beside the
+card, where `ClassifyMemory` now names the card, and the same name without
+the driver's word, which stays integrated.
+<!-- /issue -->
+
+# Found on v5.2.0: an Intel GPU missing after a restart (2026-12-08)
+
+Written out the same way, from v5.2.0's source (`238b1cbd`). `clinfo.go` is
+byte-identical on master `b545034b` and on master as read when this was
+written. The figures are München's, from the node, 2026-12-08. The tracker
+was searched the same day (README.md lists the near hits). The diff is
+tested alone and on top of B28's and B27's
+(`deploy/localai/upstream/localai-clinfo-failure-kept/`, READING-GUIDE.md).
+
+## B29 — one slow first clinfo hides an Intel GPU until the next restart
+
+*For the filer: on the node this is why the B70 was missing from
+`/api/resources` after the 22:24:01Z restart, and why München's bench of
+that hour was void. The fix is `clinfo-failure-not-kept.diff` (one file,
+ten specs). The near hits are #9944 (merged), which added the clinfo
+fallback with its 2 s timeout and its cache, and #10941 (closed), "No GPU
+detected" on an A310 while clinfo listed it. #10941's log shows an empty
+GPU vendor, which this defect does not explain, and its two comments could
+not be read here. Name it only if its comments say clinfo.*
+
+<!-- issue:B29 -->
+A clinfo slower than 2 s at startup hides an Intel GPU until LocalAI restarts: the failed run is cached for the process lifetime
+
+**LocalAI version:** v5.2.0 (`pkg/xsysinfo/clinfo.go`), unchanged on master
+`b545034b`.
+
+**Describe the bug.** On an Intel host where neither `xpu-smi` nor
+`intel_gpu_top` answers, a GPU's memory comes from the clinfo fallback
+(#9944). `getCLInfoGPUMemory` runs
+`clinfo --json` once, through `clinfoOnce = sync.OnceValue(runCLInfo)`,
+with `clinfoTimeout = 2 * time.Second`. If that run times out or fails,
+`runCLInfo` logs at debug level and returns nil. `sync.OnceValue` keeps
+that nil for the life of the process, so the GPU is missing from
+`GetGPUMemoryUsage` until LocalAI restarts. Nothing says so at the default
+log level.
+
+A cold clinfo can take much longer than 2 s. It loads every OpenCL
+platform's driver in a new process and creates a context on each device.
+Seen on v5.2.0 (the Intel image), on a host with an Arc Pro B70 and a model
+loaded on it:
+- the first `clinfo --json` in the container took 10.68 s, and the next two
+  took 0.148 s and 0.144 s;
+- after a plain restart, `/api/resources` listed the host's integrated GPU
+  and not the B70;
+- `clinfo`, run by hand in the container, listed the B70.
+
+The comment on `clinfoOnce` gives the subprocess as about 150 ms, which is
+the warm figure.
+
+**A second defect in the same lines.** `getCLInfoGPUMemory` writes the live
+DRM usage into the slice that `clinfoOnce` returns, which is the cached
+slice itself.
+- Concurrent callers of `GetGPUMemoryUsage` write the same elements, which
+  is a data race.
+- `applyDRMUsage` returns an entry unchanged when its usage is 0. A card
+  whose processes have all freed their memory keeps the last usage that was
+  written into the cache.
+
+**Impact.**
+- Until a restart, the GPU is left out of `TotalAvailableVRAM`, the
+  aggregates the memory reclaimer reads, `/api/resources` and the memory
+  kind. On a host where it is the only GPU, only the Vulkan fallback can
+  still list it.
+- Whether it is seen depends on how busy the driver is at the first call,
+  so it changes from one restart to the next.
+- With the cached usage, a card that went idle still reads as used.
+
+**To reproduce.** On an Intel host without `xpu-smi` and `intel_gpu_top`,
+put a `clinfo` first on `PATH` that takes 3 s:
+
+```sh
+#!/bin/sh
+sleep 3; exec /usr/bin/clinfo "$@"
+```
+
+Start LocalAI, then remove the wrapper. The GPU stays missing from
+`/api/resources` until LocalAI restarts. Without a host, use the specs in
+the patch: a scripted run that fails first and answers next is never asked
+again.
+
+**Expected behavior.** An answer from clinfo is kept. A failure is not: it
+is logged as a warning and clinfo is asked again later. Each caller gets
+its own copy of the list, so the live usage belongs to that call.
+
+**Suggested fix.** Keep a success, retry a failure with a doubling backoff
+(30 s, up to 10 min), allow a cold start (15 s), and return a copy:
+
+```go
+var clinfoTimeout = 15 * time.Second
+
+func (p *clinfoProbe) get() []GPUMemoryInfo {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.answered && !p.now().Before(p.nextTry) {
+		gpus, err := p.run()
+		if err == nil {
+			p.answered, p.gpus = true, gpus
+		} else {
+			if p.backoff == 0 {
+				p.backoff = clinfoRetryFirst
+			} else {
+				p.backoff = min(2*p.backoff, clinfoRetryMax)
+			}
+			p.nextTry = p.now().Add(p.backoff)
+			xlog.Warn("clinfo did not answer: the GPUs only it lists are left out until it does",
+				"error", err, "retry_in", p.backoff)
+		}
+	}
+	return slices.Clone(p.gpus)
+}
+```
+
+`runCLInfo` returns an error for a failure, naming a timeout as one. No
+clinfo on `PATH` is still an answer with no GPU. A clinfo that never
+answers holds each caller for up to 15 s once per retry, as the single 2 s
+run held the callers before. A background probe would avoid that.
+
+A patch with this change and ten Ginkgo specs is available. With it,
+`pkg/xsysinfo` passes (177 specs, under `-race`). With the logic reverted
+and the specs kept, four of them fail.
+<!-- /issue -->

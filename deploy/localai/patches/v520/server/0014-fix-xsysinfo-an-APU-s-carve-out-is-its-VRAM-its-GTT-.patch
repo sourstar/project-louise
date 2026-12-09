@@ -1,0 +1,270 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 23:45:59 +0000
+Subject: [PATCH] fix(xsysinfo): an APU's carve-out is its VRAM, its GTT pool
+ is named apart (B30)
+
+An AMD shared-memory APU's entry reported its GTT pool folded into
+total_vram: a Raphael APU with a 512 MiB carve-out read 33.77 GB beside
+the discrete card it does not serve. The entry now reports the carve-out
+as total_vram/used_vram/free_vram and the pool as shared_pool_total and
+shared_pool_used. The totals (totalVRAM, MinPerGPUTotalVRAM,
+aggregateGPUInfo) and the addon's per-GPU memory count both, through
+UsableVRAM/usableMemory, so a host with only an APU sees what it saw
+before (#12058).
+---
+ core/application/addon_instance.go     |  2 +-
+ pkg/xsysinfo/amd_rocm_meminfo_test.go  | 23 +++++++---
+ pkg/xsysinfo/amd_sysfs_meminfo_test.go | 43 ++++++++++++++++--
+ pkg/xsysinfo/gpu.go                    | 62 ++++++++++++++++++++++----
+ 4 files changed, 111 insertions(+), 19 deletions(-)
+
+diff --git a/core/application/addon_instance.go b/core/application/addon_instance.go
+index 7e2f0b713..08fb129ee 100644
+--- a/core/application/addon_instance.go
++++ b/core/application/addon_instance.go
+@@ -70,7 +70,7 @@ func (h addonInstance) SystemInfo(context.Context) (hostops.SystemInfo, error) {
+ 		info.RAMBytes = ram.Total
+ 	}
+ 	for _, g := range xsysinfo.GetGPUMemoryUsage() {
+-		info.GPUs = append(info.GPUs, hostops.SystemGPU{Vendor: g.Vendor, Name: sanitize.Text(g.Name, 120), VRAMBytes: g.TotalVRAM})
++		info.GPUs = append(info.GPUs, hostops.SystemGPU{Vendor: g.Vendor, Name: sanitize.Text(g.Name, 120), VRAMBytes: g.UsableVRAM()})
+ 	}
+ 	if vram, err := xsysinfo.TotalAvailableVRAM(); err == nil {
+ 		info.VRAMBytes = vram
+diff --git a/pkg/xsysinfo/amd_rocm_meminfo_test.go b/pkg/xsysinfo/amd_rocm_meminfo_test.go
+index 893632cbc..3a00fac4f 100644
+--- a/pkg/xsysinfo/amd_rocm_meminfo_test.go
++++ b/pkg/xsysinfo/amd_rocm_meminfo_test.go
+@@ -1,6 +1,7 @@
+ package xsysinfo
+ 
+ import (
++	"github.com/mudler/LocalAI/pkg/vrambudget"
+ 	. "github.com/onsi/ginkgo/v2"
+ 	. "github.com/onsi/gomega"
+ )
+@@ -24,16 +25,24 @@ GPU[0],17179869184,2147483648
+ `
+ 
+ var _ = Describe("parseRocmSMIMemInfoCSV", func() {
+-	It("folds GTT into totals for AMD shared-memory APUs (#12058)", func() {
++	It("names an AMD shared-memory APU's carve-out and GTT pool apart, and counts both (#12058)", func() {
+ 		got := parseRocmSMIMemInfoCSV(strixHaloAllCSV)
+ 		Expect(got).To(HaveLen(1))
+ 		Expect(got[0].Vendor).To(Equal(VendorAMD))
+-		// 512 MiB VRAM + 124 GiB GTT
+-		Expect(got[0].TotalVRAM).To(Equal(uint64(536870912 + 133143986176)))
+-		Expect(got[0].UsedVRAM).To(Equal(uint64(175677440 + 18661376)))
++		Expect(got[0].SharedMemory).To(BeTrue())
++		// 512 MiB VRAM, 124 GiB GTT
++		Expect(got[0].TotalVRAM).To(Equal(uint64(536870912)))
++		Expect(got[0].UsedVRAM).To(Equal(uint64(175677440)))
+ 		Expect(got[0].FreeVRAM).To(Equal(got[0].TotalVRAM - got[0].UsedVRAM))
+-		// Must not stop at the 512 MiB UMA carve-out alone.
+-		Expect(got[0].TotalVRAM).To(BeNumerically(">", uint64(536870912)))
++		Expect(got[0].SharedPoolTotal).To(Equal(uint64(133143986176)))
++		Expect(got[0].SharedPoolUsed).To(Equal(uint64(18661376)))
++		// The totals must not stop at the 512 MiB UMA carve-out alone.
++		Expect(got[0].UsableVRAM()).To(Equal(uint64(536870912 + 133143986176)))
++		Expect(totalVRAM(got, nil)).To(Equal(uint64(536870912 + 133143986176)))
++		agg := aggregateGPUInfo(got, 0, vrambudget.Budget{})
++		Expect(agg.TotalVRAM).To(Equal(uint64(536870912 + 133143986176)))
++		Expect(agg.UsedVRAM).To(Equal(uint64(175677440 + 18661376)))
++		Expect(agg.FreeVRAM).To(Equal(agg.TotalVRAM - agg.UsedVRAM))
+ 	})
+ 
+ 	It("keeps dedicated dGPU totals on VRAM only", func() {
+@@ -42,6 +51,8 @@ var _ = Describe("parseRocmSMIMemInfoCSV", func() {
+ 		Expect(got[0].TotalVRAM).To(Equal(uint64(25769803776)))
+ 		Expect(got[0].UsedVRAM).To(Equal(uint64(1073741824)))
+ 		Expect(got[0].FreeVRAM).To(Equal(uint64(25769803776 - 1073741824)))
++		Expect(got[0].SharedPoolTotal).To(BeZero())
++		Expect(got[0].UsableVRAM()).To(Equal(uint64(25769803776)))
+ 	})
+ 
+ 	It("still parses legacy vram-only CSV", func() {
+diff --git a/pkg/xsysinfo/amd_sysfs_meminfo_test.go b/pkg/xsysinfo/amd_sysfs_meminfo_test.go
+index 0f6115acd..57e9c854e 100644
+--- a/pkg/xsysinfo/amd_sysfs_meminfo_test.go
++++ b/pkg/xsysinfo/amd_sysfs_meminfo_test.go
+@@ -7,6 +7,7 @@ import (
+ 	"path/filepath"
+ 	"strings"
+ 
++	"github.com/mudler/LocalAI/pkg/vrambudget"
+ 	. "github.com/onsi/ginkgo/v2"
+ 	. "github.com/onsi/gomega"
+ )
+@@ -29,17 +30,53 @@ var _ = Describe("readAMDSysfsGPUMemory", func() {
+ 		"mem_info_gtt_used":   "33055911936\n",
+ 	}
+ 
+-	It("reports a shared-memory APU with GTT folded into totals", func() {
++	It("reports a shared-memory APU's carve-out as its VRAM and its GTT pool apart", func() {
+ 		writeSysfsCard(root, "card0", "0000:c5:00.0", strixHalo)
+ 
+ 		got := readAMDSysfsGPUMemory(root)
+ 		Expect(got).To(HaveLen(1))
+ 		Expect(got[0].Vendor).To(Equal(VendorAMD))
+ 		Expect(got[0].Index).To(Equal(0))
+-		Expect(got[0].TotalVRAM).To(Equal(uint64(536870912 + 128849018880)))
+-		Expect(got[0].UsedVRAM).To(Equal(uint64(240300032 + 33055911936)))
++		Expect(got[0].SharedMemory).To(BeTrue())
++		Expect(got[0].TotalVRAM).To(Equal(uint64(536870912)))
++		Expect(got[0].UsedVRAM).To(Equal(uint64(240300032)))
+ 		Expect(got[0].FreeVRAM).To(Equal(got[0].TotalVRAM - got[0].UsedVRAM))
+ 		Expect(got[0].UsagePercent).To(BeNumerically(">", 0))
++		Expect(got[0].SharedPoolTotal).To(Equal(uint64(128849018880)))
++		Expect(got[0].SharedPoolUsed).To(Equal(uint64(33055911936)))
++		// Alone on the host, the APU's totals count the pool (#12058).
++		agg := aggregateGPUInfo(got, 0, vrambudget.Budget{})
++		Expect(agg.TotalVRAM).To(Equal(uint64(536870912 + 128849018880)))
++		Expect(agg.UsedVRAM).To(Equal(uint64(240300032 + 33055911936)))
++		Expect(minNonZeroVRAM(modelDevices(plausibleDevices(usableMemory(got))))).
++			To(Equal(uint64(536870912 + 128849018880)))
++	})
++
++	// The node of the report (2026-12-08): a Raphael APU (512 MiB carve-out,
++	// a GTT pool of half the host's RAM) beside an Arc Pro B70. The APU's
++	// entry says 512 MiB; the totals are the B70's.
++	It("reports Raphael's 512 MiB beside a discrete card, and keeps it out of the totals", func() {
++		writeSysfsCard(root, "card0", "0000:7a:00.0", map[string]string{
++			"vendor":              "0x1002\n",
++			"mem_info_vram_total": "536870912\n",
++			"mem_info_vram_used":  "41943040\n",
++			"mem_info_gtt_total":  "33232637952\n",
++			"mem_info_gtt_used":   "15728640\n",
++		})
++		got := readAMDSysfsGPUMemory(root)
++		Expect(got).To(HaveLen(1))
++		Expect(got[0].TotalVRAM).To(Equal(uint64(536870912)))
++		Expect(got[0].SharedPoolTotal).To(Equal(uint64(33232637952)))
++
++		b70 := GPUMemoryInfo{Index: 1, Name: "Intel(R) Graphics [0xe223]", Vendor: VendorIntel,
++			TotalVRAM: 32_530_000_000, UsedVRAM: 30_000_000_000, FreeVRAM: 2_530_000_000, DedicatedMemory: true}
++		all := append(got, b70)
++		agg := aggregateGPUInfo(all, 0, vrambudget.Budget{})
++		Expect(agg.GPUCount).To(Equal(1))
++		Expect(agg.TotalVRAM).To(Equal(b70.TotalVRAM))
++		Expect(totalVRAM(all, nil)).To(Equal(b70.TotalVRAM))
++		// The entry itself is untouched by the totals.
++		Expect(all[0].TotalVRAM).To(Equal(uint64(536870912)))
+ 	})
+ 
+ 	It("keeps a discrete card on VRAM only", func() {
+diff --git a/pkg/xsysinfo/gpu.go b/pkg/xsysinfo/gpu.go
+index 763b746a7..59525d4bf 100644
+--- a/pkg/xsysinfo/gpu.go
++++ b/pkg/xsysinfo/gpu.go
+@@ -96,6 +96,46 @@ type GPUMemoryInfo struct {
+ 	// name reports a generic one, the same for a discrete card as for an
+ 	// integrated GPU ("Intel(R) Graphics [0xe223]", an Arc Pro B70).
+ 	DedicatedMemory bool `json:"dedicated_memory,omitempty"`
++	// SharedPoolTotal and SharedPoolUsed are the system memory the device
++	// draws on beside its own VRAM, in bytes: an AMD APU's GTT pool, next to
++	// its carve-out in TotalVRAM (Raphael: 512 MiB of VRAM, a GTT pool of
++	// half the host's RAM). A model on such a device can use both, so the
++	// totals count both (UsableVRAM, #12058); the entry names each.
++	SharedPoolTotal uint64 `json:"shared_pool_total,omitempty"`
++	SharedPoolUsed  uint64 `json:"shared_pool_used,omitempty"`
++}
++
++// UsableVRAM is the memory a model loaded on the device can use: its VRAM
++// and, for a device that draws on the system memory, that pool too.
++func (g GPUMemoryInfo) UsableVRAM() uint64 {
++	return g.TotalVRAM + g.SharedPoolTotal
++}
++
++// usableMemory returns infos with each device's shared pool counted in its
++// VRAM figures, the memory the totals are made of. The entries themselves
++// keep the two apart.
++func usableMemory(infos []GPUMemoryInfo) []GPUMemoryInfo {
++	out := infos
++	copied := false
++	for i, g := range infos {
++		if g.SharedPoolTotal == 0 {
++			continue
++		}
++		if !copied {
++			out = append([]GPUMemoryInfo(nil), infos...)
++			copied = true
++		}
++		u := &out[i]
++		u.TotalVRAM = g.UsableVRAM()
++		u.SharedPoolTotal, u.SharedPoolUsed = 0, 0
++		if g.UsageUnknown {
++			continue
++		}
++		u.UsedVRAM = min(g.UsedVRAM+g.SharedPoolUsed, u.TotalVRAM)
++		u.FreeVRAM = u.TotalVRAM - u.UsedVRAM
++		u.UsagePercent = float64(u.UsedVRAM) / float64(u.TotalVRAM) * 100
++	}
++	return out
+ }
+ 
+ // GPUAggregateInfo contains aggregate GPU information across all GPUs
+@@ -163,7 +203,7 @@ func TotalAvailableVRAM() (uint64, error) {
+ // cannot share system memory (see ghwCardMemory).
+ func totalVRAM(infos []GPUMemoryInfo, cards []*gpu.GraphicsCard) uint64 {
+ 	var total uint64
+-	for _, info := range modelDevices(plausibleDevices(infos)) {
++	for _, info := range modelDevices(plausibleDevices(usableMemory(infos))) {
+ 		total += info.TotalVRAM
+ 	}
+ 	if total > 0 {
+@@ -197,7 +237,7 @@ func MinPerGPUVRAM() (uint64, error) {
+ // VRAM of the smallest GPU, which does not change while the process runs.
+ // With LOCALAI_VRAM_TOTAL set, it is that total split over the GPUs.
+ func MinPerGPUTotalVRAM() uint64 {
+-	infos := modelDevices(plausibleDevices(GetGPUMemoryUsage()))
++	infos := modelDevices(plausibleDevices(usableMemory(GetGPUMemoryUsage())))
+ 	if total := VRAMTotalOverride(); total > 0 {
+ 		cards, _ := GPUs()
+ 		return perGPUOverride(total, infos, gpuCountForOverride(infos, cards))
+@@ -421,7 +461,7 @@ func GetGPUAggregateInfo() GPUAggregateInfo {
+ // it is set (LOCALAI_VRAM_TOTAL), and then applies the VRAM budget b.
+ func aggregateGPUInfo(gpus []GPUMemoryInfo, totalOverride uint64, b vrambudget.Budget) GPUAggregateInfo {
+ 	var aggregate GPUAggregateInfo
+-	gpus = modelDevices(plausibleDevices(gpus))
++	gpus = modelDevices(plausibleDevices(usableMemory(gpus)))
+ 	aggregate.GPUCount = len(gpus)
+ 
+ 	for _, gpu := range gpus {
+@@ -838,16 +878,17 @@ func parseRocmSMIMemInfoCSV(output string) []GPUMemoryInfo {
+ 	return gpus
+ }
+ 
+-// amdGPUMemoryInfo builds the report for one AMD GPU, folding GTT into
+-// the totals when the sizes match a shared-memory APU (#12058).
++// amdGPUMemoryInfo builds the report for one AMD GPU. A shared-memory APU
++// reports its carve-out as its VRAM and its GTT pool as its shared pool,
++// each under its own name; the totals count both (usableMemory, #12058).
+ func amdGPUMemoryInfo(index int, name string, vramTotal, vramUsed, gttTotal, gttUsed uint64) GPUMemoryInfo {
+ 	totalBytes, usedBytes := vramTotal, vramUsed
+ 	shared := amdSharedMemoryAPU(vramTotal, gttTotal)
++	var poolTotal, poolUsed uint64
+ 	if shared {
+-		totalBytes = vramTotal + gttTotal
+-		usedBytes = vramUsed + gttUsed
+-		xlog.Debug("AMD shared-memory APU detected; folding GTT into VRAM totals",
+-			"vram_total", vramTotal, "gtt_total", gttTotal, "combined_total", totalBytes)
++		poolTotal, poolUsed = gttTotal, gttUsed
++		xlog.Debug("AMD shared-memory APU detected; its GTT pool is counted in the VRAM totals",
++			"vram_total", vramTotal, "gtt_total", gttTotal, "usable_total", vramTotal+gttTotal)
+ 	}
+ 
+ 	freeBytes := uint64(0)
+@@ -869,6 +910,9 @@ func amdGPUMemoryInfo(index int, name string, vramTotal, vramUsed, gttTotal, gtt
+ 		FreeVRAM:     freeBytes,
+ 		UsagePercent: usagePercent,
+ 		SharedMemory: shared,
++
++		SharedPoolTotal: poolTotal,
++		SharedPoolUsed:  poolUsed,
+ 	}
+ }
+ 
+-- 
+2.43.0
+

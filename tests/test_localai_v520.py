@@ -135,3 +135,54 @@ def test_the_fixes_made_on_master_add_one_inner_patch_each_after_every_other():
         assert added == {"1040-mtmd-omnivoice-no-room.patch"}, (line, added)
         assert max(before) < min(added)
         before |= added
+
+
+def _carries_as_filed(patch: str, filed_path: Path) -> None:
+    """Every changed line of the diff written out for upstream is in the carried patch, file for file."""
+    carried = (PATCHES / patch).read_text(encoding="utf-8")
+    filed = filed_path.read_text(encoding="utf-8")
+    hunks = [l for l in filed.splitlines() if l.startswith(("+", "-")) and not l.startswith(("+++", "---"))]
+    assert hunks and all(h in carried.splitlines() for h in hunks), patch
+    assert carried.count("\ndiff --git ") + carried.startswith("diff --git ") == filed.count("diff --git "), patch
+
+
+UPSTREAM = PATCHES.parent / "upstream"
+
+
+def test_the_server_carries_b29_s_fix_as_filed():
+    """B29 (2026-12-08): a cold first clinfo hid the B70 from /api/resources until the next restart. The server
+    series carries the diff written out for upstream, line for line, after 0010."""
+    lines = _lines(SERVER)[1]
+    patch = "v520/server/0011-fix-xsysinfo-a-clinfo-that-failed-is-asked-again-not.patch"
+    assert lines.index(patch) == lines.index(
+        "v520/server/0010-fix-config-park_host_floor_bytes-is-kept-by-each-fro.patch") + 1
+    _carries_as_filed(patch, UPSTREAM / "localai-clinfo-failure-kept" / "clinfo-failure-not-kept.diff")
+
+
+def test_the_server_carries_b28_and_b27_s_fixes_as_filed():
+    """B28 and B27 (2026-12-08, München: one LocalAI rebuild for B27, B28 and B29): the B70 read as integrated by
+    its name, and the Raphael iGPU's GTT pool added to the VRAM totals. The series ends 0011, 0012 (B28, diff 1),
+    0013 (B27, diff 2): B27's fix reads the memory kind B28's sets. The README names the tree after each."""
+    lines = _lines(SERVER)[1]
+    b28 = "v520/server/0012-fix-xsysinfo-a-GPU-whose-driver-says-its-memory-is-i.patch"
+    b27 = "v520/server/0013-fix-xsysinfo-an-integrated-GPU-beside-a-discrete-one.patch"
+    assert lines[-4:-1] == ["v520/server/0011-fix-xsysinfo-a-clinfo-that-failed-is-asked-again-not.patch", b28, b27]
+    filed = UPSTREAM / "localai-integrated-gpu-beside-discrete"
+    _carries_as_filed(b28, filed / "1-dedicated-memory-from-the-driver.diff")
+    _carries_as_filed(b27, filed / "2-integrated-gpu-out-of-the-totals.diff")
+    assert "`db6e0222` before 0014, `68ce6144` before 0013, `90d13fad` before 0012, `bcb67a05` before 0011" in README
+
+
+def test_the_server_reports_raphael_s_512_mb():
+    """B30 (2026-12-08, the operator: "AMD Raphael has only 512 MB", then "do it"): an APU's entry reports its
+    carve-out as its VRAM and its GTT pool apart; the totals count both, so a host with only an APU is unchanged
+    (#12058). Carried last, as 0014, with the spec of Raphael beside a B70."""
+    lines = _lines(SERVER)[1]
+    patch = "v520/server/0014-fix-xsysinfo-an-APU-s-carve-out-is-its-VRAM-its-GTT-.patch"
+    assert lines[-1] == patch
+    carried = (PATCHES / patch).read_text(encoding="utf-8")
+    for said in ('json:"shared_pool_total,omitempty"', "func (g GPUMemoryInfo) UsableVRAM() uint64",
+                 "modelDevices(plausibleDevices(usableMemory(gpus)))", "VRAMBytes: g.UsableVRAM()",
+                 "reports Raphael's 512 MiB beside a discrete card, and keeps it out of the totals"):
+        assert said in carried, said
+    assert "| server (`server.series`) | the same | P1 + 13 | `bf476753` (" in README
