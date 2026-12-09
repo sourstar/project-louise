@@ -8913,7 +8913,7 @@ def cmd_vectors_archive_retry(a) -> int:
 
 
 def cmd_user(a) -> int:
-    """`louise user add | list | role | expire | voice | reissue | revoke | remove`
+    """`louise user add | list | role | expire | voice | voiceprint | reissue | revoke | remove`
     (07 §7.3, amended 2026-10-22): the users of app/users.py. A token is
     printed by `add` and `reissue` only, once; nothing else ever shows it."""
     from app import users
@@ -8951,9 +8951,40 @@ def cmd_user(a) -> int:
         elif a.verb == "remove":
             users.remove(a.name)
             print(f"{a.name}: removed")
+        elif a.verb == "voiceprint":
+            return _user_voiceprint(a.name, forget=a.forget)
     except users.UserError as e:
         print(f"louise user {a.verb}: {e}", file=sys.stderr)
         return 2
+    return 0
+
+
+def _user_voiceprint(name: str, *, forget: bool) -> int:
+    """`louise user voiceprint <name> [--forget]` (docs/notes/speechbrain-stt-
+    and-speaker-id.md §3.3 items 3-4): whether the account has a voiceprint
+    and when it was made — never its vector — or, with --forget, deleted. The
+    operator cannot enrol anyone: consent is the reader's, in Settings."""
+    from app import config, voiceprints
+    if forget:
+        try:
+            gone = voiceprints.forget(name)
+        except OSError as e:
+            print(f"louise user voiceprint: {name}'s voiceprint was not deleted ({e.strerror})", file=sys.stderr)
+            return 1
+        print(f"{name}: voiceprint deleted" if gone else f"{name}: no voiceprint to delete")
+        return 0
+    model = config.speaker_model()
+    st = voiceprints.status(name, model)
+    if not st["enrolled"]:
+        print(f"{name}: no voiceprint" + ("" if model else
+              " (speaker recognition is off: platform.toml [models] speaker names no model)"))
+    else:
+        vp = voiceprints.load(name)
+        print(f"{name}: a voiceprint made {st['enrolled_at'] or 'at an unknown time'}"
+              + (f" with {vp.encoder}, {vp.clips} recordings, {vp.seconds:.0f} s of speech" if vp else
+                 " that does not read (never compared; --forget deletes it)")
+              + ("; the node's speaker model is now another: the reader is asked to enrol again"
+                 if st["again"] else ""))
     return 0
 
 
@@ -10109,9 +10140,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("name")
     p.add_argument("voice")
     p.set_defaults(fn=cmd_user)
+    p = uverbs.add_parser("voiceprint", help="whether the user has a voiceprint (speaker recognition) and "
+                                             "when it was made; --forget deletes it. Only the reader enrols")
+    p.add_argument("name")
+    p.add_argument("--forget", action="store_true", help="delete the voiceprint")
+    p.set_defaults(fn=cmd_user)
     for verb, what in (("reissue", "a new token, printed once; the old one stops working now"),
-                       ("revoke", "the token stops working; the entry stays (reissue restores it)"),
-                       ("remove", "the entry deleted")):
+                       ("revoke", "the token stops working; the entry and its voiceprint stay (reissue restores it)"),
+                       ("remove", "the entry deleted, and its voiceprint")):
         p = uverbs.add_parser(verb, help=what)
         p.add_argument("name")
         p.set_defaults(fn=cmd_user)

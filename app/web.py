@@ -497,6 +497,18 @@ def _wake_default() -> str:
     return voice_wake.DEFAULT_NAME
 
 
+def _speaker_offered(request: Request) -> bool:
+    """Whether Settings offers the reader a voiceprint: a speaker model named,
+    a microphone offered, and the reader's own account (consent is theirs)."""
+    from . import auth, speaker, voice
+    v = getattr(request.state, "viewer", None)
+    try:
+        mic = bool(voice.offered(admin=auth.admin(v))["input"]["available"])
+    except Exception:   # noqa: BLE001 — no microphone, no entry
+        mic = False
+    return mic and bool(auth.account(v)) and speaker.settings() is not None
+
+
 @ask_router.get("/ask", response_class=HTMLResponse)
 def ask_page(request: Request):
     from . import auth, voice
@@ -509,6 +521,9 @@ def ask_page(request: Request):
         "voice": voice.offered(admin=auth.admin(getattr(request.state, "viewer", None))),
         # the name hands-free is called by (`[speech] wake_name`; app/voice_wake.py)
         "wake_name": voice.settings_or_none().wake_name or _wake_default(),
+        # SPEAKER RECOGNITION's entry in Settings: only where `[models] speaker`
+        # names a model and the page has a microphone (app/speaker.py)
+        "speaker_offered": _speaker_offered(request),
         "result_languages": RESULT_LANGUAGES,
         "default_results": retrieval.DEFAULT_RESULTS,
         "default_rerank_depth": retrieval.RERANK_TOP_N,
@@ -916,6 +931,87 @@ def ask_voice_choose(request: Request, body: AskVoiceBody):
     except (ValueError, users.UserError) as e:
         raise HTTPException(400, str(e)) from None
 
+
+
+# ---- speaker recognition: the reader's own voiceprint (docs/notes/
+# speechbrain-stt-and-speaker-id.md §3.3 items 3-4; app/speaker.py) ----------
+
+def _voiceprint_owner(request: Request) -> str:
+    """The account whose voiceprint this is: the reader's OWN token only —
+    consent is theirs. The admin token, the depositor and a guest have no
+    account, and an admin enrols nobody but themself."""
+    from . import auth
+    name = auth.account(getattr(request.state, "viewer", None))
+    if not name:
+        raise HTTPException(403, "a voiceprint is kept with your own account: sign in with your own token")
+    return name
+
+
+@ask_router.get("/ask/voiceprint")
+def ask_voiceprint(request: Request):
+    """Whether the reader has a voiceprint and when it was made — never the
+    vector — and, where speaker recognition is set up, the consent text the
+    page shows before it records and what a recording must be. Off (no
+    `[models] speaker`): `available` false and why, in plain words."""
+    from . import auth, speaker, speaker_enrol, voiceprints
+    s = speaker.settings()
+    name = auth.account(getattr(request.state, "viewer", None))
+    out: dict = {"available": s is not None, "account": bool(name),
+                 **voiceprints.status(name, s.model if s else None)}
+    if s is None:
+        return {**out, "why": speaker.OFF}
+    return {**out, "consent": speaker.CONSENT_TEXT, "consent_sha256": speaker.consent_sha256(),
+            "clips": list(speaker_enrol.CLIPS), "clip_seconds": list(speaker_enrol.CLIP_S),
+            "speech_seconds": speaker_enrol.MIN_SPEECH_S}
+
+
+@ask_router.post("/ask/voiceprint")
+async def ask_voiceprint_enrol(request: Request):
+    """ENROLMENT, by the reader's own token: multipart, `clip` three to five
+    times (the page's 16 kHz WAV, 4–15 s each) and `consent`, the sha256 of
+    the consent text shown. The voiceprint replaces any earlier one; the
+    recordings are not kept. A refusal says which recording and why."""
+    from starlette.concurrency import run_in_threadpool
+    from . import speaker, speaker_enrol
+    name = _voiceprint_owner(request)
+    if speaker.settings() is None:
+        raise HTTPException(409, speaker.OFF)
+    if not request.headers.get("content-type", "").lower().startswith("multipart/form-data"):
+        raise HTTPException(400, "the recordings are multipart/form-data, `clip` each")
+    try:
+        declared = int(request.headers.get("content-length") or -1)
+    except ValueError:
+        declared = -1
+    if declared < 0:
+        raise HTTPException(411, "the recordings say their Content-Length")
+    if declared > speaker_enrol.MAX_BYTES:
+        raise HTTPException(413, f"at most {speaker_enrol.CLIPS[1]} recordings of "
+                                 f"{speaker_enrol.CLIP_S[1]:.0f} s each")
+    form = await request.form()
+    try:
+        clips = [await f.read(speaker_enrol.MAX_BYTES) for f in form.getlist("clip") if not isinstance(f, str)]
+        consent = str(form.get("consent") or "")
+    finally:
+        await form.close()
+    try:
+        vp = await run_in_threadpool(speaker_enrol.enrol, name, clips, consent)
+    except speaker_enrol.EnrolRefused as e:
+        raise HTTPException(422, str(e)) from None
+    print(f"{time.strftime('%H:%M:%S')} [voice] voiceprint of {name} enrolled: {vp.clips} recordings, "
+          f"{vp.seconds:.0f} s of speech", flush=True)
+    return {"enrolled": True, "enrolled_at": vp.enrolled_at}
+
+
+@ask_router.delete("/ask/voiceprint")
+def ask_voiceprint_forget(request: Request):
+    """The reader's voiceprint deleted, by their own token — whether speaker
+    recognition is set up or not: deletion is always theirs."""
+    from . import voiceprints
+    name = _voiceprint_owner(request)
+    gone = voiceprints.forget(name)
+    if gone:
+        print(f"{time.strftime('%H:%M:%S')} [voice] voiceprint of {name} deleted by its reader", flush=True)
+    return {"enrolled": False, "forgotten": gone}
 
 
 @ask_router.post("/ask/pdf")
@@ -1834,9 +1930,22 @@ async def ask_voice_heard(request: Request):
     line a clip writes (`[voice] heard …`) carries its length, the VAD's
     outcome, the STT's seconds and the outcome: counts München reads by the
     hour, never words. An addressed utterance keeps the question open
-    (/ask/active's claim); an open microphone alone never does."""
+    (/ask/active's claim); an open microphone alone never does.
+
+    THE SPEAKER (docs/notes/speechbrain-stt-and-speaker-id.md §3.3 item 5):
+    where `[models] speaker` names a model and a voiceprint of it exists, the
+    clip's speech is EMBEDDED beside the STT (app/speaker.py), never
+    delaying the transcript — every utterance of 1.5 s or more, since only
+    its transcript says whether it is a question: one encoder call per
+    overheard utterance, the accepted price. It is COMPARED with the
+    voiceprints for a QUESTION only (`ident.decided`), whose answer then
+    carries `speaker` (an account's name, or null) and, with a name,
+    `speaker_settings` — what a name changes and nothing more
+    (`speaker.effects`) — and writes one `[voice] speaker` line, names and
+    scores only. An overheard utterance or a command is never compared, never
+    named, and writes no line."""
     from starlette.concurrency import run_in_threadpool
-    from . import transcribe, voice as node_voice, voice_wake
+    from . import speaker, transcribe, voice as node_voice, voice_wake
     from .rage import dispatch
     if not request.headers.get("content-type", "").lower().startswith("multipart/form-data"):
         raise HTTPException(400, "the upload is multipart/form-data with a `file` field")
@@ -1885,9 +1994,12 @@ async def ask_voice_heard(request: Request):
                   flush=True)
             raise HTTPException(429, "this reader's last clip is still being written down")
         _heard_busy.add(who)
+    # nothing at all where speaker recognition is off or nobody is enrolled
+    ident = speaker.identification()
+    hook = {"on_speech": ident.hear} if ident is not None else {}
     try:
         got = await run_in_threadpool(transcribe.transcribe, audio, "utterance.wav", "audio/wav", fields,
-                                      None, HEARD_DEADLINE_S)
+                                      None, HEARD_DEADLINE_S, **hook)
     finally:
         with _heard_lock:
             _heard_busy.discard(who)
@@ -1912,7 +2024,16 @@ async def ask_voice_heard(request: Request):
         idle_trim.note()                             # a question, for the web's idle clock too
         with dispatch.question():
             pass
-    return out.as_dict()
+    answer = out.as_dict()
+    if ident is not None and out.addressed and out.command in (None, "pick"):
+        # compared NOW, a question's only, with what the thread embedded by
+        # now: the transcript never waits for it
+        decision = ident.decided()
+        print(decision.line(), flush=True)
+        answer["speaker"] = decision.name
+        if decision.name:
+            answer["speaker_settings"] = speaker.effects(getattr(request.state, "viewer", None), decision.name)
+    return answer
 
 
 @ask_router.post("/ask/active")
@@ -5935,6 +6056,8 @@ MODEL_FIELDS = (
     ("translate", "translation", "platform.toml [models] translate"),
     ("image_to_text", "image to text: what a picture shows, in words (a step-sister's describer)",
      "platform.toml [models] image_to_text"),
+    ("speaker", "speaker recognition: which enrolled reader asked a spoken question (empty: off)",
+     "platform.toml [models] speaker"),
     ("reading", "translation, by source language", "platform.toml [translate] reading"),
     ("stt_model", "speech to text", "platform.toml [speech]"),
     ("vad_model", "voice activity", "platform.toml [speech]"),
@@ -5991,6 +6114,7 @@ def _node_models() -> list[dict]:
         "chat": config.chat_model_for(node_mode.CUSTOM),
         "translate": config.TRANSLATE_MODEL,
         "image_to_text": config.image_to_text_model() or "",
+        "speaker": config.speaker_model() or "",
         "reading": _reading_text(_reading_models()),
         **{k: getattr(speech, k) or "" for k in platform_config.SPEECH_KEYS},
     }
@@ -6034,7 +6158,7 @@ async def system_models_set(request: Request):
         # `chat` too (custom mode's, and the others' where theirs is empty): the
         # page showed it and the save ignored it (found 2026-11-28, with the
         # drop-down)
-        for f in ("chat_large", "chat_small", "chat", "translate", "image_to_text"):
+        for f in ("chat_large", "chat_small", "chat", "translate", "image_to_text", "speaker"):
             if f in got and got[f] != now[f]:
                 back, whose = default[f]
                 models[f] = None if got[f] in ("", back) else got[f]

@@ -34,6 +34,13 @@ core/schema/localai.go `VADRequest`/`VADResponse`, the silero-vad backend):
 mono]}` → `{"segments": [{"start", "end"}]}` in SECONDS. A segment still open
 when the clip ends has `end` 0 — silero-vad-go leaves it unset — read here
 as "to the end of the clip". `segments` is the one function that speaks it.
+
+THE SPEAKER, BESIDE THE STT (docs/notes/speechbrain-stt-and-speaker-id.md
+§3.3 item 5): a caller that passes `on_speech` is handed the clip's speech —
+the trimmed clip where the VAD trimmed it, the clip whole where the node sets
+no VAD or it failed — just before the STT is called, and returns at once
+(app/speaker.py `Identification.hear` starts its own thread). Nothing here
+waits for it, and a hook that raises costs the transcript nothing.
 """
 from __future__ import annotations
 
@@ -45,7 +52,7 @@ import time
 import wave
 from array import array
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Callable
 
 from app import httpc, model_pins, speech, voice
 
@@ -210,7 +217,8 @@ def _error(status: int, message: str, vad: str) -> Answer:
 
 
 def transcribe(audio: bytes, filename: str, content_type: str, fields: list[tuple[str, str]],
-               url: str | None = None, deadline_s: float | None = None) -> Answer:
+               url: str | None = None, deadline_s: float | None = None,
+               on_speech: Callable[[bytes], None] | None = None) -> Answer:
     """An OpenAI transcription request — the file and the form's other
     fields — relayed to the model server after the VAD's trim. `deadline_s`:
     ONE deadline for the whole clip, from this call, where a caller gives up
@@ -255,6 +263,7 @@ def transcribe(audio: bytes, filename: str, content_type: str, fields: list[tupl
     fmt = str(form.get("response_format") or "json")
     vad = "off"
     send = audio
+    spoken: bytes | None = None         # the speech `on_speech` is handed
     with speech.pinned(url, [node.vad_model, model], HOLDER):
         clock.lap("pin")
         if node.vad_model:
@@ -263,6 +272,7 @@ def transcribe(audio: bytes, filename: str, content_type: str, fields: list[tupl
             if frames is None:
                 vad = "skipped: not a 16-bit 16 kHz mono WAV"
             else:
+                spoken = frames
                 n = len(frames) // 2
                 try:
                     spans = segments(url, node.vad_model, frames, clock, left()) if n else []
@@ -277,10 +287,18 @@ def transcribe(audio: bytes, filename: str, content_type: str, fields: list[tupl
                         return Answer(200, body, ctype, f"silence: no speech in {n / RATE:.2f} s",
                                       tuple(clock.steps))
                     kept = sum(hi - lo for lo, hi in spans)
-                    send = wav(trimmed(frames, spans))
+                    spoken = trimmed(frames, spans)
+                    send = wav(spoken)
                     filename, content_type = "speech.wav", "audio/wav"
                     vad = f"trimmed: {kept / RATE:.2f} s of speech kept of {n / RATE:.2f} s"
                     clock.lap("trim")
+        elif on_speech is not None:
+            spoken = pcm16_mono_16k(audio)
+        if on_speech is not None and spoken:
+            try:
+                on_speech(spoken)
+            except Exception:   # noqa: BLE001 — the speaker is "unknown"; the transcript goes on
+                pass
         try:
             r = httpc.post(f"{url}/v1/audio/transcriptions",
                            files={"file": (filename or "audio", send, content_type or "application/octet-stream")},

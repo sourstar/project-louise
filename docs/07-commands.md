@@ -1915,8 +1915,9 @@ and `user reissue`; only its SHA-256 is kept, in `users.toml` (§7.8).
 | `louise user list [--json]` | `GET /admin/api/users` |
 | `louise user role <name> <role>`, `louise user expire <name> <expiry>`, `louise user voice <name> <voice\|none>` (*added 2026-11-11*: the voice the user's answers are read in, a profile `GET /ask/voices` lists; none: the node's) | `PATCH /admin/api/users/{name}` `{role?, expires?, voice?}` |
 | `louise user reissue <name>` — the old token dies at once; a revoked user is active again | `POST /admin/api/users/{name}/reissue` → `{…, token}` |
-| `louise user revoke <name>` — the entry stays | `POST /admin/api/users/{name}/revoke` |
-| `louise user remove <name>` | `DELETE /admin/api/users/{name}` |
+| `louise user revoke <name>` — the entry stays, and its voiceprint | `POST /admin/api/users/{name}/revoke` |
+| `louise user remove <name>` — its voiceprint deleted with it | `DELETE /admin/api/users/{name}` |
+| `louise user voiceprint <name> [--forget]` (*added 2026-12-09*, docs/notes/speechbrain-stt-and-speaker-id.md §3.3): whether the user has a voiceprint and when it was made, never its vector; `--forget` deletes it. The operator enrols nobody | — |
 
 The person's own: `GET /login`, `POST /login` `{token}` (a cookie for 30
 days or until the token expires), `POST /logout`, `GET /api/me` →
@@ -1928,6 +1929,21 @@ choose it?"): Ask › Settings › voice, `POST /ask/voice` `{voice}` (null:
 the node's), kept as `voice` in `users.toml` and heard by every browser
 and client of the account; 409 without an account, where the browser
 keeps it.
+
+**SPEAKER RECOGNITION** (*added 2026-12-09*, operator: "Build step 2";
+docs/notes/speechbrain-stt-and-speaker-id.md §3.3): off until `[models]
+speaker` names a model — then nothing is offered, called or logged. A
+reader's own token only (consent is theirs): `GET /ask/voiceprint` →
+`{available, account, enrolled, enrolled_at, again}` (and, where available,
+the consent text, its sha256 and the recordings' bounds; where not, `why` in
+plain words); `POST /ask/voiceprint`, multipart `clip` ×3–5 (16 kHz WAV,
+4–15 s each, ≥ 20 s of speech after the VAD) and `consent` (the text's
+sha256) → `{enrolled, enrolled_at}`, 422 naming the recording refused;
+`DELETE /ask/voiceprint`, whether recognition is set up or not. Kept in
+`<LOUISE_ROOT>/state/voiceprints/<name>.json` (0600), never in users.toml, a
+log or an answer; swept at each start where the account is gone. A name
+changes the greeting, the voice (within the token's) and the reader's own
+toggles: NEVER a role or any access.
 
 **THE USERS TAB** (*amended 2026-11-28*, operator: "on top a drop down
 menu to select the user. On the tab the user's first name and name (both
@@ -2088,7 +2104,10 @@ they are made at idle before anyone asks; `GET /ask/voice/fillers` takes
 docs/notes/hands-free-voice.md step 1): `POST /ask/voice/heard`, multipart
 `file` (the page's 16 kHz WAV of one utterance), `language`, `follow` ("1"
 within the continuation window), `said` (the sentences just read, for the
-echo guard) → `{addressed, command, text}`: `command` is `wait`, `resume`,
+echo guard) → `{addressed, command, text}` (and, for a question where a
+voiceprint of the speaker model exists, `speaker` — a name or null — and
+with a name `speaker_settings` `{voice, phrases, followups}`, one `[voice]
+speaker` line of names and scores: SPEAKER RECOGNITION above): `command` is `wait`, `resume`,
 `stop` or `listen` (the name alone), `text` the question without the name.
 An utterance not addressed is answered with no text, and its words are never
 logged, kept or traced; each clip writes one `[voice] heard <s> s, vad …, stt
@@ -2778,6 +2797,10 @@ variable, a file, a log line or a message.
              chat_large = "louise-chat-qwen3.6-35b-a3b"   chat_small = "louise-chat-qwen3.5-9b-q4-p0"
              translate = "louise-translate-madlad"
              image_to_text = "<a vision model>"
+             speaker = "<a speaker encoder>"
+             # SPEAKER RECOGNITION (added 2026-12-09; docs/notes/speechbrain-stt-and-speaker-id.md §3.3): the
+             # speaker encoder LocalAI's `POST /v1/voice/embed` answers for, on CHAT_URL's model server. Unset:
+             # speaker recognition is off — nothing offered, called or logged. Its bounds are [speaker]'s.
              # IMAGE TO TEXT (added 2026-11-29, operator: "Add in the configuration parameters a model for image to
              # text"): the model that says in words what a picture shows, on CHAT_URL's model server — a step-sister's
              # describer reads it (02 §2.7). Unset: no picture is described here, and no chat model stands in for it.
@@ -2792,6 +2815,11 @@ variable, a file, a log line or a message.
              # one setting there was, is CUSTOM mode's model ("freely select the chat model") and what each of the
              # two reads when unset — so a file that names only `chat` answers with it in every mode — before the
              # environment's
+[speaker]    threshold = 0.60   margin = 0.10   enrol_min = 0.70
+             # (added 2026-12-09) cosines of L2-normalised voice vectors, all PROVISIONAL and favouring "unknown"
+             # until the household measurement sets them (speechbrain-stt-and-speaker-id.md §3.3 item 8): a name
+             # needs the best enrolled voice at `threshold` or over and `margin` over the second; an enrolment
+             # clip under `enrol_min` to the clips' mean is refused
 [speech]     stt_model = "whisper-large-v3"   vad_model = "silero-vad"   tts_model = "omnivoice-cpp"
              tts_voice = "localai://voice-profiles/<id>"   admin_voices = "it=<voice>"
              synthetic_voices = "it=<voice>, en=<voice>"   tts_steps = "24"
