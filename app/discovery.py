@@ -521,6 +521,29 @@ def _forget_validity_many(con, uids: list[str], day: int | None = None) -> None:
     validity.forget_many(con, uids, day=day)
 
 
+#: uids a row read asks for at once (SQLite's bound-parameter limit is 32,766
+#: since 3.32; a page of the uid index per few hundred is what is gained)
+ROWS_AT_ONCE = 500
+_ROW_COLS = "path,mtime,size,txt_hash,lang,fts_done,fts_version,native_id,error,in_scope"
+
+
+def _rows_of(con, uids: list[str]) -> dict[str, Any]:
+    """Every uid's documents row, None where it has none: read in SORTED
+    windows of ROWS_AT_ONCE by `uid IN (...)` (the uid index walked in order),
+    not one point read per ref (München, 2026-12-09 07:57Z: wikidata's scan at
+    26k refs/min, its top stack the per-ref SELECT in `_apply_batch`, the
+    index cold on the HDD pool after a restart — every read a seek). The
+    rows are the same, so every decision below is."""
+    out: dict[str, Any] = dict.fromkeys(uids)
+    todo = sorted(set(uids))
+    for i in range(0, len(todo), ROWS_AT_ONCE):
+        window = todo[i:i + ROWS_AT_ONCE]
+        marks = ",".join("?" * len(window))
+        for r in con.execute(f"SELECT uid,{_ROW_COLS} FROM documents WHERE uid IN ({marks})", window):
+            out[r["uid"]] = r
+    return out
+
+
 def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
                  withdraw, collection, adopt: bool = False, superseded: bool = True) -> bool:
     """Apply one batch of refs to the manifest. Two phases, so the write
@@ -565,15 +588,14 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
     # at once on the parse pool (`_hashes`) — the per-ref decisions below are
     # the same, in the same order, from the same values (nothing is written
     # before phase 2, so a row read here is the row the loop would read)
-    rows_of: dict[str, Any] = {}
+    rows_of: dict[str, Any] = _rows_of(con, [f"{r.source_id}:{r.native_id}" for r in batch
+                                             if r.scope != "container" and not r.error])
     need: list = []
     for ref in batch:
         if ref.scope == "container" or ref.error:
             continue
         uid = f"{ref.source_id}:{ref.native_id}"
-        row = con.execute("SELECT path,mtime,size,txt_hash,lang,fts_done,fts_version,native_id,error,in_scope "
-                          "FROM documents WHERE uid=?", (uid,)).fetchone()
-        rows_of[uid] = row
+        row = rows_of[uid]
         if _superseded(order, ref, row):
             continue
         if row is None or adopt:
