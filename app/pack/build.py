@@ -19,6 +19,7 @@ baseline record is already resolved there):
 Then the manifest: slices, shards with their hashes, layers, license,
 the terms text copied in, signed with the node key when one is set.
 """
+import bisect
 import contextvars
 import json
 import os
@@ -1180,6 +1181,20 @@ def _pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_
         # the old rule stays contiguous rather than growing a hole.
         next_n = (done["n"] + 1) if done else 1
         bounds = closed.get(slice_name, {})
+        bound_ns = sorted(bounds)
+
+        def bounds_after(n: int, ns: list[int] = bound_ns) -> int | None:
+            """The next closed part's number after `n`, or None."""
+            i = bisect.bisect_right(ns, n)
+            return ns[i] if i < len(ns) else None
+
+        def bounds_ahead(n: int, ns: list[int] = bound_ns, b: dict = bounds) -> int:
+            """`n`, or — a number skipped (a closed part none of whose records
+            is left, never refilled) — the next closed part's number."""
+            if n in b:
+                return n
+            nxt = bounds_after(n - 1, ns)
+            return nxt if nxt is not None else n
         params: list = [slice_name]
         after = ""
         if done:
@@ -1442,21 +1457,43 @@ def _pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_
                 # different shards. Like the origin_hash refusal above it
                 # aborts the build rather than skipping the record: a shard
                 # cut two ways is not repairable by the peer who receives it.
-                # A CLOSED PART ENDS WHERE IT ENDED (02 §2.2): past its last
-                # id the part is cut, however few records it kept; a part
-                # left with none is a number skipped, never refilled
+                # A CLOSED PART OWNS A FIXED RANGE (02 §2.2, amended
+                # 2026-12-09, operator: "A"): [its first id, the next closed
+                # part's first id); the slice's first closed part also owns
+                # every id below its own first; the last closed part ends at
+                # its last id, past which the open part fills as before. A
+                # record new to the run inside a range — a page undeleted, a
+                # draft promoted, keeping its old id — RE-ISSUES that part one
+                # record larger, as a changed page re-issues its part. Until
+                # then one in a GAP between two closed parts was refused (the
+                # 2026-11 update of wikipedia: '1000080371867' between 00043
+                # and 00044 of lang=en/pages=80M). A pure function of the
+                # previous snapshot's first ids. A part none of whose records
+                # is left is a number skipped (`bounds_ahead`).
                 key = hold_records.order_key(record["native_id"], order)
-                while next_n in bounds and key > hold_records.order_key(bounds[next_n][1], order):
+                next_n = bounds_ahead(next_n)
+                while next_n in bounds:
+                    nxt = bounds_after(next_n)
+                    if nxt is not None:
+                        past = key >= hold_records.order_key(bounds[nxt][0], order)
+                    else:
+                        past = key > hold_records.order_key(bounds[next_n][1], order)
+                    if not past:
+                        break
                     if buf:
                         close_shard(last_row)
                     else:
                         next_n += 1
-                if next_n in bounds and key < hold_records.order_key(bounds[next_n][0], order):
+                    next_n = bounds_ahead(next_n)
+                if (next_n in bounds and next_n != bound_ns[0] and not buf
+                        and key < hold_records.order_key(bounds[next_n][0], order)):
+                    # reached only by a build resumed across an order it did
+                    # not keep: the ids came out of order, never placed
                     raise hold_records.RecordsError(
-                        f"{record['native_id']!r} sorts between closed parts, before "
-                        f"{bounds[next_n][0]!r}, the first id of {slice_name}/{next_n:05d}. A closed "
-                        f"part is never refilled (02 §2.2), so this record is refused rather "
-                        f"than placed in one")
+                        f"{record['native_id']!r} sorts before {bounds[next_n][0]!r}, the first id of "
+                        f"{slice_name}/{next_n:05d}, after the part before it was closed: the slice's "
+                        f"records came out of order (02 §2.2), so this record is refused rather than "
+                        f"placed in the wrong part")
                 hold_records.refuse_out_of_order(
                     record["native_id"], buf[0]["native_id"] if buf else None,
                     order, slice_=slice_name, n=next_n)

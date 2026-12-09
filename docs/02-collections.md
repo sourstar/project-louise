@@ -297,7 +297,8 @@ slice, one appending. A source that cannot promise it needs a different
 `native_id` rule or a different slicing key, not a different part,
 and a part holds `shard_records` records when it
 closes — fewer afterwards if a tombstoned record is dropped from it at a
-re-issue, never more, and never refilled, because closed is closed. The
+re-issue, and more if a record new to the origin enters its range (below,
+*amended 2026-12-09*); its boundaries never move, because closed is closed. The
 cut therefore falls on the same records whatever the
 cadence: a collection updated weekly and one updated monthly close
 their parts at the same boundaries, which is what lets two sisters
@@ -320,6 +321,25 @@ version it supersedes is kept or dropped as below, and no later part moves, beca
 the build cuts every closed part where it ended (*amended 2026-10-12*,
 operator: a build used to re-cut a slice by count, and one book gone
 re-issued every later part).
+**A closed part owns a fixed range** (*amended 2026-12-09*, operator: "A",
+RULE 1, after wikipedia's 2026-11 update was refused on page
+`1000080371867`, new to that run with an old id, between parts 00043 and
+00044 of `lang=en/pages=80M`). In the slice's `native_id_order`, a closed
+part owns `[its first_id, the next closed part's first_id)`; the slice's
+first closed part also owns every id below its own `first_id`; the last
+closed part ends at its `last_id`, past which the open part fills as above.
+The map is a pure function of the previous snapshot's first ids, so every
+peer places an id in the same part. A record new to the origin whose id
+falls in a closed part's range (a page undeleted, a draft promoted, a
+redirect turned into an article: ids the origin issued long ago) RE-ISSUES
+that part one record larger, as a changed record re-issues its part; no
+other part moves. Until 2026-12-09 a record inside a part's own
+`(first_id, last_id)` was placed this way and one in a GAP between two
+closed parts was refused. `shard_records` is a cut rule for the parts as
+they first close, not a size limit: a re-issued part may exceed it. A cap
+is available if one is ever needed (a part re-issued past `2 ×
+shard_records`, split at its median id into two parts under the next free
+numbers, deterministic from its records alone) and is not built.
 A record whose slicing field is corrected while its text is unchanged
 stays in its part: a slice is fixed when a record is first published,
 and the correction shows in the record's fields at its next re-issue.

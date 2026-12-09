@@ -759,8 +759,11 @@ answer to a question that has one.
 **Parts, exactly.** Within a slice, records sort by `native_id` under
 `slicing.order`; they are cut every `shard_records` records; parts are
 numbered from `00001` in that order. A later snapshot re-issues a
-changed record's part under the same number with a new `root`; new
-records fill the slice's open part — its highest-numbered, and the
+changed record's part under the same number with a new `root`; a new
+record whose id falls in a closed part's range — `[its first_id, the next
+closed part's first_id)`, the first closed part owning every id below its
+own — re-issues that part one record larger (02 §2.2, *amended
+2026-12-09*); other new records fill the slice's open part — its highest-numbered, and the
 only one that has not yet held `shard_records` records — re-issuing it
 under its number, and open a new number only once it is full. Having
 held that many closes it for good: dropping a tombstoned record at a

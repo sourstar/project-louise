@@ -37,6 +37,6 @@ def test_it_counts_the_ids_the_build_refuses(tmp_path, monkeypatch, capsys):
     assert tool.main([]) == 0
     out = capsys.readouterr().out
     assert "manifest rows the plan keeps in lang=en/*: 3" in out, out
-    assert "REFUSED, between closed parts: 1" in out and "inside a closed part's range (placed in it): 1" in out
+    assert "in a GAP between closed parts (refused until 2026-12-09; now re-issue the part below): 1" in out and "inside a closed part's range (placed in it): 1" in out
     assert "(appended): 1" in out and "Promoted draft" in out and "00044" in out and "after 00043" in out
     assert (state / "manifest.sqlite").read_bytes() == before, "nothing written"
