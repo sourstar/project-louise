@@ -638,3 +638,76 @@ def test_voice_embed_reports_the_fingerprint_and_a_failed_diarization_is_unknown
     assert "diarize failed" not in code.replace('"llama-cpp: diarize failed: " + why', "")
     for word in PRIVATE:
         assert word not in code, word
+
+
+# Speech to text on our engine (#74 route C, 2026-12-09): the live STT file (Parakeet TDT 0.6B v3, parakeet.cpp's GGUF
+# as shipped) read by llama.cpp, and the backend answering AudioTranscription as parakeet-cpp does, with the diarizer
+# and the speaker encoder beside it. A later engine than 35690b244979, whose series is kept as München runs it.
+STT = PATCHES / "staged" / "engine-520-stt.series"
+STT_NAME = "8806d90cd2f7"
+STT_0049 = "v520/engine/0049-feat-llama-cpp-Parakeet-TDT-speech-recognition-as-a-.patch"
+STT_0050 = "v520/engine/0050-feat-llama-cpp-AudioTranscription-for-a-Parakeet-TDT.patch"
+STT_ADDS = {STT_0049: "1050-parakeet-tdt-asr.patch", STT_0050: None}
+
+
+def test_the_stt_engine_is_the_second_cut_plus_two_commits():
+    """engine-520-stt = engine-520-speaker-im2col (35690b244979, unchanged) + 0049-0050; 1050 after every other
+    inner patch; the server is server-speaker.series, unchanged."""
+    cut, stt = _lines(SPEAKER_IM2COL), _lines(STT)
+    assert stt[0] == cut[0] == BASE
+    assert stt[1] == cut[1] + list(STT_ADDS)
+    before = set()
+    for line in cut[1]:
+        before |= _inner_added(PATCHES / line)
+    for line, inner in STT_ADDS.items():
+        assert _inner_added(PATCHES / line) == ({inner} if inner else set()), line
+        if inner:
+            assert max(before) < inner, line
+    for series, name in ((SPEAKER_IM2COL, SPEAKER_IM2COL_NAME), (STT, STT_NAME)):
+        done = subprocess.run(["sh", str(ROOT / "deploy" / "localai" / "llama-cpp" / "build.sh"), "sycl_f16",
+                               "/nonexistent"], capture_output=True, text=True, check=False,
+                              env=dict(os.environ, SERIES_FILE=str(series), NAME_ONLY="1"), cwd=ROOT)
+        assert done.stdout.strip() == name, done.stderr
+    assert STT_NAME in README and "engine-520-stt" in README
+    assert "| P1 + 49 | `6803eeeb` (`bb000614` before 0050) |" in README
+    assert "the tree after 0050 is 6803eeeb" in " ".join(STT.read_text(encoding="utf-8").split())
+    for line in STT_ADDS:
+        text = (PATCHES / line).read_text(encoding="utf-8")
+        assert text.startswith("From 0000000000000000000000000000000000000000 "), line
+        assert not re.search(r"^(Signed-off-by|Co-Authored-By):", text[:text.index("\n---\n")],
+                             re.MULTILINE | re.IGNORECASE)
+        body = text[text.index("\n\n"):].replace("Assisted-by: Claude Code", "")
+        for word in PRIVATE:
+            assert word not in body, (line, word)
+
+
+def test_inner_1050_reads_the_tdt_file_as_shipped_and_says_what_it_checked():
+    inner = _inner_content(PATCHES / STT_0049)
+    flat = " ".join(inner.split())
+    for said in ('(parakeet.arch "tdt" or "hybrid_tdt_ctc"', "A streaming, prompted or ternary file is refused by name",
+                 "LLAMA_PARAKEET_ATT_CONTEXT", "LLAMA_PARAKEET_SUB_TILE", "build their im2col in F32",
+                 "the same text, token ids, token times and word times on every clip",
+                 "The inner patch applies with patch -p1 after 1049."):
+        assert said in flat, said
+    for path in ("src/models/parakeet-asr.cpp", "common/transcribe.cpp", "tests/test-transcribe.cpp",
+                 "tools/transcribe/transcribe.cpp"):
+        assert f"diff --git a/{path} b/{path}\nnew file mode" in inner, path
+    assert inner.isascii()
+    for word in PRIVATE:
+        assert word not in inner, word
+
+
+def test_the_backend_transcribes_as_parakeet_cpp_with_its_companions():
+    patch = PATCHES / STT_0050
+    code = _added_code(patch)
+    for said in ('"llama-cpp: streaming transcription unsupported: loaded model is not a cache-aware streaming model"',
+                 "speech recognition needs a llama.cpp with the parakeet TDT recognizer (common/transcribe.h)",
+                 "#define LOCALAI_HAS_TRANSCRIBE ${HAS_TRANSCRIBE}", "asr_assign_speakers_go",
+                 "add_executable(transcribe_reply_test", "llama-cpp: TranscriptRequest.dst (audio path) is required"):
+        assert said in code, said
+    # every option parakeet-cpp reads for a recognizer is served, refused by name or logged as not used
+    for option in ("diarization_model", "speaker_model", "segment_gap_threshold", "asr_model", "vad_model",
+                   "guard_", "bundle_asr", "sound_model", "batch_max_size", "diarization_latency"):
+        assert option in code, option
+    for word in PRIVATE:
+        assert word not in code, word

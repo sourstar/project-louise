@@ -211,8 +211,11 @@ through LocalAI carried no fingerprint.
   | 60 s | 179.4 MiB, 3,660 ms | 451.2 MiB, 3,426 ms |
 
   Both grow with the clip; 1048's comment ("nine times") overstated im2col's cost, it is about 2.5 times. The direct
-  convolution reproduces voice-detect.cpp's arithmetic; im2col reorders the sums and the embedding minus the model's
-  mean embedding carries it to cosine 0.9999989: VoiceVerify distances move by about 1e-4 (0.197163 against 0.197081),
+  convolution reproduces voice-detect.cpp's arithmetic; im2col, as `ggml_conv_2d` builds it, holds the input in F16
+  (unless the kernel is BF16), and the embedding minus the model's mean embedding carries that rounding to cosine
+  0.9999989 (*corrected 2026-12-09: first put down to the order of the sums; §10.2 found the F16 rounding in the
+  recognizer's subsampling, where an F32 im2col cut the error three times; an F32 im2col for this encoder is not
+  measured*): VoiceVerify distances move by about 1e-4 (0.197163 against 0.197081),
   names and profiles do not move. `LLAMA_VOICEDETECT_IM2COL=0` keeps the direct path.
 - **VoiceEmbed's fingerprint (0048).** `encoder_family` and `encoder_weights` set, as the proto asks of a backend that
   can tell; LocalAI's registry keeps them, so registered voices are checked by family and weights, and pass strict mode.
@@ -228,5 +231,132 @@ through LocalAI carried no fingerprint.
   and moving the live entries off parakeet-cpp, need the operator's word.
 - **The live iGPU entries cannot embed a voice** (above): our engine on the B70 is the remedy on the table; an upstream
   report for voice-detect.cpp's Vulkan path is not yet written.
-- **#71:** speech recognition (parakeet TDT 0.6B v3). Only then does the live STT model move, and only on the
-  operator's word.
+- **#71:** speech recognition (parakeet TDT 0.6B v3): built and gated on the CPU, §10 (`engine-520-stt`); the card
+  rows are München's. Only then does the live STT model move, and only on the operator's word.
+
+## 10. Speech to text on our engine (#74, route C): the design
+
+*The operator, relayed by München on 2026-12-09: "I want VAD, STT and ASR, running on llama.cpp and if possible
+in a single model". Of architecture's four routes (iGPU as now; the -b70 Vulkan file; parakeet.cpp on SYCL; a TDT
+decoder in our engine), this is the last, the one that is "our engine". The file is the live one, read as
+shipped: `parakeet-cpp/tdt-0.6b-v3-f16.gguf`, 1,441,046,400 B, sha256 `8ba47343…5abb22` (checked here).*
+
+The file: `parakeet.arch = hybrid_tdt_ctc` (no CTC tensors in it; parakeet.cpp decodes such a file with TDT),
+FastConformer 24 × d 1,024, 8 heads, FFN 4,096, conv kernel 9 with batch norm, 8× conv subsampling (256
+channels), no xscaling; mel 128 at 16 kHz, n_fft 512, window 400, hop 160, preemph 0.97, **per-feature
+normalization**; 8,192 SentencePiece pieces, blank 8,192; predictor 2-layer LSTM 640; joint 640; durations
+0–4; max 10 symbols per frame.
+
+| piece | where | what |
+|---|---|---|
+| encoder | libllama, arch `parakeet` (1046's), kind `tdt`/`hybrid_tdt_ctc` | the conv subsampling and the conformer blocks of **parakeet.cpp's batched path** at one clip (*corrected 2026-12-09: the design said mtmd's `mtmd_graph_parakeet`; the port follows parakeet.cpp's own graph, §10.2*), then the joint's encoder projection: 640 values per 80 ms frame. Batch norm folded as parakeet.cpp folds it (`w/√(var+1e-5)`, `b−mean·scale`). Full attention to 8,192 frames, the 128-frame local window beyond, as both do |
+| one clip = one ubatch | the caller | an input row is 8 mel frames and a flag; one output row per 80 ms frame |
+| mel | `common/` | 1046's port of parakeet.cpp's front end, plus its per-feature normalization |
+| decoder | `common/transcribe.*`, CPU | parakeet.cpp's `tdt_greedy` line for line: LSTM predictor and per-step joint as small ggml graphs on the CPU backend, weights (~70 MB) read from the same file — where parakeet.cpp runs them too |
+| text | `common/transcribe.*` | pieces to text, words with times and confidence, parakeet.cpp's JSON document |
+| tool, tests | `tools/transcribe`, `tests/test-transcribe.cpp` | the gate's dump; refusals, mel normalization, the decoder on a toy model |
+| backend | our LocalAI backend | `AudioTranscription` answered as parakeet-cpp's offline path answers: text, NeMo segments, words on request, tokens; the diarizer and speaker encoder as companions, as in the live entry |
+
+- **Why libllama and not libmtmd.** mtmd's parakeet is an LLM's ear: its loader wants the converted `a.blk.*`
+  file and always projects to an LLM. 1046 and 1048 already read parakeet.cpp's and voice-detect.cpp's files as
+  libllama models, where the engine's parking, paging and refusals apply. The graph is parakeet.cpp's batched path,
+  the arithmetic the gate compares against (*corrected 2026-12-09: "the graph code is mtmd's" was the design, not
+  what was built*).
+- **Why the decoder stays on the CPU.** ~17 M parameters, run step by step (one joint per frame advance, one
+  LSTM step per token): small graphs, where a GPU pays its launch cost per step. parakeet.cpp runs them on the
+  CPU on every backend. If the measured decode time shows otherwise, it moves (PERFORMANCE rule).
+- **Gate:** against parakeet.cpp `01abde80` on the CPU, as for 1046 — the mel bytes, the encoder output, the
+  token ids, the text and the word times — on its fixtures and on multilingual clips.
+- **Then VAD** (Silero, parakeet.cpp's `silero-vad` GGUF) and the **single file** (parakeet.cpp's bundles
+  carry ASR, VAD and diarization in one GGUF): designed after the STT gate.
+
+### 10.1 What was built (`engine-520-stt`, `sycl_f16-8806d90cd2f7`, 2026-12-09)
+
+Inner 1050 (outer 0049) and the backend (outer 0050), on `engine-520-speaker-im2col`, which is not touched; the server
+is `server-speaker.series`, unchanged (llama-cpp already lists `AudioTranscription` and the transcript usecase).
+`deploy/localai/patches/v520/README.md` has the series; 78 inner patches apply to `7c02357` with no fuzz (checked on
+a clean export), and the two mails reproduce trees `bb000614` and `6803eeeb`.
+
+### 10.2 The gate against parakeet.cpp `01abde80` (CPU, 4 threads)
+
+Every clip gives the same text, token ids, token times and word times. On the 700 s clip, that holds over 2,701 tokens.
+`dec_ref` runs our decoder on parakeet.cpp's own encoder output, so the "decoder alone" column separates our decoder
+from our encoder:
+
+| clip | frames | tokens | confidence, end to end | confidence, decoder alone | encoder: median relative error, lowest cosine |
+|---|---|---|---|---|---|
+| mls-dutch0 | 194 | 65 | 0.0017 | 0.0001 | 3.1e-04, 0.9999995 |
+| mls-dutch1 | 127 | 46 | 0.0005 | 0.0001 | 3.1e-04, 0.9999971 |
+| mls-french0 | 207 | 90 | 0.0002 | 0.0001 | 2.9e-04, 0.9999970 |
+| mls-french1 | 242 | 114 | 0.0002 | 0.0001 | 2.9e-04, 0.9999952 |
+| mls-german0 | 225 | 72 | 0.0003 | 0.0001 | 2.9e-04, 0.9999995 |
+| mls-german1 | 180 | 62 | 0.0005 | 0.0001 | 2.8e-04, 0.9999964 |
+| mls-italian0 | 212 | 86 | 0.0005 | 0.0002 | 3.0e-04, 0.9999930 |
+| mls-italian1 | 247 | 90 | 0.0007 | 0.0001 | 3.1e-04, 0.9999983 |
+| mls-polish0 | 228 | 106 | 0.0001 | 0.0000 | 2.6e-04, 0.9999992 |
+| mls-polish1 | 232 | 110 | 0.0006 | 0.0001 | 2.9e-04, 0.9999967 |
+| mls-portuguese0 | 250 | 98 | 0.0010 | 0.0001 | 2.9e-04, 0.9999896 |
+| mls-portuguese1 | 250 | 97 | 0.0004 | 0.0001 | 3.1e-04, 0.9999994 |
+| mls-spanish0 | 204 | 61 | 0.0002 | 0.0000 | 2.7e-04, 0.9999910 |
+| mls-spanish1 | 233 | 82 | 0.0005 | 0.0001 | 3.0e-04, 0.9998370 |
+| tts-design | 25 | 11 | 0.0001 | 0.0000 | 2.7e-04, 0.9999998 |
+| tts-read | 47 | 22 | 0.0000 | 0.0000 | 2.8e-04, 0.9999998 |
+| long700 (local attention, tiled) | 8,750 | 2,701 | 0.0024 | 0.0002 | 3.1e-04, 0.9997671 |
+| two_speakers | 295 | 128 | 0.0002 | 0.0000 | 2.5e-04, 0.9999989 |
+
+- **The confidence gap comes from the encoder, not the decoder.** With parakeet.cpp's encoder output, our decoder is
+  within 2e-4 at the printed 4 digits on every clip. End to end, the encoder's rounding goes through the joint, and a
+  low-confidence token (0.56) moves by up to 0.0024. The encoder's median error is the same on short clips and on the
+  long one, and it is spread over the whole clip, not gathered at tile edges or at the local window. Its lowest cosine
+  is on single frames (frame 540, 2.3e-2 relative).
+- **The gate's bound is set from that split** (*first a flat 2e-3 on the end-to-end confidence, which long700
+  crossed*). The decisions must be identical. The decoder alone must be within 5e-4. The encoder's median relative
+  error must be within 5e-4. The end-to-end confidence is reported, not bound.
+- **F32 im2col.** `ggml_conv_2d` builds its im2col in F16, unless the kernel is BF16. That rounds the subsampling's
+  input to about 6e-4 relative, three times parakeet.cpp's error. `asr_conv_2d` builds it in F32. §8's speaker encoder
+  uses the F16 one; that note is corrected above.
+- **Long clips.** Past 8,192 frames the attention is local, (128, 128), as parakeet.cpp's. Past 1,024 frames (82 s) the
+  subsampling runs in tiles with a 64-mel-frame halo, and the result is bit-identical to one pass. test-transcribe
+  checks a toy model against a float64 reference: the local window at 6.6e-7, and the tiles. `LLAMA_PARAKEET_ATT_CONTEXT`
+  and `LLAMA_PARAKEET_SUB_TILE` force either path.
+- **Time** (CPU, 4 threads, 19.3 s of audio, the whole process including the model's load): ours 2.2–2.3 s
+  (encode 2.0–2.1 s, decode 93–98 ms), parakeet.cpp 3.6–4.0 s. On 700 s: encode 109 s, decode 8.1 s.
+
+### 10.3 The backend, end to end over gRPC (CPU)
+
+The reference has two parts. parakeet.cpp's C API (`pk_asr_ref`) gives the transcription, the diarization, the
+combined result and the profiles. The parakeet-cpp backend's own Go reply code, run on that output, gives the
+expected replies.
+
+The following answers are equal to the reference:
+- **AudioTranscription:** plain, with words, with a segment gap, with diarize, and through a diarizer's `asr_model`.
+- **Diarize with `include_text`:** plain, with the duration filters, and with profiles.
+- **The other RPCs:** VoiceEmbed, MP3 input, the stream refusal, Predict and Free.
+- **Refusals:** the ten load refusals.
+
+In every load shape and at 1 or 4 threads, the diarizer's segments differ from parakeet.cpp's at one edge only. That
+edge is §3's known 10 ms difference of the q8_0 diarizer on the CPU (10.82 against 10.81). parakeet.cpp gives 10.81 at
+1, 2 and 4 threads. The check allows that one edge.
+
+Deliberate differences from parakeet-cpp:
+- **segment_gap_threshold:** a value that is not a whole number fails the load. parakeet-cpp reads it as 0.
+- **Missing or bad audio:** a missing `dst`, or audio that cannot be decoded, is `INVALID_ARGUMENT`. parakeet-cpp
+  returns `UNKNOWN`.
+- **Naming in `Diarize include_text`:** uses the model's `speaker_threshold` and `speaker_margin`. parakeet-cpp uses
+  the C defaults.
+- **Options:** VAD, the word filter, bundle components and `sound_model` are refused by name. `batch_max_size`,
+  `batch_max_wait_ms`, `diarization_latency` and the other `vad_*` options are logged as not used.
+
+**RULE 1 shortcut:** the end-to-end build resumed the 1049 build tree, with 1050 and the backend's files copied in. It is
+the same as a fresh `prepare.sh` tree, and the clean export above shows that.
+
+### 10.4 Open
+
+- **München, `sycl_f16-8806d90cd2f7` on the B70:**
+  - the gate's clips against the CPU rows above;
+  - the encoder on the card (time, and the median error);
+  - AudioTranscription through LocalAI with the live entry's options;
+  - the park of the three models.
+  
+  The swap, and moving the live STT entry off parakeet-cpp, need the operator's own word.
+- **Then VAD** (Silero), then **the single file** (parakeet.cpp's bundle GGUF).

@@ -67,6 +67,19 @@ measured (published figures disagree).
   - **#73, second cut `engine-520-speaker-im2col` (`35690b244979`):** im2col by default (B70 15.6 ms against
     100.0 ms a 3 s clip; compute buffer ~2.5x; VoiceVerify distances within 1e-4 of parakeet's, names unchanged),
     VoiceEmbed's fingerprint, `UNKNOWN` for a failed diarization (parakeet-on-our-backend.md §8).
+- **#74, speech to text on our engine** (route C; the operator's goal relayed by München: "VAD, STT and ASR, running
+  on llama.cpp and if possible in a single model"). `engine-520-stt.series`, engine `8806d90cd2f7` = speaker-im2col
+  + v520/engine `0049` (inner 1050: the live file `tdt-0.6b-v3-f16.gguf` as shipped, encoder on any backend, decoder
+  on the CPU) + `0050` (the backend: AudioTranscription as parakeet-cpp, the diarizer and speaker encoder beside it,
+  `asr_model` beside a diarizer, Diarize `include_text`). Server: `server-speaker.series`, unchanged.
+  - Against parakeet.cpp on the CPU, 18 clips from 2 s to 700 s, 8 languages: text, token ids, token times and word
+    times identical. The decoder alone is within 2e-4 of parakeet.cpp's confidences; end to end, the encoder's
+    rounding (median 3e-4) moves one token of 2,701 by 0.0024. 2.2 s against parakeet.cpp's 3.6 s on 19.3 s of audio
+    (parakeet-on-our-backend.md §10).
+  - Found: `ggml_conv_2d` builds its im2col in F16 (6e-4 on the input, three times parakeet.cpp's); the recognizer
+    uses an F32 one, and §8's im2col explanation is corrected to this.
+  - Not run here: anything on a card. München builds and gates. The swap and the live STT entry's move need the
+    operator's word. Next: Silero VAD, then the single bundle file.
 
 ### 2026-12-08
 

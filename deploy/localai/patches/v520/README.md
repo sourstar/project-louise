@@ -299,3 +299,33 @@ Checked here: the 77 inner patches apply to `7c02357` with no fuzz. End to end a
 im2col and with the direct convolution: names and profiles identical; VoiceVerify within 1e-4 (im2col) and 1e-7
 (direct) of parakeet.cpp's distances; the fingerprint; `speaker_strict` with and without it; `UNKNOWN`.
 `test-speaker` passes with either path. The swap needs the operator's own word.
+
+## Speech to text on our engine (`engine-520-stt`, 2026-12-09)
+
+The live STT entry's file, `parakeet-cpp/tdt-0.6b-v3-f16.gguf` (Parakeet TDT 0.6B v3), read as shipped and served by
+the llama-cpp backend as parakeet-cpp serves it, with the diarizer and the speaker encoder beside it as the live
+diarization entry has them. A later engine than `35690b244979`, which is not touched.
+
+| | base | patches | tree after the last |
+|---|---|---|---|
+| speech-to-text engine (`../staged/engine-520-stt.series`) | the same | P1 + 49 | `6803eeeb` (`bb000614` before 0050) |
+
+| commit | inner | what it does |
+|---|---|---|
+| `0049` | 1050 | Parakeet TDT as a libllama model (`parakeet.arch` `tdt` or `hybrid_tdt_ctc`; streaming, prompted and ternary files refused by name): the encoder as a graph on any backend (local attention past 8,192 frames, the subsampling tiled past 82 s, an F32 im2col), the decoder on the CPU (`common/transcribe`), `llama-transcribe`, `test-transcribe` |
+| `0050` | — | the backend: `AudioTranscription` as parakeet-cpp answers it offline (text, NeMo segments, tokens, words on request, speakers with `diarize`); `diarization_model` and `speaker_model` beside a recognizer, `asr_model` beside a diarizer; `Diarize` `include_text`; the stream `UNIMPLEMENTED`; VAD, the word filter, bundles and sounds refused by name |
+
+A model file: `backend: llama-cpp`, `known_usecases: [transcript, diarization, speaker_recognition]`,
+`options: [diarization_model:<diarizer GGUF>, speaker_model:<voice-detect GGUF>]`. The server is
+`server-speaker.series`, unchanged: llama-cpp already lists `AudioTranscription` and the transcript usecase.
+
+Engine name `8806d90cd2f7` (`NAME_ONLY=1`): `sycl_f16-8806d90cd2f7`.
+
+Checked here (`docs/notes/parakeet-on-our-backend.md` §10): the 78 inner patches apply to `7c02357` with no fuzz.
+Against parakeet.cpp on the CPU, 18 clips from 2 s to 700 s in 8 languages: the same text, token ids, token times and
+word times. End to end over gRPC against parakeet.cpp's C API and parakeet-cpp's own reply code: every
+`AudioTranscription` and `Diarize` answer equal, but the q8_0 diarizer's known 10 ms edge (§3). `transcribe_reply_test`,
+`diarize_reply_test`, `speaker_naming_test`, `audio_input_test` and `test-transcribe` pass.
+
+Not checked here: anything on a card. München builds it and runs the gates as for a new engine. The swap, and moving the
+live STT entry, need the operator's own word.

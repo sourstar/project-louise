@@ -1,0 +1,1759 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 17:28:02 +0000
+Subject: [PATCH 50/50] feat(llama-cpp): AudioTranscription for a Parakeet TDT
+ model, with a diarizer and a speaker encoder beside it
+
+With a llama.cpp that has the Parakeet TDT recognizer (1050), a parakeet
+GGUF whose parakeet.arch is "tdt" or "hybrid_tdt_ctc" loads as a speech
+recognition model, and the backend answers as the parakeet-cpp backend
+answers for it offline:
+
+- AudioTranscription: the text, NeMo's segments (segment_gap_threshold,
+  in encoder frames), the tokens with their times, the words when asked,
+  and with diarize the speaker of each segment and word. Times are read
+  as parakeet.cpp prints them and speakers assigned as parakeet-cpp
+  assigns them. No language and no duration are set, as parakeet-cpp
+  sets none offline.
+- Options, relative to the models path: diarization_model (a
+  Nemotron-3-Diarization GGUF) and speaker_model (a WeSpeaker GGUF)
+  beside the recognizer; a diarization model may name its recognizer as
+  asr_model. Diarize with include_text then gives each turn its text:
+  parakeet-cpp's turns with speaker profiles, parakeet.cpp's merge of
+  words and segments without.
+- AudioTranscriptionStream is UNIMPLEMENTED (the model is not a
+  cache-aware streaming model); diarize without a diarizer is ignored,
+  Diarize without one is FAILED_PRECONDITION.
+- Voice activity detection, the word filter (guard_*), bundle components
+  and sound_model are refused by name at load; batch_max_size,
+  batch_max_wait_ms, diarization_latency and the other vad_* options are
+  logged as not used.
+
+Where this differs from parakeet-cpp: a segment_gap_threshold that is not
+a whole number fails the load (parakeet-cpp reads it as 0); a request
+without audio, or audio that cannot be decoded, is INVALID_ARGUMENT
+(parakeet-cpp: UNKNOWN); naming in Diarize with include_text uses the
+model's speaker_threshold and speaker_margin.
+
+Checked end to end over gRPC, CPU, against parakeet.cpp's C API and the
+parakeet-cpp backend's own reply code run on its output: AudioTranscription
+plain, with words, with a segment gap, with diarize, and through a
+diarizer's asr_model; Diarize with include_text, its duration filters and
+speaker profiles; VoiceEmbed, MP3 input, the stream refusal and ten load
+refusals. The diarizer's segments match parakeet.cpp's but for one 10 ms
+edge of the q8_0 diarizer on the CPU (10.82 s against 10.81 s), as
+before this change. transcribe_reply_test, diarize_reply_test,
+speaker_naming_test and audio_input_test pass.
+
+Assisted-by: Claude Code
+---
+ backend/cpp/llama-cpp/CMakeLists.txt          |   5 +
+ backend/cpp/llama-cpp/diarize_model.h         | 186 +++++-
+ backend/cpp/llama-cpp/diarize_reply.h         |  36 +-
+ backend/cpp/llama-cpp/diarize_reply_test.cpp  |  20 +
+ backend/cpp/llama-cpp/grpc-server.cpp         | 282 +++++++--
+ backend/cpp/llama-cpp/prepare.sh              |  13 +
+ backend/cpp/llama-cpp/transcribe_reply.h      | 556 ++++++++++++++++++
+ .../cpp/llama-cpp/transcribe_reply_test.cpp   | 241 ++++++++
+ 8 files changed, 1271 insertions(+), 68 deletions(-)
+ create mode 100644 backend/cpp/llama-cpp/transcribe_reply.h
+ create mode 100644 backend/cpp/llama-cpp/transcribe_reply_test.cpp
+
+diff --git a/backend/cpp/llama-cpp/CMakeLists.txt b/backend/cpp/llama-cpp/CMakeLists.txt
+index 390c770..168d3a8 100644
+--- a/backend/cpp/llama-cpp/CMakeLists.txt
++++ b/backend/cpp/llama-cpp/CMakeLists.txt
+@@ -141,6 +141,11 @@ if(LLAMA_GRPC_BUILD_TESTS)
+     target_include_directories(diarize_reply_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+     target_compile_features(diarize_reply_test PRIVATE cxx_std_17)
+     add_test(NAME diarize_reply_test COMMAND diarize_reply_test)
++    # AudioTranscription's segments and the speech options (transcribe_reply.h) — standard library only.
++    add_executable(transcribe_reply_test transcribe_reply_test.cpp transcribe_reply.h)
++    target_include_directories(transcribe_reply_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
++    target_compile_features(transcribe_reply_test PRIVATE cxx_std_17)
++    add_test(NAME transcribe_reply_test COMMAND transcribe_reply_test)
+     # Speaker naming (speaker_naming.h) and the speech RPCs' audio input (audio_input.h) — standard library and POSIX.
+     add_executable(speaker_naming_test speaker_naming_test.cpp speaker_naming.h)
+     target_include_directories(speaker_naming_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+diff --git a/backend/cpp/llama-cpp/diarize_model.h b/backend/cpp/llama-cpp/diarize_model.h
+index 74fb897..dc06d6e 100644
+--- a/backend/cpp/llama-cpp/diarize_model.h
++++ b/backend/cpp/llama-cpp/diarize_model.h
+@@ -15,10 +15,21 @@
+ // and answers VoiceEmbed and VoiceVerify. It parks and comes back with the
+ // diarizer, and a request holds both under one lock.
+ //
++// A speech recognizer may be held too (parakeet.cpp's TDT GGUF, the same
++// architecture "parakeet" with parakeet.arch tdt or hybrid_tdt_ctc, run by
++// common/transcribe.h): as the file LocalAI loads, with the diarizer and the
++// speaker encoder as its companions (diarization_model, speaker_model), or
++// beside a diarizer (asr_model). It answers AudioTranscription and gives
++// Diarize its text. Every model held parks and comes back together, and a
++// request holds them all under the one lock; a model may be absent.
++//
+ // No gRPC here: grpc-server.cpp maps the outcomes to codes.
+ #pragma once
+ 
+ #include "diarize.h"   // common/diarize.h
++#if LOCALAI_HAS_TRANSCRIBE
++#include "transcribe.h" // common/transcribe.h
++#endif
+ #if LOCALAI_HAS_SPEAKER
+ #include "speaker.h"   // common/speaker.h
+ #include "slot_cache.h" // slot_sha256_hex
+@@ -26,6 +37,7 @@
+ #include "gguf.h"
+ #include "llama.h"
+ 
++#include <array>
+ #include <fstream>
+ #include <iterator>
+ #include <mutex>
+@@ -49,6 +61,25 @@ inline bool gguf_is_parakeet(const std::string & path) {
+     return yes;
+ }
+ 
++// A "parakeet" file's parakeet.arch ("diarization" for the diarizer, "tdt" or
++// "hybrid_tdt_ctc" for a recognizer), "" when it has none
++inline std::string gguf_parakeet_kind(const std::string & path) {
++    gguf_init_params ip = { /*.no_alloc =*/ true, /*.ctx =*/ nullptr };
++    gguf_context * g = gguf_init_from_file(path.c_str(), ip);
++    if (g == nullptr) {
++        return "";
++    }
++    const int64_t id = gguf_find_key(g, "parakeet.arch");
++    const std::string kind = id >= 0 && gguf_get_kv_type(g, id) == GGUF_TYPE_STRING ? gguf_get_val_str(g, id) : "";
++    gguf_free(g);
++    return kind;
++}
++
++// A recognizer's kinds, as libllama's parakeet loader takes them
++inline bool parakeet_kind_is_asr(const std::string & kind) {
++    return kind == "tdt" || kind == "hybrid_tdt_ctc";
++}
++
+ enum class diarize_outcome {
+     ok,
+     no_room,   // the device had no memory for the context, a step or the weights' return: a refusal of the moment
+@@ -71,25 +102,17 @@ public:
+     diarize_model(const diarize_model &) = delete;
+     diarize_model & operator=(const diarize_model &) = delete;
+     ~diarize_model() {
+-        if (model_ != nullptr) {
+-            llama_model_free(model_);
+-        }
+-        if (speaker_ != nullptr) {
+-            llama_model_free(speaker_);
+-        }
++        free_all();
+     }
+ 
+-    bool loaded() const { return model_ != nullptr; }
++    bool loaded() const { return model_ != nullptr || asr_ != nullptr; }
++    bool has_diarizer() const { return model_ != nullptr; }
++    bool has_asr() const { return asr_ != nullptr; }
+ 
+-    // Both models freed: a load that failed half way leaves nothing behind
++    // Every model freed: a load that failed half way leaves nothing behind
+     void reset() {
+         std::lock_guard<std::mutex> lock(mu_);
+-        for (llama_model ** m : { &model_, &speaker_ }) {
+-            if (*m != nullptr) {
+-                llama_model_free(*m);
+-                *m = nullptr;
+-            }
+-        }
++        free_all();
+         speaker_info_ = {};
+     }
+ 
+@@ -162,6 +185,64 @@ public:
+         return res.process_rc == LLAMA_PROCESS_NO_MEMORY ? diarize_outcome::no_room : diarize_outcome::failed;
+     }
+ 
++    // Speech recognizer
++
++#if LOCALAI_HAS_TRANSCRIBE
++    // Loads a parakeet TDT recognizer with the load's model parameters: its
++    // decoder side into CPU memory (n_threads for its step graphs), its
++    // encoder as a libllama model. A second of silence is transcribed once
++    // here, so that a model whose context cannot be made fails its load, not
++    // its first request.
++    diarize_outcome load_asr(const std::string & path, const llama_model_params & mparams, const llama_context_params & cbase,
++                             int n_threads, std::string & err) {
++        common_transcriber * tr = common_transcribe_init(path, n_threads, err);
++        if (tr == nullptr) {
++            return diarize_outcome::failed;
++        }
++        llama_model * m = llama_model_load_from_file(path.c_str(), mparams);
++        if (m == nullptr) {
++            common_transcribe_free(tr);
++            err = "the speech recognition model could not be loaded: " + path;
++            return diarize_outcome::failed;
++        }
++        common_transcribe_result res;
++        if (!common_transcribe_pcm(tr, m, cbase, std::vector<float>(16000, 0.0f), res, err)) {
++            common_transcribe_free(tr);
++            llama_model_free(m);
++            return res.process_rc == LLAMA_PROCESS_NO_MEMORY ? diarize_outcome::no_room : diarize_outcome::failed;
++        }
++        asr_       = m;
++        tr_        = tr;
++        asr_cbase_ = cbase;
++        return diarize_outcome::ok;
++    }
++
++    // Transcribes 16 kHz mono audio, under hold(). The weights come back
++    // first if they were parked. n_threads <= 0: the load's.
++    diarize_outcome transcribe_locked(const std::vector<float> & pcm16k, int n_threads, common_transcribe_result & res,
++                                      std::string & err) {
++        if (asr_ == nullptr) {
++            err = "no speech recognition model is loaded";
++            return diarize_outcome::failed;
++        }
++        if (llama_model_is_parked(asr_)) {
++            const diarize_outcome back = unpark_one(asr_, err);
++            if (back != diarize_outcome::ok) {
++                return back;
++            }
++        }
++        llama_context_params cp = asr_cbase_;
++        if (n_threads > 0) {
++            cp.n_threads = n_threads;
++            cp.n_threads_batch = n_threads;
++        }
++        if (common_transcribe_pcm(tr_, asr_, cp, pcm16k, res, err)) {
++            return diarize_outcome::ok;
++        }
++        return res.process_rc == LLAMA_PROCESS_NO_MEMORY ? diarize_outcome::no_room : diarize_outcome::failed;
++    }
++#endif
++
+     // Speaker encoder
+ 
+ #if LOCALAI_HAS_SPEAKER
+@@ -237,21 +318,43 @@ public:
+ #endif
+     }
+ 
+-    // Parking: the diarizer and its speaker encoder together
++    // Parking: every model held together (the recognizer, the diarizer, the speaker encoder)
+ 
+     bool can_park() const {
+-        return model_ != nullptr && llama_model_can_park(model_) && (speaker_ == nullptr || llama_model_can_park(speaker_));
++        bool any = false;
++        for (llama_model * m : held()) {
++            if (m != nullptr) {
++                if (!llama_model_can_park(m)) {
++                    return false;
++                }
++                any = true;
++            }
++        }
++        return any;
+     }
+     bool is_parked() const {
+-        return model_ != nullptr && llama_model_is_parked(model_) && (speaker_ == nullptr || llama_model_is_parked(speaker_));
++        bool any = false;
++        for (llama_model * m : held()) {
++            if (m != nullptr) {
++                if (!llama_model_is_parked(m)) {
++                    return false;
++                }
++                any = true;
++            }
++        }
++        return any;
+     }
+     uint64_t park_size() const {
+-        return (model_ != nullptr ? llama_model_park_size(model_) : 0) + (speaker_ != nullptr ? llama_model_park_size(speaker_) : 0);
++        uint64_t n = 0;
++        for (llama_model * m : held()) {
++            n += m != nullptr ? llama_model_park_size(m) : 0;
++        }
++        return n;
+     }
+-    // what is on the host now: one of the pair can be back while the other is not (a VoiceEmbed after a park)
++    // what is on the host now: one model can be back while another is not (a VoiceEmbed after a park)
+     uint64_t parked_host_size() const {
+         uint64_t n = 0;
+-        for (llama_model * m : { model_, speaker_ }) {
++        for (llama_model * m : held()) {
+             if (m != nullptr && llama_model_is_parked(m)) {
+                 n += llama_model_park_size(m);
+             }
+@@ -268,10 +371,10 @@ public:
+     diarize_outcome park(std::string & err) {
+         std::unique_lock<std::mutex> lock(mu_, std::try_to_lock);
+         if (!lock.owns_lock()) {
+-            err = "busy: a diarization request is running";
++            err = "busy: a speech request is running";
+             return diarize_outcome::busy;
+         }
+-        for (llama_model * m : { model_, speaker_ }) {
++        for (llama_model * m : held()) {
+             if (m == nullptr || llama_model_is_parked(m)) {
+                 continue;
+             }
+@@ -297,9 +400,9 @@ public:
+     void count_no_room() { n_no_room_++; }
+ 
+ private:
+-    // Both models back (a LoadModel): the diarizer first, then the encoder
++    // Every model back (a LoadModel): the recognizer, the diarizer, then the encoder
+     diarize_outcome unpark_locked(std::string & err) {
+-        for (llama_model * m : { model_, speaker_ }) {
++        for (llama_model * m : held()) {
+             if (m == nullptr) {
+                 continue;
+             }
+@@ -311,14 +414,18 @@ private:
+         return diarize_outcome::ok;
+     }
+ 
+-    // One model's weights back; a return counts once, when the first of a
+-    // parked pair comes back
++    // One model's weights back; a return counts once, when the first of the
++    // parked models comes back
+     diarize_outcome unpark_one(llama_model * m, std::string & err) {
+         if (!llama_model_is_parked(m)) {
+             return diarize_outcome::ok;
+         }
+-        const bool first = !(model_ != nullptr && model_ != m && !llama_model_is_parked(model_)) &&
+-                           !(speaker_ != nullptr && speaker_ != m && !llama_model_is_parked(speaker_));
++        bool first = true;
++        for (llama_model * o : held()) {
++            if (o != nullptr && o != m && !llama_model_is_parked(o)) {
++                first = false;
++            }
++        }
+         switch (llama_model_unpark(m)) {
+             case GGML_BACKEND_PARK_OK:        n_unpark_ += first ? 1 : 0; return diarize_outcome::ok;
+             case GGML_BACKEND_PARK_NO_MEMORY: err = "no room on the device for the weights to come back"; return diarize_outcome::no_room;
+@@ -344,6 +451,29 @@ private:
+     }
+ #endif
+ 
++    // the models held, in the order they come back
++    std::array<llama_model *, 3> held() const { return { asr_, model_, speaker_ }; }
++
++    void free_all() {
++#if LOCALAI_HAS_TRANSCRIBE
++        if (tr_ != nullptr) {
++            common_transcribe_free(tr_);
++            tr_ = nullptr;
++        }
++#endif
++        for (llama_model ** m : { &asr_, &model_, &speaker_ }) {
++            if (*m != nullptr) {
++                llama_model_free(*m);
++                *m = nullptr;
++            }
++        }
++    }
++
++    llama_model *         asr_ = nullptr;
++#if LOCALAI_HAS_TRANSCRIBE
++    common_transcriber *  tr_ = nullptr;
++    llama_context_params  asr_cbase_ = {};
++#endif
+     llama_model *         model_ = nullptr;
+     common_diarize_config cfg_;
+     llama_context_params  cparams_ = {};
+diff --git a/backend/cpp/llama-cpp/diarize_reply.h b/backend/cpp/llama-cpp/diarize_reply.h
+index f6df888..466d3c0 100644
+--- a/backend/cpp/llama-cpp/diarize_reply.h
++++ b/backend/cpp/llama-cpp/diarize_reply.h
+@@ -23,9 +23,10 @@ struct diarize_segment {
+     int         id = 0;
+     float       start = 0.0f; // seconds
+     float       end   = 0.0f; // seconds
+-    std::string speaker;      // the model's slot, as a decimal string ("0", "1", ...)
++    std::string speaker;      // the model's slot, as a decimal string ("0", "1", ...), or "unknown"
+     std::string name;         // the registered voice that spoke in the slot (speaker_naming.h), "" when unknown
+     float       name_score = 0.0f;
++    std::string text;         // what was said (include_text, with a speech recognizer), "" otherwise
+ };
+ 
+ // What a request asks that this model cannot give.
+@@ -39,6 +40,7 @@ struct diarize_request_fields {
+     bool  include_sounds = false;
+     bool  known_voices = false;
+     bool  speaker_encoder = false; // a speaker_model is loaded beside the diarizer
++    bool  recognizer = false;      // a speech recognizer is held with it (transcribe_reply.h)
+ };
+ 
+ // The fields refused: the proto says a backend without the capability must
+@@ -58,22 +60,22 @@ inline std::string diarize_refused(const diarize_request_fields & f) {
+ // The fields read as parakeet-cpp reads them for this model and logged, not
+ // refused: Sortformer is end to end with a fixed number of speaker slots, so
+ // it has no speaker count or clustering distance to set; text comes only from
+-// a speech recognizer beside it, which this backend does not load, and names
+-// only from a speaker encoder (speaker_model): without one, segments carry no
+-// name, as parakeet-cpp's do.
++// a speech recognizer held with it (without one, segments carry no text and no
++// error is raised, as parakeet-cpp's), and names only from a speaker encoder
++// (speaker_model): without one, segments carry no name, as parakeet-cpp's do.
+ inline std::vector<std::string> diarize_ignored(const diarize_request_fields & f) {
+     std::vector<std::string> out;
+     if (f.num_speakers != 0)            out.push_back("num_speakers");
+     if (f.min_speakers != 0)            out.push_back("min_speakers");
+     if (f.max_speakers != 0)            out.push_back("max_speakers");
+     if (f.clustering_threshold != 0.0f) out.push_back("clustering_threshold");
+-    if (f.include_text)                 out.push_back("include_text");
++    if (f.include_text && !f.recognizer) out.push_back("include_text");
+     if (f.known_voices && !f.speaker_encoder) out.push_back("known_voices");
+     return out;
+ }
+ 
+ // Same-speaker segments whose gap is shorter than min_off become one (with the
+-// first one's name: the slot's, so the same). Grouped
++// first one's name: the slot's, so the same; the texts joined by a space). Grouped
+ // by speaker first, in first-seen order, so that A, B, A still merges the two
+ // A's; then sorted again by start (a stable sort: equal starts keep their
+ // order). Different speakers are never merged. min_off <= 0: no merging.
+@@ -98,6 +100,9 @@ inline std::vector<diarize_segment> diarize_merge_close(std::vector<diarize_segm
+             diarize_segment & prev = merged.back();
+             if (group[i].start - prev.end < min_off) {
+                 prev.end = std::max(prev.end, group[i].end);
++                if (!group[i].text.empty()) {
++                    prev.text = prev.text.empty() ? group[i].text : prev.text + " " + group[i].text;
++                }
+                 continue;
+             }
+             merged.push_back(group[i]);
+@@ -146,10 +151,27 @@ inline int diarize_distinct_speakers(const std::vector<diarize_segment> & segs)
+ // on it (UNIMPLEMENTED: the same answer every time).
+ inline constexpr const char * DIARIZER_ONLY =
+     "llama-cpp: the loaded model is a speaker diarization model, it answers Diarize only "
+-    "(and VoiceEmbed and VoiceVerify with a speaker_model)";
++    "(and VoiceEmbed and VoiceVerify with a speaker_model, AudioTranscription with an asr_model)";
++
++// The same for a speech recognition model (a parakeet TDT file): it answers
++// AudioTranscription, Diarize with a diarization_model, VoiceEmbed and
++// VoiceVerify with a speaker_model, and nothing else.
++inline constexpr const char * RECOGNIZER_ONLY =
++    "llama-cpp: the loaded model is a speech recognition model, it answers AudioTranscription only "
++    "(and Diarize with a diarization_model, VoiceEmbed and VoiceVerify with a speaker_model)";
+ 
+ // The answer of Diarize when the loaded model is not a diarization model.
+ inline constexpr const char * NOT_A_DIARIZER =
+     "llama-cpp: the loaded model is not a speaker diarization model";
+ 
++// The answer of Diarize for a speech recognition model loaded without a
++// diarization_model: FAILED_PRECONDITION, as parakeet-cpp answers it.
++inline constexpr const char * NO_DIARIZATION_MODEL =
++    "llama-cpp: model is not a diarization model (add a diarization_model to the speech recognition model's options)";
++
++// The answer of AudioTranscription for a diarization model loaded without an
++// asr_model.
++inline constexpr const char * NO_RECOGNIZER =
++    "llama-cpp: the loaded model is a speaker diarization model with no speech recognizer (asr_model)";
++
+ } // namespace llama_grpc
+diff --git a/backend/cpp/llama-cpp/diarize_reply_test.cpp b/backend/cpp/llama-cpp/diarize_reply_test.cpp
+index 1da6d87..d4e1d3f 100644
+--- a/backend/cpp/llama-cpp/diarize_reply_test.cpp
++++ b/backend/cpp/llama-cpp/diarize_reply_test.cpp
+@@ -129,7 +129,27 @@ int main() {
+         check(kept, "names kept through min_duration_off and min_duration_on: " + show(out));
+     }
+ 
++    // with a speech recognizer held: include_text is served, not ignored
++    f = {};
++    f.include_text = true; f.recognizer = true;
++    check(llama_grpc::diarize_refused(f).empty() && llama_grpc::diarize_ignored(f).empty(), "a recognizer: text served");
++
++    // the text of a speaker's turns merged by min_duration_off is joined, an empty one adds nothing
++    {
++        std::vector<diarize_segment> said = {
++            { 0, 0.00f, 1.00f, "0", "", 0.0f, "hello there" },
++            { 0, 1.20f, 2.00f, "0", "", 0.0f, "" },
++            { 0, 2.10f, 3.00f, "0", "", 0.0f, "how are you" },
++            { 0, 3.50f, 4.00f, "1", "", 0.0f, "fine" },
++        };
++        out = llama_grpc::diarize_postprocess(said, 0.0f, 0.5f);
++        check(out.size() == 2 && out[0].text == "hello there how are you" && out[0].end == 3.00f && out[1].text == "fine",
++              "texts joined through min_duration_off: " + show(out));
++    }
++
+     check(std::string(llama_grpc::DIARIZER_ONLY).find("Diarize only") != std::string::npos, "the other RPCs say what the model answers");
++    check(std::string(llama_grpc::RECOGNIZER_ONLY).find("AudioTranscription only") != std::string::npos,
++          "a recognizer's other RPCs say what it answers");
+ 
+     if (failures) {
+         fprintf(stderr, "%d failure(s)\n", failures);
+diff --git a/backend/cpp/llama-cpp/grpc-server.cpp b/backend/cpp/llama-cpp/grpc-server.cpp
+index 00898d1..9514ba4 100644
+--- a/backend/cpp/llama-cpp/grpc-server.cpp
++++ b/backend/cpp/llama-cpp/grpc-server.cpp
+@@ -105,6 +105,7 @@
+ #include "embedding_tokens.h"
+ #include "transcription_prompt.h"
+ #include "diarize_reply.h"
++#include "transcribe_reply.h"
+ #include "speaker_naming.h"
+ #include "audio_input.h"
+ #if LOCALAI_HAS_DIARIZE
+@@ -352,9 +353,11 @@ static std::string base64_encode_bytes(const unsigned char* data, size_t len) {
+ // while LoadModel runs on a gRPC thread; LoadModel itself is serialized by
+ // load_model_mutex in BackendServiceImpl.
+ std::atomic<bool> loaded_model{false};
+-// The loaded model is a speaker diarization model (diarize_model.h): it has no server loop, and answers Diarize
+-// and the lifecycle RPCs only. Set with loaded_model.
++// The loaded model is a speech model held by diarize_model.h (a speaker diarizer, a speech recognizer, or both):
++// it has no server loop, and answers the speech RPCs and the lifecycle RPCs only. Set with loaded_model.
+ std::atomic<bool> loaded_diarizer{false};
++// ... and the speech model is a recognizer (it answers AudioTranscription). Set with loaded_diarizer.
++std::atomic<bool> loaded_recognizer{false};
+ 
+ // Set when start_loop() returns, so Free() knows the server loop no longer
+ // touches the slots and the prompt cache.
+@@ -3637,15 +3640,19 @@ private:
+     llama_grpc::diarize_model diarizer;
+     // The speaker options of its load (speaker_model, speaker_threshold, ...: speaker_naming.h)
+     llama_grpc::speaker_options speaker_opts;
++    // Its speech options (diarization_model, asr_model, segment_gap_threshold: transcribe_reply.h)
++    llama_grpc::speech_options speech_opts;
+ #endif
+ 
+ public:
+     BackendServiceImpl(server_context& ctx) : ctx_server(ctx) {}
+ 
+-    // The other RPCs of a process holding a diarization model: nothing but Diarize can run on it (no vocabulary,
+-    // no text, no server loop to post to), so each says so at once instead of waiting on a loop that never runs.
++    // The other RPCs of a process holding a speech model: nothing but the speech RPCs can run on it (no
++    // vocabulary for a prompt, no server loop to post to), so each says so at once instead of waiting on a loop
++    // that never runs.
+     static grpc::Status diarizer_only() {
+-        return grpc::Status(grpc::StatusCode::UNIMPLEMENTED, llama_grpc::DIARIZER_ONLY);
++        return grpc::Status(grpc::StatusCode::UNIMPLEMENTED,
++                            loaded_recognizer ? llama_grpc::RECOGNIZER_ONLY : llama_grpc::DIARIZER_ONLY);
+     }
+ 
+ #if LOCALAI_HAS_DIARIZE
+@@ -4255,30 +4262,66 @@ public:
+         }, &error_capture_data);
+ 
+ #if LOCALAI_HAS_DIARIZE
+-        // A speaker diarization model (general.architecture "parakeet": parakeet.cpp's Nemotron-3-Diarization GGUF,
+-        // read as shipped) is not a server_context model: it is held here and answers Diarize (diarize_model.h).
++        // A speech model (general.architecture "parakeet": parakeet.cpp's GGUFs, read as shipped) is not a
++        // server_context model: it is held here (diarize_model.h). Its parakeet.arch says which: a speaker diarizer
++        // ("diarization") answers Diarize, a speech recognizer ("tdt", "hybrid_tdt_ctc") AudioTranscription. Each
++        // takes the other as a companion (asr_model, diarization_model) and a speaker encoder (speaker_model), as
++        // the parakeet-cpp backend loads them.
+         if (llama_grpc::gguf_is_parakeet(params.model.path)) {
+-            // its speaker options, read on every load as parakeet-cpp reads them: a bad value fails the load
++            const bool recognizer = llama_grpc::parakeet_kind_is_asr(llama_grpc::gguf_parakeet_kind(params.model.path));
++            // its options, read on every load as parakeet-cpp reads them: a bad value fails the load
+             const std::vector<std::string> options(request->options().begin(), request->options().end());
+-            const std::string bad_option = llama_grpc::speaker_options_parse(options, speaker_opts);
++            std::string bad_option = llama_grpc::speaker_options_parse(options, speaker_opts);
++            if (bad_option.empty()) {
++                bad_option = llama_grpc::speech_options_parse(options, recognizer, speech_opts);
++            }
+             if (!bad_option.empty()) {
+                 llama_log_set(error_capture_data.original_callback, error_capture_data.original_user_data);
+                 result->set_message(bad_option);
+                 result->set_success(false);
+                 return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, bad_option);
+             }
++            // a companion's file: a path relative to the models directory, or absolute
++            const auto companion = [&](const std::string & path) {
++                return path.empty() || path[0] == '/' || request->modelpath().empty() ? path
++                                                                                       : request->modelpath() + "/" + path;
++            };
++            const std::string diar_path    = recognizer ? companion(speech_opts.diarization_model) : params.model.path;
++            const std::string asr_path     = recognizer ? params.model.path : companion(speech_opts.asr_model);
++            const std::string speaker_path = companion(speaker_opts.model);
++            const llama_model_params   mparams = common_model_params_to_llama(params);
++            const llama_context_params cparams = common_context_params_to_llama(params);
+             std::string err;
+-            llama_grpc::diarize_outcome loaded = diarizer.load(
+-                params.model.path, common_model_params_to_llama(params), common_context_params_to_llama(params), err);
+-            // the speaker encoder beside it (speaker_model: a path relative to the models directory, or absolute)
+-            std::string speaker_path = speaker_opts.model;
+-            if (loaded == llama_grpc::diarize_outcome::ok && !speaker_path.empty()) {
+-                if (speaker_path[0] != '/' && !request->modelpath().empty()) {
+-                    speaker_path = request->modelpath() + "/" + speaker_path;
++            const auto load_diarizer = [&]() {
++                llama_grpc::diarize_outcome out = diarizer.load(diar_path, mparams, cparams, err);
++                if (out != llama_grpc::diarize_outcome::ok && recognizer) {
++                    err = "diarization_model " + diar_path + ": " + err;
++                }
++                return out;
++            };
++            const auto load_recognizer = [&]() {
++#if LOCALAI_HAS_TRANSCRIBE
++                llama_grpc::diarize_outcome out = diarizer.load_asr(asr_path, mparams, cparams, params.cpuparams.n_threads, err);
++#else
++                llama_grpc::diarize_outcome out = llama_grpc::diarize_outcome::failed;
++                err = "speech recognition needs a llama.cpp with the parakeet TDT recognizer (common/transcribe.h)";
++#endif
++                if (out != llama_grpc::diarize_outcome::ok && !recognizer) {
++                    err = "asr_model " + asr_path + ": " + err;
+                 }
++                return out;
++            };
++            // the file LocalAI loads first, then its companions
++            llama_grpc::diarize_outcome loaded = recognizer ? load_recognizer() : load_diarizer();
++            if (loaded == llama_grpc::diarize_outcome::ok && recognizer && !diar_path.empty()) {
++                loaded = load_diarizer();
++            }
++            if (loaded == llama_grpc::diarize_outcome::ok && !recognizer && !asr_path.empty()) {
++                loaded = load_recognizer();
++            }
++            if (loaded == llama_grpc::diarize_outcome::ok && !speaker_path.empty()) {
+ #if LOCALAI_HAS_SPEAKER
+-                loaded = diarizer.load_speaker(speaker_path, common_model_params_to_llama(params),
+-                                               common_context_params_to_llama(params), err);
++                loaded = diarizer.load_speaker(speaker_path, mparams, cparams, err);
+                 if (loaded != llama_grpc::diarize_outcome::ok) {
+                     err = "speaker_model " + speaker_path + ": " + err;
+                 }
+@@ -4309,20 +4352,35 @@ public:
+                 }
+                 return grpc::Status(grpc::StatusCode::INTERNAL, error_msg);
+             }
++            // what was loaded and what it answers
++            std::string with, answers = recognizer ? "AudioTranscription" : "Diarize";
++            if (recognizer && diarizer.has_diarizer()) {
++                with += ", with the diarizer " + diar_path;
++                answers += ", diarize, Diarize";
++            }
++            if (!recognizer && diarizer.has_asr()) {
++                with += ", with the speech recognizer " + asr_path;
++                answers += " with text, AudioTranscription";
++            }
+             if (diarizer.has_speaker()) {
+                 const llama_grpc::speaker_encoder_info & enc = diarizer.speaker_info();
+-                LOG_INF("speaker diarization model loaded: %s, with the speaker encoder %s (%s, %d values, %s): it "
+-                        "answers Diarize, naming registered voices, VoiceEmbed and VoiceVerify\n",
+-                        params.model.path.c_str(), speaker_path.c_str(), enc.family.c_str(), enc.dimension,
+-                        enc.identity.c_str());
+-            } else {
+-                LOG_INF("speaker diarization model loaded: %s (it answers Diarize only)\n", params.model.path.c_str());
++                with += ", with the speaker encoder " + speaker_path + " (" + enc.family + ", " +
++                        std::to_string(enc.dimension) + " values, " + enc.identity + ")";
++                answers += diarizer.has_diarizer() ? ", naming registered voices, VoiceEmbed and VoiceVerify"
++                                                   : ", VoiceEmbed and VoiceVerify";
++            }
++            LOG_INF("%s loaded: %s%s: it answers %s\n", recognizer ? "speech recognition model" : "speaker diarization model",
++                    params.model.path.c_str(), with.c_str(), answers.c_str());
++            for (const std::string & key : speech_opts.ignored) {
++                LOG_INF("speech option %s is read and not used here: requests run one at a time and nothing streams\n",
++                        key.c_str());
+             }
+             load_progress.finish();
+             result->set_message("Loading succeeded");
+             result->set_success(true);
+             loaded_options.CopyFrom(*request);
+             loaded_model_identity = request->model();
++            loaded_recognizer = diarizer.has_asr();
+             loaded_diarizer = true;
+             loaded_model = true;
+             return Status::OK;
+@@ -7234,7 +7292,18 @@ public:
+                                     backend::TranscriptResult* response) override {
+         auto auth = checkAuth(context);
+         if (!auth.ok()) return auth;
+-        if (loaded_diarizer) return diarizer_only();
++        if (loaded_diarizer) {
++#if LOCALAI_HAS_DIARIZE && LOCALAI_HAS_TRANSCRIBE
++            if (!loaded_recognizer) {
++                return grpc::Status(grpc::StatusCode::UNIMPLEMENTED, llama_grpc::NO_RECOGNIZER);
++            }
++            auto identity = checkModelIdentity(request);
++            if (!identity.ok()) return identity;
++            return transcribeSpeech(request, response);
++#else
++            return diarizer_only();
++#endif
++        }
+         auto identity = checkModelIdentity(request);
+         if (!identity.ok()) return identity;
+ 
+@@ -7250,6 +7319,91 @@ public:
+         return grpc::Status::OK;
+     }
+ 
++#if LOCALAI_HAS_DIARIZE && LOCALAI_HAS_TRANSCRIBE
++    // AudioTranscription by the speech recognizer held (diarize_model.h), answered as the parakeet-cpp backend
++    // answers it for the same model (transcribe_reply.h): the text without an end-of-utterance marker, NeMo's
++    // segments with their tokens, the words on request, and with diarize and a diarization_model each word's
++    // speaker, the segments split where it changes.
++    grpc::Status transcribeSpeech(const backend::TranscriptRequest* request, backend::TranscriptResult* response) {
++        if (request->dst().empty()) {
++            return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "llama-cpp: TranscriptRequest.dst (audio path) is required");
++        }
++        std::vector<float> pcm;
++        std::string err;
++        if (!read_audio_16k(request->dst(), pcm, err)) {
++            return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "llama-cpp: decode audio: " + err);
++        }
++        const int n_threads = (int) request->threads();
++        const bool want_speakers = request->diarize() && diarizer.has_diarizer();
++        const int64_t t_start = ggml_time_us();
++        common_transcribe_result tr;
++        common_diarize_result dr;
++        {
++            // the recognizer and the diarizer are held together: neither parks under the request
++            auto hold = diarizer.hold();
++            switch (diarizer.transcribe_locked(pcm, n_threads, tr, err)) {
++                case llama_grpc::diarize_outcome::ok:
++                    break;
++                case llama_grpc::diarize_outcome::no_room:
++                    diarizer.count_no_room();
++                    return grpc::Status(grpc::StatusCode::RESOURCE_EXHAUSTED, llama_grpc::no_room_message(err));
++                default:
++                    return grpc::Status(grpc::StatusCode::UNKNOWN, "llama-cpp: transcribe failed: " + err);
++            }
++            if (want_speakers && !tr.words.empty()) {
++                switch (diarizer.run_locked(pcm, n_threads, dr, err)) {
++                    case llama_grpc::diarize_outcome::ok:
++                        break;
++                    case llama_grpc::diarize_outcome::no_room:
++                        diarizer.count_no_room();
++                        return grpc::Status(grpc::StatusCode::RESOURCE_EXHAUSTED, llama_grpc::no_room_message(err));
++                    default:
++                        return diarize_failed(err);
++                }
++            }
++        }
++        // the times as parakeet-cpp reads them back from the library's documents
++        const llama_grpc::asr_doc doc = llama_grpc::asr_doc_of(tr);
++        std::vector<int> speakers;
++        if (want_speakers && !doc.words.empty()) {
++            std::vector<llama_grpc::asr_speaker_span> spans;
++            spans.reserve(dr.segments.size());
++            for (const auto & seg : dr.segments) {
++                spans.push_back({ seg.speaker, llama_grpc::asr_printed("%.2f", seg.start), llama_grpc::asr_printed("%.2f", seg.end) });
++            }
++            speakers = llama_grpc::asr_assign_speakers_go(doc.words, spans);
++        }
++        const std::vector<std::string> granularities(request->timestamp_granularities().begin(),
++                                                     request->timestamp_granularities().end());
++        const llama_grpc::asr_result_out out =
++            llama_grpc::asr_result(doc, llama_grpc::asr_words_requested(granularities), speech_opts.segment_gap_frames, speakers);
++        response->set_text(out.text);
++        response->set_eou(out.eou);
++        for (const auto & seg : out.segments) {
++            backend::TranscriptSegment * s = response->add_segments();
++            s->set_id(seg.id);
++            s->set_start(seg.start_ns);
++            s->set_end(seg.end_ns);
++            s->set_text(seg.text);
++            for (const int32_t t : seg.tokens) {
++                s->add_tokens(t);
++            }
++            s->set_speaker(seg.speaker);
++            for (const auto & w : seg.words) {
++                backend::TranscriptWord * pw = s->add_words();
++                pw->set_start(w.start_ns);
++                pw->set_end(w.end_ns);
++                pw->set_text(w.text);
++                pw->set_speaker(w.speaker);
++            }
++        }
++        // no language and no duration: parakeet-cpp's offline answer sets neither
++        LOG_INF("transcribe: %.2f s of audio, %zu words, %d segments%s, in %.1f ms\n", pcm.size() / 16000.0, tr.words.size(),
++                response->segments_size(), want_speakers ? " with speakers" : "", (ggml_time_us() - t_start) / 1000.0);
++        return grpc::Status::OK;
++    }
++#endif
++
+     // Diarize: who spoke when, by a speaker diarization model (diarize_model.h), answered as the parakeet-cpp
+     // backend answers for the same model (diarize_reply.h): the same segments, post-processing and refusals.
+     grpc::Status Diarize(ServerContext* context, const backend::DiarizeRequest* request,
+@@ -7262,6 +7416,10 @@ public:
+         if (!loaded_diarizer) {
+             return grpc::Status(grpc::StatusCode::UNIMPLEMENTED, llama_grpc::NOT_A_DIARIZER);
+         }
++        if (!diarizer.has_diarizer()) {
++            // a recognizer loaded without a diarization_model: FAILED_PRECONDITION, as parakeet-cpp answers it
++            return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, llama_grpc::NO_DIARIZATION_MODEL);
++        }
+         llama_grpc::diarize_request_fields fields;
+         fields.num_speakers             = request->num_speakers();
+         fields.min_speakers             = request->min_speakers();
+@@ -7272,13 +7430,14 @@ public:
+         fields.include_sounds           = request->include_sounds();
+         fields.known_voices             = request->known_voices_size() > 0;
+         fields.speaker_encoder          = diarizer.has_speaker();
++        fields.recognizer               = diarizer.has_asr();
+         const std::string refused = llama_grpc::diarize_refused(fields);
+         if (!refused.empty()) {
+             return grpc::Status(grpc::StatusCode::UNIMPLEMENTED, "llama-cpp: " + refused);
+         }
+         for (const std::string & field : llama_grpc::diarize_ignored(fields)) {
+-            LOG_INF("diarize: %s is not read by this model (end-to-end speaker slots, no recognizer%s)\n", field.c_str(),
+-                    diarizer.has_speaker() ? "" : " or speaker encoder");
++            LOG_INF("diarize: %s is not read by this model (end-to-end speaker slots%s%s)\n", field.c_str(),
++                    diarizer.has_asr() ? "" : ", no speech recognizer", diarizer.has_speaker() ? "" : ", no speaker encoder");
+         }
+         if (request->dst().empty()) {
+             return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "llama-cpp: DiarizeRequest.dst (audio path) is required");
+@@ -7321,9 +7480,14 @@ public:
+             }
+         }
+         const bool profiles_wanted = request->include_speaker_profiles();
++        // text from the recognizer held beside the diarizer (asr_model), or held with it as the loaded file
++        const bool text_wanted = request->include_text() && diarizer.has_asr();
+ 
+         const int64_t t_start = ggml_time_us();
+         common_diarize_result res;
++#if LOCALAI_HAS_TRANSCRIBE
++        common_transcribe_result tr;
++#endif
+         std::map<int, llama_grpc::speaker_slot_name> names;
+         std::map<int, llama_grpc::speaker_profile> profiles;
+         {
+@@ -7338,6 +7502,19 @@ public:
+                 default:
+                     return diarize_failed(err);
+             }
++#if LOCALAI_HAS_TRANSCRIBE
++            if (text_wanted) {
++                switch (diarizer.transcribe_locked(pcm, (int) request->threads(), tr, err)) {
++                    case llama_grpc::diarize_outcome::ok:
++                        break;
++                    case llama_grpc::diarize_outcome::no_room:
++                        diarizer.count_no_room();
++                        return grpc::Status(grpc::StatusCode::RESOURCE_EXHAUSTED, llama_grpc::no_room_message(err));
++                    default:
++                        return grpc::Status(grpc::StatusCode::UNKNOWN, "llama-cpp: transcribe failed: " + err);
++                }
++            }
++#endif
+             if (named || profiles_wanted) {
+                 std::vector<llama_grpc::speaker_segment_in> segs;
+                 for (const auto & seg : res.segments) {
+@@ -7377,18 +7554,53 @@ public:
+         const std::map<std::string, std::string> display = llama_grpc::voice_display_names(voices);
+         std::vector<llama_grpc::diarize_segment> segments;
+         segments.reserve(res.segments.size());
+-        for (const auto & seg : res.segments) {
++        const auto add_segment = [&](int speaker, float start, float end, const std::string & text) {
+             llama_grpc::diarize_segment out;
+-            out.start   = seg.start;
+-            out.end     = seg.end;
+-            out.speaker = std::to_string(seg.speaker);
+-            const auto it = names.find(seg.speaker);
+-            if (seg.speaker >= 0 && it != names.end() && !it->second.name.empty()) {
++            out.start   = start;
++            out.end     = end;
++            out.speaker = speaker < 0 ? "unknown" : std::to_string(speaker);
++            out.text    = text;
++            const auto it = names.find(speaker);
++            if (speaker >= 0 && it != names.end() && !it->second.name.empty()) {
+                 const auto shown = display.find(it->second.name);
+                 out.name       = shown != display.end() ? shown->second : it->second.name;
+                 out.name_score = llama_grpc::speaker_name_score(it->second.score);
+             }
+             segments.push_back(out);
++        };
++#if LOCALAI_HAS_TRANSCRIBE
++        if (text_wanted) {
++            // the words of each turn, as parakeet-cpp gives them: with speaker profiles its composeProfileTranscript
++            // (the document's printed times, cut where the speaker changes), otherwise parakeet.cpp's
++            // transcribe_and_diarize_json (the library's merge and grouping, times printed with 2 decimals)
++            std::vector<llama_grpc::asr_speaker_span> spans;
++            spans.reserve(res.segments.size());
++            std::vector<llama_grpc::asr_utterance> turns;
++            if (profiles_wanted) {
++                const llama_grpc::asr_doc doc = llama_grpc::asr_doc_of(tr);
++                if (doc.words.empty() && !llama_grpc::asr_trim(doc.text).empty()) {
++                    return diarize_failed("the transcript has no timestamped words");
++                }
++                for (const auto & seg : res.segments) {
++                    spans.push_back({ seg.speaker, llama_grpc::asr_printed("%.2f", seg.start), llama_grpc::asr_printed("%.2f", seg.end) });
++                }
++                turns = llama_grpc::asr_utterances_at_changes(doc.words, llama_grpc::asr_assign_speakers_go(doc.words, spans));
++            } else {
++                const std::vector<llama_grpc::asr_word> words = llama_grpc::asr_words_of(tr);
++                for (const auto & seg : res.segments) {
++                    spans.push_back({ seg.speaker, seg.start, seg.end });
++                }
++                turns = llama_grpc::asr_utterances(words, llama_grpc::asr_assign_speakers(words, spans));
++            }
++            for (const auto & turn : turns) {
++                add_segment(turn.speaker, turn.start, turn.end, turn.text);
++            }
++        } else
++#endif
++        {
++            for (const auto & seg : res.segments) {
++                add_segment(seg.speaker, seg.start, seg.end, "");
++            }
+         }
+         segments = llama_grpc::diarize_postprocess(std::move(segments), request->min_duration_on(), request->min_duration_off());
+         int n_named = 0;
+@@ -7398,6 +7610,7 @@ public:
+             out->set_start(seg.start);
+             out->set_end(seg.end);
+             out->set_speaker(seg.speaker);
++            out->set_text(seg.text);
+             if (!seg.name.empty()) {
+                 out->set_name(seg.name);
+                 out->set_name_score(seg.name_score);
+@@ -7504,6 +7717,9 @@ public:
+                                           grpc::ServerWriter<backend::TranscriptStreamResponse>* writer) override {
+         auto auth = checkAuth(context);
+         if (!auth.ok()) return auth;
++        if (loaded_recognizer) {
++            return grpc::Status(grpc::StatusCode::UNIMPLEMENTED, llama_grpc::NOT_STREAMING);
++        }
+         if (loaded_diarizer) return diarizer_only();
+         auto identity = checkModelIdentity(request);
+         if (!identity.ok()) return identity;
+diff --git a/backend/cpp/llama-cpp/prepare.sh b/backend/cpp/llama-cpp/prepare.sh
+index 01ecb18..fb16f0d 100644
+--- a/backend/cpp/llama-cpp/prepare.sh
++++ b/backend/cpp/llama-cpp/prepare.sh
+@@ -168,6 +168,10 @@ cp -r park_reply_test.cpp llama.cpp/tools/grpc-server/
+ cp -r diarize_reply.h llama.cpp/tools/grpc-server/
+ cp -r diarize_reply_test.cpp llama.cpp/tools/grpc-server/
+ cp -r diarize_model.h llama.cpp/tools/grpc-server/
++# Speech recognition (transcribe_reply.h: AudioTranscription's segments, tokens,
++# words and speakers, and the speech options, as parakeet-cpp's).
++cp -r transcribe_reply.h llama.cpp/tools/grpc-server/
++cp -r transcribe_reply_test.cpp llama.cpp/tools/grpc-server/
+ # Speaker naming (speaker_naming.h: the registry, the names, the profiles and
+ # VoiceVerify, as parakeet-cpp's; audio_input.h: the request's audio, through
+ # ffmpeg unless it is a 16 kHz mono 16-bit WAV).
+@@ -497,6 +501,14 @@ if grep -q "common_speaker_embed" llama.cpp/common/speaker.h 2>/dev/null; then
+ else
+     HAS_SPEAKER=0
+ fi
++# A speech recognizer (common/transcribe.h: parakeet TDT, parakeet.cpp's GGUF as
++# shipped). Without it a recognizer's file, or an asr_model option, fails the
++# load and says why.
++if grep -q "common_transcribe_pcm" llama.cpp/common/transcribe.h 2>/dev/null; then
++    HAS_TRANSCRIBE=1
++else
++    HAS_TRANSCRIBE=0
++fi
+ cat > llama.cpp/tools/grpc-server/llama_compat.h <<EOF
+ // Generated by backend/cpp/llama-cpp/prepare.sh. Do not edit.
+ #pragma once
+@@ -544,6 +556,7 @@ cat > llama.cpp/tools/grpc-server/llama_compat.h <<EOF
+ #define LOCALAI_HAS_PAIR_SEGMENTS ${HAS_PAIR_SEGMENTS}
+ #define LOCALAI_HAS_DIARIZE ${HAS_DIARIZE}
+ #define LOCALAI_HAS_SPEAKER ${HAS_SPEAKER}
++#define LOCALAI_HAS_TRANSCRIBE ${HAS_TRANSCRIBE}
+ EOF
+ 
+ set +e
+diff --git a/backend/cpp/llama-cpp/transcribe_reply.h b/backend/cpp/llama-cpp/transcribe_reply.h
+new file mode 100644
+index 0000000..b6001d7
+--- /dev/null
++++ b/backend/cpp/llama-cpp/transcribe_reply.h
+@@ -0,0 +1,556 @@
++// Speech recognition: what AudioTranscription and Diarize's include_text make
++// of a transcription (common/transcribe.h's words and tokens).
++//
++// A parakeet TDT model (parakeet.cpp's GGUF, loaded by libllama as
++// architecture "parakeet") transcribes; the RPCs answer as the parakeet-cpp
++// backend does for the same model and companions: NeMo's segments (a
++// sentence-ending word closes one; segment_gap_threshold optionally splits on
++// silence), the tokens of each segment, words on request, and, with a
++// diarization model beside it, each word's speaker (parakeet.cpp's
++// merge_asr_diarization) with segments split where the speaker changes.
++//
++// parakeet-cpp reads the times back from parakeet.cpp's JSON document, where a
++// word's times and a token's are printed with 3 decimals ("%.3f"), the frame
++// with 6, and an utterance of Diarize's text with 2: the times here are those
++// printed values, so that the answers are the same to the nanosecond.
++//
++// Standard library only.
++#pragma once
++
++#include <algorithm>
++#include <cctype>
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <string>
++#include <vector>
++
++namespace llama_grpc {
++
++// one recognized word, times in seconds
++struct asr_word {
++    std::string text;
++    double      start = 0.0;
++    double      end   = 0.0;
++    double      conf  = 0.0;
++};
++
++// one emitted token: its id and its time in seconds
++struct asr_token {
++    int32_t id = 0;
++    double  t  = 0.0;
++};
++
++// a transcription as parakeet-cpp reads parakeet.cpp's document
++struct asr_doc {
++    std::string            text;
++    double                 frame_sec = 0.0;
++    std::vector<asr_word>  words;
++    std::vector<asr_token> tokens;
++};
++
++// a diarizer's turn: its slot and its span in seconds (the library's float for
++// its own merge, the printed value for parakeet-cpp's)
++struct asr_speaker_span {
++    int    speaker = 0;
++    double start   = 0.0;
++    double end     = 0.0;
++};
++
++// v as parakeet.cpp's JSON prints it with fmt, read back as a number
++inline double asr_printed(const char * fmt, double v) {
++    char buf[64];
++    std::snprintf(buf, sizeof(buf), fmt, v);
++    return std::strtod(buf, nullptr);
++}
++
++// a float as common_transcribe_to_json prints it with fmt (NaN or huge: 0), read back
++inline double asr_printed_f(const char * fmt, float v) {
++    if (!(v == v) || v > 1e30f || v < -1e30f) {
++        return 0.0;
++    }
++    return asr_printed(fmt, v);
++}
++
++// A transcription R (common/transcribe.h's common_transcribe_result) as
++// parakeet-cpp reads it back from its JSON document (common_transcribe_to_json
++// prints parakeet.cpp's formats): a word's times and confidence and a token's
++// time (its frame's start) as printed.
++template <class R> asr_doc asr_doc_of(const R & res) {
++    asr_doc d;
++    d.text      = res.text;
++    d.frame_sec = asr_printed_f("%.6f", res.frame_sec);
++    d.words.reserve(res.words.size());
++    for (const auto & w : res.words) {
++        d.words.push_back({ w.text, asr_printed_f("%.3f", w.start), asr_printed_f("%.3f", w.end), asr_printed_f("%.4f", w.conf) });
++    }
++    d.tokens.reserve(res.tokens.size());
++    for (const auto & t : res.tokens) {
++        d.tokens.push_back({ t.id, asr_printed_f("%.3f", (float) t.frame * res.frame_sec) });
++    }
++    return d;
++}
++
++// The words of R with the times parakeet.cpp's library merges them by (its own
++// floats, before any printing): Diarize's include_text without profiles.
++template <class R> std::vector<asr_word> asr_words_of(const R & res) {
++    std::vector<asr_word> out;
++    out.reserve(res.words.size());
++    for (const auto & w : res.words) {
++        out.push_back({ w.text, w.start, w.end, w.conf });
++    }
++    return out;
++}
++
++// parakeet-cpp's secondsToNanos: int64(sec * 1e9), truncated
++inline int64_t asr_nanos(double sec) {
++    return (int64_t) (sec * 1e9);
++}
++
++// TrimSpace's ASCII part (the only white space parakeet.cpp's text has)
++inline std::string asr_trim(const std::string & s) {
++    const char * ws = " \t\n\r\v\f";
++    const size_t b = s.find_first_not_of(ws);
++    if (b == std::string::npos) {
++        return "";
++    }
++    return s.substr(b, s.find_last_not_of(ws) - b + 1);
++}
++
++// stripEouMarker: a trailing <EOU> or <EOB> leaves the text; eou is true for <EOU> only
++inline std::string asr_strip_eou(const std::string & text, bool & eou) {
++    eou = false;
++    for (const char * m : { "<EOU>", "<EOB>" }) {
++        const std::string marker = m;
++        if (text.size() >= marker.size() && text.compare(text.size() - marker.size(), marker.size(), marker) == 0) {
++            eou = marker == "<EOU>";
++            return asr_trim(text.substr(0, text.size() - marker.size()));
++        }
++    }
++    return text;
++}
++
++// NeMo's default segment separators, the last character of a word
++inline bool asr_ends_sentence(const std::string & w) {
++    const std::string t = asr_trim(w);
++    if (t.empty()) {
++        return false;
++    }
++    const char c = t.back(); // an ASCII separator is never the last byte of a longer UTF-8 character
++    return c == '.' || c == '?' || c == '!';
++}
++
++// NeMo's get_segment_offsets, as parakeet-cpp's splitWordsIntoSegments: with the
++// gap rule on (gap_seconds > 0) a word after a silence of at least gap_seconds
++// starts a segment; otherwise (NeMo's elif) a word ending a sentence closes
++// one, itself included. Indices into words.
++inline std::vector<std::vector<size_t>> asr_split_segments(const std::vector<asr_word> & words, double gap_seconds) {
++    std::vector<std::vector<size_t>> out;
++    std::vector<size_t> cur;
++    for (size_t i = 0; i < words.size(); i++) {
++        const bool gap_active = gap_seconds > 0 && !cur.empty();
++        if (gap_active && words[i].start - words[i - 1].end >= gap_seconds) {
++            out.push_back(cur);
++            cur = { i };
++            continue;
++        }
++        if (!gap_active && asr_ends_sentence(words[i].text)) {
++            cur.push_back(i);
++            out.push_back(cur);
++            cur.clear();
++            continue;
++        }
++        cur.push_back(i);
++    }
++    if (!cur.empty()) {
++        out.push_back(cur);
++    }
++    return out;
++}
++
++// tokensInWindow: the ids of the tokens whose time is in [start, end]
++inline std::vector<int32_t> asr_tokens_in(const std::vector<asr_token> & tokens, double start, double end) {
++    std::vector<int32_t> ids;
++    for (const auto & t : tokens) {
++        if (t.t >= start && t.t <= end) {
++            ids.push_back(t.id);
++        }
++    }
++    return ids;
++}
++
++// wordsRequested: "word" among the granularities, any case, trimmed
++inline bool asr_words_requested(const std::vector<std::string> & granularities) {
++    for (const auto & g : granularities) {
++        std::string t = asr_trim(g);
++        std::transform(t.begin(), t.end(), t.begin(), [](unsigned char c) { return (char) std::tolower(c); });
++        if (t == "word") {
++            return true;
++        }
++    }
++    return false;
++}
++
++// parakeet.cpp's merge_asr_diarization: each word takes the speaker whose turns
++// overlap it most (turns in start order, then slot); a word that overlaps none
++// takes the nearest turn's within snap_sec; -1 when none. parakeet-cpp's
++// assignSpeakers is the same rule over the turns in the diarizer's order: the
++// two differ only for two turns overlapping a word by exactly as much.
++inline std::vector<int> asr_assign_speakers(const std::vector<asr_word> & words, std::vector<asr_speaker_span> spans,
++                                            float snap_sec = 0.5f) {
++    std::sort(spans.begin(), spans.end(), [](const asr_speaker_span & a, const asr_speaker_span & b) {
++        return a.start != b.start ? a.start < b.start : a.speaker < b.speaker;
++    });
++    std::vector<int> out(words.size(), -1);
++    for (size_t i = 0; i < words.size(); i++) {
++        const float ws = (float) words[i].start, we = (float) words[i].end;
++        int best = -1;
++        float best_overlap = 0.0f;
++        for (const auto & s : spans) {
++            const float ss = (float) s.start, se = (float) s.end;
++            if (se <= ws) {
++                continue;
++            }
++            if (ss >= we) {
++                break;
++            }
++            const float ov = std::min(we, se) - std::max(ws, ss);
++            if (ov > best_overlap) {
++                best_overlap = ov;
++                best = s.speaker;
++            }
++        }
++        if (best < 0) {
++            float best_dist = snap_sec;
++            for (const auto & s : spans) {
++                const float ss = (float) s.start, se = (float) s.end;
++                const float dist = se <= ws ? ws - se : ss - we;
++                if (dist <= best_dist) {
++                    best_dist = dist;
++                    best = s.speaker;
++                }
++            }
++        }
++        out[i] = best;
++    }
++    return out;
++}
++
++// parakeet-cpp's assignSpeakers, the rule of AudioTranscription's diarize and
++// of a profile request's include_text: parakeet.cpp's merge in double
++// precision over the printed times, the turns in the diarizer's order, the
++// last of equally near turns within snap_sec.
++inline std::vector<int> asr_assign_speakers_go(const std::vector<asr_word> & words, const std::vector<asr_speaker_span> & spans,
++                                               double snap_sec = 0.5) {
++    std::vector<int> out(words.size(), -1);
++    for (size_t i = 0; i < words.size(); i++) {
++        const asr_word & w = words[i];
++        int best = -1;
++        double best_overlap = 0.0;
++        for (const auto & s : spans) {
++            const double ov = std::min(w.end, s.end) - std::max(w.start, s.start);
++            if (ov > best_overlap) {
++                best         = s.speaker;
++                best_overlap = ov;
++            }
++        }
++        if (best < 0) {
++            double best_dist = snap_sec;
++            for (const auto & s : spans) {
++                const double dist = s.end <= w.start ? w.start - s.end : s.start - w.end;
++                if (dist >= 0 && dist <= best_dist) {
++                    best      = s.speaker;
++                    best_dist = dist;
++                }
++            }
++        }
++        out[i] = best;
++    }
++    return out;
++}
++
++// splitAtSpeakerChanges: each group cut wherever the speaker changes; the
++// speaker of each new group beside it. speakers is indexed like the groups'
++// words in order.
++inline std::vector<std::vector<size_t>> asr_split_at_speakers(const std::vector<std::vector<size_t>> & groups,
++                                                              const std::vector<int> & speakers,
++                                                              std::vector<int> & group_speakers) {
++    std::vector<std::vector<size_t>> out;
++    group_speakers.clear();
++    for (const auto & g : groups) {
++        size_t start = 0;
++        for (size_t i = 1; i <= g.size(); i++) {
++            if (i == g.size() || speakers[g[i]] != speakers[g[start]]) {
++                out.emplace_back(g.begin() + start, g.begin() + i);
++                group_speakers.push_back(speakers[g[start]]);
++                start = i;
++            }
++        }
++    }
++    return out;
++}
++
++// one transcript segment, as AudioTranscription answers it
++struct asr_segment_out {
++    int32_t              id = 0;
++    int64_t              start_ns = 0;
++    int64_t              end_ns = 0;
++    std::string          text;
++    std::vector<int32_t> tokens;
++    std::string          speaker; // "" without speakers, else the slot
++    struct word {
++        int64_t     start_ns = 0;
++        int64_t     end_ns = 0;
++        std::string text;
++        std::string speaker;
++    };
++    std::vector<word> words; // only when words are requested
++};
++
++struct asr_result_out {
++    std::string                  text;
++    bool                         eou = false;
++    std::vector<asr_segment_out> segments;
++};
++
++// transcriptSpeaker: -1 is no speaker
++inline std::string asr_speaker_label(int s) {
++    return s < 0 ? "" : std::to_string(s);
++}
++
++// parakeet-cpp's transcriptResultWithSpeakers: the text without an
++// end-of-utterance marker; NeMo's segments; with speakers (one per word, or
++// empty for none) segments split where the speaker changes and carry it;
++// words only when requested. gap_frames is segment_gap_threshold in encoder
++// frames (0: off). No word: one segment holding the text.
++inline asr_result_out asr_result(const asr_doc & doc, bool want_words, int gap_frames, const std::vector<int> & speakers) {
++    asr_result_out r;
++    r.text = asr_strip_eou(asr_trim(doc.text), r.eou);
++    const double gap_seconds = gap_frames > 0 && doc.frame_sec > 0 ? (double) gap_frames*doc.frame_sec : 0.0;
++    std::vector<std::vector<size_t>> groups = asr_split_segments(doc.words, gap_seconds);
++    if (groups.empty()) {
++        asr_segment_out s;
++        s.text = r.text;
++        r.segments.push_back(s);
++        return r;
++    }
++    std::vector<int> group_speakers;
++    const bool with_speakers = !speakers.empty() && speakers.size() == doc.words.size();
++    if (with_speakers) {
++        groups = asr_split_at_speakers(groups, speakers, group_speakers);
++    }
++    for (size_t id = 0; id < groups.size(); id++) {
++        const auto & g = groups[id];
++        asr_segment_out s;
++        s.id = (int32_t) id;
++        const asr_word & first = doc.words[g.front()];
++        const asr_word & last  = doc.words[g.back()];
++        s.start_ns = asr_nanos(first.start);
++        s.end_ns   = asr_nanos(last.end);
++        std::string joined;
++        for (size_t k = 0; k < g.size(); k++) {
++            joined += (k ? " " : "") + doc.words[g[k]].text;
++        }
++        s.text   = asr_trim(joined);
++        s.tokens = asr_tokens_in(doc.tokens, first.start, last.end);
++        if (with_speakers) {
++            s.speaker = asr_speaker_label(group_speakers[id]);
++        }
++        if (want_words) {
++            for (size_t k : g) {
++                const asr_word & w = doc.words[k];
++                s.words.push_back({ asr_nanos(w.start), asr_nanos(w.end), w.text, s.speaker });
++            }
++        }
++        r.segments.push_back(s);
++    }
++    return r;
++}
++
++// one turn of Diarize's text: its slot (-1: no speaker), span and words' text
++struct asr_utterance {
++    int         speaker = -1;
++    float       start = 0.0f;
++    float       end   = 0.0f;
++    std::string text;
++};
++
++// parakeet.cpp's group_speaker_words, as Diarize's include_text gives it
++// (parakeet_capi_transcribe_and_diarize_json): consecutive words of one
++// speaker with gaps of at most max_gap_sec are one utterance, its times
++// printed with 2 decimals.
++inline std::vector<asr_utterance> asr_utterances(const std::vector<asr_word> & words, const std::vector<int> & speakers,
++                                                 float max_gap_sec = 0.5f) {
++    std::vector<asr_utterance> out;
++    if (words.empty()) {
++        return out;
++    }
++    struct cur_t { int speaker; std::string text; float start, end; } cur = {
++        speakers[0], words[0].text, (float) words[0].start, (float) words[0].end };
++    auto flush = [&]() {
++        out.push_back({ cur.speaker, (float) asr_printed("%.2f", cur.start), (float) asr_printed("%.2f", cur.end), cur.text });
++    };
++    for (size_t i = 1; i < words.size(); i++) {
++        const float gap = (float) words[i].start - cur.end;
++        if (speakers[i] == cur.speaker && gap <= max_gap_sec) {
++            cur.text += " " + words[i].text;
++            cur.end = (float) words[i].end;
++        } else {
++            flush();
++            cur = { speakers[i], words[i].text, (float) words[i].start, (float) words[i].end };
++        }
++    }
++    flush();
++    return out;
++}
++
++// parakeet-cpp's composeProfileTranscript, the include_text of a request that
++// also asks for speaker profiles: the words cut where the speaker changes,
++// with no gap rule, times as the document prints them.
++inline std::vector<asr_utterance> asr_utterances_at_changes(const std::vector<asr_word> & words, const std::vector<int> & speakers) {
++    std::vector<size_t> all(words.size());
++    for (size_t i = 0; i < all.size(); i++) {
++        all[i] = i;
++    }
++    std::vector<int> group_speakers;
++    const std::vector<std::vector<size_t>> groups = asr_split_at_speakers({ all }, speakers, group_speakers);
++    std::vector<asr_utterance> out;
++    for (size_t i = 0; i < groups.size(); i++) {
++        std::string joined;
++        for (size_t k = 0; k < groups[i].size(); k++) {
++            joined += (k ? " " : "") + words[groups[i][k]].text;
++        }
++        out.push_back({ group_speakers[i], (float) words[groups[i].front()].start, (float) words[groups[i].back()].end,
++                        asr_trim(joined) });
++    }
++    return out;
++}
++
++// AudioTranscriptionStream for a recognizer that is not a cache-aware
++// streaming model: UNIMPLEMENTED, as parakeet-cpp answers it
++// (grpcerrors.StreamTranscriptionUnsupported), never the offline answer sent as
++// one delta.
++inline constexpr const char * NOT_STREAMING =
++    "llama-cpp: streaming transcription unsupported: loaded model is not a cache-aware streaming model";
++
++// ---------------------------------------------------------------------------
++// The load's speech options, as the parakeet-cpp backend reads them
++// ---------------------------------------------------------------------------
++
++struct speech_options {
++    std::string              diarization_model; // beside a recognizer (a path, relative to the models directory)
++    std::string              asr_model;         // beside a diarizer
++    int                      segment_gap_frames = 0; // segment_gap_threshold, encoder frames; 0: off
++    std::vector<std::string> ignored;           // read, not used here: logged
++};
++
++namespace speech_detail {
++
++inline std::string option(const std::vector<std::string> & opts, const std::string & key, bool & present) {
++    present = false;
++    for (const std::string & o : opts) {
++        const size_t colon = o.find(':');
++        if (colon != std::string::npos && asr_trim(o.substr(0, colon)) == key) {
++            present = true;
++            return asr_trim(o.substr(colon + 1));
++        }
++    }
++    return "";
++}
++
++// The first option whose key starts with prefix and whose value is not empty
++// (an empty value is an absent option, as parakeet-cpp reads them)
++inline bool has_prefix(const std::vector<std::string> & opts, const std::string & prefix, std::string & key) {
++    for (const std::string & o : opts) {
++        const size_t colon = o.find(':');
++        if (colon == std::string::npos || asr_trim(o.substr(colon + 1)).empty()) {
++            continue;
++        }
++        const std::string k = asr_trim(o.substr(0, colon));
++        if (k.compare(0, prefix.size(), prefix) == 0) {
++            key = k;
++            return true;
++        }
++    }
++    return false;
++}
++
++} // namespace speech_detail
++
++// Reads the speech options of a "parakeet" model's load (the speaker ones are
++// speaker_naming.h's). recognizer: the loaded file is a speech recognizer, else
++// a diarizer. What this backend does not compute yet is refused by name, never
++// dropped: voice activity detection (vad: true, vad_model, vad_component), the
++// word filter (guard_*), the bundle GGUF's components and a sound-event model.
++// The dynamic batcher's two settings and diarization_latency (the streaming
++// diarizer's) change no answer here, where requests run one at a time and
++// nothing streams: they are read and logged. segment_gap_threshold must be a
++// whole number (parakeet-cpp takes a bad one as 0; here it fails the load, so
++// that a typo does not change the segments unseen). "" when read, else the
++// load's error.
++inline std::string speech_options_parse(const std::vector<std::string> & opts, bool recognizer, speech_options & out) {
++    using namespace speech_detail;
++    speech_options o;
++    bool present = false;
++    o.diarization_model = option(opts, "diarization_model", present);
++    o.asr_model         = option(opts, "asr_model", present);
++    if (recognizer && !o.asr_model.empty()) {
++        return "llama-cpp: asr_model names a speech recognizer for a diarization model, and this model is a speech "
++               "recognizer itself";
++    }
++    if (!recognizer && !o.diarization_model.empty()) {
++        return "llama-cpp: diarization_model names a diarizer for a speech recognition model, and this model is a "
++               "diarizer itself";
++    }
++    const std::string gap = option(opts, "segment_gap_threshold", present);
++    if (present) {
++        char * end = nullptr;
++        const long v = std::strtol(gap.c_str(), &end, 10);
++        if (gap.empty() || end == nullptr || *end != '\0' || v > 1000000 || v < -1000000) {
++            return "llama-cpp: segment_gap_threshold \"" + gap + "\" must be a whole number of encoder frames (0: off)";
++        }
++        o.segment_gap_frames = v > 0 ? (int) v : 0;
++    }
++    const std::string vad = option(opts, "vad", present);
++    if (!vad.empty()) { // parakeet-cpp's optBool: an empty value is the default, off
++        const bool on = vad == "1" || vad == "t" || vad == "T" || vad == "true" || vad == "TRUE" || vad == "True";
++        const bool off = vad == "0" || vad == "f" || vad == "F" || vad == "false" || vad == "FALSE" || vad == "False";
++        if (!on && !off) {
++            return "llama-cpp: option vad: \"" + vad + "\" is not a boolean";
++        }
++        if (on) {
++            return "llama-cpp: vad: voice activity detection is not yet served by this backend's speech recognizer";
++        }
++    }
++    for (const char * key : { "vad_model", "vad_component" }) {
++        if (!option(opts, key, present).empty()) {
++            return std::string("llama-cpp: ") + key + ": voice activity detection is not yet served by this backend's "
++                   "speech recognizer";
++        }
++    }
++    std::string key;
++    if (has_prefix(opts, "guard_", key)) {
++        return "llama-cpp: " + key + ": the word filter is not served by this backend's speech recognizer";
++    }
++    for (const char * k : { "diar_component", "asr_component", "sound_component", "bundle_asr" }) {
++        if (!option(opts, k, present).empty()) {
++            return std::string("llama-cpp: ") + k + " names a component of a bundle GGUF, which this backend does not "
++                   "read; give each model's own file";
++        }
++    }
++    if (!option(opts, "sound_model", present).empty()) {
++        return "llama-cpp: sound_model: this backend has no sound-event model";
++    }
++    for (const char * k : { "batch_max_size", "batch_max_wait_ms", "diarization_latency" }) {
++        if (!option(opts, k, present).empty()) {
++            o.ignored.push_back(k);
++        }
++    }
++    if (has_prefix(opts, "vad_", key)) {
++        o.ignored.push_back(key);
++    }
++    out = o;
++    return "";
++}
++
++} // namespace llama_grpc
+diff --git a/backend/cpp/llama-cpp/transcribe_reply_test.cpp b/backend/cpp/llama-cpp/transcribe_reply_test.cpp
+new file mode 100644
+index 0000000..6f2d5a2
+--- /dev/null
++++ b/backend/cpp/llama-cpp/transcribe_reply_test.cpp
+@@ -0,0 +1,241 @@
++// Tests of transcribe_reply.h: the segments, tokens, words and speakers of a
++// transcription, against the parakeet-cpp backend's own cases
++// (backend/go/parakeet-cpp/segments_test.go, speakers_test.go) and
++// parakeet.cpp's merge and grouping (src/sas_merge.cpp).
++#include "transcribe_reply.h"
++
++#include <cmath>
++#include <cstdio>
++#include <string>
++#include <vector>
++
++using namespace llama_grpc;
++
++static int failures = 0;
++
++#define CHECK(cond, ...)                                              \
++    do {                                                              \
++        if (!(cond)) {                                                \
++            std::fprintf(stderr, "FAIL %s:%d: ", __FILE__, __LINE__); \
++            std::fprintf(stderr, __VA_ARGS__);                        \
++            std::fprintf(stderr, "\n");                               \
++            failures++;                                               \
++        }                                                             \
++    } while (0)
++
++static asr_word tw(const char * text, double start, double end) {
++    asr_word w;
++    w.text  = text;
++    w.start = start;
++    w.end   = end;
++    return w;
++}
++
++static void test_split() {
++    // splits on sentence-ending punctuation, the word included
++    auto s = asr_split_segments({ tw("hello", 0, 0.4), tw("world.", 0.4, 0.8), tw("bye", 1.0, 1.3) }, 0);
++    CHECK(s.size() == 2 && s[0].size() == 2 && s[0][1] == 1 && s[1].size() == 1 && s[1][0] == 2, "punctuation");
++    // one segment with no terminal punctuation and the gap rule off
++    s = asr_split_segments({ tw("a", 0, 0.2), tw("b", 0.2, 0.4), tw("c", 5.0, 5.2) }, 0);
++    CHECK(s.size() == 1, "no punctuation: %zu", s.size());
++    // the gap rule: the word after the silence starts the next segment
++    s = asr_split_segments({ tw("a", 0, 0.2), tw("b", 0.2, 0.4), tw("c", 5.0, 5.2) }, 1.0);
++    CHECK(s.size() == 2 && s[0].size() == 2 && s[1].size() == 1 && s[1][0] == 2, "gap rule");
++    // the gap rule before punctuation (NeMo's elif)
++    s = asr_split_segments({ tw("a", 0, 0.2), tw("b.", 0.2, 0.4), tw("c", 9.0, 9.2) }, 1.0);
++    CHECK(s.size() == 2 && s[0].size() == 2 && s[1][0] == 2, "gap rule before punctuation");
++    // punctuation still closes a segment when the gap rule is on and the segment empty
++    s = asr_split_segments({ tw("hi.", 0, 0.4), tw("bye", 0.4, 0.8) }, 5.0);
++    CHECK(s.size() == 2 && s[0][0] == 0, "punctuation with the gap rule idle");
++    // and does not inside a segment while the gap rule is on (Go's !gapActive)
++    s = asr_split_segments({ tw("a", 0, 0.2), tw("b.", 0.2, 0.4), tw("c", 0.5, 0.7) }, 5.0);
++    CHECK(s.size() == 1, "punctuation inside a segment with the gap rule on: %zu", s.size());
++    CHECK(asr_split_segments({}, 0).empty(), "empty input");
++    // ? and ! close a segment, white space around a word does not hide them; an ASCII byte only
++    CHECK(asr_ends_sentence("why?") && asr_ends_sentence("now! ") && !asr_ends_sentence("e.g") && !asr_ends_sentence(""),
++          "separators");
++    CHECK(!asr_ends_sentence("caf\xc3\xa9"), "a UTF-8 word");
++}
++
++static asr_doc four_words() {
++    asr_doc d;
++    d.text      = "hello world. bye now";
++    d.frame_sec = 0.08;
++    d.words     = { tw("hello", 0.0, 0.4), tw("world.", 0.4, 0.8), tw("bye", 1.0, 1.3), tw("now", 1.3, 1.6) };
++    d.tokens    = { { 1, 0.1 }, { 2, 0.5 }, { 3, 1.1 }, { 4, 1.4 } };
++    return d;
++}
++
++static void test_result() {
++    const asr_doc d = four_words();
++    asr_result_out r = asr_result(d, false, 0, {});
++    CHECK(r.segments.size() == 2, "segments: %zu", r.segments.size());
++    CHECK(r.segments[0].text == "hello world." && r.segments[0].start_ns == 0 && r.segments[0].end_ns == asr_nanos(0.8),
++          "first segment");
++    CHECK(r.segments[1].text == "bye now" && r.segments[1].start_ns == asr_nanos(1.0) && r.segments[1].id == 1, "second segment");
++    CHECK((r.segments[0].tokens == std::vector<int32_t>{ 1, 2 }) && (r.segments[1].tokens == std::vector<int32_t>{ 3, 4 }),
++          "tokens by window");
++    CHECK(r.segments[0].words.empty() && r.segments[0].speaker.empty(), "no words, no speaker unless asked");
++    r = asr_result(d, true, 0, {});
++    CHECK(r.segments[0].words.size() == 2 && r.segments[0].words[1].text == "world." &&
++          r.segments[0].words[1].start_ns == asr_nanos(0.4), "words on request");
++
++    // no words: one segment holding the text
++    asr_doc empty;
++    empty.text = "  hi ";
++    r = asr_result(empty, false, 0, {});
++    CHECK(r.segments.size() == 1 && r.segments[0].text == "hi" && r.text == "hi", "no words");
++
++    // the end-of-utterance marker leaves the text and is reported for <EOU> only
++    empty.text = "see you<EOU>";
++    r = asr_result(empty, false, 0, {});
++    CHECK(r.text == "see you" && r.eou, "EOU");
++    empty.text = "uh huh <EOB>";
++    r = asr_result(empty, false, 0, {});
++    CHECK(r.text == "uh huh" && !r.eou, "EOB");
++
++    // segment_gap_threshold is in encoder frames: 2 frames of 0.08 s split "bye" (0.2 s after "world.") off
++    asr_doc g = d;
++    g.words[1].text = "world";
++    r = asr_result(g, false, 2, {});
++    CHECK(r.segments.size() == 2 && r.segments[1].text == "bye now", "gap in frames: %zu", r.segments.size());
++    r = asr_result(g, false, 3, {});
++    CHECK(r.segments.size() == 1, "a gap under the threshold: %zu", r.segments.size());
++
++    // secondsToNanos truncates: 0.16 s read from "0.160"
++    CHECK(asr_nanos(asr_printed("%.3f", 0.16f)) == 160000000, "nanos: %lld", (long long) asr_nanos(asr_printed("%.3f", 0.16f)));
++    CHECK(asr_nanos(0.16f) == 159999996, "a float's own nanos: %lld", (long long) asr_nanos(0.16f));
++
++    CHECK(asr_words_requested({ "segment", " Word " }) && !asr_words_requested({ "segment" }) && !asr_words_requested({}),
++          "word granularity");
++}
++
++static void test_speakers() {
++    // overlap: the speaker whose turns cover a word most; the nearest within 0.5 s; none beyond
++    const std::vector<asr_word> words = { tw("a", 0.0, 0.4), tw("b", 0.5, 0.9), tw("c", 1.95, 2.0), tw("d", 5.0, 5.2),
++                                          tw("e", 1.0, 1.4) };
++    const std::vector<asr_speaker_span> spans = { { 1, 0.45f, 1.2f }, { 0, 0.0f, 0.5f }, { 0, 2.3f, 3.0f } };
++    const std::vector<int> spk = asr_assign_speakers(words, spans);
++    CHECK((spk == std::vector<int>{ 0, 1, 0, -1, 1 }), "speakers: %d %d %d %d %d", spk[0], spk[1], spk[2], spk[3], spk[4]);
++
++    // segments split where the speaker changes, labelled; words carry the label; -1 is no label
++    asr_doc d = four_words();
++    asr_result_out r = asr_result(d, true, 0, { 0, 1, 1, -1 });
++    CHECK(r.segments.size() == 4, "split at changes: %zu", r.segments.size());
++    CHECK(r.segments[0].text == "hello" && r.segments[0].speaker == "0" && r.segments[1].text == "world." &&
++          r.segments[1].speaker == "1" && r.segments[2].speaker == "1" && r.segments[3].speaker.empty(), "labels");
++    CHECK(r.segments[1].words.size() == 1 && r.segments[1].words[0].speaker == "1", "word labels");
++    CHECK(r.segments[2].id == 2, "ids in order");
++    // a speaker list that does not match the words is not used
++    r = asr_result(d, false, 0, { 0, 1 });
++    CHECK(r.segments.size() == 2 && r.segments[0].speaker.empty(), "mismatched speakers");
++}
++
++// parakeet-cpp's assignSpeakers against parakeet.cpp's merge: a zero-length word
++// inside a turn, which the library snaps to it and the Go rule does not; equal
++// overlaps, where Go keeps the diarizer's first
++// The document's printed values, from a result shaped as common_transcribe_result
++struct mock_word { std::string text; float start, end, conf; };
++struct mock_token { int32_t id, frame; float conf; int32_t span; };
++struct mock_result { std::string text; std::vector<mock_word> words; std::vector<mock_token> tokens; float frame_sec; };
++
++static void test_doc_of() {
++    const float nan = std::nanf("");
++    mock_result r;
++    r.text      = "Hi.";
++    r.frame_sec = 0.08f;
++    r.words     = { { "Hi.", 0.16f, 0.4799f, 0.98765f }, { "x", nan, 1e31f, 0.5f } };
++    r.tokens    = { { 7, 3, 0.9f, 1 }, { 8, 1001, 0.9f, 1 } };
++    const asr_doc d = asr_doc_of(r);
++    CHECK(d.text == "Hi." && d.frame_sec == 0.08 && d.words.size() == 2 && d.tokens.size() == 2, "doc");
++    CHECK(d.words[0].start == 0.16 && d.words[0].end == 0.48 && d.words[0].conf == 0.9876 /* the float 0.98764998 */, "word %.17g %.17g %.17g",
++          d.words[0].start, d.words[0].end, d.words[0].conf);
++    CHECK(d.words[1].start == 0.0 && d.words[1].end == 0.0, "a NaN or huge time prints as 0");
++    // 1001 frames of 0.08 s: the float product 80.08000183, printed 80.080
++    CHECK(d.tokens[0].id == 7 && d.tokens[0].t == 0.24 && d.tokens[1].t == 80.08, "token %.17g", d.tokens[1].t);
++    const std::vector<asr_word> raw = asr_words_of(r);
++    CHECK(raw[0].end == (double) 0.4799f, "raw words keep the library's floats");
++}
++
++static void test_assign_go() {
++    const std::vector<asr_word> words = { tw("a", 1.0, 1.0), tw("b", 2.0, 3.0), tw("c", 5.6, 5.7), tw("d", 9.0, 9.5) };
++    const std::vector<asr_speaker_span> spans = { { 1, 2.5f, 4.0f }, { 0, 0.5f, 2.5f }, { 2, 6.0f, 7.0f } };
++    const std::vector<int> go  = asr_assign_speakers_go(words, spans);
++    const std::vector<int> lib = asr_assign_speakers(words, spans);
++    CHECK(go.size() == 4 && go[0] == -1 && go[1] == 1 && go[2] == 2 && go[3] == -1, "go %d %d %d %d", go[0], go[1],
++          go[2], go[3]);
++    CHECK(lib[0] == 0 && lib[1] == 0 && lib[2] == 2 && lib[3] == -1, "library %d %d %d %d", lib[0], lib[1], lib[2], lib[3]);
++}
++
++static void test_utterances() {
++    // parakeet.cpp's grouping: one speaker, gaps of at most 0.5 s; times with 2 decimals
++    const std::vector<asr_word> words = { tw("hi", 0.123, 0.4), tw("there", 0.5, 0.875), tw("later", 1.5, 1.9),
++                                          tw("yes", 2.0, 2.2), tw("no", 2.3, 2.4) };
++    std::vector<asr_utterance> u = asr_utterances(words, { 0, 0, 0, 1, -1 });
++    CHECK(u.size() == 4, "utterances: %zu", u.size());
++    CHECK(u[0].text == "hi there" && u[0].speaker == 0 && u[0].start == 0.12f && u[0].end == 0.88f, "first: %s %.9g %.9g",
++          u[0].text.c_str(), u[0].start, u[0].end);
++    CHECK(u[1].text == "later" && u[2].text == "yes" && u[2].speaker == 1 && u[3].speaker == -1, "gap and speaker change");
++    CHECK(asr_utterances({}, {}).empty(), "no words");
++
++    // with speaker profiles: cut at speaker changes only, the document's times
++    u = asr_utterances_at_changes(words, { 0, 0, 0, 1, 1 });
++    CHECK(u.size() == 2 && u[0].text == "hi there later" && u[0].start == 0.123f && u[0].end == 1.9f &&
++          u[1].text == "yes no" && u[1].speaker == 1, "at changes");
++}
++
++// The load's options: what is served, what is logged, and each refusal by its name
++static void test_options() {
++    speech_options o;
++    std::string    e = speech_options_parse({ "diarization_model: diar.gguf", "speaker_model:spk.gguf",
++                                              "segment_gap_threshold: 12", "batch_max_size:4", "vad:false",
++                                              "vad_threshold:0.4", "guard_min_local_conf:" },
++                                            true, o);
++    CHECK(e.empty() && o.diarization_model == "diar.gguf" && o.segment_gap_frames == 12, "served: %s", e.c_str());
++    CHECK(o.ignored.size() == 2 && o.ignored[0] == "batch_max_size" && o.ignored[1] == "vad_threshold", "logged");
++    e = speech_options_parse({ "segment_gap_threshold:-3", "vad:" }, true, o);
++    CHECK(e.empty() && o.segment_gap_frames == 0 && o.diarization_model.empty(), "a negative gap is off");
++    e = speech_options_parse({ "asr_model:tdt.gguf" }, false, o);
++    CHECK(e.empty() && o.asr_model == "tdt.gguf", "a diarizer's recognizer");
++
++    struct refusal {
++        std::vector<std::string> opts;
++        bool                     recognizer;
++        const char *             names;
++    };
++    const refusal refused[] = {
++        { { "segment_gap_threshold:1.5" }, true, "segment_gap_threshold \"1.5\"" },
++        { { "segment_gap_threshold:" }, true, "segment_gap_threshold \"\"" },
++        { { "vad:ture" }, true, "option vad: \"ture\" is not a boolean" },
++        { { "vad:true" }, true, "vad: voice activity" },
++        { { "vad_model:silero.gguf" }, true, "vad_model: voice activity" },
++        { { "guard_min_local_conf:0.5" }, true, "guard_min_local_conf: the word filter" },
++        { { "asr_component:asr" }, true, "asr_component names a component" },
++        { { "sound_model:ced.gguf" }, true, "sound_model:" },
++        { { "asr_model:tdt.gguf" }, true, "asr_model names a speech recognizer" },
++        { { "diarization_model:d.gguf" }, false, "diarization_model names a diarizer" },
++    };
++    for (const refusal & r : refused) {
++        speech_options keep;
++        keep.segment_gap_frames = 7;
++        e                       = speech_options_parse(r.opts, r.recognizer, keep);
++        CHECK(e.find(r.names) != std::string::npos && keep.segment_gap_frames == 7, "refused %s: %s", r.names,
++              e.c_str());
++    }
++}
++
++int main() {
++    test_options();
++    test_split();
++    test_result();
++    test_speakers();
++    test_doc_of();
++    test_assign_go();
++    test_utterances();
++    if (failures) {
++        std::fprintf(stderr, "%d failed\n", failures);
++        return 1;
++    }
++    std::printf("transcribe_reply_test: all passed\n");
++    return 0;
++}
+-- 
+2.43.0
+
