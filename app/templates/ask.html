@@ -187,6 +187,11 @@
           viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor"
           stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path
           d="M14 3v6h6"/><path d="M12 12v6M9 15l3 3 3-3"/></svg> <span class="pdf-label">save pdf</span></button>
+  {# THE CONVERSATION ENDS HERE, and only here (docs/notes/hands-free-voice.md
+     §10.1): shown while the page holds one. Beside the answer's own buttons,
+     not the question's: the form keeps ONE button (operator, 2026-10-30) #}
+  <button id="new-convo" class="voice-btn" type="button" hidden onclick="newConversation()"
+          title="forget the questions and answers before: the next question stands alone">new conversation</button>
   </span>
   </div>
   <div id="answer" class="md" style="line-height:1.6"></div>
@@ -385,6 +390,32 @@ function rememberCounts(){try{localStorage.setItem('ask.counts',JSON.stringify(c
 // again (sessionStorage, this tab only). The
 // notice bar says when the connection is lost, when the question makes no
 // progress, and when the node dropped it — with Cancel or Run again.
+// ---- the conversation (docs/notes/hands-free-voice.md, Decision 4A) -------
+//
+// "And his brother?" needs the question and the answer before it. Each
+// answered question adds both, the answer as written; a question's search
+// and its answer send the last CONVO_TURNS, so the node searches a follow-up
+// rewritten to stand alone (app/condense.py) and answers it with the
+// conversation before it. Kept per tab, so a reload keeps it; "new
+// conversation" empties it, and nothing else does. A question asked with
+// nothing before it costs what it always did.
+const CONVO_STORE='ask.convo', CONVO_TURNS=6, CONVO_CHARS=20000;
+let convo=[];
+try{const c=JSON.parse(sessionStorage.getItem(CONVO_STORE)||'[]'); if(Array.isArray(c))convo=c}catch(e){}
+function convoButton(){const b=document.getElementById('new-convo'); if(b)b.hidden=!convo.length}
+function convoSave(){try{sessionStorage.setItem(CONVO_STORE,JSON.stringify(convo))}catch(e){} convoButton()}
+function convoTail(){return convo.slice(-CONVO_TURNS)}
+function convoAdd(q,a){
+  q=(q||'').trim(); a=(a||'').slice(0,CONVO_CHARS);
+  if(!q||!a.trim())return;
+  // a reload replays a finished answer: it is in the conversation already
+  const n=convo.length;
+  if(n>=2&&convo[n-2].content===q&&convo[n-1].content===a)return;
+  convo.push({role:'user',content:q},{role:'assistant',content:a});
+  convo=convo.slice(-2*CONVO_TURNS); convoSave();
+}
+function newConversation(){convo=[]; convoSave(); const q=document.getElementById('q'); if(q)q.focus()}
+convoButton();                                // the button stands above this script
 const RELAY_STORE='ask.relay';
 const relays={search:null,answer:null};       // {id, es, ended}
 let relayState={};                            // what a reload needs, saved per tab
@@ -507,7 +538,7 @@ async function search(){
   let id;
   const mine=goSeq;
   try{
-    id=await relayStart('search',{query:q,speed:speedOn(),quick:quickOn(),collections:scopeCollections(),annotations:scopeAnnotations(),
+    id=await relayStart('search',{query:q,history:convoTail(),speed:speedOn(),quick:quickOn(),collections:scopeCollections(),annotations:scopeAnnotations(),
                                   mode:document.getElementById('mode').value,
                                   show_in:selectedLang(),...counts()},replaces);
   }catch(e){
@@ -672,14 +703,17 @@ async function ask(){
   const mine=goSeq;
   delete (document.getElementById('hits')||{dataset:{}}).dataset.read;
   try{
-    id=await relayStart('answer',{messages:[{role:'user',content:q}],collections:scopeCollections(),
+    id=await relayStart('answer',{messages:[...convoTail(),{role:'user',content:q}],collections:scopeCollections(),
                                   annotations:scopeAnnotations(),answer_lang:want,search_id:lastSearch,speed:speedOn(),
                                   ...counts()},[]);
   }catch(e){if(mine!==goSeq)return; setAnswer(''); relayDropped('answer','it could not start ('+(e.message||e)+')'); return}
   if(!relayStarted(mine,id))return;
   relaySave({answer_lang:want});
-  await relayListen('answer',id,{delta,reading:readingBadges,read:readCount});
+  const end=await relayListen('answer',id,{delta,reading:readingBadges,read:readCount});
   finishAnswer(a,want);
+  // only an answer that ended whole joins the conversation: an aborted or
+  // dropped one is not what the reader was told
+  if(end&&end.state==='done'&&mine===goSeq)convoAdd(q,answerSrc);
   }finally{if(me===goSeq)tq.hold=false}
   if(me===goSeq)tqPump();   // the entries, now that the answer is out
 }
@@ -710,8 +744,9 @@ async function relayRestore(){
     if(s.answer&&s.answer.id){
       const want=s.answer_lang===undefined?selectedLang():s.answer_lang;
       const {a,delta}=startAnswer(want);
-      await relayListen('answer',s.answer.id,{delta,reading:readingBadges,read:readCount});
+      const end=await relayListen('answer',s.answer.id,{delta,reading:readingBadges,read:readCount});
       finishAnswer(a,want);
+      if(end&&end.state==='done'&&mine===goSeq)convoAdd(s.q,answerSrc);
     }
   }finally{tq.hold=false; if(mine===goSeq){asking=false; askButton()}}
   tqPump();

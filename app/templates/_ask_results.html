@@ -13,6 +13,16 @@
    with the hits; the page moves it into #report, above the answer
    (ask.html, `placeReport`). #}
 <div id="search-report">
+{# A FOLLOW-UP, SEARCHED STANDING ALONE (app/condense.py; hands-free-voice.md
+   Decision 4A): what was searched, whenever it differs from the words asked
+   — a rewrite can drift, and the reader sees it — and why the words asked
+   were searched where the rewrite failed. #}
+{% if result.searched_as %}
+<div class="note" id="searched-as">searched as: «<span dir="auto">{{ result.searched_as }}</span>»
+  — your question, rewritten to stand alone from the conversation</div>
+{% elif result.condense and result.condense.by.startswith('as asked') %}
+<div class="note" id="searched-as">searched {{ result.condense.by }}</div>
+{% endif %}
 {% if result.withheld %}
 <div class="panel">
   <b>Some collections were left out of this search.</b>

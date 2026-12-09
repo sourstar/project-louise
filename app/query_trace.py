@@ -242,6 +242,15 @@ def kind_of(result: Any) -> dict:
             **({"left_out": result["left_out"]} if "left_out" in result else {})}
 
 
+def condensed_of(result: Any) -> dict:
+    """A follow-up's standalone form and how it was made (app/condense.py):
+    `searched_as` where it differs from the words asked, `condense` ({by, ms})
+    wherever a conversation was read; {} otherwise."""
+    if not isinstance(result, dict):
+        return {}
+    return {k: result[k] for k in ("searched_as", "condense") if result.get(k)}
+
+
 #: a result that is not a hit list, kept to this many characters of JSON
 RESULT_CHARS = 20_000
 
