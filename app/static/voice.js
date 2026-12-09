@@ -950,9 +950,19 @@
   // THE READER A SPOKEN QUESTION WAS RECOGNISED AS (docs/notes/speechbrain-stt-
   // and-speaker-id.md §3.3 item 6; POST /ask/voice/heard's `speaker_settings`):
   // their voice — among the voices this token may use, which the node checks
-  // again — and their phrases and follow-ups; until the next spoken question.
-  // Never anything else: what the reader may see stays the token's.
-  let heardSpeaker = null;
+  // again — and their phrases and follow-ups. Never anything else: what the
+  // reader may see stays the token's.
+  // THE NAME DOES NOT OUTLIVE ITS SPOKEN QUESTION (architecture's read of
+  // 08ccf934, R2): Carol speaks on Bob's phone, then Bob types — his answer is
+  // Bob's. `heardFor` is the question text the name was heard for; the first
+  // question asked (`question(true)`) keeps the name only if it is that text,
+  // spends it, and any later question — typed, dictated, picked — forgets it.
+  let heardSpeaker = null, heardFor = null;
+  function forgetSpeakerUnlessHeard() {
+    const q = document.getElementById('q');
+    if (heardSpeaker && heardFor !== null && q && q.value.trim() === heardFor) { heardFor = null; return; }
+    heardSpeaker = null; heardFor = null; window.louiseSpeaker = null;
+  }
   function chosenVoice() {
     if (heardSpeaker && heardSpeaker.voice && voiceIds.has(heardSpeaker.voice)) return heardSpeaker.voice;
     let v = null;
@@ -1458,7 +1468,7 @@
       if (!t) return;
       stopReading();
       if (writing && typeof window.abortAsk === 'function') window.abortAsk();
-      dictated = t; hfSay('');
+      dictated = t; heardFor = t; hfSay('');
       window.pickFollowup(d.pick);
       return;
     }
@@ -1471,6 +1481,7 @@
     q.value = d.text;
     if (typeof window.fitQuestion === 'function') window.fitQuestion();
     dictated = q.value.trim();
+    heardFor = dictated;                   // the question the name was heard for
     hfSay('');
     if (typeof window.go === 'function') window.go();
   }
@@ -1680,6 +1691,7 @@
     // a question of the page started (true) or ended (false): the
     // microphone is grey meanwhile (ask.html `go`)
     question(on) {
+      if (on) forgetSpeakerUnlessHeard();    // a question not spoken is the token's reader's
       questionOn = !!on;
       if (!rec && !busy) rest();
     },

@@ -26,11 +26,24 @@ cosines.
 
 IDENTIFICATION (§3.3 item 5) runs beside the STT, in a thread, bounded at
 IDENTIFY_TIMEOUT_S, and NEVER DELAYS THE TRANSCRIPT: the transcript's answer
-takes what the identification has decided by then, else "unknown"
-(`Identification.decided`). A name is taken where the best cosine is at
-least `[speaker] threshold` and beats the second by `[speaker] margin`; both
-provisional, favouring "unknown" — a wrong name is the error a reader
-notices. One line per question, names and scores only (`Decision.line`).
+takes what the identification has by then, else "unknown"
+(`Identification.decided`).
+
+COMPARED ONLY ON A QUESTION (architecture's read of 08ccf934, R1). Whether an
+utterance is a question addressed to the page is known only from its
+transcript, so the EMBED runs on every utterance of 1.5 s or more that
+hands-free overhears — the radio, other people in the room: one encoder
+call per utterance, and the speaker model pinned while the microphone is
+open. That is the accepted price of never delaying the transcript. The
+thread keeps only that probe; it is COMPARED with the voiceprints — at most
+ten cosines — in `decided`, which /ask/voice/heard calls for a question
+only. An overheard utterance or a command is never compared, never named,
+and its probe is dropped with the request.
+
+A name is taken where the best cosine is at least `[speaker] threshold` and
+beats the second by `[speaker] margin`; both provisional, favouring
+"unknown" — a wrong name is the error a reader notices. One line per
+question, names and scores only (`Decision.line`).
 """
 from __future__ import annotations
 
@@ -213,14 +226,18 @@ def candidates(model: str) -> list[voiceprints.Voiceprint]:
 
 
 class Identification:
-    """One spoken question's identification: `hear` hands it the question's
-    speech (app/transcribe.py calls it beside the STT) and returns at once;
-    `decided` answers without waiting."""
+    """One spoken utterance's identification: `hear` hands it the speech
+    (app/transcribe.py calls it beside the STT) and returns at once; the
+    thread only EMBEDS it. `decided` — called for a question only — compares
+    the probe with the voiceprints, without waiting for the thread."""
 
     def __init__(self, s: Settings, prints: list[voiceprints.Voiceprint], url: str | None = None) -> None:
         self.settings, self.prints, self.url = s, prints, url
         self._done = threading.Event()
-        self._decision: Decision | None = None
+        #: the utterance's voice vector, once embedded; never compared until `decided`
+        self._probe: list[float] | None = None
+        #: why there is no probe: short, timeout, error
+        self._why = ""
         self._t0: float | None = None
         self._seconds = 0.0
 
@@ -232,7 +249,7 @@ class Identification:
         self._t0 = time.perf_counter()
         self._seconds = len(frames) / 2 / RATE
         if self._seconds < MIN_SPEECH_S:
-            self._finish(Decision(None, "short"))
+            self._finish(None, "short")
             return
         threading.Thread(target=self._run, args=(frames,), name="speaker-id", daemon=True).start()
 
@@ -244,27 +261,30 @@ class Identification:
             with speech.pinned(url, [self.settings.model], transcribe.HOLDER):
                 probe = embed(frames, model=self.settings.model, url=url, timeout_s=IDENTIFY_TIMEOUT_S)
         except EmbedFailed as e:
-            self._finish(Decision(None, "timeout" if "Timeout" in str(e) else "error"))
+            self._finish(None, "timeout" if "Timeout" in str(e) else "error")
             return
         except Exception:   # noqa: BLE001 — a thread that dies says "unknown", never a name
-            self._finish(Decision(None, "error"))
+            self._finish(None, "error")
             return
-        self._finish(decide(probe, self.prints, self.settings.threshold, self.settings.margin))
+        self._finish(probe)             # kept, not compared: that is `decided`'s, on a question
 
-    def _finish(self, d: Decision) -> None:
-        self._decision = d
+    def _finish(self, probe: list[float] | None, why: str = "") -> None:
+        self._probe, self._why = probe, why
         self._done.set()
 
     def decided(self) -> Decision:
-        """What is decided NOW — the transcript never waits for it: a
-        question whose speech never came is "unknown (none)", one still
-        being compared "unknown (late)"."""
+        """THE COMPARISON, for a question only (the caller's to know): what
+        the probe gives NOW — the transcript never waits for it. A question
+        whose speech never came is "unknown (none)", one still being embedded
+        "unknown (late)"."""
         ms = 0.0 if self._t0 is None else (time.perf_counter() - self._t0) * 1000.0
         if self._t0 is None:
             return Decision(None, "none")
-        if not self._done.is_set() or self._decision is None:
+        if not self._done.is_set():
             return Decision(None, "late", seconds=self._seconds, ms=ms)
-        d = self._decision
+        if self._probe is None:
+            return Decision(None, self._why or "error", seconds=self._seconds, ms=ms)
+        d = decide(self._probe, self.prints, self.settings.threshold, self.settings.margin)
         return Decision(d.name, d.why, d.best, d.second, self._seconds, ms)
 
 

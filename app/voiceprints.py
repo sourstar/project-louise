@@ -13,7 +13,10 @@ everything that travels or is shown:
   API answer: `status` says only whether one exists and when it was made;
 - keyed on the encoder's MODEL NAME (`encoder`): vectors of two encoders do
   not compare, so a voiceprint of another encoder is never compared, and its
-  reader is asked to enrol again.
+  reader is asked to enrol again. Keyed on the NAME only: a speaker model
+  whose file is replaced under the same name is not detected, so whoever
+  swaps it names it anew, or runs `louise user voiceprint <name> --forget`
+  for each voiceprint.
 
 Deleted by its reader (`DELETE /ask/voiceprint`), by the operator (`louise
 user voiceprint <name> --forget`), with its account (`users.remove`) and, at
@@ -33,6 +36,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -125,7 +129,8 @@ def save(vp: Voiceprint) -> None:
         os.chmod(p.parent, DIR_MODE)
     except OSError:
         pass
-    tmp = p.with_name(f".{vp.name}.{os.getpid()}.tmp")
+    # the process AND the thread: two enrolments of one account in one process do not share it
+    tmp = p.with_name(f".{vp.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, FILE_MODE)
     try:
         with os.fdopen(fd, "wb") as f:

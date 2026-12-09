@@ -314,8 +314,8 @@ def _heard(monkeypatch, c, token, text, speech_s=3.0, wait_for_id=True):
     done = threading.Event()
     real_finish = speaker.Identification._finish
 
-    def finish(self, d):
-        real_finish(self, d)
+    def finish(self, *a, **k):
+        real_finish(self, *a, **k)
         done.set()
     monkeypatch.setattr(speaker.Identification, "_finish", finish)
 
@@ -483,3 +483,71 @@ def test_the_transcription_hands_the_trimmed_speech_to_the_hook_before_the_stt(i
         raise RuntimeError("boom")
     assert transcribe.transcribe(clip, "u.wav", "audio/wav", [], on_speech=broken).status == 200, \
         "a hook that raises costs the transcript nothing"
+
+
+# ---- architecture's read of 08ccf934 ----------------------------------------------
+
+def test_an_overheard_utterance_or_a_command_is_embedded_but_never_compared(encoder, monkeypatch, capsys):
+    """R1: whether an utterance is a question is known only from its
+    transcript, so the embed runs on every one (the accepted price); the
+    COMPARISON with the voiceprints is a question's only."""
+    write_platform(MODEL)
+    _, token = users.add("anna")
+    enrolled("anna", unit(1, 0, 0, 0))
+    compared: list = []
+    real = speaker.decide
+    monkeypatch.setattr(speaker, "decide", lambda *a, **k: compared.append(1) or real(*a, **k))
+    c = TestClient(_app())
+    _heard(monkeypatch, c, token, "the radio talks about the weather")
+    _heard(monkeypatch, c, token, "Philippe, stop")
+    assert len(encoder["calls"]) == 2, "embedded: addressing is known only from the transcript"
+    assert compared == [], "never compared with a voiceprint"
+    assert _heard(monkeypatch, c, token, "Philippe, chi era Garibaldi?")["speaker"] == "anna"
+    assert compared == [1], "a question: compared once"
+    ident = speaker.Identification(speaker.settings(), speaker.candidates(MODEL))
+    assert ident._probe is None and not hasattr(ident, "_decision"), "the thread keeps the probe only"
+
+
+def test_the_name_does_not_outlive_its_spoken_question():
+    """R2: Carol speaks on Bob's phone, then Bob types: his answer is not read
+    in Carol's voice with her toggles. The page's script forgets the name at
+    any question that is not the one it was heard for."""
+    from pathlib import Path
+    from app import web
+    js = (Path(web.__file__).parent / "static" / "voice.js").read_text(encoding="utf-8")
+    forget = js[js.index("function forgetSpeakerUnlessHeard()"):js.index("function chosenVoice()")]
+    assert "q.value.trim() === heardFor) { heardFor = null; return; }" in forget, "spent by its own question"
+    assert "heardSpeaker = null; heardFor = null; window.louiseSpeaker = null;" in forget
+    hook = js[js.index("    question(on) {"):js.index("    timeline() {")]
+    assert "if (on) forgetSpeakerUnlessHeard();" in hook, "every question the page asks passes here"
+    act = js[js.index("function hfAct(h, d)"):js.index("async function hfLock(h)")]
+    assert "dictated = t; heardFor = t;" in act and "heardFor = dictated;" in act,         "only a hands-free question sets the text the name was heard for"
+    page = (Path(web.__file__).parent / "templates" / "ask.html").read_text(encoding="utf-8")
+    running = page[page.index("async function running(fn){"):page.index("function go(){")]
+    assert "louiseVoice.question(true)" in running, "typed, dictated and picked questions all run through it"
+
+
+def test_a_voiceprint_is_keyed_on_the_model_name_and_says_so():
+    """(a): a model file replaced under the same name is not detected."""
+    doc = " ".join(voiceprints.__doc__.split())
+    assert "a speaker model whose file is replaced under the same name is not detected" in doc
+    assert "--forget" in doc
+
+
+def test_two_enrolments_of_one_account_in_one_process_do_not_share_a_temporary_file(isolated_config):
+    """(b): the temporary name carries the thread too."""
+    import inspect
+    assert "threading.get_ident()" in inspect.getsource(voiceprints.save)
+    errors: list = []
+
+    def many(v):
+        try:
+            for _ in range(30):
+                enrolled("anna", v)
+        except Exception as e:   # noqa: BLE001
+            errors.append(e)
+    ts = [threading.Thread(target=many, args=(unit(1, i, 0, 0),)) for i in range(4)]
+    [t.start() for t in ts]
+    [t.join(30) for t in ts]
+    assert errors == [] and voiceprints.load("anna") is not None
+    assert not list(voiceprints.directory().glob(".*.tmp"))

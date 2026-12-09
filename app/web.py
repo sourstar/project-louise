@@ -1934,12 +1934,16 @@ async def ask_voice_heard(request: Request):
 
     THE SPEAKER (docs/notes/speechbrain-stt-and-speaker-id.md §3.3 item 5):
     where `[models] speaker` names a model and a voiceprint of it exists, the
-    clip's speech is identified beside the STT (app/speaker.py), never
-    delaying the transcript. A QUESTION's answer then carries `speaker` (an
-    account's name, or null) and, with a name, `speaker_settings` — what a
-    name changes and nothing more (`speaker.effects`) — and writes one
-    `[voice] speaker` line, names and scores only. An utterance that is not a
-    question is never named and writes no line."""
+    clip's speech is EMBEDDED beside the STT (app/speaker.py), never
+    delaying the transcript — every utterance of 1.5 s or more, since only
+    its transcript says whether it is a question: one encoder call per
+    overheard utterance, the accepted price. It is COMPARED with the
+    voiceprints for a QUESTION only (`ident.decided`), whose answer then
+    carries `speaker` (an account's name, or null) and, with a name,
+    `speaker_settings` — what a name changes and nothing more
+    (`speaker.effects`) — and writes one `[voice] speaker` line, names and
+    scores only. An overheard utterance or a command is never compared, never
+    named, and writes no line."""
     from starlette.concurrency import run_in_threadpool
     from . import speaker, transcribe, voice as node_voice, voice_wake
     from .rage import dispatch
@@ -2022,7 +2026,8 @@ async def ask_voice_heard(request: Request):
             pass
     answer = out.as_dict()
     if ident is not None and out.addressed and out.command in (None, "pick"):
-        # what is decided by now: the transcript never waits for it
+        # compared NOW, a question's only, with what the thread embedded by
+        # now: the transcript never waits for it
         decision = ident.decided()
         print(decision.line(), flush=True)
         answer["speaker"] = decision.name
