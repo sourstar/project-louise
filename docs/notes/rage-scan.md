@@ -97,7 +97,7 @@ they were found.
 - **The cursor's word**, `DocRef.look`: a container plugin's refs carry the
   CONTAINER's stat, so bytes that moved under an unchanged stat (64e2ff86's
   digests) were seen by the cursor and dropped by the gate. `look` forces the
-  fetch and hash. Set from `Progress` in B.
+  fetch and hash. Set from `Progress` in B/1 (below).
 - **Carried (RULE 1)**, `DocRef.carried_from`: a plugin whose stamp VALUE
   changed names the one it recorded before; a row holding exactly it, for the
   same unit, with no `look` and a settled new stamp, is re-stamped without a
@@ -121,6 +121,36 @@ they were found.
   - the cost is read from the worker's "corpus scan" lines and a py-spy
     `--gil` sample, as wikidata's was;
   - each commit carries its plugin's before and after.
+
+### B/1. The cursor's word, and what is derived from a container — BUILT
+
+- `Progress.moved(path)`, asked once `unchanged` answered False: True for an
+  entry the cursor had recorded unless this scan read the recorded bytes
+  (the scrub's finding, and an entry with no digest yet, are True); False for
+  one never recorded. pubmed, gutenberg, shard, wikidata, wikipedia (dump,
+  index, page_props), the wikipedia archive and embedded through it pass it
+  as `DocRef.look`. The guard: every plugin that builds a `Progress` asks it.
+- **A look must not read the old bytes.** pubmed's pack and wikipedia's
+  page_props table were fresh by the container's (size, mtime): a forced
+  fetch read the record out of a pack built before the bytes moved, and the
+  gate found nothing changed. On the cursor's word the plugin passes
+  `Progress.content(path)` (the SHA-256 the scan already read, its full
+  stat, when; no second read), and `ContainerPack.ensure(content=)` keeps a
+  pack only if it records that digest (`louise.source_sha256`), else
+  rebuilds it. The digest is recorded only when the container's full stat
+  (git's index fields) was the hashed one through the whole build and
+  settled before the hash. Packs already built stay fresh (RULE 1): only a
+  moved container's pack is rebuilt. A process notices a pack another one
+  replaced by the pack's own inode and mtime and drops its row-group cache.
+  pubmed's `.md5` check is cached per full stat and forgotten on the word.
+- **A defect the look exposed**, reachable before it whenever a baseline
+  file's stamp moved: walking a PubMed container again revived every article
+  a later update file had retracted (the tombstone keeps the older locator
+  and no hash). The gate's `_withdrawn_later`: a deletion tombstone is
+  re-added only by a LATER unit in the origin's order.
+- Tests: `tests/test_rage_scan_look.py` (13). Without the look, without the
+  pack's verification, or without the tombstone rule, the end-to-end tests
+  fail.
 
 ### C. Named, not moved (R3–R6)
 
