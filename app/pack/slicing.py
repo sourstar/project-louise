@@ -432,9 +432,19 @@ SCHEMES: dict[str, SliceScheme] = {
         keys=("year",), records_per_shard=30_000,
         describe={"keys": ["year"], "year": {"field": "date", "bins": ["pre1950", "5y<2000", "1y"]}},
         slice_of=pubmed_slice),
+    # PARTS CUT BY CONTENT for a collection created from 2026-12-09 (02 §2.2,
+    # amended 2026-10-24): a page id is NOT issued in order of publication in
+    # the dump — a draft promoted to an article, an undeletion or a redirect
+    # turned into an article keeps its old id — and the 2026-11 update was
+    # refused on one ('1000080371867' between closed parts 00043 and 00044 of
+    # lang=en/pages=80M, München). Cut by content, an insertion re-issues its
+    # own part. A collection created before keeps its count cut until it is
+    # re-sliced (`hold collection continue --reslice`, `dev carry --resliced`,
+    # `hold records build --records-from`; 02 §2.7, A1g)
     "wikipedia": SliceScheme(
         keys=("lang", "pages"), records_per_shard=2_000,
-        describe={"keys": ["lang", "pages"], "pages": {"field": "page_id", "bin": _PAGE_BIN}},
+        describe={"keys": ["lang", "pages"], "pages": {"field": "page_id", "bin": _PAGE_BIN},
+                  "parts": content_parts(2_000)},
         slice_of=wikipedia_slice),
     "wikisource": SliceScheme(
         keys=("lang", "kind"), records_per_shard=2_000,

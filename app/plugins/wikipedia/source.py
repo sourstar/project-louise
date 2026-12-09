@@ -501,7 +501,19 @@ class WikipediaSource:
     LOCATOR_SEGMENT_SEP = archive.SEG_SEP
     modality = Modality.TEXT
     erasure = Erasure.RETRACTABLE        # pages are deleted; the tombstone stays
-    native_id_order = "numeric"          # page_id, issued ascending
+    # page_id, issued ascending — but a page can ENTER the articles with an old
+    # one (a draft promoted, an undeletion): its parts are cut by content (02
+    # §2.2), which `creation_slicing` gives a collection re-sliced to them
+    native_id_order = "numeric"
+
+    def creation_slicing(self, name: str) -> tuple[dict, None]:
+        """The slicing block a wikipedia collection created NOW gets (its
+        scheme's, parts cut by content since 2026-12-09), for `hold
+        collection continue --reslice` (02 §2.7, A1g): a daughter whose parts
+        are those a creation from scratch would have. No member: the block
+        names no map."""
+        from app.hold import template
+        return template.default_slicing(self), None
     default_facets = [
         {"field": "lang", "kind": "flat", "separator": None, "authority": None},
     ]
