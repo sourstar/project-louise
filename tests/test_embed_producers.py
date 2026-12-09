@@ -318,7 +318,7 @@ def test_a_stream_ends_at_its_refill_when_another_collections_gate_starts_on_its
     monkeypatch.setattr(collections_mod, "recipe_for", lambda c: SimpleNamespace(concurrency=1))
     asked: list = []
     monkeypatch.setattr(worker, "_embed_parallel",
-                        lambda con, col, recipe, *, slots, keep_going: asked.append(keep_going) or True)
+                        lambda con, col, recipe, *, slots, keep_going, may_go_on=None: asked.append(keep_going) or True)
     gating = {"other": None}
     monkeypatch.setattr(run_check, "gating_elsewhere", lambda c: gating["other"])
     assert worker._producer_step(con, collection) is True
