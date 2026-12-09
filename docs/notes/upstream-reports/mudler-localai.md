@@ -739,3 +739,86 @@ A patch with this change and ten Ginkgo specs is available. With it,
 `pkg/xsysinfo` passes (177 specs, under `-race`). With the logic reverted
 and the specs kept, four of them fail.
 <!-- /issue -->
+
+## B31 — another web app's `token` cookie on the same host refuses the administrator's own tab
+
+*For the filer: on the node this is why the studio add-on could not be
+installed from the UI after the v5.2.0 update (Bug, 2026-12-09). Open WebUI
+is served on another port of the same address and keeps its sign-in in a
+cookie named `token`. München confirmed the mechanism on the live server.
+The fix is `token-cookie-not-a-credential.diff` (four files, fourteen specs),
+in `localai-token-cookie-other-app/`. No issue upstream names it; search
+"not_human_surface" and "token cookie" before filing.*
+
+<!-- issue:B31 -->
+Installing an add-on from the UI fails with "An administrator must make this change in this browser" when another app on the same host set a "token" cookie
+
+**LocalAI version:** v5.2.0 (`core/http/endpoints/addons/proposals.go`,
+`ownTab`).
+
+**Describe the bug.** Every host access write (an add-on install from the
+library, its grants, the deny rules), the confirmation of a proposal and
+Studio's share and consent routes are accepted only from the
+administrator's own browser tab (`humanSurface` and `ownTab`). One of
+`ownTab`'s rules refuses any request that carries a non-empty `token`
+cookie, unless `launcherTab` holds (local-owner mode, and the cookie
+matched a legacy key):
+
+```go
+if cookie, err := c.Cookie("token"); err == nil && cookie.Value != "" && !launcherTab(c, s) {
+	return false
+}
+```
+
+Browsers do not isolate cookies by port (RFC 6265, section 8.5): a server
+receives the cookies of every web application on the same host name.
+Open WebUI keeps its sign-in in a cookie named `token`. With Open WebUI on
+another port of the same address, every browser signed in to it sends
+that cookie to LocalAI, which then refuses the administrator's tab with
+`not_human_surface`. The UI says "An administrator must make this change
+in this browser. An API key or a tool cannot." The cookie is no
+credential of LocalAI: with authentication off and no API key, the auth
+middleware does not even read it.
+
+**To reproduce.** Authentication off, no API key. Any host access write
+from a same-origin page, sent with and without the cookie:
+
+```sh
+H=<host>:8080
+curl -s -X PUT "http://$H/api/addons/host-grants/deny" -H "Origin: http://$H" \
+  -H "X-LocalAI-Confirm: deny" -H 'Content-Type: application/json' \
+  -d '{"revision":999999,"deny":{}}'
+curl -s -X PUT "http://$H/api/addons/host-grants/deny" -H "Origin: http://$H" \
+  -H "X-LocalAI-Confirm: deny" -H 'Content-Type: application/json' \
+  -H 'Cookie: token=x' -d '{"revision":999999,"deny":{}}'
+```
+
+The first passes the check and is refused by the owner (locked, or a stale
+revision). The second answers 403 `not_human_surface`. Nothing changes in
+either case.
+
+**Expected behavior.** A `token` cookie that is no credential of this
+server is ignored by the browser-session check. One that is a credential
+(a legacy key outside the launcher's case, or a named API key) still
+refuses.
+
+**Suggested fix.** The auth middleware leaves a check in the request
+that tells whether a value is one of the legacy keys or the key of a named
+API key in the account database, usable or not; `ownTab` refuses the
+cookie only when it is:
+
+```go
+if !launcherTab(c, s) && auth.TokenCookieIsCredential(c) {
+	return false
+}
+```
+
+Where the middleware did not run for the request, or the database cannot
+answer, the cookie counts as a credential, as before. Header credentials,
+the tool markers, the same-origin rule and the confirm header are
+unchanged. The same rule decides with authentication on, where a session
+cookie and another app's `token` cookie arrive together.
+
+A patch with this change and fourteen Ginkgo specs is available.
+`core/http/endpoints/addons` and `core/http/auth` pass with it.
+<!-- /issue -->

@@ -166,7 +166,8 @@ def test_the_server_carries_b28_and_b27_s_fixes_as_filed():
     lines = _lines(SERVER)[1]
     b28 = "v520/server/0012-fix-xsysinfo-a-GPU-whose-driver-says-its-memory-is-i.patch"
     b27 = "v520/server/0013-fix-xsysinfo-an-integrated-GPU-beside-a-discrete-one.patch"
-    assert lines[-4:-1] == ["v520/server/0011-fix-xsysinfo-a-clinfo-that-failed-is-asked-again-not.patch", b28, b27]
+    i = lines.index("v520/server/0011-fix-xsysinfo-a-clinfo-that-failed-is-asked-again-not.patch")
+    assert lines[i:i + 3] == ["v520/server/0011-fix-xsysinfo-a-clinfo-that-failed-is-asked-again-not.patch", b28, b27]
     filed = UPSTREAM / "localai-integrated-gpu-beside-discrete"
     _carries_as_filed(b28, filed / "1-dedicated-memory-from-the-driver.diff")
     _carries_as_filed(b27, filed / "2-integrated-gpu-out-of-the-totals.diff")
@@ -179,10 +180,33 @@ def test_the_server_reports_raphael_s_512_mb():
     (#12058). Carried last, as 0014, with the spec of Raphael beside a B70."""
     lines = _lines(SERVER)[1]
     patch = "v520/server/0014-fix-xsysinfo-an-APU-s-carve-out-is-its-VRAM-its-GTT-.patch"
-    assert lines[-1] == patch
+    assert lines.index(patch) == lines.index("v520/server/0013-fix-xsysinfo-an-integrated-GPU-beside-a-discrete-one.patch") + 1
     carried = (PATCHES / patch).read_text(encoding="utf-8")
     for said in ('json:"shared_pool_total,omitempty"', "func (g GPUMemoryInfo) UsableVRAM() uint64",
                  "modelDevices(plausibleDevices(usableMemory(gpus)))", "VRAMBytes: g.UsableVRAM()",
                  "reports Raphael's 512 MiB beside a discrete card, and keeps it out of the totals"):
         assert said in carried, said
-    assert "| server (`server.series`) | the same | P1 + 13 | `bf476753` (" in README
+    assert "`bf476753` before 0015, `db6e0222` before 0014" in README
+
+
+def test_the_server_ignores_another_app_s_token_cookie():
+    """B31 (2026-12-09, Bug via München: "I cannot install studio addon"): the browser-session check refused every
+    request with a "token" cookie, and Open WebUI, on another port of the node's address, keeps its sign-in in one;
+    cookies do not isolate ports. The server series ends with the diff written out for upstream, line for line:
+    the cookie refuses only when it is a credential of this server, and counts as one where that cannot be told."""
+    lines = _lines(SERVER)[1]
+    patch = "v520/server/0015-fix-addons-another-app-s-token-cookie-does-not-refus.patch"
+    assert lines[-1] == patch
+    assert lines[-2] == "v520/server/0014-fix-xsysinfo-an-APU-s-carve-out-is-its-VRAM-its-GTT-.patch"
+    _carries_as_filed(patch, UPSTREAM / "localai-token-cookie-other-app" / "token-cookie-not-a-credential.diff")
+    carried = (PATCHES / patch).read_text(encoding="utf-8")
+    for said in ("func TokenCookieIsCredential(c echo.Context) bool", "c.Set(contextKeyCredentialCheck, credential)",
+                 "if !launcherTab(c, s) && auth.TokenCookieIsCredential(c) {",
+                 "return !errors.Is(err, gorm.ErrRecordNotFound)",
+                 "accepts the tab with another application's token cookie",
+                 "refuses any token cookie where the auth middleware did not run",
+                 "refuses the session with a named key of this server in the token cookie"):
+        assert said in carried, said
+    assert "| server (`server.series`) | the same | P1 + 14 | `53b00359` (`bf476753` before 0015," in README
+    assert "The tree after 0015 is 53b00359." in " ".join(SERVER.read_text(encoding="utf-8").split())
+
