@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Sequence
@@ -408,20 +409,64 @@ def last_listing(shard_dir: Path, rel: str, other_than: str | None = None) -> tu
     that lists `rel` under a root other than `other_than` — the version the
     SHARD holds at that path before the new one arrives — or None. A fetcher
     holds the NEW snapshot before its parts arrive, so the newest listing is
-    the incoming version's own and is skipped."""
-    from . import snapshot as sn
+    the incoming version's own and is skipped.
+
+    EACH SNAPSHOT'S LISTING IS BUILT ONCE (München, 2026-12-09: wikipedia's
+    2026-11 update promoted ~46 parts a minute for 4.7 h at 96 % of a core,
+    every promotion loading the 1.32 GB 2026-10.json again — a per-part cost
+    that scaled with the snapshot). `_listing` keeps {path: [(root, bytes)]}
+    per file, so a promotion is a dict lookup per held snapshot."""
     d = Path(shard_dir) / "snapshots"
     ids = sorted((p.stem for p in d.glob("*.json") if not p.name.endswith(".sig.json")),
                  reverse=True) if d.is_dir() else []
     for sid in ids:
-        try:
-            snap = sn.load(d / f"{sid}.json")
-        except Exception:                                   # noqa: BLE001 — skip one unreadable file
-            continue
-        for e in (*snap.shards, *snap.relations, *snap.figures):
-            if e.path == rel and e.root != other_than:
-                return sid, e.root, int(e.bytes)
+        listing = _listing(d / f"{sid}.json")
+        if listing is None:
+            continue                                        # skip one unreadable file
+        for root, size in listing.get(rel, ()):
+            if root != other_than:
+                return sid, root, size
     return None
+
+
+#: snapshot file -> (its identity, {path: [(root, bytes)] in listing order});
+#: a few files, the newest kept
+_LISTINGS: "dict[str, tuple[tuple, dict[str, list[tuple[str, int]]]]]" = {}
+_LISTINGS_MAX = 8
+_listings_lock = threading.Lock()
+
+
+def _listing(path: Path) -> "dict[str, list[tuple[str, int]]] | None":
+    """Every path a snapshot file lists, with its roots and sizes, in the
+    order `last_listing` read them (shards, relations, figures). Keyed by the
+    file's physical identity (inode, size, mtime_ns): a snapshot is written
+    once under its id and never edited, so the key only says WHEN to read
+    again — a cache of something derived (CLAUDE.md, the content rule), and
+    a file replaced under its name has another inode. None where it does not
+    load."""
+    from . import snapshot as sn
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    ident = (st.st_ino, st.st_size, st.st_mtime_ns)
+    key = str(path)
+    with _listings_lock:
+        hit = _LISTINGS.get(key)
+    if hit is not None and hit[0] == ident:
+        return hit[1]
+    try:
+        snap = sn.load(path)
+    except Exception:                                       # noqa: BLE001 — the caller skips it
+        return None
+    out: dict[str, list[tuple[str, int]]] = {}
+    for e in (*snap.shards, *snap.relations, *snap.figures):
+        out.setdefault(e.path, []).append((e.root, int(e.bytes)))
+    with _listings_lock:
+        _LISTINGS[key] = (ident, out)
+        while len(_LISTINGS) > _LISTINGS_MAX:
+            _LISTINGS.pop(next(iter(_LISTINGS)))
+    return out
 
 
 _origin_versions: dict[tuple[str, int], str] = {}
