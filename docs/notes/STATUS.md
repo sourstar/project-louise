@@ -84,8 +84,11 @@ measured (published figures disagree).
     `common/vad`, Silero VAD in parakeet.cpp's GGUF layout) + `0052` (`VAD` as silero-vad answers it); server
     `server-vad.series` = server-speaker + `0018`. The live ONNX goes through `tools/silero_vad_gguf.py`. On 22 clips
     the segments are identical to silero-vad's, probabilities within 2.5e-6; 700 s takes 1.3 s on the CPU
-    (parakeet-on-our-backend.md §11). Open: which weights (live vs parakeet.cpp's 6.2.3), München's run, then the
-    single file.
+    (parakeet-on-our-backend.md §11). Weights: A, today's converted (operator, 2026-12-09).
+  - **One model** (step 3): `engine-520-speech-one.series`, engine `e7ef06488d15` = engine-520-vad + `0053`. A speech
+    model's `vad_model` answers `VAD` beside it, so one entry answers transcript, diarization and vad. The
+    transcription is not cut by it, unlike parakeet-cpp's, and the load's log says so (§11.1). Open: München's run;
+    moving the live entries needs the operator's word.
 
 ### 2026-12-08
 

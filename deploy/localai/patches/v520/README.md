@@ -358,3 +358,21 @@ probabilities within 2.5e-6. End to end over gRPC: the same segments with the de
 each refusal. `vad_reply_test`, `test-vad`, and the server's `go test ./core/config/` pass.
 
 Not checked here: anything on the node. Swapping engines and moving the live VAD entry need the operator's own word.
+
+## One model for speech (`engine-520-speech-one`, 2026-12-09)
+
+`engine-520-vad` plus `0053`: a speech model's `vad_model` answers `VAD` beside it. Then one model answers
+`AudioTranscription`, `Diarize` and `VAD` from one process. The transcription is not cut by it; the load's log says so,
+since parakeet-cpp's `vad_model` would cut it.
+
+| | base | patches | tree after the last |
+|---|---|---|---|
+| one-model engine (`../staged/engine-520-speech-one.series`) | the same | P1 + 52 | `6ef227aa` (`67272d47` before 0053) |
+
+The model file: `backend: llama-cpp`, `known_usecases: [transcript, diarization, vad]`,
+`options: [diarization_model:<diarizer GGUF>, vad_model:<Silero VAD GGUF>]`; the server is `server-vad.series`.
+
+Engine name `e7ef06488d15` (`NAME_ONLY=1`): `sycl_f16-e7ef06488d15`.
+
+Checked here, end to end over gRPC: `VAD` gives silero-vad's segments with `vad_model`, and `AudioTranscription` and
+`Diarize` give the same answers as without it; the speech-to-text end-to-end checks (40) still pass.

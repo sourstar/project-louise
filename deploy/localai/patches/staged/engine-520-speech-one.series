@@ -1,0 +1,59 @@
+# ONE MODEL FOR SPEECH (2026-12-09, #74 route C step 3): engine-520-vad.series (sycl_f16-99eabaac03b9) plus one commit,
+# v520/engine/0053: a speech model's vad_model (the Silero VAD GGUF tools/silero_vad_gguf.py writes) is held beside it
+# and answers VAD as silero-vad does, so one model answers AudioTranscription, Diarize and VAD from one process. The
+# transcription is not cut by it (parakeet-cpp's vad_model would cut it; the load's log says so). The server is
+# v520/server-vad.series, unchanged. The tree after 0053 is 6ef227aa. docs/notes/parakeet-on-our-backend.md §11.1.
+base 238b1cbdb5d3c60cb33e62f3afef347c520a6921
+v520/server/0001-feat-system-list-the-options-each-loaded-model-was-g.patch
+v520/engine/0002-fix-llama-cpp-embed-the-token-ids-Embedding-is-given.patch
+v520/engine/0003-fix-llama-cpp-run-the-encoder-of-encoder-decoder-mod.patch
+v520/engine/0004-fix-llama-cpp-encode-encoder-decoder-slots-together-.patch
+v520/engine/0005-fix-llama-cpp-the-SYCL-batched-F16-matmul-reads-a-no.patch
+v520/engine/0006-fix-llama-cpp-parse-Command-R7B-Command-A-tool-calls.patch
+v520/engine/0007-feat-llama-cpp-rank-with-nvidia-llama-nemotron-reran.patch
+v520/engine/0008-feat-llama-cpp-context-on-demand-a-model-keeps-its-w.patch
+v520/engine/0009-feat-llama-cpp-speak-with-OmniVoice-on-llama.cpp-s-o.patch
+v520/engine/0010-feat-llama-cpp-TTS-takes-a-voice-profile-s-transcrip.patch
+v520/engine/0011-feat-llama-cpp-GGML_SYCL_REORDER_EXPERTS-to-compare-.patch
+v520/engine/0012-fix-llama-cpp-a-device-memory-refusal-during-a-reque.patch
+v520/engine/0013-fix-llama-cpp-a-second-termination-signal-leaves-at-.patch
+v520/engine/0014-feat-llama-cpp-a-prototype-a-model-s-weights-leave-t.patch
+v520/engine/0015-test-llama-cpp-a-switch-that-refuses-a-SYCL-pool-com.patch
+v520/engine/0016-feat-llama-cpp-the-MoE-cache-starts-from-a-record-of.patch
+v520/engine/0017-fix-llama-cpp-the-SYCL-pool-s-refusal-reaches-the-gr.patch
+v520/engine/0018-fix-llama-cpp-OmniVoice-keeps-nothing-of-a-saved-voi.patch
+v520/engine/0019-feat-llama-cpp-on-SYCL-a-model-pages-by-default-inst.patch
+v520/engine/0020-fix-llama-cpp-OmniVoice-reads-a-language-tag-it-IT-a.patch
+v520/engine/0021-fix-llama-cpp-a-stream-that-fails-after-its-first-ch.patch
+v520/engine/0022-test-llama-cpp-a-switch-that-refuses-a-SYCL-graph-on.patch
+v520/engine/0023-feat-llama-cpp-Free-parks-a-model-that-can-park-and-.patch
+v520/engine/0024-fix-llama-cpp-OmniVoice-keeps-a-clip-s-last-word-the.patch
+v520/engine/0025-fix-llama-cpp-every-park-waits-for-the-host-s-reserv.patch
+v520/engine/0026-feat-llama-cpp-a-BERT-text-pair-for-embedding-and-re.patch
+v520/engine/0027-fix-llama-cpp-a-refused-speech-input-says-why-not-sp.patch
+v520/engine/0028-fix-llama-cpp-a-full-card-fails-the-request-inside-a.patch
+v520/engine/0029-fix-llama-cpp-paging-bounded-by-the-host-s-floor-and.patch
+v520/engine/0030-fix-llama-cpp-a-vision-tower-s-attention-on-XMX-an-e.patch
+v520/engine/0031-fix-llama-cpp-out-of-device-memory-is-a-refusal-howe.patch
+v520/engine/0032-feat-llama-cpp-SYCL-s-fused-top-k-mask-Qwen4-s-spars.patch
+v520/engine/0033-fix-llama-cpp-SYCL-flash-attention-refuses-MLA-at-a-.patch
+v520/engine/0035-fix-llama-cpp-SYCL-binary-ops-offered-only-for-the-t.patch
+v520/engine/0034-chore-llama-cpp-build-llama.cpp-master-7c02357-patch.patch
+v520/engine/0036-fix-llama-cpp-a-speech-step-the-device-has-no-room-f.patch
+v520/engine/0037-perf-llama-cpp-SYCL-fuses-Qwen4-s-hyper-connection-s.patch
+v520/engine/0038-perf-llama-cpp-SYCL-a-hybrid-MoE-s-small-decode-laun.patch
+v520/engine/0039-perf-llama-cpp-SYCL-graphs-one-executable-kept-per-l.patch
+v520/engine/0040-fix-llama-cpp-SYCL-q8_1-block-sum-of-the-rounded-val.patch
+v520/engine/0041-fix-llama-cpp-SYCL-graphs-a-recording-s-copies-are-k.patch
+v520/engine/0042-feat-llama-cpp-Nemotron-3-Diarization-as-a-llama.cpp.patch
+v520/engine/0043-fix-llama-cpp-test-llama-archs-skips-OmniVoice-whose.patch
+v520/engine/0044-feat-llama-cpp-the-Diarize-RPC-for-a-speaker-diariza.patch
+v520/engine/0045-feat-llama-cpp-WeSpeaker-s-ResNet34-speaker-encoder-.patch
+v520/engine/0046-feat-llama-cpp-a-diarizer-s-speaker_model-known-voic.patch
+v520/engine/0047-perf-llama-cpp-the-WeSpeaker-encoder-s-convolutions-.patch
+v520/engine/0048-fix-llama-cpp-VoiceEmbed-reports-its-encoder-s-finge.patch
+v520/engine/0049-feat-llama-cpp-Parakeet-TDT-speech-recognition-as-a-.patch
+v520/engine/0050-feat-llama-cpp-AudioTranscription-for-a-Parakeet-TDT.patch
+v520/engine/0051-feat-llama-cpp-Silero-VAD-as-a-llama.cpp-component-t.patch
+v520/engine/0052-feat-llama-cpp-VAD-for-a-Silero-VAD-model-as-silero-.patch
+v520/engine/0053-feat-llama-cpp-a-speech-model-s-vad_model-answers-VA.patch

@@ -407,5 +407,20 @@ parakeet.cpp's layout and port sit beside the recognizer that already uses them.
 
 - München: build `sycl_f16-99eabaac03b9`, then `/v1/vad` through LocalAI (server-vad), whose segments should equal
   today's silero-vad's on the same clips.
-- The operator: which weights. Moving the live `silero-vad` entry needs their word.
-- Then the single file (step 3).
+- **Weights: A, today's converted** (operator, 2026-12-09, "A"): `tools/silero_vad_gguf.py` on the live ONNX, once
+  on the node. parakeet.cpp's 6.2.3 file is not used. Moving the live `silero-vad` entry still needs their word.
+
+### 11.1 One model for speech (step 3, `engine-520-speech-one`, `sycl_f16-e7ef06488d15`)
+
+Not parakeet.cpp's bundle GGUF. A speech model's `vad_model` names the Silero GGUF, as it already names its diarizer
+(`0053`). One LocalAI entry, `known_usecases: [transcript, diarization, vad]`, then answers all three from one process.
+The node already pins `[speech] stt_model` and `vad_model` separately and trims each clip itself
+(`app/transcribe.py`), so it gets the single model by naming that entry in both settings.
+
+- **A deliberate difference from parakeet-cpp.** There, `vad_model` also cuts the transcription (it implies
+  `vad: true`), and `VAD` uses libparakeet's own cut. Here the transcription is not cut, the load's log says so, and
+  `VAD` gives silero-vad's segments (the node's today). `vad: true` stays refused by name.
+- **Checked over gRPC (CPU).** With `vad_model`, `VAD` equals silero-vad's on 23.6 s and 700 s. `AudioTranscription`
+  and `Diarize` give the same answers as without it. The STT e2e (40 checks) still passes.
+- **Open: München.** One build of `e7ef06488d15` covers both §11's standalone model and this one. Moving the live
+  entries needs the operator's word.

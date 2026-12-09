@@ -793,3 +793,39 @@ def test_the_vad_server_is_the_speaker_server_plus_vad():
     assert not re.search(r"(?m)^\+.*DefaultUsecases:", carried), "the default usecase is not touched"
     assert "The tree after 0018 is c5750f12." in " ".join(SERVER_VAD.read_text(encoding="utf-8").split())
     assert "| P1 + 17 | `c5750f12` (`feb41561` before 0018) |" in README
+
+
+# One model for speech (#74 route C step 3, 2026-12-09): a speech model's vad_model answers VAD beside it.
+SPEECH_ONE = PATCHES / "staged" / "engine-520-speech-one.series"
+SPEECH_ONE_NAME = "e7ef06488d15"
+SPEECH_ONE_0053 = "v520/engine/0053-feat-llama-cpp-a-speech-model-s-vad_model-answers-VA.patch"
+
+
+def test_the_one_model_engine_is_the_vad_engine_plus_the_vad_companion():
+    vad, one = _lines(VAD), _lines(SPEECH_ONE)
+    assert one[0] == vad[0] == BASE
+    assert one[1] == vad[1] + [SPEECH_ONE_0053]
+    assert _inner_added(PATCHES / SPEECH_ONE_0053) == set()
+    done = subprocess.run(["sh", str(ROOT / "deploy" / "localai" / "llama-cpp" / "build.sh"), "sycl_f16", "/nonexistent"],
+                          capture_output=True, text=True, check=False,
+                          env=dict(os.environ, SERIES_FILE=str(SPEECH_ONE), NAME_ONLY="1"), cwd=ROOT)
+    assert done.stdout.strip() == SPEECH_ONE_NAME, done.stderr
+    assert SPEECH_ONE_NAME in README and "| P1 + 52 | `6ef227aa` (`67272d47` before 0053) |" in README
+    assert "The tree after 0053 is 6ef227aa." in " ".join(SPEECH_ONE.read_text(encoding="utf-8").split())
+    text = (PATCHES / SPEECH_ONE_0053).read_text(encoding="utf-8")
+    assert text.startswith("From 0000000000000000000000000000000000000000 ")
+    body = text[text.index("\n\n"):].replace("Assisted-by: Claude Code", "")
+    for word in PRIVATE:
+        assert word not in body, word
+
+
+def test_vad_model_answers_vad_beside_a_speech_model_and_says_the_transcription_is_not_cut():
+    code = _added_code(PATCHES / SPEECH_ONE_0053)
+    for said in ('o.vad_model         = option(opts, "vad_model", present);',
+                 "loaded = diarizer.load_vad(vad_path, params.cpuparams.n_threads, err);",
+                 "the transcription is not cut by it", "if (!loaded_vad && !(loaded_diarizer && diarizer.has_vad()))",
+                 'k != "vad_model"', "vad_component names a component of a bundle GGUF",
+                 "vad: cutting the transcription by voice activity is not served"):
+        assert said in code, said
+    for word in PRIVATE:
+        assert word not in code, word
