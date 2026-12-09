@@ -109,19 +109,41 @@ def test_the_same_bytes_still_being_written_are_not_reported_moved(held, monkeyp
     assert p.moved(f) is False
 
 
-def test_an_entry_with_no_digest_yet_is_reported_moved(tmp_path):
-    """A cursor from before digests proves nothing about the bytes."""
+def test_an_entry_with_no_digest_yet_leaves_the_gate_to_the_stamps(tmp_path):
+    """A cursor from before digests has no word about the bytes: a container
+    copied to another drive (a new inode, the same mtime and size) is walked
+    by the cursor, and its refs are judged by their own stamps as before —
+    a look would read every row that never recorded a hash as changed."""
     root, sd = tmp_path / "c", tmp_path / "s"
     root.mkdir(); sd.mkdir()
     f = root / "a.bin"; f.write_bytes(b"x" * 100); _old(f)
     legacy = {}
     cursor.mark(legacy, f, root)
     cursor.save(sd, "fake", legacy)
-    f.write_bytes(b"y" * 101)
-    _old(f, 1800)
+    st = f.stat()
+    moved_to = root / "a.tmp"
+    moved_to.write_bytes(f.read_bytes())
+    os.replace(moved_to, f)                             # another inode
+    os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns))
     p = cursor.Progress(_state(root, sd), "fake")
-    assert p.unchanged(f) is False
-    assert p.moved(f) is True
+    p.digests["a.bin"] = {"stat": [st.st_ino, st.st_ctime_ns], "at": time.time_ns()}
+    assert p.unchanged(f) is False, "its stamp moved: walked"
+    assert p.moved(f) is False
+
+
+def test_an_entry_recorded_before_members_is_not_reported_moved(tmp_path):
+    """Re-examined for the cursor's own shape: its digest names members the
+    entry no longer lists, so nothing was compared."""
+    root, sd = tmp_path / "c", tmp_path / "s"
+    book = root / "1"; book.mkdir(parents=True); sd.mkdir()
+    (book / "pg1.txt").write_bytes(b"x" * 100); _old(book / "pg1.txt"); _old(book)
+    p = cursor.Progress(_state(root, sd), "fake", members=True)
+    p.started_ns = time.time_ns() + 10**12
+    p.stage(book, complete_at=0, members=["pg1.txt"]); p.flush()
+    cursor.save(sd, "fake", {k: v[:2] for k, v in cursor.load(sd, "fake").items()})
+    p = cursor.Progress(_state(root, sd), "fake", members=True)
+    assert p.unchanged(book) is False
+    assert p.moved(book) is False
 
 
 def test_what_the_scrub_found_is_reported_moved(held):

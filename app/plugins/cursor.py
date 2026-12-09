@@ -691,22 +691,34 @@ class Progress:
         an unchanged whole-second mtime and size (the stamp, the scrub) were
         walked here and then dropped by the gate.
 
-        True for every entry the cursor HAD recorded — the scrub's finding
-        included, whose entry is gone by now — unless this scan read its bytes
-        and they are the recorded ones (a container still being written, its
-        bytes the same). No digest yet (a cursor from before digests) proves
-        nothing, so it is True. False for an entry never recorded: a new
-        container, or a cleared cursor, whose refs the gate judges by their
-        own stamps."""
+        True where the cursor recorded the container's DIGEST — the scrub's
+        finding included, whose entry is gone by now — unless this scan read
+        its bytes and they are the recorded ones (a container still being
+        written, its bytes the same). False where the cursor has no word about
+        the bytes, and the gate judges the refs by their own stamps, as before:
+          - an entry never recorded (a new container, a cleared cursor);
+          - an entry with no digest yet. The content rule holds from a
+            container's first digest on; before it the cursor itself takes the
+            bytes on trust (its scrub records the first digest, compared with
+            nothing), and a look at a row that never recorded a hash reads as
+            changed (app/discovery.py `_held_hash`) — a corpus moved to another
+            drive (new inodes) in the week before its scrub was re-derived
+            whole;
+          - an entry recorded before members were kept (gutenberg before
+            2026-10-22): re-examined for the cursor's own shape, its digest
+            names members the entry no longer lists, so nothing was compared
+            (tests/test_gutenberg_scan_signature.py)."""
         k = key(path, self.root)
         if k in self._dropped:
             return True
-        if self._entry(k, path) is None:
+        entry = self._entry(k, path)
+        if entry is None or (self.members and self._named(entry) is None):
             return False
         d = self.digests.get(k)
+        if not isinstance(d, dict) or d.get("sha256") is None:
+            return False
         got = self._known.get(k)
-        return not (isinstance(d, dict) and d.get("sha256") is not None
-                    and got is not None and got[0] == d["sha256"])
+        return got is None or got[0] != d["sha256"]
 
     def content(self, path: Path) -> tuple[str, tuple | None, int] | None:
         """What this scan read of `path` — `hashed`'s answer: its SHA-256,
