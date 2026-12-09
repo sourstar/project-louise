@@ -753,7 +753,15 @@ def _run_moves(ctx: _Ctx, mk: dict, started: str) -> dict:
             raise _Failed(f"the scan of run {run_}: {stats['error']}")
         mk = update_state.read(ctx.root, ctx.name) or mk
     if not _scanned(mk, run_):
-        raise _Failed(read_in_part(run_, mk.get("scan") or {}))
+        scan = mk.get("scan") or {}
+        if scan.get("again") and scan.get("run") == run_:
+            # a container the scan is still building (wikidata's bounded,
+            # resuming pack build: its scan says "again") is not one it
+            # could not read — a deferral, spending no try; the strikes of
+            # 2026-12-03..05 were this
+            raise _Waiting(f"the scan of run {run_} resumes a container still being built "
+                           f"({scan['again']})")
+        raise _Failed(read_in_part(run_, scan))
     return _done(ctx, mk, "run", started, dict((mk.get("scan") or {}).get("counts") or {}))
 
 
@@ -794,7 +802,10 @@ def note_scan(collection, stats: dict) -> None:
         "counts": {k: stats.get(k, 0) for k in ("seen", "added", "changed", "missing_txt", "relocated",
                                                  "withdrawn", "container_errors")},
         # which files, so the failure names them after the log rotated away
-        "unenumerable": list(stats.get("unenumerable") or [])}})
+        "unenumerable": list(stats.get("unenumerable") or []),
+        # the scan resumes a container next round (a pack still building):
+        # the run step defers instead of counting a failure
+        "again": stats.get("again")}})
 
 
 # ---- records, snapshot --------------------------------------------------------

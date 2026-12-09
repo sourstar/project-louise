@@ -114,6 +114,9 @@ def test_a_scan_tells_the_update_only_when_it_read_the_moved_run_whole(tmp_path)
     # the failure names the file itself: the log that also does rotates away
     assert "/c/broken.json.gz: EOFError" in update.read_in_part("20261101", partial)
     assert "log names them" in update.read_in_part("20261101", {"counts": {"container_errors": 1}})
+    update.note_scan(c, {"seen": 3, "changed": 1, "container_errors": 1,
+                         "again": "the pack build of x.json.bz2 stopped before the end on its own"})
+    assert update_state.read(tmp_path, "wikipedia")["scan"]["again"].startswith("the pack build")
     update.note_scan(c, {"seen": 3, "changed": 1})
     scan = update_state.read(tmp_path, "wikipedia")["scan"]
     assert scan["complete"] is True and scan["run"] == "20261101" and scan["counts"]["changed"] == 1
@@ -146,3 +149,27 @@ def test_each_step_runs_only_where_the_mode_runs_what_it_does(monkeypatch):
     assert not update.step_allowed("records", "acquire-only")
     assert update.step_allowed("embed", "paused"), "a look at the manifest, nothing run"
     assert not update.step_allowed("fetch", "paused")
+
+
+def test_a_run_whose_scan_resumes_a_container_waits_and_spends_no_try(tmp_path, monkeypatch):
+    """wikidata, 2026-12-03..05: each scan's pack build of the new run's dump
+    ended on its bound and resumed next round (`again`, container_errors 1);
+    the run step counted that as a file it could not read, three strikes,
+    and the update waited for a human. A container still building defers."""
+    marker = {"step": "run", "moved": True, "run": "20261123",
+              "scan": {"run": "20261123", "complete": False, "again": "the pack build stopped",
+                       "counts": {"container_errors": 1}}}
+    ctx = SimpleNamespace(root=tmp_path, name="wikidata", log=lambda *_: None)
+    monkeypatch.setattr(update, "_scanned", lambda mk, run_: False)
+    monkeypatch.setattr(update_state, "read", lambda *_: marker)
+    ctx.take_lock = lambda *_: None
+    ctx.stop = None
+    from app import collections as collections_mod, db, discovery
+    monkeypatch.setattr(collections_mod, "by_name", lambda n: SimpleNamespace(snapshot="20261123"))
+    monkeypatch.setattr(db, "connect", lambda c: SimpleNamespace(close=lambda: None))
+    monkeypatch.setattr(discovery, "sync_collection", lambda *a, **k: {"seen": 1, "container_errors": 1})
+    with pytest.raises(update._Waiting, match="still being built"):
+        update._run_moves(ctx, marker, "now")
+    marker["scan"].pop("again")
+    with pytest.raises(update._Failed, match="could not enumerate"):
+        update._run_moves(ctx, marker, "now")
