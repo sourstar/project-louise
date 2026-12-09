@@ -1427,3 +1427,65 @@ def test_a_kill_noticed_at_a_submit_is_recovered(monkeypatch, unordered):
     else:
         assert list(parallel.each_part(_square, tasks)) == [i * i for i in range(12)]
     assert len(_BreaksAtASubmit.made) == 2, "the unanswered went again on a second pool"
+
+
+def test_the_stream_starts_a_child_only_where_the_container_holds_one_more(isolated_config, tmp_path,
+                                                                          corpus_dir, monkeypatch, capsys):
+    """München, 2026-12-09, 18:20:32Z: the wikidata retry's build ran twelve
+    ~1 GB parse children in a 16 GiB container and the kernel killed a part
+    writer at 15.57 GiB. The stream starts a child only where the cgroup's
+    measured room holds one more at the heaviest child's weight: here the
+    room holds two of the pool's four; the results are the serial ones."""
+    import threading
+    import types
+    from concurrent.futures import Future
+
+    from app import scheduled_checks
+    c, rows = _gutenberg(tmp_path, corpus_dir)
+    rows = [dict(r) for r in (rows * 20)[:60]]
+    pages = [rows[i:i + 12] for i in range(0, 60, 12)]
+    truth = [parallel.compute("chunks", c, p) for p in pages]
+    real = parallel._compute
+    gib = 2 ** 30
+
+    class Pool:
+        _max_workers = 4
+
+        def __init__(self):
+            self._processes: dict = {}
+            self.flying: list = []
+            self.most = 0
+
+        def submit(self, _fn, kind, collection, part):
+            # the standard library's spawning: a new child only where none is idle
+            if sum(1 for f in self.flying if not f.done()) >= len(self._processes) \
+                    and len(self._processes) < self._max_workers:
+                pid = 900_000 + len(self._processes)
+                self._processes[pid] = types.SimpleNamespace(pid=pid)
+            self.most = max(self.most, len(self._processes))
+            f: Future = Future()
+            self.flying.append(f)
+            threading.Timer(0.02, lambda: f.set_result(real(kind, collection, part))).start()
+            return f
+
+    def run(limit: int) -> Pool:
+        pool = Pool()
+        monkeypatch.setattr(parallel, "pool", lambda: pool)
+        monkeypatch.setattr(parallel, "_child_heaviest", 0)
+        monkeypatch.setattr(parallel, "_child_room_said", None)
+        monkeypatch.setattr(parallel, "_anon_of", lambda pid: gib if int(pid) >= 900_000 else None)
+        # the working set: 1 GiB of the rest, and 1 GiB a child
+        monkeypatch.setattr(scheduled_checks, "cgroup_memory",
+                            lambda cgroup=None: (limit, gib + len(pool._processes) * gib))
+        parallel.forget_users()
+        assert list(parallel.compute_pages("chunks", c, iter(pages))) == truth
+        return pool
+
+    monkeypatch.setattr(config, "PARSE_PROCESSES", 4)
+    tight = run(int(3.5 * gib / parallel.ADMIT_FRACTION))     # 1 + 2 children + 1 more > 3.5 admitted
+    assert tight.most == 2, f"the room held two children, the pool grew to {tight.most}"
+    said = capsys.readouterr().err
+    assert "g: 2 of 4 children — the room holds no other at 1.00 GiB (working set 3.0 GiB of 3.5 admitted" in said
+    roomy = run(64 * gib)
+    assert roomy.most == 4, "where the room holds them all, the pool is whole"
+    assert parallel.held() == {} and parallel.wanting() == {}, "every slot given back"

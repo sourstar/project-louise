@@ -251,7 +251,7 @@ def content_hash(title: str, sections: list) -> str:
 
 def write_shard(path: Path, records: Iterable[dict], *, level: int = ZSTD_LEVEL,
                 frame_records: int = FRAME_RECORDS,
-                record_line: int = 1, lines: Sequence[bytes] | None = None) -> ShardInfo:
+                record_line: int = 1, lines: Iterable[bytes | memoryview] | None = None) -> ShardInfo:
     """Write `records` (dicts with RECORD_KEYS) as one shard, atomically
     (tmp + rename). Records are written in the order given. A path ending
     in `.parquet` is written in the other container (09 §9.5 "The file (B)").
@@ -261,8 +261,10 @@ def write_shard(path: Path, records: Iterable[dict], *, level: int = ZSTD_LEVEL,
     the same shape.
 
     `lines`: each record's `canonical_line`, already encoded (by the build's
-    pool, `pack.build.with_line`), in the records' order; None encodes them
-    here. A Parquet part encodes its own cells and ignores them.
+    pool, `pack.build.with_line`), in the records' order — any bytes-like,
+    taken one at a time (a writer streams them, `pack.build._lines_streamed`);
+    None encodes them here. A Parquet part encodes its own cells and ignores
+    them.
     """
     keys_for_line(record_line)          # refuse a bad line before any bytes
     path = Path(path)

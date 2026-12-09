@@ -455,3 +455,44 @@ def test_the_watcher_writes_the_cgroup_s_climb_down_and_every_hold_carries_it(tm
     assert "The cgroup's highest sample" in oom_hold.describe({"kind": "worker", "at": "now",
                                                                "cgroup_series": written})
     assert oom_hold.series_said([]) == "" and oom_hold.series_read(tmp_path / "nowhere") == []
+
+
+def test_a_part_writer_killed_for_memory_ends_the_pass_with_137_whatever_raised(tmp_path, monkeypatch, capsys):
+    """München, 2026-12-09, 18:20:32Z: the kernel killed the wikidata retry's
+    part writer (louise-write, 2.41 GB anon); the build read the broken pool
+    as a crash, exited 1, and its supervisor ran it again. A writer's kill is
+    MemoryKilled, as a parse child's is; and any broken pool that reaches
+    `main` after the cgroup's oom_kill rose is 137, held — never exit 1."""
+    from concurrent.futures import Future
+    from concurrent.futures.process import BrokenProcessPool
+
+    from app import louise, parallel
+    from app.pack import build
+    cg = _cgroup(tmp_path, kills=0)
+    monkeypatch.setattr(oom_hold, "CGROUP_DIR", str(cg))
+    assert oom_hold.baseline() == 0
+    broken: Future = Future()
+    broken.set_exception(BrokenProcessPool("A process in the process pool was terminated abruptly"))
+    with pytest.raises(BrokenProcessPool):
+        build.writer_answer(broken, "family=event/range=13 part 12")      # no kill: the crash it is
+    _cgroup(tmp_path, kills=1)
+    with pytest.raises(parallel.MemoryKilled, match=r"killed a part writer for memory \(family=event/range=13 "
+                                                     r"part 12; the cgroup's oom_kill 0 -> 1"):
+        build.writer_answer(broken, "family=event/range=13 part 12")
+
+    def broke(_a):
+        raise RuntimeError("the build stopped") from BrokenProcessPool("terminated abruptly")
+    monkeypatch.setattr(louise, "_run_releasing", broke)
+    assert louise.main(["node", "show"]) == 137
+    err = capsys.readouterr().err
+    assert "killed a process of this command for memory (the cgroup's oom_kill 0 -> 1)" in err and "exit 137" in err
+
+
+def test_a_broken_pool_without_a_kill_is_still_a_crash(tmp_path, monkeypatch):
+    from concurrent.futures.process import BrokenProcessPool
+
+    from app import louise
+    monkeypatch.setattr(oom_hold, "CGROUP_DIR", str(_cgroup(tmp_path, kills=4)))
+    monkeypatch.setattr(louise, "_run_releasing", lambda a: (_ for _ in ()).throw(BrokenProcessPool("x")))
+    with pytest.raises(BrokenProcessPool):
+        louise.main(["node", "show"])

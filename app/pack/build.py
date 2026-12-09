@@ -28,6 +28,7 @@ import sqlite3
 import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -546,13 +547,39 @@ def part_writers() -> int:
     return max(2, parallel.processes() // 2)
 
 
+def writer_answer(fut, what: str):
+    """A part writer's answer. A writer the kernel killed for memory ends
+    the pass as a parse child's kill does — MemoryKilled, exit 137, held by
+    its supervisor — never as a crash run again (München, 2026-12-09,
+    18:20:32Z: louise-write killed at 2.41 GB anon, the BrokenProcessPool
+    read as exit 1, the retry relaunched at 18:21:34Z)."""
+    try:
+        return fut.result()
+    except BrokenProcessPool as e:
+        parallel.raise_if_killed(what, e, killed="a part writer")
+        raise
+
+
+def writer_submit(pool, what: str, fn, *args):
+    """`pool.submit(fn, *args)`, a kill noticed at the submit read as
+    `writer_answer` reads it."""
+    try:
+        return pool.submit(fn, *args)
+    except BrokenProcessPool as e:
+        parallel.raise_if_killed(what, e, killed="a part writer")
+        raise
+
+
 def part_writer_pool():
     """The build's writers, made ONCE per build (a spawned process imports
     the app: ~1-2 s, measured per slice when the parse pool respawned)."""
     import multiprocessing
     from concurrent.futures import ProcessPoolExecutor
+
+    from .. import oom_hold
     if parallel.processes() <= 1:
         return ThreadPoolExecutor(max_workers=part_writers(), thread_name_prefix="part-writer")
+    oom_hold.baseline()                     # read BEFORE a writer can be killed
     return ProcessPoolExecutor(max_workers=part_writers(), mp_context=multiprocessing.get_context("spawn"),
                                initializer=parallel.child_start,
                                initargs=(parallel.name_process, parallel.WRITE_COMM))
@@ -672,9 +699,10 @@ def _write_part(path: Path, buf: list[dict], lines: list | None, record_line: in
                 chunk_blobs: list[bytes]):
     """One closed part's bytes and its three roots (09 §9.4), in a writer
     process (or thread): what `close_shard` did inline, in the same order.
-    `lines` arrive as the child shipped them (`ship_lines`)."""
+    `lines` arrive as the child shipped them (`ship_lines`), and are
+    expanded a batch at a time as they are written (`_unship_stream`)."""
     if lines is not None:
-        lines = _unship_all(lines)
+        lines = _unship_stream(lines)
     info = records.write_shard(path, buf, record_line=record_line, lines=lines)
     return (info, shard_mod.pieces_root_of(path),
             hold_records.records_root(r["content_hash"] for r in buf),
@@ -692,16 +720,59 @@ def _write_part_columns(path: Path, cols: tuple, batches: list, batch_sizes, at_
     object on the build's GIL — `_send` 35 % of its threads after #149
     (München, 2026-10-31); this is a few objects a part. Each batch is
     expanded once. The bytes written are the same: the same lines, in the
-    same order."""
-    import pyarrow as pa
+    same order.
+
+    STREAMED (München, 2026-12-09, 18:20:32Z: the wikidata retry's writer
+    killed at 2.41 GB anon in a 16 GiB container beside twelve ~1 GB parse
+    children): every batch was expanded at once and every line then COPIED
+    out of it, the part held twice — measured +1,004 MiB for a 477 MiB part,
+    2.10x its bytes. A line is now a view into its batch, expanded when its
+    first line is reached and let go once the frame that holds its last line
+    is written: the writer holds what it was sent (compressed) and one
+    frame. The bytes written are the same."""
     uids, native_ids, chunks, hashes = cols
-    codec = pa.Codec("zstd")
-    raws = [bytes(codec.decompress(comp, decompressed_size=size)) for comp, size in zip(batches, batch_sizes)]
-    lines = [raws[k][a:b] for k, a, b in zip(at_batch, at_start, at_end)]
+    lines = _lines_streamed(batches, batch_sizes, at_batch, at_start, at_end)
     recs = [{"uid": u, "native_id": n, "chunks": c} for u, n, c in zip(uids, native_ids, chunks)]
     info = records.write_shard(path, recs, record_line=record_line, lines=lines)
     return (info, shard_mod.pieces_root_of(path), hold_records.records_root(hashes),
             hold_records.chunks_root_of(chunk_blob))
+
+
+def _lines_streamed(batches: list, batch_sizes, at_batch, at_start, at_end):
+    """Each record's line, in order, as a view into its batch: a batch is
+    expanded when the first line in it is reached, and only the views that
+    `write_shard`'s open frame still holds keep it. A batch met again after
+    another (never, as the children ship) is expanded again — the same
+    bytes, a second decompression."""
+    import pyarrow as pa
+    codec = pa.Codec("zstd")
+    open_k, raw = -1, memoryview(b"")
+    for k, a, b in zip(at_batch, at_start, at_end):
+        if k != open_k:
+            raw = memoryview(codec.decompress(batches[k], decompressed_size=batch_sizes[k]))
+            open_k = k
+        yield raw[a:b]
+
+
+def _unship_stream(shipped: list):
+    """`_unship_all`'s lines one at a time, a batch expanded when its first
+    line is reached and held only by its lines' views (`_lines_streamed`).
+    A raw line (bytes) is taken as it is."""
+    import pyarrow as pa
+    codec = None
+    open_id, raw = None, memoryview(b"")
+    for x in shipped:
+        if isinstance(x, (bytes, bytearray)):
+            yield bytes(x)
+            continue
+        batch, start, end = x
+        if id(batch) != open_id:
+            if codec is None:
+                codec = pa.Codec("zstd")
+            comp, size = batch
+            raw = memoryview(codec.decompress(comp, decompressed_size=size))
+            open_id = id(batch)
+        yield raw[start:end]
 
 
 def _columns_of(buf: list[dict], lines: list) -> tuple | None:
@@ -1236,7 +1307,7 @@ def _pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_
             while writing and (every or (writing[0][0].done() and _figures_done(writing[0][1]))
                                or len(writing) > 2 * part_writers()):
                 fut, part = writing.popleft()
-                info, root, records_root, chunks_root = fut.result()
+                info, root, records_root, chunks_root = writer_answer(fut, f"{slice_name} part {part['n']}")
                 # 09 §9.5's figures container, `figures/<slice>/<NNNNN>.fig.zst`,
                 # BEFORE the shard is recorded: the two are re-issued together
                 # because a plate arriving rewrites a record line and so moves
@@ -1307,12 +1378,13 @@ def _pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_
             rel = f"{RECORDS_DIR}/{slice_name}/{slicing.shard_name(next_n)}{part_suffix}"
             lines = [r.pop(LINE_KEY, None) for r in buf]
             columns = _columns_of(buf, lines)
+            what = f"{slice_name} part {next_n}"
             if columns is not None:
-                fut = part_pool.submit(_write_part_columns, pack_dir / rel, *columns,
-                                       record_line, b"".join(chunk_blobs))
+                fut = writer_submit(part_pool, what, _write_part_columns, pack_dir / rel, *columns,
+                                    record_line, b"".join(chunk_blobs))
             else:
-                fut = part_pool.submit(_write_part, pack_dir / rel, buf, None if None in lines else lines,
-                                       record_line, chunk_blobs)
+                fut = writer_submit(part_pool, what, _write_part, pack_dir / rel, buf,
+                                    None if None in lines else lines, record_line, chunk_blobs)
             # THE FIGURES WRITER (München, 2026-12-02: met.next's plates were
             # read on this thread at each part's commit, the parse pool idle
             # meanwhile — the window refills only while this loop pulls

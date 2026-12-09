@@ -10499,6 +10499,23 @@ def build_parser() -> argparse.ArgumentParser:
     return top
 
 
+def _memory_kill_of(e: BaseException) -> tuple[int, int] | None:
+    """(before, after) of the cgroup's `oom_kill` where `e`, or what it was
+    raised from, is a broken process pool and the counter rose past this
+    process's baseline (read at `main`'s start); None otherwise."""
+    from concurrent.futures.process import BrokenProcessPool
+
+    from app import oom_hold
+    seen: set[int] = set()
+    x: BaseException | None = e
+    while x is not None and id(x) not in seen:
+        if isinstance(x, BrokenProcessPool):
+            return oom_hold.killed()
+        seen.add(id(x))
+        x = x.__cause__ or x.__context__
+    return None
+
+
 def main(argv=None) -> int:
 
     if hasattr(signal, "SIGUSR1"):
@@ -10518,6 +10535,8 @@ def main(argv=None) -> int:
     stack_dump.register()
     from app import fdlimit
     fdlimit.raise_soft()                 # every command: the soft open-files limit to the hard one
+    from app import oom_hold
+    oom_hold.baseline()                  # the cgroup's oom_kill BEFORE any pool of the command starts
     argv = list(sys.argv[1:] if argv is None else argv)
     if len(argv) >= 2 and argv[0] == "share" and argv[1] not in _SHARE_VERBS:
         argv.insert(1, "collection")              # `share <collection>` (07 §7.3)
@@ -10599,6 +10618,16 @@ def main(argv=None) -> int:
         # and raises its own error type; re-raising it as a CodexError at
         # every call site would be a second implementation of the check.
         from app.acquire.spec import LicenseAckRequiredError
+        # A POOL THE MEMORY KILLER BROKE, wherever it was read: 137, held
+        # (München, 2026-12-09, 18:20:32Z: the part writer killed at 2.41 GB,
+        # its BrokenProcessPool fell through to exit 1 and the supervisor ran
+        # the pass again). The pools that know their kill say MemoryKilled
+        # above; this is the net for one that does not.
+        kill = _memory_kill_of(e)
+        if kill is not None:
+            print(f"louise: the kernel killed a process of this command for memory (the cgroup's oom_kill "
+                  f"{kill[0]} -> {kill[1]}): {type(e).__name__}: {e} — exit 137", file=sys.stderr)
+            return 137
         # AN ORIGIN AWAY is a DEFERRAL (CLAUDE.md: "Deferral is not failure"),
         # exit 3 as an endpoint's is above: a transport error the engine reads
         # as the origin's episode, the backoff's Deferred, httpx's transport

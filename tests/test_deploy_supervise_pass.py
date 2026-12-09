@@ -380,7 +380,7 @@ def _pass_cgroup(tmp_path: Path) -> tuple[dict, Path]:
     (cg / "memory.current").write_text(f"{10 << 30}\n")
     (cg / "memory.peak").write_text(f"{15 << 30}\n")
     (cg / "memory.stat").write_text(f"anon {13 << 30}\nfile {1 << 30}\nfile_dirty 1048576\nkernel {1 << 28}\n")
-    (cg / "memory.events").write_text("low 0\nhigh 0\nmax 3\noom 1\noom_kill 1\n")
+    (cg / "memory.events").write_text("low 0\nhigh 0\nmax 3\noom 0\noom_kill 0\n")   # a new container's
     (cg / "cgroup.procs").write_text("4242\n4243\n4244\n")       # 4244: gone meanwhile
     proc = tmp_path / "proc"
     for pid, comm, kb in ((4242, "louise-parse", 1_153_434), (4243, "python", 9_000_000)):
@@ -414,7 +414,7 @@ exit 137
     assert log[0].startswith("== ") and "build: run 1" in log[0]
     samples = log[1:]
     assert len(samples) >= 6, log
-    assert all(" of 16.00G (peak 15.00G) anon 13.00G file 1.00G dirty 0.00G kernel 0.25G oom_kill 1 procs 2 |"
+    assert all(" of 16.00G (peak 15.00G) anon 13.00G file 1.00G dirty 0.00G kernel 0.25G oom_kill 0 procs 2 |"
                in s for s in samples), samples
     assert all("| python 4243 8.58G, louise-parse 4242 1.10G |" in s for s in samples), \
         "the largest first, named as their pools named them; a process gone meanwhile left out"
@@ -464,3 +464,52 @@ exit 137
     assert "no cgroup for container unknown-id" in log and "the usage from docker stats alone" in log, log
     assert "14.36GiB of 16GiB (docker stats) | step: slice astronomy/range=9" in log, log
     assert "14.36GiB of 16GiB" in (tmp_path / "build.oom-hold").read_text()
+
+
+@pytest.mark.parametrize("code", [1, 0, 130])
+def test_a_pass_whose_child_the_kernel_killed_is_held_whatever_it_exits_with(tmp_path, code):
+    """München, 2026-12-09, 18:20:32Z: the kernel killed the wikidata retry's
+    part writer (louise-write, 2.41 GB anon) at 15.57 of 16 GiB; the main
+    process read a broken pool and exited 1, and this supervisor ran it again
+    at 18:21:34Z. A rise of the cgroup's oom_kill is a memory hold, whatever
+    the pass exits with: held, not relaunched, and the hold says the kill."""
+    env = _fake_docker(tmp_path, [code, 0])
+    extra, cg = _pass_cgroup(tmp_path)
+    (tmp_path / "bin" / "docker").write_text(f"""#!/bin/bash
+echo "$*" >> {tmp_path}/calls
+while [ $# -gt 0 ]; do [ "$1" = --cidfile ] && echo -n {cg.name} > "$2"; shift; done
+echo "[pack build] wikidata: family=event/range=13 shard 12"; sleep 0.6
+printf 'low 0\\nhigh 0\\nmax 9\\noom 1\\noom_kill 1\\n' > {cg}/memory.events
+echo "concurrent.futures.process.BrokenProcessPool: A process in the process pool was terminated abruptly"
+sleep 0.4
+code=$(head -1 {tmp_path}/codes); sed -i 1d {tmp_path}/codes
+exit $code
+""")
+    p, calls = _run(tmp_path, dict(env, **extra), "--memory", "16g", "img", "louise", "hold", "records", "build")
+    assert p.returncode == 137 and len(calls) == 1, p.stdout
+    assert f"it exited {code}: HELD, not restarted" in p.stdout, p.stdout
+    held = (tmp_path / "build.oom-hold").read_text()
+    assert held.startswith("held: ") and f"build exit {code}, and the kernel killed a process of it" in held
+    assert "the kernel's kill, as the watcher read it: oom_kill 0 -> 1" in held, held
+    assert "BrokenProcessPool" in held and "family=event/range=13" in held, "its last lines"
+    assert "OOM KILL: the cgroup's oom_kill rose 0 -> 1" in (tmp_path / "build.mem.log").read_text()
+    p, calls = _run(tmp_path, dict(env, **extra), "--memory", "16g", "img")
+    assert p.returncode == 137 and len(calls) == 1 and "not started until released" in p.stdout
+
+
+def test_a_run_without_a_kill_leaves_no_trace_of_one(tmp_path):
+    """The marker is the run's own: a run that saw no kill is not held because
+    an earlier run's marker was left behind."""
+    env = _fake_docker(tmp_path, [1, 0])
+    extra, cg = _pass_cgroup(tmp_path)
+    (tmp_path / "build.oom-seen").write_text("oom_kill 0 -> 1 at an earlier run\n")
+    (tmp_path / "bin" / "docker").write_text(f"""#!/bin/bash
+echo "$*" >> {tmp_path}/calls
+while [ $# -gt 0 ]; do [ "$1" = --cidfile ] && echo -n {cg.name} > "$2"; shift; done
+echo "working"; sleep 0.5
+code=$(head -1 {tmp_path}/codes); sed -i 1d {tmp_path}/codes
+exit $code
+""")
+    p, calls = _run(tmp_path, dict(env, FAST_FAIL_S="0", **extra), "--memory", "16g", "img")
+    assert p.returncode == 0 and len(calls) == 2, p.stdout
+    assert not (tmp_path / "build.oom-hold").exists()

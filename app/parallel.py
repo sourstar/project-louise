@@ -1537,13 +1537,13 @@ class MemoryKilled(MemoryWait):
     stopping (`oom_hold.killed` ran its handler); a pass ends with exit 137
     (app/louise.py `main`), which its supervisor holds."""
 
-    def __init__(self, before: int, after: int, what: str) -> None:
+    def __init__(self, before: int, after: int, what: str, killed: str = "a parse-pool child") -> None:
         from . import oom_hold
         #: the process killed and the part it held, as read at the kill
         #: (`oom_hold.victim`); None where nothing said
         self.victim = oom_hold.victim_seen()
         who = oom_hold.said(self.victim)
-        super().__init__(f"the kernel killed a parse-pool child for memory ({what}; the cgroup's oom_kill "
+        super().__init__(f"the kernel killed {killed} for memory ({what}; the cgroup's oom_kill "
                          f"{before} -> {after}{'; ' + who if who else ''}): not computed again until the "
                          f"cause is known")
         self.before, self.after = before, after
@@ -1563,11 +1563,22 @@ class MemoryKilled(MemoryWait):
         return "this document is a bystander: it was in flight beside the part killed, and is not its cause"
 
 
-def _raise_if_killed(what: str, cause: BaseException | None = None) -> None:
+def _raise_if_killed(what: str, cause: BaseException | None = None,
+                     killed: str = "a parse-pool child") -> None:
     from . import oom_hold
     k = oom_hold.killed()
     if k is not None:
-        raise MemoryKilled(k[0], k[1], what) from cause
+        raise MemoryKilled(k[0], k[1], what, killed) from cause
+
+
+def raise_if_killed(what: str, cause: BaseException | None = None, *, killed: str) -> None:
+    """MemoryKilled, naming `killed` (the process a pool lost) and `what` it
+    held, where the cgroup's `oom_kill` rose past this process's baseline
+    (`oom_hold.baseline`, read before the pool started); nothing otherwise.
+    For a pool other than the parse pool's — the pack build's part writers
+    (München, 2026-12-09, 18:20:32Z: one killed at 2.41 GB, its broken pool
+    read as a crash, exit 1, and the pass run again a minute later)."""
+    _raise_if_killed(what, cause, killed)
 
 
 # ---- a batch's STOP and its HEARTBEAT (2026-11-21, P4 and P7 of the review) -----
@@ -3119,6 +3130,49 @@ def _submit(ex, kind, collection, part):
         return None
 
 
+#: THE CHILDREN FIT THE CONTAINER (München, 2026-12-09, 18:20:32Z): the
+#: wikidata retry's records build ran twelve parse children of ~0.95-1.03 GB
+#: each in a 16 GiB container — memory 14.34 GiB at 17:58, 15.57 at 18:20:27
+#: — and the kernel killed a part writer at 2.41 GB. `compute` admits each
+#: part against the cgroup's room; this stream admitted nothing, and the pool
+#: grew to the whole quota whatever a child weighed. Now a part that would
+#: START a child (none idle, the pool below its size) is submitted only
+#: where the measured room (`_measured_room`, the working set under
+#: ADMIT_FRACTION) holds one more child at the largest child's weight —
+#: read off the pool's children, CHILD_GUESS_BYTES before any has run. An
+#: idle child always takes a part, and one child always runs: the pass never
+#: stalls on its own room. München's formula, children = (cap − the rest) /
+#: a child, measured as the pool grows instead of guessed before it starts.
+#: The standard alternative: a cgroup per child (`memory.max`), which needs
+#: the container's cgroup delegated (see `_LaneTask`).
+CHILD_GUESS_BYTES = UNDECLARED_PART_PEAK_BYTES
+_child_heaviest = 0                       # the largest child seen by this process, bytes (RssAnon)
+_child_room_said: tuple[int, int] | None = None
+
+
+def _room_for_a_child(ex, running: int, name: str | None = None) -> bool:
+    """Whether a part submitted now may run: True where an idle child takes
+    it, where the pool is at its size (the part queues), where nothing of
+    this stream runs, or where the cgroup's measured room holds one more
+    child at the heaviest child's weight. Said once each time it holds the
+    pool below its size."""
+    global _child_heaviest, _child_room_said
+    procs = list((getattr(ex, "_processes", None) or {}).values())
+    alive = len(procs)
+    if running == 0 or running < alive or alive >= int(getattr(ex, "_max_workers", alive + 1)):
+        return True
+    heaviest = max([_anon_of(p.pid) or 0 for p in procs] + [_child_heaviest])
+    _child_heaviest = heaviest
+    need = heaviest or CHILD_GUESS_BYTES
+    with _reserved_cv:
+        fits = _measured_room(need)
+    if not fits and _child_room_said != (alive, getattr(ex, "_max_workers", 0)):
+        _child_room_said = (alive, getattr(ex, "_max_workers", 0))
+        print(f"{_hms()} [parse pool] {name or '?'}: {alive} of {_child_room_said[1]} children — the room "
+              f"holds no other at {need / 2 ** 30:.2f} GiB ({room_said(need)})", file=sys.stderr, flush=True)
+    return fits
+
+
 def compute_pages(kind: str, collection, pages, *, stop=None, say=None):
     """`compute` over a STREAM of pages: one result list per page, in order,
     with the pool's window kept full ACROSS pages — the parts of page k+1
@@ -3173,6 +3227,8 @@ def compute_pages(kind: str, collection, pages, *, stop=None, say=None):
         page's turn holds no child, so it holds no slot either."""
         nonlocal mine
         while queued and (ex is None or _running(inflight) < cap):
+            if ex is not None and not _room_for_a_child(ex, _running(inflight), name):
+                break                     # a child ends first; the loop below waits for it
             page_no, i, part = queued.popleft()
             got = _submit(ex, kind, collection, part) if ex is not None else None
             fut = got[0] if got is not None else None

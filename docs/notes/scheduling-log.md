@@ -3890,3 +3890,54 @@ after the deploy:
 dnodes between passes would turn its disk reads into memory hits. That
 means `zfs_arc_sys_free` or a metadata limit on the host, which is the
 operator's call, asked with these numbers once this row is complete.
+
+## 2026-12-09 — a pass's parse pool starts a child only where the container holds one more
+
+**BEFORE** (München, the wikidata retry, a 16 GiB container, pack build
+family=event/range=13, shard 12):
+- the container's memory.current, from memwatch: 14.34 GiB at 17:58Z,
+  14.59 at 18:09, 15.38 at 18:18, 15.57 at 18:20:27;
+- twelve parse children at ~0.95–1.03 GB each, ~12 GB together, beside
+  the main process and the part writers;
+- 18:20:32Z: the kernel killed pid 225026, `louise-write` (a part
+  writer), at 2.41 GB anon. The pass exited 1, not 137, and
+  supervise-pass relaunched it at 18:21:34Z. München stopped it at 18:29Z.
+
+**THE CAUSE**, from these numbers and the code:
+1. `compute_pages` (records and pack builds, `hold check`, origin-line)
+   started children up to the CPU quota with no memory admission.
+   `compute()` admits each part (`_measured_room`), but the page stream
+   did not;
+2. a part writer held its part twice. It expanded every shipped batch
+   into one list, then framed it. Measured on a synthetic 477 MiB part:
+   +1,004 MiB, 2.10× its bytes. A ~1.1 GB part therefore reaches the
+   2.41 GB the kernel killed;
+3. the writer's BrokenProcessPool was not read as a memory kill, so the
+   exit code was 1 and the supervisor relaunched the pass.
+
+**THE CHANGE.** The scheduling change in this deploy is one thing: the
+gate on the page stream (`parallel._room_for_a_child`). It is München's
+formula, children = min(cores, room / child RSS), taken one child at a
+time. A new child is started only when every live child is busy and
+`_measured_room` holds one more at the heaviest child's measured anon
+(1.1 GiB, UNDECLARED_PART_PEAK_BYTES, until one is measured). It says
+once per (alive, max) when it holds back. The two other changes ride
+in the same commit and change no order of work:
+- the writer streams its lines, one expanded batch at a time
+  (byte-identical: the same sha256 on the synthetic part; +86 MiB,
+  0.18× raw);
+- the hold. Any rise of the cgroup's `oom_kill` during a pass holds it,
+  whatever it exits with (supervise-pass watches memory.events every
+  0.5 s). The app also returns 137 when a pool broke and `oom_kill`
+  rose (`louise._memory_kill_of`, `build.writer_answer`).
+
+**THE SCENARIO.** Owed: the node's mode and what else ran during the
+retry.
+
+**AFTER.** Owed, for the wikidata retry once released:
+- the children count the stream settles at, and any "the room holds no
+  other" line;
+- mem.log's highest sample against 15.57 GiB;
+- a part writer's top RSS against 2.41 GB;
+- records/s or entities/s against the retry's run before 18:20Z, so the
+  cost of fewer children shows.
