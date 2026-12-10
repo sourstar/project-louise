@@ -289,7 +289,9 @@ louise hold
                                                                        deleted once that snapshot is published and its annotations cascade has started; resumes at
                                                                        the step `state/update.json` names; the worker runs it at night; --dry-run says what it would
                                                                        fetch and its size; --retry a step that failed three times. Exit 0, 1 (a step failed), 2, 3
-                                                                       (waiting), 130
+                                                                       (waiting), 130. `--release-oom cause|diagnostic --text …` lifts the pass's
+                                                                       memory hold (a child a memory kill ended), saying the cause determined or the
+                                                                       diagnostic added — what deploy/release-oom.sh runs (2026-12-10)
               list                                                     collections held, by lineage (amended 2026-10-25: `--all` dropped — dormant is a state of the
                                                                        network's catalogue, 04 §4.7, and every held collection is listed)
               show <collection>                                        Codex, snapshots, holdings, trust, certification, vitality, configuration, and the copy's state — refused, quarantine or in use — with every reason
