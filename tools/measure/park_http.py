@@ -20,6 +20,7 @@ every return). Nothing parks while LocalAI's `park_host_floor_bytes` is 0.
     python3 -I tools/measure/park_http.py busy    SERVER MODEL
     python3 -I tools/measure/park_http.py stop    SERVER MODEL        # a PARKED model shut down, then loaded afresh
     python3 -I tools/measure/park_http.py failed  SERVER MODEL        # only where the backend can be made to FAIL a return
+    python3 -I tools/measure/park_http.py beside  SERVER MODEL --chat CHAT -n 10   # parks MODEL while CHAT decodes
 
 SERVER is LocalAI's address (http://host:port). A LocalAI that asks for a key:
 `--token-file PATH` (the key is never printed).
@@ -90,6 +91,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import itertools
 import json
 import statistics
 import sys
@@ -101,6 +103,9 @@ import urllib.request
 from pathlib import Path
 
 TEXTS = [f"sentence number {i}: the quick brown fox jumps over the lazy dog, {i} times" for i in range(16)]
+#: `beside`'s chat prompt: a long answer, the same every time (greedy, one seed)
+CHAT_PROMPT = ("Write a long, detailed essay on the history of the printing press in Europe, from Gutenberg to "
+               "the nineteenth century, one paragraph per period. Do not stop early.")
 NO_ROOM = "no_room_on_device"
 #: where GET /system lists the loaded models (LocalAI's SystemInformationResponse; read off the real server,
 #: after a first cut of this tool said "models" and was right only against its own stand-in)
@@ -149,6 +154,50 @@ class Server:
         if status == 200 and isinstance(body, dict):
             return status, [d["embedding"] for d in body["data"]], headers
         return status, body, headers
+
+    def chat_stream(self, model: str, max_tokens: int, times: list[float]) -> dict:
+        """One streamed answer of a chat model, the same prompt and greedy every time. Each delta's arrival time
+        goes into `times` AS IT ARRIVES (another thread reads it). Returns status, text, finish_reason, error."""
+        headers = {"Content-Type": "application/json"}
+        if self._token:
+            headers["Authorization"] = f"Bearer {self._token}"
+        body = {"model": model, "messages": [{"role": "user", "content": CHAT_PROMPT}], "stream": True,
+                "max_tokens": max_tokens, "temperature": 0, "seed": 1}
+        request = urllib.request.Request(self.base + "/v1/chat/completions", data=json.dumps(body).encode(),
+                                         headers=headers, method="POST")
+        out: dict = {"status": None, "text": "", "finish": None, "error": None}
+        parts: list[str] = []
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as r:
+                out["status"] = r.status
+                for raw in r:
+                    line = raw.decode(errors="replace").strip()
+                    if not line.startswith("data:"):
+                        continue
+                    data = line[5:].strip()
+                    if data == "[DONE]":
+                        break
+                    chunk = _json(data.encode())
+                    if not isinstance(chunk, dict):
+                        continue
+                    if chunk.get("error"):
+                        out["error"] = str(chunk["error"])[:300]
+                        break
+                    for choice in chunk.get("choices") or ():
+                        delta = choice.get("delta") or {}
+                        # a thinking model's reasoning is decoded as much as its answer
+                        piece = (delta.get("reasoning_content") or "") + (delta.get("content") or "")
+                        if piece:
+                            times.append(time.monotonic())
+                            parts.append(piece)
+                        if choice.get("finish_reason"):
+                            out["finish"] = choice["finish_reason"]
+        except urllib.error.HTTPError as e:
+            out["status"], out["error"] = e.code, str(_json(e.read()))[:300]
+        except (urllib.error.URLError, OSError) as e:
+            out["error"] = f"{type(e).__name__}: {e}"[:300]
+        out["text"] = "".join(parts)
+        return out
 
     def park(self, model: str) -> tuple[int, object, dict[str, str]]:
         return self.call("POST", "/backend/park", {"model": model})
@@ -422,6 +471,153 @@ def cycles(server: Server, model: str, n: int, back: str) -> tuple[bool, list[st
     return passed, lines
 
 
+def decode_rate(times: list[float]) -> float | None:
+    """tokens a second after the first (the decode alone, not the prompt)"""
+    return (len(times) - 1) / (times[-1] - times[0]) if len(times) > 1 and times[-1] > times[0] else None
+
+
+def longest_gap(times: list[float], t0: float | None = None, t1: float | None = None) -> float | None:
+    """the longest wait between two tokens; with `t0`, `t1`, only the waits that overlap that span"""
+    gaps = [b - a for a, b in itertools.pairwise(times)
+            if t0 is None or t1 is None or (b >= t0 and a <= t1)]
+    return max(gaps) if gaps else None
+
+
+def _ms(s: float | None) -> str:
+    return f"{s * 1000:.0f} ms" if s is not None else "?"
+
+
+def _one_decode(server: Server, chat: str, tokens: int, at: int | None = None,
+                copy: str | None = None) -> tuple[dict, list[float], dict | None]:
+    """One answer of `chat`. With `at` and `copy`: once `at` tokens have arrived, `copy` is parked, from this
+    thread while the answer streams on in another. Returns (the answer, its tokens' times, the park:
+    status, answer, took, t0, t1, at_token, busy)."""
+    times: list[float] = []
+    got: dict = {}
+    reader = threading.Thread(target=lambda: got.update(server.chat_stream(chat, tokens, times)), daemon=True)
+    reader.start()
+    park = None
+    if at is not None and copy is not None:
+        while len(times) < at and reader.is_alive():
+            time.sleep(0.005)
+        if reader.is_alive():
+            t0 = time.monotonic()
+            status, answer, took, busy = park_when_idle(server, copy)
+            t1 = time.monotonic()
+            park = {"status": status, "answer": answer, "took": took, "t0": t1 - took, "t1": t1,
+                    "asked": t0, "at_token": len(times), "busy": busy}
+    reader.join(server.timeout)
+    return got, times, park
+
+
+def beside(server: Server, copy: str, chat: str, n: int, tokens: int, at: int) -> tuple[bool, list[str]]:
+    """PARKING BESIDE WORK (architecture, 2026-12-10: "was parking an idle model ever measured while another
+    model computes on the card?" - it was not). `copy` (a model that parks, idle) is parked while `chat`
+    decodes, N times, one park per answer: LocalAI holds a parked model's RETURN until the card's other models
+    are idle (staged 0053), so the copy comes back by its request after each answer has ended.
+
+    FAIL (it is not safe):
+    - a park that is not answered 200, listed parked and counted by the engine; a return that does not give the
+      same bytes, counted back;
+    - an answer during a park that does not end normally (HTTP 200, finish stop or length, no error), or whose
+      text is not the answer given alone (held only where the two answers alone agree);
+    - a process that changed: the chat's or the copy's pid at the end is not the one at the start - a lost
+      device takes its backends down.
+    The COST is said, not judged: the decode's tokens a second beside a park against alone, the longest wait
+    between two tokens around the park against alone's longest, what each park took."""
+    lines: list[str] = []
+    status, base, _ = server.embed(copy)
+    if status != 200:
+        return False, [f"NOT RUN: the copy does not answer: HTTP {status} {error_of(base)}"]
+    row, chat_row = server.row(copy), server.row(chat)
+    if row is None or not row.get("parks") or row.get("state") != "loaded":
+        return False, [f"NOT RUN: /system does not list {copy} as a model that parks, loaded: {describe(row)}"]
+    if chat_row is None:
+        return False, [f"NOT RUN: /system does not list {chat} as loaded: ask it once first"]
+    pids = (pid_of(row), pid_of(chat_row))
+    first = server.counts(copy)
+    if first is None:
+        return False, ["NOT RUN: the copy's engine counts cannot be read (GET /backend/monitor?model=...)"]
+    lines.append(f"before: {copy} {describe(row)}, pid {pids[0]}, the sixteen vectors {digest(base)}; "
+                 f"{chat} pid {pids[1]}; the engine's counts: {said(first)}")
+    alone: list[tuple[dict, list[float]]] = []
+    for i in (1, 2):
+        got, times, _ = _one_decode(server, chat, tokens)
+        if got.get("status") != 200 or got.get("error") or len(times) < 2:
+            return False, lines + [f"NOT RUN: {chat}'s answer alone failed: HTTP {got.get('status')} {got.get('error')}"]
+        alone.append((got, times))
+        lines.append(f"alone {i}: {len(times)} tokens, {decode_rate(times) or 0:.1f} tok/s, the longest wait "
+                     f"{_ms(longest_gap(times))}, finish {got.get('finish')}")
+    same_alone = alone[0][0]["text"] == alone[1][0]["text"]
+    lines.append("the two answers alone are the same text: held beside" if same_alone else
+                 "the two answers alone DIFFER: the text is not held beside (the rate and the waits still are)")
+    alone_rate = statistics.median([decode_rate(t) or 0.0 for _, t in alone])
+    alone_gap = max(longest_gap(t) or 0.0 for _, t in alone)
+    rates, parks, waits, returns = [], [], [], []
+    for i in range(1, n + 1):
+        counted = server.counts(copy)
+        if counted is None:
+            return False, lines + [f"FAIL: round {i}: the copy's engine counts cannot be read any more"]
+        got, times, park = _one_decode(server, chat, tokens, at, copy)
+        if park is None:
+            return False, [*lines, (f"NOT RUN: round {i}: the answer ended after {len(times)} tokens, before the "
+                                    f"park (--at {at}): ask more tokens")]
+        if park["status"] == 412 and error_of(park["answer"])[0] == "host_memory_floor":
+            return False, [*lines, (f"NOT RUN: round {i}: the park was refused 412 host_memory_floor (the host is "
+                                    f"short of the floor now): {error_of(park['answer'])[1]}")]
+        if park["status"] != 200:
+            kind, message = error_of(park["answer"])
+            return False, lines + [f"FAIL: round {i}: the park answered HTTP {park['status']} {kind}: {message}"]
+        if got.get("status") != 200 or got.get("error") or got.get("finish") not in ("stop", "length"):
+            return False, [*lines, (f"FAIL: round {i}: the answer during the park did not end normally: HTTP "
+                                    f"{got.get('status')}, finish {got.get('finish')}, error {got.get('error')}")]
+        if not times or park["t1"] > times[-1]:
+            return False, lines + [f"NOT RUN: round {i}: the answer ended before the park did: ask more tokens"]
+        parked = server.row(copy)
+        away = server.counts(copy)
+        wrong = miscounted(counted, away, 1, 0, 1)
+        if parked is None or parked.get("state") != "parked" or wrong or away is None:
+            return False, lines + [f"FAIL: round {i}: parked by its answer, but "
+                                   + (wrong or f"/system says: {describe(parked)}")]
+        text_ok = not same_alone or got["text"] == alone[0][0]["text"]
+        t = time.monotonic()
+        status, vectors, _ = server.embed(copy)
+        took_return = time.monotonic() - t
+        returned = server.counts(copy)
+        wrong = miscounted(away, returned, 0, 1, 0)
+        rate, wait = decode_rate(times), longest_gap(times, park["t0"], park["t1"])
+        rates.append(rate or 0.0)
+        parks.append(park["took"])
+        waits.append(wait or 0.0)
+        returns.append(took_return)
+        moved = (park["answer"].get("parked") or {}).get("size_host") if isinstance(park["answer"], dict) else None
+        lines.append(f"round {i:2d}: parked at token {park['at_token']} in {_ms(park['took'])} ({mib(moved)} to the "
+                     f"host; busy {park['busy']}x first); the answer {len(times)} tokens, {rate or 0:.1f} tok/s "
+                     f"({(rate or 0) / alone_rate:.0%} of alone), the longest wait across the park {_ms(wait)} "
+                     f"(alone's longest {_ms(alone_gap)}), text {'the same' if text_ok else 'DIFFERENT'}; back by the "
+                     f"request after it in {_ms(took_return)}, vectors "
+                     + ("identical" if status == 200 and vectors == base else f"DIFFERENT or refused (HTTP {status})"))
+        if not text_ok:
+            return False, lines + [f"FAIL: round {i}: the answer beside the park is not the answer alone"]
+        if status != 200 or vectors != base:
+            return False, lines + [f"FAIL: round {i}: the copy's return did not give the same bytes"]
+        if wrong:
+            return False, lines + [f"FAIL: round {i}: the copy answered after its return, but {wrong}"]
+        now = (pid_of(server.row(copy)), pid_of(server.row(chat)))
+        if now != pids:
+            return False, [*lines, (f"FAIL: round {i}: a process changed: the copy's pid {pids[0]} -> {now[0]}, the "
+                                    f"chat's {pids[1]} -> {now[1]} (a lost device takes its backends down: read dmesg)")]
+    lines.append(f"{n} of {n} parks beside the decode: parked, counted, back with the same bytes, every answer "
+                 f"whole{' and the same text' if same_alone else ''}, both processes the same (pids {pids[0]}, {pids[1]})")
+    lines.append(f"the cost: the decode {statistics.median(rates):.1f} tok/s beside a park (median; "
+                 f"{min(rates):.1f}-{max(rates):.1f}) against {alone_rate:.1f} alone; the longest wait across a park "
+                 f"{_ms(statistics.median(waits))} (median; max {_ms(max(waits))}) against alone's longest "
+                 f"{_ms(alone_gap)}; a park {_ms(statistics.median(parks))} (median; {_ms(min(parks))}-{_ms(max(parks))}); "
+                 f"a return after the answer {_ms(statistics.median(returns))}")
+    lines.append("the kernel's side is not seen from here: read `dmesg -T | grep -iE 'xe|reset|hang'` before and after")
+    return True, lines
+
+
 def refused(server: Server, model: str, tries: int = 6) -> tuple[bool, list[str]]:
     """one park, then requests until one is served: every refusal a deferral, the model still parked"""
     status, base, _ = server.embed(model)
@@ -577,7 +773,7 @@ def main() -> int:
                                                       "wrapper's count too (implies --vega)")
     ap.add_argument("--louise-src", metavar="DIR", help="the tree that holds app/vega/client.py (default: this file's own)")
     sub = ap.add_subparsers(dest="verb", required=True)
-    for verb in ("state", "floor", "park", "cycles", "refused", "busy", "stop", "failed"):
+    for verb in ("state", "floor", "park", "cycles", "refused", "busy", "stop", "failed", "beside"):
         p = sub.add_parser(verb)
         p.add_argument("server")
         if verb == "floor":
@@ -589,6 +785,11 @@ def main() -> int:
             p.add_argument("--return", dest="back", choices=("request", "load"), default="request")
         if verb == "busy":
             p.add_argument("--sentences", type=int, default=2048)
+        if verb == "beside":
+            p.add_argument("--chat", required=True, help="the chat model that decodes while the copy parks")
+            p.add_argument("-n", type=int, default=10, help="rounds: one answer and one park each")
+            p.add_argument("--tokens", type=int, default=512, help="each answer's max_tokens")
+            p.add_argument("--at", type=int, default=64, help="the copy is parked once this many tokens arrived")
     a = ap.parse_args()
     server = Server(a.server, a.token_file, vega=a.vega, receipts=a.receipts, louise_src=a.louise_src)
 
@@ -616,6 +817,8 @@ def main() -> int:
         passed, lines = stop_parked(server, a.model)
     elif a.verb == "failed":
         passed, lines = failed_return(server, a.model)
+    elif a.verb == "beside":
+        passed, lines = beside(server, a.model, a.chat, a.n, a.tokens, a.at)
     else:
         passed, lines = busy(server, a.model, a.sentences)
     print("\n".join(lines))
