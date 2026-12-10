@@ -1027,6 +1027,9 @@ def ensure_loaded(url: str, model: str | None, warm: Callable[[float], object], 
     Returns the seconds this call spent waiting for the load, or None when
     nothing was waited for (loaded, or nothing known). Raises `LoadTimeout`
     when the load outlasted its bound."""
+    # the admin's question asking it, noted where one is traced (app/query_trace.py)
+    from app import query_trace
+    query_trace.asking(url, model)
     if not model:
         return None
     if max_age_s is None:
@@ -1136,8 +1139,11 @@ def _make_room(server: str, model: str) -> LoadDeferred | None:
     the caller to raise. Never raises: whatever it cannot tell, the load goes
     as before."""
     try:
-        from . import model_evict
+        from . import model_evict, query_trace
+        t0 = time.monotonic()
         got = model_evict.before_load(server, model)
+        # the room's decision an admin's question met, noted in its line
+        query_trace.room(server, model, got, time.monotonic() - t0)
     except Exception:   # noqa: BLE001 — the load goes as before
         return None
     if got is not None and got.deferred:

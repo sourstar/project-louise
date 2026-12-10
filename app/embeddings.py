@@ -328,9 +328,10 @@ def _touch(recipe: "collections_mod.EmbedRecipe") -> None:
     model = getattr(recipe, "model", None)
     if not model:
         return
-    from . import model_load, model_use, node_state
+    from . import model_load, model_use, node_state, query_trace
     if not model_use.counts():
         return              # a check's, a gate's, a calibration's: no use (app/model_use.py)
+    query_trace.answered(recipe.url, model)         # an admin's question, traced
     try:
         key = (model_load.server_of(recipe.url), model)
         now = time.time()
@@ -1544,6 +1545,9 @@ def embed_query(collection, text: str, *,
     query encoder takes one text, and no form a layer declares is a query's."""
     if recipe is None:
         recipe = collections_mod.recipe_for(collection)
+    from . import query_trace
+    side = _side(recipe, True)
+    query_trace.asking(side.url, side.model)         # an admin's question, traced
     kw = _kw(timeout, runs, False)
     try:
         return _embed_texts([text], recipe=recipe, query=True, **kw)[0]

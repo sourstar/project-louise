@@ -1359,7 +1359,8 @@ async def chat_completions(body: ChatBody, request: Request):
     if kept is not None:
         # the page's hits, untouched; this request's own timings start at 0
         result = {**kept, "timings": {"total": 0.0, "search": "reused"}}
-        return await run_in_threadpool(_chat_answer_traced, body, query, result, t0, trace, True)
+        return await run_in_threadpool(query_trace.within, trace, _chat_answer_traced, body, query, result, t0,
+                                       trace, True)
     # A FOLLOW-UP IS SEARCHED STANDING ALONE (app/condense.py): every client
     # that sends its conversation — Open WebUI's pipe, LocalAGI, the MCP —
     # had its search made on the last message alone
@@ -1373,7 +1374,8 @@ async def chat_completions(body: ChatBody, request: Request):
         result = await cancel.while_connected(
             # the reader's Quality/Speed, set in the worker thread the search runs in;
             # the search's own arguments unchanged
-            request, functools.partial(reading.under, not body.speed, _run_search),
+            request, functools.partial(query_trace.within, trace,
+                                       functools.partial(reading.under, not body.speed, _run_search)),
             searched, standing.text, body.limit, "hybrid", True,
             verify=body.verify, rerank_depth=body.rerank_depth,
             all_languages=body.all_languages, kind=body.kind,
@@ -1390,7 +1392,8 @@ async def chat_completions(body: ChatBody, request: Request):
             trace.end(error=f"{type(e).__name__}: {e}")
         raise
     condense.mark(result, standing)
-    return await run_in_threadpool(_chat_answer_traced, body, query, result, t0, trace, False)
+    return await run_in_threadpool(query_trace.within, trace, _chat_answer_traced, body, query, result, t0, trace,
+                                   False)
 
 
 async def _plain_chat(body: ChatBody):
@@ -1458,9 +1461,25 @@ async def audio_speech(request: Request):
     viewer = getattr(request.state, "viewer", None)
     admin = auth.admin(viewer)
     mine = users.voice_of(auth.account(viewer))
-    status, content, ctype, timing = await run_in_threadpool(
-        lambda: speech.synthesize_timed(body, reading=reading, n=n, last=last, account_voice=mine,
-                                        admin=admin))
+    # an admin's reading, its first sentence traced (app/query_trace.py): the
+    # speech model's state and return when an answer begins to be read
+    from . import query_trace
+    trace = None
+    if admin and (n is None or n <= 1):
+        seen_as, _ = query_trace.viewer_of(request)
+        trace = await run_in_threadpool(query_trace.start, "speech", f"speech-{uuid.uuid4().hex[:12]}", seen_as,
+                                        str(body.get("input") or ""), admin=True)
+    try:
+        status, content, ctype, timing = await run_in_threadpool(
+            lambda: query_trace.within(trace, speech.synthesize_timed, body, reading=reading, n=n, last=last,
+                                       account_voice=mine, admin=admin))
+    except BaseException as e:
+        if trace is not None:
+            trace.end(error=f"{type(e).__name__}: {e}")
+        raise
+    if trace is not None:
+        trace.note(reading=reading, n=n, status=status)
+        trace.end(error=None if status == 200 else f"HTTP {status}")
     from . import transcribe
     # `node`: everything between the request's arrival and its answer, HERE —
     # the wait for a thread of the pool, the voices' lookup, the turn, the

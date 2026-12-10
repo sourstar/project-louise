@@ -183,6 +183,8 @@ def segments(url: str, model: str, frames: bytes, clock: "_Clock | None" = None,
     body = json.dumps({"model": model, "audio": floats(frames)}, separators=(",", ":"))
     if clock is not None:
         clock.lap("vad-encode")
+    from app import query_trace
+    query_trace.asking(url, model)                   # an admin's question, traced
     try:
         r = httpc.post(f"{url}/v1/vad", content=body.encode(), headers={"Content-Type": JSON},
                        timeout=VAD_TIMEOUT_S if timeout_s is None else timeout_s)
@@ -302,6 +304,8 @@ def transcribe(audio: bytes, filename: str, content_type: str, fields: list[tupl
                 on_speech(spoken)
             except Exception:   # noqa: BLE001 — the speaker is "unknown"; the transcript goes on
                 pass
+        from app import query_trace
+        query_trace.asking(url, model)               # an admin's question, traced
         try:
             r = httpc.post(f"{url}/v1/audio/transcriptions",
                            files={"file": (filename or "audio", send, content_type or "application/octet-stream")},
