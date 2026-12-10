@@ -3986,7 +3986,7 @@ def _update_beat(rechecked: dict[str, float], *, run_child=None) -> list[dict]:
         noted = update_mod.note_child(
             root, c.name, code, watch.peaks,
             oom_kills=(kills_before, kills_after) if None not in (kills_before, kills_after) else None,
-            samples=watch.last_samples())
+            samples=watch.last_samples(), keeper_killed=(out or {}).get("killed_by") == "keeper")
         if noted:
             said = noted
         log(f"{c.name}: update exit {code}: {said} (peak per step: {watch.said()})")

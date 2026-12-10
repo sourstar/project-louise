@@ -2346,7 +2346,7 @@ def tree_procs(pid: int) -> list[tuple[int, str, int]]:
     try:
         entries = os.listdir("/proc")
     except OSError:
-        return _anon_of(pid) or 0
+        return [(pid, "?", _anon_of(pid) or 0)]
     for e in entries:
         if not e.isdigit():
             continue

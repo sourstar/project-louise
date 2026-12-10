@@ -297,3 +297,106 @@ def test_a_later_snapshot_in_buckets_has_the_one_table_snapshot_s_bytes(
     assert seen["buckets"] > 1 and seen["stated"] and seen["stated"][0] > 0
     assert snap2.delta.to_dict() == {"added": [], "changed": uids, "tombstoned": []}
     assert any("buckets (a Grace hash join" in s for s in said), "said before it starts"
+
+
+def test_the_delta_honours_a_stop_between_buckets_and_leaves_no_scratch(tmp_path, monkeypatch):
+    """Architecture's B1: the snapshot step stops at its unit, a bucket; and
+    F2: one scratch a collection, cleared when a delta starts and when it ends."""
+    from types import SimpleNamespace
+
+    from app import config, derived
+    monkeypatch.setattr(config, "PARSE_PROCESSES", 1)
+    monkeypatch.setattr(derived, "root", lambda kind: tmp_path / "cache")
+    t = pa.table({"uid": pa.array([f"c:{i}" for i in range(50)], pa.string()),
+                  "h": pa.array([os.urandom(16) for _ in range(50)], pa.binary(16))})
+    monkeypatch.setattr(sn, "_first_pairs", lambda paths, root: t)
+    news = [SimpleNamespace(path="a", records_root="r", records=50)]
+    scratch = sn.delta_scratch("", "c")
+    (scratch / "left-by-a-killed-pass").mkdir(parents=True)
+    joined = []
+    real = sn._join_bucket
+    monkeypatch.setattr(sn, "_join_bucket", lambda *a: joined.append(a[2]) or real(*a))
+    with pytest.raises(sn.Stopped, match="bucket"):
+        sn._bucketed_delta("", [], news, 8, 50, name="c", reasons=None, log=None, stated=None,
+                           stop=lambda: len(joined) >= 2)
+    assert len(joined) == 2, "stopped at the bucket after the stop was asked"
+    assert not scratch.exists(), "cleared at its end, and what a killed pass left with it"
+
+
+def test_the_stated_peak_holds_the_serialization_of_the_delta():
+    """Architecture's F3: after the delta, create's to_dict copies, the
+    tombstones' dicts and the canonical JSON — measured, against what is
+    stated (`delta_bytes`)."""
+    import tracemalloc
+
+    from app.hold.codex import canonical_json
+    n = 60_000
+    uids = sorted(f"wikidata:Q{i * 7919 % 10 ** 8}" for i in range(n))
+    for d in (sn.Delta(tuple(uids[: n // 2]), tuple(uids[n // 2:]), ()),
+              sn.Delta((), (), tuple(sn.Tombstone(u, "withdrawn") for u in uids))):
+        tracemalloc.start()
+        base = tracemalloc.get_traced_memory()[0]
+        held = sn.Delta(tuple(str(u) + "" for u in d.added), tuple(d.changed),
+                        tuple(sn.Tombstone(t.uid, t.reason) for t in d.tombstoned))
+        canonical_json({"delta": held.to_dict()})
+        peak = tracemalloc.get_traced_memory()[1] - base
+        tracemalloc.stop()
+        assert sn.delta_bytes(d) >= peak, (sn.delta_bytes(d), peak)
+
+
+def test_a_bucketed_create_states_at_least_the_peak_it_reaches(isolated_config, tmp_path, corpus_dir,
+                                                               monkeypatch):
+    """Architecture's F3, on the fixture: create's peak in the process doing
+    the delta (tracemalloc for Python, Arrow's pool sampled in each bucket's
+    join), against the largest it stated — the delta and its serialization;
+    what create holds besides (the build's rows, the members) is the step's
+    floor, measured here beside it."""
+    import tracemalloc
+
+    from app import config
+    monkeypatch.setattr(config, "PARSE_PROCESSES", 1)
+    monkeypatch.setattr(shard_mod, "_origin_versions", {})
+    root = _collection(tmp_path)
+    _build(root, corpus_dir, records_per_shard=1)
+    snap = sn.create(root, "gutenberg", snapshot_id="2026-08", log=lambda *_: None)
+    shard_dir = col.shard_dir_of(root, "gutenberg")
+    for part in snap.shards[:3]:
+        _revise(root, corpus_dir, shard_dir, part)
+    _build(root, corpus_dir, records_per_shard=1, snapshot_id="2026-09")
+    monkeypatch.setattr(sn, "DELTA_BUCKET_BYTES", 64)
+    # in-process here: no pool child's interpreter to count, the rest must hold
+    monkeypatch.setattr(sn, "DELTA_CHILD_BASE_BYTES", 0)
+    arrow = [0]
+    real_side, real_join = sn._bucket_side, sn._join_delta
+    base_arrow = pa.total_allocated_bytes()
+
+    def side(*a):                       # Arrow's pool, sampled with the sides held
+        got = real_side(*a)
+        arrow[0] = max(arrow[0], pa.total_allocated_bytes() - base_arrow)
+        return got
+
+    def join(*a, **k):
+        got = real_join(*a, **k)
+        arrow[0] = max(arrow[0], pa.total_allocated_bytes() - base_arrow)
+        return got
+    monkeypatch.setattr(sn, "_bucket_side", side)
+    monkeypatch.setattr(sn, "_join_delta", join)
+    stated: list[int] = []
+    real_delta = sn._later_delta
+    delta_peak = [0]
+
+    def measured(*a, **k):
+        base = tracemalloc.get_traced_memory()[0]
+        tracemalloc.reset_peak()
+        d = real_delta(*a, **{**k, "stated": stated.append})
+        from app.hold.codex import canonical_json
+        canonical_json({"delta": d.to_dict()})          # create's serialization of it
+        delta_peak[0] = tracemalloc.get_traced_memory()[1] - base
+        return d
+    monkeypatch.setattr(sn, "_later_delta", measured)
+    tracemalloc.start()
+    try:
+        sn.create(root, "gutenberg", snapshot_id="2026-09", log=lambda *_: None)
+    finally:
+        tracemalloc.stop()
+    assert stated and max(stated) >= delta_peak[0] + arrow[0], (max(stated), delta_peak[0], arrow[0])

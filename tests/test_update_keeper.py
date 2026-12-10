@@ -221,3 +221,25 @@ def test_a_step_that_states_its_peak_is_reserved_at_it(keeper, monkeypatch):
         return 0, {"says": "done"}
     beat(SimpleNamespace(**{**vars(keeper), "child": child}))
     assert seen == [10 * 2 ** 30], "1 GiB held, 9 GiB still to come"
+
+
+def test_the_keepers_own_kill_after_the_grace_is_one_ordinary_try_not_a_memory_hold(keeper):
+    """Architecture's B1: the snapshot step read no stop, so a window closing
+    under it ended in the keeper's own SIGKILL after the grace — recorded as
+    a memory kill, held for a human. The keeper says it sent it."""
+    import sys
+    root = _marker()
+    code, out = update.run_child(
+        "wikipedia", stop=lambda: True, grace_s=0.1, poll_s=0.05,
+        cmd=[sys.executable, "-c",
+             "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)"])
+    assert code == -9 and out == {"killed_by": "keeper"}
+    update.note_child(root, "wikipedia", code, {}, keeper_killed=out.get("killed_by") == "keeper")
+    mk = update.update_state.read(root, "wikipedia")
+    assert update.MEMORY_HOLD not in mk and mk["failure"]["tries"] == 1
+
+
+def test_a_sigkill_the_keeper_sent_still_holds_where_oom_kill_rose(keeper):
+    root = _marker()
+    update.note_child(root, "wikipedia", -9, {}, oom_kills=(2, 3), keeper_killed=True)
+    assert update.MEMORY_HOLD in update.update_state.read(root, "wikipedia")

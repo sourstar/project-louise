@@ -851,8 +851,12 @@ def _records(ctx: _Ctx, mk: dict, started: str) -> dict:
 def _snapshot(ctx: _Ctx, mk: dict, started: str) -> dict:
     from . import snapshot as sn
     _locked(ctx, "the snapshot")
-    snap = sn.create(ctx.root, ctx.name, snapshot_id=mk["period"], log=ctx.log,
-                     stated=lambda b: state_peak(ctx.root, ctx.name, "snapshot", b))
+    try:
+        snap = sn.create(ctx.root, ctx.name, snapshot_id=mk["period"], log=ctx.log,
+                         stated=lambda b: state_peak(ctx.root, ctx.name, "snapshot", b),
+                         stop=ctx.stop.is_set)
+    except sn.Stopped as e:
+        raise _Stopped(str(e)) from None
     if snap.origin_run != mk["run"]:
         raise _Failed(f"snapshot {snap.snapshot_id} names run {snap.origin_run}, the update {mk['run']}")
     prev = sn._previous(ctx.root / ctx.name / "shard", snap.snapshot_id)
@@ -1238,7 +1242,8 @@ def next_step(root, name: str, codex, *, now: datetime | None = None) -> Next:
 
 def run_child(name: str, *, stop: Callable[[], bool], grace_s: float = 300.0, poll_s: float = 1.0,
               argv_extra: tuple[str, ...] = (),
-              on_poll: Callable[[int], None] | None = None) -> tuple[int, dict | None]:
+              on_poll: Callable[[int], None] | None = None,
+              cmd: list[str] | None = None) -> tuple[int, dict | None]:
     """`louise hold collection update <name> --json` in a process of its
     own (what deploy/supervise-pass.sh runs too): its stderr is the
     worker's log, its last stdout line the outcome. `stop()` true: SIGTERM —
@@ -1250,10 +1255,11 @@ def run_child(name: str, *, stop: Callable[[], bool], grace_s: float = 300.0, po
     import json
     import subprocess
     env = {**os.environ, "LOUISE_OOM_SCORE_ADJ": os.environ.get("LOUISE_OOM_SCORE_ADJ", "500")}
-    proc = subprocess.Popen([sys.executable, "-m", "app.louise", "hold", "collection", "update", name,
-                             "--json", *argv_extra], cwd=str(Path(__file__).resolve().parents[2]),
+    proc = subprocess.Popen(cmd or [sys.executable, "-m", "app.louise", "hold", "collection", "update", name,
+                                    "--json", *argv_extra], cwd=str(Path(__file__).resolve().parents[2]),
                             stdout=subprocess.PIPE, stderr=None, text=True, env=env)
     signalled_at = None
+    killed = False
     while True:
         try:
             out, _ = proc.communicate(timeout=poll_s)
@@ -1267,14 +1273,20 @@ def run_child(name: str, *, stop: Callable[[], bool], grace_s: float = 300.0, po
             if signalled_at is None and stop():
                 proc.terminate()
                 signalled_at = time.monotonic()
-            elif signalled_at is not None and time.monotonic() - signalled_at > grace_s:
+            elif signalled_at is not None and time.monotonic() - signalled_at > grace_s and not killed:
                 proc.kill()
+                killed = True
     last = [ln for ln in (out or "").splitlines() if ln.strip()]
     try:
         doc = json.loads(last[-1]) if last else None
     except ValueError:
         doc = None
-    return proc.returncode, doc if isinstance(doc, dict) else None
+    doc = doc if isinstance(doc, dict) else None
+    if killed:
+        # ITS OWN KILL, SAID (architecture, B1): a SIGKILL the keeper sent
+        # after the grace is a stop, not a memory kill (`note_child`)
+        doc = {**(doc or {}), "killed_by": "keeper"}
+    return proc.returncode, doc
 
 
 #: what an update child is expected to reach before one of the collection's
@@ -1310,14 +1322,17 @@ MEMORY_HOLD = "held_for_memory"
 
 
 def note_child(root: Path, name: str, code: int, peaks: dict[str, int], *,
-               oom_kills: tuple[int, int] | None = None, samples: list[str] | None = None) -> str | None:
+               oom_kills: tuple[int, int] | None = None, samples: list[str] | None = None,
+               keeper_killed: bool = False) -> str | None:
     """The keeper's word on a child that ended: each step's measured peak
     (the largest of every run, for `child_expected`); and a child a MEMORY
     KILL ended — SIGKILL, or the cgroup's `oom_kill` rose while it ran
     (`oom_kills`, before and after) — HELD FOR MEMORY (MEMORY_HOLD): it
     never wrote its own end, and the next beat would run the step again into
     the same peak (2026-12-10 04:08Z: "update exit -9", nothing recorded).
-    Another signal counts one ordinary try. Returns what it noted."""
+    Another signal — the keeper's own SIGKILL after a stop's grace
+    (`keeper_killed`) included — counts one ordinary try. Returns what it
+    noted."""
     mk = update_state.read(root, name)
     if mk is None:
         return None
@@ -1330,7 +1345,10 @@ def note_child(root: Path, name: str, code: int, peaks: dict[str, int], *,
     peak = peaks.get(step)
     at = f", its process tree at {peak / 2 ** 30:.2f} GiB anon at most" if peak else ""
     rose = oom_kills is not None and oom_kills[1] > oom_kills[0]
-    if code == -signal.SIGKILL or (code != 0 and rose):
+    # a SIGKILL is a memory kill unless the keeper sent it itself after the
+    # stop's grace (`run_child`'s "killed_by"); a rise of oom_kill holds,
+    # whoever sent the signal
+    if (code == -signal.SIGKILL and not keeper_killed) or (code != 0 and rose):
         how = (f"the cgroup's oom_kill rose {oom_kills[0]} -> {oom_kills[1]}" if rose
                else "SIGKILL, a memory kill until shown otherwise")
         said = (f"held for memory: the pass's child ended in step {step} ({how}){at}; not run again "
