@@ -902,11 +902,25 @@ def ask_suggest(request: Request, body: AskSuggestBody):
     page marks them so, nothing holds them but the query log's
     `ask-suggested` row, and the reader's earlier tally is said
     (`followups.opened`)."""
-    from . import followups, query_language
+    from . import followups, query_language, query_trace
     from .rage import dispatch
     lang = (body.lang or "").strip() or query_language.guess(body.answer[:4000], query_language.guessable())
-    with dispatch.question():
-        got = followups.suggest(body.question, body.answer, lang)
+    # TRACED for an admin (app/query_trace.py), its own line: the outcome and
+    # `by`, the card and the model events beside it — the web log's
+    # "followups:" line goes with the container (2026-12-10: a deploy
+    # recreated it and the cause of "none" was lost)
+    who, admin = query_trace.viewer_of(request)
+    trace = query_trace.start("followups", "followups-" + secrets.token_hex(6), who, body.question, admin=admin)
+    try:
+        with dispatch.question():
+            got = followups.suggest(body.question, body.answer, lang)
+    except BaseException as e:
+        if trace is not None:
+            trace.end(error=f"{type(e).__name__}: {e}")
+        raise
+    if trace is not None:
+        trace.note(followups=got.as_dict(), lang=lang, answer_chars=len(body.answer))
+        trace.end()
     followups.opened(_relay_owner(request), len(got.questions))
     if got.questions:
         db.log_query(db.control(), "ask-suggested", body.question, None, 0,
