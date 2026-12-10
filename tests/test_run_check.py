@@ -1521,7 +1521,7 @@ def test_a_paused_collection_s_kept_statement_is_re_checked_read_only(node, endp
     assert backend_gate.embed_allowed(db.connect(collection), collection) is True
     run_check.reset_cache()                     # a new process
     before = sorted(p.name for p in hold_runs.directory(root, "gutenberg").rglob("*"))
-    assert run_check.recheck_paused(collection) is True
+    assert run_check.recheck_paused(collection)["document"] == R1
     body = statements_kept(root)[0]
     assert run_check.rechecked(codex, "document", R1, body), "marked: the web relies on it"
     assert sorted(p.name for p in hold_runs.directory(root, "gutenberg").rglob("*")) == before, \
@@ -1533,7 +1533,13 @@ def test_a_paused_collection_s_statement_that_does_not_hold_is_left_where_it_is(
     assert backend_gate.embed_allowed(db.connect(collection), collection) is True
     run_check.reset_cache()
     endpoint.tag = b"another model"
-    assert run_check.recheck_paused(collection) is False
+    embedded = endpoint.texts
+    verdict = run_check.recheck_paused(collection)
+    assert verdict["document"] == R1
+    assert not run_check.rechecked(codex, "document", R1, statements_kept(root)[0])
+    assert endpoint.texts > embedded
+    assert not run_check.paused_verdict_due(collection, verdict), \
+        "a verdict that did not hold is not asked again while the same run is heard"
     assert not (hold_runs.directory(root, "gutenberg") / "set-aside").exists(), \
         "a paused collection's statement is not set aside, nor its run gated"
     kept = statements_kept(root)

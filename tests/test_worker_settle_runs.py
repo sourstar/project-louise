@@ -215,14 +215,16 @@ def test_a_paused_collection_is_re_checked_read_only_and_never_gated(tmp_path, m
     monkeypatch.setattr(worker.collections_mod, "load_all", lambda: [p])
     monkeypatch.setattr(run_check, "applies", lambda c: True)
     monkeypatch.setattr(worker, "_settled_for_search", set())
-    monkeypatch.setattr(worker, "_rechecked_paused", set())
+    monkeypatch.setattr(worker, "_rechecked_paused", {})
     monkeypatch.setattr(worker, "_sweep_unheld_embedders", lambda collections: [])
     monkeypatch.setattr(node_state, "worker_state", lambda *a: "acquire-only")
     monkeypatch.setattr(node_state, "paused_collections", lambda *a: {"p"})
     gated, rechecked = [], []
     monkeypatch.setattr(run_check, "embed_allowed",
                         lambda con, collection, *, stop=None: gated.append(collection.name) or True)
-    answers = [RuntimeError("encoder away"), True]
+    answers = [RuntimeError("encoder away"), {"document": "sha256:r1"}]
+    heard = {"document": "sha256:r1"}
+    monkeypatch.setattr(run_check, "answering", lambda c: dict(heard))
 
     def read_only(c, *, stop=None, log=None):
         rechecked.append(c.name)
@@ -237,11 +239,18 @@ def test_a_paused_collection_is_re_checked_read_only_and_never_gated(tmp_path, m
 
         def wait(self, s):
             Stop.n += 1
-            return Stop.n > 3
+            return Stop.n > 6
 
         def is_set(self):
             return False
     monkeypatch.setattr(worker, "_stop", Stop())
     worker._settle_runs_for_search()
     assert gated == [], "a paused collection is never gated"
-    assert rechecked == ["p", "p"], "re-checked; the encoder away once, asked again, then left"
+    assert rechecked == ["p", "p"], \
+        "the encoder away once, asked again; the verdict then kept across the beats"
+    # an engine swapped: another run heard, a new verdict due
+    heard["document"] = "sha256:r2"
+    answers.append({"document": "sha256:r2"})
+    Stop.n = 0
+    worker._settle_runs_for_search()
+    assert rechecked == ["p", "p", "p"]

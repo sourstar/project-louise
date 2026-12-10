@@ -1399,7 +1399,7 @@ def recheck(root: Path, name: str, codex: Codex, recipe, run_id: str, *,
 
 
 def recheck_paused(collection, *, stop: Callable[[], bool] | None = None,
-                   log: Callable[[str], None] | None = None) -> bool:
+                   log: Callable[[str], None] | None = None) -> dict[str, str]:
     """A PAUSED COLLECTION IS STILL SEARCHED (`node pause <collection>` stops
     its work, never its readers): its kept statements are re-checked for
     search, READ ONLY — the run each side's encoder answers from, re-checked
@@ -1408,24 +1408,40 @@ def recheck_paused(collection, *, stop: Callable[[], bool] | None = None,
     collection's lock never taken (its own pass may hold it — wikidata's
     update --retry, 2026-12-09, whose vector leg stayed withheld while it
     ran). A statement that does not hold, or a run with none kept, leaves
-    the leg withheld until the collection runs again. True: every side's
-    statement is marked. Raises what the encoder raises (the caller retries)."""
+    the leg withheld until the collection runs again.
+
+    Returns the VERDICT — role -> the run it is about, held or not — which
+    the caller keeps for the process and does not ask again until another
+    run is heard (`paused_verdict_due`; München's review of 2893d3dd: a
+    verdict asked every beat re-embedded a failing statement's sample for
+    nothing). A DEFERRAL is raised (GateDeferred, the encoder away) and
+    asked again at the next beat."""
     name, codex = collection.name, collection.codex
     recipe = collections_mod.recipe_for(collection)
     roles = ["document"] + (["query"] if codex.space.query.encoder is not None else [])
-    marked = True
+    verdict: dict[str, str] = {}
     for role in roles:
         run_id = answering_run(recipe, query=role == "query", probe_item=probe_for(codex, role))
+        heard(recipe, {run_id}, role=role)
+        verdict[role] = run_id
         body = runs_mod.statements_for_space(_root(), name, codex, role, signer=signer()).get(run_id)
         if body is None or not runs_mod.passing(body, codex):
-            marked = False
+            if log is not None:
+                log(f"{role} run {run_id[:23]}…: no passing statement kept; the collection is "
+                    f"paused, so it is not gated: its vector leg waits until it runs again")
             continue
-        if not recheck(_root(), name, codex, recipe, run_id, role=role, stop=stop, log=log,
-                       read_only=True):
-            marked = False
-            continue
-        marked = marked and rechecked(codex, role, run_id, body)
-    return marked
+        recheck(_root(), name, codex, recipe, run_id, role=role, stop=stop, log=log, read_only=True)
+    return verdict
+
+
+def paused_verdict_due(collection, verdict: dict[str, str] | None) -> bool:
+    """Is a new read-only verdict due for a paused collection: none yet in
+    this process, or a run heard since (an engine swapped) that it is not
+    about? A dictionary lookup (`answering`), no probe."""
+    if not verdict:
+        return True
+    heard_now = answering(collection)
+    return any(heard_now.get(role) not in (None, run) for role, run in verdict.items())
 
 
 def _recheck(root: Path, name: str, codex: Codex, recipe, run_id: str, *,

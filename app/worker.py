@@ -8148,7 +8148,7 @@ def _publisher() -> None:
 
 
 #: paused collections whose kept statements this process re-checked for search
-_rechecked_paused: set[str] = set()
+_rechecked_paused: dict[str, dict[str, str]] = {}
 
 
 def _settle_runs_for_search() -> None:
@@ -8220,12 +8220,15 @@ def _settle_runs_for_search() -> None:
                 # PAUSED, STILL SEARCHED: its kept statements re-checked read
                 # only, nothing gated or written (`run_check.recheck_paused`);
                 # once per process, a deferral asked again at the next beat
-                if key not in _rechecked_paused:
+                # A VERDICT, held or not, once per process and run heard; a
+                # DEFERRAL (raised: the encoder away, the re-check
+                # inconclusive) asked again at the next beat
+                if run_check.paused_verdict_due(c, _rechecked_paused.get(key)):
                     try:
-                        if run_check.recheck_paused(c, stop=_stop.is_set,
-                                                    log=lambda m, n=c.name: _node_line("control")(f"{n}: {m}")):
-                            _rechecked_paused.add(key)
-                    except Exception:   # noqa: BLE001 — the encoder away: the next beat
+                        _rechecked_paused[key] = run_check.recheck_paused(
+                            c, stop=_stop.is_set,
+                            log=lambda m, n=c.name: _node_line("control")(f"{n}: {m}"))
+                    except Exception:   # noqa: BLE001 — a deferral: the next beat
                         pass
                 continue
             if key in _settled_for_search:
