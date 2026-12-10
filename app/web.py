@@ -4188,6 +4188,10 @@ def _collection_shelf(collection: collections_mod.Collection,
         "space_id": (space_row["space_id"] if space_row and space_row["space_id"]
                       else "unpinned"),
         "fetched": fetched,
+        # ASK THE ORIGIN AGAIN (Options; app/rage/ask_again.py): offered where
+        # this node fetches the collection; a request not yet taken is said
+        "asks_origin": spec is not None and bool(collection.acquire_enabled),
+        "ask_again": _ask_again_pending(con) if spec is not None else None,
         "total": counts["total"] or 0, "in_scope": counts["in_scope"] or 0,
         "rdf_done": counts["rdf_done"] or 0, "fts_done": counts["fts_done"] or 0,
         "embed_done": counts["embed_done"] or 0,
@@ -4575,6 +4579,17 @@ def _license_state(collection: collections_mod.Collection) -> dict:
         # ✓ and every green one looked unchecked (operator, 2026-09-15).
         "ok": bool(cls in ("green", "yellow", "red") and state != licensing.MISSING),
     }
+
+
+def _ask_again_pending(con) -> dict | None:
+    """The card's word on a request to ask the origin again not yet taken:
+    one read of the manifest's control table; None on any fault (a card is
+    never lost to it)."""
+    from .rage import ask_again
+    try:
+        return ask_again.pending(con)
+    except sqlite3.Error:
+        return None
 
 
 def _refuse_withheld(collection, use: str) -> None:
@@ -5138,6 +5153,30 @@ def collection_unfreeze(name: str):
         con.execute("PRAGMA busy_timeout=2000")
         db.log_event(con, "info", "control", f"collection {name!r} unfrozen via admin UI")
     return {"ok": True, "frozen": sorted(names)}
+
+
+@admin_router.post("/library/{name}/ask-again")
+def collection_ask_again(name: str):
+    """ASK THE ORIGIN AGAIN (operator, 2026-12-10: "add to RAGE a manual
+    trigger to force the check of the entries that it has not been possible
+    to fetch from source and that have been held back. Add it to the
+    collection's options"; app/rage/ask_again.py): the next fetch pass asks
+    once more for the degraded units, those the origin said it does not serve
+    and those waiting out a backoff, and the worker starts it now. A 409 in
+    plain words where this node does not fetch the collection or its fetch is
+    off; a 403 where its licence is not acknowledged (invariant 9)."""
+    from .rage import ask_again
+    collection = _collection_or_404(name)
+    refused = ask_again.refusal(collection)
+    if refused:
+        kind, why = refused
+        raise HTTPException(403 if kind == "licence" else 409, why)
+    try:
+        return {"ok": True, **ask_again.ask(collection, by="Library (admin)")}
+    except sqlite3.OperationalError as e:
+        # the manifest busy past its timeout: nothing recorded, said so
+        raise HTTPException(503, f"{name}'s manifest is busy, nothing was recorded — try again "
+                                 f"in a minute ({e})") from None
 
 
 class EmbedSelectBody(BaseModel):

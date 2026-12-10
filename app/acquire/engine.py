@@ -29,6 +29,8 @@ from .. import config
 from .. import db
 from .. import stats
 from ..plugins.base import LicenseClass
+from ..rage import ask_again
+from ..rage import degraded as rage_degraded
 from ..transfer import pool as transfer_pool
 from ..transfer.bucket import Priority
 from ..transfer.manager import Direction, get_manager
@@ -1868,6 +1870,15 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
     waiting = {f.rel_path for f in files if f.rel_path in pending and _backing_off(con, spec, f)}
     pending -= waiting
     skipped = len(files) - len(pending) - len(waiting)
+    # ASK THE ORIGIN AGAIN (app/rage/ask_again.py; operator, 2026-12-10): a
+    # request names this pass — every unit held back is asked once, whatever
+    # its rule. The backoff first: its files are tried now
+    again = ask_again.pending(con)
+    again_backoff: set[str] = set()
+    if again is not None:
+        again_backoff = set(waiting)
+        pending |= waiting
+        waiting = set()
     # a unit fetcher that serves the pass from a BULK decides here, knowing
     # what the pass has to fetch (06 §6.2, bulk first: "relevant" is the
     # share of the requests the bulk would answer); optional, and a failure
@@ -1877,6 +1888,7 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
     # pass's stop, bound as a listing's is, so a long build reads it (Q7)
     prepare = getattr(spec.unit_fetcher, "prepare", None) if spec.unit_fetcher is not None else None
     _revised_in_pass[str(collection.corpus_dir)] = frozenset()      # this pass's own, below
+    ask_again.end(collection.corpus_dir)                             # likewise
     prepare_from = time.monotonic()
     if prepare is not None:
         try:
@@ -1896,20 +1908,44 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
             raise
         except Exception as e:   # noqa: BLE001 — an optimisation of the pass, never its failure
             db.log_event(con, "warn", "acquire", f"bulk transport not prepared: {type(e).__name__}: {e}"[:400])
+    revised_n = len(_revised_in_pass.get(str(collection.corpus_dir), ()))
+    # ASKED AGAIN, the DEGRADED units (app/rage/degraded.py): a held unit kept
+    # without the parts its origin did not give is asked as if its origin had
+    # changed — after `prepare`, so the bulk is used first as in every pass —
+    # and never adopted from disk (`_revised_in_pass`); its fetcher is told
+    # (`ask_again.asked`), so it does not answer it from what it holds
+    again_degraded: set[str] = set()
+    again_look_s = 0.0
+    if again is not None and spec.unit_fetcher is not None:
+        look_from = time.monotonic()
+        uf = spec.unit_fetcher
+        again_degraded = ask_again.degraded_among(
+            collection.corpus_dir, [f.rel_path for f in files if f.rel_path not in pending and uf.handles(f)])
+        again_look_s = time.monotonic() - look_from
+        if again_degraded:
+            pending |= again_degraded
+            skipped -= len(again_degraded)
+            key = str(collection.corpus_dir)
+            _revised_in_pass[key] = _revised_in_pass.get(key, frozenset()) | frozenset(again_degraded)
+            ask_again.begin(collection.corpus_dir, again_degraded)
     # WHAT THE ORIGIN SAID IT DOES NOT SERVE (spec.UnitFetcher `unserved`,
     # optional; the operator, 2026-12-05: the Met's objects its API answers
     # 404 for are asked again only when its CSV shows them changed): left out
     # of the pass, counted. Its failure asks them again — never a stop
     unserved_fn = getattr(spec.unit_fetcher, "unserved", None) if spec.unit_fetcher is not None else None
     unserved_n = 0
+    again_unserved: set[str] = set()
     if unserved_fn is not None:
         try:
             out = set(unserved_fn([f for f in files if f.rel_path in pending or f.rel_path in waiting],
                                   collection) or ())
             out -= _revised_in_pass.get(str(collection.corpus_dir), frozenset())
             out &= pending | waiting
-            pending -= out
-            waiting -= out
+            if again is None:
+                pending -= out
+                waiting -= out
+            else:
+                again_unserved = out        # ASKED AGAIN: counted, left in the pass
             unserved_n = len(out)
         except Exception as e:   # noqa: BLE001 — asked again is the safe side
             db.log_event(con, "warn", "acquire",
@@ -1918,15 +1954,21 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
     # THE PLANNING SAYS WHAT IT TOOK (2026-12-04, the Met: 9.5 minutes between
     # its listing and its pool, said by nothing): the per-file passes and the
     # fetcher's preparation, timed apart
-    revised_n = len(_revised_in_pass.get(str(collection.corpus_dir), ()))
+    again_owed = again_backoff | again_degraded | again_unserved
     db.log_event(con, "info", "acquire",
                  f"planned: {len(files):,} listed — {len(pending):,} to fetch ({revised_n:,} revised by the "
                  f"origin), {len(waiting):,} waiting out a backoff, "
                  + (f"{unserved_n:,} the origin does not serve (asked again when its bulk shows them "
-                    f"changed), " if unserved_fn is not None else "")
+                    f"changed), " if unserved_fn is not None and again is None else "")
                  + f"{skipped:,} current; the per-file checks "
                  f"{prepare_from - planning_from:.1f} s"
                  + (f", the fetcher's preparation {time.monotonic() - prepare_from:.1f} s" if prepare else ""))
+    if again is not None:
+        db.log_event(con, "info", "acquire",
+                     f"asking the origin again what was held back ({ask_again.said(again)}): "
+                     f"{len(again_degraded):,} degraded unit(s), {len(again_unserved):,} it said it does not "
+                     f"serve, {len(again_backoff):,} waiting out a backoff — {len(again_owed):,} in this pass"
+                     + (f"; the degraded marks looked up in {again_look_s:.1f} s" if spec.unit_fetcher else ""))
     items = _build_work_items(files, pending, spec)
     # THE DAILY CAP (the collection's [fetch] max_requests_per_day): the pass
     # takes what is left of today's requests; the rest stays pending for the
@@ -1969,6 +2011,9 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
             ctl.restart()
     counters = {"fetched": 0, "failed": 0, "aborted": 0, "adopted": 0, "deferred": 0}
     claim_ts = [time.time()]
+    # what the units asked again answered: the degraded ones given whole
+    # (their mark cleared) or still not, the others fetched or failed again
+    again_got = {"whole": 0, "still": 0, "fetched": 0, "failed": 0}
 
     def _apply(results: list[_FileResult]) -> None:
         # Runs on THIS thread (see run_pool's contract), so touching `con` is
@@ -2027,6 +2072,13 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
                             "WHERE source_id=? AND rel_path=?",
                             (spec.source_id, sidecar_rel))
             counters[r.status] += 1
+            if again_owed and r.remote.rel_path in again_owed and r.status in ("fetched", "failed"):
+                again_owed.discard(r.remote.rel_path)
+                if r.remote.rel_path in again_degraded and r.status == "fetched":
+                    marked = rage_degraded.path_of(collection.corpus_dir / r.remote.rel_path).is_file()
+                    again_got["still" if marked else "whole"] += 1
+                else:
+                    again_got[r.status] += 1
             if r.adopted:
                 # counted INSIDE 'fetched' as well: an adopted file is
                 # fetch_done=1 with a verified digest, indistinguishable
@@ -2068,6 +2120,7 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
                 _close_fetcher(spec.unit_fetcher, collection)
             except Exception as e:  # noqa: BLE001 — never masks the pool's own exception
                 db.log_event(con, "warn", "acquire", f"the unit fetcher's close failed: {e}"[:400])
+        ask_again.end(collection.corpus_dir)
     # A UNIT FETCHER THAT HELD THE PASS BACK MID-PASS (spec.UnitFetcher
     # `pass_held(collection)`, optional; eurlex: a local fault in the listing
     # running beside the fetch) ends it as prepare's HeldBack does, carrying
@@ -2099,6 +2152,17 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
                      f"the origin refused {counters['refused_units']:,} unit(s) "
                      f"({counters.get('refused_why', '')[:160]}): deferred, nothing written; its "
                      f"endpoint cooled down, so the pass started no further unit on it")
+    if again is not None:
+        # the request is this pass's, and the pass ran to its end: cleared
+        # (unless a newer one replaced it meanwhile — the next pass's)
+        ask_again.settle(con, again)
+        db.log_event(con, "info", "acquire",
+                     f"asked the origin again ({ask_again.said(again)}): "
+                     f"{again_got['whole']:,} degraded unit(s) now whole, {again_got['still']:,} still not, "
+                     f"{again_got['fetched']:,} other unit(s) fetched, {again_got['failed']:,} failed again"
+                     + (f"; {len(again_owed):,} could not be asked in this pass (the origin refused us, "
+                        f"the day's request cap, or a unit waiting for its listing) and keep their usual "
+                        f"rule — ask again to try them once more" if again_owed else ""))
     # a deferred file (its directory unread this pass) is skipped: nothing
     # moved, nothing recorded, the copy stands — not a failure of the file
     return {"fetched": counters["fetched"], "skipped": skipped + counters["deferred"],

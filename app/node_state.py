@@ -441,6 +441,57 @@ def take_digest_request(con: sqlite3.Connection | None = None) -> bool:
         return False
 
 
+#: THE WORKER'S WAKE-UP FOR "ASK THE ORIGIN AGAIN" (app/rage/ask_again.py):
+#: the names of the collections whose fetch is asked now, read and cleared
+#: together by the worker's round. The request itself is in each collection's
+#: own manifest; a name lost here (a restart before the round read it) only
+#: means the request waits for the collection's next pass (the worker's
+#: startup fetch is one), never that it is lost
+ASK_AGAIN_KEY = "ask_again_requested"
+
+
+def request_ask_again(name: str) -> list[str]:
+    """`name`'s fetch asked of the worker now; the names waiting, after."""
+    import json
+    with closing(connect()) as c:
+        c.execute("BEGIN IMMEDIATE")           # a read, then a write: never a lost update
+        try:
+            names = _names(c, ASK_AGAIN_KEY)
+            names.add(name)
+            db.set_control(c, ASK_AGAIN_KEY, json.dumps(sorted(names)))
+            c.execute("COMMIT")
+        except BaseException:
+            c.execute("ROLLBACK")
+            raise
+    return sorted(names)
+
+
+def take_ask_again(con: sqlite3.Connection | None = None) -> list[str]:
+    """The names asked since the last take, read and cleared together; []
+    on none (one indexed read: the round pays nothing more)."""
+    import json
+
+    def take(c) -> list[str]:
+        if (db.get_control(c, ASK_AGAIN_KEY) or "[]") == "[]":
+            return []
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            names = _names(c, ASK_AGAIN_KEY)
+            db.set_control(c, ASK_AGAIN_KEY, json.dumps([]))
+            c.execute("COMMIT")
+        except BaseException:
+            c.execute("ROLLBACK")
+            raise
+        return sorted(names)
+    if con is not None:
+        return take(con)
+    try:
+        with closing(connect()) as c:
+            return take(c)
+    except sqlite3.Error:
+        return []
+
+
 def bandwidth_override(con: sqlite3.Connection | None = None) -> float | None:
     if con is not None:
         return db.get_bandwidth_override(con)

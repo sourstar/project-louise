@@ -120,3 +120,32 @@ def test_the_parse_says_files_hold_another_act_s_bytes():
     from app.plugins.eurlex import source as src
     assert "files-not-their-names" in src.ISSUES
     assert src._not_their_names({"x.txt": b"plain"}, FORMEX[0]) == [], "no Formex wrapper: nothing to judge"
+
+
+def test_a_degraded_unit_is_asked_when_one_asks_the_origin_again(tmp_path, serial, monkeypatch):  # noqa: F811
+    """ASK THE ORIGIN AGAIN (operator, 2026-12-10; app/rage/ask_again.py): the
+    pass that asks again what was held back names the unit, and Cellar does not
+    answer it from disk though the origin shows no change."""
+    from app.rage import ask_again
+    corpus, unit = _reform_corpus(tmp_path)
+    _one_ask(corpus, monkeypatch, {"whole": False, "why": "lacks x", "lacks": ["x"], "origin_modified": "y"})
+    monkeypatch.setattr(cellar.TreeUnits, "_reform", lambda self, *a: True)
+    asked = []
+    monkeypatch.setattr(cellar, "fetch_unit_from_tree",
+                        lambda *a, **k: asked.append(1) or cellar.Fetched(files={}, moved=1, tree_from="cellar"))
+    monkeypatch.setattr(eurlex_dump, "judge_unit", lambda *a: {"whole": True})
+    rel = cellar.rel_path("it", FORMEX[0])
+    from app.plugins.eurlex import from_tree
+    from app.plugins.eurlex.source import LANGUAGES
+    held = cellar._epoch(from_tree.notice(rdf.loads((corpus / rel).read_bytes()), LANGUAGES["it"],
+                                          FORMEX[0]).modified)
+    f = RemoteFile(rel_path=rel, mtime=held, remote=cellar.encode(FORMEX[0], "it"))
+    cellar.TreeUnits().fetch(SimpleNamespace(url=URL), f, corpus / rel)
+    assert asked == [], "a plain pass: not asked"
+    ask_again.begin(corpus, [rel])
+    try:
+        cellar.TreeUnits().fetch(SimpleNamespace(url=URL), f, corpus / rel)
+    finally:
+        ask_again.end(corpus)
+    assert asked == [1], "asked again: fetched though the origin shows no change"
+    assert degraded.get(corpus / rel) is None, "given whole: the mark is cleared"

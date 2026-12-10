@@ -270,6 +270,11 @@ louise hold
               unshare <collection>                                read no sister's text index any more: an empty index of its own, its fts marks reset, indexed again (its lock: `node pause` it first; 2026-11-27)
               rename <collection> <new-name> [--dry-run]               the same collection under another local name; nothing recomputed
               lock <collection> | unlock <collection>                 kept as it is / served again: the file's `locked` (§7.8; added 2026-11-27)
+              ask-again <collection>                                   ask the origin once more for what it held back — degraded units, what it said
+                                                                       it does not serve, what waits out a backoff — once each, in a fetch the worker
+                                                                       starts now (or when the running one ends); the Library's Options › "ask the
+                                                                       origin again" (app/rage/ask_again.py; added 2026-12-10). Exit 2 where the
+                                                                       node does not fetch it, its fetch is off or its licence is not acknowledged
               state <collection> ready|lazy|shelved|boxed [--apply]   online (ready, lazy) or offline (shelved, boxed): the file's `state` (§7.8;
                                                                        added 2026-11-29). ready / lazy: its vector table in the Lance root / the
                                                                        directory beside it; without --apply the move is printed (`vectors move`'s
@@ -289,7 +294,9 @@ louise hold
                                                                        deleted once that snapshot is published and its annotations cascade has started; resumes at
                                                                        the step `state/update.json` names; the worker runs it at night; --dry-run says what it would
                                                                        fetch and its size; --retry a step that failed three times. Exit 0, 1 (a step failed), 2, 3
-                                                                       (waiting), 130
+                                                                       (waiting), 130. `--release-oom cause|diagnostic --text …` lifts the pass's
+                                                                       memory hold (a child a memory kill ended), saying the cause determined or the
+                                                                       diagnostic added — what deploy/release-oom.sh runs (2026-12-10)
               list                                                     collections held, by lineage (amended 2026-10-25: `--all` dropped — dormant is a state of the
                                                                        network's catalogue, 04 §4.7, and every held collection is listed)
               show <collection>                                        Codex, snapshots, holdings, trust, certification, vitality, configuration, and the copy's state — refused, quarantine or in use — with every reason

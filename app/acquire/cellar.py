@@ -83,7 +83,7 @@ from app import fetch_identity
 import httpx
 
 from ..transfer.manager import current_handle
-from app.rage import degraded
+from app.rage import ask_again, degraded
 
 from . import budget
 from .spec import AcquisitionSpec, Endpoint, Filter, RemoteFile, TransferAborted, TransportError, Waiting
@@ -1522,11 +1522,13 @@ class TreeUnits(CellarUnits):
                 held = _epoch(note.modified or note.last_modified)
             except (OSError, ValueError, from_tree.TreeError):
                 held = None
-            if held is not None and held >= remote.mtime and (
-                    degraded.get(dest) is not None or not self._reform(dest, remote, note)):
+            mark = degraded.get(dest) if held is not None and held >= remote.mtime else None
+            if held is not None and held >= remote.mtime and not (mark is not None and ask_again.asked(dest)) and (
+                    mark is not None or not self._reform(dest, remote, note)):
                 # current, or DEGRADED and the origin shows no change since it
                 # was judged: never asked again on a plain pass (the operator's
-                # rule, 2026-11-28)
+                # rule, 2026-11-28) — only when one asks the origin again
+                # (app/rage/ask_again.py)
                 self._count(Fetched(files={}, moved=0, tree_from="held"))
                 return 0
         root = _corpus_of(dest, remote)

@@ -88,7 +88,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from app.rage import degraded
+from app.rage import ask_again, degraded
 
 from . import budget
 from .spec import AcquisitionSpec, Endpoint, RemoteFile, Transport, TransportError
@@ -377,6 +377,14 @@ def read_unserved(corpus: Path) -> tuple[dict[int, dict], bool]:
     return out, torn
 
 
+def _same_bytes(a: Path, b: Path) -> bool:
+    """Whether two small files hold the same bytes (an object's JSON)."""
+    try:
+        return a.read_bytes() == b.read_bytes()
+    except OSError:
+        return False
+
+
 def _write_json(path: Path, doc: dict) -> None:
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(doc), encoding="utf-8")
@@ -644,6 +652,10 @@ class MetUnits:
         # a held object (its mark there) is a REVISION: its images are fetched
         # again and replace the held ones; otherwise a stopped pass resumes
         revision = dest.is_file()
+        if revision and ask_again.asked(dest) and _same_bytes(staged, dest):
+            # ASKED AGAIN (app/rage/ask_again.py) and the JSON is the one held:
+            # only the images the Met did not give are asked, the held ones kept
+            revision = False
         names = image_names(obj)
         lacks: list[dict] = []
         for url, name in names:
