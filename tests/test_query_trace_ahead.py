@@ -101,6 +101,7 @@ def test_a_load_behind_its_caller_is_the_question_s_with_its_room(traced, monkey
     line = _line(traced, t)
     u = _use(line, "m")
     assert u["ahead_ms"] is not None and u["asked_ms"] is None and u["state"] == "cold"
+    assert u["ahead_ready_ms"] >= u["ahead_ms"], "the load's own time, hidden from the stage"
     rooms = [r for r in line["room_decisions"] if r["model"] == "m"]
     assert rooms and all(r["ahead"] for r in rooms) and rooms[0]["outcome"]["why"] == "fits"
 
@@ -116,3 +117,26 @@ def test_nothing_is_carried_without_a_question_and_a_stage_s_ask_is_not_ahead(tr
     t.end()
     u = _use(_line(traced, t), "bge")
     assert u["asked_ms"] is not None and u["ahead_ms"] is None
+
+
+def test_a_load_ahead_that_failed_has_no_ready_time_and_a_stage_s_load_none(traced, monkeypatch):  # noqa: F811
+    loaded: set[str] = set()
+    monkeypatch.setattr(model_load, "_ensure_loaded", lambda url, model, warm, **k: loaded.add(model) or 1.5)
+    t = query_trace.start("search", "je", "admin:augusto", "q")
+    with query_trace.current(t):
+        query_trace.ahead(lambda: model_load.ensure_loaded(S, "good", None, caller="ahead"))()
+
+        def failing(url, model, warm, **k):
+            raise model_load.LoadTimeout("model loading took longer than 1 s (bad)", model=model, bound_s=1.0)
+        monkeypatch.setattr(model_load, "_ensure_loaded", failing)
+        try:
+            query_trace.ahead(lambda: model_load.ensure_loaded(S, "bad", None, caller="ahead"))()
+        except model_load.LoadTimeout:
+            pass
+        monkeypatch.setattr(model_load, "_ensure_loaded", lambda url, model, warm, **k: None)
+        assert model_load.ensure_loaded(S, "stage", None, caller="the stage") is None
+    t.end()
+    line = _line(traced, t)
+    assert _use(line, "good")["ahead_ready_ms"] >= _use(line, "good")["ahead_ms"]
+    assert _use(line, "bad")["ahead_ms"] is not None and _use(line, "bad")["ahead_ready_ms"] is None
+    assert _use(line, "stage")["ahead_ready_ms"] is None and _use(line, "stage")["asked_ms"] is not None
