@@ -779,7 +779,7 @@ def is_harness() -> bool:
 
 
 @contextmanager
-def question(linger: float | None = None):
+def question(linger: float | None = None, *, voice: bool = False):
     """A PERSON'S QUESTION, WHOLE (operator, 2026-11-09, choice B): the
     node's claim for the whole of a search or an answer, not only for each
     model call in it, so corpus work stands aside — and its encoders'
@@ -795,6 +795,17 @@ def question(linger: float | None = None):
     if _harness or _unclaimed():
         yield
         return
+    # the voice models with nothing running give way to the question's own
+    # (app/speech.py `release_idle`; operator, 2026-12-10): the microphone's
+    # VAD and STT are done once the transcript is back, before the search.
+    # A sentence read aloud (`voice`) is a step of the question too, and
+    # releases nothing: its own pin follows it
+    if not voice:
+        try:
+            from app import speech
+            speech.release_idle()
+        except Exception:   # noqa: BLE001 — a pin left costs room, never the question
+            pass
     _board.enter()
     try:
         yield

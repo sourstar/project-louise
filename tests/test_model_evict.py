@@ -520,3 +520,64 @@ def test_the_refused_response_is_closed_before_it_is_asked_once_more(monkeypatch
         return next(answers)
     model_evict.ask_once_more("http://x", "m", call)
     assert said == ["asked", "closed", "asked"]
+
+
+# ---- a spoken question: the voice gives way (operator, 2026-12-10) ----------------
+
+def test_a_spoken_question_on_a_full_card_loads_its_query_encoder_without_a_deferral(card, monkeypatch):
+    """München's trace of "Parlami della Repubblica di Weimar." (2026-12-10,
+    70.6 s): the microphone's VAD and STT, and the last answer's TTS, stayed
+    pinned speech.IDLE_S (120 s) after their last call, through the whole
+    search; the question's query encoder found "the models that may give way
+    to it hold 1 MiB — silero-vad, louise-tts-omnivoice, parakeet…-b70 pinned
+    by work in flight" and waited ~30 s, its reranker as long. Once the
+    transcript is back the question takes those pins (speech.release_idle,
+    at dispatch.question): its encoder's room is made of the idle voice."""
+    from app import speech
+    from app.rage import dispatch
+    voice = {"silero-vad": 60, "parakeet-b70": 2_600, "tts-omnivoice": 3_300}
+    r = card(dict(voice), extra_mib=25_000)
+    _used(silero_vad=0.001, parakeet_b70=0.001, tts_omnivoice=0.01)
+    _known(vega_qwen3_embedding_4b=5_685)
+    monkeypatch.setattr(model_pins, "_applies", lambda server, model: True)
+    monkeypatch.setattr(dispatch, "_harness", False)
+    for h in list(speech._timers):
+        speech._timers.pop(h).cancel()
+    # the last answer read aloud, then the reader's clip: VAD and STT
+    with speech.pinned(S, ["tts-omnivoice"]):
+        pass
+    with speech.pinned(S, ["silero-vad", "parakeet-b70"], "speech-input"):
+        pass
+    before = model_evict.make_room_for(S, "vega-qwen3-embedding-4b", horizon=time.time(), preempt=True)
+    assert before.fits is False and "pinned by work in flight" in before.why, "the defect, as traced"
+    # the question starts: the voice with nothing running gives way
+    with dispatch.question(linger=0.0):
+        assert model_pins.recorded() == set() or not any(m in voice for _s, m in model_pins.recorded())
+        got = model_evict.make_room_for(S, "vega-qwen3-embedding-4b", horizon=time.time(), preempt=True)
+    assert got.fits is True and not got.deferred, got.why
+    assert set(r.unloaded) <= set(voice) and r.unloaded, r.unloaded
+    assert speech._timers == {}, "no voice release left to come IDLE_S later"
+
+
+def test_a_question_keeps_the_pin_of_a_voice_call_running_and_a_sentence_takes_none(card, monkeypatch):
+    """A clip or a sentence RUNNING keeps its pin; a sentence read aloud is a
+    step of the question (dispatch.question(voice=True)) and takes no pin."""
+    from app import speech
+    from app.rage import dispatch
+    card({"tts-omnivoice": 3_300, "parakeet-b70": 2_600}, extra_mib=1_000)
+    monkeypatch.setattr(model_pins, "_applies", lambda server, model: True)
+    monkeypatch.setattr(dispatch, "_harness", False)
+    released: list[str] = []
+    real = model_pins.release
+    monkeypatch.setattr(model_pins, "release", lambda h, *a, **k: (released.append(h), real(h, *a, **k)))
+    for h in list(speech._timers):
+        speech._timers.pop(h).cancel()
+    with speech.pinned(S, ["parakeet-b70"], "speech-input"):          # the clip is being transcribed
+        with dispatch.question(linger=0.0):
+            assert "speech-input" not in released, "a call running keeps its pin"
+    with speech.pinned(S, ["tts-omnivoice"]):
+        pass
+    with dispatch.question(linger=0.0, voice=True):
+        assert "speech" not in released, "the next sentence's claim takes no voice pin"
+    with dispatch.question(linger=0.0):
+        assert {"speech", "speech-input"} <= set(released)

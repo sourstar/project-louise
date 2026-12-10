@@ -218,7 +218,7 @@ def test_a_synthesis_holds_the_interactive_claim_and_no_gate(server, monkeypatch
     seen, gates = [], []
 
     @contextmanager
-    def question(linger=None):
+    def question(linger=None, *, voice=False):
         seen.append(("question", linger))
         yield
     monkeypatch.setattr(dispatch, "question", question)
@@ -344,7 +344,7 @@ def test_every_sentence_the_last_included_keeps_the_question_open_five_minutes(s
     lingers = []
 
     @contextmanager
-    def question(linger=None):
+    def question(linger=None, *, voice=False):
         lingers.append(linger)
         yield
     monkeypatch.setattr(dispatch, "question", question)
