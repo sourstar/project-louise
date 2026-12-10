@@ -33,6 +33,10 @@ measured (published figures disagree).
   entry moves to our engine in the same step.** It happens after München's card pass, where a copy of the entry must
   answer identically to the live STT entry: same file, engine and card. `tdt_ctc-110m` stays on disk until the
   operator says otherwise.
+- **DONE (München, 2026-12-10): every speech entry runs on our engine.** `parakeet-cpp-nemotron-3-diarization-asr`
+  is live on `2e4a80fb0fc3` with the multilingual 0.6B (before: the B70 through Vulkan). The copy matched the live STT
+  entry on 88 of 88 answers, and the parked answer is identical. The old YAML is kept for rollback
+  (parakeet-on-our-backend.md §11.3).
 
 ### 2026-12-09
 

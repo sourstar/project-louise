@@ -515,3 +515,25 @@ head. Both parakeet.cpp and ours decode it with TDT. `2e4a80fb0fc3` reads it wit
 which is multilingual like the live STT, and the entry moves to our engine in the same step. That shape, the diarizer
 with `asr_model` set to the 0.6B, already passes §10.3's section C on the CPU. On the card, a copy of the entry must
 answer identically to the live STT entry before the live entry changes (München).
+
+**Done (München, 2026-12-10).** The entry runs on `2e4a80fb0fc3` with the 0.6B. Before, it ran on the B70 through
+Vulkan: `parakeet-cpp` is an alias of `vulkan-parakeet-cpp`, on device 0. *Corrected: §11.2 had its device as
+unclear.*
+
+- **Copy against the live `-b70` STT entry:** 88 of 88 identical.
+  - Over HTTP, 84: 21 clips × plain, words, diarize and `include_text`.
+  - Over gRPC, 4: the 799.9 s file in both shapes.
+- **The load:** it accepted the `-b70` env and the live sampling parameters.
+- **The park:** 1,480,186,624 B, and the parked answer is identical.
+- **Times:**
+  - the 84 HTTP requests took 24.1 s on the copy, against 19.9 s on the live STT entry (not split from the copy's
+    first load);
+  - the long file over gRPC: plain 3.9 s, words 3.8 s, diarize 8.5 s, `include_text` 5.5 s.
+- **The live entry changed in place:**
+  - the backend, the env and the recognizer changed, and park is on;
+  - its usecases and sampling parameters did not change;
+  - the old YAML is kept for rollback;
+  - a live `Diarize include_text` gives the same answer as the copy.
+
+`tdt_ctc-110m` stays on disk. There is no CPU build of `2e4a80` on the node, because the SYCL package does not start
+without a card. A CPU reference there would need one.
