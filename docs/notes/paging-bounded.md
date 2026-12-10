@@ -203,7 +203,10 @@ was always whole.
   afterwards. At the end the first model of the chain is loaded again"). The question's chain is fixed (speech to
   text, translation, the query encoders, the reranker, chat, the voice): while one stage runs, the next one's model
   is loaded; a finished stage's model gives way, parked where admitted, else stopped; at the end the chain's first
-  model is loaded again, so the next question starts warm. It extends the question card's load-ahead
+  model is loaded again, so the next question starts warm. How a finished stage's model leaves the card (the
+  operator, the same day, verbatim: "Both: parked where possible, else paged"): parked where its run is admitted to
+  park, otherwise left loaded and unprotected, so the driver pages it to host RAM when the next load needs the
+  room; never stopped for being done. It extends the question card's load-ahead
   (app/question_card.py `load_ahead`, `after_search`); its design is the engine session's to write here.
 - **1, THE FUTURE STEP, a last resort, not built.** Count the ARC the kernel can take back (arcstats `size` −
   `c_min`, as htop counts it) as available, once 2 and 3 have made what room they can. The ARC gives memory back
