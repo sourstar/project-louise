@@ -592,7 +592,7 @@ def reissued(previous: Snapshot | None, current: Snapshot) -> list[Shard]:
 # creating one from a build (07 §7.4: `hold.snapshot.create`)
 
 def create(root, ref: str, *, snapshot_id: str | None = None, log=print,
-           writers_from: "Snapshot | None" = None) -> Snapshot:
+           writers_from: "Snapshot | None" = None, stated=None) -> Snapshot:
     """`louise hold snapshot create <collection>` — freeze the records the
     SHARD now holds as this period's snapshot.
 
@@ -725,7 +725,7 @@ def create(root, ref: str, *, snapshot_id: str | None = None, log=print,
     delta = (existing.delta if existing is not None else
              _first_delta(shard_dir, shards) if previous is None else
              _later_delta(shard_dir, previous, shards, name=name, snapshot_id=snapshot_id,
-                          reasons=build_tombstone_reasons(db_path)))
+                          reasons=build_tombstone_reasons(db_path), log=log, stated=stated))
     # AFTER THE MEMBERS AND THE DELTA (each can refuse before a part is
     # read; the relations come last): the relations parts' edges name the snapshot that first lists them
     # (09 §9.14). A build cannot know the id this create is given (no
@@ -1036,7 +1036,8 @@ def build_tombstone_reasons(db_path) -> dict[str, str]:
 
 
 def _later_delta(shard_dir, previous: "Snapshot", shards, *, name: str,
-                 snapshot_id: str, reasons: dict[str, str] | None = None) -> Delta:
+                 snapshot_id: str, reasons: dict[str, str] | None = None,
+                 log=None, stated=None) -> Delta:
     """A later snapshot's delta: `compute_delta` over the previous
     snapshot's records and this one's — computed from the parts whose bytes
     changed alone, each side as an Arrow table, by Arrow's hash join.
@@ -1095,6 +1096,11 @@ def _later_delta(shard_dir, previous: "Snapshot", shards, *, name: str,
         if not p.is_file():
             raise CodexError(f"{name}: {c.path}, listed by the build, is not in the SHARD")
 
+    rows = sum(int(s.records) for s, _c in where) + sum(int(c.records) for c in new_or_reissued)
+    buckets = delta_buckets(rows)
+    if buckets > 1:
+        return _bucketed_delta(shard_dir, where, new_or_reissued, buckets, rows, name=name,
+                               reasons=reasons, log=log, stated=stated)
     # every part decoded in the pool's processes, old and new versions alike:
     # in one thread a re-issued wikipedia-v8 would be ~2 × 89 GB decoded
     # serially (docs/notes/multicore-audit.md)
@@ -1115,6 +1121,152 @@ def _later_delta(shard_dir, previous: "Snapshot", shards, *, name: str,
                              f"({c.records_root[:16]}…)")
         new.append(got)
     return _join_delta(old, new, name=name, reasons=reasons)
+
+
+# ---- the delta in buckets: a Grace hash join (2026-12-10 04:08Z) --------------------------
+#
+# wikidata's 2026-11 snapshot: every changed part of both snapshots as one
+# Arrow (uid, 16-byte hash) table a side, ~2 × 76 M rows at ~45 bytes, then
+# one full outer hash join — 7.6 GB in the update child, in the worker's
+# cgroup, until the kernel's kill. Architecture's D2: the peak bounded by a
+# slice of work. GRACE HASH JOIN (Kitsuregawa et al., 1983; DeWitt's hybrid
+# variant): each part's pairs are partitioned by a hash of the uid into B
+# buckets, written as one Arrow IPC file per part with B record batches
+# (derived scratch); bucket b of every part of both sides is then joined by
+# itself in the pool. A uid hashes to one bucket, so the join, the duplicate
+# check (a uid in two parts) and the three lists are exactly the one-table
+# join's, bucket by bucket; the lists are merged in uid order. NOT by the
+# parts' id ranges: ranges overlap across slices (`shards_of`).
+# The standard alternative, not taken: an out-of-core engine (DuckDB's or
+# DataFusion's spilling join) — a new dependency for one join.
+
+#: the bytes a record costs a side of the delta (a uid and its 16 hash bytes)
+DELTA_ROW_BYTES = 45
+#: a bucket's join holds its two sides, Acero's hash table and the result:
+#: about this many times its rows' bytes
+DELTA_JOIN_FACTOR = 4
+#: what one bucket's join may hold
+DELTA_BUCKET_BYTES = 512 * 2 ** 20
+#: the most buckets joined at once: their peaks add up in the pass
+DELTA_JOINS_AT_ONCE = 4
+
+
+def delta_buckets(rows: int) -> int:
+    """How many buckets the delta of `rows` records (both sides) is cut into:
+    1 — the one-table join — while it fits one bucket's bytes."""
+    need = rows * DELTA_ROW_BYTES * DELTA_JOIN_FACTOR
+    return max(1, -(-need // DELTA_BUCKET_BYTES))
+
+
+def _bucket_of(uids: list[str], buckets: int):
+    """Each uid's bucket: crc32 of its UTF-8 bytes (zlib's, stable across
+    processes and platforms — Python's own `hash` is salted)."""
+    import zlib
+    import numpy as np
+    return np.fromiter((zlib.crc32(u.encode()) % buckets for u in uids), dtype=np.int64, count=len(uids))
+
+
+def _partition_part(paths: list[str], records_root: str, out: str, buckets: int) -> int | None:
+    """The part's pairs (`_first_pairs`) cut into `buckets` record batches,
+    batch b holding the uids of bucket b, written to `out` (Arrow IPC file).
+    Its row count, or None where no copy is that version."""
+    import numpy as np
+    import pyarrow as pa
+    t = _first_pairs(paths, records_root)
+    if t is None:
+        return None
+    b = _bucket_of(t["uid"].to_pylist(), buckets)
+    order = np.argsort(b, kind="stable")
+    t = t.take(pa.array(order))
+    bounds = np.searchsorted(b[order], np.arange(buckets + 1))
+    with pa.OSFile(out, "wb") as sink, pa.ipc.new_file(sink, t.schema) as w:
+        for i in range(buckets):
+            w.write_batch(t.slice(int(bounds[i]), int(bounds[i + 1] - bounds[i])).combine_chunks()
+                          .to_batches(max_chunksize=None)[0] if bounds[i + 1] > bounds[i]
+                          else pa.record_batch([pa.array([], pa.string()), pa.array([], pa.binary(16))],
+                                               schema=t.schema))
+    return t.num_rows
+
+
+def _bucket_side(files: list[str], b: int):
+    import pyarrow as pa
+    empty = pa.table({"uid": pa.array([], pa.string()), "h": pa.array([], pa.binary(16))})
+    parts = []
+    for f in files:
+        with pa.memory_map(f, "r") as src:
+            parts.append(pa.Table.from_batches([pa.ipc.open_file(src).get_batch(b)]))
+    return pa.concat_tables(parts) if parts else empty
+
+
+def _join_bucket(old_files: list[str], new_files: list[str], b: int, name: str):
+    """Bucket b of both sides joined (`_join_delta`'s rules, its lists
+    sorted): (added, changed, gone uids)."""
+    d = _join_delta([_bucket_side(old_files, b)], [_bucket_side(new_files, b)], name=name)
+    return list(d.added), list(d.changed), [t.uid for t in d.tombstoned]
+
+
+def _bucketed_delta(shard_dir, where, new_or_reissued, buckets: int, rows: int, *, name: str,
+                    reasons: dict[str, str] | None, log, stated) -> Delta:
+    """`_later_delta`'s join, bucket by bucket (the Grace hash join above):
+    the same Delta, a peak of DELTA_JOINS_AT_ONCE buckets' joins plus the
+    lists themselves, said before it starts (`stated`) and as it goes."""
+    import heapq
+    import shutil
+    import sys
+    import tempfile
+    import time
+    from pathlib import Path
+    from app import derived, parallel
+    say = log or (lambda m: None)
+    base = derived.root("snapshot-delta") or Path(shard_dir).parent / "state"
+    base.mkdir(parents=True, exist_ok=True)
+    scratch = Path(tempfile.mkdtemp(prefix=f"delta-{name}-", dir=base))
+    # THE PEAK, STATED (D3): the joins at once, and the lists. Before the
+    # first bucket the lists are guessed at one row's bytes a record; as the
+    # buckets end, restated from what their lists measure, projected to all
+    # buckets (a uid is held twice at the end: its bucket's list, the tuple)
+    at_once = max(1, min(DELTA_JOINS_AT_ONCE, parallel.processes()))
+    peak = at_once * DELTA_BUCKET_BYTES + rows * DELTA_ROW_BYTES
+    if stated is not None:
+        stated(peak)
+    say(f"[snapshot create] {name}: the delta of {rows:,} records in {buckets} buckets "
+        f"(a Grace hash join; ~{peak / 2 ** 30:.1f} GiB at most)")
+    try:
+        t0 = said_at = time.monotonic()
+        old_files, new_files = [], []
+        tasks = ([(list(map(str, cands)), s.records_root, str(scratch / f"o{i}.arrow"), buckets)
+                  for i, (s, cands) in enumerate(where)]
+                 + [([str(Path(shard_dir) / c.path)], c.records_root, str(scratch / f"n{i}.arrow"), buckets)
+                    for i, c in enumerate(new_or_reissued)])
+        sides = [("previous", s) for s, _c in where] + [("current", c) for c in new_or_reissued]
+        for k, ((side, entry), task, got) in enumerate(zip(sides, tasks, parallel.each_part(_partition_part, tasks))):
+            if got is None:
+                raise CodexError(f"{name}: {entry.path}: no held copy has the records_root the "
+                                 f"{side} snapshot lists ({entry.records_root[:16]}…)")
+            (old_files if side == "previous" else new_files).append(task[2])
+            if time.monotonic() - said_at >= 60:
+                said_at = time.monotonic()
+                say(f"[snapshot create] {name}: delta: {k + 1} of {len(tasks)} part(s) partitioned "
+                    f"({parallel.rss_said()})")
+        added, changed, gone = [], [], []
+        listed = 0
+        for b, (a, c, g) in enumerate(parallel.each_part(
+                _join_bucket, [(old_files, new_files, b, name) for b in range(buckets)], limit=at_once)):
+            added.append(a)
+            changed.append(c)
+            gone.append(g)
+            listed += sum(sys.getsizeof(u) + 8 for u in (*a, *c, *g))
+            if stated is not None and (b + 1) % max(1, buckets // 16) == 0:
+                stated(at_once * DELTA_BUCKET_BYTES + 2 * listed * buckets // (b + 1))
+            if time.monotonic() - said_at >= 60:
+                said_at = time.monotonic()
+                say(f"[snapshot create] {name}: delta: {b + 1} of {buckets} bucket(s) joined "
+                    f"({parallel.rss_said()})")
+        say(f"[snapshot create] {name}: delta joined in {time.monotonic() - t0:.0f} s")
+        return Delta(tuple(heapq.merge(*added)), tuple(heapq.merge(*changed)),
+                     tuple(Tombstone(u, (reasons or {}).get(u, "withdrawn")) for u in heapq.merge(*gone)))
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
 
 
 def _first_pairs(paths: list[str], records_root: str):

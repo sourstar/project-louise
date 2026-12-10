@@ -27,7 +27,7 @@ def keeper(isolated_config, data_dir, monkeypatch):
     node_state.set_worker_state("running", by="the test")
     ran: list[tuple[str, dict | None]] = []
 
-    def child(name, *, stop, grace_s):
+    def child(name, *, stop, grace_s, **kw):
         ran.append((name, node_state.pause_of(name)))
         return keeper.code, {"says": f"exit {keeper.code}"}
     keeper = SimpleNamespace(cols=cols, plan=plan, ran=ran, child=child, code=0, rechecked={})
@@ -71,7 +71,7 @@ def test_an_operators_pause_taken_while_the_pass_runs_is_kept_when_it_ends(keepe
     keeper.plan["wikipedia"] = update.Next("records", "resumes 2026-11 at records")
     inner = keeper.child
 
-    def child(name, *, stop, grace_s):
+    def child(name, *, stop, grace_s, **kw):
         node_state.set_paused(name, True, by="louise node pause wikipedia (user root)")
         return inner(name, stop=stop, grace_s=grace_s)
     beat(SimpleNamespace(**{**vars(keeper), "child": child}))
@@ -121,3 +121,103 @@ def test_by_day_a_pause_the_keeper_left_is_given_back_while_no_pass_runs(keeper,
     assert beat(keeper) == [] and keeper.ran == []
     assert node_state.pause_of("wikipedia") is None
     assert "the operator" in node_state.pause_of("wikidata")["by"], "the operator's pause: left alone"
+
+
+# ---- 2026-12-10 04:08Z: the update child's memory (architecture's D1, D3, D4) ----------
+
+def _marker(step="snapshot"):
+    root = collections_mod.louise_root() / "collections"
+    update.update_state.write(root, "wikipedia", {"step": step, "period": "2026-11", "run": "20261201"})
+    return root
+
+
+def test_a_child_a_memory_kill_ended_is_held_and_never_run_again_until_released(keeper):
+    """wikidata's snapshot step: "update exit -9", nothing recorded, and the
+    next beat would have run the step again into the same peak."""
+    root = _marker()
+    keeper.plan["wikipedia"] = update.Next("snapshot", "resumes 2026-11 at snapshot")
+    keeper.code = -9
+    beat(keeper)
+    mk = update.update_state.read(root, "wikipedia")
+    assert mk[update.MEMORY_HOLD]["step"] == "snapshot" and mk.get("failure") is None, \
+        "held for memory: not one of the three ordinary tries"
+    assert "release-oom.sh wikipedia" in mk[update.MEMORY_HOLD]["says"]
+    assert mk[update.MEMORY_HOLD]["samples"][0].startswith("== "), "the hold carries the record's last lines"
+    ctx = SimpleNamespace(root=root, name="wikipedia")
+    assert update._run(ctx, retry=True).exit == update.EXIT_REFUSED, "--retry does not lift it"
+    got = update.release_memory_hold(root, "wikipedia", cause="the delta's full outer join, 7.6 GB")
+    assert got["cause"].startswith("the delta") and update.MEMORY_HOLD not in update.update_state.read(root, "wikipedia")
+    assert "7.6 GB" in (root / "wikipedia" / "state" / "oom-holds.log").read_text()
+
+
+def test_a_cgroup_oom_kill_during_the_child_holds_it_too(keeper, monkeypatch):
+    from app import oom_hold
+    root = _marker()
+    keeper.plan["wikipedia"] = update.Next("snapshot", "resumes 2026-11 at snapshot")
+    kills = iter([3, 4])
+    monkeypatch.setattr(oom_hold, "oom_kills", lambda cgroup=None: next(kills))
+    keeper.code = 1
+    beat(keeper)
+    held = update.update_state.read(root, "wikipedia")[update.MEMORY_HOLD]
+    assert held["oom_kill"] == [3, 4]
+
+
+def test_another_signal_counts_one_ordinary_try(keeper):
+    root = _marker()
+    keeper.plan["wikipedia"] = update.Next("snapshot", "resumes 2026-11 at snapshot")
+    keeper.code = -15
+    beat(keeper)
+    mk = update.update_state.read(root, "wikipedia")
+    assert update.MEMORY_HOLD not in mk and mk["failure"]["tries"] == 1
+
+
+def test_the_child_is_in_the_workers_budget_for_its_whole_life_and_its_peak_kept(keeper, monkeypatch):
+    """"the parse budget reserved 0 MiB": the child now is, at what it is
+    expected to reach, then as it grows; each step's peak is kept for the next
+    run's admission."""
+    import os
+    from app import parallel
+    root = _marker()
+    keeper.plan["wikipedia"] = update.Next("snapshot", "resumes 2026-11 at snapshot")
+    monkeypatch.setattr(worker, "CHILD_STEP_READ_S", 0.0)
+    monkeypatch.setattr(worker, "CHILD_SAMPLE_S", 0.0)
+    monkeypatch.setattr(parallel, "tree_procs", lambda pid: [(pid, "louise", 3 * 2 ** 30)])
+    before = parallel.reserved()
+    seen = []
+
+    def child(name, *, stop, grace_s, on_poll=None, **kw):
+        seen.append(parallel.reserved() - before)
+        on_poll(os.getpid())
+        seen.append(parallel.reserved() - before)
+        return 0, {"says": "done"}
+    beat(SimpleNamespace(**{**vars(keeper), "child": child}))
+    assert seen[0] == update.UPDATE_CHILD_GUESS_BYTES, "admitted at what it is expected to reach"
+    assert seen[1] == update.UPDATE_CHILD_GUESS_BYTES, "3 GiB held, the rest still to come"
+    assert parallel.reserved() == before, "given back when it ends"
+    assert update.update_state.read(root, "wikipedia")["child_peaks"] == {"snapshot": 3 * 2 ** 30}
+    assert update.child_expected(root, "wikipedia") == 3 * 2 ** 30
+    # the child's memory record, as supervise-pass.sh keeps an operator pass's
+    lines = (root / "wikipedia" / "state" / worker.CHILD_MEM_LOG).read_text().splitlines()
+    assert lines[0].startswith("== ") and "8.0 GiB reserved" in lines[0]
+    assert "child 3.00G: louise" in lines[1] and lines[1].endswith("step: snapshot")
+
+
+def test_a_step_that_states_its_peak_is_reserved_at_it(keeper, monkeypatch):
+    """The snapshot step states its delta's peak before it starts (D3): the
+    keeper's next poll reserves it for the child."""
+    import os
+    from app import parallel
+    root = _marker()
+    keeper.plan["wikipedia"] = update.Next("snapshot", "resumes 2026-11 at snapshot")
+    monkeypatch.setattr(worker, "CHILD_STEP_READ_S", 0.0)
+    monkeypatch.setattr(parallel, "tree_procs", lambda pid: [(pid, "louise", 2 ** 30)])
+    before = parallel.reserved()
+    seen = []
+
+    def child(name, *, stop, grace_s, on_poll=None, **kw):
+        update.state_peak(root, name, "snapshot", 10 * 2 ** 30)
+        on_poll(os.getpid())
+        seen.append(parallel.reserved() - before)
+        return 0, {"says": "done"}
+    beat(SimpleNamespace(**{**vars(keeper), "child": child}))
+    assert seen == [10 * 2 ** 30], "1 GiB held, 9 GiB still to come"

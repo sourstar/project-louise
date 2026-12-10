@@ -215,3 +215,13 @@ def test_three_waits_in_a_row_never_reach_the_human_stop(tmp_path, monkeypatch):
         assert out.exit == update.EXIT_WAITING, out
         assert "waits for a human" not in out.says
         assert update_state.read(tmp_path, "wikidata").get("failure") is None
+
+
+def test_a_memory_hold_plans_nothing(tmp_path, monkeypatch):
+    """The keeper never plans a pass held for memory (2026-12-10 04:08Z)."""
+    monkeypatch.setattr(update, "not_updated", lambda codex: None)
+    monkeypatch.setattr(update, "origin_names_run", lambda codex: False)
+    update_state.write(tmp_path, "wikidata", {"step": "snapshot", "period": "2026-11",
+                                              update.MEMORY_HOLD: {"step": "snapshot", "says": "held"}})
+    got = update.next_step(tmp_path, "wikidata", object())
+    assert got.step is None and "release-oom" in got.why

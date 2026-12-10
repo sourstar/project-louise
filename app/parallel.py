@@ -1975,6 +1975,14 @@ def _anon_of(pid: int | str) -> int | None:
     return None
 
 
+def rss_said() -> str:
+    """This process's anon and its children's, in words, for a pass's
+    progress line (D4 of 2026-12-10's OOM: nineteen silent minutes)."""
+    me = _rss_anon() or 0
+    kids = tree_anon(os.getpid()) - me
+    return f"{me / 2 ** 30:.2f} GiB anon here, {max(0, kids) / 2 ** 30:.2f} GiB in its children"
+
+
 def give_back_heap() -> tuple[int, int, float] | None:
     """THIS process's freed heap given back to the system: Arrow's pool
     (`backend.release_arrow_memory`) and glibc's (`malloc_trim(0)`, the call
@@ -2322,6 +2330,92 @@ def hold(n: int, who: str = "bytes a pass holds") -> Callable[[], None]:
         return lambda _f=None: None
     with _reserved_cv:
         return Reservation(n, who, resident=True)
+
+
+def tree_anon(pid: int) -> int:
+    """The anonymous resident memory of `pid` and every process under it
+    (its own pools' children), in bytes: one walk of /proc. 0 where it is
+    gone. Never raises."""
+    return sum(anon for _p, _c, anon in tree_procs(pid))
+
+
+def tree_procs(pid: int) -> list[tuple[int, str, int]]:
+    """(pid, comm, RssAnon bytes) of `pid` and every process under it, the
+    largest first. Never raises."""
+    parent: dict[int, int] = {}
+    try:
+        entries = os.listdir("/proc")
+    except OSError:
+        return _anon_of(pid) or 0
+    for e in entries:
+        if not e.isdigit():
+            continue
+        try:
+            with open(f"/proc/{e}/stat", encoding="ascii", errors="replace") as f:
+                stat = f.read()
+            parent[int(e)] = int(stat[stat.rindex(")") + 2:].split()[1])
+        except (OSError, ValueError):
+            continue
+    tree, frontier = {pid}, [pid]
+    while frontier:
+        p = frontier.pop()
+        for c, pp in parent.items():
+            if pp == p and c not in tree:
+                tree.add(c)
+                frontier.append(c)
+    out = []
+    for p in tree:
+        try:
+            with open(f"/proc/{p}/comm", encoding="utf-8", errors="replace") as f:
+                comm = f.read().strip()
+        except OSError:
+            comm = "?"
+        out.append((p, comm, _anon_of(p) or 0))
+    return sorted(out, key=lambda t: -t[2])
+
+
+class Tracked:
+    """A PASS IN A PROCESS OF ITS OWN INSIDE THE WORKER'S CGROUP, counted as it
+    grows (the update keeper's child, `louise hold collection update`): what
+    it holds now as resident (`hold`: in the working set already, counted once
+    against the measured room), and what it is expected to reach beyond that
+    as a reservation still to come — so the pool's admission and its child
+    gate (`_room_for_a_child`) see the pass, as they see a part.
+
+    WHY (2026-12-10 04:08:12Z, München): wikidata's update child, in its
+    snapshot step, grew to 7.6 GB anon in the worker's cgroup beside the
+    parse pool's children and a 7.7 GB main process, until the cgroup's
+    24.0 GB; the guard's record said "the parse budget reserved 0 MiB" —
+    nothing had asked the budget for the child. Its admission is the
+    caller's (`reserve(expected, beside=…)`); this takes over from it.
+    `expected` grows with what is measured: a pass past its estimate is
+    resident, already there, and nothing ahead is counted for it."""
+
+    def __init__(self, expected: int, who: str) -> None:
+        self.expected, self.who = max(0, int(expected)), who
+        self.peak = 0
+        self._held: Callable[[], None] | None = None
+        self._ahead: Callable[[], None] | None = None
+        self.update(0)
+
+    def update(self, anon: int) -> None:
+        anon = max(0, int(anon))
+        self.peak = max(self.peak, anon)
+        self.expected = max(self.expected, anon)
+        old = (self._held, self._ahead)
+        with _reserved_cv:
+            self._held = Reservation(anon, f"{self.who} (held)", resident=True) if anon else None
+            ahead = self.expected - anon
+            self._ahead = Reservation(ahead, f"{self.who} (to come)") if ahead > 0 else None
+        for r in old:
+            if r is not None:
+                r()
+
+    def __call__(self, _f=None) -> None:
+        for r in (self._held, self._ahead):
+            if r is not None:
+                r()
+        self._held = self._ahead = None
 
 
 # A ROW DEFERRED IS ASKED AGAIN, NEVER WAITED FOR AGAIN (2026-11-23, defect 3

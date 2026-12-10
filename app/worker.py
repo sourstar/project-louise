@@ -3807,6 +3807,99 @@ def _give_back_day_pauses(root, log) -> list[str]:
     return given
 
 
+class _ChildMemory:
+    """THE UPDATE CHILD MEASURED WHILE IT RUNS (D3, D4 of 2026-12-10's OOM:
+    nineteen silent minutes, then a kill at 7.6 GB): at each poll its process
+    tree's anon is counted into its reservation (`parallel.Tracked`), and
+    its step read from its marker every CHILD_STEP_READ_S; each step's peak
+    kept (`peaks`, written to the marker by `update.note_child`), and a line
+    with its step and RSS said at least every CHILD_SAY_S."""
+
+    def __init__(self, root, name: str, tracked, log) -> None:
+        self.root, self.name, self.tracked, self.log = root, name, tracked, log
+        self.peaks: dict[str, int] = {}
+        self.step = "?"
+        self._read_at = self._said_at = self._sampled_at = 0.0
+        # THE CHILD'S MEMORY RECORD (architecture, D3 of 2026-12-10's OOM: what
+        # supervise-pass.sh writes for an operator pass, 9d0e5be) — tonight's
+        # child had none, its samples began at 03:58Z from the guard's hold
+        self.mem_log = Path(root) / name / "state" / CHILD_MEM_LOG
+        try:
+            self.mem_log.parent.mkdir(parents=True, exist_ok=True)
+            if self.mem_log.is_file() and self.mem_log.stat().st_size > CHILD_MEM_LOG_MAX:
+                os.replace(self.mem_log, self.mem_log.with_name(self.mem_log.name + ".1"))
+            with open(self.mem_log, "a", encoding="utf-8") as f:
+                f.write(f"== {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} {name}'s update pass "
+                        f"starts, {tracked.expected / 2 ** 30:.1f} GiB reserved for it\n")
+        except OSError:
+            pass
+
+    def sample(self, procs: list) -> None:
+        """One line of the record: the worker's cgroup against its cap, the
+        child's tree and its largest processes, the step. Never raises."""
+        from . import oom_hold
+        try:
+            mem = oom_hold.memory_stat()
+            g = lambda n: f"{n / 2 ** 30:.2f}G" if isinstance(n, int) else "?"   # noqa: E731
+            top = ", ".join(f"{c} {p} {g(a)}" for p, c, a in procs[:4])
+            line = (f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} {g(mem.get('current'))} of "
+                    f"{g(oom_hold.memory_max())} (peak {g(oom_hold.memory_peak())}) anon {g(mem.get('anon'))} "
+                    f"dirty {g(mem.get('file_dirty'))} oom_kill {oom_hold.oom_kills()} | child "
+                    f"{g(sum(a for _p, _c, a in procs))}: {top} | reserved {g(parallel.reserved())} | "
+                    f"step: {self.step}")
+            with open(self.mem_log, "a", encoding="utf-8") as f:
+                f.write(line + "\n")
+        except Exception:   # noqa: BLE001 — a record never fails the pass
+            pass
+
+    def last_samples(self, n: int = 12) -> list[str]:
+        try:
+            return self.mem_log.read_text(encoding="utf-8").splitlines()[-n:]
+        except OSError:
+            return []
+
+    def poll(self, pid: int) -> None:
+        from .hold import update as update_mod
+        procs = parallel.tree_procs(pid)
+        anon = sum(a for _p, _c, a in procs)
+        t = time.monotonic()
+        if t - self._read_at >= CHILD_STEP_READ_S:
+            self._read_at = t
+            mk = update_mod.update_state.read(self.root, self.name) or {}
+            self.step = str(mk.get("step") or self.step)
+            stated = mk.get("stated_peak")
+            if isinstance(stated, dict) and stated.get("step") == self.step:
+                # the step says what it will reach (its slice's measure)
+                self.tracked.expected = max(self.tracked.expected, int(stated.get("bytes") or 0))
+        if t - self._sampled_at >= CHILD_SAMPLE_S:
+            self._sampled_at = t
+            self.sample(procs)
+        self.tracked.update(anon)
+        self.peaks[self.step] = max(self.peaks.get(self.step, 0), anon)
+        if t - self._said_at >= CHILD_SAY_S:
+            self._said_at = t
+            self.log(f"{self.name}: update pass in step {self.step}: {anon / 2 ** 30:.2f} GiB anon "
+                     f"(peak {self.peaks[self.step] / 2 ** 30:.2f}; "
+                     f"{self.tracked.expected / 2 ** 30:.1f} GiB reserved for it)")
+
+    def end(self) -> None:
+        self.tracked()
+
+    def said(self) -> str:
+        return ", ".join(f"{s} {b / 2 ** 30:.2f} GiB" for s, b in self.peaks.items()) or "none measured"
+
+
+#: how often the keeper reads the update child's step from its marker
+CHILD_STEP_READ_S = 10.0
+#: the update child's memory record, beside its marker: a sample every
+#: CHILD_SAMPLE_S, moved to .1 past CHILD_MEM_LOG_MAX before a run starts
+CHILD_MEM_LOG = "update.mem.log"
+CHILD_SAMPLE_S = 5.0
+CHILD_MEM_LOG_MAX = 32 * 2 ** 20
+#: the longest the keeper goes without saying the update child's step and RSS
+CHILD_SAY_S = 60.0
+
+
 def _update_beat(rechecked: dict[str, float], *, run_child=None) -> list[dict]:
     """One beat of the keeper: what it ran, per collection."""
     from .hold import lock as lock_mod
@@ -3852,14 +3945,36 @@ def _update_beat(rechecked: dict[str, float], *, run_child=None) -> list[dict]:
             while lock_mod.holder(lock_mod.state_dir(root, c.name)) is not None \
                     and time.monotonic() < deadline and not _stop.is_set():
                 _stop.wait(2.0)
-        log(f"{c.name}: update pass ({nxt.why}; {why})")
+        # THE CHILD IN THE WORKER'S BUDGET (D3 of 2026-12-10's OOM): admitted
+        # at what it is expected to reach, then counted as it grows (held,
+        # and what is still to come), for its whole life — the parse pool's
+        # admission and its child gate see it, as they see a part
+        expected = update_mod.child_expected(root, c.name)
+        admitted = parallel.reserve(expected, wait_s=config.UPDATE_ROOM_WAIT_S,
+                                    beside=f"{c.name}'s update pass")
+        if admitted is None:
+            log(f"{c.name}: update pass waits for room: {expected / 2 ** 30:.1f} GiB expected "
+                f"({parallel.room_said(expected)})")
+            if ours and _pause_is_ours(c.name):
+                node_state.set_paused(c.name, False, by=UPDATE_PAUSE_BY)
+            rechecked[key] = time.monotonic() + config.UPDATE_RECHECK_S
+            done.append({"collection": c.name, "exit": update_mod.EXIT_WAITING,
+                         "says": "waits for room", "paused": False})
+            continue
+        watch = _ChildMemory(root, c.name, parallel.Tracked(expected, f"{c.name}'s update pass"), log)
+        admitted()
+        log(f"{c.name}: update pass ({nxt.why}; {why}; {expected / 2 ** 30:.1f} GiB reserved for it)")
 
         def stop(step: str = nxt.step) -> bool:
             return (_stop.is_set() or not update_mod.window_open()[0]
                     or not update_mod.step_allowed(step, node_state.worker_state()))
+        from . import oom_hold
+        kills_before = oom_hold.oom_kills()
         try:
-            code, out = run_child(c.name, stop=stop, grace_s=config.UPDATE_STOP_GRACE_S)
+            code, out = run_child(c.name, stop=stop, grace_s=config.UPDATE_STOP_GRACE_S,
+                                  on_poll=watch.poll)
         finally:
+            watch.end()
             # given back whatever the pass did (the next beat pauses again) —
             # ONLY WHILE IT IS STILL OURS (München, 2026-12-08): the operator
             # paused wikipedia at 23:39:26Z while its pass ran, and the pass's
@@ -3867,7 +3982,14 @@ def _update_beat(rechecked: dict[str, float], *, run_child=None) -> list[dict]:
             if ours and _pause_is_ours(c.name):
                 node_state.set_paused(c.name, False, by=UPDATE_PAUSE_BY)
         said = (out or {}).get("says") or f"exit {code}"
-        log(f"{c.name}: update exit {code}: {said}")
+        kills_after = oom_hold.oom_kills()
+        noted = update_mod.note_child(
+            root, c.name, code, watch.peaks,
+            oom_kills=(kills_before, kills_after) if None not in (kills_before, kills_after) else None,
+            samples=watch.last_samples())
+        if noted:
+            said = noted
+        log(f"{c.name}: update exit {code}: {said} (peak per step: {watch.said()})")
         reached = (update_mod.update_state.read(root, c.name) or {}).get("step")
         if code == update_mod.EXIT_WAITING and not (reached in update_mod.LOCKED and not paused_here):
             # waiting on the origin, the embedding or the gate: asked again

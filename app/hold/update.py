@@ -62,7 +62,9 @@ into each other — which is the annotations cascade's graph (§4), not this.
 from __future__ import annotations
 
 import dataclasses
+import json
 import os
+import signal
 import sys
 import threading
 import time
@@ -430,6 +432,12 @@ def run(root, name: str, *, now: datetime | None = None, stop: threading.Event |
 
 def _run(ctx: _Ctx, *, retry: bool) -> Outcome:
     mk = update_state.read(ctx.root, ctx.name)
+    held = (mk or {}).get(MEMORY_HOLD)
+    if held:
+        # HELD FOR MEMORY (`note_child`): not by --retry either — only its
+        # release, which says the cause or the diagnostic added
+        return Outcome("refused", str(held.get("says") or "held for memory"), EXIT_REFUSED,
+                       period=mk.get("period"), run=mk.get("run"), step=mk.get("step"))
     failure = (mk or {}).get("failure")
     if failure and not retry:
         tries = int(failure.get("tries") or 0)
@@ -843,7 +851,8 @@ def _records(ctx: _Ctx, mk: dict, started: str) -> dict:
 def _snapshot(ctx: _Ctx, mk: dict, started: str) -> dict:
     from . import snapshot as sn
     _locked(ctx, "the snapshot")
-    snap = sn.create(ctx.root, ctx.name, snapshot_id=mk["period"], log=ctx.log)
+    snap = sn.create(ctx.root, ctx.name, snapshot_id=mk["period"], log=ctx.log,
+                     stated=lambda b: state_peak(ctx.root, ctx.name, "snapshot", b))
     if snap.origin_run != mk["run"]:
         raise _Failed(f"snapshot {snap.snapshot_id} names run {snap.origin_run}, the update {mk['run']}")
     prev = sn._previous(ctx.root / ctx.name / "shard", snap.snapshot_id)
@@ -1209,6 +1218,8 @@ def next_step(root, name: str, codex, *, now: datetime | None = None) -> Next:
         return Next(None, f"re-create at parser {current_parser(codex)} first (each record's origin names "
                           f"the run)")
     mk = update_state.read(root, name)
+    if (mk or {}).get(MEMORY_HOLD):
+        return Next(None, "held for memory until deploy/release-oom.sh releases it")
     failure = (mk or {}).get("failure")
     if failure:
         if int(failure.get("tries") or 0) >= MAX_TRIES:
@@ -1226,13 +1237,16 @@ def next_step(root, name: str, codex, *, now: datetime | None = None) -> Next:
 
 
 def run_child(name: str, *, stop: Callable[[], bool], grace_s: float = 300.0, poll_s: float = 1.0,
-              argv_extra: tuple[str, ...] = ()) -> tuple[int, dict | None]:
+              argv_extra: tuple[str, ...] = (),
+              on_poll: Callable[[int], None] | None = None) -> tuple[int, dict | None]:
     """`louise hold collection update <name> --json` in a process of its
     own (what deploy/supervise-pass.sh runs too): its stderr is the
     worker's log, its last stdout line the outcome. `stop()` true: SIGTERM —
     it ends its unit and exits 130 — then SIGKILL after `grace_s`. The child
     goes first in line for the kernel's OOM killer (`oom_score_adj`), so an
-    out-of-memory takes the pass and never the worker."""
+    out-of-memory takes the pass and never the worker. `on_poll(pid)` is
+    called at each poll (the keeper measures the child there); never let
+    raise."""
     import json
     import subprocess
     env = {**os.environ, "LOUISE_OOM_SCORE_ADJ": os.environ.get("LOUISE_OOM_SCORE_ADJ", "500")}
@@ -1245,6 +1259,11 @@ def run_child(name: str, *, stop: Callable[[], bool], grace_s: float = 300.0, po
             out, _ = proc.communicate(timeout=poll_s)
             break
         except subprocess.TimeoutExpired:
+            if on_poll is not None:
+                try:
+                    on_poll(proc.pid)
+                except Exception:   # noqa: BLE001 — a measurement never ends the pass
+                    pass
             if signalled_at is None and stop():
                 proc.terminate()
                 signalled_at = time.monotonic()
@@ -1256,6 +1275,101 @@ def run_child(name: str, *, stop: Callable[[], bool], grace_s: float = 300.0, po
     except ValueError:
         doc = None
     return proc.returncode, doc if isinstance(doc, dict) else None
+
+
+#: what an update child is expected to reach before one of the collection's
+#: was measured (`child_expected`): the largest a step of wikidata's reached
+#: in the worker's cgroup before its kill, 7.6 GB (2026-12-10 04:08Z), rounded up
+UPDATE_CHILD_GUESS_BYTES = 8 * 2 ** 30
+
+
+def state_peak(root: Path, name: str, step: str, n: int) -> None:
+    """A step says what it will reach, before it starts (D3): the keeper
+    reads it at its next poll and reserves it for the child (worker
+    `_ChildMemory`)."""
+    mk = update_state.read(root, name)
+    if mk is None:
+        return
+    mk["stated_peak"] = {"step": step, "bytes": int(n), "at": _iso()}
+    update_state.write(root, name, mk)
+
+
+def child_expected(root: Path, name: str) -> int:
+    """What `name`'s update child is expected to reach: the largest peak a
+    step of it was measured at (`note_child`), else UPDATE_CHILD_GUESS_BYTES."""
+    peaks = (update_state.read(root, name) or {}).get("child_peaks") or {}
+    measured = [int(v) for v in peaks.values() if isinstance(v, (int, float))]
+    return max(measured) if measured else UPDATE_CHILD_GUESS_BYTES
+
+
+#: the marker's MEMORY HOLD (architecture, D1 of 2026-12-10's OOM): a pass
+#: whose child a memory kill ended is not run again, by the keeper or by
+#: `--retry`, until `deploy/release-oom.sh <name>` releases it
+#: (`release_memory_hold`) — not one of MAX_TRIES ordinary tries
+MEMORY_HOLD = "held_for_memory"
+
+
+def note_child(root: Path, name: str, code: int, peaks: dict[str, int], *,
+               oom_kills: tuple[int, int] | None = None, samples: list[str] | None = None) -> str | None:
+    """The keeper's word on a child that ended: each step's measured peak
+    (the largest of every run, for `child_expected`); and a child a MEMORY
+    KILL ended — SIGKILL, or the cgroup's `oom_kill` rose while it ran
+    (`oom_kills`, before and after) — HELD FOR MEMORY (MEMORY_HOLD): it
+    never wrote its own end, and the next beat would run the step again into
+    the same peak (2026-12-10 04:08Z: "update exit -9", nothing recorded).
+    Another signal counts one ordinary try. Returns what it noted."""
+    mk = update_state.read(root, name)
+    if mk is None:
+        return None
+    kept = dict(mk.get("child_peaks") or {})
+    for step, b in peaks.items():
+        kept[step] = max(int(kept.get(step) or 0), int(b))
+    mk["child_peaks"] = kept
+    said = None
+    step = mk.get("step") or "?"
+    peak = peaks.get(step)
+    at = f", its process tree at {peak / 2 ** 30:.2f} GiB anon at most" if peak else ""
+    rose = oom_kills is not None and oom_kills[1] > oom_kills[0]
+    if code == -signal.SIGKILL or (code != 0 and rose):
+        how = (f"the cgroup's oom_kill rose {oom_kills[0]} -> {oom_kills[1]}" if rose
+               else "SIGKILL, a memory kill until shown otherwise")
+        said = (f"held for memory: the pass's child ended in step {step} ({how}){at}; not run again "
+                f"until `deploy/release-oom.sh {name} --cause TEXT | --diagnostic TEXT`")
+        mk[MEMORY_HOLD] = {"step": step, "code": code, "at": _iso(), "peak": peak,
+                           "oom_kill": list(oom_kills) if oom_kills else None, "says": said,
+                           # the last of the keeper's samples (state/update.mem.log)
+                           "samples": list(samples or [])}
+        mk.pop("waiting", None)
+    elif code < 0:
+        prev = mk.get("failure") or {}
+        tries = int(prev.get("tries") or 0) + 1 if prev.get("step") == step else 1
+        said = f"the pass was killed by signal {-code} in step {step}{at}"
+        mk["failure"] = {"step": step, "error": said[:1000], "tries": tries, "at": _iso(),
+                         "night": night_of(datetime.now(timezone.utc))}
+        mk.pop("waiting", None)
+    update_state.write(root, name, mk)
+    return said
+
+
+def release_memory_hold(root: Path, name: str, *, cause: str | None = None,
+                        diagnostic: str | None = None) -> dict | None:
+    """The memory hold lifted, in words (`deploy/release-oom.sh`): kept with
+    its release in the collection's `state/oom-holds.log`. None: none held."""
+    if not (cause or diagnostic):
+        raise ValueError("a release says its cause or the diagnostic added")
+    mk = update_state.read(root, name)
+    held = (mk or {}).get(MEMORY_HOLD)
+    if not held:
+        return None
+    entry = {**held, "released": _iso(), **({"cause": cause} if cause else {}),
+             **({"diagnostic": diagnostic} if diagnostic else {})}
+    log = Path(root) / name / "state" / "oom-holds.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with open(log, "a", encoding="utf-8") as f:
+        f.write(json.dumps(entry, sort_keys=True) + "\n")
+    mk.pop(MEMORY_HOLD, None)
+    update_state.write(root, name, mk)
+    return entry
 
 
 def raise_oom_score() -> None:

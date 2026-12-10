@@ -6020,6 +6020,18 @@ def cmd_collection_update(a) -> int:
 
     from app.hold import update as update_mod
     from app.transfer.manager import get_manager
+    if getattr(a, "release_oom", None):
+        if not (a.text or "").strip():
+            print(f"{a.collection}: --release-oom says it in words (--text)", file=sys.stderr)
+            return 2
+        got = update_mod.release_memory_hold(Path(a.root), a.collection,
+                                             **{a.release_oom: a.text.strip()})
+        if got is None:
+            print(f"{a.collection}: no memory hold on its update pass")
+            return 2
+        print(f"{a.collection}: the update pass's memory hold (step {got.get('step')}) released "
+              f"({a.release_oom}: {a.text.strip()}); kept in its state/oom-holds.log")
+        return 0
     update_mod.raise_oom_score()
     stop = threading.Event()
 
@@ -9411,6 +9423,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="what it would do now and what it would fetch; nothing moved or written")
     p.add_argument("--retry", action="store_true",
                    help="a step that failed three times waits for a human: try it again now")
+    p.add_argument("--release-oom", choices=("cause", "diagnostic"), default=None,
+                   help="lift the pass's MEMORY HOLD (a child a memory kill ended), saying the cause "
+                        "determined or the diagnostic added (--text); what deploy/release-oom.sh runs")
+    p.add_argument("--text", default=None, help="with --release-oom: the cause or the diagnostic, in words")
     p.add_argument("--json", action="store_true", help="the outcome as one JSON object")
     p.set_defaults(fn=cmd_collection_update)
 

@@ -421,6 +421,9 @@ UPDATE_HOURS = os.getenv("UPDATE_HOURS", "00:00-06:00")
 UPDATE_BEAT_S = float(os.getenv("UPDATE_BEAT_S", "300"))
 UPDATE_RECHECK_S = float(os.getenv("UPDATE_RECHECK_S", "3600"))
 UPDATE_STOP_GRACE_S = float(os.getenv("UPDATE_STOP_GRACE_S", "300"))
+# how long the update keeper waits for room for its child in the worker's
+# budget (parallel.reserve) before it asks again after UPDATE_RECHECK_S
+UPDATE_ROOM_WAIT_S = float(os.getenv("UPDATE_ROOM_WAIT_S", "600"))
 
 # ---- model work by priority (app/rage/dispatch.py; docs/notes/scheduling.md §12)
 # How long a reading of the node's interactive claim is reused in-process.

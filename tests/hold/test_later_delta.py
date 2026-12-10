@@ -215,3 +215,85 @@ def test_a_first_delta_is_read_from_the_parts_indexes(isolated_config, tmp_path,
         assert list(sn._first_delta(shard_dir, snap.shards).added) == by_records
         assert read == [], "no record decoded"
         monkeypatch.undo()
+
+
+# ---- the delta in buckets: a Grace hash join (2026-12-10 04:08Z, architecture's D2) ----
+
+def test_the_bucketed_join_is_the_one_table_join(tmp_path, monkeypatch):
+    """Partitioned by a hash of the uid, joined bucket by bucket and merged
+    in uid order: exactly `_join_delta`'s lists, tombstone reasons included,
+    for any number of buckets."""
+    from types import SimpleNamespace
+
+    from app import config
+    monkeypatch.setattr(config, "PARSE_PROCESSES", 1)        # in-process: the stand-in below
+    rnd = random.Random(11)
+    random.seed(11)
+    for trial in range(8):
+        uids = [f"c:Q{rnd.randrange(10**6)}" for _ in range(rnd.randrange(0, 600))]
+        prev = {u: os.urandom(16).hex() for u in uids if rnd.random() < 0.8}
+        cur = {}
+        for u in uids:
+            r = rnd.random()
+            if u in prev and r < 0.6:
+                cur[u] = prev[u]
+            elif r < 0.85:
+                cur[u] = os.urandom(16).hex()
+        old, new = _side(prev, 3), _side(cur, 4)
+        tables = {f"o{i}": t for i, t in enumerate(old)} | {f"n{i}": t for i, t in enumerate(new)}
+        monkeypatch.setattr(sn, "_first_pairs", lambda paths, root: tables[paths[0]])
+        where = [(SimpleNamespace(path=f"o{i}", records_root="r", records=t.num_rows), (f"o{i}",))
+                 for i, t in enumerate(old)]
+        news = [SimpleNamespace(path=f"n{i}", records_root="r", records=t.num_rows) for i, t in enumerate(new)]
+        reasons = {u: "deleted" for u in list(prev)[:3]}
+        want = sn._join_delta(old, new, name="c", reasons=reasons)
+        for buckets in (2, 7, 64):
+            got = sn._bucketed_delta("", where, news, buckets, 0, name="c", reasons=reasons,
+                                     log=None, stated=None)
+            assert got == want, (trial, buckets)
+
+
+def test_a_uid_in_two_parts_is_refused_in_buckets_too(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from app import config
+    monkeypatch.setattr(config, "PARSE_PROCESSES", 1)
+    t = pa.table({"uid": pa.array(["c:1", "c:2"], pa.string()),
+                  "h": pa.array([os.urandom(16), os.urandom(16)], pa.binary(16))})
+    monkeypatch.setattr(sn, "_first_pairs", lambda paths, root: t)
+    news = [SimpleNamespace(path=p, records_root="r", records=2) for p in ("a", "b")]
+    with pytest.raises(CodexError, match="two parts"):
+        sn._bucketed_delta("", [], news, 5, 0, name="c", reasons=None, log=None, stated=None)
+
+
+def test_a_later_snapshot_in_buckets_has_the_one_table_snapshot_s_bytes(
+        isolated_config, tmp_path, corpus_dir, monkeypatch):
+    """The snapshot's hashed bytes stay those of 09 (architecture's D2 test):
+    on the fixture, the delta the buckets give is the one-table join's, so
+    the snapshot's bytes and hash are; its peak is stated before it starts."""
+    monkeypatch.setattr(shard_mod, "_origin_versions", {})
+    root = _collection(tmp_path)
+    _build(root, corpus_dir, records_per_shard=1)
+    snap = sn.create(root, "gutenberg", snapshot_id="2026-08", log=lambda *_: None)
+    shard_dir = col.shard_dir_of(root, "gutenberg")
+    uids = sorted(_revise(root, corpus_dir, shard_dir, part) for part in snap.shards[:3])
+    _build(root, corpus_dir, records_per_shard=1, snapshot_id="2026-09")
+    real = sn._later_delta
+    seen = {}
+
+    def both(*a, **k):
+        monkeypatch.setattr(sn, "DELTA_BUCKET_BYTES", 2 ** 40)
+        one = real(*a, **k)
+        monkeypatch.setattr(sn, "DELTA_BUCKET_BYTES", 64)      # every record its own bucket, near enough
+        seen["buckets"] = sn.delta_buckets(sum(s.records for s in a[2]))
+        stated = []
+        many = real(*a, **{**k, "stated": stated.append})
+        seen["stated"] = stated
+        assert many == one
+        return many
+    monkeypatch.setattr(sn, "_later_delta", both)
+    said: list[str] = []
+    snap2 = sn.create(root, "gutenberg", snapshot_id="2026-09", log=said.append)
+    assert seen["buckets"] > 1 and seen["stated"] and seen["stated"][0] > 0
+    assert snap2.delta.to_dict() == {"added": [], "changed": uids, "tombstoned": []}
+    assert any("buckets (a Grace hash join" in s for s in said), "said before it starts"
