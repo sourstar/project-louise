@@ -3440,6 +3440,27 @@ def cmd_collection_unlock(a) -> int:
     return 0
 
 
+def cmd_collection_ask_again(a) -> int:
+    """`hold collection ask-again <collection>` (operator, 2026-12-10; app/rage/
+    ask_again.py): the next fetch pass asks the origin once more for what it
+    held back — the degraded units, those it said it does not serve, those
+    waiting out a backoff — and the worker starts it now. Exit 2 refused
+    (not fetched here, its fetch off, its licence not acknowledged)."""
+    from app import collections as collections_mod, node_state
+    from app.rage import ask_again
+    name = col.name_of(a.root, a.collection)
+    collection = collections_mod.by_name(name)
+    if collection is None:
+        print(f"louise hold collection ask-again: {name}: the node does not run it", file=sys.stderr)
+        return 2
+    refused = ask_again.refusal(collection)
+    if refused:
+        print(f"louise hold collection ask-again: {refused[1]}", file=sys.stderr)
+        return 2
+    _print(ask_again.ask(collection, by=f"louise hold collection ask-again ({node_state.invoker()})"))
+    return 0
+
+
 def cmd_collection_state(a) -> int:
     """`hold collection state <collection> ready|lazy|shelved|boxed [--apply]`
     (operator, 2026-11-29; 07 §7.8 `state`; docs/notes/collection-states.md):
@@ -9497,6 +9518,11 @@ def build_parser() -> argparse.ArgumentParser:
     p = verbs.add_parser("unlock", help="served again from the worker's next round")
     root_arg(p); p.add_argument("collection")
     p.set_defaults(fn=cmd_collection_unlock)
+    p = verbs.add_parser("ask-again",
+                         help="ask the origin once more for what it held back — degraded units, what it "
+                              "said it does not serve, what waits out a backoff; the fetch starts now")
+    root_arg(p); p.add_argument("collection")
+    p.set_defaults(fn=cmd_collection_ask_again)
     p = verbs.add_parser("state",
                          help="online (ready, lazy: searched) or offline (shelved, boxed: searched "
                               "by nobody, nothing fetched or processed, still seeding) — 07 §7.8 "
