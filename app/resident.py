@@ -2208,7 +2208,7 @@ def _warm_all(items: list[Resident], stop: Callable[[], bool]) -> None:
             from app import model_evict, model_use
             # a preload is no use of the model (app/model_use.py), and its room
             # is made above: the cold-load hook does not make it again
-            with model_use.not_work(), model_evict.room_made():
+            with model_use.not_work(), model_evict.room_made(r.server, r.model):
                 r.warm()
         except Exception as e:   # noqa: BLE001 — a load never takes the keeper down
             _say("warn", f"resident: {r.model} — {r.says()} — not loaded after "

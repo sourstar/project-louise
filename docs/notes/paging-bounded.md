@@ -159,3 +159,91 @@ The backout copy is in `localai-backends-bak-host-*` (engine `2730aa92d06d`, ser
   twin, T4 back to back on `2730aa92d06d` and `ab5574b6d386` under the same load. If it holds, the fix
   decides identically: ask the device only when MemAvailable less the buffer could fall under the floor, and
   once per process for the baseline. A host far above its floor then never pays the query.
+
+## A person's question held by the floor while the ARC held 13 GB (2026-12-10)
+
+**What happened** (München, the question "Parlami della Repubblica di Weimar.", 15:25:21Z, 70.6 s).
+- The node was in query mode. gutenberg's query encoder (vega-qwen3-embedding-4b, 5,685 MiB) and the reranker
+  (louise-rerank-nemotron-1b, 3,348 MiB) were cold, on a card full of the question's own models and of the voice
+  (pinned 120 s after its last call).
+- What could give way held 1 MiB. A question pre-empts and never pages (`make_room` `preempt`), so the host was
+  checked (`host_short`). Both loads were refused by the floor:
+  - 15:26:00Z: "the 5,705 MiB it is over the card would page to a host with 17,088 MiB available, under its floor
+    of 12,288 MiB plus a context's 3,262: the load waits";
+  - 15:26:32Z: the reranker, 3,368 MiB over, 16,813 MiB available.
+- Each waited `WORK_WAIT_S` (30 s), then:
+  - the dense leg was withheld;
+  - the list was given in fused order, not reranked.
+
+**The host had the memory.** MemAvailable does not count the ZFS ARC. These are arc-day's 5-minute samples:
+
+| time | ARC | MemAvailable |
+|---|---|---|
+| 15:22:40Z | 13,255 MiB | 16,941 MiB |
+| 15:27:40Z | 2,065 MiB | 23,045 MiB |
+| 15:32:40Z | 16,371 MiB | 20,925 MiB |
+
+The kernel took about 11 GB back from the ARC within minutes. Counted, both loads would have paged without touching
+the floor.
+
+**Fixed here:** the cold-start record cut a deferral's reason at 200 characters, before the part naming the bound.
+It now keeps the reason whole up to 403 characters, otherwise both ends (`model_load._ends`). The log's own line
+was always whole.
+
+**Decided (the operator, 2026-12-10, verbatim: "1 but it takes some seconds so it's a last resort for the future,
+2 and 3 yes"; the ARC's `zfs_arc_sys_free` stays 6 GiB, nothing changes on the host).**
+- **2, built** (app/model_evict.py `make_room` `question`, `before_load`, `step_goes_on_without`; reworked
+  after München's review of 685e20b5, which was NOT READY: it stopped models and then dropped the step all the
+  same, paged beside a gate's pin and beside the question's own busy chat, let the plan's room
+  (`question_card._lru_room`) page, and let two legs read the host before either paged).
+  - A question's load pages AS ANY LOAD OF ITS MODE. Where nothing works on the card it pages first and unloads
+    nothing. Beside work — the question's own (the answer being written), a pin's, anyone's — it never pages
+    (rule A, 2026-11-30): a busy model it does not use gives way (pre-emption, 2026-12-07), and where that leaves
+    nothing working beside it the rest pages; otherwise the load waits for the work as any load does.
+  - Before anything gives way, the remainder is checked against the host's floor: a page the host cannot take
+    stops nothing. The fewest stops: the busy models it may take, then the ones that park, and only where the host
+    needs it the others. An unread host stops nothing for a page.
+  - Its own models give way only by parking while a page could take their room (Belady's order over the chain's
+    `next_use`, which item 3 supplies), and by a stop only where the floor refuses the page.
+  - A page PROMISES its bytes under the lock it read the host with (`_paging`, until the load ends): a second
+    leg reads the host with the first one's bytes counted out. The engine's own guard (0038) still checks each
+    buffer; a cgroup reservation is the standard we did not adopt (one process, one card). München's second
+    review (dc32926a) closed its two leaks: a return brought by the caller's own request
+    (`model_load.returns_on_request`) holds its promise until that request has been answered, and a room paged
+    outside a load (the keeper's preload, the mode switch) ends its promise with the warm's block
+    (`room_made(server, model)`) unless a load of the model is still in flight.
+  - In embed mode too (the same review, C): a question's pre-emption no longer lets the mode's own page go
+    beside work no giving way removes: the load waits for a batch's pin, as any load does.
+  - A park is counted at what its last park here took off the card (the weights only), not at all its process
+    holds; a first park is counted whole, and what it leaves short is stopped as before.
+  - Where the floor refuses, a step that has a fallback is dropped AT ONCE (`Outcome.dropped`, a LoadDeferred
+    with no wait in its bound): the dense leg is withheld, the reranker leaves the fused order, the query stays
+    untranslated, and the model is asked again with the next request. The answer and the voice have no fallback
+    and keep their bounded wait, as does every load that is no question's.
+  - **The question of 15:25Z would still be dropped**, only at once instead of after 30 s: 17,088 − 12,288 =
+    4,800 MiB above the floor is less than the encoder's 5,705 MiB over the card plus a context's 3,262. Only
+    item 1 (the ARC counted) or item 3 (the chain's models parked ahead) would have given it the room.
+- **3, the engine session's, a design** (the operator, the same day, verbatim: "Point 3 was actually a design note:
+  the query has a definite workflow; every module can be pre-loaded while the previous is processing and unloaded
+  afterwards. At the end the first model of the chain is loaded again"). The question's chain is fixed (speech to
+  text, translation, the query encoders, the reranker, chat, the voice): while one stage runs, the next one's model
+  is loaded; a finished stage's model gives way, parked where admitted, else stopped; at the end the chain's first
+  model is loaded again, so the next question starts warm. How a finished stage's model leaves the card (the
+  operator, the same day, verbatim: "Both: parked where possible, else paged"): parked where its run is admitted to
+  park, otherwise left loaded and unprotected, so the driver pages it to host RAM when the next load needs the
+  room; never stopped for being done. It extends the question card's load-ahead
+  (app/question_card.py `load_ahead`, `after_search`); its design is the engine session's to write here.
+- **1, THE FUTURE STEP, a last resort, not built.** Count the ARC the kernel can take back (arcstats `size` −
+  `c_min`, as htop counts it) as available, once 2 and 3 have made what room they can. The ARC gives memory back
+  only over some seconds (15:22:40Z 13,255 MiB → 15:27:40Z 2,065), so it is a fallback, not a first answer. What
+  it would take:
+  - the same count in Louise's `host_short` and `_page`, and in the engine's per-buffer guard (0038 reads
+    MemAvailable itself; otherwise it refuses what Louise lets go). That is a new engine, and every encoder gated
+    on it;
+  - a row on the node before it is used: a load paging 6 GB into a host under the floor while the ARC is full,
+    with MemAvailable, the ARC and GTT sampled each second, and MemAvailable never under `zfs_arc_sys_free`;
+  - `zfs_arc_shrinker_limit` read first: a non-zero limit throttles how much the kernel's shrinker takes per
+    call, and a GPU spill outruns it (the global OOM of 11-30).
+
+71c55f81 (the voice's pins released at a question's start) does not reach this case: the bound was the host, not
+the pins.

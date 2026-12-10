@@ -995,6 +995,10 @@ def load_timeout_s(model: str) -> float:
 #: set inside `returns_on_request`
 _return_on_request: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "model_load_return_on_request", default=False)
+#: inside `returns_on_request`: the (server, model) whose return the caller's
+#: own request brings, each told ended when the request has been answered
+_returning: contextvars.ContextVar[list[tuple[str, str]] | None] = contextvars.ContextVar(
+    "model_load_returning", default=None)
 
 
 @contextmanager
@@ -1004,12 +1008,24 @@ def returns_on_request() -> Iterator[None]:
     weights back. For the gate's park cycles (app/hold/embedder.py
     `park_cycles`): the answer held to the bytes must be the first one
     computed on the weights that came back, not the one after a warm whose
-    vector nobody read. This thread only."""
+    vector nobody read. This thread only.
+
+    ITS ROOM IS HELD UNTIL THAT REQUEST HAS BEEN ANSWERED (München's review of
+    dc32926a, A): a room made by paging promises the host its bytes
+    (`model_evict._page`) until the load ends, and here the load ends with the
+    caller's request, not with a warm of ours. Told ended before it, a second
+    return read the host with nothing of this one counted out."""
+    returning: list[tuple[str, str]] = []
     token = _return_on_request.set(True)
+    held = _returning.set(returning)
     try:
         yield
     finally:
+        _returning.reset(held)
         _return_on_request.reset(token)
+        from app import model_evict
+        for server, model in returning:
+            model_evict.load_ended(server, model, True)    # no warm of ours to end it: a paged room is not kept
 
 
 def ensure_loaded(url: str, model: str | None, warm: Callable[[float], object], *,
@@ -1054,8 +1070,12 @@ def ensure_loaded(url: str, model: str | None, warm: Callable[[float], object], 
         deferred = _make_room(server, model)
         if deferred is not None:
             raise deferred                   # the copy back would page beside work
-        from app import model_evict
-        model_evict.load_ended(server, model, True)   # no warm of ours to end it: a paged room is not kept
+        returning = _returning.get()
+        if returning is not None:
+            returning.append((server, model))     # ended when the caller's request has been answered
+        else:
+            from app import model_evict
+            model_evict.load_ended(server, model, True)
         with _lock:
             _systems.pop(server, None)       # the request that follows changes what it says
         return None
@@ -1078,7 +1098,7 @@ def ensure_loaded(url: str, model: str | None, warm: Callable[[float], object], 
         # the load waits for the work beside it: never sent, and every caller
         # waiting on this flight is told the same
         flight.error = deferred
-        _record(ColdStart(time.time(), server, model, caller, 0.0, bound, f"deferred: {str(deferred)[:200]}"))
+        _record(ColdStart(time.time(), server, model, caller, 0.0, bound, f"deferred: {_ends(str(deferred))}"))
         with _lock:
             _flights.pop(key, None)
         flight.done.set()
@@ -1147,8 +1167,9 @@ def _make_room(server: str, model: str) -> LoadDeferred | None:
     except Exception:   # noqa: BLE001 — the load goes as before
         return None
     if got is not None and got.deferred:
+        # dropped at once (a question's step with a fallback, the host short): nothing was waited for
         return LoadDeferred(f"{model}: not loaded now — {got.why}", model=model,
-                            bound_s=model_evict.WORK_WAIT_S)
+                            bound_s=0.0 if got.dropped else model_evict.WORK_WAIT_S)
     return None
 
 
@@ -1248,6 +1269,19 @@ def message(c: ColdStart) -> str:
         what = f"warm {c.outcome} after {c.seconds:.1f} s — the request went as before"
     return (f"cold start: {c.model} on {c.server} {what} (for {c.caller}; "
             f"load bound {_seconds(c.bound_s)} s)")
+
+
+#: a reason kept in the record: this many characters of each end
+REASON_END = 200
+
+
+def _ends(text: str) -> str:
+    """A reason for the record with BOTH ENDS kept: the head names the model
+    and what it needed, the TAIL names why the load waits (München, the
+    question of 2026-12-10 15:26Z: the record cut at 200 characters stopped at
+    "… pinned by work in flight", before "under its floor of 12,288 MiB …: the
+    load waits" — the reason, which only the log's own line still carried)."""
+    return text if len(text) <= 2 * REASON_END + 3 else f"{text[:REASON_END]} … {text[-REASON_END:]}"
 
 
 def _record(c: ColdStart) -> None:

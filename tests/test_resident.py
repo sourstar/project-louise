@@ -1728,11 +1728,14 @@ def test_the_keepers_preload_over_the_card_is_made_only_by_paging(tmp_path, node
 
     def make_room(server, **kw):
         asked.append((kw["for_what"], kw.get("page_only")))
+        with model_evict._paging_lock:                 # what `_page` promises the host
+            model_evict._paging[(model_load.server_of(server), "louise-translate")] = (kw["need"], time.time())
         return model_evict.Outcome(True, kw["need"], 0, why="paged", paged=kw["need"])
     monkeypatch.setattr(model_evict, "make_room", make_room)
     out = _beat([])
     assert "louise-translate" in node.warmed and (SERVER, "louise-translate") not in out["out_of_budget"]
     assert asked == [("the preload of louise-translate", True)], "its room by paging only"
+    assert model_evict._paging == {}, "a warm that ended no load of ours ends its promise (München, dc32926a, B)"
     said = [t for _, t in node.said if "preloaded over the card, to be paged" in t]
     assert len(said) == 1 and said[0].startswith("resident: louise-translate — translation — ")
     node.held.discard("louise-translate")

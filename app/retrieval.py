@@ -39,7 +39,7 @@ from typing import Any, Callable
 
 import httpx
 from . import (cancel, catalog, collections as collections_mod, config, copy_state, db,
-               embeddings, model_load, fts, httpc, language_plan, refs, work_dedup)
+               embeddings, model_evict, model_load, fts, httpc, language_plan, refs, work_dedup)
 from . import work_kind as work_kind_mod
 # the refusal check by its own name: a test that swaps `httpc` for an httpx
 # client (tests/test_localai_backends.py) keeps it (#798, 2026-11-22)
@@ -546,7 +546,10 @@ def _rerank_held(query: str, hits: list[dict], recipe, budget_s: float, depth: i
     # no cold start logged (München, 2026-10-27 15:42)
     t_part = time.monotonic()
     try:
-        _warm_reranker(recipe)
+        # a question's reranker the host cannot hold is dropped AT ONCE: the fused order is its
+        # fallback (operator, 2026-12-10, app/model_evict.py `step_goes_on_without`)
+        with model_evict.step_goes_on_without():
+            _warm_reranker(recipe)
     except model_load.LoadTimeout as e:
         return _fused_order(hits, str(e))
     finally:
@@ -1183,8 +1186,11 @@ def _search_one_collection(con, collection, query: str, k: int, mode: str, trans
                 # text leg goes on — known before the encoder is even asked
                 dense_box["why"] = copy_state.vector_leg_withheld(collection)
                 # A5 (docs/notes/scheduling.md §12): the claim stands corpus
-                # embedding aside on the whole device while this query embeds
-                with dispatch.interactive(dispatch.Level.QUERY):
+                # embedding aside on the whole device while this query embeds;
+                # a question's encoder the host cannot hold is dropped AT ONCE —
+                # the text leg is this leg's fallback (operator, 2026-12-10,
+                # app/model_evict.py `step_goes_on_without`)
+                with dispatch.interactive(dispatch.Level.QUERY), model_evict.step_goes_on_without():
                     # the restriction is a PREFILTER (measured 2026-09-18)
                     if dense_box["why"] is None:
                         # the leg and its vector are this search's only once the

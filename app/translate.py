@@ -40,7 +40,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 
-from . import config, httpc, model_load
+from . import config, httpc, model_evict, model_load
 from .rage import dispatch
 from .rage import keep as rage_keep
 
@@ -132,8 +132,11 @@ def warm() -> None:
             _completion({"items": [{"text": "OK", "to": "it"}]}, bound_s,
                         dispatch.header_for(dispatch.Level.TRANSLATE), max_tokens=16)
 
-    model_load.ensure_loaded(config.TRANSLATE_URL, config.TRANSLATE_MODEL, warm_request,
-                             caller="translation", max_age_s=0.0)
+    # a question's translator the host cannot hold is dropped AT ONCE: the untranslated query is
+    # its fallback (operator, 2026-12-10, app/model_evict.py `step_goes_on_without`)
+    with model_evict.step_goes_on_without():
+        model_load.ensure_loaded(config.TRANSLATE_URL, config.TRANSLATE_MODEL, warm_request,
+                                 caller="translation", max_age_s=0.0)
 
 
 def languages() -> frozenset[str]:
