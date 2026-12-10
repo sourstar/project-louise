@@ -63,6 +63,18 @@ measured (published figures disagree).
     run out, so the re-creation is a symptom. The ~5 s lost per bad pass goes while calls are in flight, and the bad
     passes fall at different positions in W0 and W1, so the suspect is the host at that time. Asked of München:
     pass and context timestamps, and one W0 repeat with per-second host CPU, pressure and card busy.
+  - **2026-12-10, a 44 s gap on `2e4a80`** (11:04:16-11:05:00Z): no `/v1/embeddings` answer; one call in flight;
+    the B70's ccs at 0 %; no backend restart, load or park. Ruled out: VeGa's receipts. Their delivery fails a call
+    after 2 s (`RECEIPT_TIMEOUT_S`) and holds none for 44 s.
+    - **Where the engine's lines are:** its "context created/freed" lines are `SRV_INF`, printed at the default
+      verbosity. LocalAI v5.2.0 writes each backend's stderr to a file and copies it into its own log only at debug
+      (`pkg/model/process.go`). Read it at `/proc/<backend pid>/fd/2` or `GET /api/backend-logs/<model>`: no
+      restart and no `LOCALAI_LOG_LEVEL` needed.
+    - **This gap's files are lost:** München's 11:08Z redeploy replaced the backends.
+    - **The next gap is captured at its start by gapwatch** (`/root/measure/gapwatch/`):
+      - every `2e4a80` backend's stderr, wchan, stat and gdb stacks;
+      - py-spy of the wrappers and the worker;
+      - `/vega/loads`.
 - **#66, the live engine's five launch patches the v5.2.0 port left out, carried onto master:**
   `engine-520-launches.series`, engine `23c894a110b0`, v520/engine `0037`-`0041` (inner 1041-1045).
   - On SYCL's OpenCL CPU device, every case they add that the device can run passes
