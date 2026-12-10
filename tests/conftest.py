@@ -246,6 +246,16 @@ def no_model_is_pinned(monkeypatch):
     monkeypatch.setattr(model_pins, "_applies", lambda server, model: False)
     model_pins._retry_after.clear()
     yield
+    # a voice holder's release timer (speech.pinned, IDLE_S = 120 s) outlives
+    # its test: the next test's question released it (speech.release_idle)
+    # and its "voice pins ... released" event landed in that test's log
+    # (test_translate_model, after the speech tests, 2026-12-10)
+    from app import speech
+    with speech._lock:
+        for t in speech._timers.values():
+            t.cancel()
+        speech._timers.clear()
+        speech._in_flight.clear()
 
 
 @pytest.fixture(autouse=True)
