@@ -1206,7 +1206,9 @@ def warm_behind(url: str, model: str | None, warm: Callable[[float], object], *,
             return False
         if got is not None and got[1] is not None and time.monotonic() - got[1] < BEHIND_GRACE_S:
             return True
-        thread = threading.Thread(target=_load_behind, args=(key, url, model, warm, caller),
+        # the admin's question it loads for, its ask noted as made ahead (app/query_trace.py)
+        from app import query_trace
+        thread = threading.Thread(target=query_trace.ahead(_load_behind), args=(key, url, model, warm, caller),
                                   name=f"model-load-{model}", daemon=True)
         _behind[key] = [thread, None]
     thread.start()

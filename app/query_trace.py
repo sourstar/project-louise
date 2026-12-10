@@ -38,11 +38,16 @@ answer) and its `/ask/query`, `/v1/chat/completions`, `ask` over HTTP
   it was met in — `resident`, `paged` (its process's buffers in host memory,
   at least gpu.GpuProcess.PUSHED_OUT_FLOOR), `parked`, `cold` — and how it
   got there, and the bytes its process took back on the card between the
-  sample before the ask and the first after the answer. From what is already
+  sample before the ask and the first after the answer. A load made AHEAD
+  of its stage (question_card's loads ahead and after the search,
+  model_load's load behind its caller: `ahead`) is the question's first ask
+  of the model: the state and the reading "before" are taken there, and its
+  time is `ahead_ms` beside the stage's own `asked_ms`. From what is already
   read: model_load's cache and this trace's own samples of the GPU probe —
   no request of its own;
 - `room_decisions`: each room the question's loads met before going
-  (`model_load` → `model_evict.before_load`): the model, the seconds waited,
+  (`model_load` → `model_evict.before_load`): the model, whether the load was
+  made ahead of its stage, the seconds waited,
   the outcome's own fields as it gives them (`fits`, `why`, what it unloaded,
   parked, paged, the work beside, the host's reason, deferred), and the host's
   MemAvailable when it was decided;
@@ -77,7 +82,7 @@ import json
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any
@@ -354,19 +359,29 @@ class Trace:
         except Exception as e:   # noqa: BLE001
             self.data.setdefault("note_errors", []).append(f"{type(e).__name__}: {e}"[:200])
 
-    def model_asked(self, url: str, model: str) -> None:
-        """The question asks `model` for the first time: its state as
-        model_load's cache knows it now (loaded, parked, the process LocalAI
-        gave it). The caches only — never a request."""
+    def model_asked(self, url: str, model: str, *, ahead: bool = False) -> None:
+        """The question asks `model`: its stage's first ask, or (`ahead`) a
+        load made ahead of that stage. The question's FIRST ask of it, either
+        kind, takes its state as model_load's cache knows it then (loaded,
+        parked, the process LocalAI gave it) and dates the card's reading
+        "before". The caches only — never a request."""
         from app import model_load
         server = model_load.server_of(url)
         key = (server, model)
+        at = self._at()
         with self._uses_lock:
-            if key in self._uses:
-                return
-            at = self._at()
-            self._uses[key] = {"asked": round(at, 1), "at_asked": at, "t_asked": time.time(),
-                               "answered": None}
+            u = self._uses.get(key)
+            first = u is None
+            if first:
+                u = self._uses[key] = {"asked": None, "at_asked": None, "ahead": None, "at_first": at,
+                                       "t_first": time.time(), "answered": None}
+            if ahead:
+                if u["ahead"] is None and u["asked"] is None:     # ahead of the stage only
+                    u["ahead"] = round(at, 1)
+            elif u["asked"] is None:
+                u["asked"], u["at_asked"] = round(at, 1), at
+        if not first:
+            return
         got = model_load.cached_models(server)
         loaded = None if got is None or got[0] is None else model in got[0]
         parked = model_load.parked(server).get(model)
@@ -381,21 +396,23 @@ class Trace:
         key = (model_load.server_of(url), model)
         anchor = model_load._anchor.get(key)
         with self._uses_lock:
-            u = self._uses.setdefault(key, {"asked": None, "t_asked": None, "answered": None})
+            u = self._uses.setdefault(key, {"asked": None, "at_asked": None, "ahead": None, "at_first": None,
+                                            "t_first": None, "answered": None})
             if u["answered"] is None:
                 at = self._at()
                 u["answered"], u["at_answered"] = round(at, 1), at
                 # a cold model has its process only now
                 u["pid_after"] = anchor[0] if anchor else None
 
-    def model_room(self, url: str, model: str, outcome: Any, waited_s: float) -> None:
+    def model_room(self, url: str, model: str, outcome: Any, waited_s: float, *, ahead: bool = False) -> None:
         """The room `model`'s load met (`model_evict.before_load`'s outcome,
-        None: none was made) and how long deciding it took."""
+        None: none was made), how long deciding it took, and whether the load
+        was made ahead of its stage."""
         import dataclasses
 
         from app import model_load
         e: dict[str, Any] = {"ms": self.ms(), "server": model_load.server_of(url), "model": model,
-                             "waited_s": round(waited_s, 3)}
+                             "waited_s": round(waited_s, 3), "ahead": ahead}
         if outcome is None:
             e["outcome"] = None
         else:
@@ -497,14 +514,15 @@ class Trace:
         out = []
         for (server, model), u in uses.items():
             asked, answered = u.get("asked"), u.get("answered")
-            at_asked, at_answered = u.get("at_asked"), u.get("at_answered")
+            at_first, at_answered = u.get("at_first"), u.get("at_answered")
             pids = {p for p in (u.get("pid"), u.get("pid_after")) if p is not None}
-            before = _reading(self._procs, at_asked, before=True) if at_asked is not None else None
+            before = _reading(self._procs, at_first, before=True) if at_first is not None else None
             after = _reading(self._procs, at_answered, before=False) if at_answered is not None else None
             b, a = _held(before, pids), _held(after, pids)
             state = _state(u, b)
             done = first_word if model == config.CHAT_MODEL and first_word is not None else answered
-            e = {"server": server, "model": model, "asked_ms": asked, "answered_ms": answered,
+            e = {"server": server, "model": model, "ahead_ms": u.get("ahead"), "asked_ms": asked,
+                 "answered_ms": answered,
                  "first_output_ms": round(done - asked, 1) if done is not None and asked is not None else None,
                  "state": state, "how": None, "cache_age_s": u.get("cache_age_s")}
             if state == "parked":
@@ -512,8 +530,8 @@ class Trace:
                 e["parked_bytes"] = (u.get("parked") or (None,))[0]
             elif state == "paged":
                 e["how"] = "paged by the driver"
-            elif state == "cold" and u.get("t_asked") is not None and self._events_of is not None:
-                e["how"] = _safe(_last_event_of, model, u["t_asked"], self._events_of)
+            elif state == "cold" and u.get("t_first") is not None and self._events_of is not None:
+                e["how"] = _safe(_last_event_of, model, u["t_first"], self._events_of)
             if before is not None:
                 e["reading_before_ms"] = round(before[0], 1)
             if b is not None:
@@ -600,6 +618,32 @@ def within(trace: Trace | None, fn, /, *args: Any, **kw: Any) -> Any:
         return fn(*args, **kw)
 
 
+#: the block loads AHEAD of the stage that will ask (`ahead`)
+_ahead: contextvars.ContextVar[bool] = contextvars.ContextVar("query_trace_ahead", default=False)
+
+
+def ahead(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """`fn` for a thread that loads AHEAD of a stage (question_card's loads
+    ahead and after the search, model_load's load behind its caller): it runs
+    working for the question current where `ahead` is called, and its asks are
+    noted as made ahead. A plain thread does not inherit a ContextVar, so
+    without it those loads were never noted, and the stage's own ask then met
+    the model resident (architecture, 2026-12-10). `fn` itself where no
+    question is traced."""
+    trace = _current.get()
+    if trace is None:
+        return fn
+
+    def carried(*args: Any, **kw: Any) -> Any:
+        token = _ahead.set(True)
+        try:
+            with current(trace):
+                return fn(*args, **kw)
+        finally:
+            _ahead.reset(token)
+    return carried
+
+
 def asking(url: str | None, model: str | None) -> None:
     """The current question asks `model` at `url` (its first ask is kept).
     Nothing without an admin's question; never raises."""
@@ -607,7 +651,7 @@ def asking(url: str | None, model: str | None) -> None:
     if t is None or not url or not model:
         return
     try:
-        t.model_asked(url, model)
+        t.model_asked(url, model, ahead=_ahead.get())
     except Exception:   # noqa: BLE001, S110 — a trace never takes its question down
         pass
 
@@ -619,7 +663,7 @@ def room(url: str | None, model: str | None, outcome: Any, waited_s: float) -> N
     if t is None or not url or not model:
         return
     try:
-        t.model_room(url, model, outcome, waited_s)
+        t.model_room(url, model, outcome, waited_s, ahead=_ahead.get())
     except Exception:   # noqa: BLE001, S110 — a trace never takes its question down
         pass
 

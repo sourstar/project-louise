@@ -25,7 +25,8 @@ the question asked, with these fields:
 
 | field | meaning |
 |---|---|
-| `asked_ms`, `answered_ms` | the question's first ask of the model, and the model's first real answer, both in ms from the question's start. The ask is `model_load.ensure_loaded`, or the call itself for an encoder's query, the VAD, the STT and the TTS. The answer is `model_use.touch`, which every role calls after real work; checks and warms never call it. |
+| `ahead_ms` | a load made AHEAD of the stage that uses the model: question_card's loads ahead and after the search, or model_load's load behind its caller. These threads carry the question (`query_trace.ahead`). Its state and the reading "before" are taken at this first ask, so a model loaded ahead is met cold, not resident. Null where no load went ahead. |
+| `asked_ms`, `answered_ms` | the stage's own first ask of the model, and the model's first real answer, both in ms from the question's start. The ask is `model_load.ensure_loaded`, or the call itself for an encoder's query, the VAD, the STT and the TTS. The answer is `model_use.touch`, which every role calls after real work; checks and warms never call it. |
 | `first_output_ms` | the answer minus the ask. For the chat model, its first word minus the ask. |
 | `state` | how the question met the model: `resident`, `paged` (its process holds at least `gpu.GpuProcess.PUSHED_OUT_FLOOR`, 256 MiB, in host memory), `parked`, `cold` (not loaded), or null where nothing could be read |
 | `how` | `parked`, `paged by the driver`, or, for a cold model, the node's last `models` event naming it (the evictor's, the reclaimer's or a stop) |
@@ -37,6 +38,7 @@ Beside it, `room_decisions` holds one entry per load that met the room
 (`model_evict.before_load`, called by `model_load.ensure_loaded`). Each entry has:
 
 - `ms`, `server` and `model`;
+- `ahead`: true where the load was made ahead of its stage;
 - `waited_s`: how long deciding took;
 - `outcome`: the `Outcome` as it is, with its `why`, the bytes needed, the
   free bytes and the host bytes, or null where no room was made;
