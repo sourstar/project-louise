@@ -28,8 +28,11 @@ measured (published figures disagree).
 - **`parakeet-cpp-nemotron-3-diarization-asr` needs no engine work** (parakeet-on-our-backend.md §11.3). Its recognizer,
   `tdt_ctc-110m`, is read as shipped. In the entry's shape, 40/40 gRPC checks pass on the CPU. On 2 of 17 clips (not
   English, and the model is English-only) a near-tie differs from parakeet.cpp. There the float64 reference agrees
-  with ours. Our encoder is within 5e-7 of float64 and parakeet.cpp's within 3e-4, on the 0.6B too. Next: München's
-  card pass; moving the entry needs the operator's word.
+  with ours. Our encoder is within 5e-7 of float64 and parakeet.cpp's within 3e-4, on the 0.6B too.
+- **DECIDED (operator, 2026-12-10, "A"): that entry's `asr_model` becomes the multilingual `tdt-0.6b-v3`, and the
+  entry moves to our engine in the same step.** It happens after München's card pass, where a copy of the entry must
+  answer identically to the live STT entry: same file, engine and card. `tdt_ctc-110m` stays on disk until the
+  operator says otherwise.
 
 ### 2026-12-09
 

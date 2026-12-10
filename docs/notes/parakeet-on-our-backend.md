@@ -510,3 +510,8 @@ head. Both parakeet.cpp and ours decode it with TDT. `2e4a80fb0fc3` reads it wit
   larger rounding is parakeet.cpp's.
 - **A card pass is compared with our CPU answer.** Where it differs from parakeet.cpp's, the float64 reference
   decides.
+
+**Decided (the operator, 2026-12-10, "A"): the 110m is replaced.** The entry's `asr_model` becomes `tdt-0.6b-v3`,
+which is multilingual like the live STT, and the entry moves to our engine in the same step. That shape, the diarizer
+with `asr_model` set to the 0.6B, already passes §10.3's section C on the CPU. On the card, a copy of the entry must
+answer identically to the live STT entry before the live entry changes (München).
