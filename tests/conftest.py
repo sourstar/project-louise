@@ -165,6 +165,15 @@ def fresh_worker_state():
     from app.hold import cascade, cascade_keeper
     cascade.reset()
     cascade_keeper.reset()
+    # nor a voice pin's idle timer (app/speech.py `pinned`): armed by one test, a
+    # later test's question released it and logged it in that test's events
+    # (test_translate_model's page log, 2026-12-10, after 71c55f81)
+    from app import speech
+    with speech._lock:
+        for t in speech._timers.values():
+            t.cancel()
+        speech._timers.clear()
+        speech._in_flight.clear()
     yield
 
 
