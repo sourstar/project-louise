@@ -1613,8 +1613,8 @@ class RelayBody(BaseModel):
 
 
 def _relay_owner(request: Request) -> str:
-    v = getattr(request.state, "viewer", None)
-    return f"{v.role}:{v.name}" if v is not None else "nobody"
+    from . import question_chain
+    return question_chain.owner_of(getattr(request.state, "viewer", None))
 
 
 def _question_collections(names: list[str] | None) -> list:
@@ -1732,6 +1732,8 @@ def _relay_search(job: relay.Job, body: AskQueryBody, admin: bool | None = None)
 def _relay_search_traced(job: relay.Job, body: AskQueryBody, trace) -> dict:
     from . import question_card
     cols = _question_collections(body.collections)
+    # the question's chain at its search: its stages' models kept by it (app/question_chain.py)
+    question_card.chain_search(job.owner, cols, speed=body.speed)
     question_card.before_search(cols, speed=body.speed)
     # every model the question will meet, loaded ahead of its stage in the
     # room measured (operator, 2026-11-24; question_card.load_ahead)
@@ -1840,12 +1842,18 @@ def _relay_answer_job(job: relay.Job, chat, admin: bool | None = None) -> None:
     user = [m for m in chat.messages if m.get("role") == "user"]
     query = api._text_of(user[-1].get("content", "")) if user else ""
     trace = query_trace.start("answer", job.id, job.owner, query, admin=admin, search_id=chat.search_id)
+    # the question's chain at its answer; written (or not), the chain's first model is loaded again for
+    # the next question (operator, 2026-12-10, item 3; app/question_chain.py `end`)
+    from . import question_card, question_chain
+    question_card.chain_answer(job.owner)
     try:
         query_trace.within(trace, _relay_answer, job, chat, trace)
     except BaseException as e:
         if trace is not None:
             trace.end(error=f"{type(e).__name__}: {e}")
         raise
+    finally:
+        question_chain.end(job.owner)
     if trace is not None:
         trace.end()
 
@@ -2021,6 +2029,9 @@ async def ask_voice_heard(request: Request):
     # state and return, the first stage of a spoken question
     from . import query_trace
     seen_as, seen_admin = query_trace.viewer_of(request)
+    # a spoken question's first stage (app/question_chain.py): the voice activity model and speech to text
+    from . import question_card, question_chain
+    question_chain.step(who, "heard", question_card.heard_models())
     trace = (await run_in_threadpool(query_trace.start, "heard", "heard-" + secrets.token_hex(6), seen_as, "",
                                      admin=True) if seen_admin else None)
     try:

@@ -232,7 +232,42 @@ was always whole.
   operator, the same day, verbatim: "Both: parked where possible, else paged"): parked where its run is admitted to
   park, otherwise left loaded and unprotected, so the driver pages it to host RAM when the next load needs the
   room; never stopped for being done. It extends the question card's load-ahead
-  (app/question_card.py `load_ahead`, `after_search`); its design is the engine session's to write here.
+  (app/question_card.py `load_ahead`, `after_search`).
+- **3, built** (app/question_chain.py; the steps in app/web.py and app/api.py):
+  - THE CHAIN. A question's stages, each with its models in the order of use:
+    - `heard` (voice activity, speech to text): a spoken question only;
+    - `search` (chat for the language, the translation model under Quality, the query encoders, the rerankers);
+    - `answer` (chat);
+    - `voice` (text to speech).
+
+    There is one chain per person (the relay's owner) in this process. A later stage moves it on; an earlier stage starts the
+    next question's. A chain with no step for 120 s is dropped.
+  - WHAT STAYS (`protected`). The running stage's models stay, with the next stage's, and any model the chain used before and
+    uses again later. After the last stage, "the next" is the chain's first model.
+
+    Every other model of the chain gives way when a load needs its room:
+    - **Order:** `next_use` (Belady's MIN in `eligible`). A finished model goes before any model still needed; among those,
+      the one needed furthest ahead goes first.
+    - **How:** the way `make_room` already gives a question's room. A model is parked where its run is admitted; otherwise it is
+      paged, where the mode pages. It is stopped only where the host's floor refuses the page, or where the mode unloads.
+
+    A model asked outside any chain is protected as before. With no chain live, the protection is today's.
+  - AFTER THE SEARCH. With a chain live, the query encoders that `after_search` gave up for the answer's room are parked where
+    admitted, else left loaded for the answer's own load to page. They are never stopped.
+    - The plan's room (`_lru_room`, which stops what it takes) keeps every model of a chain.
+    - Not changed: the voice's stop before the search (spec 3). The voice is not a finished stage.
+  - PRE-LOADED. `load_ahead` is not changed: it loads the plan into measured room, so nothing pages beside work (rule A).
+    Its room can now come from a finished stage's model.
+  - THE END (`end`, when the answer has been written, or has failed). The chain's first model is loaded again if it is off
+    the card (a parked one is off the card):
+    - a spoken question reloads its `heard` stage;
+    - a typed question reloads its first model (chat).
+
+    The reload is Louise's own load (`model_use.not_work`, like the keeper's preload). It pre-empts nothing, and a load that
+    would page beside the voice's work waits like any load. It runs on its own thread, so the next question does not wait
+    for the keeper, which loads nothing until 300 s after the question's last step.
+  - The evidence record (docs/notes/paged-or-parked.md) shows how each finished model was met next: resident, paged,
+    parked or cold.
 - **1, THE FUTURE STEP, a last resort, not built.** Count the ARC the kernel can take back (arcstats `size` −
   `c_min`, as htop counts it) as available, once 2 and 3 have made what room they can. The ARC gives memory back
   only over some seconds (15:22:40Z 13,255 MiB → 15:27:40Z 2,065), so it is a fallback, not a first answer. What

@@ -473,3 +473,27 @@ def test_two_questions_asked_together_measure_the_same_card(monkeypatch, isolate
         a.stop()
         a.join(5)
     assert question_card._ahead_flying == {}
+
+
+def test_with_a_question_s_chain_a_finished_query_encoder_is_parked_or_left_never_stopped(
+        monkeypatch, isolated_config):
+    """Item 3 (operator, 2026-12-10: "Both: parked where possible, else paged"; app/question_chain.py):
+    after the search the room for the answer comes from parking the query encoders whose run is admitted
+    to park; one that cannot park is left loaded, for the answer's own load to page. Never stopped."""
+    from app import model_evict, question_chain
+    card = Card(loaded={"vega-4b", "bge-m3", "chat", "madlad", "rerank"}).install(monkeypatch)
+    warmed = _answer_setup(monkeypatch, card)
+    monkeypatch.setattr(resident, "_card", lambda: (32_656 * 2**20, 30_000 * 2**20))    # 1,023 MiB free
+    parked: list[str] = []
+    monkeypatch.setattr(model_load, "parks", lambda server: frozenset({"bge-m3"}))
+    monkeypatch.setattr(model_load, "parked", lambda server: {})
+    monkeypatch.setattr(model_evict, "_may_park", lambda server, model: True)
+    monkeypatch.setattr(model_load, "park", lambda server, m: parked.append(m) or (model_load.PARKED, 600 * 2**20))
+    question_chain.reset()
+    try:
+        question_chain.step("user:augusto", "answer", [((S, "chat"), None)], {"voice": [((S, "omnivoice"), None)]})
+        question_card.after_search(["gutenberg"], background=False)
+    finally:
+        question_chain.reset()
+    assert parked == ["bge-m3"] and card.asked == [], "parked where it parks; the 4B left loaded, not stopped"
+    assert {"vega-4b", "bge-m3"} <= card.loaded and warmed == ["omnivoice"]
