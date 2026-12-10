@@ -91,6 +91,10 @@ measured (published figures disagree).
       left only the two trace keys: a 153 s gap until all five were back.
     - The trace keys also change nemotron's VeGa run, since env is part of it: run `83908ad1…`, gated anew.
       Removing them should bring back `8529031c`.
+    - **Dropped at 12:09Z.** The new run was gated space by space on the `--gate` twin (7 spaces), about an hour of no
+      nemotron embedding. With the env back to its three keys, every space re-validated `8529031c` by 12:10:32Z.
+    - **A diagnostic env key costs a run change.** Taking such keys out of the run's identity would amend docs/09
+      (the operator's call). It is not proposed unless gapwatch's `ss` samples leave the side undecided.
 - **#66, the live engine's five launch patches the v5.2.0 port left out, carried onto master:**
   `engine-520-launches.series`, engine `23c894a110b0`, v520/engine `0037`-`0041` (inner 1041-1045).
   - On SYCL's OpenCL CPU device, every case they add that the device can run passes
