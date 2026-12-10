@@ -25,6 +25,11 @@ measured (published figures disagree).
   `audio-cpp-silero-vad` answers. Its embedders are exact and byte-equal to `12008e68e3f4`'s fingerprints, which
   stays installed for rollback. Speech to text matches parakeet.cpp's CPU path, 67/67 over gRPC and 64/64 over HTTP.
   Left on parakeet-cpp: `parakeet-cpp-nemotron-3-diarization-asr` (parakeet-on-our-backend.md §11.2).
+- **`parakeet-cpp-nemotron-3-diarization-asr` needs no engine work** (parakeet-on-our-backend.md §11.3). Its recognizer,
+  `tdt_ctc-110m`, is read as shipped. In the entry's shape, 40/40 gRPC checks pass on the CPU. On 2 of 17 clips (not
+  English, and the model is English-only) a near-tie differs from parakeet.cpp. There the float64 reference agrees
+  with ours. Our encoder is within 5e-7 of float64 and parakeet.cpp's within 3e-4, on the 0.6B too. Next: München's
+  card pass; moving the entry needs the operator's word.
 
 ### 2026-12-09
 

@@ -318,7 +318,9 @@ from our encoder:
   within 2e-4 at the printed 4 digits on every clip. End to end, the encoder's rounding goes through the joint, and a
   low-confidence token (0.56) moves by up to 0.0024. The encoder's median error is the same on short clips and on the
   long one, and it is spread over the whole clip, not gathered at tile edges or at the local window. Its lowest cosine
-  is on single frames (frame 540, 2.3e-2 relative).
+  is on single frames (frame 540, 2.3e-2 relative). *Corrected 2026-12-10: the rounding is parakeet.cpp's. A float64
+  NumPy reference was run on the same weights and the same mel. Our encoder output is within a median 5e-7 relative
+  of it, and parakeet.cpp's within 3e-4 (tts-read, mls-dutch0; §11.3 for the 110m).*
 - **The gate's bound is set from that split** (*first a flat 2e-3 on the end-to-end confidence, which long700
   crossed*). The decisions must be identical. The decoder alone must be within 5e-4. The encoder's median relative
   error must be within 5e-4. The end-to-end confidence is reported, not bound.
@@ -484,4 +486,27 @@ bundled safetensors.
 - `two_speakers.wav` identical to `12008e`; VAD 21 of 21; the STT park 1,480,186,624 B, its parked answer identical;
   chat, rerankers, TTS and MADLAD pass; no GPU reset.
 
-Left on parakeet-cpp: `parakeet-cpp-nemotron-3-diarization-asr`.
+Left on parakeet-cpp: `parakeet-cpp-nemotron-3-diarization-asr` (§11.3).
+
+### 11.3 The diarizer with `tdt_ctc-110m` (`parakeet-cpp-nemotron-3-diarization-asr`), CPU, 2026-12-10
+
+**The entry.** The diarizer `nemotron-3-diarization-q8_0.gguf`, with `asr_model:parakeet-cpp/tdt_ctc-110m-f16.gguf`.
+
+**The recognizer's file.** 267,452,544 B, sha256 `7f9a6376…81faf1` (checked here). It is NVIDIA's English
+`parakeet-tdt_ctc-110m`: `hybrid_tdt_ctc`, 17 layers × d 512, 80 mels, 1,024 pieces, a bias on every linear, and a CTC
+head. Both parakeet.cpp and ours decode it with TDT. `2e4a80fb0fc3` reads it with no engine change.
+
+| check (CPU) | result |
+|---|---|
+| §10.2's gate on 17 clips | 15 identical: text, token ids, token times, word times |
+| | 2 differ at near-ties: mls-portuguese1 at one word ("Vedurisolis", parakeet.cpp "Vedurisolius"), long700 at a few |
+| our decoder on parakeet.cpp's encoder output | identical decisions on all 17 |
+| the encoder against a float64 NumPy reference | ours: median 4e-7 relative; parakeet.cpp: 2.7e-4 |
+| the float64 encoder output, decoded (mls-portuguese1) | ours, not parakeet.cpp's |
+| §10.3's gRPC check, the 110m as the recognizer: A, B, C (this entry's shape), D, the refusals | 40 of 40 |
+
+- **long700 has no float64 decode.** It is 8,750 frames, so the attention is local.
+- **The two clips are not English**, and the model is English-only. Its near-ties are where rounding decides, and the
+  larger rounding is parakeet.cpp's.
+- **A card pass is compared with our CPU answer.** Where it differs from parakeet.cpp's, the float64 reference
+  decides.
