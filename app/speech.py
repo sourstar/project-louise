@@ -1071,6 +1071,8 @@ def _spoken(url: str, model: str, out: dict, *, background: bool = False) -> Any
         return httpc.post(f"{url}/v1/audio/speech", json=out, timeout=CALL_TIMEOUT_S)
     if background:
         return post()
+    from app import query_trace
+    query_trace.asking(url, model)                   # an admin's question, traced
     from app import model_evict
     return model_evict.ask_once_more(url, model, post)
 

@@ -149,9 +149,13 @@ def carry(fn: Callable[..., Any]) -> Callable[..., Any]:
     # model calls are the pre-run's, at its level and with no claim
     from app.rage import dispatch
     made_ahead = dispatch.ahead_now()
+    # and the admin's question it works for (app/query_trace.py `current`):
+    # the models a pool thread asks are noted in that question's line
+    from app import query_trace
+    traced = query_trace.now()
 
     def carried(*args: Any, **kwargs: Any) -> Any:
-        with viewing.restored(seen):
+        with viewing.restored(seen), query_trace.current(traced):
             if made_ahead is None:
                 return run(token, fn, *args, **kwargs)
             with dispatch.ahead(made_ahead):

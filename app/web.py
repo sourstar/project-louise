@@ -912,7 +912,7 @@ def ask_suggest(request: Request, body: AskSuggestBody):
     who, admin = query_trace.viewer_of(request)
     trace = query_trace.start("followups", "followups-" + secrets.token_hex(6), who, body.question, admin=admin)
     try:
-        with dispatch.question():
+        with dispatch.question(), query_trace.current(trace):
             got = followups.suggest(body.question, body.answer, lang)
     except BaseException as e:
         if trace is not None:
@@ -1563,7 +1563,7 @@ async def ask_query(request: Request, body: AskQueryBody):
     trace = await run_in_threadpool(query_trace.start, "search", "query-" + secrets.token_hex(6), who, body.query,
                                     admin=admin)
     try:
-        result = await cancel.while_connected(request, _ask_result, body)
+        result = await cancel.while_connected(request, query_trace.within, trace, _ask_result, body)
     except cancel.Cancelled:
         if trace is not None:
             trace.end(error="cancelled: the page's request went")
@@ -1715,7 +1715,8 @@ def _relay_search(job: relay.Job, body: AskQueryBody, admin: bool | None = None)
     # an admin's question, traced for timing and quality (app/query_trace.py)
     trace = query_trace.start("search", job.id, job.owner, body.query, admin=admin)
     try:
-        result = _relay_search_traced(job, body, trace)
+        # the models it asks noted in its line (query_trace `current`)
+        result = query_trace.within(trace, _relay_search_traced, job, body, trace)
     except BaseException as e:
         if trace is not None:
             trace.end(error=f"{type(e).__name__}: {e}")
@@ -1840,7 +1841,7 @@ def _relay_answer_job(job: relay.Job, chat, admin: bool | None = None) -> None:
     query = api._text_of(user[-1].get("content", "")) if user else ""
     trace = query_trace.start("answer", job.id, job.owner, query, admin=admin, search_id=chat.search_id)
     try:
-        _relay_answer(job, chat, trace)
+        query_trace.within(trace, _relay_answer, job, chat, trace)
     except BaseException as e:
         if trace is not None:
             trace.end(error=f"{type(e).__name__}: {e}")
@@ -2016,14 +2017,27 @@ async def ask_voice_heard(request: Request):
     # nothing at all where speaker recognition is off or nobody is enrolled
     ident = speaker.identification()
     hook = {"on_speech": ident.hear} if ident is not None else {}
+    # an admin's clip, traced (app/query_trace.py): the VAD's and the STT's
+    # state and return, the first stage of a spoken question
+    from . import query_trace
+    seen_as, seen_admin = query_trace.viewer_of(request)
+    trace = (await run_in_threadpool(query_trace.start, "heard", "heard-" + secrets.token_hex(6), seen_as, "",
+                                     admin=True) if seen_admin else None)
     try:
-        got = await run_in_threadpool(transcribe.transcribe, audio, "utterance.wav", "audio/wav", fields,
-                                      None, HEARD_DEADLINE_S, **hook)
+        got = await run_in_threadpool(query_trace.within, trace, transcribe.transcribe, audio, "utterance.wav",
+                                      "audio/wav", fields, None, HEARD_DEADLINE_S, **hook)
+    except BaseException as e:
+        if trace is not None:
+            trace.end(error=f"{type(e).__name__}: {e}")
+        raise
     finally:
         with _heard_lock:
             _heard_busy.discard(who)
     stt_s = round(sum(d for n, d in got.timing if n == "stt") / 1000.0, 2)
     vad = got.vad.split(":")[0]
+    if trace is not None:
+        trace.note(seconds=round(seconds, 2), vad=got.vad, stt_s=stt_s)
+        trace.end(error=None if got.status == 200 else f"HTTP {got.status}")
     if got.status != 200:
         print(f"{time.strftime('%H:%M:%S')} [voice] heard {seconds:.1f} s, vad {vad}, stt {stt_s} s: "
               f"failed (HTTP {got.status})", flush=True)

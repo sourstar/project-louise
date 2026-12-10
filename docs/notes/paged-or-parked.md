@@ -1,0 +1,81 @@
+# Paged or parked: the evidence, per model (2026-12-10)
+
+**The question.** The operator, 2026-12-10, through München: "For moe model
+paging might be preferable, however it's your call, do some logging of only
+augusto and admin to collect some evidence and decide in some days". A model
+that a question has finished with gives its card room back in one of two ways:
+
+- parked (`POST /backend/park`: its whole weights go to host memory and come
+  back at its next use);
+- paged (the xe driver moves its idle buffers to host memory, and brings them
+  back as they are touched).
+
+Paging may win for a MoE model, the 35B-A3B above all, because a request
+touches only its active experts' pages.
+
+**The rule until the decision** (the operator, "Both: parked where possible,
+else paged"): park where the run is admitted to park, else page. Nothing is
+stopped, except where the host floor refuses (412).
+
+## What is recorded
+
+An admin's question line in `state/query-traces/<day>.jsonl`
+(app/query_trace.py) has a `models_used` field. It holds one entry per model
+the question asked, with these fields:
+
+| field | meaning |
+|---|---|
+| `asked_ms`, `answered_ms` | the question's first ask of the model, and the model's first real answer, both in ms from the question's start. The ask is `model_load.ensure_loaded`, or the call itself for an encoder's query, the VAD, the STT and the TTS. The answer is `model_use.touch`, which every role calls after real work; checks and warms never call it. |
+| `first_output_ms` | the answer minus the ask. For the chat model, its first word minus the ask. |
+| `state` | how the question met the model: `resident`, `paged` (its process holds at least `gpu.GpuProcess.PUSHED_OUT_FLOOR`, 256 MiB, in host memory), `parked`, `cold` (not loaded), or null where nothing could be read |
+| `how` | `parked`, `paged by the driver`, or, for a cold model, the node's last `models` event naming it (the evictor's, the reclaimer's or a stop) |
+| `card_bytes_before/after`, `host_bytes_before/after` | its process's bytes in the GPU probe's reading before the ask and after the answer. The probe reports LocalAI's pid, or the pid of the VeGa wrapper above the engine. |
+| `moved_back_bytes` | the bytes its process took back on the card between those two readings (the whole load for a cold model) |
+| `parked_bytes` | for a parked model, its size in host memory, as `/system` said |
+
+Beside it, `room_decisions` holds one entry per load that met the room
+(`model_evict.before_load`, called by `model_load.ensure_loaded`). Each entry has:
+
+- `ms`, `server` and `model`;
+- `waited_s`: how long deciding took;
+- `outcome`: the `Outcome` as it is, with its `why`, the bytes needed, the
+  free bytes and the host bytes, or null where no room was made;
+- `deferred`: true when the load had to wait;
+- `mem_available`: the host's MemAvailable at the decision, in kB.
+
+What a FINISHED stage did with its model (parked, left to page, stopped,
+kept) comes with the question pipeline (3), which makes that decision.
+
+The record makes no request of its own. It reads model_load's cache and the
+trace's own samples of the GPU probe, taken every second. The reading "before"
+can be up to a second old; `reading_before_ms` gives its time.
+
+It records only an admin's questions, through these routes:
+
+- the Ask page's search and answer;
+- `/ask/query`;
+- the follow-ups;
+- `/v1/chat/completions`. For a STREAMED answer only its search is recorded: the
+  generator runs outside the request's context;
+- `ask` over HTTP and the MCP;
+- the voice clip (`heard`), for the VAD and the STT;
+- the first sentence of a reading (`speech`), for the TTS.
+
+## Reading it
+
+    python3 -I tools/measure/paged_or_parked.py /data/state/query-traces --since 2026-12-11
+
+This prints one row per model and state: the number of uses, the time to the
+first useful output (median, p90, max) and the median bytes moved back.
+
+## What the evidence can and cannot show yet
+
+- **The 35B-A3B cannot park today.** Its file has no park lines. Its weights
+  are about 20 GB, and the host had 17,088 − 12,288 = 4,800 MiB above the
+  floor at 15:26Z. So its record will show paged and cold uses only. A parked
+  arm needs the operator's word on its park lines and a host with room
+  (counting the ARC is the operator's "last resort for the future").
+- **In query mode nothing is unloaded while the host has memory**
+  (model_evict `rule`), so most models are met resident or paged. Parked uses
+  of the models that park today, the STT trio and bge-m3, become frequent once
+  the question pipeline (3) parks finished stages.
