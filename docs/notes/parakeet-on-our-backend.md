@@ -526,8 +526,8 @@ unclear.*
 - **The load:** it accepted the `-b70` env and the live sampling parameters.
 - **The park:** 1,480,186,624 B, and the parked answer is identical.
 - **Times:**
-  - the 84 HTTP requests took 24.1 s on the copy, against 19.9 s on the live STT entry (not split from the copy's
-    first load);
+  - the 84 HTTP requests took 24.1 s on the copy, against 19.9 s on the live STT entry. The copy's first request
+    included its load (5.8 s); its other 83 took ~18.3 s. No per-request slowdown;
   - the long file over gRPC: plain 3.9 s, words 3.8 s, diarize 8.5 s, `include_text` 5.5 s.
 - **The live entry changed in place:**
   - the backend, the env and the recognizer changed, and park is on;
