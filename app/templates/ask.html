@@ -825,17 +825,30 @@ function showFollowups(){
     b.textContent=f.text; b.title='ask this question'; b.onclick=()=>pickFollowup(i+1);
     list.appendChild(b);
   });
+  box.querySelector('.followups-by').textContent='suggested by the model';
   box.hidden=!follows.length;
+}
+function followupsNone(why){
+  const box=document.getElementById('followups'); if(!box)return;
+  box.querySelector('.followup-list').replaceChildren();
+  box.querySelector('.followups-by').textContent='no follow-up questions: '+why;
+  box.hidden=false;
 }
 async function offerFollowups(q,answer,want,me){
   if(!followupsOn()||!answer.trim())return;
-  let d=null;
+  let d=null, why='';
   try{
     const r=await fetch('/ask/suggest',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({question:q.slice(0,4000),answer:answer.slice(-20000),lang:want})});
-    if(r.ok)d=await r.json();
-  }catch(e){}
-  if(me!==goSeq||!d||!(d.suggestions||[]).length)return;   // another question since, or none
+    if(r.ok)d=await r.json(); else why='the node did not answer (HTTP '+r.status+')';
+  }catch(e){why='the node could not be reached'}
+  if(me!==goSeq)return;                                      // another question since
+  if(!d||!(d.suggestions||[]).length){
+    // NONE IS SAID, never silence (RULE 2; operator, 2026-12-10: "despite
+    // selected, I did not get the follow up questions"): `by` names why
+    why=why||String((d&&d.by)||'none').replace(/^none:\s*/,'');
+    followupsNone(why); return;
+  }
   const shown=d.suggestions.map(text=>({text,job:null}));
   follows=shown; showFollowups();
   // HANDS-FREE: the offer is the reading's last sentence, while it reads
