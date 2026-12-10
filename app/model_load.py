@@ -1075,7 +1075,7 @@ def ensure_loaded(url: str, model: str | None, warm: Callable[[float], object], 
         # the load waits for the work beside it: never sent, and every caller
         # waiting on this flight is told the same
         flight.error = deferred
-        _record(ColdStart(time.time(), server, model, caller, 0.0, bound, f"deferred: {str(deferred)[:200]}"))
+        _record(ColdStart(time.time(), server, model, caller, 0.0, bound, f"deferred: {_ends(str(deferred))}"))
         with _lock:
             _flights.pop(key, None)
         flight.done.set()
@@ -1242,6 +1242,19 @@ def message(c: ColdStart) -> str:
         what = f"warm {c.outcome} after {c.seconds:.1f} s — the request went as before"
     return (f"cold start: {c.model} on {c.server} {what} (for {c.caller}; "
             f"load bound {_seconds(c.bound_s)} s)")
+
+
+#: a reason kept in the record: this many characters of each end
+REASON_END = 200
+
+
+def _ends(text: str) -> str:
+    """A reason for the record with BOTH ENDS kept: the head names the model
+    and what it needed, the TAIL names why the load waits (München, the
+    question of 2026-12-10 15:26Z: the record cut at 200 characters stopped at
+    "… pinned by work in flight", before "under its floor of 12,288 MiB …: the
+    load waits" — the reason, which only the log's own line still carried)."""
+    return text if len(text) <= 2 * REASON_END + 3 else f"{text[:REASON_END]} … {text[-REASON_END:]}"
 
 
 def _record(c: ColdStart) -> None:

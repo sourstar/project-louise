@@ -159,3 +159,44 @@ The backout copy is in `localai-backends-bak-host-*` (engine `2730aa92d06d`, ser
   twin, T4 back to back on `2730aa92d06d` and `ab5574b6d386` under the same load. If it holds, the fix
   decides identically: ask the device only when MemAvailable less the buffer could fall under the floor, and
   once per process for the baseline. A host far above its floor then never pays the query.
+
+## A person's question held by the floor while the ARC held 13 GB (2026-12-10)
+
+**What happened** (München, the question "Parlami della Repubblica di Weimar.", 15:25:21Z, 70.6 s).
+- The node was in query mode. gutenberg's query encoder (vega-qwen3-embedding-4b, 5,685 MiB) and the reranker
+  (louise-rerank-nemotron-1b, 3,348 MiB) were cold, on a card full of the question's own models and of the voice
+  (pinned 120 s after its last call).
+- What could give way held 1 MiB. A question pre-empts and never pages (`make_room` `preempt`), so the host was
+  checked (`host_short`). Both loads were refused by the floor:
+  - 15:26:00Z: "the 5,705 MiB it is over the card would page to a host with 17,088 MiB available, under its floor
+    of 12,288 MiB plus a context's 3,262: the load waits";
+  - 15:26:32Z: the reranker, 3,368 MiB over, 16,813 MiB available.
+- Each waited `WORK_WAIT_S` (30 s), then:
+  - the dense leg was withheld;
+  - the list was given in fused order, not reranked.
+
+**The host had the memory.** MemAvailable does not count the ZFS ARC. These are arc-day's 5-minute samples:
+
+| time | ARC | MemAvailable |
+|---|---|---|
+| 15:22:40Z | 13,255 MiB | 16,941 MiB |
+| 15:27:40Z | 2,065 MiB | 23,045 MiB |
+| 15:32:40Z | 16,371 MiB | 20,925 MiB |
+
+The kernel took about 11 GB back from the ARC within minutes. Counted, both loads would have paged without touching
+the floor.
+
+**Fixed here:** the cold-start record cut a deferral's reason at 200 characters, before the part naming the bound.
+It now keeps the reason whole up to 403 characters, otherwise both ends (`model_load._ends`). The log's own line
+was always whole.
+
+**Open, the operator's:** how the floor sees the ARC.
+- (A) as is;
+- (B) count the ARC the kernel can take back (size − c_min) in Louise's check and in the engine's per-buffer guard
+  (0038 reads MemAvailable itself);
+- (C) make the ARC leave room on its own: `zfs_arc_sys_free` from 6 GiB to the floor + a context + the largest
+  question load, about 21 GiB;
+- (D) shrink the ARC at a question's start.
+
+71c55f81 (the voice's pins released at a question's start) does not reach this case: the bound was the host, not
+the pins.

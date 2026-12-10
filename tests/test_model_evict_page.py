@@ -532,6 +532,32 @@ def test_the_cold_load_past_the_hosts_floor_is_never_sent_and_says_why(paging, m
     assert len(said) == 1 and "nothing pages past the host's floor" in said[0]
 
 
+def test_the_record_of_a_deferred_load_keeps_the_reason_s_tail(paging, monkeypatch):
+    """München, 2026-12-10 15:26Z: the cold-start record cut the reason at 200
+    characters, after "… pinned by work in flight" and before the part that
+    said WHICH bound held the load — "under its floor of 12,288 MiB …: the load
+    waits". That reason is now kept whole; a longer one keeps both ends."""
+    _full(paging)
+    head = ("vega-qwen3-embedding-4b needs 5,685 MiB, 0 MiB free under the 0.98 line, and the models that "
+            "may give way to it hold 1 MiB — silero-vad, louise-tts-omnivoice, parakeet-b70 pinned by work "
+            "in flight")
+    tail = ("the 5,705 MiB it is over the card would page to a host with 17,088 MiB available, under its "
+            "floor of 12,288 MiB plus a context's 3,262: the load waits")
+    monkeypatch.setattr(model_load, "loaded_models", lambda server, max_age_s=None: frozenset())
+    records: list[model_load.ColdStart] = []
+    monkeypatch.setattr(model_load, "_record", records.append)
+    for why in (f"{head} — and {tail}", f"{head}{', another-model' * 40} — and {tail}"):
+        got = model_evict.Outcome(False, 5_685 * MIB, 0, why=why, host=tail)
+        monkeypatch.setattr(model_evict, "before_load", lambda server, model, got=got: got)
+        with pytest.raises(model_load.LoadDeferred):
+            model_load.ensure_loaded(S, "vega-qwen3-embedding-4b", lambda bound: None, caller="search")
+    whole, cut = (r.outcome for r in records)
+    assert whole == f"deferred: vega-qwen3-embedding-4b: not loaded now — {head} — and {tail}", "kept whole"
+    assert cut.startswith("deferred: vega-qwen3-embedding-4b: not loaded now — vega-qwen3") and " … " in cut
+    assert cut.endswith("plus a context's 3,262: the load waits"), "the tail names the bound"
+    assert len(cut) <= len("deferred: ") + 2 * model_load.REASON_END + 3
+
+
 # ---- EMBED MODE: UNLOAD PAST 30 MINUTES, PAGE OTHERWISE ----------------------
 #
 # The operator, 2026-12-02: "C but unload upon need if the model has not been
