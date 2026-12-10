@@ -64,6 +64,15 @@ class StandIn:
         self.w_restart_at = None        # at this return the WRAPPER's counts start again (a new wrapper process)
         self.no_context_created = False # the wrapper counts no context for a return
         self.vega_paths: list[tuple[str, dict]] = []
+        # `beside`: a chat model that streams its answer, a token every `chat_step` s, beside the copy
+        self.chat_step = 0.003
+        self.chat_len = 400             # tokens before it stops on its own
+        self.copy_pid, self.chat_pid = 4711, 5150
+        self.chat_running = False
+        self.parked_during_chat = False
+        self.chat_breaks_on_park = False    # the fault: a park beside the decode ends its stream with an error
+        self.chat_moves_on_park = False     # ... or changes its text
+        self.chat_dies_on_park = False      # ... or takes its process down (a new process answers)
         self.calls: list[str] = []
         self.headers: list[dict] = []
         self.lock = threading.Lock()
@@ -74,7 +83,8 @@ class StandIn:
         return [b / 255.0 for b in h[:8]]
 
     def row(self) -> dict:
-        row = {"id": "copy", "backend": "louise-sycl-f16-llama-cpp-ed93e3c1b2e2-stack"}
+        row = {"id": "copy", "backend": "louise-sycl-f16-llama-cpp-ed93e3c1b2e2-stack",
+               "process": {"pid": self.copy_pid}}
         if self.parks_flag:
             row["parks"] = True
             row["state"] = self.state
@@ -110,7 +120,9 @@ def localai():
             stand_in.calls.append(f"GET {self.path}")
             stand_in.headers.append(dict(self.headers))
             if self.path == "/system":
-                self._answer(200, {"backends": [], "loaded_models": [stand_in.row(), {"id": "another", "size_vram": 5}]})
+                self._answer(200, {"backends": [], "loaded_models": [
+                    stand_in.row(), {"id": "another", "size_vram": 5},
+                    {"id": "chat", "size_vram": 20 << 30, "process": {"pid": stand_in.chat_pid}}]})
             elif self.path == "/api/settings":
                 self._answer(200, stand_in.settings)
             elif self.path.startswith("/vega/"):
@@ -135,6 +147,28 @@ def localai():
             else:
                 self._answer(404, {"error": {"code": 404, "message": "Resource not found"}})
 
+        def _stream(self, body: dict) -> None:
+            """the chat model's answer as LocalAI streams it (server-sent events), a token at a time"""
+            n = min(int(body.get("max_tokens") or 16), stand_in.chat_len)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            stand_in.chat_running, stand_in.parked_during_chat = True, False
+            try:
+                for i in range(n):
+                    time.sleep(stand_in.chat_step)
+                    if stand_in.parked_during_chat and stand_in.chat_breaks_on_park:
+                        self.wfile.write(b'data: {"error": {"code": 500, "message": "device lost"}}\n\n')
+                        return
+                    word = f"x{i} " if stand_in.parked_during_chat and stand_in.chat_moves_on_park else f"w{i} "
+                    chunk = {"choices": [{"index": 0, "delta": {"content": word}, "finish_reason": None}]}
+                    self.wfile.write(b"data: " + json.dumps(chunk).encode() + b"\n\n")
+                    self.wfile.flush()
+                end = {"choices": [{"index": 0, "delta": {}, "finish_reason": "length" if n < stand_in.chat_len else "stop"}]}
+                self.wfile.write(b"data: " + json.dumps(end).encode() + b"\n\ndata: [DONE]\n\n")
+            finally:
+                stand_in.chat_running = False
+
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
             stand_in.calls.append(f"POST {self.path}")
@@ -153,8 +187,14 @@ def localai():
                     return self._error(412, "parking_off", "parking is off: no host memory floor is set")
                 if stand_in.state != "parked" and not stand_in.uncounted_park:
                     stand_in.n_parks += 1
+                if stand_in.chat_running:
+                    stand_in.parked_during_chat = True
+                    if stand_in.chat_dies_on_park:
+                        stand_in.chat_pid += 1
                 stand_in.state = "parked"
                 return self._answer(200, {"message": "model parked", "parked": stand_in.row()["parked"]})
+            if self.path == "/v1/chat/completions":
+                return self._stream(body)
             if self.path in ("/backend/load", "/v1/embeddings"):
                 if stand_in.state == "parked":
                     with stand_in.lock:
@@ -529,3 +569,59 @@ def test_what_it_reads_of_an_answer():
                           "parked": {"size_host": 2 * MIB, "since": "t"}}) == \
         "parks, state 'parked', size_vram 1 MiB, 2 MiB on the host since t"
     assert tool.digest([[0.5]]) == tool.digest([[0.5]]) != tool.digest([[0.25]])
+
+
+def test_parks_beside_a_decode_pass_and_say_what_they_cost(localai):
+    """architecture, 2026-12-10: "was parking an idle model ever measured while another model computes on the
+    card?" - `beside` parks the copy while the chat model decodes, one park per answer, the return after it."""
+    stand_in, server = localai
+    passed, lines = tool.beside(server, "copy", "chat", 3, 120, 20)
+    assert passed, "\n".join(lines)
+    assert lines[0].startswith("before: copy parks, state 'loaded'") and "pid 4711" in lines[0] and "chat pid 5150" in lines[0]
+    assert lines[1].startswith("alone 1: 120 tokens, ") and lines[2].startswith("alone 2: 120 tokens, ")
+    assert lines[3] == "the two answers alone are the same text: held beside"
+    rounds = [ln for ln in lines if ln.startswith("round ")]
+    assert len(rounds) == 3
+    for r in rounds:
+        at = int(r.split("parked at token ")[1].split(" ")[0])
+        assert 20 <= at < 120, r
+        assert "text the same" in r and r.endswith("vectors identical")
+    assert lines[-3].startswith("3 of 3 parks beside the decode: parked, counted, back with the same bytes, every "
+                                "answer whole and the same text, both processes the same (pids 4711, 5150)")
+    assert lines[-2].startswith("the cost: the decode ") and "against alone's longest" in lines[-2]
+    assert "dmesg" in lines[-1]
+    assert (stand_in.n_parks, stand_in.n_unparks) == (3, 3)
+    assert stand_in.calls.count("POST /backend/park") == 3 and stand_in.calls.count("POST /v1/chat/completions") == 5
+
+
+@pytest.mark.parametrize("fault, says", [
+    ("chat_breaks_on_park", "FAIL: round 1: the answer during the park did not end normally"),
+    ("chat_moves_on_park", "FAIL: round 1: the answer beside the park is not the answer alone"),
+    ("chat_dies_on_park", "FAIL: round 1: a process changed: the copy's pid 4711 -> 4711, the chat's 5150 -> 5151"),
+])
+def test_a_decode_the_park_harms_fails(localai, fault, says):
+    stand_in, server = localai
+    setattr(stand_in, fault, True)
+    passed, lines = tool.beside(server, "copy", "chat", 2, 120, 20)
+    assert not passed and lines[-1].startswith(says), "\n".join(lines)
+
+
+def test_a_park_that_comes_too_late_or_a_short_host_is_not_run_rather_than_failed(localai):
+    stand_in, server = localai
+    stand_in.chat_len = 10
+    passed, lines = tool.beside(server, "copy", "chat", 2, 120, 20)
+    assert not passed and lines[-1].startswith("NOT RUN: round 1: the answer ended after "), lines[-1]
+    stand_in.chat_len = 400
+    stand_in.park_answer = (412, "host_memory_floor")
+    passed, lines = tool.beside(server, "copy", "chat", 2, 120, 20)
+    assert not passed and lines[-1].startswith("NOT RUN: round 1: the park was refused 412 host_memory_floor"), lines[-1]
+    passed, lines = tool.beside(server, "copy", "nobody", 2, 120, 20)
+    assert not passed and lines == ["NOT RUN: /system does not list nobody as loaded: ask it once first"]
+
+
+def test_beside_on_the_command_line(localai, capsys, monkeypatch):
+    _, server = localai
+    monkeypatch.setattr("sys.argv", ["park_http.py", "beside", server.base, "copy", "--chat", "chat", "-n", "1",
+                                     "--tokens", "60", "--at", "10"])
+    assert tool.main() == 0
+    assert "1 of 1 parks beside the decode" in capsys.readouterr().out
