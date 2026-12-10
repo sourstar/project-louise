@@ -18,6 +18,14 @@ build at 12 cores, the GPU uncapped. The card's noise (operator): 0.2 sone
 idle, 3.1 sone at full load, coil whine ~0.9 sone; its fan range is being
 measured (published figures disagree).
 
+### 2026-12-10
+
+- **The voice engine is ours: `2e4a80fb0fc3` live since 07:00:27Z** (the operator: "Build step 2 and switch the
+  voice engine"). It serves VeGa and every B70 voice entry: diarization, speech to text, VAD as
+  `audio-cpp-silero-vad` answers. Its embedders are exact and byte-equal to `12008e68e3f4`'s fingerprints, which
+  stays installed for rollback. Speech to text matches parakeet.cpp's CPU path, 67/67 over gRPC and 64/64 over HTTP.
+  Left on parakeet-cpp: `parakeet-cpp-nemotron-3-diarization-asr` (parakeet-on-our-backend.md §11.2).
+
 ### 2026-12-09
 
 - **The node's LocalAI clone reset** (operator, "Reset" / "Yes, reset to live-p19"). `core-p1-v5/src-clone` on

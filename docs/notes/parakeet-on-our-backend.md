@@ -475,5 +475,13 @@ bundled safetensors.
 - A value that does not parse fails the load. audio-cpp fails at the first request.
 - Unknown option keys are ignored, as the backend's other options are. How audio-cpp treats them is not checked here.
 
-**Open.** München builds `2e4a80fb0fc3` and takes the VAD rows against the live `audio-cpp-silero-vad` on the same
-clips. Moving any live entry needs the operator's word.
+**Live since 2026-12-10 07:00:27Z** (the operator, relayed by München: "Build step 2 and switch the voice engine").
+`2e4a80fb0fc3` serves VeGa and every B70 voice entry; `12008e68e3f4` stays installed for rollback. München's gates:
+
+- embedders exact, each fingerprint byte-equal to its `12008e` statement: bge-m3, medcpt-query, nemotron, qwen3-4b;
+- STT equal to parakeet.cpp's CPU path, 67 of 67 over gRPC and 64 of 64 over HTTP. The live `-b70` Vulkan entry was
+  not the reference: only 29 of its 64 answers matched the CPU's;
+- `two_speakers.wav` identical to `12008e`; VAD 21 of 21; the STT park 1,480,186,624 B, its parked answer identical;
+  chat, rerankers, TTS and MADLAD pass; no GPU reset.
+
+Left on parakeet-cpp: `parakeet-cpp-nemotron-3-diarization-asr`.
