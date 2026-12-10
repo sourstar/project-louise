@@ -41,8 +41,10 @@ answer) and its `/ask/query`, `/v1/chat/completions`, `ask` over HTTP
   sample before the ask and the first after the answer. A load made AHEAD
   of its stage (question_card's loads ahead and after the search,
   model_load's load behind its caller: `ahead`) is the question's first ask
-  of the model: the state and the reading "before" are taken there, and its
-  time is `ahead_ms` beside the stage's own `asked_ms`. From what is already
+  of the model: the state and the reading "before" are taken there, its
+  time is `ahead_ms` beside the stage's own `asked_ms`, and when that load
+  returned is `ahead_ready_ms` (null where it raised): what the load cost,
+  hidden from the stage. From what is already
   read: model_load's cache and this trace's own samples of the GPU probe —
   no request of its own;
 - `room_decisions`: each room the question's loads met before going
@@ -390,6 +392,17 @@ class Trace:
             self._uses[key].update(loaded=loaded, cache_age_s=None if got is None else got[1],
                                    parked=parked, pid=anchor[0] if anchor else None)
 
+    def model_ready(self, url: str, model: str) -> None:
+        """A load of `model` made ahead of its stage returned (the first only):
+        what the stage's wait would have been is from its ask to here."""
+        from app import model_load
+        key = (model_load.server_of(url), model)
+        at = self._at()
+        with self._uses_lock:
+            u = self._uses.get(key)
+            if u is not None and u.get("ahead") is not None and u.get("ahead_ready") is None:
+                u["ahead_ready"] = round(at, 1)
+
     def model_answered(self, url: str, model: str) -> None:
         """`model` gave the question its first useful answer (the first only)."""
         from app import model_load
@@ -521,7 +534,8 @@ class Trace:
             b, a = _held(before, pids), _held(after, pids)
             state = _state(u, b)
             done = first_word if model == config.CHAT_MODEL and first_word is not None else answered
-            e = {"server": server, "model": model, "ahead_ms": u.get("ahead"), "asked_ms": asked,
+            e = {"server": server, "model": model, "ahead_ms": u.get("ahead"),
+                 "ahead_ready_ms": u.get("ahead_ready"), "asked_ms": asked,
                  "answered_ms": answered,
                  "first_output_ms": round(done - asked, 1) if done is not None and asked is not None else None,
                  "state": state, "how": None, "cache_age_s": u.get("cache_age_s")}
@@ -664,6 +678,18 @@ def room(url: str | None, model: str | None, outcome: Any, waited_s: float) -> N
         return
     try:
         t.model_room(url, model, outcome, waited_s, ahead=_ahead.get())
+    except Exception:   # noqa: BLE001, S110 — a trace never takes its question down
+        pass
+
+
+def ready(url: str | None, model: str | None) -> None:
+    """A load made AHEAD of its stage returned: `model` is ready
+    (`ahead_ready_ms`). Nothing outside a load ahead; never raises."""
+    t = _current.get()
+    if t is None or not url or not model or not _ahead.get():
+        return
+    try:
+        t.model_ready(url, model)
     except Exception:   # noqa: BLE001, S110 — a trace never takes its question down
         pass
 

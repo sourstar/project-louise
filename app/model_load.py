@@ -1043,9 +1043,18 @@ def ensure_loaded(url: str, model: str | None, warm: Callable[[float], object], 
     Returns the seconds this call spent waiting for the load, or None when
     nothing was waited for (loaded, or nothing known). Raises `LoadTimeout`
     when the load outlasted its bound."""
-    # the admin's question asking it, noted where one is traced (app/query_trace.py)
+    # the admin's question asking it, noted where one is traced
+    # (app/query_trace.py), and, for a load made ahead of its stage, when it
+    # was ready: a load that raised is not
     from app import query_trace
     query_trace.asking(url, model)
+    waited = _ensure_loaded(url, model, warm, caller=caller, max_age_s=max_age_s)
+    query_trace.ready(url, model)
+    return waited
+
+
+def _ensure_loaded(url: str, model: str | None, warm: Callable[[float], object], *,
+                   caller: str, max_age_s: float | None) -> float | None:
     if not model:
         return None
     if max_age_s is None:
