@@ -2159,6 +2159,10 @@ EMBED_PREPARE_MAX_CHUNKS = 64
 #: across documents (`embeddings.Coalescer`): enough for `slots` requests of
 #: the gated batch at one chunk a document (wikidata: 4 × 16), no more
 EMBED_COALESCE_DOCS = 64
+#: groups of embedded documents that may gather while one batch is written
+#: on the writer thread (`_embed_parallel`'s `flush`); past them the stream
+#: waits for the write — bounded memory, never an unbounded queue
+EMBED_WRITE_BACKLOG = 4
 
 
 def batch_rate(chunks: int, seconds: float) -> str:
@@ -2173,7 +2177,7 @@ def batch_rate(chunks: int, seconds: float) -> str:
 
 
 def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
-                    keep_going=None) -> bool:
+                    keep_going=None, may_go_on=None) -> bool:
     """CPU-encoder collections (recipe.concurrency > 1) embed several WHOLE
     DOCUMENTS concurrently. Per-doc request concurrency cannot help a corpus
     whose documents are single chunks (PubMed abstracts); the unit of
@@ -2462,6 +2466,21 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
     # left `refill` nothing to submit — "0 texts in 0 request(s)", no line of
     # what became of the documents, and the same batch asked again
     deadline = time.time() + getattr(config, "EMBED_STREAM_S", 120.0)
+    # THE STREAM GOES ON ACROSS ITS DEADLINE (München, 2026-12-09; the operator:
+    # "idle gaps between jobs", then "B"): at EMBED_STREAM_S the call stopped
+    # refilling, drained its window to the last straggler, wrote its last
+    # batch, closed its pool, coalescer and connections and returned; the next
+    # call selected, read and cut a new group before its first request — the
+    # card idle at every boundary, every 2 min. Now, with `may_go_on` (the
+    # producer's own checks: embedding on, licence, vector writes, its gate,
+    # the same recipe), the deadline is a ROLLOVER: the "embedded" line is
+    # said for the window, its counters start again, `seen` is cut back to
+    # what is still unmarked, and the stream keeps its window full. It ends
+    # as before on a stop, a pause, a deferral, an empty selection, or
+    # `may_go_on` false at a rollover. Without `may_go_on` the deadline ends
+    # the call, as before.
+    ending = False
+    done_total = 0
     awaiting: dict[int, str] = {}   # book_id -> uid: embedded, its batch not yet committed
     waiting_since = 0.0
     done = deferred = 0
@@ -2480,23 +2499,25 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
     #: its mark is written only while the version table holds them (V6)
     cols_of: dict[str, dict] = {}
 
-    def mark_done(uids) -> None:
+    def mark_done(uids, c=None) -> None:
         # the rows just written carry the version table's columns: synced
         # (app/validity.py), as stage_embed marks them — each only while they
-        # are still its columns (V6)
+        # are still its columns (V6). `c`: the connection whose transaction
+        # wrote them (the batch writer's, `write_batch`), this thread's otherwise
         from app import embed_marks
-        embed_marks.mark_embedded(con, collection, uids, synced=versioned,
+        embed_marks.mark_embedded(c or con, collection, uids, synced=versioned,
                                   columns={u: cols_of.pop(u) for u in uids if u in cols_of} or None)
 
-    def record_error(uid, err) -> None:
+    def record_error(uid, err, c=None) -> None:
+        c = c or con
         missing = origin_missing.path_of(err)
-        con.execute(
+        c.execute(
             "UPDATE documents SET retries=retries+1, error=?, updated_at=? "
             "WHERE uid=?", (f"embed: {origin_missing.message(missing) if missing else err}"[:500],
                             int(time.time()), uid))
         if missing:
-            _say_origin_missing(con, collection, "embed", missing)
-        db.log_event(con, "error", "embed", err, uid)
+            _say_origin_missing(c, collection, "embed", missing)
+        db.log_event(c, "error", "embed", err, uid)
 
     def commit(row, n, err, buffered) -> None:
         nonlocal done, deferred, waiting_since
@@ -2520,40 +2541,96 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
             mark_done([row["uid"]])
             done += 1
 
-    def flush() -> None:
-        """ONE Lance commit for every document embedded since the last,
-        marked done inside the same manifest transaction."""
-        nonlocal done, deferred
-        if not awaiting:
+    # THE BATCH IS WRITTEN OFF THE STREAM (München, 2026-12-08; the operator:
+    # "Fix the gpu idle"). The commit ran on THIS thread, and while it waited
+    # for the manifest's write lock (`vector_write_lock`, BEGIN IMMEDIATE,
+    # held meanwhile by the corpus scan's batches and a compaction) no
+    # finished document was collected and none submitted: the window drained
+    # and the encoder sat idle. Measured live on wikidata, 32 py-spy samples
+    # of this thread over a minute: 34 % in the flush (31 % on the lock
+    # alone) with 0 documents at the encoder, 13 % with the window full; the
+    # card busy 18 % over 10 min (schedule-report --gpu) while the engine
+    # alone embeds 72-76 texts/s; passes of 1.5 to 34 chunks/s.
+    # Now ONE writer thread, on its own manifest connection, commits a batch
+    # while this thread keeps collecting and refilling; at most one batch is
+    # being written and the next one gathers meanwhile. Unchanged: one Lance
+    # commit and one transaction per batch, the marks inside it (invariant
+    # 2), batches committed in order. Back-pressure: past
+    # EMBED_WRITE_BACKLOG groups awaiting, this thread waits for the write.
+    # The standard form is a single-writer queue (the "group commit" of
+    # databases); a fuller one would also keep the pool and the lent
+    # connections across calls, which this change does not touch.
+    writer = None                   # ThreadPoolExecutor(1), made with the first batch
+    writing = None                  # the future of the batch being written
+    writing_uids: set = set()       # its documents, unmarked until it lands (`refill`)
+    wcon: list = []                 # the writer's connection, opened on its own thread
+
+    def writer_con():
+        if not wcon:
+            wcon.append(db.connect(collection, shared=True))
+        return wcon[0]
+
+    def write_batch(batch, docs) -> tuple[int, int]:
+        """On the writer thread: ONE Lance commit for the batch, marked done
+        inside the same manifest transaction. Returns (written, deferred)."""
+        c = writer_con()
+        uids = [batch[d.book_id] for d in docs]
+        try:
+            embeddings.write_pending(docs, collection, lock_con=c,
+                                     on_written=lambda: mark_done(uids, c))
+            return len(uids), 0
+        except Exception as e:  # noqa: BLE001
+            if transient_failure(e):
+                # nothing marked: embedded again later
+                why_deferred(f"the write: {type(e).__name__}: {e}", len(uids))
+                return 0, len(uids)
+        # not the moment's fault: one document at a time, so that only the
+        # one at fault is recorded as such
+        ok = dfr = 0
+        for doc in docs:
+            uid = batch[doc.book_id]
+            try:
+                embeddings.write_pending([doc], collection, lock_con=c,
+                                         on_written=lambda u=uid: mark_done([u], c))
+                ok += 1
+            except Exception as e:  # noqa: BLE001
+                if transient_failure(e):
+                    dfr += 1
+                    why_deferred(f"the write: {type(e).__name__}: {e}")
+                else:
+                    record_error(uid, f"{type(e).__name__}: {e}"[:400], c)
+        return ok, dfr
+
+    def collect_write(block: bool) -> None:
+        nonlocal writing, done, deferred
+        if writing is None or (not block and not writing.done()):
+            return
+        fut, writing = writing, None
+        writing_uids.clear()
+        ok, dfr = fut.result()
+        done += ok
+        deferred += dfr
+
+    def flush(block: bool = False, final: bool = False) -> None:
+        """Hand what was embedded since the last batch to the writer, unless
+        a batch is being written: then it keeps gathering. `block`: wait for
+        the batch being written first (back-pressure); `final`: and for this
+        one too (the call's end, SIGTERM included)."""
+        nonlocal writer, writing
+        collect_write(block or final)
+        if writing is not None or not awaiting:
             return
         batch = dict(awaiting)
         awaiting.clear()
         docs = sink.take(list(batch))
-        uids = [batch[d.book_id] for d in docs]
-        try:
-            embeddings.write_pending(docs, collection, lock_con=con,
-                                     on_written=lambda: mark_done(uids))
-            done += len(uids)
-            return
-        except Exception as e:  # noqa: BLE001
-            if transient_failure(e):
-                deferred += len(uids)       # nothing marked: embedded again later
-                why_deferred(f"the write: {type(e).__name__}: {e}", len(uids))
-                return
-        # not the moment's fault: one document at a time, so that only the
-        # one at fault is recorded as such
-        for doc in docs:
-            uid = batch[doc.book_id]
-            try:
-                embeddings.write_pending([doc], collection, lock_con=con,
-                                         on_written=lambda u=uid: mark_done([u]))
-                done += 1
-            except Exception as e:  # noqa: BLE001
-                if transient_failure(e):
-                    deferred += 1
-                    why_deferred(f"the write: {type(e).__name__}: {e}")
-                else:
-                    record_error(uid, f"{type(e).__name__}: {e}"[:400])
+        if writer is None:
+            writer = ThreadPoolExecutor(max_workers=1,
+                                        thread_name_prefix=f"embed-write-{collection.name}")
+        import contextvars
+        writing_uids.update(batch.values())
+        writing = writer.submit(contextvars.copy_context().run, write_batch, batch, docs)
+        if final:
+            collect_write(True)
 
     def settle_empty(group_rows, held) -> list:
         """The candidates the CURRENT chunker cut to nothing (`chunks` = 0,
@@ -2594,13 +2671,18 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
     def refill(pool) -> None:
         nonlocal queue
         while len(in_flight) < window and not _stop.is_set() \
-                and time.time() < deadline and (keep_going is None or keep_going()):
+                and not ending and (keep_going is None or keep_going()):
             if not queue:
                 # candidates committed by THIS thread are already out of the
                 # selection; the ones in flight or awaiting their batch's
                 # commit are not, hence `seen`
-                fresh = [r for r in _embed_candidates(con, scope, group, collection)
-                         if r["uid"] not in seen]
+                # ...and with the batch written off the stream, the ones
+                # being written are not either: the read is widened by as
+                # many unmarked documents as the call holds, so it is handed
+                # the next group and not the same one again (2026-12-08)
+                unmarked = len(in_flight) + len(awaiting) + len(writing_uids)
+                fresh = [r for r in _embed_candidates(con, scope, group + unmarked, collection)
+                         if r["uid"] not in seen][:group]
                 if not fresh:
                     stats.recorder().set_backlog(collection.name, False)
                     return
@@ -2618,6 +2700,40 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
             in_flight[pool.submit(work, row, held, cut)] = row["uid"]
         stats.recorder().set_in_flight(collection.name, len(in_flight))
 
+    def say_embedded() -> None:
+        # how long the batch took and its rate (operator, 2026-11-15: "shall report in how much
+        # time the chunks have been embedded and the resulting chunks/s of the batch"): the wall
+        # time from the batch's announcement (or the last rollover) to now, over the chunks the
+        # encoder embedded — reused ones cost no encoder time and are not counted in the rate
+        db.log_event(con, "info", "embed",
+                     f"embedded {done} document(s) at concurrency "
+                     f"{recipe.concurrency if slots is None else slots}: "
+                     f"{tally.embedded} chunks embedded, {tally.reused} reused"
+                     + batch_rate(tally.embedded, time.monotonic() - started))
+
+    def rollover() -> None:
+        """At the deadline: go on (the window's line said, its counters
+        started again, `seen` cut back to what is still unmarked), or end the
+        stream when the producer's checks no longer hold (`may_go_on`)."""
+        nonlocal deadline, ending, done, done_total, started, tally
+        if ending or time.time() < deadline:
+            return
+        if may_go_on is None or not may_go_on():
+            ending = True               # what is in flight finishes; nothing new is taken
+            return
+        if done:
+            say_embedded()
+        done_total += done
+        done = 0
+        with tally_lock:
+            tally = embeddings.EmbedCounts()
+        started = time.monotonic()
+        deadline = time.time() + getattr(config, "EMBED_STREAM_S", 120.0)
+        # what is marked is out of the selection by itself; `seen` keeps only
+        # what is not yet, so it never grows with the stream's length
+        seen.intersection_update(set(in_flight.values()) | set(awaiting.values()) | writing_uids
+                                 | {q[0]["uid"] for q in queue})
+
     # the first group's empty documents, as every refill's (`settle_empty`)
     left = {r["uid"] for r in settle_empty([q[0] for q in queue], first_held)}
     queue = [q for q in queue if q[0]["uid"] in left]
@@ -2634,16 +2750,26 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
                     commit(*fut.result())
                 if len(awaiting) >= group or (
                         awaiting and time.time() - waiting_since >= config.EMBED_COMMIT_S):
-                    flush()
+                    # the writer behind by EMBED_WRITE_BACKLOG groups: wait for it
+                    flush(block=len(awaiting) >= EMBED_WRITE_BACKLOG * group)
+                else:
+                    collect_write(False)
                 # a dead encoder must not be walked document by document:
                 # stop refilling as soon as a deferral shows up; and when a
                 # whole group's worth has waited for the platform with nothing
                 # embedded, the rest of the corpus is not walked this round
-                if deferred == 0 and not (len(platform_waits) >= group and not done and not awaiting):
+                rollover()
+                if deferred == 0 and not (len(platform_waits) >= group and not (done or done_total)
+                                          and not awaiting):
                     refill(pool)
                 stats.recorder().set_in_flight(collection.name, len(in_flight))
-        flush()         # what was embedded is written, SIGTERM included
+        flush(final=True)   # what was embedded is written, SIGTERM included
     finally:
+        if writer is not None:
+            # a batch being written ends its transaction before the call returns
+            writer.shutdown(wait=True)
+        for c in wcon:
+            c.close()
         if co is not None:
             co.close()
             db.log_event(con, "info", "embed",
@@ -2661,22 +2787,14 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
         say_exhausted(con, "embed", exhausted[-1])
     if wrong_endpoint:
         _pause_embedding(con, collection, wrong_endpoint[-1])
-    elif done:
+    elif done or done_total:
         _endpoint_answered(con, collection)
     if timed_out and not answered_here:
         # timed out and answered nobody: a hung backend is sent nothing more
         # for a while (an answer to anyone else releases it)
         _hold_busy(con, collection, endpoint, timed_out[-1])
     if done:
-        # how long the batch took and its rate (operator, 2026-11-15: "shall report in how much
-        # time the chunks have been embedded and the resulting chunks/s of the batch"): the wall
-        # time from the batch's announcement to its last commit, over the chunks the encoder
-        # embedded — reused ones cost no encoder time and are not counted in the rate
-        db.log_event(con, "info", "embed",
-                     f"embedded {done} document(s) at concurrency "
-                     f"{recipe.concurrency if slots is None else slots}: "
-                     f"{tally.embedded} chunks embedded, {tally.reused} reused"
-                     + batch_rate(tally.embedded, time.monotonic() - started))
+        say_embedded()
     if platform_waits:
         # the serial path's one line, not "encoder unreachable" every round
         _say_platform_missing(con, collection, "embed", platform_waits[-1])
@@ -2691,10 +2809,10 @@ def _embed_parallel(con, collection, recipe, *, slots: int | None = None,
     # Nothing embedded and something deferred means the endpoint is down:
     # report no work so the caller yields the round rather than spinning
     # through the rest of the corpus against a dead encoder.
-    if not done:
+    if not (done or done_total):
         _idle(f"{len(rows)} candidate(s) selected, none embedded"
               + (": each deferred (the line above says why)" if deferred else ""))
-    return bool(done)
+    return bool(done or done_total)
 
 # Acquisition runs in a BACKGROUND THREAD per collection (§5.2's "download ∥
 # checksum ∥ parse" axis). Observed live: a `grow full` on PubMed put a
@@ -3653,6 +3771,12 @@ def _update_keeper() -> None:
         _stop.wait(config.UPDATE_BEAT_S)
 
 
+def _pause_is_ours(name: str) -> bool:
+    """Collection `name` is paused, and its latest pause is the keeper's."""
+    pause = node_state.pause_of(name)
+    return pause is not None and UPDATE_PAUSE_BY in str(pause.get("by") or "")
+
+
 def _give_back_day_pauses(root, log) -> list[str]:
     """OUTSIDE THE NIGHT, NO PAUSE OF THE KEEPER'S IS KEPT (operator,
     2026-12-07: "Check Wikipedia parsing, it looks stuck"). A pass stopped
@@ -3681,6 +3805,99 @@ def _give_back_day_pauses(root, log) -> list[str]:
         log(f"{name}: the update pass's pause given back for the day — the pass does not run (its step "
             f"resumes tonight, pausing it again)")
     return given
+
+
+class _ChildMemory:
+    """THE UPDATE CHILD MEASURED WHILE IT RUNS (D3, D4 of 2026-12-10's OOM:
+    nineteen silent minutes, then a kill at 7.6 GB): at each poll its process
+    tree's anon is counted into its reservation (`parallel.Tracked`), and
+    its step read from its marker every CHILD_STEP_READ_S; each step's peak
+    kept (`peaks`, written to the marker by `update.note_child`), and a line
+    with its step and RSS said at least every CHILD_SAY_S."""
+
+    def __init__(self, root, name: str, tracked, log) -> None:
+        self.root, self.name, self.tracked, self.log = root, name, tracked, log
+        self.peaks: dict[str, int] = {}
+        self.step = "?"
+        self._read_at = self._said_at = self._sampled_at = 0.0
+        # THE CHILD'S MEMORY RECORD (architecture, D3 of 2026-12-10's OOM: what
+        # supervise-pass.sh writes for an operator pass, 9d0e5be) — tonight's
+        # child had none, its samples began at 03:58Z from the guard's hold
+        self.mem_log = Path(root) / name / "state" / CHILD_MEM_LOG
+        try:
+            self.mem_log.parent.mkdir(parents=True, exist_ok=True)
+            if self.mem_log.is_file() and self.mem_log.stat().st_size > CHILD_MEM_LOG_MAX:
+                os.replace(self.mem_log, self.mem_log.with_name(self.mem_log.name + ".1"))
+            with open(self.mem_log, "a", encoding="utf-8") as f:
+                f.write(f"== {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} {name}'s update pass "
+                        f"starts, {tracked.expected / 2 ** 30:.1f} GiB reserved for it\n")
+        except OSError:
+            pass
+
+    def sample(self, procs: list) -> None:
+        """One line of the record: the worker's cgroup against its cap, the
+        child's tree and its largest processes, the step. Never raises."""
+        from . import oom_hold
+        try:
+            mem = oom_hold.memory_stat()
+            g = lambda n: f"{n / 2 ** 30:.2f}G" if isinstance(n, int) else "?"   # noqa: E731
+            top = ", ".join(f"{c} {p} {g(a)}" for p, c, a in procs[:4])
+            line = (f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} {g(mem.get('current'))} of "
+                    f"{g(oom_hold.memory_max())} (peak {g(oom_hold.memory_peak())}) anon {g(mem.get('anon'))} "
+                    f"dirty {g(mem.get('file_dirty'))} oom_kill {oom_hold.oom_kills()} | child "
+                    f"{g(sum(a for _p, _c, a in procs))}: {top} | reserved {g(parallel.reserved())} | "
+                    f"step: {self.step}")
+            with open(self.mem_log, "a", encoding="utf-8") as f:
+                f.write(line + "\n")
+        except Exception:   # noqa: BLE001 — a record never fails the pass
+            pass
+
+    def last_samples(self, n: int = 12) -> list[str]:
+        try:
+            return self.mem_log.read_text(encoding="utf-8").splitlines()[-n:]
+        except OSError:
+            return []
+
+    def poll(self, pid: int) -> None:
+        from .hold import update as update_mod
+        procs = parallel.tree_procs(pid)
+        anon = sum(a for _p, _c, a in procs)
+        t = time.monotonic()
+        if t - self._read_at >= CHILD_STEP_READ_S:
+            self._read_at = t
+            mk = update_mod.update_state.read(self.root, self.name) or {}
+            self.step = str(mk.get("step") or self.step)
+            stated = mk.get("stated_peak")
+            if isinstance(stated, dict) and stated.get("step") == self.step:
+                # the step says what it will reach (its slice's measure)
+                self.tracked.expected = max(self.tracked.expected, int(stated.get("bytes") or 0))
+        if t - self._sampled_at >= CHILD_SAMPLE_S:
+            self._sampled_at = t
+            self.sample(procs)
+        self.tracked.update(anon)
+        self.peaks[self.step] = max(self.peaks.get(self.step, 0), anon)
+        if t - self._said_at >= CHILD_SAY_S:
+            self._said_at = t
+            self.log(f"{self.name}: update pass in step {self.step}: {anon / 2 ** 30:.2f} GiB anon "
+                     f"(peak {self.peaks[self.step] / 2 ** 30:.2f}; "
+                     f"{self.tracked.expected / 2 ** 30:.1f} GiB reserved for it)")
+
+    def end(self) -> None:
+        self.tracked()
+
+    def said(self) -> str:
+        return ", ".join(f"{s} {b / 2 ** 30:.2f} GiB" for s, b in self.peaks.items()) or "none measured"
+
+
+#: how often the keeper reads the update child's step from its marker
+CHILD_STEP_READ_S = 10.0
+#: the update child's memory record, beside its marker: a sample every
+#: CHILD_SAMPLE_S, moved to .1 past CHILD_MEM_LOG_MAX before a run starts
+CHILD_MEM_LOG = "update.mem.log"
+CHILD_SAMPLE_S = 5.0
+CHILD_MEM_LOG_MAX = 32 * 2 ** 20
+#: the longest the keeper goes without saying the update child's step and RSS
+CHILD_SAY_S = 60.0
 
 
 def _update_beat(rechecked: dict[str, float], *, run_child=None) -> list[dict]:
@@ -3728,18 +3945,51 @@ def _update_beat(rechecked: dict[str, float], *, run_child=None) -> list[dict]:
             while lock_mod.holder(lock_mod.state_dir(root, c.name)) is not None \
                     and time.monotonic() < deadline and not _stop.is_set():
                 _stop.wait(2.0)
-        log(f"{c.name}: update pass ({nxt.why}; {why})")
+        # THE CHILD IN THE WORKER'S BUDGET (D3 of 2026-12-10's OOM): admitted
+        # at what it is expected to reach, then counted as it grows (held,
+        # and what is still to come), for its whole life — the parse pool's
+        # admission and its child gate see it, as they see a part
+        expected = update_mod.child_expected(root, c.name)
+        admitted = parallel.reserve(expected, wait_s=config.UPDATE_ROOM_WAIT_S,
+                                    beside=f"{c.name}'s update pass")
+        if admitted is None:
+            log(f"{c.name}: update pass waits for room: {expected / 2 ** 30:.1f} GiB expected "
+                f"({parallel.room_said(expected)})")
+            if ours and _pause_is_ours(c.name):
+                node_state.set_paused(c.name, False, by=UPDATE_PAUSE_BY)
+            rechecked[key] = time.monotonic() + config.UPDATE_RECHECK_S
+            done.append({"collection": c.name, "exit": update_mod.EXIT_WAITING,
+                         "says": "waits for room", "paused": False})
+            continue
+        watch = _ChildMemory(root, c.name, parallel.Tracked(expected, f"{c.name}'s update pass"), log)
+        admitted()
+        log(f"{c.name}: update pass ({nxt.why}; {why}; {expected / 2 ** 30:.1f} GiB reserved for it)")
 
         def stop(step: str = nxt.step) -> bool:
             return (_stop.is_set() or not update_mod.window_open()[0]
                     or not update_mod.step_allowed(step, node_state.worker_state()))
+        from . import oom_hold
+        kills_before = oom_hold.oom_kills()
         try:
-            code, out = run_child(c.name, stop=stop, grace_s=config.UPDATE_STOP_GRACE_S)
+            code, out = run_child(c.name, stop=stop, grace_s=config.UPDATE_STOP_GRACE_S,
+                                  on_poll=watch.poll)
         finally:
-            if ours:                        # given back whatever the pass did: the next
-                node_state.set_paused(c.name, False, by=UPDATE_PAUSE_BY)   # beat pauses again
+            watch.end()
+            # given back whatever the pass did (the next beat pauses again) —
+            # ONLY WHILE IT IS STILL OURS (München, 2026-12-08): the operator
+            # paused wikipedia at 23:39:26Z while its pass ran, and the pass's
+            # end at 23:44:28Z resumed it. A pause taken over meanwhile is left
+            if ours and _pause_is_ours(c.name):
+                node_state.set_paused(c.name, False, by=UPDATE_PAUSE_BY)
         said = (out or {}).get("says") or f"exit {code}"
-        log(f"{c.name}: update exit {code}: {said}")
+        kills_after = oom_hold.oom_kills()
+        noted = update_mod.note_child(
+            root, c.name, code, watch.peaks,
+            oom_kills=(kills_before, kills_after) if None not in (kills_before, kills_after) else None,
+            samples=watch.last_samples(), keeper_killed=(out or {}).get("killed_by") == "keeper")
+        if noted:
+            said = noted
+        log(f"{c.name}: update exit {code}: {said} (peak per step: {watch.said()})")
         reached = (update_mod.update_state.read(root, c.name) or {}).get("step")
         if code == update_mod.EXIT_WAITING and not (reached in update_mod.LOCKED and not paused_here):
             # waiting on the origin, the embedding or the gate: asked again
@@ -6506,7 +6756,25 @@ def _producer_step(con, collection) -> bool:
         return _embed_parallel(
             con, collection, recipe, slots=slots,
             keep_going=lambda: not _embedding_stands_down()
-            and run_check.gating_elsewhere(collection) is None)
+            and run_check.gating_elsewhere(collection) is None,
+            may_go_on=lambda: _stream_may_go_on(con, collection, recipe))
+
+
+def _stream_may_go_on(con, collection, recipe) -> bool:
+    """At a stream's rollover (`_embed_parallel`): the checks `_producer_step`
+    makes before a stream, made again — embedding still on, licensed, its
+    vector writes allowed, its gate's verdict standing, the same recipe — so
+    a stream that goes on across its deadline goes on only where a new one
+    would start. Unreadable: it ends, and the next step decides as before."""
+    try:
+        live = _live_collection(collection)
+        return (db.get_scope(con)["embed_mode"] in collections_mod.EMBEDDING_MODES
+                and _license_allows(con, live, "embedding")
+                and _vector_writes_allowed(live, con)
+                and _embedding_allowed(con, live)
+                and collections_mod.recipe_for(live) == recipe)
+    except Exception:   # noqa: BLE001 — a check that cannot be made ends the stream
+        return False
 
 
 def _embed_producer(collection, gone: threading.Event) -> None:
@@ -8001,6 +8269,10 @@ def _publisher() -> None:
             pass
 
 
+#: paused collections whose kept statements this process re-checked for search
+_rechecked_paused: dict[str, dict[str, str]] = {}
+
+
 def _settle_runs_for_search() -> None:
     """03 §3.3: a kept statement is re-checked once per process before the
     vector leg relies on it, and the re-check ran only inside the embed
@@ -8038,28 +8310,48 @@ def _settle_runs_for_search() -> None:
                                       f"held collection")
         except Exception:   # noqa: BLE001 — never the thread
             pass
-        # A SETTLE EMBEDS (sixteen texts, a whole set for a new run), so it is
-        # the EMBED activity of the node's mode, as the embed stage is
-        # (app/node_state.py): seed-only or paused, the encoder is not loaded
-        # for it (operator, 2026-10-23: the node suspended because the
-        # operator needs the GPU). Nor for a collection the node has paused.
+        # A SETTLE SERVES SEARCH, so it runs in every mode but the node's
+        # PAUSE — `node pause` or seed-only, the modes that fetch nothing
+        # (`_looks_held`, 16138515): there the encoder is not loaded for it
+        # (operator, 2026-10-23: the node suspended because the operator
+        # needs the GPU). Download only is QUERY MODE's run mode
+        # (app/node_mode.py QUERY_RUN): held to EMBED here, as it was, no
+        # start re-checked a kept statement there, and the web withheld
+        # every vector leg for the whole of query mode (the node, 2026-12-09
+        # 19:47Z, deploy 656832ab: pubmed and wikidata on the text leg alone).
+        # Nor for a collection the node has paused.
         # The vector leg of an unsettled collection waits; search answers
         # from its other legs meanwhile. The node's MODE alone, not the
         # profile's: a settle serves searches, and a profile never limits a
         # query (decision 6) — a worker restarted in a quiet window would
         # otherwise answer without its vector leg until the window ended.
         try:
-            embeds = node_state.mode_runs(node_state.worker_state(), node_state.EMBED)
+            settles = node_state.mode_runs(node_state.worker_state(), node_state.FETCH)
             paused = node_state.paused_collections()
         except Exception:   # noqa: BLE001 — unreadable: runs nothing, as everywhere
-            embeds, paused = False, set()
-        if not embeds:
+            settles, paused = False, set()
+        if not settles:
             continue
         for c in collections:
             if _stop.is_set():
                 return
             key = str(getattr(c, "manifest_path", c.name))
-            if c.name in paused or not run_check.applies(c) or not holds_vectors(c):
+            if not run_check.applies(c) or not holds_vectors(c):
+                continue
+            if c.name in paused:
+                # PAUSED, STILL SEARCHED: its kept statements re-checked read
+                # only, nothing gated or written (`run_check.recheck_paused`);
+                # once per process, a deferral asked again at the next beat
+                # A VERDICT, held or not, once per process and run heard; a
+                # DEFERRAL (raised: the encoder away, the re-check
+                # inconclusive) asked again at the next beat
+                if run_check.paused_verdict_due(c, _rechecked_paused.get(key)):
+                    try:
+                        _rechecked_paused[key] = run_check.recheck_paused(
+                            c, stop=_stop.is_set,
+                            log=lambda m, n=c.name: _node_line("control")(f"{n}: {m}"))
+                    except Exception:   # noqa: BLE001 — a deferral: the next beat
+                        pass
                 continue
             if key in _settled_for_search:
                 # SETTLED ONCE, AND STILL HELD TO THE RUNS HEARD SINCE (the seventh
@@ -8840,11 +9132,35 @@ def _warn_if_pid1() -> None:
               "(deploy/truenas-app.yaml).", file=sys.stderr, flush=True)
 
 
+#: THE GIL'S SWITCH INTERVAL IN THE WORKER (docs/notes/scheduling.md pitfall
+#: 29, 2026-12-09). A thread that releases the GIL for a system call — a stat,
+#: a read, an SQLite step, an HTTP wait — gets it back only when the thread
+#: holding it is told to drop it, after the switch interval: CPython's default
+#: 5 ms. Beside CPU-bound threads every call then costs up to 5 ms: the
+#: "convoy effect" (CPython issue 7946; Beazley, "Understanding the Python
+#: GIL", 2010). gutenberg-nemo's scan took 862 s for 79k books with nothing
+#: changed, 10.9 ms a book on the node. The same sweep (a book's directory and
+#: two members stat-ed) measured 10 µs a book alone and 10,872 µs beside two
+#: busy threads at 5 ms, but 1,036 µs at 0.5 ms; two CPU-bound threads ran no
+#: slower at 0.5 ms (1.06–1.25 s against 1.13–1.23 s). CPython's own call,
+#: `sys.setswitchinterval`, set once for the process; wikipedia_titles sets a
+#: shorter one for its own pass and restores this one after it.
+#: THE STANDARD ALTERNATIVE, written down: a sweep of many small calls run in
+#: a CHILD process, whose GIL is its own (545 µs a book beside the same two
+#: threads, ~20x; RAGE's scan, docs/notes/rage-scan.md B). It costs a process
+#: boundary in every discover, and would pay where a scan stays costly after
+#: this.
+GIL_SWITCH_S = 5e-4
+
+
 def main() -> int:
     """`python -m app.worker`. docs/07 §7.7: the node "stops every
     collection at its unit and exits 130 on a signal" — invariant 2 says
     the same — and it exited 0. `_stop` is set by the signal handler, and
     by `node stop`'s request, which exits 0 (`_stop_requested`)."""
+    # the GIL handed back within 0.5 ms, not 5 (`GIL_SWITCH_S`): before any
+    # thread starts
+    sys.setswitchinterval(GIL_SWITCH_S)
     # every line of the worker's log written whole, whichever thread prints
     # it and however (app/log_lines.py: two events on one line, 2026-11-25)
     from . import log_lines
@@ -8912,7 +9228,9 @@ def _on_oom_kill(before: int, after: int) -> None:
                                    "killed": oom_hold.victim_seen(),
                                    "in_flight": parallel.in_flight(), "reserved": parallel.reserved(),
                                    "processes_before": oom_hold.last_sample(),
-                                   "processes_now": oom_hold.processes()})
+                                   "processes_now": oom_hold.processes(),
+                                   # the cgroup's last minutes, sample by sample (2026-12-09)
+                                   "cgroup_series": oom_hold.series_now()})
     print(f"[oom] {oom_hold.describe(rec)}", file=sys.stderr, flush=True)
     _oom_held.set()
     _handle_sigterm(signal.SIGTERM, None)

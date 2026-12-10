@@ -107,8 +107,16 @@ def test_a_scan_tells_the_update_only_when_it_read_the_moved_run_whole(tmp_path)
     assert update_state.read(tmp_path, "wikipedia").get("scan") is None
     update.note_scan(SimpleNamespace(snapshot="20261001", manifest_path=c.manifest_path), {"seen": 3})
     assert update_state.read(tmp_path, "wikipedia").get("scan") is None, "another run's scan"
-    update.note_scan(c, {"seen": 3, "changed": 1, "container_errors": 1})
-    assert update_state.read(tmp_path, "wikipedia")["scan"]["complete"] is False
+    update.note_scan(c, {"seen": 3, "changed": 1, "container_errors": 1,
+                         "unenumerable": ["/c/broken.json.gz: EOFError"]})
+    partial = update_state.read(tmp_path, "wikipedia")["scan"]
+    assert partial["complete"] is False
+    # the failure names the file itself: the log that also does rotates away
+    assert "/c/broken.json.gz: EOFError" in update.read_in_part("20261101", partial)
+    assert "log names them" in update.read_in_part("20261101", {"counts": {"container_errors": 1}})
+    update.note_scan(c, {"seen": 3, "changed": 1, "container_errors": 1,
+                         "again": "the pack build of x.json.bz2 stopped before the end on its own"})
+    assert update_state.read(tmp_path, "wikipedia")["scan"]["again"].startswith("the pack build")
     update.note_scan(c, {"seen": 3, "changed": 1})
     scan = update_state.read(tmp_path, "wikipedia")["scan"]
     assert scan["complete"] is True and scan["run"] == "20261101" and scan["counts"]["changed"] == 1
@@ -141,3 +149,79 @@ def test_each_step_runs_only_where_the_mode_runs_what_it_does(monkeypatch):
     assert not update.step_allowed("records", "acquire-only")
     assert update.step_allowed("embed", "paused"), "a look at the manifest, nothing run"
     assert not update.step_allowed("fetch", "paused")
+
+
+def test_a_run_whose_scan_resumes_a_container_waits_and_spends_no_try(tmp_path, monkeypatch):
+    """wikidata, 2026-12-03..05: each scan's pack build of the new run's dump
+    ended on its bound and resumed next round (`again`, container_errors 1);
+    the run step counted that as a file it could not read, three strikes,
+    and the update waited for a human. A container still building defers."""
+    marker = {"step": "run", "moved": True, "run": "20261123",
+              "scan": {"run": "20261123", "complete": False, "again": "the pack build stopped",
+                       "counts": {"container_errors": 1}}}
+    ctx = SimpleNamespace(root=tmp_path, name="wikidata", log=lambda *_: None)
+    monkeypatch.setattr(update, "_scanned", lambda mk, run_: False)
+    monkeypatch.setattr(update_state, "read", lambda *_: marker)
+    ctx.take_lock = lambda *_: None
+    ctx.stop = None
+    from app import collections as collections_mod, db, discovery
+    monkeypatch.setattr(collections_mod, "by_name", lambda n: SimpleNamespace(snapshot="20261123"))
+    monkeypatch.setattr(db, "connect", lambda c: SimpleNamespace(close=lambda: None))
+    monkeypatch.setattr(discovery, "sync_collection", lambda *a, **k: {"seen": 1, "container_errors": 1})
+    with pytest.raises(update._Waiting, match="still being built"):
+        update._run_moves(ctx, marker, "now")
+    marker["scan"].pop("again")
+    with pytest.raises(update._Failed, match="could not enumerate"):
+        update._run_moves(ctx, marker, "now")
+
+
+def _run_step_ctx(tmp_path, monkeypatch, scan_stats: dict):
+    """A pass at the run step whose scan of the moved run returns `scan_stats`,
+    told to the marker as discovery tells it (`note_scan`)."""
+    from datetime import datetime, timezone
+    import threading
+    from app import collections as collections_mod, db, discovery
+    state = tmp_path / "wikidata" / "state"
+    coll = SimpleNamespace(snapshot="20261123", manifest_path=state / "manifest.sqlite")
+    if update_state.read(tmp_path, "wikidata") is None:     # the marker carries over between passes
+        update_state.write(tmp_path, "wikidata", {"step": "run", "moved": True, "run": "20261123",
+                                                  "period": "2026-11"})
+    monkeypatch.setattr(collections_mod, "by_name", lambda n: coll)
+    monkeypatch.setattr(db, "connect", lambda c: SimpleNamespace(close=lambda: None))
+
+    def scan(con, c, stop=None):
+        update.note_scan(c, scan_stats)
+        return scan_stats
+    monkeypatch.setattr(discovery, "sync_collection", scan)
+    ctx = SimpleNamespace(root=tmp_path, name="wikidata", log=lambda *_: None, stop=threading.Event(),
+                          now=datetime(2026, 12, 9, 2, tzinfo=timezone.utc), take_lock=lambda *_: None)
+    return ctx
+
+
+def test_a_container_another_process_writes_waits_and_leaves_failure_untouched(tmp_path, monkeypatch):
+    ctx = _run_step_ctx(tmp_path, monkeypatch, {"seen": 1, "container_errors": 1,
+                                                "busy": "pack build deferred: a records build writes it"})
+    out = update._run(ctx, retry=False)
+    assert out.exit == update.EXIT_WAITING and "a records build writes it" in out.says
+    assert update_state.read(tmp_path, "wikidata").get("failure") is None
+
+
+def test_three_waits_in_a_row_never_reach_the_human_stop(tmp_path, monkeypatch):
+    for stats in ({"seen": 1, "container_errors": 1, "again": "the pack build stopped before the end"},
+                  {"seen": 1, "container_errors": 1, "busy": "pack build deferred: busy"},
+                  {"seen": 1, "container_errors": 1, "again": "the pack build stopped before the end"}):
+        ctx = _run_step_ctx(tmp_path, monkeypatch, stats)
+        out = update._run(ctx, retry=False)
+        assert out.exit == update.EXIT_WAITING, out
+        assert "waits for a human" not in out.says
+        assert update_state.read(tmp_path, "wikidata").get("failure") is None
+
+
+def test_a_memory_hold_plans_nothing(tmp_path, monkeypatch):
+    """The keeper never plans a pass held for memory (2026-12-10 04:08Z)."""
+    monkeypatch.setattr(update, "not_updated", lambda codex: None)
+    monkeypatch.setattr(update, "origin_names_run", lambda codex: False)
+    update_state.write(tmp_path, "wikidata", {"step": "snapshot", "period": "2026-11",
+                                              update.MEMORY_HOLD: {"step": "snapshot", "says": "held"}})
+    got = update.next_step(tmp_path, "wikidata", object())
+    assert got.step is None and "release-oom" in got.why

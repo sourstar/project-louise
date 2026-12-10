@@ -6,21 +6,6 @@
       "filename": "llama-cpp/models/nemotron-3.5-lightning-30b-a3b/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-Q4_0.gguf",
       "uri": "https://huggingface.co/ggml-org/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF/resolve/ba87dd8ac28f400a9be28f6ab7f9a51e984180b8/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-Q4_0.gguf",
       "sha256": "b09a3de2c7459c63590e23f4ddc52670d12dc7c28fd834e71cb6c917423b133b"
-    },
-    {
-      "filename": "llama-cpp/models/nemotron-3.5-lightning-30b-a3b/mtp-NVIDIA-Nemotron-3.5-Lightning-30B-A3B-Q8_0.gguf",
-      "uri": "https://huggingface.co/ggml-org/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF/resolve/ba87dd8ac28f400a9be28f6ab7f9a51e984180b8/mtp-NVIDIA-Nemotron-3.5-Lightning-30B-A3B-Q8_0.gguf",
-      "sha256": "8e17ea2a31a805ee969a3b276b759cefa303f03af48cb2114bcc839af7c1aa34"
-    },
-    {
-      "filename": "llama-cpp/models/nemotron-3.5-lightning-30b-a3b/dflash-NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4.gguf",
-      "uri": "https://huggingface.co/ggml-org/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF/resolve/ba87dd8ac28f400a9be28f6ab7f9a51e984180b8/dflash-NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4.gguf",
-      "sha256": "9cde9b722a1439fcfd76f11b4120110ff481342f8913d85a92cc0c77340c68d7"
-    },
-    {
-      "filename": "llama-cpp/models/nemotron-3.5-lightning-30b-a3b/dspark-NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4.gguf",
-      "uri": "https://huggingface.co/ggml-org/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF/resolve/ba87dd8ac28f400a9be28f6ab7f9a51e984180b8/dspark-NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4.gguf",
-      "sha256": "f5e096c3189ea9d2dd501156f075a9a5e367439ffc0ee262c5ac0bcca6ba033b"
     }
   ],
   "overrides": {

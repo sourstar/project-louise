@@ -1281,3 +1281,40 @@ def test_a_short_resume_carries_no_index_and_asks_its_stop_as_the_skip_did(tmp_p
         if meta.get("complete"):
             break
     assert meta["complete"] and bz2_blocks.progress(dump) is None and bz2_blocks.load(dump, dump_mod.LINES) is None
+
+
+def test_an_interrupted_scan_resumes_at_the_next_pack_chunk(tmp_path, monkeypatch):
+    """München's py-spy, 2026-12-09: scan-wikidata held 18.9 % of the worker's
+    GIL re-walking an unchanged dump. The dump (~110 M refs) was the cursor's
+    one unit, so a scan interrupted anywhere began again at the first ref. A
+    pack chunk whose refs are committed is now not walked again."""
+    import os
+    dump = a_dump(tmp_path)
+    src = WikidataSource(languages=("en", "fr"))
+    # the pack as the node holds it: built before the scan (a chunk written
+    # during a scan is not remembered, `cursor.Progress.stage`)
+    assert pack.build(dump, languages=src.languages, chunk=2).get("complete")
+    assert len(pack.chunk_files(dump)) == 3
+    for f in pack.chunk_files(dump):
+        os.utime(f, ns=(f.stat().st_mtime_ns - 10**10,) * 2)
+    (tmp_path / "state").mkdir()
+    state = DiscoverState(corpus_root=tmp_path, state_dir=tmp_path / "state")
+    refs = src.discover(state)
+    taken = []
+    for ref in refs:                     # the orchestrator: take, commit, stop
+        if ref.scope != "document":
+            continue
+        state.received += 1
+        taken.append(ref.native_id)
+        if len(taken) == 3:              # chunk 1 (two refs) committed, then the stop
+            state.committed = 2
+            for hook in state.on_commit:
+                hook()
+            refs.close()
+            break
+    assert taken == ["42", "5", str(ids.PROPERTY_BASE + 31)]
+    again = [r.native_id for r in src.discover(DiscoverState(corpus_root=tmp_path, state_dir=tmp_path / "state"))
+             if r.scope == "document"]
+    assert again == [str(ids.PROPERTY_BASE + 31), "2711", "3331"], "from the chunk in flight, not the first ref"
+    assert list(src.discover(DiscoverState(corpus_root=tmp_path, state_dir=tmp_path / "state"))) == [], \
+        "and a finished walk skips the dump"

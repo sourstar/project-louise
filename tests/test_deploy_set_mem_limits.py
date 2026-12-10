@@ -93,3 +93,22 @@ def test_both_services_get_the_open_file_limit_and_other_limits_stay():
 def test_the_open_file_limit_is_the_repository_yaml_s():
     text = (Path(__file__).resolve().parents[1] / "deploy" / "truenas-app.yaml").read_text(encoding="utf-8")
     assert text.count(f"soft: {sml.NOFILE['soft']}") == 2 and text.count(f"hard: {sml.NOFILE['hard']}") == 2
+
+
+def test_the_worker_is_pinned_and_nothing_else_is():
+    cfg = a_config()
+    assert sml.apply_cpuset(cfg) == {"worker": None}
+    assert cfg["services"]["worker"]["cpuset"] == "2,8,3,9,4,10,5,11"
+    assert "cpuset" not in cfg["services"]["web"] and "cpuset" not in cfg["services"]["gpu-probe"]
+    assert sml.apply_cpuset(cfg) == {"worker": "2,8,3,9,4,10,5,11"}    # idempotent
+
+
+def test_the_pin_is_the_repository_yaml_s():
+    text = (Path(__file__).resolve().parents[1] / "deploy" / "truenas-app.yaml").read_text(encoding="utf-8")
+    for cpus in sml.CPUSET.values():
+        assert f'cpuset: "{cpus}"' in text
+
+
+def test_a_missing_service_is_refused_for_the_pin():
+    with pytest.raises(ValueError):
+        sml.apply_cpuset({"services": {"web": {}}})

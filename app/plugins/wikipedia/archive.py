@@ -15,6 +15,7 @@ Locator: one or more segments "<shard path>::<start_row>::<end_row>" joined
 by "|" — end exclusive; a second segment covers an article whose rows
 straddle a shard boundary.
 """
+import dataclasses
 import hashlib
 import os
 import shutil
@@ -23,6 +24,7 @@ from collections import OrderedDict
 from pathlib import Path
 
 from app.backend import read_cache
+from app.rage import scan
 
 from . import ids
 
@@ -330,10 +332,9 @@ def _tail_carry(pq, prev: Path, pf) -> dict | None:
             break                       # a different article precedes: done
     if start is None:
         return None                     # prev ends with another article
-    st = prev.stat()
     return {"article": first_article, "title": title,
             "segments": [[str(prev), start, off]], "rows": off - start,
-            "mtime": int(st.st_mtime)}
+            "mtime": scan.stamp(prev).mtime}
 
 
 def _head_continuation(pq, nxt: Path, article: str) -> int:
@@ -382,7 +383,12 @@ def discover_articles(state, source_id: str, progress, make_ref, ready=None):
 
     def release(ref_pending, ref_lang):
         """Yield the carried article, then stage the shards it came from."""
-        yield make_ref(ref_pending, ref_lang)
+        ref = make_ref(ref_pending, ref_lang)
+        if ref_pending.get("look") and not ref.error:
+            # the cursor's word to the gate (DocRef.look): a shard this
+            # article's rows come from holds bytes other than the recorded
+            ref = dataclasses.replace(ref, look=True)
+        yield ref
         for done in deferred:
             progress.stage(done)
         deferred.clear()
@@ -413,12 +419,13 @@ def discover_articles(state, source_id: str, progress, make_ref, ready=None):
                 if n:
                     pending["segments"].append([str(shard), 0, n])
                     pending["rows"] += n
-                    pending["mtime"] = int(shard.stat().st_mtime)
+                    pending["mtime"] = scan.stamp(shard).mtime
                 yield from release(pending, pending_lang)
                 pending, pending_lang = None, None
             prev, prev_skipped = shard, True
             continue
-        st = shard.stat()
+        smtime = scan.stamp(shard).mtime
+        look = progress.moved(shard)
         try:
             pf = pq.ParquetFile(shard)
             if pending is None and prev is not None and prev_skipped \
@@ -446,13 +453,14 @@ def discover_articles(state, source_id: str, progress, make_ref, ready=None):
                         else:
                             pending["segments"].append([str(shard), row, row + 1])
                         pending["rows"] += 1
-                        pending["mtime"] = int(st.st_mtime)
+                        pending["mtime"] = smtime
+                        pending["look"] = pending.get("look", False) or look
                     else:
                         if pending is not None:
                             yield from release(pending, pending_lang)
                         pending = {"article": article, "title": title or "",
                                    "segments": [[str(shard), row, row + 1]],
-                                   "rows": 1, "mtime": int(st.st_mtime)}
+                                   "rows": 1, "mtime": smtime, "look": look}
                         pending_lang = lang
                     row += 1
         except Exception as e:  # noqa: BLE001 — a truncated/corrupt shard

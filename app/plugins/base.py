@@ -170,6 +170,14 @@ class DocRef:
     #: must also leave every index it is in (app/unindexable.py), which an
     #: ordinary error does not ask for.
     deleted: bool = False
+    #: THE CURSOR'S WORD (app/rage/scan.py): this ref's container changed by
+    #: CONTENT under an unchanged stat, so the gate looks at it — fetches and
+    #: hashes — whatever its (mtime, size) say
+    look: bool = False
+    #: the (mtime, size) this plugin recorded before `rage.scan.stamp` made
+    #: its stamp: a row holding exactly that is re-stamped without a fetch
+    #: (RULE 1 — the gate would have skipped it; nothing is re-read)
+    carried_from: tuple[int, int] | None = None
 
 
 class NoCurrentForm(Exception):
@@ -341,6 +349,12 @@ class DiscoverState:       # not frozen: received/committed advance during the s
     #: worker asks the scan again at its next round, where the interval
     #: (DISCOVER_INTERVAL_MIN, 360 min) would leave the rest for hours.
     again: str | None = None
+    #: the reason, set by a source that deferred a container to ANOTHER
+    #: process writing it (wikidata's pack under derived.Busy): a passing
+    #: condition, like a locked manifest — an update's run step waits on it
+    #: (app/hold/update.py) and spends no try. The worker's round does NOT
+    #: read it: the interval asks again, never a re-scan each round.
+    busy: str | None = None
 
 
 class UnindexableDocument(RuntimeError):

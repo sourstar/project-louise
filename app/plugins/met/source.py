@@ -69,6 +69,7 @@ from app import chunking
 from app.acquire import met as acquire_met
 from app.rage import degraded
 from app.backend import OriginForm, Template
+from app.rage import scan
 from ..base import (PROTOCOL_VERSION, CanonicalDoc, DiscoverState, DocRef, Erasure, Figure, Issue,
                     LicenseClass, Modality, Mutability, PrivacyClass, RawDoc, UnindexableDocument)
 
@@ -261,14 +262,16 @@ class MetSource:
             files = [f for f in found[oid].parent.iterdir()
                      if f.is_file() and not f.name.endswith(".staged")]
             stats = [f.stat() for f in files]
-            # the SUM of the files' mtimes, not the latest: a change to any one
-            # moves it, even beside a newer file (the latest alone missed an
-            # older image touched, found 2026-11-29 when the small renditions
-            # joined); discovery compares it for equality only, and seconds
-            # summed over a unit's files stay far inside SQLite's integer
+            # RAGE's stamp (app/rage/scan.py): the newest mtime and the total
+            # size, a time the racy rule can judge. Until 2026-12-09 the SUM of
+            # the files' mtimes (an older image touched beside a newer file,
+            # 2026-11-29): a sum is no time, so it would read as racy for ever;
+            # an older file touched is the cursor's to see by content (B,
+            # docs/notes/rage-scan.md). A row holding the old sum is carried.
+            stp = scan.of_stats(stats)
             yield DocRef(source_id=self.source_id, native_id=str(oid), locator=str(found[oid]),
-                         mtime=int(sum(st.st_mtime for st in stats)),
-                         size=sum(st.st_size for st in stats))
+                         mtime=stp.mtime, size=stp.size,
+                         carried_from=(int(sum(st.st_mtime for st in stats)), stp.size))
 
     def fetch(self, ref: DocRef) -> RawDoc:
         """The unit: its JSON, hashed as `origin_hash`, and every image the

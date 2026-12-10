@@ -1392,23 +1392,71 @@ def cpu_reference_for(root: Path, name: str, codex: Codex, role: str, body: dict
 def recheck(root: Path, name: str, codex: Codex, recipe, run_id: str, *,
             role: str = "document", key=None,
             stop: Callable[[], bool] | None = None,
-            log: Callable[[str], None] | None = None) -> bool:
+            log: Callable[[str], None] | None = None, read_only: bool = False) -> bool:
     with _pinned(recipe, role, "recheck", name):
         return _recheck(root, name, codex, recipe, run_id, role=role, key=key,
-                        stop=stop, log=log)
+                        stop=stop, log=log, read_only=read_only)
+
+
+def recheck_paused(collection, *, stop: Callable[[], bool] | None = None,
+                   log: Callable[[str], None] | None = None) -> dict[str, str]:
+    """A PAUSED COLLECTION IS STILL SEARCHED (`node pause <collection>` stops
+    its work, never its readers): its kept statements are re-checked for
+    search, READ ONLY — the run each side's encoder answers from, re-checked
+    against its kept statement and marked in the record the web reads, and
+    nothing else: no gate, no statement written or set aside, the
+    collection's lock never taken (its own pass may hold it — wikidata's
+    update --retry, 2026-12-09, whose vector leg stayed withheld while it
+    ran). A statement that does not hold, or a run with none kept, leaves
+    the leg withheld until the collection runs again.
+
+    Returns the VERDICT — role -> the run it is about, held or not — which
+    the caller keeps for the process and does not ask again until another
+    run is heard (`paused_verdict_due`; München's review of 2893d3dd: a
+    verdict asked every beat re-embedded a failing statement's sample for
+    nothing). A DEFERRAL is raised (GateDeferred, the encoder away) and
+    asked again at the next beat."""
+    name, codex = collection.name, collection.codex
+    recipe = collections_mod.recipe_for(collection)
+    roles = ["document"] + (["query"] if codex.space.query.encoder is not None else [])
+    verdict: dict[str, str] = {}
+    for role in roles:
+        run_id = answering_run(recipe, query=role == "query", probe_item=probe_for(codex, role))
+        heard(recipe, {run_id}, role=role)
+        verdict[role] = run_id
+        body = runs_mod.statements_for_space(_root(), name, codex, role, signer=signer()).get(run_id)
+        if body is None or not runs_mod.passing(body, codex):
+            if log is not None:
+                log(f"{role} run {run_id[:23]}…: no passing statement kept; the collection is "
+                    f"paused, so it is not gated: its vector leg waits until it runs again")
+            continue
+        recheck(_root(), name, codex, recipe, run_id, role=role, stop=stop, log=log, read_only=True)
+    return verdict
+
+
+def paused_verdict_due(collection, verdict: dict[str, str] | None) -> bool:
+    """Is a new read-only verdict due for a paused collection: none yet in
+    this process, or a run heard since (an engine swapped) that it is not
+    about? A dictionary lookup (`answering`), no probe."""
+    if not verdict:
+        return True
+    heard_now = answering(collection)
+    return any(heard_now.get(role) not in (None, run) for role, run in verdict.items())
 
 
 def _recheck(root: Path, name: str, codex: Codex, recipe, run_id: str, *,
              role: str = "document", key=None,
              stop: Callable[[], bool] | None = None,
-             log: Callable[[str], None] | None = None) -> bool:
+             log: Callable[[str], None] | None = None, read_only: bool = False) -> bool:
     """THE FIRST TIME A KEPT STATEMENT IS RELIED ON IN THIS PROCESS: its own
     sixteen sampled texts, embedded again by the run it names, compared with
     the reference (runs.recheck). True: it holds, and is not asked again
     until the process restarts. False: it did not; every statement of this
     peer for that run and space is set aside, and the caller gates the run
     from scratch. An answer from another run, or the encoder away:
-    `GateDeferred` — nothing is decided, and it is asked again."""
+    `GateDeferred` — nothing is decided, and it is asked again. `read_only`
+    (a paused collection, `recheck_paused`): a statement that does not hold
+    is said and left where it is — False, nothing set aside."""
     body = runs_mod.statements_for_space(root, name, codex, role,
                                          signer=signer(key)).get(run_id)
     if body is None or not runs_mod.passing(body, codex):
@@ -1452,6 +1500,12 @@ def _recheck(root: Path, name: str, codex: Codex, recipe, run_id: str, *,
             log(f"{role} run {run_id[:23]}…: its kept statement re-checked on start "
                 f"({passed} of the sample, median {median:.6f})")
         return True
+    if read_only:
+        if log is not None:
+            log(f"{role} run {run_id[:23]}…: its kept statement did NOT hold on re-check "
+                f"({passed} of the sample, median {median:.6f}); the collection is paused: "
+                f"nothing set aside, its vector leg withheld until it runs again")
+        return False
     moved = runs_mod.set_aside(root, name, codex, run_id, role)
     if log is not None:
         log(f"{role} run {run_id[:23]}…: its kept statement did NOT hold on re-check "

@@ -217,6 +217,9 @@ services:
     # see web: contained and restarted, never a global OOM
     mem_limit: 24g
     memswap_limit: 24g
+    # physical cores 2-5 beside LocalAI, away from an operator pass on 0-1
+    # (operator 2026-12-09; deploy/16f/set_mem_limits.py CPUSET)
+    cpuset: "2,8,3,9,4,10,5,11"
     ulimits:                    # see web: open files
       nofile:
         soft: 65536

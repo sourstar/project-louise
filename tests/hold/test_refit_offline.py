@@ -1370,3 +1370,57 @@ def test_refit_takes_a_reliability_file_or_layer_params_one_of_the_two(held_gb, 
     assert _refit(root, extra=("--reliability", str(f))) == 2
     assert "step-sister" in capsys.readouterr().err
     assert _tree(root) == tree
+
+
+def _ack(root, old, terms):
+    body = {"collection_id": old.collection_id, "kind": "louise-ack", "terms_sha256": terms, "version": 1}
+    p = root / NAME / "state" / "ack.json"
+    p.write_text(json.dumps(body, sort_keys=True), encoding="utf-8")
+    return p
+
+
+def test_the_acknowledgement_of_the_same_terms_is_kept_byte_for_byte(held_gb, monkeypatch):
+    """München, 2026-12-08: met-described's refit refused on state/ack.json.
+    An acknowledgement is of a TEXT (09 §9.13, 04 §4.4): it stands, unchanged,
+    while the new Codex pins the terms it acknowledges."""
+    import dataclasses
+    root, old, *_ = held_gb
+    terms = "sha256:" + "97" * 32
+    monkeypatch.setattr(refit_mod, "_pinned_terms", lambda r, n: terms)
+    p = _ack(root, old, terms)
+    before = p.read_bytes()
+    make = lambda c: dataclasses.replace(c, update=dataclasses.replace(c.update, grace_days=c.update.grace_days + 1))  # noqa: E731
+    pl = refit_mod.plan(root, NAME, old.layers, key=KEY, dry=True, log=lambda m: None, make=make)
+    assert pl["refusals"] == []
+    refit_mod.run(root, NAME, old.layers, key=KEY, now=NOW, log=lambda m: None, make=make)
+    assert p.read_bytes() == before, "the record of when, and for which Codex, the operator read those bytes"
+    assert _naming_left(root, NAME, old.collection_id) == [f"{NAME}/state/ack.json"], "the one file left naming it"
+
+
+def test_an_acknowledgement_of_other_terms_refuses_in_the_plan(held_gb, monkeypatch, capsys):
+    root, old, *_ = held_gb
+    monkeypatch.setattr(refit_mod, "_pinned_terms", lambda r, n: "sha256:" + "97" * 32)
+    _ack(root, old, "sha256:" + "11" * 32)
+    _refused_untouched(root, capsys, "state/ack.json acknowledges", "hold collection ack")
+
+
+def test_a_refit_that_would_change_the_licence_is_refused(held_gb, capsys):
+    import dataclasses
+    root, old, *_ = held_gb
+    make = lambda c: dataclasses.replace(c, license=dataclasses.replace(c.license, terms_sha256="sha256:" + "22" * 32))  # noqa: E731
+    pl = refit_mod.plan(root, NAME, old.layers, key=KEY, dry=True, log=lambda m: None, make=make)
+    assert any("does not change the licence" in why for _c, why in pl["refusals"]), pl["refusals"]
+
+
+def test_an_acknowledgement_in_bare_hex_is_kept_as_licensing_reads_it(held_gb, monkeypatch):
+    """Architecture, 2026-12-08: `licensing` compares the hashes with the
+    "sha256:" prefix removed; a record written bare acknowledges the same text."""
+    root, old, *_ = held_gb
+    monkeypatch.setattr(refit_mod, "_pinned_terms", lambda r, n: "sha256:" + "97" * 32)
+    _ack(root, old, "97" * 32)
+    assert refit_mod._ack_kept(root, NAME) is None
+    monkeypatch.setattr(refit_mod, "_pinned_terms", lambda r, n: "97" * 32)
+    _ack(root, old, "sha256:" + "97" * 32)
+    assert refit_mod._ack_kept(root, NAME) is None
+    _ack(root, old, "11" * 32)
+    assert "hold collection ack" in refit_mod._ack_kept(root, NAME)

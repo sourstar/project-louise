@@ -178,7 +178,9 @@ def test_a_peer_fetches_a_member_by_the_infohash_it_computed_itself(node, monkey
         time.sleep(0.2)
     assert seeding.get_seeder().table() == [], "every peer gone: the torrents removed"
     seeder.sync([c2], {c.name: con}, con, "running")
-    assert not (node / c.name / "state" / "share").exists(), "and then the files"
+    share = node / c.name / "state" / "share"
+    assert {p.name for p in share.iterdir()} <= {seeder.TORRENTS_DIR, "part-uids"}, \
+        "and then the served files; the derived torrents and part lists stay"
     assert not seeder.served(con)["stopping"]
 
 
@@ -482,3 +484,29 @@ def test_shared_again_while_stopping_resumes_the_same_handle(monkeypatch, tmp_pa
     assert s.ensure(SimpleNamespace(name="g", corpus_dir=tmp_path),
                     {"torrent_path": str(torrent), "info_hash": "a"})
     assert s._handles["a"] is h and h.calls[-1] == ("resume", ()) and s.draining() == 0
+
+
+def test_served_again_after_a_stop_builds_no_torrent_it_built_before(node, monkeypatch):  # noqa: F811
+    """München, 2026-12-09: an engine swap returned wikidata to quarantine
+    (03 §3.6: a run not yet tested), its share stopped, and the stop removed
+    state/share whole. Served again, every .torrent of its snapshot would have
+    been built again, every file of it read. The withdrawn entries and their
+    .torrent files are kept, and the second publish reuses them."""
+    from app.share import possession
+    c, codex, snap, d, files = a_shared_collection(node, monkeypatch)
+    con = db.connect(c)
+    state = node / c.name / "state"
+    first = seeder.publish(c, snap, d, state, con)
+    (state / "share" / possession.PARTS).mkdir(exist_ok=True)
+    (state / "share" / possession.PARTS / "x.json").write_text("[]")
+    seeder.unpublish(c, state, con, graceful=False)
+    assert not (state / "share" / "2026-08").exists(), "the served tree is gone"
+    assert (state / "share" / possession.PARTS / "x.json").exists(), "the part uid lists stay"
+    built: list[str] = []
+    monkeypatch.setattr(seeder, "build_torrent", lambda *a: built.append(a) or None)
+    again = seeder.publish(c, snap, d, state, con)
+    assert built == [], "no torrent built again"
+    assert sorted((e["path"], e["info_hash"], e["torrent_path"]) for e in again) == \
+        sorted((e["path"], e["info_hash"], e["torrent_path"]) for e in first)
+    for e in again:
+        assert (state / "share" / "2026-08" / e["member"] / e["path"]).read_bytes() == (d / e["path"]).read_bytes()

@@ -469,7 +469,7 @@ def test_system_page_shows_the_node_models(models_page):
     assert 'id="sys-models"' in html and 'action="/admin/system/models"' in html
     # the two chat settings (operator, 2026-11-25), each the environment's until set
     assert _model_inputs(html) == {"chat_large": "chat-env", "chat_small": "chat-env", "chat": "chat-env",
-                                   "translate": "madlad-env", "image_to_text": "", "reading": "",
+                                   "translate": "madlad-env", "image_to_text": "", "speaker": "", "reading": "",
                                    "stt_model": "stt-x", "vad_model": "vad-x", "tts_model": "", "tts_voice": "", "admin_voices": "",
                                    "synthetic_voices": "", "tts_steps": ""}, \
         "the readers' synthetic voices too (2026-11-16), and the steps of a synthesis (2026-11-25)"
@@ -1342,9 +1342,9 @@ def test_ask_writes_the_answer_before_translating_the_entries(client):
     entries are minutes of it: the queue holds the page while the answer is
     written (operator, 2026-10-21: the answer box first)."""
     js = client.get("/ask").text
-    body = js[js.index("async function ask()"):]
+    body = js[js.index("async function ask(pick)"):]
     hold = body.index("tq.hold=true")
-    search = body.index("await search()")
+    search = body.index("await search(pick)")
     answer = body.index("relayStart('answer'")         # through the relay (app/relay.py)
     release = body.index("tq.hold=false")
     entries = body.index("tqPump();")
@@ -1354,7 +1354,7 @@ def test_ask_writes_the_answer_before_translating_the_entries(client):
 def test_a_new_search_or_switch_stops_the_translation_in_flight(client):
     js = client.get("/ask").text
     assert "langAbort.abort()" in js and "signal:ctl.signal" in js
-    search = js[js.index("async function search()"):js.index("async function ask()")]
+    search = js[js.index("async function search(pick)"):js.index("async function ask(pick)")]
     assert search.index("stopTranslating()") < search.index("relayStart('search'"), \
         "the model is freed before the search needs it"
 

@@ -35,7 +35,12 @@ is then embedded or bundled again, the safe direction.
 Cost: each part's uids and hashes are read once per part ROOT (a part never
 changes under its root), the chunks per record come from the manifest, and
 the passes over every part (`covered`, `offered_by_part`) are memoised per
-fingerprint (one aggregate query) and snapshot.
+fingerprint (one aggregate query) and snapshot — and PER PART by the
+accepted rows that meet it, so a new bundle costs the parts it meets, and a
+part nothing held meets is never read. The one value not fixed by those
+keys is a covered record's `chunks` in the manifest, read when its part was
+last counted (a part's possession is the bundles that hold it, made from
+records already cut).
 """
 from __future__ import annotations
 
@@ -83,6 +88,9 @@ class Possession(dict):
         self.fileless: dict[str, list[list[str]]] = fileless or {}
         #: bundle id -> the shard it is filed under (`contribute.bundle_dir`)
         self.shards: dict[str, str] = shards or {}
+        #: the accepted rows this view was made of (`part_possession`): the
+        #: same rows are the same possession; None for one made otherwise
+        self.rows_key: tuple | None = None
 
     def to_json(self) -> dict[str, Any]:
         return {"held": dict(self), "bundles": self.bundles, "producers": self.producers,
@@ -342,6 +350,7 @@ def _part_view(root: Path, name: str, codex, rows: list, own: str, view_key) -> 
             held.setdefault(uid, set()).add(h)
             bundles.setdefault(uid, {}).setdefault(h, []).append(bundle_id)
     view = Possession({u: sorted(hs) for u, hs in held.items()}, bundles, producers, fileless, shards)
+    view.rows_key = view_key
     return _part_views.put(view_key, view, VIEW_BYTES_PER_UID * max(1, len(view)))
 
 
@@ -420,9 +429,8 @@ def explain_part(root: Path, name: str, codex, con, part: str, snapshot=None) ->
     - `uids`, `same_hash`: of this part's records, how many uids the bundle
       holds, and how many with the record's CURRENT content hash.
     Then the part's own figures: records, chunks, and what `covered` gives."""
-    from app.hold import seed
     from app.share import contribute
-    snapshot = snapshot or seed.latest_snapshot(Path(root), name)
+    snapshot = snapshot or newest_snapshot(root, name)
     sl, n = part.rsplit("/", 1)
     shard = next(s for s in snapshot.shards if s.slice == sl and s.n == int(n))
     recs = part_records(root, name, snapshot, shard)
@@ -468,28 +476,39 @@ def covered_uids(held: dict[str, list[str]], records: Iterable[tuple[str, str]])
 def covered(root: Path, name: str, codex, con, snapshot=None) -> dict[str, int]:
     """shard id -> chunks covered by possession, for EVERY part of the
     snapshot (0 included): what `coverage.shards_view` takes as `union`."""
-    from app.hold import seed
     from app.share import coverage as cov
-    snapshot = snapshot or seed.latest_snapshot(Path(root), name)
+    snapshot = snapshot or newest_snapshot(root, name)
     # a round's view costs the fingerprint query alone while nothing changed
     memo_key = (str(Path(root) / name), _fingerprint_of(root, name, codex, con), snapshot.snapshot_id)
     if memo_key in _covered_memo:
         return _covered_memo[memo_key]
     out: dict[str, int] = {}
+    parts = _parts_memo(_covered_parts, memo_key[0], snapshot.snapshot_id)
     for s in snapshot.shards:
-        recs = part_records(root, name, snapshot, s)
+        sid = cov.shard_id(codex, f"{s.slice}/{s.n:05d}")
         held = part_possession(root, name, codex, con, s.slice, _key_bounds(s.first_id, s.last_id))
-        mine = covered_uids(held, recs)
-        if not mine:
-            out[cov.shard_id(codex, f"{s.slice}/{s.n:05d}")] = 0
+        if not held:
+            out[sid] = 0            # nothing held meets the part: no record read
             continue
-        ids = sorted(mine)
+        # PER PART (München, 2026-12-09: every accepted bundle moved the
+        # fingerprint, and the pass read all 4,009 of wikidata's uid lists
+        # again, ~45 % of the worker's GIL in each of two threads): a part
+        # whose accepted rows are the ones counted before keeps its count
+        rk = getattr(held, "rows_key", None)
+        hit = parts.get(str(s.root))
+        if rk is not None and hit is not None and hit[0] == rk:
+            out[sid] = hit[1]
+            continue
+        mine = covered_uids(held, part_records(root, name, snapshot, s))
         n = 0
+        ids = sorted(mine)
         for i in range(0, len(ids), 900):
             part = ids[i:i + 900]
             n += con.execute(f"SELECT COALESCE(SUM(chunks), 0) FROM documents WHERE uid IN "
                              f"({','.join('?' * len(part))})", part).fetchone()[0]
-        out[cov.shard_id(codex, f"{s.slice}/{s.n:05d}")] = min(int(s.chunks), int(n))
+        out[sid] = min(int(s.chunks), int(n))
+        if rk is not None:
+            parts[str(s.root)] = (rk, out[sid])
     # ONE ENTRY PER COLLECTION, the newest (München's py-spy of the web,
     # 2026-11-29: the p2p:<collection> threads busy all the time, the web at
     # 44-109 % CPU idle). A `clear()` here kept one entry for the whole
@@ -535,6 +554,20 @@ def covered_by_others(root: Path, name: str, codex, con, *, own_key: str) -> lis
 
 #: (collection dir, fingerprint, snapshot) -> the predecessors' bundles per part, the last one
 _offered_memo: dict[tuple[str, str, str], dict[str, list[str]]] = {}
+#: collection dir -> (snapshot, {part root -> (its accepted rows, what it gave)}):
+#: a part's records are fixed by its root and its possession by its accepted
+#: rows, so a pass after a new bundle reads only the parts that bundle meets
+_covered_parts: dict[str, tuple[str, dict]] = {}
+_offered_parts: dict[str, tuple[str, dict]] = {}
+
+
+def _parts_memo(store: dict, coll: str, snapshot_id: str) -> dict:
+    """The collection's per-part memo for this snapshot (another snapshot's
+    is dropped: its parts are not read again)."""
+    got = store.get(coll)
+    if got is None or got[0] != snapshot_id:
+        got = store[coll] = (snapshot_id, {})
+    return got[1]
 
 
 def offered_by_part(root: Path, name: str, codex, con, snapshot=None) -> dict[str, list[str]]:
@@ -545,9 +578,8 @@ def offered_by_part(root: Path, name: str, codex, con, snapshot=None) -> dict[st
     (09 §9.9), so a fetcher of this collection takes them, admitted by what
     they were computed from (03 §3.5). From the possession cache and the
     per-part uid files; memoised per fingerprint and snapshot."""
-    from app.hold import seed
     from app.share import coverage as cov
-    snapshot = snapshot or seed.latest_snapshot(Path(root), name)
+    snapshot = snapshot or newest_snapshot(root, name)
     key = (str(Path(root) / name), _fingerprint_of(root, name, codex, con), snapshot.snapshot_id)
     if key in _offered_memo:
         return _offered_memo[key]
@@ -555,16 +587,31 @@ def offered_by_part(root: Path, name: str, codex, con, snapshot=None) -> dict[st
     own_ids = {b for (b,) in con.execute(
         "SELECT bundle_id FROM coverage WHERE shard >= ? AND shard < ?", (own, own[:-1] + "0"))}
     out: dict[str, list[str]] = {}
+    parts = _parts_memo(_offered_parts, key[0], snapshot.snapshot_id)
     for s in snapshot.shards:
-        ids: set[str] = set()
         held = part_possession(root, name, codex, con, s.slice, _key_bounds(s.first_id, s.last_id))
-        for u, h in part_records(root, name, snapshot, s):
-            for b in (held.bundles.get(u) or {}).get(h, ()):
-                if b not in own_ids:
-                    ids.add(b)
+        if not getattr(held, "bundles", None):
+            continue                # no bundle meets the part: no record read
+        # every bundle holding one of the part's records as it is — exact for
+        # the same accepted rows; this collection's own are taken out below,
+        # as they are now
+        rk = getattr(held, "rows_key", None)
+        hit = parts.get(str(s.root))
+        every = hit[1] if rk is not None and hit is not None and hit[0] == rk else None
+        if every is None:
+            got: set[str] = set()
+            for u, h in part_records(root, name, snapshot, s):
+                got.update((held.bundles.get(u) or {}).get(h, ()))
+            every = frozenset(got)
+            if rk is not None:
+                parts[str(s.root)] = (rk, every)
+        ids = every - own_ids
         if ids:
             out[cov.shard_id(codex, f"{s.slice}/{s.n:05d}")] = sorted(ids)
-    _offered_memo.clear()
+    # ONE ENTRY PER COLLECTION, as `covered` keeps: a `clear()` here let two
+    # collections evict each other, and each pass read every part again
+    for k in [k for k in _offered_memo if k[0] == key[0]]:
+        del _offered_memo[k]
     _offered_memo[key] = out
     return out
 
@@ -582,9 +629,8 @@ def record_hashes(root: Path, name: str) -> dict[str, str]:
     in this process. Perugia, 2026-10-23: the manifest's `content_hash`
     column was NULL on all 79,659 rows there, so a lookup by it matched
     nothing and 921 chunks a node bundle held for fi/00008 were embedded."""
-    from app.hold import seed
     try:
-        snap = seed.latest_snapshot(Path(root), name)
+        snap = newest_snapshot(root, name)
     except Exception:   # noqa: BLE001 — no SHARD here: nothing is known
         return {}
     if snap is None:
@@ -606,6 +652,18 @@ def record_hashes(root: Path, name: str) -> dict[str, str]:
 #: part order, so a part is read once for its documents)
 _part_memo: dict[str, dict[str, str]] = {}
 _PART_KEEP = 4
+
+
+def newest_snapshot(root: Path, name: str):
+    """`seed.latest_snapshot` for the passes over every part, from THE ONE
+    SHARED LOAD (`current_snapshot`): one load per file identity, then a
+    view. München's py-spy --gil (2026-12-09, 90a19d2): the stats-publisher
+    at ~14 % of wall, ~12 % of it `snapshot._load_lazy` under
+    `offered_by_part` ← the digest's `coverage_of`, reloading the newest
+    snapshot from disk every beat. Where none is shared (no SHARD, no
+    snapshot), `seed.latest_snapshot` answers, and raises, as before."""
+    from app.hold import seed
+    return current_snapshot(root, name) or seed.latest_snapshot(Path(root), name)
 
 
 def current_snapshot(root: Path, name: str):

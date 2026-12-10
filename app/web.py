@@ -24,6 +24,7 @@ fabricating one.
 import asyncio
 from typing import Literal
 import contextlib
+import contextvars
 import json
 import re
 import os
@@ -50,6 +51,8 @@ from starlette.background import BackgroundTask
 from . import (auth, cancel, collections as collections_mod, config, db, discovery, gpu, llm,
                 node_state, platform_config, query_service, reader, relay, retrieval, spaces)
 from . import translate as mt
+from . import condense
+from . import followups
 from . import collection_file
 from . import file_copy
 from . import display_names
@@ -409,6 +412,12 @@ def _spec_or_400(collection: collections_mod.Collection):
 
 # ---------------- Ask (open, read-only) ----------------
 
+class Turn(BaseModel):
+    """One earlier message of the conversation (`AskQueryBody.history`)."""
+    role: Literal["user", "assistant"]
+    content: str = Field(max_length=40_000)
+
+
 class AskQueryBody(BaseModel):
     query: str
     # the reader's "Quality / Speed" (operator, 2026-11-09): Speed translates
@@ -441,6 +450,12 @@ class AskQueryBody(BaseModel):
     # search leg (invariant 4): it decides whether their work claims group
     # editions into one hit and whether their claims are shown beside hits
     annotations: list[str] | None = None
+    # THE CONVERSATION BEFORE THIS QUESTION (docs/notes/hands-free-voice.md
+    # §6, Decision 4A; operator, 2026-12-09): its earlier user and assistant
+    # turns, oldest first, as the answer's `messages` carry them. With an
+    # earlier question in it, the question is rewritten to stand alone before
+    # it is searched (app/condense.py), and the result says what was searched
+    history: list[Turn] = Field(default_factory=list, max_length=2 * condense.TURNS)
 
 
 # "show results in" — the CONTENT languages the Ask page offers. The
@@ -482,6 +497,18 @@ def _wake_default() -> str:
     return voice_wake.DEFAULT_NAME
 
 
+def _speaker_offered(request: Request) -> bool:
+    """Whether Settings offers the reader a voiceprint: a speaker model named,
+    a microphone offered, and the reader's own account (consent is theirs)."""
+    from . import auth, speaker, voice
+    v = getattr(request.state, "viewer", None)
+    try:
+        mic = bool(voice.offered(admin=auth.admin(v))["input"]["available"])
+    except Exception:   # noqa: BLE001 — no microphone, no entry
+        mic = False
+    return mic and bool(auth.account(v)) and speaker.settings() is not None
+
+
 @ask_router.get("/ask", response_class=HTMLResponse)
 def ask_page(request: Request):
     from . import auth, voice
@@ -494,6 +521,9 @@ def ask_page(request: Request):
         "voice": voice.offered(admin=auth.admin(getattr(request.state, "viewer", None))),
         # the name hands-free is called by (`[speech] wake_name`; app/voice_wake.py)
         "wake_name": voice.settings_or_none().wake_name or _wake_default(),
+        # SPEAKER RECOGNITION's entry in Settings: only where `[models] speaker`
+        # names a model and the page has a microphone (app/speaker.py)
+        "speaker_offered": _speaker_offered(request),
         "result_languages": RESULT_LANGUAGES,
         "default_results": retrieval.DEFAULT_RESULTS,
         "default_rerank_depth": retrieval.RERANK_TOP_N,
@@ -764,6 +794,18 @@ class AskWakeNameBody(BaseModel):
     name: str | None = Field(None, max_length=64)
 
 
+class AskFollowupsBody(BaseModel):
+    on: bool
+
+
+class AskSuggestBody(BaseModel):
+    question: str = Field(..., min_length=1, max_length=4000)
+    #: the answer as the reader saw it (its end is what the call reads)
+    answer: str = Field(..., max_length=200_000)
+    #: the answer's language as the page knows it; else guessed from its text
+    lang: str | None = Field(None, max_length=16)
+
+
 def _wake_name_for(request: Request, asked: str = "") -> str:
     """THE NAME A READER CALLS HANDS-FREE BY (operator, 2026-11-27: "the
     activation name can be customized"): the account's own, else the one
@@ -824,6 +866,54 @@ def ask_voice_phrases(request: Request, body: AskPhrasesBody):
         raise HTTPException(400, str(e)) from None
 
 
+@ask_router.get("/ask/followups")
+def ask_followups(request: Request):
+    """THE SUGGESTED FOLLOW-UP QUESTIONS, the reader's choice (docs/notes/
+    hands-free-voice.md §10.2, Decision 6): `on` — the account's, None where
+    it keeps none (then the browser's; off by default) — `account`, and this
+    node's week: `picked` of the `made` suggestions (the query log)."""
+    from . import auth, followups, users
+    name = auth.account(getattr(request.state, "viewer", None))
+    return {"on": users.followups_of(name), "account": name, **followups.week(db.control())}
+
+
+@ask_router.post("/ask/followups")
+def ask_followups_choose(request: Request, body: AskFollowupsBody):
+    """The reader's choice of the suggested follow-ups, kept with the account
+    (app/users.py `set_followups`); 409 without one — the browser keeps it."""
+    from . import auth, users
+    name = auth.account(getattr(request.state, "viewer", None))
+    if not name:
+        raise HTTPException(409, "no account: this browser keeps the choice")
+    try:
+        return {"followups": users.set_followups(name, body.on).followups}
+    except users.UserError as e:
+        raise HTTPException(400, str(e)) from None
+
+
+@ask_router.post("/ask/suggest")
+def ask_suggest(request: Request, body: AskSuggestBody):
+    """TWO OR THREE FURTHER QUESTIONS for an answer just written (§10.2;
+    operator, 2026-12-09, Q2 A: asked when the answer's TEXT ends): one call
+    to the mode's chat model inside the question's claim (app/followups.py
+    `suggest`) — `{suggestions, by, ms, lang, spoken}`, `spoken` the sentence
+    hands-free reads after the answer where its language is one of five.
+    None shown is an answer too (`by` says why). The MODEL's questions: the
+    page marks them so, nothing holds them but the query log's
+    `ask-suggested` row, and the reader's earlier tally is said
+    (`followups.opened`)."""
+    from . import followups, query_language
+    from .rage import dispatch
+    lang = (body.lang or "").strip() or query_language.guess(body.answer[:4000], query_language.guessable())
+    with dispatch.question():
+        got = followups.suggest(body.question, body.answer, lang)
+    followups.opened(_relay_owner(request), len(got.questions))
+    if got.questions:
+        db.log_query(db.control(), "ask-suggested", body.question, None, 0,
+                     {"llm": got.ms, "total": got.ms}, len(got.questions), [])
+    return {**got.as_dict(), "lang": lang, "spoken": followups.spoken(got.questions, lang)}
+
+
 @ask_router.post("/ask/voice")
 def ask_voice_choose(request: Request, body: AskVoiceBody):
     """The reader's account keeps the voice it chose (operator, 2026-11-11:
@@ -841,6 +931,87 @@ def ask_voice_choose(request: Request, body: AskVoiceBody):
     except (ValueError, users.UserError) as e:
         raise HTTPException(400, str(e)) from None
 
+
+
+# ---- speaker recognition: the reader's own voiceprint (docs/notes/
+# speechbrain-stt-and-speaker-id.md §3.3 items 3-4; app/speaker.py) ----------
+
+def _voiceprint_owner(request: Request) -> str:
+    """The account whose voiceprint this is: the reader's OWN token only —
+    consent is theirs. The admin token, the depositor and a guest have no
+    account, and an admin enrols nobody but themself."""
+    from . import auth
+    name = auth.account(getattr(request.state, "viewer", None))
+    if not name:
+        raise HTTPException(403, "a voiceprint is kept with your own account: sign in with your own token")
+    return name
+
+
+@ask_router.get("/ask/voiceprint")
+def ask_voiceprint(request: Request):
+    """Whether the reader has a voiceprint and when it was made — never the
+    vector — and, where speaker recognition is set up, the consent text the
+    page shows before it records and what a recording must be. Off (no
+    `[models] speaker`): `available` false and why, in plain words."""
+    from . import auth, speaker, speaker_enrol, voiceprints
+    s = speaker.settings()
+    name = auth.account(getattr(request.state, "viewer", None))
+    out: dict = {"available": s is not None, "account": bool(name),
+                 **voiceprints.status(name, s.model if s else None)}
+    if s is None:
+        return {**out, "why": speaker.OFF}
+    return {**out, "consent": speaker.CONSENT_TEXT, "consent_sha256": speaker.consent_sha256(),
+            "clips": list(speaker_enrol.CLIPS), "clip_seconds": list(speaker_enrol.CLIP_S),
+            "speech_seconds": speaker_enrol.MIN_SPEECH_S}
+
+
+@ask_router.post("/ask/voiceprint")
+async def ask_voiceprint_enrol(request: Request):
+    """ENROLMENT, by the reader's own token: multipart, `clip` three to five
+    times (the page's 16 kHz WAV, 4–15 s each) and `consent`, the sha256 of
+    the consent text shown. The voiceprint replaces any earlier one; the
+    recordings are not kept. A refusal says which recording and why."""
+    from starlette.concurrency import run_in_threadpool
+    from . import speaker, speaker_enrol
+    name = _voiceprint_owner(request)
+    if speaker.settings() is None:
+        raise HTTPException(409, speaker.OFF)
+    if not request.headers.get("content-type", "").lower().startswith("multipart/form-data"):
+        raise HTTPException(400, "the recordings are multipart/form-data, `clip` each")
+    try:
+        declared = int(request.headers.get("content-length") or -1)
+    except ValueError:
+        declared = -1
+    if declared < 0:
+        raise HTTPException(411, "the recordings say their Content-Length")
+    if declared > speaker_enrol.MAX_BYTES:
+        raise HTTPException(413, f"at most {speaker_enrol.CLIPS[1]} recordings of "
+                                 f"{speaker_enrol.CLIP_S[1]:.0f} s each")
+    form = await request.form()
+    try:
+        clips = [await f.read(speaker_enrol.MAX_BYTES) for f in form.getlist("clip") if not isinstance(f, str)]
+        consent = str(form.get("consent") or "")
+    finally:
+        await form.close()
+    try:
+        vp = await run_in_threadpool(speaker_enrol.enrol, name, clips, consent)
+    except speaker_enrol.EnrolRefused as e:
+        raise HTTPException(422, str(e)) from None
+    print(f"{time.strftime('%H:%M:%S')} [voice] voiceprint of {name} enrolled: {vp.clips} recordings, "
+          f"{vp.seconds:.0f} s of speech", flush=True)
+    return {"enrolled": True, "enrolled_at": vp.enrolled_at}
+
+
+@ask_router.delete("/ask/voiceprint")
+def ask_voiceprint_forget(request: Request):
+    """The reader's voiceprint deleted, by their own token — whether speaker
+    recognition is set up or not: deletion is always theirs."""
+    from . import voiceprints
+    name = _voiceprint_owner(request)
+    gone = voiceprints.forget(name)
+    if gone:
+        print(f"{time.strftime('%H:%M:%S')} [voice] voiceprint of {name} deleted by its reader", flush=True)
+    return {"enrolled": False, "forgotten": gone}
 
 
 @ask_router.post("/ask/pdf")
@@ -1388,7 +1559,7 @@ async def ask_query(request: Request, body: AskQueryBody):
         trace.search_id = sid
         trace.note(speed=body.speed, collections=body.collections, timings=result.get("timings"),
                    results=query_trace.hits_of(result),
-                   **query_trace.kind_of(result))
+                   **query_trace.kind_of(result), **query_trace.condensed_of(result))
         trace.end()
     resp = TEMPLATES.TemplateResponse(request, "_ask_results.html", {"result": result})
     resp.headers["X-Louise-Search"] = sid
@@ -1406,10 +1577,15 @@ async def ask_query(request: Request, body: AskQueryBody):
 # /v1/chat/completions stay as they are for every other client.
 
 class RelayBody(BaseModel):
-    kind: str = Field(pattern="^(search|answer)$")
+    #: `ahead`: a suggested follow-up searched before anyone asks it (app/followups.py)
+    kind: str = Field(pattern="^(search|answer|ahead)$")
     search: AskQueryBody | None = None
     answer: dict | None = None          # /v1/chat/completions' body (api.ChatBody)
     replaces: list[str] = []            # this page's earlier jobs, cancelled first
+    #: A SUGGESTION PICKED (a search job): the `ahead` job that searched it —
+    #: its result shown at once, waited for, or searched fresh (`_relay_pick`).
+    #: A typed question never sends it.
+    reuse: str | None = Field(default=None, max_length=64)
     #: A CHECK THAT THE NODE ANSWERS, NOT A PERSON'S QUESTION (2026-12-03: the
     #: deploy's own proof query lingered QUESTION_LINGER_S, and the worker's
     #: embedding stood aside for 5 min after every deploy): the claim is held
@@ -1431,7 +1607,7 @@ def _question_collections(names: list[str] | None) -> list:
         return []
 
 
-def _say_search_timings(body: AskQueryBody, result: dict) -> str:
+def _say_search_timings(body: AskQueryBody, result: dict, what: str = "search") -> str:
     """ONE LINE PER ASK SEARCH, its steps in ms (München, 2026-11-09: a
     41-46 s search with at most one cold load, and nothing said where the
     rest went): languages (the chat model's reading and the query's
@@ -1447,7 +1623,7 @@ def _say_search_timings(body: AskQueryBody, result: dict) -> str:
             return ""
         ms, name = max(got)
         return f" ({name} {ms:,.0f})"
-    line = (f"[info:ask] search {t.get('total', 0):,.0f} ms"
+    line = (f"[info:ask] {what} {t.get('total', 0):,.0f} ms"
             f" ({'speed' if body.speed else 'quality'}{', quick text' if body.quick else ''}, "
             f"{len(result.get('hits') or [])} hits): "
             f"languages {t.get('languages', 0):,.0f}"
@@ -1529,7 +1705,7 @@ def _relay_search(job: relay.Job, body: AskQueryBody, admin: bool | None = None)
         trace.note(speed=body.speed, collections=body.collections, timings=result.get("timings"),
                    reranked=result.get("reranked"), rerank_withheld=result.get("rerank_withheld"),
                    results=query_trace.hits_of(result),
-                   **query_trace.kind_of(result))
+                   **query_trace.kind_of(result), **query_trace.condensed_of(result))
         trace.end()
 
 
@@ -1556,6 +1732,85 @@ def _relay_search_traced(job: relay.Job, body: AskQueryBody, trace) -> dict:
         trace.search_id = sid
     job.emit("result", html=html, search_id=sid, hits=len(result.get("hits") or []))
     return result
+
+
+def _relay_ahead(job: relay.Job, body: AskQueryBody) -> None:
+    """A SUGGESTED FOLLOW-UP, SEARCHED BEFORE ANYONE ASKS IT (app/followups.py
+    `run`: its turn, the card free of any person, `dispatch.ahead()`). Its
+    result is kept as a search's (`keep_search`) and said as one; nothing of
+    the card is arranged for it (question_card: that is a person's question's)."""
+    from . import reading
+
+    def work() -> dict:
+        with _logged_as("ask-ahead"), mt.speed(body.speed), reading.quality(not body.speed):
+            return _ask_result(body)
+    try:
+        result = followups.run(job, work)
+    except followups.NotStarted as e:
+        job.reason = str(e)
+        raise cancel.Cancelled() from None
+    _say_search_timings(body, result, what="search ahead")
+    html = TEMPLATES.env.get_template("_ask_results.html").render(result=result)
+    sid = keep_search(body.query, result)
+    job.emit("result", html=html, search_id=sid, hits=len(result.get("hits") or []))
+
+
+def _ahead_result(pre: relay.Job, query: str) -> dict | None:
+    """The pre-run's `result` event, while its kept search still answers this
+    very question for this reader (`kept_search`); None otherwise."""
+    for ev in reversed(pre.since(0)):
+        if ev.kind == "result":
+            sid = ev.data.get("search_id")
+            if kept_search(sid, query) is not None:
+                return ev.data
+            return None
+    return None
+
+
+#: how often a pick waiting for its pre-run looks again
+PICK_POLL_S = 0.05
+
+
+def _relay_pick(job: relay.Job, body: AskQueryBody, reuse: str, admin: bool | None = None) -> None:
+    """A SUGGESTION PICKED (app/followups.py): its pre-run's result at once
+    when it has ended; waited for — PROMOTED to the person's levels — while it
+    runs; searched fresh when it never started, was cancelled or failed.
+    Logged as `ask-pick`, and one line says which it was."""
+    pre = relay.get(reuse, job.owner)
+    if pre is not None and pre.kind != "ahead":
+        pre = None
+    why = "no search made ahead"
+    if pre is not None:
+        state = followups.state_of(reuse)
+        waited = 0.0
+        if pre.state == relay.RUNNING and state == "running" and followups.promote(reuse):
+            t0 = time.monotonic()
+            while pre.state == relay.RUNNING:
+                cancel.checkpoint()            # Abort ends the wait; the pre-run goes on
+                time.sleep(PICK_POLL_S)
+            waited = time.monotonic() - t0
+        got = _ahead_result(pre, body.query) if pre.state == relay.DONE else None
+        if got is not None:
+            job.emit("result", html=got["html"], search_id=got["search_id"], hits=got.get("hits", 0))
+            kept = kept_search(got["search_id"], body.query) or {}
+            db.log_query(db.control(), "ask-pick", body.query, body.mode, body.limit, {"total": 0.0},
+                         len(kept.get("hits") or []),
+                         query_service.source_qualified_ids(kept.get("hits") or []))
+            if waited:
+                followups.said_pick("waited", waited)
+            else:
+                followups.said_pick("reused", followups.search_ms(reuse) / 1000.0)
+            return
+        if pre.state == relay.RUNNING:
+            relay.cancel_job(reuse, job.owner, "picked before it started")
+            why = "it had not started"
+        elif pre.state == relay.DONE:
+            why = "its result is gone"
+        else:
+            why = pre.reason or pre.state
+    followups.said_pick("fresh", why=why)
+    with _logged_as("ask-pick"):
+        _relay_search(job, body, admin)
 
 
 def _relay_answer_job(job: relay.Job, chat, admin: bool | None = None) -> None:
@@ -1589,18 +1844,20 @@ def _relay_answer(job: relay.Job, chat, trace=None) -> None:
     if kept is not None:
         result = {**kept, "timings": {"total": 0.0, "search": "reused"}}
     else:
-        result = api._run_search(
-            api.collections_for_model(chat.model, chat.collections), query, chat.limit, "hybrid", True,
+        # a follow-up searched standing alone, as /v1 does it (app/condense.py)
+        standing = condense.standalone(condense.turns_of(chat.messages), query)
+        result = condense.mark(api._run_search(
+            api.collections_for_model(chat.model, chat.collections), standing.text, chat.limit, "hybrid", True,
             verify=chat.verify, rerank_depth=chat.rerank_depth, all_languages=chat.all_languages,
             kind=chat.kind,
             **({"show_in": chat.answer_lang} if chat.answer_lang else {}),
-            **({"annotations": chat.annotations} if chat.annotations is not None else {}))
+            **({"annotations": chat.annotations} if chat.annotations is not None else {})), standing)
     if trace is not None:
         trace.mark("search_done")
         trace.note(search_reused=kept is not None, model=chat.model, collections=chat.collections,
                    answer_lang=chat.answer_lang, timings=result.get("timings"),
                    results=query_trace.hits_of(result),
-                   **query_trace.kind_of(result))
+                   **query_trace.kind_of(result), **query_trace.condensed_of(result))
     job.touch("answer: waiting for the model")
     with contextlib.closing(api.answer_parts(chat, query, result, t0)) as parts:
         for kind, value in parts:
@@ -1663,7 +1920,8 @@ async def ask_voice_heard(request: Request):
     """HANDS-FREE, ONE UTTERANCE (docs/notes/hands-free-voice.md step 1;
     operator, 2026-11-27: 1A, 2A, 3): multipart `file` (the page's 16 kHz
     WAV), `language` (the page's), `follow` ("1" within the continuation
-    window), `said` (the sentences just read, for the echo guard). The
+    window), `said` (the sentences just read, for the echo guard),
+    `choices` (the suggested follow-ups showing, 0–3: a number is a pick). The
     node's VAD and STT write it (app/transcribe.py) and app/voice_wake.py
     says what it is: `{addressed, command, text}`.
 
@@ -1672,9 +1930,22 @@ async def ask_voice_heard(request: Request):
     line a clip writes (`[voice] heard …`) carries its length, the VAD's
     outcome, the STT's seconds and the outcome: counts München reads by the
     hour, never words. An addressed utterance keeps the question open
-    (/ask/active's claim); an open microphone alone never does."""
+    (/ask/active's claim); an open microphone alone never does.
+
+    THE SPEAKER (docs/notes/speechbrain-stt-and-speaker-id.md §3.3 item 5):
+    where `[models] speaker` names a model and a voiceprint of it exists, the
+    clip's speech is EMBEDDED beside the STT (app/speaker.py), never
+    delaying the transcript — every utterance of 1.5 s or more, since only
+    its transcript says whether it is a question: one encoder call per
+    overheard utterance, the accepted price. It is COMPARED with the
+    voiceprints for a QUESTION only (`ident.decided`), whose answer then
+    carries `speaker` (an account's name, or null) and, with a name,
+    `speaker_settings` — what a name changes and nothing more
+    (`speaker.effects`) — and writes one `[voice] speaker` line, names and
+    scores only. An overheard utterance or a command is never compared, never
+    named, and writes no line."""
     from starlette.concurrency import run_in_threadpool
-    from . import transcribe, voice as node_voice, voice_wake
+    from . import speaker, transcribe, voice as node_voice, voice_wake
     from .rage import dispatch
     if not request.headers.get("content-type", "").lower().startswith("multipart/form-data"):
         raise HTTPException(400, "the upload is multipart/form-data with a `file` field")
@@ -1701,6 +1972,11 @@ async def ask_voice_heard(request: Request):
         said = str(form.get("said") or "")[:HEARD_SAID_CHARS]
         page = re.sub(r"[^A-Za-z0-9-]", "", str(form.get("page") or ""))[:64]
         asked_name = str(form.get("name") or "")[:64]
+        # how many suggested follow-ups the page shows: their numbers are picks
+        try:
+            choices = max(0, min(3, int(str(form.get("choices") or "0"))))
+        except ValueError:
+            choices = 0
     finally:
         await form.close()
     seconds = max(0.0, (len(audio) - 44) / 32000.0)
@@ -1718,9 +1994,12 @@ async def ask_voice_heard(request: Request):
                   flush=True)
             raise HTTPException(429, "this reader's last clip is still being written down")
         _heard_busy.add(who)
+    # nothing at all where speaker recognition is off or nobody is enrolled
+    ident = speaker.identification()
+    hook = {"on_speech": ident.hear} if ident is not None else {}
     try:
         got = await run_in_threadpool(transcribe.transcribe, audio, "utterance.wav", "audio/wav", fields,
-                                      None, HEARD_DEADLINE_S)
+                                      None, HEARD_DEADLINE_S, **hook)
     finally:
         with _heard_lock:
             _heard_busy.discard(who)
@@ -1734,7 +2013,8 @@ async def ask_voice_heard(request: Request):
         text = str(json.loads(got.body or b"{}").get("text") or "")
     except ValueError:
         text = ""
-    out = voice_wake.heard(text, name=_wake_name_for(request, asked_name), follow=follow, said=said)
+    out = voice_wake.heard(text, name=_wake_name_for(request, asked_name), follow=follow, said=said,
+                           choices=choices)
     outcome = (f"addressed ({out.command or 'question'})" if out.addressed
                else f"dropped ({out.dropped})")
     print(f"{time.strftime('%H:%M:%S')} [voice] heard {seconds:.1f} s, vad {vad}, stt {stt_s} s: {outcome}",
@@ -1744,7 +2024,16 @@ async def ask_voice_heard(request: Request):
         idle_trim.note()                             # a question, for the web's idle clock too
         with dispatch.question():
             pass
-    return out.as_dict()
+    answer = out.as_dict()
+    if ident is not None and out.addressed and out.command in (None, "pick"):
+        # compared NOW, a question's only, with what the thread embedded by
+        # now: the transcript never waits for it
+        decision = ident.decided()
+        print(decision.line(), flush=True)
+        answer["speaker"] = decision.name
+        if decision.name:
+            answer["speaker_settings"] = speaker.effects(getattr(request.state, "viewer", None), decision.name)
+    return answer
 
 
 @ask_router.post("/ask/active")
@@ -1765,12 +2054,30 @@ def relay_start(request: Request, body: RelayBody):
     owner = _relay_owner(request)
     from . import auth
     admin = auth.admin(getattr(request.state, "viewer", None))
+    if body.kind == "ahead":
+        if body.search is None:
+            raise HTTPException(422, "an ahead job needs `search`")
+        q = body.search
+        # NO QUESTION'S CLAIM, no listen-grace: nobody has asked it yet
+        # (app/followups.py); it waits its turn and the card's quiet
+        job = relay.start("ahead", owner, lambda j: _relay_ahead(j, q), label=q.query, grace=False)
+        return {"id": job.id}
+    if not body.probe:
+        # THE READER ASKED AGAIN: their searches made ahead stop, but the one
+        # picked — on the node, whatever the page sends
+        followups.cancel_for(owner, keep=body.reuse if body.kind == "search" else None)
     if body.kind == "search":
         if body.search is None:
             raise HTTPException(422, "a search job needs `search`")
         q = body.search
-        job = relay.start("search", owner, lambda j: _as_question(lambda jj, qq: _relay_search(jj, qq, admin), j, q,
-                                                                    probe=body.probe),
+        reuse = body.reuse
+        if reuse:
+            def fn(jj, qq):
+                return _relay_pick(jj, qq, reuse, admin)
+        else:
+            def fn(jj, qq):
+                return _relay_search(jj, qq, admin)
+        job = relay.start("search", owner, lambda j: _as_question(fn, j, q, probe=body.probe),
                           label=q.query, replaces=body.replaces)
     else:
         from .api import ChatBody
@@ -1894,6 +2201,17 @@ def kept_search(sid: str | None, query: str) -> dict | None:
 
 
 def _ask_result(body: AskQueryBody) -> dict:
+    # A FOLLOW-UP IS SEARCHED STANDING ALONE (app/condense.py): everything
+    # below — the search, the EU act's history, the query log — is made on
+    # the question as searched; the caller keeps the reader's own words
+    # (`keep_search`), which the answer's last message names
+    s = condense.standalone([t.model_dump() for t in body.history], body.query)
+    if s.changed:
+        body = body.model_copy(update={"query": s.text})
+    return condense.mark(_ask_searched(body), s)
+
+
+def _ask_searched(body: AskQueryBody) -> dict:
     chosen = {"annotations": body.annotations} if body.annotations is not None else {}
     from . import language_plan
     with language_plan.quick(body.quick):
@@ -1904,11 +2222,17 @@ def _ask_result(body: AskQueryBody) -> dict:
                                           **chosen)
     # every hit names its COLLECTION for the reader panel: federated hits
     # carry it; a single-collection hit is resolved from its source prefix
-    # (the plugin id) to the first collection of that plugin
+    # (the plugin id) — to the collection SEARCHED first: two collections of
+    # one plugin share the prefix (gutenberg-nemo and gutenberg-qwen3 both
+    # say "gutenberg:"), and the first of the plugin on the node labelled a
+    # Qwen3 search's hits "Project Gutenberg · Nemotron" (operator,
+    # 2026-12-10)
     by_plugin = {}
     # what this reader may search (07 §7.8 `hidden`, 07 §7.4): never naming a
     # hidden or deposit collection of the same plugin
-    for c in collections_mod.load_public():
+    public = collections_mod.load_public()
+    searched = set(body.collections or ())
+    for c in sorted(public, key=lambda c: c.name not in searched):
         by_plugin.setdefault(c.plugin, c.name)
     for h in result.get("hits", []):
         plugin = str(h.get("chunk_id", "")).split(":", 1)[0]
@@ -1942,9 +2266,26 @@ def _ask_result(body: AskQueryBody) -> dict:
     # returns {hits, withheld} with no `timings` at all, and a KeyError
     # here answered the whole query with a 500 — the licence gate's own
     # message replaced by a crash (invariant 9's silence, again).
-    db.log_query(con, "ask", body.query, body.mode, body.limit, result.get("timings") or {},
+    db.log_query(con, _ASK_LOGGED_AS.get(), body.query, body.mode, body.limit, result.get("timings") or {},
                  len(result["hits"]), query_service.source_qualified_ids(result["hits"]))
     return result
+
+
+#: WHAT AN ASK SEARCH IS LOGGED AS in the query log's `endpoint`: "ask" for
+#: a person's question; "ask-ahead" for a suggested follow-up searched before
+#: anyone asked it, "ask-pick" for one a reader picked (app/followups.py) —
+#: so the judged set's reader (tools/measure/fusion_calibration.py, search and
+#: ask) never takes a model's question for a person's
+_ASK_LOGGED_AS: "contextvars.ContextVar[str]" = contextvars.ContextVar("ask_logged_as", default="ask")
+
+
+@contextlib.contextmanager
+def _logged_as(endpoint: str):
+    token = _ASK_LOGGED_AS.set(endpoint)
+    try:
+        yield
+    finally:
+        _ASK_LOGGED_AS.reset(token)
 
 
 def _attach_history(result: dict, body: AskQueryBody) -> None:
@@ -5721,6 +6062,8 @@ MODEL_FIELDS = (
     ("translate", "translation", "platform.toml [models] translate"),
     ("image_to_text", "image to text: what a picture shows, in words (a step-sister's describer)",
      "platform.toml [models] image_to_text"),
+    ("speaker", "speaker recognition: which enrolled reader asked a spoken question (empty: off)",
+     "platform.toml [models] speaker"),
     ("reading", "translation, by source language", "platform.toml [translate] reading"),
     ("stt_model", "speech to text", "platform.toml [speech]"),
     ("vad_model", "voice activity", "platform.toml [speech]"),
@@ -5777,6 +6120,7 @@ def _node_models() -> list[dict]:
         "chat": config.chat_model_for(node_mode.CUSTOM),
         "translate": config.TRANSLATE_MODEL,
         "image_to_text": config.image_to_text_model() or "",
+        "speaker": config.speaker_model() or "",
         "reading": _reading_text(_reading_models()),
         **{k: getattr(speech, k) or "" for k in platform_config.SPEECH_KEYS},
     }
@@ -5820,7 +6164,7 @@ async def system_models_set(request: Request):
         # `chat` too (custom mode's, and the others' where theirs is empty): the
         # page showed it and the save ignored it (found 2026-11-28, with the
         # drop-down)
-        for f in ("chat_large", "chat_small", "chat", "translate", "image_to_text"):
+        for f in ("chat_large", "chat_small", "chat", "translate", "image_to_text", "speaker"):
             if f in got and got[f] != now[f]:
                 back, whose = default[f]
                 models[f] = None if got[f] in ("", back) else got[f]
@@ -5971,7 +6315,11 @@ def system_page(request: Request):
         # what load_all refused, and why — Refusal's own docstring promised
         # this page and nothing showed it; a collection naming no encoder is
         # one (operator, 2026-09-18: "a non compliant collection")
-        "refusals": collections_mod.refusals(),
+        # FAULTS only (operator, 2026-12-09: "the offline collections shall
+        # not be listed"): a collection kept on purpose — offline, coming
+        # back, locked — is the operator's act, shown on the Archive tab and
+        # its Library card, never among the refused (as the Library does)
+        "refusals": collections_mod.faults(),
         "effective": _effective_config(),
         "boot_report": spaces.report_boot_status(collections),
         "health": _health_pings(),

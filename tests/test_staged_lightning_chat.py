@@ -2,10 +2,12 @@
 operator, 2026-11-28: "Test Lightning Q4_0 against the 35B with the prediction
 branch and all that jazz").
 
-Held here: the four arms (no drafting, the MTP head, DFlash, DSpark) are the
-35B's own file but for what each arm is; each drafting arm names its draft and
-its speculative type, offloaded to the card; the install body pins every file to
-one Hub commit with its sha256, and the arms load exactly those files."""
+Held here: the arm left (no drafting) is the 35B's own file but for what the
+arm is; the install body pins every file to one Hub commit with its sha256, and
+the arm loads exactly those files. The three drafting arms (MTP, DFlash, DSpark)
+were tried and discarded (the operator, 2026-12-08: "Delete them, they had been
+tested as chat candidates but discarded"): their files, and their drafts in the
+install body, are gone."""
 import json
 import re
 from pathlib import Path
@@ -16,12 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MODELS = ROOT / "deploy" / "vega" / "stage" / "models"
 APPLY = ROOT / "deploy" / "vega" / "stage" / "gallery" / "louise-chat-nemotron-lightning-q4.json"
 D = "llama-cpp/models/nemotron-3.5-lightning-30b-a3b/"
-ARMS = {"louise-chat-nemotron-lightning-q4": (None, None),
-        "louise-chat-nemotron-lightning-q4-mtp": ("mtp-NVIDIA-Nemotron-3.5-Lightning-30B-A3B-Q8_0.gguf", "draft-mtp"),
-        "louise-chat-nemotron-lightning-q4-dflash": ("dflash-NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4.gguf",
-                                                     "draft-dflash"),
-        "louise-chat-nemotron-lightning-q4-dspark": ("dspark-NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4.gguf",
-                                                     "draft-dspark")}
+ARMS = {"louise-chat-nemotron-lightning-q4": (None, None)}
 
 
 def _read(path: Path) -> dict:

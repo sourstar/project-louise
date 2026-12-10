@@ -274,7 +274,7 @@ def test_the_build_thread_names_uids_and_gets_back_lines(isolated_config, tmp_pa
     r = pack_build.build(c, held_dir, records_per_shard=2, sign=False, log=lambda *_: None,
                          held=pack_build.HeldRecords(source, parts))
     assert r.records == 3
-    assert sent and all(set(row) == {"uid", pack_build.HELD_DB, pack_build.HELD_DIR} for row in sent)
+    assert sent and all(set(row) == {"uid", pack_build.HELD_INDEX, pack_build.HELD_DIR} for row in sent)
     assert written and all(lines is not None for _recs, lines in written)
     assert all(set(rec) <= set(pack_build.PARENT_KEYS) | {"extra"} for recs, _ in written for rec in recs)
     for rel in parts:
@@ -1218,7 +1218,7 @@ def test_a_held_part_is_looked_up_in_two_queries_not_two_a_record(isolated_confi
             self.con = con
 
         def execute(self, sql, *a):
-            if "WHERE uid=?" in sql:
+            if "uid=?" in sql:              # held (b=? AND uid=?) or manifest, one record each
                 point.append(sql)
             return self.con.execute(sql, *a)
     monkeypatch.setattr(pack_build, "_ro", lambda path: Counting(real_ro(path)))
@@ -1385,3 +1385,125 @@ def test_an_unordered_pass_survives_a_child_the_kernel_killed_and_ends_on_a_memo
     with pytest.raises(parallel.MemoryKilled, match="oom_kill 7 -> 8"):
         for _ in parallel.each_part_unordered(_dies_for_memory, [(str(cg / "memory.events"), i) for i in range(12)]):
             pass
+
+
+def _square(i: int) -> int:
+    return i * i
+
+
+class _BreaksAtASubmit:
+    """A pool the kernel broke between two submits: the third submit of the
+    first pool raises BrokenProcessPool (München, 2026-12-09: the deploy's run
+    of the test above under load, raised from `each_part`'s submit)."""
+    made: list = []
+
+    def __init__(self, *a, **k):
+        self.first, self.n = not _BreaksAtASubmit.made, 0
+        _BreaksAtASubmit.made.append(self)
+
+    def submit(self, fn, *a):
+        from concurrent.futures import Future
+        from concurrent.futures.process import BrokenProcessPool
+        self.n += 1
+        if self.first and self.n == 3:
+            raise BrokenProcessPool("a child was killed")
+        f = Future()
+        f.set_result(fn(*a))
+        return f
+
+    def shutdown(self, *a, **k):
+        pass
+
+
+@pytest.mark.parametrize("unordered", [False, True])
+def test_a_kill_noticed_at_a_submit_is_recovered(monkeypatch, unordered):
+    monkeypatch.setattr(config, "PARSE_PROCESSES", 4)
+    _BreaksAtASubmit.made = []
+    monkeypatch.setattr(parallel, "ProcessPoolExecutor", _BreaksAtASubmit)
+    tasks = [(i,) for i in range(12)]
+    if unordered:
+        got = sorted(parallel.each_part_unordered(_square, tasks))
+        assert got == [(i, i * i) for i in range(12)]
+    else:
+        assert list(parallel.each_part(_square, tasks)) == [i * i for i in range(12)]
+    assert len(_BreaksAtASubmit.made) == 2, "the unanswered went again on a second pool"
+
+
+def test_the_stream_starts_a_child_only_where_the_container_holds_one_more(isolated_config, tmp_path,
+                                                                          corpus_dir, monkeypatch, capsys):
+    """München, 2026-12-09, 18:20:32Z: the wikidata retry's build ran twelve
+    ~1 GB parse children in a 16 GiB container and the kernel killed a part
+    writer at 15.57 GiB. The stream starts a child only where the cgroup's
+    measured room holds one more at a child's weight, plus what the young
+    children will grow by: a fresh child weighs ~50 MB, so at a pass's start
+    the working set alone would let all four start. The results are the
+    serial ones whatever the room."""
+    import threading
+    import types
+    from concurrent.futures import Future
+
+    from app import pool_progress, scheduled_checks
+    c, rows = _gutenberg(tmp_path, corpus_dir)
+    rows = [dict(r) for r in (rows * 20)[:60]]
+    pages = [rows[i:i + 12] for i in range(0, 60, 12)]
+    truth = [parallel.compute("chunks", c, p) for p in pages]
+    real = parallel._compute
+    gib = 2 ** 30
+
+    class Pool:
+        _max_workers = 4
+
+        def __init__(self):
+            self._processes: dict = {}
+            self.flying: list = []
+            self.most = 0
+
+        def submit(self, _fn, kind, collection, part):
+            # the standard library's spawning: a new child only where none is idle
+            if sum(1 for f in self.flying if not f.done()) >= len(self._processes) \
+                    and len(self._processes) < self._max_workers:
+                pid = 900_000 + len(self._processes)
+                self._processes[pid] = types.SimpleNamespace(pid=pid)
+            self.most = max(self.most, len(self._processes))
+            f: Future = Future()
+            self.flying.append(f)
+            threading.Timer(0.02, lambda: f.set_result(real(kind, collection, part))).start()
+            return f
+
+    def run(admitted: float, *, cpu: float, anon: float) -> Pool:
+        """A pool whose children have run `cpu` seconds and hold `anon` GiB
+        (their high-water mark too), beside 1 GiB of the rest."""
+        pool = Pool()
+        ours = (lambda pid: int(pid) >= 900_000)
+        monkeypatch.setattr(parallel, "pool", lambda: pool)
+        monkeypatch.setattr(parallel, "_child_weight", 0)
+        monkeypatch.setattr(parallel, "_child_room_said", None)
+        monkeypatch.setattr(parallel, "_anon_of", lambda pid: int(anon * gib) if ours(pid) else None)
+        monkeypatch.setattr(pool_progress, "peak_of_pid", lambda pid: int(anon * gib) if ours(pid) else None)
+        monkeypatch.setattr(parallel, "_cpu_of", lambda pid: cpu if ours(pid) else None)
+        monkeypatch.setattr(scheduled_checks, "cgroup_memory",
+                            lambda cgroup=None: (int(admitted * gib / parallel.ADMIT_FRACTION),
+                                                 gib + int(len(pool._processes) * anon * gib)))
+        parallel.forget_users()
+        assert list(parallel.compute_pages("chunks", c, iter(pages))) == truth
+        return pool
+
+    monkeypatch.setattr(config, "PARSE_PROCESSES", 4)
+    # mature children of 1 GiB: 1 + 2 children + one more > 3.5 admitted
+    heavy = run(3.5, cpu=60, anon=1)
+    assert heavy.most == 2, f"the room held two children, the pool grew to {heavy.most}"
+    said = capsys.readouterr().err
+    assert ("g: 2 of 4 children — the room holds no other at 1.00 GiB a child "
+            "(working set 3.0 GiB of 3.5 admitted") in said, said
+    # THE START: four fresh children of 50 MiB fit the working set, but each
+    # grows to a child's weight (1.1 GiB before one is known): two fit
+    fresh = run(3.5, cpu=0, anon=50 / 1024)
+    assert fresh.most == 2, f"young children count at the weight they reach; the pool grew to {fresh.most}"
+    said = capsys.readouterr().err
+    assert "g: 2 of 4 children — the room holds no other at 1.10 GiB a child, 2 young of them to grow by" in said
+    # children that stay light, once known: the pool is whole in the same room
+    light = run(3.5, cpu=60, anon=0.3)
+    assert light.most == 4, f"a light child's weight is learnt; the pool grew to {light.most} only"
+    roomy = run(64, cpu=0, anon=1)
+    assert roomy.most == 4, "where the room holds them all, the pool is whole"
+    assert parallel.held() == {} and parallel.wanting() == {}, "every slot given back"

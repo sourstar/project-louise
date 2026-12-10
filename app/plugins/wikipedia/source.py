@@ -71,6 +71,8 @@ from xml.etree import ElementTree as ET
 
 from ... import chunking
 from .. import cursor
+from app.container_pack import UNREAD
+from app.rage import scan
 from app import derived
 from app.backend import OriginForm, Template
 from app.keyed_origin import KeyedOrigin
@@ -197,11 +199,33 @@ class _PropsAware:
 
     def __init__(self, progress, root: Path, props_of: dict[str, Path]):
         self.progress, self.root, self.props_of = progress, root, props_of
+        self._shard_same: tuple[Path, bool] | None = None
+        self._verified: set[Path] = set()     # page_props tables verified this scan
+
+    def _props(self, shard: Path) -> Path | None:
+        lang = archive.lang_of_shard(shard.relative_to(self.root))
+        return self.props_of.get(lang) if lang else None
 
     def unchanged(self, shard: Path) -> bool:
-        lang = archive.lang_of_shard(shard.relative_to(self.root))
-        props = self.props_of.get(lang) if lang else None
-        return self.progress.unchanged(shard) and (props is None or self.progress.unchanged(props))
+        props = self._props(shard)
+        same = self.progress.unchanged(shard)
+        self._shard_same = (shard, same)
+        return same and (props is None or self.progress.unchanged(props))
+
+    def moved(self, shard: Path) -> bool:
+        """The cursor's word (`Progress.moved`) for the shard OR its
+        page_props file, whichever `unchanged` found moved: a shard whose own
+        bytes were found the same is not reported for its table's sake."""
+        props = self._props(shard)
+        shard_moved = self._shard_same != (shard, True) and self.progress.moved(shard)
+        props_moved = props is not None and self.progress.moved(props)
+        if props_moved and props not in self._verified:
+            # the table the articles' rows are read with, verified against
+            # the bytes that moved before any is fetched (app/container_pack.py,
+            # "THE CONTENT RULE"); once a scan, not once a shard
+            page_props.ensure(props, self.progress.content(props) or UNREAD)
+            self._verified.add(props)
+        return shard_moved or props_moved
 
     def __getattr__(self, name):
         return getattr(self.progress, name)         # stage, flush: the cursor's own
@@ -582,6 +606,7 @@ class WikipediaSource:
             a_progress.stage(props_of[lang])
         a_progress.flush()
         readers.clear()
+        # THE SCAN UNIT, and its bound: a dump's streams, by position (`resume_at`, cursor.POSITION_EVERY refs); an archive shard (above), one parquet file
         progress = cursor.Progress(state, self.source_id)
         seen_wikis: set[str] = set()
         # EVERY WIKI OF THE COLLECTION, apart by id (06 §6.1: refuse a
@@ -625,12 +650,17 @@ class WikipediaSource:
             if progress.unchanged(dump) and progress.unchanged(index) \
                     and progress.unchanged(props):
                 continue     # already enumerated at this (mtime, size)
-            st = dump.stat()
             # THE SIGNATURE COVERS THE page_props FILE TOO: a record holds its
             # rows, so a new table must rebuild it (tests/origin_coverage.py)
-            pst = props.stat()
-            sig = (int(max(st.st_mtime, pst.st_mtime)), st.st_size + pst.st_size)
-            unit_of = page_props.reader(props)
+            sig = tuple(scan.stamp(dump, props))
+            # the cursor's word to the gate (DocRef.look): any of the three
+            # files the dump's records are read from
+            props_moved = progress.moved(props)
+            look = progress.moved(dump) or progress.moved(index) or props_moved
+            # a page_props table built before the bytes that moved is not
+            # read (app/container_pack.py, "THE CONTENT RULE")
+            unit_of = page_props.reader(
+                props, (progress.content(props) or UNREAD) if props_moved else None)
             lang = _lang_of(dump.name)
             # articles only, by THIS wiki's own namespace names
             skip = namespace_prefixes(dump, index)
@@ -641,6 +671,12 @@ class WikipediaSource:
             # the pages this run holds, for the ones the run before it held
             # and this one does not (`_gone_since`); a run's own pages only
             held = array("q") if pin else None
+            # THE SCAN UNIT (cursor.Progress.resume_at): a dump is one
+            # language, millions of pages, and an interrupted walk began it
+            # again at its first page (operator, 2026-12-09, choice A). The
+            # walk resumes at the first stream not committed — the index is
+            # still read whole, for `held`, and yields nothing before it
+            resume = progress.resume_at(dump, index, props)
             try:
                 with bz2.open(index, "rt", encoding="utf-8", errors="replace") as f:
                     for line in f:
@@ -650,14 +686,18 @@ class WikipediaSource:
                             continue
                         offset = int(offset_s)
                         if offset != last_offset and pending:
-                            yield from self._flush(pending, offset, dump, sig, lang, covered, props, unit_of)
+                            yield from self._flush(pending, offset, dump, sig, lang, covered, props, unit_of, look)
                             pending = []
+                            # every page of a stream before `offset` is out
+                            progress.stage_position(dump, offset)
                         last_offset = offset
                         if (title.startswith(skip) if skip else _SKIP_TITLE.match(title)):
                             continue
-                        pending.append((offset, page_id, title))
                         if held is not None:
                             held.append(int(page_id))
+                        if resume is not None and offset < resume:
+                            continue        # committed before the interruption
+                        pending.append((offset, page_id, title))
             except Exception as e:  # noqa: BLE001 — truncated/corrupt index: one
                 # error ref, never a dead scan (same rule as pubmed containers)
                 yield DocRef(source_id=self.source_id, native_id=dump.name,
@@ -666,7 +706,7 @@ class WikipediaSource:
                                     f"{type(e).__name__}: {e}"[:200])
                 continue
             if pending:
-                yield from self._flush(pending, 0, dump, sig, lang, covered, props, unit_of)
+                yield from self._flush(pending, 0, dump, sig, lang, covered, props, unit_of, look)
             if held is not None:
                 yield from self._gone_since(dump, pin, lang, held, covered, skip)
             # both files staged together, recorded once the dump's refs are
@@ -744,7 +784,7 @@ class WikipediaSource:
                          error=(f"{prev_index.name}: the run before {run} could not be read for the "
                                 f"pages it held ({type(e).__name__}: {e}); none withdrawn")[:300])
 
-    def _flush(self, pending, end_offset, dump, sig, lang, covered, props, unit_of):
+    def _flush(self, pending, end_offset, dump, sig, lang, covered, props, unit_of, look=False):
         for offset, page_id, title in pending:
             if archive.covers(covered, lang, int(page_id)):
                 continue            # layer 1: read from the archive, not here
@@ -752,7 +792,7 @@ class WikipediaSource:
             yield DocRef(
                 source_id=self.source_id, native_id=str(native_id_of(lang, int(page_id))),
                 locator=_with_props(locator, props, unit_of(int(page_id))),
-                mtime=sig[0], size=sig[1],
+                mtime=sig[0], size=sig[1], look=look,
                 extra={"title": title, "lang": lang, "page_id": page_id})
 
     def origin_url_of(self, rel_path: str) -> str | None:
@@ -853,13 +893,13 @@ class WikipediaSource:
             return DocRef(source_id=self.source_id, native_id=str(pending.get("article")),
                           locator=archive.join_segments(pending["segments"]),
                           error=f"malformed article id {pending.get('article')!r}")
-        pst = props.stat()
+        pstp = scan.stamp(props)
         return DocRef(
             source_id=self.source_id,
             native_id=str(native_id_of(lang, page_id, archive=True)),
             locator=_with_props(archive.join_segments(pending["segments"]), props,
                                 unit_of(page_id)),
-            mtime=int(max(pending["mtime"], pst.st_mtime)), size=pending["rows"] + pst.st_size,
+            mtime=max(pending["mtime"], pstp.mtime), size=pending["rows"] + pstp.size,
             extra={"title": pending["title"], "lang": lang, "page_id": str(page_id),
                    "source": "archive"})
 

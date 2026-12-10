@@ -37,6 +37,7 @@ from pathlib import Path
 
 from .. import cursor
 from app.backend import OriginForm, Template
+from app.rage import scan
 from ..base import (CanonicalDoc, CorpusSource, DiscoverState, DocRef, Edge, Erasure,
                     Figure, Issue,
                     LicenseClass, Modality, Mutability, PROTOCOL_VERSION,
@@ -408,10 +409,17 @@ class GutenbergSource:
         # file `pick_form` chose (2026-10-22): a file rewritten IN PLACE
         # leaves the directory's mtime alone, and only its own stats see it.
         # Two stats more per book and scan; see cursor.signature.
+        # THE SCAN UNIT, and its bound: one book directory, one ref
         progress = cursor.Progress(state, self.source_id, members=True)
         stubs = 0
-        for entry in root.iterdir():
-            if not entry.is_dir() or not entry.name.isdigit():
+        # STATAHEAD (cursor.Progress.ahead): threads stat the next books'
+        # directories and members while this loop judges the current one, so
+        # the disks are asked for many at once, not one at a time (the scan
+        # waited ~60 % of its wall in stat, 2026-12-09). Only book-shaped
+        # names are walked, so nothing else is stat-ed ahead.
+        books = (e for e in root.iterdir() if e.name.isdigit())
+        for entry in progress.ahead(books):
+            if not entry.is_dir():
                 continue
             if progress.unchanged(entry):
                 continue
@@ -450,7 +458,7 @@ class GutenbergSource:
             # links — and a signature over the text alone never saw it, so
             # the record was never rebuilt (records-vs-origin, 2026-10-11).
             files = origin_files(entry, book_id, path)
-            stats = [p.stat() for p in files]
+            stp = scan.stamp(*files)
             # THE LANGUAGE, HERE, because `slicing.slice_hint` reads it from
             # the manifest and gutenberg slices by it. Without it the
             # planning pass of `records build` has no hint and parses every
@@ -464,8 +472,8 @@ class GutenbergSource:
             # skips the rest. A parse that would otherwise happen once per
             # book in a serial pass happens once per NEW book in the scan.
             yield DocRef(source_id=self.source_id, native_id=str(book_id),
-                         locator=str(entry), mtime=int(max(s.st_mtime for s in stats)),
-                         size=sum(s.st_size for s in stats),
+                         locator=str(entry), mtime=stp.mtime, size=stp.size,
+                         look=progress.moved(entry),     # the cursor's word (DocRef.look)
                          extra={"txt_name": path.name, "form": form,
                                 "lang": rdf.parse(entry, book_id)["lang"]})
             progress.stage(entry, members=[p.name for p in files])

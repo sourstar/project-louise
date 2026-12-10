@@ -47,8 +47,10 @@ bundled, accepted by its own ladder, and announced.
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
+import threading
 import time
 from pathlib import Path
 from typing import Any, Callable, Sequence
@@ -542,11 +544,10 @@ def _predecessor_hashes(root: Path, pid: str, sid: str, records: Sequence[dict])
     per-part cache (`possession.part_records`, once per part root). None
     when the predecessor is not held here (nothing can say what changed).
     Asked only for a part a predecessor's fileless row overlaps."""
-    from app.hold import seed
     from app.share import possession
     try:
         pname, _pcodex = col.resolve(Path(root), pid)
-        snap = seed.latest_snapshot(Path(root), pname)
+        snap = possession.newest_snapshot(root, pname)
     except Exception:   # noqa: BLE001 — not held, or no snapshot: unknown
         return None
     keys = sorted(_uid_key(r["uid"]) for r in records)
@@ -572,9 +573,40 @@ def part_keys(root: Path, name: str, snapshot: sn.Snapshot, sid: str) -> list[di
     stream=True)`): one record decoded at a time, never the part whole —
     a wikidata part decoded whole was +4.8 GiB of the worker's main process
     (2026-12-03). Python's small objects live outside glibc's malloc, so no
-    heap count showed it (app/memory_trace.py)."""
-    return [{k: r.get(k) for k in KEY_FIELDS}
-            for r in landing.records_for(root, name, snapshot, sid, None, stream=True)]
+    heap count showed it (app/memory_trace.py). Each line's three fields
+    read without decoding its body (`pack_records.line_keys`, 2026-12-09:
+    decoded whole, 9.9 % of the worker's wall under its GIL)."""
+    from app.pack import records as pack_records
+    entry = exp._shard_of(snapshot, sid)
+    tree = col.shard_dir_of(Path(root), name)
+    cache = PART_KEYS.file(PART_KEYS.store(tree), entry)
+    try:
+        return [{"uid": u, "native_id": n, "content_hash": h}
+                for u, n, h in json.loads(cache.read_bytes())]
+    except (OSError, ValueError, TypeError):
+        pass
+    keys = list(pack_records.iter_keys(tree / entry.path))
+    try:
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        tmp = cache.with_name(f".{cache.name}.{os.getpid()}.{threading.get_ident()}")
+        tmp.write_text(json.dumps([[r["uid"], r["native_id"], r["content_hash"]] for r in keys]),
+                       encoding="utf-8")
+        tmp.replace(cache)
+    except OSError:
+        pass                            # derived: read from the part again next time
+    return keys
+
+
+#: A PART'S KEYS, READ ONCE (München's py-spy, 2026-12-09, 005cbb7e: the
+#: publisher read every part's keys on every pass, 14.6 % of the worker's
+#: wall under its GIL even line by line). Kept per part in a file named by
+#: the part's ROOT — the BitTorrent v2 pieces root of its bytes, which the
+#: snapshot records — so a file is keyed on the part's content, never stale
+#: (CLAUDE.md's content rule), and a new version of the part is another file.
+#: Derived and re-creatable: on the fast drive when named (invariant 6,
+#: app/ask/part_cache.py's store), rebuilt from the part on a miss.
+from app.ask.part_cache import PartCache  # noqa: E402
+PART_KEYS = PartCache("part-keys", 1)
 
 
 def claimed_uids(root: Path, name: str, codex, con, sid: str, *, own_key: str | None = None,
@@ -847,7 +879,7 @@ def once(root: Path, name: str, codex, *, key, own_key: str | None, embed, vecto
     me_live = list(live)
     from app.share import accept, counting, deprecate as deprecate_mod
     deprecated = deprecate_mod.deprecated(root, name, codex)
-    view = counting.view_kwargs(root, name, codex, con)
+    view = counting.view_kwargs(root, name, codex, con, snapshot=snapshot)
     mine, others = open_shards(codex, snapshot, con, me=own_key, live=me_live, now=now, **view)
     withheld: list[str] = []
     if parts is not None:

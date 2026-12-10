@@ -766,19 +766,11 @@ def _voice_said(want: Want) -> str:
 
 
 def _busy() -> str | None:
-    """What holds the card for a person now, in words, or None: a search or
-    a step of a question in this process within QUIET_S, a reading in
-    progress or within QUIET_S of its last sentence, an interactive call
-    live in any process of the node."""
-    from app import speech
+    """What holds the card for a person now, in words, or None
+    (`dispatch.person_busy`, the rule this module had first and the
+    suggested follow-ups' pre-runs share)."""
     from app.rage import dispatch
-    if dispatch.quiet_s() < QUIET_S:
-        return "a search or a step of a question runs in this process"
-    if speech.reading_quiet_s() < QUIET_S:
-        return "an answer is being read aloud"
-    if dispatch.live_anywhere():
-        return "an interactive call runs on the node"
-    return None
+    return dispatch.person_busy(QUIET_S)
 
 
 def _wait_quiet(deadline: float) -> bool:

@@ -6020,6 +6020,18 @@ def cmd_collection_update(a) -> int:
 
     from app.hold import update as update_mod
     from app.transfer.manager import get_manager
+    if getattr(a, "release_oom", None):
+        if not (a.text or "").strip():
+            print(f"{a.collection}: --release-oom says it in words (--text)", file=sys.stderr)
+            return 2
+        got = update_mod.release_memory_hold(Path(a.root), a.collection,
+                                             **{a.release_oom: a.text.strip()})
+        if got is None:
+            print(f"{a.collection}: no memory hold on its update pass")
+            return 2
+        print(f"{a.collection}: the update pass's memory hold (step {got.get('step')}) released "
+              f"({a.release_oom}: {a.text.strip()}); kept in its state/oom-holds.log")
+        return 0
     update_mod.raise_oom_score()
     stop = threading.Event()
 
@@ -8913,7 +8925,7 @@ def cmd_vectors_archive_retry(a) -> int:
 
 
 def cmd_user(a) -> int:
-    """`louise user add | list | role | expire | voice | reissue | revoke | remove`
+    """`louise user add | list | role | expire | voice | voiceprint | reissue | revoke | remove`
     (07 §7.3, amended 2026-10-22): the users of app/users.py. A token is
     printed by `add` and `reissue` only, once; nothing else ever shows it."""
     from app import users
@@ -8951,9 +8963,40 @@ def cmd_user(a) -> int:
         elif a.verb == "remove":
             users.remove(a.name)
             print(f"{a.name}: removed")
+        elif a.verb == "voiceprint":
+            return _user_voiceprint(a.name, forget=a.forget)
     except users.UserError as e:
         print(f"louise user {a.verb}: {e}", file=sys.stderr)
         return 2
+    return 0
+
+
+def _user_voiceprint(name: str, *, forget: bool) -> int:
+    """`louise user voiceprint <name> [--forget]` (docs/notes/speechbrain-stt-
+    and-speaker-id.md §3.3 items 3-4): whether the account has a voiceprint
+    and when it was made — never its vector — or, with --forget, deleted. The
+    operator cannot enrol anyone: consent is the reader's, in Settings."""
+    from app import config, voiceprints
+    if forget:
+        try:
+            gone = voiceprints.forget(name)
+        except OSError as e:
+            print(f"louise user voiceprint: {name}'s voiceprint was not deleted ({e.strerror})", file=sys.stderr)
+            return 1
+        print(f"{name}: voiceprint deleted" if gone else f"{name}: no voiceprint to delete")
+        return 0
+    model = config.speaker_model()
+    st = voiceprints.status(name, model)
+    if not st["enrolled"]:
+        print(f"{name}: no voiceprint" + ("" if model else
+              " (speaker recognition is off: platform.toml [models] speaker names no model)"))
+    else:
+        vp = voiceprints.load(name)
+        print(f"{name}: a voiceprint made {st['enrolled_at'] or 'at an unknown time'}"
+              + (f" with {vp.encoder}, {vp.clips} recordings, {vp.seconds:.0f} s of speech" if vp else
+                 " that does not read (never compared; --forget deletes it)")
+              + ("; the node's speaker model is now another: the reader is asked to enrol again"
+                 if st["again"] else ""))
     return 0
 
 
@@ -9380,6 +9423,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="what it would do now and what it would fetch; nothing moved or written")
     p.add_argument("--retry", action="store_true",
                    help="a step that failed three times waits for a human: try it again now")
+    p.add_argument("--release-oom", choices=("cause", "diagnostic"), default=None,
+                   help="lift the pass's MEMORY HOLD (a child a memory kill ended), saying the cause "
+                        "determined or the diagnostic added (--text); what deploy/release-oom.sh runs")
+    p.add_argument("--text", default=None, help="with --release-oom: the cause or the diagnostic, in words")
     p.add_argument("--json", action="store_true", help="the outcome as one JSON object")
     p.set_defaults(fn=cmd_collection_update)
 
@@ -10109,9 +10156,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("name")
     p.add_argument("voice")
     p.set_defaults(fn=cmd_user)
+    p = uverbs.add_parser("voiceprint", help="whether the user has a voiceprint (speaker recognition) and "
+                                             "when it was made; --forget deletes it. Only the reader enrols")
+    p.add_argument("name")
+    p.add_argument("--forget", action="store_true", help="delete the voiceprint")
+    p.set_defaults(fn=cmd_user)
     for verb, what in (("reissue", "a new token, printed once; the old one stops working now"),
-                       ("revoke", "the token stops working; the entry stays (reissue restores it)"),
-                       ("remove", "the entry deleted")):
+                       ("revoke", "the token stops working; the entry and its voiceprint stay (reissue restores it)"),
+                       ("remove", "the entry deleted, and its voiceprint")):
         p = uverbs.add_parser(verb, help=what)
         p.add_argument("name")
         p.set_defaults(fn=cmd_user)
@@ -10499,6 +10551,23 @@ def build_parser() -> argparse.ArgumentParser:
     return top
 
 
+def _memory_kill_of(e: BaseException) -> tuple[int, int] | None:
+    """(before, after) of the cgroup's `oom_kill` where `e`, or what it was
+    raised from, is a broken process pool and the counter rose past this
+    process's baseline (read at `main`'s start); None otherwise."""
+    from concurrent.futures.process import BrokenProcessPool
+
+    from app import oom_hold
+    seen: set[int] = set()
+    x: BaseException | None = e
+    while x is not None and id(x) not in seen:
+        if isinstance(x, BrokenProcessPool):
+            return oom_hold.killed()
+        seen.add(id(x))
+        x = x.__cause__ or x.__context__
+    return None
+
+
 def main(argv=None) -> int:
 
     if hasattr(signal, "SIGUSR1"):
@@ -10518,6 +10587,8 @@ def main(argv=None) -> int:
     stack_dump.register()
     from app import fdlimit
     fdlimit.raise_soft()                 # every command: the soft open-files limit to the hard one
+    from app import oom_hold
+    oom_hold.baseline()                  # the cgroup's oom_kill BEFORE any pool of the command starts
     argv = list(sys.argv[1:] if argv is None else argv)
     if len(argv) >= 2 and argv[0] == "share" and argv[1] not in _SHARE_VERBS:
         argv.insert(1, "collection")              # `share <collection>` (07 §7.3)
@@ -10599,6 +10670,16 @@ def main(argv=None) -> int:
         # and raises its own error type; re-raising it as a CodexError at
         # every call site would be a second implementation of the check.
         from app.acquire.spec import LicenseAckRequiredError
+        # A POOL THE MEMORY KILLER BROKE, wherever it was read: 137, held
+        # (München, 2026-12-09, 18:20:32Z: the part writer killed at 2.41 GB,
+        # its BrokenProcessPool fell through to exit 1 and the supervisor ran
+        # the pass again). The pools that know their kill say MemoryKilled
+        # above; this is the net for one that does not.
+        kill = _memory_kill_of(e)
+        if kill is not None:
+            print(f"louise: the kernel killed a process of this command for memory (the cgroup's oom_kill "
+                  f"{kill[0]} -> {kill[1]}): {type(e).__name__}: {e} — exit 137", file=sys.stderr)
+            return 137
         # AN ORIGIN AWAY is a DEFERRAL (CLAUDE.md: "Deferral is not failure"),
         # exit 3 as an endpoint's is above: a transport error the engine reads
         # as the origin's episode, the backoff's Deferred, httpx's transport

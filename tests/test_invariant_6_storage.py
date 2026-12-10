@@ -211,6 +211,7 @@ _DERIVED_WRITERS = {
     "app/fillers.py": "the phrases that cover the wait, per voice and language, made again by the speech model "
                       "when a pool is short",
     "app/hold/claim_index.py": "a large annotations snapshot's claim index, rebuilt from its held parts",
+    "app/hold/snapshot.py": "a later snapshot's delta in buckets (scratch), cleared at the delta's start and end",
     "app/acquire/work_trees.py": "eurlex's whole tree per work, fetched again from Cellar on a miss",
     "app/plugins/eurlex/source.py": "eurlex's unit days by the units' physical identity and the deriving "
                                     "code, derived again from the corpus on a miss",

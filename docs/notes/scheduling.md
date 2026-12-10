@@ -52,7 +52,7 @@ Two ownership rules follow from the table and are load-bearing:
 
 | resource | shared by | contention seen |
 |---|---|---|
-| **the GIL** | every pipeline thread (one interpreter) | the whole worker was ONE core busy at 87 % with eleven idle — parse/chunk is pure Python (amendment 47) |
+| **the GIL** | every pipeline thread (one interpreter) | the whole worker was ONE core busy at 87 % with eleven idle — parse/chunk is pure Python (amendment 47); a thread's every system call waits up to the switch interval to get it back (pitfall 29) |
 | **the manifest write lock** (per collection) | rdf/fts marks, archive flush marks, discovery batches, control writes | an archive importing at 1,400 docs/s holds it in a near-continuous stream of short transactions; other writers wait |
 | **the Lance table** (per collection) | the embed step, archive flushes, the index maintainer | a build/refresh marks the collection busy and its vector writers stand down (rdf/fts continue) |
 | **the encoders** | every collection naming the endpoint, through its gate (§12) | the Arc holds eight model servers at once (25.7 of 34.2 GB, 2026-09-18), so "GPU work is serial by doctrine" and "one model server at a time" are stale. What serialised the GPU was the main loop feeding every endpoint in turn: gutenberg's encoder was idle in 233 of 300 s with 78,178 documents waiting (§12) |
@@ -704,6 +704,43 @@ deferred behind their sibling, 29 → 0 probes beside the measurement, 1 → 0
 error events, 23 → 1 twin claim attempts. The rule: A LOOK THAT CAN RUN FOR
 HALF AN HOUR IS NOT A LOOK — run it beside its callers, once per key, and
 let a lock's exception for OTHERS never let the same key in twice.
+
+**29. A scan of stats that waited for the GIL, not for the disk.** 2026-12-09,
+München's readings after the RAGE scan's deploy: gutenberg-nemo's discovery
+took 862 s and saw nothing changed. That is 10.9 ms a book for one directory
+and two members stat-ed, while py-spy `--gil` showed its stacks in the
+stat calls. The disk was not the cost. Each `os.stat` releases the GIL; the
+thread gets it back only when the holder is told to drop it, after the switch
+interval (CPython's 5 ms), and the worker always has threads running pure
+Python. That is the convoy effect (CPython issue 7946). The same sweep,
+measured on a 4-core box: 10 µs a book alone, 10,872 µs beside two busy
+threads, 1,036 µs at a 0.5 ms interval, 545 µs in a child process. Every scan
+pays it per call (EUR-Lex's scandir and stats, an SQLite step, an encoder's
+HTTP wait), so a cost per unit that looks like I/O can be the interval.
+wikipedia_titles found the same on its own pass (`SWITCH_S`, 1e-4) and kept
+the cure to itself. → The worker sets `GIL_SWITCH_S` (0.5 ms) at start
+(app/worker.py); two CPU-bound threads ran no slower at it. The cost test is
+`tests/test_worker_gil_switch.py`. The rule: BEFORE READING A SCAN'S TIME AS
+DISK, MULTIPLY ITS SYSCALLS BY THE SWITCH INTERVAL; where a sweep still costs
+after that, it belongs in a child process (RAGE's scan, rage-scan.md B).
+
+**30. A scan that asked the disk one stat at a time.** 2026-12-09, after
+pitfall 29's cure went live: München sampled gutenberg's pass in /proc and
+found ~60 % of its wall in `newfstatat` waiting on the disk (D state), ~35 %
+in futex and ~3 % in Python. `zpool iostat` on tank showed 246 reads/s of
+~30 KB, ~60 per disk. That is an HDD's latency at queue depth 1, not its
+throughput: a loop that stats, judges and then stats the next book keeps one
+request in flight. The ARC did not hold the metadata between passes either.
+It sat at 6.5 GB of a 16 GiB cap, held there by `zfs_arc_sys_free` (14 GiB,
+TrueNAS's init script), with dnodes at 265 MB of 1.72 GB allowed. →
+`cursor.Progress.ahead`: sixteen threads stat the next 64 containers and
+the members their entries name, and the scan takes its own stat as before.
+This is Lustre's statahead. The threads' answers are thrown away, so the
+scan's answers are the same, and the scan never waits on them
+(tests/test_scan_statahead.py). The rule: A SCAN ON SPINNING DISKS KEEPS
+MANY REQUESTS IN FLIGHT. One stat after another measures the disk's seek
+time, never its capacity, and "threads for I/O" (CLAUDE.md) applies to
+metadata too.
 
 ## 6. Before you change the scheduler — the checklist
 

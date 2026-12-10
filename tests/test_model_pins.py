@@ -27,6 +27,7 @@ class Runner:
         self.put_status = 200
         self.fail_unpin = False
         self.down = False
+        self.gone: set[str] = set()          # models the runner no longer serves
 
     def get(self, url, **kw):
         assert kw.get("timeout") == model_pins.CALL_TIMEOUT_S
@@ -34,6 +35,8 @@ class Runner:
         if self.down:
             raise ConnectionError("refused")
         model = url.rsplit("/", 1)[1]
+        if model in self.gone:
+            return SimpleNamespace(status_code=404, json=lambda: {})
         return SimpleNamespace(status_code=self.read_status,
                                json=lambda: {"name": model, "pinned": self.pinned.get(model, False)})
 
@@ -43,6 +46,8 @@ class Runner:
         if self.down:
             raise ConnectionError("refused")
         *_, model, action = url.split("/")
+        if model in self.gone:
+            return SimpleNamespace(status_code=404)
         if action == "unpin" and self.fail_unpin:
             return SimpleNamespace(status_code=500)
         if self.put_status == 200:
@@ -152,6 +157,25 @@ def test_a_failed_restore_stays_shown_and_is_retried_until_it_succeeds(runner):
     runner.fail_unpin = False
     model_pins.reconcile()
     assert runner.pinned[M] is False and model_pins.status()["stuck"] == []
+
+
+def test_a_model_the_runner_no_longer_serves_leaves_nothing_to_restore(runner):
+    """The System page, 2026-12-09: a swap's variant, vega-nemotron-3-embed-
+    1b--bcsB, "left pinned, the restore retried every minute" for 2,749
+    attempts — its unpin can never succeed where the model is gone."""
+    model_pins.hold(URL, M, "h")
+    runner.gone.add(M)
+    model_pins.release("h")
+    assert model_pins.status()["stuck"] == [] and errors(runner) == []
+    assert any("no longer served there" in t for _, t in runner.said)
+
+
+def test_a_failed_unpin_of_a_model_unpinned_already_is_restored(runner):
+    model_pins.hold(URL, M, "h")
+    runner.fail_unpin = True
+    runner.pinned[M] = False                       # its YAML rewritten meanwhile
+    model_pins.release("h")
+    assert model_pins.status()["stuck"] == [] and errors(runner) == []
 
 
 def test_a_silent_holder_is_dropped_and_its_model_restored(runner):

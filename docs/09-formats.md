@@ -759,8 +759,11 @@ answer to a question that has one.
 **Parts, exactly.** Within a slice, records sort by `native_id` under
 `slicing.order`; they are cut every `shard_records` records; parts are
 numbered from `00001` in that order. A later snapshot re-issues a
-changed record's part under the same number with a new `root`; new
-records fill the slice's open part — its highest-numbered, and the
+changed record's part under the same number with a new `root`; a new
+record whose id falls in a closed part's range — `[its first_id, the next
+closed part's first_id)`, the first closed part owning every id below its
+own — re-issues that part one record larger (02 §2.2, *amended
+2026-12-09*); other new records fill the slice's open part — its highest-numbered, and the
 only one that has not yet held `shard_records` records — re-issuing it
 under its number, and open a new number only once it is full. Having
 held that many closes it for good: dropping a tombstoned record at a
@@ -2219,11 +2222,16 @@ refusal.
 
 **The request's level.** Every request a node makes to a model endpoint
 — an encoder, a reranker, the chat model, the translation model —
-carries the request header `Louise-Level`, one of `corpus` ·
+carries the request header `Louise-Level`, one of `corpus` · `ahead` ·
 `translate` · `query` · `rerank` · `chat`, lowest first: the node's own
-order of model work — corpus embedding, then a query's steps in their order,
-so a query further along goes first (*amended 2026-10-25, operator*: the
-same five values; the order was corpus · translate · chat · rerank · query).
+order of model work — corpus embedding, then work done for a question no one
+has asked yet, then a query's steps in their order, so a query further along
+goes first (*amended 2026-10-25, operator*: the same five values; the order
+was corpus · translate · chat · rerank · query. *Amended 2026-12-09,
+operator, Q1 A*: `ahead` added, the level of every step of a suggested
+follow-up searched before a reader picks it, docs/notes/hands-free-voice.md
+§10.2 — below every person's step, above the corpus; a picked one's steps
+not yet begun go at their own level).
 It is advisory. A model platform may use it to hold the device's
 clock while a person waits, and for nothing an answer
 depends on: the same request gives the same answer at every level, and

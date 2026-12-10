@@ -132,6 +132,9 @@ louise hold
                  default reliability index, a JSON list of 09 §9.3 entries, written into her Codex at version 14 —
                  the same offline pass, no document reset and no part cut again (the index is in no record byte),
                  her identity replaced everywhere as below; the dry run prints each entry's R and interval
+                 (2026-12-08, München's dry run of met-described): state/ack.json is KEPT byte for byte while it
+                 acknowledges the terms the Codex pins — an acknowledgement is of a text (09 §9.13) — refused
+                 otherwise (`hold collection ack`); a refit never changes the licence
                 (amendment A1l, OFFLINE, 2026-11-27; the operator: "you fucking stop the node, delete the vectors
                  and the indexing of the only book that is affected by the change, change the chunker offline,
                  rewrite the codex and regenerate the collection's identity, then replace it's identity
@@ -286,7 +289,9 @@ louise hold
                                                                        deleted once that snapshot is published and its annotations cascade has started; resumes at
                                                                        the step `state/update.json` names; the worker runs it at night; --dry-run says what it would
                                                                        fetch and its size; --retry a step that failed three times. Exit 0, 1 (a step failed), 2, 3
-                                                                       (waiting), 130
+                                                                       (waiting), 130. `--release-oom cause|diagnostic --text …` lifts the pass's
+                                                                       memory hold (a child a memory kill ended), saying the cause determined or the
+                                                                       diagnostic added — what deploy/release-oom.sh runs (2026-12-10)
               list                                                     collections held, by lineage (amended 2026-10-25: `--all` dropped — dormant is a state of the
                                                                        network's catalogue, 04 §4.7, and every held collection is listed)
               show <collection>                                        Codex, snapshots, holdings, trust, certification, vitality, configuration, and the copy's state — refused, quarantine or in use — with every reason
@@ -1912,8 +1917,9 @@ and `user reissue`; only its SHA-256 is kept, in `users.toml` (§7.8).
 | `louise user list [--json]` | `GET /admin/api/users` |
 | `louise user role <name> <role>`, `louise user expire <name> <expiry>`, `louise user voice <name> <voice\|none>` (*added 2026-11-11*: the voice the user's answers are read in, a profile `GET /ask/voices` lists; none: the node's) | `PATCH /admin/api/users/{name}` `{role?, expires?, voice?}` |
 | `louise user reissue <name>` — the old token dies at once; a revoked user is active again | `POST /admin/api/users/{name}/reissue` → `{…, token}` |
-| `louise user revoke <name>` — the entry stays | `POST /admin/api/users/{name}/revoke` |
-| `louise user remove <name>` | `DELETE /admin/api/users/{name}` |
+| `louise user revoke <name>` — the entry stays, and its voiceprint | `POST /admin/api/users/{name}/revoke` |
+| `louise user remove <name>` — its voiceprint deleted with it | `DELETE /admin/api/users/{name}` |
+| `louise user voiceprint <name> [--forget]` (*added 2026-12-09*, docs/notes/speechbrain-stt-and-speaker-id.md §3.3): whether the user has a voiceprint and when it was made, never its vector; `--forget` deletes it. The operator enrols nobody | — |
 
 The person's own: `GET /login`, `POST /login` `{token}` (a cookie for 30
 days or until the token expires), `POST /logout`, `GET /api/me` →
@@ -1925,6 +1931,21 @@ choose it?"): Ask › Settings › voice, `POST /ask/voice` `{voice}` (null:
 the node's), kept as `voice` in `users.toml` and heard by every browser
 and client of the account; 409 without an account, where the browser
 keeps it.
+
+**SPEAKER RECOGNITION** (*added 2026-12-09*, operator: "Build step 2";
+docs/notes/speechbrain-stt-and-speaker-id.md §3.3): off until `[models]
+speaker` names a model — then nothing is offered, called or logged. A
+reader's own token only (consent is theirs): `GET /ask/voiceprint` →
+`{available, account, enrolled, enrolled_at, again}` (and, where available,
+the consent text, its sha256 and the recordings' bounds; where not, `why` in
+plain words); `POST /ask/voiceprint`, multipart `clip` ×3–5 (16 kHz WAV,
+4–15 s each, ≥ 20 s of speech after the VAD) and `consent` (the text's
+sha256) → `{enrolled, enrolled_at}`, 422 naming the recording refused;
+`DELETE /ask/voiceprint`, whether recognition is set up or not. Kept in
+`<LOUISE_ROOT>/state/voiceprints/<name>.json` (0600), never in users.toml, a
+log or an answer; swept at each start where the account is gone. A name
+changes the greeting, the voice (within the token's) and the reader's own
+toggles: NEVER a role or any access.
 
 **THE USERS TAB** (*amended 2026-11-28*, operator: "on top a drop down
 menu to select the user. On the tab the user's first name and name (both
@@ -1983,7 +2004,7 @@ OpenAI does, by `finish_reason` "length" alone, streamed or whole, its text
 the model's only (*amended 2026-12-05*: a client's own short cap, an Open
 WebUI title, carried "[answer cut: …]" in its text); a stream that broke
 (an error, no end marker) says so in its text. Nothing of the conversation is logged:
-one event line per answer with its size, time and model. A body with `sources: true` gets the hits the answer's [n] number beside it, `louise_sources` (in a stream, the first chunk, before any word; an OpenAI client ignores the key): one search for both, which the Open WebUI pipe (`deploy/openwebui/`) shows as its sources; and `louise_pdf` (in a stream, the chunk after the last word): the path `/api/ask/pdf/<id>` of the answer's PDF, which `GET` lays out (`?paper=a4|letter`), kept 24 hours in the node's memory, 404 after (*amended 2026-11-11, operator: "The links to the origin are available in the list of the sources"*; docs/notes/ask-pdf.md). And `kind` (`auto`, the default, `facts`, `literature` or `all`; *amended 2026-11-27*, docs/05 §5.4, docs/notes/fact-fiction-search.md), which `/api/search`, `/ask/query`, `/api/ask/search` and MCP's `louise_search` take alike: what the search leaves out before its rerank, answered as `kind_applied`, `kind_by` and `left_out {count, by_basis}`, and recorded in an admin's query trace. And `search_id`, the `X-Louise-Search` header of the Ask page's `/ask/query`: the answer is written from that search's hits instead of searching again (one question, one search; kept 10 minutes; unknown or expired, the answer searches as before). **The Ask page asks through a relay** (*amended 2026-10-28, operator: "the web gui session is not reset by the browser dropping a query … if the query is stuck or dropped I should see a notification"*): `POST /ask/relay` starts its search (`{"kind": "search", "search": <the /ask/query body>}`) or its answer (`{"kind": "answer", "answer": <the /v1/chat/completions body>}`) as a job on the node and returns its `id`; `GET /ask/relay/<id>/events` is the job as Server-Sent Events — a `status` first, then numbered `result`, `delta`, `stuck`, `moving`, `cut` and a final `end` (`done`, `failed` or `dropped`, with why) — from the event after `Last-Event-ID`, so a browser that reconnects loses nothing; `GET /ask/relay/<id>` is where it stands and `DELETE` cancels it. The job runs whatever happens to the connection; it is cancelled when nobody has listened for 120 s (a search never runs for nobody), said to be stuck after 60 s without progress (never cancelled for it), kept 10 minutes after its end for a page that reloads, and its owner's alone (app/relay.py). `/ask/query` and `/v1/chat/completions` are unchanged for every other client. **MCP over HTTP**
+one event line per answer with its size, time and model. A body with `sources: true` gets the hits the answer's [n] number beside it, `louise_sources` (in a stream, the first chunk, before any word; an OpenAI client ignores the key): one search for both, which the Open WebUI pipe (`deploy/openwebui/`) shows as its sources; and `louise_pdf` (in a stream, the chunk after the last word): the path `/api/ask/pdf/<id>` of the answer's PDF, which `GET` lays out (`?paper=a4|letter`), kept 24 hours in the node's memory, 404 after (*amended 2026-11-11, operator: "The links to the origin are available in the list of the sources"*; docs/notes/ask-pdf.md). And `kind` (`auto`, the default, `facts`, `literature` or `all`; *amended 2026-11-27*, docs/05 §5.4, docs/notes/fact-fiction-search.md), which `/api/search`, `/ask/query`, `/api/ask/search` and MCP's `louise_search` take alike: what the search leaves out before its rerank, answered as `kind_applied`, `kind_by` and `left_out {count, by_basis}`, and recorded in an admin's query trace. And `search_id`, the `X-Louise-Search` header of the Ask page's `/ask/query`: the answer is written from that search's hits instead of searching again (one question, one search; kept 10 minutes; unknown or expired, the answer searches as before). **A follow-up is searched standing alone** (*amended 2026-12-09, operator: "A"*; docs/notes/hands-free-voice.md §6 Decision 4A, §10.1): where the conversation before a question holds an earlier question — a `/v1/chat/completions` body's `messages`, or `/ask/query`'s `history` (its earlier `{role, content}` turns, oldest first, at most 12; the Ask page sends its last 6) — the question is rewritten to stand alone by the mode's chat model before it is searched (app/condense.py: one call, bounded at 8 s, the standard "condense question" step); the result carries `searched_as` where it differs from the words asked, which the Ask page shows and the answer's sources turn asks, and `condense {by, ms}` wherever a conversation was read; a rewrite that fails or does not read as one question searches the words asked, and says why. A kept search is still named by the words asked. **The Ask page asks through a relay** (*amended 2026-10-28, operator: "the web gui session is not reset by the browser dropping a query … if the query is stuck or dropped I should see a notification"*): `POST /ask/relay` starts its search (`{"kind": "search", "search": <the /ask/query body>}`) or its answer (`{"kind": "answer", "answer": <the /v1/chat/completions body>}`) as a job on the node and returns its `id`; `GET /ask/relay/<id>/events` is the job as Server-Sent Events — a `status` first, then numbered `result`, `delta`, `stuck`, `moving`, `cut` and a final `end` (`done`, `failed` or `dropped`, with why) — from the event after `Last-Event-ID`, so a browser that reconnects loses nothing; `GET /ask/relay/<id>` is where it stands and `DELETE` cancels it. The job runs whatever happens to the connection; it is cancelled when nobody has listened for 120 s (a search never runs for nobody), said to be stuck after 60 s without progress (never cancelled for it), kept 10 minutes after its end for a page that reloads, and its owner's alone (app/relay.py). `/ask/query` and `/v1/chat/completions` are unchanged for every other client. **MCP over HTTP**
 (`POST /api/ask/mcp`) is the Streamable HTTP transport with JSON
 answers: 202 with no body for a notification, a batch answered as a
 batch, `GET` 405 (no server-initiated stream). **Connect** (`/connect`)
@@ -2085,7 +2106,10 @@ they are made at idle before anyone asks; `GET /ask/voice/fillers` takes
 docs/notes/hands-free-voice.md step 1): `POST /ask/voice/heard`, multipart
 `file` (the page's 16 kHz WAV of one utterance), `language`, `follow` ("1"
 within the continuation window), `said` (the sentences just read, for the
-echo guard) → `{addressed, command, text}`: `command` is `wait`, `resume`,
+echo guard) → `{addressed, command, text}` (and, for a question where a
+voiceprint of the speaker model exists, `speaker` — a name or null — and
+with a name `speaker_settings` `{voice, phrases, followups}`, one `[voice]
+speaker` line of names and scores: SPEAKER RECOGNITION above): `command` is `wait`, `resume`,
 `stop` or `listen` (the name alone), `text` the question without the name.
 An utterance not addressed is answered with no text, and its words are never
 logged, kept or traced; each clip writes one `[voice] heard <s> s, vad …, stt
@@ -2100,6 +2124,33 @@ node's `[speech] wake_name` (`node speech set --name`; unset, Philippe).
 `GET /ask/voice/name` → `{wake_name, forms, mine}`: the page mutes
 hands-free while a sentence holding one of the forms is read aloud, and
 600 ms after it.
+**SUGGESTED FOLLOW-UPS** (*added 2026-12-09*, operator: "A", Q1 A, Q2 A;
+docs/notes/hands-free-voice.md §6b Decision 6, §10.2): a reader's setting,
+off by default, kept with the account as `followups` in `users.toml` (`POST
+/ask/followups {on}` → `{followups}`; 409 without an account, whose browser
+keeps it); `GET /ask/followups` → `{on, account, picked, made}`, the last two
+the node's week (`ask-pick` lines; the questions `ask-suggested` gave). On,
+the Ask page asks when an answer's text ends: `POST /ask/suggest {question,
+answer, lang}` → `{suggestions, by, ms, lang, spoken}` — one call to the
+mode's chat model (bounded at 15 s, its JSON asked through `response_format`
+where the server is OpenAI's shape), 2–3 questions in the answer's language,
+each standing alone, checked (8–200 characters, distinct, none the question
+asked), else none and `by` says why ("none: …"); `spoken` is the sentence that offers them aloud
+in it/en/fr/de/es, else null. Logged as `ask-suggested`, with no words of the
+answer. The page shows them under the answer, "suggested by the model", and
+starts one relay job of kind `ahead` per suggestion (`{"kind": "ahead",
+"search": <the last question's search body, the suggestion as its query,
+history []>}`): its search waits until no person is busy on the card, runs
+one at a time for the node, declares `ahead` on every model call (09 §9.12)
+and holds no claim; logged as `ask-ahead`; never cancelled for having no
+listener; cancelled by the owner's next search or answer job, else by its
+own bounds (10 minutes to start, its result kept 10 minutes). A pick, tapped
+or said (`POST /ask/voice/heard` with `choices` 1–3, the suggestions
+showing: `command` `pick` and `pick` its number, "the second", "la seconda",
+"numero due" …, in the five languages), is a search job with `"reuse": <the
+ahead job's id>`: a finished one is answered from its result at once, a
+running one is waited for and then runs at the person's levels, any other is
+searched afresh; logged as `ask-pick`. A typed question never reuses.
 `POST /ask/voice/fillers/used` `{ids}` (at most 16) → `{removed}`: a clip
 is played once; each reported goes, and its kind is remade from another
 text, as a new synthesis, never a kept clip. The pools are derived data
@@ -2111,7 +2162,10 @@ fast drive, or where the voice's recording is not listed, none is kept and
 none offered. `POST /v1/audio/transcriptions` (multipart `file`,
 `model`, `language`, `response_format`, … — OpenAI's shape; at most 25 MB,
 413 above): the node's `stt_model` where none is named, 400 where there is
-neither. Where `[speech] vad_model` is set, a clip that is a WAV of 16-bit
+neither; `diarize=false` where the request does not say, so a model with a
+diarization companion labels speakers only when asked (*amended
+2026-12-09*: ~25 % of each clip went to an unread diarization;
+docs/notes/speechbrain-stt-and-speaker-id.md §4.1). Where `[speech] vad_model` is set, a clip that is a WAV of 16-bit
 samples at 16 kHz, mono (the Ask page's) goes first to LocalAI's `POST
 /v1/vad` (`{model, audio: [float32 samples]}` → `{segments: [{start, end}]}`
 in seconds, an `end` of 0 being a segment still open at the clip's end), and
@@ -2503,9 +2557,21 @@ signal does not shorten that. The unit per stage:
 | `forget` | the member; a member is gone entire or still there |
 | `deposit add`, `deposit erase`, `source erase` | the deposit: stored or erased entire, never half |
 | a source's refresh | the source: its deposit is replaced entire or kept as it was |
+| the corpus scan (discovery) | the plugin's SCAN UNIT, named beside its cursor and bounded: a container (a PubMed file, a Gutenberg book, a Wikidata pack chunk, a SHARD part), or a position inside one (a Wikipedia dump's stream), recorded only once every ref before it is committed, and kept with the SHA-256 of the bytes it was taken over (amended 2026-12-09, operator's choice A; app/plugins/cursor.py) |
 
 A re-run after 130 continues from the last committed unit and writes the
-same bytes it would have written uninterrupted. The node stops every
+same bytes it would have written uninterrupted.
+
+*Amended 2026-12-09 (operator, choices A then B).* The scan's cursor
+judges a container by its content: its stat (size, modification time) and
+its stamp (inode, change time — a write after the record always moves it)
+decide only when to look again, its SHA-256 whether it changed. What no
+stat can show — new bytes under an identical stamp — is a weekly scrub's:
+every container the scan walks is hashed again within seven days, in the
+background at no more than 50 MB/s, and one found changed is walked at the
+next scan (CLAUDE.md, the content rule). A
+scan resumed over a container whose bytes are not the ones its position was
+taken over walks it from its start. The node stops every
 collection at its unit and exits 130 on a signal, 0 on `node stop`.
 
 *Amended 2026-10-27 (node profiles, docs/notes/node-profiles-design.md).* A
@@ -2733,6 +2799,10 @@ variable, a file, a log line or a message.
              chat_large = "louise-chat-qwen3.6-35b-a3b"   chat_small = "louise-chat-qwen3.5-9b-q4-p0"
              translate = "louise-translate-madlad"
              image_to_text = "<a vision model>"
+             speaker = "<a speaker encoder>"
+             # SPEAKER RECOGNITION (added 2026-12-09; docs/notes/speechbrain-stt-and-speaker-id.md §3.3): the
+             # speaker encoder LocalAI's `POST /v1/voice/embed` answers for, on CHAT_URL's model server. Unset:
+             # speaker recognition is off — nothing offered, called or logged. Its bounds are [speaker]'s.
              # IMAGE TO TEXT (added 2026-11-29, operator: "Add in the configuration parameters a model for image to
              # text"): the model that says in words what a picture shows, on CHAT_URL's model server — a step-sister's
              # describer reads it (02 §2.7). Unset: no picture is described here, and no chat model stands in for it.
@@ -2747,6 +2817,11 @@ variable, a file, a log line or a message.
              # one setting there was, is CUSTOM mode's model ("freely select the chat model") and what each of the
              # two reads when unset — so a file that names only `chat` answers with it in every mode — before the
              # environment's
+[speaker]    threshold = 0.60   margin = 0.10   enrol_min = 0.70
+             # (added 2026-12-09) cosines of L2-normalised voice vectors, all PROVISIONAL and favouring "unknown"
+             # until the household measurement sets them (speechbrain-stt-and-speaker-id.md §3.3 item 8): a name
+             # needs the best enrolled voice at `threshold` or over and `margin` over the second; an enrolment
+             # clip under `enrol_min` to the clips' mean is refused
 [speech]     stt_model = "whisper-large-v3"   vad_model = "silero-vad"   tts_model = "omnivoice-cpp"
              tts_voice = "localai://voice-profiles/<id>"   admin_voices = "it=<voice>"
              synthetic_voices = "it=<voice>, en=<voice>"   tts_steps = "24"

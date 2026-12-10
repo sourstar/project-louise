@@ -53,6 +53,8 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 from app import fetch_identity
+from app.container_pack import UNREAD
+from app.rage import scan
 
 from ...acquire.checksum import verify_sidecar
 from ...acquire.spec import ChecksumSource
@@ -132,16 +134,26 @@ _verified_cache: set = set()
 def _verify_md5_sidecar(container: Path) -> None:
     """Delegates to the shared app/acquire/checksum.py helper (same logic
     P0.4's acquisition engine uses for origin sidecar verification).
-    Verified once per (path, mtime) — the container is immutable between
-    mtime changes, and per-record re-hashing of a multi-MB file is pure
-    waste."""
-    key = (str(container), container.stat().st_mtime_ns)
+    Verified once per container and full stat — per-record re-hashing of a
+    multi-MB file is pure waste. The full stat (inode, size, mtime, ctime:
+    git's index), not (path, mtime): bytes rewritten under one mtime were
+    taken as verified (CLAUDE.md, "a file's change is judged by its
+    content"); what no stat shows, the scan cursor's scrub finds, and the
+    scan forgets the container here (`_forget_verified`)."""
+    key = (str(container), *cursor.full_stat(container))
     with _cache_lock:
         if key in _verified_cache:
             return
     verify_sidecar(container, _MD5_SIDECAR)
     with _cache_lock:
         _verified_cache.add(key)
+
+
+def _forget_verified(container: Path) -> None:
+    """The scan cursor says the container's bytes moved
+    (`cursor.Progress.moved`): its .md5 is checked again."""
+    with _cache_lock:
+        _verified_cache.difference_update({k for k in _verified_cache if k[0] == str(container)})
 
 
 def _update_unverified(container: Path) -> str | None:
@@ -320,6 +332,7 @@ class PubmedSource:
         root = state.corpus_root
         if not root.is_dir():
             return
+        # THE SCAN UNIT, and its bound: one baseline or update file, ~30,000 articles
         progress = cursor.Progress(state, self.source_id)
         # the places in NLM's sequence held here: every baseline container,
         # and each update file once its predecessor is held and it checks out
@@ -339,6 +352,8 @@ class PubmedSource:
                 elif (seq[0], seq[1] - 1) not in ready:
                     why = f"its predecessor pubmed{seq[0]:02d}n{seq[1] - 1:04d} is not held yet"
                 else:
+                    if progress.moved(container):
+                        _forget_verified(container)
                     why = _update_unverified(container)
                 if why is not None:
                     if seq is not None:
@@ -356,12 +371,18 @@ class PubmedSource:
                 ready.add(seq)
             if progress.unchanged(container):
                 continue     # already enumerated at this (mtime, size)
-            st = container.stat()
+            stp = scan.stamp(container)
+            # the cursor's word to the gate (DocRef.look): the container's
+            # bytes moved, so its articles are fetched and hashed whatever
+            # their stamp says — out of a pack built from THOSE bytes
+            # (app/container_pack.py, "THE CONTENT RULE")
+            look = progress.moved(container)
+            content = (progress.content(container) or UNREAD) if look else None
             try:
                 # builds the pack on first sight (one streaming pass — the
                 # only full read a container ever gets), then enumerates
                 # three small columns
-                children = pack.index_columns(container)
+                children = pack.index_columns(container, content)
             except Exception as e:  # noqa: BLE001 — ParseError, zlib.error, EOFError, OSError:
                 # a truncated/corrupt container (e.g. a download that failed
                 # checksum, or one racing the background fetch) must cost ONE
@@ -378,13 +399,13 @@ class PubmedSource:
                         continue
                     yield DocRef(source_id=self.source_id, native_id=pmid,
                                  locator=f"{container}{_LOCATOR_SEP}{i}",
-                                 mtime=int(st.st_mtime), size=st.st_size,
+                                 mtime=stp.mtime, size=stp.size, look=look,
                                  extra={"record_index": i, "kind": "article"})
                 elif tag == "DeleteCitation":
                     for pmid in delete_pmids:
                         yield DocRef(source_id=self.source_id, native_id=pmid,
                                      locator=f"{container}{_LOCATOR_SEP}{i}",
-                                     mtime=int(st.st_mtime), size=st.st_size,
+                                     mtime=stp.mtime, size=stp.size,
                                      error=DELETE_MARKER, deleted=True,
                                      extra={"record_index": i, "kind": "delete",
                                             "reason": DELETE_REASON})

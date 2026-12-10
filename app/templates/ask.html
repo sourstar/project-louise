@@ -139,6 +139,13 @@
       <select id="paper" style="width:auto" onchange="rememberPaper()">
         <option value="a4">A4</option><option value="letter">Letter</option>
       </select></label>
+    {# SUGGESTED FOLLOW-UP QUESTIONS (docs/notes/hands-free-voice.md §10.2,
+       Decision 6): every reader's choice, off by default — kept with the
+       account (POST /ask/followups), else in this browser #}
+    <label class="inline check" id="followups-choice"
+           title="two or three further questions under each answer, proposed by the model and searched ahead">
+      <input type="checkbox" id="followups-on" style="width:auto"> suggest follow-up questions
+      <span id="followups-week" class="note"></span></label>
     {% if voice.output.available %}
     <label class="inline" id="voice-choice" hidden title="the voice that reads the answer aloud">voice
       <select id="voice-pick" style="width:auto"></select></label>
@@ -150,6 +157,23 @@
     {# the name hands-free is called by, every reader's own; empty, the node's #}
     <label class="inline" id="wake-choice" hidden title="the name you call hands-free by; empty: the node's">name
       <input id="wake-name" maxlength="32" style="width:8em" autocomplete="off" spellcheck="false"></label>
+    {% endif %}
+    {% if speaker_offered %}
+    {# SPEAKER RECOGNITION (docs/notes/speechbrain-stt-and-speaker-id.md §3.3):
+       the reader's own voiceprint, opt-in, the consent text first; only where
+       the node names a speaker model and the reader has an account of their
+       own. A greeting, a voice and the reader's own settings — never access.
+       Filled by /static/voiceprint.js #}
+    <div id="voiceprint-choice" hidden style="flex-basis:100%">
+      recognise my voice <span id="voiceprint-state" class="note"></span>
+      <button type="button" id="voiceprint-setup" hidden>set up</button>
+      <button type="button" id="voiceprint-forget" hidden>delete my voiceprint</button>
+      <p id="voiceprint-consent" class="note" hidden></p>
+      <label class="inline check" id="voiceprint-agree-box" hidden>
+        <input type="checkbox" id="voiceprint-agree" style="width:auto"> I agree</label>
+      <button type="button" id="voiceprint-record" hidden>record</button>
+      <button type="button" id="voiceprint-save" hidden>keep my voiceprint</button>
+    </div>
     {% endif %}
   </div>
   </details>
@@ -187,9 +211,19 @@
           viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor"
           stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path
           d="M14 3v6h6"/><path d="M12 12v6M9 15l3 3 3-3"/></svg> <span class="pdf-label">save pdf</span></button>
+  {# THE CONVERSATION ENDS HERE, and only here (docs/notes/hands-free-voice.md
+     §10.1): shown while the page holds one. Beside the answer's own buttons,
+     not the question's: the form keeps ONE button (operator, 2026-10-30) #}
+  <button id="new-convo" class="voice-btn" type="button" hidden onclick="newConversation()"
+          title="forget the questions and answers before: the next question stands alone">new conversation</button>
   </span>
   </div>
   <div id="answer" class="md" style="line-height:1.6"></div>
+  {# THE MODEL'S FOLLOW-UP QUESTIONS (§10.2), marked as the model's: a tap asks one #}
+  <div id="followups" hidden>
+    <div class="note followups-by">suggested by the model</div>
+    <div class="followup-list"></div>
+  </div>
 </div>
 
 <div id="results">{% include "_ask_results.html" %}</div>
@@ -265,6 +299,10 @@
   .answer-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
   .answer-head h2{margin-bottom:0}
   .answer-actions{display:flex;gap:6px;flex-wrap:wrap}
+  #followups{margin-top:12px;border-top:1px dashed var(--line);padding-top:8px}
+  #followups[hidden]{display:none}
+  .followup-list{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin-top:4px}
+  .followup-list .followup{text-align:left;white-space:normal}
   #answer-pane .answer-head{margin-bottom:10px}
   #speak{padding:4px 10px}
   #speak.on{border-color:var(--brass);color:var(--brass)}
@@ -385,6 +423,33 @@ function rememberCounts(){try{localStorage.setItem('ask.counts',JSON.stringify(c
 // again (sessionStorage, this tab only). The
 // notice bar says when the connection is lost, when the question makes no
 // progress, and when the node dropped it — with Cancel or Run again.
+// ---- the conversation (docs/notes/hands-free-voice.md, Decision 4A) -------
+//
+// "And his brother?" needs the question and the answer before it. Each
+// answered question adds both, the answer as written; a question's search
+// and its answer send the last CONVO_TURNS, so the node searches a follow-up
+// rewritten to stand alone (app/condense.py) and answers it with the
+// conversation before it. Kept per tab, so a reload keeps it; "new
+// conversation" empties it, and nothing else does. A question asked with
+// nothing before it costs what it always did.
+const CONVO_STORE='ask.convo', CONVO_TURNS=6, CONVO_CHARS=20000;
+let convo=[];
+try{const c=JSON.parse(sessionStorage.getItem(CONVO_STORE)||'[]'); if(Array.isArray(c))convo=c}catch(e){}
+function convoButton(){const b=document.getElementById('new-convo'); if(b)b.hidden=!convo.length}
+function convoSave(){try{sessionStorage.setItem(CONVO_STORE,JSON.stringify(convo))}catch(e){} convoButton()}
+function convoTail(){return convo.slice(-CONVO_TURNS)}
+function convoAdd(q,a){
+  q=(q||'').trim(); a=(a||'').slice(0,CONVO_CHARS);
+  if(!q||!a.trim())return;
+  // a reload replays a finished answer: it is in the conversation already
+  const n=convo.length;
+  if(n>=2&&convo[n-2].content===q&&convo[n-1].content===a)return;
+  convo.push({role:'user',content:q},{role:'assistant',content:a});
+  convo=convo.slice(-2*CONVO_TURNS); convoSave();
+}
+function newConversation(){convo=[]; convoSave(); followupsDrop(followupsClear());
+  const q=document.getElementById('q'); if(q)q.focus()}
+convoButton();                                // the button stands above this script
 const RELAY_STORE='ask.relay';
 const relays={search:null,answer:null};       // {id, es, ended}
 let relayState={};                            // what a reload needs, saved per tab
@@ -412,9 +477,9 @@ async function relayCancel(kind){
   const r=relays[kind]; if(!r||r.ended)return;
   try{await fetch('/ask/relay/'+encodeURIComponent(r.id),{method:'DELETE'})}catch(e){}
 }
-async function relayStart(kind,payload,replaces){
+async function relayStart(kind,payload,replaces,extra){
   const r=await fetch('/ask/relay',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({kind,[kind]:payload,replaces})});
+    body:JSON.stringify({kind,[kind]:payload,replaces,...(extra||{})})});
   const d=await r.json().catch(()=>({}));
   if(!r.ok)throw new Error(d.detail||r.statusText);
   return d.id;
@@ -484,8 +549,11 @@ function showResults(d){
   wireHits();
   applyLanguage();
 }
-async function search(){
+// `pick`: a suggested follow-up picked ({reuse}): it stands alone (no
+// conversation) and its search made ahead is used (app/web.py `_relay_pick`)
+async function search(pick){
   const q=document.getElementById('q').value.trim(); if(!q)return false;
+  followupsClear();                           // the node cancels their searches ahead
   // the node's model answers one request at a time: a translation still
   // running for the OLD page would make this search wait behind it
   stopTranslating();
@@ -507,9 +575,11 @@ async function search(){
   let id;
   const mine=goSeq;
   try{
-    id=await relayStart('search',{query:q,speed:speedOn(),quick:quickOn(),collections:scopeCollections(),annotations:scopeAnnotations(),
-                                  mode:document.getElementById('mode').value,
-                                  show_in:selectedLang(),...counts()},replaces);
+    const body={speed:speedOn(),quick:quickOn(),collections:scopeCollections(),annotations:scopeAnnotations(),
+                mode:document.getElementById('mode').value,show_in:selectedLang(),...counts()};
+    lastSearchBody=body;                       // the follow-ups are searched ahead as this one was
+    id=await relayStart('search',{...body,query:q,history:pick?[]:convoTail()},replaces,
+                        pick?{reuse:pick.reuse}:undefined);
   }catch(e){
     if(mine!==goSeq)return false;            // aborted meanwhile: nothing to say
     document.getElementById('results').innerHTML='';
@@ -620,6 +690,7 @@ function go(){return running(()=>howAsk()==='search'?search():ask())}
 // the hits shown, if any, are translated as they are read (`tqPump`).
 async function abortAsk(){
   ++goSeq;                                   // whatever still arrives of it is nobody's
+  followupsDrop(followupsClear());
   asking=false; askButton();
   const live=['search','answer'].map(k=>relays[k]).filter(r=>r&&!r.ended);
   for(const k of ['search','answer']){
@@ -651,7 +722,7 @@ function relayStarted(mine,id){
   fetch('/ask/relay/'+encodeURIComponent(id),{method:'DELETE'}).catch(()=>{});
   return false;
 }
-async function ask(){
+async function ask(pick){
   // inside the press: a question the microphone wrote is answered aloud
   if(window.louiseVoice)louiseVoice.asking();
   const want=selectedLang();
@@ -663,7 +734,7 @@ async function ask(){
   // entry the reader opens meanwhile is translated at once.
   tq.hold=true;
   try{
-  if(!await search())return;
+  if(!await search(pick))return;
   const q=document.getElementById('q').value.trim();
   const {pane,a,delta}=startAnswer(want);
   // an answer was asked for: it starts where the reader can see its first word
@@ -672,17 +743,135 @@ async function ask(){
   const mine=goSeq;
   delete (document.getElementById('hits')||{dataset:{}}).dataset.read;
   try{
-    id=await relayStart('answer',{messages:[{role:'user',content:q}],collections:scopeCollections(),
+    id=await relayStart('answer',{messages:[...convoTail(),{role:'user',content:q}],collections:scopeCollections(),
                                   annotations:scopeAnnotations(),answer_lang:want,search_id:lastSearch,speed:speedOn(),
                                   ...counts()},[]);
   }catch(e){if(mine!==goSeq)return; setAnswer(''); relayDropped('answer','it could not start ('+(e.message||e)+')'); return}
   if(!relayStarted(mine,id))return;
   relaySave({answer_lang:want});
-  await relayListen('answer',id,{delta,reading:readingBadges,read:readCount});
+  const end=await relayListen('answer',id,{delta,reading:readingBadges,read:readCount});
   finishAnswer(a,want);
+  // only an answer that ended whole joins the conversation: an aborted or
+  // dropped one is not what the reader was told
+  if(end&&end.state==='done'&&mine===goSeq){
+    convoAdd(q,answerSrc);
+    offerFollowups(q,answerSrc,want,me);       // not awaited: the question has ended
+  }
   }finally{if(me===goSeq)tq.hold=false}
   if(me===goSeq)tqPump();   // the entries, now that the answer is out
 }
+// ---- suggested follow-up questions (docs/notes/hands-free-voice.md §10.2) ---
+//
+// Decision 6 (operator, 2026-12-09: "A", Q1 A, Q2 A). When an answer's TEXT
+// ends, and the reader chose them, two or three further questions the MODEL
+// proposes are shown under it, marked as its (POST /ask/suggest). Each is
+// searched AHEAD on the node — a relay job of the kind `ahead`, at the level
+// below every person's work, started only while no person's work holds the
+// card (app/followups.py). A tap, or its number said in hands-free, asks it
+// with `reuse`: a search finished ahead is shown at once. A new question
+// (on the node, whatever the page sends), Abort, a new conversation, the
+// switch turned off and the page leaving cancel the searches ahead. In
+// hands-free the offer is one more sentence of the reading, in the answer's
+// language where it is one of five (`spoken`).
+const FOLLOW_KEY='louise-followups';
+let followAccount=null, followMine=null;   // the account's name, its choice (null: none made)
+let follows=[];                            // [{text, job}] showing under the answer
+let lastSearchBody=null;                   // the last question's search, without its words
+function followupsOn(){
+  // the reader a spoken question was recognised as: their own choice (`heardSpeaker`, the voice script)
+  const sp=window.louiseSpeaker;
+  if(sp&&typeof sp.followups==='boolean')return sp.followups;
+  if(followAccount)return followMine===true;
+  try{return localStorage.getItem(FOLLOW_KEY)==='on'}catch(e){return false}
+}
+async function keepFollowups(on){
+  if(!on)followupsDrop(followupsClear());
+  if(!followAccount){try{localStorage.setItem(FOLLOW_KEY,on?'on':'off')}catch(e){} return}
+  followMine=on;
+  try{
+    const r=await fetch('/ask/followups',{method:'POST',headers:{'Content-Type':'application/json'},
+                                          body:JSON.stringify({on})});
+    if(!r.ok)throw new Error((await r.json().catch(()=>({}))).detail||r.statusText);
+  }catch(e){toast('the choice could not be kept with your account: '+(e.message||e))}
+}
+async function loadFollowups(){
+  const box=document.getElementById('followups-on'); if(!box)return;
+  try{
+    const r=await fetch('/ask/followups');
+    if(r.ok){
+      const d=await r.json(); followAccount=d.account||null; followMine=d.on;
+      const w=document.getElementById('followups-week');
+      if(w&&d.made)w.textContent='(picked '+d.picked+' of '+d.made+' this week)';
+    }
+  }catch(e){}
+  box.checked=followupsOn();
+  box.onchange=()=>keepFollowups(box.checked);
+}
+function followupsDrop(ids){
+  for(const id of ids||[])fetch('/ask/relay/'+encodeURIComponent(id),{method:'DELETE',keepalive:true}).catch(()=>{});
+}
+// the suggestions taken off the page; their searches ahead, for the caller to drop
+function followupsClear(){
+  const ids=follows.map(f=>f.job).filter(Boolean);
+  follows=[]; followSpoken='';
+  showFollowups();
+  return ids;
+}
+function showFollowups(){
+  const box=document.getElementById('followups'); if(!box)return;
+  const list=box.querySelector('.followup-list'); list.replaceChildren();
+  follows.forEach((f,i)=>{
+    const b=document.createElement('button'); b.type='button'; b.className='followup';
+    b.textContent=f.text; b.title='ask this question'; b.onclick=()=>pickFollowup(i+1);
+    list.appendChild(b);
+  });
+  box.hidden=!follows.length;
+}
+async function offerFollowups(q,answer,want,me){
+  if(!followupsOn()||!answer.trim())return;
+  let d=null;
+  try{
+    const r=await fetch('/ask/suggest',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({question:q.slice(0,4000),answer:answer.slice(-20000),lang:want})});
+    if(r.ok)d=await r.json();
+  }catch(e){}
+  if(me!==goSeq||!d||!(d.suggestions||[]).length)return;   // another question since, or none
+  const shown=d.suggestions.map(text=>({text,job:null}));
+  follows=shown; showFollowups();
+  // HANDS-FREE: the offer is the reading's last sentence, while it reads
+  if(d.spoken&&window.louiseVoice&&louiseVoice.handsFree.on()&&answerShown===want){
+    followSpoken=d.spoken;
+    if(!louiseVoice.answerTail(want))followSpoken='';
+  }
+  // SEARCHED AHEAD, in the order shown, as the question before them was
+  const body=lastSearchBody; if(!body)return;
+  for(const f of shown){
+    let id=null;
+    try{
+      const r=await fetch('/ask/relay',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({kind:'ahead',search:{...body,query:f.text,history:[]}})});
+      const j=await r.json().catch(()=>({}));
+      if(r.ok)id=j.id||null;
+    }catch(e){}
+    if(!id)continue;
+    if(follows!==shown){followupsDrop([id]); return}       // taken off meanwhile
+    f.job=id;
+  }
+}
+// the page's own and hands-free's (louiseVoice): how many show, one's words, a pick
+window.followupChoices=()=>follows.length;
+window.followupText=n=>(follows[n-1]||{}).text||null;
+function pickFollowup(n){
+  const f=follows[n-1]; if(!f)return false;
+  const q=document.getElementById('q'); q.value=f.text; fitQuestion();
+  const pick={reuse:f.job||'none'};
+  running(()=>howAsk()==='search'?search(pick):ask(pick));
+  return true;
+}
+window.pickFollowup=pickFollowup;
+// the page leaving: its searches ahead are nobody's
+addEventListener('pagehide',()=>followupsDrop(follows.map(f=>f.job).filter(Boolean)));
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',loadFollowups); else loadFollowups();
 // A RELOAD PICKS THE QUESTION UP AGAIN: the tab's last search and answer,
 // from the node, replayed from their first event — still running or
 // finished. A question the node no longer holds is said only if it was
@@ -710,8 +899,9 @@ async function relayRestore(){
     if(s.answer&&s.answer.id){
       const want=s.answer_lang===undefined?selectedLang():s.answer_lang;
       const {a,delta}=startAnswer(want);
-      await relayListen('answer',s.answer.id,{delta,reading:readingBadges,read:readCount});
+      const end=await relayListen('answer',s.answer.id,{delta,reading:readingBadges,read:readCount});
       finishAnswer(a,want);
+      if(end&&end.state==='done'&&mine===goSeq)convoAdd(s.q,answerSrc);
     }
   }finally{tq.hold=false; if(mine===goSeq){asking=false; askButton()}}
   tqPump();
@@ -1334,8 +1524,14 @@ function keepQuestionInView(){
 // answers need nested lists, footnotes or images; this is the subset the
 // chat model writes.
 let answerSrc='';
-window.answerSource=()=>answerSrc;
-function setAnswer(text){answerSrc=String(text||''); document.getElementById('answer').innerHTML=md(answerSrc)}
+// the follow-up offer read after the answer in hands-free (`offerFollowups`):
+// the speaker's text, never the page's, and gone with the answer it follows
+let followSpoken='';
+window.answerSource=()=>answerSrc+(followSpoken?'\n\n'+followSpoken:'');
+function setAnswer(text){
+  const t=String(text||''); if(t!==answerSrc)followSpoken='';
+  answerSrc=t; document.getElementById('answer').innerHTML=md(answerSrc);
+}
 function mdEsc(s){return s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function mdInline(raw){
   const codes=[];
@@ -1493,5 +1689,8 @@ fitQuestion();
 </script>
 {% if voice.input.available or voice.output.available %}
 <script src="/static/voice.js?v={{ asset_v }}"></script>
+{% endif %}
+{% if speaker_offered %}
+<script src="/static/voiceprint.js?v={{ asset_v }}"></script>
 {% endif %}
 {% endblock %}

@@ -933,9 +933,14 @@ def from_digests(collections, cons: dict, node_con, *, session_factory, root: Pa
 
 
 def _current_snapshot_shards(root: Path, name: str):
-    d = Path(root) / name / "shard" / "snapshots"
-    ids = sorted(p for p in d.glob("*.json") if not p.name.endswith(".sig.json")) if d.is_dir() else []
-    return sn.load(ids[-1]).shards if ids else ()
+    """The newest snapshot's parts, from the one shared load (a beat's cost
+    was a whole `sn.load` of it: wikipedia's 2026-10 is 1.32 GB, hashed)."""
+    from app.share import possession
+    try:
+        snap = possession.newest_snapshot(root, name)
+    except Exception:   # noqa: BLE001 — no SHARD or no snapshot: no parts
+        return ()
+    return snap.shards if snap is not None else ()
 
 
 def beat(collections, cons: dict, node_con, *, session_factory, root: Path, stop=None,

@@ -143,25 +143,29 @@ class CoverageUnknown(RuntimeError):
     embeds; a reader shows no figure."""
 
 
-def view_kwargs(root: Path, name: str, codex, con, rows: Sequence[Mapping[str, Any]] | None = None) -> dict[str, Any]:
+def view_kwargs(root: Path, name: str, codex, con, rows: Sequence[Mapping[str, Any]] | None = None,
+                snapshot=None) -> dict[str, Any]:
     """What `coverage.shards_view` needs beyond the rows to count a part
     once: `redundant` (a producer's deprecated copies held beside their
     current one) and `union` (every part with several accepted bundles).
     Raises `CoverageUnknown` when a re-minted collection's possession count
-    fails for any reason but "no snapshot yet"."""
+    fails for any reason but "no snapshot yet". `snapshot`: the newest
+    snapshot where the caller holds it already — the publish pass, which
+    loaded it again here on every pass, 5.8 % of the worker's wall under its
+    GIL (München's py-spy, 2026-12-09)."""
     from app.share import contribute, coverage as cov, deprecate
     rows = cov.rows(con) if rows is None else rows
     union = None
     if contribute.predecessors(root, name):
         # re-minted in the same space: every part counted BY POSSESSION, the
         # predecessor's bundles included (app/share/possession.py, 2026-10-22)
-        from app.hold import seed
         from app.hold.codex import CodexError
         from app.share import possession
-        try:
-            snapshot = seed.latest_snapshot(Path(root), name)
-        except CodexError:
-            snapshot = None             # no snapshot yet: no parts, and the rows are all there is
+        if snapshot is None:
+            try:
+                snapshot = possession.newest_snapshot(root, name)
+            except CodexError:
+                snapshot = None         # no snapshot yet: no parts, and the rows are all there is
         if snapshot is not None:
             try:
                 union = possession.covered(root, name, codex, con, snapshot)

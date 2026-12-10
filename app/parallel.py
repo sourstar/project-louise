@@ -34,7 +34,7 @@ from collections import OrderedDict, deque
 from concurrent.futures import FIRST_COMPLETED, CancelledError, Future, ProcessPoolExecutor, wait
 from concurrent.futures import process as _cf_process
 from concurrent.futures.process import BrokenProcessPool
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from typing import Callable
 
 from . import config, cpu_limit
@@ -387,10 +387,14 @@ def each_part(fn, tasks: list[tuple], *, limit: int | None = None):
                 yield fn(*tasks[taken])
                 taken += 1
                 continue
-            while nxt < len(tasks) and len(window) < 2 * n:
-                window.append(ex.submit(fn, *tasks[nxt]))
-                nxt += 1
             try:
+                # a kill can be noticed at a SUBMIT as well as at a result
+                # (the pool marked broken in between): both are recovered
+                # (München, 2026-12-09: the deploy's run of this test under
+                # load, BrokenProcessPool raised from the submit)
+                while nxt < len(tasks) and len(window) < 2 * n:
+                    window.append(ex.submit(fn, *tasks[nxt]))
+                    nxt += 1
                 got = window[0].result()
             except BrokenProcessPool as e:
                 ex.shutdown(wait=False, cancel_futures=True)
@@ -448,11 +452,16 @@ def each_part_unordered(fn, tasks: list[tuple], *, limit: int | None = None):
                     i = todo.popleft()
                     yield i, fn(*tasks[i])
                 break
+            broken = None
             while todo and len(inflight) < 2 * n:
                 i = todo.popleft()
-                inflight[ex.submit(fn, *tasks[i])] = i
-            finished, _ = wait(list(inflight), return_when=FIRST_COMPLETED)
-            broken = None
+                try:
+                    inflight[ex.submit(fn, *tasks[i])] = i
+                except BrokenProcessPool as e:     # the kill noticed at a submit
+                    todo.appendleft(i)
+                    broken = e
+                    break
+            finished = wait(list(inflight), return_when=FIRST_COMPLETED)[0] if broken is None else ()
             for f in finished:
                 i = inflight.pop(f)
                 try:
@@ -1528,13 +1537,13 @@ class MemoryKilled(MemoryWait):
     stopping (`oom_hold.killed` ran its handler); a pass ends with exit 137
     (app/louise.py `main`), which its supervisor holds."""
 
-    def __init__(self, before: int, after: int, what: str) -> None:
+    def __init__(self, before: int, after: int, what: str, killed: str = "a parse-pool child") -> None:
         from . import oom_hold
         #: the process killed and the part it held, as read at the kill
         #: (`oom_hold.victim`); None where nothing said
         self.victim = oom_hold.victim_seen()
         who = oom_hold.said(self.victim)
-        super().__init__(f"the kernel killed a parse-pool child for memory ({what}; the cgroup's oom_kill "
+        super().__init__(f"the kernel killed {killed} for memory ({what}; the cgroup's oom_kill "
                          f"{before} -> {after}{'; ' + who if who else ''}): not computed again until the "
                          f"cause is known")
         self.before, self.after = before, after
@@ -1554,11 +1563,22 @@ class MemoryKilled(MemoryWait):
         return "this document is a bystander: it was in flight beside the part killed, and is not its cause"
 
 
-def _raise_if_killed(what: str, cause: BaseException | None = None) -> None:
+def _raise_if_killed(what: str, cause: BaseException | None = None,
+                     killed: str = "a parse-pool child") -> None:
     from . import oom_hold
     k = oom_hold.killed()
     if k is not None:
-        raise MemoryKilled(k[0], k[1], what) from cause
+        raise MemoryKilled(k[0], k[1], what, killed) from cause
+
+
+def raise_if_killed(what: str, cause: BaseException | None = None, *, killed: str) -> None:
+    """MemoryKilled, naming `killed` (the process a pool lost) and `what` it
+    held, where the cgroup's `oom_kill` rose past this process's baseline
+    (`oom_hold.baseline`, read before the pool started); nothing otherwise.
+    For a pool other than the parse pool's — the pack build's part writers
+    (München, 2026-12-09, 18:20:32Z: one killed at 2.41 GB, its broken pool
+    read as a crash, exit 1, and the pass run again a minute later)."""
+    _raise_if_killed(what, cause, killed)
 
 
 # ---- a batch's STOP and its HEARTBEAT (2026-11-21, P4 and P7 of the review) -----
@@ -1955,6 +1975,14 @@ def _anon_of(pid: int | str) -> int | None:
     return None
 
 
+def rss_said() -> str:
+    """This process's anon and its children's, in words, for a pass's
+    progress line (D4 of 2026-12-10's OOM: nineteen silent minutes)."""
+    me = _rss_anon() or 0
+    kids = tree_anon(os.getpid()) - me
+    return f"{me / 2 ** 30:.2f} GiB anon here, {max(0, kids) / 2 ** 30:.2f} GiB in its children"
+
+
 def give_back_heap() -> tuple[int, int, float] | None:
     """THIS process's freed heap given back to the system: Arrow's pool
     (`backend.release_arrow_memory`) and glibc's (`malloc_trim(0)`, the call
@@ -2302,6 +2330,92 @@ def hold(n: int, who: str = "bytes a pass holds") -> Callable[[], None]:
         return lambda _f=None: None
     with _reserved_cv:
         return Reservation(n, who, resident=True)
+
+
+def tree_anon(pid: int) -> int:
+    """The anonymous resident memory of `pid` and every process under it
+    (its own pools' children), in bytes: one walk of /proc. 0 where it is
+    gone. Never raises."""
+    return sum(anon for _p, _c, anon in tree_procs(pid))
+
+
+def tree_procs(pid: int) -> list[tuple[int, str, int]]:
+    """(pid, comm, RssAnon bytes) of `pid` and every process under it, the
+    largest first. Never raises."""
+    parent: dict[int, int] = {}
+    try:
+        entries = os.listdir("/proc")
+    except OSError:
+        return [(pid, "?", _anon_of(pid) or 0)]
+    for e in entries:
+        if not e.isdigit():
+            continue
+        try:
+            with open(f"/proc/{e}/stat", encoding="ascii", errors="replace") as f:
+                stat = f.read()
+            parent[int(e)] = int(stat[stat.rindex(")") + 2:].split()[1])
+        except (OSError, ValueError):
+            continue
+    tree, frontier = {pid}, [pid]
+    while frontier:
+        p = frontier.pop()
+        for c, pp in parent.items():
+            if pp == p and c not in tree:
+                tree.add(c)
+                frontier.append(c)
+    out = []
+    for p in tree:
+        try:
+            with open(f"/proc/{p}/comm", encoding="utf-8", errors="replace") as f:
+                comm = f.read().strip()
+        except OSError:
+            comm = "?"
+        out.append((p, comm, _anon_of(p) or 0))
+    return sorted(out, key=lambda t: -t[2])
+
+
+class Tracked:
+    """A PASS IN A PROCESS OF ITS OWN INSIDE THE WORKER'S CGROUP, counted as it
+    grows (the update keeper's child, `louise hold collection update`): what
+    it holds now as resident (`hold`: in the working set already, counted once
+    against the measured room), and what it is expected to reach beyond that
+    as a reservation still to come — so the pool's admission and its child
+    gate (`_room_for_a_child`) see the pass, as they see a part.
+
+    WHY (2026-12-10 04:08:12Z, München): wikidata's update child, in its
+    snapshot step, grew to 7.6 GB anon in the worker's cgroup beside the
+    parse pool's children and a 7.7 GB main process, until the cgroup's
+    24.0 GB; the guard's record said "the parse budget reserved 0 MiB" —
+    nothing had asked the budget for the child. Its admission is the
+    caller's (`reserve(expected, beside=…)`); this takes over from it.
+    `expected` grows with what is measured: a pass past its estimate is
+    resident, already there, and nothing ahead is counted for it."""
+
+    def __init__(self, expected: int, who: str) -> None:
+        self.expected, self.who = max(0, int(expected)), who
+        self.peak = 0
+        self._held: Callable[[], None] | None = None
+        self._ahead: Callable[[], None] | None = None
+        self.update(0)
+
+    def update(self, anon: int) -> None:
+        anon = max(0, int(anon))
+        self.peak = max(self.peak, anon)
+        self.expected = max(self.expected, anon)
+        old = (self._held, self._ahead)
+        with _reserved_cv:
+            self._held = Reservation(anon, f"{self.who} (held)", resident=True) if anon else None
+            ahead = self.expected - anon
+            self._ahead = Reservation(ahead, f"{self.who} (to come)") if ahead > 0 else None
+        for r in old:
+            if r is not None:
+                r()
+
+    def __call__(self, _f=None) -> None:
+        for r in (self._held, self._ahead):
+            if r is not None:
+                r()
+        self._held = self._ahead = None
 
 
 # A ROW DEFERRED IS ASKED AGAIN, NEVER WAITED FOR AGAIN (2026-11-23, defect 3
@@ -3093,8 +3207,9 @@ def _running(inflight) -> int:
 
 
 class Interrupted(Exception):
-    """`compute_pages` was paused by the node profile and its `stop` was set
-    meanwhile: what was in flight was handed over, nothing more is coming.
+    """`compute_pages`'s `stop` was set while the node profile paused it, or
+    while a failed batch's parts were parsed again alone (`_isolated`): what
+    was in flight was handed over, nothing more is coming.
     The caller handles it as its stop at a page boundary (invariant 2)."""
 
 
@@ -3107,6 +3222,80 @@ def _submit(ex, kind, collection, part):
     except RuntimeError as e:
         _note_failure(e, ex, where=f" in {kind} of {getattr(collection, 'name', collection)}")
         return None
+
+
+#: THE CHILDREN FIT THE CONTAINER (München, 2026-12-09, 18:20:32Z): the
+#: wikidata retry's records build ran twelve parse children of ~0.95-1.03 GB
+#: each in a 16 GiB container — memory 14.34 GiB at 17:58, 15.57 at 18:20:27
+#: — and the kernel killed a part writer at 2.41 GB. `compute` admits each
+#: part against the cgroup's room; this stream admitted nothing, and the pool
+#: grew to the whole quota whatever a child weighed. Now a part that would
+#: START a child (none idle, the pool below its size) is submitted only
+#: where the measured room (`_measured_room`, the working set under
+#: ADMIT_FRACTION) holds one more child at a child's WEIGHT, plus what the
+#: YOUNG children will still grow by. A child is young until it has run
+#: CHILD_MATURE_CPU_S of CPU: a fresh child weighs ~50 MB and reaches its
+#: weight only parsing, so at a pass's start, when every child is new, the
+#: working set says nothing of them and twelve would start at once. Each
+#: young child counts at the weight; a mature one as measured (its RssAnon,
+#: in the working set). The weight is the largest high-water mark (VmHWM) of
+#: a mature child seen by this process, CHILD_GUESS_BYTES before one is —
+#: so a pass whose children stay light learns it and starts them all. An
+#: idle child always takes a part, and one child always runs: the pass never
+#: stalls on its own room. München's formula, children = (cap − the rest) /
+#: a child, measured as the pool grows instead of guessed before it starts.
+#: The standard alternative: a cgroup per child (`memory.max`), which needs
+#: the container's cgroup delegated (see `_LaneTask`).
+CHILD_GUESS_BYTES = UNDECLARED_PART_PEAK_BYTES
+#: the CPU seconds after which a child's high-water mark is its weight
+CHILD_MATURE_CPU_S = 30.0
+_child_weight = 0                         # the largest VmHWM of a mature child seen here, bytes
+_child_room_said: tuple[int, int] | None = None
+
+
+def _cpu_of(pid: int | str) -> float | None:
+    """A process's CPU seconds so far (proc(5) stat: utime + stime), or
+    None where it does not read."""
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as f:
+            rest = f.read()
+        rest = rest[rest.rindex(b")") + 2:].split()      # the name may hold spaces and parentheses
+        return (int(rest[11]) + int(rest[12])) / os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def _room_for_a_child(ex, running: int, name: str | None = None) -> bool:
+    """Whether a part submitted now may run: True where an idle child takes
+    it, where the pool is at its size (the part queues), where nothing of
+    this stream runs, or where the cgroup's measured room holds one more
+    child at a child's weight plus what the young ones will grow by. Said
+    once each time it holds the pool below its size."""
+    global _child_weight, _child_room_said
+    from .pool_progress import peak_of_pid
+    procs = list((getattr(ex, "_processes", None) or {}).values())
+    alive = len(procs)
+    size = int(getattr(ex, "_max_workers", alive + 1))
+    if running == 0 or running < alive or alive >= size:
+        return True
+    young: list[int] = []
+    for proc in procs:
+        cpu = _cpu_of(proc.pid)
+        if cpu is not None and cpu >= CHILD_MATURE_CPU_S:
+            _child_weight = max(_child_weight, peak_of_pid(proc.pid) or 0)
+        else:
+            young.append(_anon_of(proc.pid) or 0)
+    weight = _child_weight or CHILD_GUESS_BYTES
+    growth = sum(max(0, weight - anon) for anon in young)
+    with _reserved_cv:
+        fits = _measured_room(weight + growth)
+    if not fits and _child_room_said != (alive, size):
+        _child_room_said = (alive, size)
+        print(f"{_hms()} [parse pool] {name or '?'}: {alive} of {size} children — the room holds no other "
+              f"at {weight / 2 ** 30:.2f} GiB a child"
+              + (f", {len(young)} young of them to grow by {growth / 2 ** 30:.2f} GiB" if young else "")
+              + f" ({room_said(weight + growth)})", file=sys.stderr, flush=True)
+    return fits
 
 
 def compute_pages(kind: str, collection, pages, *, stop=None, say=None):
@@ -3163,6 +3352,8 @@ def compute_pages(kind: str, collection, pages, *, stop=None, say=None):
         page's turn holds no child, so it holds no slot either."""
         nonlocal mine
         while queued and (ex is None or _running(inflight) < cap):
+            if ex is not None and not _room_for_a_child(ex, _running(inflight), name):
+                break                     # a child ends first; the loop below waits for it
             page_no, i, part = queued.popleft()
             got = _submit(ex, kind, collection, part) if ex is not None else None
             fut = got[0] if got is not None else None
@@ -3286,8 +3477,15 @@ def compute_pages(kind: str, collection, pages, *, stop=None, say=None):
                 done = [(p_no, j, rest, _finished(f) if f is not None else None, f is not None)
                         for p_no, j, rest, f in inflight]
                 lost = [part] + [rest for _p, _j, rest, got, flown in done if flown and got is None]
-                again, failed = _isolated(kind, collection, lost, 0.0,
-                                          cannot=lambda rows: _compute(kind, collection, rows))
+                # under the CALLER'S stop (München, 2026-12-08): the records
+                # build's SIGTERM set `stop`, but `_alone` reads the thread's
+                # `controlled` stop, unset here — 24 parts, 2 at a time, 130 s
+                # each, ~26 min ignoring two SIGTERMs (invariant 2: bounded)
+                with controlled(stop, getattr(_ctl, "beat", None)) if stop is not None else nullcontext():
+                    again, failed = _isolated(kind, collection, lost, 0.0,
+                                              cannot=lambda rows: _compute(kind, collection, rows))
+                if stop is not None and stop.is_set():
+                    raise Interrupted("stopped while a failed batch's parts were parsed again")
                 if failed:
                     _document_failed()
                 again_it = iter(again)

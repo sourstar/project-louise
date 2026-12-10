@@ -34,6 +34,7 @@ import json
 import os
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -141,10 +142,12 @@ def describe(rec: dict[str, Any]) -> str:
     who = said(rec.get("killed"))
     from . import memory_trace
     trace = memory_trace.said(rec.get("main_trace"))
+    climb = series_said(rec.get("cgroup_series"))
     return (f"HELD since {rec.get('at')}: the kernel killed {what} for memory"
             + (f" (the cgroup's peak {peak / 2 ** 30:.1f} GB)" if isinstance(peak, int) else "")
             + (f" — {who}" if who else "")
             + (f". Its memory: {trace}" if trace else "")
+            + (f". {climb[0].upper()}{climb[1:]}" if climb else "")
             + "; not relaunched until the cause is known (operator, 2026-11-19). Release with "
               "`louise node release-oom --cause \"…\"` or `--diagnostic \"…\"`; what it was doing is in "
             + str(path()))
@@ -303,7 +306,7 @@ def killed(cgroup: str | None = None) -> tuple[int, int] | None:
 
 
 def _reset() -> None:
-    """Tests: forget the baseline, the handler, the kill seen and the sample."""
+    """Tests: forget the baseline, the handler, the kill seen and the samples."""
     global _handler, _fired, _victim
     with _lock:
         _base.clear()
@@ -311,6 +314,7 @@ def _reset() -> None:
         _fired = None
         _victim = None
         _sample.clear()
+        _series.clear()
 
 
 #: the processes sampled last, for a hold: which one held what (2026-11-20:
@@ -427,6 +431,95 @@ def last_sample() -> dict[str, Any]:
     return dict(_sample)
 
 
+# THE CGROUP'S CLIMB, WRITTEN DOWN AS IT GOES (operator, 2026-12-09: "Make it
+# part of RAGE", of the watcher München had put by hand beside the wikidata
+# retry). The watcher's sample lived in this process alone: a kill of the
+# MAIN process took it, and the guard's hold then had the main process's own
+# trace (app/memory_trace.py) but not what the cgroup and the pool's
+# children did. Each sample now also goes, compact, into a ring of the last
+# SERIES_KEPT written to `state/memory-cgroup.json` (a temporary file and a
+# rename), which every hold carries as `cgroup_series` and `describe` reads
+# for the highest. The operator passes keep theirs in their supervisor's
+# <name>.mem.log (deploy/supervise-pass.sh).
+SERIES_FILE = "memory-cgroup.json"
+#: ten minutes at the watcher's 5 s
+SERIES_KEPT = 120
+_series: deque = deque(maxlen=SERIES_KEPT)
+
+
+def memory_max(cgroup: str | None = None) -> int | None:
+    """The cgroup's `memory.max` in bytes; None for "max" or where it does not read."""
+    try:
+        got = Path(cgroup or CGROUP_DIR, "memory.max").read_text(encoding="ascii").strip()
+    except OSError:
+        return None
+    return int(got) if got.isdigit() else None
+
+
+def compact(sample: dict[str, Any], cap: int | None) -> dict[str, Any]:
+    """A watcher's sample as the series keeps it: the cgroup's memory against
+    its cap, the largest four processes by pool, and what the pool held."""
+    mem = sample.get("memory") or {}
+    pool = sample.get("pool") or {}
+    return {"at": sample.get("at"), "current": mem.get("current"), "max": cap,
+            **{k: mem.get(k) for k in ("anon", "file", "file_dirty", "kernel")},
+            "top": [[p.get("comm"), p.get("pid"), p.get("rss_anon")] for p in (sample.get("processes") or [])[:4]],
+            "in_flight_by": pool.get("in_flight_by"), "reserved": pool.get("reserved")}
+
+
+def series_now() -> list[dict[str, Any]]:
+    """The series as this process holds it (a hold the worker writes itself)."""
+    with _lock:
+        return list(_series)
+
+
+def series_read(state: Path | None = None) -> list[dict[str, Any]]:
+    """The series as the watcher last wrote it (a hold its guard writes); []
+    where nothing was written."""
+    try:
+        got = json.loads(((state or _state_dir()) / SERIES_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return got.get("samples") or [] if isinstance(got, dict) else []
+
+
+def _series_add(sample: dict[str, Any], cap: int | None) -> None:
+    with _lock:
+        _series.append(compact(sample, cap))
+        samples = list(_series)
+    try:
+        p = _state_dir() / SERIES_FILE
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps({"pid": os.getpid(), "samples": samples}, separators=(",", ":")), encoding="utf-8")
+        os.replace(tmp, p)
+    except OSError:
+        pass                        # a full disk never stops the watcher
+
+
+def _gib(n: Any) -> str:
+    return f"{n / 2 ** 30:.2f} GiB" if isinstance(n, int) else "?"
+
+
+def series_said(samples: list[dict[str, Any]] | None) -> str:
+    """The series in words, for a hold: its highest sample against the cap,
+    what held it, and where the last one stood. "" where there is none."""
+    rows = [s for s in samples or [] if isinstance(s, dict) and isinstance(s.get("current"), int)]
+    if not rows:
+        return ""
+    top, end = max(rows, key=lambda s: s["current"]), rows[-1]
+
+    def one(s: dict[str, Any]) -> str:
+        who = ", ".join(f"{c} {pid} {_gib(anon)}" for c, pid, anon in (s.get("top") or [])[:2])
+        held = ", ".join(f"{k} {v}" for k, v in (s.get("in_flight_by") or {}).items())
+        return (f"{_gib(s['current'])} of {_gib(s.get('max'))} at {s.get('at')} (anon {_gib(s.get('anon'))}, "
+                f"dirty {_gib(s.get('file_dirty'))}" + (f"; largest {who}" if who else "")
+                + (f"; in flight {held}" if held else "") + ")")
+    return (f"the cgroup's highest sample {one(top)}"
+            + ("" if top is end else f", its last {one(end)}")
+            + f" — {len(rows)} sample(s) since {rows[0].get('at')}")
+
+
 def watch(stop, handler: Callable[[int, int], None], *, every_s: float = 5.0,
           cgroup: str | None = None) -> None:
     """The worker's watcher thread: `handler(before, after)` the first time
@@ -438,8 +531,10 @@ def watch(stop, handler: Callable[[int, int], None], *, every_s: float = 5.0,
     on_kill(handler)
     if baseline(cgroup) is None:
         return
+    cap = memory_max(cgroup)
     while not stop.wait(every_s):
         if killed(cgroup) is not None:
             return
         _sample.update({"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                         "processes": processes(cgroup), "memory": memory_stat(cgroup), "pool": _pool_now()})
+        _series_add(_sample, cap)

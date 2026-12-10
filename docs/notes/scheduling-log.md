@@ -3813,3 +3813,366 @@ node runs its others (operator, 2026-12-07, "C": "One click, nothing stops").
 - the let-go's seconds (the seeder's handle closed);
 - any deferral line and its cause;
 - the worker's RSS during the copy (no growth expected: the copy streams blocks).
+
+## 2026-12-09 — the worker's GIL switch interval, 5 ms → 0.5 ms
+
+**BEFORE** (München, main dd7f26f0 live since 11:08:22Z; the discovery passes
+after that restart, worker log):
+- gutenberg-nemo: seen 0, 862.2 s;
+- normattiva-nemo-1024: seen 342,130, added 0, changed 0, 117.2 s; its next pass 43.8 s;
+- met: seen 145,161, added 300, changed 0, 194.9 s;
+- eurlex5-nemo-1024: seen 933,268, added 0, changed 0, 1,647.6 s. That is the
+  rest of a ONE-TIME re-read: its unit-day cache is keyed on a digest of
+  app/plugins/eurlex/*.py and base.py, which RAGE scan A edited. Its steady
+  pass is not measured yet.
+
+py-spy `--gil`, 30 s at 11:18Z: the GIL was held 90 % of wall. Shares:
+scan-gutenberg-nemo 29.7 %, scan-wikidata 14.3 %, scan-eurlex5-nemo-1024
+14.1 %, stats-publisher 6.2 %. gutenberg's stacks were in
+`cursor.sig_and_stamp` (the stats).
+
+**THE SCENARIO.** Known: wikipedia's update was running, and every
+collection's scan starts after a restart. Discovery runs at every start, after
+a fetch lands, and every DISCOVER_INTERVAL_MIN (360). Owed from München with
+the AFTER, for both windows: the node's mode and what else was running.
+
+**THE CHANGE.** `sys.setswitchinterval(GIL_SWITCH_S)`, 0.5 ms, as the first
+line of the worker's `main` (app/worker.py; scheduling.md pitfall 29). One
+change, alone in its deploy (§6, 8).
+
+**AFTER.** Owed, the first passes after the deploy, against the BEFORE lines:
+- gutenberg-nemo's pass seconds; expected about a tenth (~90 s);
+- normattiva's, met's, and eurlex5's steady pass;
+- py-spy `--gil` over 30 s at the same point after the restart;
+- the throughput lines over the same hour, so a cost to the CPU-bound work
+  shows: wikidata's chunks/s and embed tok/s, the pack's entities/s.
+
+## 2026-12-09 — statahead: a scan's stats asked for ahead of it (gutenberg)
+
+**BEFORE** (München, gutenberg's pass after the 13:37Z deploy, main
+90a19d2 with the GIL switch live; it began ~13:44Z and overlapped the
+13:48–14:08Z engine build, so its SECONDS are not clean):
+- /proc sampling of the scan thread: ~60 % of wall in `newfstatat`
+  waiting on the disk (D state), ~35 % futex, ~3 % Python;
+- `zpool iostat -v tank 5` ×6 mid-pass: 246 reads/s and 8 MB/s on the
+  raidz1, ~55–66 reads/s per disk at ~30 KB each. These are small random
+  metadata reads at a disk's queue-depth-1 rate;
+- ARC at 14:01:29Z: 6.49 GB against c_max 16 GiB, held down by
+  `zfs_arc_sys_free` 14 GiB; metadata 1.31 GB, arc_meta_used 1.89 GB;
+  dnodes 265 MB against arc_dnode_limit 1.72 GB. Demand metadata is 99.4 %
+  hit since boot, so that number cannot say this pass's misses.
+- discovery-done seconds: owed. The clean set is the passes after
+  this one, with the server build held (gutenberg-nemo, gutenberg, eurlex5,
+  met), and the GIL switch row above takes the same set.
+
+**THE SCENARIO.** Owed with the AFTER for both windows: the node's mode,
+what else ran, and whether an engine build ran.
+
+**THE CHANGE.** `cursor.Progress.ahead` (AHEAD 64 containers, AHEAD_THREADS
+16), wrapped around gutenberg's walk of its book directories. This is
+pitfall 30. The scan's answers are unchanged, because the threads' stats
+are thrown away. One change, alone in its deploy (§6, 8).
+EUR-Lex's unit walk is not wrapped yet; it takes the same method once this
+row shows the gain.
+
+**AFTER.** Owed, for the first clean gutenberg and gutenberg-nemo passes
+after the deploy:
+- discovery-done seconds against the clean BEFORE set;
+- `zpool iostat -v tank 5` mid-pass. A deeper queue shows as more than ~60
+  reads/s per disk. If it stays ~60, the vdev's queue was not the limit
+  and the gain is elsewhere;
+- the scan thread's /proc sample (D state share);
+- arcstats demand_metadata_misses, after minus before the pass;
+- one wikidata chunks/s line over the same hour, so a cost to the
+  CPU-bound work shows.
+
+**THE NEXT LEVER, not changed here.** An ARC that keeps gutenberg's
+dnodes between passes would turn its disk reads into memory hits. That
+means `zfs_arc_sys_free` or a metadata limit on the host, which is the
+operator's call, asked with these numbers once this row is complete.
+
+**AFTER, IN PART** (München, scanrows2, `/root/measure/scanrows2/summary.txt`,
+2026-12-09 evening). Clean conditions: no retry (held after its OOM), no
+builds, the node acquire-only, tank at 94 r/s before. All four passes
+saw 0, added 0, changed 0.
+
+| pass | build | ARC | seconds | demand_metadata misses | r/s per disk |
+|---|---|---|---|---|---|
+| 1 | A, 90a19d2 (no statahead) | cold | 1,148.6 | 170,275 (147/s) | 38 / 20 / 37 / 19 |
+| 2 | B, 926318e (statahead) | warm | 8.3 | 107 (~0/s) | 0 |
+| 3 | A | warm | 4.3 | 10 | 0 |
+| 4 | B | warm | 8.4 | 48 | 0 |
+
+- The gutenberg scan IS the ARC. Cold, it is ~1,150 s of metadata misses
+  at the disks' queue depth 1. Warm, it is 4–8 s with no disk read.
+  Today's 862 / 1,820 / 2,179 s passes were cold ones: the metadata was
+  evicted between passes. The ARC is held at no_grow by
+  `zfs_arc_sys_free` 14 GiB, at ~6.5–10.4 GB of a 16 GiB c_max.
+- Statahead is not judged. The only cold pass was A. Warm, B costs
+  +4 s, its 16 threads' overhead with nothing to wait for. A cold B pass
+  comes only after the metadata is evicted again. Dropping the ARC by
+  hand means `zpool export`, which is not done live.
+- So 926318ef stays unmerged until the ARC question below is answered. If
+  the metadata is kept resident, every pass is warm and statahead only
+  costs: it is closed. If not, the next naturally cold B pass judges it.
+
+**CORRECTION (2026-12-10).** 926318ef was never "unmerged". Main has
+carried it since d5bd2d62 (2026-12-09 14:12Z), whose second parent it is.
+That merge reads "Merge remote-tracking branch 'origin/main'", so main had
+been fast-forwarded to it minutes earlier. The live worker runs it: 16
+gutenberg statahead threads in its main process at 03:50Z.
+- Passes 1 and 3 above were A builds, run by hand. Every pass the worker
+  has made since that deploy is B.
+- So the passes after a gap in the ZFS row below (194–303 s) ARE the
+  naturally cold B passes that judge it.
+- The judgement needs each pass's demand_metadata misses (owed). Cold A
+  paid ~6.7 ms a miss at queue depth 1 (1,148.6 s / 170,275):
+  - a B pass whose misses × 6.7 ms is well above its seconds shows
+    statahead's gain;
+  - one whose misses × 6.7 ms is near its seconds shows none, and
+    926318ef is reverted.
+
+## 2026-12-09 — a pass's parse pool starts a child only where the container holds one more
+
+**BEFORE** (München, the wikidata retry, a 16 GiB container, pack build
+family=event/range=13, shard 12):
+- the container's memory.current, from memwatch: 14.34 GiB at 17:58Z,
+  14.59 at 18:09, 15.38 at 18:18, 15.57 at 18:20:27;
+- twelve parse children at ~0.95–1.03 GB each, ~12 GB together, beside
+  the main process and the part writers;
+- 18:20:32Z: the kernel killed pid 225026, `louise-write` (a part
+  writer), at 2.41 GB anon. The pass exited 1, not 137, and
+  supervise-pass relaunched it at 18:21:34Z. München stopped it at 18:29Z.
+
+**THE CAUSE**, from these numbers and the code:
+1. `compute_pages` (records and pack builds, `hold check`, origin-line)
+   started children up to the CPU quota with no memory admission.
+   `compute()` admits each part (`_measured_room`), but the page stream
+   did not;
+2. a part writer held its part twice. It expanded every shipped batch
+   into one list, then framed it. Measured on a synthetic 477 MiB part:
+   +1,004 MiB, 2.10× its bytes. A ~1.1 GB part therefore reaches the
+   2.41 GB the kernel killed;
+3. the writer's BrokenProcessPool was not read as a memory kill, so the
+   exit code was 1 and the supervisor relaunched the pass.
+
+**THE CHANGE.** The scheduling change in this deploy is one thing: the
+gate on the page stream (`parallel._room_for_a_child`). It is München's
+formula, children = min(cores, room / child RSS), taken one child at a
+time. A new child is started only when every live child is busy and
+`_measured_room` holds one more at a child's weight, plus what the young
+children will still grow by:
+- a child is young until it has run 30 s of CPU. A fresh child weighs
+  ~50 MB, so at a pass's start the working set alone would have let all
+  twelve start. Each young child counts at the weight;
+- the weight is the largest VmHWM of a mature child, and 1.1 GiB
+  (UNDECLARED_PART_PEAK_BYTES) before one is mature. A pass whose
+  children stay light learns it and starts them all.
+It says once per (alive, max) when it holds back. For München's 16 GiB:
+(13.6 GiB admitted − ~3 GiB main and writers) / 1.1 GiB ≈ 9 children at
+the start, against 12. The two other changes ride
+in the same commit and change no order of work:
+- the writer streams its lines, one expanded batch at a time
+  (byte-identical: the same sha256 on the synthetic part; +86 MiB,
+  0.18× raw);
+- the hold. Any rise of the cgroup's `oom_kill` during a pass holds it,
+  whatever it exits with (supervise-pass watches memory.events every
+  0.5 s). The app also returns 137 when a pool broke and `oom_kill`
+  rose (`louise._memory_kill_of`, `build.writer_answer`).
+
+**THE SCENARIO.** Owed: the node's mode and what else ran during the
+retry.
+
+**AFTER.** Owed, for the wikidata retry once released:
+- the children count the stream settles at, and any "the room holds no
+  other" line;
+- mem.log's highest sample against 15.57 GiB;
+- a part writer's top RSS against 2.41 GB;
+- records/s or entities/s against the retry's run before 18:20Z, so the
+  cost of fewer children shows.
+
+**AFTER** (München, 2026-12-10, from the logs that exist;
+`/root/measure/wd-after/answer.txt`). The retry never ran as a pass:
+the worker's update keeper held wikidata's update lock from 21:49Z and
+ran the same records and pack build in its own child. This is that run.
+- **The build finished.** The records step's last run went from
+  23:33:11Z to 03:42:34Z at 5,106 records/s. That is 3,627/s of wall
+  time from its first start at 21:51:33Z, because two earlier runs were
+  stopped, at 22:10Z and 23:24Z, with 0 shards. It wrote 76,397,386
+  records in 4,027 parts; the pack wrote 196 slices and 77,775,081
+  chunks. This is the build that was killed at 18:20Z.
+- **"The room holds no other"**: 3 lines, all from wikidata's pool, at
+  23:34:33Z (5 of 8 children), 23:35:31Z (6 of 8) and 23:35:34Z (7 of 8;
+  working set 16.7 of 20.4 GiB admitted). The pool's own lines never pass
+  7 of 8, in a 24 GiB container.
+- **Highest memory: not recorded for this build.** The guard's 5 s
+  samples survive only from 03:58:14Z. The night's highest, 24.00 GiB at
+  04:07:57Z, is the snapshot step's kill in the next row.
+- **A part writer's RSS: not recorded.** No `louise-write` ran in the
+  window that survives.
+- **The rate before 18:20Z**, to compare with: not in hand.
+- A gap for the next row: the memory record (9d0e5be) follows passes run
+  by `supervise-pass.sh`. A pass the keeper runs in a child of the worker
+  has no record of its own.
+
+## 2026-12-09 — ZFS keeps 6 GiB free, not 14 (`zfs_arc_sys_free`; the operator's "B")
+
+**BEFORE** (München, scanrows2, in the statahead row above):
+- gutenberg's scan is the ARC: cold 1,148.6 s at 147 demand_metadata
+  misses/s, disks at 38 / 20 / 37 / 19 r/s; warm 4.3–8.4 s, no disk read;
+- today's passes, 862 / 1,820 / 2,179 s, were cold ones;
+- the ARC was at no_grow, 6.5–10.4 GB of its 16 GiB c_max, held there
+  by `zfs_arc_sys_free` 14 GiB.
+
+**THE SCENARIO.** The host's 61 GiB; the ARC capped at 16 GiB
+(`zfs_arc_max`). No model's YAML sets a park reserve, so the engine's
+default of 2 GiB applies. That is under 6 GiB, as parking-step-2.md §15
+requires.
+
+**THE CHANGE.** `zfs_arc_sys_free` 15,032,385,536 → 6,442,450,944 B,
+live and in TrueNAS's POSTINIT command id 7 (node-runbook.md §1). One
+change, alone. The operator, 2026-12-09, choosing "B" from:
+- A, the status quo;
+- B, 6 GiB;
+- C, metadata preferred at 14 GiB.
+It also does, at 6 GiB rather than 4, what their 11-27 "1" had planned
+after the park acceptance and never applied.
+
+**APPLIED** (München, 2026-12-09):
+- POSTINIT id 7 changed and read back; live value 6442450944.
+- At that moment: ARC 6.89 GB, c 7.04 GB, arc_no_grow 0 (1 before),
+  memory_available 10.4 GB.
+- The containers' caps add up to ~106 GB, against 61 GB of RAM, with or
+  without the change. They were never a bound on the sum. Use is the
+  bound: today's host peak was ~46 GB, so at such a peak the ARC shrinks
+  to about 61 − 46 − 6 ≈ 9 GB, and grows back to its 16 GiB cap after.
+- The day's log: `/root/measure/arc-day/`, every 5 min (ARC size and c,
+  no_grow, MemAvailable, demand-metadata misses/s, gutenberg
+  discovery-done lines, any host oom-kill outside a container's cgroup).
+
+**AFTER.** Owed:
+- the next two gutenberg passes after a gap: seconds, and
+  demand_metadata misses/s, against 1,148.6 s and 147/s;
+- a day of the ARC's size, and of the host's lowest MemAvailable;
+- any oom-kill outside a container's own cap (`journalctl -k`);
+- R1 of the paced-park acceptance again on `qual-bge-m3-paced` and
+  `-nores` (parking-step-2.md §15.1), judged on `park_http`'s result.
+Back to 14 GiB if host memory pressure shows. If the passes are warm,
+statahead (926318ef) is closed unmerged.
+
+**AFTER, IN PART** (München, 2026-12-10, `/root/measure/arc-day/`):
+- **Host memory held.** Lowest MemAvailable was 9,731 MiB (2026-12-09
+  21:42Z), then 10,188 MiB (04:07Z). One OOM kill, the worker's own
+  cgroup at its cap (constraint MEMCG, next row): none on the host.
+  6 GiB stays.
+- **gutenberg's discovery after the gaps**: 272.9 s (22:53Z), 275.4 s
+  (00:23Z), 194.0 s (00:31Z), 303.2 s (04:58Z, gutenberg-nemo).
+  - That is ~4× under the cold 1,148.6 s, and far over the warm 4–8 s,
+    so the metadata is partly evicted between passes.
+  - These are B passes: statahead is live (its row's CORRECTION).
+- **Misses per pass, NOT judged** (München, arc.log). arc.log samples
+  node-wide misses/s every 5 min; each pass took the nearest samples ×
+  its seconds, × 6.7 ms:
+
+  | pass | seconds | misses/s | misses | × 6.7 ms |
+  |---|---|---|---|---|
+  | 21:53Z gutenberg-nemo | 272.9 | ~367 | ~100 k | ≈ 670 s |
+  | 23:20Z gutenberg | 275.4 | ~730 | ~200 k | ≈ 1,350 s |
+  | 23:28Z gutenberg | 194.0 | 918 | ~178 k | ≈ 1,190 s |
+  | 03:55Z gutenberg-nemo | 303.2 | 202 (one sample) | ~61 k | ≈ 410 s |
+
+  - The products are 1.4–6× the seconds, which would say statahead helps.
+  - But the counts are the whole node's, every pool's. The SSD pools'
+    misses cost ~0.1 ms, not 6.7, and any other scanner's misses
+    INFLATE the product, so the caveat overstates the gain.
+  - What would judge it is the tank's own disks: one `zpool iostat -v
+    tank 5` during the next gutenberg pass after a gap. Above ~60 reads/s
+    per disk is the deeper queue statahead makes; ~60 or less, it gains
+    nothing and is reverted.
+  - It stays live meanwhile: it is the status quo, and a warm pass costs
+    +4 s with it.
+- **Owed:**
+  - that iostat reading;
+  - R1 of the park acceptance, queued behind the voice swap.
+
+## 2026-12-10 — the wikidata update's snapshot step, killed for memory (04:08Z)
+
+**BEFORE** (München, `/root/measure/wd-after/answer.txt`; the guard's 5 s
+samples from 03:58:14Z, a 1 s trace 04:05–04:08Z, the process list at
+the kill):
+- the worker's cgroup reached its cap: 24.00 GiB at 04:07:57Z
+  (limit 24,576 MiB; memory.peak 24.00). It was 21.36 GiB at 03:58Z.
+- At the kill, that was about 24 GiB from three parts:
+  - **the update child, 7.26 GiB anon.** It was in step `snapshot`
+    (`hold collection update wikidata`), silent since the records step
+    ended at 03:42:34Z. It grew 2.45 → 3.48 → 6.17 GiB from 03:58Z to
+    04:08Z, and the kernel killed it at 04:08:12Z;
+  - **8 parse children, 9,344 MiB** (1,098–1,209 MiB each), all parsing
+    WIKIPEDIA in the worker's own pool;
+  - **the worker's main process, 7.49 GiB.** It grew 2.8 GiB in
+    21:50–22:01Z, then stayed flat at 7.0–7.75 GiB for 6 h. At 03:55:59Z:
+    Python heap in use 2.86 GiB, free but held 0.86, arena 3.49; 11.9 M
+    blocks; Arrow 0. About 4.2 GiB of anon lies outside the Python heap
+    and is not broken down. Its threads did no update work: embedding for
+    9 collections, gutenberg's statahead, gutenberg-nemo's coalesce, two
+    scans, eurlex5's acquisition.
+- The guard wrote "the parse budget reserved 0 MiB".
+- update.json reads `"step": "snapshot"` with `failure` null, so the
+  keeper would rerun snapshot at its next beat. München paused wikidata
+  by hand.
+
+**THE CAUSE**, from these numbers and the code:
+1. **D1, a memory kill relaunched.** `worker._update_beat` logs "update
+   exit -9" and records nothing. That breaks the OOM rule, which
+   `supervise-pass.sh` keeps since 594b897; the hand pause is the only
+   hold.
+2. **D2, the delta grows with the corpus.** `snapshot._later_delta`
+   decodes every changed part of BOTH snapshots in the pool. It gathers
+   them in the update child as (uid, 16-byte hash) Arrow tables, ~45 B a
+   row by its own docstring. Then it runs one full outer hash join over
+   both sides. Wikidata changes nearly every part a month: ~2 × 76 M rows
+   before the join's own hash table. The peak scales with the corpus,
+   which breaks "a cost scales with the work available".
+3. **D3, the child's memory in no budget.** The update child is its own
+   process. The worker's parse budget never counts it, and the pool gate
+   (`_room_for_a_child`) sees it only as working set at the moment it
+   admits a child. The 8 wikipedia children were admitted while the child
+   held ~2.5 GiB; it then grew by ~4.8 GiB.
+4. **D4, nineteen minutes silent.** The step says nothing between its
+   start and its end.
+5. **Not this kill's cause, a lead:** main's 7.5 GiB, of which ~4.2 GiB
+   lies outside the Python heap with no breakdown (MALLOC_ARENA_MAX is 2
+   in the worker).
+
+**THE CHANGE.** Owed, by the bug session, read here before any merge:
+- **D1**: a SIGKILL of the update child, or a rise of the cgroup's
+  `oom_kill` during it, writes the pass as held for memory in
+  update.json. That is none of the 3 ordinary tries, and it is released
+  only by `deploy/release-oom.sh` naming the cause or a diagnostic.
+- **D2**: the delta is bounded by a bucket, not by the corpus. One named
+  way is a Grace hash join: both sides partitioned by hash(uid) into
+  buckets in derived scratch, each bucket pair joined in the pool.
+  - The parts' id ranges are no partition: they overlap across slices
+    (`Snapshot.shards_of`).
+  - The snapshot's bytes stay identical (09): the old and new paths give
+    the same snapshot hash on a fixture.
+- **D3**: the step states its peak, measured per bucket and per changed
+  uid. The keeper reserves that peak in the worker's parse budget for the
+  child's whole life.
+  - The delta lists (added, changed, gone) are counted before they are
+    built, and reserved; or they are streamed into the snapshot file with
+    byte-identical output.
+  - The keeper's child gets the memory record a `supervise-pass.sh` pass
+    has.
+- **D4**: progress at least every 60 s: buckets joined of the total, and
+  the child's RSS.
+- **A diagnostic for main**: one `/proc/<main>/smaps` read by region at
+  its plateau (glibc heap, anonymous maps by size), so the 4.2 GiB is
+  named.
+
+**AFTER.** Owed, for wikidata's next update:
+- the snapshot step's peak RSS against the 7.26 GiB killed, and its
+  seconds;
+- the cgroup's highest sample;
+- the snapshot hash, compared with the old path's on the same records;
+- the step's progress lines.

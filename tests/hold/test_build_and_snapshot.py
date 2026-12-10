@@ -751,6 +751,57 @@ def test_a_book_gone_from_the_origin_re_issues_its_own_part_and_shifts_nothing(
     assert {s.path for s in snap2.shards} == {s.path for s in snap.shards} - {parts[0].path},         "the gone book's number left empty, never refilled"
 
 
+def test_a_record_new_to_the_run_in_a_closed_part_s_range_re_issues_that_part(
+        isolated_config, tmp_path):
+    """02 §2.2, amended 2026-12-09 (operator: "A"). A closed part owns [its
+    first id, the next closed part's first id); the first closed part also
+    owns every id below its own; past the last closed part's last id, the
+    open part fills as before. Wikipedia's 2026-11 update was refused on a
+    page new to the run with an old id, '1000080371867', between parts 00043
+    and 00044: a gap now goes to the part below, re-issued one record larger,
+    and nothing else moves. The next build maps identically."""
+    from app import db, discovery
+    from app.pack import records as pack_records
+    from tests.conftest import gutenberg_books
+    corpus = tmp_path / "corpus"
+    for book in (100, 200, 300, 400):
+        gutenberg_books(corpus, 1, first=book)      # one template: one language, one slice
+    root = _collection(tmp_path)
+    _build(root, corpus, records_per_shard=1)
+    snap = sn.create(root, "gutenberg", snapshot_id="2026-08", log=lambda *_: None)
+    shard_dir = col.shard_dir_of(root, "gutenberg")
+    slice_ = next(s.slice for s in snap.shards if s.first_id == "100")
+    parts = sorted((s for s in snap.shards if s.slice == slice_), key=lambda s: s.n)
+    # the fixture origin's own books 10001 and 10002 follow, one part each
+    assert [(s.n, s.first_id) for s in parts] == [(1, "100"), (2, "200"), (3, "300"), (4, "400"),
+                                                    (5, "10001"), (6, "10002")]
+    before = {s.path: (shard_dir / s.path).read_bytes() for s in parts}
+
+    for book in (150, 50, 450, 20000):   # two gaps, below the first part, past the last
+        gutenberg_books(corpus, 1, first=book)
+    coll = rec._local_collection(root, "gutenberg", col.read(root, "gutenberg"), corpus_dir=corpus)
+    con = db.connect(coll)
+    try:
+        discovery.sync_collection(con, coll)
+    finally:
+        con.close()
+    _build(root, corpus, records_per_shard=1)
+    snap2 = sn.create(root, "gutenberg", snapshot_id="2026-09", log=lambda *_: None)
+    got = {s.n: [r["native_id"] for r in pack_records.iter_records(shard_dir / s.path)]
+           for s in snap2.shards if s.slice == slice_}
+    assert got == {1: ["50", "100", "150"], 2: ["200"], 3: ["300"], 4: ["400", "450"],
+                   5: ["10001"], 6: ["10002"], 7: ["20000"]}, got
+    for s in parts:
+        same = (shard_dir / s.path).read_bytes() == before[s.path]
+        assert same == (s.n not in (1, 4)), f"{s.path}: only the parts a record entered are re-issued"
+    assert sorted(snap2.delta.to_dict()["added"]) == sorted(
+        f"gutenberg:{b}" for b in (50, 150, 450, 20000)), snap2.delta.to_dict()
+
+    after = {s.path: (shard_dir / s.path).read_bytes() for s in snap2.shards}
+    _build(root, corpus, records_per_shard=1)
+    assert {p: (shard_dir / p).read_bytes() for p in after} == after, "the next build maps identically"
+
+
 def test_closed_parts_are_every_part_but_an_open_last():
     e = dict(root="r", records_root="r", chunks=1, chunks_root="c", tokens=1, bytes=1)
     shards = (sn.Shard(slice="lang=en", n=1, first_id="1", last_id="9", records=2, **e),
@@ -791,3 +842,74 @@ def test_a_recipe_declaring_parquet_builds_parquet_parts_and_a_version_9_codex(
     reloaded = sn.load(d / shard_mod.snapshot_path("2026-09"))
     assert [s.path for s in reloaded.shards] == [s.path for s in snap.shards]
     assert json.loads((d / "codex.json").read_bytes())["slicing"]["container"] == "parquet"
+
+
+def test_a_build_killed_inside_its_promotion_finishes_it_on_the_next_run(
+        isolated_config, tmp_path, corpus_dir, monkeypatch):
+    """München, 2026-12-09: wikipedia's 2026-11 update spent hours in the
+    promotion. Stopped there (a kill: promotion takes no stop) and run again,
+    the build resumes. The parts recorded in its build database are not cut
+    again, those still staged are promoted, and the SHARD is byte for byte a
+    whole run's."""
+    clean = _collection(tmp_path / "clean")
+    _build(clean, corpus_dir, records_per_shard=1)
+    want = {p.relative_to(clean / "gutenberg" / "shard").as_posix(): p.read_bytes()
+            for p in (clean / "gutenberg" / "shard" / "records").rglob("*.jsonl.zst")}
+    root = _collection(tmp_path / "killed")
+    real = shard_mod.promote
+    calls: list = []
+
+    def dies_after_one(src, target, **kw):
+        if calls:
+            raise SystemExit("killed")
+        calls.append(target)
+        return real(src, target, **kw)
+    monkeypatch.setattr(shard_mod, "promote", dies_after_one)
+    with pytest.raises(SystemExit):
+        rec.build(root, "gutenberg", corpus_dir=corpus_dir, log=lambda *_: None, records_per_shard=1)
+    monkeypatch.setattr(shard_mod, "promote", real)
+    said: list[str] = []
+    out = rec.build(root, "gutenberg", corpus_dir=corpus_dir, log=said.append, records_per_shard=1)
+    assert not out.interrupted
+    got = {p.relative_to(root / "gutenberg" / "shard").as_posix(): p.read_bytes()
+           for p in (root / "gutenberg" / "shard" / "records").rglob("*.jsonl.zst")}
+    assert got == want
+
+
+def test_promoting_n_parts_against_k_held_snapshots_loads_each_snapshot_once(
+        isolated_config, tmp_path, corpus_dir, monkeypatch):
+    """München, 2026-12-09: wikipedia's promotion loaded every held snapshot
+    for every part (`last_listing`), its 1.32 GB 2026-10.json hashed ~46
+    times a minute for hours. Each held snapshot file is now read once,
+    and read again only when it is replaced (another inode)."""
+    root = _collection(tmp_path)
+    _build(root, corpus_dir, records_per_shard=1)
+    sn.create(root, "gutenberg", snapshot_id="2026-08", log=lambda *_: None)
+    d = root / "gutenberg" / "shard"
+    snaps = d / "snapshots"
+    src = snaps / "2026-08.json"
+    for sid in ("2026-01", "2026-02"):
+        (snaps / f"{sid}.json").write_bytes(src.read_bytes())
+    held = sorted(p.name for p in snaps.glob("*.json") if not p.name.endswith(".sig.json"))
+    loads: list = []
+    real = sn.load
+    monkeypatch.setattr(sn, "load", lambda p, *a, **k: loads.append(Path(p).name) or real(p, *a, **k))
+    shard_mod._LISTINGS.clear()
+    rels = [p.relative_to(d).as_posix() for p in (d / "records").rglob("*.jsonl.zst")]
+    for _ in range(5):
+        for rel in rels:
+            shard_mod.last_listing(d, rel, other_than="sha256:" + "0" * 64)
+    assert loads == ["2026-08.json"], "the newest, which lists every part: loaded once for every part, every pass"
+    loads.clear()
+    shard_mod._LISTINGS.clear()
+    for _ in range(3):
+        for rel in rels:
+            shard_mod.last_listing(d, "records/no/such/part.jsonl.zst")   # walks every held snapshot
+    assert sorted(loads) == held, "each held snapshot once, however many parts asked"
+    replaced = snaps / "2026-08.json"
+    tmp = snaps / ".new"
+    tmp.write_bytes(replaced.read_bytes())
+    tmp.replace(replaced)                                     # replaced: another inode
+    loads.clear()
+    shard_mod.last_listing(d, rels[0], other_than="sha256:" + "1" * 64)
+    assert loads == ["2026-08.json"], "a replaced file is read afresh"

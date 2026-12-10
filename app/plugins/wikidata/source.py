@@ -397,7 +397,17 @@ class WikidataSource:
         dumps = find_dumps(state.corpus_root, state.snapshot)
         if state.snapshot is None and len(dumps) > 1:
             dumps = dumps[:1]                     # one dump at a time: two dumps mint the same ids
+        # THE SCAN UNIT, and its bound: one pack chunk (pack.CHUNK entities, `chunks` below); the dump is recorded whole at the end
         progress = cursor.Progress(state, self.source_id)
+        # THE WALK RESUMES BY PACK CHUNK (München's py-spy, 2026-12-09:
+        # scan-wikidata 18.9 % of the worker's GIL, "corpus scan: still
+        # walking", the per-ref manifest read of an unchanged dump). The dump
+        # was the cursor's only unit: ~110 M refs, so a scan interrupted
+        # anywhere (a deploy, a stop) began again at the first ref. Each chunk
+        # file is now staged once its refs are committed, keyed in the cache
+        # it lives in, and an unchanged chunk is not walked again; the dump is
+        # staged whole at the end, as before
+        chunks = cursor.Progress(state, f"{self.source_id}-chunks", root=derived.root("wikidata-pack"))
         for dump in dumps:
             # a dump seen whole needs no pass — unless a reader asked for its
             # pack, evicted while idle (pack.want; operator 2026-11-14: the
@@ -423,6 +433,7 @@ class WikidataSource:
             except derived.Busy as e:
                 # another process writes the pack (a records build's codes, a
                 # regroup, another collection's scan of the same dump): deferred
+                state.busy = f"pack build deferred: {e}"[:200]
                 yield DocRef(source_id=self.source_id, native_id=dump.name, locator=str(dump),
                              scope="container", error=f"pack build deferred: {e}; resumes next scan"[:300])
                 continue
@@ -432,8 +443,14 @@ class WikidataSource:
                 continue
             if unchanged:
                 continue                    # built again for a reader; nothing new in the dump
+            # the cursor's word to the gate (DocRef.look): the DUMP's bytes, the
+            # origin's — a chunk file is derived, and a pack rebuilt over the
+            # same dump moves no entity
+            look = progress.moved(dump)
             last_index = -1
             for path in pack.chunk_files(dump):
+                if chunks.unchanged(path):
+                    continue
                 t = pack.index_columns(path)
                 for index, native_id, pruned, modified in zip(t.column("index").to_pylist(),
                                                                t.column("native_id").to_pylist(),
@@ -443,8 +460,11 @@ class WikidataSource:
                     if pruned:
                         continue
                     yield DocRef(source_id=self.source_id, native_id=native_id,
-                                 locator=f"{dump}{_LOCATOR_SEP}{index}", extra={"modified": modified})
+                                 locator=f"{dump}{_LOCATOR_SEP}{index}", look=look,
+                                 extra={"modified": modified})
+                chunks.stage(path, complete_at=state.received)
             progress.stage(dump, complete_at=state.received)
+        chunks.flush()
         progress.flush()
 
     # ---- fetch / parse ----------------------------------------------------------------------

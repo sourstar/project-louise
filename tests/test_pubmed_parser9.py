@@ -132,7 +132,7 @@ def test_a_held_line_the_new_parser_moves_is_parsed_and_the_rest_taken(monkeypat
 
     def row(uid, parser_from):
         return {"uid": uid, pack_build.HELD_DIR: "/held",
-                pack_build.HELD_AT: {"path": uid, "frame": 0, "line": 0},
+                pack_build.HELD_AT: [(uid, 0, 0)],
                 pack_build.HELD_SRC: {"uid": uid, "native_id": uid[7:], "path": "p", "lang": "en",
                                       "txt_hash": f"o{uid[7:]}"},
                 **({pack_build.HELD_FROM: parser_from} if parser_from is not None else {})}

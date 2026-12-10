@@ -102,6 +102,7 @@ class EmbeddedSource:
     def discover(self, state: DiscoverState):
         if not state.corpus_root.is_dir():
             return
+        # THE SCAN UNIT, and its bound: one parquet shard of the archive, its rows fixed by the archive's writer
         yield from _archive.discover_articles(
             state, self.source_id, cursor.Progress(state, self.source_id), self._ref)
 

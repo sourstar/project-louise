@@ -18,6 +18,7 @@ service Backend {
   rpc UpscaleImage(UpscaleImageRequest) returns (Result) {}
   rpc GenerateVideo(GenerateVideoRequest) returns (Result) {}
   rpc Generate3D(Generate3DRequest) returns (Result) {}
+  rpc MotionStream(stream MotionRequest) returns (stream MotionResponse) {}
   rpc Animate3D(Animate3DRequest) returns (Result) {}
   rpc AudioTranscription(TranscriptRequest) returns (TranscriptResult) {}
   rpc AudioTranscriptionStream(TranscriptRequest) returns (stream TranscriptStreamResponse) {}
@@ -35,15 +36,27 @@ service Backend {
   rpc AudioTranscriptionLive(stream TranscriptLiveRequest) returns (stream TranscriptLiveResponse) {}
   rpc TTS(TTSRequest) returns (Result) {}
   rpc TTSStream(TTSRequest) returns (stream Reply) {}
+  // First frame configures a persistent utterance; later frames carry only text.
+  // Half-close commits end of text, while audio continues until EOF.
+  rpc TTSLive(stream TTSRequest) returns (stream Reply) {}
   rpc SoundGeneration(SoundGenerationRequest) returns (Result) {}
   rpc TokenizeString(PredictOptions) returns (TokenizationResponse) {}
   rpc Detokenize(DetokenizeRequest) returns (DetokenizeResponse) {}
   rpc Status(HealthMessage) returns (StatusResponse) {}
+  // LoadProgress reports how far a LoadModel that is running has got. The
+  // worker polls it while the load runs, and progress that advances extends
+  // the deadline of the load. It must answer while LoadModel is still running,
+  // from another thread. A backend that does not support it returns gRPC
+  // UNIMPLEMENTED, and the load then has its plain budget.
+  rpc LoadProgress(HealthMessage) returns (LoadProgressResponse) {}
   rpc Detect(DetectOptions) returns (DetectResponse) {}
   // SoundDetection runs an audio-tagging / sound-event-classification model
   // (e.g. CED over the AudioSet ontology) on a clip and returns scored labels.
   rpc SoundDetection(SoundDetectionRequest) returns (SoundDetectionResponse) {}
   rpc Depth(DepthRequest) returns (DepthResponse) {}
+  // Forecast runs a time-series forecasting model (timestral.cpp) on one or more
+  // numeric series and returns quantile trajectories for the next steps.
+  rpc Forecast(ForecastRequest) returns (ForecastResponse) {}
   rpc FaceVerify(FaceVerifyRequest) returns (FaceVerifyResponse) {}
   rpc FaceAnalyze(FaceAnalyzeRequest) returns (FaceAnalyzeResponse) {}
   rpc VoiceVerify(VoiceVerifyRequest) returns (VoiceVerifyResponse) {}
@@ -74,6 +87,11 @@ service Backend {
   rpc Score(ScoreRequest) returns (ScoreResponse) {}
 
   rpc GetMetrics(MetricsRequest) returns (MetricsResponse);
+
+  // SlotCache saves or restores the backend's per-slot prompt state (KV or
+  // session state). On save the backend issues an ID; on restore the client
+  // sends an ID the backend issued. The client never names a file. A backend that does not support it returns gRPC UNIMPLEMENTED.
+  rpc SlotCache(SlotCacheRequest) returns (SlotCacheResponse) {}
 
   rpc VAD(VADRequest) returns (VADResponse) {}
 
@@ -384,6 +402,32 @@ message PredictOptions {
   // compares is always what the controller sent.
   string ModelIdentity = 54;
 
+  // NoPromptCache is set for a request of a zero-retention incognito
+  // conversation: the backend must not read or write any prompt cache that
+  // outlives the request (a file, a slot saved to disk). A cache in RAM that
+  // dies with the process is allowed. The frontend also clears
+  // PromptCachePath, PromptCacheAll and PromptCacheRO for such a request, so
+  // a backend that takes its cache path from these fields persists nothing.
+  // A backend that keeps a persistent cache of its own must honour this field
+  // or refuse the request; it must never persist silently.
+  bool NoPromptCache = 55;
+
+  // Priority is the request priority class: -1 batch, 0 default,
+  // 1 interactive. When requests wait for a slot, a higher class is served
+  // first; within one class the order is arrival order. A backend without a
+  // queue ignores it. The values match the priority field of the llama.cpp
+  // server. The frontend sets it from trusted state only (the API caller's
+  // role, LocalAI's own callers), never from request Metadata.
+  int32 Priority = 56;
+
+  // PromptCacheSalt keeps the prompt cache entries of one cache namespace
+  // apart from the others: 64 hex characters (a SHA-256), or empty for the
+  // shared namespace. A backend with a prompt cache must only reuse a cached
+  // prefix that was made with the same salt, in RAM, on disk and between
+  // live slots. The frontend derives it from the authenticated principal
+  // (see core/promptcache), never from request Metadata.
+  string PromptCacheSalt = 57;
+
   // 24 was never assigned; reserve it so it is not silently reused.
   reserved 24;
 }
@@ -414,6 +458,7 @@ message Reply {
   bytes audio = 6;
   bytes logprobs = 7;  // JSON-encoded logprobs data matching OpenAI format
   repeated ChatDelta chat_deltas = 8;       // Parsed chat deltas from C++ autoparser (streaming + non-streaming)
+  int32 cached_tokens = 9;                  // Prompt tokens served from the backend KV/prompt cache
 }
 
 message GrammarTrigger {
@@ -528,13 +573,41 @@ message ModelOptions {
   // from the model's explicit `known_usecases: [score]` declaration so models
   // that never score retain their ordinary serving footprint.
   bool EnableScore = 75;
+
+  // BatchManaged is true when NBatch was chosen by LocalAI's own defaults
+  // (the stock value or a hardware guess) and not set by the user. Only a
+  // managed value may be re-tuned to the GPU that finally runs the model; an
+  // explicit `batch:` must reach the backend unchanged, even when it equals
+  // one of the managed values.
+  bool BatchManaged = 78;
+
+  // MMapManaged is true when the model config leaves `mmap` unset. MMap then
+  // carries LocalAI's historic default (true) for backends that do not know
+  // this field, while backends that do may pick the load mode themselves:
+  // llama.cpp's LLAMA_LOAD_MODE_AUTO avoids mmap on devices without mmap
+  // support, such as integrated GPUs where mmap loads can hang
+  // (ggml-org/llama.cpp#19482). An explicit `mmap:` keeps this false.
+  bool MMapManaged = 79;
+
+  // AutoContextTarget is set when ContextSize was chosen by LocalAI from the
+  // model file and the memory of the host that read the config, because the
+  // config sets no context_size. It is the window that choice aimed at. In
+  // distributed mode that host is the frontend, so the router chooses the
+  // window again for the memory of the node that runs the model. 0 means the
+  // context size was set by the user and must reach the backend unchanged.
+  int32 AutoContextTarget = 80;
+
+  // ThreadsManaged is true when Threads is LocalAI's default for the host
+  // that read the config: neither the model config nor the operator set it.
+  // In distributed mode the router replaces it with the default of the node
+  // that runs the model. An explicit `threads:` or --threads is kept.
+  bool ThreadsManaged = 81;
 }
 
 // ProxyOptions configures the cloud-proxy backend. UpstreamURL and
 // Mode are always meaningful; Provider only matters in translate mode.
-// The two api_key_* fields are mutually exclusive and resolved by the
-// backend at LoadModel — core forwards the references rather than the
-// plaintext key.
+// The api_key, api_key_env and api_key_file fields are mutually exclusive
+// and resolved by the backend at LoadModel. api_key is plaintext admin config.
 message ProxyOptions {
   string upstream_url = 1;
   string mode = 2;
@@ -549,6 +622,7 @@ message ProxyOptions {
   // Cuts input cost on repeated/agentic calls (cache read = 0.1x). Only
   // meaningful for mode=translate + provider=anthropic; ignored otherwise.
   bool cache_prompt = 8;
+  string api_key = 9;
 }
 
 message Result {
@@ -727,6 +801,19 @@ message GenerateVideoRequest {
   // PredictOptions.ModelIdentity for the full rationale. Empty means "no
   // identity supplied" and backends MUST skip the check.
   string ModelIdentity = 15;
+  // Reference conditioning (MiniMax-H3 Ref2VA). Additive: `audio` and
+  // params["ref_image"] keep working and count as one more reference each.
+  // Keyframes (start_image/end_image) and references are mutually exclusive.
+  repeated string ref_images = 16;          // Staged paths of reference images
+  repeated VideoReference ref_videos = 17;  // Reference videos given as frame directories
+  repeated string ref_audios = 18;          // Staged paths of reference audio clips (WAV)
+}
+
+// VideoReference is one reference video for GenerateVideoRequest.
+message VideoReference {
+  string frames_dir = 1;  // Staged directory of frame images, read in lexicographic file-name order
+  int32 fps = 2;          // Frame rate of the source frames; 0 means the backend default
+  string audio = 3;       // Optional staged WAV path paired with this video
 }
 
 // A named conditioning input. Media references are staged local paths by the
@@ -831,6 +918,7 @@ message DiarizeRequest {
   // identify speakers themselves read this; others ignore it.
   repeated KnownVoice known_voices = 12;
   bool include_speaker_profiles = 13; // opt-in sensitive embeddings; unsupported backends must reject
+  bool include_sounds = 14;           // ask for closed sound events; backends without a sound model must reject, never return an empty list
 }
 
 message DiarizeSegment {
@@ -851,10 +939,26 @@ message KnownVoice {
   string name = 1;
   repeated float embedding = 2;
   string model = 3;
+  // Fingerprint of the encoder that made the embedding, when it is known: the
+  // embedding space ("voicedetect:<arch>:<name>:<dim>") and the exact weights
+  // ("sha256:<hex>"). Empty for voices registered before it was recorded.
+  string encoder_family = 5;
+  string encoder_weights = 6;
+}
+
+// DiarizeSound is one closed sound event over the whole clip, merged the same
+// way the live scene stream merges them.
+message DiarizeSound {
+  float  start = 1;                    // seconds
+  float  end = 2;                      // seconds
+  string label = 3;                    // AudioSet label
+  float  confidence = 4;               // peak score of the event, 0..1
 }
 
 message DiarizeResponse {
   string speaker_profiles_json = 5; // versioned speaker_profiles object only; absent by default
+  repeated DiarizeSound sounds = 6;    // closed sound events; only filled when include_sounds was set
+  bool   sounds_included = 7;          // true when the backend ran sound detection for this request (an empty `sounds` is then a real "nothing heard")
   repeated DiarizeSegment segments = 1;
   int32  num_speakers = 2;             // count of distinct speaker labels in `segments`
   float  duration = 3;                 // total audio duration in seconds (0 if unknown)
@@ -890,11 +994,56 @@ message SoundGenerationRequest {
   //
   // Empty means "no identity supplied" and backends MUST skip the check.
   string ModelIdentity = 18;
+  map<string, string> params = 19;
+  optional bool expanded = 20;
 }
 
 message TokenizationResponse {
   int32 length = 1;
   repeated int32 tokens = 2;
+}
+
+enum SlotCacheAction {
+  SLOT_CACHE_ACTION_UNSPECIFIED = 0;
+  SLOT_CACHE_ACTION_SAVE = 1;
+  SLOT_CACHE_ACTION_RESTORE = 2;
+}
+
+message SlotCacheRequest {
+  // Ties a save file to the model it came from. Empty means the backend does
+  // not check it.
+  string model_identity = 1;
+  SlotCacheAction action = 2;
+  // The backend's state slot id, 0 is the first slot. For llama.cpp it is the
+  // server slot. Other backends may map it to a session id.
+  int32 slot = 3;
+  // Save: leave empty, the backend issues the ID. Restore: an ID that the
+  // backend issued for this model. The client never chooses a file name or a
+  // path; the backend must refuse any ID it did not issue for this model.
+  string id = 4;
+}
+
+// LoadProgressResponse is the progress of the model load in this process.
+message LoadProgressResponse {
+  // reported is false while the backend has no progress to report: no load
+  // started yet, or the backend cannot measure this load.
+  bool reported = 1;
+  // progress is the fraction of the load done, from 0.0 to 1.0. It only grows
+  // during one load.
+  float progress = 2;
+  // stage names what the backend is loading (for example "text_model" or
+  // "mmproj_model"), for display only.
+  string stage = 3;
+}
+
+message SlotCacheResponse {
+  bool success = 1;
+  string message = 2;    // error detail when success is false
+  int32 slot = 3;
+  string id = 4;         // save: the ID the backend issued. restore: the ID restored
+  uint64 n_tokens = 5;   // tokens saved or restored
+  uint64 n_bytes = 6;    // bytes written or read
+  double duration_ms = 7;
 }
 
 message DetokenizeRequest {
@@ -913,6 +1062,7 @@ message MemoryUsageData {
 message SpeakerEncoder {
   string identity = 1; // sha256 of loaded GGUF bytes
   int32 dimension = 2;
+  string family = 3; // embedding space of the encoder; empty when the backend cannot tell
 }
 
 message StatusResponse {
@@ -1016,6 +1166,52 @@ message DepthResponse {
   bytes point_colors = 10;         // num_points*3 uint8 rgb
   repeated string export_paths = 11; // paths written for the requested exports
   bool is_metric = 12;             // depth is in metric units
+}
+
+// --- Time-series forecasting messages (timestral.cpp) ---
+//
+// Arrays are flat and row-major. NaN marks a missing value. One request may
+// carry series of different shapes; the backend groups them by shape and
+// returns the results in the order the series were sent.
+
+message ForecastSeries {
+  string id = 1;                          // echoed back in the matching result
+  int32 num_variates = 2;                 // V
+  int32 length = 3;                       // T, context steps per variate
+  repeated float target = 4;              // V*T, NaN = missing
+  int32 num_past_covariates = 5;          // C_past
+  repeated float past_covariates = 6;     // C_past*T
+  int32 num_known_covariates = 7;         // C_known
+  repeated float known_covariates = 8;    // C_known*(T+H)
+  int32 num_past_categorical = 9;         // CC_past
+  repeated double past_categorical = 10;  // CC_past*T, NaN = missing code
+  int32 num_known_categorical = 11;       // CC_known
+  repeated double known_categorical = 12; // CC_known*(T+H), NaN = missing code
+}
+
+message ForecastRequest {
+  repeated ForecastSeries series = 1;
+  int32 prediction_length = 2;            // H, steps to forecast
+  repeated double quantiles = 3;          // empty = backend default
+  int32 max_context = 4;                  // 0 = model default
+  optional bool symmetric_averaging = 5;  // unset = model default
+  optional bool clip_nonnegative = 6;     // unset = model default
+  // ModelIdentity names the model this request is for; see
+  // PredictOptions.ModelIdentity for the full rationale. Empty means "no
+  // identity supplied" and backends MUST skip the check.
+  string ModelIdentity = 7;
+}
+
+message ForecastSeriesResult {
+  string id = 1;
+  int32 num_variates = 2;                 // V
+  repeated float values = 3;              // V*Q*H row-major
+}
+
+message ForecastResponse {
+  int32 prediction_length = 1;
+  repeated double quantile_levels = 2;    // levels returned, ascending
+  repeated ForecastSeriesResult series = 3;  // same order as the request
 }
 
 // --- Face recognition messages ---
@@ -1142,6 +1338,12 @@ message VoiceEmbedRequest {
 message VoiceEmbedResponse {
   repeated float embedding = 1;
   string         model = 2;
+  // Fingerprint of the encoder that made the embedding, when the backend can
+  // tell: the embedding space ("voicedetect:<arch>:<name>:<dim>") and the
+  // weights ("sha256:<hex>" of the model file). Both empty when unknown, and
+  // old backends never set them.
+  string         encoder_family = 3;
+  string         encoder_weights = 4;
 }
 
 message ToolFormatMarkers {
@@ -1312,16 +1514,16 @@ message AudioToAudioRequest {
 
 message AudioToAudioConfig {
   // PCM format for client→server audio. 0 => backend default
-  // (16 kHz for the LFM2-Audio Conformer encoder).
+  // (16 kHz, the rate the speech encoder expects).
   int32 input_sample_rate = 1;
   // Preferred server→client audio rate. 0 => backend default
-  // (24 kHz for the LFM2-Audio vocoder).
+  // (24 kHz, the rate the speech decoder produces).
   int32 output_sample_rate = 2;
   // Optional system prompt override. Empty => backend chooses based on
   // mode (e.g. "Respond with interleaved text and audio.").
   string system_prompt = 3;
   // Optional baked-voice id. Models that only ship a fixed set of
-  // voices (e.g. LFM2-Audio: us_male/us_female/uk_male/uk_female) match
+  // voices (e.g. us_male/us_female/uk_male/uk_female) match
   // this against their voice table; an empty string keeps the default.
   string voice = 4;
   // JSON-encoded array of tool definitions in OpenAI Chat Completions
@@ -1352,6 +1554,11 @@ message AudioToAudioControl {
   //                                     function_call_output as JSON in
   //                                     `payload`)
   //   "session.update"                — re-configure mid-stream
+  //   "response.create"               — start a response; payload
+  //                                     {"output_modalities":[...],
+  //                                      "max_output_tokens":N}
+  // A function_call_output item is {"type":"function_call_output",
+  // "call_id":...,"output":...} in the payload of "conversation.item.create".
   string event = 1;
   // Event-specific JSON payload.
   bytes payload = 2;
@@ -1360,12 +1567,18 @@ message AudioToAudioControl {
 message AudioToAudioResponse {
   // Event identifies what this frame carries. Mirrors the OpenAI Realtime
   // API server-event names where applicable. Initial set:
+  //   "session.created"                — meta: input_sample_rate,
+  //                                      output_sample_rate, voices
+  //   "session.updated"                — meta: same as session.created
+  //   "input_audio_buffer.committed"
   //   "response.audio.delta"
-  //   "response.audio_transcript.delta"
+  //   "response.audio_transcript.delta"  — meta: {"delta": text}
+  //   "response.text.delta"              — text-only responses
   //   "response.function_call_arguments.delta"
-  //   "response.function_call_arguments.done"
-  //   "response.done"
-  //   "error"
+  //   "response.function_call_arguments.done" — meta: call_id, name,
+  //                                      arguments (a JSON string)
+  //   "response.done"                  — meta: status, usage, text
+  //   "error"                          — meta: type, message
   string event = 1;
   // Populated when event = response.audio.delta.
   bytes pcm = 2;
@@ -1549,4 +1762,16 @@ message ForwardReply {
   int32 status = 1;
   repeated ForwardHeader headers = 2;
   bytes body_chunk = 3;
+}
+
+// Configuration is first; later messages contain input only.
+message MotionRequest {
+  string model_identity = 1;
+  string profile = 2;
+  bytes input = 3; // Serialized public localai.motion.v1.Input.
+}
+message MotionResponse {
+  bytes output = 1; // Serialized public localai.motion.v1.Output.
+  // Backend-only bounded stage timings; not part of the public wire protocol.
+  map<string, double> stage_ms = 2;
 }

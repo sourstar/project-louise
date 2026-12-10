@@ -676,6 +676,41 @@ def take_locks(root, names) -> list:
 # ---- every file naming an old id: what is done with it -----------------------------
 
 REWRITTEN, REKEYED, RESIGNED, SET_ASIDE = "rewritten", "re-keyed", "signed again", "set aside"
+#: a file naming the old id that stays as it is: the operator's acknowledgement
+#: of the terms text (`ACK`), which is of a TEXT, not of a collection
+KEPT = "kept"
+ACK = "state/ack.json"
+
+
+def _pinned_terms(root: Path, name: str) -> str | None:
+    """The terms text's hash the held Codex pins (the old at the plan, the new
+    at the identity step: the same, `plan` refuses a licence change)."""
+    from . import collection as col
+    return getattr(col.resolve(root, name)[1].license, "terms_sha256", None)
+
+
+def _ack_kept(root: Path, name: str) -> str | None:
+    """Why `name`'s `state/ack.json` canNOT stay as it is through the refit,
+    or None when it does. 09 §9.13 and 04 §4.4: "an acknowledgement is of a
+    text, identified by its hash", and a collection whose Codex pins a hash
+    this peer acknowledged under ANY collection is acknowledged
+    (`licensing._peer_acknowledged`). Its `collection_id` says for which
+    Codex the operator read those bytes, and when — a record, kept byte for
+    byte as `recreate.carry_ack` keeps it, never re-written. A refit never
+    changes the licence (`plan` refuses one that would), so the record stands
+    while it acknowledges the terms the Codex pins; otherwise the operator
+    acknowledges again (`hold collection ack`)."""
+    try:
+        body = json.loads((root / name / ACK).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return f"{name}/{ACK} does not read"
+    want = _pinned_terms(root, name)
+    got = body.get("terms_sha256") if isinstance(body, dict) else None
+    bare = lambda h: str(h or "").replace("sha256:", "")  # noqa: E731 — licensing's own normalisation
+    if want and bare(got) == bare(want):
+        return None
+    return (f"{name}/{ACK} acknowledges {str(got)[:23]}…, the Codex pins {str(want)[:23]}… — "
+            f"`louise hold collection ack {name}` first")
 #: directories set aside WHOLE when a file in them names the old id: all of
 #: each is the old identity's, its binary members (vectors.parquet) included
 WHOLE = {"state/bundles": "bundles of the old id (this peer's exports and its inbox): exported again under "
@@ -707,6 +742,12 @@ def disposition(root: Path, name: str, rel: str, old_id: str, *, key) -> tuple[s
     oh = _hex(old_id)
     if rel == "shard/codex.json":
         return REWRITTEN, "the new Codex"
+    if rel == ACK:
+        why = _ack_kept(root, name)
+        if why:
+            raise _refused(why)
+        return KEPT, ("the operator's acknowledgement of the terms text the new Codex pins too: kept byte for byte "
+                      "(09 §9.13, an acknowledgement is of a text)")
     if rel.startswith("shard/snapshots/"):
         return SET_ASIDE, "the old Codex's snapshots: the new Codex's written in their place"
     if rel.startswith("shard/rage-settings/") and rel.endswith(".json"):
@@ -1171,6 +1212,8 @@ def plan(root, name: str, layers, *, key=None, window: int = WINDOW, processes: 
                 *tokenizer_refusals(old, "the collection's own"), *tokenizer_refusals(new, "the new")):
         if why:
             refuse(why.removesuffix("; nothing was written"))
+    if getattr(old.license, "terms_sha256", None) != getattr(new.license, "terms_sha256", None):
+        refuse(f"the new Codex pins another terms text than {name}'s: a refit does not change the licence")
     if key is None:
         refuse(NO_KEY)
     try:
@@ -1566,6 +1609,8 @@ def _dispatch(root: Path, name: str, old_id: str, new_id: str, ta: Path, *, key)
         whole = _whole_of(rel)
         if whole:
             wholes.add(whole)
+        elif what == KEPT:
+            continue
         elif what == REKEYED and rel == f"state/{WOKEN}":
             body = json.loads(p.read_text(encoding="utf-8"))
             write_woken(root, name, json.loads(json.dumps(body).replace(old_id, new_id)))
@@ -1581,7 +1626,8 @@ def _dispatch(root: Path, name: str, old_id: str, new_id: str, ta: Path, *, key)
         _aside(base / whole, ta / whole)
     if (base / "state" / "attestations" / oh).exists():
         _aside(base / "state" / "attestations" / oh, ta / "state" / "attestations" / oh)
-    left = [r for r in pin_run._sweep(root, name, old_id) if not _skipped(r, oh)]
+    left = [r for r in pin_run._sweep(root, name, old_id)
+            if not _skipped(r, oh) and not (r == ACK and _ack_kept(root, name) is None)]
     if left:
         raise CodexError(f"refit: {', '.join(left[:5])} still name {old_id[:23]}…")
 

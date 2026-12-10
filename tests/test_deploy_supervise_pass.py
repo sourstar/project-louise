@@ -369,3 +369,147 @@ def test_the_cli_exits_3_for_an_origin_away_and_1_for_a_fault():
     assert not louise._is_deferral(TransportError("cellar: L_1997209IT.toc.xml is 1024 bytes, the notice says 1023"))
     assert not louise._is_deferral(TransferAborted("stop"))
     assert not louise._is_deferral(ValueError("a defect"))
+
+
+def _pass_cgroup(tmp_path: Path) -> tuple[dict, Path]:
+    """A pass's cgroup as the kernel shows it, and the /proc of its processes."""
+    cid = "c0ffee" * 10 + "abcd"
+    cg = tmp_path / "docker" / cid
+    cg.mkdir(parents=True)
+    (cg / "memory.max").write_text(f"{16 << 30}\n")
+    (cg / "memory.current").write_text(f"{10 << 30}\n")
+    (cg / "memory.peak").write_text(f"{15 << 30}\n")
+    (cg / "memory.stat").write_text(f"anon {13 << 30}\nfile {1 << 30}\nfile_dirty 1048576\nkernel {1 << 28}\n")
+    (cg / "memory.events").write_text("low 0\nhigh 0\nmax 3\noom 0\noom_kill 0\n")   # a new container's
+    (cg / "cgroup.procs").write_text("4242\n4243\n4244\n")       # 4244: gone meanwhile
+    proc = tmp_path / "proc"
+    for pid, comm, kb in ((4242, "louise-parse", 1_153_434), (4243, "python", 9_000_000)):
+        (proc / str(pid)).mkdir(parents=True)
+        (proc / str(pid) / "comm").write_text(comm + "\n")
+        (proc / str(pid) / "status").write_text(f"Name:\t{comm}\nRssAnon:\t{kb} kB\nRssFile:\t1 kB\n")
+    return {"DOCKER_CGROUP": str(tmp_path / "docker"), "SYSTEMD_CGROUP": str(tmp_path / "none"),
+            "PROC_DIR": str(proc), "MEM_EVERY": "0.2"}, cg
+
+
+def test_a_pass_s_memory_is_written_down_and_its_hold_names_the_peak_and_the_step(tmp_path):
+    """Operator, 2026-12-09, "Make it part of RAGE": the watcher München put by
+    hand beside the wikidata retry (docker stats and the last line, every
+    30 s) is every pass's. The supervisor samples the pass's cgroup while it
+    runs; the memory hold names the highest sample, the step it was in, and
+    the last samples — the cause on record before anyone reads a log."""
+    env = _fake_docker(tmp_path, [137])
+    extra, cg = _pass_cgroup(tmp_path)
+    cid = cg.name
+    (tmp_path / "bin" / "docker").write_text(f"""#!/bin/bash
+echo "$*" >> {tmp_path}/calls
+while [ $# -gt 0 ]; do [ "$1" = --cidfile ] && echo -n {cid} > "$2"; shift; done
+echo "slice astronomy/range=8"; echo {10 << 30} > {cg}/memory.current; sleep 0.9
+echo "slice astronomy/range=9"; echo {15 << 30} > {cg}/memory.current; sleep 0.9
+echo "slice astronomy/range=10"; echo {12 << 30} > {cg}/memory.current; sleep 0.9
+exit 137
+""")
+    p, calls = _run(tmp_path, dict(env, **extra), "--memory", "16g", "img", "louise", "hold", "records", "build")
+    assert p.returncode == 137 and len(calls) == 1 and f"--cidfile {tmp_path}/build.cid" in calls[0], p.stdout
+    log = (tmp_path / "build.mem.log").read_text().splitlines()
+    assert log[0].startswith("== ") and "build: run 1" in log[0]
+    samples = log[1:]
+    assert len(samples) >= 6, log
+    assert all(" of 16.00G (peak 15.00G) anon 13.00G file 1.00G dirty 0.00G kernel 0.25G oom_kill 0 procs 2 |"
+               in s for s in samples), samples
+    assert all("| python 4243 8.58G, louise-parse 4242 1.10G |" in s for s in samples), \
+        "the largest first, named as their pools named them; a process gone meanwhile left out"
+    assert any("15.00G of 16.00G" in s and s.endswith("step: slice astronomy/range=9") for s in samples)
+    assert "its memory, this run's highest sample: " in p.stdout and "15.00G of 16.00G" in p.stdout, p.stdout
+    held = (tmp_path / "build.oom-hold").read_text()
+    highest = next(line for line in held.splitlines() if line.startswith("its memory"))
+    assert "15.00G of 16.00G" in highest and highest.endswith("step: slice astronomy/range=9"), held
+    assert f"its last {12} samples" in held and held.count(" of 16.00G (peak") >= 7, held
+    assert not (tmp_path / "build.cid").exists()
+
+
+def test_a_run_s_samples_stay_in_one_file_and_the_log_moves_aside_between_runs(tmp_path):
+    env = _fake_docker(tmp_path, [1, 0])
+    extra, cg = _pass_cgroup(tmp_path)
+    (tmp_path / "bin" / "docker").write_text(f"""#!/bin/bash
+echo "$*" >> {tmp_path}/calls
+while [ $# -gt 0 ]; do [ "$1" = --cidfile ] && echo -n {cg.name} > "$2"; shift; done
+echo "working"; sleep 1.5
+code=$(head -1 {tmp_path}/codes); sed -i 1d {tmp_path}/codes
+exit $code
+""")
+    p, calls = _run(tmp_path, dict(env, MEM_LOG_MAX="600", **extra), "--memory", "16g", "img")
+    assert p.returncode == 0 and len(calls) == 2, p.stdout
+    first, second = (tmp_path / "build.mem.log.1").read_text(), (tmp_path / "build.mem.log").read_text()
+    assert first.startswith("== ") and "build: run 1" in first and "run 2" not in first, \
+        "past MEM_LOG_MAX the log moves aside before the next run, never within one"
+    assert second.startswith("== ") and "build: run 2" in second and second.count(" of 16.00G") >= 3
+    assert p.stdout.count("this run's highest sample") == 2, p.stdout
+
+
+def test_without_a_cgroup_the_usage_comes_from_docker_stats(tmp_path):
+    """A cgroup in neither place (another driver, another layout): the usage
+    from `docker stats`, as München read it by hand — never no record."""
+    env = _fake_docker(tmp_path, [137])
+    extra, _cg = _pass_cgroup(tmp_path)
+    (tmp_path / "bin" / "docker").write_text(f"""#!/bin/bash
+if [ "$1" = stats ]; then [ -e {tmp_path}/running ] && echo "14.36GiB / 16GiB"; exit 0; fi
+echo "$*" >> {tmp_path}/calls
+while [ $# -gt 0 ]; do [ "$1" = --cidfile ] && echo -n unknown-id > "$2"; shift; done
+touch {tmp_path}/running; echo "slice astronomy/range=9"; sleep 2.5; rm {tmp_path}/running
+exit 137
+""")
+    p, _calls = _run(tmp_path, dict(env, MEM_CGROUP_WAIT="1", **extra), "--memory", "16g", "img")
+    assert p.returncode == 137, p.stdout
+    log = (tmp_path / "build.mem.log").read_text()
+    assert "no cgroup for container unknown-id" in log and "the usage from docker stats alone" in log, log
+    assert "14.36GiB of 16GiB (docker stats) | step: slice astronomy/range=9" in log, log
+    assert "14.36GiB of 16GiB" in (tmp_path / "build.oom-hold").read_text()
+
+
+@pytest.mark.parametrize("code", [1, 0, 130])
+def test_a_pass_whose_child_the_kernel_killed_is_held_whatever_it_exits_with(tmp_path, code):
+    """München, 2026-12-09, 18:20:32Z: the kernel killed the wikidata retry's
+    part writer (louise-write, 2.41 GB anon) at 15.57 of 16 GiB; the main
+    process read a broken pool and exited 1, and this supervisor ran it again
+    at 18:21:34Z. A rise of the cgroup's oom_kill is a memory hold, whatever
+    the pass exits with: held, not relaunched, and the hold says the kill."""
+    env = _fake_docker(tmp_path, [code, 0])
+    extra, cg = _pass_cgroup(tmp_path)
+    (tmp_path / "bin" / "docker").write_text(f"""#!/bin/bash
+echo "$*" >> {tmp_path}/calls
+while [ $# -gt 0 ]; do [ "$1" = --cidfile ] && echo -n {cg.name} > "$2"; shift; done
+echo "[pack build] wikidata: family=event/range=13 shard 12"; sleep 0.6
+printf 'low 0\\nhigh 0\\nmax 9\\noom 1\\noom_kill 1\\n' > {cg}/memory.events
+echo "concurrent.futures.process.BrokenProcessPool: A process in the process pool was terminated abruptly"
+sleep 0.4
+code=$(head -1 {tmp_path}/codes); sed -i 1d {tmp_path}/codes
+exit $code
+""")
+    p, calls = _run(tmp_path, dict(env, **extra), "--memory", "16g", "img", "louise", "hold", "records", "build")
+    assert p.returncode == 137 and len(calls) == 1, p.stdout
+    assert f"it exited {code}: HELD, not restarted" in p.stdout, p.stdout
+    held = (tmp_path / "build.oom-hold").read_text()
+    assert held.startswith("held: ") and f"build exit {code}, and the kernel killed a process of it" in held
+    assert "the kernel's kill, as the watcher read it: oom_kill 0 -> 1" in held, held
+    assert "BrokenProcessPool" in held and "family=event/range=13" in held, "its last lines"
+    assert "OOM KILL: the cgroup's oom_kill rose 0 -> 1" in (tmp_path / "build.mem.log").read_text()
+    p, calls = _run(tmp_path, dict(env, **extra), "--memory", "16g", "img")
+    assert p.returncode == 137 and len(calls) == 1 and "not started until released" in p.stdout
+
+
+def test_a_run_without_a_kill_leaves_no_trace_of_one(tmp_path):
+    """The marker is the run's own: a run that saw no kill is not held because
+    an earlier run's marker was left behind."""
+    env = _fake_docker(tmp_path, [1, 0])
+    extra, cg = _pass_cgroup(tmp_path)
+    (tmp_path / "build.oom-seen").write_text("oom_kill 0 -> 1 at an earlier run\n")
+    (tmp_path / "bin" / "docker").write_text(f"""#!/bin/bash
+echo "$*" >> {tmp_path}/calls
+while [ $# -gt 0 ]; do [ "$1" = --cidfile ] && echo -n {cg.name} > "$2"; shift; done
+echo "working"; sleep 0.5
+code=$(head -1 {tmp_path}/codes); sed -i 1d {tmp_path}/codes
+exit $code
+""")
+    p, calls = _run(tmp_path, dict(env, FAST_FAIL_S="0", **extra), "--memory", "16g", "img")
+    assert p.returncode == 0 and len(calls) == 2, p.stdout
+    assert not (tmp_path / "build.oom-hold").exists()

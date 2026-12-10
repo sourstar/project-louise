@@ -154,7 +154,8 @@ def test_a_clip_is_trimmed_to_its_speech_and_relayed_with_the_nodes_model(platfo
     assert len(asked) == 1 and asked[0]["model"] == "silero-vad"
     assert asked[0]["audio"] == [s / 32768 for s in SAMPLES], "every sample, exactly"
     (stt,) = stt_calls(calls)
-    assert stt["data"] == {"language": "it", "response_format": "json", "model": "whisper-large-v3"}
+    assert stt["data"] == {"language": "it", "response_format": "json", "model": "whisper-large-v3",
+                           "diarize": "false"}
     name, data, ctype = stt["files"]["file"]
     assert (name, ctype) == ("speech.wav", "audio/wav")
     fmt, frames = frames_of(data)
@@ -259,6 +260,18 @@ def test_a_field_given_twice_goes_on_twice(platform, server):
     assert stt_calls(calls)[0]["data"]["timestamp_granularities[]"] == ["word", "segment"]
 
 
+def test_no_diarization_is_asked_unless_the_request_asks_for_it(platform, server):
+    """A model file with a diarization companion runs it on every clip unless
+    told `diarize=false` (speechbrain-stt-and-speaker-id.md §4: ~25 % of each
+    transcription on the node); a client that asks for it keeps it."""
+    platform(stt_model="parakeet-cpp-multilingual-diarization-speakers-igpu")
+    _, calls, _ = server
+    transcribe.transcribe(b"RIFF", "q.wav", "audio/wav", [("language", "it")], url="http://ai")
+    assert stt_calls(calls)[-1]["data"]["diarize"] == "false", "the Ask page says nothing: none"
+    transcribe.transcribe(b"RIFF", "q.wav", "audio/wav", [("diarize", "true")], url="http://ai")
+    assert stt_calls(calls)[-1]["data"]["diarize"] == "true", "a client's own ask is kept"
+
+
 def test_a_model_server_that_does_not_answer_is_said_in_plain_words(platform, server):
     platform(stt_model="whisper-large-v3")
     state, _, _ = server
@@ -292,7 +305,7 @@ def test_the_route_takes_openais_multipart_and_says_what_the_trim_did(node, plat
                data={"language": "it"})
     assert r.status_code == 200 and r.json() == {"text": " Who wrote the Divine Comedy?"}
     assert r.headers["louise-vad"] == "trimmed: 1.00 s of speech kept of 3.00 s"
-    assert stt_calls(calls)[0]["data"] == {"language": "it", "model": "whisper-large-v3"}
+    assert stt_calls(calls)[0]["data"] == {"language": "it", "model": "whisper-large-v3", "diarize": "false"}
     state["vad"] = R(data={"segments": []})
     r = c.post("/v1/audio/transcriptions", files={"file": ("q.wav", clip([0] * 800), "audio/wav")})
     assert r.status_code == 200 and r.json() == {"text": ""} and r.headers["louise-vad"].startswith("silence")

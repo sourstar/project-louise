@@ -17,9 +17,17 @@ Read first: `CLAUDE.md` (the rules), `docs/notes/STATUS.md` (where things stand)
   read 2026-11-19) although the BIOS menu shows the EXPO profile selected — the
   profile is not in effect (AM5 falls back to JEDEC after a failed training); open
   until a bandwidth measurement or a BIOS session settles it. ZFS ARC capped at 16 GB.
-- **ZFS KEEPS 14 GiB OF RAM FREE** (`zfs_arc_sys_free` = 15032385536; the
-  operator, 2026-11-26/27, option C: "Make it persistent with the init
-  script … keep in the install notes so it doesn't get lost"). The ARC
+- **ZFS KEEPS 6 GiB OF RAM FREE** (`zfs_arc_sys_free` = 6442450944; the
+  operator, 2026-12-09, "B": at 14 GiB the ARC sat at no_grow, 6.5–10.4 GB
+  of its 16 GiB c_max, and dropped gutenberg's ~1.5 GB of file metadata
+  between passes. A scan then read it back from disk at queue depth 1,
+  1,148.6 s cold against 4–8 s warm; München's scanrows2,
+  scheduling-log.md 2026-12-09. Until then 14 GiB, 15032385536, from the
+  operator's 2026-11-26/27 option C: "Make it persistent with the init
+  script … keep in the install notes so it doesn't get lost"). It stays
+  above the engine's park reserve, 2 GiB by default (no model's YAML
+  sets `GGML_SYCL_PARK_HOST_RESERVE`), as parking-step-2.md §15 requires:
+  a reserve above it waits for memory ZFS never frees. The ARC
   shrinks AHEAD of demand to keep that much free, so a model's park (the
   keeper's floor is 12,288 MiB) finds real room, not ARC that gives back
   2.3 GiB in ~24 s under a 10-GiB demand (measured 2026-11-27, OpenZFS
@@ -29,15 +37,16 @@ Read first: `CLAUDE.md` (the rules), `docs/notes/STATUS.md` (where things stand)
     through TrueNAS's own API. In place since 2026-11-27 07:00Z as post-init
     command id 7, enabled, comment "louise: ZFS ARC keeps 14 GiB free for
     model parking (operator 2026-11-27, option A)"; checked the same day at
-    15032385536:
-    - set (only where `query` shows none): `midclt call initshutdownscript.create '{"type": "COMMAND", "command": "echo 15032385536 > /sys/module/zfs/parameters/zfs_arc_sys_free", "when": "POSTINIT", "enabled": true, "timeout": 10, "comment": "Louise: ZFS keeps 14 GiB of RAM free"}'`;
+    15032385536. From 2026-12-09, 6 GiB, the same command changed in place:
+    - change it (id 7) and apply it live: `midclt call initshutdownscript.update 7 '{"command": "echo 6442450944 > /sys/module/zfs/parameters/zfs_arc_sys_free", "comment": "Louise: ZFS keeps 6 GiB of RAM free (operator 2026-12-09, B)"}'`, then `echo 6442450944 > /sys/module/zfs/parameters/zfs_arc_sys_free`;
+    - set (only where `query` shows none): `midclt call initshutdownscript.create '{"type": "COMMAND", "command": "echo 6442450944 > /sys/module/zfs/parameters/zfs_arc_sys_free", "when": "POSTINIT", "enabled": true, "timeout": 10, "comment": "Louise: ZFS keeps 6 GiB of RAM free (operator 2026-12-09, B)"}'`;
     - check that it exists: `midclt call initshutdownscript.query`;
     - check the value in force: `cat /sys/module/zfs/parameters/zfs_arc_sys_free`.
   - **After any reboot or reinstall, read the value back**: on a fresh
     TrueNAS install, or a restore of its config without the init scripts,
     it is gone. The same is in UI as System → Advanced → Init/Shutdown
     Scripts.
-  - The cost: 14 GiB less file cache for the NAS. The cap of 16 GB above
+  - The cost: 6 GiB less file cache for the NAS. The cap of 16 GB above
     (`zfs_arc_max`) still applies.
 - **GPU**: Intel Arc Pro B70 (`8086:e223`; `lspci` labels it "Battlemage G21" from its
   id table, the AOT target is `bmg-g31` — build.sh), 32 GB VRAM, 608 GB/s, xe

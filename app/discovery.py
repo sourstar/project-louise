@@ -15,6 +15,8 @@ from typing import Any
 from . import db
 from .plugins.base import DiscoverState, DocRef
 from .plugins import cursor
+from .rage import rows as _rows
+from .rage import scan
 
 
 
@@ -96,6 +98,9 @@ def _clear_cursor_if_relocated(con, collection, root) -> bool:
 # batch instead of once per row). An interrupted batch re-yields next scan
 # — the cursor only advances past containers whose rows are committed.
 DISCOVER_BATCH_REFS = 2000
+# the unenumerable containers a scan's stats name (`stats["unenumerable"]`),
+# beside their count: enough to act on, bounded for a run that fails whole
+UNENUMERABLE_KEPT = 10
 
 
 #: how often a scan says where it is, at most (operator, 2026-11-25: "Every
@@ -309,12 +314,17 @@ def sync_collection(con, collection, *, stop=None, adopt: bool = False) -> dict:
         stats["resigned"] = counts["resigned"]
     if counts["container_errors"]:
         stats["container_errors"] = counts["container_errors"]
+        # their names travel with the count, so the update that refuses a
+        # run read in part names them after the log has rotated away
+        stats["unenumerable"] = list(counts.get("unenumerable") or [])
     if counts["superseded"]:
         stats["superseded"] = counts["superseded"]
     if counts["withdrawn"]:
         stats["withdrawn"] = counts["withdrawn"]
     if state.again and not interrupted:
         stats["again"] = str(state.again)[:200]
+    if getattr(state, "busy", None) and not interrupted:
+        stats["busy"] = str(state.busy)[:200]
     if interrupted:
         stats["interrupted"] = True
         db.log_event(con, "info", "discover",
@@ -395,6 +405,28 @@ def _superseded(order, ref, row) -> bool:
     return here is not None and held is not None and here < held
 
 
+def _withdrawn_later(plugin, order, ref, row) -> bool:
+    """A DELETION the origin made AFTER the unit this ref comes from: the
+    row is a tombstone (the plugin's `tombstone_reason` names its error) and
+    the ref's place in the origin's order is not after the unit the row
+    still names. A tombstone keeps the locator of the last unit that
+    supplied the record (02 §2.2), and under in-order application every
+    unit between that one and the deletion would have moved it, so only a
+    LATER unit re-adds the record. Without this a PubMed baseline file
+    walked again — its stamp moved, or the cursor's word (`DocRef.look`) —
+    revived every article a later update file had retracted: its fetch
+    hashed against the tombstone's empty hash read as changed and cleared
+    the error, and the update file that deleted it, unchanged, was not
+    walked again."""
+    if order is None or row is None or not row["path"] or row["error"] is None:
+        return False
+    reason = getattr(plugin, "tombstone_reason", None)
+    if reason is None or reason(row["error"]) is None:
+        return False
+    here, held = order(ref.locator), order(row["path"])
+    return here is not None and held is not None and here <= held
+
+
 def _other_unit(order, ref, row) -> bool:
     """The ref names ANOTHER origin unit than the row (a PubMed record in a
     later update file), which is a content question whatever the two
@@ -405,6 +437,39 @@ def _other_unit(order, ref, row) -> bool:
         return False
     here, held = order(ref.locator), order(row["path"])
     return here is not None and held is not None and here != held
+
+
+def _looks(order, ref, row) -> bool:
+    """THE GATE (RAGE's scan, app/rage/scan.py): whether a held document is
+    fetched and hashed. Its stamp moved, its unit is another, or the cursor
+    says its container's BYTES moved under an unchanged stat (`DocRef.look`)
+    — a container plugin's refs carry the container's stat, so without the
+    cursor's word the gate dropped what the cursor saw. A row whose stamp was
+    racy holds none (`scan.recorded`): NULL equals no stamp, so it is looked
+    at again."""
+    return (ref.look or row["mtime"] != ref.mtime or row["size"] != ref.size
+            or _other_unit(order, ref, row))
+
+
+def _carried(order, ref, row, now: int) -> bool:
+    """A row holding exactly the stamp this plugin recorded before RAGE's
+    (`DocRef.carried_from`), for the same unit, with no word from the cursor
+    and a settled new stamp: today's gate would have skipped it, so it is
+    re-stamped without a fetch (RULE 1 — nothing is re-read because a stamp's
+    formula changed)."""
+    return (not ref.look and ref.carried_from is not None and scan.settled(ref.mtime, now)
+            and (row["mtime"], row["size"]) == tuple(ref.carried_from)
+            and (row["mtime"], row["size"]) != (ref.mtime, ref.size)
+            and not _other_unit(order, ref, row))
+
+
+def _racy(ref, now: int) -> bool:
+    """A stamp the gate cannot record yet (`scan.recorded` keeps NULL): its
+    unit is hashed NOW wherever the write would otherwise leave `txt_hash`
+    NULL (a new row, a revived one, a re-signed one), so the next scan's
+    look finds the same bytes instead of reading an unhashed row as changed
+    — git's racily clean entry, whose content is checked, not its stat."""
+    return ref.mtime is not None and not scan.settled(ref.mtime, now)
 
 
 def _held_hash(plugin, ref, row) -> str | None:
@@ -458,8 +523,8 @@ def _hashes(plugin, collection, need: list) -> dict[str, tuple[str, str | None]]
         return {}
     held_too = bool(getattr(plugin, "ORIGIN_MOVES_ALONE", False))
     tasks = [{"uid": uid, "native_id": ref.native_id, "path": ref.locator, "ref": ref,
-              "held": (row["path"] if held_too and not row["txt_hash"] and row["path"]
-                       and row["path"] != ref.locator else None)}
+              "held": (row["path"] if row is not None and held_too and not row["txt_hash"]
+                       and row["path"] and row["path"] != ref.locator else None)}
              for uid, ref, row in need]
     if collection is None:
         out = {}
@@ -485,6 +550,17 @@ def _forget_validity_many(con, uids: list[str], day: int | None = None) -> None:
     recomputed once (`validity.forget_many`), inside the batch's transaction."""
     from app import validity
     validity.forget_many(con, uids, day=day)
+
+
+ROWS_AT_ONCE = _rows.AT_ONCE
+_ROW_COLS = ("path,mtime,size,txt_hash,lang,fts_done,fts_version,native_id,error,in_scope,"
+             "rdf_done,embed_done")
+
+
+def _rows_of(con, uids: list[str]) -> dict[str, Any]:
+    """Every uid's documents row, None where it has none: RAGE's batched
+    read (app/rage/rows.py), not one point read per ref."""
+    return _rows.by_key(con, "documents", "uid", _ROW_COLS.split(","), uids)
 
 
 def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
@@ -520,7 +596,8 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
     from app import validity as _validity
     vday = _validity.today(collection) if collection is not None else None
     now = int(time.time())
-    local = {k: 0 for k in counts}
+    local = {k: 0 for k, v in counts.items() if isinstance(v, int)}
+    unenumerable: list[str] = []             # what a failed scan names (UNENUMERABLE_KEPT of them)
     writes: list[tuple[str, tuple]] = []
     order = getattr(plugin, "origin_order", None)
     to_withdraw: list[str] = []
@@ -531,20 +608,38 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
     # at once on the parse pool (`_hashes`) — the per-ref decisions below are
     # the same, in the same order, from the same values (nothing is written
     # before phase 2, so a row read here is the row the loop would read)
-    rows_of: dict[str, Any] = {}
+    rows_of: dict[str, Any] = _rows_of(con, [
+        f"{r.source_id}:{r.native_id}" for r in batch if r.scope != "container" and (
+            not r.error or order is not None or getattr(r, "deleted", False))])
     need: list = []
+    # the ids a NEW or revived unit could have had (`superseded_ids`, asked
+    # once per ref — EUR-Lex's dates its unit) and their rows, read with the
+    # batch like the rest
+    alts_fn = getattr(plugin, "superseded_ids", None) if superseded else None
+    alts_of: dict[int, list[str]] = {}
     for ref in batch:
         if ref.scope == "container" or ref.error:
             continue
         uid = f"{ref.source_id}:{ref.native_id}"
-        row = con.execute("SELECT path,mtime,size,txt_hash,lang,fts_done,fts_version,native_id,error,in_scope "
-                          "FROM documents WHERE uid=?", (uid,)).fetchone()
-        rows_of[uid] = row
-        if row is None or adopt or _superseded(order, ref, row):
+        row = rows_of[uid]
+        if _superseded(order, ref, row) or _withdrawn_later(plugin, order, ref, row):
             continue
-        if row["mtime"] != ref.mtime or row["size"] != ref.size or _other_unit(order, ref, row):
+        if alts_fn is not None and (row is None or db.is_degraded(row)):
+            alts_of[id(ref)] = [u for u in (f"{ref.source_id}:{a}" for a in alts_fn(ref)) if u != uid]
+        if row is None or adopt:
+            if _racy(ref, now):
+                need.append((uid, ref, row))     # its hash goes with its NULL stamp
+            continue
+        if not _carried(order, ref, row, now) and _looks(order, ref, row):
             need.append((uid, ref, row))
+    alt_rows = _rows_of(con, [u for us in alts_of.values() for u in us])
     hashed = _hashes(plugin, collection, need)
+
+    def racy_hash(uid: str, ref) -> str | None:
+        """The hash written beside a NULL (racy) stamp (`_racy`); None for a
+        settled one, as before — or where the pool's fetch failed, which
+        leaves the row as a scan without the rule would."""
+        return hashed[uid][0] if _racy(ref, now) and uid in hashed else None
     for ref in batch:
         uid = f"{ref.source_id}:{ref.native_id}"
         if ref.scope == "container":
@@ -556,6 +651,7 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
             # collection's events) and lets a later clean scan heal it by
             # simply not reporting it again.
             local["container_errors"] += 1
+            unenumerable.append(f"{ref.locator or ref.native_id}: {ref.error}"[:300])
             db.log_event(con, "warn", "discover",
                          f"container not enumerable: {ref.error}", None)
             continue      # a scan report is not a document, so it is not "seen"
@@ -563,9 +659,7 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
         if ref.error:
             held = None
             if order is not None or getattr(ref, "deleted", False):
-                held = con.execute(
-                    "SELECT path,error,rdf_done,fts_done,embed_done FROM documents WHERE uid=?",
-                    (uid,)).fetchone()
+                held = rows_of[uid]          # read with the batch, before any write
             if _superseded(order, ref, held):
                 local["superseded"] += 1
                 continue
@@ -607,10 +701,7 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
         # answers from the locator or a derived index; gutenberg's was the
         # one that could not.
         lang = ref.extra.get("lang")
-        row = rows_of[uid] if uid in rows_of else con.execute(
-            "SELECT path,mtime,size,txt_hash,lang,fts_done,fts_version,native_id,error,in_scope FROM documents "
-            "WHERE uid=?",
-            (uid,)).fetchone()
+        row = rows_of[uid]
         if _superseded(order, ref, row):
             local["superseded"] += 1
             continue
@@ -619,17 +710,18 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
             # a unit whose form came back to an id it had: that row is the
             # document again, derived afresh; its sibling is retired below
             writes.append((
-                "UPDATE documents SET path=?,txt_name=?,mtime=?,size=?,txt_hash=NULL,error=NULL,retries=0,"
+                "UPDATE documents SET path=?,txt_name=?,mtime=?,size=?,txt_hash=?,error=NULL,retries=0,"
                 "rdf_done=0,fts_done=0,embed_done=0,summary_done=0,in_scope=1,updated_at=? WHERE uid=?",
-                (ref.locator, txt_name, ref.mtime, ref.size, now, uid)))
+                (ref.locator, txt_name, scan.recorded(ref.mtime, now), ref.size,
+                 racy_hash(uid, ref), now, uid)))
             writes.append(("DELETE FROM degraded WHERE uid=?", (uid,)))
             local["changed"] += 1
         if row is None:
             writes.append((
                 "INSERT INTO documents(uid,source,native_id,path,txt_name,lang,"
-                "mtime,size,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                "mtime,size,txt_hash,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
                 (uid, ref.source_id, ref.native_id, ref.locator, txt_name, lang,
-                 ref.mtime, ref.size, now)))
+                 scan.recorded(ref.mtime, now), ref.size, racy_hash(uid, ref), now)))
             local["added"] += 1
         if row is None or revived:
             # ONE UNIT, ONE DOCUMENT (2026-11-21: EUR-Lex5 held 37,695 units
@@ -644,13 +736,8 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
             # empty when the scan began holds none (architecture's review of
             # #799, 2026-11-23: EUR-Lex's answer unpacks the package and
             # parses the tree again, doubling a first scan on its one thread)
-            alts = getattr(plugin, "superseded_ids", None) if superseded else None
-            for alt in (alts(ref) if alts is not None else ()):
-                uid_alt = f"{ref.source_id}:{alt}"
-                if uid_alt == uid:
-                    continue
-                held = con.execute("SELECT path,error,rdf_done,fts_done,embed_done,in_scope FROM documents "
-                                   "WHERE uid=?", (uid_alt,)).fetchone()
+            for uid_alt in alts_of.get(id(ref), ()):
+                held = alt_rows[uid_alt]     # read with the batch, before any write
                 if held is None or held["path"] != ref.locator or db.is_degraded(held):
                     continue
                 if held["rdf_done"] or held["fts_done"] or held["embed_done"]:
@@ -673,11 +760,26 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
             # caller proves the text unchanged (hold/carry.py `resign`)
             writes.append((
                 "UPDATE documents SET path=?,txt_name=?,lang=COALESCE(?,lang),"
-                "mtime=?,size=?,txt_hash=NULL,updated_at=? WHERE uid=?",
-                (ref.locator, txt_name, lang, ref.mtime, ref.size, now, uid)))
+                "mtime=?,size=?,txt_hash=?,updated_at=? WHERE uid=?",
+                (ref.locator, txt_name, lang, scan.recorded(ref.mtime, now), ref.size,
+                 racy_hash(uid, ref), now, uid)))
             local["resigned"] += 1
-        elif (row["mtime"] != ref.mtime or row["size"] != ref.size
-              or _other_unit(order, ref, row)):
+        elif _carried(order, ref, row, now):
+            # the plugin's old stamp, the same unit: re-stamped, not fetched,
+            # as the same-bytes branch below writes it; a new locator as the
+            # relocated branch does, with it
+            if row["path"] != ref.locator:
+                writes.append((
+                    "UPDATE documents SET path=?,txt_name=?,mtime=?,size=?,error=NULL,"
+                    "retries=0,updated_at=? WHERE uid=?",
+                    (ref.locator, txt_name, scan.recorded(ref.mtime, now), ref.size, now, uid)))
+                local["relocated"] += 1
+            else:
+                writes.append(("UPDATE documents SET mtime=?,size=? WHERE uid=?",
+                               (scan.recorded(ref.mtime, now), ref.size, uid)))
+        elif _withdrawn_later(plugin, order, ref, row) and _looks(order, ref, row):
+            local["superseded"] += 1                # the origin deleted it after this unit
+        elif _looks(order, ref, row):
             if uid in hashed:                       # the pool's (`_hashes`), no lock held
                 raw_hash, held_of = hashed[uid]
             else:                                   # its task failed: here, as before
@@ -700,7 +802,7 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
                     "mtime=?,size=?,txt_hash=?,"
                     "rdf_done=0,fts_done=0,embed_done=0,summary_done=0,error=NULL,"
                     "retries=0,updated_at=? WHERE uid=?",
-                    (ref.locator, txt_name, lang, ref.mtime, ref.size,
+                    (ref.locator, txt_name, lang, scan.recorded(ref.mtime, now), ref.size,
                      raw_hash, now, uid)))
                 local["changed"] += 1
             elif row["path"] != ref.locator:
@@ -711,11 +813,12 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
                 writes.append((
                     "UPDATE documents SET path=?,txt_name=?,mtime=?,size=?,txt_hash=?,error=NULL,"
                     "retries=0,updated_at=? WHERE uid=?",
-                    (ref.locator, txt_name, ref.mtime, ref.size, raw_hash, now, uid)))
+                    (ref.locator, txt_name, scan.recorded(ref.mtime, now), ref.size, raw_hash,
+                     now, uid)))
                 local["relocated"] += 1
             else:
                 writes.append(("UPDATE documents SET mtime=?,size=? WHERE uid=?",
-                               (ref.mtime, ref.size, uid)))
+                               (scan.recorded(ref.mtime, now), ref.size, uid)))
         elif row["path"] != ref.locator:
                 # RELOCATED, not changed. The locator is an absolute path into
                 # the corpus, so remounting a dataset somewhere else — a
@@ -825,6 +928,9 @@ def _apply_batch(con, plugin, batch: list, counts: dict, stop, *, wait: bool,
                                                   f"removes any stray row"[:400])
     for k, v in local.items():
         counts[k] += v
+    if unenumerable:
+        kept = counts.setdefault("unenumerable", [])
+        kept.extend(unenumerable[:max(0, UNENUMERABLE_KEPT - len(kept))])
     return True
 
 
