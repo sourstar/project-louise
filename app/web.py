@@ -2222,11 +2222,17 @@ def _ask_searched(body: AskQueryBody) -> dict:
                                           **chosen)
     # every hit names its COLLECTION for the reader panel: federated hits
     # carry it; a single-collection hit is resolved from its source prefix
-    # (the plugin id) to the first collection of that plugin
+    # (the plugin id) — to the collection SEARCHED first: two collections of
+    # one plugin share the prefix (gutenberg-nemo and gutenberg-qwen3 both
+    # say "gutenberg:"), and the first of the plugin on the node labelled a
+    # Qwen3 search's hits "Project Gutenberg · Nemotron" (operator,
+    # 2026-12-10)
     by_plugin = {}
     # what this reader may search (07 §7.8 `hidden`, 07 §7.4): never naming a
     # hidden or deposit collection of the same plugin
-    for c in collections_mod.load_public():
+    public = collections_mod.load_public()
+    searched = set(body.collections or ())
+    for c in sorted(public, key=lambda c: c.name not in searched):
         by_plugin.setdefault(c.plugin, c.name)
     for h in result.get("hits", []):
         plugin = str(h.get("chunk_id", "")).split(":", 1)[0]
