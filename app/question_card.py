@@ -78,7 +78,7 @@ import threading
 import time
 from typing import Any, Callable, Iterable
 
-from app import model_load, model_pins
+from app import model_load, model_pins, query_trace
 
 #: a busy encoder LocalAI refused to stop is asked again this many times …
 UNLOAD_TRIES = 4
@@ -553,8 +553,9 @@ def load_ahead(collections: Iterable[Any], *, speed: bool = False, background: b
                     _ahead_flying[key] = size
                 room -= size                  # this beat's own, in flight or already done
                 now.add(key)
-                t = threading.Thread(target=_warm_ahead, args=(key, warm), name=f"question-ahead-{key[1]}",
-                                     daemon=True)
+                # the admin's question it loads for, its asks noted as made ahead (app/query_trace.py)
+                t = threading.Thread(target=query_trace.ahead(_warm_ahead), args=(key, warm),
+                                     name=f"question-ahead-{key[1]}", daemon=True)
                 mine.append(t)
                 ahead.loads.append(t)
                 todo.pop(0)
@@ -569,6 +570,7 @@ def load_ahead(collections: Iterable[Any], *, speed: bool = False, background: b
             if todo and ahead.wait(every):
                 break
 
+    run = query_trace.ahead(run)      # ahead of the stages, in this thread or its own
     if not background:
         run()
         return ahead
@@ -692,6 +694,7 @@ def after_search(collections: Iterable[Any], *, speed: bool = False,
                 warm()
             except Exception:   # noqa: BLE001 — loaded at its first request instead
                 pass
+    run = query_trace.ahead(run)      # the answer's models, ahead of the answer
     if not background:
         run()
         return None
