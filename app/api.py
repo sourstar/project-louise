@@ -1461,6 +1461,9 @@ async def audio_speech(request: Request):
     viewer = getattr(request.state, "viewer", None)
     admin = auth.admin(viewer)
     mine = users.voice_of(auth.account(viewer))
+    # the question's chain at its voice (app/question_chain.py): text to speech kept, the first model next
+    from . import question_card, question_chain
+    question_card.chain_voice(question_chain.owner_of(viewer))
     # an admin's reading, its first sentence traced (app/query_trace.py): the
     # speech model's state and return when an answer begins to be read
     from . import query_trace

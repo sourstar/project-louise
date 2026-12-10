@@ -174,6 +174,10 @@ def fresh_worker_state():
             t.cancel()
         speech._timers.clear()
         speech._in_flight.clear()
+    # nor a person's question's chain (app/question_chain.py): one test's relay answer
+    # left live would narrow the next test's question protection to its stages
+    from app import question_chain
+    question_chain.reset()
     yield
 
 

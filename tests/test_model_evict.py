@@ -581,3 +581,33 @@ def test_a_question_keeps_the_pin_of_a_voice_call_running_and_a_sentence_takes_n
         assert "speech" not in released, "the next sentence's claim takes no voice pin"
     with dispatch.question(linger=0.0):
         assert {"speech", "speech-input"} <= set(released)
+
+
+def test_with_a_question_s_chain_only_its_running_and_next_stages_stay(card, monkeypatch):
+    """Item 3 (operator, 2026-12-10; app/question_chain.py): a finished stage's model is no longer the
+    question's — it gives way, parked where admitted, else paged, in Belady's order over the chain's
+    next use. A model asked outside any chain stays as before."""
+    from app import question_chain
+    from app.rage import dispatch
+    got: list[dict] = []
+    monkeypatch.setattr(model_evict, "need_of", lambda server, model: 6_000 * MIB)
+    monkeypatch.setattr(model_evict, "make_room",
+                        lambda server, **kw: got.append(kw) or model_evict.Outcome(True))
+    card({})
+    question_chain.reset()
+    try:
+        enc, rr, chat, tts = ((S, m) for m in ("vega-qwen3-embedding-4b", "louise-rerank-nemotron-1b",
+                                               "louise-chat-35b", "tts-omnivoice"))
+        question_chain.step("user:augusto", "search", [(chat, None), (enc, None), (rr, None)],
+                            {"answer": [(chat, None)], "voice": [(tts, None)]})
+        question_chain.step("user:augusto", "answer", [(chat, None)], {"voice": [(tts, None)]})
+        with dispatch.searching():
+            for m in (enc, rr, (S, "a-model-of-no-chain")):
+                model_evict.question_asked(*m)
+            model_evict.before_load(S, "tts-omnivoice")
+        kw = got[-1]
+        assert kw["question"] is True and kw["preempt"] is True
+        assert set(kw["protect"]) == {chat, tts, (S, "a-model-of-no-chain")}, "the encoder and reranker are done"
+        assert kw["next_use"](enc) is None and kw["next_use"](tts) == 1
+    finally:
+        question_chain.reset()

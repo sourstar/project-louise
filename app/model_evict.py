@@ -1557,9 +1557,22 @@ def room_before_load(server: str, model: str) -> Outcome | None:
     # it does not use rather than wait or page beside it; every model its questions asked
     # for stays (a leg's busy encoder is never taken by the next leg's load)
     asked = question_asked(server, model) if model_use.counts() else None
+    protect: set[tuple[str, str]] = set()
+    nxt = None
+    if asked is not None:
+        from app import question_chain
+        if question_chain.live():
+            # THE QUESTION'S CHAIN (operator, 2026-12-10, item 3; app/question_chain.py): of its models
+            # only the running stage's and the next one's stay, and one it uses again later; a finished
+            # stage's gives way, parked where admitted, else paged, in Belady's order over `next_use`.
+            # A model asked outside any chain stays as before
+            protect = question_chain.protected() | (set(asked) - question_chain.models())
+            nxt = question_chain.next_use
+        else:
+            protect = set(question_models()) | asked
     got = make_room_for(server, model, horizon=horizon_for(server, model), page=bool(model_use.counts()),
                         preempt=asked is not None, question=asked is not None,
-                        protect=set(question_models()) | asked if asked is not None else ())
+                        protect=protect, next_use=nxt)
     return replace(got, question=True) if asked is not None else got
 
 
