@@ -21,6 +21,13 @@ CLIPS = (3, 5)
 CLIP_S = (4.0, 15.0)
 #: the speech of all the clips together, after the VAD
 MIN_SPEECH_S = 20.0
+#: ONE clip's speech after the VAD, at least: identification's own floor
+#: (speaker.MIN_SPEECH_S). Under it — a silent recording the VAD trims to
+#: nothing — the clip is refused by its number BEFORE anything is embedded:
+#: the encoder answered an empty clip with HTTP 400, which the reader was
+#: told was a passing fault ("try again in a moment"; München's live check,
+#: 2026-12-10)
+MIN_CLIP_SPEECH_S = speaker.MIN_SPEECH_S
 #: what one upload may hold: five clips of 15 s at 32 kB/s, and the form
 MAX_BYTES = 5 * int(CLIP_S[1] * 32000 + 44) + 64 * 1024
 
@@ -82,6 +89,11 @@ def enrol(name: str, clips: list[bytes], consent: str) -> voiceprints.Voiceprint
         raise EnrolRefused(f"{len(clips)} recording(s): {CLIPS[0]} to {CLIPS[1]} are needed")
     url = speaker.server()
     got = [speech_of(audio, i + 1, url) for i, audio in enumerate(clips)]
+    for i, c in enumerate(got):
+        if c.seconds < MIN_CLIP_SPEECH_S:
+            heard = "no speech" if c.seconds < 0.3 else f"only {c.seconds:.1f} s of speech"
+            raise EnrolRefused(f"recording {i + 1} has {heard} in it: press Record and read the sentence aloud",
+                               clip=i + 1)
     total = sum(c.seconds for c in got)
     if total < MIN_SPEECH_S:
         raise EnrolRefused(f"{total:.1f} s of speech in all: at least {MIN_SPEECH_S:.0f} s are needed — "

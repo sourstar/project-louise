@@ -551,3 +551,19 @@ def test_two_enrolments_of_one_account_in_one_process_do_not_share_a_temporary_f
     [t.join(30) for t in ts]
     assert errors == [] and voiceprints.load("anna") is not None
     assert not list(voiceprints.directory().glob(".*.tmp"))
+
+
+def test_a_silent_clip_is_refused_by_its_number_before_anything_is_embedded(encoder, monkeypatch):
+    """München's live check, 2026-12-10: a silent recording, trimmed to nothing
+    by the VAD, reached the encoder, which answered HTTP 400, and the reader
+    was told "try again in a moment". It is refused on its own screen, in plain
+    words, and nothing is embedded."""
+    write_platform(MODEL, '[speech]\nvad_model = "vad-x"\n')
+    _, token = users.add("anna")
+    spans = iter([[(0, RATE * 8)], [(0, RATE * 8)], [], [(0, RATE * 8)]])
+    monkeypatch.setattr(transcribe, "segments", lambda url, model, f, *a, **k: next(spans))
+    r = _enrol(TestClient(_app()), token, [wav(8)] * 4)
+    assert r.status_code == 422
+    assert r.json() == {"detail": "recording 3 has no speech in it: press Record and read the sentence aloud",
+                        "clip": 3, "more": False}
+    assert encoder["calls"] == [] and not voiceprints.exists("anna")
