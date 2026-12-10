@@ -4687,6 +4687,10 @@ def _acquire_retried(collection, why: str) -> None:
 #: collections whose re-check was asked while their fetch was running, asked
 #: once it ends. Guarded by `_acquire_lock`.
 _ask_again_owed: set[str] = set()
+#: the threads `_ask_again` started, by collection: one still starting its
+#: fetch counts as running (review of 44a0ec9c, 4: a second press while the
+#: first thread had not yet registered its fetch started a second thread)
+_ask_again_threads: dict[str, threading.Thread] = {}
 ASK_AGAIN_REASON = "the origin asked again for what it held back"
 
 
@@ -4706,11 +4710,15 @@ def _ask_again(active, node_con=None) -> list[str]:
         live = {c.name: c for c in active}
         _ask_again_owed.intersection_update(live)    # not run now: its manifest keeps the request
         due = sorted(n for n in _ask_again_owed
-                     if not ((t := _acquire_threads.get(n)) is not None and t.is_alive()))
+                     if not any((t := threads.get(n)) is not None and t.is_alive()
+                                for threads in (_acquire_threads, _ask_again_threads)))
         _ask_again_owed.difference_update(due)
-    for n in due:
-        threading.Thread(target=_ask_again_fetch, args=(live[n],), name=f"acquire-again-{n}",
-                         daemon=True).start()
+        for n in due:
+            # registered and started under the lock, as `_acquire`'s own are
+            t = threading.Thread(target=_ask_again_fetch, args=(live[n],), name=f"acquire-again-{n}",
+                                 daemon=True)
+            _ask_again_threads[n] = t
+            t.start()
     return due
 
 

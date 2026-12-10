@@ -1856,6 +1856,14 @@ class TreeUnits(CellarUnits):
         _degraded_into_rage(Path(collection.corpus_dir))
         return _held_but_due(files, pending, Path(collection.corpus_dir))
 
+    def carry_degraded(self, collection) -> None:
+        """The RAGE marks this fetcher still owes (`_degraded_into_rage`),
+        written before a request to ask the origin again looks them up — so
+        they reach `prepare` with the pass's pending units, and their
+        languages' newer Data Dump is built in first (the engine; review of
+        44a0ec9c, B2). Idempotent, as in `prepare`."""
+        _degraded_into_rage(Path(collection.corpus_dir))
+
     def _prepare_bulk_held(self, dump_base, collection, langs, pending, endpoint) -> None:
         """`_prepare_bulk`, whatever stops it holding the pass back (review of
         7eb82ba1, 1: an OSError in the listing phase — ENOSPC on the fast

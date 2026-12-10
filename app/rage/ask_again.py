@@ -27,10 +27,16 @@ and in one line at its end. The request is a one-shot: recorded in the
 collection's own manifest (its physical identity, never its name), read by
 the pass's planning, and cleared when a pass that took it RUNS TO ITS END.
 A pass stopped, held back or ended by a busy manifest leaves it for the
-next pass, which asks again what is still held back then. A unit the pass
-could not ask — the origin refused us, the day's request cap, a unit that
-waits for its listing — is counted in the end line and goes back to its
-usual rule: never asked again pass after pass on one press.
+next pass, which asks what is still held back AND was not asked under the
+same request: ONCE PER PRESS, however many passes it takes. A pass that
+stops records the units it asked (`record_asked`, beside the request under
+its own key, so the request a card reads stays small), and the next pass
+leaves them to their usual rule (`asked_under`; review of 44a0ec9c, 3: the
+Met's passes are stopped for days, and each restart re-asked its whole
+unserved ledger). A newer press starts a new record. A unit the pass could not ask — the
+origin refused us, the day's request cap, a unit that waits for its
+listing — is counted in the end line and goes back to its usual rule:
+never asked again pass after pass on one press.
 
 THE PASS'S SET (`begin`/`asked`/`end`): the units this pass asks again,
 by their completion mark's path, for a unit fetcher that would otherwise
@@ -57,6 +63,8 @@ from . import degraded
 
 #: the request, in the collection's manifest `control` table
 KEY = "rage_ask_again"
+#: the units asked under it by passes that stopped before their end
+ASKED_KEY = "rage_ask_again_asked"
 #: how many threads look for degraded marks among the held units (a stat
 #: each: I/O, so threads — CLAUDE.md "Multi-threading is a must")
 LOOK_THREADS = 16
@@ -99,12 +107,47 @@ def settle(con, entry: dict) -> bool:
         now = pending(con)
         cleared = now is not None and now.get("id") == entry.get("id")
         if cleared:
-            con.execute("UPDATE control SET value='' WHERE key=?", (KEY,))
+            con.execute("UPDATE control SET value='' WHERE key IN (?,?)", (KEY, ASKED_KEY))
         con.execute("COMMIT")
     except BaseException:
         con.execute("ROLLBACK")
         raise
     return cleared
+
+
+def asked_under(con, entry: dict | None) -> set[str]:
+    """The units passes under `entry` asked already (`record_asked`): left to
+    their usual rule by the next pass. Empty for another request's record."""
+    if not entry:
+        return set()
+    row = con.execute("SELECT value FROM control WHERE key=?", (ASKED_KEY,)).fetchone()
+    try:
+        got = json.loads(row[0]) if row and row[0] else None
+    except (TypeError, ValueError):
+        return set()
+    if not isinstance(got, dict) or got.get("id") != entry.get("id"):
+        return set()
+    return {str(r) for r in got.get("asked") or ()}
+
+
+def record_asked(con, entry: dict, rel_paths) -> bool:
+    """A pass under `entry` that stopped before its end asked these units:
+    added to the record, where `entry` is still the request (a newer press
+    starts its own). BEGIN IMMEDIATE: a read, then a write."""
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        now = pending(con)
+        kept = now is not None and now.get("id") == entry.get("id")
+        if kept:
+            asked = sorted(asked_under(con, entry) | {str(r) for r in rel_paths})
+            con.execute("INSERT INTO control(key,value) VALUES(?,?) "
+                        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                        (ASKED_KEY, json.dumps({"id": entry.get("id"), "asked": asked})))
+        con.execute("COMMIT")
+    except BaseException:
+        con.execute("ROLLBACK")
+        raise
+    return kept
 
 
 def degraded_among(corpus_dir: Path, rel_paths: list[str], *,
@@ -204,6 +247,5 @@ def said(entry: dict) -> str:
     return f"asked {entry.get('at', '?')} by {entry.get('by', '?')}"
 
 
-
-__all__ = ["KEY", "request", "pending", "settle", "refusal", "ask", "degraded_among", "begin", "end",
-           "asked", "said"]
+__all__ = ["KEY", "ASKED_KEY", "request", "pending", "settle", "asked_under", "record_asked", "refusal",
+           "ask", "degraded_among", "begin", "end", "asked", "said"]

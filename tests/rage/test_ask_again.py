@@ -193,6 +193,88 @@ def test_a_stopped_pass_keeps_the_request_for_the_next_one(tmp_path):
     assert not ask_again.asked(collection.corpus_dir / "a/1/mark.xml")
 
 
+def test_a_pass_stopped_mid_pool_keeps_the_request_and_the_next_asks_only_the_rest(tmp_path):
+    """Review of 44a0ec9c, B1: the pool returns normally on a stop, having
+    only stopped starting units — the request is kept, what the pass asked is
+    recorded, and the next pass asks the rest once (nit 3: once per press)."""
+    stop = threading.Event()
+
+    class StopsAfterOne(AskedUnits):
+        def fetch(self, endpoint, remote, dest):
+            n = super().fetch(endpoint, remote, dest)
+            stop.set()                          # SIGTERM, node stop, pause: mid-pool
+            return n
+
+    units = StopsAfterOne(still=["a/1/mark.xml", "a/2/mark.xml"], unserved=["a/3/mark.xml"])
+    con, collection, spec = _setup(tmp_path, units)
+    engine.run_acquisition(con, collection, spec, "demo")
+    for n in (1, 2):
+        degraded.mark(collection.corpus_dir / f"a/{n}/mark.xml", why="not whole", lacks=[{"part": "p.jpg"}])
+    entry = ask_again.request(con, by="test")
+
+    engine.run_acquisition(con, collection, spec, "demo", stop=stop)
+    assert len(units.fetched) == 1, units.fetched
+    first = units.fetched[0]
+    assert ask_again.pending(con) == entry, "stopped: the request stands"
+    assert ask_again.asked_under(con, entry) == {first}, "what it asked is recorded"
+    stopped = _said(con, "asking the origin again (")
+    assert len(stopped) == 1 and "stopped before the pass's end" in stopped[0] \
+        and "the next pass asks the 2 not asked yet" in stopped[0], stopped
+    assert _said(con, "asked the origin again") == [], "no end line: the pass did not end"
+
+    units.fetched.clear()
+    engine.run_acquisition(con, collection, spec, "demo")
+    assert sorted(units.fetched) == sorted({"a/1/mark.xml", "a/2/mark.xml", "a/3/mark.xml"} - {first}), \
+        "the rest asked once; the one asked before the stop keeps its usual rule"
+    assert "1 asked under it by a pass that stopped, not asked again" in _said(con, "asking the origin again what")[-1]
+    assert ask_again.pending(con) is None and ask_again.asked_under(con, entry) == set(), \
+        "ran to its end: the request and its record are cleared"
+
+
+def test_a_newer_press_asks_everything_again(tmp_path):
+    con = _con(tmp_path)
+    first = ask_again.request(con, by="test")
+    assert ask_again.record_asked(con, first, ["a/1/mark.xml"]) is True
+    assert ask_again.asked_under(con, first) == {"a/1/mark.xml"}
+    second = ask_again.request(con, by="test")
+    assert ask_again.asked_under(con, second) == set(), "the record is the older request's"
+    assert ask_again.record_asked(con, first, ["a/2/mark.xml"]) is False, "a pass of the older one writes nothing"
+    assert ask_again.asked_under(con, second) == set()
+
+
+def test_the_degraded_units_reach_prepare_so_the_bulk_is_used_first(tmp_path):
+    """Review of 44a0ec9c, B2: Cellar's prepare builds a newer Data Dump only
+    for the languages of the units it is handed. The degraded units asked again
+    are handed to it — those the fetcher still owed a mark for too
+    (`carry_degraded`, written before the look-up)."""
+
+    class Preparing(AskedUnits):
+        def __init__(self, **kw):
+            super().__init__(**kw)
+            self.handed: list[list[str]] = []
+            self.carried = 0
+
+        def carry_degraded(self, collection):
+            self.carried += 1
+            degraded.mark(collection.corpus_dir / "a/2/mark.xml", why="an older record", lacks=[{"part": "x"}])
+
+        def prepare(self, files, pending, collection, endpoint):
+            self.handed.append(sorted(f.rel_path for f in pending))
+            return []
+
+    units = Preparing()
+    con, collection, spec = _setup(tmp_path, units)
+    engine.run_acquisition(con, collection, spec, "demo")
+    assert units.carried == 0, "a plain pass carries nothing (prepare does, as before)"
+    degraded.mark(collection.corpus_dir / "a/1/mark.xml", why="not whole", lacks=[{"part": "p.jpg"}])
+    units.fetched.clear()
+    ask_again.request(con, by="test")
+    engine.run_acquisition(con, collection, spec, "demo")
+    assert units.carried == 1
+    assert {"a/1/mark.xml", "a/2/mark.xml"} <= set(units.handed[-1]), units.handed
+    assert {"a/1/mark.xml", "a/2/mark.xml"} <= set(units.fetched)
+
+
 # ---- the Met: a held object asked again with the JSON unchanged ---------------------------
 
 def test_the_met_asks_only_the_images_it_did_not_give_when_the_json_is_the_held_one(tmp_path, monkeypatch):
@@ -244,6 +326,7 @@ def test_the_worker_starts_the_fetch_now_or_when_the_running_one_ends(monkeypatc
     names = iter([["alpha", "beta", "gone"], [], []])
     monkeypatch.setattr(node_state, "take_ask_again", lambda con=None: next(names))
     monkeypatch.setattr(worker, "_ask_again_owed", set())
+    monkeypatch.setattr(worker, "_ask_again_threads", {})
     started: list[str] = []
     done = threading.Event()
     monkeypatch.setattr(worker, "_ask_again_fetch", lambda c: started.append(c.name) or done.set())
@@ -260,6 +343,28 @@ def test_the_worker_starts_the_fetch_now_or_when_the_running_one_ends(monkeypatc
     done.clear()
     assert worker._ask_again(active) == ["beta"]
     assert done.wait(5) and started == ["alpha", "beta"] and worker._ask_again_owed == set()
+
+
+def test_a_second_press_while_the_first_is_starting_starts_nothing_more(monkeypatch):
+    """Review of 44a0ec9c, 4: the thread `_ask_again` started counts as the
+    collection's fetch until it ends — a second press meanwhile is owed, not
+    a second thread."""
+    from app import node_state, worker
+    names = iter([["alpha"], ["alpha"], []])
+    monkeypatch.setattr(node_state, "take_ask_again", lambda con=None: next(names))
+    monkeypatch.setattr(worker, "_ask_again_owed", set())
+    monkeypatch.setattr(worker, "_ask_again_threads", {})
+    release, started = threading.Event(), []
+    monkeypatch.setattr(worker, "_ask_again_fetch", lambda c: started.append(c.name) or release.wait(5))
+    active = [types.SimpleNamespace(name="alpha")]
+    assert worker._ask_again(active) == ["alpha"]
+    assert worker._ask_again(active) == [], "the first is still starting its fetch"
+    assert worker._ask_again_owed == {"alpha"}
+    release.set()
+    worker._ask_again_threads["alpha"].join(5)
+    assert worker._ask_again(active) == ["alpha"], "owed: asked once the first ended"
+    worker._ask_again_threads["alpha"].join(5)
+    assert started == ["alpha", "alpha"]
 
 
 def test_the_worker_asks_nothing_more_when_a_pass_took_the_request_meanwhile(tmp_path, monkeypatch):
