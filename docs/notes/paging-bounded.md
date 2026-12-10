@@ -192,12 +192,29 @@ was always whole.
 
 **Decided (the operator, 2026-12-10, verbatim: "1 but it takes some seconds so it's a last resort for the future,
 2 and 3 yes"; the ARC's `zfs_arc_sys_free` stays 6 GiB, nothing changes on the host).**
-- **2, built** (app/model_evict.py `make_room`, `before_load`). A question's load takes the room the models it does
-  not use give, oldest real use first and busy ones last. Then what is still short PAGES, as any load of the mode,
-  within the host's floor. Its own calls (another leg's query, the answer being written) do not hold it back.
-  Where the floor still refuses, the step is dropped AT ONCE (`Outcome.question`): the leg is withheld, or the list
-  is left in fused order, and the model is asked again with the next request. It is never waited out for
-  `WORK_WAIT_S`. Every other load keeps its wait.
+- **2, built** (app/model_evict.py `make_room` `question`, `before_load`, `step_goes_on_without`; reworked
+  after München's review of 685e20b5, which was NOT READY: it stopped models and then dropped the step all the
+  same, paged beside a gate's pin and beside the question's own busy chat, let the plan's room
+  (`question_card._lru_room`) page, and let two legs read the host before either paged).
+  - A question's load pages AS ANY LOAD OF ITS MODE. Where nothing works on the card it pages first and unloads
+    nothing. Beside work — the question's own (the answer being written), a pin's, anyone's — it never pages
+    (rule A, 2026-11-30): a busy model it does not use gives way (pre-emption, 2026-12-07), and where that leaves
+    nothing working beside it the rest pages; otherwise the load waits for the work as any load does.
+  - Before anything gives way, the remainder is checked against the host's floor: a page the host cannot take
+    stops nothing. The fewest stops: the busy models it may take, then the ones that park, and only where the host
+    needs it the others. An unread host stops nothing for a page.
+  - Its own models give way only by parking while a page could take their room (Belady's order over the chain's
+    `next_use`, which item 3 supplies), and by a stop only where the floor refuses the page.
+  - A page PROMISES its bytes under the lock it read the host with (`_paging`, until the load ends): a second
+    leg reads the host with the first one's bytes counted out. The engine's own guard (0038) still checks each
+    buffer; a cgroup reservation is the standard we did not adopt (one process, one card).
+  - Where the floor refuses, a step that has a fallback is dropped AT ONCE (`Outcome.dropped`, a LoadDeferred
+    with no wait in its bound): the dense leg is withheld, the reranker leaves the fused order, the query stays
+    untranslated, and the model is asked again with the next request. The answer and the voice have no fallback
+    and keep their bounded wait, as does every load that is no question's.
+  - **The question of 15:25Z would still be dropped**, only at once instead of after 30 s: 17,088 − 12,288 =
+    4,800 MiB above the floor is less than the encoder's 5,705 MiB over the card plus a context's 3,262. Only
+    item 1 (the ARC counted) or item 3 (the chain's models parked ahead) would have given it the room.
 - **3, the engine session's, a design** (the operator, the same day, verbatim: "Point 3 was actually a design note:
   the query has a definite workflow; every module can be pre-loaded while the previous is processing and unloaded
   afterwards. At the end the first model of the chain is loaded again"). The question's chain is fixed (speech to

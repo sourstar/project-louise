@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -663,36 +664,168 @@ def test_a_page_only_room_where_the_rule_unloads_is_refused(card):
     assert out.fits is False and r.unloaded == [], "outside a paging rule nothing pages, and nothing gives way"
 
 
-# ---- A PERSON'S QUESTION PAGES, AND IS NEVER KEPT WAITING (operator, 2026-12-10) ----------
-# The question of 15:25Z (München): in query mode, the card full of the question's own
-# models and nothing that could give way, paging was off for a question's load; gutenberg's
-# query encoder and the reranker were each refused by the host's floor, waited 30 s, and
-# were dropped. The operator: "2 and 3 yes" — what giving way leaves short pages, and a step
-# still short is dropped AT ONCE, never after 30 s.
+# ---- A PERSON'S QUESTION'S LOAD PAGES AS ANY LOAD OF ITS MODE (operator, 2026-12-10) -------
+# The question of 15:25Z (München): in query mode a question's load never paged; gutenberg's
+# query encoder and the reranker were each refused by the host's floor, waited 30 s, and were
+# dropped. The operator: "2 … yes" — a question's loads page like any query-mode load, and a
+# step still short is dropped AT ONCE, never after 30 s. München's review of 685e20b5 (NOT
+# READY): it unloaded models and then dropped the step all the same, paged beside a pin's work
+# and its own, and let the plan's room page. Rule A stands for a question as for any load:
+# nothing pages beside work (operator, 2026-11-30, "D+A").
 
-def test_a_question_s_load_pages_where_only_its_own_models_are_on_the_card(query):
-    r = query({"louise-chat-35b": 21_000, "louise-translate-madlad": 5_000}, extra_mib=4_000,
-              cpu={"louise-chat-35b": 95.0})                       # the answer is being written
+def _question(r, **kw) -> model_evict.Outcome:
+    return model_evict.make_room(S, horizon=NOW, page=True, preempt=True, question=True, **kw)
+
+
+def test_a_question_s_load_pages_first_where_nothing_works_and_unloads_nothing(query):
+    r = query({"louise-chat-35b": 21_000, "louise-translate-madlad": 5_000}, extra_mib=4_000)
     _used(louise_chat_35b=0.001, louise_translate_madlad=0.01)
     mine = {(S, "louise-chat-35b"), (S, "louise-translate-madlad")}
-    out = model_evict.make_room(S, need=5_685 * MIB, horizon=NOW, for_what="vega-qwen3-embedding-4b",
-                                exclude=("vega-qwen3-embedding-4b",), page=True, preempt=True, protect=mine)
+    out = _question(r, need=5_685 * MIB, for_what="vega-qwen3-embedding-4b", exclude=("vega-qwen3-embedding-4b",),
+                    protect=mine)
     assert out.fits and out.why == "paged" and out.paged > 0, out.why
-    assert r.unloaded == [], "its own models stay, its own work does not hold it back"
+    assert r.unloaded == [] and r.calls["shutdown"] == 0
 
 
-def test_a_question_s_load_takes_what_gives_way_first_then_pages_the_rest(query):
+def test_a_question_s_load_never_pages_beside_its_own_work_and_waits_for_it(query, monkeypatch):
+    """München's review, 3: the answer being written is work too — the GuC does not ask whose
+    job's buffers it moved. The load waits for it as any load (a leg's query: a second), and
+    pages once it has ended: a step with a fallback is no exception, since this wait ends."""
+    from app.rage import dispatch
+    r = query({"louise-chat-35b": 21_000, "louise-translate-madlad": 5_000}, extra_mib=4_000,
+              cpu={"louise-chat-35b": 95.0})
+    _used(louise_chat_35b=0.001, louise_translate_madlad=0.01)
+    mine = {(S, "louise-chat-35b"), (S, "louise-translate-madlad")}
+    out = _question(r, need=5_685 * MIB, for_what="vega-qwen3-embedding-4b", exclude=("vega-qwen3-embedding-4b",),
+                    protect=mine)
+    assert out.fits is False and out.deferred and out.paged == 0 and out.working == ("louise-chat-35b",)
+    assert out.host == "" and r.unloaded == [] and "the load waits" in out.why
+    monkeypatch.setattr(model_evict, "need_of", lambda server, model: 5_685 * MIB)
+    monkeypatch.setattr(model_evict, "horizon_for", lambda server, model: NOW)
+    slept: list[float] = []
+
+    def sleep(s: float) -> None:
+        slept.append(s)
+        r.cpu["louise-chat-35b"] = 0.0                  # the answer's sentence is written
+        model_load.reset()
+    clock = iter(float(i) for i in range(1_000))
+    with dispatch.searching(), model_evict.step_goes_on_without():
+        for m in ("louise-chat-35b", "louise-translate-madlad"):
+            model_evict.question_asked(S, m)
+        got = model_evict.before_load(S, "vega-qwen3-embedding-4b", sleep=sleep, clock=lambda: next(clock))
+    assert got is not None and got.fits and got.why == "paged" and not got.dropped
+    assert slept == [model_evict.WORK_POLL_S] and r.unloaded == []
+
+
+def test_a_question_s_load_never_pages_beside_a_pins_work(query, monkeypatch):
+    """München's repro of 685e20b5: a gate's pin, and the question's load said "paged"."""
+    from app import model_pins
+    r = _full(query)
+    monkeypatch.setattr(model_pins, "_applies", lambda server, model: True)
+    assert model_pins.hold(S, "vega-qwen3-embedding-4b", "worker gate x") is True
+    out = _question(r, need=6_000 * MIB, for_what="m", exclude=("m",))
+    assert out.fits is False and out.deferred and out.paged == 0 and out.why != "paged"
+    assert out.working == ("vega-qwen3-embedding-4b",) and r.unloaded == []
+    model_pins.release("worker gate x")
+
+
+def test_a_question_s_load_stops_the_busy_model_it_does_not_use_and_pages_the_rest(query):
+    """The busy describer goes (a question pre-empts, 2026-12-07) and nothing then works beside
+    the load: what is short pages. The idle model that cannot park stays, and is paged — the
+    fewest stops (München's review: 685e20b5 stopped it too)."""
     r = query({"louise-chat-35b": 21_000, "vega-dar-legal-it": 2_000, "louise-describe-35b": 3_000},
               extra_mib=4_000, cpu={"louise-describe-35b": 95.0})
     _used(louise_chat_35b=0.001, vega_dar_legal_it=5, louise_describe_35b=0.01)
-    out = model_evict.make_room(S, need=8_000 * MIB, horizon=NOW, for_what="louise-rerank-nemotron-1b",
-                                exclude=("louise-rerank-nemotron-1b",), page=True, preempt=True,
-                                protect={(S, "louise-chat-35b")})
-    assert r.unloaded == ["vega-dar-legal-it", "louise-describe-35b"], "the idle one, then the busy one it does not use"
-    assert out.fits and out.why == "paged" and 0 < out.paged < 8_000 * MIB, "only what they left short pages"
+    out = _question(r, need=8_000 * MIB, for_what="louise-rerank-nemotron-1b",
+                    exclude=("louise-rerank-nemotron-1b",), protect={(S, "louise-chat-35b")})
+    assert r.unloaded == ["louise-describe-35b"], "the busy one it does not use; dar-legal stays"
+    assert out.fits and out.why == "paged" and 0 < out.paged < 8_000 * MIB
 
 
-def test_a_question_s_load_short_of_the_host_is_dropped_at_once_never_after_30_s(query, monkeypatch):
+def test_a_question_s_load_the_host_cannot_take_stops_nothing(query):
+    """München's repro of 685e20b5: the describer was stopped AND the step deferred. What the
+    giving way would leave short is checked against the host BEFORE anything gives way."""
+    r = query({"louise-chat-35b": 21_000, "louise-describe-35b": 1_000}, extra_mib=9_000,
+              cpu={"louise-describe-35b": 95.0})
+    _used(louise_chat_35b=0.001, louise_describe_35b=0.01)
+    query.host["available"] = 2 * GIB
+    out = _question(r, need=8_000 * MIB, for_what="m", exclude=("m",), protect={(S, "louise-chat-35b")})
+    assert out.fits is False and out.deferred and out.working == () and "under its floor" in out.host
+    assert r.unloaded == [] and r.calls["shutdown"] == 0
+    assert "the load waits" not in out.why, "nothing waits for the host (München's review, 5)"
+
+
+def test_a_question_s_load_unloads_nothing_on_a_host_it_cannot_read(query):
+    """München's review, 4: an unread host let the load page. A question unloads nothing on a
+    promise it cannot check; unloads that make the WHOLE room need no host, and are made."""
+    r = _full(query)
+    query.host["available"] = None
+    out = _question(r, need=12_000 * MIB, for_what="m", exclude=("m",))
+    assert out.fits is False and out.deferred and out.host == "the host's memory cannot be read"
+    assert r.unloaded == []
+    out = _question(r, need=6_000 * MIB, for_what="m", exclude=("m",))
+    assert out.fits and out.paged == 0 and r.unloaded == ["vega-qwen3-embedding-4b"], \
+        "the oldest use gives the whole room: nothing pages"
+
+
+def test_the_plans_room_unloads_all_it_is_asked_or_nothing_and_never_pages(query):
+    """München's review, 2: `question_card._lru_room` asks `preempt` without `question` — the room
+    a question's PLAN needs, which `load_ahead` relies on making all or nothing. It never pages."""
+    r = _full(query)
+    out = model_evict.make_room(S, need=12_000 * MIB, horizon=NOW, for_what="the plan", preempt=True)
+    assert out.fits is False and out.paged == 0 and r.unloaded == [], "cannot give all: gives nothing"
+    out = model_evict.make_room(S, need=6_000 * MIB, horizon=NOW, for_what="the plan", preempt=True)
+    assert out.fits and out.paged == 0 and out.why != "paged" and r.unloaded == ["vega-qwen3-embedding-4b"]
+
+
+def test_two_loads_paging_at_once_never_cross_the_hosts_floor_together(query):
+    """München's review, 4: two legs read MemAvailable before either paged. A page PROMISES its
+    bytes under the lock it read the host with; the next one reads with them counted out, until
+    the first load has ended and the host says what it holds."""
+    _full(query)
+    free = int(0.95 * 32_656 * MIB) - (5_000 + 1_700 + 21_250) * MIB
+    short = 6_000 * MIB - free
+    query.host["available"] = 12 * GIB + resident.CONTEXT_RESERVE + short + 1_000 * MIB
+    kw = {"need": 6_000 * MIB, "horizon": NOW - 100 * H, "page": True}
+    assert model_evict.make_room(S, for_what="a", exclude=("a",), **kw).why == "paged"
+    out = model_evict.make_room(S, for_what="b", exclude=("b",), **kw)
+    assert out.fits is False and out.deferred and "promised to loads paging now" in out.why
+    model_evict.load_ended(S, "a", True)
+    assert model_evict.make_room(S, for_what="b", exclude=("b",), **kw).why == "paged"
+
+
+def test_a_question_s_own_models_go_last_the_one_needed_furthest_first():
+    """Belady's MIN (1966): the chain makes the future known (operator, 2026-12-10)."""
+    L = model_evict.Loaded
+    loaded = [L("b", 1, NOW - H), L("c", 1, NOW - H), L("a", 1, NOW - 2 * H), L("d", 1, NOW - 3 * H, busy=True)]
+    order = [v.model for v in model_evict.eligible(loaded, NOW, preempt=True, next_use={"b": 1, "c": 3}.get)]
+    assert order == ["a", "d", "c", "b"], "those no question needs first (idle before busy), then the furthest"
+    assert [v.model for v in model_evict.eligible(loaded, NOW, preempt=True)] == ["a", "b", "c", "d"], \
+        "without a chain: the oldest use first, as before"
+
+
+def test_a_question_s_own_model_gives_way_only_by_parking_while_the_host_can_take_a_page(query):
+    """"Both: parked where possible, else paged" (operator, 2026-12-10): the translator the
+    chain needs again cannot park, so it stays and is paged — stopped only where the host's
+    floor refuses the page."""
+    def run(available_mib: int) -> list[str]:
+        model_evict.reset()
+        model_load.reset()                              # the next /system answer is this card's
+        r = query({"louise-translate-madlad": 5_000, "omnivoice-cpp": 1_700, "louise-describe-35b": 3_000},
+                  extra_mib=21_000, cpu={"louise-describe-35b": 95.0})
+        _used(louise_translate_madlad=9, omnivoice_cpp=5, louise_describe_35b=0.01)
+        query.host["available"] = available_mib * MIB
+        out = _question(r, need=6_000 * MIB, for_what="m", exclude=("m",),
+                        next_use=lambda k: {"louise-translate-madlad": 2}.get(k[1]))
+        assert out.fits, out.why
+        return r.unloaded
+    floor = 12 * 1_024 + resident.CONTEXT_RESERVE // MIB
+    assert run(28 * 1_024) == ["louise-describe-35b"], "the busy one goes, the rest pages"
+    assert run(floor + 500) == ["omnivoice-cpp", "louise-describe-35b", "louise-translate-madlad"], \
+        "the host takes no page: its own goes too, after every other"
+
+
+def test_a_question_s_step_with_a_fallback_is_dropped_at_once_and_the_answer_keeps_its_wait(query, monkeypatch):
     from app.rage import dispatch
     _full(query)
     query.host["available"] = 2 * GIB
@@ -703,11 +836,45 @@ def test_a_question_s_load_short_of_the_host_is_dropped_at_once_never_after_30_s
     with dispatch.searching():
         for m in ("vega-qwen3-embedding-4b", "omnivoice-cpp"):        # the question's own: nothing gives way
             model_evict.question_asked(S, m)
-        got = model_evict.before_load(S, "vega-nemotron-3-embed-1b", **kw)
-        assert got.deferred and got.question and slept == [], "never waited out"
+        with model_evict.step_goes_on_without():                     # the dense leg: the text leg goes on
+            got = model_evict.before_load(S, "vega-nemotron-3-embed-1b", **kw)
+        assert got is not None and got.deferred and got.question and got.dropped and slept == []
         assert "would page to a host with 2,048 MiB available" in got.why
         said = [s for s in query.said if "not loaded for the question" in s]
         assert len(said) == 1 and "dropped at once" in said[0]
-        with model_use.not_work():                                    # Louise's own load keeps its wait
+        got = model_evict.before_load(S, "louise-chat-35b", **kw)    # the answer: no fallback
+        assert got is not None and got.deferred and not got.dropped and slept, "it keeps its bounded wait"
+        slept.clear()
+        with model_use.not_work(), model_evict.step_goes_on_without():   # Louise's own load keeps its wait
             got = model_evict.before_load(S, "vega-nemotron-3-embed-1b", **kw)
-        assert got.deferred and not got.question and slept, "a load that is no question's waits, as before"
+        assert got is not None and got.deferred and not got.question and not got.dropped and slept
+
+
+def test_a_dropped_load_is_deferred_with_no_wait_in_its_bound(query, monkeypatch):
+    """München's review, 5: the LoadDeferred of a dropped step said a 30 s bound nothing waited."""
+    got = model_evict.Outcome(False, 6_000 * MIB, 0, why="m needs 6,000 MiB — the host", host="short",
+                              question=True, dropped=True)
+    monkeypatch.setattr(model_evict, "before_load", lambda server, model: got)
+    monkeypatch.setattr(model_load, "loaded_models", lambda server, max_age_s=None: frozenset())
+    with pytest.raises(model_load.LoadDeferred) as e:
+        model_load.ensure_loaded(S, "m", lambda bound: None, caller="query")
+    assert e.value.bound_s == 0.0
+    monkeypatch.setattr(model_evict, "before_load", lambda server, model: replace(got, dropped=False))
+    with pytest.raises(model_load.LoadDeferred) as e:
+        model_load.ensure_loaded(S, "m", lambda bound: None, caller="query")
+    assert e.value.bound_s == model_evict.WORK_WAIT_S
+
+
+def test_a_question_s_load_unloads_as_before_where_the_rule_does_not_page(card):
+    """Custom mode, the file's "unload": no page is planned that `_page` would refuse."""
+    r = _full(card)
+    out = _question(r, need=6_000 * MIB, for_what="m", exclude=("m",))
+    assert out.fits and out.paged == 0 and r.unloaded == ["vega-qwen3-embedding-4b"]
+
+
+def test_a_question_s_load_whose_paged_load_failed_gets_its_room_by_unloading(query):
+    r = _full(query)
+    assert _question(r, need=6_000 * MIB, for_what="m", exclude=("m",)).why == "paged"
+    model_evict.load_ended(S, "m", False)                # it did not load over the line
+    out = _question(r, need=6_000 * MIB, for_what="m", exclude=("m",))
+    assert out.fits and out.paged == 0 and r.unloaded == ["vega-qwen3-embedding-4b"], out.why

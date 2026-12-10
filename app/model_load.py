@@ -1141,8 +1141,9 @@ def _make_room(server: str, model: str) -> LoadDeferred | None:
     except Exception:   # noqa: BLE001 — the load goes as before
         return None
     if got is not None and got.deferred:
+        # dropped at once (a question's step with a fallback, the host short): nothing was waited for
         return LoadDeferred(f"{model}: not loaded now — {got.why}", model=model,
-                            bound_s=model_evict.WORK_WAIT_S)
+                            bound_s=0.0 if got.dropped else model_evict.WORK_WAIT_S)
     return None
 
 
