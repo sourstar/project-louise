@@ -4070,9 +4070,29 @@ statahead (926318ef) is closed unmerged.
   - That is ~4× under the cold 1,148.6 s, and far over the warm 4–8 s,
     so the metadata is partly evicted between passes.
   - These are B passes: statahead is live (its row's CORRECTION).
+- **Misses per pass, NOT judged** (München, arc.log). arc.log samples
+  node-wide misses/s every 5 min; each pass took the nearest samples ×
+  its seconds, × 6.7 ms:
+
+  | pass | seconds | misses/s | misses | × 6.7 ms |
+  |---|---|---|---|---|
+  | 21:53Z gutenberg-nemo | 272.9 | ~367 | ~100 k | ≈ 670 s |
+  | 23:20Z gutenberg | 275.4 | ~730 | ~200 k | ≈ 1,350 s |
+  | 23:28Z gutenberg | 194.0 | 918 | ~178 k | ≈ 1,190 s |
+  | 03:55Z gutenberg-nemo | 303.2 | 202 (one sample) | ~61 k | ≈ 410 s |
+
+  - The products are 1.4–6× the seconds, which would say statahead helps.
+  - But the counts are the whole node's, every pool's. The SSD pools'
+    misses cost ~0.1 ms, not 6.7, and any other scanner's misses
+    INFLATE the product, so the caveat overstates the gain.
+  - What would judge it is the tank's own disks: one `zpool iostat -v
+    tank 5` during the next gutenberg pass after a gap. Above ~60 reads/s
+    per disk is the deeper queue statahead makes; ~60 or less, it gains
+    nothing and is reverted.
+  - It stays live meanwhile: it is the status quo, and a warm pass costs
+    +4 s with it.
 - **Owed:**
-  - each pass's demand_metadata misses, from arc.log, which judges
-    statahead;
+  - that iostat reading;
   - R1 of the park acceptance, queued behind the voice swap.
 
 ## 2026-12-10 — the wikidata update's snapshot step, killed for memory (04:08Z)
