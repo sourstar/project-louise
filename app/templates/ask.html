@@ -165,14 +165,42 @@
        own. A greeting, a voice and the reader's own settings — never access.
        Filled by /static/voiceprint.js #}
     <div id="voiceprint-choice" hidden style="flex-basis:100%">
-      recognise my voice <span id="voiceprint-state" class="note"></span>
-      <button type="button" id="voiceprint-setup" hidden>set up</button>
-      <button type="button" id="voiceprint-forget" hidden>delete my voiceprint</button>
-      <p id="voiceprint-consent" class="note" hidden></p>
-      <label class="inline check" id="voiceprint-agree-box" hidden>
-        <input type="checkbox" id="voiceprint-agree" style="width:auto"> I agree</label>
-      <button type="button" id="voiceprint-record" hidden>record</button>
-      <button type="button" id="voiceprint-save" hidden>keep my voiceprint</button>
+      {# ONE GUIDED FLOW, one step on screen at a time (operator, 2026-12-10:
+         "It's not understood how the several steps have to be done"): the
+         entry; the consent, whose one button agrees AND starts; one screen
+         per recording with the sentence to read; the end #}
+      <div id="vp-entry">
+        <b>Voice recognition</b> <span id="voiceprint-state" class="note"></span>
+        <div class="actions"><button type="button" id="voiceprint-setup">Set up voice recognition</button>
+        <button type="button" id="voiceprint-forget" hidden>delete my voiceprint</button></div>
+        <div class="note" id="vp-what">Louise learns your voice from a few sentences you read aloud, so that a question you speak is known to be yours: it greets you, reads in your voice and applies your settings.</div>
+      </div>
+      <div id="vp-flow" hidden>
+        <div class="vp-step" data-step="consent" hidden>
+          <p id="voiceprint-consent"></p>
+          <div class="actions"><button type="button" id="vp-agree">I agree and start</button>
+          <button type="button" class="vp-cancel">Cancel</button></div>
+        </div>
+        <div class="vp-step" data-step="record" hidden>
+          <div><b id="vp-count">Recording 1 of 5</b></div>
+          <div class="note">Press Record, wait for the beep, then read this sentence aloud at a calm pace; it stops by itself when you finish:</div>
+          <p id="vp-sentence" dir="auto" style="font-size:1.4em;line-height:1.4;margin:8px 0"></p>
+          <div id="vp-live" hidden><span id="vp-meter" style="display:inline-block;width:12em;height:.6em;border:1px solid var(--line);vertical-align:middle"><span id="vp-level" style="display:block;height:100%;width:0;background:var(--accent,#c33)"></span></span>
+            <span id="vp-clock" class="note"></span></div>
+          <div id="vp-msg" class="note" role="status" aria-live="polite"></div>
+          <div class="actions"><button type="button" id="vp-record">Record</button>
+          <button type="button" id="vp-stop" hidden>Stop</button>
+          <button type="button" id="vp-redo" hidden>Redo</button>
+          <button type="button" id="vp-next" hidden>Next</button>
+          <button type="button" class="vp-cancel">Cancel</button></div>
+        </div>
+        <div class="vp-step" data-step="saving" hidden><p>Making your voiceprint…</p></div>
+        <div class="vp-step" data-step="done" hidden>
+          <p><b>Louise will now recognise your voice.</b></p>
+          <p class="note">To delete it, come back here (Settings, Voice recognition) and press "delete my voiceprint".</p>
+          <button type="button" id="vp-close">Close</button>
+        </div>
+      </div>
     </div>
     {% endif %}
   </div>
@@ -825,17 +853,30 @@ function showFollowups(){
     b.textContent=f.text; b.title='ask this question'; b.onclick=()=>pickFollowup(i+1);
     list.appendChild(b);
   });
+  box.querySelector('.followups-by').textContent='suggested by the model';
   box.hidden=!follows.length;
+}
+function followupsNone(why){
+  const box=document.getElementById('followups'); if(!box)return;
+  box.querySelector('.followup-list').replaceChildren();
+  box.querySelector('.followups-by').textContent='no follow-up questions: '+why;
+  box.hidden=false;
 }
 async function offerFollowups(q,answer,want,me){
   if(!followupsOn()||!answer.trim())return;
-  let d=null;
+  let d=null, why='';
   try{
     const r=await fetch('/ask/suggest',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({question:q.slice(0,4000),answer:answer.slice(-20000),lang:want})});
-    if(r.ok)d=await r.json();
-  }catch(e){}
-  if(me!==goSeq||!d||!(d.suggestions||[]).length)return;   // another question since, or none
+    if(r.ok)d=await r.json(); else why='the node did not answer (HTTP '+r.status+')';
+  }catch(e){why='the node could not be reached'}
+  if(me!==goSeq)return;                                      // another question since
+  if(!d||!(d.suggestions||[]).length){
+    // NONE IS SAID, never silence (RULE 2; operator, 2026-12-10: "despite
+    // selected, I did not get the follow up questions"): `by` names why
+    why=why||String((d&&d.by)||'none').replace(/^none:\s*/,'');
+    followupsNone(why); return;
+  }
   const shown=d.suggestions.map(text=>({text,job:null}));
   follows=shown; showFollowups();
   // HANDS-FREE: the offer is the reading's last sentence, while it reads

@@ -270,6 +270,11 @@ louise hold
               unshare <collection>                                read no sister's text index any more: an empty index of its own, its fts marks reset, indexed again (its lock: `node pause` it first; 2026-11-27)
               rename <collection> <new-name> [--dry-run]               the same collection under another local name; nothing recomputed
               lock <collection> | unlock <collection>                 kept as it is / served again: the file's `locked` (§7.8; added 2026-11-27)
+              ask-again <collection>                                   ask the origin once more for what it held back — degraded units, what it said
+                                                                       it does not serve, what waits out a backoff — once each, in a fetch the worker
+                                                                       starts now (or when the running one ends); the Library's Options › "ask the
+                                                                       origin again" (app/rage/ask_again.py; added 2026-12-10). Exit 2 where the
+                                                                       node does not fetch it, its fetch is off or its licence is not acknowledged
               state <collection> ready|lazy|shelved|boxed [--apply]   online (ready, lazy) or offline (shelved, boxed): the file's `state` (§7.8;
                                                                        added 2026-11-29). ready / lazy: its vector table in the Lance root / the
                                                                        directory beside it; without --apply the move is printed (`vectors move`'s

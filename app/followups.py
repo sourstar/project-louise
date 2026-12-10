@@ -62,8 +62,14 @@ import time
 from dataclasses import dataclass, field
 
 #: the bound of the suggestions' call: it runs once the answer is written,
-#: beside the reading's first sentences
-TIMEOUT_S = 15.0
+#: beside the reading's first sentences. 60 s, not 15 (2026-12-10): the
+#: page waits for it off the answer's path, and 15 s gave none to a long
+#: Italian answer while OmniVoice spoke it on the same card (the 35B chat
+#: and the TTS sharing the B70, by the node's samples of that minute; the
+#: web log's line lost to a deploy, so likely, not confirmed). Each call
+#: is now traced for an admin (web.ask_suggest, kind "followups") with its
+#: `ms`, so the bound is revisited against the measured times
+TIMEOUT_S = 60.0
 #: room for three short questions in JSON
 MAX_TOKENS = 300
 #: the answer as the call reads it, at most: its end says what was left open

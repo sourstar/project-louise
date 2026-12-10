@@ -902,11 +902,25 @@ def ask_suggest(request: Request, body: AskSuggestBody):
     page marks them so, nothing holds them but the query log's
     `ask-suggested` row, and the reader's earlier tally is said
     (`followups.opened`)."""
-    from . import followups, query_language
+    from . import followups, query_language, query_trace
     from .rage import dispatch
     lang = (body.lang or "").strip() or query_language.guess(body.answer[:4000], query_language.guessable())
-    with dispatch.question():
-        got = followups.suggest(body.question, body.answer, lang)
+    # TRACED for an admin (app/query_trace.py), its own line: the outcome and
+    # `by`, the card and the model events beside it — the web log's
+    # "followups:" line goes with the container (2026-12-10: a deploy
+    # recreated it and the cause of "none" was lost)
+    who, admin = query_trace.viewer_of(request)
+    trace = query_trace.start("followups", "followups-" + secrets.token_hex(6), who, body.question, admin=admin)
+    try:
+        with dispatch.question():
+            got = followups.suggest(body.question, body.answer, lang)
+    except BaseException as e:
+        if trace is not None:
+            trace.end(error=f"{type(e).__name__}: {e}")
+        raise
+    if trace is not None:
+        trace.note(followups=got.as_dict(), lang=lang, answer_chars=len(body.answer))
+        trace.end()
     followups.opened(_relay_owner(request), len(got.questions))
     if got.questions:
         db.log_query(db.control(), "ask-suggested", body.question, None, 0,
@@ -953,7 +967,7 @@ def ask_voiceprint(request: Request):
     vector — and, where speaker recognition is set up, the consent text the
     page shows before it records and what a recording must be. Off (no
     `[models] speaker`): `available` false and why, in plain words."""
-    from . import auth, speaker, speaker_enrol, voiceprints
+    from . import auth, speaker, speaker_enrol, speaker_texts, voiceprints
     s = speaker.settings()
     name = auth.account(getattr(request.state, "viewer", None))
     out: dict = {"available": s is not None, "account": bool(name),
@@ -962,7 +976,11 @@ def ask_voiceprint(request: Request):
         return {**out, "why": speaker.OFF}
     return {**out, "consent": speaker.CONSENT_TEXT, "consent_sha256": speaker.consent_sha256(),
             "clips": list(speaker_enrol.CLIPS), "clip_seconds": list(speaker_enrol.CLIP_S),
-            "speech_seconds": speaker_enrol.MIN_SPEECH_S}
+            "speech_seconds": speaker_enrol.MIN_SPEECH_S,
+            # the guided flow's texts, by language (app/speaker_texts.py): the
+            # consent shown, its sha256 sent back; one sentence per recording
+            "consents": speaker.consents(),
+            "sentences": {k: list(v) for k, v in speaker_texts.SENTENCES.items()}}
 
 
 @ask_router.post("/ask/voiceprint")
@@ -996,7 +1014,8 @@ async def ask_voiceprint_enrol(request: Request):
     try:
         vp = await run_in_threadpool(speaker_enrol.enrol, name, clips, consent)
     except speaker_enrol.EnrolRefused as e:
-        raise HTTPException(422, str(e)) from None
+        # which recording, so the page says it on that recording's own screen
+        return JSONResponse({"detail": str(e), "clip": e.clip, "more": e.more}, status_code=422)
     print(f"{time.strftime('%H:%M:%S')} [voice] voiceprint of {name} enrolled: {vp.clips} recordings, "
           f"{vp.seconds:.0f} s of speech", flush=True)
     return {"enrolled": True, "enrolled_at": vp.enrolled_at}
@@ -4194,6 +4213,10 @@ def _collection_shelf(collection: collections_mod.Collection,
         "space_id": (space_row["space_id"] if space_row and space_row["space_id"]
                       else "unpinned"),
         "fetched": fetched,
+        # ASK THE ORIGIN AGAIN (Options; app/rage/ask_again.py): offered where
+        # this node fetches the collection; a request not yet taken is said
+        "asks_origin": spec is not None and bool(collection.acquire_enabled),
+        "ask_again": _ask_again_pending(con) if spec is not None else None,
         "total": counts["total"] or 0, "in_scope": counts["in_scope"] or 0,
         "rdf_done": counts["rdf_done"] or 0, "fts_done": counts["fts_done"] or 0,
         "embed_done": counts["embed_done"] or 0,
@@ -4581,6 +4604,17 @@ def _license_state(collection: collections_mod.Collection) -> dict:
         # ✓ and every green one looked unchecked (operator, 2026-09-15).
         "ok": bool(cls in ("green", "yellow", "red") and state != licensing.MISSING),
     }
+
+
+def _ask_again_pending(con) -> dict | None:
+    """The card's word on a request to ask the origin again not yet taken:
+    one read of the manifest's control table; None on any fault (a card is
+    never lost to it)."""
+    from .rage import ask_again
+    try:
+        return ask_again.pending(con)
+    except sqlite3.Error:
+        return None
 
 
 def _refuse_withheld(collection, use: str) -> None:
@@ -5144,6 +5178,30 @@ def collection_unfreeze(name: str):
         con.execute("PRAGMA busy_timeout=2000")
         db.log_event(con, "info", "control", f"collection {name!r} unfrozen via admin UI")
     return {"ok": True, "frozen": sorted(names)}
+
+
+@admin_router.post("/library/{name}/ask-again")
+def collection_ask_again(name: str):
+    """ASK THE ORIGIN AGAIN (operator, 2026-12-10: "add to RAGE a manual
+    trigger to force the check of the entries that it has not been possible
+    to fetch from source and that have been held back. Add it to the
+    collection's options"; app/rage/ask_again.py): the next fetch pass asks
+    once more for the degraded units, those the origin said it does not serve
+    and those waiting out a backoff, and the worker starts it now. A 409 in
+    plain words where this node does not fetch the collection or its fetch is
+    off; a 403 where its licence is not acknowledged (invariant 9)."""
+    from .rage import ask_again
+    collection = _collection_or_404(name)
+    refused = ask_again.refusal(collection)
+    if refused:
+        kind, why = refused
+        raise HTTPException(403 if kind == "licence" else 409, why)
+    try:
+        return {"ok": True, **ask_again.ask(collection, by="Library (admin)")}
+    except sqlite3.OperationalError as e:
+        # the manifest busy past its timeout: nothing recorded, said so
+        raise HTTPException(503, f"{name}'s manifest is busy, nothing was recorded — try again "
+                                 f"in a minute ({e})") from None
 
 
 class EmbedSelectBody(BaseModel):

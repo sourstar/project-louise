@@ -39,7 +39,9 @@ own `/v1/audio/speech` after the three things only Louise knows:
   sentence at a time, and LocalAI's reclaimer may evict a model between two
   calls; the model is pinned (app/model_pins.py) from the first sentence and
   released IDLE_S after the end of the last (`pinned`, which the
-  microphone's models use too: app/transcribe.py).
+  microphone's models use too: app/transcribe.py) — or AT ONCE when a
+  person's question starts and no call of it is running (`release_idle`):
+  the question's encoder and reranker come before an idle voice.
 - THE NODE'S MODEL AND VOICE WHEN THE REQUEST NAMES NONE (2026-11-07): the
   Ask page sends the text alone, and `[speech] tts_model` / `tts_voice`
   (app/voice.py, the one resolution) fill them in. A client that names its
@@ -366,6 +368,9 @@ def ping(url: str, model: str, voice: str, timeout: float = PING_TIMEOUT_S) -> b
 
 
 _timers: dict[str, threading.Timer] = {}
+#: the calls running now under each holder (`pinned`): a holder with none is
+#: idle, and a person's question takes its pins (`release_idle`)
+_in_flight: dict[str, int] = {}
 
 
 def _arm(holder: str) -> None:
@@ -389,11 +394,36 @@ def pinned(url: str, models: Iterable[str | None], holder: str = HOLDER) -> Iter
     for m in models:
         if m:
             model_pins.hold(url, m, holder)
+    with _lock:
+        _in_flight[holder] = _in_flight.get(holder, 0) + 1
     _arm(holder)
     try:
         yield
     finally:
+        with _lock:
+            _in_flight[holder] = max(0, _in_flight.get(holder, 0) - 1)
         _arm(holder)
+
+
+def release_idle() -> list[str]:
+    """A PERSON'S QUESTION TAKES THE IDLE VOICE PINS (operator, 2026-12-10:
+    a spoken question took 70.6 s, its query encoder and reranker each
+    deferred ~30 s because the microphone's VAD and STT, and the last
+    answer's TTS, stayed pinned IDLE_S after their last call, through the
+    whole search). Called when a question starts (dispatch.question): every
+    voice holder with no call running now is released at once, so its models
+    give way to the question's own. A call running keeps its pin; the next
+    clip or sentence pins again (`pinned`). Returns the holders released."""
+    with _lock:
+        gone = [h for h in _timers if not _in_flight.get(h, 0)]
+        for h in gone:
+            _timers.pop(h).cancel()
+    for h in gone:
+        model_pins.release(h)
+    if gone:
+        model_pins.node_event("info", "model pin: a person's question holds the card; voice pins with nothing "
+                                      f"running released: {', '.join(sorted(gone))}")
+    return gone
 
 
 def audio_ms(data: bytes) -> float | None:
@@ -1047,6 +1077,7 @@ def _spoken(url: str, model: str, out: dict, *, background: bool = False) -> Any
 
 @contextmanager
 def _question_claim(dispatch: Any) -> Iterator[None]:
-    """A reader's sentence: the question's claim, at the chat level."""
-    with dispatch.question(), dispatch.interactive(dispatch.Level.CHAT):
+    """A reader's sentence: the question's claim, at the chat level — a voice
+    step, which takes no voice pin (`release_idle`)."""
+    with dispatch.question(voice=True), dispatch.interactive(dispatch.Level.CHAT):
         yield

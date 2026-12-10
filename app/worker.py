@@ -4683,6 +4683,64 @@ def _acquire_retried(collection, why: str) -> None:
             con.close()
 
 
+#: "ASK THE ORIGIN AGAIN" (app/rage/ask_again.py; operator, 2026-12-10): the
+#: collections whose re-check was asked while their fetch was running, asked
+#: once it ends. Guarded by `_acquire_lock`.
+_ask_again_owed: set[str] = set()
+#: the threads `_ask_again` started, by collection: one still starting its
+#: fetch counts as running (review of 44a0ec9c, 4: a second press while the
+#: first thread had not yet registered its fetch started a second thread)
+_ask_again_threads: dict[str, threading.Thread] = {}
+ASK_AGAIN_REASON = "the origin asked again for what it held back"
+
+
+def _ask_again(active, node_con=None) -> list[str]:
+    """ASK THE ORIGIN AGAIN: a collection whose re-check was asked (the
+    Library's Options, `hold collection ask-again`) has its fetch started now,
+    off the main loop as a retry's is: the pass reads the request from the
+    collection's manifest (app/acquire/engine.py). One whose fetch is running
+    waits for it to end (that pass read its plan before the request). One the
+    node does not run now (paused, locked) keeps the request in its manifest,
+    for its next pass. The names started, sorted; O(1) on a round with none."""
+    asked = node_state.take_ask_again(node_con)
+    with _acquire_lock:
+        if not asked and not _ask_again_owed:
+            return []
+        _ask_again_owed.update(asked)
+        live = {c.name: c for c in active}
+        _ask_again_owed.intersection_update(live)    # not run now: its manifest keeps the request
+        due = sorted(n for n in _ask_again_owed
+                     if not any((t := threads.get(n)) is not None and t.is_alive()
+                                for threads in (_acquire_threads, _ask_again_threads)))
+        _ask_again_owed.difference_update(due)
+        for n in due:
+            # registered and started under the lock, as `_acquire`'s own are
+            t = threading.Thread(target=_ask_again_fetch, args=(live[n],), name=f"acquire-again-{n}",
+                                 daemon=True)
+            _ask_again_threads[n] = t
+            t.start()
+    return due
+
+
+def _ask_again_fetch(collection) -> None:
+    """The fetch `_ask_again` asked, on its own connection, where the request
+    is still owed: a pass that started meanwhile and took it leaves nothing
+    to start one more listing for."""
+    from .rage import ask_again
+    try:
+        con = db.connect(collection)
+    except Exception:   # noqa: BLE001 — its manifest keeps the request: the next pass takes it
+        return
+    try:
+        if ask_again.pending(con) is None:
+            return
+    except Exception:   # noqa: BLE001 — asked: the pass reads it again
+        pass
+    finally:
+        con.close()
+    _acquire_retried(collection, ASK_AGAIN_REASON)
+
+
 def _runs_again(name: str) -> None:
     """The node holds `name` again (`_hold_locks`): a re-arm that waited for
     it is pending now — O(1), so a round with one waiting walks no list."""
@@ -9015,6 +9073,8 @@ def run_forever():
             _rearm_paused_aborts(active, last_discover, pipeline, cons=cons, known=all_collections)
             # and catch up what a freeze held back, once it is lifted
             _catch_up_unfrozen(active, last_discover, pipeline, cons=cons)
+            # and ask the origin again what it held back, where one asked
+            _ask_again(active, node_con)
             # download/seeding only: fetching continues — the pipeline
             # threads still drain discovery requests, which is what starts a
             # fetch — and NOTHING reads what lands: the scan is owed

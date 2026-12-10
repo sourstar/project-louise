@@ -589,3 +589,28 @@ def test_a_query_and_an_answer_are_bounded_and_so_is_the_drive(traced, monkeypat
     left = sorted(f.name for f in d.glob("*.jsonl"))
     assert "2026-11-20.jsonl" not in left and "2026-11-23.jsonl" in left, left
     assert sum((d / f).stat().st_size for f in left) <= 1000
+
+
+def test_ask_suggest_traces_an_admin_with_the_outcome_and_why(traced, monkeypatch):
+    """The follow-ups' outcome survives a restart (2026-12-10: the web log's
+    "followups:" line went with a recreated container): an admin's
+    /ask/suggest writes its own line, `by` in it; a user's writes none."""
+    from fastapi.testclient import TestClient
+    from app import api, followups
+    monkeypatch.setattr(followups, "suggest", lambda q, a, lang=None: followups.Suggested(
+        (), "none: the chat model did not answer in time", 60000.0))
+    monkeypatch.setattr(followups, "opened", lambda owner, n: None)
+    c = TestClient(api.app)
+    body = {"question": "Chi era Crispi?", "answer": "Un politico.", "lang": "it"}
+    monkeypatch.setattr(query_trace, "viewer_of", lambda request: ("user:bob", False))
+    assert c.post("/ask/suggest", json=body).status_code == 200
+    time.sleep(0.3)
+    assert _lines(traced) == []
+    monkeypatch.setattr(query_trace, "viewer_of", lambda request: ("admin:admin", True))
+    assert c.post("/ask/suggest", json=body).status_code == 200
+    _wait(lambda: _lines(traced))
+    (got,) = _lines(traced)
+    assert got["kind"] == "followups" and got["query"] == "Chi era Crispi?"
+    assert got["followups"]["by"] == "none: the chat model did not answer in time"
+    assert got["followups"]["ms"] == 60000.0 and got["answer_chars"] == len("Un politico.")
+    assert got["samples"] and got["model_events"]

@@ -24,6 +24,7 @@ const said = text => ev(1, 'delta', { text }) + ev(2, 'end', { state: 'done', re
 const OFFER = { suggestions: ['Dove nacque Garibaldi?', 'Chi era Anita Garibaldi?'], by: 'the chat model', ms: 900,
                 lang: 'it', spoken: 'Vuoi sapere anche: uno, Dove nacque Garibaldi; due, Chi era Anita Garibaldi?' };
 
+let offer = OFFER;
 const jobs = {};
 const started = [];          // POST /ask/relay bodies
 const deleted = [];          // DELETE /ask/relay/<id>
@@ -41,7 +42,7 @@ function script(id, bodies) { jobs[id] = { bodies, served: 0 }; }
     const json = (body, status = 200) => req.respond({ status, contentType: 'application/json', body: JSON.stringify(body) });
     if (u.pathname === '/ask') return req.respond({ status: 200, contentType: 'text/html', body: file('ask.html') });
     if (u.pathname === '/ask/followups' && req.method === 'GET') return json({ on: null, account: null, picked: 3, made: 9 });
-    if (u.pathname === '/ask/suggest') { suggested.push(JSON.parse(req.postData)); return json(OFFER); }
+    if (u.pathname === '/ask/suggest') { suggested.push(JSON.parse(req.postData)); return json(offer); }
     if (u.pathname === '/ask/relay' && req.method === 'POST') {
       started.push(JSON.parse(req.postData));
       return json({ id: nextIds.shift() });
@@ -137,6 +138,16 @@ function script(id, bodies) { jobs[id] = { bodies, served: 0 }; }
   await page.click('#new-convo');
   check((await shown()).length === 0 && (await page.evaluate(() => window.followupChoices())) === 0, '6. taken off the page');
   check(await until(() => true) && deleted.slice(before).sort().join() === 'h5,h6', '6. their searches ahead cancelled', deleted);
+
+  // 6b. none from the node: the page says why, never silence (operator, 2026-12-10)
+  offer = { suggestions: [], by: 'none: the chat model did not answer in time', ms: 15000, lang: 'it', spoken: null };
+  await ask('Chi era Crispi?', 5, [said('Un politico.')]);
+  check(await idle(), '6b. answered');
+  check(await until(() => /no follow-up questions: the chat model did not answer in time/
+                          .test(document.getElementById('followups').textContent) && !document.getElementById('followups').hidden),
+        '6b. the reason is said');
+  check((await shown()).length === 0, '6b. nothing to pick');
+  offer = OFFER;
 
   // 7. turned off: an answer asks for nothing
   await page.click('#followups-on');
