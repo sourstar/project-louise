@@ -31,6 +31,19 @@ function check(ok, what, detail) {
   check(m.hs.length && m.vs.length >= 2, 'rows side by side and stacked, wrapped', m);
   check(new Set([...m.hs, ...m.vs]).size === 1, 'the same gap both ways', m);
   check(m.hidden === 'none', 'a hidden button is not drawn', m.hidden);
+
+  // the same gap from TEXT and BORDERS (operator, 2026-12-10: "Space them also from text or borders")
+  await p.setContent(`<style>${css}</style><main><div class="panel">
+    <p id="t">Some words above the buttons.</p><div class="actions" id="r1"><button>one</button><button>two</button></div>
+    <table id="tb"><tr><td>a cell</td></tr></table><button id="after-table">save</button>
+    <h1 id="h">A heading</h1><button id="after-h">first</button></div></main>`);
+  const g = await p.evaluate(() => {
+    const r = id => document.getElementById(id).getBoundingClientRect();
+    const top = s => r(s).top;
+    return { text: Math.round(r('r1').top - r('t').bottom), table: Math.round(top('after-table') - r('tb').bottom),
+             heading: Math.round(top('after-h') - r('h').bottom) };
+  });
+  check(g.text === 8 && g.table === 8 && g.heading === 8, '8px from text, a table\'s border and a heading', g);
   await b.close();
   console.log(failures ? `${failures} FAILED` : 'ALL PASSED');
   process.exit(failures ? 1 : 0);

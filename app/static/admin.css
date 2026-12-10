@@ -163,13 +163,16 @@ details.drawer{margin-top:6px;font-size:11px;color:var(--muted)}
 details.drawer summary{cursor:pointer;color:var(--lapis)}
 .note{color:var(--muted);font-size:11px;margin-top:8px;line-height:1.5}
 .row{display:flex;gap:10px;flex-wrap:wrap}.row>*{flex:1;min-width:160px}
-.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
 /* BUTTONS ARE SPACED THE SAME BOTH WAYS (operator, 2026-12-10: "the buttons'
    vertical spacing shall be equal to the horizontal spacing between
    buttons"): a row that wraps keeps the gap, and a row of buttons right under
-   another sits the same gap below it — not the 10px a block keeps from the
-   text above it (a Library card's two rows of options) */
-.actions+.actions{margin-top:8px}
+   another sits the same gap below it (a Library card's two rows of options);
+   and the same gap from TEXT and BORDERS ("Space them also from text or
+   borders"): a row keeps 8px from what is above it, a lone button after a
+   table, a box or a heading as well. The note under a row keeps its own 8px
+   (.note's margin-top) */
+:is(table,pre,.panel,.hit,.fact-card,h1,h2,h3,input,textarea,select)+:is(button,.btn){margin-top:8px}
 pre.cli{background:var(--ink);border:1px solid var(--line);border-radius:3px;padding:8px 10px;
   font-size:11px;overflow-x:auto;color:var(--brass)}
 #log{font-size:11px;line-height:1.7;max-height:400px;overflow-y:auto}
