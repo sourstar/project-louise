@@ -1021,21 +1021,6 @@ def _side(recipe: "collections_mod.EmbedRecipe", query: bool) -> "collections_mo
     return recipe
 
 
-def query_encoder_key(collection) -> tuple[str, str] | None:
-    """(server, model) of the collection's query encoder — the key its
-    search's warm notes (`_warm_first` → `model_load.ensure_loaded`) — or
-    None: no recipe, no model, or the side's endpoint takes no load
-    (model_evict `query_legs`). Never raises."""
-    try:
-        recipe = collections_mod.recipe_for(collection)
-        side = _side(recipe, True)
-        if recipe.api not in PAIR_APIS or not side.url or not side.model:
-            return None
-        return model_load.server_of(side.url), side.model
-    except Exception:   # noqa: BLE001 — unknown: the search protects nothing more
-        return None
-
-
 def _asked(texts: list[str], recipe: "collections_mod.EmbedRecipe",
            query: bool) -> list[str]:
     """The texts as the QUERY SIDE must receive them: the Codex's

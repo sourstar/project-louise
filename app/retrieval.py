@@ -1697,25 +1697,6 @@ def vector_candidates(con, collection, query: str, k: int) -> list[dict]:
     return _merge_rrf([hits], k)[:k]
 
 
-def _encoder_keys(collections, mode: str) -> dict[str, tuple[str, str] | None]:
-    """Each collection's query encoder, (server, model), by name — None where
-    its search has no vector leg (`mode`) or the encoder cannot be told."""
-    dense = mode in ("hybrid", "dense")
-    return {c.name: embeddings.query_encoder_key(c) if dense else None for c in collections}
-
-
-def _encoder_legs(collections, mode: str, keys: dict | None = None):
-    """THE SEARCH'S QUERY ENCODERS, the question's own only until each
-    collection's search has its hits (operator, 2026-12-10, "2 and 3 yes": a
-    question's FINISHED stages give way; app/model_evict.py `QueryLegs`).
-    After that a rerank or a chat load may take an encoder's room — parked
-    where its run is admitted to park, stopped otherwise. `done(key)` per
-    collection, `close()` (or a `with`) for whatever is left."""
-    from . import model_evict
-    keys = keys if keys is not None else _encoder_keys(collections, mode)
-    return model_evict.QueryLegs(keys.get(c.name) for c in collections)
-
-
 def search(con, query: str, k: int = 12, mode: str = "hybrid",
            translate: bool = True, collection=None,
            rerank_depth: int = RERANK_TOP_N, all_languages: bool = False,
@@ -1743,14 +1724,11 @@ def search(con, query: str, k: int = 12, mode: str = "hybrid",
     # the search's kind (docs/notes/fact-fiction-search.md): what it leaves
     # out goes leg by leg, before the fusion and the rerank, and the result
     # says how many and why. A search that asks no kind calls the legs as before.
-    # ITS QUERY ENCODER GIVES WAY ONCE THE SEARCH HAS ITS HITS (`_encoder_legs`):
-    # the rerank below may take its room
-    with _encoder_legs([collection], mode):
-        partial = _search_one_collection(con, collection, query, k, mode, translate,
-                                         [e.entity_id for e in resolved], plan, rerank_depth,
-                                         **({"book_ids": book_ids} if book_ids is not None else {}),
-                                         **({"as_of": as_of} if as_of is not None else {}),
-                                         **({"kind": kind} if kind != "all" else {}))
+    partial = _search_one_collection(con, collection, query, k, mode, translate,
+                                     [e.entity_id for e in resolved], plan, rerank_depth,
+                                     **({"book_ids": book_ids} if book_ids is not None else {}),
+                                     **({"as_of": as_of} if as_of is not None else {}),
+                                     **({"kind": kind} if kind != "all" else {}))
     timings = {"languages": plan_ms, **partial["timings"]}
     want = max(k * 4, rerank_depth)
     kind, kind_by = partial.get("kind_applied", "all"), partial.get("kind_by", "the reader")
@@ -2094,16 +2072,6 @@ def federated_search(collections: list, query: str, k: int = 12, mode: str = "hy
 
     def _run_one(collection):
         try:
-            return _run_one_searched(collection)
-        finally:
-            # THIS COLLECTION'S SEARCH HAS ITS HITS: its query encoder is no
-            # longer the question's own unless another collection still
-            # embeds with it (`_encoder_legs`); its list's rerank, next, may
-            # take that room
-            legs.done(encoder_of.get(collection.name))
-
-    def _run_one_searched(collection):
-        try:
             con = cancel.watch(db.connect(collection))
         except Exception as e:
             return collection, None, e
@@ -2184,12 +2152,6 @@ def federated_search(collections: list, query: str, k: int = 12, mode: str = "hy
     # through rather than logging a cancelled search as a failed collection.
     queues = _RerankQueues(_rerank_one, len(collections))
     t_first = 0.0                          # the first list handed to its reranker
-    # every collection's query encoder is the question's own until ITS
-    # collection's search has its hits — registered before the first search
-    # begins, so the list reranked first never takes the encoder of a
-    # collection still embedding (`_encoder_legs`)
-    encoder_of = _encoder_keys(collections, mode)
-    legs = _encoder_legs(collections, mode, encoder_of)
     try:
         lists: dict[str, list] = {}
         outcomes = []
@@ -2206,7 +2168,6 @@ def federated_search(collections: list, query: str, k: int = 12, mode: str = "hy
         ranked_by = {name: queues.result(name) for name in sorted(lists)}
     finally:
         queues.close()
-        legs.close()
     # sorted on collection.name for a deterministic tie-break in the
     # federated fuse below, whatever order the searches ended in
     # (invariant 3)

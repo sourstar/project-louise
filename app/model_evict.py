@@ -170,7 +170,7 @@ import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Callable, Iterable, Iterator, Self
+from typing import Any, Callable, Iterable, Iterator
 
 MIB = 1 << 20
 #: a backend whose process uses more CPU than this (percent) reads busy
@@ -1349,12 +1349,6 @@ def room_before_load(server: str, model: str) -> Outcome | None:
 #: (`question_asked`): forgotten when none runs here
 _asked: set[tuple[str, str]] = set()
 _asked_lock = threading.Lock()
-#: QUERY ENCODERS A SEARCH OF THIS PROCESS STILL NEEDS (`query_legs`):
-#: (server, model) -> the collection searches in flight that embed with it
-_legs: dict[tuple[str, str], int] = {}
-#: query encoders whose every leg has ended since a question began: no longer
-#: the question's own (`question_asked`) until something asks for them again
-_finished: set[tuple[str, str]] = set()
 
 
 def question_asked(server: str, model: str | None) -> frozenset[tuple[str, str]] | None:
@@ -1366,14 +1360,7 @@ def question_asked(server: str, model: str | None) -> frozenset[tuple[str, str]]
     Otherwise `(server, model)` is noted, and every model this process's
     questions asked for since one began is returned: a question's own,
     busy or not, which its loads never take (`model_load.ensure_loaded` notes
-    each) — LESS THE QUERY ENCODERS WHOSE STAGE IS OVER (`query_legs`;
-    operator, 2026-12-10, "2 and 3 yes": "a question's FINISHED stages give
-    way"). Once every collection search that embeds with an encoder has its
-    hits, the encoder is no longer the question's own: the reranker's and
-    the chat's loads may take its room like any other model's — oldest use
-    first, parked where its run is admitted to park, stopped otherwise
-    (`make_room`, `give_back`). Asked for again (a later search, a load
-    ahead), it is the question's own again. Never raises."""
+    each). Never raises."""
     try:
         from app.rage import dispatch
         here = dispatch.asking_here()
@@ -1382,64 +1369,7 @@ def question_asked(server: str, model: str | None) -> frozenset[tuple[str, str]]
     with _asked_lock:
         if not here:
             _asked.clear()
-            _finished.clear()
             return None
         if model:
             _asked.add((server, model))
-            _finished.discard((server, model))
-        return frozenset(_asked - _finished)
-
-
-class QueryLegs:
-    """THE QUERY ENCODERS OF ONE SEARCH, from before its first collection is
-    searched until each collection's search has its hits. `keys`: the
-    (server, model) each collection's vector leg embeds with, one per
-    collection (a repeated key counts each time; None: no vector leg).
-    `done(key)`: that collection's search has returned — its encoder stays
-    the question's own (`question_asked`) only while another collection's
-    search still embeds with it. `close()` releases whatever `done` was not
-    told (a search that raised, a cancelled one); a context manager does it
-    on exit. Registered up front, so the list reranked first cannot take the
-    encoder of a collection still embedding (app/retrieval.py: each list is
-    reranked as soon as its search ends). Never raises."""
-
-    def __init__(self, keys: Iterable[tuple[str, str] | None]) -> None:
-        self._own: dict[tuple[str, str], int] = {}
-        for key in keys:
-            if key:
-                self._own[key] = self._own.get(key, 0) + 1
-        with _asked_lock:
-            for key, n in self._own.items():
-                _legs[key] = _legs.get(key, 0) + n
-                _finished.discard(key)
-
-    @staticmethod
-    def _release(key: tuple[str, str], n: int) -> None:
-        left = _legs.get(key, 0) - n
-        if left > 0:
-            _legs[key] = left
-        else:
-            _legs.pop(key, None)
-            _finished.add(key)
-
-    def done(self, key: tuple[str, str] | None) -> None:
-        if not key:
-            return
-        with _asked_lock:
-            if self._own.get(key, 0) <= 0:
-                return
-            self._own[key] -= 1
-            self._release(key, 1)
-
-    def close(self) -> None:
-        with _asked_lock:
-            for key, n in self._own.items():
-                if n > 0:
-                    self._release(key, n)
-            self._own.clear()
-
-    def __enter__(self) -> Self:
-        return self
-
-    def __exit__(self, *exc: object) -> None:
-        self.close()
+        return frozenset(_asked)
