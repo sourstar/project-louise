@@ -174,8 +174,36 @@ it sets the threshold and margin below, which ship provisional.
      under `[speaker] enrol_min` (0.70, provisional): another voice, or
      noise.
    - `GET /ask/voiceprint` answers `{enrolled, enrolled_at}`.
-   - Settings shows the consent text, then records. The admin's CLI:
-     `louise user voiceprint <name>` and `--forget`.
+   - The admin's CLI: `louise user voiceprint <name>` and `--forget`.
+   - **The reader's flow is GUIDED** (the operator, 2026-12-10, of the
+     first one: "It's shit" — an "agree" beside a "setup", a wall of text
+     after setup and another agree, then recording with no instruction and
+     nothing to read). One entry, then one screen at a time:
+     1. *Consent*: at most three short sentences, in the page's language
+        (what is kept — a voiceprint, not the recordings; that it stays on
+        this node and never gives access, the token does; that it can be
+        deleted here). ONE button, which agrees and starts. Each
+        language's text has its own sha256, every one accepted, and the
+        stored `consent` names the one shown.
+     2. *Five clips*, one screen each: a sentence to read aloud, in the
+        page's language; Record, a 3-2-1 countdown, the recording with its
+        level shown, auto-stop (1.5 s of silence once 4 s have passed, 15 s
+        in any case), then Redo or Next. Five, not three: read at a calm
+        pace they give ~30–40 s of speech, so the ≥ 20 s after VAD is met
+        without a second round. The server's rule is unchanged (3–5 clips,
+        4–15 s each, ≥ 20 s after VAD).
+     3. *A refused clip* (too short after VAD, or under `enrol_min`: the
+        refusal names it) comes back on its own screen to be read again;
+        the others are kept and sent again with it.
+     4. *Done*: one line saying Louise will know the reader's voice, and
+        where to delete it.
+   - **The reading sentences**: five per language for EVERY language the
+     Ask page offers (`web.RESULT_LANGUAGES`, 13 today; a test holds
+     it), in one file beside the consent texts. Each takes ~7–10 s read
+     aloud at a calm pace; plain everyday words, no names, numbers,
+     abbreviations or foreign words (each is read differently by
+     different people), nothing about the reader. Written for Louise, so
+     no rights to clear.
 4. **Deletion.**
    - By the reader (`DELETE /ask/voiceprint`) or the operator (`--forget`).
    - With the account: `users.remove` deletes the file.
