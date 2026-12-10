@@ -169,7 +169,7 @@ import contextvars
 import threading
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Callable, Iterable, Iterator
 
 MIB = 1 << 20
@@ -241,6 +241,10 @@ class Outcome:
     #: over the card would page to a host that cannot take it (`host_short`):
     #: why, in words; the load waits, never sent (München, 2026-11-30 22:04Z)
     host: str = ""
+    #: a PERSON'S QUESTION asked for this room (`room_before_load`): a deferral
+    #: is then not waited out — the step goes on without the model at once
+    #: (operator, 2026-12-10: "2 … yes")
+    question: bool = False
 
     @property
     def deferred(self) -> bool:
@@ -587,7 +591,10 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
     35B describer busy, the question's query encoder found 0 MiB free and its
     cold start ran out its 105 s bound, the search 162.5 s): a busy model the
     question does not use is unloaded too, after every idle one, and nothing
-    pages beside it — the question's load waits for no other work. Pinned
+    pages beside it — the question's load waits for no other work. Where the
+    node's rule pages (query mode, the file's "page"), what giving way left
+    short PAGES as any load there (operator, 2026-12-10, "2 and 3 yes"),
+    within the host's floor; its own calls never hold it back. Pinned
     models (a gate's, a pass's) and `protect` still stay. `page_only`: the
     room is made by PAGING OR NOT AT ALL — never by unloading another model,
     never beside work, never past the host's floor (the keeper's preload of
@@ -635,6 +642,14 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
                                + (f": {host}" if host else "") + f" — {then}")
         if preempt:
             working = ()                    # the question goes first: what works gives way, never pages
+        # A PERSON'S QUESTION PAGES WHAT GIVING WAY LEFT SHORT (operator, 2026-12-10, "2 and 3 yes"; the
+        # question of 15:25Z: nothing could give way, paging was off for it, and its encoder and its
+        # reranker each waited 30 s and were dropped). First the models it does not use give way, oldest
+        # real use first, busy ones last — its finished stages among them ("3") — then the rest PAGES as
+        # any load of the mode, within the host's floor; its own calls do not hold it back. Before
+        # 2026-12-10 such a load "went as before" into the full card, paging all the same, unsaid and
+        # unbounded by the host
+        pages_after = preempt and (page or query_mode()) and not unload and not embed
         # in query mode every load pages, the keeper's own too (`rule`), unless a model works
         if (page or query_mode()) and not unload and not working and not embed and not preempt:
             paged = _page(server, need=need, free=free, total=total, used=used, t=t, for_what=for_what,
@@ -671,7 +686,7 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
         return Outcome(None, need, why=f"{type(e).__name__}: {str(e)[:200]}")
     now = time.time()
     order = eligible(loaded, horizon, preempt=preempt)
-    if free + sum(v.size for v in order) < need and not (embed and not working):
+    if free + sum(v.size for v in order) < need and not (embed and not working) and not pages_after:
         newer = [v for v in loaded if v not in order and v.size > 0]
         host = "" if working else host_short(need - free)
         return Outcome(False, need, free, working=working, host=host, why=(
@@ -738,9 +753,10 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
             except Exception:   # noqa: BLE001 — it stays parked
                 continue
     paged_now = None
-    if embed and not working and free + freed < need:
+    if (embed or pages_after) and not working and free + freed < need:
         # what the unloads left short pages: the models used in the last
-        # RECENT_S stay loaded (operator, 2026-12-02)
+        # RECENT_S stay loaded (operator, 2026-12-02); a question's, once the
+        # models it does not use and that worked have given way (2026-12-10)
         paged_now = _page(server, need=need, free=free + freed, total=total, used=used - freed, t=t,
                           for_what=for_what, loading=tuple(exclude))
     said = f"{need // MIB:,} MiB needed, {max(0, free) // MIB:,} MiB were free under the {t:.2f} line"
@@ -1303,6 +1319,18 @@ def before_load(server: str, model: str, *, sleep: Callable[[float], None] = tim
     into a card that would page a running job's buffers. Never raises."""
     got = room_before_load(server, model)
     deadline = clock() + WORK_WAIT_S
+    # A PERSON'S QUESTION IS NOT KEPT WAITING (operator, 2026-12-10, "2 … yes": "when still short the step
+    # is dropped AT ONCE, never after 30 s"). Its room was made by every means it has — the models it does
+    # not use unloaded, the rest paged — so what is still short is the host's floor, which no second of
+    # waiting gives back: at 15:26Z its encoder and its reranker each waited 30 s, then were dropped all
+    # the same. The step goes on without the model now (a search withholds the leg, the reranker leaves
+    # the fused order) and the model is asked again with the next request
+    if got is not None and got.deferred and got.question:
+        _say_once("deferred", f"{server}\n{model}", "info",
+                  f"card: {model} is not loaded for the question — {got.why}; the step goes on without it now "
+                  f"and it is asked again with the next request (operator, 2026-12-10: a question's step is "
+                  f"dropped at once, never after {WORK_WAIT_S:.0f} s)")
+        return got
     while got is not None and got.deferred and clock() < deadline:
         sleep(WORK_POLL_S)
         got = room_before_load(server, model)
@@ -1340,9 +1368,10 @@ def room_before_load(server: str, model: str) -> Outcome | None:
     # it does not use rather than wait or page beside it; every model its questions asked
     # for stays (a leg's busy encoder is never taken by the next leg's load)
     asked = question_asked(server, model) if model_use.counts() else None
-    return make_room_for(server, model, horizon=horizon_for(server, model), page=bool(model_use.counts()),
-                         preempt=asked is not None,
-                         protect=set(question_models()) | asked if asked is not None else ())
+    got = make_room_for(server, model, horizon=horizon_for(server, model), page=bool(model_use.counts()),
+                        preempt=asked is not None,
+                        protect=set(question_models()) | asked if asked is not None else ())
+    return replace(got, question=True) if asked is not None else got
 
 
 #: (server, model) the questions of THIS process asked for while one runs

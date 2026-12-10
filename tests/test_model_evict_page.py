@@ -661,3 +661,53 @@ def test_a_page_only_room_where_the_rule_unloads_is_refused(card):
     out = model_evict.make_room(S, need=6_000 * MIB, horizon=NOW, for_what="the preload of m", exclude=("m",),
                                 page_only=True)
     assert out.fits is False and r.unloaded == [], "outside a paging rule nothing pages, and nothing gives way"
+
+
+# ---- A PERSON'S QUESTION PAGES, AND IS NEVER KEPT WAITING (operator, 2026-12-10) ----------
+# The question of 15:25Z (München): in query mode, the card full of the question's own
+# models and nothing that could give way, paging was off for a question's load; gutenberg's
+# query encoder and the reranker were each refused by the host's floor, waited 30 s, and
+# were dropped. The operator: "2 and 3 yes" — what giving way leaves short pages, and a step
+# still short is dropped AT ONCE, never after 30 s.
+
+def test_a_question_s_load_pages_where_only_its_own_models_are_on_the_card(query):
+    r = query({"louise-chat-35b": 21_000, "louise-translate-madlad": 5_000}, extra_mib=4_000,
+              cpu={"louise-chat-35b": 95.0})                       # the answer is being written
+    _used(louise_chat_35b=0.001, louise_translate_madlad=0.01)
+    mine = {(S, "louise-chat-35b"), (S, "louise-translate-madlad")}
+    out = model_evict.make_room(S, need=5_685 * MIB, horizon=NOW, for_what="vega-qwen3-embedding-4b",
+                                exclude=("vega-qwen3-embedding-4b",), page=True, preempt=True, protect=mine)
+    assert out.fits and out.why == "paged" and out.paged > 0, out.why
+    assert r.unloaded == [], "its own models stay, its own work does not hold it back"
+
+
+def test_a_question_s_load_takes_what_gives_way_first_then_pages_the_rest(query):
+    r = query({"louise-chat-35b": 21_000, "vega-dar-legal-it": 2_000, "louise-describe-35b": 3_000},
+              extra_mib=4_000, cpu={"louise-describe-35b": 95.0})
+    _used(louise_chat_35b=0.001, vega_dar_legal_it=5, louise_describe_35b=0.01)
+    out = model_evict.make_room(S, need=8_000 * MIB, horizon=NOW, for_what="louise-rerank-nemotron-1b",
+                                exclude=("louise-rerank-nemotron-1b",), page=True, preempt=True,
+                                protect={(S, "louise-chat-35b")})
+    assert r.unloaded == ["vega-dar-legal-it", "louise-describe-35b"], "the idle one, then the busy one it does not use"
+    assert out.fits and out.why == "paged" and 0 < out.paged < 8_000 * MIB, "only what they left short pages"
+
+
+def test_a_question_s_load_short_of_the_host_is_dropped_at_once_never_after_30_s(query, monkeypatch):
+    from app.rage import dispatch
+    _full(query)
+    query.host["available"] = 2 * GIB
+    monkeypatch.setattr(model_evict, "need_of", lambda server, model: 6_000 * MIB)
+    slept: list[float] = []
+    clock = iter(float(i) for i in range(1_000))
+    kw = {"sleep": slept.append, "clock": lambda: next(clock)}
+    with dispatch.searching():
+        for m in ("vega-qwen3-embedding-4b", "omnivoice-cpp"):        # the question's own: nothing gives way
+            model_evict.question_asked(S, m)
+        got = model_evict.before_load(S, "vega-nemotron-3-embed-1b", **kw)
+        assert got.deferred and got.question and slept == [], "never waited out"
+        assert "would page to a host with 2,048 MiB available" in got.why
+        said = [s for s in query.said if "not loaded for the question" in s]
+        assert len(said) == 1 and "dropped at once" in said[0]
+        with model_use.not_work():                                    # Louise's own load keeps its wait
+            got = model_evict.before_load(S, "vega-nemotron-3-embed-1b", **kw)
+        assert got.deferred and not got.question and slept, "a load that is no question's waits, as before"

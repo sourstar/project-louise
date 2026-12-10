@@ -190,13 +190,28 @@ the floor.
 It now keeps the reason whole up to 403 characters, otherwise both ends (`model_load._ends`). The log's own line
 was always whole.
 
-**Open, the operator's:** how the floor sees the ARC.
-- (A) as is;
-- (B) count the ARC the kernel can take back (size − c_min) in Louise's check and in the engine's per-buffer guard
-  (0038 reads MemAvailable itself);
-- (C) make the ARC leave room on its own: `zfs_arc_sys_free` from 6 GiB to the floor + a context + the largest
-  question load, about 21 GiB;
-- (D) shrink the ARC at a question's start.
+**Decided (the operator, 2026-12-10, verbatim: "1 but it takes some seconds so it's a last resort for the future,
+2 and 3 yes"; the ARC's `zfs_arc_sys_free` stays 6 GiB, nothing changes on the host).**
+- **2, built** (app/model_evict.py `make_room`, `before_load`). A question's load takes the room the models it does
+  not use give, oldest real use first and busy ones last. Then what is still short PAGES, as any load of the mode,
+  within the host's floor. Its own calls (another leg's query, the answer being written) do not hold it back.
+  Where the floor still refuses, the step is dropped AT ONCE (`Outcome.question`): the leg is withheld, or the list
+  is left in fused order, and the model is asked again with the next request. It is never waited out for
+  `WORK_WAIT_S`. Every other load keeps its wait.
+- **3, the engine session's**: a question's finished stages give way. Once a collection's search has its hits, its
+  query encoder leaves the question's protected set (`question_asked`, `query_legs`), so it gives way, parked where
+  admitted, else stopped, before anything pages.
+- **1, THE FUTURE STEP, a last resort, not built.** Count the ARC the kernel can take back (arcstats `size` −
+  `c_min`, as htop counts it) as available, once 2 and 3 have made what room they can. The ARC gives memory back
+  only over some seconds (15:22:40Z 13,255 MiB → 15:27:40Z 2,065), so it is a fallback, not a first answer. What
+  it would take:
+  - the same count in Louise's `host_short` and `_page`, and in the engine's per-buffer guard (0038 reads
+    MemAvailable itself; otherwise it refuses what Louise lets go). That is a new engine, and every encoder gated
+    on it;
+  - a row on the node before it is used: a load paging 6 GB into a host under the floor while the ARC is full,
+    with MemAvailable, the ARC and GTT sampled each second, and MemAvailable never under `zfs_arc_sys_free`;
+  - `zfs_arc_shrinker_limit` read first: a non-zero limit throttles how much the kernel's shrinker takes per
+    call, and a GPU spill outruns it (the global OOM of 11-30).
 
 71c55f81 (the voice's pins released at a question's start) does not reach this case: the bound was the host, not
 the pins.
