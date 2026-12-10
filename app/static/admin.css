@@ -170,9 +170,10 @@ details.drawer summary{cursor:pointer;color:var(--lapis)}
    another sits the same gap below it (a Library card's two rows of options);
    and the same gap from TEXT and BORDERS ("Space them also from text or
    borders"): a row keeps 8px from what is above it, a lone button after a
-   table, a box or a heading as well. The note under a row keeps its own 8px
+   table, a box or a heading as well (not after a field: a button beside its
+   field, the Ask box's microphone, stays level with it). The note under a row keeps its own 8px
    (.note's margin-top) */
-:is(table,pre,.panel,.hit,.fact-card,h1,h2,h3,input,textarea,select)+:is(button,.btn){margin-top:8px}
+:is(table,pre,.panel,.hit,.fact-card,h1,h2,h3)+:is(button,.btn){margin-top:8px}
 pre.cli{background:var(--ink);border:1px solid var(--line);border-radius:3px;padding:8px 10px;
   font-size:11px;overflow-x:auto;color:var(--brass)}
 #log{font-size:11px;line-height:1.7;max-height:400px;overflow-y:auto}
