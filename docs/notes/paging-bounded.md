@@ -198,9 +198,13 @@ was always whole.
   Where the floor still refuses, the step is dropped AT ONCE (`Outcome.question`): the leg is withheld, or the list
   is left in fused order, and the model is asked again with the next request. It is never waited out for
   `WORK_WAIT_S`. Every other load keeps its wait.
-- **3, the engine session's**: a question's finished stages give way. Once a collection's search has its hits, its
-  query encoder leaves the question's protected set (`question_asked`, `query_legs`), so it gives way, parked where
-  admitted, else stopped, before anything pages.
+- **3, the engine session's, a design** (the operator, the same day, verbatim: "Point 3 was actually a design note:
+  the query has a definite workflow; every module can be pre-loaded while the previous is processing and unloaded
+  afterwards. At the end the first model of the chain is loaded again"). The question's chain is fixed (speech to
+  text, translation, the query encoders, the reranker, chat, the voice): while one stage runs, the next one's model
+  is loaded; a finished stage's model gives way, parked where admitted, else stopped; at the end the chain's first
+  model is loaded again, so the next question starts warm. It extends the question card's load-ahead
+  (app/question_card.py `load_ahead`, `after_search`); its design is the engine session's to write here.
 - **1, THE FUTURE STEP, a last resort, not built.** Count the ARC the kernel can take back (arcstats `size` −
   `c_min`, as htop counts it) as available, once 2 and 3 have made what room they can. The ARC gives memory back
   only over some seconds (15:22:40Z 13,255 MiB → 15:27:40Z 2,065), so it is a fallback, not a first answer. What
