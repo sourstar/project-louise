@@ -80,6 +80,11 @@ main{padding:20px 22px;max-width:1200px;margin:0 auto}
    and the border) */
 .grid>.panel{margin-bottom:0}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:16px;margin-bottom:16px}
+/* HIDDEN MEANS HIDDEN: an author `display` (button's inline-block below, a
+   flex row) beats the browser's own [hidden]{display:none}, so a button
+   the page hid still showed — the voiceprint flow's Stop, Redo and Next all
+   at once (2026-12-10). The rule normalize.css and Bootstrap's reboot carry */
+[hidden]:not([hidden=until-found]){display:none!important}
 button,.btn{font-family:var(--mono);font-size:12px;background:var(--panel2);color:var(--ivory);
   border:1px solid var(--line);padding:6px 14px;cursor:pointer;border-radius:3px;text-decoration:none;display:inline-block}
 button:hover,.btn:hover{border-color:var(--brass)}
@@ -159,6 +164,12 @@ details.drawer summary{cursor:pointer;color:var(--lapis)}
 .note{color:var(--muted);font-size:11px;margin-top:8px;line-height:1.5}
 .row{display:flex;gap:10px;flex-wrap:wrap}.row>*{flex:1;min-width:160px}
 .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+/* BUTTONS ARE SPACED THE SAME BOTH WAYS (operator, 2026-12-10: "the buttons'
+   vertical spacing shall be equal to the horizontal spacing between
+   buttons"): a row that wraps keeps the gap, and a row of buttons right under
+   another sits the same gap below it — not the 10px a block keeps from the
+   text above it (a Library card's two rows of options) */
+.actions+.actions{margin-top:8px}
 pre.cli{background:var(--ink);border:1px solid var(--line);border-radius:3px;padding:8px 10px;
   font-size:11px;overflow-x:auto;color:var(--brass)}
 #log{font-size:11px;line-height:1.7;max-height:400px;overflow-y:auto}

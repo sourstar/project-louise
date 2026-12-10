@@ -60,6 +60,9 @@ def test_the_flow_in_a_browser(isolated_config, tmp_path, monkeypatch):
     page = TestClient(app).get("/ask").text
     assert "voiceprint.js" in page
     (tmp_path / "ask.html").write_text(page, encoding="utf-8")
+    # the page's own stylesheet: a `display` in it once beat [hidden]
+    (tmp_path / "admin.css").write_text(
+        (Path(web.__file__).parent / "static" / "admin.css").read_text(encoding="utf-8"), encoding="utf-8")
     (tmp_path / "voiceprint.js").write_text(
         (Path(web.__file__).parent / "static" / "voiceprint.js").read_text(encoding="utf-8"), encoding="utf-8")
     run = subprocess.run([browser_support.NODE, str(SCRIPT), str(tmp_path)], capture_output=True,

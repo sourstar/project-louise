@@ -55,6 +55,7 @@ let answers = [];
     const u = new URL(req.url);
     const json = (body, status = 200) => req.respond({ status, contentType: 'application/json', body: JSON.stringify(body) });
     if (u.pathname === '/ask') return req.respond({ status: 200, contentType: 'text/html', body: file('ask.html') });
+    if (u.pathname === '/static/admin.css') return req.respond({ status: 200, contentType: 'text/css', body: file('admin.css') });
     if (u.pathname === '/static/voiceprint.js') return req.respond({ status: 200, contentType: 'text/javascript', body: file('voiceprint.js') });
     if (u.pathname === '/ask/voiceprint' && req.method === 'GET') return json(INFO);
     if (u.pathname === '/ask/voiceprint' && req.method === 'POST') {
@@ -71,7 +72,8 @@ let answers = [];
     return false;
   };
   const stepIs = s => until(s => document.getElementById('voiceprint-choice').dataset.step === s, s);
-  const vis = id => page.evaluate(id => { const e = document.getElementById(id); return !!e && !e.closest('[hidden]'); }, id);
+  // SHOWN as drawn, not only not [hidden]: a stylesheet's display beat the attribute once
+const vis = id => page.evaluate(id => { const e = document.getElementById(id); return !!e && e.offsetParent !== null; }, id);
   const text = id => page.evaluate(id => document.getElementById(id).textContent, id);
   const log = () => page.evaluate(() => window.__vpLog.slice());
   const clipsIn = body => (body.match(/filename="clip\d\.wav"/g) || []).length;
