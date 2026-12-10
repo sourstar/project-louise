@@ -967,7 +967,7 @@ def ask_voiceprint(request: Request):
     vector — and, where speaker recognition is set up, the consent text the
     page shows before it records and what a recording must be. Off (no
     `[models] speaker`): `available` false and why, in plain words."""
-    from . import auth, speaker, speaker_enrol, voiceprints
+    from . import auth, speaker, speaker_enrol, speaker_texts, voiceprints
     s = speaker.settings()
     name = auth.account(getattr(request.state, "viewer", None))
     out: dict = {"available": s is not None, "account": bool(name),
@@ -976,7 +976,11 @@ def ask_voiceprint(request: Request):
         return {**out, "why": speaker.OFF}
     return {**out, "consent": speaker.CONSENT_TEXT, "consent_sha256": speaker.consent_sha256(),
             "clips": list(speaker_enrol.CLIPS), "clip_seconds": list(speaker_enrol.CLIP_S),
-            "speech_seconds": speaker_enrol.MIN_SPEECH_S}
+            "speech_seconds": speaker_enrol.MIN_SPEECH_S,
+            # the guided flow's texts, by language (app/speaker_texts.py): the
+            # consent shown, its sha256 sent back; one sentence per recording
+            "consents": speaker.consents(),
+            "sentences": {k: list(v) for k, v in speaker_texts.SENTENCES.items()}}
 
 
 @ask_router.post("/ask/voiceprint")
@@ -1010,7 +1014,8 @@ async def ask_voiceprint_enrol(request: Request):
     try:
         vp = await run_in_threadpool(speaker_enrol.enrol, name, clips, consent)
     except speaker_enrol.EnrolRefused as e:
-        raise HTTPException(422, str(e)) from None
+        # which recording, so the page says it on that recording's own screen
+        return JSONResponse({"detail": str(e), "clip": e.clip, "more": e.more}, status_code=422)
     print(f"{time.strftime('%H:%M:%S')} [voice] voiceprint of {name} enrolled: {vp.clips} recordings, "
           f"{vp.seconds:.0f} s of speech", flush=True)
     return {"enrolled": True, "enrolled_at": vp.enrolled_at}

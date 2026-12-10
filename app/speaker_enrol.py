@@ -4,7 +4,7 @@
 By the reader's own token only — consent is theirs, and an admin cannot
 enrol anyone. Three to five clips of CLIP_S each, at least MIN_SPEECH_S of
 speech in all after the node's VAD, and the sha256 of the consent text the
-page showed (`speaker.CONSENT_TEXT`). Each clip is embedded; the voiceprint
+page showed (any language's, app/speaker_texts.py). Each clip is embedded; the voiceprint
 is their normalised mean; a clip under `[speaker] enrol_min` to the mean is
 refused by its number — another voice, or noise — and nothing is kept.
 The recordings themselves are never kept.
@@ -26,7 +26,14 @@ MAX_BYTES = 5 * int(CLIP_S[1] * 32000 + 44) + 64 * 1024
 
 
 class EnrolRefused(ValueError):
-    """An enrolment that keeps nothing; the message is the reader's, in plain words."""
+    """An enrolment that keeps nothing; the message is the reader's, in plain
+    words. `clip`: the recording (1-based) it is about, said on that
+    recording's own screen; `more`: one more recording would answer it (the
+    speech in all was short)."""
+
+    def __init__(self, message: str, *, clip: int | None = None, more: bool = False) -> None:
+        super().__init__(message)
+        self.clip, self.more = clip, more
 
 
 @dataclass(frozen=True)
@@ -46,11 +53,11 @@ def speech_of(audio: bytes, n: int, url: str) -> Clip:
     proceeds with what it has)."""
     frames = transcribe.pcm16_mono_16k(audio)
     if frames is None:
-        raise EnrolRefused(f"recording {n} is not a 16-bit 16 kHz mono WAV, as the page records")
+        raise EnrolRefused(f"recording {n} is not a 16-bit 16 kHz mono WAV, as the page records", clip=n)
     length = len(frames) / 2 / transcribe.RATE
     if not CLIP_S[0] <= length <= CLIP_S[1]:
         raise EnrolRefused(f"recording {n} is {length:.1f} s long: each is {CLIP_S[0]:.0f} to "
-                           f"{CLIP_S[1]:.0f} seconds")
+                           f"{CLIP_S[1]:.0f} seconds", clip=n)
     from app import voice
     vad = voice.settings_or_none().vad_model
     if vad:
@@ -69,7 +76,7 @@ def enrol(name: str, clips: list[bytes], consent: str) -> voiceprints.Voiceprint
     s = speaker.settings()
     if s is None:
         raise EnrolRefused(speaker.OFF)
-    if (consent or "").strip().lower() != speaker.consent_sha256():
+    if not speaker.consent_accepted(consent):
         raise EnrolRefused("the consent text shown is not the one in force: reload the page and read it again")
     if not CLIPS[0] <= len(clips) <= CLIPS[1]:
         raise EnrolRefused(f"{len(clips)} recording(s): {CLIPS[0]} to {CLIPS[1]} are needed")
@@ -78,24 +85,25 @@ def enrol(name: str, clips: list[bytes], consent: str) -> voiceprints.Voiceprint
     total = sum(c.seconds for c in got)
     if total < MIN_SPEECH_S:
         raise EnrolRefused(f"{total:.1f} s of speech in all: at least {MIN_SPEECH_S:.0f} s are needed — "
-                           f"speak a little longer in each recording")
+                           f"one more sentence makes enough" if len(got) < CLIPS[1] else
+                           f"speak a little longer in each recording", more=len(got) < CLIPS[1])
     vectors = []
     for i, c in enumerate(got):
         try:
             vectors.append(speaker.embed(c.frames, model=s.model, url=url))
         except speaker.EmbedFailed as e:
             raise EnrolRefused(f"recording {i + 1} could not be read by the speaker model ({e}); "
-                               f"try again in a moment") from None
+                               f"try again in a moment", clip=i + 1) from None
     if len({len(v) for v in vectors}) != 1:
         raise EnrolRefused("the speaker model answered vectors of different sizes; try again in a moment")
     voice_print = speaker.mean(vectors)
     for i, v in enumerate(vectors):
         if speaker.cosine(v, voice_print) < s.enrol_min:
             raise EnrolRefused(f"recording {i + 1} does not sound like the others (another voice, or noise): "
-                               f"record it again, alone and close to the microphone")
+                               f"record it again, alone and close to the microphone", clip=i + 1)
     at = _now()
     vp = voiceprints.Voiceprint(name=name, encoder=s.model, dim=len(voice_print), vector=tuple(voice_print),
                                 clips=len(got), seconds=total, enrolled_at=at, consent_at=at,
-                                consent_sha256=speaker.consent_sha256())
+                                consent_sha256=(consent or "").strip().lower())
     voiceprints.save(vp)
     return vp

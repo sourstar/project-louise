@@ -55,7 +55,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Sequence
 
-from app import config, httpc, platform_config, voiceprints
+from app import config, httpc, platform_config, speaker_texts, voiceprints
 
 #: one enrolment clip's embedding: the model may have to load first
 ENROL_TIMEOUT_S = 60.0
@@ -73,18 +73,26 @@ OFF = ("Speaker recognition is not set up on this node: it names no speaker mode
 #: THE CONSENT TEXT Settings shows before it records; its sha256 is kept with
 #: the voiceprint, as a licence acknowledgement keeps its terms' (invariant 9).
 #: Changing a word changes the hash: an enrolment must name the text in force.
-CONSENT_TEXT = (
-    "Louise will keep a voiceprint of you: a list of numbers made from these recordings, "
-    "used only to tell, when a question is spoken, that it is you who asked, so that it can "
-    "greet you, read in your voice and apply your own settings. It is never a password: your "
-    "token alone decides what you may see and do. The voiceprint stays on this node, in a file "
-    "only it reads; it is never shared with other nodes, shown or logged, and the recordings "
-    "themselves are not kept. You can delete it at any time here, and it is deleted with your "
-    "account.")
+#: THE CONSENT TEXTS, one per language the Ask page offers, at most three
+#: short sentences each (app/speaker_texts.py; §3.3 item 3, the guided flow,
+#: 2026-12-10). English is the default; every language's text is accepted
+#: and the voiceprint keeps the sha256 of the one shown.
+CONSENT_TEXT = speaker_texts.CONSENT["en"]
 
 
 def consent_sha256(text: str = CONSENT_TEXT) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def consents() -> dict[str, dict[str, str]]:
+    """Every language's consent text and its sha256, as the page shows them."""
+    return {lang: {"text": t, "sha256": consent_sha256(t)} for lang, t in speaker_texts.CONSENT.items()}
+
+
+def consent_accepted(sha: str) -> bool:
+    """Whether `sha` is the sha256 of one of the consent texts in force."""
+    sha = (sha or "").strip().lower()
+    return any(sha == c["sha256"] for c in consents().values())
 
 
 class EmbedFailed(Exception):
