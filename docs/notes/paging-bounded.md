@@ -207,7 +207,15 @@ was always whole.
     `next_use`, which item 3 supplies), and by a stop only where the floor refuses the page.
   - A page PROMISES its bytes under the lock it read the host with (`_paging`, until the load ends): a second
     leg reads the host with the first one's bytes counted out. The engine's own guard (0038) still checks each
-    buffer; a cgroup reservation is the standard we did not adopt (one process, one card).
+    buffer; a cgroup reservation is the standard we did not adopt (one process, one card). München's second
+    review (dc32926a) closed its two leaks: a return brought by the caller's own request
+    (`model_load.returns_on_request`) holds its promise until that request has been answered, and a room paged
+    outside a load (the keeper's preload, the mode switch) ends its promise with the warm's block
+    (`room_made(server, model)`) unless a load of the model is still in flight.
+  - In embed mode too (the same review, C): a question's pre-emption no longer lets the mode's own page go
+    beside work no giving way removes: the load waits for a batch's pin, as any load does.
+  - A park is counted at what its last park here took off the card (the weights only), not at all its process
+    holds; a first park is counted whole, and what it leaves short is stopped as before.
   - Where the floor refuses, a step that has a fallback is dropped AT ONCE (`Outcome.dropped`, a LoadDeferred
     with no wait in its bound): the dense leg is withheld, the reranker leaves the fused order, the query stays
     untranslated, and the model is asked again with the next request. The answer and the voice have no fallback

@@ -8065,7 +8065,8 @@ def _mode_models(before: str, mode: str, *, wait_s: float = MODE_ANSWER_WAIT_S,
     else:
         try:
             if room is not None and room.fits:
-                with model_evict.room_made():     # made above: the cold-load hook does not make it again
+                # made above: the cold-load hook does not make it again; its promise to the host ends here
+                with model_evict.room_made(config.CHAT_URL, new):
                     llm.warm()
             else:
                 llm.warm()                        # nothing made or told: the hook asks, as before

@@ -995,6 +995,10 @@ def load_timeout_s(model: str) -> float:
 #: set inside `returns_on_request`
 _return_on_request: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "model_load_return_on_request", default=False)
+#: inside `returns_on_request`: the (server, model) whose return the caller's
+#: own request brings, each told ended when the request has been answered
+_returning: contextvars.ContextVar[list[tuple[str, str]] | None] = contextvars.ContextVar(
+    "model_load_returning", default=None)
 
 
 @contextmanager
@@ -1004,12 +1008,24 @@ def returns_on_request() -> Iterator[None]:
     weights back. For the gate's park cycles (app/hold/embedder.py
     `park_cycles`): the answer held to the bytes must be the first one
     computed on the weights that came back, not the one after a warm whose
-    vector nobody read. This thread only."""
+    vector nobody read. This thread only.
+
+    ITS ROOM IS HELD UNTIL THAT REQUEST HAS BEEN ANSWERED (München's review of
+    dc32926a, A): a room made by paging promises the host its bytes
+    (`model_evict._page`) until the load ends, and here the load ends with the
+    caller's request, not with a warm of ours. Told ended before it, a second
+    return read the host with nothing of this one counted out."""
+    returning: list[tuple[str, str]] = []
     token = _return_on_request.set(True)
+    held = _returning.set(returning)
     try:
         yield
     finally:
+        _returning.reset(held)
         _return_on_request.reset(token)
+        from app import model_evict
+        for server, model in returning:
+            model_evict.load_ended(server, model, True)    # no warm of ours to end it: a paged room is not kept
 
 
 def ensure_loaded(url: str, model: str | None, warm: Callable[[float], object], *,
@@ -1051,8 +1067,12 @@ def ensure_loaded(url: str, model: str | None, warm: Callable[[float], object], 
         deferred = _make_room(server, model)
         if deferred is not None:
             raise deferred                   # the copy back would page beside work
-        from app import model_evict
-        model_evict.load_ended(server, model, True)   # no warm of ours to end it: a paged room is not kept
+        returning = _returning.get()
+        if returning is not None:
+            returning.append((server, model))     # ended when the caller's request has been answered
+        else:
+            from app import model_evict
+            model_evict.load_ended(server, model, True)
         with _lock:
             _systems.pop(server, None)       # the request that follows changes what it says
         return None

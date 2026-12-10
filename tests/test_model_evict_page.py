@@ -794,6 +794,68 @@ def test_two_loads_paging_at_once_never_cross_the_hosts_floor_together(query):
     assert model_evict.make_room(S, for_what="b", exclude=("b",), **kw).why == "paged"
 
 
+def test_a_room_made_outside_a_load_ends_its_promise_with_the_block(query, monkeypatch):
+    """München's review of dc32926a, B: the keeper's preload and the mode switch page a room and
+    then warm; a warm that ends no load (the model found loaded, a runner unread, a raise before
+    the load) told nobody, and the promise refused every other page for PAGING_HELD_S. The block
+    the warm runs in ends it — but not while a load of the model is in flight: its end does."""
+    _full(query)
+    free = int(0.95 * 32_656 * MIB) - (5_000 + 1_700 + 21_250) * MIB
+    query.host["available"] = 12 * GIB + resident.CONTEXT_RESERVE + (6_000 * MIB - free) + 1_000 * MIB
+    kw = {"need": 6_000 * MIB, "horizon": NOW - 100 * H, "page": True}
+    assert model_evict.make_room(S, for_what="a", exclude=("a",), **kw).why == "paged"
+    with model_evict.room_made(S, "a"):
+        pass                                            # the warm found it loaded: no load ended
+    assert model_evict.make_room(S, for_what="b", exclude=("b",), **kw).why == "paged"
+    monkeypatch.setattr(model_load, "in_flight", lambda server, model: True)
+    with model_evict.room_made(S, "b"):
+        pass
+    out = model_evict.make_room(S, for_what="c", exclude=("c",), **kw)
+    assert out.deferred and "promised to loads paging now" in out.why, "b's load still runs: its promise stands"
+
+
+def test_in_embed_mode_a_question_s_load_never_pages_beside_a_pins_work(embed, monkeypatch):
+    """München's review of dc32926a, C: a question pre-empts, which cleared `working`, and embed
+    mode's own page then went beside the pin of an embed batch — "paged". Embed mode is where the
+    batches' pins are (the 11-30 DEVICE_LOST). It waits for the work, as any load."""
+    from app import model_pins
+    r = embed({"vega-qwen3-embedding-4b": 5_000, "omnivoice-cpp": 1_700}, extra_mib=21_250)
+    _used(vega_qwen3_embedding_4b=0.2, omnivoice_cpp=0.1)            # 12 and 6 minutes ago: none unloaded
+    monkeypatch.setattr(model_pins, "_applies", lambda server, model: True)
+    assert model_pins.hold(S, "vega-qwen3-embedding-4b", "worker embed x") is True
+    try:
+        out = _question(r, need=6_000 * MIB, for_what="m", exclude=("m",))
+        assert out.fits is False and out.deferred and out.paged == 0 and out.why != "paged"
+        assert out.working == ("vega-qwen3-embedding-4b",) and r.unloaded == []
+        assert "nothing pages beside it: the load waits" in out.why
+    finally:
+        model_pins.release("worker embed x")
+    out = _question(r, need=6_000 * MIB, for_what="m", exclude=("m",))
+    assert out.fits and out.why == "paged" and r.unloaded == [], "the batch ended: the rest pages"
+
+
+def test_a_question_s_plan_counts_a_park_at_what_it_took_off_the_card(query, monkeypatch):
+    """München's review of dc32926a, E: a park gives back only the weights (bge-m3: 603 of
+    939 MB). Counted whole, the plan parked one model alone, `_page` refused the rest and the
+    step was dropped all the same. At what its last park took, the plan takes the other too."""
+    r = query({"p": 3_000, "q": 2_000}, extra_mib=26_000)
+    _used(p=5, q=9)
+    monkeypatch.setattr(model_load, "parks", lambda server: frozenset({"p"}))
+    monkeypatch.setattr(model_evict, "_may_park", lambda server, model: True)
+    given: list[str] = []
+
+    def give_back(server, v):
+        given.append(v.model)
+        return (model_evict.PARKED, 1_000 * MIB) if v.model == "p" else (model_evict.UNLOADED, v.size)
+    monkeypatch.setattr(model_evict, "give_back", give_back)
+    model_evict._park_gave[(model_load.server_of(S), "p")] = 1_000 * MIB
+    short = 6_000 * MIB - (int(0.95 * 32_656 * MIB) - 31_000 * MIB)
+    query.host["available"] = 12 * GIB + resident.CONTEXT_RESERVE + short - 3_000 * MIB + 500 * MIB
+    out = _question(r, need=6_000 * MIB, for_what="m", exclude=("m",))
+    assert given == ["q", "p"], "p at the 1,000 MiB its park takes: the host could not take the rest alone"
+    assert out.fits and out.why == "paged", out.why
+
+
 def test_a_question_s_own_models_go_last_the_one_needed_furthest_first():
     """Belady's MIN (1966): the chain makes the future known (operator, 2026-12-10)."""
     L = model_evict.Loaded
