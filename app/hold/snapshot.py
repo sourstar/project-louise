@@ -1248,14 +1248,18 @@ def delta_bytes(delta: "Delta") -> int:
 
 
 def delta_scratch(shard_dir, name: str):
-    """THE delta's scratch for `name` — one stable path a collection, so a
-    pass killed with ~7 GB in it (wikidata) leaves nothing that the next
-    delta does not clear first (architecture, F2): under the derived cache
-    where the node names one (invariant 6), else beside the SHARD's state."""
+    """THE delta's scratch for the SHARD at `shard_dir` — one stable path a
+    collection, so a pass killed with ~7 GB in it (wikidata) leaves nothing
+    that the next delta does not clear first (architecture, F2). Keyed on
+    the SHARD's PHYSICAL identity (`derived.place`: the tag of its resolved
+    path), never the collection's name: the cache is node-wide, and two
+    roots holding a same-named collection would clear each other's files
+    mid-pass (architecture, N1). Under the derived cache where the node names
+    one (invariant 6), else beside the SHARD's state. `name` is unused."""
     from pathlib import Path
     from app import derived
-    base = derived.root("snapshot-delta") or Path(shard_dir).parent / "state"
-    return Path(base) / f"delta-{name}"
+    return derived.place("snapshot-delta", Path(shard_dir)) or \
+        Path(shard_dir).parent / "state" / "snapshot-delta"
 
 
 def _bucketed_delta(shard_dir, where, new_or_reissued, buckets: int, rows: int, *, name: str,

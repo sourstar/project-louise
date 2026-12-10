@@ -312,6 +312,8 @@ def test_the_delta_honours_a_stop_between_buckets_and_leaves_no_scratch(tmp_path
     monkeypatch.setattr(sn, "_first_pairs", lambda paths, root: t)
     news = [SimpleNamespace(path="a", records_root="r", records=50)]
     scratch = sn.delta_scratch("", "c")
+    assert sn.delta_scratch(tmp_path / "a" / "shard", "c") != sn.delta_scratch(tmp_path / "b" / "shard", "c"), \
+        "two roots' same-named collections never share a scratch (architecture, N1)"
     (scratch / "left-by-a-killed-pass").mkdir(parents=True)
     joined = []
     real = sn._join_bucket
