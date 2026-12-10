@@ -75,6 +75,22 @@ measured (published figures disagree).
       - every `2e4a80` backend's stderr, wchan, stat and gdb stacks;
       - py-spy of the wrappers and the worker;
       - `/vega/loads`.
+  - **11:22:41-11:23:13Z, caught** (gap-20261210T112308). The time goes in gRPC, not in the engine:
+    - three calls sat in the wrapper's `with_call` (grpcio 1.84 `next_event`), and the engine's handler started none
+      of them for 32 s;
+    - no engine thread was running;
+    - nothing in the handler waits before its first log line;
+    - its context was then created in 73 ms. The context freed at the gap's start is its effect, not its cause.
+    - Next: gapwatch samples `ss` on the wrapper↔engine connection every 2 s, and the nemotron entry runs with
+      `GRPC_TRACE=connectivity_state,subchannel`.
+  - **Two LocalAI v5.2.0 facts this cost** (11:51-11:57Z):
+    - a model YAML edited on disk is not re-read when the model reloads; only a restart or a config route re-reads
+      it;
+    - `PATCH /api/models/config-json/<name>` REPLACES map fields, `env` among them, wholesale
+      (`modeladmin/config.go` `mapLeafFieldPaths`). Send the whole map. My advice said "merges", and München's PATCH
+      left only the two trace keys: a 153 s gap until all five were back.
+    - The trace keys also change nemotron's VeGa run, since env is part of it: run `83908ad1…`, gated anew.
+      Removing them should bring back `8529031c`.
 - **#66, the live engine's five launch patches the v5.2.0 port left out, carried onto master:**
   `engine-520-launches.series`, engine `23c894a110b0`, v520/engine `0037`-`0041` (inner 1041-1045).
   - On SYCL's OpenCL CPU device, every case they add that the device can run passes
