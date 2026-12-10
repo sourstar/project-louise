@@ -3916,6 +3916,22 @@ saw 0, added 0, changed 0.
   the metadata is kept resident, every pass is warm and statahead only
   costs: it is closed. If not, the next naturally cold B pass judges it.
 
+**CORRECTION (2026-12-10).** 926318ef was never "unmerged". Main has
+carried it since d5bd2d62 (2026-12-09 14:12Z), whose second parent it is.
+That merge reads "Merge remote-tracking branch 'origin/main'", so main had
+been fast-forwarded to it minutes earlier. The live worker runs it: 16
+gutenberg statahead threads in its main process at 03:50Z.
+- Passes 1 and 3 above were A builds, run by hand. Every pass the worker
+  has made since that deploy is B.
+- So the passes after a gap in the ZFS row below (194–303 s) ARE the
+  naturally cold B passes that judge it.
+- The judgement needs each pass's demand_metadata misses (owed). Cold A
+  paid ~6.7 ms a miss at queue depth 1 (1,148.6 s / 170,275):
+  - a B pass whose misses × 6.7 ms is well above its seconds shows
+    statahead's gain;
+  - one whose misses × 6.7 ms is near its seconds shows none, and
+    926318ef is reverted.
+
 ## 2026-12-09 — a pass's parse pool starts a child only where the container holds one more
 
 **BEFORE** (München, the wikidata retry, a 16 GiB container, pack build
@@ -3975,6 +3991,30 @@ retry.
 - records/s or entities/s against the retry's run before 18:20Z, so the
   cost of fewer children shows.
 
+**AFTER** (München, 2026-12-10, from the logs that exist;
+`/root/measure/wd-after/answer.txt`). The retry never ran as a pass:
+the worker's update keeper held wikidata's update lock from 21:49Z and
+ran the same records and pack build in its own child. This is that run.
+- **The build finished.** The records step's last run went from
+  23:33:11Z to 03:42:34Z at 5,106 records/s. That is 3,627/s of wall
+  time from its first start at 21:51:33Z, because two earlier runs were
+  stopped, at 22:10Z and 23:24Z, with 0 shards. It wrote 76,397,386
+  records in 4,027 parts; the pack wrote 196 slices and 77,775,081
+  chunks. This is the build that was killed at 18:20Z.
+- **"The room holds no other"**: 3 lines, all from wikidata's pool, at
+  23:34:33Z (5 of 8 children), 23:35:31Z (6 of 8) and 23:35:34Z (7 of 8;
+  working set 16.7 of 20.4 GiB admitted). The pool's own lines never pass
+  7 of 8, in a 24 GiB container.
+- **Highest memory: not recorded for this build.** The guard's 5 s
+  samples survive only from 03:58:14Z. The night's highest, 24.00 GiB at
+  04:07:57Z, is the snapshot step's kill in the next row.
+- **A part writer's RSS: not recorded.** No `louise-write` ran in the
+  window that survives.
+- **The rate before 18:20Z**, to compare with: not in hand.
+- A gap for the next row: the memory record (9d0e5be) follows passes run
+  by `supervise-pass.sh`. A pass the keeper runs in a child of the worker
+  has no record of its own.
+
 ## 2026-12-09 — ZFS keeps 6 GiB free, not 14 (`zfs_arc_sys_free`; the operator's "B")
 
 **BEFORE** (München, scanrows2, in the statahead row above):
@@ -4020,3 +4060,99 @@ after the park acceptance and never applied.
 Back to 14 GiB if host memory pressure shows. If the passes are warm,
 statahead (926318ef) is closed unmerged.
 
+**AFTER, IN PART** (München, 2026-12-10, `/root/measure/arc-day/`):
+- **Host memory held.** Lowest MemAvailable was 9,731 MiB (2026-12-09
+  21:42Z), then 10,188 MiB (04:07Z). One OOM kill, the worker's own
+  cgroup at its cap (constraint MEMCG, next row): none on the host.
+  6 GiB stays.
+- **gutenberg's discovery after the gaps**: 272.9 s (22:53Z), 275.4 s
+  (00:23Z), 194.0 s (00:31Z), 303.2 s (04:58Z, gutenberg-nemo).
+  - That is ~4× under the cold 1,148.6 s, and far over the warm 4–8 s,
+    so the metadata is partly evicted between passes.
+  - These are B passes: statahead is live (its row's CORRECTION).
+- **Owed:**
+  - each pass's demand_metadata misses, from arc.log, which judges
+    statahead;
+  - R1 of the park acceptance, queued behind the voice swap.
+
+## 2026-12-10 — the wikidata update's snapshot step, killed for memory (04:08Z)
+
+**BEFORE** (München, `/root/measure/wd-after/answer.txt`; the guard's 5 s
+samples from 03:58:14Z, a 1 s trace 04:05–04:08Z, the process list at
+the kill):
+- the worker's cgroup reached its cap: 24.00 GiB at 04:07:57Z
+  (limit 24,576 MiB; memory.peak 24.00). It was 21.36 GiB at 03:58Z.
+- At the kill, that was about 24 GiB from three parts:
+  - **the update child, 7.26 GiB anon.** It was in step `snapshot`
+    (`hold collection update wikidata`), silent since the records step
+    ended at 03:42:34Z. It grew 2.45 → 3.48 → 6.17 GiB from 03:58Z to
+    04:08Z, and the kernel killed it at 04:08:12Z;
+  - **8 parse children, 9,344 MiB** (1,098–1,209 MiB each), all parsing
+    WIKIPEDIA in the worker's own pool;
+  - **the worker's main process, 7.49 GiB.** It grew 2.8 GiB in
+    21:50–22:01Z, then stayed flat at 7.0–7.75 GiB for 6 h. At 03:55:59Z:
+    Python heap in use 2.86 GiB, free but held 0.86, arena 3.49; 11.9 M
+    blocks; Arrow 0. About 4.2 GiB of anon lies outside the Python heap
+    and is not broken down. Its threads did no update work: embedding for
+    9 collections, gutenberg's statahead, gutenberg-nemo's coalesce, two
+    scans, eurlex5's acquisition.
+- The guard wrote "the parse budget reserved 0 MiB".
+- update.json reads `"step": "snapshot"` with `failure` null, so the
+  keeper would rerun snapshot at its next beat. München paused wikidata
+  by hand.
+
+**THE CAUSE**, from these numbers and the code:
+1. **D1, a memory kill relaunched.** `worker._update_beat` logs "update
+   exit -9" and records nothing. That breaks the OOM rule, which
+   `supervise-pass.sh` keeps since 594b897; the hand pause is the only
+   hold.
+2. **D2, the delta grows with the corpus.** `snapshot._later_delta`
+   decodes every changed part of BOTH snapshots in the pool. It gathers
+   them in the update child as (uid, 16-byte hash) Arrow tables, ~45 B a
+   row by its own docstring. Then it runs one full outer hash join over
+   both sides. Wikidata changes nearly every part a month: ~2 × 76 M rows
+   before the join's own hash table. The peak scales with the corpus,
+   which breaks "a cost scales with the work available".
+3. **D3, the child's memory in no budget.** The update child is its own
+   process. The worker's parse budget never counts it, and the pool gate
+   (`_room_for_a_child`) sees it only as working set at the moment it
+   admits a child. The 8 wikipedia children were admitted while the child
+   held ~2.5 GiB; it then grew by ~4.8 GiB.
+4. **D4, nineteen minutes silent.** The step says nothing between its
+   start and its end.
+5. **Not this kill's cause, a lead:** main's 7.5 GiB, of which ~4.2 GiB
+   lies outside the Python heap with no breakdown (MALLOC_ARENA_MAX is 2
+   in the worker).
+
+**THE CHANGE.** Owed, by the bug session, read here before any merge:
+- **D1**: a SIGKILL of the update child, or a rise of the cgroup's
+  `oom_kill` during it, writes the pass as held for memory in
+  update.json. That is none of the 3 ordinary tries, and it is released
+  only by `deploy/release-oom.sh` naming the cause or a diagnostic.
+- **D2**: the delta is bounded by a bucket, not by the corpus. One named
+  way is a Grace hash join: both sides partitioned by hash(uid) into
+  buckets in derived scratch, each bucket pair joined in the pool.
+  - The parts' id ranges are no partition: they overlap across slices
+    (`Snapshot.shards_of`).
+  - The snapshot's bytes stay identical (09): the old and new paths give
+    the same snapshot hash on a fixture.
+- **D3**: the step states its peak, measured per bucket and per changed
+  uid. The keeper reserves that peak in the worker's parse budget for the
+  child's whole life.
+  - The delta lists (added, changed, gone) are counted before they are
+    built, and reserved; or they are streamed into the snapshot file with
+    byte-identical output.
+  - The keeper's child gets the memory record a `supervise-pass.sh` pass
+    has.
+- **D4**: progress at least every 60 s: buckets joined of the total, and
+  the child's RSS.
+- **A diagnostic for main**: one `/proc/<main>/smaps` read by region at
+  its plateau (glibc heap, anonymous maps by size), so the 4.2 GiB is
+  named.
+
+**AFTER.** Owed, for wikidata's next update:
+- the snapshot step's peak RSS against the 7.26 GiB killed, and its
+  seconds;
+- the cgroup's highest sample;
+- the snapshot hash, compared with the old path's on the same records;
+- the step's progress lines.
