@@ -1,7 +1,7 @@
 """Origin-only content (operator, 2026-12-11: "Extend the specs to include
 contents that can be downloaded from the source but not re-shared"; 04 §4.4,
-09 §9.3 version 15, docs/notes/origin-only-content.md): the Codex's mark, and
-the one gate every path that hands content to a peer asks."""
+09 §9.3 version 15, docs/notes/origin-only-content.md): the Codex's mark. The
+gate that keeps it on this node is RAGE's (tests/rage/test_origin_only_gate.py)."""
 import json
 from types import SimpleNamespace
 
@@ -9,7 +9,6 @@ import pytest
 
 from app.hold import codex as cx
 from app.hold.codex import CodexError, canonical_json
-from app.share import seeder
 from tests.hold.test_carry import pair  # noqa: F401  (the fixture)
 from tests.hold.test_codex_document_instruction import _v10, _v11
 
@@ -110,132 +109,6 @@ def test_the_template_writes_15_on_a_bit_exact_space_and_refuses_a_near_exact_on
 def test_written_version_keeps_15():
     fifteen = cx.from_dict(_v15())
     assert cx.written_version(fifteen.space, 15) == 15
-
-
-# -- the one gate --------------------------------------------------------------
-
-def _collection(origin_only=("figures",)):
-    lic = cx.License("yellow", TERMS, origin_only=origin_only)
-    return SimpleNamespace(name="louvre", codex=SimpleNamespace(license=lic), share_slices=None,
-                           share_kinds=None)
-
-
-def test_a_figures_member_of_an_origin_only_collection_is_never_served():
-    c = _collection()
-    assert "origin-only" in seeder.origin_only_refusal(c, "figures-all")
-    assert not seeder.serves(c, "figures-all")
-    assert seeder.origin_only_refusal(c, "records-all") is None
-    assert seeder.serves(c, "records-all"), "the records travel as the class says"
-    assert seeder.serves(_collection(None), "figures-all"), "no mark, nothing changes"
-
-
-def test_the_pull_gate_names_it_before_anything_else(monkeypatch):
-    monkeypatch.setattr(seeder, "wants_serving", lambda c: True)
-    from app import licensing
-    monkeypatch.setattr(licensing, "state_for", lambda c: "acknowledged")
-    c = _collection()
-    assert "origin-only" in seeder.refusal(c, "figures-all")
-    assert seeder.refusal(c, "records-all") is None
-
-
-# -- the guard: every path that hands content to a peer asks the gate -----------
-
-import ast
-from pathlib import Path
-
-APP = Path(__file__).resolve().parents[2] / "app"
-
-#: the paths that hand a SHARD's members to another peer, and the gate each
-#: asks: the seeder's served tree, the digest (what is announced), the pull
-#: answer (a part patch). `serves` asks `origin_only_refusal` first.
-PEER_PATHS = {
-    "app/share/seeder.py": {"serves"},
-    "app/share/gossip.py": {"refusal", "serves"},
-    "app/share/messages.py": {"refusal"},
-}
-#: every other module that lists a snapshot's members or reads its figures
-#: parts, and why it hands nothing to a peer. A snapshot of an origin-only
-#: collection lists no figures part at all (`snapshot._figures_shards`), so
-#: these see none either way; the list is held to the code below.
-LOCAL = {
-    "app/share/members.py": "it MAKES the member list; every peer path above filters it",
-    "app/share/holdings.py": "the fetching side's wanted list and this copy's own summary",
-    "app/share/frozen.py": "a frozen collection's alignment, read locally",
-    "app/louise.py": "operator commands on this node's own copy",
-    "app/hold/integrity.py": "verifies this node's own SHARD",
-    "app/hold/anchor.py": "a certifier's anchor names member roots, it moves no byte",
-    "app/hold/seed.py": "seeds a new collection from this node's own parts",
-    "app/hold/shard.py": "this node's own SHARD on disk",
-    "app/hold/carry.py": "carries between this node's own collections",
-    "app/hold/line_carry.py": "carries between this node's own collections",
-}
-
-
-def _calls(tree) -> set[str]:
-    out = set()
-    for n in ast.walk(tree):
-        if isinstance(n, ast.Call):
-            f = n.func
-            out.add(f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", ""))
-    return out
-
-
-def _touches_members(tree) -> bool:
-    for n in ast.walk(tree):
-        if isinstance(n, ast.Call) and (getattr(n.func, "attr", None) or getattr(n.func, "id", None)) \
-                == "members_of":
-            return True
-        if isinstance(n, ast.Attribute) and n.attr == "figures" and isinstance(n.value, ast.Name) \
-                and n.value.id in ("snap", "snapshot"):
-            return True
-    return False
-
-
-def test_every_peer_path_asks_the_gate():
-    for rel, gates in PEER_PATHS.items():
-        calls = _calls(ast.parse((APP.parent / rel).read_text(encoding="utf-8")))
-        assert gates <= calls, f"{rel} no longer asks {sorted(gates - calls)}"
-
-
-def test_every_module_listing_members_is_a_gated_path_or_named_local():
-    found = set()
-    for p in APP.rglob("*.py"):
-        rel = str(p.relative_to(APP.parent))
-        if _touches_members(ast.parse(p.read_text(encoding="utf-8"))):
-            found.add(rel)
-    unnamed = found - set(PEER_PATHS) - set(LOCAL)
-    assert not unnamed, f"list a snapshot's members or figures without the gate: {sorted(unnamed)}"
-    stale = (set(LOCAL) | set(PEER_PATHS)) - found
-    assert not stale, f"named here and no longer listing members: {sorted(stale)}"
-
-
-# -- the snapshot lists none -------------------------------------------------------
-
-def _shard(tmp_path, slice_="all", n=1):
-    from app.hold import shard as shard_mod
-    s = SimpleNamespace(slice=slice_, n=n, path=f"records/{slice_}/{n:05d}.jsonl.zst")
-    return s, tmp_path / shard_mod.figures_path(slice_, n)
-
-
-def test_an_origin_only_snapshot_lists_no_figures_part(tmp_path, monkeypatch):
-    from app.hold import snapshot as sn
-    codex = cx.from_dict(_v15())
-    s, container = _shard(tmp_path)
-    monkeypatch.setattr(sn, "_names_no_figures", lambda p: True)
-    assert sn._figures_shards(tmp_path, codex, [s]) == ()
-    container.parent.mkdir(parents=True)
-    container.write_bytes(b"plates")
-    with pytest.raises(CodexError, match="origin-only"):
-        sn._figures_shards(tmp_path, codex, [s])
-
-
-def test_a_record_naming_figures_is_refused_at_the_snapshot(tmp_path, monkeypatch):
-    from app.hold import snapshot as sn
-    codex = cx.from_dict(_v15())
-    s, _ = _shard(tmp_path)
-    monkeypatch.setattr(sn, "_names_no_figures", lambda p: False)
-    with pytest.raises(CodexError, match="names figures"):
-        sn._figures_shards(tmp_path, codex, [s])
 
 
 def test_derive_from_a_version_15_sister_onto_a_space_without_a_document_instruction_stays_15(

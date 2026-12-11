@@ -397,8 +397,11 @@ mark: the Codex's `license.origin_only: ["figures"]` (09 §9.3). Such a
 collection's records, vectors and index travel as its class says; its
 figures never leave the node that fetched them — no SHARD, snapshot,
 bundle, digest, DHT announcement, peer serve or `hold vectors export`
-carries one, and the one gate every one of those asks
-(`seeder.refusal`) refuses a `figures-*` member of it. Each node fetches
+carries one. The gate is RAGE's, never a collection's own check
+(*amended 2026-12-11*, operator: "This must be enforced by RAGE, it cannot
+be a check in the collection's code"): `app.rage.origin_only` refuses a
+`figures-*` member of it to every path that hands content to a peer, and
+draws the snapshot's line; a plugin only declares what is origin-only. Each node fetches
 them from the origin itself, by the grow choice or `hold records fetch
 --figures`, under the origin's etiquette and the budget, into its own
 state; none is fetched by default. They are kept in every state of the

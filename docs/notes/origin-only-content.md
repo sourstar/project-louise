@@ -135,14 +135,22 @@ the shelved and boxed states").
 
 **How it is enforced.**
 
-- One predicate decides it: `seeder.refusal(collection, member)` in
-  app/share/seeder.py (on main since aafb0381, the pull gate). The digest
-  and the pull answer already ask it, beside the seeder's own set.
-  - The origin-only mark extends it: a `figures-*` member of a collection
-    whose Codex says `license.origin_only: ["figures"]` is refused.
-  - In any case, no snapshot of such a collection lists one.
-- A guard test, in the style of invariant 5's, checks that every writer of
-  those artefacts and every p2p serve path goes through that predicate.
+- RAGE decides it, never a collection's code (*amended 2026-12-11*,
+  operator: "This must be enforced by RAGE, it cannot be a check in the
+  collection's code"): app/rage/origin_only.py.
+  - `refusal(collection, member)`: a `figures-*` member of a collection
+    whose Codex says `license.origin_only: ["figures"]` is refused. The
+    seeder's served tree (`seeder.serves`), the digest and the pull answer
+    (`seeder.refusal`, on main since aafb0381) reach it before any narrowing.
+  - `figures_line`: no snapshot of such a collection lists a figures part;
+    a record naming figures or a container beside a shard is refused at
+    build (`snapshot._figures_shards` asks it first).
+  - A plugin only DECLARES (`origin_only = ("figures",)`); the Codex states
+    the mark; nothing outside app/rage/ decides on it.
+- A guard test (tests/rage/test_origin_only_gate.py), in the style of
+  invariant 5's: each gate function reaches RAGE's; no module outside
+  app/rage/ reads the mark but the Codex itself; every module listing a
+  snapshot's members or figures is a gated peer path or named local.
 
 **What is allowed:**
 
