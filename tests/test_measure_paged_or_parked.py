@@ -32,3 +32,19 @@ def test_each_model_and_state_is_one_row(tmp_path, capsys):
     assert paged_or_parked.main([str(tmp_path), "--since", "2026-12-10"]) == 0
     out = capsys.readouterr().out
     assert "1 day(s) of traces, 4 model uses" in out and "9,000,000,000" not in out
+
+
+def test_a_paged_written_before_the_rest_is_judged_again_by_what_the_card_holds():
+    """Lines from before 2026-12-11 said `paged` for any 256 MiB in host
+    memory: the 9B chat's 680.9 MB by design (München's rows that day)."""
+    old_chat = {"model": "chat", "state": "paged", "card_bytes_before": 9_993_637_888,
+                "host_bytes_before": 680_935_424, "first_output_ms": 1321.0}
+    old_paged = {"model": "rerank", "state": "paged", "card_bytes_before": 1 * MIB,
+                 "host_bytes_before": 900 * MIB, "first_output_ms": 2643.0}
+    new = {"model": "chat", "state": "paged", "card_bytes_before": 9_993_637_888,
+           "host_bytes_before": 680_935_424, "rest_bytes": 10_500_000_000}   # judged by the app: kept
+    unread = {"model": "chat", "state": "paged"}                             # no bytes: kept as said
+    assert [paged_or_parked.state_of(u) for u in (old_chat, old_paged, new, unread)] == \
+        ["resident", "paged", "paged", "paged"]
+    rows = {(r["model"], r["state"]) for r in paged_or_parked.summary([old_chat, old_paged])}
+    assert rows == {("chat", "resident"), ("rerank", "paged")}

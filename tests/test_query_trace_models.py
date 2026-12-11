@@ -33,6 +33,7 @@ def traced(tmp_path, monkeypatch):
     monkeypatch.setattr(model_load, "_anchor", {})
     monkeypatch.setattr(model_load, "cached_models", lambda server: (frozenset({"bge", "chat"}), 2.0))
     monkeypatch.setattr(model_load, "parked", lambda server: {})
+    monkeypatch.setattr(query_trace, "_rest_of", lambda server, model: None)    # at rest: not known
     return tmp_path
 
 
@@ -87,6 +88,35 @@ def test_a_resident_model_and_one_behind_a_wrapper(traced, monkeypatch):
     t.end()
     u = _use(_line(traced, t), "bge")
     assert u["state"] == "resident" and u["how"] is None and u["moved_back_bytes"] == 0
+
+
+MB = 1_000_000
+
+
+@pytest.mark.parametrize(("card", "host", "rest", "state"), [
+    # the 9B chat as München read it before each of three answers, 2026-12-11:
+    # 680.9 MB in host memory by design, nothing missing from the card
+    (9_993_637_888, 680_935_424, 9_993_637_888, "resident"),
+    (9_993_637_888, 680_935_424, None, "resident"),        # at rest unknown: less on the host than on the card
+    (9_993_637_888 - 300 * MB, 980 * MB, 9_993_637_888, "paged"),   # 300 MB of it gone from the card
+    (9_993_637_888 - 200 * MB, 880 * MB, 9_993_637_888, "resident"),  # under the floor: not said
+    (GIB // 2, 3 * GIB // 2, None, "paged"),                # at rest unknown: more on the host than on the card
+    (100 * MB, 200 * MB, 300 * MB, "paged"),                # a small model: half of it gone
+])
+def test_paged_is_what_is_missing_from_the_card_never_the_host_buffers_by_design(traced, monkeypatch,
+                                                                                    card, host, rest, state):
+    model_load._anchor[(URL, "chat")] = (7, 1, 0.0, 0.0)
+    monkeypatch.setattr(query_trace, "_rest_of", lambda server, model: rest if model == "chat" else None)
+    monkeypatch.setattr(query_trace, "_gpus", lambda: _card(_proc(7, card, host)))
+    t = query_trace.start("answer", "jr", "admin:augusto", "q")
+    t._procs.append((0.0, [_proc(7, card, host)]))
+    with query_trace.current(t):
+        query_trace.asking(URL, "chat")
+        query_trace.answered(URL, "chat")
+    t.end()
+    u = _use(_line(traced, t), "chat")
+    assert u["state"] == state and u["rest_bytes"] == rest
+    assert u["how"] == ("paged by the driver" if state == "paged" else None)
 
 
 def test_a_cold_model_says_what_stopped_it_and_counts_its_whole_load(traced, monkeypatch):
@@ -200,3 +230,15 @@ def test_each_room_a_load_meets_is_noted_with_the_host_beside_it(traced, monkeyp
     assert rooms[0]["outcome"]["deferred"] is True and rooms[0]["outcome"]["host"] == "17,088 MiB available"
     assert rooms[0]["waited_s"] == 30.2 and rooms[0]["mem_available"] == 17_088 << 20
     assert rooms[1]["outcome"] is None
+
+
+def test_the_rest_is_the_one_the_eviction_judges_against(monkeypatch):
+    """`_rest_of` is `resident.rest_known` over the keeper's memory: the same
+    figure `model_evict.host_leftovers` judges "in host memory" against."""
+    from app import resident
+    seen = []
+    monkeypatch.setattr(resident, "_memory_now", lambda: "mem")
+    monkeypatch.setattr(resident, "rest_known",
+                        lambda server, model, mem: seen.append((server, model, mem)) or 123)
+    assert query_trace._rest_of(URL, "chat") == 123
+    assert seen == [(URL, "chat", "mem")]
