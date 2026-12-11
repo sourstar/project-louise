@@ -72,8 +72,13 @@ def node(tmp_path, monkeypatch):
     recs = [dict(RECORD, origin_hash="blake2b:1")]
     monkeypatch.setattr(ff, "refusal", lambda c, codex: None)
     from app.share import seeder
-    monkeypatch.setattr(seeder, "current_snapshot", lambda tree: SimpleNamespace(shards=()))
-    monkeypatch.setattr(ff, "records", lambda tree, snap: iter(recs))
+    monkeypatch.setattr(seeder, "current_snapshot", lambda tree: SimpleNamespace(shards=(), hash="sha256:s1"))
+    monkeypatch.setattr(seeder, "cached_snapshot", lambda tree: SimpleNamespace(shards=(), hash="sha256:s1"))
+
+    def records(tree, snap, start=(0, 0)):
+        # one shard: (0, j) for the j-th record
+        return iter([((0, j), r) for j, r in enumerate(recs) if (0, j) >= start])
+    monkeypatch.setattr(ff, "records", records)
     drawn = []
     from app.acquire import budget
     monkeypatch.setattr(budget, "acquire_bytes", lambda n: drawn.append(n))
@@ -309,3 +314,70 @@ def test_a_declared_pace_is_not_capped_by_the_floor(node):
     assert _run(node, origin).fetched == 4
     gaps = [b - a for a, b in zip(origin.at, origin.at[1:])]
     assert gaps == [_pytest.approx(0.25)] * 3, gaps
+
+
+# ---- 4c: the cursor, the gate, the bounded slice --------------------------------
+
+def _many(node, n):
+    node.recs[:] = [dict(RECORD, uid=f"louvre:cl0100007{i:02d}", origin_hash="blake2b:1",
+                         extra={"image": [{"url": f"https://collections.louvre.fr/media/m{i}.JPG",
+                                           "copyright": "© Musée du Louvre / X"}]}) for i in range(n)]
+    return {f"https://collections.louvre.fr/media/m{i}.JPG": SMALL for i in range(n)}
+
+
+def test_a_finished_pass_is_not_due_again_until_a_new_snapshot(node, monkeypatch):
+    from app.share import seeder
+    assert ff.due(node.root, "louvre"), "nothing walked yet"
+    _run(node, _Origin(_many(node, 3)))
+    state = ff.read_pass(node.root, "louvre")
+    assert state["complete"] and state["snapshot"] == "sha256:s1"
+    assert not ff.due(node.root, "louvre")
+    monkeypatch.setattr(seeder, "cached_snapshot", lambda tree: SimpleNamespace(shards=(), hash="sha256:s2"))
+    assert ff.due(node.root, "louvre"), "a new snapshot"
+    assert not list(of.store_dir(node.root, "louvre").glob(".pass.*.tmp")), "written whole"
+
+
+def test_a_pass_bounded_in_time_yields_and_the_next_resumes_where_it_stopped(node):
+    answers = _many(node, 6)
+    t = [0.0]
+
+    def clock():
+        return t[0]
+
+    class Ticking(_Origin):
+        def stream(self, method, url, timeout=None):
+            t[0] += 10.0                         # each picture: 10 s of the slice
+            return super().stream(method, url, timeout)
+    first = Ticking(dict(answers))
+    out = _run(node, first, bound_s=25.0, clock=clock)
+    assert out.yielded and out.fetched == 3 and out.exit_code() == 0
+    state = ff.read_pass(node.root, "louvre")
+    assert not state["complete"] and (state["shard"], state["record"]) == (0, 3), "the next record, unasked"
+    assert ff.due(node.root, "louvre")
+    second = _Origin(dict(answers))
+    out = _run(node, second)
+    assert second.asked == [f"https://collections.louvre.fr/media/m{i}.JPG" for i in (3, 4, 5)], \
+        "resumed at the cursor: nothing before it walked again"
+    assert out.fetched == 3 and out.unnamed == 0 and ff.read_pass(node.root, "louvre")["complete"]
+
+
+def test_a_stop_or_a_crash_keeps_the_cursor_at_the_record_in_flight(node):
+    answers = _many(node, 4)
+    stop = threading.Event()
+
+    class Stopping(_Origin):
+        def stream(self, method, url, timeout=None):
+            if url.endswith("m2.JPG"):
+                stop.set()
+            return super().stream(method, url, timeout)
+    out = _run(node, Stopping(dict(answers)), stop=stop)
+    assert out.stopped and out.fetched == 3
+    assert (ff.read_pass(node.root, "louvre")["record"]) == 3
+
+    class Crashing(_Origin):
+        def stream(self, method, url, timeout=None):
+            raise RuntimeError("a bug")
+    with pytest.raises(RuntimeError):
+        _run(node, Crashing(dict(answers)))
+    state = ff.read_pass(node.root, "louvre")
+    assert not state["complete"] and state["record"] == 3, "the record in flight, walked again"
