@@ -645,9 +645,9 @@ def from_recipe(plugin: str, recipe: dict[str, Any], *,
         credits=build_credits(source, credits, _embedding),
         profile=recipe.get("profile", default_profile(source)),
         version=(codex_mod.STEP_VERSION if _step_of(plugin, recipe) is not None
-                 else _version_with_container(
+                 else _origin_only_version(source, _version_with_container(
                      codex_mod.written_version(space, _version_for(space_version, image_shaped)),
-                     slicing)),
+                     slicing))),
         record_line=_record_line(recipe),
         # a step-sister's source and method (09 §9.3, version 13): written at
         # STEP_VERSION, whatever her space declares, and by her plugin alone
@@ -771,10 +771,34 @@ def _validation(recipe: dict[str, Any]) -> Validation:
     return Validation(checks, v.get("sample", {}), tuple(v.get("required", ())))
 
 
+def _origin_only(source) -> tuple[str, ...] | None:
+    """The plugin's origin-only content (04 §4.4, 09 §9.3): a term of its
+    origin, so the plugin's alone — a recipe neither adds nor drops it."""
+    oo = tuple(getattr(source, "origin_only", None) or ())
+    return oo or None
+
+
+def _origin_only_version(source, version: int) -> int:
+    """ORIGIN_ONLY_VERSION for a plugin with origin-only content, written on
+    the version-10 or -11 object (09 §9.3); every other Codex as before."""
+    if _origin_only(source) is None:
+        return version
+    if version not in (codex_mod.EXACTNESS_VERSION, codex_mod.DOCUMENT_VERSION):
+        raise TemplateError(f"{source.source_id}: a near-exact space is written below "
+                            f"{codex_mod.EXACTNESS_VERSION}; origin-only content needs the bit-exact "
+                            f"space: Codex version {codex_mod.ORIGIN_ONLY_VERSION} is the version-"
+                            f"{codex_mod.EXACTNESS_VERSION} or -{codex_mod.DOCUMENT_VERSION} object with "
+                            f"`license.origin_only`; this space makes version {version} (09 §9.3)")
+    return codex_mod.ORIGIN_ONLY_VERSION
+
+
 def _license(source, recipe: dict[str, Any]) -> License:
     if "license" in recipe:
+        if "origin_only" in recipe["license"]:
+            raise TemplateError("recipe: license.origin_only is the plugin's, a term of its origin "
+                                "(04 §4.4); a recipe neither adds nor drops it")
         return License(recipe["license"]["class"],
-                       recipe["license"].get("terms_sha256"))
+                       recipe["license"].get("terms_sha256"), origin_only=_origin_only(source))
     cls = source.license_class.value
     if cls == "green":
         return License("green", None)

@@ -43,7 +43,7 @@ CODEX_VERSION = 5
 #: so inside `collection_id` — changing it does not upgrade a collection, it
 #: names a different one" (§9.3). So 1 and 2 are read forever and never
 #: rewritten.
-CODEX_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14)
+CODEX_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)
 
 #: THE ENGINE AMENDMENT (0d85f7f; 02 §2.4, 09 §9.3). From this version a
 #: space's encoder is `{weights, engine, label}`: the ENGINE the reference
@@ -210,6 +210,17 @@ STEP_VERSION = 13
 RELIABILITY_VERSION = 14
 #: the versions a step-sister is written at: 13, or 14 with her index
 STEP_VERSIONS = (STEP_VERSION, RELIABILITY_VERSION)
+#: THE ORIGIN-ONLY AMENDMENT (operator, 2026-12-11: "Extend the specs to
+#: include contents that can be downloaded from the source but not
+#: re-shared"; 04 §4.4, 09 §9.3, docs/notes/origin-only-content.md): version
+#: 15 is the version-10 or -11 object with `license.origin_only` (`exactness`
+#: required, `document` where the space declares one, so a derive or refit
+#: onto any bit-exact space keeps the mark), written for a Codex
+#: that declares it and for no other, so no Codex, space or `collection_id`
+#: already written moves. Inside `collection_id`, outside `space_id`.
+ORIGIN_ONLY_VERSION = 15
+#: the closed enum of what may be origin-only (09 §9.3)
+ORIGIN_ONLY = ("figures",)
 #: The plugin (uid prefix) of every step-sister, as `annotations` is of every
 #: annotations collection; her uids are `step:<n>` (app/plugins/step.py).
 STEP_PLUGIN = "step"
@@ -680,11 +691,16 @@ class License:
     #: ODbL 1.0, docs/notes/step-sister-authors-amendment.md §6); ABSENT on
     #: every other Codex
     terms: tuple | None = None
+    #: what a node fetches from the origin and never hands on (09 §9.3,
+    #: ORIGIN_ONLY_VERSION): `("figures",)`; ABSENT, never empty, elsewhere
+    origin_only: tuple | None = None
 
     def to_dict(self) -> dict[str, Any]:
         out = {"class": self.cls, "terms_sha256": self.terms_sha256}
         if self.terms is not None:
             out["terms"] = [dict(t) for t in self.terms]
+        if self.origin_only is not None:
+            out["origin_only"] = list(self.origin_only)
         return out
 
 
@@ -1239,7 +1255,7 @@ def written_version(space: Space, version: int) -> int:
 
     A step-sister stays at STEP_VERSION: it is the version that carries
     `step_of`, whatever its space declares."""
-    if version in STEP_VERSIONS:
+    if version in STEP_VERSIONS or version == ORIGIN_ONLY_VERSION:
         return version
     if space.document_instruction is not None:
         return DOCUMENT_VERSION             # a document instruction makes a Codex 11
@@ -1369,6 +1385,7 @@ def validate(codex: Codex, predecessor: Codex | None = None) -> None:
         raise CodexError("origin.unit must be file|container-member|index-page, "
                          f"got {codex.origin.unit!r}")
     _validate_reliability(codex)
+    _validate_origin_only(codex)
     if codex.origin.cutoff_rule not in ("dated-dumps", "update-files", "record-date"):
         raise CodexError("origin.cutoff_rule must be dated-dumps|update-files|record-date, "
                          f"got {codex.origin.cutoff_rule!r}")
@@ -1412,6 +1429,54 @@ def validate(codex: Codex, predecessor: Codex | None = None) -> None:
 #: its snapshot can be checked by. There are no chunks, no vectors and no
 #: origin to re-fetch — its origin is the annotator (02 §2.10).
 ANNOTATIONS_CHECKS = ("roots", "records", "license", "signature")
+
+
+def origin_only(codex) -> tuple[str, ...]:
+    """What `codex` marks origin-only (09 §9.3 `license.origin_only`): `()`
+    on every Codex without the mark. THE one reading of it."""
+    lic = getattr(codex, "license", None)
+    return tuple(getattr(lic, "origin_only", None) or ())
+
+
+def keeps_origin_only(of: Codex, version: int) -> int:
+    """The version a Codex made from `of` (a sister, a refit) is written at:
+    ORIGIN_ONLY_VERSION where `of` carries the mark, `version` otherwise. The
+    mark is a term of the origin, so no new space drops it; a near-exact one
+    is then refused by `_validate_origin_only` (09 §9.3)."""
+    return ORIGIN_ONLY_VERSION if of.version == ORIGIN_ONLY_VERSION else version
+
+
+def _validate_origin_only(codex: Codex) -> None:
+    """09 §9.3 `license.origin_only` (ORIGIN_ONLY_VERSION): present exactly at
+    15, non-empty, drawn from ORIGIN_ONLY, each once; on the version-10 or -11
+    object (bit-exact; `document` where declared)
+    of a collection that is neither a derived work nor an annotations one; its
+    records at `record_line` 3 (`figures: []`, §9.5); never green (the
+    content's terms are a condition, 04 §4.4)."""
+    oo = codex.license.origin_only
+    if codex.version != ORIGIN_ONLY_VERSION:
+        if oo is not None:
+            raise CodexError(f"`license.origin_only` is carried by a version {ORIGIN_ONLY_VERSION} Codex "
+                             f"alone (09 §9.3); this one is version {codex.version}")
+        return
+    if not oo or not all(isinstance(x, str) for x in oo) or len(set(oo)) != len(oo) \
+            or not set(oo) <= set(ORIGIN_ONLY):
+        raise CodexError(f"a version {ORIGIN_ONLY_VERSION} Codex carries `license.origin_only`, a "
+                         f"non-empty list drawn from {list(ORIGIN_ONLY)}, each once (09 §9.3); got {oo!r}")
+    if codex.step_of is not None or codex.annotates is not None or codex.space is None:
+        raise CodexError(f"a version {ORIGIN_ONLY_VERSION} Codex is a collection's own, with a space: "
+                         f"neither a step-sister nor an annotations Codex (09 §9.3)")
+    if codex.space.exactness is None:
+        raise CodexError(f"a near-exact space is written below {EXACTNESS_VERSION}; origin-only content "
+                         f"needs the bit-exact space: a version {ORIGIN_ONLY_VERSION} Codex is the "
+                         f"version-{EXACTNESS_VERSION} or -{DOCUMENT_VERSION} object with "
+                         f"`license.origin_only` (09 §9.3)")
+    if "figures" in oo and codex.record_line != 3:
+        raise CodexError(f"origin-only figures are written at record_line 3, `figures: []` on every "
+                         f"line (09 §9.5); this Codex says record_line {codex.record_line}")
+    if codex.license.cls == "green":
+        raise CodexError("a collection with origin-only content is never green: its content's terms "
+                         "are a condition (04 §4.4, 09 §9.3)")
 
 
 def _validate_reliability(codex: Codex) -> None:
@@ -1913,8 +1978,10 @@ def _validate_encoder_shape(codex: Codex) -> None:
     if sp.exactness is not None and sp.exactness != EXACT_REQUIRED:
         raise CodexError(f"space.exactness is \"{EXACT_REQUIRED}\" (09 §9.3), got {sp.exactness!r}")
     # THE DOCUMENT INSTRUCTION (09 §9.3, DOCUMENT_VERSION): declared exactly
-    # at version 11, a non-empty text, and on text layers only
-    if (sp.document_instruction is not None) != (codex.version >= DOCUMENT_VERSION):
+    # at versions 11-14, a non-empty text, and on text layers only; at
+    # ORIGIN_ONLY_VERSION present exactly where the space declares one
+    if codex.version != ORIGIN_ONLY_VERSION \
+            and (sp.document_instruction is not None) != (codex.version >= DOCUMENT_VERSION):
         raise CodexError(
             f"space.document is declared exactly in a version {DOCUMENT_VERSION} Codex, which "
             f"requires it (09 §9.3); this version {codex.version} Codex "
@@ -2461,10 +2528,14 @@ def from_dict(d: dict[str, Any]) -> Codex:
                    + (("cut",) if version == CUT_VERSION or (graph and "cut" in d["space"]) else ())
                    + (("exactness",) if version >= EXACTNESS_VERSION else ())
                    + (("document",) if version >= DOCUMENT_VERSION else ()),
-                   "space")
+                   "space",
+                   # at ORIGIN_ONLY_VERSION `document` is present exactly where
+                   # declared (the version-10 or -11 object); when present, the same dict
+                   optional=("document",) if version == ORIGIN_ONLY_VERSION else ())
         # 09 §9.3: `document` from version 11, required there, `{instruction}`
         # only; below it an unknown key, which `_only` has refused
-        if version >= DOCUMENT_VERSION and not isinstance(sp.get("document"), dict):
+        if version >= DOCUMENT_VERSION and not isinstance(sp.get("document"), dict) \
+                and not (version == ORIGIN_ONLY_VERSION and "document" not in sp):
             raise CodexError(f"a version {DOCUMENT_VERSION} Codex's space states its document "
                              f"instruction, \"document\": {{\"instruction\": \"…\"}} (09 §9.3); "
                              f"this one says {sp.get('document')!r}")
@@ -2508,7 +2579,8 @@ def from_dict(d: dict[str, Any]) -> Codex:
         an = [_only(t, tkeys, f"annotates[{i}]", optional=("select",) if version >= SELECT_VERSION else ())
               if isinstance(t, dict) else _bad_target(i, t) for i, t in enumerate(d["annotates"])]
     va = _only(d["validation"], ("checks", "sample", "required"), "validation")
-    li = _only(d["license"], ("class", "terms_sha256") + (("terms",) if version in STEP_VERSIONS else ()),
+    li = _only(d["license"], ("class", "terms_sha256") + (("terms",) if version in STEP_VERSIONS else ())
+               + (("origin_only",) if version == ORIGIN_ONLY_VERSION else ()),
                "license", optional=("terms",) if version in STEP_VERSIONS else ())
     up = _only(d["update"], ("cadence", "day", "grace_days"), "update")
 
@@ -2531,7 +2603,9 @@ def from_dict(d: dict[str, Any]) -> Codex:
                               tuple(va["required"])),
         license=License(li["class"], li["terms_sha256"],
                         tuple(dict(t) for t in li["terms"]) if isinstance(li.get("terms"), list)
-                        else li.get("terms")),
+                        else li.get("terms"),
+                        tuple(li["origin_only"]) if isinstance(li.get("origin_only"), list)
+                        else li.get("origin_only")),
         privacy=d["privacy"],
         update=Update(up["cadence"], up["day"], up["grace_days"]),
         publication=d["publication"],

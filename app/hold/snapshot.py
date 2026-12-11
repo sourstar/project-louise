@@ -1774,6 +1774,12 @@ def _figures_shards(shard_dir, codex, shards) -> tuple[FiguresShard, ...]:
     # a plate its records name
     if int(getattr(codex, "record_line", 1) or 1) < 2:
         return ()
+    # ORIGIN-ONLY figures (04 §4.4, 09 §9.3): RAGE's line, never decided here
+    # (operator, 2026-12-11: "This must be enforced by RAGE")
+    from app.rage import origin_only as rage_origin_only
+    line = rage_origin_only.figures_line(shard_dir, codex, shards, _names_no_figures)
+    if line is not None:
+        return line
     held = []
     for s in shards:
         p = Path(shard_dir) / shard_mod.figures_path(s.slice, s.n)

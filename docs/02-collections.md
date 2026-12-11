@@ -171,6 +171,15 @@ only the default `hold collection create` writes. `update` fixes the
 cadence, the day of the cutoff and the grace window. `publication` and
 the four fields after it are §2.8's. The lineage fields are §2.7's.
 
+*Amended 2026-12-11* (operator: "Extend the specs to include contents that
+can be downloaded from the source but not re-shared"; docs/notes/origin-only-content.md):
+`license.origin_only` names the content a node may fetch from the origin
+and hold, and must never hand to another node — `["figures"]`, the one
+value, for the Louvre's pictures. It is a TRAVEL mark, not a second class:
+the class stays the collection's, under one acknowledgement (04 §4.4). It
+is inside `collection_id` and outside `space_id`, written only by a Codex
+that declares it (09 §9.3, version 15).
+
 Three rules make it work.
 
 **The hash is the identity.** Anyone who writes the same Codex has the
@@ -521,6 +530,16 @@ line with `sections` empty and `extra.origin_url` set. The text is
 fetched from the origin by every peer that holds the collection, and
 never exchanged; vectors, pointers and the index travel; a check that
 needs the text — `chunks`, T4 — runs where the text is (03 §3.2).
+
+A collection whose Codex marks figures ORIGIN-ONLY (§2.1, 04 §4.4;
+*amended 2026-12-11*, docs/notes/origin-only-content.md) writes its records whole and shared, at
+`record_line` 3 with `figures: []` on every line, as on a pointer record;
+the origin's own image list stays in `extra` as the origin gives it
+(invariant 11), so a record is a pure function of its unit and the
+producer fetches no picture to build it. A node holds the pictures only by
+fetching them from the origin itself (`hold records fetch --figures`, 07),
+into its own state, and reads them through one resolution
+(`figures_of`); they are never a member.
 
 ## 2.4 Vectors, spaces and the index
 

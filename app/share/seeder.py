@@ -296,6 +296,9 @@ def serves(collection, member_name: str) -> bool:
     member — terms, validation, the slicing map, calibration, seals — is always served: it is
     what any fetcher needs before a slice is of use to it."""
     from app.share import holdings
+    from app.rage import origin_only
+    if origin_only.refusal(collection, member_name) is not None:
+        return False                     # RAGE's gate: never handed on, whatever the narrowing (04 §4.4)
     kind = holdings.kind_of(member_name)
     if kind in holdings.WHOLE_KINDS:
         return True
@@ -660,6 +663,11 @@ def refusal(collection, member_name: str | None = None) -> str | None:
         missing = True
     if missing:
         return "its terms are not acknowledged on this peer (04 §4.4)"
+    if member_name is not None:
+        from app.rage import origin_only
+        why = origin_only.refusal(collection, member_name)   # RAGE's gate (04 §4.4)
+        if why is not None:
+            return why
     if member_name is not None and not serves(collection, member_name):
         return f"{member_name} is narrowed out by share --slices/--kinds (04 §4.3)"
     return None

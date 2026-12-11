@@ -387,6 +387,32 @@ covering "records, vectors and SHARD alike", and splitting the class
 would turn one acknowledgement into a matrix for a case no corpus here
 presents.
 
+**Origin-only content** (*amended 2026-12-11*, operator: "Extend the specs
+to include contents that can be downloaded from the source but not
+re-shared. Locally it works like a regular collection but then it is only
+shared the allowed content. Any node can download from the source the
+missing contents (grow profile, not downloaded by default)"; docs/notes/origin-only-content.md). Not a
+per-member class — the refusal above stands — but a per-content TRAVEL
+mark: the Codex's `license.origin_only: ["figures"]` (09 §9.3). Such a
+collection's records, vectors and index travel as its class says; its
+figures never leave the node that fetched them — no SHARD, snapshot,
+bundle, digest, DHT announcement, peer serve or `hold vectors export`
+carries one. The gate is RAGE's, never a collection's own check
+(*amended 2026-12-11*, operator: "This must be enforced by RAGE, it cannot
+be a check in the collection's code"): `app.rage.origin_only` refuses a
+`figures-*` member of it to every path that hands content to a peer, and
+draws the snapshot's line; a plugin only declares what is origin-only. Each node fetches
+them from the origin itself, by the grow choice or `hold records fetch
+--figures`, under the origin's etiquette and the budget, into its own
+state; none is fetched by default. They are kept in every state of the
+collection, shelved and boxed included, and fetched again in none. What
+is fetched at all is the plugin's written list of admitted credits,
+default deny (the Louvre: its own photographs; never ADAGP, never another
+museum's, never an unknown credit). A derived work of such content is
+`privacy: never-share`. `LICENSE-TERMS` carries every text the
+collection's content is under (the Louvre: the Etalab licence and its
+image Terms of Use) byte for byte, under the one acknowledgement.
+
 The acknowledgement is a timestamp and the hash of the terms text, and it
 is required before a yellow or red collection's data is *used*, however
 it arrived: a hand-populated folder and a peer copy are not a bypass. The
