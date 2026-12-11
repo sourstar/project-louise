@@ -5569,8 +5569,16 @@ def _share_refused(collection) -> str | None:
     """Why this collection is never shared, in plain words (app/share/precision.py);
     None where it may be. Never breaks the page."""
     from .share import precision
+    codex = getattr(collection, "codex", None)
+    if getattr(codex, "privacy", None) == "never-share":
+        from .hold import codex as cx
+        # a step-sister of origin-only pictures (origin-only-content.md §6, D5)
+        if cx.is_step(codex):
+            return ("described from pictures this node fetched from the origin for itself: what is made "
+                    "from them stays on this node and is never shared")
+        return "kept on this node only: never shared"
     try:
-        return precision.refusal(getattr(collection, "codex", None))
+        return precision.refusal(codex)
     except Exception:  # noqa: BLE001 — an older Codex shape: nothing stated
         return None
 

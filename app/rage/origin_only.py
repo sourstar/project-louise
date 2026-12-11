@@ -15,6 +15,8 @@ Codex by the template); every decision about it is taken by this module:
     node. The seeder's served tree (`seeder.serves`), the digest and the
     pull answer (`seeder.refusal`, asked by app/share/gossip.py and
     app/share/messages.py) ask it, before any narrowing;
+  * `derived_privacy(source_codex)` — the privacy a derived work of such a
+    source takes ("never-share"; `step_create.codex_dict` asks it);
   * `figures_line(shard_dir, codex, shards)` — the snapshot's line: an
     origin-only collection's snapshot lists no figures part, and a record
     naming figures or a container beside a shard is refused at build, never
@@ -41,6 +43,28 @@ def from_origin(codex, kind: str = "figures") -> bool:
     fetched from the origin, under RAGE's store (app/rage/origin_figures.py).
     What display, the bytes route and the figures check ask before they look."""
     return kind in marked(codex)
+
+
+#: privacy, loosest first (09 §9.3 `privacy`)
+_PRIVACY = ("public", "restricted", "never-share")
+
+
+def derived_privacy(source_codex, asked: str | None = None) -> str | None:
+    """The privacy a DERIVED WORK of `source_codex` must take (a step-sister
+    reading its pictures; docs/notes/origin-only-content.md §6, Architecture's
+    D1, 2026-12-11): "never-share" where the source marks content
+    origin-only — what is made from pictures that never travel does not
+    travel either: no SHARD, no digest, no announcement, no serving — and
+    None where the source leaves it free. `asked`, a looser privacy, is
+    refused in plain words (a CodexError), never quietly tightened."""
+    if not marked(source_codex):
+        return None
+    if asked is not None and asked in _PRIVACY and _PRIVACY.index(asked) < _PRIVACY.index("never-share"):
+        from app.hold.codex import CodexError
+        raise CodexError(f"privacy {asked!r} refused: its source's pictures are fetched from the origin by "
+                         f"each node and never shared, so what is made from them is never shared either "
+                         f"(privacy \"never-share\", 04 §4.4)")
+    return "never-share"
 
 
 def refusal(collection, member_name: str) -> str | None:

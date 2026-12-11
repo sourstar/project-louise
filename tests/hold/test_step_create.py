@@ -279,3 +279,26 @@ def test_a_dry_run_builds_and_prints_her_codex_and_writes_nothing(monkeypatch, t
     assert codex.collection_id in err and "nothing written" in err
     assert "is loaded where it is not, to read its run" in err, "the load it costs, said first"
     assert list(tmp_path.iterdir()) == []
+
+
+def test_a_step_sister_of_origin_only_pictures_is_never_shared_and_a_looser_privacy_is_refused():
+    """origin-only-content.md §6, Architecture's D1 (2026-12-11): what is made
+    from pictures each node fetches for itself and never hands on is never
+    shared either — RAGE decides it (`origin_only.derived_privacy`)."""
+    import pytest
+    from app.hold.codex import CodexError
+    from tests.hold.test_origin_only import _v15
+    src = cx.from_dict(_v15())
+    run = SimpleNamespace(weights="sha256:" + "4" * 64,
+                          engine=json.loads(src.canonical())["space"]["encoder"]["engine"])
+    settings = sc.defaults()
+    m = sc.method(run, config="sha256:" + "3" * 64, label="Q", set_id=read_set.set_id(),
+                  precision=settings["precision"], settings=settings)
+    her = cx.from_dict(sc.codex_dict(src, "2026-12", m, label="Q", nonce="0" * 32))
+    cx.validate(her)
+    assert her.privacy == "never-share"
+    assert her.license.origin_only is None, "her readings are fetched from nowhere: no mark of her own"
+    with pytest.raises(CodexError, match="never shared"):
+        sc.codex_dict(src, "2026-12", m, label="Q", nonce="0" * 32, privacy="public")
+    assert cx.from_dict(sc.codex_dict(_source(), "2026-11", m, label="Q", nonce="0" * 32)).privacy == \
+        _source().privacy, "any other source: her privacy is her source's, as before"

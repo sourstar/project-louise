@@ -61,6 +61,8 @@ REACHES_RAGE = {
     ("app/share/seeder.py", "serves"): "refusal",
     ("app/share/seeder.py", "refusal"): "refusal",
     ("app/hold/snapshot.py", "_figures_shards"): "figures_line",
+    # a step-sister of an origin-only source is never shared (origin-only-content.md §6, D1)
+    ("app/hold/step_create.py", "codex_dict"): "derived_privacy",
 }
 #: the only modules outside app/rage/ that touch the mark: the Codex STATES
 #: it (09 §9.3), the template WRITES the plugin's declaration into it. Neither
