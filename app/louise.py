@@ -8835,6 +8835,31 @@ def _node_collections(name: str | None) -> list:
     return got[0] if isinstance(got, tuple) else got
 
 
+def _records_fetch_figures(collection, a) -> int:
+    """`hold records fetch <c> --figures`: the ORIGIN-ONLY pictures, fetched
+    from the origin for this node only (app/rage/figure_fetch.py). Exit 0
+    done, 1 a picture failed, 2 refused, 3 deferred, 130 stopped."""
+    from app import collections as collections_mod
+    from app.hold import records_fetch
+    from app.rage import figure_fetch
+    if a.slice is not None or a.profile is not None or a.snapshot is not None:
+        raise CodexError("--figures takes no --slice, --profile or --snapshot: it fetches the pictures "
+                         "the records this node holds name")
+    root = collections_mod.louise_root() / "collections"
+    plugin = collections_mod.PLUGIN_REGISTRY.get(collection.plugin)
+    if not a.dry_run:
+        records_fetch.route_stop_signals()
+    try:
+        result = figure_fetch.fetch(collection, collection.codex, root=root, plugin=plugin,
+                                    stop=records_fetch._stop, dry_run=a.dry_run)
+    except figure_fetch.FigureFetchRefused as e:
+        print(f"REFUSED: {e}", file=sys.stderr)
+        return 2
+    if not a.dry_run:
+        print(figure_fetch.report(collection.name, result))
+    return result.exit_code()
+
+
 def cmd_records_fetch(a) -> int:
     """`hold records fetch <collection> [--slice … | --profile P] [--snapshot
     ID] [--dry-run]` (07 §7.3): the acquisition spec run for slices or a
@@ -8849,6 +8874,8 @@ def cmd_records_fetch(a) -> int:
     why = collections_mod.sister_refusal(collection)
     if why:
         raise CodexError(why)
+    if a.figures:
+        return _records_fetch_figures(collection, a)
     if getattr(collection, "source", "origin") == "shard":
         # the loader's own rule (acquire_enabled with source = "shard"):
         # the origin's files would land in the SHARD this copy reads
@@ -9700,6 +9727,9 @@ def build_parser() -> argparse.ArgumentParser:
                             "collection file's)")
     p.add_argument("--snapshot", default=None, metavar="ID",
                    help="run the spec to this snapshot's cutoff (2026-09), by the origin's cutoff rule")
+    p.add_argument("--figures", action="store_true",
+                   help="the pictures of an origin-only collection (04 §4.4), fetched from the origin "
+                        "for this node only, never shared")
     p.add_argument("--dry-run", action="store_true", dest="dry_run",
                    help="print the plan — files, bytes, the licence state — and fetch nothing")
     p.set_defaults(fn=cmd_records_fetch)

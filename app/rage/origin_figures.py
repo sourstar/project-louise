@@ -20,7 +20,9 @@ boxed included (app/shelf.py copies the folder; `shelf.prune` removes
 derived indexes only), and no peer path names it (04 §4.4: never a member).
 
 THE LEDGER, one row a picture, keyed by its URL: sha256, bytes, media_type,
-fetched_at, lastmod. The origin's `lastmod` decides WHEN to look again; the
+fetched_at, lastmod; and one `refused` row a picture the origin answered and
+this node does not hold (not served, over the terms' size, not a picture),
+with why. The origin's `lastmod` decides WHEN to look again; the
 sha256 decides WHETHER the picture changed (CLAUDE.md: "a file's change is
 judged by its content"). The bytes are stored by their sha256, so a picture
 two records name is held once, and every read verifies them against it.
@@ -61,6 +63,12 @@ CREATE TABLE IF NOT EXISTS pictures (
     lastmod    TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_pictures_sha256 ON pictures(sha256);
+CREATE TABLE IF NOT EXISTS refused (
+    url        TEXT PRIMARY KEY,
+    reason     TEXT NOT NULL,
+    at         INTEGER NOT NULL,
+    lastmod    TEXT
+);
 """
 
 
@@ -178,6 +186,7 @@ def record(root: Path, name: str, url: str, data: bytes, media_type: str, *,
     try:
         con.execute("BEGIN IMMEDIATE")
         con.execute("DELETE FROM pictures WHERE url=?", (url,))     # invariant 2: delete-then-insert
+        con.execute("DELETE FROM refused WHERE url=?", (url,))
         con.execute("INSERT INTO pictures(url, sha256, bytes, media_type, fetched_at, lastmod) "
                     "VALUES (?, ?, ?, ?, ?, ?)", (row.url, row.sha256, row.bytes, row.media_type,
                                                   row.fetched_at, row.lastmod))
@@ -185,6 +194,37 @@ def record(root: Path, name: str, url: str, data: bytes, media_type: str, *,
     finally:
         con.close()
     return row
+
+
+def refuse(root: Path, name: str, url: str, reason: str, *, lastmod: str | None = None,
+           now: int | None = None) -> None:
+    """A picture the origin answered and this node does not hold, and why
+    (the origin does not serve it; over the size the terms allow; not a
+    picture): not asked again while its `lastmod` is the same
+    (app/rage/figure_fetch.py). Never a held picture's row."""
+    con = _connect(root, name, write=True)
+    assert con is not None
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        con.execute("DELETE FROM refused WHERE url=?", (url,))
+        con.execute("INSERT INTO refused(url, reason, at, lastmod) VALUES (?, ?, ?, ?)",
+                    (url, reason, int(time.time() if now is None else now), lastmod))
+        con.execute("COMMIT")
+    finally:
+        con.close()
+
+
+def refused(root: Path, name: str) -> dict[str, tuple[str, str | None]]:
+    """{url: (why, the lastmod it was refused under)}."""
+    con = _connect(root, name, write=False)
+    if con is None:
+        return {}
+    try:
+        return {r[0]: (r[1], r[2]) for r in con.execute("SELECT url, reason, lastmod FROM refused")}
+    except sqlite3.OperationalError:
+        return {}
+    finally:
+        con.close()
 
 
 def _digest(p: Path) -> str | None:

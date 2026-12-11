@@ -880,11 +880,17 @@ reader needs at the command line:
   credits alone, one request at a time, through the budget, a 429 a
   deferral honouring `Retry-After` — into `state/origin/figures/` with
   one ledger row per picture (url, sha256, bytes, media_type, fetched_at,
-  lastmod). A picture held is not fetched again; the origin's `lastmod`
-  decides when to look again, its sha256 whether it changed. Offline
-  (shelved or boxed) it fetches nothing. The Library's grow offers it in
-  plain words ("Pictures, fetched from the Louvre for this node only").
-  Exit 2 on a collection without the mark.
+  lastmod). A picture held is not fetched again; the record's own
+  `origin_hash` (the notice it was parsed from) decides when to look again,
+  its sha256 whether it changed. A picture the origin does not serve, that
+  is not a picture, or that is over the plugin's size (the Louvre: 1500 px
+  on its long side, its terms' "moyenne définition") is refused, recorded
+  with why, and not asked again while its record is the same. Offline
+  (shelved or boxed), or with its terms not acknowledged, it fetches
+  nothing. The Library's grow offers it in plain words ("Pictures, fetched
+  from the Louvre for this node only"). Exit 0 done, 1 a picture failed,
+  2 refused (no mark, offline, terms), 3 deferred, 130 stopped
+  (app/rage/figure_fetch.py).
 - **`records fetch`.** Runs the acquisition spec (06 §6.2) for the
   named slices — by default the slices of the collection's file (§7.8),
   `all` for everything — drawing from the peer's one budget (04 §4.3).

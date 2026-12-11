@@ -213,6 +213,11 @@ class LouvreSource:
     #: 2: the pictures admitted only for a work out of copyright (WORK_MADE_BY,
     #: CREATOR_DIED_BY; Architecture's review of #1323, B2)
     PARSER_VERSION = 2
+    #: the longest side a picture may have to be held (app/rage/figure_fetch.py):
+    #: CGU 4.1.1.2's free use is of the site's "moyenne définition"; measured,
+    #: the `large` renditions are 1500 px on their long side and the
+    #: `original` ones 539×768 to 1489×1154 (Architecture, 2026-12-11)
+    origin_figures_max_side = 1500
     ISSUES = ISSUES
     EXTRA_KEYS = EXTRA_KEYS
     #: the notices are Licence Ouverte 2.0 (Etalab), CGU 4.1.2; the pictures
