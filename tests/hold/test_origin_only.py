@@ -10,13 +10,13 @@ import pytest
 from app.hold import codex as cx
 from app.hold.codex import CodexError, canonical_json
 from app.share import seeder
-from tests.hold.test_codex_document_instruction import _v11
+from tests.hold.test_codex_document_instruction import _v10, _v11
 
 TERMS = "sha256:" + "ab" * 32
 
 
-def _v15(**license) -> dict:
-    d = dict(_v11(), version=15, record_line=3)
+def _v15(base=_v11, **license) -> dict:
+    d = dict(base(), version=15, record_line=3)
     d["license"] = {"class": "yellow", "terms_sha256": TERMS, "origin_only": ["figures"], **license}
     return d
 
@@ -58,6 +58,52 @@ def test_the_mark_is_absent_below_15_and_required_at_it():
 def test_origin_only_figures_are_written_at_record_line_3():
     with pytest.raises(CodexError, match="record_line 3"):
         cx.validate(cx.from_dict(dict(_v15(), record_line=2)))
+
+
+def test_version_15_is_also_the_version_10_object_with_the_mark():
+    """Architecture, 2026-12-11 (a): `document` where declared, so a space
+    without a document instruction (bge-m3, Qwen3-Embedding) keeps the mark."""
+    ten = cx.from_dict(dict(_v10(), record_line=3, license={"class": "yellow", "terms_sha256": TERMS}))
+    fifteen = cx.from_dict(_v15(_v10))
+    cx.validate(fifteen)
+    assert fifteen.space.document_instruction is None
+    assert "document" not in json.loads(fifteen.canonical())["space"]
+    assert fifteen.space_id == ten.space_id and fifteen.collection_id != ten.collection_id
+    assert cx.loads(fifteen.canonical()).collection_id == fifteen.collection_id, "round trip"
+    bad = _v15(_v10)
+    bad["space"]["document"] = "passage: "
+    with pytest.raises(CodexError, match="document"):
+        cx.loads(canonical_json(bad))
+
+
+def test_a_sister_or_refit_onto_a_space_without_a_document_instruction_stays_15():
+    from dataclasses import replace
+    c = cx.from_dict(_v15())
+    space = replace(c.space, document_instruction=None)
+    v = cx.keeps_origin_only(c, cx.written_version(space, cx.CODEX_VERSION))
+    assert v == 15 and cx.written_version(space, 15) == 15
+    cx.validate(replace(c, space=space, version=v))
+    eleven = cx.from_dict(dict(_v11(), record_line=3, license={"class": "yellow", "terms_sha256": TERMS}))
+    assert cx.keeps_origin_only(eleven, 11) == 11, "no mark, no 15"
+
+
+def test_a_near_exact_space_cannot_carry_the_mark():
+    from dataclasses import replace
+    c = cx.from_dict(_v15())
+    with pytest.raises(CodexError, match="near-exact space is written below 10"):
+        cx.validate(replace(c, space=replace(c.space, exactness=None, document_instruction=None)))
+
+
+@pytest.mark.parametrize("made, want", [(10, 15), (11, 15), (9, None), (6, None)])
+def test_the_template_writes_15_on_a_bit_exact_space_and_refuses_a_near_exact_one(made, want):
+    from app.hold import template
+    louvre = SimpleNamespace(source_id="louvre", origin_only=("figures",))
+    if want is None:
+        with pytest.raises(template.TemplateError, match="near-exact space is written below 10"):
+            template._origin_only_version(louvre, made)
+    else:
+        assert template._origin_only_version(louvre, made) == want
+    assert template._origin_only_version(SimpleNamespace(source_id="met"), made) == made
 
 
 def test_written_version_keeps_15():

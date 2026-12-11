@@ -780,14 +780,15 @@ def _origin_only(source) -> tuple[str, ...] | None:
 
 def _origin_only_version(source, version: int) -> int:
     """ORIGIN_ONLY_VERSION for a plugin with origin-only content, written on
-    the version-11 object alone (09 §9.3); every other Codex as before."""
+    the version-10 or -11 object (09 §9.3); every other Codex as before."""
     if _origin_only(source) is None:
         return version
-    if version != codex_mod.DOCUMENT_VERSION:
-        raise TemplateError(f"{source.source_id}: origin-only content is written at Codex version "
-                            f"{codex_mod.ORIGIN_ONLY_VERSION}, the version-{codex_mod.DOCUMENT_VERSION} "
-                            f"object with `license.origin_only`; this space makes version {version} "
-                            f"(09 §9.3)")
+    if version not in (codex_mod.EXACTNESS_VERSION, codex_mod.DOCUMENT_VERSION):
+        raise TemplateError(f"{source.source_id}: a near-exact space is written below "
+                            f"{codex_mod.EXACTNESS_VERSION}; origin-only content needs the bit-exact "
+                            f"space: Codex version {codex_mod.ORIGIN_ONLY_VERSION} is the version-"
+                            f"{codex_mod.EXACTNESS_VERSION} or -{codex_mod.DOCUMENT_VERSION} object with "
+                            f"`license.origin_only`; this space makes version {version} (09 §9.3)")
     return codex_mod.ORIGIN_ONLY_VERSION
 
 

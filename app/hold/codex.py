@@ -213,7 +213,9 @@ STEP_VERSIONS = (STEP_VERSION, RELIABILITY_VERSION)
 #: THE ORIGIN-ONLY AMENDMENT (operator, 2026-12-11: "Extend the specs to
 #: include contents that can be downloaded from the source but not
 #: re-shared"; 04 §4.4, 09 §9.3, docs/notes/origin-only-content.md): version
-#: 15 is the version-11 object with `license.origin_only`, written for a Codex
+#: 15 is the version-10 or -11 object with `license.origin_only` (`exactness`
+#: required, `document` where the space declares one, so a derive or refit
+#: onto any bit-exact space keeps the mark), written for a Codex
 #: that declares it and for no other, so no Codex, space or `collection_id`
 #: already written moves. Inside `collection_id`, outside `space_id`.
 ORIGIN_ONLY_VERSION = 15
@@ -1436,9 +1438,18 @@ def origin_only(codex) -> tuple[str, ...]:
     return tuple(getattr(lic, "origin_only", None) or ())
 
 
+def keeps_origin_only(of: Codex, version: int) -> int:
+    """The version a Codex made from `of` (a sister, a refit) is written at:
+    ORIGIN_ONLY_VERSION where `of` carries the mark, `version` otherwise. The
+    mark is a term of the origin, so no new space drops it; a near-exact one
+    is then refused by `_validate_origin_only` (09 §9.3)."""
+    return ORIGIN_ONLY_VERSION if of.version == ORIGIN_ONLY_VERSION else version
+
+
 def _validate_origin_only(codex: Codex) -> None:
     """09 §9.3 `license.origin_only` (ORIGIN_ONLY_VERSION): present exactly at
-    15, non-empty, drawn from ORIGIN_ONLY, each once; on the version-11 object
+    15, non-empty, drawn from ORIGIN_ONLY, each once; on the version-10 or -11
+    object (bit-exact; `document` where declared)
     of a collection that is neither a derived work nor an annotations one; its
     records at `record_line` 3 (`figures: []`, §9.5); never green (the
     content's terms are a condition, 04 §4.4)."""
@@ -1455,10 +1466,11 @@ def _validate_origin_only(codex: Codex) -> None:
     if codex.step_of is not None or codex.annotates is not None or codex.space is None:
         raise CodexError(f"a version {ORIGIN_ONLY_VERSION} Codex is a collection's own, with a space: "
                          f"neither a step-sister nor an annotations Codex (09 §9.3)")
-    if codex.space.document_instruction is None or codex.space.exactness is None:
-        raise CodexError(f"a version {ORIGIN_ONLY_VERSION} Codex is the version-{DOCUMENT_VERSION} object "
-                         f"with `license.origin_only` (09 §9.3): its space declares `document` and "
-                         f"`exactness`")
+    if codex.space.exactness is None:
+        raise CodexError(f"a near-exact space is written below {EXACTNESS_VERSION}; origin-only content "
+                         f"needs the bit-exact space: a version {ORIGIN_ONLY_VERSION} Codex is the "
+                         f"version-{EXACTNESS_VERSION} or -{DOCUMENT_VERSION} object with "
+                         f"`license.origin_only` (09 §9.3)")
     if "figures" in oo and codex.record_line != 3:
         raise CodexError(f"origin-only figures are written at record_line 3, `figures: []` on every "
                          f"line (09 §9.5); this Codex says record_line {codex.record_line}")
@@ -1966,8 +1978,10 @@ def _validate_encoder_shape(codex: Codex) -> None:
     if sp.exactness is not None and sp.exactness != EXACT_REQUIRED:
         raise CodexError(f"space.exactness is \"{EXACT_REQUIRED}\" (09 §9.3), got {sp.exactness!r}")
     # THE DOCUMENT INSTRUCTION (09 §9.3, DOCUMENT_VERSION): declared exactly
-    # at version 11, a non-empty text, and on text layers only
-    if (sp.document_instruction is not None) != (codex.version >= DOCUMENT_VERSION):
+    # at versions 11-14, a non-empty text, and on text layers only; at
+    # ORIGIN_ONLY_VERSION present exactly where the space declares one
+    if codex.version != ORIGIN_ONLY_VERSION \
+            and (sp.document_instruction is not None) != (codex.version >= DOCUMENT_VERSION):
         raise CodexError(
             f"space.document is declared exactly in a version {DOCUMENT_VERSION} Codex, which "
             f"requires it (09 §9.3); this version {codex.version} Codex "
@@ -2514,10 +2528,14 @@ def from_dict(d: dict[str, Any]) -> Codex:
                    + (("cut",) if version == CUT_VERSION or (graph and "cut" in d["space"]) else ())
                    + (("exactness",) if version >= EXACTNESS_VERSION else ())
                    + (("document",) if version >= DOCUMENT_VERSION else ()),
-                   "space")
+                   "space",
+                   # at ORIGIN_ONLY_VERSION `document` is present exactly where
+                   # declared (the version-10 or -11 object); when present, the same dict
+                   optional=("document",) if version == ORIGIN_ONLY_VERSION else ())
         # 09 §9.3: `document` from version 11, required there, `{instruction}`
         # only; below it an unknown key, which `_only` has refused
-        if version >= DOCUMENT_VERSION and not isinstance(sp.get("document"), dict):
+        if version >= DOCUMENT_VERSION and not isinstance(sp.get("document"), dict) \
+                and not (version == ORIGIN_ONLY_VERSION and "document" not in sp):
             raise CodexError(f"a version {DOCUMENT_VERSION} Codex's space states its document "
                              f"instruction, \"document\": {{\"instruction\": \"…\"}} (09 §9.3); "
                              f"this one says {sp.get('document')!r}")
