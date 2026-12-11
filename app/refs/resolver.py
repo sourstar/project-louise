@@ -223,6 +223,12 @@ class CompositeResolver:
                         out.append(e)
         return out
 
+    def yearless(self, query: str, refs: RefLookup, limit: int) -> list[tuple[str, list[Entity], int]]:
+        """What a question names by a number alone, from every resolver that
+        reads it (Normattiva's "legge 104"): `(name, the entities pinned —
+        `limit` at most — and how many are held)` each; pinned unexpanded."""
+        return [y for r in self.resolvers if hasattr(r, "yearless") for y in r.yearless(query, refs, limit)]
+
     def expand(self, entity: Entity, refs: RefLookup) -> list[Entity]:
         return self._walker.expand(entity, refs)
 

@@ -576,15 +576,17 @@ def _acts_of_number(refs: RefLookup, tipo: str, numero: str) -> list[dict]:
 # (`citations`, docs/notes/python-hot-spots.md B) is unchanged, since a
 # document cites with the year. "legge" is also the verb ("Mario legge 3
 # libri"), so the bare word takes a determiner before it ("la/della/alla…
-# legge 104") or "n."/"numero" after it; an abbreviation ("l. 104", "d.lgs.
-# 81") stands alone. A number followed by its year is the short form's, not
-# this one's ("legge 306/2004" names nothing, the year being part of the key).
+# legge 104"), "n."/"numero" after it, or a year after its number ("legge
+# 104/92", "legge 104 del 92", "legge 104 1992"); an abbreviation ("l. 104", "d.lgs.
+# 81") stands alone. A number `citations` reads with its year is not
+# yearless ("legge 306/2004" names nothing, the year being part of the key);
+# one whose year it cannot read ("del 92") is.
 _DET = r"(?:(?<![\w])(?:la|della|alla|dalla|nella|sulla|colla|una|questa|quella|sua)\s+)"
 _N = r"(?:n(?:umero|r)?\s*\.?\s*|nº\s*)"
 _CITE_BARE = re.compile(
     rf"(?:{_DET}(?P<word>legge)\s+{_N}?|(?<![\w.])(?P<type>(?!legge\b(?!\s+costituzionale))(?:{_TYPE_RE}))\s*{_N}?|"
-    rf"(?<![\w.])(?P<word2>legge)\s+{_N})"
-    rf"(?P<num>\d+{_SUFFIX})\b(?!\s*(?:/\s*\d|del\s|,\s*\d{{4}}|\d))",
+    rf"(?<![\w.])(?P<word2>legge)\s+(?:{_N}|(?=\d+{_SUFFIX}\s*(?:/|del\s+\d|\d))))"
+    rf"(?P<num>\d+{_SUFFIX})\b",
     re.IGNORECASE)
 
 #: Italian number words, as a spoken question arrives ("legge n centoquattro",
@@ -653,9 +655,12 @@ def spoken_digits(text: str) -> str:
 
 def bare_citations(query: str) -> list[dict]:
     """The acts a QUERY names by type and number without a year: `{tipo,
-    numero, art}` each, in order, once; never where the year follows."""
+    numero, art}` each, in order, once. Yearless unless `citations` reads
+    it WITH its year in the same query (Architecture's review B2: a spoken
+    "legge 104 del 92", "104 1992", "104/92" read as neither, and pinned
+    nothing)."""
     out: list[dict] = []
-    seen: set[tuple] = set()
+    seen: set[tuple] = {(c["tipo"], c["numero"]) for c in citations(query or "")}
     for m in _CITE_BARE.finditer(query or ""):
         tipo = "legge" if (m.group("word") or m.group("word2")) else _type_token(m.group("type"))
         if tipo is None or tipo == "*":
@@ -686,21 +691,37 @@ class CitationResolver:
         """The acts a text cites with their year — a document's text when
         it is tagged (app/entities.py), a query's (`resolve_query` adds
         what only a query says)."""
-        return self._resolve(query, refs, bare=False)
+        return self._resolve(query, refs)
 
     def resolve_query(self, query: str, refs: RefLookup) -> list[Entity]:
-        """`resolve` for a QUESTION: its spoken numbers read as digits
-        ("legge n centoquattro"), and a law named by its number alone pinning
-        every held act of that form and number, newest first (operator,
-        2026-12-11: "the number of a law is not just a number"). Never on a
-        document's text: a document cites with the year, and its tags would
-        name every year's act."""
-        return self._resolve(spoken_digits(query or ""), refs, bare=True)
+        """`resolve` for a QUESTION, its spoken numbers read as digits
+        ("legge centoquattro del millenovecentonovantadue"). What it names
+        without a year is `yearless`'s, pinned apart."""
+        return self._resolve(spoken_digits(query or ""), refs)
 
-    def _resolve(self, query: str, refs: RefLookup, *, bare: bool) -> list[Entity]:
+    def yearless(self, query: str, refs: RefLookup, limit: int) -> list[tuple[str, list[Entity], int]]:
+        """A law a QUESTION names by its number alone (operator, 2026-12-11,
+        A: "the number of a law is not just a number"): `(the citation as
+        named, its acts — the `limit` newest — and how many are held)` each.
+        Bounded as every link is (docs/05, `FACTS_PER_LINK`; Architecture's
+        review B1: a "legge n. 1" exists for most years since 1861), the rest
+        counted, never silent. Never on a document's text: a document cites
+        with the year, and its tags would name every year's act."""
+        out: list[tuple[str, list[Entity], int]] = []
+        for c in bare_citations(spoken_digits(query or "")):
+            rows = _acts_of_number(refs, c["tipo"], c["numero"])
+            got = []
+            for r in rows[:limit]:
+                label = r.get("denominazione") or r["urn"]
+                if c["art"]:
+                    label = f"{label} — {c['art']}"
+                got.append(Entity(entity_id=r["urn"], kind=ATTO.name, source_id=SOURCE_ID, label=label))
+            out.append((f"{c['tipo']} n. {c['numero']}", got, len(rows)))
+        return out
+
+    def _resolve(self, query: str, refs: RefLookup) -> list[Entity]:
         found = citations(query)
-        yearless = bare_citations(query) if bare else []
-        if not found and not yearless:
+        if not found:
             return []
         try:
             stamp = _stamp(refs)
@@ -731,15 +752,6 @@ class CitationResolver:
                 if c["art"]:
                     label = f"{label} — {c['art']}"
                 out.append(Entity(entity_id=eid, kind=ATTO.name, source_id=SOURCE_ID, label=label))
-        for c in yearless:
-            for r in _acts_of_number(refs, c["tipo"], c["numero"]):
-                if r["urn"] in seen:
-                    continue
-                seen.add(r["urn"])
-                label = r.get("denominazione") or r["urn"]
-                if c["art"]:
-                    label = f"{label} — {c['art']}"
-                out.append(Entity(entity_id=r["urn"], kind=ATTO.name, source_id=SOURCE_ID, label=label))
         return out
 
 
