@@ -197,6 +197,21 @@ class Reader:
         r = self._one("SELECT reason, lastmod FROM refused WHERE url=?", url)
         return (r[0], r[1]) if r else None
 
+    def landed_since(self, rowid: int) -> tuple[int, list[str]]:
+        """The URLs whose rows landed after `rowid`, and the newest rowid:
+        what a waiting list is matched against (Architecture's D3 on the
+        describer: "a row landed for this URL", O(new rows), never the
+        file's size and mtime). `(max rowid, [])` when nothing landed."""
+        if self._con is None:
+            return 0, []
+        try:
+            rows = self._con.execute("SELECT rowid, url FROM pictures WHERE rowid > ? ORDER BY rowid",
+                                     (int(rowid),)).fetchall()
+            top = self._con.execute("SELECT coalesce(max(rowid), 0) FROM pictures").fetchone()[0]
+        except sqlite3.OperationalError:
+            return 0, []
+        return int(top), [r[1] for r in rows]
+
     def named(self, url: str) -> None:
         """A whole walk met `url`, admitted."""
         if self._con is None:
@@ -388,7 +403,7 @@ def origin_list(plugin, record: dict[str, Any]) -> list[OriginFigure]:
 
 def figures_of(collection, record: dict[str, Any], *, root: Path | None = None,
                container_held: set[str] | frozenset[str] | None = None,
-               plugin=None) -> list[FigureOf]:
+               plugin=None, ledger: "Reader | None" = None) -> list[FigureOf]:
     """THE resolution of a record's figures (docs/notes/origin-only-content.md
     §3): every figure reader asks it. A carried collection: the record's
     `figures`, each held where `container_held` (the container's bare hashes)
@@ -415,7 +430,10 @@ def figures_of(collection, record: dict[str, Any], *, root: Path | None = None,
         root = collections_mod.louise_root() / "collections"
     name = getattr(collection, "name", None)
     pictures = origin_list(plugin, record)
-    rows = held(root, name, [p.url for p in pictures]) if name else {}
+    if ledger is not None:                 # a walk's one connection (`Reader`)
+        rows = {p.url: h for p in pictures if (h := ledger.held(p.url)) is not None}
+    else:
+        rows = held(root, name, [p.url for p in pictures]) if name else {}
     out = []
     for p in pictures:
         r = rows.get(p.url) if p.admitted else None

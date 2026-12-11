@@ -61,6 +61,20 @@ class Unit:
     container: Path
     #: the walk's cursor for this figure; None for a waiting figure tried again
     position: dict[str, Any] | None
+    #: ORIGIN-ONLY: the picture's URL at the origin, what names it before this
+    #: node fetched it (`fig.figure_sha256` is "" until `prepare` finds its
+    #: ledger row); "" for a carried figure
+    url: str = ""
+
+    def key(self) -> tuple[str, str]:
+        """The figure's name in the stage's lists: its record and its URL
+        where it is origin-only, its sha256 otherwise."""
+        return (self.fig.source_uid, self.url or self.fig.figure_sha256)
+
+
+def _entry_key(e: dict[str, Any]) -> tuple[str, str]:
+    """A waiting entry's name (`Unit.key`)."""
+    return (e["uid"], e.get("url") or e["figure"])
 
 
 @dataclass
@@ -70,6 +84,8 @@ class Prep:
     prepared: dsc.Prepared | None = None
     fault: str = ""
     stamp: list[int] | None = None
+    #: ORIGIN-ONLY: the ledger's newest rowid when the picture was looked for
+    rowid: int | None = None
 
 
 def _stamp(path: Path) -> list[int] | None:
@@ -320,10 +336,10 @@ class ReadProducer:
                                                    slices=self._slices)
             at = next(self._walk, None)
             if at is not None:
-                self._out.add((at.uid, at.figure))
+                self._out.add((at.uid, at.key()))
                 return Unit(dsc.Figure(at.uid, at.content_hash, s["snapshot"], at.figure,
                                        lambda: b"", at.fields, slice=at.slice),
-                            at.container, at.position())
+                            at.container, at.position(), url=at.url)
             s["wrapped"] = True
             self._walk = None
             self.log("info", f"the walk of {self._source} {s['snapshot']} ended: "
@@ -337,9 +353,10 @@ class ReadProducer:
             self._idle = f"read {self._source} {s['snapshot']} whole"
             return None
         if not self._retry:
+            self._retry.extend(self._landed(s, waiting))
             stamps: dict[str, list[int] | None] = {}
             for e in waiting:
-                if (e["uid"], e["figure"]) in self._out:
+                if e.get("url") or _entry_key(e) in self._out:
                     continue
                 c = e["container"]
                 if c not in stamps:
@@ -348,13 +365,16 @@ class ReadProducer:
                     self._retry.append(e)
         if self._retry:
             e = self._retry.pop(0)
-            self._out.add((e["uid"], e["figure"]))
+            self._out.add(_entry_key(e))
             return Unit(dsc.Figure(e["uid"], e["content_hash"], s["snapshot"], e["figure"], lambda: b"",
                                    tuple(tuple(kv) for kv in e.get("fields") or ()),
                                    slice=e.get("slice") or ""),
-                        Path(e["container"]), None)
-        n = sum(1 for e in waiting if (e["uid"], e["figure"]) not in self._out)
-        self._idle = (f"waits for {n:,} figure{'s' if n != 1 else ''} her source does not hold yet"
+                        Path(e["container"]), None, url=e.get("url") or "")
+        n = sum(1 for e in waiting if _entry_key(e) not in self._out)
+        from_origin = any(e.get("url") for e in waiting)
+        self._idle = ((f"waits for {n:,} picture{'s' if n != 1 else ''} not fetched yet from "
+                       f"{self._provider()}" if from_origin else
+                       f"waits for {n:,} figure{'s' if n != 1 else ''} her source does not hold yet")
                       + (f" ({s['waiting_dropped']:,} more past the list's bound: the next source "
                          f"snapshot's pass reads them)" if s.get("waiting_dropped") else ""))
         if not n and self._out:
@@ -366,12 +386,45 @@ class ReadProducer:
                           f"snapshot's pass reads them")
         return None
 
+    def _provider(self) -> str:
+        """Who her source's pictures are fetched from, in words (D5)."""
+        try:
+            from app.collections import PLUGIN_REGISTRY
+            plugin = PLUGIN_REGISTRY.get(read_run.col.read(self.root, self._source).plugin)
+            return getattr(plugin, "corpus_provider", None) or "the origin"
+        except Exception:   # noqa: BLE001 — words only
+            return "the origin"
+
+    def _landed(self, s: dict[str, Any], waiting: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """The ORIGIN-ONLY waiting figures whose picture LANDED since the last
+        look (Architecture's D3, 2026-12-11): a rowid cursor on the picture
+        ledger, matched by URL — O(1) when nothing landed and nothing new
+        waits, O(new rows) otherwise; never the ledger file's size and mtime,
+        which move with every landing. A newest rowid below the cursor (an
+        operator's removal let a rowid be reused) tries every such figure once
+        by its row, and the cursor starts again from there."""
+        low = s.pop("ledger_low", None)
+        cursor = s.get("ledger_rowid")
+        if low is None and cursor is None:
+            return []                                    # nothing origin-only waits
+        start = min(x for x in (cursor, low) if x is not None)
+        from app.rage import origin_figures as of
+        with of.Reader(self.root, self._source) as ledger:
+            top, urls = ledger.landed_since(start)
+        reused = cursor is not None and top < cursor
+        s["ledger_rowid"] = top
+        if not urls and not reused:
+            return []
+        came = set(urls)
+        return [e for e in waiting if e.get("url") and _entry_key(e) not in self._out
+                and (reused or e["url"] in came)]
+
     def _complete(self, s: dict[str, Any]) -> None:
         """The pass read the snapshot whole: the readings it keeps, the rest
         pruned (`read_run.prune`), and the completeness gate opened."""
         from app.plugins.step import source as step_source
         keep = {step_source.native_id(at.uid, at.figure)
-                for at in read_run.walk_figures(self.root, self._source, s["snapshot"])}
+                for at in read_run.walk_figures(self.root, self._source, s["snapshot"]) if at.figure}
         s["removed"] = read_run.prune(self.corpus_root, keep)
         s["complete"] = True
         s["why"] = None
@@ -404,13 +457,38 @@ class ReadProducer:
             self._index.popitem(last=False)
         return stamp, index
 
+    def _prepare_origin(self, unit: Unit) -> Prep | None:
+        """An ORIGIN-ONLY picture: its ledger row by URL. None: not fetched
+        yet (`Prep("waiting")`, with the ledger's newest rowid). Found: the
+        unit's figure is named by its sha256 from here on."""
+        import dataclasses
+        from app.rage import origin_figures as of
+        with of.Reader(self.root, self._source) as ledger:
+            row = ledger.held(unit.url)
+            top = ledger.landed_since(1 << 62)[0] if row is None else None
+        if row is None:
+            return Prep("waiting", rowid=top)
+        unit.fig = dataclasses.replace(unit.fig, figure_sha256=row.sha256)
+        return None
+
     def prepare(self, unit: Unit) -> Prep:
         from . import figures as figs_mod
+        if unit.url:
+            waits = self._prepare_origin(unit)
+            if waits is not None:
+                return waits
         f = unit.fig
         if dsc.figure_key(f) in self._faulted:
             return Prep("faulted")
         if dsc.carry(self.corpus_root, f, self._method):
             return Prep("carried")
+        if unit.url:
+            from app.rage import origin_figures as of
+            try:
+                data = of.read(self.root, self._source, f.figure_sha256)     # verified against its sha256
+            except Exception as e:                       # noqa: BLE001 — bytes not their sha256: a fault
+                return Prep("fault", fault=f"the fetched picture does not read as its sha256: {e}")
+            return self._prepared(data)
         stamp, index = self._container_index(unit.container)
         if index is None or figs_mod.bare(f.figure_sha256) not in index:
             return Prep("waiting", stamp=stamp)
@@ -420,6 +498,9 @@ class ReadProducer:
             return Prep("fault", fault=f"the held figure does not read as its sha256: {e}")
         if hashlib.sha256(data).hexdigest() != f.figure_sha256:
             return Prep("fault", fault="the held figure's bytes are not the sha256 its record names")
+        return self._prepared(data)
+
+    def _prepared(self, data: bytes) -> Prep:
         m = self._method
         try:
             p = dsc.prepare(data, max_side=int(m["input"]["max_side"]), format=m["input"]["format"])
@@ -434,13 +515,12 @@ class ReadProducer:
 
     def _done(self, unit: Unit) -> None:
         s = self._progress()
-        key = (unit.fig.source_uid, unit.fig.figure_sha256)
+        key = unit.key()
         self._out.discard(key)
         if unit.position is not None:
             s["cursor"] = unit.position
         else:
-            s["waiting_list"] = [e for e in s.get("waiting_list") or []
-                                 if (e["uid"], e["figure"]) != key]
+            s["waiting_list"] = [e for e in s.get("waiting_list") or [] if _entry_key(e) != key]
 
     def _fault(self, unit: Unit, text: str) -> None:
         f = unit.fig
@@ -463,16 +543,24 @@ class ReadProducer:
         elif prep.kind == "waiting":
             self._turn["waiting"] += 1
             f = unit.fig
+            if prep.rowid is not None:
+                # looked for in the ledger up to this rowid: what lands after
+                # it is matched against it (`_landed`)
+                low = s.get("ledger_low")
+                s["ledger_low"] = prep.rowid if low is None else min(low, prep.rowid)
             if unit.position is None:            # tried again: still waiting, its new stamp kept
-                self._out.discard((f.source_uid, f.figure_sha256))
+                self._out.discard(unit.key())
                 for e in s.get("waiting_list") or []:
-                    if (e["uid"], e["figure"]) == (f.source_uid, f.figure_sha256):
+                    if _entry_key(e) == unit.key():
                         e["stamp"] = prep.stamp
                 return
             lst = s.setdefault("waiting_list", [])
-            lst.append({"uid": f.source_uid, "content_hash": f.content_hash, "figure": f.figure_sha256,
-                        "fields": [list(kv) for kv in f.fields], "slice": f.slice,
-                        "container": str(unit.container), "stamp": prep.stamp})
+            entry = {"uid": f.source_uid, "content_hash": f.content_hash, "figure": f.figure_sha256,
+                     "fields": [list(kv) for kv in f.fields], "slice": f.slice,
+                     "container": str(unit.container), "stamp": prep.stamp}
+            if unit.url:
+                entry["url"] = unit.url
+            lst.append(entry)
             if len(lst) > WAITING_KEEP:
                 del lst[0]
                 s["waiting_dropped"] = int(s.get("waiting_dropped") or 0) + 1

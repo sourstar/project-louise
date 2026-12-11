@@ -202,9 +202,13 @@ def _resizer() -> str:
 
 
 def codex_dict(source: Codex, snapshot: str, method_: dict[str, Any], *, label: str,
-               nonce: str | None = None) -> dict[str, Any]:
+               nonce: str | None = None, privacy: str | None = None) -> dict[str, Any]:
     """Her Codex, from her source's: the same space and layers (so the same
-    `space_id`), her own plugin, origin, record line, checks and `step_of`."""
+    `space_id`), her own plugin, origin, record line, checks and `step_of`.
+    Her privacy is her source's, or `privacy` where given — but RAGE decides
+    it for a source whose pictures are origin-only (`origin_only.
+    derived_privacy`: "never-share", a looser one asked refused)."""
+    from app.rage import origin_only
     from app.licensing import (
         STEP_TERMS_CLASS,
         combined_terms_sha256,
@@ -243,6 +247,9 @@ def codex_dict(source: Codex, snapshot: str, method_: dict[str, Any], *, label: 
                         combined_terms_sha256(terms[0]["sha256"], terms[1]["sha256"])),
                     "terms": terms}
     d["step_of"] = {"collection_id": source.collection_id, "snapshot": snapshot, "method": method_}
+    must = origin_only.derived_privacy(source, privacy)
+    if must is not None or privacy is not None:
+        d["privacy"] = must or privacy
     return d
 
 
