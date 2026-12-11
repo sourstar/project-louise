@@ -186,9 +186,13 @@ def test_an_unchanged_index_is_never_recounted(isolated_config, monkeypatch):
     assert language_plan.main_languages(c, 0.9) == ("en", "de")
     assert counted == [], "the cache holds while no index changed"
     monkeypatch.setattr(language_plan, "_MAIN_TTL_S", 0.0)
+    monkeypatch.setattr(language_plan, "_quiet_s", lambda: float("inf"))
     fts.index_books([("fr", 40 + n, _chunks(40 + n)) for n in range(40)], c)
+    assert language_plan.main_languages(c, 0.9) == ("en", "de"), \
+        "a changed index's count is served as it is (a question never counts it)"
+    assert language_plan.drain(10.0)
+    assert counted == [1], "and counted again off the question's path once its bound has passed"
     assert language_plan.main_languages(c, 0.9) == ("fr", "en")
-    assert counted == [1], "a changed index is recounted once its bound has passed"
 
 
 def test_quick_searches_only_the_query_s_language_and_english(isolated_config, monkeypatch):

@@ -189,6 +189,25 @@ def open_text_indexes(why: str = "web start") -> list[tuple[str, int, float]]:
     return out
 
 
+def count_main_languages(why: str = "web start") -> tuple[int, float]:
+    """EVERY COLLECTION'S MAIN LANGUAGES COUNTED BEFORE THE FIRST QUESTION
+    (München, 2026-12-10: a fresh process counted them inside "Chi era Giulio
+    Cesare?", 22.25 s one collection after the other, its language reading
+    sent 15 s late behind them). After the text indexes are open, on the same
+    thread: the counts read those indexes. Its seconds said; never raises."""
+    from app import language_plan
+    n, seconds = language_plan.warm()
+    if n:
+        _log(f"main languages: {n} collection(s) counted in {seconds:.1f} s ({why}) — "
+             "a first question no longer counts them")
+    return n, seconds
+
+
+def _text_then_languages() -> None:
+    open_text_indexes()
+    count_main_languages()
+
+
 def start() -> bool:
     """Start the watcher once per process; False when switched off
     (`LOUISE_WARMUP=0`, the test suite's) or already started. The text
@@ -202,5 +221,5 @@ def start() -> bool:
             return False
         _started = True
     threading.Thread(target=_watch, name="warmup", daemon=True).start()
-    threading.Thread(target=open_text_indexes, name="warmup-text", daemon=True).start()
+    threading.Thread(target=_text_then_languages, name="warmup-text", daemon=True).start()
     return True
