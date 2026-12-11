@@ -160,6 +160,7 @@ def record(root: Path, name: str, url: str, data: bytes, media_type: str, *,
         # file, and the name under the sha is whole or absent (invariant 2)
         fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=f".{sha[:12]}.", suffix=".tmp")
         try:
+            os.fchmod(fd, 0o644)         # mkstemp makes 0600; a stored picture is 0644, as the ledger
             with os.fdopen(fd, "wb") as f:
                 f.write(data)
                 f.flush()

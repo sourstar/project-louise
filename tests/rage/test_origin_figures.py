@@ -139,6 +139,8 @@ def test_writers_of_one_picture_never_share_a_file(louvre):
     assert of.verify(root, "louvre") == (40, [])
     d = of.path_of(root, "louvre", hashlib.sha256(big).hexdigest()).parent
     assert [p.name for p in d.iterdir()] == [hashlib.sha256(big).hexdigest()], "no temporary file left"
+    p = d / hashlib.sha256(big).hexdigest()
+    assert oct(p.stat().st_mode & 0o777) == "0o644", "as the ledger beside it (preview.py's rule)"
 
 
 def test_a_failed_write_leaves_no_temporary_file(louvre, monkeypatch):
