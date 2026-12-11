@@ -56,9 +56,29 @@ _DISK_HEADROOM = 1.1                     # refuse unless free space clears the e
 LISTING_KEY = "acquire_listing"
 
 
+def any_match(patterns) -> Callable[[str], bool]:
+    """`lambda name: any(fnmatch.fnmatch(name, p) for p in patterns)`, as ONE
+    compiled expression: each pattern through the standard library's own
+    `fnmatch.translate` (what `fnmatch.fnmatch` compiles and caches), joined
+    as alternatives. A listing asked every file against every pattern by
+    name: 934 of the gutenberg listing thread's 4,251 GIL samples over ~800k
+    files (München's py-spy, 2026-12-11 22:49Z). `fnmatch.fnmatch` first
+    applies `os.path.normcase`, so this does too: the identity on POSIX,
+    case-folding on Windows. No pattern matches nothing, as `any(())`."""
+    pats = [os.path.normcase(p) for p in patterns]
+    if not pats:
+        return lambda name: False
+    match = re.compile("|".join(f"(?:{fnmatch.translate(p)})" for p in pats)).match
+    return lambda name: match(os.path.normcase(name)) is not None
+
+
 def _apply_filters(files: list[RemoteFile], spec_filters: tuple[str, ...],
                     profile_filter: Filter) -> list[RemoteFile]:
     positive = [p for p in spec_filters if not p.startswith("!")]
+    vetoed = any_match(p[1:] for p in spec_filters if p.startswith("!"))
+    alternative = any_match(positive)
+    includes = any_match(profile_filter.include)
+    excludes = any_match(profile_filter.exclude)
 
     def _included(rel_path: str) -> bool:
         # Negative patterns veto (ALL must miss); positive patterns are
@@ -66,14 +86,11 @@ def _apply_filters(files: list[RemoteFile], spec_filters: tuple[str, ...],
         # two positive patterns like ("*.xml.gz", "*.xml.gz.md5") mutually
         # exclusive and selected NOTHING — observed live on the first real
         # PubMed fetch (rsync sources never hit it: the mirror pre-filters).
-        for pat in spec_filters:
-            if pat.startswith("!") and fnmatch.fnmatch(rel_path, pat[1:]):
-                return False
-        if positive and not any(fnmatch.fnmatch(rel_path, p) for p in positive):
+        if vetoed(rel_path):
             return False
-        included = any(fnmatch.fnmatch(rel_path, p) for p in profile_filter.include)
-        excluded = any(fnmatch.fnmatch(rel_path, p) for p in profile_filter.exclude)
-        return included and not excluded
+        if positive and not alternative(rel_path):
+            return False
+        return includes(rel_path) and not excludes(rel_path)
 
     # deterministic order: listing order is transport-dependent (FTP returns
     # arbitrary order), and sorting keeps a data file adjacent to its
@@ -131,11 +148,11 @@ def _select_extras(all_files: list[RemoteFile], spec: AcquisitionSpec,
         flt = spec.extras.get(name)
         if flt is None:
             continue
+        includes, excludes = any_match(flt.include), any_match(flt.exclude)
         for f in all_files:
             if f.rel_path in louise_paths or f.rel_path in chosen:
                 continue
-            if any(fnmatch.fnmatch(f.rel_path, p) for p in flt.include) \
-                    and not any(fnmatch.fnmatch(f.rel_path, p) for p in flt.exclude):
+            if includes(f.rel_path) and not excludes(f.rel_path):
                 chosen[f.rel_path] = dataclasses.replace(f, extra=True)
     return sorted(chosen.values(), key=lambda f: f.rel_path)
 

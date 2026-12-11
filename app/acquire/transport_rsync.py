@@ -48,6 +48,7 @@ its bandwidth lease (invariant 5).
 resume_from is accepted for Protocol uniformity but ignored: rsync takes no
 byte offset, it has its own native resume.
 """
+import calendar
 import contextlib
 import os
 import re
@@ -72,6 +73,27 @@ _LISTING_RE = re.compile(
     r"(?P<time>\d{2}:\d{2}:\d{2})\s+(?P<name>.+)$")
 
 _POLL_SECONDS = 1.0
+
+
+_MONTH_DAYS = (31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+
+
+def listing_mtime(date: str, clock: str) -> int:
+    """`int(time.mktime(time.strptime(f"{date} {clock}", "%Y/%m/%d %H:%M:%S")))`,
+    the same seconds without `strptime`: `_LISTING_RE` has already fixed the
+    digits' places, and `strptime` (its regex, its locale lock) was 1,587 of
+    the gutenberg listing thread's 4,251 GIL samples over ~800k lines
+    (München's py-spy, 2026-12-11 22:49Z). `mktime` reads only year to
+    second and `tm_isdst` (-1, as `strptime` gives: the C library decides),
+    never `tm_wday`/`tm_yday`, so the tuple below is the same input. A
+    field out of range raises ValueError, as `strptime` did, instead of
+    being normalised by `mktime`."""
+    y, mo, d = int(date[0:4]), int(date[5:7]), int(date[8:10])
+    h, mi, s = int(clock[0:2]), int(clock[3:5]), int(clock[6:8])
+    if not (1 <= mo <= 12 and 1 <= d <= (29 if mo == 2 and calendar.isleap(y) else _MONTH_DAYS[mo - 1])
+            and h <= 23 and mi <= 59 and s <= 61):
+        raise ValueError(f"rsync listing date out of range: {date} {clock}")
+    return int(time.mktime((y, mo, d, h, mi, s, 0, 1, -1)))
 _DEFAULT_TIMEOUT = 300
 
 #: Once the direct rsync child has exited, how long its pipes may stay
@@ -166,8 +188,7 @@ class RsyncTransport:
                 continue
             if m.group("perm")[0] == "d":
                 continue   # directories are traversed implicitly by the transfer itself
-            mtime = int(time.mktime(time.strptime(
-                f"{m.group('date')} {m.group('time')}", "%Y/%m/%d %H:%M:%S")))
+            mtime = listing_mtime(m.group("date"), m.group("time"))
             yield RemoteFile(rel_path=m.group("name"),
                              size=int(m.group("size").replace(",", "")), mtime=mtime)
 
