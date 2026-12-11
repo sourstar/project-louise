@@ -375,6 +375,8 @@ class FigureOf:
     url: str | None = None
     credit: str | None = None
     origin_only: bool = False
+    #: what the origin calls this rendition ("image", "thumbnail"), "" where none
+    role: str = ""
 
 
 def origin_list(plugin, record: dict[str, Any]) -> list[OriginFigure]:
@@ -420,5 +422,5 @@ def figures_of(collection, record: dict[str, Any], *, root: Path | None = None,
         out.append(FigureOf(seq=p.seq, sha256=r.sha256 if r else None, media_type=r.media_type if r else None,
                             bytes=r.bytes if r else None,
                             state="held" if r else ("not-fetched" if p.admitted else "not-admitted"),
-                            url=p.url, credit=p.credit, origin_only=True))
+                            url=p.url, credit=p.credit, origin_only=True, role=p.role))
     return out

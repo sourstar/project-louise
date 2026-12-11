@@ -1473,10 +1473,37 @@ def read_document(request: Request, collection: str, book_id: int,
     highlights = [h for h in hl.split(",") if h]
     reader.footnotes(doc)               # a book's notes at their markers: a view
     _reader_plates(c, doc)
+    _reader_pictures(c, doc)
     return TEMPLATES.TemplateResponse(request, "reader.html", {
         "active": "ask", "collection": c.name, "book_id": book_id,
         "doc": doc, "highlights": highlights, "fragment": bool(fragment),
         "plugin_label": _plugin_label(c.plugin)})
+
+
+def _reader_pictures(collection, doc: dict) -> None:
+    """A record's ORIGIN-ONLY pictures on its reader page (04 §4.4;
+    docs/notes/origin-only-content.md §3): the same `pictures` a hit shows
+    (app/ask/pictures.py `of_origin`, through `figures_of`) — the held ones
+    drawn, the others named and linked to the origin's page; nothing is
+    fetched to show it. None of it where the collection's figures are not
+    origin-only, or its record cannot be read (never fatal)."""
+    from app.rage import origin_only
+    codex = getattr(collection, "codex", None)
+    header = doc.get("header") or {}
+    if codex is None or not origin_only.from_origin(codex) or not header.get("uid"):
+        return
+    try:
+        from .ask import figures as figures_mod, pictures, results as ask_results
+        from .hold import collection as col
+        from .share import seeder
+        root = ask_results._root()
+        tree = col.shard_dir_of(root, collection.name)
+        got = figures_mod.record_of(tree, seeder.cached_snapshot(tree), str(header["uid"]),
+                                    figures_mod._order(codex))
+        if got is not None:
+            doc["pictures"] = pictures.of_origin(collection, pictures._plugin(collection), got[0], root=root)
+    except Exception:   # noqa: BLE001 — a page without its pictures, never an error page
+        doc.pop("pictures", None)
 
 
 def _reader_plates(collection, doc: dict) -> None:
