@@ -278,6 +278,19 @@ def place(collection, codex, shard_tree: Path, snapshot, hits: list[dict[str, An
     for h in hits:
         by_uid.setdefault(h["uid"], []).append(h)
     order = _order(codex)
+    from app.rage import origin_only as rage_origin_only
+    if rage_origin_only.from_origin(codex):
+        # ORIGIN-ONLY (04 §4.4): no marker places them in the text; a record's
+        # pictures are shown with every passage of it, through `figures_of`
+        for uid, hs in by_uid.items():
+            got = record_of(shard_tree, snapshot, uid, order)
+            if got is None:
+                continue
+            entries = origin_entries(collection, got[0])
+            for h in hs:
+                h["record_plates"] = len(entries)
+                h["figures"] = entries
+        return
     for uid, hs in by_uid.items():
         got = _placed_of(collection, shard_tree, snapshot, uid, order)
         if got is None:
@@ -351,12 +364,43 @@ def figure_place(collection: str, uid: str, hash_: str, *,
     except fig.FigureError:
         # a hash that is no hash names no figure: 404, as any other this record does not name (it was a 500)
         raise FigureNotServed(404, f"{uid} names no figure {str(hash_)[:20]!r}: not a sha256") from None
+    from app.rage import origin_only as rage_origin_only
+    if rage_origin_only.from_origin(codex):
+        return _origin_place(root, name, codex, held, record, uid, want, shard_tree)
     entry = next((e for e in record.get("figures") or [] if fig.bare(str(e["hash"])) == want), None)
     if entry is None:
         raise FigureNotServed(404, f"{uid} names no figure {want[:12]}…")
     if not entry.get("carried", True):
         raise FigureNotServed(404, f"{want[:12]}… is not carried by this collection: asking again never works")
     return fig.path_for(shard_tree, shard.slice, shard.n), want, entry, shard_tree
+
+
+def _origin_place(root: Path, name: str, codex, collection, record: dict, uid: str, want: str,
+                  shard_tree: Path) -> tuple[Path, str, dict, Path]:
+    """`figure_place` for ORIGIN-ONLY figures (04 §4.4): the picture this node
+    fetched from the origin, through THE resolution (`figures_of`) — 404 for
+    one the record does not name, this node has not fetched, or the plugin
+    does not admit (never fetched; the reader is linked to the origin)."""
+    from types import SimpleNamespace
+    from app.rage import origin_figures as of
+    c = collection if collection is not None else SimpleNamespace(name=name, codex=codex)
+    for f in of.figures_of(c, record, root=root):
+        if f.sha256 == want and f.state == "held":
+            entry = {"hash": f"sha256:{want}", "media_type": f.media_type, "bytes": f.bytes}
+            return of.path_of(root, name, want), want, entry, shard_tree
+    raise FigureNotServed(404, f"{uid}: no picture {want[:12]}… fetched on this node (its figures are "
+                               f"origin-only: `hold records fetch {name} --figures`)")
+
+
+def origin_entries(collection, record: dict, *, root: Path | None = None) -> list[dict]:
+    """A record's ORIGIN-ONLY pictures as result entries (`figures_of`): each
+    `{hash, media_type, bytes, caption, state, url, credit}` — `hash` null
+    until this node fetched it; `url` the origin's, for the reader to follow
+    where it is not held or not admitted."""
+    from app.rage import origin_figures as of
+    return [{"hash": f"sha256:{f.sha256}" if f.sha256 else None, "media_type": f.media_type,
+             "bytes": f.bytes, "caption": "", "state": f.state, "url": f.url, "credit": f.credit}
+            for f in of.figures_of(collection, record, root=root)]
 
 
 def figure_bytes(collection: str, uid: str, hash_: str, *, root: Path | None = None) -> tuple[bytes, str]:
@@ -378,6 +422,11 @@ def held_size(path: Path, want: str) -> int:
     refused inline, one over the streaming threshold is sent in pieces).
     404 where this node does not hold it."""
     from app.hold import figures as fig
+    if fig.is_origin_file(path, want):
+        try:
+            return int(Path(path).stat().st_size)       # its bytes are checked as they are read
+        except OSError:
+            raise FigureNotServed(404, f"{want[:12]}… is not held here yet") from None
     try:
         return int(fig.read_index(path)[want].bytes)
     except (fig.FigureError, OSError, KeyError):
