@@ -294,3 +294,18 @@ def test_an_origin_with_no_declared_pace_is_asked_at_most_once_a_second(node):
     out = _run(node, origin)
     assert out.fetched == 3
     assert all(b - a >= ff.FLOOR_S for a, b in zip(origin.at, origin.at[1:]))
+
+
+def test_a_declared_pace_is_not_capped_by_the_floor(node):
+    """Architecture, on 32b0cdb5: the floor is only where no pace is declared;
+    LOUVRE_SPEC's AIMD at 4 rps spaces the starts 0.25 s apart, not 1 s."""
+    import pytest as _pytest
+    node.manager.rate_of(node.key, node.spec).seed(4.0)
+    recs = [dict(RECORD, uid=f"louvre:cl0100007{i:02d}", origin_hash="blake2b:1",
+                 extra={"image": [{"url": f"https://collections.louvre.fr/media/q{i}.JPG",
+                                   "copyright": "© Musée du Louvre / X"}]}) for i in range(4)]
+    node.recs[:] = recs
+    origin = _Origin({f"https://collections.louvre.fr/media/q{i}.JPG": SMALL for i in range(4)})
+    assert _run(node, origin).fetched == 4
+    gaps = [b - a for a, b in zip(origin.at, origin.at[1:])]
+    assert gaps == [_pytest.approx(0.25)] * 3, gaps

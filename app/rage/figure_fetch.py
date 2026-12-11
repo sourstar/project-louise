@@ -238,8 +238,9 @@ def _paced(manager, key: str, spec, stop: threading.Event, sleep) -> str | None:
         interval = ctl.interval_s() if ctl is not None else \
             getattr(getattr(spec, "etiquette", None), "min_interval_s", None)
         # an origin whose spec declares no pace (or no spec at all) is still
-        # paced: never faster than FLOOR_S (Architecture's nit on 7e2d0ecc)
-        wait = manager.pace(key, max(float(interval or 0.0), FLOOR_S))
+        # paced at FLOOR_S (Architecture's nit on 7e2d0ecc); a declared pace,
+        # AIMD's included, is the pace however high it climbs
+        wait = manager.pace(key, interval if interval else FLOOR_S)
         if wait <= 0:
             return None
         (sleep or stop.wait)(wait)                    # a stop wakes the wait
