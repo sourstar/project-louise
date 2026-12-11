@@ -77,8 +77,10 @@ Why the Codex and not one of the other places:
 
 **Where they are kept.**
 
-- In the collection's local state, never a member, like red's text
-  (07 §7.8).
+- In the collection's own folder, under `state/` (for example
+  `state/origin/figures/`), never a member, like red's text (07 §7.8).
+- Never under `LOUISE_CACHE_DIR`: they are fetched content, not derived
+  data. Making them again costs the origin's rate limit, not a render.
 - One ledger row per picture: url, sha256, bytes, media_type, fetched_at,
   lastmod.
 - The sitemap's `lastmod` decides WHEN to look again; the sha256 decides
@@ -93,6 +95,32 @@ Why the Codex and not one of the other places:
 - Every figure reader goes through it: display, the preview, the
   describer and the `figures` check.
 
+**Every state of the collection keeps them** (operator, 2026-12-11: "For
+this extension of the collection's specs don't forget to keep the images in
+the shelved and boxed states").
+
+- **Ready and lazy:** they stay where they are.
+- **Shelved:** the whole folder goes to the archive root (app/shelf.py:
+  copied, verified, switched), and the pictures go with it. Each one is
+  verified against its ledger's sha256, never by size and mtime.
+- **Boxed:** `shelf.prune` removes only the derived indexes (the text
+  index, the Lance indexes). The pictures are not an index: they and their
+  ledger are kept byte for byte.
+- **Offline (shelved or boxed):** nothing is fetched for the collection
+  (07 §7.8). When it is online again, the fetch resumes from the ledger and
+  fetches again nothing it holds.
+- **Unshelve and unbox:** the pictures come back with the folder, and
+  none is fetched again.
+- **The previews** (app/ask/preview.py) are views, kept as derived data
+  under `LOUISE_CACHE_DIR` and made again on a miss. They are not what
+  this rule keeps.
+- **Seeding while offline** (Q3) still serves the records as `share`
+  says. It never serves the pictures (§4).
+- **A box that travels.** "Boxed is the form a collection travels in"
+  (collection-states.md) means a peer's copy lands boxed from the members
+  it took. Pictures are never among those members, so that node's box has
+  none until it fetches its own with the grow choice.
+
 ## 4. What never leaves the node
 
 **Never carried:**
@@ -103,18 +131,24 @@ Why the Codex and not one of the other places:
 - a digest;
 - a DHT announcement;
 - a p2p serve;
-- `hold vectors export`;
-- a box export.
+- `hold vectors export`.
 
 **How it is enforced.**
 
-- One predicate decides it, the way `app/share/precision.py` is the one
-  resolution for precision.
+- One predicate decides it: `seeder.refusal(collection, member)` in
+  app/share/seeder.py (on main since aafb0381, the pull gate). The digest
+  and the pull answer already ask it, beside the seeder's own set.
+  - The origin-only mark extends it: a `figures-*` member of a collection
+    whose Codex says `license.origin_only: ["figures"]` is refused.
+  - In any case, no snapshot of such a collection lists one.
 - A guard test, in the style of invariant 5's, checks that every writer of
   those artefacts and every p2p serve path goes through that predicate.
 
-**What is allowed:** moving the collection within the node (shelving it),
-and this node's web showing the pictures to its own users (local use).
+**What is allowed:**
+
+- moving the collection within the node: every state, shelved and boxed
+  included (§3);
+- this node's web showing the pictures to its own users (local use).
 
 ## 5. Which pictures are fetched at all: default deny
 
@@ -166,5 +200,8 @@ The image collection session builds, in this order:
 3. `figures_of`.
 4. The louvre plugin: sitemap listing, per-ark JSON units, records, and
    the picture fetch.
+5. The state test (§3): a collection holding pictures is shelved, boxed,
+   unboxed and unshelved. The pictures and their ledger come back byte
+   for byte, and no request goes to the origin.
 
 Architecture reviews before München merges.
