@@ -344,9 +344,13 @@ class LouvreUnits:
             if lines > 2 * len(ledger) + 1000:
                 path = corpus / FETCHED
                 tmp = path.with_name(path.name + ".tmp")
-                tmp.write_text("".join(json.dumps({"ark": a, "mtime": m}) + "\n"
-                                       for a, m in ledger.items()), encoding="utf-8")
-                os.replace(tmp, path)
+                try:
+                    tmp.write_text("".join(json.dumps({"ark": a, "mtime": m}) + "\n"
+                                           for a, m in ledger.items()), encoding="utf-8")
+                    os.replace(tmp, path)
+                except OSError:
+                    # a full disk compacts nothing: the ledger as read answers (B5)
+                    tmp.unlink(missing_ok=True)
         revised: list[str] = []
         for f in files:
             ark = ark_of(f.rel_path)

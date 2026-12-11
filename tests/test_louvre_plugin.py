@@ -331,12 +331,77 @@ def test_a_re_created_collection_adopts_its_held_notices_and_fetches_the_moved_o
     assert units.prepare(files, files, col, EP) == [al.unit_path("cl010062370"), al.unit_path("cl010254414")]
 
 
+
+def test_a_pass_through_the_engine_adopts_the_current_notices_and_fetches_the_moved(tmp_path):
+    """End to end (Architecture's nit on 64de2908): a re-created collection —
+    its engine ledger empty, its corpus and FETCHED ledger held — asks the
+    origin only for the notice whose slot moved and the one never held."""
+    from app import db
+    from app.acquire import engine
+    from app.acquire.spec import AcquisitionSpec, ChecksumSource, DeltaSpec, Filter
+    from tests.acquire.test_common_engine import FakeInventory, _collection, _manager
+
+    class Counted(_Transport):
+        def __init__(self, answers):
+            super().__init__(answers)
+            self.asked = []
+
+        def fetch_one(self, endpoint, remote, dest, resume_from):
+            self.asked.append(remote.remote)
+            return super().fetch_one(endpoint, remote, dest, resume_from)
+
+    arks = ("cl010000780", "cl010062370", "cl010254414")
+    transport = Counted({al.remote_of(a): (FIX / f"{a}.json").read_bytes() for a in arks})
+    units = al.LouvreUnits(transport)
+    collection = _collection(tmp_path, plugin="fake")
+    corpus = collection.corpus_dir
+    for a in arks[:2]:
+        _hold(corpus, a)
+        units._record_fetched(corpus, a, 100)
+    files = [RemoteFile(rel_path=al.unit_path(arks[0]), mtime=100, remote=al.remote_of(arks[0])),
+             RemoteFile(rel_path=al.unit_path(arks[1]), mtime=100 + al.ASK_EVERY_S, remote=al.remote_of(arks[1])),
+             RemoteFile(rel_path=al.unit_path(arks[2]), mtime=100, remote=al.remote_of(arks[2]))]
+    spec = AcquisitionSpec(
+        source_id="fake", transport=al.Transport.HTTPS,
+        endpoints=(Endpoint(transport=al.Transport.HTTPS, url=al.SITE, max_conns=1),),
+        layout="one-file-per-doc", checksums=ChecksumSource(kind="none"),
+        delta=DeltaSpec(mode="full-resync"), profiles={"demo": Filter(include=("objects/*",))},
+        estimated_bytes={"demo": 1}, inventory=FakeInventory(files), unit_fetcher=units)
+    _manager(workers=1)
+    con = db.connect(collection)
+    out = engine.run_acquisition(con, collection, spec, "demo")
+    assert sorted(transport.asked) == [al.remote_of(arks[1]), al.remote_of(arks[2])], "the current one adopted"
+    assert out["adopted"] == 1
+    assert al.read_fetched(corpus)[0] == {arks[0]: 100, arks[1]: 100 + al.ASK_EVERY_S, arks[2]: 100}
+    assert con.execute("SELECT COUNT(*) FROM fetch_files WHERE fetch_done=1").fetchone()[0] == 3
+
 def test_the_fetched_ledger_is_compacted_to_one_line_a_notice(tmp_path):
     units = al.LouvreUnits(_Transport({}))
     for m in range(1500):
         units._record_fetched(tmp_path, "cl010000780", m)
     units.prepare([], [], SimpleNamespace(corpus_dir=tmp_path), EP)
     assert al.read_fetched(tmp_path) == ({"cl010000780": 1499}, 1)
+
+
+def test_a_compaction_on_a_full_disk_is_skipped_and_prepare_answers(tmp_path, monkeypatch):
+    import errno
+    units = al.LouvreUnits(_Transport({}))
+    _hold(tmp_path, "cl010000780")
+    for m in range(1500):
+        units._record_fetched(tmp_path, "cl010000780", m)
+    real = Path.write_text
+
+    def full(self, *a, **k):
+        if self.name.endswith(".tmp"):
+            real(self, "partial", encoding="utf-8")
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real(self, *a, **k)
+    monkeypatch.setattr(Path, "write_text", full)
+    f = RemoteFile(rel_path=al.unit_path("cl010000780"), mtime=1499)
+    col = SimpleNamespace(corpus_dir=tmp_path)
+    assert units.prepare([f], [f], col, EP) == []
+    assert units.prepare([RemoteFile(rel_path=f.rel_path, mtime=1500)], [], col, EP) == [f.rel_path]
+    assert al.read_fetched(tmp_path)[1] == 1500 and not (tmp_path / (al.FETCHED + ".tmp")).exists()
 
 
 # ---- B2: a picture only of a work out of copyright --------------------------------
