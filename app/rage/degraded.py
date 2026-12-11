@@ -149,8 +149,11 @@ def withheld(entry: dict | None) -> set[str]:
 
 
 def gaps(entry: dict | None) -> list[dict]:
-    """09 §9.5 `origin_gaps` for the record: `{"part", "why": "absent"}` per
-    part missing and `{"part", "why": "not-admitted"}` per part withheld, in
+    """09 §9.5 `origin_gaps` for the record: `{"part", "why"}` per part
+    missing — the lack's own `why` ("unreadable"), "absent" by default — and `{"part", "why": "not-admitted"}` per part withheld, in
     the parts' byte order (the form app/rage/figures.py writes)."""
-    why = {p: "not-admitted" for p in withheld(entry)} | {p: "absent" for p in lacking(entry)}
+    why = {p: "not-admitted" for p in withheld(entry)}
+    for d in (entry or {}).get("lacks") or []:
+        if d.get("part"):            # each lack's own why ("unreadable"), "absent" by default
+            why[str(d["part"])] = str(d.get("why") or "absent")
     return [{"part": p, "why": why[p]} for p in sorted(why, key=lambda s: s.encode("utf-8"))]

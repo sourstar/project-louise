@@ -23,12 +23,18 @@ and checked, and lands every image the caller names:
     held image now answered 404 is kept: never less than the origin gave;
   * WITHHELD parts (Architecture, 2026-12-11, Q1/Q4): `withheld`, the
     images the caller's written admitted rule does not let a node hold, are
-    never fetched; `vet(path)`, where given, judges a landed image before it
-    is kept, and a reason (a string) drops its bytes. Both go into RAGE's
+    never fetched; `vet(path)`, where given, judges a landed image against
+    that same written rule before it is kept, and a reason (a string) drops
+    its bytes. Both go into RAGE's
     mark (`degraded.mark(withheld=…)`), `{part, url, why}`, which makes the
     record's `origin_gaps` "not-admitted" and does not make the unit
     degraded (the Louvre's pictures: its credit, a protected work, over the
     CGU's medium definition);
+  * AN ANSWER THAT IS NO PICTURE (`vet` raises `Unreadable`: a WAF's or a
+    maintenance page answered 200 once) is never withheld — withheld is the
+    written rule's word alone (Architecture's review of #1329, B1): it is a
+    LACK, `why` "unreadable" (09 §9.5), the unit degraded and the picture
+    asked again with it, as a 404's;
   * the staged JSON replaces the completion mark LAST, so a unit is held
     whole or not at all (invariant 2), and a pass stopped between two images
     resumes there.
@@ -58,6 +64,11 @@ def gone_status(e: BaseException) -> int | None:
     if isinstance(cause, httpx.HTTPStatusError) and cause.response.status_code in GONE_STATUSES:
         return cause.response.status_code
     return None
+
+
+class Unreadable(Exception):
+    """`vet`'s answer for bytes that are no picture it reads: a lack, never a
+    withheld part (module docstring)."""
 
 
 @dataclass
@@ -102,14 +113,21 @@ def land(transport, mark: Path, staged: Path, images: list[tuple[str, str]], *,
             if not target.is_file():           # a held image is kept: never less than it gave
                 lacks.append({"part": name, "url": url, "status": status})
             continue
-        why = vet(into) if vet is not None else None
+        try:
+            why = vet(into) if vet is not None else None
+        except Unreadable:
+            into.unlink(missing_ok=True)
+            if not target.is_file():           # a held image is kept: never less than it gave
+                lacks.append({"part": name, "url": url, "why": "unreadable"})
+            continue
         if why:
             into.unlink()                        # never kept: no hash recorded (Q1)
             if revision:
                 target.unlink(missing_ok=True)   # the held one is the origin's older picture
             out.withheld.append({"part": name, "url": url, "why": why})
     if lacks:
-        degraded.mark(mark, why=f"{origin} answers {', '.join(sorted({str(d['status']) for d in lacks}))} "
+        said = sorted({str(d["status"]) if "status" in d else "no picture" for d in lacks})
+        degraded.mark(mark, why=f"{origin} answers {', '.join(said)} "
                                 f"for {len(lacks)} image(s) its JSON names",
                       lacks=lacks, origin_modified=origin_modified(), withheld=out.withheld)
     elif out.withheld:

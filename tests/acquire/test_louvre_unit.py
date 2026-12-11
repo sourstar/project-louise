@@ -132,3 +132,39 @@ def test_a_notice_answered_with_another_ark_lands_nothing(tmp_path):
     with pytest.raises(TransportError, match="another object"):
         _fetch(origin, tmp_path)
     assert origin.asked == [al.remote_of(ARK)], "no picture asked"
+
+
+def test_a_transient_bad_page_never_withholds_an_admitted_picture(tmp_path):
+    """Architecture's review of #1329, B1 (its probe, adopted)."""
+    obj = _obj()
+    first = [p for p in al.picture_names(obj) if p.admitted][0]
+    _fetch(_Origin(json.dumps(obj).encode(), {_path(first.url): b"<html>busy</html>"}), tmp_path)
+    origin2 = _Origin(json.dumps(obj).encode(), {_path(first.url): _jpeg()})
+    mark = _fetch(origin2, tmp_path, mtime=200)
+    assert _path(first.url) in origin2.asked and (mark.parent / first.name).is_file()
+    assert degraded.read(mark) is None, "given whole: the mark cleared"
+
+
+def test_a_still_bad_answer_is_an_unreadable_lack_never_withheld(tmp_path):
+    obj = _obj()
+    first = [p for p in al.picture_names(obj) if p.admitted][0]
+    mark = _fetch(_Origin(json.dumps(obj).encode(), {_path(first.url): b"<html>busy</html>"}), tmp_path)
+    m = degraded.read(mark)
+    assert degraded.is_degraded(mark) and degraded.lacking(m) == {first.name}
+    assert first.name not in degraded.withheld(m), "withheld is the written rule's word alone"
+    assert degraded.gaps(m) == [{"part": first.name, "why": "unreadable"}]
+    assert not (mark.parent / first.name).exists()
+
+
+def test_the_parse_reads_the_mark_alone_not_the_rule(tmp_path):
+    """Architecture's nit on #1329: a picture held under an earlier rule is a
+    figure until a re-fetch withholds it — the rule is the acquisition's."""
+    from app.plugins.base import DocRef
+    from app.plugins.louvre import source as ls
+    obj = _obj()
+    mark = _fetch(_Origin(json.dumps(obj).encode()), tmp_path)
+    obj["image"][0]["copyright"] = "© GrandPalaisRmn (Musée d’Orsay) / X"   # the rule tightened, not re-fetched
+    mark.write_bytes(json.dumps(obj).encode())
+    src = ls.LouvreSource()
+    doc = src.parse(src.fetch(DocRef(source_id="louvre", native_id=ARK, locator=str(mark), mtime=0, size=1)))
+    assert [f.seq for f in doc.figures][:2] == [0, 1] and doc.origin_gaps == []

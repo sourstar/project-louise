@@ -261,7 +261,7 @@ class LouvreSource:
             mark = degraded.read(path)
             away = degraded.lacking(mark) | degraded.withheld(mark)
             for p in acquire_louvre.picture_names(obj):
-                if p.name in away or not p.admitted:
+                if p.name in away:
                     continue
                 try:
                     image = (path.parent / p.name).read_bytes()
@@ -313,15 +313,16 @@ class LouvreSource:
 
     def _figures(self, unit: Path, obj: dict, read: dict | None = None) -> list[Figure]:
         """One figure per picture the unit holds, in `picture_names`' order,
-        each at its position (`seq`); a picture not held (withheld or absent,
-        RAGE's mark) leaves its seq free (the Met's `_figures`). The unit
+        each at its position (`seq`); a picture not held (withheld or lacking,
+        RAGE's mark — read alone: the admitted rule is the acquisition's,
+        Architecture's nit on #1329) leaves its seq free (the Met's `_figures`). The unit
         landed whole, so a picture missing otherwise is a damaged corpus,
         refused."""
         out: list[Figure] = []
         mark = degraded.read(unit / acquire_louvre.MARK)
         away = degraded.lacking(mark) | degraded.withheld(mark)
         for seq, p in enumerate(acquire_louvre.picture_names(obj)):
-            if p.name in away or not p.admitted:
+            if p.name in away:
                 continue
             if read and p.name in read:
                 media, digest, size = read[p.name]

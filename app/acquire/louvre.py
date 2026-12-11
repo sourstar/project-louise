@@ -47,10 +47,12 @@ through the Met's own loop (app/acquire/unit_images.py):
     objects/<ark minus its last three digits>/<ark>/<the picture's own file name>
 
 The JSON must name its own ark (`arkId`), or it is the origin's episode, never
-written. A picture NOT ADMITTED (`admitted_pictures`: the credit, the work out
-of copyright, the media host) is never fetched; one over the CGU's medium
+written. A picture NOT ADMITTED (`picture_names`: the credit, the work out of
+copyright, the media host) is never fetched; one over the CGU's medium
 definition (`MAX_SIDE`, read from the picture's own header) is not kept
-(`vet`); either is the record's `carried: false` (09 §9.5). A picture the
+(`vet`); either is withheld in RAGE's mark, no figure entry, and the
+record's `origin_gaps` "not-admitted" (09 §9.5). An answer that is no
+picture is a lack, "unreadable", asked again. A picture the
 Louvre answers 404 or 410 for is RAGE's degraded unit (app/rage/degraded.py),
 judged against the notice's `ask_by`. The pictures are ORIGIN-ONLY (04 §4.4,
 `license.origin_only`): held in this node's corpus and its figure containers
@@ -606,15 +608,17 @@ def picture_names(obj: dict) -> list[Picture]:
 
 
 def vet(path: Path) -> str | None:
-    """Why a landed picture is not kept, or None: one whose header no reader
-    here reads, or over the CGU's medium definition (`MAX_SIDE`). Pillow
-    reads the header alone (`Image.open` is lazy)."""
+    """Why a landed picture is not kept under the written rule — over the
+    CGU's medium definition (`MAX_SIDE`) — or None. Bytes whose header no
+    reader here reads are no verdict of the rule: `unit_images.Unreadable`,
+    a lack asked again (Architecture's review of #1329, B1). Pillow reads the
+    header alone (`Image.open` is lazy)."""
     try:
         from PIL import Image
         with Image.open(path) as im:
             w, h = im.size
-    except Exception:   # noqa: BLE001 — any undecodable header is "not a picture"
-        return "not a picture this node reads"
+    except Exception as e:   # noqa: BLE001 — any undecodable header is "not a picture"
+        raise unit_images.Unreadable(f"not a picture this node reads: {type(e).__name__}") from e
     return f"over the site's medium size ({max(w, h)} px > {MAX_SIDE})" if max(w, h) > MAX_SIDE else None
 
 
