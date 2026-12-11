@@ -10,13 +10,31 @@ records come one object at a time, from each object's own JSON.
 THE LISTING IS THE SITEMAP (robots.txt: `Sitemap: …/sitemap.xml`), the
 origin's own and only complete list: an index naming 26 parts
 (media/sitemap/sitemap0..25.xml, ~25 MB each), each `<url>` an object's page
-in French and in English, with its `<lastmod>`. Every part is read IN FULL
-every pass (Architecture, 2026-12-11), streamed (`xml.etree.ElementTree.
-iterparse`), every byte drawn from the budget (invariant 5). One unit per
-ark (the French `<loc>` names it; the English one is the same object), its
-`lastmod` the RemoteFile's `mtime`: the engine's delta gate asks a held
-object again only when its `lastmod` moves (lastmod decides WHEN to look
-again); the bytes then landed are judged by their digest (the content rule).
+in French and in English, with its `<lastmod>`. Each part is asked with its
+ETag (RFC 9110 §13.1.2, If-None-Match) and a 304 reuses the part as last
+parsed; every part is still read IN FULL at least once a day (`FULL_READ_S`:
+the ETag is Apache's size-and-mtime validator, which under the content rule
+may decide only WHEN to read again; Architecture's review of #1323, B4).
+Streamed (`xml.etree.ElementTree.iterparse`), every byte drawn from the
+budget (invariant 5). One unit per ark (the French `<loc>` names it; the
+English one is the same object).
+
+THE LASTMOD IS NOT ENOUGH (Architecture's review of #1323, B1, measured
+2026-12-11): every part was last written 12 Jan 2026, and an object listed at
+2025-08-25 says `modified` 2026-08-11 in its JSON, whose route sends no ETag
+and no Last-Modified. So the RemoteFile's `mtime` is `ask_by`: the later of
+the `lastmod` and the start of the ark's current 30-day slot (the sitemap's
+own `<changefreq>monthly</changefreq>`, sitemaps.org), the slots spread by an
+offset hashed from the ark (~17k notices a day of ~520k). The engine's delta
+gate then asks every held notice again at least once a month, and at once
+when its `lastmod` moves; the bytes landed are judged by their digest (the
+content rule). Objects added since 12 Jan 2026 are not listed: the listing
+is the origin's own, nothing is probed (docs/notes/louvre.md).
+
+A HELD NOTICE IS CURRENT (`held_is_current`, B3) unless the `ask_by` it was
+fetched under — recorded in a corpus-side ledger (`FETCHED`), which survives
+a re-create as `UNSERVED` does — differs from the listing's: `prepare` names
+those revised, and the engine adopts the rest from disk, asking nothing.
 
 A UNIT is the object's JSON, `https://collections.louvre.fr/ark:/53355/<ark>.json`
 (~4 KB), kept WHOLE as served, at
@@ -30,12 +48,14 @@ written. NO PICTURE is fetched here: the Louvre's pictures are ORIGIN-ONLY
 
 AN OBJECT THE SITEMAP LISTS AND THE JSON ROUTE ANSWERS 404 OR 410 FOR is a
 `TransportError`, never a document error, recorded (`UNSERVED`, with the
-`lastmod` it was listed under) and asked again only when its `lastmod` moves,
-as the Met's unserved objects are asked again only when its CSV moves.
+`ask_by` it was listed under) and asked again only when that moves — its
+`lastmod`, or its monthly slot — as the Met's unserved objects are asked again
+only when its CSV moves.
 """
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -43,6 +63,8 @@ import re
 import threading
 import time
 import xml.etree.ElementTree as ET
+from array import array
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -60,6 +82,11 @@ NAAN = "53355"
 GONE_STATUSES = (404, 410)
 HTTP_TIMEOUT_S = 120
 ATTEMPTS = 4
+#: every held notice asked again at least this often: the sitemap's own
+#: `<changefreq>monthly</changefreq>` (B1)
+ASK_EVERY_S = 30 * 86400
+#: a sitemap part read in full, whatever its ETag says, at least this often (B4)
+FULL_READ_S = 86400
 
 _SM = "{http://www.sitemaps.org/schemas/sitemap/0.9}"
 _ARK = re.compile(r"^cl\d{9}$")
@@ -93,6 +120,16 @@ def lastmod_seconds(text: str) -> int:
     if len(t) == 10:
         t += "T00:00:00+00:00"
     return int(datetime.fromisoformat(t.replace("Z", "+00:00")).timestamp())
+
+
+def ask_by(ark: str, lastmod: int, now: float) -> int:
+    """The RemoteFile's `mtime` (module docstring, B1): the later of the
+    object's `lastmod` and the start of its current slot of `ASK_EVERY_S`,
+    the slots offset by a hash of the ark so the re-asks spread evenly. It
+    moves once a slot, at the ark's own offset, and whenever `lastmod` does."""
+    off = int.from_bytes(hashlib.blake2b(ark.encode(), digest_size=8).digest(), "big") % ASK_EVERY_S
+    n = int(now)
+    return max(int(lastmod), n - (n - off) % ASK_EVERY_S)
 
 
 def parts_of(index: bytes) -> list[str]:
@@ -162,21 +199,42 @@ def read_unserved(corpus: Path) -> tuple[dict[str, dict], bool]:
     return out, torn
 
 
-class LouvreListing:
-    """Every object the sitemap lists: the index, then each of its parts in
-    full — the whole listing or a raise, never truncated."""
+@dataclass
+class _Part:
+    """A sitemap part as last parsed: its ETag, when it was last read in full,
+    and its objects packed (`cl` + nine digits as an int; ~8 MB for all)."""
+    etag: str
+    read_at: float
+    arks: array
+    mods: array
 
-    def __init__(self, *, client_factory=None) -> None:
+    @classmethod
+    def of(cls, etag: str, read_at: float, objects: dict[str, int]) -> "_Part":
+        return cls(etag, read_at, array("q", (int(a[2:]) for a in objects)), array("q", objects.values()))
+
+    def objects(self) -> dict[str, int]:
+        return {f"cl{a:09d}": m for a, m in zip(self.arks, self.mods)}
+
+
+class LouvreListing:
+    """Every object the sitemap lists: the index, then each of its parts —
+    the whole listing or a raise, never truncated. A part whose ETag has not
+    moved is reused as last parsed (B4), read in full at least once a day."""
+
+    def __init__(self, *, client_factory=None, clock=time.time) -> None:
         from app.rage import origin_client
         self._client_factory = client_factory or (
             lambda: contextlib.nullcontext(origin_client.client_for(SITE)))
+        self._clock = clock
         self._reports: list[str] = []
+        self._parts: dict[str, _Part] = {}
+        self._parts_lock = threading.Lock()
 
-    def _get(self, client, url: str) -> bytes:
+    def _get(self, client, url: str, headers: dict | None = None):
         last = ""
         for _ in range(ATTEMPTS):
             try:
-                r = client.get(url, timeout=HTTP_TIMEOUT_S)
+                r = client.get(url, headers=headers or {}, timeout=HTTP_TIMEOUT_S)
             except httpx.TransportError as e:
                 last = f"{type(e).__name__}: {e}"
                 continue
@@ -186,21 +244,43 @@ class LouvreListing:
                 ra = str(r.headers.get("Retry-After") or "")
                 time.sleep(min(60.0, float(ra)) if ra.isdigit() else 5.0)   # RFC 9110 §10.2.3
                 continue
+            if r.status_code == 304 and headers:
+                return r
             if r.status_code != 200:
                 raise TransportError(f"louvre: {r.status_code} to {url}")
-            return r.content
+            return r
         raise TransportError(f"louvre: {url}: {last} after {ATTEMPTS} attempts")
+
+    def _part(self, client, url: str) -> tuple[dict[str, int], bool]:
+        """(the part's objects, whether it was read): asked with its ETag
+        unless its last full read is a day old (`FULL_READ_S`)."""
+        now = self._clock()
+        with self._parts_lock:
+            held = self._parts.get(url)
+        ask_if = held is not None and held.etag and now - held.read_at < FULL_READ_S
+        r = self._get(client, url, {"If-None-Match": held.etag} if ask_if else None)
+        if r.status_code == 304:
+            return held.objects(), False
+        objects = objects_of(r.content)
+        with self._parts_lock:
+            self._parts[url] = _Part.of(str(r.headers.get("ETag") or ""), now, objects)
+        return objects, True
 
     def list(self, endpoint: Endpoint, spec: AcquisitionSpec, profile_filter=None):
         base = endpoint.url.rstrip("/")
         found: dict[str, int] = {}
+        read = 0
         with self._client_factory() as client:
-            parts = parts_of(self._get(client, f"{base}/{INDEX}"))
+            parts = parts_of(self._get(client, f"{base}/{INDEX}").content)
             for p in parts:
-                for ark, s in objects_of(self._get(client, f"{base}/{p}")).items():
+                objects, was_read = self._part(client, f"{base}/{p}")
+                read += was_read
+                for ark, s in objects.items():
                     found[ark] = max(s, found.get(ark, s))
-        self._reports.append(f"listing: {len(found):,} objects in {len(parts)} sitemap part(s)")
-        return iter(RemoteFile(rel_path=unit_path(a), mtime=found[a], remote=remote_of(a))
+        now = self._clock()
+        self._reports.append(f"listing: {len(found):,} objects in {len(parts)} sitemap part(s), "
+                             f"{read} read, {len(parts) - read} unchanged (ETag)")
+        return iter(RemoteFile(rel_path=unit_path(a), mtime=ask_by(a, found[a], now), remote=remote_of(a))
                     for a in sorted(found))
 
     def reports(self) -> list[str]:
@@ -208,8 +288,37 @@ class LouvreListing:
         return out
 
 
+#: THE `ask_by` EACH HELD NOTICE WAS FETCHED UNDER (B3): one JSON line per
+#: landing, appended after the notice is in place (a stop between the two
+#: leaves a held notice with no line: asked again, never adopted stale);
+#: compacted by `prepare`. In the corpus, so it survives a re-create.
+FETCHED = ".louvre-fetched.jsonl"
+
+
+def read_fetched(corpus: Path) -> tuple[dict[str, int], int]:
+    """({ark: the `ask_by` it was last fetched under}, the ledger's lines)."""
+    try:
+        text = (corpus / FETCHED).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}, 0
+    out: dict[str, int] = {}
+    lines = 0
+    for line in text.splitlines():
+        lines += 1
+        try:
+            entry = json.loads(line)
+            out[str(entry["ark"])] = int(entry["mtime"])
+        except (ValueError, KeyError, TypeError):
+            continue                     # a torn line: its notice is asked again
+    return out, lines
+
+
 class LouvreUnits:
     """One object: its JSON, landed whole and checked to name its own ark."""
+
+    #: a held notice is current unless `prepare` names it revised (spec.
+    #: UnitFetcher `held_is_current`; B3)
+    held_is_current = True
 
     def __init__(self, transport=None) -> None:
         self._transport = transport
@@ -223,6 +332,34 @@ class LouvreUnits:
 
     def handles(self, remote: RemoteFile) -> bool:
         return ark_of(remote.rel_path) is not None
+
+    def prepare(self, files: list[RemoteFile], pending: list[RemoteFile], collection,
+                endpoint: Endpoint) -> list[str]:
+        """The held notices whose recorded `ask_by` (`FETCHED`) is not the
+        listing's — their `lastmod` or their slot moved — named revised: the
+        engine fetches them and adopts every other held notice from disk."""
+        corpus = Path(collection.corpus_dir)
+        with self._lock:
+            ledger, lines = read_fetched(corpus)
+            if lines > 2 * len(ledger) + 1000:
+                path = corpus / FETCHED
+                tmp = path.with_name(path.name + ".tmp")
+                tmp.write_text("".join(json.dumps({"ark": a, "mtime": m}) + "\n"
+                                       for a, m in ledger.items()), encoding="utf-8")
+                os.replace(tmp, path)
+        revised: list[str] = []
+        for f in files:
+            ark = ark_of(f.rel_path)
+            if ark is None or ledger.get(ark) == f.mtime:
+                continue
+            if (corpus / f.rel_path).is_file():
+                revised.append(f.rel_path)
+        return revised
+
+    def _record_fetched(self, corpus: Path, ark: str, mtime: int) -> None:
+        line = json.dumps({"ark": ark, "mtime": int(mtime)})
+        with self._lock, open(corpus / FETCHED, "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
 
     def unserved(self, files: list[RemoteFile], collection) -> set[str]:
         """Of the pending units given, the objects the JSON route said it does
@@ -284,6 +421,8 @@ class LouvreUnits:
             staged.unlink(missing_ok=True)
             raise TransportError(f"louvre: {ark}: the origin answered another object or a message")
         os.replace(staged, dest)          # whole or absent (invariant 2)
+        if corpus is not None and lastmod is not None:
+            self._record_fetched(corpus, ark, lastmod)       # after: a stop between asks again
         return moved
 
     def refetch(self, spec: AcquisitionSpec, locator: str, base: Path, *,

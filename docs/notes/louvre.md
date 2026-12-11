@@ -58,25 +58,48 @@ A picture is also fetched only from the Louvre's own media host
 version. A credit never fetched is still named: the reader is shown it and
 linked to the notice's page (`extra.url`).
 
-## 4. Open points, for Architecture and the operator
+## 4. Following the origin (Architecture's review of #1323)
 
-- **Sizes.** `urlImage` is `media/cache/large/…` for most pictures and
-  `media/cache/original/…` for some (cl010254414). The CGU's free use
-  speaks of photographs "en moyenne définition figurant sur le site". Both
-  are what the site serves, so both are fetched as the record names them
-  until this is decided.
+- **The listing is from 12 Jan 2026.** All 26 sitemap parts were last
+  written Mon 12 Jan 2026 (their `lastmod`s stop at 2026-01-08), measured
+  2026-12-11. Objects the Louvre added since are not listed: the listing is
+  the origin's own, and nothing is probed. When the Louvre writes its sitemap
+  again, they come with it.
+- **Every held notice asked again monthly (B1).** The `lastmod` lags the
+  JSON (cl010000780: listed 2025-08-25, `modified` 2026-08-11), and the JSON
+  route sends no ETag and no Last-Modified. So each notice's `mtime` is
+  `ask_by` (app/acquire/louvre.py): the later of its `lastmod` and its
+  30-day slot (the sitemap's `<changefreq>monthly</changefreq>`), offset by
+  a hash of the ark, ~17k notices a day, ~0.2/s. The landed bytes are judged
+  by their digest.
+- **Adopted after a re-create (B3).** The `ask_by` each notice was fetched
+  under is recorded in the corpus (`.louvre-fetched.jsonl`), and
+  `held_is_current` is set: a re-created collection adopts what it holds,
+  and `prepare` names revised only a notice whose `ask_by` moved.
+- **The sitemap asked with its ETag (B4).** A 304 reuses a part as last
+  parsed; each part is still read in full at least once a day (the ETag is
+  Apache's size-and-mtime validator, so it decides only when to read again).
+- **Protected works denied (B2).** A picture is admitted only where its
+  credit is (§3) and the notice shows the work out of copyright: every
+  `dateCreated` ends by 1850, or every creator entry states a death year by
+  1925 (70 years, CPI L123-1, plus the 30 of L123-10, with margin). No dates,
+  or a creator with no death year on a later work: denied (CGU 4.1.1.1–2).
+
+## 5. Settled points (Architecture, 2026-12-11)
+
+- **Sizes.** Measured: the `original` pictures are 539×768 to 1489×1154, the
+  `large` ones 1500 px on their long side; `original` is the site's web
+  original, within its medium size. Both are fetched as the record names
+  them, and step 4b stores a picture only if its long side is ≤ 1500 px
+  (read from its header); a larger one is not admitted ("over the site's
+  medium size"), so the CGU's "moyenne définition" is enforced, not assumed.
 - **robots.txt** bars named AI crawlers (GPTBot, ClaudeBot, anthropic-ai,
-  CCBot, Amazonbot …) from `*.jpg`, `*.png` and `*.webp`, and nothing for
-  `*`. Louise's fetcher sends its own User-Agent and is none of them. A
-  describer reading these pictures would be a use of them by a model, so
-  it is the operator's call (step 7 of the design makes its output
-  `privacy: never-share`).
+  CCBot, Amazonbot …) from `*.jpg`, `*.png` and `*.webp`. Louise's fetcher
+  sends its own User-Agent and is none of them; a describer on a node
+  holding the pictures is local use (origin-only-content.md §6–7).
 - **ADAGP and text and data mining.** CGU 4.1.1.1 says ADAGP forbids
   reproducing its works "et des données qui s'y rapportent, tels que le titre
   ou le nom de l'auteur, en vue de fouilles de textes et de données" meant to
-  train generative systems for public diffusion. The notices are Etalab
-  (4.1.2), and Louise trains nothing; this is recorded, not acted on.
-- **A unit adopted after a re-create.** `held_is_current` is not set: a
-  re-created collection asks the origin again for every object it holds
-  (~520,000 at 1–4 a second). Adopting them would need each held notice's
-  `lastmod` kept beside it; written down until a re-create is planned.
+  train generative systems for public diffusion. Louise trains nothing, ADAGP
+  pictures are never fetched, and B2 denies protected works: recorded, not
+  acted on.

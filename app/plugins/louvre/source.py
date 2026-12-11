@@ -169,11 +169,50 @@ def admitted(credit: str) -> bool:
     return bool(c) and "adagp" not in c.lower() and ADMITTED.match(c) is not None
 
 
+#: THE WORK OUT OF COPYRIGHT, AS THE NOTICE STATES IT (Architecture's review of
+#: #1323, B2). CGU 4.1.1.2's free private use covers only "œuvres non protégées
+#: au titre du droit d'auteur"; a protected work needs its rights holders'
+#: authorisation whatever the photograph's credit (4.1.1.1: Kiefer, Braque,
+#: Twombly, Pei …). A picture is admitted only where its credit is AND the
+#: notice shows the work free: every `dateCreated` ends by WORK_MADE_BY, or
+#: every creator entry states a death year by CREATOR_DIED_BY — 70 years post
+#: mortem (CPI L123-1) plus the 30 of L123-10 ("mort pour la France"), with
+#: margin. Anything else — no dates, a creator with no death year on a work
+#: after WORK_MADE_BY — is denied. Versioned with the parser (PARSER_VERSION).
+WORK_MADE_BY = 1850
+CREATOR_DIED_BY = 1925
+_YEAR = re.compile(r"(?<!\d)-?\d{1,4}(?!\d)")
+
+
+def _death_year(creator: dict) -> int | None:
+    """The latest year a creator entry's "date de mort" states, or None."""
+    years: list[int] = []
+    for d in creator.get("dates") or ():
+        if isinstance(d, dict) and str(d.get("type") or "").strip().lower() == "date de mort":
+            years += [int(y) for y in _YEAR.findall(str(d.get("date") or ""))]
+    return max(years) if years else None
+
+
+def out_of_copyright(extra: dict) -> bool:
+    """Whether the notice itself shows the work out of copyright (above)."""
+    made = [d for d in (extra.get("dateCreated") or ()) if isinstance(d, dict)]
+    if made and all(isinstance(d.get("endYear"), int) and not isinstance(d.get("endYear"), bool)
+                    and d["endYear"] <= WORK_MADE_BY for d in made):
+        return True
+    creators = [c for c in (extra.get("creator") or ()) if isinstance(c, dict)]
+    if not creators:
+        return False
+    deaths = [_death_year(c) for c in creators]
+    return all(y is not None and y <= CREATOR_DIED_BY for y in deaths)
+
+
 class LouvreSource:
     source_id = "louvre"
     protocol_version = PROTOCOL_VERSION
     #: 1 (2026-12-11): the first; no collection made from it yet.
-    PARSER_VERSION = 1
+    #: 2: the pictures admitted only for a work out of copyright (WORK_MADE_BY,
+    #: CREATOR_DIED_BY; Architecture's review of #1323, B2)
+    PARSER_VERSION = 2
     ISSUES = ISSUES
     EXTRA_KEYS = EXTRA_KEYS
     #: the notices are Licence Ouverte 2.0 (Etalab), CGU 4.1.2; the pictures
@@ -276,9 +315,10 @@ class LouvreSource:
         """The pictures the record's own `extra.image` names, in the Louvre's
         `position` order: each picture's `urlImage`, then its `urlThumbnail`
         (another size of it: roles "image" and "thumbnail"), each with its credit and
-        whether it may be fetched at all (`admitted`, and the Louvre's own
-        media host). Read from the record alone, so the same on every node."""
+        whether it may be fetched at all (`admitted`, the Louvre's own media
+        host, and the work out of copyright as the notice states it). Read from the record alone, so the same on every node."""
         from app.rage.origin_figures import OriginFigure
+        free = out_of_copyright(record.get("extra") or {})
         images = [im for im in ((record.get("extra") or {}).get("image") or []) if isinstance(im, dict)]
         images.sort(key=lambda im: (im.get("position") if isinstance(im.get("position"), int) else 1 << 30))
         out: list = []
@@ -291,6 +331,6 @@ class LouvreSource:
                     continue
                 seen.add(url)
                 out.append(OriginFigure(seq=len(out), url=url, credit=credit,
-                                        admitted=admitted(credit) and acquire_louvre.image_host(url),
+                                        admitted=free and admitted(credit) and acquire_louvre.image_host(url),
                                         role=role))
         return out

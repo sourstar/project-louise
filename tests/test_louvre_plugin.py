@@ -160,15 +160,24 @@ PARTS = {
 
 
 class _Client:
-    def __init__(self, pages):
-        self.pages, self.asked = pages, []
+    """The Louvre's web server as the listing meets it: each part under an
+    ETag (Apache's, size and mtime), a 304 to that ETag sent back."""
 
-    def get(self, url, timeout=None):
+    def __init__(self, pages):
+        self.pages, self.asked, self.sent = pages, [], []
+
+    def get(self, url, headers=None, timeout=None):
         self.asked.append(url)
+        self.sent.append((headers or {}).get("If-None-Match"))
         path = url.removeprefix(al.SITE + "/")
         body = INDEX if path == al.INDEX else self.pages.get(path)
-        return httpx.Response(200 if body is not None else 404, content=body or b"",
-                              request=httpx.Request("GET", url))
+        req = httpx.Request("GET", url)
+        if body is None:
+            return httpx.Response(404, request=req)
+        etag = f'"{len(body):x}"'
+        if (headers or {}).get("If-None-Match") == etag:
+            return httpx.Response(304, headers={"ETag": etag}, request=req)
+        return httpx.Response(200, content=body, headers={"ETag": etag}, request=req)
 
 
 def test_the_listing_reads_every_part_and_dates_each_object(monkeypatch):
@@ -176,14 +185,47 @@ def test_the_listing_reads_every_part_and_dates_each_object(monkeypatch):
     drawn = []
     monkeypatch.setattr(al.budget, "acquire_bytes", lambda n: drawn.append(n))
     client = _Client(PARTS)
-    listing = al.LouvreListing(client_factory=lambda: contextlib.nullcontext(client))
+    now = [1765411200.0]                      # 2025-12-11
+    listing = al.LouvreListing(client_factory=lambda: contextlib.nullcontext(client), clock=lambda: now[0])
     files = list(listing.list(EP, None))
     assert [f.rel_path for f in files] == ["objects/cl010000/cl010000780.json", "objects/cl010062/cl010062370.json"]
     assert files[0].remote == "ark:/53355/cl010000780.json"
-    assert files[0].mtime == al.lastmod_seconds("2025-08-25T16:37:36+02:00") == 1756132656
+    lastmod = al.lastmod_seconds("2025-08-25T16:37:36+02:00")
+    assert lastmod == 1756132656
+    assert files[0].mtime == al.ask_by("cl010000780", lastmod, now[0]) >= lastmod
     assert len(client.asked) == 3 and sum(drawn) == len(INDEX) + sum(len(p) for p in PARTS.values()), \
         "the index and every part, every byte from the budget"
-    assert listing.reports() == ["listing: 2 objects in 2 sitemap part(s)"]
+    assert listing.reports() == ["listing: 2 objects in 2 sitemap part(s), 2 read, 0 unchanged (ETag)"]
+
+    # B4: the next pass asks each part with its ETag; a 304 reuses it as parsed
+    drawn.clear()
+    now[0] += 3600
+    again = list(listing.list(EP, None))
+    assert [(f.rel_path, f.mtime) for f in again] == [(f.rel_path, f.mtime) for f in files]
+    assert client.sent[-2:] == [f'"{len(PARTS[k]):x}"' for k in sorted(PARTS)]
+    assert sum(drawn) == len(INDEX), "nothing of the parts moved"
+    assert listing.reports() == ["listing: 2 objects in 2 sitemap part(s), 0 read, 2 unchanged (ETag)"]
+
+    # a day after its last full read, each part is read in full whatever its ETag
+    now[0] += al.FULL_READ_S
+    list(listing.list(EP, None))
+    assert client.sent[-2:] == [None, None]
+    assert listing.reports()[-1].endswith("2 read, 0 unchanged (ETag)")
+
+
+def test_a_part_whose_etag_moved_is_read_again(monkeypatch):
+    import contextlib
+    monkeypatch.setattr(al.budget, "acquire_bytes", lambda n: None)
+    pages = dict(PARTS)
+    client = _Client(pages)
+    listing = al.LouvreListing(client_factory=lambda: contextlib.nullcontext(client), clock=lambda: 1765411200.0)
+    list(listing.list(EP, None))
+    pages["media/sitemap/sitemap1.xml"] = _part(
+        ("https://collections.louvre.fr/ark:/53355/cl010062370", "2026-12-01T09:00:00+01:00"),
+        ("https://collections.louvre.fr/ark:/53355/cl010254414", "2026-12-01T09:00:00+01:00"))
+    files = list(listing.list(EP, None))
+    assert [f.rel_path for f in files][-1] == al.unit_path("cl010254414")
+    assert listing.reports()[-1].endswith("1 read, 1 unchanged (ETag)")
 
 
 def test_a_part_that_cannot_be_read_fails_the_listing(monkeypatch):
@@ -237,6 +279,88 @@ def test_an_object_not_served_is_asked_again_only_when_its_lastmod_moves(tmp_pat
     assert units.unserved([RemoteFile(rel_path=rel, mtime=200)], col) == set(), "its lastmod moved"
     assert units.unserved([RemoteFile(rel_path=rel, mtime=100)], col) == set(), "and the entry is gone"
 
+
+
+# ---- B1: every held notice asked again monthly; B3: adopted on a re-create -------
+
+def test_a_held_notice_whose_lastmod_never_moves_is_asked_again_in_its_slot_and_not_before():
+    ark, lastmod, every = "cl010000780", 1756132656, al.ASK_EVERY_S
+    first = al.ask_by(ark, lastmod, 1765411200)
+    start = first                                  # the slot's start: its offset hashed from the ark
+    assert al.ask_by(ark, lastmod, start) == first
+    assert al.ask_by(ark, lastmod, start + every - 1) == first, "not before its slot ends"
+    assert al.ask_by(ark, lastmod, start + every) == first + every, "asked again in its next slot"
+    assert al.ask_by(ark, start + 10, start + 5) == start + 10, "a lastmod that moves wins"
+    # the re-asks spread over the month, not one day
+    starts = {(al.ask_by(f"cl{n:09d}", 0, 10 * every) % every) // 86400 for n in range(3000)}
+    assert len(starts) == 30
+
+
+def _hold(tmp_path, ark):
+    p = tmp_path / al.unit_path(ark)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes((FIX / f"{ark}.json").read_bytes())
+    return p
+
+
+def test_a_landed_notice_records_the_ask_by_it_was_fetched_under(tmp_path):
+    good = (FIX / "cl010000780.json").read_bytes()
+    units = al.LouvreUnits(_Transport({"ark:/53355/cl010000780.json": good}))
+    rel = al.unit_path("cl010000780")
+    units.fetch(EP, RemoteFile(rel_path=rel, mtime=1234), tmp_path / rel)
+    assert al.read_fetched(tmp_path) == ({"cl010000780": 1234}, 1)
+    assert al.LouvreUnits.held_is_current is True
+
+
+def test_a_re_created_collection_adopts_its_held_notices_and_fetches_the_moved_one(tmp_path):
+    """The engine adopts a held unit `prepare` does not name (held_is_current):
+    after a re-create its ledger is empty, every notice pending AND held."""
+    for ark in ("cl010000780", "cl010062370", "cl010254414"):
+        _hold(tmp_path, ark)
+    units = al.LouvreUnits(_Transport({}))
+    for ark in ("cl010000780", "cl010062370", "cl010254414"):
+        units._record_fetched(tmp_path, ark, 100)
+    files = [RemoteFile(rel_path=al.unit_path("cl010000780"), mtime=100),
+             RemoteFile(rel_path=al.unit_path("cl010062370"), mtime=100 + al.ASK_EVERY_S),   # its slot moved
+             RemoteFile(rel_path=al.unit_path("cl010254414"), mtime=100),
+             RemoteFile(rel_path=al.unit_path("cl010000781"), mtime=100)]                    # never held
+    col = SimpleNamespace(corpus_dir=tmp_path)
+    assert units.prepare(files, files, col, EP) == [al.unit_path("cl010062370")]
+    # a held notice with no line (a stop between landing and recording) is asked again
+    (tmp_path / al.FETCHED).write_text('{"ark": "cl010000780", "mtime": 100}\n{torn\n')
+    assert units.prepare(files, files, col, EP) == [al.unit_path("cl010062370"), al.unit_path("cl010254414")]
+
+
+def test_the_fetched_ledger_is_compacted_to_one_line_a_notice(tmp_path):
+    units = al.LouvreUnits(_Transport({}))
+    for m in range(1500):
+        units._record_fetched(tmp_path, "cl010000780", m)
+    units.prepare([], [], SimpleNamespace(corpus_dir=tmp_path), EP)
+    assert al.read_fetched(tmp_path) == ({"cl010000780": 1499}, 1)
+
+
+# ---- B2: a picture only of a work out of copyright --------------------------------
+
+def _figs(extra):
+    return SRC.origin_figures({"extra": extra})
+
+
+def test_a_picture_of_a_protected_work_is_denied_whatever_its_credit():
+    image = [{"urlImage": "https://collections.louvre.fr/media/cache/large/x.jpg", "position": 0,
+              "copyright": "© 2010 Musée du Louvre / Angèle Dequier"}]
+    braque = {"image": image, "dateCreated": [{"startYear": 1953, "endYear": 1953}],
+              "creator": [{"label": "Braque, Georges", "dates": [
+                  {"date": "1963", "place": "Paris", "type": "date de mort"},
+                  {"date": "1882", "type": "date de naissance"}]}]}
+    assert [f.admitted for f in _figs(braque)] == [False]
+    assert not ls.out_of_copyright(dict(braque, creator=[{"label": "Anonyme"}])), "no death year: denied"
+    assert not ls.out_of_copyright({"image": image}), "no dates at all: denied"
+    assert ls.out_of_copyright(dict(braque, creator=[{"dates": [{"date": "1900", "type": "date de mort"}]}]))
+    assert not ls.out_of_copyright(dict(braque, creator=[
+        {"dates": [{"date": "1900", "type": "date de mort"}]}, {"label": "École de Paris"}])), \
+        "every creator entry must state its death"
+    for ark in ("cl010062370", "cl010000780"):        # Leonardo (1519), Byzantine (641)
+        assert ls.out_of_copyright(SRC.parse(_raw(ark)).extra), ark
 
 def test_discover_finds_every_landed_unit_in_ark_order(tmp_path):
     for ark in ("cl010062370", "cl010000780"):
