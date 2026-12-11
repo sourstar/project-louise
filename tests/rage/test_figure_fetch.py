@@ -282,3 +282,15 @@ def test_the_command_line_fetches_pictures_and_refuses_what_it_cannot(monkeypatc
     monkeypatch.setattr(records_fetch.signal, "signal", lambda *a: None)
     assert louise.main(["hold", "records", "fetch", "met", "--figures"]) == 2
     assert "not origin-only" in capsys.readouterr().err
+
+
+def test_an_origin_with_no_declared_pace_is_asked_at_most_once_a_second(node):
+    node.spec = None
+    recs = [dict(RECORD, uid=f"louvre:cl0100007{i:02d}", origin_hash="blake2b:1",
+                 extra={"image": [{"url": f"https://elsewhere.example/p{i}.JPG",
+                                   "copyright": "© Musée du Louvre / X"}]}) for i in range(3)]
+    node.recs[:] = recs
+    origin = _Origin({f"https://elsewhere.example/p{i}.JPG": SMALL for i in range(3)})
+    out = _run(node, origin)
+    assert out.fetched == 3
+    assert all(b - a >= ff.FLOOR_S for a, b in zip(origin.at, origin.at[1:]))

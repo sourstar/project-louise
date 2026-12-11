@@ -78,6 +78,8 @@ RETRY_AFTER_MAX_S = 300.0
 #: the wait before a picture is asked again after an unreachable origin or a
 #: 5xx without Retry-After
 RETRY_S = 5.0
+#: the slowest pace: one request a second where nothing else declares one
+FLOOR_S = 1.0
 #: the most bytes one picture is read to (the Louvre's `large` measured
 #: 0.19 MB; Architecture, 2026-12-11)
 MAX_BYTES = 16 << 20
@@ -235,7 +237,9 @@ def _paced(manager, key: str, spec, stop: threading.Event, sleep) -> str | None:
         ctl = manager.rate_of(key, spec) if spec is not None else None
         interval = ctl.interval_s() if ctl is not None else \
             getattr(getattr(spec, "etiquette", None), "min_interval_s", None)
-        wait = manager.pace(key, interval)
+        # an origin whose spec declares no pace (or no spec at all) is still
+        # paced: never faster than FLOOR_S (Architecture's nit on 7e2d0ecc)
+        wait = manager.pace(key, max(float(interval or 0.0), FLOOR_S))
         if wait <= 0:
             return None
         (sleep or stop.wait)(wait)                    # a stop wakes the wait
