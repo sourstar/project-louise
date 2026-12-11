@@ -110,3 +110,10 @@ at the source and linked to the notice's page (`extra.url`).
   train generative systems for public diffusion. Louise trains nothing, ADAGP
   pictures are never fetched, and B2 denies protected works: recorded, not
   acted on.
+- **The demo, measured (2026-12-11, `tools/measure/louvre_demo_pass.py`, the
+  real unit).** Of cl010000000…999, 710 notices served (287 not, 3
+  deferred), 2.7 MB; 1,329 pictures and 1,326 thumbnails held, 355 MB; 52
+  withheld, all as protected works; none over 1500 px; none absent. ~503 KB
+  an object: ~262 GB for the ~520,000 listed, EXTRAPOLATED from the earliest
+  arks (specs.py `LOUVRE_SPEC`), to be replaced by the first full pass's
+  count.

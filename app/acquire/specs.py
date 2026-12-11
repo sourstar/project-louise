@@ -843,13 +843,20 @@ LOUVRE_SPEC = AcquisitionSpec(
         "demo": Filter(include=("objects/cl010000/*",)),
         "full": Filter(),
     },
+    # MEASURED 2026-12-11 on the demo (tools/measure/louvre_demo_pass.py, the
+    # real unit, cl010000000…999): 710 notices served (287 not, 3 deferred),
+    # 2,734,259 B of notices; 1,355 pictures and 1,352 thumbnails named,
+    # 1,329 + 1,326 held, 316,659,278 + 37,900,471 B; 52 withheld (a
+    # protected work), none over 1500 px, none absent. 503,230 B an object,
+    # × ~520,000 listed ≈ 262 GB: EXTRAPOLATED from those 710, the earliest
+    # arks — a figure to replace with the first full pass's count
     profile_labels={
-        "demo": "the notices of the first thousand objects the Louvre numbers (cl010000…)",
-        "full": "every object the Louvre's sitemap lists, its notice (~520,000, ~2.3 GB); "
-                "the pictures are fetched apart, for this node only",
+        "demo": "the first thousand objects the Louvre numbers (cl010000…): 710 notices and the "
+                "Louvre's own pictures of them, ~357 MB (measured)",
+        "full": "every object the Louvre's sitemap lists (~520,000), its notice and the Louvre's own "
+                "pictures of the works out of copyright (~262 GB, extrapolated from the demo)",
     },
-    # ~20,000 objects per sitemap part × 26, ~4.5 KB a notice (two measured)
-    estimated_bytes={"full": 2_400_000_000},
+    estimated_bytes={"demo": 357_294_008, "full": 262_000_000_000},
     # YELLOW: the notices are Licence Ouverte 2.0, whose attribution is a
     # condition (04 §4.4); the pictures are under the CGU and origin-only.
     # TERMS.txt carries both texts under one acknowledgement
