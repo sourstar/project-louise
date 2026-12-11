@@ -30,7 +30,14 @@ loaded again — a spoken question's first stage (voice activity and speech
 to text, both small), a typed one's first model (chat) — as Louise's own
 load, not the question's (`model_use.not_work`, as the keeper's preload: no
 question's priority, so it pre-empts nothing and waits for work as any
-load does), on a thread of its own. A chain with no step for CHAIN_IDLE_S is dropped.
+load does), on a thread of its own. A chain with no step for CHAIN_IDLE_S
+is dropped — one not ended only while no step of a question runs here
+either, so a long answer keeps it.
+
+WHILE A CHAIN IS LIVE, A LOAD THAT IS NO QUESTION'S keeps its running and
+next stages too (model_evict `room_before_load`): the end's own reload
+must not stop the voice an earlier question loaded and this one meets
+next.
 
 STANDARD NOT ADOPTED, written down (CLAUDE.md, "do not reinvent the
 wheel"): a pipeline's prefetch with Belady eviction over a known reference
@@ -117,10 +124,26 @@ _chains: dict[str, Chain] = {}
 
 
 def _live(now: float) -> list[Chain]:
-    """The chains still live (under `_lock`): the idle ones dropped."""
-    for owner in [o for o, c in _chains.items() if now - c.touched > CHAIN_IDLE_S]:
+    """The chains still live (under `_lock`): the idle ones dropped. One
+    not ended yet is idle only while no step of a question runs in this
+    process either (`dispatch.quiet_s`): an answer written for longer than
+    CHAIN_IDLE_S keeps its chain, and its end still reloads (architecture's
+    review of 71e8478e)."""
+    stale = [o for o, c in _chains.items() if now - c.touched > CHAIN_IDLE_S]
+    if stale and any(not _chains[o].ended for o in stale) and _quiet_s() <= CHAIN_IDLE_S:
+        stale = [o for o in stale if _chains[o].ended]
+    for owner in stale:
         _chains.pop(owner, None)
     return list(_chains.values())
+
+
+def _quiet_s() -> float:
+    """How long this process has run no step of a question (inf unread)."""
+    try:
+        from app.rage import dispatch
+        return dispatch.quiet_s()
+    except Exception:   # noqa: BLE001 — unread: the chain's own idle time decides
+        return float("inf")
 
 
 def step(owner: str, stage: str, models: Iterable[tuple[Key, Warm | None]],

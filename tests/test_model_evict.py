@@ -611,3 +611,29 @@ def test_with_a_question_s_chain_only_its_running_and_next_stages_stay(card, mon
         assert kw["next_use"](enc) is None and kw["next_use"](tts) == 1
     finally:
         question_chain.reset()
+
+
+def test_the_chain_s_end_reload_keeps_the_voice_an_earlier_question_loaded(card, monkeypatch):
+    """Architecture's review of 71e8478e: the end's reload is Louise's own load (protect=()), and could stop
+    the text-to-speech model an earlier question loaded and this one meets next — a 13.6 s cold load for
+    the voice (#60). While a chain is live, a load that is no question's keeps its running and next stages."""
+    from app import question_chain
+    got: list[dict] = []
+    monkeypatch.setattr(model_evict, "need_of", lambda server, model: 600 * MIB)
+    monkeypatch.setattr(model_evict, "make_room",
+                        lambda server, **kw: got.append(kw) or model_evict.Outcome(True))
+    card({})
+    question_chain.reset()
+    try:
+        chat, tts, stt = ((S, m) for m in ("louise-chat-35b", "tts-omnivoice", "stt-tdt"))
+        question_chain.step("user:augusto", "heard", [(stt, None)])
+        question_chain.step("user:augusto", "answer", [(chat, None)], {"voice": [(tts, None)]})
+        with model_use.not_work():
+            model_evict.before_load(S, "stt-tdt")
+        assert got[-1]["question"] is False and got[-1]["preempt"] is False
+        assert tts in set(got[-1]["protect"]) and chat in set(got[-1]["protect"]), "the voice stays"
+    finally:
+        question_chain.reset()
+    with model_use.not_work():
+        model_evict.before_load(S, "stt-tdt")
+    assert not got[-1]["protect"], "no chain: Louise's own load keeps today's rule"

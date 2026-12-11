@@ -113,3 +113,19 @@ def test_the_search_steps_the_chain_with_its_plan(monkeypatch, isolated_config):
                      "answer": ["chat"], "voice": ["omnivoice"]}
     question_card.chain_answer("user:augusto")
     assert c.at == 2 and question_chain.protected() == {(S, "chat"), (S, "omnivoice")}
+
+
+def test_a_long_answer_keeps_its_chain_and_an_ended_one_idles_out(monkeypatch):
+    """Architecture's review of 71e8478e: counted from the last step, an answer written for longer than
+    CHAIN_IDLE_S lost its chain, and its end reloaded nothing."""
+    from app.rage import dispatch
+    def old() -> float:
+        return time.monotonic() - question_chain.CHAIN_IDLE_S - 1
+    question_chain.step("o", "answer", [(CHAT, None)], {"voice": [(TTS, None)]}, clock=old)
+    monkeypatch.setattr(dispatch, "quiet_s", lambda: 0.0)              # the answer is being written
+    assert question_chain.live() and question_chain.protected() == {CHAT, TTS}
+    question_chain._chains["o"].ended = True
+    assert not question_chain.live(), "once ended, its idle time alone decides"
+    question_chain.step("o", "answer", [(CHAT, None)], clock=old)
+    monkeypatch.setattr(dispatch, "quiet_s", lambda: question_chain.CHAIN_IDLE_S + 1)
+    assert not question_chain.live(), "no question step here either: the reader left it"

@@ -1559,8 +1559,13 @@ def room_before_load(server: str, model: str) -> Outcome | None:
     asked = question_asked(server, model) if model_use.counts() else None
     protect: set[tuple[str, str]] = set()
     nxt = None
-    if asked is not None:
-        from app import question_chain
+    from app import question_chain
+    if asked is None:
+        # NOT A QUESTION'S LOAD, while one is live (architecture's review of 71e8478e: the chain's end
+        # reload, protect=(), could stop the voice an earlier question loaded and this one meets next,
+        # which then paid a cold load): the live chains' running and next stages stay all the same
+        protect = question_chain.protected()
+    else:
         if question_chain.live():
             # THE QUESTION'S CHAIN (operator, 2026-12-10, item 3; app/question_chain.py): of its models
             # only the running stage's and the next one's stay, and one it uses again later; a finished
