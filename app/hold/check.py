@@ -1447,6 +1447,10 @@ def check_figures(ctx: Ctx) -> Outcome:
                        why="this collection's `record_line` is 1, so its "
                            "records carry no `figures` key and there are no "
                            "plates to check (09 §9.5)")
+    from . import codex as codex_mod
+    from app.rage import origin_only as rage_origin_only
+    if rage_origin_only.from_origin(ctx.codex):
+        return _origin_only_figures(ctx, shards)
     named = held = 0
     failed, ran = [], []
     for s in shards:
@@ -1490,6 +1494,33 @@ def check_figures(ctx: Ctx) -> Outcome:
                    ctx.seed, _shard_ids(ctx.codex, ran),
                    why=f"{named} plate(s) named over {len(ran)} sampled "
                        f"shard(s), {held} held, {len(failed)} failing")
+
+
+def _origin_only_figures(ctx: "Ctx", shards) -> "Outcome":
+    """`figures` of a collection whose figures are ORIGIN-ONLY (04 §4.4, 09
+    §9.3 version 15): no record names one (`figures: []`, 09 §9.5), and every
+    picture this node fetched from the origin hashes to its ledger's sha256
+    (app/rage/origin_figures.py, `figures_of`'s store). A node that fetched
+    none holds nothing to check there: the records alone decide."""
+    from app.rage import origin_figures as of
+    failed, ran = [], []
+    for s in shards:
+        try:
+            records = ctx.records_of(s)
+        except FileNotFoundError:
+            continue
+        ran.append(s)
+        failed += [f"{r.get('uid')}:names figures, and they are origin-only (09 §9.5)"
+                   for r in records if r.get("figures")]
+    if not ran:
+        return Outcome("figures", INCONCLUSIVE, why=_none_held(ctx))
+    read, bad = of.verify(ctx.root, ctx.name)
+    failed += bad
+    return Outcome("figures", FAIL if failed else PASS,
+                   {"shards": len(ran), "named": 0, "held": read, "failed": sorted(failed)[:64]},
+                   ctx.seed, _shard_ids(ctx.codex, ran),
+                   why=f"origin-only figures: {len(ran)} sampled shard(s) name none; {read} picture(s) "
+                       f"fetched on this node, {len(bad)} failing")
 
 
 def _not_yet(check: str, why: str):

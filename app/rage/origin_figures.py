@@ -1,0 +1,270 @@
+"""ORIGIN-ONLY FIGURES held on this node (04 §4.4, 09 §9.3 version 15;
+docs/notes/origin-only-content.md §3; operator, 2026-12-11: "contents that
+can be downloaded from the source but not re-shared. Locally it works like a
+regular collection").
+
+A collection whose Codex marks figures origin-only writes `figures: []` on
+every record line (09 §9.5); the origin's own image list stays in the
+record's `extra`, and the plugin reads it back as `origin_figures(record)`:
+one `OriginFigure` a picture, in the origin's order. A node that chose to
+hold the pictures (the grow choice, `hold records fetch --figures`) fetches
+them from the origin itself into THIS store, in the collection's own folder:
+
+    <collection>/state/origin/figures/ledger.sqlite      one row a picture
+    <collection>/state/origin/figures/<aa>/<sha256 hex>  its bytes
+
+UNDER state/, NEVER UNDER LOUISE_CACHE_DIR: fetched content, not derived
+data (invariant 6) — making it again costs the origin's rate limit, not a
+render. The folder moves with the collection in every state, shelved and
+boxed included (app/shelf.py copies the folder; `shelf.prune` removes
+derived indexes only), and no peer path names it (04 §4.4: never a member).
+
+THE LEDGER, one row a picture, keyed by its URL: sha256, bytes, media_type,
+fetched_at, lastmod. The origin's `lastmod` decides WHEN to look again; the
+sha256 decides WHETHER the picture changed (CLAUDE.md: "a file's change is
+judged by its content"). The bytes are stored by their sha256, so a picture
+two records name is held once, and every read verifies them against it.
+
+`figures_of(collection, record)` is THE resolution every figure reader asks
+(display, the preview, the describer, the `figures` check): for a carried
+collection the record's `figures` and its container; for an origin-only
+one the plugin's list joined to this ledger.
+
+Standardised alternative, not adopted: a content-addressed store with a
+manifest such as OCI's image layout (a blob directory by digest and an
+index). It would pay if pictures had to travel between this node's own
+volumes as a unit; one SQLite table and a digest-named file each is the
+same shape at the scale of one collection (CLAUDE.md, "do not reinvent").
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import sqlite3
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Iterator
+
+#: the store's folder, relative to the collection's own folder
+DIR = Path("state") / "origin" / "figures"
+LEDGER = "ledger.sqlite"
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS pictures (
+    url        TEXT PRIMARY KEY,
+    sha256     TEXT NOT NULL,
+    bytes      INTEGER NOT NULL,
+    media_type TEXT NOT NULL,
+    fetched_at INTEGER NOT NULL,
+    lastmod    TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_pictures_sha256 ON pictures(sha256);
+"""
+
+
+class OriginFigureError(Exception):
+    """A held picture whose bytes are not the ones its ledger row names."""
+
+
+@dataclass(frozen=True)
+class OriginFigure:
+    """One picture the origin names for a record, read from the record's own
+    `extra` by its plugin (`origin_figures`): its place among the record's
+    pictures, its URL, its credit as the origin states it, and whether the
+    plugin's written list of admitted credits admits it (default deny; 04
+    §4.4: never ADAGP, never another museum's, never an unknown credit)."""
+    seq: int
+    url: str
+    credit: str
+    admitted: bool
+    #: what the origin calls this rendition ("image", "thumbnail"), or ""
+    role: str = ""
+
+
+@dataclass(frozen=True)
+class Held:
+    """A ledger row."""
+    url: str
+    sha256: str
+    bytes: int
+    media_type: str
+    fetched_at: int
+    lastmod: str | None
+
+
+def store_dir(root: Path, name: str) -> Path:
+    return Path(root) / name / DIR
+
+
+def path_of(root: Path, name: str, sha256: str) -> Path:
+    h = bare(sha256)
+    return store_dir(root, name) / h[:2] / h
+
+
+def bare(sha256: str) -> str:
+    h = str(sha256).removeprefix("sha256:")
+    if len(h) != 64 or any(c not in "0123456789abcdef" for c in h):
+        raise OriginFigureError(f"not a sha256: {str(sha256)[:20]!r}")
+    return h
+
+
+def _connect(root: Path, name: str, *, write: bool) -> sqlite3.Connection | None:
+    d = store_dir(root, name)
+    path = d / LEDGER
+    if not write and not path.is_file():
+        return None
+    d.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(path, timeout=60, isolation_level=None)
+    if write:
+        from app import db
+        db.wal(con)                   # invariant 6: every write-open of state sets WAL
+        con.executescript(_SCHEMA)
+    return con
+
+
+def held(root: Path, name: str, urls: list[str] | None = None) -> dict[str, Held]:
+    """The ledger's rows, by URL — of `urls` alone when given."""
+    con = _connect(root, name, write=False)
+    if con is None:
+        return {}
+    try:
+        if urls is None:
+            rows = con.execute("SELECT url, sha256, bytes, media_type, fetched_at, lastmod FROM pictures")
+            return {r[0]: Held(*r) for r in rows}
+        out: dict[str, Held] = {}
+        for u in dict.fromkeys(urls):
+            r = con.execute("SELECT url, sha256, bytes, media_type, fetched_at, lastmod FROM pictures "
+                            "WHERE url=?", (u,)).fetchone()
+            if r is not None:
+                out[u] = Held(*r)
+        return out
+    except sqlite3.OperationalError:
+        return {}                       # a ledger with no table yet: nothing held
+    finally:
+        con.close()
+
+
+def record(root: Path, name: str, url: str, data: bytes, media_type: str, *,
+           lastmod: str | None = None, now: int | None = None) -> Held:
+    """One picture fetched: its bytes stored under their sha256 (written to a
+    temporary file and renamed: whole or absent, invariant 2), THEN its row
+    — so a row never names bytes that are not there."""
+    sha = hashlib.sha256(data).hexdigest()
+    p = path_of(root, name, sha)
+    if not (p.is_file() and hashlib.sha256(p.read_bytes()).hexdigest() == sha):
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_name(p.name + ".tmp")
+        tmp.write_bytes(data)
+        os.replace(tmp, p)
+    row = Held(url, sha, len(data), media_type, int(time.time() if now is None else now), lastmod)
+    con = _connect(root, name, write=True)
+    assert con is not None
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        con.execute("DELETE FROM pictures WHERE url=?", (url,))     # invariant 2: delete-then-insert
+        con.execute("INSERT INTO pictures(url, sha256, bytes, media_type, fetched_at, lastmod) "
+                    "VALUES (?, ?, ?, ?, ?, ?)", (row.url, row.sha256, row.bytes, row.media_type,
+                                                  row.fetched_at, row.lastmod))
+        con.execute("COMMIT")
+    finally:
+        con.close()
+    return row
+
+
+def read(root: Path, name: str, sha256: str) -> bytes:
+    """A held picture's bytes, verified against the sha256 that names them."""
+    h = bare(sha256)
+    data = path_of(root, name, h).read_bytes()
+    if hashlib.sha256(data).hexdigest() != h:
+        raise OriginFigureError(f"{name}: the picture stored as {h[:12]}… is not those bytes")
+    return data
+
+
+def verify(root: Path, name: str) -> tuple[int, list[str]]:
+    """Every ledger row's bytes present and hashing to its sha256, by content
+    (never by size and mtime): (rows checked, what failed)."""
+    rows = held(root, name)
+    failed = []
+    for r in rows.values():
+        try:
+            read(root, name, r.sha256)
+        except (OSError, OriginFigureError) as e:
+            failed.append(f"{r.url}: {type(e).__name__}: {e}")
+    return len(rows), failed
+
+
+def files(root: Path, name: str) -> Iterator[Path]:
+    """Every file of the store, the ledger included: what a state change
+    keeps (docs/notes/origin-only-content.md §3)."""
+    d = store_dir(root, name)
+    if d.is_dir():
+        yield from sorted(p for p in d.rglob("*") if p.is_file())
+
+
+# -- THE resolution ------------------------------------------------------------
+
+@dataclass(frozen=True)
+class FigureOf:
+    """One figure of a record as a reader sees it, whichever way it is held.
+    `state`: "held" (its bytes are on this node), "not-held" (the collection
+    carries it, this node has not fetched it), "not-carried" (a record named
+    an image it does not carry), "not-fetched" (origin-only: admitted, this
+    node has not fetched it from the origin), "not-admitted" (origin-only:
+    its credit is outside the plugin's admitted list — never fetched; the
+    reader is linked to the origin's page)."""
+    seq: int
+    sha256: str | None
+    media_type: str | None
+    bytes: int | None
+    state: str
+    url: str | None = None
+    credit: str | None = None
+    origin_only: bool = False
+
+
+def origin_list(plugin, record: dict[str, Any]) -> list[OriginFigure]:
+    """The plugin's reading of a record's own pictures; none where the plugin
+    reads none."""
+    fn = getattr(plugin, "origin_figures", None)
+    return list(fn(record)) if fn is not None else []
+
+
+def figures_of(collection, record: dict[str, Any], *, root: Path | None = None,
+               container_held: set[str] | frozenset[str] | None = None,
+               plugin=None) -> list[FigureOf]:
+    """THE resolution of a record's figures (docs/notes/origin-only-content.md
+    §3): every figure reader asks it. A carried collection: the record's
+    `figures`, each held where `container_held` (the container's bare hashes)
+    holds it. An origin-only one: the plugin's `origin_figures(record)` joined
+    to this node's ledger."""
+    from app.rage import origin_only as rage_origin_only
+    codex = getattr(collection, "codex", collection)
+    if not rage_origin_only.from_origin(codex):
+        from app.hold import figures as fig
+        have = container_held or set()
+        out = []
+        for i, e in enumerate(record.get("figures") or []):
+            carried = e.get("carried", True)
+            h = fig.bare(str(e["hash"]))
+            out.append(FigureOf(seq=int(e.get("seq", i)), sha256=h, media_type=e.get("media_type"),
+                                bytes=e.get("bytes"),
+                                state="not-carried" if not carried else ("held" if h in have else "not-held")))
+        return out
+    if plugin is None:
+        from app import collections as collections_mod
+        plugin = collections_mod.PLUGIN_REGISTRY[codex.plugin]
+    if root is None:
+        from app import collections as collections_mod
+        root = collections_mod.louise_root() / "collections"
+    name = getattr(collection, "name", None)
+    pictures = origin_list(plugin, record)
+    rows = held(root, name, [p.url for p in pictures]) if name else {}
+    out = []
+    for p in pictures:
+        r = rows.get(p.url) if p.admitted else None
+        out.append(FigureOf(seq=p.seq, sha256=r.sha256 if r else None, media_type=r.media_type if r else None,
+                            bytes=r.bytes if r else None,
+                            state="held" if r else ("not-fetched" if p.admitted else "not-admitted"),
+                            url=p.url, credit=p.credit, origin_only=True))
+    return out

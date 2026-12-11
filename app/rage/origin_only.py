@@ -36,6 +36,13 @@ def marked(codex) -> tuple[str, ...]:
     return codex_mod.origin_only(codex)
 
 
+def from_origin(codex, kind: str = "figures") -> bool:
+    """Whether `codex`'s `kind` is origin-only: each node holds its own,
+    fetched from the origin, under RAGE's store (app/rage/origin_figures.py).
+    What display, the bytes route and the figures check ask before they look."""
+    return kind in marked(codex)
+
+
 def refusal(collection, member_name: str) -> str | None:
     """Why `member_name` of `collection` never leaves this node, or None.
     Read from the Codex, so the same on every node; each node fetches such

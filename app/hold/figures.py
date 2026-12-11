@@ -321,6 +321,11 @@ def read_figure(path: Path, sha256: str, index: dict[str, Entry] | None = None) 
     the container's `read_index`, where the caller holds it already (the
     read stage reads a part's figures one by one, app/hold/read_stage.py)."""
     want = bare(sha256)
+    if is_origin_file(path, want):
+        data = Path(path).read_bytes()
+        if hashlib.sha256(data).hexdigest() != want:
+            raise FigureError(f"{Path(path).name}: the picture held is not those bytes")
+        return data
     entry = (read_index(path) if index is None else index).get(want)
     if entry is None:
         raise FigureError(f"{Path(path).name}: holds no figure {want[:12]}…")
@@ -371,6 +376,31 @@ class _Extent:
         return self._f.closed
 
 
+def is_origin_file(path: Path, want: str) -> bool:
+    """Whether `path` is an origin-only picture held on this node
+    (app/rage/origin_figures.py): one file named by its own sha256, not a
+    container. Its bytes are read and streamed under the same rule — checked
+    against the hash that names them, the last piece held back until they
+    are (04 §4.4, docs/notes/origin-only-content.md §3)."""
+    return Path(path).name == want and Path(path).parent.parent.name == "figures" \
+        and Path(path).parent.parent.parent.name == "origin"
+
+
+def _stream_origin_file(path: Path, want: str, chunk: int) -> Iterator[bytes]:
+    sha = hashlib.sha256()
+    last: bytes | None = None
+    with open(path, "rb") as f:
+        for piece in iter(lambda: f.read(chunk), b""):
+            sha.update(piece)
+            if last is not None:
+                yield last
+            last = piece
+    if sha.hexdigest() != want:
+        raise FigureError(f"{path.name}: the picture held hashes to {sha.hexdigest()[:12]}…")
+    if last is not None:
+        yield last
+
+
 def stream_figure(path: Path, sha256: str, chunk: int = STREAM_CHUNK) -> Iterator[bytes]:
     """One plate's bytes, by hash, IN PIECES — for a plate too large to hold
     (EUR-Lex's largest is 565 MB; `read_figure` would hold it whole, twice
@@ -385,6 +415,9 @@ def stream_figure(path: Path, sha256: str, chunk: int = STREAM_CHUNK) -> Iterato
     damaged plate of the right length arrived whole with status 200). One
     that decompresses PAST its length raises at the piece that passes it."""
     want = bare(sha256)
+    if is_origin_file(path, want):
+        yield from _stream_origin_file(Path(path), want, chunk)
+        return
     entry = read_index(path).get(want)
     if entry is None:
         raise FigureError(f"{Path(path).name}: holds no figure {want[:12]}…")
