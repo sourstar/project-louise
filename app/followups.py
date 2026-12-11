@@ -224,6 +224,52 @@ def _none(why: str, t0: float) -> Suggested:
     return Suggested((), f"none: {why}", ms)
 
 
+# ---- the node's own: a law named without its year (operator, 2026-12-11, A) ----
+#
+# "legge 104" pins every held act numbered 104, newest first (app/refs/
+# normattiva.py `bare_citations`), "plus a follow up question (if enabled)
+# 'did you mean another year?'". The NODE asks it, not the model: shown
+# first, marked so (`node` in /ask/suggest's answer), the model's after it
+# cut to keep three in all (the three numbers hands-free says).
+
+#: the form as a reader writes it, for the URN's type token
+_FORM = {"legge": "legge", "legge.costituzionale": "legge costituzionale",
+         "decreto.legislativo": "d.lgs.", "decreto.legge": "d.l.",
+         "decreto.del.presidente.della.repubblica": "d.P.R.",
+         "decreto.del.presidente.del.consiglio.dei.ministri": "d.P.C.M.",
+         "regio.decreto": "r.d.", "regio.decreto.legge": "r.d.l."}
+YEAR_ASKED: dict[str, str] = {
+    "it": "Intendevi {act} di un altro anno?",
+    "en": "Did you mean {act} of another year?",
+    "fr": "Vouliez-vous dire {act} d'une autre année ?",
+    "de": "Meinten Sie {act} aus einem anderen Jahr?",
+    "es": "¿Querías decir {act} de otro año?",
+}
+
+
+def year_question(question: str, lang: str | None) -> str | None:
+    """"Did you mean legge n. 104 of another year?" where the question names
+    an Italian act by its number without a year; None otherwise."""
+    from .refs import normattiva
+    bare = normattiva.bare_citations(normattiva.spoken_digits(question or ""))
+    if not bare:
+        return None
+    c = bare[0]
+    act = f"{_FORM.get(c['tipo'], c['tipo'].replace('.', ' '))} n. {c['numero']}"
+    if (lang or "").split("-")[0].lower() == "it":
+        act = ("la " if c["tipo"].startswith("legge") else "il ") + act
+    return YEAR_ASKED.get((lang or "").split("-")[0].lower(), YEAR_ASKED["en"]).format(act=act)
+
+
+def with_node_questions(question: str, got: Suggested, lang: str | None) -> tuple[list[str], int]:
+    """The questions shown — the node's first, then the model's, three at
+    most — and how many are the node's."""
+    year = year_question(question, lang)
+    if year is None:
+        return list(got.questions), 0
+    return [year] + [q for q in got.questions if not _same(q, year)][:MAX_N - 1], 1
+
+
 # ---- spoken, in hands-free -------------------------------------------------
 
 #: the offer read after the answer, in the five languages the pick is heard

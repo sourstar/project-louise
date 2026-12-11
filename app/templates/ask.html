@@ -854,7 +854,13 @@ function showFollowups(){
     b.textContent=f.text; b.title='ask this question'; b.onclick=()=>pickFollowup(i+1);
     list.appendChild(b);
   });
-  box.querySelector('.followups-by').textContent='suggested by the model';
+  // the node's own question (a law named without its year) is first and
+  // said so; the rest are the model's (operator, 2026-12-11, A)
+  const node=follows.filter(f=>f.node).length, model=follows.length-node;
+  box.querySelector('.followups-by').textContent=
+    !node?'suggested by the model'
+    :!model?'asked by the node: the law was named without its year'
+    :'the first asked by the node (the law was named without its year), the others suggested by the model';
   box.hidden=!follows.length;
 }
 function followupsNone(why){
@@ -878,7 +884,7 @@ async function offerFollowups(q,answer,want,me){
     why=why||String((d&&d.by)||'none').replace(/^none:\s*/,'');
     followupsNone(why); return;
   }
-  const shown=d.suggestions.map(text=>({text,job:null}));
+  const shown=d.suggestions.map((text,i)=>({text,job:null,node:i<(d.node||0)}));
   follows=shown; showFollowups();
   // HANDS-FREE: the offer is the reading's last sentence, while it reads
   if(d.spoken&&window.louiseVoice&&louiseVoice.handsFree.on()&&answerShown===want){
