@@ -60,10 +60,14 @@ def of_record(collection: str, plugin: Any, record: dict[str, Any]) -> dict[str,
     its full images as downloads, its `objectURL` as the link."""
     figs = [f for f in (record.get("figures") or []) if f.get("carried", True)]
     extra = record.get("extra") or {}
-    link = extra.get("objectURL") or None
+    # the record's own page: the Met's `objectURL`, another plugin's `page_key`
+    link = extra.get(getattr(plugin, "page_key", None) or "objectURL") or None
+    # pictures the origin gives and the collection's admitted rule does not
+    # let a node hold (09 §9.5 origin_gaps "not-admitted": the Louvre's)
+    away = any(g.get("why") == "not-admitted" for g in record.get("origin_gaps") or [])
     renditions = getattr(plugin, "renditions", None)
     small = renditions(record) if callable(renditions) else set()
-    if not figs and not link:
+    if not figs and not link and not away:
         return None
     uid = record["uid"]
     from app.ask.preview import VIEW_OF
@@ -78,58 +82,9 @@ def of_record(collection: str, plugin: Any, record: dict[str, Any]) -> dict[str,
                    if first is not None else None)
     return {"preview": preview,
             "downloads": [_entry(collection, uid, f, download=True) for f in figs if f.get("seq") not in small],
-            "link": link}
-
-
-#: what a picture not on this node says, by `figures_of`'s state (RULE 2: plain words)
-ORIGIN_SAYS = {
-    "not-fetched": "not fetched on this node",
-    "not-admitted": "under its owner's rights: shown only at the source",
-}
-
-
-def of_origin(collection: Any, plugin: Any, record: dict[str, Any], *,
-              root: Path | None = None) -> dict[str, Any] | None:
-    """`pictures` of one record whose pictures are ORIGIN-ONLY (04 §4.4;
-    docs/notes/origin-only-content.md §3), through THE resolution
-    (`figures_of`): the preview is a held thumbnail, else a held image; the
-    downloads are the held images; every picture not here is named
-    (`elsewhere`: why, and the origin's page to see it), never fetched on
-    display. `link` is the record's own page (its `extra.url`: a field of the
-    record, from the corpus)."""
-    from app.rage import origin_figures as of
-    figs = of.figures_of(collection, record, root=root, plugin=plugin)
-    link = (record.get("extra") or {}).get("url") or None
-    if not figs and not link:
-        return None
-    name, uid = collection.name, record["uid"]
-    held = [f for f in figs if f.state == "held"]
-    images = [f for f in held if f.role != "thumbnail"]
-    small = next((f for f in held if f.role == "thumbnail"), None) or (images[0] if images else None)
-
-    def entry(f, download: bool) -> dict[str, Any]:
-        return {"hash": f"sha256:{f.sha256}", "media_type": f.media_type, "bytes": f.bytes,
-                "url": figure_url(name, uid, f"sha256:{f.sha256}", download=download)}
-    # one line per picture of the origin not on this node — the thumbnail of
-    # an image is the same picture, so only the images are counted
-    away = [f for f in figs if f.state != "held" and f.role != "thumbnail"]
-    return {"preview": entry(small, False) | {"by": "source"} if small is not None else None,
-            "downloads": [entry(f, True) for f in images],
             "link": link,
-            "at": getattr(plugin, "pictures_at", None) or getattr(plugin, "corpus_provider", None),
-            "elsewhere": _elsewhere(away)}
-
-
-def _elsewhere(away: list) -> list[dict[str, Any]]:
-    """The pictures not on this node, one line per reason: `{n, says, credits}`."""
-    out: dict[str, dict[str, Any]] = {}
-    for f in away:
-        says = ORIGIN_SAYS.get(f.state, f.state)
-        row = out.setdefault(says, {"n": 0, "says": says, "credits": []})
-        row["n"] += 1
-        if f.credit and f.credit not in row["credits"]:
-            row["credits"].append(f.credit)
-    return list(out.values())
+            "at": getattr(plugin, "pictures_at", None) or "the Met",
+            "away": away}
 
 
 def of_step(name: str, label: str, her: dict[str, Any], source_name: str | None,
@@ -320,12 +275,6 @@ def _attach(hits: list[dict[str, Any]], *, root: Path | None, visible: set[str] 
                                      _plugin(src_c), source)
             continue
         plugin = _plugin(c)
-        from app.rage import origin_only
-        if origin_only.from_origin(codex):
-            rec = _record(root, c.name, codex, uid)
-            if rec is not None:
-                h["pictures"] = of_origin(c, plugin, rec, root=root)
-            continue
         if getattr(plugin, "renditions", None) is None:
             continue
         rec = _record(root, c.name, codex, uid)

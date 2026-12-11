@@ -1,6 +1,7 @@
 # The Louvre — the plugin's guidelines
 
-*Written 2026-12-11 with parser version 1 (app/plugins/louvre). The design is
+*Written 2026-12-11 with parser version 1 (app/plugins/louvre); parser 3 the
+same day, on the Met's template (origin-only-content.md §2). The design is
 Architecture's, docs/notes/origin-only-content.md; this note is what the
 plugin itself declares: what it takes, what a node may fetch of the
 pictures, and why.*
@@ -9,9 +10,12 @@ pictures, and why.*
 
 One record per object the Louvre's sitemap lists, `louvre:<ark>`, parsed
 from the object's JSON notice kept whole as served (THE ORIGIN FORM, in
-app/plugins/louvre/source.py). French only. `record_line` 3, `figures: []`
-on every line: no picture is ever in a record, a SHARD, a snapshot or a
-bundle.
+app/plugins/louvre/source.py). French only. `record_line` 3, on the Met's
+template: the unit is the notice and its admitted pictures
+(`objects/<ark[:-3]>/<ark>/object.json`, the pictures beside it), each held
+picture a figure by sha256, each other one an `origin_gaps` entry. The
+figure containers are held on this node and never published
+(origin-only-content.md §4).
 
 - **Listing:** the sitemap's 26 parts, in full every pass. Each object's
   `lastmod` decides when it is asked again; the bytes then landed decide
@@ -34,13 +38,13 @@ bundle.
 - TERMS.txt is composed from both origins' bytes and reproducible from them
   (app/plugins/louvre/terms.py).
 
-## 3. The pictures a node may fetch: ADMITTED (default deny)
+## 3. The pictures a node may hold: ADMITTED (default deny)
 
-A picture is fetched only by `hold records fetch <c> --figures` or the
-Library's grow choice, never by default. It is fetched into the node's own
-state (app/rage/origin_figures.py) and handed to no one (app/rage/origin_only.py).
-Of the pictures a record names (`extra.image`: each one's `urlImage`, then
-its `urlThumbnail`), only these are fetched:
+The unit fetches them with its notice (app/acquire/louvre.py), and no node
+hands them on (app/rage/origin_only.py). Of the pictures a notice names
+(`image`: each one's `urlImage`, then its `urlThumbnail`, in `position`
+order — their figures' seqs), only these are fetched; every other one is
+withheld in RAGE's mark and is the record's `origin_gaps` "not-admitted":
 
 | credit, as the JSON states it | fetched | why |
 |---|---|---|
@@ -54,9 +58,10 @@ its `urlThumbnail`), only these are fetched:
 
 A picture is also fetched only from the Louvre's own media host
 (`https://collections.louvre.fr/media/…`). The rule is
-`source.ADMITTED` and `source.admitted`; changing it changes the parser
-version. A credit never fetched is still named: the reader is shown it and
-linked to the notice's page (`extra.url`).
+`app/acquire/louvre.py` `ADMITTED`, `admitted`, `out_of_copyright`,
+`picture_names`; changing it changes the parser version. A picture never
+fetched is still named in `extra.image`: the reader is told it is shown only
+at the source and linked to the notice's page (`extra.url`).
 
 ## 4. Following the origin (Architecture's review of #1323)
 
@@ -89,10 +94,12 @@ linked to the notice's page (`extra.url`).
 
 - **Sizes.** Measured: the `original` pictures are 539×768 to 1489×1154, the
   `large` ones 1500 px on their long side; `original` is the site's web
-  original, within its medium size. Both are fetched as the record names
-  them, and step 4b stores a picture only if its long side is ≤ 1500 px
-  (read from its header); a larger one is not admitted ("over the site's
-  medium size"), so the CGU's "moyenne définition" is enforced, not assumed.
+  original, within its medium size. Both are fetched as the notice names
+  them, and the unit keeps a picture only if its long side is ≤ 1500 px
+  (`MAX_SIDE`, read from its header, `vet`); a larger one's bytes are
+  dropped and it is withheld ("over the site's medium size"), so the CGU's
+  "moyenne définition" is enforced, not assumed. A picture whose header
+  this node cannot read is withheld the same way.
 - **robots.txt** bars named AI crawlers (GPTBot, ClaudeBot, anthropic-ai,
   CCBot, Amazonbot …) from `*.jpg`, `*.png` and `*.webp`. Louise's fetcher
   sends its own User-Agent and is none of them; a describer on a node

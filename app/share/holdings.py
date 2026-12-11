@@ -82,23 +82,12 @@ def slice_of(member: str) -> str | None:
 
 # ---- wanted, held, missing ----------------------------------------------------------
 
-def wanted(snapshot, *, slices, kinds, codex) -> list[mem.Member]:
-    """The members the collection's file asks for, terms first.
-
-    `codex` (the collection's; None where it has none) is REQUIRED, never
-    defaulted: A KIND ITS CODEX MARKS ORIGIN-ONLY IS NEVER A FETCHED KIND,
-    whatever the snapshot lists and whatever `kinds` says (Architecture's B1
-    on 4c; 04 §4.4). "figures" in an origin-only collection's `kinds` means
-    fetched from the origin by this node (07 §7.8), so a peer is never asked
-    for one — this is the one place that rule is made."""
-    from app.rage import origin_only
-    never = set(origin_only.marked(codex)) if codex is not None else set()
-    kinds = tuple(k for k in (kinds or ()) if k not in never)
+def wanted(snapshot, *, slices, kinds) -> list[mem.Member]:
+    """The members the collection's file asks for, terms first."""
+    kinds = tuple(kinds or ())
     out: list[mem.Member] = []
     for m in mem.members_of(snapshot):
         kind = kind_of(m.name)
-        if kind in never:
-            continue
         if kind in WHOLE_KINDS:
             out.append(m)
             continue

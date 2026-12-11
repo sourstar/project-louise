@@ -335,7 +335,7 @@ class MetSource:
             raw_hash=raw.raw_hash,
             figures=self._figures(Path(raw.ref.locator).parent, obj, getattr(raw, "images", None) or {}),
             # what the Met did not give (app/rage/degraded.py), 09 §9.5, record_line 3
-            origin_gaps=degraded.gaps(mark),
+            origin_gaps=degraded.gaps(degraded.read(Path(raw.ref.locator))),
             issues=issues,
         )
 

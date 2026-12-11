@@ -51,120 +51,72 @@ Why the Codex and not one of the other places:
   for byte: the Etalab licence and the Louvre's image Terms of Use. One
   acknowledgement covers both.
 
-## 2. The records: whole and shared
+## 2. The records: the Met's template
 
-- **The line.** `record_line` 3, with `figures: []`, exactly as on a red
-  pointer record: §9.5 already writes `[]` there for a document that has
-  plates.
-- **The pictures are still named.** The origin's own image list stays in
-  `extra` as the JSON gives it: `urlImage`, `urlThumbnail`, each image's
-  copyright, everything (invariant 11). `carried` is untouched.
-- **No dependence on image bytes.** A record is a pure function of its
-  JSON unit. The producer fetches no picture to build records, so
-  `records-vs-origin` re-fetches the JSON alone.
+*Rewritten 2026-12-11 (Architecture; the operator chose A: "the Louvre's
+pictures go onto THE MET'S TEMPLATE; the duplicate path is removed"). Until
+then this section kept `figures: []` on every line and a store of RAGE's of
+its own (app/rage/origin_figures.py, app/rage/figure_fetch.py, a worker
+slice, an origin branch in every reader): all removed.*
 
-## 3. Holding the pictures locally: like a regular collection
+- **The unit is the Met's.** One per object: its JSON and every ADMITTED
+  picture it names, images first, the JSON last as the completion mark,
+  resumable between images, through the Met's own loop
+  (app/acquire/unit_images.py, called by `met.UNITS` and `louvre.UNITS`),
+  every byte under the budget (invariant 5).
+- **The admitted rule is applied by the unit, its one caller**
+  (app/acquire/louvre.py `picture_names`, `vet`): a picture not admitted is
+  never fetched; one over the medium size is fetched, its header read, and
+  its bytes dropped. Both are named in RAGE's mark beside the unit,
+  `withheld: [{part, url, why}]` (app/rage/degraded.py), which does NOT make
+  the unit degraded.
+- **The line.** `record_line` 3, as the Met's: each picture held is a figure
+  by `hash`; a picture not held has no entry, its `seq` kept free, and an
+  `origin_gaps` entry says why: `"not-admitted"` (withheld) or `"absent"`
+  (the Louvre answered 404/410: a degraded unit, asked again only when the
+  notice's `ask_by` moves). `renditions` marks the thumbnails. 09 §9.5
+  amended: `"not-admitted"`, and a record whose only gaps are
+  not-admitted is not degraded.
+- **Verifiable from the origin.** `origin_hash` covers the JSON; each figure
+  is checked by its sha256 against the bytes the JSON's URL serves, as the
+  Met's (`records-vs-origin`).
 
-**What fetches them.**
+## 3. Holding the pictures: exactly like the Met
 
-- A node takes them only through the grow choice, which is in no default
-  profile. The dialog says it in plain words, for example "Pictures,
-  fetched from the Louvre for this node only".
-- On the command line: `hold records fetch <c> --figures`.
-- The fetch goes to the Louvre itself, through the transfer manager's
-  budget (invariant 5), one request at a time.
-- A 429 is a deferral honouring `Retry-After`, never an error on a record.
-
-**Where they are kept.**
-
-- In the collection's own folder, under `state/` (for example
-  `state/origin/figures/`), never a member, like red's text (07 §7.8).
-- Never under `LOUISE_CACHE_DIR`: they are fetched content, not derived
-  data. Making them again costs the origin's rate limit, not a render.
-- One ledger row per picture: url, sha256, bytes, media_type, fetched_at,
-  lastmod.
-- *Amended 2026-12-11 (step 4b, Architecture's review of #1324).* WHEN to
-  look again is the RECORD's own `origin_hash` (09 §9.5), kept as the row's
-  `lastmod`: a held picture is asked again only when the notice naming it
-  changed. Not the sitemap's `lastmod`, which lags the notices (#1323 B1)
-  and which no record carries; `origin_hash` is content identity (measured:
-  one notice fetched twice, 3 s apart, gave the same sha256). The sha256
-  decides whether the picture changed (CLAUDE.md, "a file's change is
-  judged by its content").
-- *Amended 2026-12-11.* A second table, `refused` (url, reason, at,
-  lastmod): a picture the origin answered and this node does not hold —
-  not served (404, 410), not a picture, over the plugin's
-  `origin_figures_max_side` (the Louvre: 1500 px, its terms' "moyenne
-  définition") or over the byte cap — with why, not asked again while its
-  record's `origin_hash` is the same. Subject to the operator's word (Q2).
-- *Amended 2026-12-11.* The pass shares the notices' endpoint: their AIMD
-  rate and cool-down bind it, and a refusal (`refusal_statuses`) cools the
-  host for both and ends the pass deferred (app/rage/figure_fetch.py).
-
-**One resolution, `figures_of(collection, record)`.**
-
-- For a carried collection: the record's `figures` and its container.
-- For an origin-only collection: the plugin's `origin_figures(record)`
-  (seq, url, credit, admitted), joined to the ledger.
-- Every figure reader goes through it: display, the preview, the
-  describer and the `figures` check.
-
-**Every state of the collection keeps them** (operator, 2026-12-11: "For
-this extension of the collection's specs don't forget to keep the images in
-the shelved and boxed states").
-
-- **Ready and lazy:** they stay where they are.
-- **Shelved:** the whole folder goes to the archive root (app/shelf.py:
-  copied, verified, switched), and the pictures go with it. Each one is
-  verified against its ledger's sha256, never by size and mtime.
-- **Boxed:** `shelf.prune` removes only the derived indexes (the text
-  index, the Lance indexes). The pictures are not an index: they and their
-  ledger are kept byte for byte.
-- **Offline (shelved or boxed):** nothing is fetched for the collection
-  (07 §7.8). When it is online again, the fetch resumes from the ledger and
-  fetches again nothing it holds.
-- **Unshelve and unbox:** the pictures come back with the folder, and
-  none is fetched again.
-- **The previews** (app/ask/preview.py) are views, kept as derived data
-  under `LOUISE_CACHE_DIR` and made again on a miss. They are not what
-  this rule keeps.
-- **Seeding while offline** (Q3) still serves the records as `share`
-  says. It never serves the pictures (§4).
-- **A box that travels.** "Boxed is the form a collection travels in"
-  (collection-states.md) means a peer's copy lands boxed from the members
-  it took. Pictures are never among those members, so that node's box has
-  none until it fetches its own with the grow choice.
+- In the corpus, beside each notice, and in the figure containers built
+  with each shard (`figures/<slice>/<NNNNN>.fig.zst`), on this node. Every
+  state keeps them as it keeps the Met's: shelved, boxed, unshelved.
+- Every reader is the Met's: display, the preview (`renditions`: the
+  Louvre's own thumbnail), the downloads, the reader page, the describer,
+  the `figures` check. A hit whose record has `"not-admitted"` gaps says
+  "some pictures under their owner's rights: shown only at the source" and
+  links the notice's page (`extra.url`, "at the Louvre").
+- No tick, no second fetch: the pictures come with the notices. A PEER's
+  pictures (it holds the records, and fills its containers from the
+  Louvre with the same unit fetch, each picture verified against the
+  record's sha256) are a later step (A5), reviewed before it is built.
 
 ## 4. What never leaves the node
 
-**Never carried:**
+**Never carried:** a figure container, in a snapshot (no figures part, 09
+§9.4 and §9.5 amended), a seed, a digest, a DHT announcement or a p2p serve.
+The SHARD carries the records, with their figures' sha256, and nothing else
+of the pictures.
 
-- a SHARD;
-- a snapshot (no figures part entries);
-- a bundle;
-- a digest;
-- a DHT announcement;
-- a p2p serve;
-- `hold vectors export`.
+**How it is enforced: RAGE decides, never a collection's code**
+(app/rage/origin_only.py; operator, 2026-12-11: "This must be enforced by
+RAGE, it cannot be a check in the collection's code").
 
-**How it is enforced.**
-
-- RAGE decides it, never a collection's code (*amended 2026-12-11*,
-  operator: "This must be enforced by RAGE, it cannot be a check in the
-  collection's code"): app/rage/origin_only.py.
-  - `refusal(collection, member)`: a `figures-*` member of a collection
-    whose Codex says `license.origin_only: ["figures"]` is refused. The
-    seeder's served tree (`seeder.serves`), the digest and the pull answer
-    (`seeder.refusal`, on main since aafb0381) reach it before any narrowing.
-  - `figures_line`: no snapshot of such a collection lists a figures part;
-    a record naming figures or a container beside a shard is refused at
-    build (`snapshot._figures_shards` asks it first).
-  - A plugin only DECLARES (`origin_only = ("figures",)`); the Codex states
-    the mark; nothing outside app/rage/ decides on it.
-- A guard test (test_origin_only_gate.py, with RAGE's tests), in the style of
-  invariant 5's: each gate function reaches RAGE's; no module outside
-  app/rage/ reads the mark but the Codex itself; every module listing a
-  snapshot's members or figures is a gated peer path or named local.
+- `refusal(collection, member)`: a `figures-*` member of a collection whose
+  Codex says `license.origin_only: ["figures"]` is refused. The seeder's
+  served tree, the digest and the pull answer reach it before any
+  narrowing.
+- `figures_line`: no snapshot of such a collection lists a figures part;
+  its containers stay where the records build wrote them.
+- `derived_privacy`: a step-sister of such pictures is `never-share` (§6).
+- A plugin only DECLARES (`origin_only = ("figures",)`); the Codex states
+  the mark. A guard test (test_origin_only_gate.py) holds every peer path to
+  `refusal` and the snapshot to `figures_line`.
 
 **What is allowed:**
 
@@ -174,8 +126,9 @@ the shelved and boxed states").
 
 ## 5. Which pictures are fetched at all: default deny
 
-**Fetched:** only a picture whose credit matches the plugin's written list
-of admitted credits — the Louvre's own photographs, which the Terms of Use
+**Held:** only a picture whose credit matches the plugin's written list
+of admitted credits, of a work the notice shows out of copyright, at most
+1500 px on its long side (docs/notes/louvre.md §3, §5) — the Louvre's own photographs, which the Terms of Use
 free for private use.
 
 **Not fetched, even locally:**
@@ -185,8 +138,9 @@ free for private use.
 - "GrandPalaisRmn (other museum)" (that museum's agreement is required);
 - an unknown credit.
 
-**What the reader gets instead.** The record keeps the URL and the credit,
-and the reader is linked to the Louvre's page, as red's reader is. Nothing
+**What the reader gets instead.** The record keeps the URL and the credit
+(`extra.image`), its `origin_gaps` says "not-admitted", and the reader is
+linked to the Louvre's page. Nothing
 leaves the records, so this is not a pruning. The admitted list is written
 in the plugin's guidelines and versioned with its parser.
 
@@ -212,18 +166,8 @@ in the plugin's guidelines and versioned with its parser.
 - **Attribution.** Display shows "Musée du Louvre" and the date of last
   update (Etalab's attribution), both from the record.
 
-## 8. What to build
+## 8. What was built
 
-The image collection session builds, in this order:
-
-1. The spec text: 02 §2.1 and §2.3, 04 §4.4, 07 (`--figures`), and 09
-   §9.3 and §9.5, each with this amendment's line.
-2. The predicate and the guard test.
-3. `figures_of`.
-4. The louvre plugin: sitemap listing, per-ark JSON units, records, and
-   the picture fetch.
-5. The state test (§3): a collection holding pictures is shelved, boxed,
-   unboxed and unshelved. The pictures and their ledger come back byte
-   for byte, and no request goes to the origin.
-
-Architecture reviews before München merges.
+Steps 1–4 (#1321–#1323), then the duplicate path (#1324–#1328) removed by
+the rework onto the Met's template (§2, 2026-12-11). The peer's own fetch
+(A5) is next, in its own PR.

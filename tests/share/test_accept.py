@@ -131,7 +131,7 @@ def test_the_survivor_takes_the_announced_bundle_in_and_serves_it(ready, tmp_pat
                                   ack_missing=False, session=leech, con=fcon,
                                   hints=[("127.0.0.1", seed_port)])
     assert got["errors"] == [] and got["refused"] == [] and got["promoted"], got
-    assert all(holdings.held(fshard, m) for m in holdings.wanted(snapshot, slices="all", kinds=("records",), codex=None))
+    assert all(holdings.held(fshard, m) for m in holdings.wanted(snapshot, slices="all", kinds=("records",)))
     # the events the sharer announced reach the fetcher (one node.sqlite here: re-opened as received),
     # and the sharer's digest names the port its swarm listens on (09 §9.9 peer_port)
     node_con = kw["node_con"]

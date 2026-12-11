@@ -402,12 +402,12 @@ carries one. The gate is RAGE's, never a collection's own check
 be a check in the collection's code"): `app.rage.origin_only` refuses a
 `figures-*` member of it to every path that hands content to a peer, and
 draws the snapshot's line; a plugin only declares what is origin-only. Each node fetches
-them from the origin itself, by the grow choice or `hold records fetch
---figures`, under the origin's etiquette and the budget, into its own
-state; none is fetched by default. They are kept in every state of the
+them from the origin itself, with the notices, by the same unit as the Met's
+(*amended 2026-12-11*, the operator's choice A), under the origin's
+etiquette and the budget, and holds them in its corpus and its own figure
+containers, which no snapshot lists. They are kept in every state of the
 collection, shelved and boxed included, and fetched again in none. What
-is fetched at all is the plugin's written list of admitted credits,
-default deny (the Louvre: its own photographs; never ADAGP, never another
+is held at all is the plugin's written admitted rule, default deny (the Louvre: its own photographs; never ADAGP, never another
 museum's, never an unknown credit). A derived work of such content is
 `privacy: never-share`. `LICENSE-TERMS` carries every text the
 collection's content is under (the Louvre: the Etalab licence and its

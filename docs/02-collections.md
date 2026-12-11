@@ -532,14 +532,13 @@ never exchanged; vectors, pointers and the index travel; a check that
 needs the text — `chunks`, T4 — runs where the text is (03 §3.2).
 
 A collection whose Codex marks figures ORIGIN-ONLY (§2.1, 04 §4.4;
-*amended 2026-12-11*, docs/notes/origin-only-content.md) writes its records whole and shared, at
-`record_line` 3 with `figures: []` on every line, as on a pointer record;
-the origin's own image list stays in `extra` as the origin gives it
-(invariant 11), so a record is a pure function of its unit and the
-producer fetches no picture to build it. A node holds the pictures only by
-fetching them from the origin itself (`hold records fetch --figures`, 07),
-into its own state, and reads them through one resolution
-(`figures_of`); they are never a member.
+*amended 2026-12-11*, docs/notes/origin-only-content.md; the same day, the
+operator's choice A: "the Louvre's pictures go onto THE MET'S TEMPLATE") is
+built as the Met is: its unit fetches the pictures its plugin's written rule
+admits beside each notice, its records name them by sha256 at `record_line`
+3, the others in `origin_gaps` ("not-admitted"), and its node builds and
+holds the figure containers as for any collection. Only their travel
+differs: no snapshot lists them, and no node hands them on (04 §4.4).
 
 ## 2.4 Vectors, spaces and the index
 

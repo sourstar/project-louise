@@ -6,10 +6,8 @@ it — every peer path reaches RAGE's gate, and no module outside app/rage/
 decides on the mark."""
 from types import SimpleNamespace
 
-import pytest
 
 from app.hold import codex as cx
-from app.hold.codex import CodexError
 from app.rage import origin_only
 from app.share import seeder
 from tests.hold.test_origin_only import TERMS, _v15
@@ -189,22 +187,15 @@ def _shard(tmp_path, slice_="all", n=1):
     return s, tmp_path / shard_mod.figures_path(slice_, n)
 
 
-def test_an_origin_only_snapshot_lists_no_figures_part(tmp_path, monkeypatch):
+def test_an_origin_only_snapshot_lists_no_figures_part_and_its_containers_stay(tmp_path, monkeypatch):
+    """The Met's template (Architecture, 2026-12-11, A3; 09 §9.5 amended): the
+    records name figures and a container is held beside the shard, as for the
+    Met; the snapshot lists none of it, so nothing of it is published."""
     from app.hold import snapshot as sn
     codex = cx.from_dict(_v15())
     s, container = _shard(tmp_path)
-    monkeypatch.setattr(sn, "_names_no_figures", lambda p: True)
-    assert sn._figures_shards(tmp_path, codex, [s]) == ()
+    monkeypatch.setattr(sn, "_names_no_figures", lambda p: False)
     container.parent.mkdir(parents=True)
     container.write_bytes(b"plates")
-    with pytest.raises(CodexError, match="origin-only"):
-        sn._figures_shards(tmp_path, codex, [s])
-
-
-def test_a_record_naming_figures_is_refused_at_the_snapshot(tmp_path, monkeypatch):
-    from app.hold import snapshot as sn
-    codex = cx.from_dict(_v15())
-    s, _ = _shard(tmp_path)
-    monkeypatch.setattr(sn, "_names_no_figures", lambda p: False)
-    with pytest.raises(CodexError, match="names figures"):
-        sn._figures_shards(tmp_path, codex, [s])
+    assert sn._figures_shards(tmp_path, codex, [s]) == ()
+    assert container.read_bytes() == b"plates", "held on this node, untouched"

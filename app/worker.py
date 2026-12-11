@@ -2950,17 +2950,14 @@ def _apply_fetch_change(con, prev, kept) -> None:
     with _acquire_lock:
         t = _acquire_threads.get(kept.name)
         running = t is not None and t.is_alive()
-        what = _fetch_in_flight(kept.name)
         if running:
             _fetch_changed_event(kept.name).set()
     was = before.stated() if before is not None else "none"
     now = after.stated() if after is not None else "none"
     db.log_event(con, "info", "acquire",
                  f"{kept.name}: its [fetch] changed ({was} -> {now}): "
-                 + (("the corpus fetch in flight ends at its next unit and starts again"
-                     if what == "corpus fetch" else
-                     "the picture pass in flight ends at its next picture and the corpus fetch starts again")
-                    + " under the new values — what landed is kept, nothing is marked failed" if running
+                 + ("the corpus fetch in flight ends at its next unit and starts again under the new "
+                    "values — what landed is kept, nothing is marked failed" if running
                     else "the next corpus fetch applies it"))
 
 
@@ -2973,7 +2970,7 @@ def _apply_acquire_switch(con, prev, kept) -> None:
     if prev.acquire_enabled and not kept.acquire_enabled:
         _acquire_off_event(kept.name).set()
         with _acquire_lock:
-            running = [what for what, threads in ((_fetch_in_flight(kept.name), _acquire_threads),
+            running = [what for what, threads in (("corpus fetch", _acquire_threads),
                                                   ("archive fetch", _archive_threads))
                        if (t := threads.get(kept.name)) is not None and t.is_alive()]
         db.log_event(con, "info", "acquire",
@@ -3010,141 +3007,8 @@ def _background_priority() -> None:
         _lower_own_priority(config.BACKGROUND_NICE)
 
 
-# ---- origin-only pictures (04 §4.4; app/rage/figure_fetch.py) -------------------
-#
-# A collection whose Codex marks its figures origin-only and whose file's
-# `kinds` holds "figures" (the Library's grow tick, "Pictures, fetched from the
-# origin for this node only"; 07 §7.8) has its pictures fetched by THIS node
-# from the origin, in its acquisition thread, right after its notice pass:
-# nothing in the round loop (Architecture's conditions for 4c, 2026-12-11).
-# The pass runs only on a snapshot it has not walked to the end
-# (`figure_fetch.due`: the shared snapshot load and one small JSON), resumes
-# from its cursor, shares the notices' pace and cool-down, and YIELDS before
-# the collection's next acquisition pass is due — so the notices' own monthly
-# re-asks are never held behind ~1 M pictures. A deferral or a failure of it
-# never marks the acquisition pass failed.
-
-#: the shortest slice a picture pass is given
-FIGURE_SLICE_MIN_S = 60.0
-#: the slice where no discovery interval paces the acquisition passes
-FIGURE_SLICE_S = 1800.0
-#: how long before the next acquisition pass is due the picture pass yields
-FIGURE_SLICE_MARGIN_S = 120.0
-
-_figures_off_lock = threading.Lock()
-_figures_off_events: dict[str, threading.Event] = {}
-
-
-def _figures_off_event(name: str) -> threading.Event:
-    with _figures_off_lock:
-        return _figures_off_events.setdefault(name, threading.Event())
-
-
-#: the collections whose acquisition thread is in its picture slice now, and
-#: the event that ends that slice at its next picture. Guarded by `_acquire_lock`
-_in_figure_slice: set[str] = set()
-_figure_yield_events: dict[str, threading.Event] = {}
-
-
-def _figure_yield_event(name: str) -> threading.Event:
-    with _figures_off_lock:
-        return _figure_yield_events.setdefault(name, threading.Event())
-
-
-def _preempt_figure_slice(name: str) -> bool:
-    """AN ASKED ACQUISITION PRE-EMPTS THE PICTURE SLICE (Architecture's B1 on
-    4c): the slice runs in the acquisition thread, and `_acquire` returns
-    silently beside a live one — a discovery, a file edit or a claim retry
-    asking a fetch meanwhile was dropped until the next discovery. The slice
-    ends at its next picture (its cursor kept) and the caller re-arms the fetch
-    for when the thread is gone. True when the thread is in its slice. Called
-    under `_acquire_lock`."""
-    if name not in _in_figure_slice:
-        return False
-    _figure_yield_event(name).set()
-    return True
-
-
-def _fetch_in_flight(name: str) -> str:
-    """What the collection's acquisition thread is doing, in words (N1)."""
-    return "picture pass" if name in _in_figure_slice else "corpus fetch"
-
-
-def _holds_origin_figures(collection) -> bool:
-    """The file's `kinds` holds "figures" and the Codex marks them origin-only."""
-    if collection is None or "figures" not in tuple(getattr(collection, "kinds", None) or ()):
-        return False
-    from app.rage import origin_only
-    codex = getattr(collection, "codex", None)
-    return codex is not None and origin_only.from_origin(codex)
-
-
-def _apply_figures_switch(con, kept) -> bool:
-    """The tick turned: off ends a picture pass in flight at its next picture
-    (its cursor kept, what is held kept); on lifts that. True when it turned on."""
-    on = _holds_origin_figures(kept)
-    ev = _figures_off_event(kept.name)
-    if on:
-        ev.clear()
-    else:
-        ev.set()
-    db.log_event(con, "info", "figures",
-                 f"{kept.name}: pictures fetched from the origin for this node "
-                 + ("— turned on: fetched after the next notice pass" if on else
-                    "— turned off: a pass in flight ends at its next picture; what is held is kept"))
-    return on
-
-
-def _figure_slice_s(started: float, now: float | None = None) -> float:
-    """The picture pass's time: until shortly before the collection's next
-    acquisition pass is due (DISCOVER_INTERVAL_MIN from this pass's start),
-    never less than FIGURE_SLICE_MIN_S; FIGURE_SLICE_S where no interval runs."""
-    interval = float(config.DISCOVER_INTERVAL_MIN) * 60.0
-    if interval <= 0:
-        return FIGURE_SLICE_S
-    now = time.time() if now is None else now
-    return max(FIGURE_SLICE_MIN_S, started + interval - FIGURE_SLICE_MARGIN_S - now)
-
-
-def _figure_pass(con, collection, stop, started: float) -> None:
-    """One bounded picture pass after a notice pass (above)."""
-    if not _holds_origin_figures(collection):
-        return
-    from app.rage import figure_fetch
-    name = collection.name
-    try:
-        root = collections_mod.louise_root() / "collections"
-        if not figure_fetch.due(root, name):
-            return
-        plugin = collections_mod.PLUGIN_REGISTRY.get(collection.plugin)
-        preempt = _figure_yield_event(name)
-        with _acquire_lock:
-            preempt.clear()
-            _in_figure_slice.add(name)
-        # marked until `_acquire_worker` returns (its `finally`), not until this
-        # returns: an `_acquire` meanwhile still pre-empts and re-arms
-        result = figure_fetch.fetch(
-            collection, collection.codex, root=root, plugin=plugin,
-            stop=_AnyStop(stop, _figures_off_event(name), preempt), bound_s=_figure_slice_s(started),
-            say=lambda m: db.log_event(con, "warn", "figures", m[:400]))
-        level = "warn" if (result.deferred or result.failed) else "info"
-        why = (" — ended for an acquisition asked meanwhile, which starts now; the pictures resume "
-               "after it" if preempt.is_set() else "")
-        db.log_event(con, level, "figures", (figure_fetch.report(name, result) + why)[:600])
-    except figure_fetch.FigureFetchRefused as e:
-        db.log_event(con, "info", "figures", f"{name}: no pictures fetched — {e}"[:400])
-    except Exception as e:   # noqa: BLE001 — never the acquisition pass's failure (condition (h))
-        try:
-            db.log_event(con, "warn", "figures",
-                         f"{name}: the picture pass ended: {type(e).__name__}: {e}; its cursor is kept, "
-                         f"resumed after the next notice pass"[:400])
-        except sqlite3.OperationalError:
-            pass
-
-
 def _acquire_worker(collection, spec, profile: str, reason: str) -> None:
     _background_priority()
-    started = time.time()
     con = db.connect(collection)
     fetched_any = False
     restart: str | None = None
@@ -3197,8 +3061,6 @@ def _acquire_worker(collection, spec, profile: str, reason: str) -> None:
             db.log_event(con, "info", "acquire", f"corpus fetch ({reason}): {result}")
         except sqlite3.OperationalError:
             pass    # the pass is done: a busy manifest's line is no reason to fetch again
-        if not stop.is_set():
-            _figure_pass(con, collection, stop, started)
     except (LicenseAckRequiredError, DiskPreflightError) as e:
         db.log_event(con, "error", "acquire", str(e))
     except acquire_claim.AcquisitionBusy as e:
@@ -3340,11 +3202,6 @@ def _acquire_worker(collection, spec, profile: str, reason: str) -> None:
             elif restart and not _stop.is_set() and collection.name not in _paused_aborts:
                 _paused_aborts.add(collection.name)
                 _rearm_reason[collection.name] = restart
-            # THE PICTURE SLICE'S MARK GOES LAST, under this lock (Architecture's
-            # N1 on 4c): taken off when the slice returned, the report's log
-            # write could wait out the busy timeout while `_acquire` found the
-            # thread alive and unmarked, and returned silently (D6 again)
-            _in_figure_slice.discard(collection.name)
 
 
 # ---- frozen collections (07 §7.3 `node freeze`; docs/notes/collection-freeze.md) ----
@@ -3495,12 +3352,6 @@ def _acquire(con, collection, reason: str) -> None:
     with _acquire_lock:
         existing = _acquire_threads.get(collection.name)
         if existing is not None and existing.is_alive():
-            if _preempt_figure_slice(collection.name):
-                # IN ITS PICTURE SLICE: ended at its next picture, and this
-                # fetch asked again once the thread is gone (B1 on 4c)
-                _paused_aborts.add(collection.name)
-                _rearm_reason.setdefault(collection.name, reason)
-                return
             if off.is_set():
                 # TURNED OFF AND ON AGAIN while the fetch the "off" stopped is
                 # still unwinding: this call would return silently and the
@@ -4796,7 +4647,6 @@ def _retry_refused_fetches(due: list[str], all_collections, cons, known) -> None
                 continue
             t = _acquire_threads.get(n)
             if t is not None and t.is_alive():
-                _preempt_figure_slice(n)       # a picture slice yields to the retry (B1 on 4c)
                 # THE REFUSED THREAD STILL ENDING (its log write may wait out the
                 # busy timeout): `_acquire` would return silently beside it and
                 # the retry would be gone — D6 again (the third read, run)
@@ -4867,9 +4717,6 @@ def _ask_again(active, node_con=None) -> list[str]:
         _ask_again_owed.update(asked)
         live = {c.name: c for c in active}
         _ask_again_owed.intersection_update(live)    # not run now: its manifest keeps the request
-        for n in _ask_again_owed:
-            if (t := _acquire_threads.get(n)) is not None and t.is_alive():
-                _preempt_figure_slice(n)           # a picture slice yields to the re-ask (B1 on 4c)
         due = sorted(n for n in _ask_again_owed
                      if not any((t := threads.get(n)) is not None and t.is_alive()
                                 for threads in (_acquire_threads, _ask_again_threads)))
@@ -7500,17 +7347,6 @@ def _sync_collections(all_collections, cons, last_discover, pipeline: bool = Fal
             _apply_acquire_switch(cons[kept.name], prev, kept)     # a fetch in flight ends at its unit
         if getattr(prev, "fetch", None) != getattr(kept, "fetch", None):
             _apply_fetch_change(cons[kept.name], prev, kept)       # ...and starts again under the new values
-        if _holds_origin_figures(prev) != _holds_origin_figures(kept):
-            # the Library's "Pictures, fetched from the origin for this node
-            # only" tick (`kinds`, 07 §7.8): off ends a picture pass at its
-            # next picture, what is held kept; on asks a fetch now, whose
-            # picture pass follows its notice pass (`_figure_pass`)
-            if _apply_figures_switch(cons[kept.name], kept):
-                if pipeline:
-                    _request_discovery(kept.name, "pictures ticked")
-                else:
-                    _discover(cons[kept.name], kept, "pictures ticked")
-                last_discover[kept.name] = time.time()
         if prev != kept:
             _recheck_shares(prev, kept, current)
         if (prev.acquire_enabled, prev.license_ack, prev.profile,

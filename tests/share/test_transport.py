@@ -430,7 +430,7 @@ def test_a_member_no_neighbour_offers_is_deferred_and_said_not_waited_on(node, f
                                                    f"deferred, not waited on (04 §4.3)"], "said once per member"
     # a member a digest offers is tried — nobody serves it here, so the metadata bound ends it
     monkeypatch.setattr(transport, "METADATA_TIMEOUT_S", 1.0)
-    (member,) = [m for m in holdings.wanted(snap, slices="all", kinds=("records",), codex=None)]
+    (member,) = [m for m in holdings.wanted(snap, slices="all", kinds=("records",))]
     out = transport.fetch_members(fetcher, fname, codex, slices="all", kinds=("records",),
                                   ack_missing=False, session=leech_session(), con=fcon,
                                   offered={(member.name, member.root)})
@@ -466,7 +466,7 @@ def test_the_beat_reads_what_the_digests_offer_writes_a_running_row_and_backs_of
     monkeypatch.setattr(transport, "fetch_members", fake_fetch)
     kw = dict(worker_state="running", session_factory=lambda: None, root=node)
     t = time.time()
-    (member,) = holdings.wanted(snap, slices="all", kinds=("records",), codex=None)
+    (member,) = holdings.wanted(snap, slices="all", kinds=("records",))
     entry = {"collection_id": codex.collection_id, "lineage_id": codex.collection_id, "title": "t",
              "snapshot_id": snap.snapshot_id, "snapshot_hash": snap.hash, "codex_hash": "sha256:" + "2" * 64,
              "license": "green", "privacy": "public", "members": [], "coverage": []}

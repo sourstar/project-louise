@@ -90,7 +90,7 @@ import httpx
 
 from app.rage import ask_again, degraded
 
-from . import budget
+from . import budget, unit_images
 from .spec import AcquisitionSpec, Endpoint, RemoteFile, Transport, TransportError
 
 API_URL = "https://collectionapi.metmuseum.org"
@@ -102,7 +102,7 @@ CSV_PATH = "MetObjects.csv"
 IMAGES_HOST = "images.metmuseum.org"
 MARK = "object.json"
 #: the statuses that say the origin does not have the file
-GONE_STATUSES = (404, 410)
+GONE_STATUSES = unit_images.GONE_STATUSES
 HTTP_TIMEOUT_S = 60
 ATTEMPTS = 4
 
@@ -180,14 +180,8 @@ def image_names(obj: dict) -> list[tuple[str, str]]:
     return [(u, image_name(u, taken)) for u in image_urls(obj)]
 
 
-def gone_status(e: BaseException) -> int | None:
-    """The status of a fetch the origin answered "no such file" (404, 410),
-    from the `httpx.HTTPStatusError` the transport raised it from; None for
-    any other fault (a 5xx, a timeout: the engine's deferral)."""
-    cause = e.__cause__
-    if isinstance(cause, httpx.HTTPStatusError) and cause.response.status_code in GONE_STATUSES:
-        return cause.response.status_code
-    return None
+#: the one rule for "no such file" (app/acquire/unit_images.py)
+gone_status = unit_images.gone_status
 
 
 def _endpoint_for(url: str) -> tuple[Endpoint, str]:
@@ -656,40 +650,14 @@ class MetUnits:
             # ASKED AGAIN (app/rage/ask_again.py) and the JSON is the one held:
             # only the images the Met did not give are asked, the held ones kept
             revision = False
-        names = image_names(obj)
-        lacks: list[dict] = []
-        for url, name in names:
-            target = dest.parent / name
-            if target.is_file() and not revision:   # landed by an earlier, stopped pass
-                continue
-            ep, path = _endpoint_for(url)
-            into = target.with_name(target.name + ".staged") if revision else target
-            try:
-                moved += self._t().fetch_one(ep, RemoteFile(rel_path=name, remote=path), into, 0)
-            except TransportError as e:
-                status = gone_status(e)
-                if status is None:
-                    raise                          # the origin's episode: deferred, as before
-                into.unlink(missing_ok=True)
-                if not target.is_file():           # a held image is kept: never less than it gave
-                    lacks.append({"part": name, "url": url, "status": status})
-        if lacks:
-            row = self._row_of(oid)
-            degraded.mark(dest, why=f"the Met answers {', '.join(sorted({str(d['status']) for d in lacks}))} "
-                                    f"for {len(lacks)} image(s) its JSON names",
-                          lacks=lacks, origin_modified=row.hex() if row else None)
-        else:
-            degraded.clear(dest)
-        if revision:
-            for _, name in names:
-                if (dest.parent / (name + ".staged")).is_file():
-                    os.replace(dest.parent / (name + ".staged"), dest.parent / name)
-            keep = {name for _, name in names} | {MARK, staged.name, degraded.path_of(dest).name}
-            for p in dest.parent.iterdir():
-                if p.is_file() and p.name not in keep:
-                    p.unlink()            # an image the Met no longer names: replaced in place
-        os.replace(staged, dest)          # the completion mark, last
-        return moved
+        # THE PER-OBJECT UNIT'S IMAGES (app/acquire/unit_images.py, the Met's
+        # loop, shared with the Louvre): images first, the JSON last
+        def row() -> str | None:          # the CSV read only where an image is missing
+            r = self._row_of(oid)
+            return r.hex() if r else None
+        return unit_images.land(
+            self._t(), dest, staged, image_names(obj), endpoint_for=_endpoint_for, revision=revision,
+            origin="the Met", origin_modified=row, moved=moved).moved
 
     def refetch(self, spec: AcquisitionSpec, locator: str, base: Path, *,
                 parser: int | None = None) -> tuple[Path, int]:
