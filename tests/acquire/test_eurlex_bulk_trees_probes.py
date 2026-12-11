@@ -2,6 +2,8 @@
 defect it ran; kept here INVERTED, as the regressions of b11f3c5c."""
 from __future__ import annotations
 
+import time
+
 import gzip
 import json
 from types import SimpleNamespace
@@ -22,6 +24,10 @@ def _setup(tmp_path, monkeypatch):
     _statement(base / "datadump-it", "it")
     _zip(base / "datadump-it" / "LEG_MTD.zip", {MEMBER: (FX / MTD).read_bytes()})
     eurlex_dump._stamp(corpus, {"it": CREATED})
+    # the NO-YEAR window (cellar.NO_YEAR, F2) known whole now, empty: the
+    # windows these tests list are the years they name
+    cellar_listing.keep(URL,
+                        cellar.NO_YEAR, ("it",), 0, None, [], force=True, at=time.time())
     return base, corpus
 
 

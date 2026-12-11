@@ -135,7 +135,7 @@ def vouched(endpoint: str, year: int, languages: tuple[str, ...], n: int, last: 
 
 
 def coverage(wanted: set[tuple[str, str]], after: dict[str, float],
-             endpoint: str, *, paths: list[Path] | None = None
+             endpoint: str, *, paths: list[Path] | None = None, where: dict | None = None
              ) -> tuple[dict[tuple[str, str], int], dict[tuple[int, str], float]]:
     """WHAT THE KEPT LISTING VOUCHES FOR SINCE THE DUMP (architecture's decision,
     2026-11-26, on EUR-Lex5.next's 122,317 units asked first): a window is a
@@ -159,7 +159,15 @@ def coverage(wanted: set[tuple[str, str]], after: dict[str, float],
     said: one Cellar no longer lists in a FORMS manifestation of that
     language (`cellar._window`) has a tree that is not the dump's. A change
     still shows as a later date in the newest window (cellar_listing's
-    note), so nothing a merge of every window saw is lost."""
+    note), so nothing a merge of every window saw is lost.
+
+    A UNIT'S WINDOW IS THE ONE THAT NAMED IT (architecture, 2026-12-03, F3):
+    a window is Cellar's typed `resource_legal_year`, which is not always the
+    CELEX's (a consolidation can carry another year, cellar._window), so a
+    unit's date is read from every NEWEST window (of its year and language)
+    that lists it, whatever its CELEX says. `where`, when given, is filled
+    with each dated unit's window year. A unit two windows name (a work with
+    two years, F4) takes the later date and the newer window's year."""
     cover: dict[tuple[int, str], float] = {}
     # per file kept: its (year, fresh languages, at) and only the wanted rows
     # (`wanted` is the units due, not the corpus: memory stays the pass's)
@@ -185,10 +193,18 @@ def coverage(wanted: set[tuple[str, str]], after: dict[str, float],
                 rows.append((k, row[2]))
         seen.append((year, fresh, at, rows))
     dates: dict[tuple[str, str], int] = {}
+    named: dict[tuple[str, str], tuple[float, int]] = {}    # unit → (at, year) of the newest window naming it
     for year, fresh, at, rows in seen:
         for k, when in rows:
-            # the newest window of this unit's (year, language) alone; two of
-            # the same `at` both count (the later date wins, as before)
-            if at == cover.get((year, k[1])) and when > dates.get(k, -1):
+            # only the newest window of each (year, language) speaks (N2); every
+            # such window that names the unit counts: the later date wins, and
+            # the newest of them is its window (F3, F4)
+            if at != cover.get((year, k[1])):
+                continue
+            if when > dates.get(k, -1):
                 dates[k] = when
+            if (at, year) > named.get(k, (-1.0, -1)):
+                named[k] = (at, year)
+    if where is not None:
+        where.update({k: y for k, (_at, y) in named.items()})
     return dates, cover
