@@ -114,18 +114,26 @@ def test_an_any_stop_ends_the_fetchers_waits():
 
 
 def test_a_peer_is_never_asked_for_an_origin_only_picture(tmp_path):
-    """Architecture's condition (a) for `kinds`: "figures" in an origin-only
-    collection's kinds means fetched from the origin; its snapshot lists no
-    figures member (the gate, app/rage/origin_only.py), so the member fetch
-    wants none."""
+    """Architecture's condition (a), and B1 on 4c: "figures" in an origin-only
+    collection's kinds means fetched from the origin. Even a snapshot that
+    DOES list a figures member gets no figures member asked of a peer
+    (`holdings.wanted`, the one place the rule is made); a collection whose
+    figures are carried still gets them."""
+    import dataclasses
+    from app.hold import snapshot as sn
     from app.share import holdings
     from tests.share.test_holdings import a_snapshot
     _d, snap, _data = a_snapshot(tmp_path)
-    assert not snap.figures
-    with_figures = [m.name for m in holdings.wanted(snap, slices="all", kinds=("records", "vectors", "figures"))]
-    without = [m.name for m in holdings.wanted(snap, slices="all", kinds=("records", "vectors"))]
-    assert with_figures == without
-    assert not any(holdings.kind_of(n) == "figures" for n in with_figures)
+    snap = dataclasses.replace(snap, figures=(sn.FiguresShard(slice="year=2023", n=1, root="sha256:" + "33" * 32,
+                                                              figures=2, bytes=10),))
+    kinds = ("records", "vectors", "figures")
+    origin_only = cx.from_dict(_v15())
+    asked = [m.name for m in holdings.wanted(snap, slices="all", kinds=kinds, codex=origin_only)]
+    assert not any(holdings.kind_of(n) == "figures" for n in asked)
+    assert asked == [m.name for m in holdings.wanted(snap, slices="all", kinds=("records", "vectors"),
+                                                     codex=origin_only)]
+    carried = [m.name for m in holdings.wanted(snap, slices="all", kinds=kinds, codex=cx.from_dict(_v11()))]
+    assert "figures-year=2023" in carried, "the test's figures member is real: a carried Codex fetches it"
 
 
 def test_an_acquisition_asked_mid_slice_ends_it_at_the_next_picture_and_then_runs(monkeypatch, logged):
@@ -167,8 +175,8 @@ def test_an_acquisition_asked_mid_slice_ends_it_at_the_next_picture_and_then_run
         monkeypatch.setattr(worker, "_discover", lambda con, c, why: asked.append(why))
         worker._rearm_paused_aborts([col], {}, pipeline=False, cons={"louvre": _Con()}, known=[col])
         assert asked == ["its file changed"], "the asked fetch runs once the thread is gone"
-        assert "louvre" not in worker._in_figure_slice
     finally:
+        worker._in_figure_slice.discard("louvre")
         worker._paused_aborts.discard("louvre")
         worker._rearm_reason.pop("louvre", None)
         worker._figure_yield_event("louvre").clear()
@@ -190,3 +198,30 @@ def test_a_shelve_or_a_box_move_stops_the_slice(monkeypatch, logged):
         assert seen["stop"].is_set()
     finally:
         gone.clear()
+
+
+def test_the_slice_stays_marked_until_the_acquisition_thread_returns(monkeypatch, logged):
+    """Architecture's N1 on 4c: after the slice returned, its report's log
+    write may wait out the busy timeout; an `_acquire` then still pre-empts
+    and re-arms, and the mark goes in `_acquire_worker`'s `finally` only."""
+    col = SimpleNamespace(**vars(_col()), acquire_enabled=True, profile="full")
+    marked_after_slice = []
+
+    def figure_pass(con, c, stop, started):
+        with worker._acquire_lock:
+            worker._in_figure_slice.add(c.name)          # as `_figure_pass` marks it
+    monkeypatch.setattr(worker, "_figure_pass", figure_pass)
+
+    class Con:
+        def close(self):
+            marked_after_slice.append("louvre" in worker._in_figure_slice)
+    monkeypatch.setattr(worker.db, "connect", lambda c: Con())
+    monkeypatch.setattr(worker.acquire_engine, "run_acquisition", lambda *a, **k: {})
+    monkeypatch.setattr(worker, "_background_priority", lambda: None)
+    try:
+        worker._acquire_worker(col, None, "full", "test")
+        assert marked_after_slice == [True], "still marked while the thread ends"
+        assert "louvre" not in worker._in_figure_slice, "taken off as the thread returns"
+    finally:
+        worker._in_figure_slice.discard("louvre")
+        worker._acquire_done.pop("louvre", None)

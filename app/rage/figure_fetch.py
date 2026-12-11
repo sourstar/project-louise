@@ -221,40 +221,37 @@ def records(shard_tree: Path, snapshot, start: tuple[int, int] = (0, 0)
 def wanted(plugin, recs, root: Path, name: str, result: Result, *, whole: bool = True
            ) -> Iterator[Wanted]:
     """The admitted pictures this node does not hold under its record's
-    current `origin_hash`, and has not refused under it, each once. `whole`:
-    the walk starts at the snapshot's first record, so what it never meets
-    is counted (`unnamed`); a resumed walk counts nothing it did not see."""
+    current `origin_hash`, and has not refused under it. `whole`: the walk
+    starts at the snapshot's first record, so what it never meets is counted
+    (`unnamed`); a resumed walk counts nothing it did not see.
+
+    ONE PICTURE AT A TIME (Architecture's B2 on 4c): each picture is one
+    primary-key lookup in the ledger (`origin_figures.Reader`); nothing grows
+    with the ledger or the walk in memory — a URL two records name is looked
+    up twice, and held the second time."""
     from app.rage import origin_figures as of
-    held = of.held(root, name)
-    refused = of.refused(root, name)
-    result.held_before = len(held)
-    seen: set[str] = set()
-    admitted: set[str] = set()
-    for pos, rec in recs:
-        lastmod = rec.get("origin_hash")
-        for p in of.origin_list(plugin, rec):
-            if p.url in seen:
-                continue
-            seen.add(p.url)
-            if p.admitted:
-                admitted.add(p.url)
-            if not p.admitted:
-                result.not_admitted += 1
-                continue
-            h = held.get(p.url)
-            if h is not None and h.lastmod == lastmod:
-                result.already += 1
-                continue
-            r = refused.get(p.url)
-            if r is not None and r[1] == lastmod:
-                result.refused[r[0]] = result.refused.get(r[0], 0) + 1
-                continue
-            yield Wanted(p.url, lastmod, pos)
-    # the walk ended: what is held and no record names, or names admitted
-    if not whole:
-        return
-    kept = [h for u, h in held.items() if u not in admitted]
-    result.unnamed, result.unnamed_bytes = len(kept), sum(h.bytes for h in kept)
+    with of.Reader(root, name) as ledger:
+        result.held_before = ledger.count()
+        for pos, rec in recs:
+            lastmod = rec.get("origin_hash")
+            for p in dict.fromkeys(of.origin_list(plugin, rec)):
+                if not p.admitted:
+                    result.not_admitted += 1
+                    continue
+                if whole:
+                    ledger.named(p.url)
+                h = ledger.held(p.url)
+                if h is not None and h.lastmod == lastmod:
+                    result.already += 1
+                    continue
+                r = ledger.refused(p.url)
+                if r is not None and r[1] == lastmod:
+                    result.refused[r[0]] = result.refused.get(r[0], 0) + 1
+                    continue
+                yield Wanted(p.url, lastmod, pos)
+        # the walk ended: what is held and no record names, or names admitted
+        if whole:
+            result.unnamed, result.unnamed_bytes = ledger.unnamed()
 
 
 def size_of(data: bytes) -> tuple[int, int] | None:

@@ -2957,8 +2957,10 @@ def _apply_fetch_change(con, prev, kept) -> None:
     now = after.stated() if after is not None else "none"
     db.log_event(con, "info", "acquire",
                  f"{kept.name}: its [fetch] changed ({was} -> {now}): "
-                 + (f"the {what} in flight ends at its next unit and the corpus fetch starts again under the new "
-                    "values — what landed is kept, nothing is marked failed" if running
+                 + (("the corpus fetch in flight ends at its next unit and starts again"
+                     if what == "corpus fetch" else
+                     "the picture pass in flight ends at its next picture and the corpus fetch starts again")
+                    + " under the new values — what landed is kept, nothing is marked failed" if running
                     else "the next corpus fetch applies it"))
 
 
@@ -3119,14 +3121,12 @@ def _figure_pass(con, collection, stop, started: float) -> None:
         with _acquire_lock:
             preempt.clear()
             _in_figure_slice.add(name)
-        try:
-            result = figure_fetch.fetch(
-                collection, collection.codex, root=root, plugin=plugin,
-                stop=_AnyStop(stop, _figures_off_event(name), preempt), bound_s=_figure_slice_s(started),
-                say=lambda m: db.log_event(con, "warn", "figures", m[:400]))
-        finally:
-            with _acquire_lock:
-                _in_figure_slice.discard(name)
+        # marked until `_acquire_worker` returns (its `finally`), not until this
+        # returns: an `_acquire` meanwhile still pre-empts and re-arms
+        result = figure_fetch.fetch(
+            collection, collection.codex, root=root, plugin=plugin,
+            stop=_AnyStop(stop, _figures_off_event(name), preempt), bound_s=_figure_slice_s(started),
+            say=lambda m: db.log_event(con, "warn", "figures", m[:400]))
         level = "warn" if (result.deferred or result.failed) else "info"
         why = (" — ended for an acquisition asked meanwhile, which starts now; the pictures resume "
                "after it" if preempt.is_set() else "")
@@ -3340,6 +3340,11 @@ def _acquire_worker(collection, spec, profile: str, reason: str) -> None:
             elif restart and not _stop.is_set() and collection.name not in _paused_aborts:
                 _paused_aborts.add(collection.name)
                 _rearm_reason[collection.name] = restart
+            # THE PICTURE SLICE'S MARK GOES LAST, under this lock (Architecture's
+            # N1 on 4c): taken off when the slice returned, the report's log
+            # write could wait out the busy timeout while `_acquire` found the
+            # thread alive and unmarked, and returned silently (D6 again)
+            _in_figure_slice.discard(collection.name)
 
 
 # ---- frozen collections (07 §7.3 `node freeze`; docs/notes/collection-freeze.md) ----

@@ -445,3 +445,19 @@ def test_two_writers_of_one_collection_exclude_each_other_through_the_acquisitio
                    sleep=node.clock.advance)
     assert out.fetched == 2 and out.exit_code() == 0, "the claim given back: the pass runs"
     other.close()
+
+
+def test_a_whole_walk_over_a_large_ledger_keeps_its_memory_bounded():
+    """Architecture's B2 on 4c: the ledger is read one picture at a time and
+    `unnamed` counted in SQL, so the walk's peak RSS does not grow with the
+    ledger (measured at 1 M rows: 4.7 MiB, against 706 MiB loaded whole —
+    tools/measure/figure_walk_memory.py). 200,000 rows, in a process of its own."""
+    import json
+    import subprocess
+    import sys
+    from pathlib import Path
+    tool = Path(__file__).resolve().parents[2] / "tools" / "measure" / "figure_walk_memory.py"
+    out = subprocess.run([sys.executable, str(tool), "200000"], capture_output=True, text=True, timeout=300)
+    assert out.returncode == 0, out.stderr[-2000:]
+    got = json.loads(out.stdout)
+    assert got["peak_mib"] < 32, got
