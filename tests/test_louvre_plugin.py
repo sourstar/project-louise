@@ -248,6 +248,16 @@ def test_discover_finds_every_landed_unit_in_ark_order(tmp_path):
     assert [r.native_id for r in refs] == ["cl010000780", "cl010062370"]
 
 
+
+def test_parse_reads_only_the_unit_fetch_read_and_its_change_is_seen(tmp_path):
+    """Under the origin-coverage guard (tests/origin_coverage.py)."""
+    from tests.origin_coverage import assert_covered
+    p = tmp_path / al.unit_path("cl010062370")
+    p.parent.mkdir(parents=True)
+    p.write_bytes((FIX / "cl010062370.json").read_bytes())
+    ref = next(iter(SRC.discover(DiscoverState(corpus_root=tmp_path))))
+    assert assert_covered(SRC, ref, tmp_path) == {p.resolve()}
+
 # ---- the recipe: Codex version 15, the mark the plugin's -----------------------
 
 def test_the_recipe_with_the_default_space_is_written_at_15_with_the_mark():
