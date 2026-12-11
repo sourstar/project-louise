@@ -82,8 +82,9 @@ ATTO = RefTable(
     ),
     primary_key="urn",
     # key_lookup reads eli and akn by value; a citation's acts are read by
-    # their year (`_acts_of_year`, 2026-11-24)
-    indexes=("eli", "akn", "anno"),
+    # their year (`_acts_of_year`, 2026-11-24), a yearless one's by its
+    # number (`_acts_of_number`, 2026-12-11)
+    indexes=("eli", "akn", "anno", "numero"),
 )
 
 VERSIONE = RefTable(
@@ -550,6 +551,124 @@ def _acts(refs: RefLookup, tipo: str, numero: str, anno, stamp) -> list[dict]:
             if num == numero and (tipo == "*" or t == tipo)]
 
 
+def _acts_of_number(refs: RefLookup, tipo: str, numero: str) -> list[dict]:
+    """Every act of `tipo` numbered `numero`, whatever its year, newest first
+    (a yearless citation, `bare_citations`)."""
+    con = getattr(refs, "con", None)
+    if isinstance(con, sqlite3.Connection):
+        try:
+            got = [{"urn": r[0], "data": r[1], "denominazione": r[2]} for r in con.execute(
+                "SELECT urn, data, denominazione FROM atto WHERE numero IN (?, ?) AND tipo=?"
+                " ORDER BY data DESC, rowid", (numero, numero.upper(), tipo))]
+        except sqlite3.Error:   # a store without the table (never synced): no acts
+            got = []
+        return got
+    index = _acts_index(refs)
+    rows = [r for (t, num, _), rs in index.items() if t == tipo and num == numero for r in rs]
+    return sorted(rows, key=lambda r: r.get("data") or "", reverse=True)
+
+
+# ---- a citation without its year: the QUERY's, never a document's (2026-12-11) -----------
+#
+# Operator, 2026-12-11: "Parlami della legge 104" found nothing — the number
+# of a law is its identifier, and a reader names it without the year. Read
+# here, on the query only (`CitationResolver.resolve`): the text index's scan
+# (`citations`, docs/notes/python-hot-spots.md B) is unchanged, since a
+# document cites with the year. "legge" is also the verb ("Mario legge 3
+# libri"), so the bare word takes a determiner before it ("la/della/alla…
+# legge 104") or "n."/"numero" after it; an abbreviation ("l. 104", "d.lgs.
+# 81") stands alone. A number followed by its year is the short form's, not
+# this one's ("legge 306/2004" names nothing, the year being part of the key).
+_DET = r"(?:(?<![\w])(?:la|della|alla|dalla|nella|sulla|colla|una|questa|quella|sua)\s+)"
+_N = r"(?:n(?:umero|r)?\s*\.?\s*|nº\s*)"
+_CITE_BARE = re.compile(
+    rf"(?:{_DET}(?P<word>legge)\s+{_N}?|(?<![\w.])(?P<type>(?!legge\b(?!\s+costituzionale))(?:{_TYPE_RE}))\s*{_N}?|"
+    rf"(?<![\w.])(?P<word2>legge)\s+{_N})"
+    rf"(?P<num>\d+{_SUFFIX})\b(?!\s*(?:/\s*\d|del\s|,\s*\d{{4}}|\d))",
+    re.IGNORECASE)
+
+#: Italian number words, as a spoken question arrives ("legge n centoquattro",
+#: the speech model's own transcript, München 2026-12-11). Standard
+#: alternative: `text2num`'s `alpha2digit` (Italian since 2.5) — a new
+#: dependency for the one grammar a citation needs, 0-9999; worth it if more
+#: languages' spoken numbers are read.
+_UNITS = {w: i for i, w in enumerate(
+    ("zero uno due tre quattro cinque sei sette otto nove dieci undici dodici tredici quattordici "
+     "quindici sedici diciassette diciotto diciannove").split())}
+_TENS = {w: 10 * (i + 2) for i, w in enumerate(
+    "venti trenta quaranta cinquanta sessanta settanta ottanta novanta".split())}
+_WORDNUM = re.compile(r"\b[a-zàèéìòù]{3,}\b", re.IGNORECASE)
+
+
+def _below100(s: str) -> int | None:
+    if s in _UNITS:
+        return _UNITS[s]
+    for word, value in _TENS.items():
+        for head in (word, word[:-1]):          # "ventuno", "trentotto": the vowel elided
+            if s.startswith(head):
+                rest = s[len(head):]
+                if rest == "":
+                    return value
+                if rest in _UNITS and _UNITS[rest] < 10 and rest != "zero":
+                    return value + _UNITS[rest]
+    return None
+
+
+def _below1000(s: str) -> int | None:
+    if s == "":
+        return 0
+    if "cent" in s:
+        left, rest = s.split("cent", 1)
+        hundreds = 1 if left == "" else _UNITS.get(left)
+        if hundreds is None or not 1 <= hundreds <= 9 or (left == "uno"):
+            return None
+        tail = _below100(rest) if rest not in ("", "o") else 0
+        if tail is None and rest.startswith("o"):        # "centoquattro", "centotto"
+            tail = _below100(rest[1:]) if rest[1:] else 0
+        return None if tail is None else hundreds * 100 + tail
+    return _below100(s)
+
+
+def it_number(word: str) -> int | None:
+    """An Italian number word, 0-9999, as a number; None for any other word."""
+    s = word.lower().translate(str.maketrans("àèéìòù", "aeeiou"))
+    if "mila" in s:
+        left, rest = s.split("mila", 1)
+        thousands = _UNITS.get(left)
+        if thousands is None or thousands < 2:
+            return None
+    elif s.startswith("mille"):
+        thousands, rest = 1, s[5:]
+    else:
+        return _below1000(s)
+    tail = _below1000(rest)
+    return None if tail is None else thousands * 1000 + tail
+
+
+def spoken_digits(text: str) -> str:
+    """`text` with its Italian number words as digits ("legge n centoquattro
+    del millenovecentonovantadue" → "legge n 104 del 1992")."""
+    return _WORDNUM.sub(lambda m: str(n) if (n := it_number(m.group(0))) is not None else m.group(0), text)
+
+
+def bare_citations(query: str) -> list[dict]:
+    """The acts a QUERY names by type and number without a year: `{tipo,
+    numero, art}` each, in order, once; never where the year follows."""
+    out: list[dict] = []
+    seen: set[tuple] = set()
+    for m in _CITE_BARE.finditer(query or ""):
+        tipo = "legge" if (m.group("word") or m.group("word2")) else _type_token(m.group("type"))
+        if tipo is None or tipo == "*":
+            continue
+        num = _WS.sub("", m.group("num")).lower()
+        if (tipo, num) in seen:
+            continue
+        seen.add((tipo, num))
+        art = article_before(query, m.start())
+        out.append({"tipo": tipo, "numero": num, "art": art[0] if art else None})
+    return out
+
+
 def invalidate_cache() -> None:
     global _index_cache
     with _index_lock:
@@ -564,8 +683,24 @@ class CitationResolver:
     composite in app/refs delegates it)."""
 
     def resolve(self, query: str, refs: RefLookup) -> list[Entity]:
+        """The acts a text cites with their year — a document's text when
+        it is tagged (app/entities.py), a query's (`resolve_query` adds
+        what only a query says)."""
+        return self._resolve(query, refs, bare=False)
+
+    def resolve_query(self, query: str, refs: RefLookup) -> list[Entity]:
+        """`resolve` for a QUESTION: its spoken numbers read as digits
+        ("legge n centoquattro"), and a law named by its number alone pinning
+        every held act of that form and number, newest first (operator,
+        2026-12-11: "the number of a law is not just a number"). Never on a
+        document's text: a document cites with the year, and its tags would
+        name every year's act."""
+        return self._resolve(spoken_digits(query or ""), refs, bare=True)
+
+    def _resolve(self, query: str, refs: RefLookup, *, bare: bool) -> list[Entity]:
         found = citations(query)
-        if not found:
+        yearless = bare_citations(query) if bare else []
+        if not found and not yearless:
             return []
         try:
             stamp = _stamp(refs)
@@ -596,6 +731,15 @@ class CitationResolver:
                 if c["art"]:
                     label = f"{label} — {c['art']}"
                 out.append(Entity(entity_id=eid, kind=ATTO.name, source_id=SOURCE_ID, label=label))
+        for c in yearless:
+            for r in _acts_of_number(refs, c["tipo"], c["numero"]):
+                if r["urn"] in seen:
+                    continue
+                seen.add(r["urn"])
+                label = r.get("denominazione") or r["urn"]
+                if c["art"]:
+                    label = f"{label} — {c['art']}"
+                out.append(Entity(entity_id=r["urn"], kind=ATTO.name, source_id=SOURCE_ID, label=label))
         return out
 
 

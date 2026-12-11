@@ -904,7 +904,7 @@ def _entity_facts(query: str, store) -> tuple[list, list["PinnedFact"], list[dic
     PubMed document the gene does not), the pinned facts, and what each link
     reached beyond its bound: named in the answer, never dropped in silence
     (docs/05). A fact expand reached names the link (`PinnedFact.via`)."""
-    resolved = refs.RESOLVER.resolve(query, store)
+    resolved = refs.RESOLVER.resolve_query(query, store)
     reached = [(r, link) for r in resolved
                for link in refs.RESOLVER.expand_bounded(r, store, FACTS_PER_LINK)]
     facts = _build_pinned_facts(
