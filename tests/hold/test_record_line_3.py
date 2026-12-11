@@ -147,3 +147,14 @@ def test_an_image_no_marker_stands_for_is_an_unplaced_gap():
     gaps = [{"part": "L_2006371BG.01009703.tif", "why": "unplaced"}]
     line = json.loads(pack_records.canonical_line(_record(gaps=gaps), record_line=3))
     assert line["origin_gaps"] == gaps
+
+
+def test_a_line_3_snapshot_lists_its_figures_containers(gaps_shard):
+    """2026-12-11: `_figures_shards` ran for line 2 alone, so a line-3
+    snapshot (the Met's) listed no container: no `figures-<slice>` member, no
+    patch answer, the plates its records name fetchable by no peer."""
+    from app.hold import shard as shard_mod
+    root, snapshot, codex = gaps_shard
+    assert snapshot.figures, "the containers are listed as at line 2"
+    for f in snapshot.figures:
+        assert (root / "gaps" / "shard" / shard_mod.figures_path(f.slice, f.n)).is_file()
