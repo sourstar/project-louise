@@ -96,6 +96,9 @@ def test_seeder_serves_published_torrents_and_credits_the_up_bucket(
     before = manager.bucket(Direction.UP).core.granted[Priority.SEEDING]
 
     control = db.connect(c)
+    # the table is written only while a page asks for it (operator,
+    # 2026-12-11): the Network page's stream asks; here the test does
+    seeding.ask(control)
     seeding.tick([c], {c.name: con}, control, "running")
     seeder = seeding.get_seeder()
     assert len(seeder.table()) == 1, "the published torrent is being served"

@@ -74,7 +74,19 @@
 const rate=n=>{n=Number(n||0);
   return n>=1e6?(n/1e6).toFixed(2)+' MB/s':n>=1e3?(n/1e3).toFixed(1)+' KB/s':n.toFixed(0)+' B/s'};
 const SEED_OPEN=new Set();   // collections expanded in the seeding table (survives refreshes)
-let lastSeedPayload='';
+const SEED_MEMBERS=new Map(); // collection -> {at, rows, total, loading}: an open group's torrents
+let lastSeedPayload='', es=null;
+async function loadMembers(coll, at){
+  const had=SEED_MEMBERS.get(coll);
+  SEED_MEMBERS.set(coll,{at:had?had.at:null, rows:had?had.rows:[], total:had?had.total:0, loading:true});
+  let got={rows:[], total:0};
+  try{
+    const r=await fetch('/admin/network/seeding/members?limit=500&collection='+encodeURIComponent(coll));
+    if(r.ok) got=await r.json();
+  }catch(e){}
+  SEED_MEMBERS.set(coll,{at, rows:got.rows||[], total:got.total||0, loading:false});
+  if(es&&lastSeedPayload) es.dispatchEvent(new MessageEvent('message',{data:lastSeedPayload}));
+}
 // Copy that WORKS over plain http: navigator.clipboard exists only in a
 // secure context (https or localhost), and this UI is reached over the LAN
 // by IP — so fall back to the hidden-textarea + execCommand path, which
@@ -92,7 +104,7 @@ async function copyText(text){
   }catch(e){return false}
 }
 try{
-  const es=new EventSource('/admin/network/bandwidth/stream');
+  es=new EventSource('/admin/network/bandwidth/stream');
   es.onmessage=(ev)=>{
     lastSeedPayload=ev.data;
     try{const d=JSON.parse(ev.data);
@@ -116,7 +128,10 @@ try{
           ? 'worker sample '+(w.age_seconds??'?')+'s old'
           : 'no worker sample within '+(w.max_age_seconds??'?')+'s';
       }
-      const sd=d.seeding||{}, rows=sd.rows||[], tbl=document.getElementById('seed-table'),
+      // the groups ride the stream; a group's torrents are asked for when
+      // it is opened, and again only when the worker has written new rows
+      // (sd.at): 56,289 rows on every 2 s poll were 25 MB a poll (2026-12-11)
+      const sd=d.seeding||{}, groups=sd.collections||[], tbl=document.getElementById('seed-table'),
             sb=document.getElementById('seed-scope');
       if(tbl){
         [...tbl.querySelectorAll('tr.seed-row')].forEach(r=>r.remove());
@@ -126,27 +141,29 @@ try{
         const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
         // one group per collection: the summary row carries the totals and
         // the torrent-collection magnet; members show when expanded
-        const groups=new Map();
-        for(const r of rows){const k=r.collection||'?'; if(!groups.has(k))groups.set(k,[]); groups.get(k).push(r)}
-        for(const [coll,list] of groups){
-          const index=list.find(r=>r.kind==='collection');
-          const members=list.filter(r=>r.kind!=='collection');
+        for(const g of groups){
+          const coll=g.collection==null?'':String(g.collection);
           const open=SEED_OPEN.has(coll);
-          const tot=members.reduce((a,r)=>({b:a.b+Number(r.bytes||0),u:a.u+Number(r.uploaded||0),p:a.p+Number(r.peers||0),f:a.f+Number(r.files||0)}),{b:0,u:0,p:0,f:0});
-          const states=[...new Set(members.map(stateOf))].join(', ');
-          const magnet=index&&index.magnet?(index.magnet+(index.peer_hint?'&x.pe='+index.peer_hint:'')):'';
+          const magnet=g.magnet?(g.magnet+(g.peer_hint?'&x.pe='+g.peer_hint:'')):'';
           const tr=document.createElement('tr'); tr.className='seed-row seed-group';
           tr.innerHTML=`<td><a href="#" data-coll="${esc(coll)}" class="seed-toggle" title="show the single torrents">${open?'▾':'▸'}</a></td>`
-            +`<td><b>${esc(coll)}</b></td>`
-            +`<td>${members.length} torrent${members.length===1?'':'s'}${index?' · <button class="seed-copy" data-magnet="'+esc(magnet)+'" title="copy the torrent-collection magnet">copy collection magnet</button>':''}</td>`
-            +`<td>${tot.f}</td><td>${bytes(tot.b)}</td><td>${bytes(tot.u)}</td><td>${tot.p}</td><td>${esc(states)}</td>`;
+            +`<td><b>${esc(coll||'?')}</b></td>`
+            +`<td>${g.torrents} torrent${g.torrents===1?'':'s'}${g.magnet?' · <button class="seed-copy" data-magnet="'+esc(magnet)+'" title="copy the torrent-collection magnet">copy collection magnet</button>':''}</td>`
+            +`<td>${g.files}</td><td>${bytes(g.bytes)}</td><td>${bytes(g.uploaded)}</td><td>${g.peers}</td><td>${esc((g.states||[]).join(', '))}</td>`;
           tbl.appendChild(tr);
           if(open){
-            for(const r of members){
+            const m=SEED_MEMBERS.get(coll);
+            if((!m||m.at!==sd.at)&&!(m&&m.loading)) loadMembers(coll,sd.at);
+            for(const r of (m?m.rows:[])){
               const mr=document.createElement('tr'); mr.className='seed-row seed-member';
               mr.innerHTML=`<td></td><td class="note">${esc(r.slice?('slice '+r.slice):'')}</td><td>${esc(r.name||'')}<br><small>${esc((r.info_hash||'').slice(0,16))}…</small></td>`
                 +`<td>${r.files??''}</td><td>${bytes(r.bytes)}</td><td>${bytes(r.uploaded)}</td><td>${r.peers??0}</td><td>${esc(stateOf(r))}</td>`;
               tbl.appendChild(mr);
+            }
+            if(m&&m.total>m.rows.length){
+              const nr=document.createElement('tr'); nr.className='seed-row seed-member';
+              nr.innerHTML=`<td></td><td colspan="7" class="note">showing ${m.rows.length} of ${m.total}, most uploaded first</td>`;
+              tbl.appendChild(nr);
             }
           }
         }
@@ -157,7 +174,10 @@ try{
           const ok=await copyText(b.dataset.magnet);
           if(ok){const was=b.textContent; b.textContent='copied ✓'; out.textContent=''; setTimeout(()=>{b.textContent=was},1500)}
           else{out.textContent='could not reach the clipboard — select and copy: '+b.dataset.magnet}});
-        if(sb) sb.textContent=rows.length?groups.size+' collection'+(groups.size===1?'':'s')+', '+rows.length+' torrent'+(rows.length===1?'':'s')+(sd.age_seconds!=null?' · sample '+sd.age_seconds+'s old':''):'no torrents published';
+        const n=sd.torrents||0;
+        if(sb) sb.textContent=groups.length
+          ? groups.length+' collection'+(groups.length===1?'':'s')+', '+n+' torrent'+(n===1?'':'s')+(sd.age_seconds!=null?' · sample '+sd.age_seconds+'s old':'')
+          : (sd.at==null||sd.age_seconds>60?'asking the worker for the table…':'no torrents published');
       }
       const lim=d.limits||{};
       document.getElementById('bw-limits').textContent=

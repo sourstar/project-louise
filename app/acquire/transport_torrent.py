@@ -118,6 +118,43 @@ def _platform_dht() -> bool:
 
 
 
+# ---- who may pop the session's alerts ------------------------------------
+#
+# An alert popped is gone for every other reader (`pop_alerts`). A reader
+# that WAITS for its own alerts — a DHT answer, a rename confirmation —
+# registers here first, before it asks; a reader that pops only to drain
+# (the seeder's beat, `seeding.Seeder.statuses`) pops only while nobody is
+# registered, and under the same lock, so it never takes an answer someone
+# is waiting for. What it would have taken still reaches its owner: every
+# pop passes through `torrent_landed.note_alerts`, which hands a
+# `state_update_alert` to the seeder whoever popped it.
+_readers_lock = threading.Lock()
+_readers = 0
+
+
+@contextmanager
+def reading():
+    """Register a reader that waits for its own alerts (module note above)."""
+    global _readers
+    with _readers_lock:
+        _readers += 1
+    try:
+        yield
+    finally:
+        with _readers_lock:
+            _readers -= 1
+
+
+def drain_alerts(session) -> bool:
+    """Pop the session's alerts for their routing alone (`note_alerts`), when
+    no reader waits for its own; False when one does (it pops them itself)."""
+    with _readers_lock:
+        if _readers:
+            return False
+        pop_alerts(session)
+        return True
+
+
 @contextmanager
 def dht_alerts(session):
     """The DHT's answers delivered while a reader waits for them. The
@@ -126,21 +163,22 @@ def dht_alerts(session):
     polled for alerts that could never come (2026-10-07). Widened for the
     wait, restored after; a session without settings (a test's fake) is
     left as it is."""
-    try:
-        lt = _lt()
-        before = int(session.get_settings()["alert_mask"])
-        extra = int(lt.alert.category_t.dht_notification) | int(lt.alert.category_t.dht_operation_notification)
-    except Exception:   # noqa: BLE001
-        yield
-        return
-    session.apply_settings({"alert_mask": before | extra})
-    try:
-        yield
-    finally:
+    with reading():
         try:
-            session.apply_settings({"alert_mask": before})
-        except Exception:   # noqa: BLE001 — a session gone
-            pass
+            lt = _lt()
+            before = int(session.get_settings()["alert_mask"])
+            extra = int(lt.alert.category_t.dht_notification) | int(lt.alert.category_t.dht_operation_notification)
+        except Exception:   # noqa: BLE001
+            yield
+            return
+        session.apply_settings({"alert_mask": before | extra})
+        try:
+            yield
+        finally:
+            try:
+                session.apply_settings({"alert_mask": before})
+            except Exception:   # noqa: BLE001 — a session gone
+                pass
 
 
 def pop_alerts(session) -> list:
@@ -418,6 +456,13 @@ RENAME_TIMEOUT_S = 30.0
 
 def _rename_to_parts(handle, key: str, indices=None,
                      timeout: float = RENAME_TIMEOUT_S) -> None:
+    """`_staged_as_parts`, registered as a reader before the first rename is
+    asked (`reading`): its confirmations are its own to pop."""
+    with reading():
+        _staged_as_parts(handle, key, indices, timeout)
+
+
+def _staged_as_parts(handle, key: str, indices, timeout: float) -> None:
     """Give the requested files a `.part` name inside the torrent, and WAIT
     for libtorrent to confirm it.
 

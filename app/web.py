@@ -5832,7 +5832,7 @@ def _bandwidth_payload() -> dict:
     """
     payload = transfer_manager.get_manager().rates()
     worker_rates = age = None
-    seed_rows, seed_age = [], None
+    seeding_view: dict = {"collections": [], "torrents": 0, "at": None, "age_seconds": None}
     worker_stats: dict = {}
     con = None
     try:
@@ -5845,9 +5845,8 @@ def _bandwidth_payload() -> dict:
             worker_rates, age = db.read_worker_rates(con)
             # the seeding table rides the SAME cheap reader (one read-only
             # connection per poll — the test pins that): what this node
-            # serves to peers, published by the worker's seeder each beat
-            from .acquire import seeding
-            seed_rows, seed_age = seeding.read_table(con)
+            # serves to peers, summed a collection a group (`_seeding_view`)
+            seeding_view = _seeding_view(con)
             # ...and so does the per-collection stats snapshot the
             # download split below is derived from (one more row)
             worker_stats = (db.read_worker_stats(con)[0] or {})
@@ -5872,8 +5871,7 @@ def _bandwidth_payload() -> dict:
         "age_seconds": round(age, 1) if age is not None else None,
         "max_age_seconds": db.WORKER_RATES_MAX_AGE_S,
     }
-    payload["seeding"] = {"rows": seed_rows,
-                          "age_seconds": round(seed_age, 1) if seed_age is not None else None}
+    payload["seeding"] = seeding_view
     # WHAT A PERSON CAN ACT ON: one download total, one upload total, and
     # the download split BY COLLECTION (measured by the worker's fetch
     # recorder: bytes over wall time). The priority classes above stay in
@@ -5905,13 +5903,79 @@ def _bandwidth_payload() -> dict:
     return payload
 
 
+#: the seeding summary of the rows the worker last wrote: (database, its
+#: `seeding_table_at`, the summary). Summed again only when the worker
+#: wrote — every 10 s at most — not on every subscriber's 2 s poll
+_SEEDING_VIEW: list = [None, None, None]
+#: when this process last asked the worker for the table (`_ask_for_seeding`)
+_SEEDING_ASKED: list = [0.0]
+
+
+def _seeding_view(con) -> dict:
+    """The Network page's seeding groups (app/acquire/seeding.py
+    `read_summary`), from the rows the worker writes while a page asks."""
+    from .acquire import seeding
+    from . import node_state
+    key = (str(node_state.path()), seeding._float_control(con, seeding.SEEDING_AT_KEY))
+    cached = _SEEDING_VIEW
+    if key[1] is not None and cached[0] == key[0] and cached[1] == key[1]:
+        view = dict(cached[2])
+    else:
+        view = seeding.read_summary(con)
+        _SEEDING_VIEW[:] = [key[0], key[1], view]
+        view = dict(view)
+    if view.get("at") is not None:
+        view["age_seconds"] = round(max(0.0, time.time() - view["at"]), 1)
+        if view["age_seconds"] > 60.0:
+            view.update(collections=[], torrents=0)
+    return view
+
+
+def _ask_for_seeding(now: float | None = None) -> bool:
+    """A Network page is open: ask the worker to keep the seeding table
+    current (operator, 2026-12-11: "update it only when a page asks for
+    it"). At most every ASK_EVERY_S per process; the worker writes rows only
+    while an ask is fresh. True when asked now."""
+    from .acquire import seeding
+    t = time.time() if now is None else now
+    if 0 <= t - _SEEDING_ASKED[0] < seeding.ASK_EVERY_S:
+        return False
+    _SEEDING_ASKED[0] = t
+    con = None
+    try:
+        con = db.control()
+        seeding.ask(con, now=t)
+        return True
+    except sqlite3.Error:
+        return False
+    finally:
+        if con is not None:
+            con.close()
+
+
 @admin_router.get("/network/bandwidth/stream")
 def bandwidth_stream():
     def gen():
         while True:
+            _ask_for_seeding()
             yield f"data: {json.dumps(_bandwidth_payload())}\n\n"
             time.sleep(2)
     return StreamingResponse(gen(), media_type="text/event-stream")
+
+
+@admin_router.get("/network/seeding/members")
+def seeding_members(collection: str = "", limit: int = 500):
+    """One collection's torrents, most uploaded first — what the Network
+    page shows when a group is opened (the stream carries the groups only:
+    56,289 rows every 2 s were 25 MB a poll)."""
+    from .acquire import seeding
+    con = db.read_only_control()
+    if con is None:
+        return {"rows": [], "total": 0}
+    try:
+        return seeding.read_members(con, collection or None, min(max(1, limit), 5000))
+    finally:
+        con.close()
 
 
 class BandwidthOverrideBody(BaseModel):

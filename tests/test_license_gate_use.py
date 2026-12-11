@@ -114,6 +114,9 @@ def test_seeding_withholds_an_unacknowledged_collection(tmp_path, monkeypatch):
     started, retained = [], []
 
     class _FakeSeeder:
+        generation = 0
+        def settled(self, name, entries): return False
+        def settle(self, name, entries, generation): pass
         def set_paused(self, p): pass
         def finish_draining(self): return []
         def retain(self, live): retained.append(set(live)); return []
