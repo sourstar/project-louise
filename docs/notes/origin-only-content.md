@@ -83,9 +83,23 @@ Why the Codex and not one of the other places:
   data. Making them again costs the origin's rate limit, not a render.
 - One ledger row per picture: url, sha256, bytes, media_type, fetched_at,
   lastmod.
-- The sitemap's `lastmod` decides WHEN to look again; the sha256 decides
-  whether the picture changed (CLAUDE.md, "a file's change is judged by its
-  content").
+- *Amended 2026-12-11 (step 4b, Architecture's review of #1324).* WHEN to
+  look again is the RECORD's own `origin_hash` (09 §9.5), kept as the row's
+  `lastmod`: a held picture is asked again only when the notice naming it
+  changed. Not the sitemap's `lastmod`, which lags the notices (#1323 B1)
+  and which no record carries; `origin_hash` is content identity (measured:
+  one notice fetched twice, 3 s apart, gave the same sha256). The sha256
+  decides whether the picture changed (CLAUDE.md, "a file's change is
+  judged by its content").
+- *Amended 2026-12-11.* A second table, `refused` (url, reason, at,
+  lastmod): a picture the origin answered and this node does not hold —
+  not served (404, 410), not a picture, over the plugin's
+  `origin_figures_max_side` (the Louvre: 1500 px, its terms' "moyenne
+  définition") or over the byte cap — with why, not asked again while its
+  record's `origin_hash` is the same. Subject to the operator's word (Q2).
+- *Amended 2026-12-11.* The pass shares the notices' endpoint: their AIMD
+  rate and cool-down bind it, and a refusal (`refusal_statuses`) cools the
+  host for both and ends the pass deferred (app/rage/figure_fetch.py).
 
 **One resolution, `figures_of(collection, record)`.**
 
