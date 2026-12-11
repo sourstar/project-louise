@@ -52,7 +52,7 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 
-from . import config, fts, llm, query_language
+from . import cancel, config, fts, llm, query_language
 from . import translate as mt
 
 #: `lang:de` / `lang:de,fr` — the form that cannot be misread
@@ -88,6 +88,35 @@ _main_cache: dict[tuple, tuple[float, tuple, tuple[str, ...]]] = {}
 #: a GROWING index (the worker committing) is recounted at most this often;
 #: an index that has not changed is never recounted
 _MAIN_TTL_S = 300.0
+
+#: COUNTED OFF THE QUESTION'S PATH (München, 2026-12-10: "Chi era Giulio
+#: Cesare?" waited 15 s for its language reading behind these counts — a fresh
+#: process counted every collection's groups one after the other in 22.25 s,
+#: wikidata 7.12 s and wikipedia 6.53 s of it). A stale count is served at once
+#: and counted again here, on a thread of its own, once no question has run in
+#: this process for RECOUNT_QUIET_S (`dispatch.quiet_s`) — at most
+#: RECOUNT_WAIT_S after it was asked for, whatever runs then. The standard:
+#: HTTP's stale-while-revalidate (RFC 5861), a cache's stale entry served while
+#: it is fetched again in the background.
+RECOUNT_QUIET_S = 2.0
+RECOUNT_WAIT_S = 600.0
+#: collections counted at once where a question must count (nothing cached:
+#: a collection new to this process). tantivy's cardinality leaves the GIL
+#: (measured 2026-12-10: four at once 0.08 s against 0.29 s one after the
+#: other, a Python loop beside it not slowed)
+COUNT_THREADS = 8
+#: the reading's answer is waited for at most this long: above the chat
+#: model's own load bound (120 s in its file) and the reading's timeout
+#: (`llm.RESTRICT_TIMEOUT_S`); past it the search goes on unchecked
+READING_WAIT_S = 300.0
+#: how long the reading waits for the plan's own cache before it is asked
+#: anyway: a cached plan answers in milliseconds, a count takes seconds
+SKIP_WAIT_S = 0.05
+#: key -> (collection, share) of the counts to make again, in the order asked
+_recount: dict[tuple, tuple[object, float]] = {}
+_recount_lock = threading.Lock()
+_recount_cv = threading.Condition(_recount_lock)
+_recounter: threading.Thread | None = None
 
 
 @dataclass
@@ -198,6 +227,9 @@ def reset() -> None:
     with _cache_lock:
         _cache.clear()
         _main_cache.clear()
+    with _recount_cv:
+        _recount.clear()
+        _recount_cv.notify_all()
     llm.reset_readings()
 
 
@@ -233,27 +265,24 @@ def translate_share() -> float:
         return default
 
 
-def main_languages(collection, share: float | None = None) -> tuple[str, ...]:
-    """`main_of` for one collection, counted from its own indexes
-    (`fts.group_documents`: the distinct documents of each) — never a scan
-    of the manifest. Cached on the indexes' path and meta.json mtimes; a
-    changed index is recounted at most every `_MAIN_TTL_S`, so a search does
-    not recount an index the worker is still writing on every query."""
-    share = translate_share() if share is None else share
+def _key_and_stamp(collection, share: float) -> tuple[tuple, tuple[str, ...], tuple]:
+    """(cache key, the groups, their meta.json mtimes). The mtimes decide only
+    WHEN to count again — a stale count is an estimate a little old, which a
+    search may use (CLAUDE.md, "a file's change is judged by its content")."""
     groups = tuple(fts.existing_groups(collection))
-    key = (str(collection.fts_dir), groups, share)
     mtimes = []
     for g in groups:
         try:
             mtimes.append((fts.base_of(collection) / g / "meta.json").stat().st_mtime_ns)
         except OSError:
             mtimes.append(0)
-    stamp = tuple(mtimes)
+    return (str(collection.fts_dir), groups, share), groups, tuple(mtimes)
+
+
+def _count(collection, share: float) -> tuple[str, ...]:
+    """Count `collection`'s groups now and keep the main languages."""
+    key, groups, stamp = _key_and_stamp(collection, share)
     now = time.monotonic()
-    with _cache_lock:
-        hit = _main_cache.get(key)
-    if hit is not None and (hit[1] == stamp or now - hit[0] < _MAIN_TTL_S):
-        return hit[2]
     try:
         counts = fts.group_documents(collection)
     except Exception:   # noqa: BLE001 — no count narrows nothing
@@ -264,6 +293,124 @@ def main_languages(collection, share: float | None = None) -> tuple[str, ...]:
             _main_cache.clear()
         _main_cache[key] = (now, stamp, main)
     return main
+
+
+def _cached(collection, share: float) -> tuple[str, ...] | None:
+    """The kept count, or None where this process never counted it. A count
+    whose index changed is served as it is and counted again OFF THE
+    QUESTION'S PATH (`_recount_later`) once `_MAIN_TTL_S` has passed."""
+    key, _groups, stamp = _key_and_stamp(collection, share)
+    with _cache_lock:
+        hit = _main_cache.get(key)
+    if hit is None:
+        return None
+    if hit[1] != stamp and time.monotonic() - hit[0] >= _MAIN_TTL_S:
+        _recount_later(key, collection, share)
+    return hit[2]
+
+
+def main_languages(collection, share: float | None = None) -> tuple[str, ...]:
+    """`main_of` for one collection, counted from its own indexes
+    (`fts.group_documents`: the distinct documents of each) — never a scan
+    of the manifest. Cached on the indexes' path and meta.json mtimes; a
+    search never counts an index the worker is writing (`_cached`): only a
+    collection this process has never counted is counted here (`warm` counts
+    them all at the web's start)."""
+    share = translate_share() if share is None else share
+    main = _cached(collection, share)
+    return _count(collection, share) if main is None else main
+
+
+def mains_of(collections, share: float) -> list[tuple[str, ...]]:
+    """`main_languages` of each collection, in their order. The ones never
+    counted are counted several at once (COUNT_THREADS), so a question that
+    must count pays the slowest collection, not their sum; the kept ones are
+    read here (a pool for them cost 10.6 ms against 2.4 ms for fifteen
+    collections, measured 2026-12-11)."""
+    cols = list(collections)
+    out = [_cached(c, share) for c in cols]
+    missing = [i for i, m in enumerate(out) if m is None]
+    if len(missing) == 1:
+        out[missing[0]] = _count(cols[missing[0]], share)
+    elif missing:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=min(COUNT_THREADS, len(missing)),
+                                thread_name_prefix="main-languages") as pool:
+            for i, m in zip(missing, pool.map(lambda i: _count(cols[i], share), missing)):
+                out[i] = m
+    return out  # type: ignore[return-value]
+
+
+def _recount_later(key: tuple, collection, share: float) -> None:
+    """`collection`'s count, made again on the recounter's thread."""
+    global _recounter
+    with _recount_cv:
+        _recount.setdefault(key, (collection, share))
+        if _recounter is None or not _recounter.is_alive():
+            _recounter = threading.Thread(target=_recount_forever, name="main-languages-recount",
+                                          daemon=True)
+            _recounter.start()
+        _recount_cv.notify_all()
+
+
+def _quiet_s() -> float:
+    try:
+        from app.rage import dispatch
+        return dispatch.quiet_s()
+    except Exception:   # noqa: BLE001 — unread: nothing is known to run
+        return float("inf")
+
+
+def _recount_forever(poll_s: float = 0.25) -> None:
+    """THE RECOUNTER: each count asked for, made once no question has run in
+    this process for RECOUNT_QUIET_S, or RECOUNT_WAIT_S after it was asked —
+    one collection at a time, looking again before each. Never raises."""
+    asked = time.monotonic()
+    while True:
+        with _recount_cv:
+            while not _recount:
+                _recount_cv.wait(60.0)
+                asked = time.monotonic()
+            key = next(iter(_recount))
+            collection, share = _recount[key]
+        if _quiet_s() < RECOUNT_QUIET_S and time.monotonic() - asked < RECOUNT_WAIT_S:
+            time.sleep(poll_s)
+            continue
+        try:
+            _count(collection, share)
+        except Exception:   # noqa: BLE001, S110 — asked again by the next stale read
+            pass
+        with _recount_cv:
+            _recount.pop(key, None)
+            _recount_cv.notify_all()
+
+
+def drain(timeout_s: float = 30.0) -> bool:
+    """Wait until no recount is pending (True), or `timeout_s` (False)."""
+    end = time.monotonic() + timeout_s
+    with _recount_cv:
+        while _recount:
+            left = end - time.monotonic()
+            if left <= 0:
+                return False
+            _recount_cv.wait(left)
+    return True
+
+
+def warm(collections=None) -> tuple[int, float]:
+    """EVERY COLLECTION'S MAIN LANGUAGES COUNTED AT THE WEB'S START
+    (app/warmup.py), so a first question counts none of them: (collections
+    counted, seconds). Never raises."""
+    t0 = time.monotonic()
+    try:
+        if collections is None:
+            from app import collections as collections_mod
+            collections = [c for c in collections_mod.load_all() if not collections_mod.is_annotations(c)]
+        cols = list(collections)
+        mains_of(cols, translate_share())
+    except Exception:   # noqa: BLE001 — a question counts what is missing
+        return 0, time.monotonic() - t0
+    return len(cols), time.monotonic() - t0
 
 
 def held_languages(groups) -> set[str]:
@@ -335,6 +482,51 @@ def explicit(query: str) -> tuple[list[str], str] | None:
     return codes, llm.strip_instruction(query, m.start(), m.end())
 
 
+class _ReadingAhead:
+    """`llm.language_restriction(core)` asked on a thread of its own, in the
+    caller's context (every ContextVar, as asyncio.to_thread carries it, and
+    `cancel.carry`'s token, viewer and trace), while the plan works out the
+    languages. A plan its own cache answers needs no reading: the thread waits
+    up to SKIP_WAIT_S for that answer (`go`) — a cached plan gives it in
+    milliseconds — and asks anyway once that has passed. `result` waits for
+    the answer at most READING_WAIT_S, then None (unchecked), and not at all
+    once the reader has gone (`cancel.checkpoint` every 0.5 s)."""
+
+    def __init__(self, core: str) -> None:
+        self._core = core
+        self._reading: llm.Reading | None = None
+        self._wanted = True
+        self._decided = threading.Event()
+        self._done = threading.Event()
+        ctx = contextvars.copy_context()
+        threading.Thread(target=ctx.run, args=(cancel.carry(self._ask),), name="language-reading",
+                         daemon=True).start()
+
+    def _ask(self) -> None:
+        try:
+            self._decided.wait(SKIP_WAIT_S)
+            if self._wanted:
+                self._reading = llm.language_restriction(self._core)
+        except BaseException:   # noqa: BLE001 — a reading that failed is no reading
+            self._reading = None
+        finally:
+            self._done.set()
+
+    def go(self, wanted: bool = True) -> None:
+        """Ask now (`wanted`), or not at all: the plan was cached."""
+        self._wanted = wanted
+        self._decided.set()
+
+    def result(self) -> llm.Reading | None:
+        self.go()
+        end = time.monotonic() + READING_WAIT_S
+        while not self._done.wait(min(0.5, max(0.0, end - time.monotonic()))):
+            cancel.checkpoint()         # a reader who has gone stops the wait
+            if time.monotonic() >= end:
+                return None
+        return self._reading
+
+
 def plan(query: str, collections, translate: bool, every: bool = False) -> LanguagePlan:
     """ONE plan per search, shared by every collection in it. Cached per
     (query, languages), so the Ask page's second search — the answer's —
@@ -349,16 +541,21 @@ def plan(query: str, collections, translate: bool, every: bool = False) -> Langu
         every, query_core, found = True, found[1], None
     else:
         query_core = query
+    # THE READING IS ASKED FIRST: it needs the query alone, and its model call
+    # (and the chat model's load) runs while the languages below are worked out
+    # (München, 2026-12-10 18:14Z: it went out 15 s late, behind the counts)
+    reading = _ReadingAhead(query_core) if found is None else None
     held: set[str] = set()
     main_by: dict[str, tuple[str, ...]] = {}
     share = None if every else translate_share()
-    for c in collections:
+    collections = list(collections)
+    mains = [()] * len(collections) if every else mains_of(collections, share)
+    for c, m in zip(collections, mains):
         groups = fts.existing_groups(c)
         if every:
             held |= held_languages(groups) | held_everywhere(c)
             continue
         # 05 §5.2 (amended 2026-10-10): its main languages, and CJK's three
-        m = main_languages(c, share)
         path = str(c.fts_dir)
         main_by[path] = tuple(dict.fromkeys(main_by.get(path, ()) + m))
         held |= set(m) | held_languages(g for g in groups if g == "cjk")
@@ -366,12 +563,15 @@ def plan(query: str, collections, translate: bool, every: bool = False) -> Langu
     key = (query, every, quick_on, tuple(sorted(held)), tuple(sorted(main_by.items())))
     with _cache_lock:
         hit = _cache.get(key)
+    if reading is not None:
+        reading.go(hit is None)            # a cached plan asks nothing
     if hit is not None:
         return hit
 
     status = "ok"
     if found is None:
-        found = llm.language_restriction(query_core)
+        found = reading.result() if reading is not None else llm.language_restriction(query_core)
+        cancel.checkpoint()                # the reader may have gone meanwhile
         if found is None:
             # the chat model did not say whether the query limits its
             # languages: every language is searched. NOT "not translated" —
