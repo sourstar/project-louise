@@ -62,12 +62,12 @@ REACHES_RAGE = {
     ("app/share/seeder.py", "refusal"): "refusal",
     ("app/hold/snapshot.py", "_figures_shards"): "figures_line",
 }
-#: the only module outside app/rage/ that reads the mark: the Codex STATES it
-#: (09 §9.3; the template writes the plugin's declaration through the License
-#: constructor, never reading it back). It decides nothing about what may
-#: travel; that is RAGE's alone.
+#: the only modules outside app/rage/ that touch the mark: the Codex STATES
+#: it (09 §9.3), the template WRITES the plugin's declaration into it. Neither
+#: decides what may travel; that is RAGE's alone.
 STATES_THE_MARK = {
     "app/hold/codex.py": "the Codex's field, its validation and its one reading",
+    "app/hold/template.py": "writes the plugin's declaration into the Codex; refuses a recipe that sets it",
 }
 #: every other module that lists a snapshot's members or reads its figures
 #: parts, and why it hands nothing to a peer. A snapshot of an origin-only
@@ -147,6 +147,9 @@ def _reads_the_mark(tree) -> bool:
                 and not (isinstance(n.value, ast.Name) and n.value.id in ("origin_only", "rage_origin_only")):
             return True
         if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "origin_only":
+            return True
+        # a string-keyed read: `d["license"].get("origin_only")`, `getattr(x, "origin_only")`
+        if isinstance(n, ast.Constant) and n.value == "origin_only":
             return True
     return False
 
