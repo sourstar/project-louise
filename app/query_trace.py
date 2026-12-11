@@ -600,9 +600,10 @@ def _state(use: dict, held: tuple[int, int] | None, rest: int | None = None) -> 
     PAGED IS WHAT IS MISSING FROM THE CARD, NEVER WHAT IS IN HOST MEMORY
     (München's rows of 2026-12-11). A model holds host buffers by design: the
     9B chat held 680.9 MB there before and after each of three answers, with
-    9,993 MB on the card, unmoved: most likely llama.cpp's input layer (the
-    token table, kept in the card's pinned host buffer type) and its
-    host-side compute buffer. Judged by its host bytes (at least PUSHED_OUT_FLOOR), every
+    9,993 MB on the card, unmoved: llama.cpp's input layer, kept in the
+    card's pinned host buffer type (its token table, Q4_K [4096, 248320],
+    545.6 MiB by the GGUF header), and 103.8 MiB more, not read (most
+    likely the host-side compute buffer). Judged by its host bytes (at least PUSHED_OUT_FLOOR), every
     resident chat read "paged", and paging's cost bucket held resident answers.
     So, where its rest is known (`rest`), a model is paged when at least the
     floor of it is missing from the card (half its rest for a model smaller
