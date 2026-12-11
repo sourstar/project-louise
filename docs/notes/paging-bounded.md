@@ -256,6 +256,21 @@ was always whole.
     admitted, else left loaded for the answer's own load to page. They are never stopped.
     - The plan's room (`_lru_room`, which stops what it takes) keeps every model of a chain.
     - Not changed: the voice's stop before the search (spec 3). The voice is not a finished stage.
+    - **A park beside the decode, measured** (München, 2026-12-11 12:08–12:11Z). Architecture had asked whether a park
+      had ever been measured while another model computes.
+      - Setup: `park_http.py beside` (c403f9f6), `-n 10`, 512 tokens, the park at token 64, on the live LocalAI (engine
+        2e4a80fb0fc3, server 0019, TrueNAS 27.0.0). The copy was bge-m3 FP16 (577 MiB, park: true) beside the live
+        9B q4-p0 chat. Output: /root/measure/beside-20261211T1208/out.txt.
+      - Safe: 10 of 10 parks were parked, counted, and came back with the same bytes. Every answer was whole and
+        the same text as alone. No pid changed. No xe reset, hang or error in the journal for 12:05–12:15Z.
+      - Free:
+        - the decode ran at 44.6 tok/s beside a park (median; 42.9–47.6), against 43.8 alone;
+        - the longest wait between two tokens was 33 ms median (max 48) across a park, against 38 ms alone;
+        - a park took 178 ms median (168–231 ms).
+      - The return after the answer took 2,326 ms median. Rounds 1–2 took 8.1 s and 9.0 s, then 1.9–2.7 s.
+      - So item 3's park of a finished query encoder while the answer is being written stands as built. Rule A is
+        about PAGING beside work, and it is not changed. Only one small copy beside the 9B was measured; a
+        multi-GB park beside the 35B was not.
   - PRE-LOADED. `load_ahead` is not changed: it loads the plan into measured room, so nothing pages beside work (rule A).
     Its room can now come from a finished stage's model.
   - THE END (`end`, when the answer has been written, or has failed). The chain's first model is loaded again if it is off
