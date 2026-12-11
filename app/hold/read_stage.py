@@ -65,6 +65,8 @@ class Unit:
     #: node fetched it (`fig.figure_sha256` is "" until `prepare` finds its
     #: ledger row); "" for a carried figure
     url: str = ""
+    #: ORIGIN-ONLY: the record's `origin_hash` the picture is judged against
+    origin_hash: str | None = None
 
     def key(self) -> tuple[str, str]:
         """The figure's name in the stage's lists: its record and its URL
@@ -79,13 +81,14 @@ def _entry_key(e: dict[str, Any]) -> tuple[str, str]:
 
 @dataclass
 class Prep:
-    kind: str                    # carried | faulted | waiting | fault | read
+    kind: str                    # carried | faulted | waiting | fault | read | refused
     data: bytes = b""
     prepared: dsc.Prepared | None = None
     fault: str = ""
     stamp: list[int] | None = None
-    #: ORIGIN-ONLY: the ledger's newest rowid when the picture was looked for
-    rowid: int | None = None
+    #: ORIGIN-ONLY: the ledger's newest rowids (pictures, refused) when the
+    #: picture was looked for, read BEFORE the lookup (B1 on #1327)
+    rowid: tuple[int, int] | None = None
 
 
 def _stamp(path: Path) -> list[int] | None:
@@ -329,26 +332,46 @@ class ReadProducer:
             return self._back.pop(0)
         s = self._progress()
         if not s.get("wrapped"):
+            if self._origin_only() and len(s.get("waiting_list") or []) >= WAITING_KEEP:
+                # AN ORIGIN-ONLY SOURCE'S FULL LIST STOPS THE WALK (Architecture's
+                # B2 on #1327): what brings a waiting picture is its landing,
+                # never a snapshot, so nothing is dropped. The cursor is kept, the
+                # landings are tried, and the walk goes on once there is room
+                return self._waiting_next(s, stopped=True)
             if self._walk is None:
                 self._walk = read_run.walk_figures(self.root, self._source, s["snapshot"],
                                                    after=s.get("cursor"),
                                                    fields=read_run.check_fields(self._method),
                                                    slices=self._slices)
             at = next(self._walk, None)
+            while at is not None and at.state == "refused":
+                # refused under its notice: the fetch never asks it again, so
+                # it is counted, never waited for (B3 on #1327)
+                s["refused"] = int(s.get("refused") or 0) + 1
+                at = next(self._walk, None)
             if at is not None:
                 self._out.add((at.uid, at.key()))
                 return Unit(dsc.Figure(at.uid, at.content_hash, s["snapshot"], at.figure,
                                        lambda: b"", at.fields, slice=at.slice),
-                            at.container, at.position(), url=at.url)
+                            at.container, at.position(), url=at.url, origin_hash=at.origin_hash)
             s["wrapped"] = True
             self._walk = None
             self.log("info", f"the walk of {self._source} {s['snapshot']} ended: "
                              f"{len(s.get('waiting_list') or []):,} figures wait")
         return self._waiting_next(s)
 
-    def _waiting_next(self, s: dict[str, Any]) -> Unit | None:
+    def _origin_only(self) -> bool:
+        """Her source's pictures are origin-only (RAGE decides), read once."""
+        if getattr(self, "_origin_src", None) is None or self._origin_src[0] != self._source:
+            try:
+                self._origin_src = (self._source, read_run._origin_source(self.root, self._source) is not None)
+            except Exception:   # noqa: BLE001 — an unreadable source: not origin-only here
+                self._origin_src = (self._source, False)
+        return self._origin_src[1]
+
+    def _waiting_next(self, s: dict[str, Any], stopped: bool = False) -> Unit | None:
         waiting = s.get("waiting_list") or []
-        if not waiting and not s.get("waiting_dropped") and not self._out:
+        if not stopped and not waiting and not s.get("waiting_dropped") and not self._out:
             self._complete(s)
             self._idle = f"read {self._source} {s['snapshot']} whole"
             return None
@@ -369,11 +392,16 @@ class ReadProducer:
             return Unit(dsc.Figure(e["uid"], e["content_hash"], s["snapshot"], e["figure"], lambda: b"",
                                    tuple(tuple(kv) for kv in e.get("fields") or ()),
                                    slice=e.get("slice") or ""),
-                        Path(e["container"]), None, url=e.get("url") or "")
+                        Path(e["container"]), None, url=e.get("url") or "",
+                        origin_hash=e.get("origin_hash"))
         n = sum(1 for e in waiting if _entry_key(e) not in self._out)
         from_origin = any(e.get("url") for e in waiting)
+        refused = int(s.get("refused") or 0)
         self._idle = ((f"waits for {n:,} picture{'s' if n != 1 else ''} not fetched yet from "
-                       f"{self._provider()}" if from_origin else
+                       f"{self._provider()}"
+                       + ("; the walk goes on as they land" if stopped else "")
+                       + (f"; {refused:,} picture{'s' if refused != 1 else ''} {self._provider()} "
+                          f"refused: not described" if refused else "") if from_origin else
                        f"waits for {n:,} figure{'s' if n != 1 else ''} her source does not hold yet")
                       + (f" ({s['waiting_dropped']:,} more past the list's bound: the next source "
                          f"snapshot's pass reads them)" if s.get("waiting_dropped") else ""))
@@ -403,16 +431,22 @@ class ReadProducer:
         which move with every landing. A newest rowid below the cursor (an
         operator's removal let a rowid be reused) tries every such figure once
         by its row, and the cursor starts again from there."""
-        low = s.pop("ledger_low", None)
-        cursor = s.get("ledger_rowid")
+        low, rlow = s.pop("ledger_low", None), s.pop("refused_low", None)
+        cursor, rcursor = s.get("ledger_rowid"), s.get("refused_rowid")
         if low is None and cursor is None:
             return []                                    # nothing origin-only waits
         start = min(x for x in (cursor, low) if x is not None)
+        rstart = min((x for x in (rcursor, rlow) if x is not None), default=0)
         from app.rage import origin_figures as of
         with of.Reader(self.root, self._source) as ledger:
-            top, urls = ledger.landed_since(start)
-        reused = cursor is not None and top < cursor
-        s["ledger_rowid"] = top
+            # the newest rowids FIRST (B1 on #1327): what lands while the rows
+            # are read is above them, and the next look finds it
+            top, rtop = ledger.top(), ledger.refused_top()
+            urls = ledger.landed_since(start)[1]
+            # a waiting picture the fetch REFUSED meanwhile is not waited for (B3)
+            urls += ledger.refused_since(rstart)
+        reused = (cursor is not None and top < cursor) or (rcursor is not None and rtop < rcursor)
+        s["ledger_rowid"], s["refused_rowid"] = top, rtop
         if not urls and not reused:
             return []
         came = set(urls)
@@ -424,7 +458,7 @@ class ReadProducer:
         pruned (`read_run.prune`), and the completeness gate opened."""
         from app.plugins.step import source as step_source
         keep = {step_source.native_id(at.uid, at.figure)
-                for at in read_run.walk_figures(self.root, self._source, s["snapshot"]) if at.figure}
+                for at in read_run.walk_figures(self.root, self._source, s["snapshot"]) if at.state == "held"}
         s["removed"] = read_run.prune(self.corpus_root, keep)
         s["complete"] = True
         s["why"] = None
@@ -464,10 +498,14 @@ class ReadProducer:
         import dataclasses
         from app.rage import origin_figures as of
         with of.Reader(self.root, self._source) as ledger:
-            row = ledger.held(unit.url)
-            top = ledger.landed_since(1 << 62)[0] if row is None else None
-        if row is None:
-            return Prep("waiting", rowid=top)
+            # the newest rowids FIRST (B1 on #1327): a picture landing after
+            # the lookup is above them, matched by the next look
+            tops = (ledger.top(), ledger.refused_top())
+            state, row = ledger.state(unit.url, unit.origin_hash)     # the one predicate (B4)
+        if state == "refused":
+            return Prep("refused")
+        if state != "held":
+            return Prep("waiting", rowid=tops)
         unit.fig = dataclasses.replace(unit.fig, figure_sha256=row.sha256)
         return None
 
@@ -535,7 +573,9 @@ class ReadProducer:
 
     def settle(self, unit: Unit, prep: Prep) -> None:
         s = self._progress()
-        if prep.kind == "carried":
+        if prep.kind == "refused":
+            s["refused"] = int(s.get("refused") or 0) + 1
+        elif prep.kind == "carried":
             s["carried"] = int(s.get("carried") or 0) + 1
             self._turn["carried"] += 1
         elif prep.kind == "fault":
@@ -544,10 +584,11 @@ class ReadProducer:
             self._turn["waiting"] += 1
             f = unit.fig
             if prep.rowid is not None:
-                # looked for in the ledger up to this rowid: what lands after
-                # it is matched against it (`_landed`)
-                low = s.get("ledger_low")
-                s["ledger_low"] = prep.rowid if low is None else min(low, prep.rowid)
+                # looked for in the ledger up to these rowids: what lands or is
+                # refused after them is matched against it (`_landed`)
+                for k, v in zip(("ledger_low", "refused_low"), prep.rowid):
+                    low = s.get(k)
+                    s[k] = v if low is None else min(low, v)
             if unit.position is None:            # tried again: still waiting, its new stamp kept
                 self._out.discard(unit.key())
                 for e in s.get("waiting_list") or []:
@@ -560,8 +601,9 @@ class ReadProducer:
                      "container": str(unit.container), "stamp": prep.stamp}
             if unit.url:
                 entry["url"] = unit.url
+                entry["origin_hash"] = unit.origin_hash
             lst.append(entry)
-            if len(lst) > WAITING_KEEP:
+            if len(lst) > WAITING_KEEP and not unit.url:      # an origin-only list stops the walk instead
                 del lst[0]
                 s["waiting_dropped"] = int(s.get("waiting_dropped") or 0) + 1
         self._done(unit)

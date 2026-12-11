@@ -240,13 +240,12 @@ def wanted(plugin, recs, root: Path, name: str, result: Result, *, whole: bool =
                     continue
                 if whole:
                     ledger.named(p.url)
-                h = ledger.held(p.url)
-                if h is not None and h.lastmod == lastmod:
+                state, what = ledger.state(p.url, lastmod)    # the one predicate (B4 on #1327)
+                if state == "held":
                     result.already += 1
                     continue
-                r = ledger.refused(p.url)
-                if r is not None and r[1] == lastmod:
-                    result.refused[r[0]] = result.refused.get(r[0], 0) + 1
+                if state == "refused":
+                    result.refused[what] = result.refused.get(what, 0) + 1
                     continue
                 yield Wanted(p.url, lastmod, pos)
         # the walk ended: what is held and no record names, or names admitted

@@ -149,7 +149,7 @@ def source_figures(root: Path, source_name: str, snapshot_id: str,
             # ORIGIN-ONLY (docs/notes/origin-only-content.md §6): the picture
             # this node fetched, read verified against its sha256; one not
             # fetched yet is the read stage's to wait for, not the hand run's
-            if not at.figure:
+            if at.state != "held":
                 continue
             from app.rage import origin_figures as of
             yield dsc.Figure(at.uid, at.content_hash, snapshot_id, at.figure,
@@ -163,11 +163,12 @@ def source_figures(root: Path, source_name: str, snapshot_id: str,
 
 class At:
     """One figure of the walk, and where it is (`walk_figures`)."""
-    __slots__ = ("part", "uid", "content_hash", "figure", "container", "fields", "slice", "label", "url")
+    __slots__ = ("part", "uid", "content_hash", "figure", "container", "fields", "slice", "label", "url",
+                 "origin_hash", "state")
 
     def __init__(self, part: tuple[str, int], uid: str, content_hash: str, figure: str,
                  container: Path, fields: tuple = (), slice: str = "", label: str | None = None,
-                 url: str = "") -> None:
+                 url: str = "", origin_hash: str | None = None, state: str = "held") -> None:
         self.part = part
         self.uid = uid
         self.content_hash = content_hash
@@ -183,6 +184,11 @@ class At:
         #: this node fetched it (`figure` is "" until then; `container` is
         #: the ledger); "" for a carried figure
         self.url = url
+        #: ORIGIN-ONLY: the record's `origin_hash`, what the picture is judged
+        #: against (`origin_figures.Reader.state`), and its state under it:
+        #: "held", "wanted" (not fetched under it yet) or "refused"
+        self.origin_hash = origin_hash
+        self.state = state
 
     def key(self) -> str:
         """What names this figure within its record: its URL where its
@@ -281,7 +287,11 @@ def _walk_part_origin(d: Path, s, source, ledger, ledger_path: Path, fields: dic
     full images (a thumbnail is the same picture in another size), held or
     not fetched yet — through THE resolution (`figures_of`), on the walk's
     one ledger connection. A picture never admitted (ADAGP and the like) is
-    never walked: it will never be held."""
+    never walked: it will never be held. Each walked picture carries its
+    state under the record's CURRENT `origin_hash` (`Reader.state`, the one
+    predicate the fetch asks too: B4 on #1327): a row of an older notice is
+    "wanted", never read; one refused under it is "refused", counted and
+    never waited for (B3)."""
     from app.pack import records
     from app.rage import origin_figures as of
     for rec in records.iter_records(d / s.path):
@@ -294,14 +304,20 @@ def _walk_part_origin(d: Path, s, source, ledger, ledger_path: Path, fields: dic
         passed = skip_uid is None
         skip_uid = None
         flds = attribution.as_fields(attribution.of_record(rec, fields)) if fields else ()
+        oh = rec.get("origin_hash")
         for f in of.figures_of(source, rec, plugin=source.plugin, ledger=ledger):
-            if f.state not in ("held", "not-fetched") or f.role == "thumbnail":
+            if f.state == "not-admitted" or f.role == "thumbnail":
                 continue
             if not passed:
                 passed = f.url == skip_url
                 continue
-            yield At((s.slice, s.n), rec["uid"], rec["content_hash"], f.sha256 or "", ledger_path,
-                     flds, "", None, url=f.url or "")
+            # judged against the record's CURRENT notice, by the one predicate
+            # the fetch asks too (B4 on #1327): a row of an older notice is
+            # "wanted", never read; one refused under it is counted, never waited for (B3)
+            state, row = ledger.state(f.url, oh)
+            yield At((s.slice, s.n), rec["uid"], rec["content_hash"],
+                     row.sha256 if state == "held" else "", ledger_path, flds, "", None,
+                     url=f.url or "", origin_hash=oh, state=state)
     if skip_uid is not None:
         yield from _walk_part_origin(d, s, source, ledger, ledger_path, fields, only=only)
 

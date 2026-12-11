@@ -197,6 +197,47 @@ class Reader:
         r = self._one("SELECT reason, lastmod FROM refused WHERE url=?", url)
         return (r[0], r[1]) if r else None
 
+    def state(self, url: str, origin_hash: str | None) -> tuple[str, "Held | str | None"]:
+        """THE ONE PREDICATE of a picture against its record's current
+        `origin_hash` (Architecture's B4 on #1327), asked by the fetch
+        (`figure_fetch.wanted`) and the describer alike:
+
+          ("held", row)        a row fetched under this origin_hash;
+          ("refused", reason)  refused under it: not asked again, not waited for;
+          ("wanted", None)     neither — not fetched, or held under an older
+                               notice (the fetch fetches it again).
+
+        A row of an older notice is never "held": its bytes may not be the
+        picture the record names now."""
+        h = self.held(url)
+        if h is not None and h.lastmod == origin_hash:
+            return "held", h
+        r = self.refused(url)
+        if r is not None and r[1] == origin_hash:
+            return "refused", r[0]
+        return "wanted", None
+
+    def top(self) -> int:
+        """The newest rowid of `pictures`: read BEFORE a lookup it guards
+        (B1 on #1327), so a row that lands between the two is above it."""
+        r = self._one("SELECT coalesce(max(rowid), 0) FROM pictures")
+        return int(r[0]) if r else 0
+
+    def refused_top(self) -> int:
+        r = self._one("SELECT coalesce(max(rowid), 0) FROM refused")
+        return int(r[0]) if r else 0
+
+    def refused_since(self, rowid: int) -> list[str]:
+        """The URLs refused after `rowid` (a waiting picture the fetch refused
+        meanwhile is not waited for any more: B3 on #1327)."""
+        if self._con is None:
+            return []
+        try:
+            return [r[0] for r in self._con.execute(
+                "SELECT url FROM refused WHERE rowid > ? ORDER BY rowid", (int(rowid),))]
+        except sqlite3.OperationalError:
+            return []
+
     def landed_since(self, rowid: int) -> tuple[int, list[str]]:
         """The URLs whose rows landed after `rowid`, and the newest rowid:
         what a waiting list is matched against (Architecture's D3 on the
@@ -205,12 +246,14 @@ class Reader:
         if self._con is None:
             return 0, []
         try:
-            rows = self._con.execute("SELECT rowid, url FROM pictures WHERE rowid > ? ORDER BY rowid",
-                                     (int(rowid),)).fetchall()
+            # the newest rowid FIRST (B1 on #1327): a row committed between the
+            # two reads is above the top returned, so the next look finds it
             top = self._con.execute("SELECT coalesce(max(rowid), 0) FROM pictures").fetchone()[0]
+            rows = self._con.execute("SELECT url FROM pictures WHERE rowid > ? AND rowid <= ? ORDER BY rowid",
+                                     (int(rowid), int(top))).fetchall()
         except sqlite3.OperationalError:
             return 0, []
-        return int(top), [r[1] for r in rows]
+        return int(top), [r[0] for r in rows]
 
     def named(self, url: str) -> None:
         """A whole walk met `url`, admitted."""
@@ -263,9 +306,13 @@ def record(root: Path, name: str, url: str, data: bytes, media_type: str, *,
     assert con is not None
     try:
         con.execute("BEGIN IMMEDIATE")
-        con.execute("DELETE FROM pictures WHERE url=?", (url,))     # invariant 2: delete-then-insert
         con.execute("DELETE FROM refused WHERE url=?", (url,))
-        con.execute("INSERT INTO pictures(url, sha256, bytes, media_type, fetched_at, lastmod) "
+        # invariant 2's delete-then-insert as ONE statement: REPLACE deletes the
+        # url's row and inserts it, and the new row takes a rowid ABOVE the
+        # newest — a DELETE then INSERT of the newest row reused its rowid, and
+        # the describer's landing cursor (`Reader.landed_since`) never saw a
+        # picture fetched again (Architecture's P4 on #1327)
+        con.execute("INSERT OR REPLACE INTO pictures(url, sha256, bytes, media_type, fetched_at, lastmod) "
                     "VALUES (?, ?, ?, ?, ?, ?)", (row.url, row.sha256, row.bytes, row.media_type,
                                                   row.fetched_at, row.lastmod))
         con.execute("COMMIT")
@@ -284,8 +331,9 @@ def refuse(root: Path, name: str, url: str, reason: str, *, lastmod: str | None 
     assert con is not None
     try:
         con.execute("BEGIN IMMEDIATE")
-        con.execute("DELETE FROM refused WHERE url=?", (url,))
-        con.execute("INSERT INTO refused(url, reason, at, lastmod) VALUES (?, ?, ?, ?)",
+        # one statement, a rowid above the newest (as `record`'s): the landing
+        # cursor sees a picture refused again
+        con.execute("INSERT OR REPLACE INTO refused(url, reason, at, lastmod) VALUES (?, ?, ?, ?)",
                     (url, reason, int(time.time() if now is None else now), lastmod))
         con.execute("COMMIT")
     finally:
