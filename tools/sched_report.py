@@ -35,6 +35,22 @@ def _names(given):
     return given or [c.name for c in c_mod.load_all()]
 
 
+def _unknown(given) -> list[str]:
+    """The names given that name no collection on this node, each said with
+    the held names that contain it. Every section skips a name it cannot
+    find, so a short name printed nothing at all (2026-12-11: `--queries
+    eurlex5 legi_f` on a node holding eurlex5-nemo-1024 and legi_f-nemo-1024
+    cost München a rerun)."""
+    held = [c.name for c in c_mod.load_all()]
+    out = []
+    for n in given:
+        if n in held:
+            continue
+        near = [h for h in held if n.lower() in h.lower()]
+        out.append(f"no collection named {n!r}" + (f"; held: {', '.join(near)}" if near else ""))
+    return out
+
+
 def _check(con, label: str, sql: str, params, *, sized_rows: int | None = None) -> bool:
     """Plan + time one query. `sized_rows`: the query walks a rowid window
     that the WORKER sizes to a time target in its own process
@@ -373,6 +389,11 @@ def main(argv=None) -> int:
     if not any((args.queries, args.phases, args.rates, args.pool, args.shares,
                 args.gpu, args.all, args.bench)):
         ap.print_help()
+        return 2
+    unknown = _unknown(args.collections)
+    if unknown:
+        for line in unknown:
+            print(f"schedule-report: {line}", file=sys.stderr)
         return 2
     ok = True
     if args.queries or args.all:

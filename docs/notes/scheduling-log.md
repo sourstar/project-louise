@@ -4234,3 +4234,25 @@ the kill):
 gutenberg-nemo gutenberg legi_f` with a 420 s bound. Expected:
 - the window rows read "sized";
 - the peers row stays at ~100 ms or less a collection.
+
+**AFTER for f9620297** (München, live 4d3c7a8, acquire-only, `--queries`;
+/root/measure/schedule-report-after-f962029-queries{,-2}.txt). Every row
+ok, none BAD.
+
+| collection | docs | reindex window at 200k | sized at 100 ms | peers at 200k | peers sized at 100 ms |
+|---|---|---|---|---|---|
+| gutenberg-nemo | 79,866 | 218.7 ms | ~36,520 rows | 57.5 ms (whole collection) | — |
+| gutenberg | 79,866 | 606.5 ms | ~13,167 | 56.2 ms | — |
+| eurlex5-nemo-1024 | 933,268 | 2,431 ms | ~8,226 | 161.6 ms | ~123,747 |
+| legi_f-nemo-1024 | 2,398,417 | 2,581 ms | ~7,747 | 149.7 ms | ~133,557 |
+
+- The peers row is timed at the tool's static width (200k rows, or the
+  whole collection), not at the worker's. The worker reads the peers at the
+  width it sizes the window to:
+  - eurlex5: ~8.2k rows, ≈ 161.6 × 8,226 / 200,000 ≈ 6.6 ms a round;
+  - legi_f: ≈ 5.8 ms a round.
+
+  Before, they read the static 200k: 102–584 ms a round.
+- `--queries eurlex5 legi_f` printed nothing: every section skipped a
+  name it could not find. The tool now refuses a name that is no
+  collection, and says which held names contain it.
