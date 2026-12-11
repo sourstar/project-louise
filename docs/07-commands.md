@@ -2927,7 +2927,14 @@ method = "wikipedia-versions"                  # an ANNOTATIONS collection only 
                                                # then `annotations update` with its output (app/hold/annotation_methods.py,
                                                # docs/notes/annotation-methods.md); absent = the claims are given by hand;
                                                # the Library's card ticks it ("update by itself", 2026-11-13)
-kinds  = ["records", "vectors"]
+kinds  = ["records", "vectors"]               # "figures" on a collection whose Codex marks its figures ORIGIN-ONLY (02, amended
+                                               # 2026-12-10; docs/notes/origin-only-content.md) means FETCHED FROM THE ORIGIN,
+                                               # by this node, for this node: the worker's picture pass after each acquisition
+                                               # (bounded in time, resumed from its cursor, once per snapshot, app/rage/figure_fetch.py),
+                                               # never asked of a peer (holdings.wants no figures member there) and never shared.
+                                               # The Library's grow tick writes it ("Pictures, fetched from the Louvre for this node
+                                               # only"); unticking stops the pass at the next picture and keeps what is held
+                                               # (Architecture, 2026-12-11, K: the existing key, no new one)
 embed  = "on-demand"                           # off | on-demand | all | p2p: what the node's encoder spends, never what search uses;
                                                # all = every part itself ("all local"), p2p = the parts rendezvous gives this node,
                                                # published as it goes ("all p2p", 04 §4.5) — p2p needs share = true (below; 2026-10-19)

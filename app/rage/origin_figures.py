@@ -154,6 +154,69 @@ def held(root: Path, name: str, urls: list[str] | None = None) -> dict[str, Held
         con.close()
 
 
+class Reader:
+    """The ledger read ONE PICTURE AT A TIME, on one connection (Architecture's
+    B2 on 4c: the whole ledger loaded per slice was +612 MiB RSS at 1 M rows,
+    642 B a row, in the worker's main process). Each lookup is a primary-key
+    read; `named()` remembers the URLs a whole walk met in a TEMP table on
+    disk (`temp_store = FILE`), so `unnamed()` counts in SQL, never a
+    million-entry set in memory. Use it as a context manager."""
+
+    def __init__(self, root: Path, name: str) -> None:
+        self._con = _connect(root, name, write=False)
+        self._named = False
+        if self._con is not None:
+            self._con.execute("PRAGMA temp_store = FILE")
+            self._con.execute("PRAGMA query_only = 1")     # the ledger is never written here
+
+    def __enter__(self) -> "Reader":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        if self._con is not None:
+            self._con.close()
+            self._con = None
+
+    def _one(self, sql: str, *args):
+        if self._con is None:
+            return None
+        try:
+            return self._con.execute(sql, args).fetchone()
+        except sqlite3.OperationalError:
+            return None                         # a ledger with no table yet: nothing there
+
+    def count(self) -> int:
+        r = self._one("SELECT count(*) FROM pictures")
+        return int(r[0]) if r else 0
+
+    def held(self, url: str) -> Held | None:
+        r = self._one("SELECT url, sha256, bytes, media_type, fetched_at, lastmod FROM pictures WHERE url=?", url)
+        return Held(*r) if r else None
+
+    def refused(self, url: str) -> tuple[str, str | None] | None:
+        r = self._one("SELECT reason, lastmod FROM refused WHERE url=?", url)
+        return (r[0], r[1]) if r else None
+
+    def named(self, url: str) -> None:
+        """A whole walk met `url`, admitted."""
+        if self._con is None:
+            return
+        if not self._named:
+            self._con.execute("PRAGMA query_only = 0")      # the TEMP table only; the ledger stays read
+            self._con.execute("CREATE TEMP TABLE IF NOT EXISTS named (url TEXT PRIMARY KEY)")
+            self._named = True
+        self._con.execute("INSERT OR IGNORE INTO temp.named(url) VALUES (?)", (url,))
+
+    def unnamed(self) -> tuple[int, int]:
+        """(count, bytes) of the held pictures no `named` URL is."""
+        if not self._named:
+            r = self._one("SELECT count(*), coalesce(sum(bytes), 0) FROM pictures")
+        else:
+            r = self._one("SELECT count(*), coalesce(sum(bytes), 0) FROM pictures "
+                          "WHERE url NOT IN (SELECT url FROM temp.named)")
+        return (int(r[0]), int(r[1])) if r else (0, 0)
+
+
 def record(root: Path, name: str, url: str, data: bytes, media_type: str, *,
            lastmod: str | None = None, now: int | None = None) -> Held:
     """One picture fetched: its bytes stored under their sha256 (written to a

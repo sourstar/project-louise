@@ -58,14 +58,20 @@ shows.
 from __future__ import annotations
 
 import io
+import json
+import os
 import sys
 import threading
+import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterator
 from urllib.parse import urlsplit
 
 import httpx
+
+from app.acquire.claim import AcquisitionBusy
 
 #: the statuses that say the origin does not serve a picture
 GONE = (404, 410)
@@ -103,6 +109,8 @@ class Result:
     deferred: str | None = None
     stopped: bool = False
     failed: int = 0
+    #: the pass's bound was reached: it yields, its cursor kept, to resume
+    yielded: bool = False
     #: held pictures no record names any more, or no longer admitted, and
     #: their bytes: counted, never deleted here (the operator's word, with its size)
     unnamed: int = 0
@@ -120,6 +128,61 @@ class Result:
 class Wanted:
     url: str
     lastmod: str | None
+    #: (shard, record) of the record naming it, in the snapshot's order: the cursor
+    pos: tuple[int, int] = (0, 0)
+
+
+#: THE PASS'S CURSOR (Architecture's condition (a) for 4c): the snapshot the
+#: last pass walked (its hash), whether it walked it to the end, and where a
+#: pass that did not stopped — so a pass runs only on a new snapshot or an
+#: unfinished walk, and resumes where the last one stopped
+PASS = "pass.json"
+
+
+def read_pass(root: Path, name: str) -> dict | None:
+    from app.rage import origin_figures as of
+    try:
+        got = json.loads((of.store_dir(root, name) / PASS).read_text(encoding="utf-8"))
+        return got if isinstance(got, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def write_pass(root: Path, name: str, state: dict) -> None:
+    from app.rage import origin_figures as of
+    import tempfile
+    d = of.store_dir(root, name)
+    d.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=d, prefix=".pass.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(state, sort_keys=True))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, d / PASS)            # whole or absent (invariant 2)
+        from app.text_index import _fsync_dir
+        _fsync_dir(d)                        # ...and the rename itself survives a power cut (N2)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def due(root: Path, name: str) -> bool:
+    """Whether a picture pass has anything to walk: a snapshot it has not
+    walked to the end. The snapshot from the shared load (`seeder.
+    cached_snapshot`: loaded once while its file stays the same) and one small
+    JSON — what the worker asks after each notice pass, never in the round
+    loop (Architecture's condition (g) for 4c)."""
+    from app.hold import collection as col
+    from app.share import seeder
+    snapshot = seeder.cached_snapshot(col.shard_dir_of(root, name))
+    if snapshot is None:
+        return False
+    last = read_pass(root, name)
+    return last is None or last.get("snapshot") != snapshot.hash or not last.get("complete")
 
 
 def refusal(collection, codex) -> str | None:
@@ -137,48 +200,58 @@ def refusal(collection, codex) -> str | None:
     return None
 
 
-def records(shard_tree: Path, snapshot) -> Iterator[dict[str, Any]]:
-    """Every record of the snapshot's shards this node holds, shard by shard."""
+def records(shard_tree: Path, snapshot, start: tuple[int, int] = (0, 0)
+            ) -> Iterator[tuple[tuple[int, int], dict[str, Any]]]:
+    """Every record of the snapshot's shards this node holds, shard by shard,
+    with its (shard, record) place, from `start` on."""
     from app.hold import shard as shard_mod
     from app.pack import records as pack_records
-    for s in snapshot.shards:
+    for i, s in enumerate(snapshot.shards):
+        if i < start[0]:
+            continue
         path = Path(shard_tree) / shard_mod.shard_path(s.slice, s.n)
-        if path.is_file():
-            yield from pack_records.iter_records(path)
+        if not path.is_file():
+            continue
+        for j, rec in enumerate(pack_records.iter_records(path)):
+            if i == start[0] and j < start[1]:
+                continue
+            yield (i, j), rec
 
 
-def wanted(plugin, recs, root: Path, name: str, result: Result) -> Iterator[Wanted]:
+def wanted(plugin, recs, root: Path, name: str, result: Result, *, whole: bool = True
+           ) -> Iterator[Wanted]:
     """The admitted pictures this node does not hold under its record's
-    current `origin_hash`, and has not refused under it, each once."""
+    current `origin_hash`, and has not refused under it. `whole`: the walk
+    starts at the snapshot's first record, so what it never meets is counted
+    (`unnamed`); a resumed walk counts nothing it did not see.
+
+    ONE PICTURE AT A TIME (Architecture's B2 on 4c): each picture is one
+    primary-key lookup in the ledger (`origin_figures.Reader`); nothing grows
+    with the ledger or the walk in memory — a URL two records name is looked
+    up twice, and held the second time."""
     from app.rage import origin_figures as of
-    held = of.held(root, name)
-    refused = of.refused(root, name)
-    result.held_before = len(held)
-    seen: set[str] = set()
-    admitted: set[str] = set()
-    for rec in recs:
-        lastmod = rec.get("origin_hash")
-        for p in of.origin_list(plugin, rec):
-            if p.url in seen:
-                continue
-            seen.add(p.url)
-            if p.admitted:
-                admitted.add(p.url)
-            if not p.admitted:
-                result.not_admitted += 1
-                continue
-            h = held.get(p.url)
-            if h is not None and h.lastmod == lastmod:
-                result.already += 1
-                continue
-            r = refused.get(p.url)
-            if r is not None and r[1] == lastmod:
-                result.refused[r[0]] = result.refused.get(r[0], 0) + 1
-                continue
-            yield Wanted(p.url, lastmod)
-    # the walk ended: what is held and no record names, or names admitted
-    kept = [h for u, h in held.items() if u not in admitted]
-    result.unnamed, result.unnamed_bytes = len(kept), sum(h.bytes for h in kept)
+    with of.Reader(root, name) as ledger:
+        result.held_before = ledger.count()
+        for pos, rec in recs:
+            lastmod = rec.get("origin_hash")
+            for p in dict.fromkeys(of.origin_list(plugin, rec)):
+                if not p.admitted:
+                    result.not_admitted += 1
+                    continue
+                if whole:
+                    ledger.named(p.url)
+                h = ledger.held(p.url)
+                if h is not None and h.lastmod == lastmod:
+                    result.already += 1
+                    continue
+                r = ledger.refused(p.url)
+                if r is not None and r[1] == lastmod:
+                    result.refused[r[0]] = result.refused.get(r[0], 0) + 1
+                    continue
+                yield Wanted(p.url, lastmod, pos)
+        # the walk ended: what is held and no record names, or names admitted
+        if whole:
+            result.unnamed, result.unnamed_bytes = ledger.unnamed()
 
 
 def size_of(data: bytes) -> tuple[int, int] | None:
@@ -223,6 +296,22 @@ def _endpoint(spec, key: str):
     return Endpoint(transport=Transport.HTTPS, url=key)
 
 
+def _waiter(stop) -> Callable[[float], Any]:
+    """A wait a stop ends: the event's own `wait`, or for a stop that is only
+    `is_set()` (the worker's `_AnyStop`) a sleep in short steps."""
+    if hasattr(stop, "wait"):
+        return stop.wait
+
+    def wait(seconds: float) -> None:
+        end = time.monotonic() + float(seconds)
+        while not stop.is_set():
+            left = end - time.monotonic()
+            if left <= 0:
+                return
+            time.sleep(min(0.5, left))
+    return wait
+
+
 def _paced(manager, key: str, spec, stop: threading.Event, sleep) -> str | None:
     """Wait the endpoint's pace — the AIMD interval the notice pass keeps
     (`manager.rate_of`), its spec's `min_interval_s` otherwise — stop-aware.
@@ -243,7 +332,7 @@ def _paced(manager, key: str, spec, stop: threading.Event, sleep) -> str | None:
         wait = manager.pace(key, interval if interval else FLOOR_S)
         if wait <= 0:
             return None
-        (sleep or stop.wait)(wait)                    # a stop wakes the wait
+        (sleep or _waiter(stop))(wait)                    # a stop wakes the wait
 
 
 class _Answer:
@@ -271,10 +360,10 @@ def _ask(client, url: str) -> _Answer:
 def fetch(collection, codex, *, root: Path, plugin, stop: threading.Event | None = None,
           client_for: Callable[[str], Any] | None = None, sleep: Callable[[float], Any] | None = None,
           say: Callable[[str], None] = lambda m: print(m, file=sys.stderr),
-          dry_run: bool = False, spec=None, manager=None) -> Result:
-    """One pass over the collection's records (module docstring)."""
-    from app.acquire import engine
-    from app.acquire.spec import RemoteFile, TransportError
+          dry_run: bool = False, spec=None, manager=None, bound_s: float | None = None,
+          clock: Callable[[], float] = time.monotonic) -> Result:
+    """One pass over the collection's records (module docstring), resumed
+    from the cursor a pass over the same snapshot left (`PASS`)."""
     from app.acquire.specs import ACQUIRE_REGISTRY
     from app.hold import collection as col
     from app.share import seeder
@@ -297,23 +386,104 @@ def fetch(collection, codex, *, root: Path, plugin, stop: threading.Event | None
     max_side = getattr(plugin, "origin_figures_max_side", None)
     stop = stop or threading.Event()
     result = Result()
-    todo = wanted(plugin, records(shard_tree, snapshot), root, name, result)
     if dry_run:
-        n = sum(1 for _ in todo)
-        say(f"{name}: {n} picture(s) to fetch, {result.already} held, {result.not_admitted} not admitted, "
-            f"{sum(result.refused.values())} refused before")
-        return result
+        return _dry_run(plugin, shard_tree, snapshot, root, name, result, say)
+    # ONE WRITER (Architecture's B2 on 4c): `hold records fetch --figures`, in
+    # its own process, and the worker's slice both write the ledger and move
+    # the cursor. Both take the collection's ACQUISITION CLAIM (app/acquire/
+    # claim.py, the flock the notice pass takes), held from the cursor's read
+    # to its write; the one that finds it held defers and says so
+    try:
+        with claim(collection, spec) as renew:
+            _pass(plugin, shard_tree, snapshot, root, name, collection, spec, manager, statuses,
+                  max_side, stop, sleep, say, client_for, result, bound_s, clock, renew)
+    except AcquisitionBusy as e:
+        result.deferred = (f"another fetch of {name} is running (its notices, or a picture pass in "
+                           f"another process); the pictures wait for it to end — {e}")[:400]
+        say(f"{name}: {result.deferred}")
+    return result
+
+
+def _dry_run(plugin, shard_tree, snapshot, root, name, result, say) -> Result:
+    last = read_pass(root, name)
+    start = (0, 0)
+    if last is not None and last.get("snapshot") == snapshot.hash and not last.get("complete"):
+        start = (int(last.get("shard", 0)), int(last.get("record", 0)))
+    n = sum(1 for _ in wanted(plugin, records(shard_tree, snapshot, start), root, name, result,
+                              whole=start == (0, 0)))
+    say(f"{name}: {n} picture(s) to fetch, {result.already} held, {result.not_admitted} not admitted, "
+        f"{sum(result.refused.values())} refused before")
+    return result
+
+
+@contextmanager
+def claim(collection, spec):
+    """The collection's acquisition claim (app/acquire/claim.py), yielding a
+    `renew()` that keeps its row fresh while the pass walks."""
+    from app import db
+    from app.acquire import claim as claim_mod
+    source_id = getattr(spec, "source_id", None) or collection.name
+    con = db.connect(collection)
+    try:
+        with claim_mod.acquisition_claim(con, source_id):
+            last = [time.time()]
+
+            def renew() -> None:
+                last[0] = claim_mod.refresh_claim(con, source_id, last[0])
+            yield renew
+    finally:
+        con.close()
+
+
+def _pass(plugin, shard_tree, snapshot, root, name, collection, spec, manager, statuses, max_side,
+          stop, sleep, say, client_for, result, bound_s, clock, renew) -> None:
+    last = read_pass(root, name)
+    start = (0, 0)
+    if last is not None and last.get("snapshot") == snapshot.hash and not last.get("complete"):
+        start = (int(last.get("shard", 0)), int(last.get("record", 0)))
+    todo = wanted(plugin, records(shard_tree, snapshot, start), root, name, result, whole=start == (0, 0))
+    at = [start]
+    until = None if bound_s is None else clock() + float(bound_s)
+    try:
+        _walk(_renewing(todo, renew), at, name, root, collection, spec, manager, statuses, max_side,
+              stop, sleep, say, client_for, result, until, clock)
+    finally:
+        # the cursor, whatever ended the pass (a crash included): the record
+        # in flight is walked again, its held pictures asking nothing — so
+        # it never stands past a picture whose ledger row is not committed
+        done = not (result.stopped or result.deferred or result.yielded) and sys.exc_info()[0] is None
+        write_pass(root, name, {"snapshot": snapshot.hash, "complete": done, "shard": at[0][0],
+                                "record": at[0][1], "at": int(time.time())})
+
+
+def _renewing(todo, renew):
+    for w in todo:
+        renew()                  # the claim's row kept fresh (one write a minute at most)
+        yield w
+
+
+def _walk(todo, at, name, root, collection, spec, manager, statuses, max_side, stop, sleep, say,
+          client_for, result: Result, until: float | None = None, clock=time.monotonic) -> None:
+    from app.acquire import engine
+    from app.acquire.spec import RemoteFile, TransportError
     in_a_row = 0
     for w in todo:
+        at[0] = w.pos
+        if until is not None and clock() >= until:
+            # A BOUNDED SLICE (Architecture's condition (e) for 4c): a ~1 M
+            # picture walk is days at the notices' pace; it yields, its cursor
+            # kept, so it never holds the notices' own re-asks behind it
+            result.yielded = True
+            return
         key = origin_of(w.url)
         while True:
             held = _paced(manager, key, spec, stop, sleep)
             if held == "stopped":
                 result.stopped = True
-                return result
+                return
             if held is not None:
                 result.deferred = held
-                return result
+                return
             try:
                 r = _ask(client_for(w.url), w.url)
             except httpx.TransportError as e:
@@ -321,8 +491,8 @@ def fetch(collection, codex, *, root: Path, plugin, stop: threading.Event | None
                 in_a_row += 1
                 if in_a_row >= DEFERRALS:
                     result.deferred = f"{key} unreachable: {type(e).__name__}: {e}"[:300]
-                    return result
-                (sleep or stop.wait)(RETRY_S)
+                    return
+                (sleep or _waiter(stop))(RETRY_S)
                 continue
             if r.status_code in statuses:
                 # THE ORIGIN REFUSED US (spec.RateLimit.refusal_statuses): the
@@ -333,15 +503,15 @@ def fetch(collection, codex, *, root: Path, plugin, stop: threading.Event | None
                 engine._refused(_endpoint(spec, key), RemoteFile(rel_path=w.url, remote=w.url), spec,
                                 manager, key, r.status_code, err, collection)
                 result.deferred = f"the origin refused us ({r.status_code}); {key} cools down"
-                return result
+                return
             if r.status_code in DEFER or r.status_code >= 500:
                 in_a_row += 1
                 wait = _retry_after(r)
                 wait = RETRY_S if wait is None else wait
                 if in_a_row >= DEFERRALS or wait > RETRY_AFTER_MAX_S:
                     result.deferred = f"the origin answered {r.status_code}, Retry-After {wait:.0f} s"
-                    return result
-                (sleep or stop.wait)(wait)
+                    return
+                (sleep or _waiter(stop))(wait)
                 continue
             in_a_row = 0
             if r.status_code in GONE:
@@ -354,7 +524,6 @@ def fetch(collection, codex, *, root: Path, plugin, stop: threading.Event | None
             else:
                 _land(root, name, w, r, max_side, result)
             break
-    return result
 
 
 def _refuse(root: Path, name: str, w: Wanted, why: str, result: Result) -> None:
@@ -382,6 +551,7 @@ def _land(root: Path, name: str, w: Wanted, r: httpx.Response, max_side: int | N
 def report(name: str, result: Result) -> str:
     refused = ", ".join(f"{n} {why}" for why, n in sorted(result.refused.items())) or "none"
     tail = (" — stopped; re-run to resume" if result.stopped else
+            " — its time slice is spent; resumed where it stopped" if result.yielded else
             f" — deferred: {result.deferred}; re-run later" if result.deferred else "")
     unnamed = (f"; {result.unnamed} held picture(s) no record names or admits any more "
                f"({result.unnamed_bytes:,} bytes), kept until the operator removes them"

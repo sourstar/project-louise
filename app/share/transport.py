@@ -345,7 +345,7 @@ def fetch_members(root: Path, name: str, codex, *, slices, kinds, ack_missing: b
     if snap is None:
         return out
     out["snapshot_id"] = snap.snapshot_id
-    want = holdings.wanted(snap, slices=slices, kinds=kinds)
+    want = holdings.wanted(snap, slices=slices, kinds=kinds, codex=codex)
     out["wanted"] = len(want)
     if ack_missing and any(m.name not in shard_mod.TERMS_MEMBERS for m in want):
         want = [m for m in want if m.name in shard_mod.TERMS_MEMBERS]
@@ -602,7 +602,7 @@ def beat(collections, cons: dict, node_con, *, worker_state: str, session_factor
         snap = seeder.current_snapshot(shard_dir)
         if snap is None:
             continue
-        want = holdings.wanted(snap, slices=c.slices, kinds=c.kinds)
+        want = holdings.wanted(snap, slices=c.slices, kinds=c.kinds, codex=getattr(c, "codex", None))
         if ack_missing:
             want = [m for m in want if m.name in shard_mod.TERMS_MEMBERS]
         todo = holdings.missing(shard_dir, want, holdings.marks(con))

@@ -60,22 +60,22 @@ def test_member_names_say_their_kind_and_slice():
 
 def test_wanted_is_the_file_s_slices_and_kinds_with_the_whole_collection_members_terms_first(tmp_path):
     d, snap, data = a_snapshot(tmp_path)
-    names = [m.name for m in holdings.wanted(snap, slices="all", kinds=("records", "vectors"))]
+    names = [m.name for m in holdings.wanted(snap, slices="all", kinds=("records", "vectors"), codex=None)]
     assert names == ["terms", "calibration-abc", "validation", "records-year=2023", "records-year=2024"], \
         "terms first, then the whole-collection members, then the slices; vectors come as bundles, not here"
-    names = [m.name for m in holdings.wanted(snap, slices=("year=2024",), kinds=("records",))]
+    names = [m.name for m in holdings.wanted(snap, slices=("year=2024",), kinds=("records",), codex=None)]
     assert names == ["terms", "calibration-abc", "validation", "records-year=2024"]
-    names = [m.name for m in holdings.wanted(snap, slices=(), kinds=("records",))]
+    names = [m.name for m in holdings.wanted(snap, slices=(), kinds=("records",), codex=None)]
     assert names == ["terms", "calibration-abc", "validation"], "no slice: the whole-collection members alone"
-    assert [m.name for m in holdings.wanted(snap, slices="all", kinds=("relations",))] == \
+    assert [m.name for m in holdings.wanted(snap, slices="all", kinds=("relations",), codex=None)] == \
         ["terms", "calibration-abc", "validation"], "no relations shards in this snapshot"
     d2, snap2, _ = a_snapshot(tmp_path / "green", terms=False)
-    assert "terms" not in [m.name for m in holdings.wanted(snap2, slices="all", kinds=("records",))]
+    assert "terms" not in [m.name for m in holdings.wanted(snap2, slices="all", kinds=("records",), codex=None)]
 
 
 def test_held_and_missing_are_by_presence_at_the_snapshot_s_size(tmp_path):
     d, snap, data = a_snapshot(tmp_path)
-    want = holdings.wanted(snap, slices="all", kinds=("records",))
+    want = holdings.wanted(snap, slices="all", kinds=("records",), codex=None)
     assert len(holdings.missing(d, want)) == 7, "nothing on disk: every file of every wanted member"
     for path in ("records/year=2023/00001.jsonl.zst", "records/year=2023/00002.jsonl.zst", "LICENSE-TERMS"):
         (d / path).parent.mkdir(parents=True, exist_ok=True)
