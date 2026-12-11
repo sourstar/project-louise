@@ -35,9 +35,10 @@ answer) and its `/ask/query`, `/v1/chat/completions`, `ask` over HTTP
   some evidence and decide in some days"): when it was first asked
   (`model_load.ensure_loaded`, or the call itself for speech) and first
   answered (`model_use.touch`; for the chat model the first word), the state
-  it was met in — `resident`, `paged` (its process's buffers in host memory,
-  at least gpu.GpuProcess.PUSHED_OUT_FLOOR), `parked`, `cold` — and how it
-  got there, and the bytes its process took back on the card between the
+  it was met in — `resident`, `paged`, `parked`, `cold` — and how it
+  got there (paged: at least the floor of what it holds on the card at rest,
+  `rest_bytes`, missing from it — `_state`), and the bytes its process took
+  back on the card between the
   sample before the ask and the first after the answer. A load made AHEAD
   of its stage (question_card's loads ahead and after the search,
   model_load's load behind its caller: `ahead`) is the question's first ask
@@ -532,7 +533,8 @@ class Trace:
             before = _reading(self._procs, at_first, before=True) if at_first is not None else None
             after = _reading(self._procs, at_answered, before=False) if at_answered is not None else None
             b, a = _held(before, pids), _held(after, pids)
-            state = _state(u, b)
+            rest = _safe(_rest_of, server, model) if b is not None else None
+            state = _state(u, b, rest)
             done = first_word if model == config.CHAT_MODEL and first_word is not None else answered
             e = {"server": server, "model": model, "ahead_ms": u.get("ahead"),
                  "ahead_ready_ms": u.get("ahead_ready"), "asked_ms": asked,
@@ -550,6 +552,7 @@ class Trace:
                 e["reading_before_ms"] = round(before[0], 1)
             if b is not None:
                 e["card_bytes_before"], e["host_bytes_before"] = b
+                e["rest_bytes"] = rest
             if after is not None:
                 e["reading_after_ms"] = round(after[0], 1)
             if a is not None:
@@ -582,17 +585,42 @@ def _held(reading, pids: set) -> tuple[int, int] | None:
     return sum(int(p.get("vram") or 0) for p in mine), sum(int(p.get("host") or 0) for p in mine)
 
 
-def _state(use: dict, held: tuple[int, int] | None) -> str | None:
-    """How the question met the model: parked, cold (not loaded), paged (its
-    buffers in host memory past the panel's floor), resident; None unread."""
+def _rest_of(server: str, model: str) -> int | None:
+    """What `model` holds on the card AT REST, where this node knows it: the
+    figure the eviction judges "in host memory" against
+    (`resident.rest_known`, `model_evict.host_leftovers`)."""
+    from app import resident
+    return resident.rest_known(server, model, resident._memory_now())
+
+
+def _state(use: dict, held: tuple[int, int] | None, rest: int | None = None) -> str | None:
+    """How the question met the model: parked, cold (not loaded), paged,
+    resident; None unread.
+
+    PAGED IS WHAT IS MISSING FROM THE CARD, NEVER WHAT IS IN HOST MEMORY
+    (München's rows of 2026-12-11). A model holds host buffers by design: the
+    9B chat held 680.9 MB there before and after each of three answers, with
+    9,993 MB on the card, unmoved: most likely llama.cpp's input layer (the
+    token table, kept in the card's pinned host buffer type) and its
+    host-side compute buffer. Judged by its host bytes (at least PUSHED_OUT_FLOOR), every
+    resident chat read "paged", and paging's cost bucket held resident answers.
+    So, where its rest is known (`rest`), a model is paged when at least the
+    floor of it is missing from the card (half its rest for a model smaller
+    than twice the floor). Where the rest is unknown, it is paged as the
+    panel says a process is pushed out (`gpu.GpuProcess.pushed_out`): more
+    of it in host memory than on the card."""
     from app import gpu
     if use.get("parked"):
         return "parked"
     if use.get("loaded") is False:
         return "cold"
-    if held is not None:
-        return "paged" if held[1] >= gpu.GpuProcess.PUSHED_OUT_FLOOR else "resident"
-    return None
+    if held is None:
+        return None
+    card, host = held
+    floor = gpu.GpuProcess.PUSHED_OUT_FLOOR
+    if rest:
+        return "paged" if rest - card >= min(floor, rest // 2) else "resident"
+    return "paged" if host >= floor and host > card else "resident"
 
 
 def _last_event_of(model: str, before: float, collection: Any) -> list | None:

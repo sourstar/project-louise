@@ -22,6 +22,21 @@ import sys
 from pathlib import Path
 
 MIB = 1 << 20
+#: app/gpu.py GpuProcess.PUSHED_OUT_FLOOR (this tool runs with -I, outside the app)
+PUSHED_OUT_FLOOR = 256 << 20
+
+
+def state_of(u: dict) -> str:
+    """The state the entry says, but a `paged` written before 2026-12-11 is
+    judged again (app/query_trace.py `_state`). Those lines have no `rest_bytes`.
+    They said `paged` for any 256 MiB in host memory, and the 9B chat holds
+    680.9 MB there by design. Judged again by the rule kept where the rest is
+    unknown: more of it in host memory than on the card."""
+    state = u.get("state") or "unread"
+    card, host = u.get("card_bytes_before"), u.get("host_bytes_before")
+    if state == "paged" and "rest_bytes" not in u and isinstance(card, int) and isinstance(host, int):
+        return "paged" if host >= PUSHED_OUT_FLOOR and host > card else "resident"
+    return state
 
 
 def uses(files: list[Path]) -> list[dict]:
@@ -54,7 +69,7 @@ def summary(entries: list[dict]) -> list[dict]:
     them (a use with no ask, or no answer, has no time)."""
     groups: dict[tuple[str, str], list[dict]] = {}
     for u in entries:
-        groups.setdefault((u["model"], u.get("state") or "unread"), []).append(u)
+        groups.setdefault((u["model"], state_of(u)), []).append(u)
     rows = []
     for (model, state), us in sorted(groups.items()):
         times = [float(u["first_output_ms"]) for u in us if isinstance(u.get("first_output_ms"), (int, float))]
