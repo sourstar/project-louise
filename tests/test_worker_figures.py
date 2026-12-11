@@ -126,3 +126,67 @@ def test_a_peer_is_never_asked_for_an_origin_only_picture(tmp_path):
     without = [m.name for m in holdings.wanted(snap, slices="all", kinds=("records", "vectors"))]
     assert with_figures == without
     assert not any(holdings.kind_of(n) == "figures" for n in with_figures)
+
+
+def test_an_acquisition_asked_mid_slice_ends_it_at_the_next_picture_and_then_runs(monkeypatch, logged):
+    """Architecture's B1 on 4c: the slice runs in the acquisition thread, and
+    `_acquire` used to return silently beside it — a discovery, a file edit or
+    a claim retry asking a fetch then waited 360 min. Now the slice ends at its
+    next picture (its cursor kept by the fetch's own `finally`) and the fetch
+    asked is re-armed, started once the thread is gone."""
+    from app.acquire.specs import LOUVRE_SPEC
+    col = SimpleNamespace(**vars(_col()), acquire_enabled=True, profile="full")
+    in_slice, ended = threading.Event(), threading.Event()
+
+    def fetch(c, codex, **kw):
+        in_slice.set()
+        while not kw["stop"].is_set():
+            __import__("time").sleep(0.01)
+        return ff.Result(fetched=1, stopped=True)
+    monkeypatch.setattr(ff, "due", lambda root, name: True)
+    monkeypatch.setattr(ff, "fetch", fetch)
+    monkeypatch.setitem(worker.ACQUIRE_REGISTRY, "louvre", LOUVRE_SPEC)
+    monkeypatch.setattr(worker, "_is_frozen", lambda name: False)
+    started = []
+    monkeypatch.setattr(worker, "_acquire_worker", lambda *a: started.append(a))
+
+    def slice_thread():
+        worker._figure_pass(_Con(), col, threading.Event(), started=__import__("time").time())
+        ended.set()
+    t = threading.Thread(target=slice_thread)
+    monkeypatch.setitem(worker._acquire_threads, "louvre", t)
+    try:
+        t.start()
+        assert in_slice.wait(5.0)
+        worker._acquire(_Con(), col, "its file changed")
+        assert ended.wait(5.0), "the slice ended at its next picture"
+        t.join(5.0)
+        assert "louvre" in worker._paused_aborts and started == [], "re-armed, not started beside it"
+        assert "acquisition asked meanwhile" in logged[-1][2]
+        asked = []
+        monkeypatch.setattr(worker, "_discover", lambda con, c, why: asked.append(why))
+        worker._rearm_paused_aborts([col], {}, pipeline=False, cons={"louvre": _Con()}, known=[col])
+        assert asked == ["its file changed"], "the asked fetch runs once the thread is gone"
+        assert "louvre" not in worker._in_figure_slice
+    finally:
+        worker._paused_aborts.discard("louvre")
+        worker._rearm_reason.pop("louvre", None)
+        worker._figure_yield_event("louvre").clear()
+
+
+def test_a_shelve_or_a_box_move_stops_the_slice(monkeypatch, logged):
+    """B3: the slice's stop is the acquisition thread's, `_gone_event` in it —
+    a retirement ends it at its next picture (the store left whole:
+    the fetch's own test of a retirement mid-pass)."""
+    seen = {}
+    monkeypatch.setattr(ff, "due", lambda root, name: True)
+    monkeypatch.setattr(ff, "fetch", lambda c, codex, **kw: seen.update(kw) or ff.Result())
+    gone = worker._gone_event("louvre")
+    stop = worker._AnyStop(worker._stop, gone)        # as `_acquire_worker` builds it
+    worker._figure_pass(_Con(), _col(), stop, started=0.0)
+    assert not seen["stop"].is_set()
+    gone.set()
+    try:
+        assert seen["stop"].is_set()
+    finally:
+        gone.clear()

@@ -79,6 +79,9 @@ def node(tmp_path, monkeypatch):
         # one shard: (0, j) for the j-th record
         return iter([((0, j), r) for j, r in enumerate(recs) if (0, j) >= start])
     monkeypatch.setattr(ff, "records", records)
+    import contextlib
+    real_claim = ff.claim
+    monkeypatch.setattr(ff, "claim", lambda c, spec: contextlib.nullcontext(lambda: None))
     drawn = []
     from app.acquire import budget
     monkeypatch.setattr(budget, "acquire_bytes", lambda n: drawn.append(n))
@@ -91,7 +94,8 @@ def node(tmp_path, monkeypatch):
     clock = FakeClock(start=1000.0)
     manager = TransferManager(platform=_manager()._platform, clock=clock)
     return SimpleNamespace(root=root, col=col, recs=recs, drawn=drawn, clock=clock, manager=manager,
-                           spec=LOUVRE_SPEC, key="https://collections.louvre.fr")
+                           spec=LOUVRE_SPEC, key="https://collections.louvre.fr", real_claim=real_claim,
+                           monkeypatch=monkeypatch, tmp=tmp_path)
 
 
 def _run(node, origin, **kw):
@@ -381,3 +385,63 @@ def test_a_stop_or_a_crash_keeps_the_cursor_at_the_record_in_flight(node):
         _run(node, Crashing(dict(answers)))
     state = ff.read_pass(node.root, "louvre")
     assert not state["complete"] and state["record"] == 3, "the record in flight, walked again"
+
+
+def _store_is_whole(node) -> None:
+    """Every picture the ledger names is on disk under its sha256, and no
+    temporary file is left beside it (B3: shelved or boxed mid-slice)."""
+    import hashlib
+    for url, h in of.held(node.root, "louvre").items():
+        assert hashlib.sha256(of.path_of(node.root, "louvre", h.sha256).read_bytes()).hexdigest() == h.sha256
+    assert not [p for p in of.store_dir(node.root, "louvre").rglob("*.tmp")], "no half-written file"
+
+
+def test_a_retirement_mid_pass_leaves_every_picture_the_ledger_names_whole(node):
+    """The operator's ask, "keep the images in the shelved and boxed states":
+    a shelve or a box move sets the stop (`_gone_event`, in the worker's stop)
+    while a picture is in flight; it lands whole, nothing after it is asked."""
+    answers = _many(node, 4)
+    stop = threading.Event()
+
+    class Retired(_Origin):
+        def stream(self, method, url, timeout=None):
+            if url.endswith("m1.JPG"):
+                stop.set()
+            return super().stream(method, url, timeout)
+    origin = Retired(dict(answers))
+    out = _run(node, origin, stop=stop)
+    assert out.stopped and len(origin.asked) == out.fetched
+    _store_is_whole(node)
+
+
+def test_two_writers_of_one_collection_exclude_each_other_through_the_acquisition_claim(node):
+    """B2: `hold records fetch --figures` and the worker's slice take the same
+    flock the notice pass takes; the one that finds it held defers, asks
+    nothing, moves no cursor, and says so."""
+    from app import collections as collections_mod, db
+    from app.acquire import claim as claim_mod
+    node.monkeypatch.setattr(ff, "claim", node.real_claim)
+    corpus = node.tmp / "corpus"
+    corpus.mkdir()
+    col = collections_mod.Collection(
+        name="louvre", plugin="louvre", profile=None, embed_mode_default=None, corpus_dir=corpus,
+        manifest_path=node.tmp / "manifest.db", fts_dir=node.tmp / "fts", lance_dir=node.tmp / "lancedb")
+    node.col = SimpleNamespace(name="louvre", plugin="louvre", codex=node.col.codex,
+                               manifest_path=col.manifest_path)
+    node.monkeypatch.setattr(db, "connect", lambda c, _real=db.connect: _real(col))
+    other = db.connect(col)
+    said = []
+    with claim_mod.acquisition_claim(other, "louvre"):        # the other writer, mid-pass
+        origin = _Origin({A: SMALL, C: SMALL})
+        out = ff.fetch(node.col, node.col.codex, root=node.root, plugin=_Plugin(), spec=node.spec,
+                       manager=node.manager, client_for=lambda url: origin, say=said.append,
+                       sleep=node.clock.advance)
+    assert out.deferred and out.exit_code() == 3 and origin.asked == []
+    assert ff.read_pass(node.root, "louvre") is None, "no cursor moved"
+    assert "another fetch of louvre is running" in said[0]
+    origin = _Origin({A: SMALL, C: SMALL})
+    out = ff.fetch(node.col, node.col.codex, root=node.root, plugin=_Plugin(), spec=node.spec,
+                   manager=node.manager, client_for=lambda url: origin, say=said.append,
+                   sleep=node.clock.advance)
+    assert out.fetched == 2 and out.exit_code() == 0, "the claim given back: the pass runs"
+    other.close()

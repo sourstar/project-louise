@@ -2950,13 +2950,14 @@ def _apply_fetch_change(con, prev, kept) -> None:
     with _acquire_lock:
         t = _acquire_threads.get(kept.name)
         running = t is not None and t.is_alive()
+        what = _fetch_in_flight(kept.name)
         if running:
             _fetch_changed_event(kept.name).set()
     was = before.stated() if before is not None else "none"
     now = after.stated() if after is not None else "none"
     db.log_event(con, "info", "acquire",
                  f"{kept.name}: its [fetch] changed ({was} -> {now}): "
-                 + ("the corpus fetch in flight ends at its next unit and starts again under the new "
+                 + (f"the {what} in flight ends at its next unit and the corpus fetch starts again under the new "
                     "values — what landed is kept, nothing is marked failed" if running
                     else "the next corpus fetch applies it"))
 
@@ -2970,7 +2971,7 @@ def _apply_acquire_switch(con, prev, kept) -> None:
     if prev.acquire_enabled and not kept.acquire_enabled:
         _acquire_off_event(kept.name).set()
         with _acquire_lock:
-            running = [what for what, threads in (("corpus fetch", _acquire_threads),
+            running = [what for what, threads in ((_fetch_in_flight(kept.name), _acquire_threads),
                                                   ("archive fetch", _archive_threads))
                        if (t := threads.get(kept.name)) is not None and t.is_alive()]
         db.log_event(con, "info", "acquire",
@@ -3037,6 +3038,36 @@ def _figures_off_event(name: str) -> threading.Event:
         return _figures_off_events.setdefault(name, threading.Event())
 
 
+#: the collections whose acquisition thread is in its picture slice now, and
+#: the event that ends that slice at its next picture. Guarded by `_acquire_lock`
+_in_figure_slice: set[str] = set()
+_figure_yield_events: dict[str, threading.Event] = {}
+
+
+def _figure_yield_event(name: str) -> threading.Event:
+    with _figures_off_lock:
+        return _figure_yield_events.setdefault(name, threading.Event())
+
+
+def _preempt_figure_slice(name: str) -> bool:
+    """AN ASKED ACQUISITION PRE-EMPTS THE PICTURE SLICE (Architecture's B1 on
+    4c): the slice runs in the acquisition thread, and `_acquire` returns
+    silently beside a live one — a discovery, a file edit or a claim retry
+    asking a fetch meanwhile was dropped until the next discovery. The slice
+    ends at its next picture (its cursor kept) and the caller re-arms the fetch
+    for when the thread is gone. True when the thread is in its slice. Called
+    under `_acquire_lock`."""
+    if name not in _in_figure_slice:
+        return False
+    _figure_yield_event(name).set()
+    return True
+
+
+def _fetch_in_flight(name: str) -> str:
+    """What the collection's acquisition thread is doing, in words (N1)."""
+    return "picture pass" if name in _in_figure_slice else "corpus fetch"
+
+
 def _holds_origin_figures(collection) -> bool:
     """The file's `kinds` holds "figures" and the Codex marks them origin-only."""
     if collection is None or "figures" not in tuple(getattr(collection, "kinds", None) or ()):
@@ -3084,12 +3115,22 @@ def _figure_pass(con, collection, stop, started: float) -> None:
         if not figure_fetch.due(root, name):
             return
         plugin = collections_mod.PLUGIN_REGISTRY.get(collection.plugin)
-        result = figure_fetch.fetch(
-            collection, collection.codex, root=root, plugin=plugin,
-            stop=_AnyStop(stop, _figures_off_event(name)), bound_s=_figure_slice_s(started),
-            say=lambda m: db.log_event(con, "warn", "figures", m[:400]))
+        preempt = _figure_yield_event(name)
+        with _acquire_lock:
+            preempt.clear()
+            _in_figure_slice.add(name)
+        try:
+            result = figure_fetch.fetch(
+                collection, collection.codex, root=root, plugin=plugin,
+                stop=_AnyStop(stop, _figures_off_event(name), preempt), bound_s=_figure_slice_s(started),
+                say=lambda m: db.log_event(con, "warn", "figures", m[:400]))
+        finally:
+            with _acquire_lock:
+                _in_figure_slice.discard(name)
         level = "warn" if (result.deferred or result.failed) else "info"
-        db.log_event(con, level, "figures", figure_fetch.report(name, result)[:600])
+        why = (" — ended for an acquisition asked meanwhile, which starts now; the pictures resume "
+               "after it" if preempt.is_set() else "")
+        db.log_event(con, level, "figures", (figure_fetch.report(name, result) + why)[:600])
     except figure_fetch.FigureFetchRefused as e:
         db.log_event(con, "info", "figures", f"{name}: no pictures fetched — {e}"[:400])
     except Exception as e:   # noqa: BLE001 — never the acquisition pass's failure (condition (h))
@@ -3449,6 +3490,12 @@ def _acquire(con, collection, reason: str) -> None:
     with _acquire_lock:
         existing = _acquire_threads.get(collection.name)
         if existing is not None and existing.is_alive():
+            if _preempt_figure_slice(collection.name):
+                # IN ITS PICTURE SLICE: ended at its next picture, and this
+                # fetch asked again once the thread is gone (B1 on 4c)
+                _paused_aborts.add(collection.name)
+                _rearm_reason.setdefault(collection.name, reason)
+                return
             if off.is_set():
                 # TURNED OFF AND ON AGAIN while the fetch the "off" stopped is
                 # still unwinding: this call would return silently and the
@@ -4744,6 +4791,7 @@ def _retry_refused_fetches(due: list[str], all_collections, cons, known) -> None
                 continue
             t = _acquire_threads.get(n)
             if t is not None and t.is_alive():
+                _preempt_figure_slice(n)       # a picture slice yields to the retry (B1 on 4c)
                 # THE REFUSED THREAD STILL ENDING (its log write may wait out the
                 # busy timeout): `_acquire` would return silently beside it and
                 # the retry would be gone — D6 again (the third read, run)
@@ -4814,6 +4862,9 @@ def _ask_again(active, node_con=None) -> list[str]:
         _ask_again_owed.update(asked)
         live = {c.name: c for c in active}
         _ask_again_owed.intersection_update(live)    # not run now: its manifest keeps the request
+        for n in _ask_again_owed:
+            if (t := _acquire_threads.get(n)) is not None and t.is_alive():
+                _preempt_figure_slice(n)           # a picture slice yields to the re-ask (B1 on 4c)
         due = sorted(n for n in _ask_again_owed
                      if not any((t := threads.get(n)) is not None and t.is_alive()
                                 for threads in (_acquire_threads, _ask_again_threads)))

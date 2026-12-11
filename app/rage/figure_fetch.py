@@ -63,12 +63,15 @@ import os
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterator
 from urllib.parse import urlsplit
 
 import httpx
+
+from app.acquire.claim import AcquisitionBusy
 
 #: the statuses that say the origin does not serve a picture
 GONE = (404, 410)
@@ -157,6 +160,8 @@ def write_pass(root: Path, name: str, state: dict) -> None:
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, d / PASS)            # whole or absent (invariant 2)
+        from app.text_index import _fsync_dir
+        _fsync_dir(d)                        # ...and the rename itself survives a power cut (N2)
     except BaseException:
         try:
             os.unlink(tmp)
@@ -384,21 +389,67 @@ def fetch(collection, codex, *, root: Path, plugin, stop: threading.Event | None
     max_side = getattr(plugin, "origin_figures_max_side", None)
     stop = stop or threading.Event()
     result = Result()
+    if dry_run:
+        return _dry_run(plugin, shard_tree, snapshot, root, name, result, say)
+    # ONE WRITER (Architecture's B2 on 4c): `hold records fetch --figures`, in
+    # its own process, and the worker's slice both write the ledger and move
+    # the cursor. Both take the collection's ACQUISITION CLAIM (app/acquire/
+    # claim.py, the flock the notice pass takes), held from the cursor's read
+    # to its write; the one that finds it held defers and says so
+    try:
+        with claim(collection, spec) as renew:
+            _pass(plugin, shard_tree, snapshot, root, name, collection, spec, manager, statuses,
+                  max_side, stop, sleep, say, client_for, result, bound_s, clock, renew)
+    except AcquisitionBusy as e:
+        result.deferred = (f"another fetch of {name} is running (its notices, or a picture pass in "
+                           f"another process); the pictures wait for it to end — {e}")[:400]
+        say(f"{name}: {result.deferred}")
+    return result
+
+
+def _dry_run(plugin, shard_tree, snapshot, root, name, result, say) -> Result:
+    last = read_pass(root, name)
+    start = (0, 0)
+    if last is not None and last.get("snapshot") == snapshot.hash and not last.get("complete"):
+        start = (int(last.get("shard", 0)), int(last.get("record", 0)))
+    n = sum(1 for _ in wanted(plugin, records(shard_tree, snapshot, start), root, name, result,
+                              whole=start == (0, 0)))
+    say(f"{name}: {n} picture(s) to fetch, {result.already} held, {result.not_admitted} not admitted, "
+        f"{sum(result.refused.values())} refused before")
+    return result
+
+
+@contextmanager
+def claim(collection, spec):
+    """The collection's acquisition claim (app/acquire/claim.py), yielding a
+    `renew()` that keeps its row fresh while the pass walks."""
+    from app import db
+    from app.acquire import claim as claim_mod
+    source_id = getattr(spec, "source_id", None) or collection.name
+    con = db.connect(collection)
+    try:
+        with claim_mod.acquisition_claim(con, source_id):
+            last = [time.time()]
+
+            def renew() -> None:
+                last[0] = claim_mod.refresh_claim(con, source_id, last[0])
+            yield renew
+    finally:
+        con.close()
+
+
+def _pass(plugin, shard_tree, snapshot, root, name, collection, spec, manager, statuses, max_side,
+          stop, sleep, say, client_for, result, bound_s, clock, renew) -> None:
     last = read_pass(root, name)
     start = (0, 0)
     if last is not None and last.get("snapshot") == snapshot.hash and not last.get("complete"):
         start = (int(last.get("shard", 0)), int(last.get("record", 0)))
     todo = wanted(plugin, records(shard_tree, snapshot, start), root, name, result, whole=start == (0, 0))
-    if dry_run:
-        n = sum(1 for _ in todo)
-        say(f"{name}: {n} picture(s) to fetch, {result.already} held, {result.not_admitted} not admitted, "
-            f"{sum(result.refused.values())} refused before")
-        return result
     at = [start]
     until = None if bound_s is None else clock() + float(bound_s)
     try:
-        _walk(todo, at, name, root, collection, spec, manager, statuses, max_side, stop, sleep, say,
-              client_for, result, until, clock)
+        _walk(_renewing(todo, renew), at, name, root, collection, spec, manager, statuses, max_side,
+              stop, sleep, say, client_for, result, until, clock)
     finally:
         # the cursor, whatever ended the pass (a crash included): the record
         # in flight is walked again, its held pictures asking nothing — so
@@ -406,7 +457,12 @@ def fetch(collection, codex, *, root: Path, plugin, stop: threading.Event | None
         done = not (result.stopped or result.deferred or result.yielded) and sys.exc_info()[0] is None
         write_pass(root, name, {"snapshot": snapshot.hash, "complete": done, "shard": at[0][0],
                                 "record": at[0][1], "at": int(time.time())})
-    return result
+
+
+def _renewing(todo, renew):
+    for w in todo:
+        renew()                  # the claim's row kept fresh (one write a minute at most)
+        yield w
 
 
 def _walk(todo, at, name, root, collection, spec, manager, statuses, max_side, stop, sleep, say,
