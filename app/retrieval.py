@@ -904,16 +904,30 @@ def _entity_facts(query: str, store) -> tuple[list, list["PinnedFact"], list[dic
     PubMed document the gene does not), the pinned facts, and what each link
     reached beyond its bound: named in the answer, never dropped in silence
     (docs/05). A fact expand reached names the link (`PinnedFact.via`)."""
-    resolved = refs.RESOLVER.resolve(query, store)
+    resolved = refs.RESOLVER.resolve_query(query, store)
     reached = [(r, link) for r in resolved
                for link in refs.RESOLVER.expand_bounded(r, store, FACTS_PER_LINK)]
+    # a law named by its number alone ("legge 104", operator 2026-12-11, A):
+    # its acts newest first, FACTS_PER_LINK at most, the rest counted as a
+    # link's are, and NOT expanded — its versions are reached once the
+    # reader names the year (Architecture's review B1)
+    yearless = refs.RESOLVER.yearless(query, store, FACTS_PER_LINK)
+    named = {e.entity_id for e in resolved}
+    bare: list = []
+    for _name, got, _total in yearless:
+        for e in got:
+            if e.entity_id not in named:
+                named.add(e.entity_id)
+                bare.append(e)
     facts = _build_pinned_facts(
-        [(e, None) for e in resolved]
+        [(e, None) for e in resolved + bare]
         + [(e, _via(r, link)) for r, link in reached for e in link.entities], store)
     withheld = [{"entity_id": r.entity_id, "table": link.table,
                  "reached": link.total, "pinned": len(link.entities)}
                 for r, link in reached if link.total > len(link.entities)]
-    return resolved, facts, withheld
+    withheld += [{"entity_id": name, "table": "atto", "reached": total, "pinned": len(got)}
+                 for name, got, total in yearless if total > len(got)]
+    return resolved + bare, facts, withheld
 
 
 def _article_facts(query: str, collections, facts, as_of, store=None,

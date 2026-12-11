@@ -139,6 +139,21 @@ function script(id, bodies) { jobs[id] = { bodies, served: 0 }; }
   check((await shown()).length === 0 && (await page.evaluate(() => window.followupChoices())) === 0, '6. taken off the page');
   check(await until(() => true) && deleted.slice(before).sort().join() === 'h5,h6', '6. their searches ahead cancelled', deleted);
 
+  // 6a. the node's own question first, said so (operator, 2026-12-11, A)
+  offer = { suggestions: ['Intendevi la legge n. 104 di un altro anno?', 'Chi era Cavour?'], node: 1,
+            by: 'the chat model', ms: 900, lang: 'it', spoken: null };
+  await ask('Parlami della legge 104', 5, [said('La legge n. 104 ...')]);
+  check(await idle(), '6a. answered');
+  check(await until(() => /the first asked by the node \(the law was named without its year\), the others suggested by the model/
+                          .test(document.getElementById('followups').textContent)), '6a. the node\'s question said so');
+  check((await shown())[0] === 'Intendevi la legge n. 104 di un altro anno?', '6a. first', await shown());
+  offer = { suggestions: ['Intendevi la legge n. 104 di un altro anno?'], node: 1,
+            by: 'none: the chat model did not answer in time', ms: 900, lang: 'it', spoken: null };
+  await ask('Parlami della legge 104', 5, [said('La legge n. 104 ...')]);
+  check(await idle(), '6a. answered again');
+  check(await until(() => /asked by the node: the law was named without its year/
+                          .test(document.getElementById('followups').textContent)), '6a. alone, said so');
+
   // 6b. none from the node: the page says why, never silence (operator, 2026-12-10)
   offer = { suggestions: [], by: 'none: the chat model did not answer in time', ms: 15000, lang: 'it', spoken: null };
   await ask('Chi era Crispi?', 5, [said('Un politico.')]);

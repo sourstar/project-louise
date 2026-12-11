@@ -921,11 +921,15 @@ def ask_suggest(request: Request, body: AskSuggestBody):
     if trace is not None:
         trace.note(followups=got.as_dict(), lang=lang, answer_chars=len(body.answer))
         trace.end()
-    followups.opened(_relay_owner(request), len(got.questions))
-    if got.questions:
+    # the node's own question first where a law is named without its year
+    # (operator, 2026-12-11, A); `node` says how many are the node's
+    shown, node = followups.with_node_questions(body.question, got, lang)
+    followups.opened(_relay_owner(request), len(shown))
+    if shown:
         db.log_query(db.control(), "ask-suggested", body.question, None, 0,
-                     {"llm": got.ms, "total": got.ms}, len(got.questions), [])
-    return {**got.as_dict(), "lang": lang, "spoken": followups.spoken(got.questions, lang)}
+                     {"llm": got.ms, "total": got.ms}, len(shown), [])
+    return {**got.as_dict(), "suggestions": shown, "node": node, "lang": lang,
+            "spoken": followups.spoken(shown, lang)}
 
 
 @ask_router.post("/ask/voice")

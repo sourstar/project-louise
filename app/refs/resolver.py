@@ -209,6 +209,26 @@ class CompositeResolver:
                     out.append(e)
         return out
 
+    def resolve_query(self, query: str, refs: RefLookup) -> list[Entity]:
+        """`resolve` for a question: a resolver that reads more in a
+        question than in a document (Normattiva's yearless citation and
+        spoken numbers, 2026-12-11) answers with its `resolve_query`."""
+        out = self.resolve(query, refs)
+        seen = {e.entity_id for e in out}
+        for r in self.resolvers:
+            if hasattr(r, "resolve_query"):
+                for e in r.resolve_query(query, refs):
+                    if e.entity_id not in seen:
+                        seen.add(e.entity_id)
+                        out.append(e)
+        return out
+
+    def yearless(self, query: str, refs: RefLookup, limit: int) -> list[tuple[str, list[Entity], int]]:
+        """What a question names by a number alone, from every resolver that
+        reads it (Normattiva's "legge 104"): `(name, the entities pinned —
+        `limit` at most — and how many are held)` each; pinned unexpanded."""
+        return [y for r in self.resolvers if hasattr(r, "yearless") for y in r.yearless(query, refs, limit)]
+
     def expand(self, entity: Entity, refs: RefLookup) -> list[Entity]:
         return self._walker.expand(entity, refs)
 
