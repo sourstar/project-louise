@@ -1447,7 +1447,6 @@ def check_figures(ctx: Ctx) -> Outcome:
                        why="this collection's `record_line` is 1, so its "
                            "records carry no `figures` key and there are no "
                            "plates to check (09 §9.5)")
-    from . import codex as codex_mod
     from app.rage import origin_only as rage_origin_only
     if rage_origin_only.from_origin(ctx.codex):
         return _origin_only_figures(ctx, shards)

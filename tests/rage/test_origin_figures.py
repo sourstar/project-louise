@@ -119,3 +119,49 @@ def test_display_and_the_bytes_route_go_through_figures_of(louvre, monkeypatch):
     ask_fig.place(SimpleNamespace(name="louvre", codex=c.codex), c.codex, root, object(), hits)
     assert [f["state"] for f in hits[0]["figures"]] == ["held", "not-admitted", "not-fetched"]
     assert hits[0]["figures"][0]["hash"] == f"sha256:{row.sha256}" and hits[0]["record_plates"] == 3
+
+
+def test_writers_of_one_picture_never_share_a_file(louvre):
+    """Architecture, 2026-12-11: one `<sha>.tmp` shared by two writers lost
+    51 of 80 rows (FileNotFoundError at the rename) and could rename a torn
+    file under the sha. Each writer its own temporary name: every call
+    returns, every row is there, `verify` is clean, nothing is left over."""
+    from concurrent.futures import ThreadPoolExecutor
+    root, _ = louvre
+    big = b"\xff\xd8\xff" + bytes(range(256)) * (8 * 4096)          # 8 MiB
+    for trial in range(5):
+        urls = [f"https://x/{trial}/{i}.JPG" for i in range(8)]
+        with ThreadPoolExecutor(8) as pool:
+            rows = list(pool.map(lambda u: of.record(root, "louvre", u, big, "image/jpeg"), urls))
+        assert {r.sha256 for r in rows} == {hashlib.sha256(big).hexdigest()}
+    held = of.held(root, "louvre")
+    assert len(held) == 40
+    assert of.verify(root, "louvre") == (40, [])
+    d = of.path_of(root, "louvre", hashlib.sha256(big).hexdigest()).parent
+    assert [p.name for p in d.iterdir()] == [hashlib.sha256(big).hexdigest()], "no temporary file left"
+
+
+def test_a_failed_write_leaves_no_temporary_file(louvre, monkeypatch):
+    import os
+    root, _ = louvre
+    monkeypatch.setattr(os, "replace", lambda a, b: (_ for _ in ()).throw(OSError("disk")))
+    with pytest.raises(OSError, match="disk"):
+        of.record(root, "louvre", "https://x/a.JPG", JPEG, "image/jpeg")
+    d = of.path_of(root, "louvre", hashlib.sha256(JPEG).hexdigest()).parent
+    assert list(d.iterdir()) == [] and of.held(root, "louvre") == {}
+
+
+def test_only_the_stores_own_place_is_an_origin_file(louvre, tmp_path):
+    root, _ = louvre
+    row = of.record(root, "louvre", "https://x/a.JPG", JPEG, "image/jpeg")
+    p = of.path_of(root, "louvre", row.sha256)
+    assert fig.is_origin_file(p, row.sha256)
+    look = tmp_path / "elsewhere" / "origin" / "figures" / "zz" / row.sha256
+    look.parent.mkdir(parents=True)
+    look.write_bytes(JPEG)
+    assert not fig.is_origin_file(look, row.sha256), "the shape alone is not the store"
+    link = tmp_path / "c2" / "state" / "origin" / "figures" / row.sha256[:2] / row.sha256
+    link.parent.mkdir(parents=True)
+    link.symlink_to(p)
+    assert not fig.is_origin_file(link, row.sha256), "a link is not a held file"
+    assert not fig.is_origin_file(p, "sha256:" + "0" * 64)

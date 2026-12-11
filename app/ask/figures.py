@@ -278,7 +278,6 @@ def place(collection, codex, shard_tree: Path, snapshot, hits: list[dict[str, An
     for h in hits:
         by_uid.setdefault(h["uid"], []).append(h)
     order = _order(codex)
-    from app.hold import codex as codex_mod
     from app.rage import origin_only as rage_origin_only
     if rage_origin_only.from_origin(codex):
         # ORIGIN-ONLY (04 §4.4): no marker places them in the text; a record's
@@ -365,7 +364,6 @@ def figure_place(collection: str, uid: str, hash_: str, *,
     except fig.FigureError:
         # a hash that is no hash names no figure: 404, as any other this record does not name (it was a 500)
         raise FigureNotServed(404, f"{uid} names no figure {str(hash_)[:20]!r}: not a sha256") from None
-    from app.hold import codex as codex_mod
     from app.rage import origin_only as rage_origin_only
     if rage_origin_only.from_origin(codex):
         return _origin_place(root, name, codex, held, record, uid, want, shard_tree)

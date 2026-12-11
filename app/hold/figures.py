@@ -377,13 +377,14 @@ class _Extent:
 
 
 def is_origin_file(path: Path, want: str) -> bool:
-    """Whether `path` is an origin-only picture held on this node
-    (app/rage/origin_figures.py): one file named by its own sha256, not a
-    container. Its bytes are read and streamed under the same rule — checked
-    against the hash that names them, the last piece held back until they
-    are (04 §4.4, docs/notes/origin-only-content.md §3)."""
-    return Path(path).name == want and Path(path).parent.parent.name == "figures" \
-        and Path(path).parent.parent.parent.name == "origin"
+    """Whether `path` is an origin-only picture held on this node: exactly
+    where its collection's own store keeps it (app/rage/origin_figures.py
+    `is_held_file`), one file named by its own sha256, not a container. Its
+    bytes are read and streamed under the same rule — checked against the
+    hash that names them, the last piece held back until they are (04 §4.4,
+    docs/notes/origin-only-content.md §3)."""
+    from app.rage import origin_figures
+    return origin_figures.is_held_file(path, want)
 
 
 def _stream_origin_file(path: Path, want: str, chunk: int) -> Iterator[bytes]:

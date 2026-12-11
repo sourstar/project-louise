@@ -41,6 +41,7 @@ from __future__ import annotations
 import hashlib
 import os
 import sqlite3
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -152,11 +153,24 @@ def record(root: Path, name: str, url: str, data: bytes, media_type: str, *,
     — so a row never names bytes that are not there."""
     sha = hashlib.sha256(data).hexdigest()
     p = path_of(root, name, sha)
-    if not (p.is_file() and hashlib.sha256(p.read_bytes()).hexdigest() == sha):
+    if _digest(p) != sha:
         p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_name(p.name + ".tmp")
-        tmp.write_bytes(data)
-        os.replace(tmp, p)
+        # each writer its own temporary name in the same directory, filled,
+        # fsynced, then renamed: two writers of one picture never share a
+        # file, and the name under the sha is whole or absent (invariant 2)
+        fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=f".{sha[:12]}.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, p)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
     row = Held(url, sha, len(data), media_type, int(time.time() if now is None else now), lastmod)
     con = _connect(root, name, write=True)
     assert con is not None
@@ -172,13 +186,49 @@ def record(root: Path, name: str, url: str, data: bytes, media_type: str, *,
     return row
 
 
+def _digest(p: Path) -> str | None:
+    """The sha256 of the file at `p`, streamed (`hashlib.file_digest`, never
+    the whole file in memory); None where there is no such file."""
+    try:
+        with open(p, "rb") as f:
+            return hashlib.file_digest(f, "sha256").hexdigest()
+    except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
+        return None
+
+
 def read(root: Path, name: str, sha256: str) -> bytes:
-    """A held picture's bytes, verified against the sha256 that names them."""
+    """A held picture's bytes, verified against the sha256 that names them
+    (one read: the bytes returned are the bytes hashed)."""
     h = bare(sha256)
     data = path_of(root, name, h).read_bytes()
     if hashlib.sha256(data).hexdigest() != h:
         raise OriginFigureError(f"{name}: the picture stored as {h[:12]}… is not those bytes")
     return data
+
+
+def check(root: Path, name: str, sha256: str) -> None:
+    """A held picture's bytes hash to the sha256 that names them, streamed."""
+    h = bare(sha256)
+    got = _digest(path_of(root, name, h))
+    if got is None:
+        raise FileNotFoundError(f"{name}: no picture stored as {h[:12]}…")
+    if got != h:
+        raise OriginFigureError(f"{name}: the picture stored as {h[:12]}… is not those bytes")
+
+
+def is_held_file(path: Path, want: str) -> bool:
+    """Whether `path` is exactly where a collection's own store keeps the
+    picture `want` (`path_of`), a regular file and no link: a path that only
+    LOOKS like the store's is not one."""
+    path = Path(path)
+    try:
+        h = bare(want)
+        if len(path.parents) < 6 or path.is_symlink() or not path.is_file():
+            return False
+        col = path.parents[4]
+        return path == path_of(col.parent, col.name, h)
+    except OriginFigureError:
+        return False
 
 
 def verify(root: Path, name: str) -> tuple[int, list[str]]:
@@ -188,7 +238,7 @@ def verify(root: Path, name: str) -> tuple[int, list[str]]:
     failed = []
     for r in rows.values():
         try:
-            read(root, name, r.sha256)
+            check(root, name, r.sha256)
         except (OSError, OriginFigureError) as e:
             failed.append(f"{r.url}: {type(e).__name__}: {e}")
     return len(rows), failed
