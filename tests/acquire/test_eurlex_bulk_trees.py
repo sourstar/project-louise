@@ -267,6 +267,9 @@ def test_prepare_lists_the_missing_windows_first_and_an_unlisted_one_gives_cella
     monkeypatch.setattr(cellar_listing, "_base", lambda: tmp_path / "listing")
     monkeypatch.setattr(work_trees, "_BULK", {})
     base, corpus = tmp_path / "datadump", tmp_path / "corpus"
+    from app.plugins.eurlex.source import LANGUAGES
+    cellar_listing.keep("https://cellar.test", cellar.NO_YEAR, tuple(sorted(LANGUAGES)), 0, None, [],
+                        force=True, at=time.time())      # the no-year window known whole (F2)
     _statement(base / "datadump-it", "it")
     _zip(base / "datadump-it" / "LEG_MTD.zip", {MEMBER: (FX / MTD).read_bytes()})
     eurlex_dump._stamp(corpus, {"it": CREATED})
@@ -338,6 +341,9 @@ def test_listing_windows_start_one_language_wide(tmp_path, monkeypatch):
     monkeypatch.setattr(cellar_listing, "_base", lambda: tmp_path / "listing")
     monkeypatch.setattr(work_trees, "_BULK", {})
     base, corpus = tmp_path / "datadump", tmp_path / "corpus"
+    from app.plugins.eurlex.source import LANGUAGES
+    cellar_listing.keep("https://cellar.test", cellar.NO_YEAR, tuple(sorted(LANGUAGES)), 0, None, [],
+                        force=True, at=time.time())      # the no-year window known whole (F2)
     for lang in ("it", "fr"):
         _statement(base / f"datadump-{lang}", lang)
         _zip(base / f"datadump-{lang}" / "LEG_MTD.zip", {MEMBER: (FX / MTD).read_bytes()})
@@ -368,6 +374,9 @@ def test_the_listing_phase_runs_windows_in_parallel_and_stops_between_them(tmp_p
     monkeypatch.setattr(cellar_listing, "_base", lambda: tmp_path / "listing")
     monkeypatch.setattr(work_trees, "_BULK", {})
     base, corpus = tmp_path / "datadump", tmp_path / "corpus"
+    from app.plugins.eurlex.source import LANGUAGES
+    cellar_listing.keep("https://cellar.test", cellar.NO_YEAR, tuple(sorted(LANGUAGES)), 0, None, [],
+                        force=True, at=time.time())      # the no-year window known whole (F2)
     _statement(base / "datadump-it", "it")
     _zip(base / "datadump-it" / "LEG_MTD.zip", {MEMBER: (FX / MTD).read_bytes()})
     eurlex_dump._stamp(corpus, {"it": CREATED})
@@ -468,3 +477,66 @@ def test_a_window_whose_re_ask_failed_gives_cellar_s_tree(tmp_path, monkeypatch)
                         lambda k, y, l: units._window_failed.__setitem__((k, y, l), time.time()))
     assert units._bulk_of(corpus, {"celex": CELEX, "lang": "it"}, remote, dest) == (None, None)
     assert (key, 1972, "it") in units._window_failed
+
+
+# ---- architecture's F1-F6 (2026-12-03): a unit's window is the window that NAMED it ----------
+
+def test_F1_both_sector_forms_are_asked_and_F2_the_no_year_window_has_its_own_query():
+    q = cellar.count_query(2004, ("it",))
+    assert 'VALUES ?sector { "3" "3"^^xsd:string "0" "0"^^xsd:string }' in q
+    assert 'resource_legal_year "2004"^^xsd:gYear' in q
+    nq = cellar.count_query(cellar.NO_YEAR, ("it",))
+    assert "FILTER NOT EXISTS { ?work cdm:resource_legal_year ?anyyear }" in nq
+    assert "resource_legal_year \"" not in nq and '"3"^^xsd:string' in nq
+
+
+def test_F3_a_unit_named_by_another_year_s_window_is_dated_and_windowed_from_it(tmp_path, monkeypatch):
+    """01994R2062-20050804 carries the year 2009: its date and its window are
+    the 2009 window's, never 1994's by its CELEX."""
+    monkeypatch.setattr(cellar_listing, "_base", lambda: tmp_path / "listing")
+    cons = "01994R2062-20050804"
+    cellar_listing.keep("https://cellar.test", 2009, ("pl",), 1, None, [[cons, "pl", 500, None]],
+                        force=True, at=2000.0)
+    where: dict = {}
+    dates, cover = cellar_listing.coverage({(cons, "pl")}, {"pl": 1000.0}, "https://cellar.test", where=where)
+    assert dates == {(cons, "pl"): 500} and where == {(cons, "pl"): 2009}
+    units = cellar.TreeUnits()
+    key = str((tmp_path / "corpus").resolve())
+    units._where[key] = where
+    assert units._window_of(key, cons, "pl") == 2009
+    assert units._window_of(key, "31994R0001", "pl") == 1994, "a unit no window named: its CELEX's year"
+    units._bulk[key] = {"pl": object()}
+    units._after[key], units._cover[key], units._dates[key] = {"pl": 1000.0}, {(2009, "pl"): time.time()}, dates
+    rel = cellar.rel_path("pl", cons)
+    remote = RemoteFile(rel_path=rel, mtime=None, remote=cellar.encode(cons, "pl"))
+    got = units._bulk_of(tmp_path / "corpus", {"celex": cons, "lang": "pl"}, remote, tmp_path / "corpus" / rel)
+    assert got == (units._bulk[key]["pl"], 500), "dated by the window that named it: the bulk's tree"
+
+
+def test_F4_a_work_named_by_two_windows_takes_the_later_date_and_the_newer_window(tmp_path, monkeypatch):
+    monkeypatch.setattr(cellar_listing, "_base", lambda: tmp_path / "listing")
+    w = "02015O0035-20200420"
+    cellar_listing.keep("https://cellar.test", 2015, ("it",), 1, None, [[w, "it", 700, None]], force=True, at=3000.0)
+    cellar_listing.keep("https://cellar.test", 2016, ("it",), 1, None, [[w, "it", 600, None]], force=True, at=4000.0)
+    where: dict = {}
+    dates, _cover = cellar_listing.coverage({(w, "it")}, {"it": 1000.0}, "https://cellar.test", where=where)
+    assert dates == {(w, "it"): 700} and where == {(w, "it"): 2016}
+
+
+def test_F2_prepare_lists_the_no_year_window_for_each_language_due(tmp_path, monkeypatch):
+    monkeypatch.setattr(cellar_listing, "_base", lambda: tmp_path / "listing")
+    monkeypatch.setattr(work_trees, "_BULK", {})
+    base, corpus = tmp_path / "datadump", tmp_path / "corpus"
+    _statement(base / "datadump-it", "it")
+    _zip(base / "datadump-it" / "LEG_MTD.zip", {MEMBER: (FX / MTD).read_bytes()})
+    eurlex_dump._stamp(corpus, {"it": CREATED})
+    asked = []
+
+    def window(client, url, year, langs, code_of, charge, place=None, learned=None):
+        asked.append(year)
+        cellar_listing.keep(url, year, langs, 0, None, [], force=True)
+        return iter(())
+    monkeypatch.setattr(cellar, "_window_files", window)
+    f = RemoteFile(rel_path=cellar.rel_path("it", CELEX), mtime=None, remote=cellar.encode(CELEX, "it"))
+    cellar.TreeUnits()._prepare_bulk(base, corpus, ["it"], [f], "eu", "https://cellar.test")
+    assert cellar.NO_YEAR in asked and 1972 in asked

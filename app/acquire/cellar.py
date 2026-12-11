@@ -267,6 +267,13 @@ _PREFIXES = ("PREFIX cdm: <http://publications.europa.eu/ontology/cdm#>\n"
 _LANGUAGE_URI = "http://publications.europa.eu/resource/authority/language/"
 
 
+#: THE NO-YEAR WINDOW (architecture, 2026-12-03, F2): the works of sector 3
+#: or 0 with a CELEX and NO `resource_legal_year` (19 consolidations in
+#: München's count of 2026-12-03, 01994N/TXT-19950101 among them), listed
+#: every pass under this key, never a year (the years start at FIRST_YEAR)
+NO_YEAR = 0
+
+
 def _window(year: int, languages: tuple[str, ...]) -> str:
     """The WHERE of one window: the works whose CELEX opens `3<year>` (an
     act of sector 3) or `0<year>` (its consolidated versions), each with a
@@ -274,25 +281,46 @@ def _window(year: int, languages: tuple[str, ...]) -> str:
     (parser 3: before it fmx4 alone, which left out every act Cellar holds
     in XHTML, HTML or PDF only).
 
+    WHAT CELLAR'S YEAR IS, AND IS NOT (München's probes of 2026-12-03,
+    /root/measure/xcheck.out, m3.out, cellar-probe11..15.out; architecture's
+    F1-F6). A window is Cellar's typed `resource_legal_year`, which is NOT
+    always the CELEX's: 133 consolidations carry another year (01994R2062-
+    20050804: 2009), 2 of them a base act of another year (01999D0033), 19
+    works carry none at all (the NO_YEAR window lists them), and one carries
+    two (02015O0035-20200420: 2015 and 2016). So a unit's window is the
+    window that NAMED it (cellar_listing.coverage `where`), never its CELEX's
+    year but for a unit no window named, which takes Cellar's tree. The
+    sector is held plain ("3") on some works and typed ("3"^^xsd:string) on
+    others (32016D1040, 32016D1251, 32019R0816, 32019R0893), and the two do
+    not match each other in Virtuoso: both are asked (F1). Three works with
+    a CELEX and no sector at all (11979H/ACT, 11994N/ACT, 11972B/ACT) are
+    sector 1, primary law, out of this collection's scope (F5).
+
     BY CELLAR'S OWN TYPED LITERALS, NOT A STRING SCAN (2026-12-02, the
     operator's "a proper timeout according to the request"; München's
     probes, /root/measure/cellar-probe4..6.out): `FILTER(STRSTARTS(STR(
     ?celex), …))` made Virtuoso scan every work's CELEX — a count took
     124–328 s whatever its size (n=0 in 293 s), and failed at Cellar's own
     340 s cut, so the 2004 windows never answered. The work's
-    `resource_legal_year` ("2004"^^xsd:gYear — the CELEX's year, for a
-    consolidation and a corrigendum too) and `resource_legal_id_sector`
-    ("3"/"0"^^xsd:string) answer from the index: 2004 it/fr/nl/pt counted in
-    0.7–0.9 s. The SAME rows: 1993 nl 5,397/5,397 identical; 2021 nl the
-    kept 3,060 plus the 3 consolidations Cellar added since (the 11-27
-    re-count's 3,063), nothing only in the old form."""
+    `resource_legal_year` and `resource_legal_id_sector` answer from the
+    index: 2004 it/fr/nl/pt counted in 0.7–0.9 s. Over a language's every
+    window, the union is the old form's union (the gate before the
+    deploy)."""
     from ..plugins.eurlex.source import LANGUAGES
     values = " ".join(f"<{_LANGUAGE_URI}{LANGUAGES[lang]}>" for lang in languages)
-    return (f"  ?work cdm:resource_legal_year \"{year:04d}\"^^xsd:gYear ;\n"
-            f"        cdm:resource_legal_id_sector ?sector ;\n"
-            f"        cdm:resource_legal_id_celex ?celex .\n"
-            f"  VALUES ?sector {{ \"3\"^^xsd:string \"0\"^^xsd:string }}\n"
-            f"  ?expr cdm:expression_belongs_to_work ?work ; cdm:expression_uses_language ?language .\n"
+    sectors = 'VALUES ?sector { "3" "3"^^xsd:string "0" "0"^^xsd:string }\n'
+    if year == NO_YEAR:
+        head = (f"  ?work cdm:resource_legal_id_sector ?sector ;\n"
+                f"        cdm:resource_legal_id_celex ?celex .\n"
+                f"  {sectors}"
+                f"  FILTER NOT EXISTS {{ ?work cdm:resource_legal_year ?anyyear }}\n")
+    else:
+        head = (f"  ?work cdm:resource_legal_year \"{year:04d}\"^^xsd:gYear ;\n"
+                f"        cdm:resource_legal_id_sector ?sector ;\n"
+                f"        cdm:resource_legal_id_celex ?celex .\n"
+                f"  {sectors}")
+    return (head
+            + f"  ?expr cdm:expression_belongs_to_work ?work ; cdm:expression_uses_language ?language .\n"
             f"  VALUES ?language {{ {values} }}\n"
             f"  ?manif cdm:manifestation_manifests_expression ?expr ; cdm:manifestation_type ?type .\n"
             f"  FILTER(STR(?type) IN ({', '.join(chr(34) + f + chr(34) for f in FORMS)}))\n")
@@ -1355,6 +1383,7 @@ class CellarUnits:
         self._window_locks: dict[tuple, Any] = {}   # (root, year, lang) → one refresher at a time
         self._window_failed: dict[tuple, float] = {}  # (root, year, lang) → when its re-ask failed
         self._unlisted: dict[str, set] = {}         # corpus root → {(year, lang)} whose listing FAILED this pass
+        self._where: dict[str, dict] = {}           # corpus root → {(celex, lang): the window year that named it}
         self._runs: dict[str, tuple] = {}           # corpus root → (the listing thread, {(year, lang): Event})
         self._order: dict[str, dict] = {}           # corpus root → {(year, lang): its place in the listing}
         self._held: dict[str, str] = {}             # corpus root → why the pass is held back mid-pass
@@ -1591,7 +1620,7 @@ class TreeUnits(CellarUnits):
         if not is_unit(f):
             return (0, -1, f.rel_path)
         u = unit_of(f)
-        year = window_year(u["celex"])
+        year = self._window_of(None, u["celex"], u["lang"])
         with self._lock:
             for order in self._order.values():
                 i = order.get((year, u["lang"]))
@@ -1608,8 +1637,8 @@ class TreeUnits(CellarUnits):
         if not is_unit(f):
             return
         u = unit_of(f)
-        year = window_year(u["celex"])
         key = self._key_of(collection)
+        year = self._window_of(key, u["celex"], u["lang"])
         with self._lock:
             run = self._runs.get(key) if key is not None else \
                 (next(iter(self._runs.values())) if len(self._runs) == 1 else None)
@@ -1687,7 +1716,7 @@ class TreeUnits(CellarUnits):
             return None, None
         if remote.mtime is not None:
             return bulk, remote.mtime
-        year = window_year(unit["celex"])
+        year = self._window_of(key, unit["celex"], unit["lang"])
         if year is None or after is None:
             return None, None
         at = cover.get((year, unit["lang"]))
@@ -1725,6 +1754,20 @@ class TreeUnits(CellarUnits):
             if when > after:
                 return None, when
         return bulk, when
+
+    def _window_of(self, key: str | None, celex: str, lang: str) -> int | None:
+        """THE UNIT'S WINDOW (architecture, 2026-12-03, F3): the window that
+        NAMED it in the listing kept (cellar_listing.coverage `where`), which
+        is Cellar's typed year and not always the CELEX's (`_window`); the
+        CELEX's year only for a unit no window named — it stays absent and
+        takes Cellar's tree, as before. `key` None: any corpus's."""
+        with self._lock:
+            maps = [self._where.get(key) or {}] if key is not None else list(self._where.values())
+        for m in maps:
+            y = m.get((celex, lang))
+            if y is not None:
+                return y
+        return window_year(celex)
 
     def _listing_failed(self, key: str, year: int, lang: str) -> bool:
         """Did this (year, language) window's listing FAIL this pass — the
@@ -1799,10 +1842,17 @@ class TreeUnits(CellarUnits):
                 _say_cellar(Path(key).name)(f"the {year} window ({lang}) was not asked again "
                                             f"({type(e).__name__}: {str(e)[:200]}): its units wait")
                 return
-            mine = {u for u in due if u[1] == lang and window_year(u[0]) == year}
-            dates, cover = cellar_listing.coverage(mine, after, base_url)
+            with self._lock:
+                where_k = dict(self._where.get(key) or {})
+            mine = {u for u in due if u[1] == lang and where_k.get(u, window_year(u[0])) == year}
+            where: dict = {}
+            dates, cover = cellar_listing.coverage(
+                {u for u in due if u[1] == lang}, after, base_url,
+                paths=[cellar_listing._path(base_url, year, (lang,), True)], where=where)
+            dates = {u: d for u, d in dates.items() if where.get(u) == year}
             with self._lock:
                 if (year, lang) in cover:
+                    self._where.setdefault(key, {}).update({u: year for u in dates})
                     # the window's units REPLACED, not merged: one the fresh
                     # window lacks is absent, never kept at its old date (review
                     # of 556d3a15, N2); one new dict, set before the cover
@@ -1912,7 +1962,10 @@ class TreeUnits(CellarUnits):
             got = datadump._stamp(when)
             if got is not None:
                 after[lang] = got.timestamp()
-        dates, cover = cellar_listing.coverage(due, after, base_url) if due and base_url else ({}, {})
+        where: dict = {}
+        dates, cover = cellar_listing.coverage(due, after, base_url, where=where) if due and base_url else ({}, {})
+        with self._lock:
+            self._where[str(corpus.resolve())] = dict(where)
         # A COVERED WINDOW IS ASKED AGAIN ONCE A DAY (architecture's decision,
         # 2026-11-26, the operator's bulk-check rule): its fingerprint, for a
         # window known whole more than REFRESH_S ago that holds units still
@@ -1923,13 +1976,19 @@ class TreeUnits(CellarUnits):
         stale = 0
         now = time.time()
         for celex, lang in due:
-            year = window_year(celex)
+            year = where.get((celex, lang), window_year(celex))
             if year is None:
                 continue
             at = cover.get((year, lang))
             if at is None or now - at > WINDOW_REFRESH_S:
                 stale += at is not None and lang not in missing.get(year, set())
                 missing.setdefault(year, set()).add(lang)
+        # THE NO-YEAR WINDOW (F2), listed every pass like the others: for each
+        # language with units due, where it is not known whole within the day
+        for lang in {l for _c, l in due}:
+            at = cover.get((NO_YEAR, lang))
+            if at is None or now - at > WINDOW_REFRESH_S:
+                missing.setdefault(NO_YEAR, set()).add(lang)
         unlisted: set[tuple[int, str]] = set()
         key = str(corpus.resolve())
         with self._lock:
@@ -1942,7 +2001,7 @@ class TreeUnits(CellarUnits):
         phase = threading.Event()
         by_window: dict[tuple[int, str], set] = {}
         for u in due:
-            by_window.setdefault((window_year(u[0]), u[1]), set()).add(u)
+            by_window.setdefault((where.get(u, window_year(u[0])), u[1]), set()).add(u)
 
         def release(year: int, window: tuple[str, ...]) -> None:
             for l in window:
@@ -1957,13 +2016,15 @@ class TreeUnits(CellarUnits):
             and all 122 k units on each window): the window just kept is the
             newest of its (year, language)s by its `at`."""
             mine = set().union(*(by_window.get((year, l), set()) for l in window))
-            d, c = cellar_listing.coverage(mine, after, base_url,
-                                           paths=[cellar_listing._path(base_url, year, window, True)])
+            w: dict = {}
+            d, c = cellar_listing.coverage({u for u in due if u[1] in window}, after, base_url,
+                                           paths=[cellar_listing._path(base_url, year, window, True)], where=w)
             with self._lock:
                 held_d = self._dates.setdefault(key, {})
                 for u in mine:
                     held_d.pop(u, None)
                 held_d.update(d)                                # the dates before the cover
+                self._where.setdefault(key, {}).update(w)
                 for l in window:
                     if (year, l) in c:
                         self._cover.setdefault(key, {})[(year, l)] = c[(year, l)]
@@ -2146,14 +2207,17 @@ class TreeUnits(CellarUnits):
                 # their units asked first take Cellar's tree (`_bulk_of`)
                 with self._lock:
                     self._unlisted[key] = set(unlisted)
-                dates, cover = cellar_listing.coverage(due, after, base_url)
+                where.clear()
+                dates, cover = cellar_listing.coverage(due, after, base_url, where=where)
                 # only the windows LISTED this pass end their units' wait (review
                 # of d863230c, Y1: a re-listing that failed reset it; Y2: every
                 # covered window's units were marked, ~122k marks a pass)
                 now_listed = {(y, l) for y, ls in missing.items() for l in ls} - unlisted
                 waiting = {(l, c) for l, units_ in eurlex_dump.incomplete(corpus).items()
                            for c, e in units_.items() if isinstance(e, dict) and e.get("waiting")}
-                back = [(l, c) for c, l in due if (window_year(c), l) in now_listed and (window_year(c), l) in cover
+                back = [(l, c) for c, l in due
+                        if (where.get((c, l), window_year(c)), l) in now_listed
+                        and (where.get((c, l), window_year(c)), l) in cover
                         and (l, c) in waiting]          # only a unit that waits (review of 6f6e72ab, 3)
                 if back:
                     eurlex_dump.mark_listed(corpus, back)       # their wait is over: n from 0
@@ -2167,7 +2231,7 @@ class TreeUnits(CellarUnits):
             dates_by_window: dict[tuple[int, str], dict] = {}
             if background:
                 for u, d in dates.items():
-                    dates_by_window.setdefault((window_year(u[0]), u[1]), {})[u] = d
+                    dates_by_window.setdefault((where.get(u, window_year(u[0])), u[1]), {})[u] = d
             with self._lock:
                 self._bulk[key] = bulk
                 if background:
@@ -2186,6 +2250,7 @@ class TreeUnits(CellarUnits):
                 else:
                     self._dates[key] = dates
                     self._cover[key] = cover
+                self._where.setdefault(key, {}).update(where)
                 self._after[key] = after
                 self._due[key] = due
                 self._base_url[key] = base_url
