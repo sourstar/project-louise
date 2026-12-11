@@ -821,6 +821,7 @@ function openGrow(name){
   showModal(`<h2>Grow ${esc(name)}</h2>
     <label>Target profile</label><select id="grow_profile">${options}</select>
     ${growExtrasBlock(name)}
+    ${growFiguresBlock(name)}
     <div class="actions">
       <button onclick="previewGrow('${esc(name)}')">Preview (dry-run)</button>
       <button onclick="hideModal()">Cancel</button>
@@ -839,6 +840,26 @@ function growExtrasBlock(name){
          <input type="checkbox" class="grow_extra" value="${esc(x)}" style="width:auto"
                 ${held.has(x)?'checked':''}> ${esc(x)}${held.has(x)?' <span class="badge ok">held</span>':''}
        </label>`).join('');
+}
+// ORIGIN-ONLY PICTURES (04 §4.4; operator, 2026-12-11: "Any node can download
+// from the source the missing contents (grow profile, not downloaded by
+// default)"): one tick, in plain words, saved as it is changed — the file's
+// `kinds` holds "figures" (07 §7.8). No size: there is no member to measure;
+// the pictures' size is known as they arrive (app/web.py `_figures_view`)
+function growFiguresBlock(name){
+  const f=(GROW[name]||{}).figures;
+  if(!f) return '';
+  return groupTag('download — kept on this node only, never shared')
+    + `<label style="text-transform:none;letter-spacing:0;display:flex;align-items:center;gap:6px;margin:2px 0">
+         <input type="checkbox" id="grow_figures" style="width:auto" ${f.on?'checked':''}
+                onchange="postFigures('${esc(name)}',this)"> ${esc(f.label)}
+       </label>
+       <div class="note" data-grow-figures>${esc(f.line)}</div>`;
+}
+async function postFigures(name,box){
+  try{const d=await postJSON('/admin/library/'+encodeURIComponent(name)+'/grow/figures',{on:box.checked});
+    toast(d.note)}
+  catch(e){box.checked=!box.checked;toast('not changed: '+e)}
 }
 function growExtrasValue(){
   return [...document.querySelectorAll('.grow_extra:checked')].map(e=>e.value);
@@ -877,6 +898,7 @@ function openGrowAdditive(name,opts){
       <input type="checkbox" id="grow_all" style="width:auto" ${all?'checked disabled':''}> everything (all slices)
     </label>
     ${growExtrasBlock(name)}
+    ${growFiguresBlock(name)}
     <div class="actions">
       <button onclick="previewGrow('${esc(name)}')">Preview (dry-run)</button>
       <button onclick="hideModal()">Cancel</button>

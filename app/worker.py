@@ -3007,8 +3007,103 @@ def _background_priority() -> None:
         _lower_own_priority(config.BACKGROUND_NICE)
 
 
+# ---- origin-only pictures (04 §4.4; app/rage/figure_fetch.py) -------------------
+#
+# A collection whose Codex marks its figures origin-only and whose file's
+# `kinds` holds "figures" (the Library's grow tick, "Pictures, fetched from the
+# origin for this node only"; 07 §7.8) has its pictures fetched by THIS node
+# from the origin, in its acquisition thread, right after its notice pass:
+# nothing in the round loop (Architecture's conditions for 4c, 2026-12-11).
+# The pass runs only on a snapshot it has not walked to the end
+# (`figure_fetch.due`: the shared snapshot load and one small JSON), resumes
+# from its cursor, shares the notices' pace and cool-down, and YIELDS before
+# the collection's next acquisition pass is due — so the notices' own monthly
+# re-asks are never held behind ~1 M pictures. A deferral or a failure of it
+# never marks the acquisition pass failed.
+
+#: the shortest slice a picture pass is given
+FIGURE_SLICE_MIN_S = 60.0
+#: the slice where no discovery interval paces the acquisition passes
+FIGURE_SLICE_S = 1800.0
+#: how long before the next acquisition pass is due the picture pass yields
+FIGURE_SLICE_MARGIN_S = 120.0
+
+_figures_off_lock = threading.Lock()
+_figures_off_events: dict[str, threading.Event] = {}
+
+
+def _figures_off_event(name: str) -> threading.Event:
+    with _figures_off_lock:
+        return _figures_off_events.setdefault(name, threading.Event())
+
+
+def _holds_origin_figures(collection) -> bool:
+    """The file's `kinds` holds "figures" and the Codex marks them origin-only."""
+    if collection is None or "figures" not in tuple(getattr(collection, "kinds", None) or ()):
+        return False
+    from app.rage import origin_only
+    codex = getattr(collection, "codex", None)
+    return codex is not None and origin_only.from_origin(codex)
+
+
+def _apply_figures_switch(con, kept) -> bool:
+    """The tick turned: off ends a picture pass in flight at its next picture
+    (its cursor kept, what is held kept); on lifts that. True when it turned on."""
+    on = _holds_origin_figures(kept)
+    ev = _figures_off_event(kept.name)
+    if on:
+        ev.clear()
+    else:
+        ev.set()
+    db.log_event(con, "info", "figures",
+                 f"{kept.name}: pictures fetched from the origin for this node "
+                 + ("— turned on: fetched after the next notice pass" if on else
+                    "— turned off: a pass in flight ends at its next picture; what is held is kept"))
+    return on
+
+
+def _figure_slice_s(started: float, now: float | None = None) -> float:
+    """The picture pass's time: until shortly before the collection's next
+    acquisition pass is due (DISCOVER_INTERVAL_MIN from this pass's start),
+    never less than FIGURE_SLICE_MIN_S; FIGURE_SLICE_S where no interval runs."""
+    interval = float(config.DISCOVER_INTERVAL_MIN) * 60.0
+    if interval <= 0:
+        return FIGURE_SLICE_S
+    now = time.time() if now is None else now
+    return max(FIGURE_SLICE_MIN_S, started + interval - FIGURE_SLICE_MARGIN_S - now)
+
+
+def _figure_pass(con, collection, stop, started: float) -> None:
+    """One bounded picture pass after a notice pass (above)."""
+    if not _holds_origin_figures(collection):
+        return
+    from app.rage import figure_fetch
+    name = collection.name
+    try:
+        root = collections_mod.louise_root() / "collections"
+        if not figure_fetch.due(root, name):
+            return
+        plugin = collections_mod.PLUGIN_REGISTRY.get(collection.plugin)
+        result = figure_fetch.fetch(
+            collection, collection.codex, root=root, plugin=plugin,
+            stop=_AnyStop(stop, _figures_off_event(name)), bound_s=_figure_slice_s(started),
+            say=lambda m: db.log_event(con, "warn", "figures", m[:400]))
+        level = "warn" if (result.deferred or result.failed) else "info"
+        db.log_event(con, level, "figures", figure_fetch.report(name, result)[:600])
+    except figure_fetch.FigureFetchRefused as e:
+        db.log_event(con, "info", "figures", f"{name}: no pictures fetched — {e}"[:400])
+    except Exception as e:   # noqa: BLE001 — never the acquisition pass's failure (condition (h))
+        try:
+            db.log_event(con, "warn", "figures",
+                         f"{name}: the picture pass ended: {type(e).__name__}: {e}; its cursor is kept, "
+                         f"resumed after the next notice pass"[:400])
+        except sqlite3.OperationalError:
+            pass
+
+
 def _acquire_worker(collection, spec, profile: str, reason: str) -> None:
     _background_priority()
+    started = time.time()
     con = db.connect(collection)
     fetched_any = False
     restart: str | None = None
@@ -3061,6 +3156,8 @@ def _acquire_worker(collection, spec, profile: str, reason: str) -> None:
             db.log_event(con, "info", "acquire", f"corpus fetch ({reason}): {result}")
         except sqlite3.OperationalError:
             pass    # the pass is done: a busy manifest's line is no reason to fetch again
+        if not stop.is_set():
+            _figure_pass(con, collection, stop, started)
     except (LicenseAckRequiredError, DiskPreflightError) as e:
         db.log_event(con, "error", "acquire", str(e))
     except acquire_claim.AcquisitionBusy as e:
@@ -7347,6 +7444,17 @@ def _sync_collections(all_collections, cons, last_discover, pipeline: bool = Fal
             _apply_acquire_switch(cons[kept.name], prev, kept)     # a fetch in flight ends at its unit
         if getattr(prev, "fetch", None) != getattr(kept, "fetch", None):
             _apply_fetch_change(cons[kept.name], prev, kept)       # ...and starts again under the new values
+        if _holds_origin_figures(prev) != _holds_origin_figures(kept):
+            # the Library's "Pictures, fetched from the origin for this node
+            # only" tick (`kinds`, 07 §7.8): off ends a picture pass at its
+            # next picture, what is held kept; on asks a fetch now, whose
+            # picture pass follows its notice pass (`_figure_pass`)
+            if _apply_figures_switch(cons[kept.name], kept):
+                if pipeline:
+                    _request_discovery(kept.name, "pictures ticked")
+                else:
+                    _discover(cons[kept.name], kept, "pictures ticked")
+                last_discover[kept.name] = time.time()
         if prev != kept:
             _recheck_shares(prev, kept, current)
         if (prev.acquire_enabled, prev.license_ack, prev.profile,

@@ -2992,10 +2992,30 @@ def _grow_view(collection) -> dict:
     spec = ACQUIRE_REGISTRY.get(collection.plugin)
     one, many = _slice_noun(spec)
     return {"tag": "download + embed" + (" (per Embed which)" if _embed_select_view(collection) else ""),
+            "figures": _figures_view(collection),
             "one_archive": collection.plugin in slice_scope.ONE_ORIGIN,
             "noun": one, "nouns": many,
             "total": len(spec.slice_profiles) if spec is not None else 0,
             "held": len(slice_scope.held_slices(collection) or ())}
+
+
+def _figures_view(collection) -> dict | None:
+    """The grow dialog's ORIGIN-ONLY PICTURES tick (04 §4.4; 07 §7.8 `kinds`),
+    or None for a collection whose figures are not origin-only. In plain
+    words (RULE 2), with no size: the pictures are no member, nothing measures
+    them before they arrive (Architecture's condition (c) for 4c)."""
+    from app.rage import origin_only
+    codex = getattr(collection, "codex", None)
+    if codex is None or not origin_only.from_origin(codex):
+        return None
+    plugin = collections_mod.PLUGIN_REGISTRY.get(collection.plugin)
+    origin = getattr(plugin, "corpus_provider", None) or "the origin"
+    on = "figures" in tuple(collection.kinds or ())
+    return {"on": on, "label": f"Pictures, fetched from the {origin.removeprefix('Musée du ')} for this node only"
+            if origin.startswith("Musée du ") else f"Pictures, fetched from {origin} for this node only",
+            "line": (f"Fetched from {origin} itself at its own pace, after each update of the records; "
+                     f"never shared with another node. Their size is known as they arrive. "
+                     f"Unticking stops fetching and keeps what is here.")}
 
 
 def _profile_label(collection: collections_mod.Collection) -> str:
@@ -4847,6 +4867,33 @@ def grow_run(name: str, body: GrowBody):
     return {"ok": True, "profile": body.profile,
             "note": "Profile declared; the worker starts fetching within one "
                      "round (watch the System log / the fetched bar)."}
+
+
+class FiguresBody(BaseModel):
+    on: bool
+
+
+@admin_router.post("/library/{name}/grow/figures")
+def grow_figures(name: str, body: FiguresBody):
+    """The ORIGIN-ONLY PICTURES tick (`_figures_view`): "figures" added to or
+    taken from the file's `kinds` through its one writer (app/collection_file.py,
+    the same `set_values` as `hold collection set`). The worker reads the file:
+    on asks a fetch whose picture pass follows its notice pass; off ends a
+    pass in flight at its next picture, keeping what is held."""
+    collection = _collection_or_404(name)
+    if _figures_view(collection) is None:
+        raise HTTPException(409, f"{name}: its figures are not fetched from the origin (04 §4.4); "
+                                 f"they travel as its members")
+    kinds = [k for k in (collection.kinds or collections_mod.DEFAULT_KINDS) if k != "figures"]
+    if body.on:
+        kinds.append("figures")
+    try:
+        collection_file.set_values(name, {"kinds": ",".join(kinds)})
+    except collection_file.SetRefused as e:
+        raise HTTPException(409, str(e)) from None
+    return {"ok": True, "kinds": kinds,
+            "note": ("Pictures on: fetched after the next update of the records." if body.on
+                     else "Pictures off: fetching stops; what is here is kept.")}
 
 
 class ReadGrowBody(BaseModel):

@@ -294,6 +294,22 @@ def _endpoint(spec, key: str):
     return Endpoint(transport=Transport.HTTPS, url=key)
 
 
+def _waiter(stop) -> Callable[[float], Any]:
+    """A wait a stop ends: the event's own `wait`, or for a stop that is only
+    `is_set()` (the worker's `_AnyStop`) a sleep in short steps."""
+    if hasattr(stop, "wait"):
+        return stop.wait
+
+    def wait(seconds: float) -> None:
+        end = time.monotonic() + float(seconds)
+        while not stop.is_set():
+            left = end - time.monotonic()
+            if left <= 0:
+                return
+            time.sleep(min(0.5, left))
+    return wait
+
+
 def _paced(manager, key: str, spec, stop: threading.Event, sleep) -> str | None:
     """Wait the endpoint's pace — the AIMD interval the notice pass keeps
     (`manager.rate_of`), its spec's `min_interval_s` otherwise — stop-aware.
@@ -314,7 +330,7 @@ def _paced(manager, key: str, spec, stop: threading.Event, sleep) -> str | None:
         wait = manager.pace(key, interval if interval else FLOOR_S)
         if wait <= 0:
             return None
-        (sleep or stop.wait)(wait)                    # a stop wakes the wait
+        (sleep or _waiter(stop))(wait)                    # a stop wakes the wait
 
 
 class _Answer:
@@ -423,7 +439,7 @@ def _walk(todo, at, name, root, collection, spec, manager, statuses, max_side, s
                 if in_a_row >= DEFERRALS:
                     result.deferred = f"{key} unreachable: {type(e).__name__}: {e}"[:300]
                     return
-                (sleep or stop.wait)(RETRY_S)
+                (sleep or _waiter(stop))(RETRY_S)
                 continue
             if r.status_code in statuses:
                 # THE ORIGIN REFUSED US (spec.RateLimit.refusal_statuses): the
@@ -442,7 +458,7 @@ def _walk(todo, at, name, root, collection, spec, manager, statuses, max_side, s
                 if in_a_row >= DEFERRALS or wait > RETRY_AFTER_MAX_S:
                     result.deferred = f"the origin answered {r.status_code}, Retry-After {wait:.0f} s"
                     return
-                (sleep or stop.wait)(wait)
+                (sleep or _waiter(stop))(wait)
                 continue
             in_a_row = 0
             if r.status_code in GONE:
