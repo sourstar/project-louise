@@ -634,6 +634,37 @@ def wants_serving(collection) -> bool:
     return copy_state.of(collection).in_use
 
 
+def refusal(collection, member_name: str | None = None) -> str | None:
+    """Why this peer does not give `collection` — or, with `member_name`,
+    that member of it — to another peer; None when it does. THE resolution
+    the paths that hand a collection's content out ask: the digest (what is
+    announced, app/share/gossip.py) and the pull answer (a part patch,
+    app/share/messages.py), beside the worker's live seeding set
+    (app/acquire/seeding.py), so what is announced, seeded and answered
+    cannot differ (04 §4.2: "announcing what you do not serve would be a
+    lie"). In order: the share itself (`wants_serving`: share = true, half
+    precision or better, public, in use); this peer's acknowledgement of a
+    yellow or red collection's terms (04 §4.4: "a sharer without one does
+    not announce or serve the gated members"; invariant 9, resolved by
+    app/licensing.py and nowhere else); the narrowing of `share
+    --slices/--kinds` for a member (`serves`). Found 2026-12-11: a pull for
+    a part patch was answered with a red collection's record lines whatever
+    the sharer's acknowledgement, `share` flag or narrowing, and the digest
+    named an unacknowledged collection's members the seeder withheld."""
+    from app import licensing
+    if not wants_serving(collection):
+        return "not shared from this peer (share, precision, privacy or copy not in use)"
+    try:
+        missing = licensing.state_for(collection) == licensing.MISSING
+    except Exception:   # noqa: BLE001 — a gate error withholds, never serves
+        missing = True
+    if missing:
+        return "its terms are not acknowledged on this peer (04 §4.4)"
+    if member_name is not None and not serves(collection, member_name):
+        return f"{member_name} is narrowed out by share --slices/--kinds (04 §4.3)"
+    return None
+
+
 #: (thread, manifest path) -> the connection this thread keeps for an
 #: annotations collection. The worker's seeding thread opens a connection
 #: per collection of `load_all()` and passes them in; an annotations

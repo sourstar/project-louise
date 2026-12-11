@@ -204,8 +204,9 @@ def test_nothing_reads_share_for_serving_but_the_resolution():
 
 
 @pytest.mark.parametrize("what", ["codex", "snapshot", "attestations"])
-@pytest.mark.parametrize("make", [quantised, lambda c: replace(c, privacy="never-share")],
-                         ids=["below-half", "never-share"])
+@pytest.mark.parametrize("make", [quantised, lambda c: replace(c, privacy="never-share"),
+                                  lambda c: replace(c, privacy="restricted")],
+                         ids=["below-half", "never-share", "restricted"])
 def test_a_pull_of_it_is_answered_with_nothing(node, monkeypatch, what, make):  # noqa: F811
     """The pull answer served any held collection asked for by id (found
     2026-12-06): a peer that knows the id gets nothing, as for one not held."""

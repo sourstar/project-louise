@@ -222,13 +222,34 @@ def _chain(root: Path, codex, resolve) -> list:
 
 
 def unserved(codex) -> bool:
-    """A pull is never answered for a never-share collection (04 §4.4: "not
-    served") nor for one below half precision (04 §4.4, operator 2026-12-06;
+    """A pull is never answered for a collection that is not public — a
+    never-share one (04 §4.4: "not served"), or a restricted one, shared
+    "only with peers on the local trust list" (04 §4.4; 09 §9.9: "only in
+    digests sent to keys on the sender's allow list") where no such list
+    exists, so the seeder and the digest share it with nobody (2026-12-11)
+    — nor for one below half precision (04 §4.4, operator 2026-12-06;
     app/share/precision.py): the same empty answer as a collection not held,
     so the asker moves on to nothing. Found 2026-12-06: the answer served any
     held collection asked for by id."""
     from app.share import precision
-    return getattr(codex, "privacy", "public") == "never-share" or precision.refusal(codex) is not None
+    return getattr(codex, "privacy", "public") != "public" or precision.refusal(codex) is not None
+
+
+def _shared_collection(name: str):
+    """The collection `name` as this node shares it — one the worker runs,
+    an annotations collection, an offline one, never a LOCKED one: the list
+    the digest announces from (app/share/gossip.py) — or None."""
+    from app import collections as collections_mod
+    try:
+        c = collections_mod.by_name(name)
+        if c is not None:
+            return c
+        for other in (*collections_mod.load_annotations(), *collections_mod.load_offline()):
+            if other.name == name and not getattr(other, "locked", False):
+                return other
+    except Exception:   # noqa: BLE001 — a listing that fails answers nothing, never everything
+        return None
+    return None
 
 
 def answer_pull(root: Path, body: dict[str, Any]) -> dict[str, Any]:
@@ -312,6 +333,16 @@ def _answer_patch(root: Path, name: str, shard_tree: Path, body: dict[str, Any])
         entry = next((s for s in snap.figures if patch_mod.figures_part_of(s.path) == part), None)
         make = patch_mod.make_figures
     if entry is None:
+        return []
+    # a patch IS the part's content: answered only where the part itself
+    # is served — shared from here, the terms acknowledged, its member not
+    # narrowed out (seeder.refusal; 04 §4.3, §4.4). An empty answer, as for
+    # a part not held: the asker fetches the part, and the seeder decides.
+    member = shard_mod.records_member(entry.slice) if kind == "records" \
+        else f"figures-{shard_mod.check_slice(entry.slice)}"
+    from app.share import seeder
+    c = _shared_collection(name)
+    if c is None or seeder.refusal(c, member) is not None:
         return []
     target = shard_tree / entry.path
     try:
