@@ -5958,8 +5958,13 @@ def _run_step(con, collection, stage, row) -> bool:
             # Nothing is wrong with this document, so nothing is written to
             # it: no error, no retry increment. The backend gate owns the
             # endpoint's health; this stage simply yields the round.
-            db.log_event(con, "warn", stage,
-                         f"{stage} deferred — encoder unreachable ({e}); "
+            # ...and where it STOOD ASIDE for a person's question, said as that
+            # wait, at info: the encoder is not away (the node, 2026-12-11)
+            from . import run_check
+            person = run_check.for_a_person(e)
+            why = "waits for a person's question" if person else "encoder unreachable"
+            db.log_event(con, "info" if person else "warn", stage,
+                         f"{stage} deferred — {why} ({e}); "
                          f"the document is untouched and will be retried")
             return False
         if platform_missing(e):

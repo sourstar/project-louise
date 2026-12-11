@@ -2334,7 +2334,11 @@ def _look(collection, stop: Callable[[], bool] | None,
         # ...and a deferred gate is a WAIT, said as one: never an error (CLAUDE.md,
         # "Deferral is not failure"; the node, 2026-11-27)
         _look_state.gate_deferred = isinstance(e, emb.GateDeferred)
-        return False, str(e), run_id, not isinstance(e, (emb.GateDeferred, embeddings.ReceiptRefused))
+        settled = not isinstance(e, (emb.GateDeferred, embeddings.ReceiptRefused))
+        # ...and one that waited for a person's question is that wait (a verdict
+        # the gate reached is not, whatever it met on its way)
+        _look_state.person = not settled and for_a_person(e)
+        return False, str(e), run_id, settled
     except Exception as e:                              # noqa: BLE001
         # the endpoint away: a deferral, retried — less often each time it
         # fails again (`embed_allowed`'s backoff); nothing is flagged, and it is
@@ -2342,6 +2346,11 @@ def _look(collection, stop: Callable[[], bool] | None,
         # not be asked: EndpointBusy …" at error, on every Nemotron collection,
         # read as a verdict that needed a restart while it was retried every 5 min)
         _look_state.timed_out = _timed_out(e)
+        if for_a_person(e):
+            # NOT THE ENCODER: its request stood aside for a person's query
+            # (`for_a_person`) — a wait for the gate, said as one
+            _look_state.person = _look_state.gate_deferred = True
+            return False, str(e), run_id, False
         # ...where it is one: busy, timed out, unreachable. A wrong endpoint
         # (a 404, a model it does not serve) stays PAUSED, as the worker's own
         # endpoint pause says it (`worker._pause_embedding`)
@@ -2361,16 +2370,46 @@ _look_state = threading.local()
 
 def _timed_out(e: BaseException | None) -> bool:
     """Is a timeout anywhere in `e`'s chain (`__cause__`, `__context__`) — an
-    encoder request that waited its whole bound?"""
+    encoder request that waited its whole bound? Not one that STOOD ASIDE for
+    a person's query its whole bound (`for_a_person`): that waited for a
+    person, not for the encoder."""
+    from .rage import dispatch
     seen: set[int] = set()
     while e is not None and id(e) not in seen:
         seen.add(id(e))
+        if isinstance(e, dispatch.StoodAside):
+            return False
         if isinstance(e, (httpx.TimeoutException, TimeoutError)):
             return True
         # `raise … from None` cut the chain on purpose (the eleventh read, run:
         # VeGa's receipts read timing out, not the encoder, marked it)
         e = e.__cause__ if e.__cause__ is not None else (None if e.__suppress_context__ else e.__context__)
     return False
+
+
+def for_a_person(e: BaseException | None) -> bool:
+    """Did a look end because its request STOOD ASIDE for a person's query
+    for its whole bound (`dispatch.StoodAside`, anywhere in `e`'s chain)? A
+    WAIT FOR A PERSON (the node, 2026-12-11): normattiva-nemo-1024's look began
+    inside a question at 12:18:19Z and stood aside through its 5-min linger;
+    booked as a request that timed out with the encoder away and as a slow
+    gate, it was put off FAIL_TTL_S more and validated at 12:28:25Z, 4 min
+    43 s after the linger ended at 12:23:42Z. Such a look backs nothing off
+    (`_note_look`, `_note_gate`) and is asked again PERSON_AGAIN_S later: a look
+    that meets the claim still held stands aside again, which costs nothing —
+    every corpus request stands aside then — and goes the moment it ends."""
+    from .rage import dispatch
+    seen: set[int] = set()
+    while e is not None and id(e) not in seen:
+        seen.add(id(e))
+        if isinstance(e, dispatch.StoodAside):
+            return True
+        e = e.__cause__ if e.__cause__ is not None else (None if e.__suppress_context__ else e.__context__)
+    return False
+
+
+#: how soon a look that waited for a person is asked again (`for_a_person`)
+PERSON_AGAIN_S = 10.0
 
 
 def _look_at_the_query_side(collection, stop: Callable[[], bool] | None,
@@ -2418,7 +2457,9 @@ def _look_at_the_query_side(collection, stop: Callable[[], bool] | None,
         return run_id
     except Exception as e:                              # noqa: BLE001
         _look_state.timed_out = _timed_out(e)
-        log(f"the query encoder's run could not be settled: {type(e).__name__}: {e}")
+        _look_state.person = for_a_person(e)
+        log(f"the query side waits for a person's question: {e}" if _look_state.person
+            else f"the query encoder's run could not be settled: {type(e).__name__}: {e}")
         return None
 
 
@@ -3095,6 +3136,7 @@ def _look_and_keep(look: "_Look", collection, stop: Callable[[], bool] | None,
         same_run = cached is not None and (now_answering is None or cached[3] == now_answering)
         gate_deferred = False
         encoder_away = False            # the encoder could not be asked: a wait too
+        person = False                  # it stood aside for a person's question: a wait
         if slow_until is not None and not _suspect_since(collection, cached) and (
                 cached is None or same_run or gate_was is not None):
             # (a run heard since — some process had an answer — is looked at: the
@@ -3122,21 +3164,31 @@ def _look_and_keep(look: "_Look", collection, stop: Callable[[], bool] | None,
             _look_state.timed_out = False
             _look_state.gate_deferred = False
             _look_state.encoder_away = False
+            _look_state.person = False
             allowed, reason, run_id, settled = _look(collection, stop, log)
             gate_deferred = bool(getattr(_look_state, "gate_deferred", False))
             encoder_away = bool(getattr(_look_state, "encoder_away", False))
+            person = bool(getattr(_look_state, "person", False))
             if _given_up(look):
                 return _retired_look(where)
             took = _look_clock() - t_look
-            # THE ENCODER'S BACKOFF only where it did not answer its probe (no run
-            # heard): it holds every collection on the model. A probe answered
-            # clears it — the encoder is not hung (the eleventh read, run: a mark
-            # set by one collection's own gate timeouts held another whose gate
-            # would pass, for as long as the first kept timing out)
-            enc_n, slow_until = _note_look(doc_key, took, settled or allowed or run_id is not None,
-                                           now_answering)
-            slow_n = enc_n
-            if run_id is not None:
+            if person:
+                # A WAIT FOR A PERSON (`for_a_person`): the time it stood aside is
+                # the question's, not the look's — no backoff of the encoder or the
+                # gate is set, none is cleared, and it is asked again PERSON_AGAIN_S
+                # later (the node, 2026-12-11: booked as a slow look, 4 min 43 s
+                # lost after the question's linger ended)
+                slow_until, slow_n = None, 0
+            else:
+                # THE ENCODER'S BACKOFF only where it did not answer its probe (no
+                # run heard): it holds every collection on the model. A probe
+                # answered clears it — the encoder is not hung (the eleventh read,
+                # run: a mark set by one collection's own gate timeouts held another
+                # whose gate would pass, for as long as the first kept timing out)
+                enc_n, slow_until = _note_look(doc_key, took, settled or allowed or run_id is not None,
+                                               now_answering)
+                slow_n = enc_n
+            if run_id is not None and not person:
                 # ...AND THE GATE'S where its probe answered but the look held its
                 # caller and did not settle — a request timed out, or the gate
                 # deferred late (the twelfth read: a 240 s deferral asked again
@@ -3176,6 +3228,15 @@ def _look_and_keep(look: "_Look", collection, stop: Callable[[], bool] | None,
             # took the query probe along every FAIL_TTL_S, and the backoff
             # counted 35 failures and held none of them)
             query_run = was_q
+        elif person:
+            # THE DOCUMENT SIDE WAITED FOR A PERSON: the query side is not asked
+            # to wait again behind it — kept where it is settled, else unsettled
+            # and asked again with the document side, PERSON_AGAIN_S later
+            unsettled = isinstance(was_q, tuple) and bool(was_q) and was_q[0] == QUERY_UNSETTLED
+            if not _asymmetric(collection) or (was_q is not None and q_same and not unsettled):
+                query_run = was_q
+            else:
+                query_run = (QUERY_UNSETTLED, time.time() - FAIL_TTL_S + PERSON_AGAIN_S, q_heard, 0)
         elif q_slow:
             # the query encoder held a look and its backoff runs (`_slow`): kept
             # as it was — an unsettled one stamped from now, so its own bound
@@ -3186,11 +3247,19 @@ def _look_and_keep(look: "_Look", collection, stop: Callable[[], bool] | None,
         else:
             t_q = _look_clock()
             _look_state.timed_out = False
+            _look_state.person = False
             query_run = _look_at_the_query_side(collection, stop, log, heard_by=query_heard)
             q_took = _look_clock() - t_q
+            q_person = bool(getattr(_look_state, "person", False))
             if _given_up(look):
                 return _retired_look(where)
-            if q_key is not None:
+            if q_person and query_run is None:
+                # A WAIT FOR A PERSON (`for_a_person`): no backoff set or cleared,
+                # asked again PERSON_AGAIN_S from now — its bound is FAIL_TTL_S from
+                # `when`, n = 0 (`_query_settled`)
+                heard_then = query_heard[-1] if query_heard else heard_now.get("query")
+                query_run = (QUERY_UNSETTLED, time.time() - FAIL_TTL_S + PERSON_AGAIN_S, heard_then, 0)
+            elif q_key is not None:
                 # the encoder's mark only where the query probe was not answered;
                 # a query gate that held its caller after it is the GATE's backoff,
                 # shared by the collections that run it (the thirteenth read)
@@ -3228,7 +3297,9 @@ def _look_and_keep(look: "_Look", collection, stop: Callable[[], bool] | None,
         # unsettled look kept embedding paused 25 min after a LocalAI restart)
         if _given_up(look):
             return _retired_look(where)
-        if slow_until is not None:
+        if person:
+            expires = time.time() + PERSON_AGAIN_S
+        elif slow_until is not None:
             expires = max(slow_until, time.time() + 1.0)
         else:
             expires = time.time() + (PASS_TTL_S if allowed else FAIL_TTL_S)
@@ -3239,10 +3310,12 @@ def _look_and_keep(look: "_Look", collection, stop: Callable[[], bool] | None,
             # not failure"): said at info, as a wait — a room short, a twin another
             # gate holds, a node stopping, the gate's own backoff after one. An
             # error is a verdict: a run refused, failed, a rule in the way
-            waits = not allowed and not settled and (gate_deferred or encoder_away)
+            waits = not allowed and not settled and (gate_deferred or encoder_away or person)
+            said = ("enabled" if allowed else "PAUSED" if not waits
+                    else "waits for a person's question" if person
+                    else "waits for its gate" if gate_deferred else "waits for its encoder")
             look.write(db.log_event, "info" if allowed or waits else "error", "run-check",
-                       (f"[{collection.name}] embedding "
-                        f"{'enabled' if allowed else 'PAUSED' if not waits else 'waits for its gate' if gate_deferred else 'waits for its encoder'}: "
+                       (f"[{collection.name}] embedding {said}: "
                         f"{reason}")[:500])
             look.write(_set_gate_state, json.dumps(
                 {"allowed": allowed, "reason": reason[:400], "ts": int(now)}))

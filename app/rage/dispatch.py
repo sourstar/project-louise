@@ -87,6 +87,16 @@ class GateTimeout(httpx.ConnectTimeout):
         super().__init__(message)
 
 
+class StoodAside(GateTimeout):
+    """Corpus work stood aside for a person's query for its whole bound
+    (`_stand_aside`): A WAIT FOR A PERSON, which ends with the node's claim —
+    never the encoder's slowness or absence. Still a GateTimeout, so every
+    caller that defers on one defers on it; the gate's look tells it apart
+    (app/run_check.py `for_a_person`) and backs nothing off for it (the node,
+    2026-12-11: booked as a slow look, normattiva-nemo-1024's gate was asked
+    again 4 min 43 s after the question's linger had ended)."""
+
+
 # ---- the caller's level ----------------------------------------------------
 
 _default_level = Level.QUERY
@@ -606,7 +616,7 @@ def _stand_aside(name: str, deadline: float | None, timeout: float | None,
             now = time.monotonic()
             if deadline is not None and now >= deadline:
                 deferred = True
-                raise GateTimeout(f"{name}: stood aside for a person's query for the whole "
+                raise StoodAside(f"{name}: stood aside for a person's query for the whole "
                                   f"{timeout:.0f}s (level corpus)")
             _stopping.wait(config.GATE_POLL_S if deadline is None
                            else max(0.0, min(config.GATE_POLL_S, deadline - now)))
