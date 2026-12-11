@@ -16,8 +16,8 @@ from pathlib import Path
 from typing import Any
 
 from . import config, vector_place
-from .plugins import (deposit, embedded, eurlex, git, gutenberg, legi, met, neuris, normattiva, pubmed,
-                      step, wikidata, wikipedia, wikisource)
+from .plugins import (deposit, embedded, eurlex, git, gutenberg, legi, louvre, met, neuris, normattiva,
+                      pubmed, step, wikidata, wikipedia, wikisource)
 from .plugins.base import CorpusSource
 
 # `genome` and `packed` were boxed on 2026-09-14 and removed on 2026-11-01
@@ -31,6 +31,8 @@ PLUGIN_REGISTRY: dict[str, CorpusSource] = {
     "git": git.SOURCE,
     "gutenberg": gutenberg.SOURCE,
     "legi": legi.SOURCE,
+    # the Louvre's notices; its pictures origin-only (docs/notes/louvre.md, 04 §4.4)
+    "louvre": louvre.SOURCE,
     # The Met's Open Access: metadata and images (docs/notes/image-collections.md)
     "met": met.SOURCE,
     "neuris": neuris.SOURCE,

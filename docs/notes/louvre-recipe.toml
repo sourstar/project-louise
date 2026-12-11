@@ -1,0 +1,85 @@
+# The Louvre — its collections database: every object the Louvre's sitemap
+# lists, its notice as one record; its pictures ORIGIN-ONLY, fetched by each
+# node for itself and handed to none (app/plugins/louvre; app/acquire/louvre.py;
+# docs/notes/louvre.md; docs/notes/origin-only-content.md). Written 2026-12-11;
+# nothing is created until it runs ON THE NODE.
+#
+# CASE A of docs/notes/new-collection.md: a new space. No [space] block: `new`
+# gives it the platform's default encoder, Nemotron, as the legal recipes run
+# it (app/hold/default_space.py; operator, 2026-11-29), bit-exact with its
+# document prefix, so the Codex is written at version 15 (the version-11
+# object with `license.origin_only`, which the PLUGIN declares; a recipe
+# neither adds nor drops it). The layer is the plugin's (`abstract`: one chunk
+# per object). Dry run first:
+#
+#   louise hold collection new louvre --recipe /config/recipes/louvre-recipe.toml --name louvre --dry-run
+#
+# then the same line without `--dry-run`, and the terms acknowledged:
+#
+#   louise hold collection ack louvre
+#
+# The licence is YELLOW: the notices are Licence Ouverte 2.0 (Etalab, CGU
+# 4.1.2), whose attribution — "Musée du Louvre" and the date of last update —
+# is a condition; the pictures are under the CGU (4.1.1), origin-only.
+# TERMS.txt carries both texts under one acknowledgement (terms_sha256 below).
+#
+# THE FETCH, by the book:
+#   1. the sitemap's 26 parts, in full every pass (no bulk: the CSV export is
+#      barred by robots.txt);
+#   2. every object's JSON notice (~520,000, ~2.3 GB), asked again when its
+#      lastmod moves;
+#   3. NO PICTURE: `hold records fetch louvre --figures` fetches the admitted
+#      ones for this node only (docs/notes/louvre.md §3), never by default.
+#
+#   hold records fetch louvre --profile full   (or --profile demo: the first
+#                                               thousand objects, cl010000…)
+#
+# record_line 3: `figures: []` on every line (09 §9.5); the Codex refuses an
+# origin-only collection at any other line.
+record_line = 3
+
+[descriptive]
+title = "Musée du Louvre — collections"
+summary = "Every object the Louvre's collections database lists, with its notice as the Louvre publishes it, in French: title, creators, dates, materials and techniques, dimensions, inscriptions, provenance, acquisition, location, bibliography and exhibitions (Licence Ouverte 2.0). Its pictures are fetched from the Louvre by each node for itself, never shared."
+
+# The work per month, in chunks × ctx: the FIRST month embeds every notice —
+# ~120 Nemotron tokens each on the three fixtures, × ~520,000 ≈ 62 M tokens;
+# later months only the notices whose lastmod moved. TO MEASURE after the
+# first month.
+[work]
+tokens = 70000000
+per = "P1M"
+
+[origin]
+form = "the Louvre's JSON notice per object (/ark:/53355/<ark>.json), kept whole as served, listed by the sitemap's 26 parts with each object's lastmod; the pictures it names are origin-only, never in the corpus (app/plugins/louvre/source.py, THE ORIGIN FORM)"
+unit = "file"
+clock = "Europe/Paris"
+cutoff_rule = "record-date"
+
+[license]
+class = "yellow"
+terms_sha256 = "sha256:adebffea8f21945c0cfbecd4eb1862e55ab0cceb99ad1b1bff89d062b36139ac"
+
+[validation]
+checks = ["roots", "records", "chunks", "records-vs-origin", "figures", "license", "signature", "calibration", "vectors-sample"]
+required = []
+
+[validation.sample.records]
+shards = "0.05"
+
+[validation.sample.chunks]
+shards = "0.05"
+
+[validation.sample."vectors-sample"]
+shards = "0.05"
+
+[validation.sample."records-vs-origin"]
+shards = "0.05"
+
+# origin-only (app/hold/check.py): every record names no figure, and the
+# pictures this node fetched for itself verify by their sha256
+[validation.sample.figures]
+shards = "0.05"
+
+# Layers (`abstract`), slicing, the profile and the facets are the plugin's
+# defaults (app/plugins/louvre/source.py); the origin's form, unit and clock too.

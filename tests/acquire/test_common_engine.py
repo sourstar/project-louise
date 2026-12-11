@@ -232,6 +232,21 @@ def test_a_held_unit_is_adopted_not_asked_again_and_a_revised_one_is_fetched(tmp
     assert done == ["a/1/mark.xml", "a/2/mark.xml", "a/3/mark.xml"], "the adopted one recorded too"
 
 
+
+def test_a_failed_prepare_adopts_nothing(tmp_path):
+    """Architecture's review of #1323, B5: where a held unit is current unless
+    `prepare` names it revised, a `prepare` that raises (a full disk) named
+    nothing — every held unit was adopted, a revised one recorded stale."""
+    import errno
+
+    class Failing(HeldCurrentUnits):
+        def prepare(self, files, pending, collection, endpoint):
+            raise OSError(errno.ENOSPC, "No space left on device")
+    units = Failing()
+    con, out = _held_pass(tmp_path, units)
+    assert sorted(units.fetched) == ["a/1/mark.xml", "a/2/mark.xml", "a/3/mark.xml"], "nothing adopted"
+    assert out["adopted"] == 0
+
 def test_without_held_is_current_a_held_unit_is_the_fetchers_to_judge(tmp_path):
     units = PreparingUnits()
     con, out = _held_pass(tmp_path, units)

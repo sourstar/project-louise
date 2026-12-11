@@ -1939,6 +1939,14 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
             raise
         except Exception as e:   # noqa: BLE001 — an optimisation of the pass, never its failure
             db.log_event(con, "warn", "acquire", f"bulk transport not prepared: {type(e).__name__}: {e}"[:400])
+            # A FAILED PREPARE ADOPTS NOTHING (Architecture's review of #1323,
+            # B5): where a held unit is current unless `prepare` names it
+            # revised, its silence is no answer — every held unit would be
+            # recorded current, a revised one stale, every check green. So
+            # every listed unit counts as revised in this pass: the pending
+            # ones are fetched, never adopted (more traffic, never a wrong record)
+            if getattr(spec.unit_fetcher, "held_is_current", False):
+                _revised_in_pass[str(collection.corpus_dir)] = frozenset(f.rel_path for f in files)
     revised_n = len(_revised_in_pass.get(str(collection.corpus_dir), ()))
     # the degraded units asked again (above) are never adopted from disk
     # (`_revised_in_pass`), and their fetcher is told (`ask_again.asked`), so

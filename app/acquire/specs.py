@@ -12,7 +12,7 @@ from urllib.parse import quote, urlencode
 from app import fetch_identity
 
 from ..plugins.base import LicenseClass
-from . import cellar, git, met
+from . import cellar, git, louvre, met
 from .spec import (AcquisitionSpec, ChecksumSource, DeltaSpec, Endpoint, Filter, RateLimit,
                    RemoteFile, Transport)
 
@@ -814,6 +814,49 @@ MET_SPEC = AcquisitionSpec(
     license_class=LicenseClass.GREEN,
 )
 
+# ---- The Louvre's collections (docs/notes/louvre.md; app/plugins/louvre) ----
+
+LOUVRE_SPEC = AcquisitionSpec(
+    source_id="louvre",
+    transport=Transport.HTTPS,
+    endpoints=(Endpoint(transport=Transport.HTTPS, url=louvre.SITE, max_conns=4),),
+    # the sitemap's 26 parts, in full every pass (no bulk: the CSV export is
+    # barred by robots.txt); one unit per object, its lastmod the gate
+    inventory=louvre.LISTING,
+    unit_fetcher=louvre.UNITS,
+    layout="one-file-per-doc",
+    filters=("objects/*",),
+    checksums=ChecksumSource(kind="none"),        # none published
+    delta=DeltaSpec(mode="full-resync"),
+    # THE LOUVRE STATES NO RATE (robots.txt: no Crawl-delay; measured
+    # 2026-12-11: ~1.1 s an object JSON, cache-control public max-age=3600).
+    # The rate is FOUND (app/acquire/aimd.py) from one object a second, +0.5
+    # every 10 minutes without a refusal, halved on one, never above 4; a
+    # 403 or 429 is the origin refusing us: deferred, its Retry-After honoured,
+    # retried in 10 s doubling to 5 minutes (as the Met's)
+    etiquette=RateLimit(max_conns=4, refusal_statuses=(403, 429), refusal_cool_s=1800.0,
+                        refusal_backoff_base_s=10.0, refusal_backoff_cap_s=300.0,
+                        aimd_min_rps=0.5, aimd_start_rps=1.0, aimd_max_rps=4.0, aimd_step_rps=0.5,
+                        aimd_every_s=600.0),
+    profiles={
+        # the first thousand arks: cl010000000 … cl010000999
+        "demo": Filter(include=("objects/cl010000/*",)),
+        "full": Filter(),
+    },
+    profile_labels={
+        "demo": "the notices of the first thousand objects the Louvre numbers (cl010000…)",
+        "full": "every object the Louvre's sitemap lists, its notice (~520,000, ~2.3 GB); "
+                "the pictures are fetched apart, for this node only",
+    },
+    # ~20,000 objects per sitemap part × 26, ~4.5 KB a notice (two measured)
+    estimated_bytes={"full": 2_400_000_000},
+    # YELLOW: the notices are Licence Ouverte 2.0, whose attribution is a
+    # condition (04 §4.4); the pictures are under the CGU and origin-only.
+    # TERMS.txt carries both texts under one acknowledgement
+    license_class=LicenseClass.YELLOW,
+    terms_text_path=Path(__file__).parent.parent / "plugins" / "louvre" / "TERMS.txt",
+)
+
 #: a repository's tree at a commit (docs/06 §6.8). The plugin names no
 #: repository: each collection's Codex does (`origin.spec.url`, `filters` the
 #: ref it follows), and `git.LISTING.for_collection` puts them in the spec
@@ -845,6 +888,7 @@ ACQUIRE_REGISTRY: dict[str, AcquisitionSpec] = {
     "git": GIT_SPEC,
     "gutenberg": GUTENBERG_SPEC,
     "legi": LEGI_SPEC,
+    "louvre": LOUVRE_SPEC,
     "met": MET_SPEC,
     "neuris": NEURIS_SPEC,
     "normattiva": NORMATTIVA_SPEC,
