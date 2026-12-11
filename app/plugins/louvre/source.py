@@ -5,13 +5,19 @@ contents that can be downloaded from the source but not re-shared"; 04 §4.4,
 09 §9.3 `license.origin_only`, docs/notes/origin-only-content.md,
 docs/notes/louvre.md).
 
-ONE RECORD PER OBJECT, `louvre:<ark>`, `record_line` 3 with `figures: []` on
-every line: the pictures are never in a record, a SHARD or a snapshot. Each
-node fetches them for itself (`hold records fetch <c> --figures`), into its
-own state, through RAGE (app/rage/origin_figures.py); `origin_figures` below
-is the plugin's whole part in it: which pictures the record's own `extra.image`
-names and which of them may be fetched at all. Nothing in the record is
-written by anyone but the Louvre (CLAUDE.md, the fundamental rule).
+ONE RECORD PER OBJECT, `louvre:<ark>`, `record_line` 3, ON THE MET'S TEMPLATE
+(Architecture, 2026-12-11, the operator's choice A): the object's notice is
+the record, its admitted pictures are its figures (09 §9.5), the Louvre's own
+bytes named by sha256, read as the Met's are. A picture the notice names and
+this collection does not hold has no figure entry, its `seq` kept free, and
+the record's `origin_gaps` says why: "not-admitted" (the admitted rule,
+applied by the unit that fetches: app/acquire/louvre.py `picture_names`,
+`vet`) or "absent" (the Louvre answered 404/410: a degraded unit). Both come
+from RAGE's mark (app/rage/degraded.py). The figure containers are built and
+held on this node like the Met's and NEVER published, seeded or served: the
+Codex marks figures origin-only (04 §4.4, app/rage/origin_only.py). Nothing in
+the record is written by anyone but the Louvre (CLAUDE.md, the fundamental
+rule).
 
 THE ORIGIN FORM, and why — invariant 11 wants it recorded beside the plugin,
 because a verifier needs it to reproduce our records. The Louvre serves:
@@ -38,12 +44,16 @@ because a verifier needs it to reproduce our records. The Louvre serves:
     educational uses, never their redistribution; photographs credited
     "GrandPalaisRmn" for another institution need that institution's
     agreement, and ADAGP works its own. So a node fetches the admitted ones
-    for itself (`ADMITTED`, default deny) and hands none on. Its robots.txt
+    for itself (app/acquire/louvre.py `ADMITTED`, default deny) and hands
+    none on. Its robots.txt
     also bars named AI crawlers (GPTBot, ClaudeBot, anthropic-ai, CCBot …)
     from `*.jpg`, `*.png`, `*.webp`; Louise's fetcher is none of them, and its
     pictures are fetched only by an explicit grow choice (docs/notes/louvre.md).
 
-WHAT `origin_hash` COVERS: the JSON's bytes as served.
+WHAT `origin_hash` COVERS: the JSON's bytes as served. The pictures are not in
+it: each is named by its own sha256 and verified by it (09 §9.5's figures),
+and the JSON names each picture's URL, so a re-fetch of the unit
+(`records-vs-origin`) reproduces both — as the Met's.
 
 WHAT IS KEPT: every key of the JSON. `title` is §9.5's `title`; the creators'
 labels are `creators`, in the JSON's order; the first stated creation date's
@@ -56,15 +66,15 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 import unicodedata
 from pathlib import Path
 
 from app import chunking
 from app.acquire import louvre as acquire_louvre
 from app.backend import OriginForm, Template
-from app.rage import scan
-from ..base import (PROTOCOL_VERSION, CanonicalDoc, DiscoverState, DocRef, Erasure, Issue, LicenseClass,
+from app.plugins.met.source import MetRaw as UnitRaw, media_type_of
+from app.rage import degraded, scan
+from ..base import (PROTOCOL_VERSION, CanonicalDoc, DiscoverState, DocRef, Erasure, Figure, Issue, LicenseClass,
                     Modality, Mutability, PrivacyClass, RawDoc, UnindexableDocument)
 
 #: every key the JSON carries (probed 2026-12-11, cl010000780, cl010254414,
@@ -89,17 +99,9 @@ _MAPPED = {"arkId", "title", *MODIFIED_KEYS}
 ISSUES = {
     "unlisted-field": "the object's JSON carries a key this parser does not list; kept in extra.unlisted",
     "no-title": "the object's JSON states no title",
+    "degraded": "a picture the JSON names the Louvre does not serve (404/410): the unit is kept, "
+                "marked degraded (app/rage/degraded.py), the picture in origin_gaps",
 }
-
-#: THE PICTURES A NODE MAY FETCH (default deny; docs/notes/louvre.md, versioned
-#: with the parser): the Louvre's own photographs — credited to the Musée du
-#: Louvre, or to GrandPalaisRmn FOR the Musée du Louvre, the year and the
-#: department or photographer after them as stated. Never a credit naming
-#: ADAGP (its works need its own authorisation, CGU 4.1.1.1), never another
-#: institution's (CGU 4.1: its prior agreement), never an unknown credit.
-ADMITTED = re.compile(
-    r"^©\s*(?:\d{4}\s+)?(?:Musée du Louvre(?:\s*,\s*Dist\.\s*GrandPalaisRmn)?"
-    r"|GrandPalaisRmn\s*\(musée du Louvre\))\s*(?:/.*)?$", re.IGNORECASE | re.DOTALL)
 
 #: the labelled fields the record's one section is written from, in order:
 #: what the text index and the encoder see. The Louvre's own words only.
@@ -163,47 +165,13 @@ def origin_hash(data: bytes) -> str:
     return hashlib.blake2b(data, digest_size=16).hexdigest()
 
 
-def admitted(credit: str) -> bool:
-    """Whether a picture with this credit may be fetched at all (`ADMITTED`)."""
-    c = " ".join(str(credit or "").split())
-    return bool(c) and "adagp" not in c.lower() and ADMITTED.match(c) is not None
-
-
-#: THE WORK OUT OF COPYRIGHT, AS THE NOTICE STATES IT (Architecture's review of
-#: #1323, B2). CGU 4.1.1.2's free private use covers only "œuvres non protégées
-#: au titre du droit d'auteur"; a protected work needs its rights holders'
-#: authorisation whatever the photograph's credit (4.1.1.1: Kiefer, Braque,
-#: Twombly, Pei …). A picture is admitted only where its credit is AND the
-#: notice shows the work free: every `dateCreated` ends by WORK_MADE_BY, or
-#: every creator entry states a death year by CREATOR_DIED_BY — 70 years post
-#: mortem (CPI L123-1) plus the 30 of L123-10 ("mort pour la France"), with
-#: margin. Anything else — no dates, a creator with no death year on a work
-#: after WORK_MADE_BY — is denied. Versioned with the parser (PARSER_VERSION).
-WORK_MADE_BY = 1850
-CREATOR_DIED_BY = 1925
-_YEAR = re.compile(r"(?<!\d)-?\d{1,4}(?!\d)")
-
-
-def _death_year(creator: dict) -> int | None:
-    """The latest year a creator entry's "date de mort" states, or None."""
-    years: list[int] = []
-    for d in creator.get("dates") or ():
-        if isinstance(d, dict) and str(d.get("type") or "").strip().lower() == "date de mort":
-            years += [int(y) for y in _YEAR.findall(str(d.get("date") or ""))]
-    return max(years) if years else None
-
-
-def out_of_copyright(extra: dict) -> bool:
-    """Whether the notice itself shows the work out of copyright (above)."""
-    made = [d for d in (extra.get("dateCreated") or ()) if isinstance(d, dict)]
-    if made and all(isinstance(d.get("endYear"), int) and not isinstance(d.get("endYear"), bool)
-                    and d["endYear"] <= WORK_MADE_BY for d in made):
-        return True
-    creators = [c for c in (extra.get("creator") or ()) if isinstance(c, dict)]
-    if not creators:
-        return False
-    deaths = [_death_year(c) for c in creators]
-    return all(y is not None and y <= CREATOR_DIED_BY for y in deaths)
+#: the admitted rule is the unit's (app/acquire/louvre.py), named here for the
+#: guidelines and the tests
+ADMITTED = acquire_louvre.ADMITTED
+admitted = acquire_louvre.admitted
+out_of_copyright = acquire_louvre.out_of_copyright
+WORK_MADE_BY = acquire_louvre.WORK_MADE_BY
+CREATOR_DIED_BY = acquire_louvre.CREATOR_DIED_BY
 
 
 class LouvreSource:
@@ -213,11 +181,6 @@ class LouvreSource:
     #: 2: the pictures admitted only for a work out of copyright (WORK_MADE_BY,
     #: CREATOR_DIED_BY; Architecture's review of #1323, B2)
     PARSER_VERSION = 2
-    #: the longest side a picture may have to be held (app/rage/figure_fetch.py):
-    #: CGU 4.1.1.2's free use is of the site's "moyenne définition"; measured,
-    #: the `large` renditions are 1500 px on their long side and the
-    #: `original` ones 539×768 to 1489×1154 (Architecture, 2026-12-11)
-    origin_figures_max_side = 1500
     ISSUES = ISSUES
     EXTRA_KEYS = EXTRA_KEYS
     #: the notices are Licence Ouverte 2.0 (Etalab), CGU 4.1.2; the pictures
@@ -228,8 +191,10 @@ class LouvreSource:
     #: (app/rage/origin_only.py); written into the Codex by the template
     origin_only = ("figures",)
     corpus_provider = "Musée du Louvre"
-    #: how a hit's link to the object's page reads ("at the Louvre ↗")
+    #: a hit's link to the object's page reads "at the Louvre ↗"
+    #: (app/ask/pictures.py `of_record`), the page the record's own `url` names
     pictures_at = "the Louvre"
+    page_key = "url"
     corpus_license = "Licence Ouverte 2.0 (Etalab)"
     #: CGU 4.1.2: "mentionner la paternité des Informations, leur source (au
     #: minimum en citant le musée du Louvre) et la date de leur dernière mise
@@ -253,10 +218,12 @@ class LouvreSource:
         {"field": "extra.ownedBy", "kind": "flat", "separator": None, "authority": None},
     ]
 
-    # -- the corpus ----------------------------------------------------------
+    # -- the corpus: the Met's per-object unit (app/plugins/met/source.py) ----
 
     def discover(self, state: DiscoverState):
-        """Every object whose JSON has landed, in ark order."""
+        """Every object whose JSON has landed (the unit's completion mark,
+        landed after its pictures), in ark order; signed over every file of
+        the unit, its pictures and RAGE's mark included (the Met's rule)."""
         root = Path(state.corpus_root) / "objects"
         if not root.is_dir():
             return
@@ -264,23 +231,45 @@ class LouvreSource:
         for bucket in root.iterdir():
             if not bucket.is_dir():
                 continue
-            for f in bucket.iterdir():
-                ark = acquire_louvre.ark_of(f"objects/{bucket.name}/{f.name}")
-                if ark is not None and f.is_file():
-                    found[ark] = f
+            for d in bucket.iterdir():
+                mark = d / acquire_louvre.MARK
+                ark = acquire_louvre.ark_of(f"objects/{bucket.name}/{d.name}/{acquire_louvre.MARK}")
+                if ark is not None and mark.is_file():
+                    found[ark] = mark
         for ark in sorted(found):
-            st = found[ark].stat()
-            stp = scan.of_stats([st])
+            files = [f for f in found[ark].parent.iterdir()
+                     if f.is_file() and not f.name.endswith(".staged")]
+            stp = scan.of_stats([f.stat() for f in files])
             yield DocRef(source_id=self.source_id, native_id=ark, locator=str(found[ark]),
                          mtime=stp.mtime, size=stp.size)
 
     def fetch(self, ref: DocRef) -> RawDoc:
+        """The unit: its JSON, hashed as `origin_hash`, and every picture it
+        holds, read ONCE (its type, sha256 and size kept for parse), as the
+        Met's `fetch`."""
         path = Path(ref.locator)
         try:
             data = path.read_bytes()
         except OSError as e:
             raise UnindexableDocument(f"{path.name}: {type(e).__name__}: {e}") from e
-        return RawDoc(ref=ref, raw_hash=origin_hash(data), path=path, data=data)
+        try:
+            obj = json.loads(data)
+        except ValueError:
+            obj = None                      # parse says what is wrong with it
+        images: dict[str, tuple[str, str, int]] = {}
+        if isinstance(obj, dict):
+            mark = degraded.read(path)
+            away = degraded.lacking(mark) | degraded.withheld(mark)
+            for p in acquire_louvre.picture_names(obj):
+                if p.name in away:
+                    continue
+                try:
+                    image = (path.parent / p.name).read_bytes()
+                except OSError as e:
+                    raise UnindexableDocument(f"{ref.native_id}: picture {p.name} not held "
+                                              f"({type(e).__name__})") from e
+                images[p.name] = (media_type_of(image), hashlib.sha256(image).hexdigest(), len(image))
+        return UnitRaw(ref=ref, raw_hash=origin_hash(data), path=path, data=data, images=images)
 
     def parse(self, raw: RawDoc) -> CanonicalDoc:
         try:
@@ -300,6 +289,10 @@ class LouvreSource:
         if not title:
             issues.append(Issue("no-title"))
         text = section_text(obj)
+        locator = Path(raw.ref.locator)
+        bad = degraded.get(locator)
+        if bad:
+            issues.append(Issue("degraded", "; ".join(sorted(degraded.lacking(bad)))))
         return CanonicalDoc(
             uid=f"{self.source_id}:{raw.ref.native_id}",
             title=title,
@@ -311,33 +304,57 @@ class LouvreSource:
             extra=extra,
             sections=[("", text)] if text else [],
             raw_hash=raw.raw_hash,
-            figures=[],                   # ORIGIN-ONLY: never in a record (09 §9.5, record_line 3)
-            origin_gaps=[],
+            figures=self._figures(locator.parent, obj, getattr(raw, "images", None) or {}),
+            # what this collection does not hold, and why (RAGE's mark: "absent",
+            # "not-admitted"), 09 §9.5, record_line 3
+            origin_gaps=degraded.gaps(degraded.read(locator)),
             issues=issues,
         )
 
-    # -- the pictures: origin-only (app/rage/origin_figures.py) ---------------
+    def _figures(self, unit: Path, obj: dict, read: dict | None = None) -> list[Figure]:
+        """One figure per picture the unit holds, in `picture_names`' order,
+        each at its position (`seq`); a picture not held (withheld or lacking,
+        RAGE's mark — read alone: the admitted rule is the acquisition's,
+        Architecture's nit on #1329) leaves its seq free (the Met's `_figures`). The unit
+        landed whole, so a picture missing otherwise is a damaged corpus,
+        refused."""
+        out: list[Figure] = []
+        mark = degraded.read(unit / acquire_louvre.MARK)
+        away = degraded.lacking(mark) | degraded.withheld(mark)
+        for seq, p in enumerate(acquire_louvre.picture_names(obj)):
+            if p.name in away:
+                continue
+            if read and p.name in read:
+                media, digest, size = read[p.name]
+            else:
+                try:
+                    data = (unit / p.name).read_bytes()
+                except OSError as e:
+                    raise UnindexableDocument(f"{obj.get('arkId')}: picture {p.name} not held "
+                                              f"({type(e).__name__})") from e
+                media, digest, size = media_type_of(data), hashlib.sha256(data).hexdigest(), len(data)
+            out.append(Figure(href=p.name, media_type=media, sha256=digest, bytes=size, caption="", seq=seq))
+        return out
 
-    def origin_figures(self, record: dict) -> list:
-        """The pictures the record's own `extra.image` names, in the Louvre's
-        `position` order: each picture's `urlImage`, then its `urlThumbnail`
-        (another size of it: roles "image" and "thumbnail"), each with its credit and
-        whether it may be fetched at all (`admitted`, the Louvre's own media
-        host, and the work out of copyright as the notice states it). Read from the record alone, so the same on every node."""
-        from app.rage.origin_figures import OriginFigure
-        free = out_of_copyright(record.get("extra") or {})
-        images = [im for im in ((record.get("extra") or {}).get("image") or []) if isinstance(im, dict)]
-        images.sort(key=lambda im: (im.get("position") if isinstance(im.get("position"), int) else 1 << 30))
-        out: list = []
-        seen: set[str] = set()
-        for im in images:
-            credit = _clean(im.get("copyright"))
-            for key, role in (("urlImage", "image"), ("urlThumbnail", "thumbnail")):
-                url = str(im.get(key) or "").strip()
-                if not url or url in seen:
-                    continue
-                seen.add(url)
-                out.append(OriginFigure(seq=len(out), url=url, credit=credit,
-                                        admitted=free and admitted(credit) and acquire_louvre.image_host(url),
-                                        role=role))
+    #: as the Met's (app/plugins/met/source.py): each picture a file of its own
+    PLATE_READERS = 8
+    PLATE_CACHE = True
+
+    def renditions(self, record: dict) -> set[int]:
+        """The `seq` of each figure that is a SMALLER SIZE of another: the
+        Louvre's `urlThumbnail` of each picture (role "thumbnail"). Shown as
+        the preview; a method reading pictures reads the whole one only. Read
+        from the record's own `extra`, which keeps the JSON's `image`."""
+        x = record.get("extra") or {}
+        return {i for i, p in enumerate(acquire_louvre.picture_names(x)) if p.role == "thumbnail"}
+
+    def read_figures(self, path: Path, native_id: str, hrefs: dict[str, str]) -> dict[str, bytes]:
+        """`{sha256: href}` -> `{sha256: bytes}` for one object (plugin_io)."""
+        unit = Path(path).parent if Path(path).name == acquire_louvre.MARK else Path(path)
+        out: dict[str, bytes] = {}
+        for digest, href in hrefs.items():
+            data = (unit / href).read_bytes()
+            if hashlib.sha256(data).hexdigest() != digest:
+                raise ValueError(f"{native_id}: {href} is not the picture the record names")
+            out[digest] = data
         return out

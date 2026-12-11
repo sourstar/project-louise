@@ -1472,8 +1472,8 @@ def _validate_origin_only(codex: Codex) -> None:
                          f"version-{EXACTNESS_VERSION} or -{DOCUMENT_VERSION} object with "
                          f"`license.origin_only` (09 §9.3)")
     if "figures" in oo and codex.record_line != 3:
-        raise CodexError(f"origin-only figures are written at record_line 3, `figures: []` on every "
-                         f"line (09 §9.5); this Codex says record_line {codex.record_line}")
+        raise CodexError(f"origin-only figures are written at record_line 3, the pictures not held in "
+                         f"`origin_gaps` (09 §9.5); this Codex says record_line {codex.record_line}")
     if codex.license.cls == "green":
         raise CodexError("a collection with origin-only content is never green: its content's terms "
                          "are a condition (04 §4.4, 09 §9.3)")

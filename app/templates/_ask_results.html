@@ -243,7 +243,7 @@
   <div class="figures pictures">
     {% if pics.preview %}<figure class="plate"><a href="{{ (pics.downloads[0].url if pics.downloads else pics.preview.url) }}" target="_blank" rel="noopener" title="the full resolution"><img src="{{ pics.preview.url }}" loading="lazy" alt="preview"></a>{% if pics.preview.by == 'view' %}<figcaption title="rendered by this node from the held image, for display only">a view of the full image</figcaption>{% endif %}</figure>{% endif %}
     {% for f in pics.downloads %}<a class="badge plate-download" href="{{ f.url }}" download rel="noopener" title="the held file, {{ f.media_type or 'image' }}">full resolution{% if pics.downloads|length > 1 %} {{ loop.index }}{% endif %} ↓</a>{% endfor %}
-    {% for e in pics.elsewhere or [] %}<span class="badge plate-none" title="{{ e.credits|join('; ') }}">{{ e.n }} picture{{ 's' if e.n != 1 else '' }} {{ e.says }}</span>{% endfor %}
+    {% if pics.away %}<span class="badge plate-none" title="the origin gives them; its terms do not let this collection hold them">some pictures under their owner's rights: shown only at the source</span>{% endif %}
     {% if pics.link %}<a class="badge lapis plate-link" href="{{ pics.link }}" target="_blank" rel="noopener" title="the object's page, as its record names it">at {{ pics.at or 'the Met' }} ↗</a>{% endif %}
   </div>
   {% endif %}

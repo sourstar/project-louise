@@ -18,9 +18,9 @@ Codex by the template); every decision about it is taken by this module:
   * `derived_privacy(source_codex)` — the privacy a derived work of such a
     source takes ("never-share"; `step_create.codex_dict` asks it);
   * `figures_line(shard_dir, codex, shards)` — the snapshot's line: an
-    origin-only collection's snapshot lists no figures part, and a record
-    naming figures or a container beside a shard is refused at build, never
-    published quietly (`snapshot._figures_shards` asks it first).
+    origin-only collection's snapshot lists no figures part; its containers
+    are held on this node like the Met's and never published
+    (`snapshot._figures_shards` asks it first).
 
 The gate's guard test (test_origin_only_gate.py, with RAGE's tests) holds the
 code to this: every peer path reaches `refusal`, the snapshot reaches `figures_line`, and no module outside
@@ -28,21 +28,12 @@ app/rage/ decides on the mark itself.
 """
 from __future__ import annotations
 
-from pathlib import Path
-
 
 def marked(codex) -> tuple[str, ...]:
     """What `codex` marks origin-only (09 §9.3): `()` when nothing. The Codex
     states the mark; reading it for a decision is this module's."""
     from app.hold import codex as codex_mod
     return codex_mod.origin_only(codex)
-
-
-def from_origin(codex, kind: str = "figures") -> bool:
-    """Whether `codex`'s `kind` is origin-only: each node holds its own,
-    fetched from the origin, under RAGE's store (app/rage/origin_figures.py).
-    What display, the bytes route and the figures check ask before they look."""
-    return kind in marked(codex)
 
 
 #: privacy, loosest first (09 §9.3 `privacy`)
@@ -80,21 +71,16 @@ def refusal(collection, member_name: str) -> str | None:
 
 
 def figures_line(shard_dir, codex, shards, names_no_figures) -> tuple | None:
-    """The snapshot's figures parts for an origin-only collection: `()` once
-    every shard is checked, None when its figures are not origin-only (the
-    caller lists its containers as for any collection). `names_no_figures`
-    is the snapshot's own reading of a shard's records."""
-    from app.hold import shard as shard_mod
-    from app.hold.codex import CodexError
+    """The snapshot's figures parts for a collection whose Codex marks figures
+    origin-only: `()` — none listed — and None where its figures are not
+    origin-only (the caller lists its containers as for any collection).
+
+    THE MET'S TEMPLATE (Architecture, 2026-12-11, the operator's choice A; 09
+    §9.7 as amended): such a collection's records name their figures by
+    sha256 and its figure containers are built and held on this node exactly
+    like the Met's, beside each shard; the snapshot lists NO figures part, so
+    no container is published, and the seeder serves none (`refusal`, asked
+    first on every peer path). The SHARD carries the records alone."""
     if "figures" not in marked(codex):
         return None
-    for s in shards:
-        if not names_no_figures(Path(shard_dir) / s.path):
-            raise CodexError(f"{s.slice}/{s.n:05d}: a record names figures, and this collection's "
-                             f"figures are origin-only (04 §4.4): `figures: []` on every line "
-                             f"(09 §9.5). Rebuild the records")
-        if (Path(shard_dir) / shard_mod.figures_path(s.slice, s.n)).is_file():
-            raise CodexError(f"{s.slice}/{s.n:05d}: {shard_mod.figures_path(s.slice, s.n)} exists, and "
-                             f"this collection's figures are origin-only (04 §4.4): no part carries "
-                             f"one. Rebuild the records (`figures: []` on every line, 09 §9.5)")
     return ()

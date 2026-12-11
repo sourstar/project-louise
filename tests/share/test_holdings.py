@@ -124,3 +124,19 @@ def test_promotion_verifies_the_root_renames_then_marks_and_sets_a_wrong_file_as
     # a mark whose file is gone is cleared
     (d / path).unlink()
     assert holdings.sweep_marks(con, d) == [path] and holdings.marks(con) == {}
+
+
+def test_an_origin_only_collection_never_pulls_a_figures_member_a_peer_lists(monkeypatch):
+    """Architecture's review of #1329, B2 (invariant 9: "peer copies are not a
+    bypass"): a peer's snapshot that lists figures for a collection whose
+    Codex marks them origin-only yields no figure member, whatever `kinds`
+    asks — each node fetches its own from the origin."""
+    from app.hold import codex as cx
+    from tests.hold.test_origin_only import _v15
+    listed = [mem.Member("terms", ()), mem.Member("records-all", ()), mem.Member("figures-all", ())]
+    monkeypatch.setattr(mem, "members_of", lambda snap: listed)
+    codex = cx.from_dict(_v15())
+    got = [m.name for m in holdings.wanted(object(), slices="all", kinds=("records", "figures"), codex=codex)]
+    assert got == ["terms", "records-all"]
+    plain = [m.name for m in holdings.wanted(object(), slices="all", kinds=("records", "figures"), codex=None)]
+    assert "figures-all" in plain, "a collection without the mark pulls them as before"

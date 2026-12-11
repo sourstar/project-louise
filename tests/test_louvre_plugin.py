@@ -1,8 +1,9 @@
 """The Louvre (app/plugins/louvre, app/acquire/louvre.py; docs/notes/louvre.md):
-its listing from the sitemap, its units (an object's JSON, naming its own
-ark), its records (every key kept, `figures: []`), the pictures it names and
-which a node may fetch, its terms reproducible from the origins' bytes, and
-its recipe written at Codex version 15 with the origin-only mark."""
+its listing from the sitemap, its units on the Met's template (an object's
+JSON, naming its own ark, and its admitted pictures, landed through the Met's
+loop), its records (every key kept, the held pictures its figures, the others
+its origin_gaps), its terms reproducible from the origins' bytes, and its
+recipe written at Codex version 15 with the origin-only mark."""
 from __future__ import annotations
 
 import json
@@ -24,9 +25,39 @@ SRC = ls.LouvreSource()
 EP = Endpoint(transport=Transport.HTTPS, url=al.SITE)
 
 
-def _raw(ark: str):
+def _jpeg(side: int = 8, colour: int = 0) -> bytes:
+    import io
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (side, side), (colour, 0, 0)).save(buf, "JPEG")
+    return buf.getvalue()
+
+
+def _unit(root: Path, ark: str, *, pictures: bool = True) -> Path:
+    """A unit as the fetch lands it: the JSON as `object.json`, each admitted
+    picture beside it, RAGE's mark naming the ones withheld."""
+    from app.rage import degraded
+    mark = root / al.unit_path(ark)
+    mark.parent.mkdir(parents=True, exist_ok=True)
     data = (FIX / f"{ark}.json").read_bytes()
-    ref = DocRef(source_id="louvre", native_id=ark, locator=str(FIX / f"{ark}.json"), mtime=0, size=len(data))
+    pics = al.picture_names(json.loads(data))
+    if pictures:
+        for i, p in enumerate(pics):
+            if p.admitted:
+                (mark.parent / p.name).write_bytes(_jpeg(colour=i))
+    withheld = [{"part": p.name, "url": p.url, "why": p.why} for p in pics if not p.admitted]
+    if withheld:
+        degraded.mark(mark, why="withheld", lacks=[], withheld=withheld)
+    mark.write_bytes(data)
+    return mark
+
+
+def _raw(ark: str, root: Path | None = None):
+    import tempfile
+    root = Path(tempfile.mkdtemp()) if root is None else root
+    mark = _unit(root, ark)
+    data = mark.read_bytes()
+    ref = DocRef(source_id="louvre", native_id=ark, locator=str(mark), mtime=0, size=len(data))
     return SRC.fetch(ref)
 
 
@@ -51,12 +82,15 @@ def test_terms_are_composed_from_the_origins_bytes_and_the_recipe_names_them():
 
 # ---- the records -------------------------------------------------------------
 
-def test_every_key_is_kept_and_no_figure_is_in_a_record():
+def test_every_key_is_kept_and_the_held_pictures_are_its_figures():
     for ark in ("cl010000780", "cl010254414", "cl010062370"):
         raw = _raw(ark)
         doc = SRC.parse(raw)
         obj = json.loads(raw.data)
-        assert doc.uid == f"louvre:{ark}" and doc.language == "fr" and doc.figures == []
+        pics = al.picture_names(obj)
+        assert doc.uid == f"louvre:{ark}" and doc.language == "fr"
+        assert [f.seq for f in doc.figures] == [i for i, p in enumerate(pics) if p.admitted]
+        assert all(len(f.sha256) == 64 and f.media_type == "image/jpeg" for f in doc.figures)
         assert set(doc.extra) == set(ls.EXTRA_KEYS)
         assert doc.extra["unlisted"] == {} and not [i for i in doc.issues if i.code == "unlisted-field"]
         for k, v in obj.items():
@@ -81,7 +115,7 @@ def test_a_new_key_is_kept_and_said():
     raw = _raw("cl010000780")
     obj = json.loads(raw.data)
     obj["newKey"] = {"x": 1}
-    doc = SRC.parse(SimpleNamespace(ref=raw.ref, data=json.dumps(obj).encode(), raw_hash="h"))
+    doc = SRC.parse(SimpleNamespace(ref=raw.ref, data=json.dumps(obj).encode(), raw_hash="h", images=raw.images))
     assert doc.extra["unlisted"] == {"newKey": {"x": 1}}
     assert [i.code for i in doc.issues] == ["unlisted-field"]
 
@@ -91,7 +125,7 @@ def test_another_objects_json_is_refused():
     raw = _raw("cl010000780")
     ref = DocRef(source_id="louvre", native_id="cl010000781", locator=raw.ref.locator, mtime=0, size=1)
     with pytest.raises(UnindexableDocument, match="another object"):
-        SRC.parse(SimpleNamespace(ref=ref, data=raw.data, raw_hash="h"))
+        SRC.parse(SimpleNamespace(ref=ref, data=raw.data, raw_hash="h", images=raw.images))
 
 
 # ---- the pictures: named, and which may be fetched ---------------------------
@@ -112,18 +146,42 @@ def test_only_the_louvres_own_photographs_are_admitted(credit, ok):
     assert ls.admitted(credit) is ok
 
 
-def test_origin_figures_reads_the_records_own_image_list():
-    doc = SRC.parse(_raw("cl010062370"))
-    record = {"uid": doc.uid, "extra": doc.extra, "figures": []}
-    figs = SRC.origin_figures(record)
-    images = sorted(doc.extra["image"], key=lambda im: im["position"])
-    assert [f.url for f in figs[:2]] == [images[0]["urlImage"], images[0]["urlThumbnail"]]
-    assert [f.role for f in figs[:2]] == ["image", "thumbnail"]
-    assert [f.seq for f in figs] == list(range(len(figs)))
-    assert all(f.admitted for f in figs), "GrandPalaisRmn for the Louvre itself"
-    off = dict(doc.extra, image=[dict(images[0], urlImage="https://elsewhere.example/a.jpg")])
-    assert [f.admitted for f in SRC.origin_figures({"extra": off})] == [False, True], \
+def test_picture_names_reads_the_notices_own_image_list_and_renditions_marks_the_thumbnails():
+    obj = json.loads((FIX / "cl010062370.json").read_bytes())
+    pics = al.picture_names(obj)
+    images = sorted(obj["image"], key=lambda im: im["position"])
+    assert [p.url for p in pics[:2]] == [images[0]["urlImage"], images[0]["urlThumbnail"]]
+    assert [p.role for p in pics[:2]] == ["image", "thumbnail"]
+    assert pics[1].name == "2-" + pics[0].name, "the Met's rule: a name taken gets its order in front"
+    assert all(p.admitted for p in pics), "GrandPalaisRmn for the Louvre itself"
+    assert SRC.renditions({"extra": obj}) == {i for i, p in enumerate(pics) if p.role == "thumbnail"}
+    off = dict(obj, image=[dict(images[0], urlImage="https://elsewhere.example/a.jpg")])
+    assert [p.why for p in al.picture_names(off)] == ["not the Louvre's own media host", ""], \
         "only the Louvre's own media host"
+
+
+def test_a_picture_not_held_leaves_its_seq_free_and_is_an_origin_gap(tmp_path):
+    """Architecture's Q1 (b): the Met's shape — no figure entry, an
+    origin_gaps "not-admitted" (withheld) or "absent" (404), never degraded
+    for a withheld one."""
+    from app.rage import degraded
+    obj = json.loads((FIX / "cl010062370.json").read_bytes())
+    obj["image"][0]["copyright"] = "© GrandPalaisRmn (Musée d’Orsay) / X"      # another museum's
+    mark = tmp_path / al.unit_path("cl010062370")
+    mark.parent.mkdir(parents=True)
+    mark.write_bytes(json.dumps(obj).encode())
+    pics = al.picture_names(obj)
+    for p in pics[2:]:
+        (mark.parent / p.name).write_bytes(_jpeg())
+    degraded.mark(mark, why="w", lacks=[], withheld=[{"part": p.name, "url": p.url, "why": p.why}
+                                                     for p in pics if not p.admitted])
+    assert degraded.get(mark) is None and not degraded.is_degraded(mark), "withheld only: not degraded"
+    ref = DocRef(source_id="louvre", native_id="cl010062370", locator=str(mark), mtime=0, size=1)
+    doc = SRC.parse(SRC.fetch(ref))
+    assert [f.seq for f in doc.figures] == list(range(2, len(pics))), "seqs 0 and 1 kept free"
+    assert doc.origin_gaps == [{"part": pics[0].name, "why": "not-admitted"},
+                               {"part": pics[1].name, "why": "not-admitted"}]
+    assert not [i for i in doc.issues if i.code == "degraded"]
 
 
 def test_the_plugin_declares_origin_only_figures_and_is_registered():
@@ -188,7 +246,8 @@ def test_the_listing_reads_every_part_and_dates_each_object(monkeypatch):
     now = [1765411200.0]                      # 2025-12-11
     listing = al.LouvreListing(client_factory=lambda: contextlib.nullcontext(client), clock=lambda: now[0])
     files = list(listing.list(EP, None))
-    assert [f.rel_path for f in files] == ["objects/cl010000/cl010000780.json", "objects/cl010062/cl010062370.json"]
+    assert [f.rel_path for f in files] == ["objects/cl010000/cl010000780/object.json",
+                                           "objects/cl010062/cl010062370/object.json"]
     assert files[0].remote == "ark:/53355/cl010000780.json"
     lastmod = al.lastmod_seconds("2025-08-25T16:37:36+02:00")
     assert lastmod == 1756132656
@@ -247,7 +306,9 @@ class _Transport:
         self.answers = answers
 
     def fetch_one(self, endpoint, remote, dest, resume_from):
-        a = self.answers[remote.remote]
+        a = self.answers.get(remote.remote)
+        if a is None and remote.remote.startswith("media/"):
+            a = _jpeg()                        # a picture of the Louvre's media host
         if isinstance(a, int):
             req = httpx.Request("GET", f"{endpoint.url}/{remote.remote}")
             err = httpx.HTTPStatusError("gone", request=req, response=httpx.Response(a, request=req))
@@ -261,8 +322,10 @@ def test_a_unit_lands_whole_and_must_name_its_own_ark(tmp_path):
     t = _Transport({"ark:/53355/cl010000780.json": good, "ark:/53355/cl010000781.json": good})
     units = al.LouvreUnits(t)
     dest = tmp_path / al.unit_path("cl010000780")
-    assert units.fetch(EP, RemoteFile(rel_path=al.unit_path("cl010000780")), dest) == len(good)
+    assert units.fetch(EP, RemoteFile(rel_path=al.unit_path("cl010000780")), dest) == len(good) + 2 * len(_jpeg())
     assert dest.read_bytes() == good
+    assert sorted(f.name for f in dest.parent.iterdir()) == sorted(
+        [al.MARK] + [p.name for p in al.picture_names(json.loads(good))]), "its pictures beside it"
     other = tmp_path / al.unit_path("cl010000781")
     with pytest.raises(TransportError, match="another object"):
         units.fetch(EP, RemoteFile(rel_path=al.unit_path("cl010000781")), other)
@@ -297,10 +360,7 @@ def test_a_held_notice_whose_lastmod_never_moves_is_asked_again_in_its_slot_and_
 
 
 def _hold(tmp_path, ark):
-    p = tmp_path / al.unit_path(ark)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_bytes((FIX / f"{ark}.json").read_bytes())
-    return p
+    return _unit(tmp_path, ark)
 
 
 def test_a_landed_notice_records_the_ask_by_it_was_fetched_under(tmp_path):
@@ -370,7 +430,8 @@ def test_a_pass_through_the_engine_adopts_the_current_notices_and_fetches_the_mo
     _manager(workers=1)
     con = db.connect(collection)
     out = engine.run_acquisition(con, collection, spec, "demo")
-    assert sorted(transport.asked) == [al.remote_of(arks[1]), al.remote_of(arks[2])], "the current one adopted"
+    asked = [r for r in transport.asked if r.endswith(".json")]
+    assert sorted(asked) == [al.remote_of(arks[1]), al.remote_of(arks[2])], "the current one adopted"
     assert out["adopted"] == 1
     assert al.read_fetched(corpus)[0] == {arks[0]: 100, arks[1]: 100 + al.ASK_EVERY_S, arks[2]: 100}
     assert con.execute("SELECT COUNT(*) FROM fetch_files WHERE fetch_done=1").fetchone()[0] == 3
@@ -407,7 +468,7 @@ def test_a_compaction_on_a_full_disk_is_skipped_and_prepare_answers(tmp_path, mo
 # ---- B2: a picture only of a work out of copyright --------------------------------
 
 def _figs(extra):
-    return SRC.origin_figures({"extra": extra})
+    return al.picture_names(extra)
 
 
 def test_a_picture_of_a_protected_work_is_denied_whatever_its_credit():
@@ -426,13 +487,14 @@ def test_a_picture_of_a_protected_work_is_denied_whatever_its_credit():
         "every creator entry must state its death"
     for ark in ("cl010062370", "cl010000780"):        # Leonardo (1519), Byzantine (641)
         assert ls.out_of_copyright(SRC.parse(_raw(ark)).extra), ark
+    assert "protected work" in _figs(braque)[0].why
 
 def test_discover_finds_every_landed_unit_in_ark_order(tmp_path):
     for ark in ("cl010062370", "cl010000780"):
-        p = tmp_path / al.unit_path(ark)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_bytes((FIX / f"{ark}.json").read_bytes())
-    (tmp_path / "objects" / "cl010000" / "cl010000999.json.staged").write_bytes(b"{}")
+        _unit(tmp_path, ark)
+    staged = tmp_path / "objects" / "cl010000" / "cl010000999"
+    staged.mkdir(parents=True)
+    (staged / "object.json.staged").write_bytes(b"{}")              # a unit not landed yet
     refs = list(SRC.discover(DiscoverState(corpus_root=tmp_path)))
     assert [r.native_id for r in refs] == ["cl010000780", "cl010062370"]
 
@@ -441,11 +503,10 @@ def test_discover_finds_every_landed_unit_in_ark_order(tmp_path):
 def test_parse_reads_only_the_unit_fetch_read_and_its_change_is_seen(tmp_path):
     """Under the origin-coverage guard (tests/origin_coverage.py)."""
     from tests.origin_coverage import assert_covered
-    p = tmp_path / al.unit_path("cl010062370")
-    p.parent.mkdir(parents=True)
-    p.write_bytes((FIX / "cl010062370.json").read_bytes())
+    p = _unit(tmp_path, "cl010062370")
     ref = next(iter(SRC.discover(DiscoverState(corpus_root=tmp_path))))
-    assert assert_covered(SRC, ref, tmp_path) == {p.resolve()}
+    assert assert_covered(SRC, ref, tmp_path) == {f.resolve() for f in p.parent.iterdir()}, \
+        "the JSON and every picture"
 
 # ---- the recipe: Codex version 15, the mark the plugin's -----------------------
 

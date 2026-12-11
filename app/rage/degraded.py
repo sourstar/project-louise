@@ -22,6 +22,17 @@ The rule, for every acquisition:
     `{"part", "why": "absent"}` per part, beside RAGE's figures
     (app/rage/figures.py: an absent plate leaves neither marker nor entry).
 
+WITHHELD PARTS (Architecture, 2026-12-11, the louvre rework's Q1/Q4): a part
+the origin gives that the collection's WRITTEN admitted rule does not let a
+node hold (the Louvre's pictures: a credit outside its list, a protected
+work, one over the CGU's medium definition) is named in the same mark,
+`withheld`: `{"part", "url", "why"}`, written by the unit that applied the
+rule. It is no fault of the origin: a mark holding only withheld parts is NOT
+degraded (`degraded: false`; `get` and `is_degraded` say no, nothing asks the
+unit again for it), and the record says `{"part", "why": "not-admitted"}` in
+`origin_gaps` (09 §9.5). The mark is written when either list holds an entry
+and cleared when both are empty.
+
 THE MARK is a small HIDDEN JSON file beside the unit, `.<unit>.degraded.json`:
 one write per unit, no shared record to lock. Hidden, so a plugin that takes
 a unit's visible files as its parts (EUR-Lex's `unit_files`) never reads it
@@ -50,14 +61,26 @@ def path_of(unit: Path) -> Path:
     return unit.with_name(f".{unit.name}{SUFFIX}")
 
 
-def mark(unit: Path, *, why: str, lacks: list[dict], origin_modified: str | None = None) -> dict:
-    """`unit` kept and marked degraded. `lacks`: one `{"part", …}` per part
-    the origin did not give (the part's name in the unit, and whatever the
-    origin said: its URL, its status). Written atomically."""
-    entry = {"degraded": True, "why": why,
-             "lacks": sorted(lacks, key=lambda d: str(d.get("part", "")).encode("utf-8")),
+def _by_part(entries: list[dict]) -> list[dict]:
+    return sorted(entries, key=lambda d: str(d.get("part", "")).encode("utf-8"))
+
+
+def mark(unit: Path, *, why: str, lacks: list[dict], origin_modified: str | None = None,
+         withheld: list[dict] | None = None) -> dict:
+    """`unit` kept and marked. `lacks`: one `{"part", …}` per part the origin
+    did not give (the part's name in the unit, and whatever the origin said:
+    its URL, its status; EUR-Lex marks a unit not whole with none) — the
+    unit is degraded unless the mark names withheld parts and no lack;
+    `withheld`: one `{"part", "url", "why"}` per part the collection's
+    admitted rule does not let a node hold (module docstring), written only
+    where there is one. Written atomically."""
+    entry = {"degraded": bool(lacks) or not withheld, "why": why,
+             "lacks": _by_part(lacks),
              "origin_modified": origin_modified,
              "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    if withheld:
+        entry["withheld"] = _by_part([{"part": d["part"], "url": d.get("url"), "why": d["why"]}
+                                      for d in withheld])
     p = path_of(unit)
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(f".{p.name}.{os.getpid()}")
@@ -71,8 +94,29 @@ def clear(unit: Path) -> None:
     path_of(unit).unlink(missing_ok=True)
 
 
+def read(unit: Path) -> dict | None:
+    """The unit's mark, degraded or holding only withheld parts, or None where
+    it has none (what a parse reads for `origin_gaps`). Not opened where it is
+    not there."""
+    p = path_of(unit)
+    if not p.is_file():
+        return None
+    try:
+        got = json.loads(p.read_bytes())
+    except (OSError, ValueError):
+        return None
+    return got if isinstance(got, dict) and (got.get("degraded") or got.get("withheld")) else None
+
+
+def is_degraded(unit: Path) -> bool:
+    """Whether the unit is degraded — its mark there and naming a part the
+    origin did not give. A mark naming only withheld parts is not."""
+    return get(unit) is not None
+
+
 def get(unit: Path) -> dict | None:
-    """The unit's mark, or None where it is whole. Not opened where it is
+    """The unit's mark where it is DEGRADED (a part the origin did not give),
+    or None where it is whole or only withholds parts. Not opened where it is
     not there (what a parse opens, its fetch must have read:
     tests/origin_coverage.py)."""
     p = path_of(unit)
@@ -99,8 +143,17 @@ def lacking(entry: dict | None) -> set[str]:
     return {str(d.get("part")) for d in (entry or {}).get("lacks") or [] if d.get("part")}
 
 
+def withheld(entry: dict | None) -> set[str]:
+    """The parts the mark says the collection's admitted rule withholds."""
+    return {str(d.get("part")) for d in (entry or {}).get("withheld") or [] if d.get("part")}
+
+
 def gaps(entry: dict | None) -> list[dict]:
-    """09 §9.5 `origin_gaps` for the record: `{"part", "why": "absent"}` per
-    part missing, in the parts' byte order (the form app/rage/figures.py
-    writes)."""
-    return [{"part": p, "why": "absent"} for p in sorted(lacking(entry), key=lambda s: s.encode("utf-8"))]
+    """09 §9.5 `origin_gaps` for the record: `{"part", "why"}` per part
+    missing — the lack's own `why` ("unreadable"), "absent" by default — and `{"part", "why": "not-admitted"}` per part withheld, in
+    the parts' byte order (the form app/rage/figures.py writes)."""
+    why = {p: "not-admitted" for p in withheld(entry)}
+    for d in (entry or {}).get("lacks") or []:
+        if d.get("part"):            # each lack's own why ("unreadable"), "absent" by default
+            why[str(d["part"])] = str(d.get("why") or "absent")
+    return [{"part": p, "why": why[p]} for p in sorted(why, key=lambda s: s.encode("utf-8"))]

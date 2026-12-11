@@ -88,9 +88,11 @@ def wanted(snapshot, *, slices, kinds, codex) -> list[mem.Member]:
     `codex` (the collection's; None where it has none) is REQUIRED, never
     defaulted: A KIND ITS CODEX MARKS ORIGIN-ONLY IS NEVER A FETCHED KIND,
     whatever the snapshot lists and whatever `kinds` says (Architecture's B1
-    on 4c; 04 §4.4). "figures" in an origin-only collection's `kinds` means
-    fetched from the origin by this node (07 §7.8), so a peer is never asked
-    for one — this is the one place that rule is made."""
+    on 4c, kept by its review of #1329, B2; 04 §4.4). The seeder's refusal
+    stops this node SERVING them; this stops it PULLING them off a peer
+    snapshot that lists them by mistake (invariant 9: "peer copies are not a
+    bypass") — the one place that rule is made. Each node fetches its own
+    from the origin, with its notices (the Met's template)."""
     from app.rage import origin_only
     never = set(origin_only.marked(codex)) if codex is not None else set()
     kinds = tuple(k for k in (kinds or ()) if k not in never)

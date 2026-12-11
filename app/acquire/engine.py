@@ -2108,7 +2108,7 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
                 again_owed.discard(r.remote.rel_path)
                 again_asked.add(r.remote.rel_path)
                 if r.remote.rel_path in again_degraded and r.status == "fetched":
-                    marked = rage_degraded.path_of(collection.corpus_dir / r.remote.rel_path).is_file()
+                    marked = rage_degraded.is_degraded(collection.corpus_dir / r.remote.rel_path)
                     again_got["still" if marked else "whole"] += 1
                 else:
                     again_got[r.status] += 1

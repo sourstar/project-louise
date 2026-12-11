@@ -145,17 +145,6 @@ def source_figures(root: Path, source_name: str, snapshot_id: str,
     the figures of these records alone (`only_uids`), None for all."""
     from . import figures as figs_mod
     for at in walk_figures(root, source_name, snapshot_id, fields=fields, slices=slices, only=only):
-        if at.url:
-            # ORIGIN-ONLY (docs/notes/origin-only-content.md §6): the picture
-            # this node fetched, read verified against its sha256; one not
-            # fetched yet is the read stage's to wait for, not the hand run's
-            if at.state != "held":
-                continue
-            from app.rage import origin_figures as of
-            yield dsc.Figure(at.uid, at.content_hash, snapshot_id, at.figure,
-                             (lambda r=Path(root), n=source_name, h=at.figure: of.read(r, n, h)),
-                             at.fields, slice=at.slice)
-            continue
         yield dsc.Figure(at.uid, at.content_hash, snapshot_id, at.figure,
                          (lambda c=at.container, h=at.figure: figs_mod.read_figure(c, h)),
                          at.fields, slice=at.slice)
@@ -163,12 +152,10 @@ def source_figures(root: Path, source_name: str, snapshot_id: str,
 
 class At:
     """One figure of the walk, and where it is (`walk_figures`)."""
-    __slots__ = ("part", "uid", "content_hash", "figure", "container", "fields", "slice", "label", "url",
-                 "origin_hash", "state")
+    __slots__ = ("part", "uid", "content_hash", "figure", "container", "fields", "slice", "label")
 
     def __init__(self, part: tuple[str, int], uid: str, content_hash: str, figure: str,
-                 container: Path, fields: tuple = (), slice: str = "", label: str | None = None,
-                 url: str = "", origin_hash: str | None = None, state: str = "held") -> None:
+                 container: Path, fields: tuple = (), slice: str = "", label: str | None = None) -> None:
         self.part = part
         self.uid = uid
         self.content_hash = content_hash
@@ -180,28 +167,10 @@ class At:
         self.slice = slice
         #: the record's department, as it states it (the grow dialog's label)
         self.label = label
-        #: ORIGIN-ONLY: the picture's URL at the origin — its identity before
-        #: this node fetched it (`figure` is "" until then; `container` is
-        #: the ledger); "" for a carried figure
-        self.url = url
-        #: ORIGIN-ONLY: the record's `origin_hash`, what the picture is judged
-        #: against (`origin_figures.Reader.state`), and its state under it:
-        #: "held", "wanted" (not fetched under it yet) or "refused"
-        self.origin_hash = origin_hash
-        self.state = state
-
-    def key(self) -> str:
-        """What names this figure within its record: its URL where its
-        pictures are origin-only (its sha256 is unknown until fetched), its
-        sha256 otherwise."""
-        return self.url or self.figure
 
     def position(self) -> dict[str, Any]:
         """The cursor that names this figure (read-progress.json `cursor`)."""
-        out = {"part": [self.part[0], self.part[1]], "uid": self.uid, "figure": self.figure}
-        if self.url:
-            out["url"] = self.url
-        return out
+        return {"part": [self.part[0], self.part[1]], "uid": self.uid, "figure": self.figure}
 
 
 def _snapshot_parts(root: Path, source_name: str, snapshot_id: str):
@@ -267,61 +236,6 @@ def _walk_part(d: Path, s, renditions, sliced, fields: dict[str, Any] | None,
         yield from _walk_part(d, s, renditions, sliced, fields, slices, only=only)
 
 
-def _origin_source(root: Path, source_name: str):
-    """The source (its name, Codex and plugin) where its pictures are ORIGIN-ONLY (RAGE decides:
-    app/rage/origin_only.py), else None."""
-    from app.collections import PLUGIN_REGISTRY
-    from app.rage import origin_only
-    codex = col.read(root, source_name)
-    if not origin_only.from_origin(codex):
-        return None
-    from types import SimpleNamespace
-    return SimpleNamespace(name=source_name, codex=codex, plugin=PLUGIN_REGISTRY.get(codex.plugin))
-
-
-def _walk_part_origin(d: Path, s, source, ledger, ledger_path: Path, fields: dict[str, Any] | None,
-                      skip_uid: str | None = None, skip_url: str | None = None,
-                      only: set[str] | None = None) -> Iterator[At]:
-    """`_walk_part` for an ORIGIN-ONLY source (docs/notes/origin-only-content.md
-    §6; Architecture's D2, 2026-12-11): the record's ADMITTED pictures, its
-    full images (a thumbnail is the same picture in another size), held or
-    not fetched yet — through THE resolution (`figures_of`), on the walk's
-    one ledger connection. A picture never admitted (ADAGP and the like) is
-    never walked: it will never be held. Each walked picture carries its
-    state under the record's CURRENT `origin_hash` (`Reader.state`, the one
-    predicate the fetch asks too: B4 on #1327): a row of an older notice is
-    "wanted", never read; one refused under it is "refused", counted and
-    never waited for (B3)."""
-    from app.pack import records
-    from app.rage import origin_figures as of
-    for rec in records.iter_records(d / s.path):
-        if skip_uid is not None and rec["uid"] != skip_uid:
-            continue
-        if only is not None:
-            if rec["uid"] not in only:
-                continue
-            only.discard(rec["uid"])
-        passed = skip_uid is None
-        skip_uid = None
-        flds = attribution.as_fields(attribution.of_record(rec, fields)) if fields else ()
-        oh = rec.get("origin_hash")
-        for f in of.figures_of(source, rec, plugin=source.plugin, ledger=ledger):
-            if f.state == "not-admitted" or f.role == "thumbnail":
-                continue
-            if not passed:
-                passed = f.url == skip_url
-                continue
-            # judged against the record's CURRENT notice, by the one predicate
-            # the fetch asks too (B4 on #1327): a row of an older notice is
-            # "wanted", never read; one refused under it is counted, never waited for (B3)
-            state, row = ledger.state(f.url, oh)
-            yield At((s.slice, s.n), rec["uid"], rec["content_hash"],
-                     row.sha256 if state == "held" else "", ledger_path, flds, "", None,
-                     url=f.url or "", origin_hash=oh, state=state)
-    if skip_uid is not None:
-        yield from _walk_part_origin(d, s, source, ledger, ledger_path, fields, only=only)
-
-
 def walk_figures(root: Path, source_name: str, snapshot_id: str,
                  after: dict[str, Any] | None = None,
                  fields: dict[str, Any] | None = None,
@@ -339,24 +253,11 @@ def walk_figures(root: Path, source_name: str, snapshot_id: str,
     shards, d, renditions, sliced = _snapshot_parts(root, source_name, snapshot_id)
     left = set(only) if only is not None else None
     start, skip_uid, skip_figure = 0, None, None
-    origin = _origin_source(root, source_name)
     if after:
         part = tuple(after.get("part") or ())
         found = [i for i, s in enumerate(shards) if (s.slice, s.n) == part]
         if found:
-            start, skip_uid = found[0], after.get("uid")
-            skip_figure = after.get("url") if origin is not None else after.get("figure")
-    if origin is not None:
-        from app.rage import origin_figures as of
-        ledger_path = of.store_dir(Path(root), source_name) / of.LEDGER
-        with of.Reader(Path(root), source_name) as ledger:
-            for i, s in enumerate(shards[start:]):
-                if left is not None and not left:
-                    return
-                yield from _walk_part_origin(d, s, origin, ledger, ledger_path, fields,
-                                             skip_uid if i == 0 else None, skip_figure if i == 0 else None,
-                                             left)
-        return
+            start, skip_uid, skip_figure = found[0], after.get("uid"), after.get("figure")
     for i, s in enumerate(shards[start:]):
         if left is not None and not left:
             return

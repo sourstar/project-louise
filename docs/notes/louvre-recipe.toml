@@ -1,6 +1,6 @@
 # The Louvre — its collections database: every object the Louvre's sitemap
-# lists, its notice as one record; its pictures ORIGIN-ONLY, fetched by each
-# node for itself and handed to none (app/plugins/louvre; app/acquire/louvre.py;
+# lists, its notice as one record, its admitted pictures its figures, on the
+# Met's template; the pictures ORIGIN-ONLY: held on each node, handed to none (app/plugins/louvre; app/acquire/louvre.py;
 # docs/notes/louvre.md; docs/notes/origin-only-content.md). Written 2026-12-11;
 # nothing is created until it runs ON THE NODE.
 #
@@ -26,21 +26,20 @@
 # THE FETCH, by the book:
 #   1. the sitemap's 26 parts, in full every pass (no bulk: the CSV export is
 #      barred by robots.txt);
-#   2. every object's JSON notice (~520,000, ~2.3 GB), asked again when its
-#      lastmod moves;
-#   3. NO PICTURE: `hold records fetch louvre --figures` fetches the admitted
-#      ones for this node only (docs/notes/louvre.md §3), never by default.
+#   2. every object's unit, the Met's: its admitted pictures, then its JSON
+#      notice (~520,000), asked again when its lastmod or monthly slot moves;
+#      the pictures not admitted never asked (docs/notes/louvre.md §3).
 #
 #   hold records fetch louvre --profile full   (or --profile demo: the first
 #                                               thousand objects, cl010000…)
 #
-# record_line 3: `figures: []` on every line (09 §9.5); the Codex refuses an
-# origin-only collection at any other line.
+# record_line 3: the held pictures its figures, the others its origin_gaps
+# (09 §9.5); the Codex refuses an origin-only collection at any other line.
 record_line = 3
 
 [descriptive]
 title = "Musée du Louvre — collections"
-summary = "Every object the Louvre's collections database lists, with its notice as the Louvre publishes it, in French: title, creators, dates, materials and techniques, dimensions, inscriptions, provenance, acquisition, location, bibliography and exhibitions (Licence Ouverte 2.0). Its pictures are fetched from the Louvre by each node for itself, never shared."
+summary = "Every object the Louvre's collections database lists, with its notice as the Louvre publishes it, in French: title, creators, dates, materials and techniques, dimensions, inscriptions, provenance, acquisition, location, bibliography and exhibitions (Licence Ouverte 2.0). Its pictures, the Louvre's own photographs of works out of copyright, are held on each node that fetches them from the Louvre, never shared."
 
 # The work per month, in chunks × ctx: the FIRST month embeds every notice —
 # ~120 Nemotron tokens each on the three fixtures, × ~520,000 ≈ 62 M tokens;
@@ -51,7 +50,7 @@ tokens = 70000000
 per = "P1M"
 
 [origin]
-form = "the Louvre's JSON notice per object (/ark:/53355/<ark>.json), kept whole as served, listed by the sitemap's 26 parts with each object's lastmod; the pictures it names are origin-only, never in the corpus (app/plugins/louvre/source.py, THE ORIGIN FORM)"
+form = "the Louvre's JSON notice per object (/ark:/53355/<ark>.json), kept whole as served, listed by the sitemap's 26 parts with each object's lastmod, and the admitted pictures it names, the Louvre's own bytes, beside it; the pictures are origin-only, never published (app/plugins/louvre/source.py, THE ORIGIN FORM)"
 unit = "file"
 clock = "Europe/Paris"
 cutoff_rule = "record-date"
@@ -76,8 +75,8 @@ shards = "0.05"
 [validation.sample."records-vs-origin"]
 shards = "0.05"
 
-# origin-only (app/hold/check.py): every record names no figure, and the
-# pictures this node fetched for itself verify by their sha256
+# the Met's check (app/hold/check.py): every figure a record names verifies by
+# its sha256 in this node's containers
 [validation.sample.figures]
 shards = "0.05"
 

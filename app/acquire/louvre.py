@@ -36,15 +36,32 @@ fetched under — recorded in a corpus-side ledger (`FETCHED`), which survives
 a re-create as `UNSERVED` does — differs from the listing's: `prepare` names
 those revised, and the engine adopts the rest from disk, asking nothing.
 
-A UNIT is the object's JSON, `https://collections.louvre.fr/ark:/53355/<ark>.json`
-(~4 KB), kept WHOLE as served, at
+A UNIT IS THE MET'S (Architecture, 2026-12-11, the operator's choice A: "the
+Louvre's pictures go onto THE MET'S TEMPLATE"): the object's JSON,
+`https://collections.louvre.fr/ark:/53355/<ark>.json` (~4 KB), kept WHOLE as
+served, and every ADMITTED picture it names, the Louvre's own bytes from its
+media host — images first, the JSON last as the unit's completion mark,
+through the Met's own loop (app/acquire/unit_images.py):
 
-    objects/<ark minus its last three digits>/<ark>.json
+    objects/<ark minus its last three digits>/<ark>/object.json
+    objects/<ark minus its last three digits>/<ark>/<the picture's own file name>
 
-It must name its own ark (`arkId`), or it is the origin's episode, never
-written. NO PICTURE is fetched here: the Louvre's pictures are ORIGIN-ONLY
-(04 §4.4, `license.origin_only`), fetched by a node for itself by
-`hold records fetch <c> --figures` into its own state, never into the corpus.
+The JSON must name its own ark (`arkId`), or it is the origin's episode, never
+written. A picture NOT ADMITTED (`picture_names`: the credit, the work out of
+copyright, the media host) is never fetched; one over the CGU's medium
+definition (`MAX_SIDE`, read from the picture's own header) is not kept
+(`vet`); either is withheld in RAGE's mark, no figure entry, and the
+record's `origin_gaps` "not-admitted" (09 §9.5). An answer that is no
+picture is a lack, "unreadable", asked again. A picture the
+Louvre answers 404 or 410 for is RAGE's degraded unit (app/rage/degraded.py),
+judged against the notice's `ask_by`. The pictures are ORIGIN-ONLY (04 §4.4,
+`license.origin_only`): held in this node's corpus and its figure containers
+like the Met's, never published, seeded or served (app/rage/origin_only.py).
+
+A NOTICE ASKED AGAIN (its `ask_by` moved) whose JSON is the one held keeps its
+pictures: only those not held are asked. A JSON that changed is a REVISION,
+its pictures fetched again and replaced in place (the JSON route serves the
+current notice only: 06 §6.2 `origin_versions = "replaces"`).
 
 AN OBJECT THE SITEMAP LISTS AND THE JSON ROUTE ANSWERS 404 OR 410 FOR is a
 `TransportError`, never a document error, recorded (`UNSERVED`, with the
@@ -71,7 +88,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from . import budget
+from . import budget, unit_images
 from .spec import AcquisitionSpec, Endpoint, RemoteFile, Transport, TransportError
 
 SITE = "https://collections.louvre.fr"
@@ -79,7 +96,7 @@ INDEX = "sitemap.xml"
 #: the Louvre's NAAN (ARK, ISO/IEC 23005 style identifiers: ark:/53355/<name>)
 NAAN = "53355"
 #: the statuses that say the origin does not have the object
-GONE_STATUSES = (404, 410)
+GONE_STATUSES = unit_images.GONE_STATUSES
 HTTP_TIMEOUT_S = 120
 ATTEMPTS = 4
 #: every held notice asked again at least this often: the sitemap's own
@@ -92,14 +109,21 @@ _SM = "{http://www.sitemaps.org/schemas/sitemap/0.9}"
 _ARK = re.compile(r"^cl\d{9}$")
 _LOC = re.compile(rf"^{re.escape(SITE)}/ark:/{NAAN}/(cl\d{{9}})$")
 _PART = re.compile(rf"^{re.escape(SITE)}/(media/sitemap/sitemap\d+\.xml)$")
-_UNIT = re.compile(r"^objects/(cl\d{6})/(cl\d{9})\.json$")
+#: the unit's completion mark, as the Met's (app/acquire/met.py `MARK`)
+MARK = "object.json"
+_UNIT = re.compile(r"^objects/(cl\d{6})/(cl\d{9})/object\.json$")
+
+
+def unit_dir(ark: str) -> str:
+    """The object's directory, relative to the corpus root."""
+    if not _ARK.match(ark):
+        raise ValueError(f"not a Louvre ark name: {ark!r}")
+    return f"objects/{ark[:-3]}/{ark}"
 
 
 def unit_path(ark: str) -> str:
-    """The object's JSON, relative to the corpus root."""
-    if not _ARK.match(ark):
-        raise ValueError(f"not a Louvre ark name: {ark!r}")
-    return f"objects/{ark[:-3]}/{ark}.json"
+    """The object's JSON, the unit's completion mark."""
+    return f"{unit_dir(ark)}/{MARK}"
 
 
 def ark_of(rel_path: str) -> str | None:
@@ -170,11 +194,8 @@ def objects_of(part: bytes) -> dict[str, int]:
     return out
 
 
-def gone_status(e: BaseException) -> int | None:
-    cause = e.__cause__
-    if isinstance(cause, httpx.HTTPStatusError) and cause.response.status_code in GONE_STATUSES:
-        return cause.response.status_code
-    return None
+#: the one rule for "no such file" (app/acquire/unit_images.py)
+gone_status = unit_images.gone_status
 
 
 #: THE OBJECTS THE JSON ROUTE SAYS IT DOES NOT SERVE: one JSON line per
@@ -424,10 +445,21 @@ class LouvreUnits:
         if not isinstance(obj, dict) or obj.get("arkId") != ark:
             staged.unlink(missing_ok=True)
             raise TransportError(f"louvre: {ark}: the origin answered another object or a message")
-        os.replace(staged, dest)          # whole or absent (invariant 2)
+        # THE MET'S RULE (Q3): a held notice whose JSON is the one held keeps
+        # its pictures, only those neither held nor withheld asked; a JSON
+        # that changed is a REVISION, its pictures fetched again and the
+        # admitted rule applied anew
+        revision = dest.is_file() and not _same_bytes(staged, dest)
+        pictures = picture_names(obj)
+        landed = unit_images.land(
+            self._t(), dest, staged, [(p.url, p.name) for p in pictures if p.admitted],
+            endpoint_for=_endpoint_for, revision=revision, origin="the Louvre",
+            origin_modified=lambda: str(lastmod) if lastmod is not None else None, moved=moved,
+            withheld=[{"part": p.name, "url": p.url, "why": p.why} for p in pictures if not p.admitted],
+            vet=vet)
         if corpus is not None and lastmod is not None:
             self._record_fetched(corpus, ark, lastmod)       # after: a stop between asks again
-        return moved
+        return landed.moved
 
     def refetch(self, spec: AcquisitionSpec, locator: str, base: Path, *,
                 parser: int | None = None) -> tuple[Path, int]:
@@ -450,6 +482,144 @@ def image_host(url: str) -> bool:
     """Whether a picture URL is the Louvre's own (its media cache)."""
     p = urlsplit(url)
     return p.scheme == "https" and p.netloc == urlsplit(SITE).netloc and p.path.startswith("/media/")
+
+
+def _endpoint_for(url: str) -> tuple[Endpoint, str]:
+    parts = urlsplit(url)
+    if parts.scheme != "https" or not parts.netloc:
+        raise TransportError(f"louvre: not an https URL: {url!r}")
+    path = parts.path.lstrip("/") + (f"?{parts.query}" if parts.query else "")
+    return Endpoint(transport=Transport.HTTPS, url=f"https://{parts.netloc}"), path
+
+
+def _same_bytes(a: Path, b: Path) -> bool:
+    """Whether two small files hold the same bytes (a notice's JSON)."""
+    try:
+        return a.read_bytes() == b.read_bytes()
+    except OSError:
+        return False
+
+
+# -- THE PICTURES A NODE MAY HOLD: ADMITTED (default deny) ---------------------
+# The one rule, applied by the unit that fetches (Architecture, Q4: "the
+# admitted rule then has one caller"); a picture not admitted is never
+# fetched, and is the record's origin_gaps "not-admitted" through RAGE's mark.
+
+#: the Louvre's own photographs — credited to the Musée du Louvre, or to
+#: GrandPalaisRmn FOR the Musée du Louvre, the year and the department or
+#: photographer after them as stated. Never a credit naming ADAGP (its works
+#: need its own authorisation, CGU 4.1.1.1), never another institution's (CGU
+#: 4.1: its prior agreement), never an unknown credit (docs/notes/louvre.md)
+ADMITTED = re.compile(
+    r"^©\s*(?:\d{4}\s+)?(?:Musée du Louvre(?:\s*,\s*Dist\.\s*GrandPalaisRmn)?"
+    r"|GrandPalaisRmn\s*\(musée du Louvre\))\s*(?:/.*)?$", re.IGNORECASE | re.DOTALL)
+
+#: THE WORK OUT OF COPYRIGHT, AS THE NOTICE STATES IT (Architecture's review of
+#: #1323, B2). CGU 4.1.1.2's free private use covers only "œuvres non protégées
+#: au titre du droit d'auteur"; a protected work needs its rights holders'
+#: authorisation whatever the photograph's credit (4.1.1.1). A picture is
+#: admitted only where its credit is AND the notice shows the work free: every
+#: `dateCreated` ends by WORK_MADE_BY, or every creator entry states a death
+#: year by CREATOR_DIED_BY — 70 years post mortem (CPI L123-1) plus the 30 of
+#: L123-10 ("mort pour la France"), with margin.
+WORK_MADE_BY = 1850
+CREATOR_DIED_BY = 1925
+_YEAR = re.compile(r"(?<!\d)-?\d{1,4}(?!\d)")
+
+#: the longest side a picture may have to be kept: CGU 4.1.1.2's free use is
+#: of the site's "moyenne définition"; measured, the `large` renditions are
+#: 1500 px on their long side and the `original` ones 539×768 to 1489×1154
+#: (Architecture, 2026-12-11). Read from the picture's own header (`vet`)
+MAX_SIDE = 1500
+
+
+def _text(value) -> str:
+    return " ".join(str(value or "").split())
+
+
+def admitted(credit: str) -> bool:
+    """Whether a picture with this credit may be held at all (`ADMITTED`)."""
+    c = _text(credit)
+    return bool(c) and "adagp" not in c.lower() and ADMITTED.match(c) is not None
+
+
+def _death_year(creator: dict) -> int | None:
+    """The latest year a creator entry's "date de mort" states, or None."""
+    years: list[int] = []
+    for d in creator.get("dates") or ():
+        if isinstance(d, dict) and str(d.get("type") or "").strip().lower() == "date de mort":
+            years += [int(y) for y in _YEAR.findall(str(d.get("date") or ""))]
+    return max(years) if years else None
+
+
+def out_of_copyright(obj: dict) -> bool:
+    """Whether the notice itself shows the work out of copyright (above)."""
+    made = [d for d in (obj.get("dateCreated") or ()) if isinstance(d, dict)]
+    if made and all(isinstance(d.get("endYear"), int) and not isinstance(d.get("endYear"), bool)
+                    and d["endYear"] <= WORK_MADE_BY for d in made):
+        return True
+    creators = [c for c in (obj.get("creator") or ()) if isinstance(c, dict)]
+    if not creators:
+        return False
+    deaths = [_death_year(c) for c in creators]
+    return all(y is not None and y <= CREATOR_DIED_BY for y in deaths)
+
+
+@dataclass(frozen=True)
+class Picture:
+    """One picture the notice names: its URL, the file name it lands under,
+    what the origin calls it ("image", "thumbnail": another size of the image
+    before it), and, where it may not be held, why (`why` empty: admitted)."""
+    url: str
+    name: str
+    role: str
+    why: str = ""
+
+    @property
+    def admitted(self) -> bool:
+        return not self.why
+
+
+def picture_names(obj: dict) -> list[Picture]:
+    """Every picture the notice's `image` names, in the Louvre's `position`
+    order — each one's `urlImage`, then its `urlThumbnail` — a URL named
+    twice taken once, each under its own file name (the Met's `image_name`:
+    a name taken gets its order in front). The one rule the unit lands them
+    by and the plugin reads them by: their positions are the figures' seqs."""
+    from .met import image_name
+    free = out_of_copyright(obj)
+    images = [im for im in (obj.get("image") or []) if isinstance(im, dict)]
+    images.sort(key=lambda im: (im.get("position") if isinstance(im.get("position"), int)
+                                and not isinstance(im.get("position"), bool) else 1 << 30))
+    taken: set[str] = set()
+    out: list[Picture] = []
+    for im in images:
+        credit = _text(im.get("copyright"))
+        for key, role in (("urlImage", "image"), ("urlThumbnail", "thumbnail")):
+            url = str(im.get(key) or "").strip()
+            if not url or any(p.url == url for p in out):
+                continue
+            why = ("not the Louvre's own media host" if not image_host(url)
+                   else "the credit is outside the admitted list" if not admitted(credit)
+                   else "a protected work: the notice does not show it out of copyright" if not free
+                   else "")
+            out.append(Picture(url=url, name=image_name(url, taken), role=role, why=why))
+    return out
+
+
+def vet(path: Path) -> str | None:
+    """Why a landed picture is not kept under the written rule — over the
+    CGU's medium definition (`MAX_SIDE`) — or None. Bytes whose header no
+    reader here reads are no verdict of the rule: `unit_images.Unreadable`,
+    a lack asked again (Architecture's review of #1329, B1). Pillow reads the
+    header alone (`Image.open` is lazy)."""
+    try:
+        from PIL import Image
+        with Image.open(path) as im:
+            w, h = im.size
+    except Exception as e:   # noqa: BLE001 — any undecodable header is "not a picture"
+        raise unit_images.Unreadable(f"not a picture this node reads: {type(e).__name__}") from e
+    return f"over the site's medium size ({max(w, h)} px > {MAX_SIDE})" if max(w, h) > MAX_SIDE else None
 
 
 LISTING = LouvreListing()
