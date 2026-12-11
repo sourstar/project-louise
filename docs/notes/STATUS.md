@@ -567,6 +567,17 @@ measured (published figures disagree).
   probe up, 100 % and 7 W with it stopped. Live 08:56Z (28fcdcb), it FLAPPED: the second after each close was
   judged a wake (RC6 1 %, 59 W). Second cut: that second is a baseline, a GT wakes the counters only once seen asleep.
   The second cut LIVE since 14:32Z (1ba2f96): idle with 9 models loaded, RC6 97 %, 8 W, 0 MHz; the operator's idle test.
+- **LIVE since 2026-12-11 07:47Z: LocalAI server 0019, THE CARD GATE RESTORED** (`v520/server-card-gate.series`, tree
+  `fdbfa5d1`; image `88e0fc20de50`, `v5.2.0-19-gb356875e7`; the operator approved restoring it). The v5.2.0 port had
+  dropped staged/0053, so from that switch until this one a load that Louise does not make could page a model that
+  was computing (v520/README.md, "The card gate restored").
+  - München: `pkg/model` 360 of 360 under `-race`, vet clean, `core/config` passes; the embedding check before and
+    after the swap was OK.
+  - Card check 3 passed. While the resident decoded, the twin waited 1 m 56 s at the gate, then loaded and answered
+    200. The decode and the rerank answered 200. No GT reset.
+  - Runs 1 and 2 failed on the test script, not on 0019: the test server's host floor stayed at 12,288 MiB, so the
+    twin was refused cleanly with `no_room_on_device` after the gate.
+  - Rollback: image `27a992072e6e` (server 0018), kept.
 - **LIVE since 2026-12-06 08:12:42Z: engine `54b5ded537bc` (`engine-qwen4-launches.series`) FOR EVERY LLAMA.CPP MODEL,
   GRAPHS ON FOR THE 35B, WITH LOCALAI 0053: A LOAD WAITS FOR THE CARD** (qwen4.md, "Both done"; the operator: "Both,
   0053 then the swap").

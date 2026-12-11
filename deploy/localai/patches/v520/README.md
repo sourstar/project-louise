@@ -430,5 +430,14 @@ Checked here (Go 1.26, the protobuf files generated as `make protogen-go` does):
 - `go vet` is clean on `pkg/model`;
 - `core/application` type-checks. Its vet findings are upstream's copylocks warnings, in files 0019 does not touch.
 
-Not checked here: the server image build and card check 3 (a twin load while the resident decodes). München does
-both. The swap of the server image needs the operator's word.
+**On the node (München, 2026-12-11): live since 07:47Z**, image `88e0fc20de50`, `--version` `v5.2.0-19-gb356875e7`.
+The rollback is `27a992072e6e` (server 0018).
+- Tests: `pkg/model` 360 of 360 under `-race`, vet clean, `core/config` passes. The embedding check before and after
+  the swap was OK.
+- Card check 3 passed (the 12-06 recipe, on a temporary second LocalAI). While the resident decoded, the twin waited
+  1 m 56 s at the gate ("A load waited for the device's other models to be idle"), then loaded and answered 200. The
+  decode and the rerank answered 200. No GT reset.
+- Runs 1 and 2 failed on the check's own setup: the test server's host floor stayed at 12,288 MiB, so the twin was
+  refused cleanly with `no_room_on_device` after the gate.
+- Build from a standalone clone. In a git worktree, `--version` reads `dev`, because the Dockerfile's
+  `COPY ./.git` copies only the gitlink file.
