@@ -1742,10 +1742,9 @@ def _relation_shards(shard_dir, shards) -> tuple[RelationShard, ...]:
         p = Path(shard_dir) / shard_mod.relations_path(s.slice, s.n)
         if not p.is_file():
             continue
-        raw = p.read_bytes()
-        out.append(RelationShard(slice=s.slice, n=s.n,
-                                 root=shard_mod.pieces_root(raw),
-                                 edges=_count_edges(p), bytes=len(raw)))
+        root, size = shard_mod.file_root(p)
+        out.append(RelationShard(slice=s.slice, n=s.n, root=root,
+                                 edges=_count_edges(p), bytes=size))
     return tuple(out)
 
 
@@ -1791,7 +1790,7 @@ def _figures_shards(shard_dir, codex, shards) -> tuple[FiguresShard, ...]:
                                  f"this collection's figures are origin-only (04 §4.4): no part carries "
                                  f"one. Rebuild the records (`figures: []` on every line, 09 §9.5)")
         return ()
-    out = []
+    held = []
     for s in shards:
         p = Path(shard_dir) / shard_mod.figures_path(s.slice, s.n)
         if not p.is_file():
@@ -1805,12 +1804,26 @@ def _figures_shards(shard_dir, codex, shards) -> tuple[FiguresShard, ...]:
                 f"{shard_mod.figures_path(s.slice, s.n)} is missing. A "
                 f"container is written with its shard (09 §9.5); rebuild "
                 f"rather than publish records naming plates nothing holds")
-        raw = p.read_bytes()
-        out.append(FiguresShard(slice=s.slice, n=s.n,
-                                root=shard_mod.pieces_root(raw),
-                                figures=len(figures_mod.read_index(p)),
-                                bytes=len(raw)))
-    return tuple(out)
+        held.append((s, p))
+
+    # A CONTAINER IS NEVER READ WHOLE (2026-12-11: the Met's twelve run to
+    # 4-53 GB, 280 GB in all; `read_bytes` here killed the snapshot at its
+    # 16 GiB cap the first time it ran for a line-3 collection). Its root is
+    # `pieces_root_of`, a block at a time, its size `stat`; the index is read
+    # from the footer. The containers are hashed side by side: hashlib leaves
+    # the GIL, so threads use the cores (CLAUDE.md, "multi-threading is a must").
+    def one(sp):
+        s, p = sp
+        root, size = shard_mod.file_root(p)
+        return FiguresShard(slice=s.slice, n=s.n, root=root,
+                            figures=len(figures_mod.read_index(p)), bytes=size)
+    if len(held) <= 1:
+        return tuple(one(sp) for sp in held)
+    import os
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=min(len(held), os.cpu_count() or 4, 8),
+                            thread_name_prefix="figures-root") as pool:
+        return tuple(pool.map(one, held))
 
 
 def _names_no_figures(shard_path) -> bool:
@@ -1880,8 +1893,8 @@ def _files(shard_dir, codex, snapshot_id: str | None = None) -> dict:
     for name in required + nullable:
         p = Path(shard_dir) / name
         if p.is_file():
-            raw = p.read_bytes()
-            out[name] = {"root": shard_mod.pieces_root(raw), "bytes": len(raw)}
+            root, size = shard_mod.file_root(p)
+            out[name] = {"root": root, "bytes": size}
         elif name in nullable:
             out[name] = None            # green: no terms; unsealed: no seal
         else:
