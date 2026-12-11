@@ -1768,12 +1768,28 @@ def _figures_shards(shard_dir, codex, shards) -> tuple[FiguresShard, ...]:
     """
     from pathlib import Path
     from . import shard as shard_mod, figures as figures_mod
+    from .codex import origin_only as codex_origin_only
 
     # every line that carries `figures` (09 §9.5: 2, and 3 — 2 with
     # `origin_gaps`); until 2026-12-11 `!= 2`, so a line-3 collection (the
     # Met) published snapshots listing no container and no peer could fetch
     # a plate its records name
     if int(getattr(codex, "record_line", 1) or 1) < 2:
+        return ()
+    if "figures" in codex_origin_only(codex):
+        # ORIGIN-ONLY figures (04 §4.4, 09 §9.3): no snapshot lists a figures
+        # part, so no member, patch or seed of one exists. A container beside
+        # a shard is a build that wrote plates it must not: refused, never
+        # published quietly
+        for s in shards:
+            if not _names_no_figures(Path(shard_dir) / s.path):
+                raise CodexError(f"{s.slice}/{s.n:05d}: a record names figures, and this collection's "
+                                 f"figures are origin-only (04 §4.4): `figures: []` on every line "
+                                 f"(09 §9.5). Rebuild the records")
+            if (Path(shard_dir) / shard_mod.figures_path(s.slice, s.n)).is_file():
+                raise CodexError(f"{s.slice}/{s.n:05d}: {shard_mod.figures_path(s.slice, s.n)} exists, and "
+                                 f"this collection's figures are origin-only (04 §4.4): no part carries "
+                                 f"one. Rebuild the records (`figures: []` on every line, 09 §9.5)")
         return ()
     out = []
     for s in shards:

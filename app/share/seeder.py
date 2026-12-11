@@ -296,6 +296,8 @@ def serves(collection, member_name: str) -> bool:
     member — terms, validation, the slicing map, calibration, seals — is always served: it is
     what any fetcher needs before a slice is of use to it."""
     from app.share import holdings
+    if origin_only_refusal(collection, member_name) is not None:
+        return False                     # never handed on, whatever the narrowing (04 §4.4)
     kind = holdings.kind_of(member_name)
     if kind in holdings.WHOLE_KINDS:
         return True
@@ -634,6 +636,21 @@ def wants_serving(collection) -> bool:
     return copy_state.of(collection).in_use
 
 
+def origin_only_refusal(collection, member_name: str) -> str | None:
+    """Why `member_name` of `collection` never leaves this node, or None:
+    content its Codex marks ORIGIN-ONLY (`license.origin_only`, 04 §4.4, 09
+    §9.3; operator, 2026-12-11: "contents that can be downloaded from the
+    source but not re-shared"). Each node fetches it from the origin itself;
+    no peer path hands it on. Read from the Codex, the same on every node."""
+    from app.hold import codex as codex_mod
+    from app.share import holdings
+    oo = codex_mod.origin_only(getattr(collection, "codex", None))
+    if oo and holdings.kind_of(member_name) in oo:
+        return (f"{member_name} is origin-only content: each node fetches it from the origin, "
+                f"none hands it on (04 §4.4)")
+    return None
+
+
 def refusal(collection, member_name: str | None = None) -> str | None:
     """Why this peer does not give `collection` — or, with `member_name`,
     that member of it — to another peer; None when it does. THE resolution
@@ -660,6 +677,10 @@ def refusal(collection, member_name: str | None = None) -> str | None:
         missing = True
     if missing:
         return "its terms are not acknowledged on this peer (04 §4.4)"
+    if member_name is not None:
+        why = origin_only_refusal(collection, member_name)
+        if why is not None:
+            return why
     if member_name is not None and not serves(collection, member_name):
         return f"{member_name} is narrowed out by share --slices/--kinds (04 §4.3)"
     return None
