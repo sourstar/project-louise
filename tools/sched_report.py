@@ -35,7 +35,15 @@ def _names(given):
     return given or [c.name for c in c_mod.load_all()]
 
 
-def _check(con, label: str, sql: str, params) -> bool:
+def _check(con, label: str, sql: str, params, *, sized_rows: int | None = None) -> bool:
+    """Plan + time one query. `sized_rows`: the query walks a rowid window
+    that the WORKER sizes to a time target in its own process
+    (app/sizing.py `note_window`), invisible from here. Its row is timed at
+    the given width and judged on what it costs PER ROW: slow only if the
+    narrowest window the worker may use would still miss the target. At
+    the static width it read BAD on every collection of the live node
+    (2026-12-11: 1,337–4,757 ms at 200k rows) while the worker paid ~0.1 s
+    a round."""
     plan = " | ".join(r[3] for r in con.execute("EXPLAIN QUERY PLAN " + sql, params))
     t0 = time.perf_counter()
     try:
@@ -45,9 +53,17 @@ def _check(con, label: str, sql: str, params) -> bool:
     except Exception as e:      # noqa: BLE001
         ms, timing = -1.0, f"FAILED {type(e).__name__}"
     bad = [b for b in BAD_PLAN if b in plan]
-    if ms > SLOW_MS:
+    sized = None
+    if sized_rows and ms > 0:
+        settles = int(sized_rows * SLOW_MS / ms)
+        sized = f"sized: ~{min(settles, sized_rows):,} rows a round at {SLOW_MS:.0f} ms"
+        if settles < worker._REINDEX_WINDOW_MIN:
+            bad.append(f"SLOW>{SLOW_MS:.0f}ms even at {worker._REINDEX_WINDOW_MIN:,} rows")
+    elif ms > SLOW_MS:
         bad.append(f"SLOW>{SLOW_MS:.0f}ms")
     print(f"  {'BAD ' if bad else 'ok  '}{label:36s} {timing}   {plan[:96]}")
+    if sized:
+        print(f"       ({sized})")
     if bad:
         print(f"       ^ {', '.join(bad)}")
     return not bad
@@ -114,8 +130,10 @@ def queries(names) -> bool:
         if fts_anchor is not None:
             checks.append(("prefetch probe (fts)", worker._FTS_AHEAD,
                            (fts_anchor[0], config.MAX_RETRIES, 40_000)))
+        reindex_rows = min(worker._REINDEX_WINDOW, top)
         for label, sql, params in checks:
-            ok = _check(con, label, sql, params) and ok
+            sized = reindex_rows if label.startswith("fts reindex ") else None
+            ok = _check(con, label, sql, params, sized_rows=sized) and ok
         con.close()
     return ok
 

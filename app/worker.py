@@ -502,7 +502,15 @@ def _fts_peers(con, collection, row, limit: int):
                            (config.MAX_RETRIES, config.FTS_VERSION, config.ENTITY_VERSION,
                             row["uid"], limit)).fetchall()
     start = state[2]
-    end = min(start + _REINDEX_WINDOW, state[3])
+    # THE WIDTH THE SELECTION WALKS, never the static default: the sizer
+    # narrows the selection's window to REINDEX_PROBE_TARGET_S, and peers
+    # read at the default 200k paid what the sizer had just stopped paying
+    # whenever the window's matches were too few to fill the limit —
+    # schedule-report on the live node, 2026-12-11: 102–584 ms a batch at
+    # 200k (legi_f 584.1 ms), against the selection's 0.1 s target
+    width = sizing.sizer().window(_reindex_key(con, collection), default=_REINDEX_WINDOW,
+                                  lo=_REINDEX_WINDOW_MIN, hi=_REINDEX_WINDOW_MAX)
+    end = min(start + width, state[3])
     return con.execute(_FTS_REINDEX_PEERS,
                        (start, end, config.MAX_RETRIES, config.FTS_VERSION,
                         config.ENTITY_VERSION, row["uid"], limit)).fetchall()
