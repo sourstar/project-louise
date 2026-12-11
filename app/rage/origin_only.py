@@ -20,8 +20,8 @@ Codex by the template); every decision about it is taken by this module:
     naming figures or a container beside a shard is refused at build, never
     published quietly (`snapshot._figures_shards` asks it first).
 
-tests/rage/test_origin_only_gate.py holds the code to this: every peer path
-reaches `refusal`, the snapshot reaches `figures_line`, and no module outside
+The gate's guard test (test_origin_only_gate.py, with RAGE's tests) holds the
+code to this: every peer path reaches `refusal`, the snapshot reaches `figures_line`, and no module outside
 app/rage/ decides on the mark itself.
 """
 from __future__ import annotations

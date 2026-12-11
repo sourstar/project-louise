@@ -1,7 +1,7 @@
 """Origin-only content (operator, 2026-12-11: "Extend the specs to include
 contents that can be downloaded from the source but not re-shared"; 04 §4.4,
 09 §9.3 version 15, docs/notes/origin-only-content.md): the Codex's mark. The
-gate that keeps it on this node is RAGE's (tests/rage/test_origin_only_gate.py)."""
+gate that keeps it on this node is RAGE's (its guard: test_origin_only_gate.py, with RAGE's tests)."""
 import json
 from types import SimpleNamespace
 

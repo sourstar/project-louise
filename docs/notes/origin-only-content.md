@@ -147,7 +147,7 @@ the shelved and boxed states").
     build (`snapshot._figures_shards` asks it first).
   - A plugin only DECLARES (`origin_only = ("figures",)`); the Codex states
     the mark; nothing outside app/rage/ decides on it.
-- A guard test (tests/rage/test_origin_only_gate.py), in the style of
+- A guard test (test_origin_only_gate.py, with RAGE's tests), in the style of
   invariant 5's: each gate function reaches RAGE's; no module outside
   app/rage/ reads the mark but the Codex itself; every module listing a
   snapshot's members or figures is a gated peer path or named local.
