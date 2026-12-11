@@ -1769,7 +1769,11 @@ def _figures_shards(shard_dir, codex, shards) -> tuple[FiguresShard, ...]:
     from pathlib import Path
     from . import shard as shard_mod, figures as figures_mod
 
-    if int(getattr(codex, "record_line", 1) or 1) != 2:
+    # every line that carries `figures` (09 §9.5: 2, and 3 — 2 with
+    # `origin_gaps`); until 2026-12-11 `!= 2`, so a line-3 collection (the
+    # Met) published snapshots listing no container and no peer could fetch
+    # a plate its records name
+    if int(getattr(codex, "record_line", 1) or 1) < 2:
         return ()
     out = []
     for s in shards:
