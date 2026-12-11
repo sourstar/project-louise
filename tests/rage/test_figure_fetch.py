@@ -1,6 +1,7 @@
 """`hold records fetch <c> --figures` (app/rage/figure_fetch.py): the
 origin-only pictures a node fetches for itself — admitted ones only, one
-request at a time, every byte from the budget, a 429 a deferral, a picture
+request at a time at the endpoint's pace, every byte from the budget, a
+refusal the engine's (the endpoint cooled), a picture
 over the terms' size refused, asked again only when its record changed."""
 from __future__ import annotations
 
@@ -28,26 +29,33 @@ SMALL, LARGE = _jpeg(150, 100), _jpeg(1600, 900)
 
 
 class _Origin:
-    """The origin's media host: an answer per URL, a list of answers to give
-    in turn; what was asked, in order."""
+    """The origin's media host: an answer per URL (a list: answers in turn;
+    an exception class: raised), what was asked in order, and when (the
+    manager's clock)."""
 
-    def __init__(self, answers):
-        self.answers, self.asked, self.at_once, self._now = answers, [], 0, 0
+    def __init__(self, answers, clock=None):
+        self.answers, self.asked, self.at, self.at_once, self._now = answers, [], [], 0, 0
+        self.clock = clock
 
-    def get(self, url, timeout=None):
+    def stream(self, method, url, timeout=None):
+        import contextlib
         self._now += 1
         self.at_once = max(self.at_once, self._now)
         self.asked.append(url)
+        self.at.append(self.clock.monotonic() if self.clock else None)
         a = self.answers[url]
         a = a.pop(0) if isinstance(a, list) else a
         self._now -= 1
-        req = httpx.Request("GET", url)
+        req = httpx.Request(method, url)
+        if isinstance(a, type) and issubclass(a, Exception):
+            raise a("unreachable", request=req)
         if isinstance(a, tuple):
             status, headers = a
-            return httpx.Response(status, headers=headers, request=req)
+            return contextlib.nullcontext(httpx.Response(status, headers=headers, request=req))
         if isinstance(a, int):
-            return httpx.Response(a, request=req)
-        return httpx.Response(200, content=a, headers={"Content-Type": "image/jpeg"}, request=req)
+            return contextlib.nullcontext(httpx.Response(a, request=req))
+        return contextlib.nullcontext(
+            httpx.Response(200, content=a, headers={"Content-Type": "image/jpeg"}, request=req))
 
 
 class _Plugin(Plugin):
@@ -69,12 +77,23 @@ def node(tmp_path, monkeypatch):
     drawn = []
     from app.acquire import budget
     monkeypatch.setattr(budget, "acquire_bytes", lambda n: drawn.append(n))
-    return SimpleNamespace(root=root, col=col, recs=recs, drawn=drawn)
+    from app.acquire import aimd
+    monkeypatch.setattr(aimd, "save", lambda url, ctl: None)
+    from app.acquire.specs import LOUVRE_SPEC
+    from app.transfer.clock import FakeClock
+    from app.transfer.manager import TransferManager
+    from tests.acquire.test_engine_transfer import _manager
+    clock = FakeClock(start=1000.0)
+    manager = TransferManager(platform=_manager()._platform, clock=clock)
+    return SimpleNamespace(root=root, col=col, recs=recs, drawn=drawn, clock=clock, manager=manager,
+                           spec=LOUVRE_SPEC, key="https://collections.louvre.fr")
 
 
 def _run(node, origin, **kw):
-    return ff.fetch(node.col, node.col.codex, root=node.root, plugin=_Plugin(),
-                    client_for=lambda url: origin, sleep=lambda s: None, say=lambda m: None, **kw)
+    kw.setdefault("sleep", node.clock.advance)
+    origin.clock = node.clock
+    return ff.fetch(node.col, node.col.codex, root=node.root, plugin=_Plugin(), spec=node.spec,
+                    manager=node.manager, client_for=lambda url: origin, say=lambda m: None, **kw)
 
 
 def test_the_admitted_pictures_are_fetched_one_at_a_time_from_the_budget(node):
@@ -114,17 +133,87 @@ def test_a_response_that_is_no_picture_is_refused(node):
     assert out.refused == {"not a picture": 1} and out.fetched == 1
 
 
-def test_a_429_is_a_deferral_honouring_retry_after_never_a_record_error(node):
+def test_a_503_is_a_deferral_honouring_retry_after_never_a_record_error(node):
     waited = []
-    origin = _Origin({A: [(429, {"Retry-After": "7"}), SMALL], C: SMALL})
-    out = ff.fetch(node.col, node.col.codex, root=node.root, plugin=_Plugin(),
-                   client_for=lambda url: origin, sleep=waited.append, say=lambda m: None)
-    assert waited == [7.0] and out.fetched == 2 and out.exit_code() == 0
-    stubborn = _Origin({A: [(429, {"Retry-After": "1"})] * 5, C: SMALL})
+
+    def sleep(s):
+        waited.append(s)
+        node.clock.advance(s)
+    origin = _Origin({A: [(503, {"Retry-After": "7"}), SMALL], C: SMALL})
+    out = _run(node, origin, sleep=sleep)
+    assert 7.0 in waited and out.fetched == 2 and out.exit_code() == 0
+    stubborn = _Origin({A: [(503, {"Retry-After": "1"})] * 5, C: SMALL})
     node.recs[0] = dict(RECORD, origin_hash="blake2b:2")
     out = _run(node, stubborn)
     assert out.deferred and out.exit_code() == 3 and stubborn.asked == [A] * ff.DEFERRALS
     assert of.refused(node.root, "louvre") == {}, "a deferral writes nothing"
+
+
+def test_a_refusal_is_asked_once_cools_the_endpoint_and_defers_the_pass(node):
+    """Architecture's review of #1324, B1: a 403 to every request asked all
+    200 pictures. The engine's own `_refused` handles it: the host cools for
+    every pass (the notices' too), AIMD halves, the pass ends deferred."""
+    origin = _Origin({A: 403, C: SMALL})
+    ctl = node.manager.rate_of(node.key, node.spec)
+    before = ctl.current()
+    out = _run(node, origin)
+    assert origin.asked == [A] and out.deferred and out.exit_code() == 3 and out.failed == 0
+    assert node.manager.cooled_for(node.key) > 0, "the endpoint cools down"
+    assert ctl.current() == max(ctl.minimum, before / 2), "AIMD halved"
+    assert of.refused(node.root, "louvre") == {} and of.held(node.root, "louvre") == {}
+    # a cooled endpoint is asked nothing, by this pass or the next
+    again = _Origin({A: SMALL, C: SMALL})
+    out = _run(node, again)
+    assert again.asked == [] and out.deferred and "cools down" in out.deferred
+
+
+def test_an_unreachable_origin_defers_the_pass_never_fails_its_pictures(node):
+    origin = _Origin({A: httpx.ConnectError, C: SMALL})
+    out = _run(node, origin)
+    assert origin.asked == [A] * ff.DEFERRALS and out.exit_code() == 3 and out.failed == 0
+    five = _Origin({A: 500, C: SMALL})
+    assert _run(node, five).exit_code() == 3 and five.asked == [A] * ff.DEFERRALS
+
+
+def test_requests_start_at_the_endpoints_aimd_interval(node):
+    """The notices' pace (LOUVRE_SPEC: AIMD from 1 request a second) is the
+    pictures' too: one endpoint, one rate (fake clock)."""
+    recs = [dict(RECORD, uid=f"louvre:cl0100007{i:02d}", origin_hash="blake2b:1",
+                 extra={"image": [{"url": f"https://collections.louvre.fr/media/p{i}.JPG",
+                                   "copyright": "© Musée du Louvre / X"}]}) for i in range(4)]
+    node.recs[:] = recs
+    origin = _Origin({f"https://collections.louvre.fr/media/p{i}.JPG": SMALL for i in range(4)})
+    interval = node.manager.rate_of(node.key, node.spec).interval_s()
+    out = _run(node, origin)
+    assert out.fetched == 4
+    gaps = [b - a for a, b in zip(origin.at, origin.at[1:])]
+    assert all(g >= interval - 1e-9 for g in gaps), gaps
+
+
+def test_a_picture_over_the_byte_cap_is_not_read_further(node, monkeypatch):
+    monkeypatch.setattr(ff, "MAX_BYTES", 100)
+    out = _run(node, _Origin({A: SMALL, C: SMALL}))
+    assert out.fetched == 0 and out.refused == {"over 100 bytes": 2}
+
+
+def test_retry_after_as_an_http_date():
+    from email.utils import format_datetime
+    from datetime import datetime, timedelta, timezone
+    when = format_datetime(datetime.now(timezone.utc) + timedelta(seconds=120), usegmt=True)
+    r = httpx.Response(503, headers={"Retry-After": when})
+    assert 100 < ff._retry_after(r) <= 120
+    assert ff._retry_after(httpx.Response(503, headers={"Retry-After": "9"})) == 9.0
+    assert ff._retry_after(httpx.Response(503)) is None
+
+
+def test_a_held_picture_no_record_names_or_admits_is_counted_never_deleted(node):
+    _run(node, _Origin({A: SMALL, C: SMALL}))
+    rec = dict(RECORD, origin_hash="blake2b:1", extra={"image": [RECORD["extra"]["image"][0]]})
+    node.recs[:] = [rec]                                           # C no longer named
+    out = _run(node, _Origin({}))
+    assert out.unnamed == 1 and out.unnamed_bytes == len(SMALL)
+    assert C in of.held(node.root, "louvre"), "kept: removing it is the operator's word"
+    assert "1 held picture(s) no record names or admits" in ff.report("louvre", out)
 
 
 def test_a_stop_ends_the_pass_between_pictures(node):
@@ -139,7 +228,7 @@ def test_a_dry_run_asks_nothing(node):
     origin = _Origin({})
     said = []
     out = ff.fetch(node.col, node.col.codex, root=node.root, plugin=_Plugin(), client_for=lambda u: origin,
-                   say=said.append, dry_run=True)
+                   say=said.append, dry_run=True, spec=node.spec, manager=node.manager)
     assert origin.asked == [] and out.fetched == 0 and "2 picture(s) to fetch" in said[0]
 
 

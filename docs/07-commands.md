@@ -877,8 +877,10 @@ reader needs at the command line:
 - **`records fetch --figures`** (*amended 2026-12-11*, docs/notes/origin-only-content.md): a collection
   whose Codex marks figures origin-only (04 §4.4) fetches its pictures
   from the origin itself, for this node only — the plugin's admitted
-  credits alone, one request at a time, through the budget, a 429 a
-  deferral honouring `Retry-After` — into `state/origin/figures/` with
+  credits alone, one request at a time at the endpoint's pace (the
+  notices' AIMD rate and cool-down), through the budget; a refusal (403,
+  429) cools the host and defers the pass, an unreachable origin or a 5xx
+  is a deferral honouring `Retry-After` — into `state/origin/figures/` with
   one ledger row per picture (url, sha256, bytes, media_type, fetched_at,
   lastmod). A picture held is not fetched again; the record's own
   `origin_hash` (the notice it was parsed from) decides when to look again,
