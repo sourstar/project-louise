@@ -158,3 +158,29 @@ def test_a_line_3_snapshot_lists_its_figures_containers(gaps_shard):
     assert snapshot.figures, "the containers are listed as at line 2"
     for f in snapshot.figures:
         assert (root / "gaps" / "shard" / shard_mod.figures_path(f.slice, f.n)).is_file()
+
+
+def test_a_figures_container_is_never_read_whole(gaps_shard, monkeypatch):
+    """2026-12-11: the Met's containers run to 53 GB; `_figures_shards` read
+    each whole and the snapshot was killed at its 16 GiB cap. Its root is
+    streamed (`pieces_root_of`) and equals the whole-file root; its size is
+    the file's."""
+    from pathlib import Path
+    from app.hold import shard as shard_mod, snapshot as sn
+    root, snapshot, codex = gaps_shard
+    shard_dir = root / "gaps" / "shard"
+    want = {(f.slice, f.n): (f.root, f.bytes) for f in snapshot.figures}
+    assert want
+    for (sl, n), (r, b) in want.items():
+        raw = (shard_dir / shard_mod.figures_path(sl, n)).read_bytes()
+        assert r == shard_mod.pieces_root(raw) and b == len(raw)
+    real = Path.read_bytes
+
+    def no_whole_container(self):
+        # one block is read whole by `pieces_root_of` itself; anything larger never
+        assert not (str(self).endswith(".fig.zst") and self.stat().st_size > shard_mod.BLOCK), \
+            f"read whole: {self}"
+        return real(self)
+    monkeypatch.setattr(Path, "read_bytes", no_whole_container)
+    got = sn._figures_shards(shard_dir, codex, snapshot.shards)
+    assert {(f.slice, f.n): (f.root, f.bytes) for f in got} == want
