@@ -19,6 +19,17 @@
       {% if highlights %} · <span class="reader-nav"><a href="#" onclick="return readerJump(-1)">◀ previous hit</a> <span id="reader-pos"></span> <a href="#" onclick="return readerJump(1)">next hit ▶</a></span>{% endif %}
     </div>
   </div>
+  {# a record's origin-only pictures (web._reader_pictures): fetched by this
+     node from the origin, never shared; the others named, at the source #}
+  {% set pics = doc.pictures %}
+  {% if pics %}
+  <div class="figures reader-pictures">
+    {% if pics.preview %}<figure class="plate"><a href="{{ (pics.downloads[0].url if pics.downloads else pics.preview.url) }}" target="_blank" rel="noopener" title="the full picture, as fetched from the source"><img src="{{ pics.preview.url }}" loading="lazy" alt="{{ doc.header.title }}"></a></figure>{% endif %}
+    {% for f in pics.downloads %}<a class="badge plate-download" href="{{ f.url }}" download rel="noopener" title="the picture this node fetched, {{ f.media_type or 'image' }}">picture{% if pics.downloads|length > 1 %} {{ loop.index }}{% endif %} ↓</a>{% endfor %}
+    {% for e in pics.elsewhere or [] %}<span class="badge plate-none" title="{{ e.credits|join('; ') }}">{{ e.n }} picture{{ 's' if e.n != 1 else '' }} {{ e.says }}</span>{% endfor %}
+    {% if pics.link %}<a class="badge lapis plate-link" href="{{ pics.link }}" target="_blank" rel="noopener" title="the object's page, as its record names it">at {{ pics.at or 'the source' }} ↗</a>{% endif %}
+  </div>
+  {% endif %}
   {% if not doc.chunks %}
   <div class="note" style="margin-top:10px">Not indexed yet — no text to show.</div>
   {% endif %}
@@ -54,6 +65,9 @@
   .reader-chunk .fn,.reader-body h3 .fn{font-weight:normal;font-size:.88em;color:var(--muted);background:rgba(127,127,127,.10);border-radius:3px;padding:0 3px}
   .reader-chunk.moved::before{content:"footnotes \2014 shown where the book calls them";font-size:11px;color:var(--muted)}
   .reader-body .figures{display:flex;flex-wrap:wrap;gap:8px;margin:-6px 0 12px}
+  .reader-pictures{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start;margin:10px 0}
+  .reader-pictures .plate{margin:0;max-width:240px}
+  .reader-pictures .plate img{display:block;max-width:240px;max-height:240px;border-radius:4px;background:#fff}
   .reader-body .plate{margin:0;max-width:240px}
   .reader-body .plate img{display:block;max-width:240px;max-height:240px;border-radius:4px;background:#fff}
   .reader-body .plate figcaption{font-size:11px;color:var(--muted);margin-top:2px}

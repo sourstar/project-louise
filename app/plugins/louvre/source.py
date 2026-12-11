@@ -228,6 +228,8 @@ class LouvreSource:
     #: (app/rage/origin_only.py); written into the Codex by the template
     origin_only = ("figures",)
     corpus_provider = "Musée du Louvre"
+    #: how a hit's link to the object's page reads ("at the Louvre ↗")
+    pictures_at = "the Louvre"
     corpus_license = "Licence Ouverte 2.0 (Etalab)"
     #: CGU 4.1.2: "mentionner la paternité des Informations, leur source (au
     #: minimum en citant le musée du Louvre) et la date de leur dernière mise
