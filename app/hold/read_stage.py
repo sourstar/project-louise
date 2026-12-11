@@ -348,6 +348,10 @@ class ReadProducer:
                 # refused under its notice: the fetch never asks it again, so
                 # it is counted, never waited for (B3 on #1327)
                 s["refused"] = int(s.get("refused") or 0) + 1
+                if not self._out:
+                    # nothing before it in flight: the cursor passes it, so a
+                    # restart does not count it again (Architecture's nit 1)
+                    s["cursor"] = at.position()
                 at = next(self._walk, None)
             if at is not None:
                 self._out.add((at.uid, at.key()))
@@ -405,7 +409,11 @@ class ReadProducer:
                        f"waits for {n:,} figure{'s' if n != 1 else ''} her source does not hold yet")
                       + (f" ({s['waiting_dropped']:,} more past the list's bound: the next source "
                          f"snapshot's pass reads them)" if s.get("waiting_dropped") else ""))
-        if not n and self._out:
+        if not n and self._out and stopped:
+            # the walk is stopped at the bound, not at its end (nit 2)
+            self._idle = (f"{len(self._out):,} picture{'s are' if len(self._out) != 1 else ' is'} being read; "
+                          f"the walk goes on once {'they are' if len(self._out) != 1 else 'it is'}")
+        elif not n and self._out:
             self._idle = (f"its last {len(self._out):,} figure{'s are' if len(self._out) != 1 else ' is'} "
                           f"being read")
         elif not waiting:

@@ -134,3 +134,31 @@ def test_P4_a_picture_held_under_the_records_old_origin_hash_is_read_as_refetche
     got = [x.stem for x in _readings(stage)]
     assert any(want in g for g in got), f"the current picture never read; readings {got}; last turn: {getattr(r, 'idle', r)}"
     assert len(got) == 1, "the old bytes were never read"
+
+
+def test_a_restart_does_not_count_a_refused_picture_twice(stage, monkeypatch):
+    """Architecture's nit 1 on cf2f269e: the walk's cursor passes a refused
+    picture it skipped with nothing in flight before it, so a restart's walk
+    starts after it."""
+    _origin(stage, monkeypatch)
+    _records(stage, ["b", "c"])
+    of.refuse(stage["root"], "met", URL.format("b"), "not served (404)")
+    _gate(stage)
+    p = _producer(stage)
+    assert p.blocked() is None
+    unit = p.next()
+    assert unit.url == URL.format("c")
+    s = p._progress()
+    assert s["refused"] == 1 and s["cursor"]["url"] == URL.format("b")
+
+
+def test_a_stopped_walk_with_every_waiting_picture_in_flight_says_so(stage, monkeypatch):
+    """Nit 2: not "its last N figures", the walk is not at its end."""
+    _origin(stage, monkeypatch)
+    p = _producer(stage)
+    s = {"waiting_list": [{"uid": "louvre:a", "url": URL.format("a"), "figure": "", "container": ""}],
+         "snapshot": "2026-12"}
+    p._out.add(("louvre:a", URL.format("a")))
+    p._source = "met"
+    assert p._waiting_next(s, stopped=True) is None
+    assert p._idle == "1 picture is being read; the walk goes on once it is"
