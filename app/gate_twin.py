@@ -35,7 +35,7 @@ routes a request to a chosen instance.
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, Callable
 
 from . import httpc
 
@@ -130,21 +130,40 @@ class RoomShort(Exception):
     """The card cannot hold the twin even with what may be given back."""
 
 
-def make_room(server: str, model: str, *, wait_s: float = ROOM_WAIT_S) -> tuple[int | None, list[str]]:
-    """(the twin's size in bytes, the models unloaded for it). The twin is as
-    large as the model's own load (`model_load.size_vram`, its largest
-    reading). Where the card's free memory (the GPU probe: total − used, the
-    driver's count) is short of it plus ROOM_MARGIN, the idle models of the
-    resident set are unloaded, lowest priority first — document encoders,
-    then query encoders, the largest first within a tier; never chat,
-    translation, speech or a reranker, never a pinned or a busy one, never
-    `model` itself — until their sizes make the room, and the driver's count
-    is then waited for, `wait_s` at most. Nothing is unloaded where even all
-    of them would not make it. RoomShort when it cannot be made; the size
-    None when it was never seen (nothing to check against: the load goes
-    ahead)."""
+def make_room(server: str, model: str, *, wait_s: float = ROOM_WAIT_S,
+              let_go_idle: Callable[[str, str], bool] | None = None) -> tuple[int | None, list[str]]:
+    """(the twin's size in bytes, the models that gave their room for it). The
+    twin is as large as the model's own load (`model_load.size_vram`, its
+    largest reading). Where the card's free memory (the GPU probe: total −
+    used, the driver's count) is short of it plus ROOM_MARGIN, the room is
+    made in two steps, and the driver's count is waited for, `wait_s` at most:
+
+    1. ANOTHER MODEL'S TWIN THAT NO GATE MEASURES ON is stopped first
+       (`let_go_idle(root, twin)`: True when it was idle and is stopped —
+       run_check takes its claim to tell, app/run_check.py
+       `_let_go_idle_twin`). It serves no traffic, and nothing else frees its
+       room: the keeper and model_evict never count a twin.
+    2. THE REST AS FOR ANY WORK LOAD (`model_evict.make_room`): the oldest
+       real use first, whatever its role — the translator idle for hours
+       included — parked where its run is admitted, stopped otherwise; never
+       a pinned or a busy one, never the model gated or its twin; and
+       nothing let over the line (`no_page`): the twin measures beside the
+       main load's work.
+
+    Before 2026-12-11 step 2 was a rule of this module's own: document
+    encoders, then query encoders, never chat, translation, speech or a
+    reranker, and only by unloading. After the node's restart of that
+    morning, wikidata's gate waited ~90 min on 1.7 GB free while an idle
+    MADLAD held the room it needed, until München unloaded it by hand. One
+    rule now decides what gives way on the card (CLAUDE.md: do not reinvent
+    the wheel; operator, 2026-11-16: "the oldest real use goes first").
+
+    Nothing is given back where even all of it would not make the room
+    (`model_evict` decides that before it gives back anything). RoomShort
+    when the room cannot be made or told; the size None when it was never
+    seen (nothing to check against: the load goes ahead)."""
     import time
-    from . import model_load, model_pins, question_card, resident
+    from . import model_evict, model_load, question_chain, resident
     need = model_load.size_vram(server, model)
     card = resident._card()
     if not need or card is None:
@@ -154,49 +173,59 @@ def make_room(server: str, model: str, *, wait_s: float = ROOM_WAIT_S) -> tuple[
     if free >= want:
         return need, []
     root = model_load.server_of(server)
-    try:
-        busy = model_load.activity(root) or {}
-    except Exception:                                   # noqa: BLE001 — unread: every one counts as busy
-        busy = None
-    candidates = []
-    for r in resident.current():
-        if r.server != root or r.model == model or is_twin(r.model):
-            continue
-        tier = resident.tier_of(r)[0]
-        if tier < 2 or busy is None or busy.get(r.model, 0.0) > question_card.BUSY_CPU_PERCENT:
-            continue
-        try:
-            if model_pins.read_pinned(r.server, r.model):
-                continue
-        except Exception:                               # noqa: BLE001 — unreadable: left alone
-            continue
-        candidates.append((-tier, -(model_load.size_vram(r.server, r.model) or 0), r.model, r))
+    twin = name_of(model)
 
-    def short(after: list[str], have: int) -> RoomShort:
+    def short(why: str, after: list[str], have: int) -> RoomShort:
         return RoomShort(f"the gate's own load of {model} needs ~{want // MIB:,} MiB free on the card "
                          f"and {max(0, have) // MIB:,} MiB are"
-                         + (f" after unloading {', '.join(after)}" if after else "")
-                         + "; nothing else idle and below the question's models can be given back — "
-                         "the check waits for the room and is asked again at the next round")
-    if free - sum(c[1] for c in candidates) < want:
-        raise short([], free)                           # unloading would only cost their reloads
-    unloaded: list[str] = []
-    freed = 0
-    for _, minus_size, _, r in sorted(candidates):
-        if free + freed >= want:
-            break
-        if model_load.unload(r.server, r.model):
-            unloaded.append(r.model)
-            freed -= minus_size
-    if free + freed < want:
-        raise short(unloaded, free + freed)
-    # NEVER LOADED BEFORE THE DRIVER SHOWS IT: xe overcommits silently
+                         + (f" after giving back {', '.join(after)}" if after else "")
+                         + (f"; {why}" if why else "")
+                         + " — the check waits for the room and is asked again at the next round")
+    given: list[str] = []
+    if let_go_idle is not None:
+        try:
+            held = model_load.held_sizes(root) or {}
+        except Exception:                               # noqa: BLE001 — unread: no twin let go
+            held = {}
+        freed = 0
+        for m, (_pid, size) in sorted(held.items()):
+            if not is_twin(m) or m == twin:
+                continue
+            try:
+                if let_go_idle(root, m):
+                    given.append(m)
+                    freed += int(size or 0)
+            except Exception:                           # noqa: BLE001 — left: the next one is asked
+                continue
+        if given:
+            # the driver's count shows the stopped twins before anything else is
+            # judged: read too early, step 2 would give back what they already did
+            have = _driver_shows(min(want, free + freed), wait_s)
+            if have is not None and have >= want:
+                return need, given
+    out = model_evict.make_room(root, need=want, horizon=time.time(),
+                                for_what=f"the gate's own load of {model}",
+                                protect=question_chain.protected(), exclude=(model, twin),
+                                no_page=True)
+    given += [*out.parked, *out.unloaded]
+    if out.fits:
+        return need, given
+    card = resident._card()
+    raise short(out.why if out.fits is False else f"what may give way cannot be told: {out.why}",
+                given, (card[0] - card[1]) if card is not None else free)
+
+
+def _driver_shows(want: int, wait_s: float) -> int | None:
+    """NEVER JUDGED BEFORE THE DRIVER SHOWS IT (xe overcommits silently, and a
+    stopped backend's memory is given back once its process has exited): the
+    card's free memory once it reaches `want`, or as last read when `wait_s`
+    runs out; None where the card cannot be read."""
+    import time
+    from . import resident
     deadline = time.monotonic() + wait_s
     while True:
         card = resident._card()
         have = None if card is None else card[0] - card[1]
-        if have is not None and have >= want:
-            return need, unloaded
-        if time.monotonic() >= deadline:
-            raise short(unloaded, free if have is None else have)
+        if have is None or have >= want or time.monotonic() >= deadline:
+            return have
         time.sleep(ROOM_POLL_S)

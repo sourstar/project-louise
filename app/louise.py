@@ -7811,11 +7811,20 @@ def cmd_embedder_check(a) -> int:
     the run never answered. `collection new` gates its one new collection the
     same way (`only`).
 
-    Exit 0 when every collection passed, 1 when one failed, 2 for a rule in
-    the way, 3 when the encoder could not be asked: 03 §3.1's third outcome
-    is INCONCLUSIVE, "neither a failure nor a pass", and 07 §7.7 reserves 3
-    for exactly that. A deferral ends the call: the next collection would
-    meet the same encoder.
+    Exit 0 when every collection checked passed, 1 when one failed, 2 for a
+    rule in the way, 3 when the encoder could not be asked: 03 §3.1's third
+    outcome is INCONCLUSIVE, "neither a failure nor a pass", and 07 §7.7
+    reserves 3 for exactly that. A deferral ends the call: the next
+    collection would meet the same encoder.
+
+    A MEMBER THE WORKER HOLDS IS SKIPPED, said, and the next one measured
+    (München, 2026-12-11: the call exited 3 at the first member the worker
+    held, so a hand gate of a paused collection sorted after it never got
+    through). The worker gates what it holds itself — its settle asks every
+    held version-3 collection after a run change. The collection NAMED on
+    the command line is never skipped: held, the call exits 3 as before,
+    naming the holder (`node pause <collection>` releases it). Nothing left
+    to check: 3.
     """
     # a CANDIDATE model (`--model`, `--query-model`) is gated for the one
     # collection named: no held collection is on it yet
@@ -7824,19 +7833,43 @@ def cmd_embedder_check(a) -> int:
                                           or getattr(a, "query_model", None)))
     if isinstance(members, int):
         return members
-    worst = 0
-    for i, (name, codex, roles) in enumerate(members):
+    from app.hold import lock as lock_mod
+    named = _named_collection(a.root, a.collection)
+    worst, checked, skipped = 0, 0, []
+    for name, codex, roles in members:
         if len(members) > 1:
             print(f"== {name}" + (f" ({', '.join(roles)})" if roles else "")
-                  + ("" if i else "  — the embedder's gate"))
-        rc = _embedder_check_one(a, name, codex, served=i > 0, roles=roles)
+                  + ("" if checked else "  — the embedder's gate"))
+        try:
+            rc = _embedder_check_one(a, name, codex, served=checked > 0, roles=roles)
+        except lock_mod.Held as e:
+            if len(members) == 1 or name == named or e.holder.get("what") != lock_mod.WORKER:
+                raise
+            print(f"  skipped     the worker holds {name}: it gates it itself after a run change "
+                  f"(`node pause {name}` to gate it here)")
+            skipped.append(name)
+            continue
+        checked += 1
         worst = max(worst, rc)
         if rc == 3:
             break
+    if skipped and not checked:
+        worst = 3
     if len(members) > 1:
-        print(f"{'PASS' if worst == 0 else 'NOT ALL PASSED'}  {len(members)} collection(s) on the "
-              f"embedder, one gate of its run")
+        print(f"{'PASS' if worst == 0 else 'NOT ALL PASSED'}  "
+              + (f"{checked} of {len(members)} collection(s) on the embedder checked, one gate of its run; "
+                 f"skipped, held by the worker: {', '.join(skipped)}" if skipped else
+                 f"{len(members)} collection(s) on the embedder, one gate of its run"))
     return worst
+
+
+def _named_collection(root, arg: str) -> str | None:
+    """The held collection `arg` names, or None where it names an embedder."""
+    from app.hold import collection as col
+    try:
+        return col.resolve(Path(root) if root else _default_root(), arg)[0]
+    except Exception:       # noqa: BLE001 — an embedder's model name
+        return None
 
 
 def _embedders_of(name: str, codex) -> dict[str, str]:

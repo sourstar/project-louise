@@ -921,7 +921,9 @@ def _validate_on_twin_or_shared(root: Path, name: str, codex: Codex, recipe, *, 
     # one twin, and the second is gated after the first under the same claim
     # — it never defers behind its own sibling (the node, 2026-11-27)
     claims = getattr(_pass_local, "claims", None)
-    twin_key = (server, gate_twin.name_of(model))
+    # keyed on the runner's ROOT, as its claim is (`_claim_twin`): two URL forms of one LocalAI are one twin
+    from . import model_load
+    twin_key = (model_load.server_of(server), gate_twin.name_of(model))
     if claims is not None:
         for other in [k for k in claims if k != twin_key]:
             claims.pop(other).release()     # another twin's: nobody waits on it for this role
@@ -1000,10 +1002,15 @@ class _TwinClaim:
 
 
 def twin_lock_path(server: str, twin: str) -> Path:
-    """The node's lock file for one twin: keyed on the server and the twin's
-    name (a digest: a URL is no file name), under `<LOUISE_ROOT>/state/`."""
+    """The node's lock file for one twin: keyed on the runner's ROOT and the
+    twin's name (a digest: a URL is no file name), under
+    `<LOUISE_ROOT>/state/`. The root, never the endpoint as a collection file
+    spells it: `…:8080` and `…:8080/v1/embeddings` are one LocalAI and one
+    twin, and a gate's room-maker tells an idle twin by taking this very
+    lock (`_let_go_idle_twin`)."""
     import hashlib
-    key = hashlib.sha256(f"{server} {twin}".encode()).hexdigest()[:16]
+    from . import model_load
+    key = hashlib.sha256(f"{model_load.server_of(server)} {twin}".encode()).hexdigest()[:16]
     return config.louise_root() / "state" / "gate-twin" / f"{key}.lock"
 
 
@@ -1012,10 +1019,11 @@ def _claim_twin(server: str, twin: str, name: str) -> _TwinClaim:
     this process or another on the node. A lock file that cannot be opened
     leaves the process's lock alone, said."""
     import fcntl
+    from . import model_load
     busy = (f"{name}: another collection's gate measures on {twin} now; this one is asked "
             f"again within {FAIL_TTL_S} s")
     with _guard:
-        lock = _looking.setdefault(f"{server} {twin}", threading.Lock())
+        lock = _looking.setdefault(f"{model_load.server_of(server)} {twin}", threading.Lock())
     if not lock.acquire(blocking=False):
         raise emb.GateDeferred(busy)
     try:
@@ -1033,6 +1041,34 @@ def _claim_twin(server: str, twin: str, name: str) -> _TwinClaim:
         lock.release()
         raise emb.GateDeferred(busy + " (a gate in another process)") from None
     return _TwinClaim(lock, fd)
+
+
+def _let_go_idle_twin(server: str, twin: str) -> bool:
+    """ANOTHER MODEL'S TWIN THAT NO GATE MEASURES ON, stopped for a gate's room
+    (app/gate_twin.py `make_room`, step 1). Idle is told by its CLAIM, never
+    by its pin or its CPU: a gate releases its twin's pin between two
+    measurements ("model pin: released, idle for over 120 s: …--gate" every
+    5 min through gutenberg's 30-min gate, 2026-12-11), while its claim —
+    this process's lock and the node's flock — is held from its start to its
+    end, in whichever process runs it. The claim is taken, the twin stopped
+    and its room no longer held from the keeper (`_let_go`), then the claim
+    let go: no gate starts on it meanwhile. True when it was idle and is
+    stopped; False when a gate holds it, or the node's lock cannot be had
+    (a gate in another process could not be ruled out). Never raises."""
+    try:
+        claim = _claim_twin(server, twin, "a gate's room")
+    except emb.GateDeferred:
+        return False
+    except Exception:                                   # noqa: BLE001 — unknown: left alone
+        return False
+    try:
+        if claim._fd is None:
+            return False                                # only this process's lock: another's gate may hold it
+        _let_go(server, twin)
+        log.warning("stopped %s, a gate twin no gate measures on, to make room for another gate", twin)
+        return True
+    finally:
+        claim.release()
 
 
 #: the models (their flight keys, `_flight`) whose gate runs on a twin now:
@@ -1059,12 +1095,12 @@ def _twin_for(recipe, role: str, name: str, codex: Codex):
                     "the collections on it stand aside meanwhile", name, model, e)
         return None
     try:
-        size, unloaded = gate_twin.make_room(server, model)
+        size, unloaded = gate_twin.make_room(server, model, let_go_idle=_let_go_idle_twin)
     except gate_twin.RoomShort as e:
         # never the shared load instead: that is the monopoly (operator, 2026-11-12)
         raise emb.GateDeferred(f"{name}: {e}") from e
     if unloaded:
-        log.warning("%s: unloaded %s to make room for the gate's own load of %s",
+        log.warning("%s: gave back %s to make room for the gate's own load of %s",
                     name, ", ".join(unloaded), model)
     if size:
         from . import resident

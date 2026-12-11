@@ -296,27 +296,17 @@ def test_a_twin_that_fits_unloads_nothing(card):
     assert card["unloaded"] == []
 
 
-def test_room_is_made_from_idle_document_encoders_before_the_twin_loads(card):
-    """Short by ~146 MiB: the largest idle document encoder goes first (one
-    unload, not several); never the chat model, nor the model gated."""
-    card["used"] = 29_900 * MIB
-    assert gate_twin.make_room(SERVER, "vega-nemotron") == (2_390 * MIB, ["vega-qwen3"])
-
-
-def test_a_busy_or_pinned_encoder_is_never_unloaded_for_the_twin(card):
-    """The document encoders embedding now or pinned by a pass stay; an idle
-    query encoder goes before anything the question uses."""
-    card["used"] = 29_900 * MIB
-    card["busy"] = {"vega-qwen3": 80.0}                 # embedding now: left alone
-    card["pinned"] = {"vega-bge-m3"}                    # a pass's: left alone
-    assert gate_twin.make_room(SERVER, "vega-nemotron") == (2_390 * MIB, ["vega-medcpt-query"])
-    assert "louise-chat" not in card["unloaded"]
+# What gives way for the twin — the oldest real use first, whatever its role, parked
+# where admitted, never pinned, busy or paged — is the platform's rule since
+# 2026-12-11: tests/test_gate_twin_room.py, on LocalAI as the eviction reads it.
 
 
 def test_a_card_that_cannot_hold_the_twin_defers_the_gate_never_the_shared_load(
         card, server, monkeypatch, tmp_path, isolated_config):
+    from app import model_evict
     card["used"] = 32_000 * MIB
-    card["busy"] = {"vega-bge-m3": 50.0, "vega-qwen3": 50.0, "vega-medcpt-query": 50.0}
+    monkeypatch.setattr(model_evict, "make_room", lambda *a, **k: model_evict.Outcome(
+        False, why="the models that may give way to it hold 0 MiB"))
     with pytest.raises(gate_twin.RoomShort, match="needs ~2,902 MiB free"):
         gate_twin.make_room(SERVER, "vega-nemotron")
     monkeypatch.setattr(config, "GATE_TWIN", True)
@@ -338,29 +328,21 @@ def test_the_twins_room_is_held_from_the_keepers_budget_while_the_gate_runs():
     assert free.budget - held.budget == 2_390 * MIB
 
 
-def test_nothing_is_unloaded_when_the_unloads_cannot_make_the_room(card):
-    """Every idle encoder together is short of the twin: none is unloaded for
-    a gate that defers anyway (their reloads would be the only result)."""
-    card["used"] = 32_400 * MIB
-    card["busy"] = {"vega-qwen3": 80.0}                 # what is left: 1,539 MiB of 2,902 - 256
-    with pytest.raises(gate_twin.RoomShort, match="256 MiB are;"):
-        gate_twin.make_room(SERVER, "vega-nemotron")
-    assert card["unloaded"] == []
-
-
-def test_the_twin_waits_for_the_driver_to_show_the_room_bounded(card, monkeypatch):
-    """The driver's count lags a stopped backend: the twin loads only once the
-    card SHOWS the room, and a reading that never does defers the gate."""
-    from app import model_load
+def test_the_twin_waits_for_the_driver_to_show_an_idle_twin_stopped_bounded(card, monkeypatch):
+    """The driver's count lags a stopped backend: after another model's idle
+    twin is stopped, the room is judged only once the card SHOWS it — read
+    too early, the platform's step would give back what the twin already
+    did. A reading that never shows it goes on to that step, bounded."""
+    from app import model_evict, model_load, resident
+    other = gate_twin.name_of("vega-qwen3")
+    monkeypatch.setattr(model_load, "held_sizes", lambda server, **k: {other: (9, 5_089 * MIB)})
     card["used"] = 29_900 * MIB
     lagging = {"reads": 0}
 
-    def unload(server, model):                          # given back two reads later
-        card["unloaded"].append(model)
+    def let_go(server, twin):                           # given back two reads later
+        card["unloaded"].append(twin)
         lagging["reads"] = 2
         return True
-    from app import resident
-    monkeypatch.setattr(model_load, "unload", unload)
 
     def read():
         if lagging["reads"]:
@@ -370,8 +352,13 @@ def test_the_twin_waits_for_the_driver_to_show_the_room_bounded(card, monkeypatc
         return 32_656 * MIB, card["used"]
     monkeypatch.setattr(resident, "_card", read)
     monkeypatch.setattr(gate_twin, "ROOM_POLL_S", 0.0)
-    assert gate_twin.make_room(SERVER, "vega-nemotron") == (2_390 * MIB, ["vega-qwen3"])
+    asked: list[dict] = []
+    monkeypatch.setattr(model_evict, "make_room", lambda *a, **k: asked.append(k) or model_evict.Outcome(
+        True, k["need"]))
+    assert gate_twin.make_room(SERVER, "vega-nemotron", let_go_idle=let_go) == (2_390 * MIB, [other])
+    assert asked == [], "the twin's room was enough: nothing else was asked to give way"
     card["used"], card["unloaded"] = 29_900 * MIB, []
-    monkeypatch.setattr(model_load, "unload", lambda server, model: card["unloaded"].append(model) or True)
-    with pytest.raises(gate_twin.RoomShort, match="after unloading vega-qwen3"):
-        gate_twin.make_room(SERVER, "vega-nemotron", wait_s=0.0)
+    monkeypatch.setattr(resident, "_card", lambda: (32_656 * MIB, card["used"]))     # never shows it
+    assert gate_twin.make_room(SERVER, "vega-nemotron", wait_s=0.0, let_go_idle=let_go)[1] == [other]
+    assert len(asked) == 1 and asked[0]["exclude"] == ("vega-nemotron", gate_twin.name_of("vega-nemotron")) \
+        and asked[0]["no_page"] is True and asked[0]["need"] == 2_902 * MIB

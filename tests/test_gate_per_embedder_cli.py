@@ -153,3 +153,59 @@ def test_remeasure_measures_the_run_here(node, endpoint, tmp_path, capsys, monke
     assert louise.main(["hold", "embedder", "check", "legi", "--root", str(root), "--remeasure"]) == 0
     assert seen and all(s["carried"] is None for s in seen)
     assert "carried" not in capsys.readouterr().out
+
+
+def test_a_member_the_worker_holds_is_skipped_and_the_next_one_is_measured(node, endpoint, tmp_path,
+                                                                          capsys, monkeypatch):
+    """München, 2026-12-11: the call exited 3 at the first member the worker
+    held, so a hand gate of a paused collection sorted after it never got
+    through. A member the WORKER holds is skipped, said — the worker gates it
+    itself — and the next one carries the embedder's gate."""
+    from app.hold import lock as lock_mod
+    root, collection, codex = node
+    _gated_for_the_space(root, collection, codex)       # gutenberg sorts first: it holds statements
+    _same_requests(root, tmp_path, codex)
+    run_check.reset_cache()
+    held = lock_mod.take(lock_mod.state_dir(root, collection.name), collection.name, lock_mod.WORKER)
+    try:
+        assert louise.main(["hold", "embedder", "check", "civil", "--root", str(root)]) == 0
+    finally:
+        held.release()
+    out = capsys.readouterr().out
+    assert f"skipped     the worker holds {collection.name}" in out
+    assert out.index("== civil") > out.index(f"== {collection.name}")
+    assert "== civil (" in out and out.split("== civil", 1)[1].split("\n", 1)[0].endswith("the embedder's gate"), \
+        "civil carries the embedder's gate: nothing before it was checked"
+    assert f"PASS  1 of 2 collection(s) on the embedder checked, one gate of its run; skipped, held by " \
+           f"the worker: {collection.name}" in out
+
+
+def test_the_collection_named_is_never_skipped(node, endpoint, tmp_path, capsys, monkeypatch):
+    """Held by the worker, the collection the operator named exits 3 naming
+    its holder, as before: skipping it would answer a question not asked."""
+    from app.hold import lock as lock_mod
+    root, collection, codex = node
+    _same_requests(root, tmp_path, codex)
+    run_check.reset_cache()
+    held = lock_mod.take(lock_mod.state_dir(root, "civil"), "civil", lock_mod.WORKER)
+    try:
+        assert louise.main(["hold", "embedder", "check", "civil", "--root", str(root)]) == 3
+    finally:
+        held.release()
+    captured = capsys.readouterr()
+    assert "'civil' is held by the node (worker)" in captured.err
+
+
+def test_another_writer_than_the_worker_is_not_skipped(node, endpoint, tmp_path, capsys, monkeypatch):
+    """Only the worker gates what it holds: a member another command writes
+    stops the call as before (exit 3, retry when it is done)."""
+    from app.hold import lock as lock_mod
+    root, collection, codex = node
+    _same_requests(root, tmp_path, codex)
+    run_check.reset_cache()
+    held = lock_mod.take(lock_mod.state_dir(root, collection.name), collection.name, "hold collection update")
+    try:
+        assert louise.main(["hold", "embedder", "check", "civil", "--root", str(root)]) == 3
+    finally:
+        held.release()
+    assert "skipped" not in capsys.readouterr().out

@@ -677,7 +677,7 @@ def need_of(server: str, model: str) -> int | None:
 def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
               protect: Iterable[tuple[str, str]] = (), exclude: Iterable[str] = (),
               page: bool = False, unload: bool = False, preempt: bool = False,
-              page_only: bool = False, question: bool = False,
+              page_only: bool = False, question: bool = False, no_page: bool = False,
               next_use: Callable[[tuple[str, str]], int | None] | None = None,
               sleep: Callable[[float], None] = time.sleep,
               clock: Callable[[], float] = time.monotonic) -> Outcome:
@@ -710,7 +710,11 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
     room is made by PAGING OR NOT AT ALL — never by unloading another model,
     never beside work, never past the host's floor (the keeper's preload of
     a model over the card, resident.OVER_THE_CARD_IN_QUERY_MODE; operator,
-    2026-12-08). Never raises."""
+    2026-12-08). `no_page`: the room is made by GIVING BACK — parked where
+    admitted, else stopped — or not at all, and nothing is let over the line
+    in any mode: a gate's twin (app/gate_twin.py), whose load measures beside
+    the main load's work, which `working_beside` cannot see (the main load is
+    `exclude`d). Never raises."""
     from app import gate_twin, model_load, model_pins, model_use, resident
     server = model_load.server_of(server)
     try:
@@ -762,10 +766,10 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
         # within the host's floor (`host_short`) but beside whatever worked
         # — where the rule pages at all, and not a load whose paged load failed within PAGE_AGAIN_S (its
         # room is made by unloading, as before): a page planned here that `_page` refuses unloads nothing
-        q_pages = (question and preempt and (page or query_mode()) and not unload and not embed
+        q_pages = (question and preempt and (page or query_mode()) and not unload and not embed and not no_page
                    and rule()[0] == "page" and not _paging_failed(server, exclude))
         # in query mode every load pages, the keeper's own too (`rule`), unless a model works
-        if (page or query_mode()) and not unload and not embed and (
+        if (page or query_mode()) and not unload and not embed and not no_page and (
                 (not working and not preempt) or (q_pages and not beside)):
             paged = _page(server, need=need, free=free, total=total, used=used, t=t, for_what=for_what,
                           loading=tuple(exclude))
@@ -832,7 +836,7 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
                 if host_short(max(0, rest), strict=True) == "":
                     order, page_rest = [v for v in order if v in take], True
                     break
-    if free + sum(v.size for v in order) < need and not (embed and not stuck) and not page_rest:
+    if free + sum(v.size for v in order) < need and not (embed and not stuck and not no_page) and not page_rest:
         newer = [v for v in loaded if v not in order and v.size > 0]
         if q_pages:
             # the host's floor first: no wait gives it back, and the step may then go on without the model
@@ -914,7 +918,7 @@ def make_room(server: str, *, need: int, horizon: float | None, for_what: str,
                     freed += left
             except Exception:   # noqa: BLE001 — it stays parked
                 continue
-    if paged_now is None and embed and not left_working and free + freed < need:
+    if paged_now is None and embed and not no_page and not left_working and free + freed < need:
         # what the unloads left short pages: the models used in the last
         # RECENT_S stay loaded (operator, 2026-12-02)
         paged_now = _page(server, need=need, free=free + freed, total=total, used=used - freed, t=t,
