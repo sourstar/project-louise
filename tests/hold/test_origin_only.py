@@ -10,6 +10,7 @@ import pytest
 from app.hold import codex as cx
 from app.hold.codex import CodexError, canonical_json
 from app.share import seeder
+from tests.hold.test_carry import pair  # noqa: F401  (the fixture)
 from tests.hold.test_codex_document_instruction import _v10, _v11
 
 TERMS = "sha256:" + "ab" * 32
@@ -235,3 +236,27 @@ def test_a_record_naming_figures_is_refused_at_the_snapshot(tmp_path, monkeypatc
     monkeypatch.setattr(sn, "_names_no_figures", lambda p: False)
     with pytest.raises(CodexError, match="names figures"):
         sn._figures_shards(tmp_path, codex, [s])
+
+
+def test_derive_from_a_version_15_sister_onto_a_space_without_a_document_instruction_stays_15(
+        pair, monkeypatch):
+    """Architecture, 2026-12-11: the full derive, not the version rule alone —
+    a sister in a NEW space is written from CODEX_VERSION up, and without
+    `keeps_origin_only` she would land at 10 with the mark, and be refused."""
+    import dataclasses
+    from app.hold import collection as col
+    root, _old, new = pair
+    sp = dataclasses.replace(new.space, exactness=cx.EXACT_REQUIRED)
+    fifteen = dataclasses.replace(new, version=15, record_line=3, space=sp,
+                                  license=cx.License("yellow", TERMS, origin_only=("figures",)),
+                                  slicing=col._slicing_at(new.slicing, 15))
+    cx.validate(fifteen)
+    assert fifteen.space.document_instruction is None
+    real = col.read
+    monkeypatch.setattr(col, "read", lambda r, cid: fifteen if cid == fifteen.collection_id else real(r, cid))
+    other = dataclasses.replace(sp, encoder=dataclasses.replace(sp.encoder, weights="sha256:" + "ee" * 32))
+    sister = col.derive(root, fifteen.collection_id, space=other, plan_only=True)
+    assert sister.space_id != fifteen.space_id, "a new space"
+    assert sister.version == 15 and sister.license.origin_only == ("figures",)
+    assert sister.space.document_instruction is None
+    cx.validate(sister)
