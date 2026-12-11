@@ -152,8 +152,8 @@ def compute_part(plugin_name: str, record_path: str, previous: tuple | None,
         out.unlink(missing_ok=True)
         return 0, 0, None
     pack_records.write_lines(out, lines, key_of=_from_of)
-    raw = out.read_bytes()
-    return len(lines), len(raw), shard_mod.pieces_root(raw)
+    root, size = shard_mod.file_root(out)
+    return len(lines), size, root
 
 
 # --------------------------------------------------------------------------

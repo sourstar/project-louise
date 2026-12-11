@@ -1742,10 +1742,9 @@ def _relation_shards(shard_dir, shards) -> tuple[RelationShard, ...]:
         p = Path(shard_dir) / shard_mod.relations_path(s.slice, s.n)
         if not p.is_file():
             continue
-        raw = p.read_bytes()
-        out.append(RelationShard(slice=s.slice, n=s.n,
-                                 root=shard_mod.pieces_root(raw),
-                                 edges=_count_edges(p), bytes=len(raw)))
+        root, size = shard_mod.file_root(p)
+        out.append(RelationShard(slice=s.slice, n=s.n, root=root,
+                                 edges=_count_edges(p), bytes=size))
     return tuple(out)
 
 
@@ -1799,10 +1798,9 @@ def _figures_shards(shard_dir, codex, shards) -> tuple[FiguresShard, ...]:
     # the GIL, so threads use the cores (CLAUDE.md, "multi-threading is a must").
     def one(sp):
         s, p = sp
-        return FiguresShard(slice=s.slice, n=s.n,
-                            root=shard_mod.pieces_root_of(p),
-                            figures=len(figures_mod.read_index(p)),
-                            bytes=p.stat().st_size)
+        root, size = shard_mod.file_root(p)
+        return FiguresShard(slice=s.slice, n=s.n, root=root,
+                            figures=len(figures_mod.read_index(p)), bytes=size)
     if len(held) <= 1:
         return tuple(one(sp) for sp in held)
     import os
@@ -1879,8 +1877,8 @@ def _files(shard_dir, codex, snapshot_id: str | None = None) -> dict:
     for name in required + nullable:
         p = Path(shard_dir) / name
         if p.is_file():
-            raw = p.read_bytes()
-            out[name] = {"root": shard_mod.pieces_root(raw), "bytes": len(raw)}
+            root, size = shard_mod.file_root(p)
+            out[name] = {"root": root, "bytes": size}
         elif name in nullable:
             out[name] = None            # green: no terms; unsealed: no seal
         else:
