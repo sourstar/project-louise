@@ -221,8 +221,9 @@ def test_the_covered_memo_keeps_one_entry_per_collection(monkeypatch, tmp_path):
     monkeypatch.setattr(possession, "_covered_memo", {})
     monkeypatch.setattr(possession, "_fingerprint_of", lambda root, name, codex, con: "fp")
     monkeypatch.setattr(possession, "part_records", lambda root, name, snap, s: reads.append(name) or [])
-    monkeypatch.setattr(possession, "part_possession",
-                        lambda *a, **k: possession.Possession({"c:1": ["h"]}))   # held, no rows key
+    monkeypatch.setattr(possession, "part_rows", lambda *a, **k: ([("row",)], "own", ("k",)))
+    monkeypatch.setattr(possession, "_view_of",
+                        lambda *a, **k: possession.Possession({"c:1": ["h"]}))   # held
     monkeypatch.setattr(possession, "_key_bounds", lambda a, b: (a, b))
     monkeypatch.setattr(cov, "shard_id", lambda codex, sid: sid)
     snap = NS(snapshot_id="s1", shards=[NS(slice="lang=it", n=1, first_id="1", last_id="9", chunks=3, root="r:x")])
@@ -260,6 +261,42 @@ def test_a_new_bundle_costs_the_parts_it_meets_not_every_part(world, monkeypatch
     assert set(reads) == {("lang=fr", 1)}, "only the part the new bundle meets is read again"
     possession._covered_memo.clear(); possession._offered_memo.clear()
     possession._covered_parts.clear(); possession._offered_parts.clear()
+    assert got_cov == possession.covered(w.root, w.name, CODEX, w.con, snap), "the cold pass agrees"
+    assert got_off == possession.offered_by_part(w.root, w.name, CODEX, w.con, snap)
+
+
+def test_a_part_whose_rows_did_not_change_builds_no_view(world, monkeypatch):
+    """München's py-spy of main 64771df7 (2026-12-11): the publish pass's
+    `covered` spent 549 of 1,956 samples (28 % of the worker's GIL) in
+    `_part_view`. Wikidata's part views together are far over the read
+    cache, so every pass after a new bundle built each view again before
+    the per-part memo found its count unchanged. The memo is judged on the
+    part's accepted rows, before the view (`part_rows`): with the read
+    cache emptied, a pass builds the views of the parts a new bundle meets
+    and no other, and answers as a cold pass."""
+    w = world
+    built: list = []
+    real = possession._part_view
+    monkeypatch.setattr(possession, "_part_view",
+                        lambda root_, name_, codex, rows, own, key: built.append(key[1:2] + (len(rows),))
+                        or real(root_, name_, codex, rows, own, key))
+    snap = Snap(w.parts)
+    possession.covered(w.root, w.name, CODEX, w.con, snap)
+    possession.offered_by_part(w.root, w.name, CODEX, w.con, snap)
+    assert built, "the first pass builds the views it needs"
+    built.clear()
+    d = w.root / "bundles" / "lang=fr/00001" / "b-fr2"
+    d.mkdir(parents=True)
+    (d / "possession.json").write_text(json.dumps({"c:1050": "h1050-revised"}))
+    cov.record(w.con, bundle_id="b-fr2", shard=f"{OWN}/{SEG}/lang=fr/00001", producer="k",
+               uids=["c:1050"], chunks=1, tiers={}, source=cov.FETCHED, accepted_at="2026-12-11T00:00:00Z")
+    backend.READ_CACHE.clear()                    # the views far over the cache, as wikidata's
+    got_cov = possession.covered(w.root, w.name, CODEX, w.con, snap)
+    got_off = possession.offered_by_part(w.root, w.name, CODEX, w.con, snap)
+    assert {b[0] for b in built} == {"lang=fr"}, f"only the part the new bundle meets: {built}"
+    possession._covered_memo.clear(); possession._offered_memo.clear()
+    possession._covered_parts.clear(); possession._offered_parts.clear()
+    backend.READ_CACHE.clear()
     assert got_cov == possession.covered(w.root, w.name, CODEX, w.con, snap), "the cold pass agrees"
     assert got_off == possession.offered_by_part(w.root, w.name, CODEX, w.con, snap)
 
