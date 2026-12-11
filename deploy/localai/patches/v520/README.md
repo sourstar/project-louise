@@ -408,3 +408,27 @@ options with a 3 s maximum (292 segments on 700 s), and `vad_model` beside the r
 `Diarize` answers are unchanged.
 
 Not checked here: anything on the node. Swapping engines and moving the live VAD entry need the operator's own word.
+
+## The card gate restored: server 0019 (2026-12-11)
+
+The card gate is staged/0053: a load waits until no other model computes. The operator chose it ("B") on 2026-12-06,
+and it was live on v5.0.1-11-g1c20602cb from that day. The v5.2.0 port (77daa3e5) carried "P1 + 8" of that tree and
+left the gate out. The live binary, v5.2.0-18-g52726ec6f, has none of the gate's strings, and no gate line appears in
+its log (München, 2026-12-10). Since the v5.2.0 switch, a load that Louise does not make could therefore page a model
+that is computing: the DEVICE_LOST case of 2026-11-30. The operator approved restoring the gate.
+
+| | base | patches | tree after the last |
+|---|---|---|---|
+| server (`server-card-gate.series`) | the same | P1 + 19 | `fdbfa5d1` (`c5750f12` before 0019) |
+
+| commit | what it does |
+|---|---|
+| server `0019` | staged/0053 on v5.2.0. Three hunks moved: the loader's and the model's struct fields, and `cardGatedModel()` after `SetParks`, because v5.2.0 rewrote the size registration that followed it. The gated client wraps all 28 of v5.2.0's inference methods. |
+
+Checked here (Go 1.26, the protobuf files generated as `make protogen-go` does):
+- `pkg/model`: 360 of 360 specs pass under `-race`, the gate's 18 among them;
+- `go vet` is clean on `pkg/model`;
+- `core/application` type-checks. Its vet findings are upstream's copylocks warnings, in files 0019 does not touch.
+
+Not checked here: the server image build and card check 3 (a twin load while the resident decodes). München does
+both. The swap of the server image needs the operator's word.
