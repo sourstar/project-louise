@@ -1156,7 +1156,16 @@ record gaining or losing a plate rewrites its line and so moves the
 part's own `root`. Its layout is that of the record part above — zstd
 frames, then one skippable frame carrying the index — with the magic
 `LOUISE-FIGURES-1` and, per entry, the 32-byte `hash` and the offset and
-length of its bytes, entries ordered by `hash`.
+length of its bytes, entries ordered by `hash`. *Amended 2026-12-12*
+(RULE 1; the Met's weekly snapshot rewrote ~280 GB of containers to change
+a few hundred records): its bytes are a pure function of the plates it
+holds and of the writer that compressed them, so a build whose part holds
+exactly the plates the producer's container of that part holds, each frame
+the one its own writer makes of the plate's bytes, CARRIES that container
+instead of writing it again — the same bytes, the same `root` — and
+writes a container only where the plates or the writer changed (app/hold/
+figures.py `differs`, app/pack/build.py `_figures_of_part`). No byte of the
+container or of the snapshot moves.
 
 **Chunks** are not stored: a record's chunks are recomputed from its
 `sections` by its layer's chunker (06 §6.3), and a chunk id is

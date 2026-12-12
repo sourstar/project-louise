@@ -441,10 +441,12 @@ def build(root, ref: str, *, corpus_dir=None, snapshot_id: str | None = None,
         log(f"[records build] {name}: record lines taken from its discarded snapshot "
             f"{records_from_discarded} ({len(reused.paths)} parts), cut afresh — none parsed "
             f"that it lists (RULE 1)")
+    # THE SHARD'S FIGURES CONTAINERS, carried where a part's plates are the
+    # ones its container holds, byte for byte (RULE 1; pack_build._figures_of_part)
     result = pack_build.build(
         src, staging, snapshot=snapshot_id, name=name, sign=False,
         records_per_shard=records_per_shard, log=log, stop=stop, closed=closed, held=reused,
-        until=until)
+        until=until, held_figures=shard_dir)
     if result.interrupted:
         # A stopped build promotes NOTHING: what it cut stays in staging,
         # recorded, and the next run resumes it. Promoting the finished part
@@ -466,7 +468,7 @@ def build(root, ref: str, *, corpus_dir=None, snapshot_id: str | None = None,
         log(f"[records build] {name}: stopped in the relations pass; staged, not promoted — the next run resumes")
         return _dc_replace(result, interrupted=True)
     relations_mod.promote_staged(staging, shard_dir)
-    promoted = _promote_records(staging, shard_dir)
+    promoted = _promote_records(staging, shard_dir, log=log)
     # THE SHARD'S validation.json, the Codex's own block (02 §2.6): a pure
     # function of the Codex, so the build that completes the SHARD writes it
     # — `hold snapshot create` refuses without it, and it was left to a step
@@ -656,7 +658,51 @@ def _ack_of(codex, state_dir):
 _PROMOTED = (("figures", "*.fig.zst"), ("records", "*.jsonl.zst"), ("records", "*.parquet"))
 
 
-def _promote_records(staging, shard_dir) -> int:
+def _retire_containers(staging, shard_dir, log=_say) -> int:
+    """A RE-ISSUED PART WHOSE RECORDS NAME NO PLATE ANY MORE takes its
+    container out of the SHARD (found by the carry's review, 2026-12-12; on
+    main since the containers: the build writes no container for a part
+    with no plates, so the SHARD's old one stayed at the part's path, the
+    next snapshot listed it, and the figures check failed on plates no
+    record names). Retired as a replaced version is (`keep_superseded`,
+    until the next snapshot is frozen: the delta reads it, and where the
+    origin keeps its history it stays for the snapshots that list it);
+    bytes no snapshot lists are nobody's version and go.
+
+    Judged on the staged record part itself (`_names_no_figures`, the
+    snapshot's own rule), only where staging holds no container for the
+    part and the SHARD does: a carried part's records name plates, and the
+    read stops at the first record that names one. Before any file moves,
+    so a stop in between is resumed by the same judgement. The number
+    retired."""
+    from pathlib import Path
+
+    from . import shard as shard_mod, snapshot as sn
+    src = Path(staging) / "records"
+    if not src.is_dir():
+        return 0
+    n = 0
+    for f in sorted(src.rglob("*")):
+        rel = f.relative_to(src)
+        if not f.is_file() or len(rel.parts) != 2 or not rel.parts[1].split(".")[0].isdigit() \
+                or not any(f.name.endswith(s.lstrip("*")) for k, s in _PROMOTED if k == "records"):
+            continue
+        slice_, part = rel.parts[0], int(rel.parts[1].split(".")[0])
+        held = Path(shard_dir) / shard_mod.figures_path(slice_, part)
+        if (Path(staging) / shard_mod.figures_path(slice_, part)).is_file() or not held.is_file():
+            continue
+        if not sn._names_no_figures(f):
+            continue                       # carried: the SHARD's container is the part's
+        if shard_mod.keep_superseded(held, Path(shard_dir), "", until_next_snapshot=True) is None:
+            held.unlink(missing_ok=True)
+        log(f"[records build] {slice_}/{part:05d}: its records no longer name a plate — the "
+            f"SHARD's container of the part is retired (09 §9.5: no container where no record "
+            f"names a plate)")
+        n += 1
+    return n
+
+
+def _promote_records(staging, shard_dir, log=_say) -> int:
     """Move what the build produced into the SHARD, atomically per file.
 
     Returns the RECORD shards promoted — the number the log reports — not
@@ -665,6 +711,7 @@ def _promote_records(staging, shard_dir) -> int:
     from pathlib import Path
 
     from . import shard as shard_mod
+    _retire_containers(staging, shard_dir, log=log)
     n = 0
     for kind, suffix in _PROMOTED:
         src = Path(staging) / kind
