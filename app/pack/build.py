@@ -25,6 +25,7 @@ import json
 import os
 import shutil
 import sqlite3
+import struct
 import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
@@ -910,7 +911,7 @@ def compute_records(kind: str, collection, rows: list[dict]) -> list[tuple[bool,
             try:
                 value = with_line(collection, make(collection, plugin, row))
                 out.append((True, value))
-                if keep is not None:
+                if keep is not None and not row.get(NO_PLATE_CACHE):
                     plate_cache.keep_record(plugin, row, value[3], keep)
             except Exception as e:   # noqa: BLE001 — recorded per document by the build
                 out.append((False, {"type": type(e).__name__, "msg": str(e)[:500]}))
@@ -1077,9 +1078,116 @@ def _figures_done(part: dict) -> bool:
     return f is None or f.done()
 
 
+#: a row the parse must keep no plates of (app/pack/plate_cache.py): its
+#: slice's containers are in the SHARD, so each part's is carried or built
+#: from the SHARD's frames (`_figures_of_part`), and a plate kept for it
+#: would be written to the fast cache only to be thrown away
+NO_PLATE_CACHE = "_no_plate_cache"
+
+
+def _check_threads() -> int:
+    """Threads checking a held container's frames (`figures.reproduced`):
+    the node profile's cores, two at least (one reads while one checks), and
+    no more than the snapshot hashes containers with (snapshot.py)."""
+    return max(2, min(8, parallel.processes()))
+
+
+def _held_container(held: Path | None, slice_name: str, shard_n: int) -> Path | None:
+    """The SHARD's container of part `shard_n` of `slice_name`, where it holds one."""
+    if held is None:
+        return None
+    p = Path(held) / shard_mod.figures_path(slice_name, shard_n)
+    return p if p.is_file() else None
+
+
+def _carries_containers(held: Path | None, slice_name: str) -> bool:
+    """The SHARD holds containers of `slice_name`: its parts' are carried or
+    built from them, so the parse keeps no plates (NO_PLATE_CACHE)."""
+    if held is None:
+        return False
+    from ..hold import figures as figures_mod
+    return bool(figures_mod.containers(Path(held), slice_name))
+
+
+def _carry_figures(held: Path | None, pack_dir: Path, slice_name: str, shard_n: int,
+                   plates: dict, log, cache: Path | None = None) -> bool:
+    """THE CONTAINER CARRIED (RULE 1; the Met's weekly snapshot, 2026-12-12:
+    every build rewrote its twelve containers, ~280 GB, and kept ~0.86 TB of
+    plates on the fast cache, to change a few hundred records). True where
+    the SHARD's container of this part is, byte for byte, the one
+    `_write_figures` would write for `plates` (`figures.differs`: the same
+    plate digests, laid out by `write_frames`, each frame this writer's):
+    then nothing is written. The SHARD keeps its file — promotion moves only
+    what staging holds (records._promote_records) — and `snapshot create`
+    hashes it there, where it hashes every container (`_figures_shards`).
+
+    A container of this part an earlier, stopped run left in staging goes:
+    the SHARD's is the part's, and promoting the other would replace it.
+    False, with the reason said, where the container must be written."""
+    held_path = _held_container(held, slice_name, shard_n)
+    if held_path is None:
+        return False
+    from ..hold import figures as figures_mod
+    why = figures_mod.differs(held_path, plates, threads=_check_threads())
+    if why is not None:
+        log(f"[pack build] {slice_name}: shard {shard_n}'s container is written again: {why}")
+        return False
+    staged = figures_mod.path_for(pack_dir, slice_name, shard_n)
+    staged.unlink(missing_ok=True)
+    staged.with_name(staged.name + ".tmp").unlink(missing_ok=True)
+    from . import plate_cache
+    plate_cache.drop(cache, plates)          # left by a stopped run: the SHARD's container holds them
+    log(f"[pack build] {slice_name}: shard {shard_n}'s container carried — its {len(plates)} plate(s) "
+        f"are the SHARD's, byte for byte (nothing written)")
+    return True
+
+
+def _figures_of_part(plugin, pack_dir: Path, slice_name: str, shard_n: int, plates: dict, log,
+                     cache: Path | None = None, held: Path | None = None) -> None:
+    """A closed part's container: carried where the SHARD holds it as it
+    would be written (`_carry_figures`), else written (`_write_figures`),
+    from the SHARD's frames where they are this writer's. `held`: the SHARD
+    the build promotes into; None (the legacy `pack build`) writes it."""
+    if _carry_figures(held, pack_dir, slice_name, shard_n, plates, log, cache):
+        return
+    _write_figures(plugin, pack_dir, slice_name, shard_n, plates, log, cache, held=held)
+
+
+def _spool_held(held: Path | None, slice_name: str, shard_n: int, plates: dict, spool) -> int:
+    """The plates of `plates` the SHARD's container of this part already
+    holds, spooled from it VERBATIM where each frame is this writer's for its
+    bytes (`figures.reproduced`) — what `spool.add` would write for them, so
+    the container is the same bytes, and those plates are read neither from
+    the origin nor from the fast cache. A part re-issued with one plate more
+    reads one plate. The number spooled; a frame that is not this writer's
+    (another, or damaged) is read from the origin as before."""
+    held_path = _held_container(held, slice_name, shard_n)
+    if held_path is None:
+        return 0
+    from ..hold import figures as figures_mod
+    try:
+        index = figures_mod.read_index(held_path)
+    except (OSError, ValueError, struct.error):          # FigureError is a ValueError
+        return 0
+    want = {figures_mod.bare(h) for h in plates}
+    entries = sorted((h, e) for h, e in index.items() if h in want)
+    n = 0
+    frames = figures_mod.reproduced(held_path, entries, threads=_check_threads())
+    try:
+        for h, length, frame in frames:
+            if frame is not None:
+                spool.add_frame(h, length, frame)
+                n += 1
+    finally:
+        frames.close()
+    return n
+
+
 def _write_figures(plugin, pack_dir: Path, slice_name: str, shard_n: int,
-                   plates: dict, log, cache: Path | None = None) -> None:
-    """The shard's figures container (09 §9.5), read back from the origin.
+                   plates: dict, log, cache: Path | None = None, held: Path | None = None) -> None:
+    """The shard's figures container (09 §9.5), read back from the origin —
+    but the plates the SHARD's container of this part already holds, which
+    are taken from it where each frame is this writer's (`_spool_held`).
 
     THE SECOND PASS the format asks for. Every plate the shard's records
     name is read from the book it came from and stored once, ordered by
@@ -1116,7 +1224,15 @@ def _write_figures(plugin, pack_dir: Path, slice_name: str, shard_n: int,
 
     from . import plate_cache
     readers = int(getattr(plugin, "PLATE_READERS", 1) or 1)
+    reused = 0
     try:
+        # the plates the SHARD's container of this part already holds, from
+        # it (`_spool_held`): only the others are read below
+        reused = _spool_held(held, slice_name, shard_n, plates, spool)
+        if reused:
+            left = {uid: (row, {h: href for h, href in wanted.items() if h not in spool})
+                    for uid, (row, wanted) in by_record.items()}
+            by_record = {uid: v for uid, v in left.items() if v[1]}
         if readers > 1 and not hasattr(plugin, "iter_figures"):
             _spool_in_threads(plugin, by_record, spool, readers, cache)
         else:
@@ -1150,22 +1266,24 @@ def _write_figures(plugin, pack_dir: Path, slice_name: str, shard_n: int,
     info = spool.write(path)
     plate_cache.drop(cache, plates)          # the container holds them now
     log(f"[pack build] {slice_name}: shard {shard_n} carries {info.figures} "
-        f"plate(s), {info.bytes / 1e6:.1f} MB")
+        f"plate(s), {info.bytes / 1e6:.1f} MB"
+        + (f" ({reused} taken from the SHARD's container, {info.figures - reused} read)" if reused else ""))
 
 
 def pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_shard: int,
                 until: str | None = None, log=print, stop=None,
                 closed: dict[str, dict[int, tuple[str, str]]] | None = None,
-                held: HeldRecords | None = None
+                held: HeldRecords | None = None, held_figures: Path | None = None
                 ) -> tuple[int, int, int, int, bool]:
     """Pass 2 (`_pack_slices`), with the part writers and the figures
     writer made once for every slice and stopped after the last, whatever
-    ends it."""
+    ends it. `held_figures`: the SHARD the build promotes into, whose
+    containers are carried where unchanged (`_figures_of_part`)."""
     with part_writer_pool() as part_pool, \
             ThreadPoolExecutor(max_workers=1, thread_name_prefix="figures-writer") as figures_pool:
         got = _pack_slices(collection, con_src, con_build, pack_dir, records_per_shard=records_per_shard,
                            until=until, log=log, stop=stop, closed=closed, held=held,
-                           part_pool=part_pool, figures_pool=figures_pool)
+                           part_pool=part_pool, figures_pool=figures_pool, held_figures=held_figures)
     if not got[4]:
         # a whole pass: the plates the parse kept and no container took
         # (app/pack/plate_cache.py) go; a stopped one keeps them for its resume
@@ -1177,7 +1295,8 @@ def pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_s
 def _pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_shard: int,
                  until: str | None = None, log=print, stop=None,
                  closed: dict[str, dict[int, tuple[str, str]]] | None = None,
-                 held: HeldRecords | None = None, part_pool, figures_pool=None
+                 held: HeldRecords | None = None, part_pool, figures_pool=None,
+                 held_figures: Path | None = None
                  ) -> tuple[int, int, int, int, bool]:
     """Pass 2. Returns (shards written, records, chunks, skipped, interrupted).
     `until`: the snapshot cutoff (cutoff.py) — records outside it are
@@ -1267,6 +1386,11 @@ def _pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_
         next_n = (done["n"] + 1) if done else 1
         bounds = closed.get(slice_name, {})
         bound_ns = sorted(bounds)
+        # THE PLATES NOT KEPT where this slice's containers are in the SHARD:
+        # each part's is carried, or built from the SHARD's frames, and a
+        # plate new to it is read from the origin (`_figures_of_part`)
+        no_plate_cache = (int(record_line) >= 2 and getattr(plugin, "PLATE_CACHE", False)
+                          and _carries_containers(held_figures, slice_name))
 
         def bounds_after(n: int, ns: list[int] = bound_ns) -> int | None:
             """The next closed part's number after `n`, or None."""
@@ -1321,7 +1445,8 @@ def _pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_
                 if part.get("figures") is not None:
                     part["figures"].result()
                 elif int(record_line) >= 2 and part["plates"]:
-                    _write_figures(plugin, pack_dir, slice_name, part["n"], part["plates"], log, plates_kept)
+                    _figures_of_part(plugin, pack_dir, slice_name, part["n"], part["plates"], log, plates_kept,
+                                     held_figures)
                 # 09 §9.4's shard entry. Three roots, and each answers a
                 # different question: `root` is what the transport and the
                 # `roots` check compare (it depends on the compressor, which the
@@ -1394,8 +1519,8 @@ def _pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_
             # pages): the container is written beside the next pages' parsing,
             # and the part is recorded once both its file and its container are
             # whole, in order, as before
-            figures = (figures_pool.submit(_write_figures, plugin, pack_dir, slice_name, next_n, shard_plates, log,
-                                           plates_kept)
+            figures = (figures_pool.submit(_figures_of_part, plugin, pack_dir, slice_name, next_n, shard_plates, log,
+                                           plates_kept, held_figures)
                        if figures_pool is not None and int(record_line) >= 2 and shard_plates else None)
             writing.append((fut, {"n": next_n, "rel": rel, "buf": buf, "last_ord": int(last_row["ord"]),
                                   "layers": layer_counts, "plates": shard_plates, "figures": figures}))
@@ -1432,6 +1557,8 @@ def _pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_
                             "SELECT uid, native_id, path, lang FROM documents WHERE uid IN "
                             f"({','.join('?' * len(part))})", part):
                         found[src["uid"]] = dict(src)
+                        if no_plate_cache:
+                            found[src["uid"]][NO_PLATE_CACHE] = True
                 srcs = [found.get(u) for u in uids]
                 pending.append((page, srcs))
                 yield [s for s in srcs if s is not None]
@@ -1700,11 +1827,14 @@ def write_manifest(collection, con_build, pack_dir: Path, *, snapshot: str, name
 
 def build(collection, pack_dir: Path, *, snapshot: str | None = None, name: str | None = None,
           records_per_shard: int | None = None, until: str | None = None, sign: bool = True,
-          log=print, stop=None, closed: dict | None = None, held: HeldRecords | None = None) -> BuildResult:
+          log=print, stop=None, closed: dict | None = None, held: HeldRecords | None = None,
+          held_figures: Path | None = None) -> BuildResult:
     """`held`: take each record's line from records already built (the parts
     of the collection it comes from) instead of parsing it — RULE 1, for a
     daughter or re-creation whose records are the same records
-    (`HeldRecords`)."""
+    (`HeldRecords`). `held_figures`: the SHARD this build is promoted into
+    (`hold records build`); a part's figures container it already holds as
+    the build would write it is carried, not written (`_figures_of_part`)."""
     from .. import licensing
     if licensing.state_for(collection) == licensing.MISSING:
         # a pack carries the data onward: it must not carry data whose
@@ -1754,7 +1884,7 @@ def build(collection, pack_dir: Path, *, snapshot: str | None = None, name: str 
                 return BuildResult(pack_dir, 0, 0, 0, 0, 0, True, None)
         written, n_rec, n_chunks, n_skip, interrupted = pack_slices(
             collection, con_src, con_build, pack_dir, records_per_shard=rps, until=until,
-            log=log, stop=stop, closed=closed, held=held)
+            log=log, stop=stop, closed=closed, held=held, held_figures=held_figures)
         if interrupted:
             return BuildResult(pack_dir, 0, written, n_rec, n_chunks, n_skip, True, None)
         manifest_path = write_manifest(collection, con_build, pack_dir, snapshot=snapshot,

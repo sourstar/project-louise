@@ -399,9 +399,12 @@ def build(root, ref: str, *, corpus_dir=None, snapshot_id: str | None = None,
         log(f"[records build] {name}: record lines taken from its discarded snapshot "
             f"{records_from_discarded} ({len(reused.paths)} parts), cut afresh — none parsed "
             f"that it lists (RULE 1)")
+    # THE SHARD'S FIGURES CONTAINERS, carried where a part's plates are the
+    # ones its container holds, byte for byte (RULE 1; pack_build._figures_of_part)
     result = pack_build.build(
         src, staging, snapshot=snapshot_id, name=name, sign=False,
-        records_per_shard=records_per_shard, log=log, stop=stop, closed=closed, held=reused)
+        records_per_shard=records_per_shard, log=log, stop=stop, closed=closed, held=reused,
+        held_figures=shard_dir)
     if result.interrupted:
         # A stopped build promotes NOTHING: what it cut stays in staging,
         # recorded, and the next run resumes it. Promoting the finished part
