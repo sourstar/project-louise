@@ -146,15 +146,19 @@ independent: one image, one pass.
   interval, as invariant 4 (5) asks of an order (the Image session,
   campaign 1, 2026-12-07: Arms and Armor 82.6 [77.3, 87.5]).
   - Its seed is `H(method ‖ C(stratum) ‖ C(units))`, C being the canonical
-    JSON text. The same counts give the same interval in any collection and
-    in a review. *Amended 2026-12-07 (Gutenberg-data's Q2):* the first text
+    JSON text and `H` 09 §9.1's one concatenation: SHA-256 over the canonical
+    JSON array of the three strings. *Fixed 2026-12-12* (gutenberg-data): the
+    reader had joined the three byte strings end to end, the very form §9.1
+    forbids; an interval recorded before that day was drawn under it. The
+    same counts give the same interval in any collection and in a review. *Amended 2026-12-07 (Gutenberg-data's Q2):* the first text
     put `collection_id` in it, which moved the interval of counts carried
     unchanged into a re-created collection.
   - Its draws are an HMAC-SHA256 stream in counter mode, the construction
     of NIST SP 800-108's KDF in counter mode with its input reduced to two
     counters (the standard's label and length fields carry nothing here),
     and §9.1's sampler's own HMAC-SHA256: resample r's stream is
-    HMAC-SHA256(seed, u32be(r) ‖ u32be(b)) for b = 0, 1, …, read as 8-byte
+    HMAC-SHA256(seed, u32be(r) ‖ u32be(b)) for b = 0, 1, … (its message the
+    eight bytes of the two counters, not §9.1's `H`), read as 8-byte
     big-endian words; draw j is word j mod m. Measured 2026-12-07 in plain
     Python: 0.3 s for 30 units, 14 s for 1,000. It is a pure function of
     the entry, so a reader computes it once and keeps it as derived data
@@ -223,7 +227,9 @@ test's, `tests/fixtures/reliability/`):
   170 corrected texts equal the texts scored before: their counts are carried
   (RULE 1, per unit). The 51 others were scored afresh, with the same rubric,
   by a new scorer pass; part of their move (R 76.6 → 80.5) is the scorer's.
-- R 80.9 [79.6, 82.1] (3533/4369; bounds 3502/4399, 3681/4484);
+- R 80.9 [79.6, 82.1] (3533/4369; bounds 1178/1479, 3581/4361 under §5's
+  seed; 3502/4399, 3681/4484 under the joined bytes before 2026-12-12, shown
+  the same);
   good/(good+wrong) 89.9.
 
 Pooled against weighted (Architecture, from the same counts; outside the
