@@ -347,61 +347,16 @@ def _fake_mt(monkeypatch, delay: float) -> list:
         time_.sleep(delay)
         return [f"[{code}] {text}" for text, code in items]
     monkeypatch.setattr(mt, "translate", translate)
-    monkeypatch.setattr(mt, "on_card", lambda: True)
     return calls
 
 
-def test_the_translation_runs_beside_the_reading(isolated_config, monkeypatch):
-    """München, 2026-12-12: the reading (2.3-2.8 s) and the translation
-    (1.6-2.2 s) ran one after the other. The query as typed is translated
-    while it is read; the plan waits for the longer of the two, not both."""
-    import time as time_
-    c = collections_mod.default_collection()
-    _dominant(c)
-    calls = _fake_mt(monkeypatch, 0.3)
-    monkeypatch.setattr(llm, "language_restriction",
-                        lambda q: time_.sleep(0.3) or llm.Reading([], q, "fr"))
-    t0 = time_.monotonic()
-    p = language_plan.plan("la chasse à la baleine", [c], True)
-    took = time_.monotonic() - t0
-    assert p.translations == {"de": "[de] la chasse à la baleine", "en": "[en] la chasse à la baleine"}
-    assert p.by == "translation model" and p.status == "ok"
-    assert calls == [["de", "en"]], "asked once, beside the reading"
-    assert took < 0.5 and p.translate_ms < 150, (took, p.translate_ms)
-
-
-def test_a_reading_that_names_another_language_asks_only_what_is_missing(isolated_config,
-                                                                         monkeypatch):
-    c = collections_mod.default_collection()
-    _dominant(c)
-    calls = _fake_mt(monkeypatch, 0.0)
-    monkeypatch.setattr(language_plan, "_query_lang",
-                        lambda reading, text, cs, held: (reading.lang, "reading") if reading
-                        else ("en", "guess"))
-    monkeypatch.setattr(llm, "language_restriction", lambda q: llm.Reading([], q, "de"))
-    p = language_plan.plan("whale hunt", [c], True)
-    assert calls == [["de"], ["en"]], "ahead: de (en guessed as its own); then en, once de was read"
-    assert p.translations == {"en": "[en] whale hunt"}, "never the query's own language"
-
-
-def test_a_restriction_with_another_core_translates_it_anew(isolated_config, monkeypatch):
-    c = collections_mod.default_collection()
-    _dominant(c)
-    calls = _fake_mt(monkeypatch, 0.0)
-    monkeypatch.setattr(llm, "language_restriction",
-                        lambda q: llm.Reading(["de"], "whale hunt", "en"))
-    p = language_plan.plan("whale hunt, German books only", [c], True)
-    assert p.only == ("de",) and p.translations == {"de": "[de] whale hunt"}
-    assert calls[-1] == ["de"] and len(calls) == 2, calls
-
-
 @pytest.mark.parametrize("scope", ["main", "extended", "all"])
-@pytest.mark.parametrize("ahead", [False, True])
+@pytest.mark.parametrize("ahead", [False, True], ids=["chat model", "translation model"])
 def test_nothing_is_translated_into_a_language_no_selected_collection_holds(
         isolated_config, monkeypatch, scope, ahead):
     """Operator, 2026-12-12: "Translate only into languages the selected
-    collections hold" — in every scope, through the translation model (asked
-    beside the reading) or the chat model, and a restriction naming a
+    collections hold" — in every scope, through the translation model or the
+    chat model, and a restriction naming a
     language none holds asks for no translation at all."""
     c = collections_mod.default_collection()
     _dominant(c)
@@ -425,48 +380,23 @@ def test_nothing_is_translated_into_a_language_no_selected_collection_holds(
     before = len(calls + asked)
     p = language_plan.plan("la caccia alla balena, in giapponese", [c], True, every=scope)
     assert p.translations == {}, p.translations
-    # the translation asked beside the reading went to held languages only,
-    # and is dropped; no call is ever made for "ja"
-    later = [l for call in (calls + asked)[before:] for l in call]
-    assert "ja" not in later and set(later) <= held, later
-    if not ahead:
-        assert later == [], "the chat model's path asks nothing"
+    assert (calls + asked)[before:] == [], "nothing asked, not even a held language"
 
 
-def test_a_paged_translator_is_not_run_beside_the_reading(isolated_config, monkeypatch):
-    """München, 2026-12-12: MADLAD paged to host memory, run beside the chat
-    model, slowed the reading 2.3 -> 6.3 s. Off the card it is asked after
-    the reading, as before 0cfdbb29."""
+def test_the_translation_is_asked_after_the_reading(isolated_config, monkeypatch):
+    """München, 2026-12-12 (node paused): beside MADLAD the chat model read
+    in 2.0 s where alone it reads in 0.9 (6.3 with MADLAD paged), and MADLAD
+    on the card translates a query in ~0.3 s: one after the other wins."""
     import time as time_
     from app import translate as mt
     c = collections_mod.default_collection()
     _dominant(c)
     calls = _fake_mt(monkeypatch, 0.0)
-    monkeypatch.setattr(mt, "on_card", lambda: False)
     order: list[str] = []
     monkeypatch.setattr(llm, "language_restriction",
-                        lambda q: time_.sleep(0.1) or order.append("read") or llm.Reading([], q, "fr"))
+                        lambda q: time_.sleep(0.05) or order.append("read") or llm.Reading([], q, "fr"))
     real = mt.translate
     monkeypatch.setattr(mt, "translate", lambda items: order.append("translate") or real(items))
     p = language_plan.plan("la chasse à la baleine", [c], True)
     assert order == ["read", "translate"] and calls == [["de", "en"]]
     assert set(p.translations) == {"de", "en"}
-
-
-def test_on_card_reads_the_runner_against_the_rest(monkeypatch):
-    from app import config, model_load, resident
-    from app import translate as mt
-    monkeypatch.setattr(config, "TRANSLATE_URL", "http://gpu:1")
-    monkeypatch.setattr(config, "TRANSLATE_MODEL", "madlad")
-    gib = 1 << 30
-    monkeypatch.setattr(resident, "rest_known", lambda server, model, mem: 7 * gib)
-    monkeypatch.setattr(resident, "_memory_now", lambda: None)
-    for held, want in ((7 * gib, True), (int(6.5 * gib), True), (int(2.8 * gib), False),
-                       (int(1.5 * gib), False)):
-        monkeypatch.setattr(model_load, "held_sizes", lambda s, a, h=held: {"madlad": (1, h)})
-        assert mt.on_card() is want, held
-    monkeypatch.setattr(model_load, "held_sizes", lambda s, a: None)
-    assert mt.on_card() is False, "not told: not on the card"
-    monkeypatch.setattr(model_load, "held_sizes", lambda s, a: {"madlad": (1, 7 * gib)})
-    monkeypatch.setattr(resident, "rest_known", lambda server, model, mem: None)
-    assert mt.on_card() is False, "its rest unknown: not told"

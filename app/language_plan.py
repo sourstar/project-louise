@@ -592,67 +592,6 @@ class _ReadingAhead:
         return self._reading
 
 
-class _TranslationAhead:
-    """THE TRANSLATION BESIDE THE READING (München, 2026-12-12, 4397cf0, node
-    paused, medians of 3: the reading 2.3-2.8 s, then the translation 1.6 s at
-    four languages and 2.2 s at ten, one after the other). The query as typed
-    is translated on a thread of its own while the chat model reads it, into
-    the languages the plan would ask unless the reading restricts them; the
-    plan keeps what the reading leaves standing (no restriction, the same
-    core) and asks only what is missing. The guess of the query's own
-    language (no model) leaves it out; a reading that names another asks
-    that one after. Only with the translation model, and only while it is
-    wholly on the card (`translate.on_card`): the chat model's translation
-    would wait behind its own reading, and a paged MADLAD beside the reading
-    tripled it (2.3 -> 6.3 s; on the card, languages 2.0 s = the reading)."""
-
-    def __init__(self, core: str, targets: list[str]) -> None:
-        self.core = core
-        self.targets = list(targets)
-        self._got: tuple[dict[str, str], str] = ({}, "")
-        self._done = threading.Event()
-        ctx = contextvars.copy_context()
-        threading.Thread(target=ctx.run, args=(cancel.carry(self._ask),), name="translation-ahead",
-                         daemon=True).start()
-
-    def _ask(self) -> None:
-        try:
-            self._got = _translations(self.core, self.targets)
-        except BaseException:   # noqa: BLE001 — a translation that failed is asked again
-            self._got = ({}, "")
-        finally:
-            self._done.set()
-
-    def result(self) -> tuple[dict[str, str], str]:
-        """What it translated; ({}, "") if it failed or did not end within
-        READING_WAIT_S (the plan then asks as before)."""
-        end = time.monotonic() + READING_WAIT_S
-        while not self._done.wait(min(0.5, max(0.0, end - time.monotonic()))):
-            cancel.checkpoint()
-            if time.monotonic() >= end:
-                return {}, ""
-        return self._got
-
-
-def _translated(core: str, ask: list[str],
-                ahead: _TranslationAhead | None) -> tuple[dict[str, str], str]:
-    """`core` in each of `ask`: what the translation ahead holds of it (when
-    it translated this very core), the rest asked now."""
-    if ahead is None or ahead.core != core:
-        return _translations(core, ask) if ask else ({}, "")
-    got, by = ahead.result()
-    if by:
-        kept = {t: got[t] for t in ask if t in got}
-        missing = [t for t in ask if t not in ahead.targets]
-    else:                                        # it failed: everything is asked now
-        kept, missing = {}, list(ask)
-    if missing:
-        more, more_by = _translations(core, missing)
-        kept.update(more)
-        by = by or more_by
-    return kept, (by if kept else "")
-
-
 def plan(query: str, collections, translate: bool, every: bool | str = False) -> LanguagePlan:
     """ONE plan per search, shared by every collection in it. Cached per
     (query, languages), so the Ask page's second search — the answer's —
@@ -705,14 +644,6 @@ def plan(query: str, collections, translate: bool, every: bool | str = False) ->
         return hit
 
     status = "ok"
-    ahead = None
-    # only with MADLAD wholly on the card: paged, it slowed the reading beside
-    # it 2.3 -> 6.3 s, where one after the other cost 3.9 (München, 2026-12-12)
-    if found is None and reading is not None and not quick_on and mt.available() and mt.on_card():
-        guessed, _ = _query_lang(None, query_core, collections, held)
-        early = [t for t in sorted(held) if _held(t, present) and t != guessed]
-        if early:
-            ahead = _TranslationAhead(query_core, early)
     t_reading = time.monotonic()
     if found is None:
         found = reading.result() if reading is not None else llm.language_restriction(query_core)
@@ -748,9 +679,15 @@ def plan(query: str, collections, translate: bool, every: bool | str = False) ->
     # the query's own language is searched as typed, never translated into
     # (05 §5.2, amended 2026-10-10; `LanguagePlan.variants`)
     ask = [t for t in targets if t != query_lang]
+    # AFTER THE READING, NEVER BESIDE IT (0cfdbb29 and b4df379e, removed the
+    # same day: München, 2026-12-12, node paused): the chat model reads in
+    # 0.9 s alone and 2.0 s with MADLAD running beside it on the card (6.3 s
+    # with MADLAD paged), while MADLAD on the card takes ~0.3 s for a query:
+    # one after the other is the faster both ways. MADLAD is brought to the
+    # card as the question is typed (app/warmup.py translator_ahead)
     t_translate = time.monotonic()
     reading_ms = round((t_translate - t_reading) * 1000, 1)
-    translations, by = _translated(core, ask, ahead) if ask else ({}, "")
+    translations, by = _translations(core, ask) if ask else ({}, "")
     translate_ms = round((time.monotonic() - t_translate) * 1000, 1)
     if ask and not translations:
         status = "unavailable"                 # not translated: the query as typed alone
