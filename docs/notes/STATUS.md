@@ -22,8 +22,8 @@ measured (published figures disagree).
 
 - **The reranker's 8-bit cost, removed in the engine: staged, not live** (operator: "2 first then 3").
   `engine-520-q8-dnn` (`sycl_f16-276c6daa661e`) is the live engine plus 0055: Q8_0 products past 80 columns go
-  to oneDNN's s8-weight matmul, deterministic, behind `GGML_SYCL_Q8_0_DNN=1` (off by default). It waits for
-  München's card qualification, and the reranker at Q8_0 (option 1) waits for that.
+  to oneDNN's s8-weight matmul, deterministic, behind `GGML_SYCL_Q8_0_DNN=1` (off by default). test-backend-ops passes on the CPU SYCL device (81/81 Q8_0
+  products, 3/3 reorder-then-wide). It waits for München's card qualification, and the reranker at Q8_0 (option 1) waits for that.
   [translator-choice.md](translator-choice.md), "The engine change".
 - **Where a reranker document's time goes (#84, München's profile).** Attention, not the products: 23.6 of 68.5 ms
   at 1,036 tokens, 74.9 of 159.5 at 2,060. The oneMKL flash-attention path writes every score to memory and reads

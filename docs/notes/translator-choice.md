@@ -831,7 +831,9 @@ v520/engine/0055 (inner 1053), engine `sycl_f16-276c6daa661e` (deploy/localai/pa
   - `GGML_SYCL_ENABLE_DNN=0` stays: invariant 12's Intel mode keeps oneDNN's f16 GEMMs off, and this
     route is deterministic by its own attribute.
 - **Checked here.** 1053 applies after the 80 inner patches with no fuzz; it builds with oneAPI 2025.3,
-  the live engine's toolchain. The CPU-device run of the new test-backend-ops cases is under way.
+  the live engine's toolchain. On the CPU SYCL device with the switch on, test-backend-ops passes every Q8_0
+  `MUL_MAT` case at batch 1 (81/81, the wide ones included) and the three reorder-then-wide cases (3/3). oneMKL's
+  f16 GEMM fails on that device, so the switch-off route is compared on the card only.
 - **On the card, before any use (München).** Build; test-backend-ops `MUL_MAT` Q8_0 with the switch on
   and off. Then the reranker's Q8_0 file in a copy entry with the switch: time a document over the 22
   lists, against f16 and against the live Q8_0 route; score bytes; reproducibility over 3 fresh loads

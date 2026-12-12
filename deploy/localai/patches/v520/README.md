@@ -462,6 +462,9 @@ Engine name `276c6daa661e` (`NAME_ONLY=1`): `sycl_f16-276c6daa661e`.
 
 Checked here: the 80 inner patches and 1053 apply to `7c02357` with no fuzz; `ggml-sycl` and test-backend-ops build
 with oneAPI 2025.3 (the live engine's toolchain: icpx 2025.3, oneDNN 3.9, oneMKL 2025.3), `GGML_SYCL_F16=ON`, with no
-error or new warning. The run of the new cases on the CPU SYCL device is under way (its first kernel compile).
+error or new warning. On the CPU SYCL device (oneAPI 2025.3's OpenCL CPU runtime, the reorder forced on there by a
+local hack that is not in the patch), with `GGML_SYCL_Q8_0_DNN=1` and `GGML_SYCL_ENABLE_DNN=0`: every Q8_0 `MUL_MAT`
+case at batch 1, 81/81 passed, the new wide ones included; the three reorder-then-wide cases (`ADD`, n = 81, 128,
+268), 3/3. oneMKL's f16 GEMM fails on that device, so the switch-off route cannot be compared there: the card does it.
 
 Not checked here: anything on the card. Swapping engines and any model's `env` need the operator's own word.
