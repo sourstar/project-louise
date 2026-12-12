@@ -597,3 +597,40 @@ with no exception.
   - A cut answer keeps every pair it finished.
   - Whatever is lost is named in one `[query]` line, with the reason. The
     query's text is not logged.
+
+## 2026-12-12: MADLAD pushed off the card in a search; its Q8_0 measured 2026-11-11
+
+**The cost** (München, 2026-12-12, B70, node paused; /root/measure/madlad/):
+- A translation on the card costs about 90 ms plus 16 ms per output token: one segment 260 ms back to back, four
+  targets 0.34–0.45 s. Four slots decoding together cost 1.3× one slot per step: the weight reads are shared.
+- Inside a search it took 1.47–1.67 s about one search in two. This is NOT the chat model's own request: six
+  readings alone moved no bytes. It is plain OVERCOMMIT: chat 23.5 + MADLAD 6.9 + reranker ~3.5 GB + encoders
+  want about 34 GB on the card's 32.6. The driver keeps paging out whichever model is idle; the reranker at the
+  end of one search pages MADLAD out for the next. The chat's reading pays too: 0.96–1.73 s against 0.26–0.32.
+- MADLAD's 0.7–1.0 GiB in GTT while resident is its host part, kept by design, not paging.
+
+**Q8_0, measured 2026-11-11** (tools/measure/madlad_variants.py; WMT24++, 8 pairs: it, de, fr, es_MX, pt, ru,
+ja, zh; 30 segments each, both directions, n = 240 per direction; through app.translate, on the engine of that
+date, before the 11-24 cut-over; driver /root/measure/madlad-variants.sh, outputs
+/mnt/ssd4/apps/louise-rag/data/madlad-bench/<variant>.jsonl). The results were not recorded here until now.
+
+| variant | file | en→xx chrF++ / BLEU | xx→en chrF++ / BLEU | output same as f16 (en→xx / xx→en) | s / segment |
+|---|---|---|---|---|---|
+| f16 (live) | 5,887,327,488 B | 53.58 / 31.19 | 52.37 / 28.21 | 100 % | 0.953 |
+| Q8_0 | 3,130,883,392 B | 53.68 / 31.29 | 52.31 / 28.14 | 98.94 / 99.05 % | 0.788 |
+| Q8_0, ctx 1024 | the same | as Q8_0 | as Q8_0 | as Q8_0 | 0.784 |
+| Q6_K, ctx 2048 | 2,418,801,920 B | 53.56 / 31.26 | 52.07 / 27.87 | 97.47 / 97.69 % | 0.964 |
+| Q4_K_M, ctx 2048 | 1,858,125,056 B | 53.56 / 31.07 | 52.12 / 27.88 | 94.08 / 94.78 % | 1.223 |
+
+Q8_0 kept the quality (chrF++ within ±0.1), gave f16's output 99 % of the time, ran 17 % faster per segment,
+and holds 2.76 GB less weight. The file is /mnt/ssd5/apps/models/madlad/madlad400-3b-mt-q8_0.gguf (sha256
+b518de4d39aa9c42b8a14df3c336fb8da6a7ba4f3154825eabfdf5a7c775dc7b). Its model entry `louise-translate-madlad-q8`
+runs on the live engine (2e4a80fb0fc3) and is not the live translator.
+
+**The reranker's Q8_0** (llama-nemotron-rerank-1b-v2-q8_0.gguf, 1,321,081,856 B against the f16's 2,479,596,416,
+sha256 727b196894b6f465333b33349c638700771fa6c8cfa65f85d2f0d0dc046691ee, made 2026-11-11) has never been measured:
+no model entry uses it, and there is no parity or speed row.
+
+**Next, the operator's choice 2026-12-12 ("A and C, measure first, then we talk about the qualification"):**
+measure both 8-bit files on the live engine first: memory at rest, speed, the reranker's score agreement with
+f16, and whether the page rotation in a search stops with both. Qualification comes after.
