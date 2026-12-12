@@ -71,7 +71,7 @@ from app.acquire import unit_images
 from app.rage import degraded
 from app.backend import OriginForm, Template
 from app.rage import scan
-from ..base import (PROTOCOL_VERSION, CanonicalDoc, DiscoverState, DocRef, Erasure, Figure, Issue,
+from ..base import (PROTOCOL_VERSION, heard_stop, CanonicalDoc, DiscoverState, DocRef, Erasure, Figure, Issue,
                     LicenseClass, Modality, Mutability, PrivacyClass, RawDoc, UnindexableDocument)
 
 #: every key the API's object answer carries (probed 2026-11-28, object
@@ -250,6 +250,7 @@ class MetSource:
             return
         found: dict[int, Path] = {}
         for bucket in root.iterdir():
+            heard_stop(state)       # the scan's stop, heard per bucket walked (DiscoverState.stopped)
             if not (bucket.is_dir() and bucket.name.isdigit()):
                 continue
             for d in bucket.iterdir():

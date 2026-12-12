@@ -1149,8 +1149,13 @@ class EurlexSource:
         held: dict[int, tuple[str, int, int]] = {}
         say = state.say if callable(getattr(state, "say", None)) else None
         days = _DayCache(root, self.TREE_FACTS)
+        # the scan's stop, heard per unit walked: every unit is walked before
+        # the first ref, so the orchestrator alone would hear it only after the
+        # whole corpus (eurlex5-nemo-1024 walked on 90 s past SIGTERM and was
+        # SIGKILLed, 2026-12-12)
+        stopped = state.stopped if callable(getattr(state, "stopped", None)) else None
         try:
-            yield from self._walk(root, days, say, guard, held)
+            yield from self._walk(root, days, say, guard, held, stopped)
         finally:
             days.close()
         for nid in sorted(held):
@@ -1158,7 +1163,7 @@ class EurlexSource:
             yield DocRef(source_id=self.source_id, native_id=str(nid), locator=locator,
                          mtime=stp.mtime, size=stp.size, carried_from=legacy)
 
-    def _walk(self, root: Path, days: "_DayCache", say, guard, held):
+    def _walk(self, root: Path, days: "_DayCache", say, guard, held, stopped=None):
         walked = 0
         for ld in self._lang_dirs(root):
             m = _LANG_DIR.match(ld.name)
@@ -1176,6 +1181,8 @@ class EurlexSource:
                     # its position read with py-spy); the platform keeps a line a minute
                     say(f"walking {ld.name}/{yd.name}: {walked} units walked, {len(held)} held so far")
                 for ud in unit_dirs:
+                    if stopped is not None:
+                        stopped()               # raises ScanStopped once the scan's stop is set
                     walked += 1
                     unit, celex = Path(ud.path), ud.name
                     try:

@@ -62,7 +62,7 @@ from app import chunking
 from app.hold.codex import canonical_json
 from app.backend import OriginForm, Template
 from app.rage import scan
-from ..base import (PROTOCOL_VERSION, CanonicalDoc, DiscoverState, DocRef, Erasure,
+from ..base import (PROTOCOL_VERSION, heard_stop, CanonicalDoc, DiscoverState, DocRef, Erasure,
                     LicenseClass, Modality, Mutability, PrivacyClass, RawDoc,
                     UnindexableDocument)
 
@@ -191,6 +191,7 @@ class StepSource:
             return
         found: dict[int, Path] = {}
         for bucket in root.iterdir():
+            heard_stop(state)       # the scan's stop, heard per bucket walked (DiscoverState.stopped)
             if not (bucket.is_dir() and bucket.name.isdigit()):
                 continue
             for f in bucket.iterdir():

@@ -75,7 +75,7 @@ from app.acquire import unit_images
 from app.backend import OriginForm, Template
 from app.plugins.met.source import MetRaw as UnitRaw, MetSource, media_type_of
 from app.rage import degraded, scan
-from ..base import (PROTOCOL_VERSION, CanonicalDoc, DiscoverState, DocRef, Erasure, Figure, Issue, LicenseClass,
+from ..base import (PROTOCOL_VERSION, heard_stop, CanonicalDoc, DiscoverState, DocRef, Erasure, Figure, Issue, LicenseClass,
                     Modality, Mutability, PrivacyClass, RawDoc, UnindexableDocument)
 
 #: every key the JSON carries (probed 2026-12-11, cl010000780, cl010254414,
@@ -249,6 +249,7 @@ class LouvreSource:
             return
         found: dict[str, Path] = {}
         for bucket in root.iterdir():
+            heard_stop(state)       # the scan's stop, heard per bucket walked (DiscoverState.stopped)
             if not bucket.is_dir():
                 continue
             for d in bucket.iterdir():
