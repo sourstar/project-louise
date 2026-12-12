@@ -703,3 +703,32 @@ The +19 % of the first measurement was +11 % on the same lists here. An 8-bit re
 this engine only with a new kernel for wide batches (an 8-bit XMX GEMM, or a fused dequantize-in-GEMM that
 decodes each weight tile once for a wide N), or with several documents in one forward pass, which changes
 the batch and so the scores' last bits.
+
+### Is an 8-bit kernel for wide batches already available? (2026-12-12)
+
+The operator: "Check if such a kernel is already available, check also vllm". Read in each source tree:
+- **llama.cpp: no.** Neither our pin (7c02357) nor master of 2026-12-12 (b7eeced) has one. Master
+  rewrote the fused dequant-GEMM (+768/−522 lines) and still sends Q8_0 to it only for MoE experts
+  ("q8_0 and the k-quants are not handled here, only in the grouped path").
+- **vLLM: no.** Its quantization table (docs/features/quantization/README.md) marks INT8 W8A8 and GGUF
+  unsupported on Intel GPU. Its Intel kernels (vllm-xpu-kernels, 2026-12-11) have five dense GEMMs: fp8
+  W8A16 and W8A8, int4 W4A16 and W4A8, fp4 W4A4. All five are oneDNN calls, and none takes int8 weights.
+- **oneDNN: yes, as a library call.** A matmul with f16 activations and s8 weights with K-grouped f16
+  scales ("weights decompression"), on Intel GPUs since v3.5. vLLM's int4_gemm_w4a16.h is the same call
+  for u4 (`set_scales` with `{group_size, 1}`, `fpmath_mode::f16, true`). Q8_0 is exactly s8 with one
+  f16 scale per 32 along K, and no zero point. Our engine already links oneDNN (oneAPI 2026.2,
+  `DnnlGemmWrapper`).
+  - It needs the weights laid out once: the int8 values apart from the scales, and the scales as
+    [K/32][N]. The bytes and the size stay the same.
+  - It computes in f16, so at best it matches f16's time; it removes the 5–7 ms a document, it is not
+    faster.
+  - The reranker and the encoders run with `GGML_SYCL_ENABLE_DNN=0` because oneDNN's choice of kernel
+    drifted run to run (invariant 12's Intel mode). This path must therefore pass the reproducibility
+    measurement before any use.
+- **sycl-tla (Intel's CUTLASS for SYCL, 2026-12-03): dense BMG examples exist, but none matches.**
+  bf16 × s8 has group-wise scales (02_bmg_gemm_bf16_s8_bf16; the group must be a multiple of the
+  k-block, scales [K/g][N]). f16 × s8 is tensor-wise only. It would be a new, header-only dependency,
+  and bf16 activations change the scores against f16.
+- **Faster than f16 would need int8 × int8 (int8 XMX):** oneDNN's s8 × s8 matmul with grouped scales,
+  as vLLM's int4_gemm_w4a8.h does for int4. The activations are then quantized to int8 per token, so
+  the scores move further than Q8_0's 0.06–0.28.
