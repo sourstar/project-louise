@@ -22,16 +22,38 @@ import pytest
 from app import backend, db, discovery, worker
 from tests.test_pubmed_updatefiles import _article, _collection, _container, _delete
 
-PER_FILE = 480
+#: records a file: 960 since 2026-12-12, so that a per-RECORD leak stands
+#: clear of what the path holds per FILE (below)
+PER_FILE = 960
 FILES = 12
 #: the first measured files take what the process builds once (a resolver's
 #: index for a new stamp, the free lists' fill); the slope is read after them
 WARM = 3
-#: a leak of 16 bytes a record is 7.5 KiB a file at PER_FILE; what the path
+#: a leak of 16 bytes a record is 15 KiB a file at PER_FILE. What the path
 #: holds per FILE (the scan cursor's entry, the pack's memo and lock) does not
-#: grow with the records in it: 3.1 KiB a file at 240 records, 1.6 at 480
-#: (2026-11-12, before the per-pack glob went)
-SLOPE_MAX = 6 << 10
+#: grow with the records in it: 4.1-6.1 KiB a file at 960 records and
+#: 4.2-5.6 at 480, the same (`_slope` over 9 runs, 3 of them after other test
+#: files in the same process, 2026-12-12). The bound sits between the two:
+#: 4 KiB over the highest reading, 10 under a 16-byte leak's
+SLOPE_MAX = 10 << 10
+
+
+def _slope(after: list[int]) -> float:
+    """The heap's growth a file: the MEDIAN of the two-file differences,
+    halved (the Theil-Sen idea on points two apart).
+
+    Not of consecutive steps (the test from 2026-11-25 to 2026-12-12): the
+    heap steps in a period of two files, about +13 KiB then -4 KiB at 480
+    records ([-2416, 12760, -4316, 13634, -3950, 12178, -5077, -4795]), and
+    the median of eight such steps is whichever sign holds five of them:
+    -3 KiB on four runs, +7.2 KiB on the one that failed (Tensor, among 17
+    files; bound 6 KiB). Two files apart the period cancels.
+
+    Not least squares or the median of every pair: the one-time build of
+    2026-11-25 (+7.7 MiB in one step, flat before and after) sits in half
+    of all pairs and in two of the seven two-file differences only."""
+    from statistics import median
+    return median((b - a) / 2 for a, b in zip(after, after[2:]))
 
 
 def _held_by_the_path(snapshot) -> int:
@@ -125,21 +147,18 @@ def test_the_heap_stays_flat_over_many_update_files(tmp_path, isolated_config, s
     # 2026-11-12) read Python's free lists and one-time builds as growth:
     # ±15 KiB file to file, more than the bound, with nothing kept per record.
     #
-    # THE MEDIAN OF THE FILE-TO-FILE STEPS, not least squares, since
-    # 2026-11-25. In a process that had run other test files first, the heap
-    # read [.., 623891, 627090, 8318764, 8320723, 8304253]: ONE step of
-    # 7.7 MiB at the tenth file, flat before and after — something built once
-    # by the process at that moment (seen by the engine session among 17
-    # files, reproduced among the 25 that read the scheduling notes; alone the
-    # test passed). Least squares turned that single step into "1,154,845
-    # bytes a file". A per-record leak moves EVERY step — 16 bytes a record
-    # is +7.5 KiB on each — and the median of the steps reads exactly that,
-    # whatever one of them holds (the Theil–Sen idea, on consecutive points).
-    from statistics import median
-    steps = [b - a for a, b in zip(after[WARM:], after[WARM + 1:])]
-    slope = median(steps)
+    # A ROBUST TREND (`_slope`), since 2026-11-25. In a process that had run
+    # other test files first, the heap read [.., 623891, 627090, 8318764,
+    # 8320723, 8304253]: ONE step of 7.7 MiB at the tenth file, flat before
+    # and after — something built once by the process at that moment (seen by
+    # the engine session among 17 files, reproduced among the 25 that read the
+    # scheduling notes; alone the test passed). Least squares turned that
+    # single step into "1,154,845 bytes a file". A per-record leak moves EVERY
+    # file — 16 bytes a record is +15 KiB on each — and `_slope` reads exactly
+    # that, whatever one step holds.
+    slope = _slope(after[WARM:])
     assert slope < SLOPE_MAX, \
-        f"the path's heap grows {slope:,.0f} bytes a file ({PER_FILE} records each): {after} (steps {steps})"
+        f"the path's heap grows {slope:,.0f} bytes a file ({PER_FILE} records each): {after}"
     # THE PER-FILE WORKING MEMORY — a file's peak over what was held before
     # it — and its SECOND highest, since 2026-11-25: the same one-time build
     # sits in the peak of the file it falls in ([.., 2482303, 10189761,
@@ -150,3 +169,30 @@ def test_the_heap_stays_flat_over_many_update_files(tmp_path, isolated_config, s
     work = [peak - after[i - 1] for i, peak in enumerate(peaks) if i]
     assert sorted(work[WARM - 1:])[-2] < 1.25 * max(work[:WARM - 1]), \
         f"the per-file working memory grows: {work} (peaks {peaks}, held {after})"
+
+
+def _levels(steps: list[int]) -> list[int]:
+    out = [0]
+    for s in steps:
+        out.append(out[-1] + s)
+    return out
+
+
+@pytest.mark.parametrize("steps", [
+    # the run that failed the median of consecutive steps (480 records, 17 files in one process)
+    [-14450, 24521, -11394, 10865, 7702, 22811, -22654, 6795],
+    # the period of two, alone (480)
+    [-2416, 12760, -4316, 13634, -3950, 12178, -5077, -4795],
+    # 960 records, the process's one-time build in the fifth step
+    [13689, 4985, 4515, 7593, 3895, 7693020, 4753, -14358],
+])
+def test_the_slope_reads_no_growth_where_the_path_holds_none(steps):
+    assert _slope(_levels(steps)) < SLOPE_MAX
+
+
+def test_the_slope_reads_a_16_byte_leak_a_record():
+    clean = [6373, 4411, 5191, 5611, 3966, 2970, 5137, -14034]          # 960 records, measured
+    leak = 16 * PER_FILE
+    slope = _slope(_levels([s + leak for s in clean]))
+    assert slope > SLOPE_MAX, slope
+    assert slope - _slope(_levels(clean)) == leak
