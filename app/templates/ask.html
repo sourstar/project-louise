@@ -30,7 +30,7 @@
      browser that will open a microphone for this page. #}
   <div class="q-row">
   <textarea id="q" rows="2" placeholder="Ask across every collection in scope… Ctrl/Cmd+Enter to ask"
-    onkeydown="if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)){event.preventDefault();go()}"></textarea>
+    onkeydown="if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)){event.preventDefault();askOrAbort()}"></textarea>
   {% if voice.input.available %}
   <button id="mic" class="voice-btn" type="button" hidden aria-pressed="false" aria-label="speak the question"
           title="speak the question"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none"
@@ -99,7 +99,16 @@
        (operator, 2026-11-25: "while a query is in processing I want the Ask
        button to switch to Abort to be able to abort the query in case I
        change my mind or I want to change the query") #}
-    <button class="ask" id="ask-btn" onclick="askOrAbort()">Ask</button>
+    {# ASK OR FOLLOW UP (operator, 2026-12-12: "next to 'Ask' shall be shown
+       'Follow up' instead, for a new ask or a follow up ask"): Ask is a new
+       question, standing alone - the conversation before it is forgotten;
+       Follow up, shown while the page holds a conversation and no question
+       runs, asks it with the questions and answers before it. Replaces the
+       answer's "new conversation" button (docs/notes/hands-free-voice.md §10.1) #}
+    <button class="ask" id="ask-btn" onclick="askOrAbort()"
+            title="a new question, standing alone: the questions and answers before it are forgotten">Ask</button>
+    <button class="ask follow" id="follow-btn" type="button" hidden onclick="followUp()"
+            title="ask this question as a follow-up: the questions and answers before it are read with it">Follow up</button>
   </div>
   <details class="settings">
   <summary>Settings</summary>
@@ -245,11 +254,6 @@
           viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor"
           stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path
           d="M14 3v6h6"/><path d="M12 12v6M9 15l3 3 3-3"/></svg> <span class="pdf-label">save pdf</span></button>
-  {# THE CONVERSATION ENDS HERE, and only here (docs/notes/hands-free-voice.md
-     §10.1): shown while the page holds one. Beside the answer's own buttons,
-     not the question's: the form keeps ONE button (operator, 2026-10-30) #}
-  <button id="new-convo" class="voice-btn" type="button" hidden onclick="newConversation()"
-          title="forget the questions and answers before: the next question stands alone">new conversation</button>
   </span>
   </div>
   <div id="answer" class="md" style="line-height:1.6"></div>
@@ -464,12 +468,13 @@ function rememberCounts(){try{localStorage.setItem('ask.counts',JSON.stringify(c
 // and its answer send the last CONVO_TURNS, so the node searches a follow-up
 // rewritten to stand alone (app/condense.py) and answers it with the
 // conversation before it. Kept per tab, so a reload keeps it; "new
-// conversation" empties it, and nothing else does. A question asked with
+// conversation" empties it, and nothing else does. Since 2026-12-12 that is
+// the Ask button (a new question); Follow up keeps it (`followUp`). A question asked with
 // nothing before it costs what it always did.
 const CONVO_STORE='ask.convo', CONVO_TURNS=6, CONVO_CHARS=20000;
 let convo=[];
 try{const c=JSON.parse(sessionStorage.getItem(CONVO_STORE)||'[]'); if(Array.isArray(c))convo=c}catch(e){}
-function convoButton(){const b=document.getElementById('new-convo'); if(b)b.hidden=!convo.length}
+function convoButton(){const b=document.getElementById('follow-btn'); if(b)b.hidden=!convo.length||asking}
 function convoSave(){try{sessionStorage.setItem(CONVO_STORE,JSON.stringify(convo))}catch(e){} convoButton()}
 function convoTail(){return convo.slice(-CONVO_TURNS)}
 function convoAdd(q,a){
@@ -481,9 +486,7 @@ function convoAdd(q,a){
   convo.push({role:'user',content:q},{role:'assistant',content:a});
   convo=convo.slice(-2*CONVO_TURNS); convoSave();
 }
-function newConversation(){convo=[]; convoSave(); followupsDrop(followupsClear());
-  const q=document.getElementById('q'); if(q)q.focus()}
-convoButton();                                // the button stands above this script
+function newConversation(){convo=[]; convoSave(); followupsDrop(followupsClear())}
 const RELAY_STORE='ask.relay';
 const relays={search:null,answer:null};       // {id, es, ended}
 let relayState={};                            // what a reload needs, saved per tab
@@ -702,9 +705,15 @@ function askButton(){
   const b=document.getElementById('ask-btn'); if(!b)return;
   b.textContent=asking?'Abort':'Ask';
   b.classList.toggle('abort',asking);
-  b.title=asking?'stop this question: nothing more of it is searched or written':'';
+  b.title=asking?'stop this question: nothing more of it is searched or written'
+                :'a new question, standing alone: the questions and answers before it are forgotten';
+  convoButton();                             // Follow up only while no question runs
 }
-function askOrAbort(){return asking?abortAsk():go()}
+// Ask: a new question. Follow up: the same, with the conversation before it.
+// Hands-free speech keeps the conversation (the voice script calls go()).
+function askOrAbort(){if(asking)return abortAsk(); newConversation(); return go()}
+function followUp(){if(!asking)return go()}
+convoButton();                                // the buttons stand above this script
 async function running(fn){
   const mine=++goSeq;
   asking=true; askButton();

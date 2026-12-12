@@ -2,7 +2,7 @@
 // Decision 6; operator, 2026-12-09: "A", Q1 A, Q2 A), in a browser: off by
 // default; on, an answer's end asks for them, they show under it marked as the
 // model's, each is searched ahead as the question before it was; a tap asks
-// one with `reuse`, standing alone; a new conversation drops them.
+// one with `reuse`, standing alone; a new question (Ask) drops them.
 //
 //   node ask_followups_offer.js DIR   — run by tests/test_ask_followup_browser.py
 //
@@ -123,7 +123,7 @@ function script(id, bodies) { jobs[id] = { bodies, served: 0 }; }
   check(pick.reuse === 'h2' && pick.search.query === 'Chi era Anita Garibaldi?' && JSON.stringify(pick.search.history) === '[]',
         '4. asked with its search ahead, standing alone', pick);
   const convo = of('answer')[of('answer').length - 1].answer.messages;
-  check(convo.length === 5 && convo[4].content === 'Chi era Anita Garibaldi?', '4. its answer continues the conversation', convo);
+  check(convo.length === 3 && convo[0].content === 'Chi era Garibaldi?' && convo[2].content === 'Chi era Anita Garibaldi?', '4. its answer continues the conversation (Ask began it)', convo);
   check(await page.evaluate(() => document.getElementById('q').value === 'Chi era Anita Garibaldi?'), '4. its words in the box');
 
   // 5. a typed question never reuses, even letter for letter the same
@@ -132,12 +132,15 @@ function script(id, bodies) { jobs[id] = { bodies, served: 0 }; }
   check(await idle(), '5. answered');
   check(!('reuse' in of('search')[of('search').length - 1]), '5. typed: no reuse');
 
-  // 6. a new conversation drops them, and the node is told
+  // 6. a new question (Ask) drops them, and the node is told
   check(await until(() => !document.getElementById('followups').hidden), '6. shown again');
   const before = deleted.length;
-  await page.click('#new-convo');
+  offer = { suggestions: [], by: 'none', ms: 1, lang: 'it', spoken: null };
+  await ask('Chi era Bixio?', 9, [said('Un garibaldino.')]);
   check((await shown()).length === 0 && (await page.evaluate(() => window.followupChoices())) === 0, '6. taken off the page');
   check(await until(() => true) && deleted.slice(before).sort().join() === 'h5,h6', '6. their searches ahead cancelled', deleted);
+  check(await idle(), '6. the new question answered');
+  offer = OFFER;
 
   // 5b. a fact is cited by no number (2026-12-12: "[reference][1]" in
   // Normattiva's answers): the tag the model writes all the same never shows,
