@@ -19,7 +19,13 @@ template: the unit is the notice and its admitted pictures
 (`objects/<ark[:-3]>/<ark>/object.json`, the pictures beside it), each held
 picture a figure by sha256, each other one an `origin_gaps` entry. The
 figure containers are held on this node and never published
-(origin-only-content.md §4).
+(origin-only-content.md §4). Parser 3's first build wrote 696 records of
+713 (München, 2026-12-12): the 17 objects whose pictures were all
+withheld were skipped in silence, because the record writer's gap reasons
+(app/pack/records.py `GAP_WHYS`) lacked 09 §9.5's `"not-admitted"`, added
+to the spec on 2026-12-11. Fixed with the reason added; a record that the
+format cannot write now stops the build; and the build names what it
+skipped.
 
 - **Listing:** the sitemap's 26 parts, in full every pass. Each object's
   `lastmod` decides when it is asked again; the bytes then landed decide

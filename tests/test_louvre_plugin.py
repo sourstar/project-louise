@@ -614,3 +614,78 @@ def test_a_demo_corpus_builds_one_record_per_landed_object(isolated_config, tmp_
     assert [r["uid"] for r in got] == [f"louvre:{al.native_id_of(a)}" for a in arks]
     assert [r["extra"]["arkId"] for r in got] == arks
     assert all(r["origin_hash"] for r in got)
+
+
+def _withheld_unit(root: Path, ark: str) -> Path:
+    """A notice whose every picture the admitted rule withholds (a credit
+    naming ADAGP): the fetch lands its JSON and RAGE's mark, no picture —
+    the shape of München's 17 of 2026-12-12 (louvre:10000006 …)."""
+    from app.rage import degraded
+    obj = json.loads((FIX / "cl010062370.json").read_bytes())
+    obj["arkId"] = ark
+    for im in obj["image"]:
+        im["copyright"] = "© Succession Picasso / ADAGP"
+    data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+    pics = al.picture_names(obj)
+    assert pics and not any(p.admitted for p in pics)
+    mark = root / al.unit_path(ark)
+    mark.parent.mkdir(parents=True, exist_ok=True)
+    degraded.mark(mark, why="withheld", lacks=[],
+                  withheld=[{"part": p.name, "url": p.url, "why": p.why} for p in pics])
+    mark.write_bytes(data)
+    return mark
+
+
+def _line_3_build(tmp_path, arks_landed, withheld_arks):
+    """The records build at `record_line` 3 — the Louvre's Codex — over
+    landed units and wholly withheld ones."""
+    from types import SimpleNamespace
+    from app import db, discovery
+    from app.pack import build as pack_build
+    from tests.pack.test_build import _collection
+    corpus = tmp_path / "corpus"
+    for ark in arks_landed:
+        _unit(corpus, ark)
+    for ark in withheld_arks:
+        _withheld_unit(corpus, ark)
+    c = _collection(tmp_path, "louvre", "louvre", corpus,
+                    codex=SimpleNamespace(record_line=3, slicing=None))
+    con = db.connect(c)
+    discovery.sync_collection(con, c)
+    con.close()
+    return c, pack_build
+
+
+def test_an_object_whose_pictures_are_all_withheld_is_a_record_saying_so(isolated_config, tmp_path):
+    """München, 2026-12-12: 696 records of 713 — the 17 objects whose
+    pictures the admitted rule withholds were SKIPPED, because the record
+    writer's `origin_gaps` reasons lacked 09 §9.5's "not-admitted" (amended
+    2026-12-11). Invariant 11: the record is kept, its figures empty, each
+    withheld picture an `origin_gaps` entry; and nothing is skipped."""
+    from app.pack import records as pack_records
+    withheld = "cl010000006"
+    c, pack_build = _line_3_build(tmp_path, ["cl010000780", "cl010062370"], [withheld])
+    result = pack_build.build(c, tmp_path / "pack", sign=False, log=lambda *_: None)
+    assert (result.records, result.skipped) == (3, 0), pack_build.say_skipped(result)
+    got = {r["uid"]: r for p in sorted((tmp_path / "pack" / "records").rglob("*.jsonl.zst"))
+           for r in pack_records.iter_records(p)}
+    r = got[f"louvre:{al.native_id_of(withheld)}"]
+    names = sorted(p.name for p in al.picture_names(json.loads((tmp_path / "corpus" / al.unit_path(withheld))
+                                                               .read_bytes())))
+    assert r["figures"] == []
+    assert r["origin_gaps"] == [{"part": n, "why": "not-admitted"} for n in sorted(names, key=str.encode)]
+    assert all(g == [] for u, g in ((u, x["origin_gaps"]) for u, x in got.items()) if u != r["uid"])
+
+
+def test_a_record_the_format_cannot_say_stops_the_build_never_skips_it(isolated_config, tmp_path,
+                                                                     monkeypatch):
+    """The 17 were dropped in silence: the record writer's ShardFormatError
+    became one skipped row in a parse child and the build exited 0. A record
+    the format cannot say is this code's defect, never the document's, so
+    the BUILD stops and names it (as a missing `origin_hash` does) —
+    reproduced with the reasons as they stood before 2026-12-12."""
+    from app.pack import records as pack_records
+    monkeypatch.setattr(pack_records, "GAP_WHYS", ("absent", "unreadable", "unplaced"))
+    c, pack_build = _line_3_build(tmp_path, ["cl010000780"], ["cl010000006"])
+    with pytest.raises(pack_build.BuildError, match=r"louvre:10000006: ShardFormatError"):
+        pack_build.build(c, tmp_path / "pack", sign=False, log=lambda *_: None)

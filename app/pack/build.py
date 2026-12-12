@@ -98,6 +98,9 @@ class BuildResult:
     skipped: int
     interrupted: bool
     manifest_path: Path | None
+    #: the skipped rows by kind — `(kind, count, one uid)`, the most first
+    #: (`skipped_kinds`) — so the build SAYS what it left out
+    skipped_by_kind: tuple[tuple[str, int, str], ...] = ()
 
 
 def _build_db(pack_dir: Path) -> sqlite3.Connection:
@@ -1478,11 +1481,15 @@ def _pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_
                     n_skipped += 1
                     continue
                 ok, value = next(computed)
-                if not ok and value.get("type") in ("OriginOutsideBase", "StaleUnit"):
+                if not ok and value.get("type") in ("OriginOutsideBase", "StaleUnit", "ShardFormatError"):
                     # A record that cannot locate its origin bytes is not made,
                     # and the build stops, as for a missing `origin_hash`: a
-                    # skipped record is a quietly incomplete SHARD (invariant 11)
-                    raise BuildError(f"{prow['uid']}: {value.get('msg')}")
+                    # skipped record is a quietly incomplete SHARD (invariant 11).
+                    # So is one the format cannot say (ShardFormatError, from
+                    # `records.origin_gaps` in `_record_of`): that is this
+                    # code's defect, never the document's — the Louvre's 17
+                    # "not-admitted" records were skipped by it, 2026-12-12
+                    raise BuildError(f"{prow['uid']}: {value.get('type')}: {value.get('msg')}")
                 if not ok:
                     n_skipped += 1
                     con_build.execute("INSERT OR REPLACE INTO skipped(uid,reason) VALUES(?,?)",
@@ -1757,10 +1764,37 @@ def build(collection, pack_dir: Path, *, snapshot: str | None = None, name: str 
             "SELECT COUNT(*) n, COUNT(DISTINCT slice) s, SUM(records) r, SUM(chunks) c FROM shards").fetchone()
         skipped = con_build.execute("SELECT COUNT(*) FROM skipped").fetchone()[0]
         return BuildResult(pack_dir, totals["s"] or 0, totals["n"] or 0, totals["r"] or 0,
-                           totals["c"] or 0, skipped, False, manifest_path)
+                           totals["c"] or 0, skipped, False, manifest_path,
+                           skipped_kinds(con_build))
     finally:
         con_build.close()
         con_src.close()
+
+
+def skipped_kinds(con_build) -> tuple[tuple[str, int, str], ...]:
+    """The build's `skipped` rows by kind — the reason up to its second
+    colon ("pack: UnindexableDocument", "plan: …", "cutoff: …", "tombstone:
+    …") — as `(kind, count, the first uid)`, the most first. A build that
+    leaves documents out says which and why (2026-12-12: 696 records of the
+    Louvre's 713 and not a word on the 17)."""
+    kinds: dict[str, list] = {}
+    for uid, reason in con_build.execute("SELECT uid, reason FROM skipped ORDER BY uid"):
+        head = str(reason or "").split(":")
+        kind = ":".join(head[:2]).strip() if len(head) > 2 else str(reason or "").strip()
+        got = kinds.setdefault(kind or "unknown", [0, uid])
+        got[0] += 1
+    return tuple(sorted(((k, n, u) for k, (n, u) in kinds.items()), key=lambda t: (-t[1], t[0])))
+
+
+def say_skipped(result: "BuildResult") -> str:
+    """`result`'s skipped rows in words, or "" where it skipped none."""
+    if not result.skipped:
+        return ""
+    shown = "; ".join(f"{n} {kind} (e.g. {uid})" for kind, n, uid in result.skipped_by_kind[:5])
+    more = len(result.skipped_by_kind) - 5
+    return (f"{result.skipped} document(s) SKIPPED, no record made: {shown}"
+            + (f"; {more} other kind(s)" if more > 0 else "")
+            + f" — each reason in {BUILD_DIR}/{BUILD_DB}'s `skipped` table")
 
 
 def clean_build_state(pack_dir: Path) -> None:

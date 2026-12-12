@@ -432,6 +432,9 @@ def build(root, ref: str, *, corpus_dir=None, snapshot_id: str | None = None,
     written = write_validation(root, name)
     log(f"[records build] {name}: {result.records} records in {result.shards} "
         f"shard(s), {promoted} promoted into the SHARD; validation.json written ({written} bytes)")
+    skipped = pack_build.say_skipped(result)
+    if skipped:
+        log(f"[records build] {name}: {skipped} (staging {staging})")
     return result
 
 
