@@ -1321,14 +1321,23 @@ def cmd_collection_refit(a) -> int:
     name = a.collection
     params = _layer_params(a.layer_param)
     given = getattr(a, "reliability", None)
-    if bool(params) == bool(given):
+    sister = getattr(a, "reliability_of", None)
+    if sum(map(bool, (params, given, sister))) != 1:
         raise CodexError("refit: --layer-param KEY=VALUE (the encoder window, max_tokens=N and "
-                         "tokenizer=sha256:… together) or --reliability FILE (a step-sister's default "
-                         "reliability index, 09 §9.3 version 14), one of the two")
+                         "tokenizer=sha256:… together), --reliability FILE (a step-sister's default "
+                         "reliability index, 09 §9.3 version 14) or --reliability-of SISTER (that "
+                         "sister's index adopted, on the operator's word), one of the three")
     old = refit_mod.predecessor(root, name)
     make = None
-    if given:
-        entries = rel.load(given)
+    adopted_from = None
+    if given or sister:
+        if sister:
+            from app.hold import collection as col
+            _, adopted_from = col.resolve(root, sister)
+            on = _utc_now()[:10]                  # read once: every make() writes the one day
+            entries = rel.adopt(adopted_from, old, on)
+        else:
+            entries = rel.load(given)
         make = lambda c: rel.with_index(c, entries)     # noqa: E731
         layers = old.layers
         make(old)                                       # refused in words before anything
@@ -1350,7 +1359,12 @@ def cmd_collection_refit(a) -> int:
         print(f"  to          {pl['to']}")
         if make is not None:
             for e in pl["codex"].reliability or ():
-                print(f"  index       {e['method'][:23]}… {e['stratum'] or 'all records'}: {rel.shown(e)}")
+                print(f"  index       {e['method'][:23]}… {e['stratum'] or 'all records'}: {rel.shown(e)}"
+                      + (f" — ADOPTED {e['adopted']} from {sister} ({e['carried_from'][:23]}…, sample "
+                         f"{e['sample']['id']}), not measured on {name}'s own" if e.get("adopted") else ""))
+            if adopted_from is not None:
+                diff = rel.method_diff((adopted_from.step_of or {}).get("method"), (old.step_of or {}).get("method"))
+                print(f"  methods     {name}'s differs from {sister}'s in: {', '.join(diff) or 'nothing'}")
             print("  affected    none: the index is in no record byte and moves no cut")
         else:
             print(f"  affected    {len(pl['changed'])} of {pl['documents']} document(s) (bound {pl['bound']}): "
@@ -9499,6 +9513,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="instead of --layer-param: a step-sister's default reliability index (a JSON list "
                         "of 09 §9.3 entries), written into her Codex at version 14 — her identity replaced "
                         "everywhere, no record or cut moved")
+    p.add_argument("--reliability-of", dest="reliability_of", default=None, metavar="SISTER",
+                   help="instead of --reliability: another step-sister's pooled default index ADOPTED for "
+                        "this one's method, on the operator's word (09 §9.3 `adopted`, 2026-12-12): her "
+                        "counts, sample and rubric, `carried_from` her method; the dry run names where the "
+                        "two methods differ")
     p.add_argument("--layer-param", dest="layer_param", action="append", default=None, metavar="KEY=VALUE",
                    help="the `fixed` layer's encoder window: max_tokens=N and tokenizer=sha256:…. Repeatable")
     p.add_argument("--dry-run", dest="dry_run", action="store_true",
