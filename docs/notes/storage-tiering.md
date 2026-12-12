@@ -677,3 +677,44 @@ ssd3 is one QLC disk (§8): sustained writes past its cache are slower, which
 the fetch, bound by the network, does not reach. Reads are fast, so the Met
 records builds read their images from ssd3, and the plates kept for the
 containers sit on ssd5 (app/pack/plate_cache.py).
+
+## 14. The image builds on ssd4 (operator, 2026-12-08)
+
+The operator, verbatim: "The builds moved because ssd3 write was saturated."
+Measured before it (München, 2026-12-08):
+- under the Met records build's ~4 GB txgs, every overlay hard link of an
+  image build on ssd3 waited 36–49 s, and one dpkg step stalled 75 min;
+- under the Wikipedia copy loop (~60 MB/s, fixed by b96321ce), 7af08a2's
+  image build sat 38 min in dpkg: `zfs_link` → `txg_wait_synced`, 0 bytes
+  written in 15 s.
+
+**What stalls a build is ZFS's transaction-group latency, not the disk's
+bandwidth.** A build creates and links many small files, and each link waits
+for the open txg to sync; any large writer on the same pool makes that wait
+long. So it is not cured by removing the futile writes: the legitimate large
+writers stay on ssd3 (the Met records build, the build area's moves, an
+origin's one-time staging copy, a deploy gate's /tmp, `docker load`).
+
+The choice: a separate Docker daemon for builds on "the fastest drive with
+space". ssd5 was too full (74 %; its build cache had reached 444 GB), so
+ssd4 (PCIe 4). The image builds of 7af08a2 and b47fc64 took ~5 min there,
+against 38+ min stuck on ssd3. It held 43 GB on 2026-12-09 (images 37.8 GB,
+16.9 reclaimable; build cache 42.7 GB, 18.8 reclaimable), with 887 GB free on
+ssd4.
+The engine builds' trees are on ssd5 (`/mnt/ssd5/l520-build/out*`,
+0.4–0.8 GB each).
+
+**Asked again 2026-12-09** ("Without futile writes to ssd3, can the build
+containers be moved back to ssd3?"): no, for the reason above. They stay on
+ssd4 unless the operator says otherwise.
+
+| | pros | cons |
+|---|---|---|
+| **ssd4 (kept)** | an image build in ~5 min; 887 GB free | a build's few minutes of I/O share ssd4 with the searched tables: an exception to §12's "ssd4 is for LanceDB only" |
+| back to ssd3 | ssd4 holds the searched data alone again | builds stall whenever ssd3 has a large writer (38–75 min measured) |
+
+If a build ever measurably slows a search, the standard remedy is the build
+daemon's I/O weight (cgroups v2 `io.weight`, as `cpu.weight` already weights
+the CPU), not a move. Not measured yet: installing an image still loads it
+(~14 GB) into the app's daemon on ssd3, once per install, which may stall
+the same way while ssd3 is busy.
