@@ -71,6 +71,7 @@ from pathlib import Path
 
 from app import chunking
 from app.acquire import louvre as acquire_louvre
+from app.acquire import unit_images
 from app.backend import OriginForm, Template
 from app.plugins.met.source import MetRaw as UnitRaw, media_type_of
 from app.rage import degraded, scan
@@ -241,7 +242,7 @@ class LouvreSource:
                     found[ark] = mark
         for ark in sorted(found):
             files = [f for f in found[ark].parent.iterdir()
-                     if f.is_file() and not f.name.endswith(".staged")]
+                     if f.is_file() and unit_images.signed(found[ark], f)]
             stp = scan.of_stats([f.stat() for f in files])
             yield DocRef(source_id=self.source_id, native_id=acquire_louvre.native_id_of(ark),
                          locator=str(found[ark]),

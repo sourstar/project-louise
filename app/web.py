@@ -3002,12 +3002,21 @@ def _grow_view(collection) -> dict:
             "held": len(slice_scope.held_slices(collection) or ())}
 
 
-def _profile_label(collection: collections_mod.Collection) -> str:
+def _profile_label(collection: collections_mod.Collection, *,
+                   pass_profile: str | None = None, active: bool = False) -> str:
     """The card's profile: the file's, else the profiles of the slices it
     holds, by name (operator, 2026-11-02: wikipedia read "(hand-populated)"
-    while holding eleven languages); "(hand-populated)" only where the file
-    names neither."""
-    return collection.profile or ",".join(_profile_held(collection)) or "(hand-populated)"
+    while holding eleven languages); else the profile a fetch pass recorded
+    with its listing (`pass_profile`: the Louvre's `--profile full` pass,
+    2026-12-12, read "(hand-populated)" while it fetched 1,836 of 501,032 —
+    the file names the profile only once the pass completes), said as
+    running or as not finished; "(hand-populated)" only where none names one."""
+    named = collection.profile or ",".join(_profile_held(collection))
+    if named:
+        return named
+    if pass_profile:
+        return f"{pass_profile} ({'fetching' if active else 'fetch not finished'})"
+    return "(hand-populated)"
 
 
 def _profile_held(collection: collections_mod.Collection) -> list[str]:
@@ -3955,6 +3964,7 @@ def _collection_shelf(collection: collections_mod.Collection,
         "SELECT ts FROM events WHERE stage='discover' ORDER BY id DESC LIMIT 1").fetchone()
 
     fetched = None
+    listing = None
     spec = ACQUIRE_REGISTRY.get(collection.plugin)
     # RAGE's rule (app/rage/fetch_progress.py): a known total is shown, whoever fetches
     if fetch_progress.shows(collection, spec, con):
@@ -4235,7 +4245,8 @@ def _collection_shelf(collection: collections_mod.Collection,
         # what each stage counts up to: one answer for the bar, the colour
         # and the ETA, so they cannot disagree about what done means
         "stage_targets": stage_targets,
-        "profile": _profile_label(collection),
+        "profile": _profile_label(collection, pass_profile=(listing or {}).get("profile"),
+                                  active=bool(fetched and fetched.get("active"))),
         # the FULL id, never truncated: it names an embedding space uniquely,
         # and a prefix invites comparing prefixes — two spaces can share ten
         # hex chars and a truncated display would call them equal
