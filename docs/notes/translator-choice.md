@@ -634,3 +634,30 @@ no model entry uses it, and there is no parity or speed row.
 **Next, the operator's choice 2026-12-12 ("A and C, measure first, then we talk about the qualification"):**
 measure both 8-bit files on the live engine first: memory at rest, speed, the reranker's score agreement with
 f16, and whether the page rotation in a search stops with both. Qualification comes after.
+
+**Measured and adopted, 2026-12-12** (München, the live engine 2e4a80fb0fc3, node paused; raw
+/root/measure/q8/{out.txt,samples.txt,lists.jsonl}). The operator, in München's session: "Measure both now and
+adopt MADLAD 8bit anyway". **MADLAD Q8_0 is LIVE** under `louise-translate-madlad`: the model file now names
+madlad400-3b-mt-q8_0.gguf, the f16 backup is in /root/measure/q8/, and a cold load takes 6.1 s.
+
+| MADLAD | f16 | Q8_0 |
+|---|---|---|
+| one segment ×10, median | 262 ms | 201 ms |
+| a wave of 1 / 2 / 3 / 4 slots, 24 tokens | 456 / 555 / 531 / 587 ms | 356 / 474 / 468 / 494 ms |
+| per step at 4 slots | 24.5 ms | 20.6 ms |
+| at rest, VRAM / GTT | 6.8 / 1.0 GiB | 4.8 / 0.4–0.65 GiB |
+
+The reranker's Q8_0, as the test entry `louise-rerank-nemotron-1b-q8`, NOT live. 22 real lists captured from 3
+live searches (2–31 documents each):
+- time per rerank: 366 ms for f16 against 435 ms (+19 %, slower on every list);
+- at rest: 2.8 / 1.1 GiB against 2.1 / 0.5 GiB;
+- agreement with f16: Kendall tau median 1.000 (min 0.989), the same top 1 on 22 of 22;
+- each list's largest score difference is 0.06–0.28. That matters wherever scores are compared across lists: the
+  calibrated merge across collections (05 §5.6) would need its calibration measured again.
+
+With Q8_0 MADLAD and the f16 reranker, three gutenberg-nemo main searches, sampled every 0.2 s:
+- translation 1,062 / 1,041 / 1,119 ms (it was 1,347–2,404); reading 1,936 / 941 / 1,026 ms; the whole search
+  12.1 / 12.9 / 11.1 s;
+- the rotation goes on: MADLAD 4.9 → 2.5 GiB at each rerank stage, the chat 23.6 ↔ 19.1 GiB;
+- the card: chat 23,102 MiB, reranker 2,872, MADLAD 2,497 (it wants 4,915), the nemotron embedder 2,230, free
+  1,924 of 32,656. **About 0.5 GiB is still missing.**
