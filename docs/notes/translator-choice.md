@@ -732,3 +732,20 @@ The operator: "Check if such a kernel is already available, check also vllm". Re
 - **Faster than f16 would need int8 × int8 (int8 XMX):** oneDNN's s8 × s8 matmul with grouped scales,
   as vLLM's int4_gemm_w4a8.h does for int4. The activations are then quantized to int8 per token, so
   the scores move further than Q8_0's 0.06–0.28.
+- **Which would be fastest (2026-12-12, modelled, not measured).**
+  - The B70's XMX units do int8 at 367 TOPS dense (Intel's datasheet), and f16 at half that, about
+    183 TFLOPS.
+  - **The f16 reranker today runs at about 29–30 TFLOPS** (M2: 1,036 tokens in 67.6 ms and 2,060 in
+    159.2 ms; 2 × 973 M weights × tokens, plus bidirectional attention). That is about 16 % of the f16
+    peak, before any 8-bit question.
+  - Ranking:
+    1. int8 × int8 on the XMX units, scaled per 32 along K (2× f16's peak at best; the scores move);
+    2. f16 × s8 with in-kernel dequantization (about f16's speed);
+    3. today's dequantize-then-GEMM.
+  - Who writes the kernel matters as much as the type:
+    - oneDNN's GEMMs are machine code generated and tuned per card;
+    - hand-written SYCL (`joint_matrix`) is portable but leaves speed on the table — upstream's own
+      Q8_0 fused kernel lost to dequantize-then-GEMM at wide batches;
+    - ESIMD can approach library speed, at the most work.
+  - Profile the f16 path first. The benchmark should time oneMKL f16 against oneDNN f16 (deterministic)
+    as well as the 8-bit calls.
