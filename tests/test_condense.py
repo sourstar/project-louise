@@ -198,13 +198,18 @@ def test_the_sources_turn_keeps_the_standalone_question_when_the_turns_are_dropp
 
 def test_the_page_sends_its_conversation_and_new_conversation_ends_it():
     """The Ask page (ask.html): both of a question's jobs carry the last turns;
-    only a whole answer joins them; "new conversation" empties them."""
+    only a whole answer joins them; Ask (a new question) empties them, Follow up
+    keeps them."""
     from pathlib import Path
     page = (Path(__file__).resolve().parents[1] / "app" / "templates" / "ask.html").read_text()
     assert "history:pick?[]:convoTail()" in page, "a picked suggestion stands alone (§10.2)"
     assert "messages:[...convoTail(),{role:'user',content:q}]" in page
     assert "end.state==='done'&&mine===goSeq){\n    convoAdd(q,answerSrc);" in page
-    assert 'id="new-convo"' in page and "function newConversation(){convo=[]" in page
+    assert "function newConversation(){convo=[]" in page
+    # Ask starts a new conversation, Follow up keeps it (operator, 2026-12-12)
+    assert 'id="follow-btn"' in page and 'id="new-convo"' not in page
+    assert "function askOrAbort(){if(asking)return abortAsk(); newConversation(); return go()}" in page
+    assert "function followUp(){if(!asking)return go()}" in page
     assert f"CONVO_TURNS={condense.TURNS}" in page, "the page sends as many turns as the rewrite reads"
 
 

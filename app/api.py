@@ -41,7 +41,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from . import auth, cancel, collections as collections_mod, query_service, web
 from . import config, db, discovery, retrieval, llm, summarize, embeddings, fts, spaces
-from . import condense, idle_trim, node_state, plain_chat, speech
+from . import citations, condense, idle_trim, node_state, plain_chat, speech
 
 STATIC = Path(__file__).parent / "static"
 
@@ -1762,7 +1762,8 @@ def _chat_answer(body: ChatBody, query: str, result: dict, t0: float, trace=None
     if not body.stream:
         for attempt in range(CONTEXT_RETRIES + 1):
             try:
-                text = llm.chat(prompt.messages, temperature=body.temperature)
+                # cited by its numbered sources only (app/citations.py)
+                text = citations.clean(llm.chat(prompt.messages, temperature=body.temperature))
                 break
             except llm.ContextExceeded as e:
                 smaller = _refit(body, query, result, prompt, e)
@@ -1966,6 +1967,9 @@ def answer_parts(body: ChatBody, query: str, result: dict, t0: float, *,
     why: str | None = None
     ended = None                     # the stream's end (`llm.StreamEnd`), with where its time went
     written: list[str] = []          # the answer, for its PDF link (sources asked)
+    # A BLOCK'S LABEL IS NEVER WRITTEN AS A CITATION (app/citations.py;
+    # operator, 2026-12-12: "[reference][1]", "This fix must be architectural")
+    cited = citations.Stream()
     used = prompt.used
     if reads:
         # each source read as older language, for its badge on the page
@@ -1993,6 +1997,9 @@ def answer_parts(body: ChatBody, query: str, result: dict, t0: float, *,
             if kind == "delta":
                 if first is None:
                     first = time.time() - t0
+                value = cited.feed(value)
+                if not value:
+                    continue
                 chars += len(value)
                 if body.sources:
                     written.append(value)
@@ -2008,6 +2015,12 @@ def answer_parts(body: ChatBody, query: str, result: dict, t0: float, *,
     except GeneratorExit:
         stop.set()
         raise
+    tail = cited.flush()
+    if tail:
+        chars += len(tail)
+        if body.sources:
+            written.append(tail)
+        yield ("delta", tail)
     _log_reads(con, reads)
     secs = time.time() - t0
     # WHERE THE SECONDS BEFORE ITS FIRST WORD WENT (the Bug session, 2026-11-26:
