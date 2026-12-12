@@ -1361,13 +1361,19 @@ def test_refit_takes_a_reliability_file_or_layer_params_one_of_the_two(held_gb, 
     f = tmp_path / "rel.json"
     f.write_text("[]", encoding="utf-8")
     assert _refit(root, *FIT, extra=("--reliability", str(f))) == 2
-    assert "one of the two" in capsys.readouterr().err
+    assert "one of the three" in capsys.readouterr().err
     assert _refit(root) == 2
+    assert _refit(root, extra=("--reliability", str(f), "--reliability-of", "gb-editions")) == 2
+    assert "one of the three" in capsys.readouterr().err
     # gutenberg is no step-sister: refused in words, nothing written
     from tests.hold.test_reliability import _entry
     f.write_text(json.dumps([_entry()]), encoding="utf-8")
     tree = _tree(root)
     assert _refit(root, extra=("--reliability", str(f))) == 2
+    assert "step-sister" in capsys.readouterr().err
+    assert _tree(root) == tree
+    # an index adopted from another sister (09 §9.3 `adopted`, 2026-12-12): gutenberg is none
+    assert _refit(root, extra=("--reliability-of", "gb-editions")) == 2
     assert "step-sister" in capsys.readouterr().err
     assert _tree(root) == tree
 
@@ -1424,3 +1430,39 @@ def test_an_acknowledgement_in_bare_hex_is_kept_as_licensing_reads_it(held_gb, m
     assert refit_mod._ack_kept(root, NAME) is None
     _ack(root, old, "11" * 32)
     assert "hold collection ack" in refit_mod._ack_kept(root, NAME)
+
+
+def test_the_dry_run_of_an_adoption_says_adopted_from_whom_and_where_the_methods_differ(
+        tmp_path, monkeypatch, capsys):
+    """`refit <her> --reliability-of <sister> --dry-run` (09 §9.3 `adopted`,
+    2026-12-12): the index line says ADOPTED, from whom, on which sample and
+    that it is not measured on her own; the methods line names the paths
+    where the two methods differ. The planner is stubbed: what is printed is
+    under test, the refit's own run is the --reliability path's."""
+    from app.hold import collection as col_mod, reliability as rel
+    from tests.hold.test_reliability import GOLDEN, LOUVRE_FIELDS, _entry, _sister
+    met = _sister(lambda m: [_entry(m, GOLDEN["units"], sample={"id": "met-campaign-1+met-campaign-2",
+                                                                "seed": None})])
+    louvre = _sister(fields=LOUVRE_FIELDS)
+    monkeypatch.setattr(refit_mod, "predecessor", lambda root, name: louvre)
+    monkeypatch.setattr(col_mod, "resolve", lambda root, name: (name, met))
+    seen = {}
+
+    def plan(root, name, layers, *, make, **kw):
+        new = make(louvre)
+        seen["codex"] = new
+        return {"from": louvre.collection_id, "to": new.collection_id, "codex": new, "uncut": [],
+                "kept_errors": [], "parts": [], "others": [], "others_to": {}, "sweep": {},
+                "effects": [], "datasets": [], "refusals": []}
+    monkeypatch.setattr(refit_mod, "plan", plan)
+    args = ["hold", "collection", "refit", "louvre-described", "--root", str(tmp_path),
+            "--reliability-of", "met-described", "--dry-run"]
+    assert louise.main(args) == 0
+    out = capsys.readouterr().out
+    (e,) = seen["codex"].reliability
+    assert e["adopted"] == louise._utc_now()[:10] and e["carried_from"] == met.reliability[0]["method"]
+    assert "R 80.9 [79.6, 82.1], 221 units — ADOPTED" in out
+    assert "from met-described" in out and "sample met-campaign-1+met-campaign-2" in out
+    assert "not measured on louvre-described's own" in out
+    assert "louvre-described's differs from met-described's in: check.fields" in out
+    assert rel.method_diff(met.step_of["method"], louvre.step_of["method"]) == ["check.fields"]

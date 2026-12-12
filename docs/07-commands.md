@@ -127,7 +127,12 @@ louise hold
                                                                        Every case keeps the new collection PAUSED from before her file exists until her gate has run
                                                                        (added 2026-11-08: legi's gate lost her writer to the worker), then resumes her, unless the operator
                                                                        had paused her; a worker already holding her writer is waited for, at most 600 s
-              refit <collection> --layer-param KEY=VALUE [--layer-param …] | --reliability FILE [--processes N] [--affected-max N] [--dry-run]
+              refit <collection> --layer-param KEY=VALUE [--layer-param …] | --reliability FILE | --reliability-of SISTER [--processes N] [--affected-max N] [--dry-run]
+                (--reliability-of, added 2026-12-12, the operator: "Use the same reliability index of the Met described"):
+                 SISTER's pooled default index ADOPTED for this step-sister's method (09 §9.3 `adopted`) — her counts,
+                 sample and rubric, `carried_from` her method, `adopted` today; refused where SISTER holds no index, where
+                 the two methods are one, or where SISTER's entry has a stratum; the dry run says ADOPTED, from whom,
+                 and names the paths where the two methods differ
                 (--reliability, added 2026-12-08, the operator: "Build the reliability writer yourself"): a step-sister's
                  default reliability index, a JSON list of 09 §9.3 entries, written into her Codex at version 14 —
                  the same offline pass, no document reset and no part cut again (the index is in no record byte),

@@ -14,7 +14,7 @@ import pytest
 
 from app.hold import codex as cx, reliability as rel
 from app.hold.codex import CodexError
-from tests.hold.test_codex_step import _step
+from tests.hold.test_codex_step import _check, _step
 
 GOLDEN = json.loads((Path(__file__).parent.parent / "fixtures" / "reliability"
                      / "met-described-2026-12-08.json").read_text(encoding="utf-8"))
@@ -111,6 +111,9 @@ def test_an_entry_of_another_method_than_hers_is_refused():
     (lambda e: e.update(stratum={"not a field": "x"}), "stratum"),
     (lambda e: e.update(carried_from=e["method"]), "carried_from"),
     (lambda e: e.update(R="80.9"), "unknown"),
+    (lambda e: e.update(adopted=None), "adopted"),
+    (lambda e: e.update(adopted="12 Dec 2026", carried_from="sha256:" + "b" * 64), "adopted"),
+    (lambda e: e.update(adopted="2026-12-12"), "names no method"),
 ])
 def test_a_malformed_entry_is_refused(change, words):
     e = _entry()
@@ -155,3 +158,70 @@ def test_load_reads_a_list_or_one_entry(tmp_path):
     f.write_text("{", encoding="utf-8")
     with pytest.raises(CodexError, match="JSON"):
         rel.load(f)
+
+
+# --------------------------------------------------------------------------
+# an index ADOPTED from another step-sister (09 §9.3, amended 2026-12-12;
+# operator: "Use the same reliability index of the Met described")
+
+#: the Louvre's attribution fields (app/plugins/louvre/source.py), against
+#: the Met's in `_check`: the two sisters' methods differ in `check.fields`
+LOUVRE_FIELDS = {"makers": ["creators"], "begin": "extra.dateCreated.startYear",
+                 "end": "extra.dateCreated.endYear", "date": "extra.displayDateCreated"}
+
+
+def _sister(entries=None, fields=None):
+    d = _step(check=_check(**({"fields": fields} if fields else {})))
+    c = cx.from_dict(d)
+    if entries is None:
+        return c
+    d["version"] = cx.RELIABILITY_VERSION
+    d["reliability"] = entries(rel.method_digest(d["step_of"]["method"]))
+    return cx.from_dict(d)
+
+
+def test_an_adopted_entry_is_valid_and_absent_elsewhere_so_no_entry_written_moves():
+    e = _entry(carried_from="sha256:" + "b" * 64, adopted="2026-12-12")
+    rel.validate([e])
+    assert "adopted" not in _entry(), "an entry not adopted carries no key, never null"
+    assert rel.shown(e) == rel.shown(_entry(carried_from="sha256:" + "b" * 64))
+
+
+def test_adopt_takes_the_sisters_counts_for_her_own_method_naming_the_sisters():
+    met = _sister(lambda m: [_entry(m, GOLDEN["units"], sample={"id": "met-campaign-1+met-campaign-2",
+                                                                "seed": None})])
+    louvre = _sister(fields=LOUVRE_FIELDS)
+    mine = rel.method_digest(louvre.step_of["method"])
+    (a,) = rel.adopt(met, louvre, "2026-12-12")
+    (m,) = met.reliability
+    assert a["method"] == mine != m["method"]
+    assert a["carried_from"] == m["method"] and a["adopted"] == "2026-12-12"
+    assert {k: a[k] for k in ("stratum", "units", "sample", "rubric", "scored")} == \
+        {k: m[k] for k in ("stratum", "units", "sample", "rubric", "scored")}
+    assert rel.r(a) == rel.r(m) and rel.shown(a) == rel.shown(m) == "R 80.9 [79.6, 82.1], 221 units"
+    new = rel.with_index(louvre, rel.adopt(met, louvre, "2026-12-12"))
+    assert new.version == 14 and new.space_id == louvre.space_id
+    assert cx.loads(new.canonical()) == new
+    assert rel.method_diff(met.step_of["method"], louvre.step_of["method"]) == ["check.fields"]
+
+
+def test_adopt_refuses_no_index_her_own_method_and_a_stratum_of_the_other_source():
+    louvre = _sister(fields=LOUVRE_FIELDS)
+    with pytest.raises(CodexError, match="no reliability index"):
+        rel.adopt(_sister(), louvre, "2026-12-12")
+    same = _sister(lambda m: [_entry(m)])
+    with pytest.raises(CodexError, match="nothing is adopted"):
+        rel.adopt(same, _sister(), "2026-12-12")
+    strata = _sister(lambda m: [_entry(m, stratum={"extra.department": "Asian Art"})])
+    with pytest.raises(CodexError, match="pooled index"):
+        rel.adopt(strata, louvre, "2026-12-12")
+    import dataclasses
+    with pytest.raises(CodexError, match="step-sister"):
+        rel.adopt(cx.from_dict(_v14()), dataclasses.replace(louvre, step_of=None), "2026-12-12")
+
+
+def test_method_diff_names_the_paths_two_levels_deep():
+    a = {"model": {"weights": "w", "label": "x"}, "check": {"version": 3, "fields": {"date": "date"}}}
+    b = {"model": {"weights": "w", "label": "y"}, "check": {"version": 3, "fields": {"date": "d2"}}}
+    assert rel.method_diff(a, b) == ["check.fields", "model.label"]
+    assert rel.method_diff(a, a) == []

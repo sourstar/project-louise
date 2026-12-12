@@ -30,7 +30,9 @@ corpus: a collection holds only what its corpus states (CLAUDE.md,
   entry) are 1.0 by rule. Nothing is stored for them.
 - A machine claim's R is its method's measured score for the claim's
   stratum. A method or stratum with no campaign reads "not measured". It
-  never borrows another method's or another stratum's R.
+  never borrows another method's or another stratum's R — unless the
+  operator's word ADOPTS another step-sister's index for it, entry by entry,
+  marked `adopted` and said beside the R (§3, §9; amended 2026-12-12).
 - The source's KIND (non-fiction, fiction, memoir) is not a number in R. It
   is a label shown beside the claim ("from a novel"), read from the
   source's own record where the record states it. A novel's claim that a
@@ -48,6 +50,25 @@ corpus: a collection holds only what its corpus states (CLAUDE.md,
 - **RULE 1 carry.** A changed method whose outputs on the campaign's sample
   are byte-identical to the scored ones takes the scored counts, saying so
   (`carried_from`). No new campaign is needed.
+- **Adoption** (*amended 2026-12-12*, the operator: "Use the same reliability
+  index of the Met described"). The operator's word may give a step-sister
+  another sister's pooled index (`stratum` {}) where her method's outputs are
+  NOT shown equal on the sample: her check reads other fields of another
+  source, and the sample was drawn from the other source's records. The entry
+  keeps the counts, sample, rubric and date, takes her `method`, names the
+  other's in `carried_from`, and carries `adopted: "<date>"` (09 §9.3). It
+  is not a measurement of her method or her records, and a reader says so
+  beside the R: "measured for met-described, adopted 2026-12-12". A campaign
+  of her own arrives as a review (§6), beside the default. A sister's entry
+  with a stratum is not adopted: its fields are the other source's. Written by
+  `hold collection refit <her> --reliability-of <sister>`.
+  - *Why a key and not `carried_from` alone*: `carried_from` says the outputs
+    are byte-identical, which a verifier can check; an adoption is a decision,
+    which no one can check. A reader must be able to tell the two apart.
+  - *Why not the seed*: the interval's seed keeps `method` (§5). For the Met's
+    221 units under three other method digests, the displayed interval is the
+    same, [79.6, 82.1].
+
 - **The stratum** is a set of `field: value` conditions on the SOURCE
   record's own fields: language and its time frame for gutenberg-data, the
   department for the Met. It is read from the corpus, never from outside.
@@ -196,3 +217,24 @@ Codex, which holds the pooled entry alone):
 
 The difference, 0.2 points, lies well inside the interval.
 
+## 9. louvre-described's default (2026-12-12): ADOPTED
+
+The operator, through München: "Use the same reliability index of the Met
+described".
+
+- Her entry is met-described's §8 entry with her own `method`;
+  `carried_from` is sha256:0accbd10…9978 (met-described's method) and
+  `adopted` is the day of her refit. R 80.9 [79.6, 82.1], 221 units: the
+  Met's objects, not hers.
+- Her method differs from met-described's in `check.fields` at least: the
+  Louvre's makers and dates (`extra.dateCreated.*`, `extra.displayDateCreated`),
+  and no object or medium check. The refit's dry run names every path that
+  differs. The engine, config and set may differ too if the describer's run
+  changed since met-described was made.
+- What it does not measure:
+  - the French records the corrector reads against;
+  - the Louvre's photography;
+  - her check, which corrects and cuts what disagrees with the Louvre's own
+    fields.
+  A Louvre campaign scored with the same rubric would arrive as a review
+  (§6), beside this default.
