@@ -332,3 +332,63 @@ def test_the_plan_says_where_its_time_went(isolated_config, monkeypatch):
     assert retrieval._plan_split(p) == {"languages_reading": p.reading_ms,
                                         "languages_translation": p.translate_ms}
     assert retrieval._plan_split(language_plan.plan("la baleine blanche", [c], False)) == {}
+
+
+def _fake_mt(monkeypatch, delay: float) -> list:
+    """The translation model, faked: every call it gets, and `delay` each."""
+    import time as time_
+    from app import translate as mt
+    calls: list = []
+    monkeypatch.setattr(mt, "available", lambda: True)
+    monkeypatch.setattr(mt, "languages", lambda: frozenset({"de", "en", "fr", "hu", "la"}))
+
+    def translate(items):
+        calls.append(sorted(code for _, code in items))
+        time_.sleep(delay)
+        return [f"[{code}] {text}" for text, code in items]
+    monkeypatch.setattr(mt, "translate", translate)
+    return calls
+
+
+def test_the_translation_runs_beside_the_reading(isolated_config, monkeypatch):
+    """München, 2026-12-12: the reading (2.3-2.8 s) and the translation
+    (1.6-2.2 s) ran one after the other. The query as typed is translated
+    while it is read; the plan waits for the longer of the two, not both."""
+    import time as time_
+    c = collections_mod.default_collection()
+    _dominant(c)
+    calls = _fake_mt(monkeypatch, 0.3)
+    monkeypatch.setattr(llm, "language_restriction",
+                        lambda q: time_.sleep(0.3) or llm.Reading([], q, "fr"))
+    t0 = time_.monotonic()
+    p = language_plan.plan("la chasse à la baleine", [c], True)
+    took = time_.monotonic() - t0
+    assert p.translations == {"de": "[de] la chasse à la baleine", "en": "[en] la chasse à la baleine"}
+    assert p.by == "translation model" and p.status == "ok"
+    assert calls == [["de", "en"]], "asked once, beside the reading"
+    assert took < 0.5 and p.translate_ms < 150, (took, p.translate_ms)
+
+
+def test_a_reading_that_names_another_language_asks_only_what_is_missing(isolated_config,
+                                                                         monkeypatch):
+    c = collections_mod.default_collection()
+    _dominant(c)
+    calls = _fake_mt(monkeypatch, 0.0)
+    monkeypatch.setattr(language_plan, "_query_lang",
+                        lambda reading, text, cs, held: (reading.lang, "reading") if reading
+                        else ("en", "guess"))
+    monkeypatch.setattr(llm, "language_restriction", lambda q: llm.Reading([], q, "de"))
+    p = language_plan.plan("whale hunt", [c], True)
+    assert calls == [["de"], ["en"]], "ahead: de (en guessed as its own); then en, once de was read"
+    assert p.translations == {"en": "[en] whale hunt"}, "never the query's own language"
+
+
+def test_a_restriction_with_another_core_translates_it_anew(isolated_config, monkeypatch):
+    c = collections_mod.default_collection()
+    _dominant(c)
+    calls = _fake_mt(monkeypatch, 0.0)
+    monkeypatch.setattr(llm, "language_restriction",
+                        lambda q: llm.Reading(["de"], "whale hunt", "en"))
+    p = language_plan.plan("whale hunt, German books only", [c], True)
+    assert p.only == ("de",) and p.translations == {"de": "[de] whale hunt"}
+    assert calls[-1] == ["de"] and len(calls) == 2, calls
