@@ -3,6 +3,7 @@
          xmlns:dcterms="http://purl.org/dc/terms/"
          xmlns:pgterms="http://www.gutenberg.org/2009/pgterms/">
   <pgterms:ebook rdf:about="ebooks/10002">
+    <dcterms:issued rdf:datatype="http://www.w3.org/2001/XMLSchema#date">2003-11-01</dcterms:issued>
     <dcterms:title>A Plain Walk</dcterms:title>
     <dcterms:creator>
       <pgterms:agent rdf:about="2009/agents/900002">

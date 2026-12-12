@@ -51,6 +51,7 @@ from .rage.dispatch import Level
 from .acquire import engine as acquire_engine
 from .acquire import claim as acquire_claim
 from .acquire import backoff as acquire_backoff
+from .acquire import cutoff_hold as acquire_cutoff_hold
 from .acquire.spec import DiskPreflightError, LicenseAckRequiredError
 from .acquire.spec import TransportError as AcquireTransportError
 from .acquire.specs import ACQUIRE_REGISTRY
@@ -3104,6 +3105,19 @@ def _acquire_worker(collection, spec, profile: str, reason: str) -> None:
             db.log_event(con, "warn", "acquire",
                          f"corpus fetch ({reason}) deferred — manifest busy "
                          f"({e}); retrying in {CLAIM_READ_AGAIN_S:.0f} s")
+        except sqlite3.OperationalError:
+            pass                    # the retry is armed: the line is a courtesy
+    except acquire_cutoff_hold.CutoffHold as e:
+        # A PERIOD'S CUTOFF HOLDS THE FETCH until its snapshot is made
+        # (app/acquire/cutoff_hold.py; the snapshot keeper makes it): asked
+        # again every RETRY_S, never a failure
+        wait = max(1.0, float(e.retry_in or 0.0))
+        with _acquire_lock:
+            _claim_retries[collection.name] = time.time() + wait
+            _retry_reason[collection.name] = f"snapshot {e.period}"
+        try:
+            db.log_event(con, "info", "acquire",
+                         f"corpus fetch ({reason}) held — {e}; asked again in {wait:.0f} s"[:600])
         except sqlite3.OperationalError:
             pass                    # the retry is armed: the line is a courtesy
     except acquire_engine.ListingDeferred as e:

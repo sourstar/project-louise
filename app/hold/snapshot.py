@@ -650,6 +650,48 @@ def create(root, ref: str, *, snapshot_id: str | None = None, log=print,
     # 09 §9.4's form, and a snapshot within a period only where the chain can
     # take it: refused before a part is read (amended 2026-12-08)
     check_id(shard_dir, codex, name, snapshot_id)
+    # A PERIOD OF A RECORD-DATE ORIGIN IS FROZEN FROM A BUILD CUT AT ITS
+    # CUTOFF (06 §6.2): until 2026-12-12 the build applied none, and a Met
+    # snapshot held whatever the corpus held when it was built
+    want = rec.build_until(codex, snapshot_id)
+    from app.pack import build as pack_build
+    from app.pack import cutoff as cutoff_mod
+    cut = pack_build.staged_until(staging) or ""
+    if cut and cut != (want or ""):
+        # A BUILD CUT AT ANOTHER INSTANT left out records this snapshot holds
+        # (a within-period snapshot holds every record at the instant it is
+        # made; another period's, those before its own cutoff)
+        raise CodexError(
+            f"{name}: the staged build was cut at {cut}, and snapshot {snapshot_id} is cut "
+            f"{'at ' + want if want else 'at the instant it is made'} — `louise hold records build "
+            f"{name} --snapshot {snapshot_id}` builds to it (06 §6.2 record-date; nothing was written)")
+    if want is not None:
+        newest = pack_build.staged_newest(staging)
+        undated = pack_build.staged_undated(staging)
+        if newest is None or undated is None:
+            raise CodexError(
+                f"{name}: snapshot {snapshot_id} is cut at {want} ({cutoff_mod.rule_for(codex.plugin)}), "
+                f"and the staged build does not say how new its records are (built before "
+                f"2026-12-12) — `louise hold records build {name} --snapshot {snapshot_id}` builds to "
+                f"it (06 §6.2 record-date; nothing was written)")
+        if newest > want:
+            how = ("its origin replaces a record in place, so one dated past the cutoff is not "
+                   "the record at it: the period's snapshot is made before the fetch lands "
+                   "anything past its cutoff (app/acquire/cutoff_hold.py)"
+                   if cutoff_mod.refuses(codex.plugin) else
+                   f"`louise hold records build {name} --snapshot {snapshot_id}` leaves them out, "
+                   f"each named")
+            raise CodexError(
+                f"{name}: snapshot {snapshot_id} is cut at {want} ({cutoff_mod.rule_for(codex.plugin)}), "
+                f"but the staged build holds a record dated {newest}, after it — {how} "
+                f"(06 §6.2 record-date; nothing was written)")
+        if undated:
+            raise CodexError(
+                f"{name}: snapshot {snapshot_id} is cut at {want} ({cutoff_mod.rule_for(codex.plugin)}), "
+                f"but the staged build was made without a cutoff and kept {undated}, which has no "
+                f"cutoff date ({cutoff_mod.KEY_OF[codex.plugin]}) — a cut leaves it out, named "
+                f"`cutoff-undated`: `louise hold records build {name} --snapshot {snapshot_id}` builds "
+                f"to it (06 §6.2 record-date; nothing was written)")
 
     con = sqlite3.connect(db_path)
     con.row_factory = sqlite3.Row

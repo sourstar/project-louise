@@ -64,10 +64,24 @@ def test_medline_parses_the_revised_date():
 def _stamp_issued(corpus_dir: Path, dates: dict[int, str]) -> None:
     for book_id, date in dates.items():
         rdf = corpus_dir / str(book_id) / f"pg{book_id}.rdf"
-        text = rdf.read_text(encoding="utf-8")
-        assert "dcterms:issued" not in text
-        text = text.replace("<dcterms:title>", f"<dcterms:issued>{date}</dcterms:issued>\n    <dcterms:title>", 1)
-        rdf.write_text(text, encoding="utf-8")
+        rdf.write_text(redate(rdf.read_text(encoding="utf-8"), date), encoding="utf-8")
+
+
+def redate(text: str, date: str | None) -> str:
+    """A catalogue entry released on `date`, or with no `dcterms:issued`
+    (None). The fixture's entries carry one, as every real pg<N>.rdf does."""
+    text = re.sub(r"\s*<dcterms:issued[^>]*>[^<]*</dcterms:issued>", "", text, count=1)
+    if date is None:
+        return text
+    return text.replace("<dcterms:title>", f"<dcterms:issued>{date}</dcterms:issued>\n    <dcterms:title>", 1)
+
+
+def undate(corpus_dir: Path, *book_ids: int) -> None:
+    """The origin gives these books (every fixture book when none is named)
+    no release date: what `cutoff-undated` is about (06 §6.2, choice A)."""
+    for book_id in book_ids or (10001, 10002, 10003):
+        rdf = corpus_dir / str(book_id) / f"pg{book_id}.rdf"
+        rdf.write_text(redate(rdf.read_text(encoding="utf-8"), None), encoding="utf-8")
 
 
 def test_gutenberg_pack_until_keeps_only_books_released_by_the_cutoff(isolated_config, tmp_path, corpus_dir):

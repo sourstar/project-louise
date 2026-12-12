@@ -63,6 +63,13 @@ class BuildError(RuntimeError):
     pass
 
 
+class PastCutoff(BuildError):
+    """A record dated after the cutoff at an origin that replaces records in
+    place (app/pack/cutoff.py `REFUSES_PAST_CUTOFF`): the build is refused,
+    and that period's snapshot cannot be made (app/hold/update.py's live
+    chain records it missed)."""
+
+
 def _refuse_uncredited_origin(collection, record: dict) -> None:
     """06 §6.4 (main 8068727): a record located IN an archive — its
     `origin` a URL under a registered archive's base — must be located in
@@ -1331,7 +1338,21 @@ def _pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_
                 # check reproduces, and without it that check could compare only
                 # a count (09 §9.5).
                 pbuf = part["buf"]
+                newest = _newest_key(origin, pbuf)
+                undated_uid = _first_undated(origin, pbuf)
                 con_build.execute("BEGIN IMMEDIATE")
+                if newest is not None:
+                    # THE NEWEST RECORD DATE THE BUILD HOLDS (cutoff.py), with
+                    # the part that holds it, in the same transaction: what
+                    # `snapshot create` checks a period's cutoff against
+                    prior = _meta(con_build, NEWEST_KEY)
+                    if prior is not None and newest > prior:
+                        _set_meta(con_build, NEWEST_KEY, newest)
+                if undated_uid is not None and _meta(con_build, UNDATED_KEY) == "":
+                    # A RECORD WITH NO CUTOFF DATE KEPT (a build without a
+                    # cutoff): a cut at one leaves it out (06 §6.2,
+                    # `cutoff-undated`), so this build is not that cut
+                    _set_meta(con_build, UNDATED_KEY, undated_uid)
                 con_build.execute(
                     "INSERT OR REPLACE INTO shards(slice,n,path,records,chunks,bytes,sha256,first_uid,"
                     "last_uid,last_ord,id_min,id_max,layers,written_at,"
@@ -1532,6 +1553,19 @@ def _pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_
                                       (prow["uid"], f"pack: parsed uid {record['uid']} != manifest uid"))
                     continue
                 outside = cutoff_mod.excluded(origin, record, until)
+                if (outside is not None and outside.startswith("after cutoff")
+                        and cutoff_mod.refuses(origin)):
+                    # A LAST-CHANGE DATE AT AN ORIGIN THAT REPLACES IN PLACE
+                    # (cutoff.py): this record's state at the cutoff is gone,
+                    # so neither leaving it out nor keeping it is the origin
+                    # at the cutoff. Refused, named, before a part is promoted
+                    raise PastCutoff(
+                        f"{record['uid']}: {outside} — {collection.name}'s origin replaces a record in "
+                        f"place and dates it by its last change ({cutoff_mod.rule_for(origin)}), so its "
+                        f"state at the cutoff is no longer held. It landed after the period closed: the "
+                        f"period's snapshot is made before the fetch lands anything past its cutoff "
+                        f"(app/acquire/cutoff_hold.py); a snapshot within the next period holds it "
+                        f"(09 §9.4). Nothing was promoted")
                 if outside is not None:
                     n_skipped += 1
                     undated_out += outside.startswith("no cutoff date")
@@ -1733,6 +1767,12 @@ def build(collection, pack_dir: Path, *, snapshot: str | None = None, name: str 
             raise BuildError(f"{pack_dir} was started with --until {prior_until or 'none'}; "
                              f"a different cutoff needs a new pack directory")
         _set_meta(con_build, "until", until or "")
+        if (_meta(con_build, NEWEST_KEY) is None
+                and con_build.execute("SELECT 1 FROM shards LIMIT 1").fetchone() is None):
+            # tracked from the first part on; a build resumed from parts
+            # written before it was tracked leaves it unset — unknown, never 0
+            _set_meta(con_build, NEWEST_KEY, "")
+            _set_meta(con_build, UNDATED_KEY, "")
         _set_meta(con_build, "plugin", origin)
         _set_meta(con_build, "records_per_shard", rps)
         if _meta(con_build, "plan_done") == "1":
@@ -1795,6 +1835,61 @@ def say_skipped(result: "BuildResult") -> str:
     return (f"{result.skipped} document(s) SKIPPED, no record made: {shown}"
             + (f"; {more} other kind(s)" if more > 0 else "")
             + f" — each reason in {BUILD_DIR}/{BUILD_DB}'s `skipped` table")
+
+
+#: build.db meta: the newest per-record cutoff date among the records the
+#: build wrote (app/pack/cutoff.py `record_key`); "" where none carried one,
+#: absent where the build predates it (2026-12-12)
+NEWEST_KEY = "newest_key"
+
+
+#: build.db meta: the uid of the first record the build KEPT with no cutoff
+#: date under a per-record rule ("" for none; absent where the build predates
+#: it) — kept only by a build without a cutoff, which a cut would have left out
+UNDATED_KEY = "undated_uid"
+
+
+def _newest_key(plugin: str, records) -> str | None:
+    keys = [k for k in (cutoff_mod.record_key(plugin, r) for r in records) if k is not None]
+    return max(keys) if keys else None
+
+
+def _first_undated(plugin: str, records) -> str | None:
+    if plugin not in cutoff_mod.KEY_OF:
+        return None
+    return next((str(r.get("uid")) for r in records if cutoff_mod.record_key(plugin, r) is None), None)
+
+
+def staged_newest(pack_dir: Path) -> str | None:
+    """The newest record date the staged build holds ("" for none dated), or
+    None where no build is staged or it predates the record."""
+    return _staged_meta(pack_dir, NEWEST_KEY)
+
+
+def staged_undated(pack_dir: Path) -> str | None:
+    """The first record the staged build kept with no cutoff date ("" for
+    none), or None where no build is staged or it predates the record."""
+    return _staged_meta(pack_dir, UNDATED_KEY)
+
+
+def staged_until(pack_dir: Path) -> str | None:
+    """The cutoff a staged build was started to ("" for none), or None where
+    no build is staged — read without creating anything."""
+    return _staged_meta(pack_dir, "until")
+
+
+def _staged_meta(pack_dir: Path, key: str) -> str | None:
+    path = Path(pack_dir) / BUILD_DIR / BUILD_DB
+    if not path.is_file():
+        return None
+    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        row = con.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+    except sqlite3.OperationalError:
+        return None
+    finally:
+        con.close()
+    return row[0] if row else None
 
 
 def clean_build_state(pack_dir: Path) -> None:
