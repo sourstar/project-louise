@@ -54,26 +54,19 @@ _lock = threading.Lock()
 _languages: tuple[float, frozenset[str]] | None = None
 
 
-#: THE READER'S SPEED CHOICE (operator, 2026-11-09, choice B: the Ask page's
-#: "Quality / Speed" switch): with Speed on, nothing here is asked — every
-#: caller falls back to the chat model already on the card (`llm.translate_query`,
-#: `llm.translate_texts`), and MADLAD is not loaded for that question (8 GB)
-_speed: contextvars.ContextVar[bool] = contextvars.ContextVar("louise_translate_speed", default=False)
-
-
+#: THE READER'S SPEED CHOICE NO LONGER SWITCHES THE TRANSLATOR (operator,
+#: 2026-12-12: "The translation model is faster than the chat model's
+#: translation thus it shall be used in both profiles"; it was the chat
+#: model under Speed since 2026-11-09, choice B). `speed` is kept a no-op
+#: for its callers; Speed is the Quick text search and no period reading.
 @contextmanager
 def speed(on: bool):
-    """The block's translations by the chat model when `on` (the reader's
-    Speed), by the translation model otherwise (Quality, the default)."""
-    token = _speed.set(bool(on))
-    try:
-        yield
-    finally:
-        _speed.reset(token)
+    """A no-op since 2026-12-12: the translation model under Speed too."""
+    yield
 
 
 def available() -> bool:
-    return bool(config.TRANSLATE_URL) and not _speed.get()
+    return bool(config.TRANSLATE_URL)
 
 
 def health_url() -> str:

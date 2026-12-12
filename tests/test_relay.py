@@ -222,10 +222,10 @@ def test_an_answer_job_relays_the_models_words(isolated_config, monkeypatch):
     assert got[-1][1] == "end" and got[-1][2]["state"] == "done"
 
 
-def test_speed_translates_with_the_chat_model_and_never_asks_the_translation_model(isolated_config, monkeypatch):
-    """Operator, 2026-11-09, choice B: the Ask page's Quality / Speed. With
-    Speed the translation model is not asked (nor loaded) for the search or
-    the entries; Quality (the default) is as before."""
+def test_the_translation_model_translates_under_speed_and_quality(isolated_config, monkeypatch):
+    """Operator, 2026-11-09, choice B: Speed translated with the chat model;
+    2026-12-12: "The translation model is faster than the chat model's
+    translation thus it shall be used in both profiles"."""
     from app import config, llm, translate as mt
     from app.api import app
     monkeypatch.setattr(config, "TRANSLATE_URL", "http://mt")
@@ -239,12 +239,10 @@ def test_speed_translates_with_the_chat_model_and_never_asks_the_translation_mod
         r = c.post("/ask/relay", json={"kind": "search", "search": {"query": "balene", "speed": speed}})
         job = relay.get(r.json()["id"], "guest:None")
         _wait(lambda: job.state == relay.DONE)
-    assert seen == [True, False], "Speed: no translation model for the search"
+    assert seen == [True, True], "the translation model for the search, either way"
     got = c.post("/ask/translate", json={"lang": "en", "speed": True,
                                          "items": [{"id": "t1", "text": "Moby Dick, la balena", "src": "it"}]}).json()
-    assert asked == [] and got["items"]["t1"].startswith("chat:"), got
-    c.post("/ask/translate", json={"lang": "en", "items": [{"id": "t2", "text": "Il vecchio e il mare", "src": "it"}]})
-    assert asked, "Quality: the translation model, as before"
+    assert asked and not got["items"]["t1"].startswith("chat:"), got
 
 
 def test_a_search_frees_the_card_around_itself_and_the_page_s_activity_keeps_the_question_open(

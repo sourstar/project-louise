@@ -1182,7 +1182,14 @@ class SearchBody(BaseModel):
     verify: bool = False                   # blocking verify-on-use (§6 T4)
     # 05 §5.6: how many of each list the reranker orders — 50 by default
     rerank_depth: int = Field(retrieval.RERANK_TOP_N, ge=1, le=retrieval.MAX_RERANK_DEPTH)
-    all_languages: bool = False            # every language held, not only the main ones
+    # the LANGUAGE SCOPE (operator, 2026-12-12): "main" (default),
+    # "extended" (all but the very rare languages), "all"; True as "all"
+    all_languages: Literal["main", "extended", "all"] | bool = False
+    # the Ask page's Speed and Quick (operator, 2026-12-12: "Add speed and
+    # quick to /api/search too"): Speed reads no older language with its
+    # period's help; Quick searches only the query's language and English
+    speed: bool = False
+    quick: bool = False
     # the search's kind (docs/notes/fact-fiction-search.md): facts leave out
     # literary works, literature keeps them alone, all is every result; auto
     # (the default) decides from the question, and the result says which
@@ -1197,10 +1204,12 @@ CLIENT_GONE = 499
 
 
 def _search_and_log(body: SearchBody) -> dict:
-    result = _run_search(body.collections, body.query, body.k, body.mode, body.translate,
-                         **({"annotations": body.annotations} if body.annotations is not None else {}),
-                          verify=body.verify, rerank_depth=body.rerank_depth,
-                          all_languages=body.all_languages, kind=body.kind)
+    from . import language_plan, reading
+    with language_plan.quick(body.quick), reading.quality(not body.speed):
+        result = _run_search(body.collections, body.query, body.k, body.mode, body.translate,
+                             **({"annotations": body.annotations} if body.annotations is not None else {}),
+                             verify=body.verify, rerank_depth=body.rerank_depth,
+                             all_languages=body.all_languages, kind=body.kind)
     con = _log_con()   # the query log is the node's (state/node.sqlite)
     db.log_query(con, "search", body.query, body.mode, body.k, result["timings"],
                  len(result["hits"]), _source_qualified_ids(result["hits"]))
@@ -1285,7 +1294,7 @@ class ChatBody(BaseModel):
     # page's hits come from the same search
     limit: int = Field(retrieval.DEFAULT_RESULTS, ge=1, le=retrieval.MAX_RESULTS)
     rerank_depth: int = Field(retrieval.RERANK_TOP_N, ge=1, le=retrieval.MAX_RERANK_DEPTH)
-    all_languages: bool = False            # the page's own choice, so both searches match
+    all_languages: Literal["main", "extended", "all"] | bool = False   # the page's own choice, so both searches match
     # the search's kind (docs/notes/fact-fiction-search.md): facts leave out
     # literary works, literature keeps them alone, all is every result; auto
     # (the default) decides from the question, and the result says which

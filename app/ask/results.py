@@ -261,7 +261,7 @@ def _refs_store():
 def search(query: str, *, collections: list[str] | None = None, space: str | None = None,
            filters: dict[str, Any] | None = None, limit: int = DEFAULT_LIMIT,
            rerank_depth: int = DEFAULT_DEPTH, as_of: str | None = None, freshness: bool = False,
-           translate: bool = False, all_languages: bool = False, root: Path | None = None,
+           translate: bool = False, all_languages: bool | str = False, root: Path | None = None,
            now: float | None = None, run=None, annotations: list[str] | None = None,
            history: bool = False, kind: str = "auto") -> dict[str, Any]:
     """05 §5.4's `louise_search`: `{lists, facts, unresolved, withheld,

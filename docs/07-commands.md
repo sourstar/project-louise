@@ -2722,6 +2722,9 @@ variable, a file, a log line or a message.
              # MAIN languages: its one-language text indexes, largest first by documents, until they hold this
              # share of the collection (0 < share <= 1; 1.0 is every one of them). The others are searched by
              # the vector leg, and by text only in the query's own language (05 §5.2; amended 2026-10-10)
+             extended_share = 0.99                      # the reader's EXTENDED scope (all_languages: "extended";
+             # 05 §5.2, added 2026-12-12): the same walk to this share — every language but the very rare ones.
+             # Below translate_share it is read as translate_share
 [web]        idle_trim_s = 900                          # after this many seconds without a QUESTION (an Ask request:
              # the Ask page's routes, /api/search, /api/ask/…, /v1/chat/completions), the web gives back the heap
              # it freed, once, with glibc's malloc_trim(0); 0 never. Read at every check, so an edit needs no

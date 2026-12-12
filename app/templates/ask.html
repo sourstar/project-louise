@@ -69,8 +69,8 @@
        passage or the question calls for it (app/historical.py, operator
        2026-11-16); Speed skips it. #}
     <span class="seg" role="radiogroup" aria-label="quality or speed">
-      <label title="the best results: the translation model translates, the text search reads every main language of the collections, and older language (old Italian, …) is read with its period's help"><input type="radio" name="speed" value="quality" onchange="rememberSpeed()" checked> <span>Quality</span></label>
-      <label title="quicker: the chat model translates, and the text search reads only the question's language and English"><input type="radio" name="speed" value="speed" onchange="rememberSpeed()"> <span>Speed</span></label>
+      <label title="the best results: the text search reads every main language of the collections, and older language (old Italian, …) is read with its period's help"><input type="radio" name="speed" value="quality" onchange="rememberSpeed()" checked> <span>Quality</span></label>
+      <label title="quicker: the text search reads only the question's language and English (where the collections hold it)"><input type="radio" name="speed" value="speed" onchange="rememberSpeed()"> <span>Speed</span></label>
     </span>
     {# "show results in": CONTENT only — the answer and every entry IN
        FULL, its title and headings included, are translated into this
@@ -118,12 +118,18 @@
     <label class="inline" title="candidates per list the reranker orders, before reranking (default {{ default_rerank_depth }})">reranked from
       <input id="rerank-depth" type="number" min="1" max="{{ max_rerank_depth }}" value="{{ default_rerank_depth }}"
              data-default="{{ default_rerank_depth }}" style="width:4.5em" onchange="rememberCounts()"></label>
-    {# EVERY LANGUAGE ONLY WHEN ASKED (operator, 2026-09-18): a search goes
-       out in the main languages; this, or `lang:all` in the question, adds
-       every other language the collections hold. Not remembered: it is a
-       request, made each time. #}
-    <label class="inline" title="translate the question into every language the collections hold, not only the main ones">
-      <input id="all-langs" type="checkbox"> all languages</label>
+    {# THE LANGUAGE SCOPE (operator, 2026-12-12, replacing 2026-09-18's
+       "all languages" box): main only (the default), extended main (every
+       language but the very rare ones, `[ask] extended_share`), or every
+       language the collections hold (also `lang:all` in the question).
+       Each translates only into languages the selected collections hold.
+       Not remembered: it is a request, made each time. #}
+    <label class="inline" title="which languages the question is translated into and searched in: the collections' main languages, those and all but the very rare ones, or every language they hold">languages
+      <select id="lang-scope" style="width:auto">
+        <option value="main" selected>main only</option>
+        <option value="extended">extended main</option>
+        <option value="all">all</option>
+      </select></label>
     {# THE VOICE THAT READS THE ANSWER (operator, 2026-11-11: a configuration
        tab to choose the voice): for an admin, the node's recorded voices by
        name (GET /ask/voices), the choice kept with the account (POST
@@ -422,7 +428,7 @@ function count(id){
 let searchKind={q:null,kind:'auto'};
 function kindFor(q){return searchKind.q===q?searchKind.kind:'auto'}
 function counts(){return {limit:count('limit'),rerank_depth:count('rerank-depth'),
-                         all_languages:document.getElementById('all-langs').checked,
+                         all_languages:(document.getElementById('lang-scope')||{}).value||'main',
                          kind:kindFor(document.getElementById('q').value.trim())}}
 document.addEventListener('click',e=>{
   const b=e.target.closest&&e.target.closest('.kind-tap'); if(!b)return;

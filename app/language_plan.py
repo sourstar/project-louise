@@ -134,6 +134,8 @@ class LanguagePlan:
     by: str = ""
     #: went out in every language held, not only the main ones (on request)
     every: bool = False
+    #: the reader's scope, one of SCOPES: main, extended or all
+    scope: str = "main"
     #: the language the query is written in, as the chat model read it with
     #: the restriction (`llm.Reading.lang`); None when nobody said — one hit
     #: per work shows a work in it (app/ask/works.py)
@@ -220,7 +222,7 @@ class LanguagePlan:
 
     def summary(self) -> dict:
         return {"core": self.core, "only": list(self.only), "status": self.status,
-                "by": self.by, "every": self.every}
+                "by": self.by, "every": self.every, "scope": self.scope}
 
 
 def reset() -> None:
@@ -242,7 +244,8 @@ def main_of(counts: dict[str, int], share: float) -> tuple[str, ...]:
     one-language group — nothing is narrowed on a guess."""
     total = sum(max(0, n) for n in counts.values())
     if total <= 0:
-        return tuple(sorted(g for g in counts if g not in MIXED))
+        return tuple(sorted(g for g in counts if g not in MIXED)) + (
+            tuple(sorted(config.CJK_LANGS)) if "cjk" in counts else ())
     out: list[str] = []
     acc = 0
     for g, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])):
@@ -251,7 +254,44 @@ def main_of(counts: dict[str, int], share: float) -> tuple[str, ...]:
         acc += n
         if g not in MIXED:
             out.append(g)
+        elif g == "cjk":
+            # CJK'S THREE ONLY WHERE THEY ARE MAIN (operator, 2026-12-12: "the
+            # translation shall be limited to the main languages"): the cjk
+            # group inside the walk names them, as a one-language group
+            # names itself; outside it, they are not translated into
+            out.extend(sorted(config.CJK_LANGS))
     return tuple(out)
+
+
+#: THE READER'S LANGUAGE SCOPE (operator, 2026-12-12): "main only, extended
+#: main (exclude only the very rare languages), and all languages" — the
+#: main languages walked to `[ask] translate_share` of a collection's
+#: documents, to `[ask] extended_share`, or every language it holds. Every
+#: one translates only into languages the selected collections hold.
+SCOPES = ("main", "extended", "all")
+
+
+def scope_of(value) -> str:
+    """`all_languages` as every caller sends it — a bool (True: all), or one
+    of SCOPES — as one of SCOPES."""
+    if value is True:
+        return "all"
+    if isinstance(value, str) and value in SCOPES:
+        return value
+    return "main"
+
+
+def extended_share() -> float:
+    """`[ask] extended_share` (07 §7.8): the share of a collection's
+    documents its EXTENDED main languages hold — every language but the
+    very rare ones."""
+    from . import platform_config
+    default = platform_config.AskConfig().extended_share
+    try:
+        got = float(getattr(platform_config.load().ask, "extended_share", default))
+    except Exception:   # noqa: BLE001
+        got = default
+    return max(got, translate_share())      # the extended scope holds the main one
 
 
 def translate_share() -> float:
@@ -425,6 +465,26 @@ def held_languages(groups) -> set[str]:
     return out
 
 
+def _present(collection, groups) -> set[str]:
+    """The languages `collection` holds: a one-language group its own, a
+    mixed group what its index says, and `*<group>` (any language of it)
+    where its index cannot say."""
+    out: set[str] = set()
+    for g in groups:
+        if g not in MIXED:
+            out.add(g)
+            continue
+        langs = set(fts.group_languages(g, collection))
+        # an index that cannot say what it holds: any language of its group
+        out |= langs or {f"*{g}"}
+    return out
+
+
+def _held(lang: str, present: set[str]) -> bool:
+    """Whether `present` (`_present`) holds `lang`."""
+    return lang in present or f"*{fts.group_for(lang)}" in present
+
+
 def held_everywhere(collection) -> set[str]:
     """Every language the collection's text indexes hold, the mixed groups'
     included — what a search asked for "all languages" goes out in."""
@@ -527,7 +587,7 @@ class _ReadingAhead:
         return self._reading
 
 
-def plan(query: str, collections, translate: bool, every: bool = False) -> LanguagePlan:
+def plan(query: str, collections, translate: bool, every: bool | str = False) -> LanguagePlan:
     """ONE plan per search, shared by every collection in it. Cached per
     (query, languages), so the Ask page's second search — the answer's —
     costs no model call and cannot restrict differently from the first.
@@ -537,10 +597,12 @@ def plan(query: str, collections, translate: bool, every: bool = False) -> Langu
         lang, by = _query_lang(None, query, collections, set())
         return LanguagePlan(core=query, query_lang=lang, query_lang_by=by, quick=_quick.get())
     found = explicit(query)
+    scope = scope_of(every)
     if found is not None and found[0] == ["all"]:
-        every, query_core, found = True, found[1], None
+        scope, query_core, found = "all", found[1], None
     else:
         query_core = query
+    every = scope == "all"
     # THE READING IS ASKED FIRST: it needs the query alone, and its model call
     # (and the chat model's load) runs while the languages below are worked out
     # (München, 2026-12-10 18:14Z: it went out 15 s late, behind the counts)
@@ -550,21 +612,25 @@ def plan(query: str, collections, translate: bool, every: bool = False) -> Langu
     #: the languages each collection's text indexes hold by name (Quick's
     #: translation goes only where an index holds its language)
     holds: dict[str, set[str]] = {}
-    share = None if every else translate_share()
+    share = None if every else (extended_share() if scope == "extended" else translate_share())
+    #: every language the selected collections hold: nothing is translated
+    #: into a language none of them holds (operator, 2026-12-12)
+    present: set[str] = set()
     collections = list(collections)
     mains = [()] * len(collections) if every else mains_of(collections, share)
     for c, m in zip(collections, mains):
         groups = fts.existing_groups(c)
         holds.setdefault(str(c.fts_dir), set()).update(held_languages(groups))
+        present |= _present(c, groups)
         if every:
             held |= held_languages(groups) | held_everywhere(c)
             continue
         # 05 §5.2 (amended 2026-10-10): its main languages, and CJK's three
         path = str(c.fts_dir)
         main_by[path] = tuple(dict.fromkeys(main_by.get(path, ()) + m))
-        held |= set(m) | held_languages(g for g in groups if g == "cjk")
+        held |= set(m)
     quick_on = _quick.get() and not every
-    key = (query, every, quick_on, tuple(sorted(held)), tuple(sorted(main_by.items())))
+    key = (query, scope, quick_on, tuple(sorted(held)), tuple(sorted(main_by.items())))
     with _cache_lock:
         hit = _cache.get(key)
     if reading is not None:
@@ -603,7 +669,7 @@ def plan(query: str, collections, translate: bool, every: bool = False) -> Langu
         held = set(langs)
         main_by = {path: quick_of(holds.get(path, set())) for path in main_by}
     main = tuple(dict.fromkeys(lang for m in main_by.values() for lang in m))
-    targets = sorted(only) if only else sorted(held)
+    targets = [t for t in (sorted(only) if only else sorted(held)) if _held(t, present)]
     # the query's own language is searched as typed, never translated into
     # (05 §5.2, amended 2026-10-10; `LanguagePlan.variants`)
     ask = [t for t in targets if t != query_lang]
@@ -611,7 +677,7 @@ def plan(query: str, collections, translate: bool, every: bool = False) -> Langu
     if ask and not translations:
         status = "unavailable"                 # not translated: the query as typed alone
     result = LanguagePlan(core=core or query_core, only=tuple(only),
-                          translations=translations, status=status, by=by, every=every,
+                          translations=translations, status=status, by=by, every=every, scope=scope,
                           query_lang=query_lang, query_lang_by=query_lang_by,
                           main=main, main_by=main_by, quick=bool(quick_on and not only))
     if status == "ok":

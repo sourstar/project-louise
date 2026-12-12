@@ -39,7 +39,8 @@ class SearchBody(BaseModel):
     #: now, bounded (05 §5.3 `history`, app/ask/history.py)
     history: bool = False
     translate: bool = False
-    all_languages: bool = False
+    #: the language scope: "main", "extended" or "all" (True: "all"; 2026-12-12)
+    all_languages: Literal["main", "extended", "all"] | bool = False
     #: the annotations collections consulted, by local name; None = every
     #: one held, [] = none (05 §5.3) — as the MCP tool takes it
     annotations: list[str] | None = None

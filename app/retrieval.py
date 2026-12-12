@@ -1719,7 +1719,7 @@ def vector_candidates(con, collection, query: str, k: int) -> list[dict]:
 
 def search(con, query: str, k: int = 12, mode: str = "hybrid",
            translate: bool = True, collection=None,
-           rerank_depth: int = RERANK_TOP_N, all_languages: bool = False,
+           rerank_depth: int = RERANK_TOP_N, all_languages: bool | str = False,
            book_ids: set[int] | None = None, show_in: str | None = None,
            as_of: int | None = None, annotations=None, kind: "str | Callable[[], tuple[str, str]]" = "all") -> dict:
     """mode: hybrid | fts | dense | catalog. Single collection — unchanged
@@ -2056,7 +2056,7 @@ def _relevance_merge_withheld(lists: list[tuple], reranked: dict[str, bool]) -> 
 
 def federated_search(collections: list, query: str, k: int = 12, mode: str = "hybrid",
                       translate: bool = True, rerank_depth: int = RERANK_TOP_N,
-                      all_languages: bool = False, book_ids_for=None,
+                      all_languages: bool | str = False, book_ids_for=None,
                       show_in: str | None = None, as_of: int | None = None,
                       annotations=None, keep_lists: bool = False,
                       kind: "str | Callable[[], tuple[str, str]]" = "all") -> dict:

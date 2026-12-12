@@ -9,7 +9,7 @@ import threading
 
 import pytest
 
-from app import model_load, model_pins, question_card, resident
+from app import config, model_load, model_pins, question_card, resident
 from app.resident import Resident
 
 S = "http://localai:8080"
@@ -168,9 +168,11 @@ def test_after_the_search_the_largest_query_encoder_goes_only_as_far_as_the_room
     assert "vega-4b" not in card.loaded, "chat 7,300 + MADLAD 8,000 need 5,277 MiB more: the 4B goes"
     assert {"bge-m3", "gate-q"} <= card.loaded, "no more than the room needs; a pinned one never"
     assert warmed == ["chat", "madlad"], "in the order the answer meets them"
-    # Speed: MADLAD neither loaded nor counted
+    # a node without a translation model: MADLAD neither loaded nor counted
+    # (Speed loads it as Quality does since 2026-12-12)
     card = Card(loaded={"vega-4b", "bge-m3", "omnivoice", "rerank"}).install(monkeypatch)
     warmed = _answer_setup(monkeypatch, card)
+    monkeypatch.setattr(config, "TRANSLATE_URL", "")
     question_card.after_search(["gutenberg"], speed=True, background=False)
     assert warmed == ["chat"] and card.asked == [], "chat's 7,300 MiB fit in 10,023"
 
@@ -194,7 +196,8 @@ def test_before_the_search_tts_goes_only_if_the_query_encoders_cannot_fit_with_w
     monkeypatch.setattr(model_load, "held_sizes",
                         lambda s, max_age_s=None: {"omnivoice": (1, 2_200 * 2**20), "chat": (2, 7_300 * 2**20),
                                                     "nemotron": (3, 4_400 * 2**20)})
-    # Speed: 3,023 MiB free + nemotron's 4,400 (a corpus encoder) >= 6,900 needed
+    # no translation model: 3,023 MiB free + nemotron's 4,400 (a corpus encoder) >= 6,900 needed
+    monkeypatch.setattr(config, "TRANSLATE_URL", "")
     monkeypatch.setattr(resident, "_card", lambda: (32_656 * 2**20, 28_000 * 2**20))
     assert question_card.before_search(["gutenberg"], speed=True) is None and "omnivoice" in card.loaded
     # 1,023 + 4,400 < 6,900: the voice goes
@@ -217,8 +220,10 @@ def test_under_quality_the_translation_model_is_part_of_the_search_s_room(monkey
                                                     "nemotron": (5, 4_400 * 2**20)})
     # 2,023 MiB free + nemotron's 4,400 < MADLAD's 8,000
     monkeypatch.setattr(resident, "_card", lambda: (32_656 * 2**20, 29_000 * 2**20))
-    assert question_card.before_search(["gutenberg"], speed=True) is None, "Speed: nothing missing"
     assert question_card.before_search(["gutenberg"]) == "omnivoice" and "omnivoice" not in card.loaded
+    # Speed counts it too (operator, 2026-12-12: the translation model in both profiles)
+    card = Card(loaded={"omnivoice", "chat", "vega-4b", "bge-m3", "nemotron"}).install(monkeypatch)
+    assert question_card.before_search(["gutenberg"], speed=True) == "omnivoice"
 
 
 def test_after_the_search_the_smallest_query_encoder_that_gives_the_room_alone_goes(monkeypatch, isolated_config):
@@ -329,7 +334,8 @@ def test_the_plan_is_every_model_of_the_question_in_the_order_it_meets_them(monk
         ("chat", "chat"), ("translation", "madlad"), ("query encoder", "vega-4b"),
         ("query encoder", "bge-m3"), ("query encoder", "gate-q"), ("reranker", "rerank"),
         ("text to speech", "omnivoice")]
-    assert "madlad" not in [key[1] for _r, key, _w in question_card._plan(["gutenberg"], speed=True)]
+    assert "madlad" in [key[1] for _r, key, _w in question_card._plan(["gutenberg"], speed=True)], \
+        "Speed: the translation model too (2026-12-12)"
 
 
 def test_a_question_s_missing_models_are_loaded_ahead_in_the_order_of_use(monkeypatch, isolated_config):
@@ -343,11 +349,11 @@ def test_a_question_s_missing_models_are_loaded_ahead_in_the_order_of_use(monkey
     assert sorted(warmed) == sorted(ahead.started) and card.asked == [], "each once; nothing unloaded"
     assert _state["asked_room"] == [], "it all fits: no room is asked of anything"
     assert said and "loading ahead of the stage" in said[0] and "madlad (translation)" in said[0]
-    # Speed: the translation model is not the question's
+    # Speed: the translation model is the question's too (2026-12-12)
     card = Card(loaded={"chat", "omnivoice"}).install(monkeypatch)
     _ahead_setup(monkeypatch, card, free_mib=20_000)
     ahead = question_card.load_ahead(["gutenberg"], speed=True, background=False)
-    assert ahead.started == ["vega-4b", "bge-m3", "gate-q", "rerank"]
+    assert ahead.started == ["madlad", "vega-4b", "bge-m3", "gate-q", "rerank"]
 
 
 def test_no_more_than_a_few_loads_are_started_at_once(monkeypatch, isolated_config):
@@ -364,7 +370,8 @@ def test_no_more_than_a_few_loads_are_started_at_once(monkeypatch, isolated_conf
         inside.remove(key[1])
         card.loaded.add(key[1])
     monkeypatch.setattr(question_card, "_warm_query_encoder", slow)
-    ahead = question_card.load_ahead(["gutenberg"], speed=True)
+    monkeypatch.setattr(config, "TRANSLATE_URL", "")      # a node without a translation model
+    ahead = question_card.load_ahead(["gutenberg"])
     assert _until(lambda: len(inside) == 1 and "chat" in card.loaded and len(ahead.started) == 2)
     assert ahead.started == ["chat", "vega-4b"], "bge-m3 waits for one of the two to end"
     gate.set()

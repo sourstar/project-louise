@@ -293,7 +293,12 @@ node's declared share of the collection's documents (`[ask]
 translate_share`, 07 §7.8; 0.90 unless set). The peer counts them from
 its indexes, never by reading the corpus per search. A mixed index (the
 catch-all, CJK) counts toward the share and is searched as before:
-CJK with a variant per language it holds, the catch-all as typed. The
+CJK with a variant per language it holds, the catch-all as typed.
+*Amended 2026-12-12* (operator: "the translation shall be limited to the
+main languages"): CJK's languages are translated into only where the CJK
+index falls inside the walk, as a one-language index would; and in every
+scope the query is translated only into languages the searched
+collections hold (a mixed index's from its own `lang` terms). The
 other one-language indexes are not searched by the text leg, unless the
 query is written in their language (below); the vector leg still covers
 them. A query limited to some languages (below) is translated into
@@ -318,12 +323,18 @@ move a record past a better rank. Measured on 451 gutenberg queries
 (`docs/notes/one-language-per-work.md`): the work in the fused top 10
 for 14.4 % of them with one list per language group, 39.7 % this way.
 The peer translates with its translation model (`TRANSLATE_URL`, 07
-§7.8) where it has one, and with its chat model where it has not; the
-response lists the translations used and which model made them. It is
-turned on per request and by nothing else: `translate: true` on
-`louise_search` (§5.4), `--translate` on `ask search` (07 §7.3); every
-language is `all_languages: true` / `--all-languages`, or `lang:all` in
-the query.
+§7.8) where it has one, under the reader's Speed as under Quality
+(*amended 2026-12-12*, operator: "The translation model is faster than
+the chat model's translation thus it shall be used in both profiles"),
+and with its chat model where it has none; the response lists the
+translations used and which model made them. It is turned on per
+request and by nothing else: `translate: true` on `louise_search`
+(§5.4), `--translate` on `ask search` (07 §7.3). THE LANGUAGE SCOPE
+(*amended 2026-12-12*, replacing "every language" alone) is
+`all_languages`: `"main"` (the default, `false`), `"extended"` — the
+same walk to `[ask] extended_share` (07 §7.8; 0.99 unless set), every
+language but the very rare ones — or `"all"` (`true`,
+`--all-languages`, `lang:all` in the query), every language held.
 
 **A query may limit the languages of what it returns.** `lang:de` (or
 `lang:de,fr`) in the query, or an instruction the peer reads in it ("only
