@@ -21,11 +21,16 @@ from pathlib import Path
 
 import pytest
 
-from app.hold import check as chk, collection as col, figures as fig, records as rec, \
-    shard as shard_mod, snapshot as snap
-from tests.hold.conftest import KEY, NOW, PLATFORM, fake_query_embed  # noqa: F401
+from app.hold import check as chk
+from app.hold import collection as col
+from app.hold import figures as fig
+from app.hold import records as rec
+from app.hold import shard as shard_mod
+from app.hold import snapshot as snap
+from tests.hold.conftest import KEY, NOW, PLATFORM, fake_query_embed
 from tests.hold.test_vectors_export import fake_embed, recipe
-from tests.test_plugins_gutenberg_epub import build as build_epub, page
+from tests.test_plugins_gutenberg_epub import build as build_epub
+from tests.test_plugins_gutenberg_epub import page
 
 SEED = b"\x07" * 32
 
@@ -136,6 +141,9 @@ def _book(root: Path, book_id: int, plate_names, lang: str = "en") -> None:
         '<?xml version="1.0"?><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" '
         'xmlns:dcterms="http://purl.org/dc/terms/">'
         f'<pgterms:ebook rdf:about="ebooks/{book_id}" xmlns:pgterms="http://www.gutenberg.org/2009/pgterms/">'
+        # every real pg<N>.rdf states its release date (a gutenberg period
+        # snapshot is cut on it, 06 §6.2 record-date)
+        '<dcterms:issued rdf:datatype="http://www.w3.org/2001/XMLSchema#date">2003-11-01</dcterms:issued>'
         f'<dcterms:title>Book {book_id}</dcterms:title>'
         f'<dcterms:language><rdf:Description><rdf:value>{lang}</rdf:value></rdf:Description></dcterms:language>'
         '</pgterms:ebook></rdf:RDF>', encoding="utf-8")
@@ -403,3 +411,36 @@ def test_the_snapshot_hashes_the_carried_file_where_the_shard_holds_it(made, cor
     for f in second.figures:
         p = root / "plates" / "shard" / shard_mod.figures_path(f.slice, f.n)
         assert (f.root, f.bytes) == shard_mod.file_root(p)
+
+
+def test_a_part_whose_records_lost_every_plate_retires_its_container(made, corpus):
+    """Found by the carry's review (2026-12-12, on main too): a part whose
+    records name no plate any more writes no container, so the SHARD's old
+    one stayed at the part's path, the next snapshot listed it, and the
+    figures check failed on plates no record names. Its promotion retires it
+    as a part's replaced version is retired (`shard.keep_superseded`, until
+    the next snapshot is frozen): the snapshot lists no container there and
+    the check passes."""
+    root = made
+    _build(root, corpus)
+    first = _freeze(root, "2026-09")
+    en = next(f for f in first.figures if f.slice == "lang=en")
+    live = root / "plates" / "shard" / shard_mod.figures_path(en.slice, en.n)
+    assert live.is_file()
+    _book(corpus, 20001, [])                                   # its plates withdrawn
+    _rescan(root, corpus)
+    said: list[str] = []
+    _build(root, corpus, said)
+    assert not live.exists(), "the part's container left its path at promotion"
+    assert any("no longer name a plate" in m for m in said), said
+    second = _freeze(root, "2026-10")
+    assert [(f.slice, f.n) for f in second.figures] == [(f.slice, f.n) for f in first.figures if f.slice == "lang=fr"]
+    out = chk.check_figures(chk.Ctx(root=root, name="plates", codex=col.read(root, "plates"),
+                                    snapshot=second, seed=SEED))
+    assert out.result == chk.PASS, out.why
+    # the plates come back: the part has a container again, written afresh
+    _book(corpus, 20001, ["plate1.jpg", "plate2.jpg"])
+    _rescan(root, corpus)
+    _build(root, corpus)
+    third = _freeze(root, "2026-11")
+    assert _entries(third) == _entries(first)
