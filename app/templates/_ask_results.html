@@ -1,3 +1,4 @@
+{% from "_fragments/attribution.html" import attribution_line %}
 {% if result %}
 {# WITHHELD COLLECTIONS, FIRST AND UNMISSABLE. `query_service.withheld_from`
    computes this "so the answer can say it is incomplete rather than quietly
@@ -239,10 +240,18 @@
     {% if h.found_by and h.found_by|length > 1 %} <span class="badge ok" title="found by its record and by its description">found by both</span>{% endif %}
   </div>
   {% endif %}
+  {# WHAT THE LICENCE MAKES A CONDITION, on every hit (D2): the record's, or
+     the source record's she describes #}
+  {{ attribution_line(h.attribution or (d.attribution if d else none)) }}
   {% if pics %}
+  {# each picture's credit where its licence makes it a condition (the
+     Louvre's CGU 4.1.1), beside the record's page #}
+  {% set pv = pics.preview.credit if pics.preview else none %}
   <div class="figures pictures">
-    {% if pics.preview %}<figure class="plate"><a href="{{ (pics.downloads[0].url if pics.downloads else pics.preview.url) }}" target="_blank" rel="noopener" title="the full resolution"><img src="{{ pics.preview.url }}" loading="lazy" alt="preview"></a>{% if pics.preview.by == 'view' %}<figcaption title="rendered by this node from the held image, for display only">a view of the full image</figcaption>{% endif %}</figure>{% endif %}
-    {% for f in pics.downloads %}<a class="badge plate-download" href="{{ f.url }}" download rel="noopener" title="the held file, {{ f.media_type or 'image' }}">full resolution{% if pics.downloads|length > 1 %} {{ loop.index }}{% endif %} ↓</a>{% endfor %}
+    {% if pics.preview %}<figure class="plate"><a href="{{ (pics.downloads[0].url if pics.downloads else pics.preview.url) }}" target="_blank" rel="noopener" title="the full resolution"><img src="{{ pics.preview.url }}" loading="lazy" alt="preview"></a>{% if pics.preview.by == 'view' or pv %}<figcaption{% if pics.preview.by == 'view' %} title="rendered by this node from the held image, for display only"{% endif %}>{% if pics.preview.by == 'view' %}a view of the full image{% endif %}{% if pics.preview.by == 'view' and pv %} · {% endif %}{% if pv %}<span class="picture-credit">{{ pv }}</span>{% endif %}</figcaption>{% endif %}</figure>{% endif %}
+    {% for f in pics.downloads %}<a class="badge plate-download" href="{{ f.url }}" download rel="noopener" title="the held file, {{ f.media_type or 'image' }}{% if f.credit %} — {{ f.credit }}{% endif %}">full resolution{% if pics.downloads|length > 1 %} {{ loop.index }}{% endif %} ↓</a>{% endfor %}
+    {% set others = pics.downloads|map(attribute='credit')|select|unique|reject('equalto', pv)|list %}
+    {% if others %}<span class="note picture-credit" title="each picture's credit, as its record states it">{{ others|join(' · ') }}</span>{% endif %}
     {% if pics.away %}<span class="badge plate-none" title="the origin gives them; its terms do not let this collection hold them">some pictures under their owner's rights: shown only at the source</span>{% endif %}
     {% if pics.link %}<a class="badge lapis plate-link" href="{{ pics.link }}" target="_blank" rel="noopener" title="the object's page, as its record names it">at {{ pics.at or 'the Met' }} ↗</a>{% endif %}
   </div>

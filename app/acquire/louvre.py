@@ -612,11 +612,14 @@ def out_of_copyright(obj: dict) -> bool:
 class Picture:
     """One picture the notice names: its URL, the file name it lands under,
     what the origin calls it ("image", "thumbnail": another size of the image
-    before it), and, where it may not be held, why (`why` empty: admitted)."""
+    before it), where it may not be held, why (`why` empty: admitted), and
+    its `copyright` as the notice states it — the credit CGU 4.1.1 makes a
+    condition of every use of the picture (docs/notes/louvre.md §2)."""
     url: str
     name: str
     role: str
     why: str = ""
+    credit: str = ""
 
     @property
     def admitted(self) -> bool:
@@ -646,7 +649,7 @@ def picture_names(obj: dict) -> list[Picture]:
                    else "the credit is outside the admitted list" if not admitted(credit)
                    else "a protected work: the notice does not show it out of copyright" if not free
                    else "")
-            out.append(Picture(url=url, name=image_name(url, taken), role=role, why=why))
+            out.append(Picture(url=url, name=image_name(url, taken), role=role, why=why, credit=credit))
     return out
 
 

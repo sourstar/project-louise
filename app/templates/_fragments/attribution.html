@@ -1,0 +1,9 @@
+{# WHAT A LICENCE MAKES A CONDITION, shown on every hit, every described
+   source and the reader (docs/notes/collection-fields.md §1.4, D2; the
+   operator, 2026-12-12, "B"): `a` is app/ask/pictures.py's `attribution` —
+   {by, updated, link, license}, every value a field of the collection's own
+   corpus (the Louvre's CGU 4.1.2: "Musée du Louvre" and the notice's date of
+   last update). #}
+{% macro attribution_line(a) -%}
+{% if a %}<div class="note attribution" data-attribution>{{ a.by }}{% if a.updated %} · last updated {{ a.updated }}{% endif %}{% if a.license %} · {{ a.license }}{% endif %}{% if a.link %} · <a href="{{ a.link }}" target="_blank" rel="noopener" title="the record's own page at its source">its page ↗</a>{% endif %}</div>{% endif %}
+{%- endmacro %}

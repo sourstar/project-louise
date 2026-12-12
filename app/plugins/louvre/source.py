@@ -98,6 +98,14 @@ MODIFIED_KEYS = ("modified ", "modified")
 EXTRA_KEYS = API_KEYS + ("modified", "unlisted")
 _MAPPED = {"title", *MODIFIED_KEYS}
 
+
+def _listed(obj: dict) -> dict:
+    """The record's `extra` for the keys the API lists, `modified ` (sic)
+    as `modified` — what `parse` writes and `extra_at` reads back."""
+    extra = {k: obj.get(k) for k in API_KEYS}
+    extra["modified"] = next((obj[k] for k in MODIFIED_KEYS if k in obj), None)
+    return extra
+
 ISSUES = {
     "unlisted-field": "the object's JSON carries a key this parser does not list; kept in extra.unlisted",
     "no-title": "the object's JSON states no title",
@@ -305,8 +313,7 @@ class LouvreSource:
         if not isinstance(obj, dict) or obj.get("arkId") != ark:
             raise UnindexableDocument(f"{raw.ref.native_id}: the JSON is another object's")
         issues: list[Issue] = []
-        extra = {k: obj.get(k) for k in API_KEYS}
-        extra["modified"] = next((obj[k] for k in MODIFIED_KEYS if k in obj), None)
+        extra = _listed(obj)
         unlisted = {k: obj[k] for k in sorted(obj) if k not in API_KEYS and k not in _MAPPED}
         extra["unlisted"] = unlisted
         if unlisted:
@@ -373,6 +380,43 @@ class LouvreSource:
         from the record's own `extra`, which keeps the JSON's `image`."""
         x = record.get("extra") or {}
         return {i for i, p in enumerate(acquire_louvre.picture_names(x)) if p.role == "thumbnail"}
+
+    def attribution(self, record: dict) -> dict | None:
+        """WHAT THE LICENCE MAKES A CONDITION, on every hit (CGU 4.1.2:
+        "mentionner la paternité des Informations, leur source (au minimum en
+        citant le musée du Louvre) et la date de leur dernière mise à jour";
+        docs/notes/collection-fields.md §1.4, D2; the operator, 2026-12-12,
+        "B"): the provider, the notice's `extra.modified` and its permalink
+        `extra.url` — the record's own fields, never another source's. A
+        notice that states no date shows none (the corpus does not say it)."""
+        x = record.get("extra") or {}
+
+        def said(v: object) -> str | None:
+            return str(v).strip() or None if v is not None else None
+        return {"by": self.corpus_provider, "updated": said(x.get("modified")),
+                "link": said(x.get("url")), "license": self.corpus_license}
+
+    def extra_at(self, path: Path) -> dict | None:
+        """The record's `extra` as the notice this node indexed gives it —
+        the unit's JSON at the manifest's `path` (the discovery's locator) —
+        or None where it cannot be read. What a hit's attribution is read
+        from first: a notice fetched after the last snapshot has no record
+        yet, and one revised since carries its newer date
+        (app/ask/pictures.py `attributions`)."""
+        try:
+            obj = json.loads(Path(path).read_bytes())
+        except (OSError, ValueError):
+            return None
+        return _listed(obj) if isinstance(obj, dict) else None
+
+    def figure_credits(self, record: dict) -> dict[int, str]:
+        """`{seq: credit}`: each picture's `copyright` as its notice states it
+        (CGU 4.1.1: every use of a picture names its credit and the notice's
+        permalink), by the figure's `seq` — `picture_names`' order, the same
+        rule `_figures` and `renditions` read. A picture whose notice states
+        no credit has none here."""
+        x = record.get("extra") or {}
+        return {i: p.credit for i, p in enumerate(acquire_louvre.picture_names(x)) if p.credit}
 
     def read_figures(self, path: Path, native_id: str, hrefs: dict[str, str]) -> dict[str, bytes]:
         """`{sha256: href}` -> `{sha256: bytes}` for one object (plugin_io)."""

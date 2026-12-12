@@ -6,6 +6,7 @@
    question and "page n of N" on every page. Nothing here is fetched: no
    external stylesheet, the fonts are the system's, and a plate is a `data:`
    image of the node's own bytes (app/ask_pdf.py `plate_shown`). #}
+{% from "_fragments/attribution.html" import attribution_line %}
 <html lang="{{ answer_lang or 'en' }}"><head><meta charset="utf-8">
 <title>{{ site }} — {{ question_short }}</title>
 <meta name="author" content="{{ site }}">
@@ -51,6 +52,7 @@
   .title { font-weight: 700; font-size: 10.5pt; }
   .orig { font-style: italic; color: #6b6b66; font-size: 9pt; font-weight: 400; }
   .facts { font-size: 7.8pt; color: #6b6b66; margin: 1pt 0 3pt; }
+  .attribution { font-family: "Noto Sans", "DejaVu Sans", sans-serif; font-size: 7.8pt; color: #6b6b66; margin: 0 0 3pt; }
   .tag { display: inline-block; border: .6pt solid #c9c6bd; border-radius: 2pt; padding: 0 3pt; margin-right: 2pt; color: #1d1d1b; }
   .tag.cited { border-color: #2f4f7f; color: #2f4f7f; }
   blockquote.passage { margin: 2pt 0 4pt; padding: 3pt 7pt; background: #f4f2ec; border-left: 2pt solid #c9c6bd;
@@ -96,6 +98,7 @@
     {%- if r.work %} · {{ r.work }}{% endif %}
     {%- if r.chapter %} · section “{{ r.chapter }}”{% endif %} · rank {{ r.n }} of {{ total }}
     {%- for m in r.moved_by %} · {{ m }}{% endfor %}</div>
+  {% if r.attribution %}{{ attribution_line(r.attribution) }}{% endif %}
   {% if r.passage %}<blockquote class="passage" dir="{{ r.dir }}">{{ r.passage }}{% if r.translated_from %} <span class="tr-note">· translated from {{ r.translated_from }}</span>{% endif %}</blockquote>{% endif %}
   {% if r.plates %}<div class="plates">
     {%- for p in r.plates %}

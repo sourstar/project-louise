@@ -1479,10 +1479,28 @@ def read_document(request: Request, collection: str, book_id: int,
     highlights = [h for h in hl.split(",") if h]
     reader.footnotes(doc)               # a book's notes at their markers: a view
     _reader_plates(c, doc)
+    _reader_attribution(c, doc)
     return TEMPLATES.TemplateResponse(request, "reader.html", {
         "active": "ask", "collection": c.name, "book_id": book_id,
         "doc": doc, "highlights": highlights, "fragment": bool(fragment),
         "plugin_label": _plugin_label(c.plugin)})
+
+
+def _reader_attribution(collection, doc: dict) -> None:
+    """What the licence makes a condition, on the reader as on the hit
+    (docs/notes/collection-fields.md §1.4, D2; app/ask/pictures.py
+    `attributions`): the notice this node indexed, else the snapshot's
+    record, else the plugin's provider and licence. Nothing for a plugin
+    that declares none; never fatal."""
+    from .ask import pictures
+    plugin = pictures._plugin(collection)
+    uid = str((doc.get("header") or {}).get("uid") or "")
+    if not uid or not callable(getattr(plugin, "attribution", None)):
+        return
+    try:
+        doc["header"]["attribution"] = pictures.attributions_of(collection, [uid]).get(uid)
+    except Exception:   # noqa: BLE001 — the plugin's bare line rather than nothing
+        doc["header"]["attribution"] = pictures.attribution(plugin, None)
 
 
 def _reader_plates(collection, doc: dict) -> None:

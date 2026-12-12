@@ -514,6 +514,33 @@ def plate_shown(p: PdfPlate, budget: list[int], renders: list[float] | None = No
 
 # ---- the document ----------------------------------------------------------
 
+def attributions(references: list[PdfReference]) -> dict[int, dict]:
+    """`{n: attribution}`: what a licence makes a condition, on each entry
+    the PDF quotes (docs/notes/collection-fields.md §1.4, D2; the Louvre's
+    CGU 4.1.2) — resolved HERE from the entry's collection and chunk, as the
+    hit's is (app/ask/pictures.py `attributions_named`), never taken from
+    what the page sent. Nothing for a collection whose plugin declares none;
+    a lookup that fails leaves the entry as it was, never the PDF."""
+    from app import retrieval
+    from app.ask import pictures
+    wanted: dict[str, dict[str, list[int]]] = {}
+    for r in references:
+        if r.collection and r.chunk:
+            uid = retrieval.record_of({"chunk_id": r.chunk})
+            wanted.setdefault(r.collection, {}).setdefault(uid, []).append(r.n)
+    out: dict[int, dict] = {}
+    for name, uids in wanted.items():
+        try:
+            got = pictures.attributions_named(name, list(uids))
+        except Exception:   # noqa: BLE001 — the entry as it was, never the PDF
+            got = {}
+        for uid, ns in uids.items():
+            if got.get(uid) is not None:
+                for n in ns:
+                    out[n] = got[uid]
+    return out
+
+
 def build_html(doc: AskPdf, *, base_url: str, node: str, when: datetime,
                site: str = "Project Louise") -> str:
     """The PDF's HTML (templates/pdf/answer.html): what `render` lays out,
@@ -521,6 +548,7 @@ def build_html(doc: AskPdf, *, base_url: str, node: str, when: datetime,
     numbers = frozenset(r.n for r in doc.references)
     cites = cited(doc.answer)
     budget, renders = [MAX_PLATE_BYTES], [RENDER_S]
+    said = attributions(doc.references)
     refs = []
     for r in sorted(doc.references, key=lambda r: r.n):
         shown_title = r.title.strip() or (r.title_original or "").strip() or f"#{r.n}"
@@ -542,6 +570,7 @@ def build_html(doc: AskPdf, *, base_url: str, node: str, when: datetime,
             "cited": r.n in cites,
             "unread": r.read is False,
             "plates": [plate_shown(p, budget, renders) for p in r.plates],
+            "attribution": said.get(r.n),
         })
     return _ENV.get_template("pdf/answer.html").render(
         paper=PAPER[doc.paper], margin=MARGIN[doc.paper],

@@ -25,6 +25,16 @@ same record collapse into the first, and a source record found by both
 lists is shown once, saying both (`found_by`). Her text never fills a field
 the source's record lacks.
 
+WHAT A LICENCE MAKES A CONDITION (docs/notes/collection-fields.md §1.4, D2;
+the operator, 2026-12-12, "B"): a hit of a collection whose plugin declares
+`attribution` gains `attribution` — `{by, updated, link, license}`, the Louvre's
+"Musée du Louvre", the notice's date of last update and its permalink (CGU
+4.1.2) — read from the notice THIS NODE INDEXED (`extra_at` over the
+manifest's `path`), else from the snapshot's record, else the provider and
+licence alone; and each of its pictures its `credit` where the plugin
+declares `figure_credits` (CGU 4.1.1). Every value is a field of the
+collection's own corpus, never another source's.
+
 Nothing here reorders: the collapse keeps the first (best-ranked) hit's
 place and drops the later repeats of the same record, which is the 05 §5.3
 "one hit per work" rule, not a weight.
@@ -48,9 +58,21 @@ def figure_url(collection: str, uid: str, hash_: str, *, download: bool = False,
     return f"{FIGURE_ROUTE}?{urlencode(q)}"
 
 
-def _entry(collection: str, uid: str, f: dict[str, Any], *, download: bool) -> dict[str, Any]:
-    return {"hash": f["hash"], "media_type": f.get("media_type"), "bytes": f.get("bytes"),
-            "url": figure_url(collection, uid, f["hash"], download=download)}
+def _entry(collection: str, uid: str, f: dict[str, Any], *, download: bool,
+           credits: dict[int, str] | None = None) -> dict[str, Any]:
+    out = {"hash": f["hash"], "media_type": f.get("media_type"), "bytes": f.get("bytes"),
+           "url": figure_url(collection, uid, f["hash"], download=download)}
+    if credits is not None:
+        # the picture's credit, where the licence makes it a condition of its use
+        out["credit"] = credits.get(f.get("seq"))
+    return out
+
+
+def _credits(plugin: Any, record: dict[str, Any]) -> dict[int, str] | None:
+    """`{seq: credit}` where the plugin declares `figure_credits`, else None
+    (and the pictures carry no `credit` key)."""
+    of = getattr(plugin, "figure_credits", None)
+    return dict(of(record)) if callable(of) else None
 
 
 def of_record(collection: str, plugin: Any, record: dict[str, Any]) -> dict[str, Any] | None:
@@ -71,17 +93,21 @@ def of_record(collection: str, plugin: Any, record: dict[str, Any]) -> dict[str,
         return None
     uid = record["uid"]
     from app.ask.preview import VIEW_OF
+    credits = _credits(plugin, record)
     own = next((f for f in figs if f.get("seq") in small), None)
     full = [f for f in figs if f.get("seq") not in small]
     if own is not None:
-        preview = _entry(collection, uid, own, download=False) | {"by": "source"}
+        preview = _entry(collection, uid, own, download=False, credits=credits) | {"by": "source"}
     else:
         first = next((f for f in full if f.get("media_type") in VIEW_OF), None)
         preview = ({"hash": first["hash"], "media_type": "image/png", "bytes": None,
                     "url": figure_url(collection, uid, first["hash"], view=True), "by": "view"}
                    if first is not None else None)
+        if preview is not None and credits is not None:
+            preview["credit"] = credits.get(first.get("seq"))
     return {"preview": preview,
-            "downloads": [_entry(collection, uid, f, download=True) for f in figs if f.get("seq") not in small],
+            "downloads": [_entry(collection, uid, f, download=True, credits=credits)
+                          for f in figs if f.get("seq") not in small],
             "link": link,
             "at": getattr(plugin, "pictures_at", None) or "the Met",
             "away": away}
@@ -101,7 +127,87 @@ def of_step(name: str, label: str, her: dict[str, Any], source_name: str | None,
     out.update(source_collection=source_name, title=source.get("title") or "", pictures=pics,
                # 02 §2.7: read against an earlier content of the record, shown and labelled
                stale=bool(src.get("content_hash")) and src.get("content_hash") != source.get("content_hash"))
+    said = attribution(source_plugin, source)
+    if said is not None:
+        out["attribution"] = said
     return out
+
+
+def attribution(plugin: Any, record: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The hit's `attribution` from one record (or `extra_at`'s partial one),
+    where the plugin declares it; None otherwise."""
+    of = getattr(plugin, "attribution", None)
+    return of(record or {}) if callable(of) else None
+
+
+#: the manifest rows `attributions` reads: by the primary key, one indexed
+#: probe per uid (plan-checked in tests/ask/test_pictures.py)
+PATH_OF_SQL = "SELECT uid, path FROM documents WHERE uid IN ({})"
+
+
+def attributions(collection: Any, plugin: Any, records: dict[str, dict[str, Any] | None]) -> dict[str, dict[str, Any]]:
+    """`{uid: attribution}` for the records of ONE collection, each read from
+    the notice THIS NODE INDEXED where the plugin can read it (`extra_at`
+    over the manifest's `path`: a notice fetched after the last snapshot has
+    no record yet, one revised since carries its newer date), else from the
+    snapshot's record `records[uid]`, else the plugin's bare line (its
+    provider and licence: the corpus states nothing more here). Empty where
+    the plugin declares no attribution. A manifest that cannot be read falls
+    back to the records, never fails the page."""
+    if not callable(getattr(plugin, "attribution", None)) or not records:
+        return {}
+    read: dict[str, dict[str, Any]] = {}
+    at = getattr(plugin, "extra_at", None)
+    if callable(at) and collection is not None:
+        try:
+            from app import db
+            uids = sorted(records)
+            # read-only: no schema script, no write lock on a manifest the
+            # worker's writers contend for (db.read_only_connect)
+            con = db.read_only_connect(collection)
+            rows = []
+            if con is not None:
+                try:
+                    rows = con.execute(PATH_OF_SQL.format(",".join("?" * len(uids))), uids).fetchall()
+                finally:
+                    con.close()
+            for uid, path in rows:
+                extra = at(path) if path else None
+                if extra is not None:
+                    read[uid] = {"extra": extra}
+        except Exception:   # noqa: BLE001 — the snapshot's records answer instead
+            read = {}
+    return {uid: attribution(plugin, read.get(uid) or rec) for uid, rec in records.items()}
+
+
+def attributions_of(collection: Any, uids: list[str], *, root: Path | None = None) -> dict[str, dict[str, Any]]:
+    """`attributions` for records of ONE collection known by uid alone (the
+    reader, the answer's PDF): each record read from the snapshot as a hit's
+    is, then `attributions`. Empty where its plugin declares none."""
+    plugin = _plugin(collection)
+    if collection is None or not uids or not callable(getattr(plugin, "attribution", None)):
+        return {}
+    codex = getattr(collection, "codex", None)
+    records: dict[str, dict[str, Any] | None] = {}
+    for uid in uids:
+        try:
+            if root is None:
+                from app.ask import results as ask_results
+                root = ask_results._root()
+            records[uid] = _record(Path(root), collection.name, codex, uid) if codex is not None else None
+        except Exception:   # noqa: BLE001 — no snapshot: the notice, or the bare line
+            records[uid] = None
+    return attributions(collection, plugin, records)
+
+
+def attributions_named(name: str | None, uids: list[str]) -> dict[str, dict[str, Any]]:
+    """`attributions_of` for a collection named as the page names it — never
+    one hidden from the viewer (07 §7.8 `hidden`, as `ask_pdf._names`)."""
+    if not name or not uids:
+        return {}
+    from app import collections as collections_mod
+    c = next((c for c in collections_mod.seen(collections_mod.load_all()) if c.name == name), None)
+    return attributions_of(c, uids) if c is not None else {}
 
 
 #: the collection's name on a hit while it is being placed (an API hit names
@@ -184,6 +290,8 @@ def collapse(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
             first["described"] = d
         if not d and h.get("pictures") is not None and first.get("pictures") is None:
             first["pictures"] = h["pictures"]
+        if h.get("attribution") is not None and first.get("attribution") is None:
+            first["attribution"] = h["attribution"]
     return out
 
 
@@ -248,6 +356,18 @@ def _attach(hits: list[dict[str, Any]], *, root: Path | None, visible: set[str] 
     by_name = {c.name: c for c in collections_mod.load_all()}
     if visible is None:
         visible = {c.name for c in collections_mod.load_public()}
+    #: per collection: (the collection, its plugin, {uid: record or None},
+    #: [(the dict to carry it, uid)]) — read once per collection, below
+    said: dict[str, tuple[Any, Any, dict[str, Any], list[tuple[dict[str, Any], str]]]] = {}
+
+    def wants(c: Any, plugin: Any, uid: str, rec: dict[str, Any] | None, into: dict[str, Any]) -> None:
+        if not callable(getattr(plugin, "attribution", None)) or not uid:
+            return
+        entry = said.setdefault(c.name, (c, plugin, {}, []))
+        if entry[2].get(uid) is None:
+            entry[2][uid] = rec
+        entry[3].append((into, uid))
+
     for h in hits:
         c = by_name.get(name_of(h) or "")
         if c is not None:
@@ -273,13 +393,24 @@ def _attach(hits: list[dict[str, Any]], *, root: Path | None, visible: set[str] 
             label = codex.step_of["method"]["model"]["label"]
             h["described"] = of_step(c.name, label, her, src_name if shown else None,
                                      _plugin(src_c), source)
+            if source is not None:
+                wants(src_c, _plugin(src_c), src_uid, source, h["described"])
             continue
         plugin = _plugin(c)
-        if getattr(plugin, "renditions", None) is None:
+        pictured = getattr(plugin, "renditions", None) is not None
+        attributed = callable(getattr(plugin, "attribution", None))
+        if not (pictured or attributed):
             continue
         rec = _record(root, c.name, codex, uid)
-        if rec is not None:
+        if rec is not None and pictured:
             h["pictures"] = of_record(c.name, plugin, rec)
+        if attributed:
+            wants(c, plugin, uid, rec, h)
+    for c, plugin, records, into in said.values():
+        got = attributions(c, plugin, records)
+        for d, uid in into:
+            if got.get(uid) is not None:
+                d["attribution"] = got[uid]
 
 
 def _plugin(c: Any) -> Any:
