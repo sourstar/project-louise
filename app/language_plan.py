@@ -601,8 +601,10 @@ class _TranslationAhead:
     plan keeps what the reading leaves standing (no restriction, the same
     core) and asks only what is missing. The guess of the query's own
     language (no model) leaves it out; a reading that names another asks
-    that one after. Only with the translation model: the chat model's
-    translation would wait behind its own reading."""
+    that one after. Only with the translation model, and only while it is
+    wholly on the card (`translate.on_card`): the chat model's translation
+    would wait behind its own reading, and a paged MADLAD beside the reading
+    tripled it (2.3 -> 6.3 s; on the card, languages 2.0 s = the reading)."""
 
     def __init__(self, core: str, targets: list[str]) -> None:
         self.core = core
@@ -704,7 +706,9 @@ def plan(query: str, collections, translate: bool, every: bool | str = False) ->
 
     status = "ok"
     ahead = None
-    if found is None and reading is not None and not quick_on and mt.available():
+    # only with MADLAD wholly on the card: paged, it slowed the reading beside
+    # it 2.3 -> 6.3 s, where one after the other cost 3.9 (München, 2026-12-12)
+    if found is None and reading is not None and not quick_on and mt.available() and mt.on_card():
         guessed, _ = _query_lang(None, query_core, collections, held)
         early = [t for t in sorted(held) if _held(t, present) and t != guessed]
         if early:

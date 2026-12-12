@@ -159,6 +159,34 @@ def _refresh_behind(name: str, fn) -> None:
     threading.Thread(target=ctx.run, args=(run,), name=f"translate-{name}", daemon=True).start()
 
 
+#: MADLAD is WHOLLY ON THE CARD when it holds at least this share of what it
+#: holds at rest (München, 2026-12-12: 6.8-7.1 GiB on the card after use,
+#: 1.5 or 2.8 GiB with the rest paged to GTT)
+ON_CARD_SHARE = 0.9
+
+
+def on_card() -> bool:
+    """Whether the translation model is wholly on the card now, by the
+    runner's own `/system` reading (at most SYSTEM_TTL_S old; `warm` reads it
+    anyway) against what it holds at rest (`resident.rest_known`). False
+    where it cannot be told. Paged, MADLAD running beside the chat model
+    slowed the chat model's reading 2.3 -> 6.3 s (München, 2026-12-12, the
+    node paused, medians of 3): what runs beside it asks this first."""
+    if not config.TRANSLATE_MODEL or not available():
+        return False
+    try:
+        from app import resident
+        server = model_load.server_of(config.TRANSLATE_URL)
+        held = model_load.held_sizes(server, model_load.SYSTEM_TTL_S)
+        if not held or config.TRANSLATE_MODEL not in held:
+            return False
+        now = held[config.TRANSLATE_MODEL][1]
+        rest = resident.rest_known(server, config.TRANSLATE_MODEL, resident._memory_now())
+        return bool(rest) and now >= ON_CARD_SHARE * rest
+    except Exception:   # noqa: BLE001 — not told: not on the card
+        return False
+
+
 def languages() -> frozenset[str]:
     """The target codes the server knows; empty when it cannot be asked."""
     if not available():

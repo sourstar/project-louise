@@ -347,6 +347,7 @@ def _fake_mt(monkeypatch, delay: float) -> list:
         time_.sleep(delay)
         return [f"[{code}] {text}" for text, code in items]
     monkeypatch.setattr(mt, "translate", translate)
+    monkeypatch.setattr(mt, "on_card", lambda: True)
     return calls
 
 
@@ -430,3 +431,42 @@ def test_nothing_is_translated_into_a_language_no_selected_collection_holds(
     assert "ja" not in later and set(later) <= held, later
     if not ahead:
         assert later == [], "the chat model's path asks nothing"
+
+
+def test_a_paged_translator_is_not_run_beside_the_reading(isolated_config, monkeypatch):
+    """München, 2026-12-12: MADLAD paged to host memory, run beside the chat
+    model, slowed the reading 2.3 -> 6.3 s. Off the card it is asked after
+    the reading, as before 0cfdbb29."""
+    import time as time_
+    from app import translate as mt
+    c = collections_mod.default_collection()
+    _dominant(c)
+    calls = _fake_mt(monkeypatch, 0.0)
+    monkeypatch.setattr(mt, "on_card", lambda: False)
+    order: list[str] = []
+    monkeypatch.setattr(llm, "language_restriction",
+                        lambda q: time_.sleep(0.1) or order.append("read") or llm.Reading([], q, "fr"))
+    real = mt.translate
+    monkeypatch.setattr(mt, "translate", lambda items: order.append("translate") or real(items))
+    p = language_plan.plan("la chasse à la baleine", [c], True)
+    assert order == ["read", "translate"] and calls == [["de", "en"]]
+    assert set(p.translations) == {"de", "en"}
+
+
+def test_on_card_reads_the_runner_against_the_rest(monkeypatch):
+    from app import config, model_load, resident
+    from app import translate as mt
+    monkeypatch.setattr(config, "TRANSLATE_URL", "http://gpu:1")
+    monkeypatch.setattr(config, "TRANSLATE_MODEL", "madlad")
+    gib = 1 << 30
+    monkeypatch.setattr(resident, "rest_known", lambda server, model, mem: 7 * gib)
+    monkeypatch.setattr(resident, "_memory_now", lambda: None)
+    for held, want in ((7 * gib, True), (int(6.5 * gib), True), (int(2.8 * gib), False),
+                       (int(1.5 * gib), False)):
+        monkeypatch.setattr(model_load, "held_sizes", lambda s, a, h=held: {"madlad": (1, h)})
+        assert mt.on_card() is want, held
+    monkeypatch.setattr(model_load, "held_sizes", lambda s, a: None)
+    assert mt.on_card() is False, "not told: not on the card"
+    monkeypatch.setattr(model_load, "held_sizes", lambda s, a: {"madlad": (1, 7 * gib)})
+    monkeypatch.setattr(resident, "rest_known", lambda server, model, mem: None)
+    assert mt.on_card() is False, "its rest unknown: not told"
