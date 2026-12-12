@@ -1928,6 +1928,15 @@ reliability index must be adopted globally"; docs/notes/reliability-index.md).
 A derived work, whether an annotations collection or a step-sister (§2.7),
 says how often its machine methods read their source right.
 
+*Amended 2026-12-12*, a design rule (CLAUDE.md), the operator: "This reliability index must become a design rule for all the machine generated contents (does not apply to embeddings) like text descriptions, tags, relationships, communities, and so on. The generally adopted index for a model should be derived by some profiling and not just guessed".
+Every machine-made content a node holds and shows — a description, a tag, a
+mention, a relation, a community and its summary, a stage, a summary of a
+book — names its AUTHOR (a model's weights and prompt, a matcher's id and
+version; 09 §9.3, §9.5) and is shown with that author's R. R comes from a
+profiling campaign only: a drawn sample, a written rubric, counts per unit.
+No number is set by hand. Embeddings are outside the rule: the calibration
+gate measures them (03 §3.3).
+
 - Its Codex carries the DEFAULT index (09 §9.3 `reliability`, Codex version
   14): the author's scored campaign per method and per stratum of the
   source's own records, as counts per sampled unit.

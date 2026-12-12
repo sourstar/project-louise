@@ -22,6 +22,11 @@ with the Gutenberg-data and Image sessions, through München.*
   Future models or human made descriptions will have an higher reliability
   index; for the same reason the author tag must be implemented as in the
   met described" (§3: the key is the AUTHOR).
+- 2026-12-12: "This reliability index must become a design rule for all the
+  machine generated contents (does not apply to embeddings) like text
+  descriptions, tags, relationships, communities, and so on. The generally
+  adopted index for a model should be derived by some profiling and not just
+  guessed" (CLAUDE.md's rule; §10).
 
 ## 2. What R measures
 
@@ -243,3 +248,35 @@ described"; then the operator's words in §1 (the index is the author's).
 - Her check reads the Louvre's own fields (makers, `extra.dateCreated.*`,
   `extra.displayDateCreated`). It moves no key (§3). A Louvre campaign scored
   with the same rubric would arrive as a review (§6), beside this default.
+
+## 10. The rule for every machine-made content (2026-12-12)
+
+The operator's words are in §1; the rule is in CLAUDE.md and 02 §2.10.
+- It covers what a model or a MATCHER writes. A matcher is a program whose
+  error rate is measured the same way. It covers content held and shown, not
+  an answer composed at ask time.
+- Embeddings are outside it: the calibration gate measures them.
+- A maker's per-claim `confidence` (09 §9.5) stays in the bytes; it is not R.
+
+What complies, and what does not yet (audit of main 31992c4d):
+
+| Content | Author named | R measured | Gap |
+|---|---|---|---|
+| met-described, louvre-described descriptions | yes, in the Codex (one author per sister) | yes, the Met's 221-unit campaign (§8) | the per-record tag (step-sister-authors-amendment.md) before a second author writes into a sister |
+| same-title claims (gutenberg-same-title v2) | yes, `method` | 60/60 read-through, held only as `confidence` | an index entry: annotations at version 14 |
+| classical matcher tiers (tools/annotations_from_matches.py) | yes | right/checked per tier, as `confidence` | the same |
+| gutenberg-editions (Wikidata tier) | yes | 30/30 hand-check, as `confidence` | the same |
+| gutenberg-data statements and relations (models) | yes | the blind test (gutenberg-data-reliability.md), in the pilot's files | the same |
+| language-stage (historical-markers matcher) | yes | NO: 0.8 / 0.9 set by hand (app/historical.py) | a campaign; "not measured" until then |
+| book summaries (app/summarize.py, served by app/api.py) | NO | NO | an author, a campaign; held in the source's manifest, not as a derived work (02 §2.7) |
+| tags, communities | no producer yet | — | the rule applies when one is built |
+
+Nothing shows a number today: no page shows `confidence`, and R is not yet
+on the page (§7). Build order:
+1. Annotations collections at version 14 (09 §9.3 keys them on the claim's
+   `method`), so the measured campaigns above become index entries.
+2. R on the page beside each machine-made item, "not measured" otherwise
+   (§7).
+3. Campaigns for the historical-markers matcher and the book summaries, and
+   the summaries' author.
+4. The per-record author tag in step-sisters.
