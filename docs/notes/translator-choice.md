@@ -760,4 +760,44 @@ The operator: "Check if such a kernel is already available, check also vllm". Re
     - every way is bit-stable within a run and on a rebuilt primitive;
     - against the double reference: f16 3.1–3.8e-4, W8A16 1.6–2.2e-4, W8A8 with q8_1 grouping 0.8–1.0 %,
       W8A8 with one scale a token 3.0–3.5 % (the outlier channels).
-  - On the card: München's run.
+  - **On the card (München, 2026-12-12 20:59–21:02Z):**
+    - Setup:
+      - 3 fresh-load runs; node paused;
+      - built with oneAPI 2025.3 and run on the LIVE engine's own libraries (DPC++ 2025.3.3, oneMKL .so.5,
+        oneDNN 3.9.1, libze_intel_gpu 26.40; a 2026.2 build cannot load them);
+      - the card held 31,182 of 32,656 MiB of resident models throughout.
+    - Every way built on a `jit:gemm` kernel; none skipped. Raw: /root/measure/q8/gemmbench/ on the node.
+    - One forward pass's products + activation preparation (ms):
+
+| way | 268 | 1,036 | 2,060 | 3,072 |
+|---|---|---|---|---|
+| mkl_f16 (live f16 path) | 11.30 | 25.38 | 45.42 | 61.50 |
+| q8_mkl (live Q8_0 path) | 15.66 | 30.30 | 49.61 | 65.46 |
+| q8_dequant alone | 6.05 | 6.27 | 6.25 | 6.32 |
+| dnn_f16, deterministic | 10.99 | 25.17 | 47.07 | 60.39 |
+| dnn_w8a16, deterministic (Q8_0's numbers) | 11.58 | 24.29 | 46.15 | 63.82 |
+| dnn_w8a8_tok, deterministic | 12.24 | 31.85 | 57.53 | 81.41 |
+| dnn_w8a8_g32, deterministic | 13.53 | 36.69 | 68.07 | 97.10 |
+| dnn_w8a8_pc (ceiling, not Q8_0's numbers) | 8.36 | 16.83 | 29.43 | 39.94 |
+
+    - **The products are a third of a document's time.** mkl_f16 gives 25.4 ms at 1,036 tokens and
+      45.4 ms at 2,060, against München's whole forward of 67.6 and 159.2 ms. About 42 and 114 ms are
+      elsewhere, and that part grows faster than the length: attention is the likely place, not yet
+      profiled.
+    - **The 8-bit cost is the dequantization, about 6.3 ms a forward pass** at every length (M2 measured
+      5–7). oneDNN's s8-weight call removes it: Q8_0 at f16's speed, within ±3 %.
+      - It even gives the live Q8_0 route's bytes for ffn_gate at 268–3,072 tokens and attn_k at 2,060
+        and 3,072. The same f16 values meet a kernel from the same generator.
+      - Not everywhere: ffn_gate at 76 tokens and attn_k at 1,036 differ.
+    - **8-bit × 8-bit is slower than f16 with Q8_0's numbers** (one scale per 32 along K, or per token):
+      the per-group scaling costs more than the int8 units save. Only the per-channel ceiling is faster
+      (−34 % at 1,036, −35 % at 2,060). It needs other weights (one scale a row) and int8 activations,
+      with 3–4 % error on the synthetic outlier channels.
+    - **Reproducibility:**
+      - Without `set_deterministic`, oneDNN's answers vary: within a run (0/2) and across loads (dnn_f16
+        6 of 35 cells, dnn_w8a16 7, each W8A8 1). That is the drift that switched oneDNN off.
+      - With it, every oneDNN way is identical within runs and across the 3 loads, as mkl_f16 and q8_mkl
+        are.
+    - **A row's bytes depend on the batch size** for oneMKL and oneDNN f16 (0/7 products equal across
+      M). They are the same only for the per-channel ceiling and the reordered s8 weights. One document
+      per forward pass is therefore what keeps a score's bytes (`parallel:1`).
