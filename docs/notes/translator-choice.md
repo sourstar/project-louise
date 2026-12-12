@@ -837,3 +837,52 @@ v520/engine/0055 (inner 1053), engine `sycl_f16-276c6daa661e` (deploy/localai/pa
   lists, against f16 and against the live Q8_0 route; score bytes; reproducibility over 3 fresh loads
   and both orders. Then park and unpark with the switch, and the log line. No live YAML changes without
   the operator's word. Option 1 (the reranker at Q8_0 live, 0.7 GiB freed) waits for these numbers.
+
+### Where a reranker document's time goes (München's profile, 2026-12-12)
+
+The operator: "then 3". München profiled one pass of the live f16 reranker (llama-nemotron-rerank-1b-v2: 16
+layers, 32 query heads on 8 KV heads, head size 64) with VTune: llama-bench built from `2e4a80fb0fc3`'s tree,
+`GGML_SYCL_ENABLE_DNN=0`, `GGML_SYCL_FA_ONEDNN=0`, `GGML_SYCL_ENABLE_GRAPH=1`, node paused. Raw:
+/root/measure/q8/profile/ on the node. With graphs on, VTune shows one pass.
+
+| ms a pass | 1,036 tokens | 2,060 tokens |
+|---|---|---|
+| wall | 68.5 | 159.5 |
+| kernels | 57.5 | 137.2 |
+| between kernels (host, launches) | ~11 | ~22 |
+| projections, oneMKL GEMM ×112 | 21.0 | 36.5 |
+| **attention (the oneMKL flash-attention path)** | **23.6** | **74.9** |
+| of which `online_softmax_chunk` ×128 | 10.3 | 39.2 |
+| of which its two GEMMs | 6.0 | 27.2 |
+| of which `normalize_head` and `pack_q` ×512 each | 6.8 | 7.5 |
+| f32 → f16 conversions before each GEMM | 6.0 | 12.5 |
+| swiglu, rms_norm, rope, pad | 6.5 | 12.9 |
+
+**Attention is what grows: 3.2× for 2× the tokens, 47 % of the pass at 2,060.** Read in the engine
+(`fattn.cpp`, `fattn-mkl.cpp`):
+- From a KV length of 1,024 (a document of more than 768 tokens), this model's attention takes the oneMKL
+  path. It writes every score to memory: Q·Kᵀ in f32, then a softmax kernel reads it back and writes it in
+  f16, then a second GEMM reads that. That is at least 12 bytes a score, and 2.2–2.4 billion scores a pass at
+  2,060 tokens: 26–29 GB, 43–48 ms at the card's 608 GB/s before any arithmetic. The softmax and both GEMMs
+  run at the memory's speed, not the XMX units'.
+- It also launches more than ten kernels per KV head and layer (`pack_q` and `normalize_head` four times each):
+  1,300 or more a pass.
+- Below 1,024 the attention takes the TILE kernel, which has no XMX path. Not profiled yet.
+- `GGML_SYCL_FA_ONEDNN=0` is what keeps it there: oneDNN's fused attention (SDPA) keeps the scores on the
+  chip. It is switched off for every Louise model since 2026-10-31 (NaN and wrong vectors on the embedders of
+  the time). On 2026-11-07 it was exact over 3 fresh loads with 0 NaN on louise-rerank-bge and -lamar, but a
+  different score function (up to 0.017 apart) for −3 % on their short documents, so it was not adopted
+  (approved-encoders.md, "oneDNN switched on, measured"). The nemotron reranker was not live then.
+- **A fused attention would cost the arithmetic alone** (modelled): 560–620 GFLOP at 2,060 tokens and
+  140–175 at 1,036 (the KV length is padded), 19–21 and 5–6 ms at the 29–30 TFLOPS the projections reach.
+  That is about −54 ms of 159.5 (−34 %) and −18 ms of 68.5 (−26 %) a document, before the launches saved.
+- Any change of the attention kernel changes the scores' last bits. So oneDNN's SDPA, or a kernel of our own,
+  is a new score function: the judged query set and the calibrated merge across collections (05 §5.6) are
+  measured again before use (the reranker's exception rule, approved-encoders.md). The Q8_0 reranker (option 1)
+  is one too; one re-calibration can cover both.
+- Second in line: the conversions, 9–10 % of the kernels. q, k and v convert the same input three times,
+  gate and up twice: done once each, about 2.5 % of a pass, with the same bytes.
+
+**Next (München, after #83's qualification):** llama-bench at 76, 268, 512, 1,036 and 2,060 tokens with
+`GGML_SYCL_FA_ONEDNN=0` and `=1` (and flash attention off), the implementation oneDNN names for its SDPA, and the
+document lengths of the 22 captured lists (how many under 769 tokens).

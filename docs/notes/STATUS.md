@@ -23,8 +23,14 @@ measured (published figures disagree).
 - **The reranker's 8-bit cost, removed in the engine: staged, not live** (operator: "2 first then 3").
   `engine-520-q8-dnn` (`sycl_f16-276c6daa661e`) is the live engine plus 0055: Q8_0 products past 80 columns go
   to oneDNN's s8-weight matmul, deterministic, behind `GGML_SYCL_Q8_0_DNN=1` (off by default). It waits for
-  München's card qualification, and the reranker at Q8_0 (option 1) waits for that. The profile (#84) waits
-  for a window: the node is in embed mode. [translator-choice.md](translator-choice.md), "The engine change".
+  München's card qualification, and the reranker at Q8_0 (option 1) waits for that.
+  [translator-choice.md](translator-choice.md), "The engine change".
+- **Where a reranker document's time goes (#84, München's profile).** Attention, not the products: 23.6 of 68.5 ms
+  at 1,036 tokens, 74.9 of 159.5 at 2,060. The oneMKL flash-attention path writes every score to memory and reads
+  it back, so it runs at the memory's speed; a fused attention (oneDNN's SDPA, off by `GGML_SYCL_FA_ONEDNN=0`, or
+  our own) would save about a third at 2,060 tokens, modelled. It is a new score function either way. Timing of
+  oneDNN's SDPA on the card is next. [translator-choice.md](translator-choice.md), "Where a reranker document's
+  time goes".
 - **Wikidata parser 4: `keys` sorted by bytes** (operator: "B", collection-fields.md D1). Parser 3 wrote an
   entity's own id first, against 09 §9.5. The re-creation is a line carry: `keys` is outside `content_hash`,
   so no chunk or vector moves and nothing is embedded again. A build at the image's parser now stops on unsorted
