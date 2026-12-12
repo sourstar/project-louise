@@ -14,7 +14,7 @@ import pytest
 from app import parallel
 from app.plugins.base import DiscoverState
 from app.plugins.wikidata import dump as dump_mod, ids, pack, textify
-from app.plugins.wikidata.source import WikidataSource, find_dumps, split_locator
+from app.plugins.wikidata.source import WikidataSource, WikidataSourceV3, find_dumps, split_locator
 
 
 @pytest.fixture(autouse=True)
@@ -719,7 +719,10 @@ def test_discover_fetch_and_parse_over_the_pack(tmp_path):
     assert raw.raw_hash == hashlib.blake2b(raw.data, digest_size=16).hexdigest()
     doc = src.parse(raw)
     assert doc.uid == "wikidata:3331" and doc.title == "tunnel de la Croix-Rousse" and doc.language == "mul"
-    assert doc.keys == ["wikidata:Q3331", "wikidata:Q2354973"], "itself, then what it is an instance of"
+    assert doc.keys == ["wikidata:Q2354973", "wikidata:Q3331"], \
+        "itself and what it is an instance of, sorted by bytes (09 §9.5; parser 4)"
+    assert WikidataSourceV3(languages=("en", "fr")).parse(raw).keys == ["wikidata:Q3331", "wikidata:Q2354973"], \
+        "parser 3, kept: itself, then what it is an instance of"
     assert [lang for lang, _ in doc.sections] == ["en", "fr"]
     labels = pack.labels(dump)
     assert doc.sections[0][1] == textify.entity_text(json.loads(raw.data), "en", labels)

@@ -488,8 +488,9 @@ def _from_parser(plugin, parser_from, line: dict) -> tuple[dict, bool]:
     """`(the line the build's parser writes for a held line parser
     `parser_from` wrote, whether it must be parsed instead)`. The same
     parser: the line, taken. A plugin that writes the line with its `origin`
-    alone rewritten (`carried_origin(origin, native_id, version)`, a pure
-    function of the line; wikipedia 5 -> 6): the rewritten line, taken
+    rewritten (`carried_origin(origin, native_id, version)`, a pure
+    function of the line; wikipedia 5 -> 6) and its `keys` as it orders them
+    (`carried_keys`; wikidata 3 -> 4): the rewritten line, taken
     (02 §2.4 A1c, 02 §2.7 amended 2026-11-17). Else the line, parsed again
     where `line_moved_since` says it moved, or where the plugin declares no
     rule at all."""
@@ -498,8 +499,12 @@ def _from_parser(plugin, parser_from, line: dict) -> tuple[dict, bool]:
     carry = getattr(plugin, "carried_origin", None)
     if callable(carry) and line.get("origin"):
         got = carry(line["origin"], line.get("native_id"), int(parser_from))
-        if got is not None:
-            return {**line, "origin": got}, False
+        # and its `keys` as the build's parser writes them (`carried_keys`:
+        # wikidata 3 -> 4 sorts them, 09 §9.5) — a line taken with the old
+        # order would be a parser-4 record parser 4 never writes
+        keys = plugin_io.carried_keys(plugin, line.get("keys"), int(parser_from)) if got is not None else None
+        if got is not None and keys is not None:
+            return {**line, "origin": got, "keys": keys}, False
     moved = getattr(plugin, "line_moved_since", None)
     return line, (True if not callable(moved) else bool(moved(line, int(parser_from))))
 
@@ -928,6 +933,24 @@ def compute_records(kind: str, collection, rows: list[dict]) -> list[tuple[bool,
     return out
 
 
+def _refuse_unsorted_keys(plugin, uid: str, keys) -> None:
+    """09 §9.5: a record's `keys` are sorted by bytes. A plugin parsing at its
+    CURRENT parser that writes them otherwise is this code's defect, never
+    the document's: the build stops (a ShardFormatError ends it, below).
+    A kept older parser writes the order it always wrote, byte for byte
+    (invariant 3; wikidata 3's own id first, operator's "B" 2026-12-12)."""
+    keys = list(keys or [])
+    if keys == sorted(keys, key=lambda k: k.encode("utf-8")):
+        return
+    from ..collections import PLUGIN_REGISTRY
+    current = PLUGIN_REGISTRY.get(getattr(plugin, "source_id", None))
+    if current is not None and int(getattr(plugin, "PARSER_VERSION", -1)) < \
+            int(getattr(current, "PARSER_VERSION", -1)):
+        return
+    raise records.ShardFormatError(f"{uid}: `keys` not sorted by bytes (09 §9.5), the parser wrote "
+                                   f"{keys[:4]}{'…' if len(keys) > 4 else ''}")
+
+
 def _record_of(collection, plugin, row) -> tuple[dict, int, bytes, dict[str, str]]:
     # a unit the row's locator names only in part is never cut (invariant 11):
     # the build stops, below, as for an origin it cannot locate
@@ -935,6 +958,7 @@ def _record_of(collection, plugin, row) -> tuple[dict, int, bytes, dict[str, str
     if why:
         raise plugin_io.StaleUnit(f"{row['uid']}: {why}")
     doc = plugin_io.canonical_doc(plugin, row)
+    _refuse_unsorted_keys(plugin, row["uid"], doc.keys)
     native_id = int(row["native_id"])
     sections = [[name or "", body or ""] for name, body in doc.sections]
     resolved = _layers_of(collection)

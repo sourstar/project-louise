@@ -286,14 +286,19 @@ Each is fixed before the next step, once the report is approved.
   - Every other plugin with several keys sorts them.
   - No reader depends on the order: the keys filter does not read `keys` (D3),
     and validity reads legal keys only.
-  - **Fix, under RULE 1:**
-    - amend 09 §9.5 so that Wikidata at its current parser keeps that order,
-      named as an amendment;
-    - add a writer guard that refuses an unsorted `keys` for every other
-      parser, and for Wikidata's next one.
-    - Nothing is re-created.
-  - **The alternative:** re-build every Wikidata record, the largest
-    collection on the node, for an order nothing reads.
+  - **Chosen: B, rewrite now** (operator, 2026-12-12, "B"; option A, amend
+    09 §9.5 for Wikidata's parser 3, was the recommendation and is not
+    taken). Built on branch `wikidata-keys-sorted`:
+    - Wikidata parser 4 writes `keys` sorted by bytes; parser 3 is kept, so
+      the live collection parses and updates as before until re-created.
+    - `keys` is outside `content_hash` (09 §9.5: title and sections only), so
+      no chunk, vector, `records_root` or claim pin moves. The re-creation is
+      `hold records carry` (taught to sort `keys` in the line's bytes, as it
+      rewrites `origin`), `dev carry --rebuilt` for the vectors, and the
+      annotations collections that target Wikidata created again against the
+      new collection_id. Runbook: [wikidata-keys-sorted.md](wikidata-keys-sorted.md).
+    - A writer guard stops a build at the image's parser on any line whose
+      `keys` are not sorted, for every plugin; a kept older parser is exempt.
 - **D2. The Louvre's licence attribution is shown nowhere.**
   - The terms require "Musée du Louvre" and each notice's date of last update
     (`extra.modified`). Each picture also requires its credit and the notice's
