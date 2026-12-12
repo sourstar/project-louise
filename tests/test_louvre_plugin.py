@@ -295,8 +295,30 @@ def test_a_part_that_cannot_be_read_fails_the_listing(monkeypatch):
         list(al.LouvreListing(client_factory=lambda: contextlib.nullcontext(client)).list(EP, None))
     with pytest.raises(TransportError, match="not one of its parts"):
         al.parts_of(INDEX.replace(b"media/sitemap/sitemap1.xml", b"elsewhere.xml"))
-    with pytest.raises(TransportError, match="without a lastmod"):
-        al.objects_of(_part(("https://collections.louvre.fr/ark:/53355/cl010000780", None)))
+
+
+def test_an_object_listed_without_a_lastmod_is_asked_by_its_slot(monkeypatch):
+    """sitemaps.org: `<lastmod>` is optional. München, 2026-12-12: one object
+    (cl020009666) listed without one refused the whole listing. It is listed
+    with NO_LASTMOD and asked by its monthly slot; a lastmod that does not
+    read is the same; the same object listed again with a real lastmod
+    keeps it."""
+    import contextlib
+    monkeypatch.setattr(al.budget, "acquire_bytes", lambda n: None)
+    bare, bad, twin = (f"https://collections.louvre.fr/ark:/53355/{a}"
+                       for a in ("cl020009666", "cl020009667", "cl010000780"))
+    part = _part((bare, None), (bad, "the twelfth of January"), (twin, None),
+                 (twin, "2025-08-25T16:37:36+02:00"))
+    assert al.objects_of(part) == {"cl020009666": al.NO_LASTMOD, "cl020009667": al.NO_LASTMOD,
+                                   "cl010000780": al.lastmod_seconds("2025-08-25T16:37:36+02:00")}
+    client = _Client({**PARTS, "media/sitemap/sitemap1.xml": part})
+    now = [1765411200.0]
+    listing = al.LouvreListing(client_factory=lambda: contextlib.nullcontext(client),
+                               clock=lambda: now[0])
+    files = {f.rel_path: f.mtime for f in listing.list(EP, None)}
+    assert files[al.unit_path("cl020009666")] == al.ask_by("cl020009666", 0, now[0])
+    assert files[al.unit_path("cl020009666")] <= now[0], "asked in its current slot"
+    assert listing.reports()[-1].endswith("; 2 without a lastmod, asked by their monthly slot")
 
 
 def test_a_sitemap_that_lists_no_object_defers_the_pass(monkeypatch):

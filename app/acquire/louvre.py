@@ -25,7 +25,10 @@ THE LASTMOD IS NOT ENOUGH (Architecture's review of #1323, B1, measured
 and no Last-Modified. So the RemoteFile's `mtime` is `ask_by`: the later of
 the `lastmod` and the start of the ark's current 30-day slot (the sitemap's
 own `<changefreq>monthly</changefreq>`, sitemaps.org), the slots spread by an
-offset hashed from the ark (~17k notices a day of ~520k). The engine's delta
+offset hashed from the ark (~17k notices a day of ~520k). An object listed
+WITHOUT a `lastmod`, or with one that is no W3C Datetime (sitemaps.org: the
+element is optional), is listed all the same, asked by its slot alone
+(`NO_LASTMOD`; München, 2026-12-12: cl020009666 refused the whole listing). The engine's delta
 gate then asks every held notice again at least once a month, and at once
 when its `lastmod` moves; the bytes landed are judged by their digest (the
 content rule). Objects added since 12 Jan 2026 are not listed: the listing
@@ -137,6 +140,13 @@ def remote_of(ark: str) -> str:
     return f"ark:/{NAAN}/{ark}.json"
 
 
+#: the `lastmod` of an object the sitemap lists without one, or with one that
+#: does not read: it says nothing of WHEN the object changed, so `ask_by` is
+#: its slot alone, and what lands is judged by its digest like every other
+#: notice (the content rule). No real `lastmod` is the epoch.
+NO_LASTMOD = 0
+
+
 def lastmod_seconds(text: str) -> int:
     """A sitemap `<lastmod>` (W3C Datetime: `2025-08-25T16:37:36+02:00`, or a
     date) as whole seconds since the epoch, the RemoteFile's `mtime`."""
@@ -178,7 +188,8 @@ def objects_of(part: bytes) -> dict[str, int]:
     """`{ark: lastmod seconds}` of every object page a sitemap part lists,
     streamed. An object listed twice keeps its latest `lastmod`; a page that
     is not an object's (the home page, the search) is no unit; an object
-    listed without a `lastmod` is refused — the gate needs it."""
+    listed without a `lastmod`, or with one that does not read, is listed
+    with `NO_LASTMOD` — one entry never refuses the listing."""
     out: dict[str, int] = {}
     for _ev, el in ET.iterparse(io.BytesIO(part), events=("end",)):
         if el.tag != f"{_SM}url":
@@ -187,9 +198,10 @@ def objects_of(part: bytes) -> dict[str, int]:
         m = _LOC.match(loc)
         if m is not None:
             lm = (el.findtext(f"{_SM}lastmod") or "").strip()
-            if not lm:
-                raise TransportError(f"louvre: {loc} is listed without a lastmod")
-            s = lastmod_seconds(lm)
+            try:
+                s = lastmod_seconds(lm) if lm else NO_LASTMOD
+            except ValueError:
+                s = NO_LASTMOD
             out[m.group(1)] = max(s, out.get(m.group(1), s))
         el.clear()
     return out
@@ -307,8 +319,11 @@ class LouvreListing:
             raise ListingDeferred(f"louvre: the sitemap's {len(parts)} part(s) list no object; "
                                   f"the catalogue does not empty, nothing is planned from it")
         now = self._clock()
+        bare = sum(1 for s in found.values() if s == NO_LASTMOD)
         self._reports.append(f"listing: {len(found):,} objects in {len(parts)} sitemap part(s), "
-                             f"{read} read, {len(parts) - read} unchanged (ETag)")
+                             f"{read} read, {len(parts) - read} unchanged (ETag)"
+                             + (f"; {bare:,} without a lastmod, asked by their monthly slot"
+                                if bare else ""))
         return iter(RemoteFile(rel_path=unit_path(a), mtime=ask_by(a, found[a], now), remote=remote_of(a))
                     for a in sorted(found))
 
