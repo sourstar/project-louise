@@ -15,7 +15,9 @@ and "A. Rodin"; both are what this check catches.
 Pure functions of (text, record values), so the gate, the read run and the
 read stage give the same verdict, and a verifier reproduces it:
 
-- `of_record`: the record's makers and date, by the method's field paths;
+- `of_record`: the record's makers and date, by the method's field paths
+  (a path may read a key inside an `extra` value, of each item of a list:
+  the begin is then the least year, the end the greatest);
 - `disagreements`: what the text says about the maker or the date that the
   record contradicts. A maker is said by a QUOTED SIGNATURE (the quote whose
   nearest specific cue is a signature word: "signature", "signed",
@@ -103,9 +105,30 @@ class Disagreement:
 # ---------------------------------------------------------------- the record
 
 def _path(record: dict[str, Any], path: str) -> Any:
-    if path.startswith("extra."):
-        return (record.get("extra") or {}).get(path[6:])
-    return record.get(path)
+    """A §9.5 key, `extra.<key>`, or `extra.<key>.<sub>…` (09 §9.3, amended
+    2026-12-12): each `<sub>` is read of the value, of every item where the
+    value is a list, and the values found are a list (the Louvre's
+    `extra.dateCreated.startYear`: one per stated date).
+
+    STANDARD, WRITTEN DOWN: this is JSONPath's `$.extra.<key>[*].<sub>`
+    (RFC 9535), member names and wildcards over arrays only. The RFC is not
+    adopted whole — filters, slices and recursive descent would put a query
+    language inside every Codex for one case; it would pay if a check had to
+    select items by value (the Louvre's dates by `type`)."""
+    if not path.startswith("extra."):
+        return record.get(path)
+    key, *subs = path[6:].split(".")
+    v = (record.get("extra") or {}).get(key)
+    for sub in subs:
+        found = [i.get(sub) for i in (v if isinstance(v, list) else [v]) if isinstance(i, dict)]
+        v = [x for f in found for x in (f if isinstance(f, list) else [f]) if x is not None]
+    return v
+
+
+def _years(v: Any) -> list[int]:
+    """The years a path's value states: one for a scalar, one per item that
+    is a year for a list."""
+    return [y for y in (_year(x) for x in (v if isinstance(v, list) else [v])) if y is not None]
 
 
 def _year(v: Any) -> int | None:
@@ -136,8 +159,12 @@ def of_record(record: dict[str, Any], fields: dict[str, Any]) -> Attribution:
             if (isinstance(name, str) and name.strip() and not _UNNAMED.match(name)
                     and name.strip() not in makers):
                 makers.append(name.strip())
-    begin = _year(_path(record, fields["begin"])) if fields.get("begin") else None
-    end = _year(_path(record, fields["end"])) if fields.get("end") else None
+    # a path that reads several years (a list) spans them: the least begins,
+    # the greatest ends; a scalar is read as it always was
+    begins = _years(_path(record, fields["begin"])) if fields.get("begin") else []
+    ends = _years(_path(record, fields["end"])) if fields.get("end") else []
+    begin = min(begins) if begins else None
+    end = max(ends) if ends else None
     if begin == 0 and end in (0, None) or end == 0 and begin is None:
         begin = end = None
     if begin is None:
@@ -147,6 +174,8 @@ def of_record(record: dict[str, Any], fields: dict[str, Any]) -> Attribution:
     if begin is not None and end is not None and end < begin:
         begin, end = end, begin
     shown = _path(record, fields["date"]) if fields.get("date") else None
+    if isinstance(shown, list):
+        shown = "; ".join(x.strip() for x in shown if isinstance(x, str) and x.strip())
     date = shown.strip() if isinstance(shown, str) else ""
     objects: list[str] = []
     for p in fields.get("object") or []:
