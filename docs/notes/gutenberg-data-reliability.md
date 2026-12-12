@@ -80,12 +80,15 @@ The JSON-LD form is to be adopted when checks travel.
 ## 4. The reliability index
 
 The spec is docs/notes/reliability-index.md and 09 §9.3 `reliability` (Codex 14, #1277). For gutenberg-data:
-- The method is `gutenberg_data_pilot.method_block`: the model, every prompt, the decoding, max_tokens, and the
-  digest of the correction code. Each book a run writes carries it.
+- The key is the claims' AUTHOR (app/hold/reliability.py `claim_author`; architecture, 2026-12-12): the model by
+  its weights' digest (its load in force, VeGa's, as step-sisters read it) and label, and the 17 prompts as one
+  digest (`prompts_digest`). The pilot's `PILOT_VERSION`, the code around the model, stays in the claim and out
+  of the key: a code change keeps the index, a weights or prompt change is a new author. Each book a run writes
+  carries the claim method and its prompts' hashes (`gutenberg_data_pilot.claim_method`).
 - The stratum is `{lang, derive:work-century@1}`, read from the book's own record. The derivation is the century
   of the work's year as app/reading.py `year_of` places it, "unplaced" where the record does not. It is a named
   platform derivation (architecture, #1279).
 - `tools/measure/gdata_index.py` writes the run's §9.3 entries beside the blind test's score (OUT/index.json,
   OUT/index.md): units per book, the sample, the rubric (`gdata_blind.RUBRIC`), the date. R and the interval are
-  computed with 09 §9.3's own draws: the HMAC counter stream, exact fractions, bounds at 250 and 9749 (0.36 s for
-  30 books). It is to call architecture's reader once that is built.
+  computed by the shared reader (app/hold/reliability.py `r`, `decided`, `interval`), so the tool and the pages
+  agree.

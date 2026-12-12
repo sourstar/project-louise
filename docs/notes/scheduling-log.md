@@ -4176,3 +4176,126 @@ the kill):
 - the cgroup's highest sample;
 - the snapshot hash, compared with the old path's on the same records;
 - the step's progress lines.
+
+## 2026-12-11 — the picture slice (4c, #1325) and the reindex peers' width (f9620297)
+
+**What changed.**
+- **4c** (#1325, live in deploy-4d3c7a8 at 20:42:45Z). An origin-only
+  collection's picture fetch runs as a slice of the acquisition thread.
+  - The slice lasts `_figure_slice_s`: at least 60 s, at most the discover
+    interval less 120 s, and 1,800 s where there is no interval.
+  - An asked acquisition pre-empts it (`_preempt_figure_slice`, under
+    `_acquire_lock`).
+  - No round-loop stage, selection or pool changed.
+- **f9620297** (live 17:10Z).
+  - `_fts_peers` reads the width the sizer gives the selection (0.1 s a
+    probe), not the static 200,000.
+  - schedule-report judges a windowed row per row ("sized: ~N rows a round
+    at 100 ms"). It is BAD only below `_REINDEX_WINDOW_MIN`.
+
+**BEFORE** (München, query mode, 0f36e25, `--queries`).
+- "fts reindex window (default width)" read BAD:
+
+  | collection | ms |
+  |---|---|
+  | eurlex5 | 3,771.8 |
+  | gutenberg-nemo | 1,337.5 |
+  | gutenberg | 1,513.4 |
+  | legi_f | 4,756.8 |
+
+  That was not the worker's cost. The tool timed the static 200k width,
+  while the worker sizes it to 0.1 s. Fixed in the tool.
+- "fts reindex peers", 102–584 ms, was real: the peers read the static
+  width. Fixed in the worker.
+- The run's 240 s bound ran out: the 200k probes alone cost up to ~5.3 s a
+  collection.
+
+**AFTER for 4c** (München, query mode, acquire-only, `--rates --pool`,
+120 s, one run before the deploy and one after;
+/root/measure/schedule-report-{before,after}-4c-rates.txt on the node).
+- Every rdf/fts/embed rate was 0.0 on both sides.
+- The pool was identical: 7 processes, 0 failures, 0 slots in flight.
+- remaining moved only where embedding ran between the two windows:
+  - gutenberg-nemo 59,481 → 59,360;
+  - wikipedia 26,784,906 → 26,658,093;
+  - the others did not move.
+- **What it judges:** nothing regressed in the pool. It does not measure
+  the slice: no stage ran (acquire-only), and the reading names no picture
+  pass.
+- **Owed once a picture tick is set:** the pass lines (pictures/s, the
+  slice's seconds), and the time from an asked fetch to the slice's
+  pre-emption.
+- The first AFTER run gave no output at its 240 s bound, just after the swap
+  (cold caches); a rerun with a 420 s bound finished in ~125 s. The tool
+  prints nothing until it ends, so a run cut at its bound loses what it had
+  measured.
+
+**AFTER for f9620297.** Owed: `schedule-report --queries eurlex5
+gutenberg-nemo gutenberg legi_f` with a 420 s bound. Expected:
+- the window rows read "sized";
+- the peers row stays at ~100 ms or less a collection.
+
+**AFTER for f9620297** (München, live 4d3c7a8, acquire-only, `--queries`;
+/root/measure/schedule-report-after-f962029-queries{,-2}.txt). Every row
+ok, none BAD.
+
+| collection | docs | reindex window at 200k | sized at 100 ms | peers at 200k | peers sized at 100 ms |
+|---|---|---|---|---|---|
+| gutenberg-nemo | 79,866 | 218.7 ms | ~36,520 rows | 57.5 ms (whole collection) | — |
+| gutenberg | 79,866 | 606.5 ms | ~13,167 | 56.2 ms | — |
+| eurlex5-nemo-1024 | 933,268 | 2,431 ms | ~8,226 | 161.6 ms | ~123,747 |
+| legi_f-nemo-1024 | 2,398,417 | 2,581 ms | ~7,747 | 149.7 ms | ~133,557 |
+
+- The peers row is timed at the tool's static width (200k rows, or the
+  whole collection), not at the worker's. The worker reads the peers at the
+  width it sizes the window to:
+  - eurlex5: ~8.2k rows, ≈ 161.6 × 8,226 / 200,000 ≈ 6.6 ms a round;
+  - legi_f: ≈ 5.8 ms a round.
+
+  Before, they read the static 200k: 102–584 ms a round.
+- `--queries eurlex5 legi_f` printed nothing: every section skipped a
+  name it could not find. The tool now refuses a name that is no
+  collection, and says which held names contain it.
+
+## 2026-12-12 — the Met's snapshots by the update pass's live chain (met-snapshots)
+
+**What changed.** No round-loop stage, selection, pool or batch changed. The
+update pass (app/hold/update.py, run by the worker's `_update_keeper` and
+`_update_beat`) gains a second chain for an origin that replaces records in
+place, dates each by its last change and declares an update (the Met, the
+Louvre: `cutoff_hold.subject`):
+- **due → records → snapshot**, inside the night window as every update
+  step (`UPDATE_HOURS` 00:00–06:00, beat 300 s, re-check 3,600 s), the
+  collection paused for the locked steps, as today;
+- the target (`live_target`): the period that closed, once, else the next
+  within-period snapshot `P.NN` 7 days after the last one was made
+  (`WITHIN_EVERY`);
+- a within build whose part set equals the newest snapshot's is not made
+  ("nothing changed"); a period whose build meets a record past its cutoff
+  (`PastCutoff`) is recorded MISSED, staging cleared, and not asked again;
+- the FETCH HOLD (app/acquire/cutoff_hold.py): from a period's cutoff until
+  its snapshot is held, the fetch defers (`CutoffHold`, a deferral, retried
+  every 1,800 s), bounded at 7 days.
+
+**BEFORE.**
+- Met snapshots were made by hand; none applied a cutoff (the build kept
+  whatever the corpus held when it ran).
+- Met records build: ~13 min per 10k records, ≈ 10.9 h for ~503k (before
+  #1154/#1157, whose AFTER is still owed, #111).
+- The Met's cutoff is 00:00 America/New_York = 06:00 node time: the END of
+  the night window, so a period's build starts the next night at the
+  earliest and may need several (hence the 7-day hold bound).
+- The Met re-stamps records nightly: the CSV of 12-06 against 12-07 changed
+  2,846 rows, 2,048 (72 %) in "Metadata Date" alone. A within snapshot will
+  rarely find nothing changed.
+
+**Scenario owed with the AFTER.** Node mode and what else ran in the window;
+how many Met records the fetch landed since the last snapshot.
+
+**AFTER owed** (the first live pass after deploy, from the worker log):
+- the records and snapshot step durations (`update` lines), with how many
+  parts the build carried versus rebuilt;
+- the hold: the `CutoffHold` line's first and last time, cutoff → snapshot
+  held;
+- whether the first period was made or MISSED, and the first within
+  snapshot's "made, N records changed" or "not made" line.

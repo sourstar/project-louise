@@ -272,3 +272,74 @@ def test_a_citation_s_acts_are_read_by_their_year_and_no_child_holds_the_table(s
     assert len(nm._years) == 2 and (stamp, 2003) in nm._years, "the last years asked, bounded"
     nm.invalidate_cache()
     assert not nm._years
+
+
+# ---- a law named by its number alone (operator, 2026-12-11) --------------------------------
+
+def _yearless(text, store, limit=25):
+    return [(name, [e.entity_id for e in got], total)
+            for name, got, total in refs.RESOLVER.yearless(text, store, limit)]
+
+
+@pytest.mark.parametrize("text", [
+    "Parlami della legge 306", "parlami della legge n. 306", "la legge numero 306", "l. 306",
+    "Parlami della legge n trecentosei.",      # a spoken question's number, as words
+    # a short year `citations` cannot read: yearless, never nothing (Architecture's B2)
+    "la legge 306 del 3", "la legge trecentosei duemilatre", "legge 306/03",
+])
+def test_a_law_named_by_its_number_alone_pins_the_act(store, text):
+    assert _yearless(text, store) == [("legge n. 306", [URN_306], 1)], text
+
+
+def test_a_yearless_citation_pins_its_form_and_number_newest_first(store):
+    assert _yearless("la legge costituzionale n. 3", store) == [("legge.costituzionale n. 3", [URN_SARD], 1)]
+    assert _yearless("la legge 3", store) == [("legge n. 3", [], 0)], "the form is part of the key"
+    got = refs.RESOLVER.yearless("art. 5 della legge 306", store, 25)
+    assert got[0][1][0].label.endswith("— art. 5")
+
+
+def test_the_verb_and_a_cited_year_are_not_yearless_citations(store):
+    assert nref.bare_citations("Mario legge 3 libri") == []
+    assert refs.RESOLVER.resolve_query("legge 306/2004", store) == [], "the year given is part of the key"
+    assert nref.bare_citations("legge 306/2004") == nref.bare_citations("legge n. 306 del 2004") == []
+    assert _yearless("legge 306/2004", store) == []
+    assert [e.entity_id for e in refs.RESOLVER.resolve_query(
+        "la legge trecentosei del duemilatre", store)] == [URN_306], "a spoken year is read"
+
+
+def test_a_yearless_citation_is_bounded_counted_and_not_expanded(store):
+    """Architecture's review B1: a "legge n. 1" for most years since 1861.
+    FACTS_PER_LINK newest pinned, the rest counted in `facts_withheld`, the
+    acts pinned without their versions."""
+    from app import retrieval
+    store.con.executemany(
+        "INSERT INTO atto (urn, tipo, data, anno, numero, denominazione) VALUES (?,?,?,?,?,?)",
+        [(f"urn:nir:stato:legge:{y}-01-01;1", "legge", f"{y}-01-01", y, "1", f"LEGGE 1 gennaio {y}, n. 1")
+         for y in range(1900, 2020)])
+    store.con.commit()
+    named, facts, withheld = retrieval._entity_facts("Parlami della legge n. 1", store)
+    assert [e.entity_id for e in named] == [f"urn:nir:stato:legge:{y}-01-01;1" for y in range(2019, 1994, -1)]
+    assert withheld == [{"entity_id": "legge n. 1", "table": "atto", "reached": 120, "pinned": 25}]
+    assert len(facts) == 25 and all(f.via is None for f in facts), "no act's versions expanded"
+
+
+def test_yearless_citations_are_read_on_the_query_only(store):
+    """A document cites with the year: its tags (app/entities.py) and the
+    text index's scan are unchanged, or a document would name every year's act."""
+    assert nref.citations("Parlami della legge 104") == []
+    assert refs.RESOLVER.resolve("della legge 306 e la legge n trecentosei", store) == []
+    assert entities.entity_ids_of("della legge 306", [], refs.RESOLVER, store) == []
+
+
+@pytest.mark.parametrize("word,value", [
+    ("centoquattro", 104), ("millenovecentonovantadue", 1992), ("duemilaventisei", 2026),
+    ("ventotto", 28), ("centottanta", 180), ("trecentosei", 306), ("mille", 1000), ("tre", 3),
+    ("casa", None), ("centro", None), ("quarantena", None), ("centuno", 101), ("unocento", None),
+])
+def test_italian_number_words(word, value):
+    assert nref.it_number(word) == value
+
+
+def test_spoken_digits_reads_a_spoken_citation():
+    assert nref.spoken_digits("legge n centoquattro del millenovecentonovantadue") == "legge n 104 del 1992"
+    assert nref.citations(nref.spoken_digits("legge centoquattro del millenovecentonovantadue"))[0]["anno"] == 1992

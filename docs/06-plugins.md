@@ -455,7 +455,17 @@ plugin declares and a snapshot cannot be computed without (§2.2):
   or not the build has a cutoff, and named in the build's log when one
   excludes it (*amended 2026-10-25*, operator, "Dateless records, choice
   A": "A record a dated snapshot cannot place is a defect to fix, never a
-  silent exclusion");
+  silent exclusion"). *Amended 2026-12-12* (operator, "B, build the fixes
+  and the weekly snapshots"): where the origin REPLACES a record in place
+  and dates it by its LAST CHANGE (the Met's `metadataDate`, the Louvre's
+  `modified`), a record dated after the cutoff is not the record at the
+  cutoff, and its state then is gone: the build to that period REFUSES it
+  rather than leave it out. Such an origin's fetch is held from the cutoff
+  until that period's snapshot is made, a week at most; a period whose
+  build still meets one is recorded missed, and the next period's
+  snapshot follows. Between two periods, a snapshot within the period (09
+  §9.4) is made every week where records changed (app/hold/update.py,
+  the live chain; app/acquire/cutoff_hold.py);
 - `unit` — how a record's origin bytes are reached (§6.4);
 - `form` — which origin form was taken, and why (§6.4).
 

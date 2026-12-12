@@ -420,3 +420,30 @@ def test_the_share_has_one_decimal_a_comma_and_a_floor():
     assert share(0, 10) == " · 0,0 %"
     assert share(10, 10) == " · 100,0 %"
     assert share(5, 0) == "" and share(5, None) == ""
+
+
+def test_a_fetch_under_one_percent_still_draws_its_bar(isolated_config, monkeypatch):
+    """The Louvre, 2026-12-12: 1,836 of 501,032 objects fetched drew a 0.4 %
+    fill, which read as no fetch bar at all. A started fetch draws at least
+    a sliver; one not started draws none."""
+    import json
+    from dataclasses import replace
+    from app.acquire import engine
+    from app.acquire.specs import ACQUIRE_REGISTRY, LOUVRE_SPEC
+
+    c = replace(collections_mod.default_collection(), acquire_enabled=False, profile=None)
+    monkeypatch.setitem(ACQUIRE_REGISTRY, c.plugin, replace(LOUVRE_SPEC, source_id="gutenberg"))
+    con = db.connect(c)
+    db.set_control(con, engine.LISTING_KEY, json.dumps(
+        {"files_total": 501_032, "docs_total": 501_032, "layout": "one-file-per-doc", "profile": "full"}))
+    con.commit()
+    web.invalidate_counts()
+    html = _render(web._collection_shelf(c, {}, "running"))
+    assert "fetched (data)" in html and "/ 501.032" in html
+    assert "min-width:3px" not in html, "nothing fetched: no sliver"
+    con.execute("INSERT INTO fetch_files(source_id,rel_path,fetch_done,bytes_fetched) "
+                "VALUES('gutenberg','objects/cl010000/cl010000000/object.json',1,10)")
+    con.commit()
+    web.invalidate_counts()
+    html = _render(web._collection_shelf(c, {}, "running"))
+    assert "min-width:3px" in html

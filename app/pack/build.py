@@ -25,6 +25,7 @@ import json
 import os
 import shutil
 import sqlite3
+import struct
 import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
@@ -63,6 +64,13 @@ class BuildError(RuntimeError):
     pass
 
 
+class PastCutoff(BuildError):
+    """A record dated after the cutoff at an origin that replaces records in
+    place (app/pack/cutoff.py `REFUSES_PAST_CUTOFF`): the build is refused,
+    and that period's snapshot cannot be made (app/hold/update.py's live
+    chain records it missed)."""
+
+
 def _refuse_uncredited_origin(collection, record: dict) -> None:
     """06 §6.4 (main 8068727): a record located IN an archive — its
     `origin` a URL under a registered archive's base — must be located in
@@ -98,6 +106,9 @@ class BuildResult:
     skipped: int
     interrupted: bool
     manifest_path: Path | None
+    #: the skipped rows by kind — `(kind, count, one uid)`, the most first
+    #: (`skipped_kinds`) — so the build SAYS what it left out
+    skipped_by_kind: tuple[tuple[str, int, str], ...] = ()
 
 
 def _build_db(pack_dir: Path) -> sqlite3.Connection:
@@ -477,8 +488,9 @@ def _from_parser(plugin, parser_from, line: dict) -> tuple[dict, bool]:
     """`(the line the build's parser writes for a held line parser
     `parser_from` wrote, whether it must be parsed instead)`. The same
     parser: the line, taken. A plugin that writes the line with its `origin`
-    alone rewritten (`carried_origin(origin, native_id, version)`, a pure
-    function of the line; wikipedia 5 -> 6): the rewritten line, taken
+    rewritten (`carried_origin(origin, native_id, version)`, a pure
+    function of the line; wikipedia 5 -> 6) and its `keys` as it orders them
+    (`carried_keys`; wikidata 3 -> 4): the rewritten line, taken
     (02 §2.4 A1c, 02 §2.7 amended 2026-11-17). Else the line, parsed again
     where `line_moved_since` says it moved, or where the plugin declares no
     rule at all."""
@@ -487,8 +499,12 @@ def _from_parser(plugin, parser_from, line: dict) -> tuple[dict, bool]:
     carry = getattr(plugin, "carried_origin", None)
     if callable(carry) and line.get("origin"):
         got = carry(line["origin"], line.get("native_id"), int(parser_from))
-        if got is not None:
-            return {**line, "origin": got}, False
+        # and its `keys` as the build's parser writes them (`carried_keys`:
+        # wikidata 3 -> 4 sorts them, 09 §9.5) — a line taken with the old
+        # order would be a parser-4 record parser 4 never writes
+        keys = plugin_io.carried_keys(plugin, line.get("keys"), int(parser_from)) if got is not None else None
+        if got is not None and keys is not None:
+            return {**line, "origin": got, "keys": keys}, False
     moved = getattr(plugin, "line_moved_since", None)
     return line, (True if not callable(moved) else bool(moved(line, int(parser_from))))
 
@@ -907,7 +923,7 @@ def compute_records(kind: str, collection, rows: list[dict]) -> list[tuple[bool,
             try:
                 value = with_line(collection, make(collection, plugin, row))
                 out.append((True, value))
-                if keep is not None:
+                if keep is not None and not row.get(NO_PLATE_CACHE):
                     plate_cache.keep_record(plugin, row, value[3], keep)
             except Exception as e:   # noqa: BLE001 — recorded per document by the build
                 out.append((False, {"type": type(e).__name__, "msg": str(e)[:500]}))
@@ -917,6 +933,24 @@ def compute_records(kind: str, collection, rows: list[dict]) -> list[tuple[bool,
     return out
 
 
+def _refuse_unsorted_keys(plugin, uid: str, keys) -> None:
+    """09 §9.5: a record's `keys` are sorted by bytes. A plugin parsing at its
+    CURRENT parser that writes them otherwise is this code's defect, never
+    the document's: the build stops (a ShardFormatError ends it, below).
+    A kept older parser writes the order it always wrote, byte for byte
+    (invariant 3; wikidata 3's own id first, operator's "B" 2026-12-12)."""
+    keys = list(keys or [])
+    if keys == sorted(keys, key=lambda k: k.encode("utf-8")):
+        return
+    from ..collections import PLUGIN_REGISTRY
+    current = PLUGIN_REGISTRY.get(getattr(plugin, "source_id", None))
+    if current is not None and int(getattr(plugin, "PARSER_VERSION", -1)) < \
+            int(getattr(current, "PARSER_VERSION", -1)):
+        return
+    raise records.ShardFormatError(f"{uid}: `keys` not sorted by bytes (09 §9.5), the parser wrote "
+                                   f"{keys[:4]}{'…' if len(keys) > 4 else ''}")
+
+
 def _record_of(collection, plugin, row) -> tuple[dict, int, bytes, dict[str, str]]:
     # a unit the row's locator names only in part is never cut (invariant 11):
     # the build stops, below, as for an origin it cannot locate
@@ -924,6 +958,7 @@ def _record_of(collection, plugin, row) -> tuple[dict, int, bytes, dict[str, str
     if why:
         raise plugin_io.StaleUnit(f"{row['uid']}: {why}")
     doc = plugin_io.canonical_doc(plugin, row)
+    _refuse_unsorted_keys(plugin, row["uid"], doc.keys)
     native_id = int(row["native_id"])
     sections = [[name or "", body or ""] for name, body in doc.sections]
     resolved = _layers_of(collection)
@@ -1074,9 +1109,116 @@ def _figures_done(part: dict) -> bool:
     return f is None or f.done()
 
 
+#: a row the parse must keep no plates of (app/pack/plate_cache.py): its
+#: slice's containers are in the SHARD, so each part's is carried or built
+#: from the SHARD's frames (`_figures_of_part`), and a plate kept for it
+#: would be written to the fast cache only to be thrown away
+NO_PLATE_CACHE = "_no_plate_cache"
+
+
+def _check_threads() -> int:
+    """Threads checking a held container's frames (`figures.reproduced`):
+    the node profile's cores, two at least (one reads while one checks), and
+    no more than the snapshot hashes containers with (snapshot.py)."""
+    return max(2, min(8, parallel.processes()))
+
+
+def _held_container(held: Path | None, slice_name: str, shard_n: int) -> Path | None:
+    """The SHARD's container of part `shard_n` of `slice_name`, where it holds one."""
+    if held is None:
+        return None
+    p = Path(held) / shard_mod.figures_path(slice_name, shard_n)
+    return p if p.is_file() else None
+
+
+def _carries_containers(held: Path | None, slice_name: str) -> bool:
+    """The SHARD holds containers of `slice_name`: its parts' are carried or
+    built from them, so the parse keeps no plates (NO_PLATE_CACHE)."""
+    if held is None:
+        return False
+    from ..hold import figures as figures_mod
+    return bool(figures_mod.containers(Path(held), slice_name))
+
+
+def _carry_figures(held: Path | None, pack_dir: Path, slice_name: str, shard_n: int,
+                   plates: dict, log, cache: Path | None = None) -> bool:
+    """THE CONTAINER CARRIED (RULE 1; the Met's weekly snapshot, 2026-12-12:
+    every build rewrote its twelve containers, ~280 GB, and kept ~0.86 TB of
+    plates on the fast cache, to change a few hundred records). True where
+    the SHARD's container of this part is, byte for byte, the one
+    `_write_figures` would write for `plates` (`figures.differs`: the same
+    plate digests, laid out by `write_frames`, each frame this writer's):
+    then nothing is written. The SHARD keeps its file — promotion moves only
+    what staging holds (records._promote_records) — and `snapshot create`
+    hashes it there, where it hashes every container (`_figures_shards`).
+
+    A container of this part an earlier, stopped run left in staging goes:
+    the SHARD's is the part's, and promoting the other would replace it.
+    False, with the reason said, where the container must be written."""
+    held_path = _held_container(held, slice_name, shard_n)
+    if held_path is None:
+        return False
+    from ..hold import figures as figures_mod
+    why = figures_mod.differs(held_path, plates, threads=_check_threads())
+    if why is not None:
+        log(f"[pack build] {slice_name}: shard {shard_n}'s container is written again: {why}")
+        return False
+    staged = figures_mod.path_for(pack_dir, slice_name, shard_n)
+    staged.unlink(missing_ok=True)
+    staged.with_name(staged.name + ".tmp").unlink(missing_ok=True)
+    from . import plate_cache
+    plate_cache.drop(cache, plates)          # left by a stopped run: the SHARD's container holds them
+    log(f"[pack build] {slice_name}: shard {shard_n}'s container carried — its {len(plates)} plate(s) "
+        f"are the SHARD's, byte for byte (nothing written)")
+    return True
+
+
+def _figures_of_part(plugin, pack_dir: Path, slice_name: str, shard_n: int, plates: dict, log,
+                     cache: Path | None = None, held: Path | None = None) -> None:
+    """A closed part's container: carried where the SHARD holds it as it
+    would be written (`_carry_figures`), else written (`_write_figures`),
+    from the SHARD's frames where they are this writer's. `held`: the SHARD
+    the build promotes into; None (the legacy `pack build`) writes it."""
+    if _carry_figures(held, pack_dir, slice_name, shard_n, plates, log, cache):
+        return
+    _write_figures(plugin, pack_dir, slice_name, shard_n, plates, log, cache, held=held)
+
+
+def _spool_held(held: Path | None, slice_name: str, shard_n: int, plates: dict, spool) -> int:
+    """The plates of `plates` the SHARD's container of this part already
+    holds, spooled from it VERBATIM where each frame is this writer's for its
+    bytes (`figures.reproduced`) — what `spool.add` would write for them, so
+    the container is the same bytes, and those plates are read neither from
+    the origin nor from the fast cache. A part re-issued with one plate more
+    reads one plate. The number spooled; a frame that is not this writer's
+    (another, or damaged) is read from the origin as before."""
+    held_path = _held_container(held, slice_name, shard_n)
+    if held_path is None:
+        return 0
+    from ..hold import figures as figures_mod
+    try:
+        index = figures_mod.read_index(held_path)
+    except (OSError, ValueError, struct.error):          # FigureError is a ValueError
+        return 0
+    want = {figures_mod.bare(h) for h in plates}
+    entries = sorted((h, e) for h, e in index.items() if h in want)
+    n = 0
+    frames = figures_mod.reproduced(held_path, entries, threads=_check_threads())
+    try:
+        for h, length, frame in frames:
+            if frame is not None:
+                spool.add_frame(h, length, frame)
+                n += 1
+    finally:
+        frames.close()
+    return n
+
+
 def _write_figures(plugin, pack_dir: Path, slice_name: str, shard_n: int,
-                   plates: dict, log, cache: Path | None = None) -> None:
-    """The shard's figures container (09 §9.5), read back from the origin.
+                   plates: dict, log, cache: Path | None = None, held: Path | None = None) -> None:
+    """The shard's figures container (09 §9.5), read back from the origin —
+    but the plates the SHARD's container of this part already holds, which
+    are taken from it where each frame is this writer's (`_spool_held`).
 
     THE SECOND PASS the format asks for. Every plate the shard's records
     name is read from the book it came from and stored once, ordered by
@@ -1113,7 +1255,15 @@ def _write_figures(plugin, pack_dir: Path, slice_name: str, shard_n: int,
 
     from . import plate_cache
     readers = int(getattr(plugin, "PLATE_READERS", 1) or 1)
+    reused = 0
     try:
+        # the plates the SHARD's container of this part already holds, from
+        # it (`_spool_held`): only the others are read below
+        reused = _spool_held(held, slice_name, shard_n, plates, spool)
+        if reused:
+            left = {uid: (row, {h: href for h, href in wanted.items() if h not in spool})
+                    for uid, (row, wanted) in by_record.items()}
+            by_record = {uid: v for uid, v in left.items() if v[1]}
         if readers > 1 and not hasattr(plugin, "iter_figures"):
             _spool_in_threads(plugin, by_record, spool, readers, cache)
         else:
@@ -1147,22 +1297,24 @@ def _write_figures(plugin, pack_dir: Path, slice_name: str, shard_n: int,
     info = spool.write(path)
     plate_cache.drop(cache, plates)          # the container holds them now
     log(f"[pack build] {slice_name}: shard {shard_n} carries {info.figures} "
-        f"plate(s), {info.bytes / 1e6:.1f} MB")
+        f"plate(s), {info.bytes / 1e6:.1f} MB"
+        + (f" ({reused} taken from the SHARD's container, {info.figures - reused} read)" if reused else ""))
 
 
 def pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_shard: int,
                 until: str | None = None, log=print, stop=None,
                 closed: dict[str, dict[int, tuple[str, str]]] | None = None,
-                held: HeldRecords | None = None
+                held: HeldRecords | None = None, held_figures: Path | None = None
                 ) -> tuple[int, int, int, int, bool]:
     """Pass 2 (`_pack_slices`), with the part writers and the figures
     writer made once for every slice and stopped after the last, whatever
-    ends it."""
+    ends it. `held_figures`: the SHARD the build promotes into, whose
+    containers are carried where unchanged (`_figures_of_part`)."""
     with part_writer_pool() as part_pool, \
             ThreadPoolExecutor(max_workers=1, thread_name_prefix="figures-writer") as figures_pool:
         got = _pack_slices(collection, con_src, con_build, pack_dir, records_per_shard=records_per_shard,
                            until=until, log=log, stop=stop, closed=closed, held=held,
-                           part_pool=part_pool, figures_pool=figures_pool)
+                           part_pool=part_pool, figures_pool=figures_pool, held_figures=held_figures)
     if not got[4]:
         # a whole pass: the plates the parse kept and no container took
         # (app/pack/plate_cache.py) go; a stopped one keeps them for its resume
@@ -1174,7 +1326,8 @@ def pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_s
 def _pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_shard: int,
                  until: str | None = None, log=print, stop=None,
                  closed: dict[str, dict[int, tuple[str, str]]] | None = None,
-                 held: HeldRecords | None = None, part_pool, figures_pool=None
+                 held: HeldRecords | None = None, part_pool, figures_pool=None,
+                 held_figures: Path | None = None
                  ) -> tuple[int, int, int, int, bool]:
     """Pass 2. Returns (shards written, records, chunks, skipped, interrupted).
     `until`: the snapshot cutoff (cutoff.py) — records outside it are
@@ -1264,6 +1417,11 @@ def _pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_
         next_n = (done["n"] + 1) if done else 1
         bounds = closed.get(slice_name, {})
         bound_ns = sorted(bounds)
+        # THE PLATES NOT KEPT where this slice's containers are in the SHARD:
+        # each part's is carried, or built from the SHARD's frames, and a
+        # plate new to it is read from the origin (`_figures_of_part`)
+        no_plate_cache = (int(record_line) >= 2 and getattr(plugin, "PLATE_CACHE", False)
+                          and _carries_containers(held_figures, slice_name))
 
         def bounds_after(n: int, ns: list[int] = bound_ns) -> int | None:
             """The next closed part's number after `n`, or None."""
@@ -1318,7 +1476,8 @@ def _pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_
                 if part.get("figures") is not None:
                     part["figures"].result()
                 elif int(record_line) >= 2 and part["plates"]:
-                    _write_figures(plugin, pack_dir, slice_name, part["n"], part["plates"], log, plates_kept)
+                    _figures_of_part(plugin, pack_dir, slice_name, part["n"], part["plates"], log, plates_kept,
+                                     held_figures)
                 # 09 §9.4's shard entry. Three roots, and each answers a
                 # different question: `root` is what the transport and the
                 # `roots` check compare (it depends on the compressor, which the
@@ -1328,7 +1487,21 @@ def _pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_
                 # check reproduces, and without it that check could compare only
                 # a count (09 §9.5).
                 pbuf = part["buf"]
+                newest = _newest_key(origin, pbuf)
+                undated_uid = _first_undated(origin, pbuf)
                 con_build.execute("BEGIN IMMEDIATE")
+                if newest is not None:
+                    # THE NEWEST RECORD DATE THE BUILD HOLDS (cutoff.py), with
+                    # the part that holds it, in the same transaction: what
+                    # `snapshot create` checks a period's cutoff against
+                    prior = _meta(con_build, NEWEST_KEY)
+                    if prior is not None and newest > prior:
+                        _set_meta(con_build, NEWEST_KEY, newest)
+                if undated_uid is not None and _meta(con_build, UNDATED_KEY) == "":
+                    # A RECORD WITH NO CUTOFF DATE KEPT (a build without a
+                    # cutoff): a cut at one leaves it out (06 §6.2,
+                    # `cutoff-undated`), so this build is not that cut
+                    _set_meta(con_build, UNDATED_KEY, undated_uid)
                 con_build.execute(
                     "INSERT OR REPLACE INTO shards(slice,n,path,records,chunks,bytes,sha256,first_uid,"
                     "last_uid,last_ord,id_min,id_max,layers,written_at,"
@@ -1391,8 +1564,8 @@ def _pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_
             # pages): the container is written beside the next pages' parsing,
             # and the part is recorded once both its file and its container are
             # whole, in order, as before
-            figures = (figures_pool.submit(_write_figures, plugin, pack_dir, slice_name, next_n, shard_plates, log,
-                                           plates_kept)
+            figures = (figures_pool.submit(_figures_of_part, plugin, pack_dir, slice_name, next_n, shard_plates, log,
+                                           plates_kept, held_figures)
                        if figures_pool is not None and int(record_line) >= 2 and shard_plates else None)
             writing.append((fut, {"n": next_n, "rel": rel, "buf": buf, "last_ord": int(last_row["ord"]),
                                   "layers": layer_counts, "plates": shard_plates, "figures": figures}))
@@ -1429,6 +1602,8 @@ def _pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_
                             "SELECT uid, native_id, path, lang FROM documents WHERE uid IN "
                             f"({','.join('?' * len(part))})", part):
                         found[src["uid"]] = dict(src)
+                        if no_plate_cache:
+                            found[src["uid"]][NO_PLATE_CACHE] = True
                 srcs = [found.get(u) for u in uids]
                 pending.append((page, srcs))
                 yield [s for s in srcs if s is not None]
@@ -1478,11 +1653,15 @@ def _pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_
                     n_skipped += 1
                     continue
                 ok, value = next(computed)
-                if not ok and value.get("type") in ("OriginOutsideBase", "StaleUnit"):
+                if not ok and value.get("type") in ("OriginOutsideBase", "StaleUnit", "ShardFormatError"):
                     # A record that cannot locate its origin bytes is not made,
                     # and the build stops, as for a missing `origin_hash`: a
-                    # skipped record is a quietly incomplete SHARD (invariant 11)
-                    raise BuildError(f"{prow['uid']}: {value.get('msg')}")
+                    # skipped record is a quietly incomplete SHARD (invariant 11).
+                    # So is one the format cannot say (ShardFormatError, from
+                    # `records.origin_gaps` in `_record_of`): that is this
+                    # code's defect, never the document's — the Louvre's 17
+                    # "not-admitted" records were skipped by it, 2026-12-12
+                    raise BuildError(f"{prow['uid']}: {value.get('type')}: {value.get('msg')}")
                 if not ok:
                     n_skipped += 1
                     con_build.execute("INSERT OR REPLACE INTO skipped(uid,reason) VALUES(?,?)",
@@ -1525,6 +1704,19 @@ def _pack_slices(collection, con_src, con_build, pack_dir: Path, *, records_per_
                                       (prow["uid"], f"pack: parsed uid {record['uid']} != manifest uid"))
                     continue
                 outside = cutoff_mod.excluded(origin, record, until)
+                if (outside is not None and outside.startswith("after cutoff")
+                        and cutoff_mod.refuses(origin)):
+                    # A LAST-CHANGE DATE AT AN ORIGIN THAT REPLACES IN PLACE
+                    # (cutoff.py): this record's state at the cutoff is gone,
+                    # so neither leaving it out nor keeping it is the origin
+                    # at the cutoff. Refused, named, before a part is promoted
+                    raise PastCutoff(
+                        f"{record['uid']}: {outside} — {collection.name}'s origin replaces a record in "
+                        f"place and dates it by its last change ({cutoff_mod.rule_for(origin)}), so its "
+                        f"state at the cutoff is no longer held. It landed after the period closed: the "
+                        f"period's snapshot is made before the fetch lands anything past its cutoff "
+                        f"(app/acquire/cutoff_hold.py); a snapshot within the next period holds it "
+                        f"(09 §9.4). Nothing was promoted")
                 if outside is not None:
                     n_skipped += 1
                     undated_out += outside.startswith("no cutoff date")
@@ -1693,11 +1885,14 @@ def write_manifest(collection, con_build, pack_dir: Path, *, snapshot: str, name
 
 def build(collection, pack_dir: Path, *, snapshot: str | None = None, name: str | None = None,
           records_per_shard: int | None = None, until: str | None = None, sign: bool = True,
-          log=print, stop=None, closed: dict | None = None, held: HeldRecords | None = None) -> BuildResult:
+          log=print, stop=None, closed: dict | None = None, held: HeldRecords | None = None,
+          held_figures: Path | None = None) -> BuildResult:
     """`held`: take each record's line from records already built (the parts
     of the collection it comes from) instead of parsing it — RULE 1, for a
     daughter or re-creation whose records are the same records
-    (`HeldRecords`)."""
+    (`HeldRecords`). `held_figures`: the SHARD this build is promoted into
+    (`hold records build`); a part's figures container it already holds as
+    the build would write it is carried, not written (`_figures_of_part`)."""
     from .. import licensing
     if licensing.state_for(collection) == licensing.MISSING:
         # a pack carries the data onward: it must not carry data whose
@@ -1726,6 +1921,12 @@ def build(collection, pack_dir: Path, *, snapshot: str | None = None, name: str 
             raise BuildError(f"{pack_dir} was started with --until {prior_until or 'none'}; "
                              f"a different cutoff needs a new pack directory")
         _set_meta(con_build, "until", until or "")
+        if (_meta(con_build, NEWEST_KEY) is None
+                and con_build.execute("SELECT 1 FROM shards LIMIT 1").fetchone() is None):
+            # tracked from the first part on; a build resumed from parts
+            # written before it was tracked leaves it unset — unknown, never 0
+            _set_meta(con_build, NEWEST_KEY, "")
+            _set_meta(con_build, UNDATED_KEY, "")
         _set_meta(con_build, "plugin", origin)
         _set_meta(con_build, "records_per_shard", rps)
         if _meta(con_build, "plan_done") == "1":
@@ -1747,7 +1948,7 @@ def build(collection, pack_dir: Path, *, snapshot: str | None = None, name: str 
                 return BuildResult(pack_dir, 0, 0, 0, 0, 0, True, None)
         written, n_rec, n_chunks, n_skip, interrupted = pack_slices(
             collection, con_src, con_build, pack_dir, records_per_shard=rps, until=until,
-            log=log, stop=stop, closed=closed, held=held)
+            log=log, stop=stop, closed=closed, held=held, held_figures=held_figures)
         if interrupted:
             return BuildResult(pack_dir, 0, written, n_rec, n_chunks, n_skip, True, None)
         manifest_path = write_manifest(collection, con_build, pack_dir, snapshot=snapshot,
@@ -1757,10 +1958,92 @@ def build(collection, pack_dir: Path, *, snapshot: str | None = None, name: str 
             "SELECT COUNT(*) n, COUNT(DISTINCT slice) s, SUM(records) r, SUM(chunks) c FROM shards").fetchone()
         skipped = con_build.execute("SELECT COUNT(*) FROM skipped").fetchone()[0]
         return BuildResult(pack_dir, totals["s"] or 0, totals["n"] or 0, totals["r"] or 0,
-                           totals["c"] or 0, skipped, False, manifest_path)
+                           totals["c"] or 0, skipped, False, manifest_path,
+                           skipped_kinds(con_build))
     finally:
         con_build.close()
         con_src.close()
+
+
+def skipped_kinds(con_build) -> tuple[tuple[str, int, str], ...]:
+    """The build's `skipped` rows by kind — the reason up to its second
+    colon ("pack: UnindexableDocument", "plan: …", "cutoff: …", "tombstone:
+    …") — as `(kind, count, the first uid)`, the most first. A build that
+    leaves documents out says which and why (2026-12-12: 696 records of the
+    Louvre's 713 and not a word on the 17)."""
+    kinds: dict[str, list] = {}
+    for uid, reason in con_build.execute("SELECT uid, reason FROM skipped ORDER BY uid"):
+        head = str(reason or "").split(":")
+        kind = ":".join(head[:2]).strip() if len(head) > 2 else str(reason or "").strip()
+        got = kinds.setdefault(kind or "unknown", [0, uid])
+        got[0] += 1
+    return tuple(sorted(((k, n, u) for k, (n, u) in kinds.items()), key=lambda t: (-t[1], t[0])))
+
+
+def say_skipped(result: "BuildResult") -> str:
+    """`result`'s skipped rows in words, or "" where it skipped none."""
+    if not result.skipped:
+        return ""
+    shown = "; ".join(f"{n} {kind} (e.g. {uid})" for kind, n, uid in result.skipped_by_kind[:5])
+    more = len(result.skipped_by_kind) - 5
+    return (f"{result.skipped} document(s) SKIPPED, no record made: {shown}"
+            + (f"; {more} other kind(s)" if more > 0 else "")
+            + f" — each reason in {BUILD_DIR}/{BUILD_DB}'s `skipped` table")
+
+
+#: build.db meta: the newest per-record cutoff date among the records the
+#: build wrote (app/pack/cutoff.py `record_key`); "" where none carried one,
+#: absent where the build predates it (2026-12-12)
+NEWEST_KEY = "newest_key"
+
+
+#: build.db meta: the uid of the first record the build KEPT with no cutoff
+#: date under a per-record rule ("" for none; absent where the build predates
+#: it) — kept only by a build without a cutoff, which a cut would have left out
+UNDATED_KEY = "undated_uid"
+
+
+def _newest_key(plugin: str, records) -> str | None:
+    keys = [k for k in (cutoff_mod.record_key(plugin, r) for r in records) if k is not None]
+    return max(keys) if keys else None
+
+
+def _first_undated(plugin: str, records) -> str | None:
+    if plugin not in cutoff_mod.KEY_OF:
+        return None
+    return next((str(r.get("uid")) for r in records if cutoff_mod.record_key(plugin, r) is None), None)
+
+
+def staged_newest(pack_dir: Path) -> str | None:
+    """The newest record date the staged build holds ("" for none dated), or
+    None where no build is staged or it predates the record."""
+    return _staged_meta(pack_dir, NEWEST_KEY)
+
+
+def staged_undated(pack_dir: Path) -> str | None:
+    """The first record the staged build kept with no cutoff date ("" for
+    none), or None where no build is staged or it predates the record."""
+    return _staged_meta(pack_dir, UNDATED_KEY)
+
+
+def staged_until(pack_dir: Path) -> str | None:
+    """The cutoff a staged build was started to ("" for none), or None where
+    no build is staged — read without creating anything."""
+    return _staged_meta(pack_dir, "until")
+
+
+def _staged_meta(pack_dir: Path, key: str) -> str | None:
+    path = Path(pack_dir) / BUILD_DIR / BUILD_DB
+    if not path.is_file():
+        return None
+    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        row = con.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+    except sqlite3.OperationalError:
+        return None
+    finally:
+        con.close()
+    return row[0] if row else None
 
 
 def clean_build_state(pack_dir: Path) -> None:

@@ -517,16 +517,19 @@ measurement it names; nothing here is measured yet.*
   hits and timings are that question's; no column was added), an admin's
   trace both (`query_trace.condensed_of`); `_ask_results.html` "searched
   as" (`#searched-as`); the page (ask.html "the conversation"): only an
-  answer that ended whole joins, a reload keeps it, "new conversation"
-  (`#new-convo`, beside "read aloud" and "save pdf": the question's form
-  keeps its one button) ends it. docs/07 says the same. Tests:
+  answer that ended whole joins, a reload keeps it, Ask ends it: Ask is a
+  new question standing alone, and "Follow up" (`#follow-btn`, beside Ask,
+  shown while the page holds a conversation and no question runs) asks with
+  the conversation (operator, 2026-12-12, replacing the answer's "new
+  conversation" button; hands-free speech and a picked suggestion keep the
+  conversation). docs/07 says the same. Tests:
   tests/test_condense.py, tests/test_ask_followup_browser.py.
 - **MEASURED (M6)**, on 20 follow-ups and 10 standalone questions on the
   node: the condense's milliseconds; how many standalone questions it
   changed (target 0); the follow-ups whose rewrite the operator reads as
   wrong.
 - **TESTS**: the prompt, the check and each fallback (a fake chat server);
-  the page sends the turns and "new conversation" empties them
+  the page sends the turns on Follow up and Ask empties them
   (tests/browser); `/ask/query` with turns searches `searched_as`; the kept
   key; `/v1` with turns; the sources turn after `_fit_answer` dropped every
   turn.

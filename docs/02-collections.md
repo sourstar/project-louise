@@ -171,6 +171,15 @@ only the default `hold collection create` writes. `update` fixes the
 cadence, the day of the cutoff and the grace window. `publication` and
 the four fields after it are §2.8's. The lineage fields are §2.7's.
 
+*Amended 2026-12-11* (operator: "Extend the specs to include contents that
+can be downloaded from the source but not re-shared"; docs/notes/origin-only-content.md):
+`license.origin_only` names the content a node may fetch from the origin
+and hold, and must never hand to another node — `["figures"]`, the one
+value, for the Louvre's pictures. It is a TRAVEL mark, not a second class:
+the class stays the collection's, under one acknowledgement (04 §4.4). It
+is inside `collection_id` and outside `space_id`, written only by a Codex
+that declares it (09 §9.3, version 15).
+
 Three rules make it work.
 
 **The hash is the identity.** Anyone who writes the same Codex has the
@@ -521,6 +530,15 @@ line with `sections` empty and `extra.origin_url` set. The text is
 fetched from the origin by every peer that holds the collection, and
 never exchanged; vectors, pointers and the index travel; a check that
 needs the text — `chunks`, T4 — runs where the text is (03 §3.2).
+
+A collection whose Codex marks figures ORIGIN-ONLY (§2.1, 04 §4.4;
+*amended 2026-12-11*, docs/notes/origin-only-content.md; the same day, the
+operator's choice A: "the Louvre's pictures go onto THE MET'S TEMPLATE") is
+built as the Met is: its unit fetches the pictures its plugin's written rule
+admits beside each notice, its records name them by sha256 at `record_line`
+3, the others in `origin_gaps` ("not-admitted"), and its node builds and
+holds the figure containers as for any collection. Only their travel
+differs: no snapshot lists them, and no node hands them on (04 §4.4).
 
 ## 2.4 Vectors, spaces and the index
 
@@ -1909,6 +1927,15 @@ acknowledged where the class needs it.
 reliability index must be adopted globally"; docs/notes/reliability-index.md).
 A derived work, whether an annotations collection or a step-sister (§2.7),
 says how often its machine methods read their source right.
+
+*Amended 2026-12-12*, a design rule (CLAUDE.md), the operator: "This reliability index must become a design rule for all the machine generated contents (does not apply to embeddings) like text descriptions, tags, relationships, communities, and so on. The generally adopted index for a model should be derived by some profiling and not just guessed".
+Every machine-made content a node holds and shows — a description, a tag, a
+mention, a relation, a community and its summary, a stage, a summary of a
+book — names its AUTHOR (a model's weights and prompt, a matcher's id and
+version; 09 §9.3, §9.5) and is shown with that author's R. R comes from a
+profiling campaign only: a drawn sample, a written rubric, counts per unit.
+No number is set by hand. Embeddings are outside the rule: the calibration
+gate measures them (03 §3.3).
 
 - Its Codex carries the DEFAULT index (09 §9.3 `reliability`, Codex version
   14): the author's scored campaign per method and per stratum of the

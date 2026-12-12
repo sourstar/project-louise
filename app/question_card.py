@@ -315,13 +315,14 @@ def _lru_room(server: str, need: int, protect: set, for_what: str) -> bool:
 def _answer_models(collections: Iterable[Any], *, speed: bool
                    ) -> list[tuple[str, tuple[str, str], Callable[[], object]]]:
     """(role, (server, model), warm) of what the answer meets, in that order:
-    chat, the translation model (not under Speed), text to speech, the
+    chat, the translation model, text to speech, the
     rerankers of the question's collections."""
     from app import collections as collections_mod, config, llm, retrieval, translate
     out: list[tuple[str, tuple[str, str], Callable[[], object]]] = []
     if config.CHAT_URL and config.CHAT_MODEL:
         out.append(("chat", (model_load.server_of(config.CHAT_URL), config.CHAT_MODEL), llm.warm))
-    if not speed and config.TRANSLATE_URL and config.TRANSLATE_MODEL:
+    # the translation model under Speed too (operator, 2026-12-12)
+    if config.TRANSLATE_URL and config.TRANSLATE_MODEL:
         out.append(("translation", (model_load.server_of(config.TRANSLATE_URL), config.TRANSLATE_MODEL),
                     translate.warm))
     tts = _tts()

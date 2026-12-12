@@ -67,10 +67,11 @@ from pathlib import Path
 
 from app import chunking
 from app.acquire import met as acquire_met
+from app.acquire import unit_images
 from app.rage import degraded
 from app.backend import OriginForm, Template
 from app.rage import scan
-from ..base import (PROTOCOL_VERSION, CanonicalDoc, DiscoverState, DocRef, Erasure, Figure, Issue,
+from ..base import (PROTOCOL_VERSION, heard_stop, CanonicalDoc, DiscoverState, DocRef, Erasure, Figure, Issue,
                     LicenseClass, Modality, Mutability, PrivacyClass, RawDoc, UnindexableDocument)
 
 #: every key the API's object answer carries (probed 2026-11-28, object
@@ -249,6 +250,7 @@ class MetSource:
             return
         found: dict[int, Path] = {}
         for bucket in root.iterdir():
+            heard_stop(state)       # the scan's stop, heard per bucket walked (DiscoverState.stopped)
             if not (bucket.is_dir() and bucket.name.isdigit()):
                 continue
             for d in bucket.iterdir():
@@ -258,9 +260,11 @@ class MetSource:
         for oid in sorted(found):
             # THE UNIT'S signature, its images included: parse reads them for
             # the figures, so a replaced image must move the document's
-            # signature (tests/origin_coverage.py), not only a new JSON
+            # signature (tests/origin_coverage.py), not only a new JSON. Not
+            # the acquisition's own files (`unit_images.signed`): a staged
+            # image, the ETag ledger, which no record byte comes from
             files = [f for f in found[oid].parent.iterdir()
-                     if f.is_file() and not f.name.endswith(".staged")]
+                     if f.is_file() and unit_images.signed(found[oid], f)]
             stats = [f.stat() for f in files]
             # RAGE's stamp (app/rage/scan.py): the newest mtime and the total
             # size, a time the racy rule can judge. Until 2026-12-09 the SUM of
@@ -335,7 +339,7 @@ class MetSource:
             raw_hash=raw.raw_hash,
             figures=self._figures(Path(raw.ref.locator).parent, obj, getattr(raw, "images", None) or {}),
             # what the Met did not give (app/rage/degraded.py), 09 §9.5, record_line 3
-            origin_gaps=degraded.gaps(mark),
+            origin_gaps=degraded.gaps(degraded.read(Path(raw.ref.locator))),
             issues=issues,
         )
 

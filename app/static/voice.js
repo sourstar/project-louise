@@ -41,6 +41,14 @@
     const now = Date.now(); if (now - pinged < ACTIVE_EVERY_MS) return; pinged = now;
     fetch('/ask/active', { method: 'POST' }).catch(() => {});
   }
+  // A QUESTION BEING SPOKEN (operator, 2026-12-12): the tap that opens the
+  // microphone tells the node, which pins its speech models for the clip and
+  // loads the translator while the question is spoken (app/web.py
+  // `ask_active`, starting=mic) — every tap, and it counts as the minute's ping
+  function starting() {
+    pinged = Date.now();
+    fetch('/ask/active?starting=mic', { method: 'POST' }).catch(() => {});
+  }
   // the energy check: loud is over FLOOR_MIN and over FLOOR_X times the
   // quietest window heard so far (the room's own level)
   const FLOOR_MIN = 0.012, FLOOR_X = 4;
@@ -324,7 +332,7 @@
     prefetchFillers();                   // the phrases that will cover this question's wait
     toneLast = null;                     // this recording's tone, not the last one's
     toneUse++;                           // a re-tap: the last recording's release keeps its hands off the context
-    busy = true; micState('busy', 'opening the microphone…'); active();
+    busy = true; micState('busy', 'opening the microphone…'); starting();
     let stream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });

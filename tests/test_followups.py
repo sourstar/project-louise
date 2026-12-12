@@ -442,6 +442,40 @@ def test_suggest_answers_shows_logs_and_opens_the_readers_tally(node, capsys):
     assert "followups: made 2, pre-run 0 (card 0.0 s), cancelled 0" in out and "Cavour" not in out
 
 
+def test_a_law_named_without_its_year_adds_the_nodes_year_question_first(node):
+    """Operator, 2026-12-11, A: "legge 104" pins every held act numbered
+    104, "plus a follow up question (if enabled) 'did you mean another
+    year?'" — the node's, first, three in all."""
+    c, _state = node
+    got = c.post("/ask/suggest", json={"question": "Parlami della legge n centoquattro.",
+                                       "answer": "La legge n. 104 ...", "lang": "it"}).json()
+    assert got["suggestions"] == ["Intendevi la legge n. 104 di un altro anno?",
+                                  "Dove nacque Garibaldi?", "Chi era Cavour?"]
+    assert got["node"] == 1 and got["spoken"].startswith("Vuoi sapere anche: uno, Intendevi la legge n. 104")
+    plain = c.post("/ask/suggest", json={"question": "Chi era Garibaldi?", "answer": "Un generale.",
+                                         "lang": "it"}).json()
+    assert plain["node"] == 0 and len(plain["suggestions"]) == 2
+
+
+@pytest.mark.parametrize("question,lang,want", [
+    ("Tell me about l. 104", "en", "Did you mean legge n. 104 of another year?"),
+    ("il d.lgs. 81", "it", "Intendevi il d.lgs. n. 81 di un altro anno?"),
+    ("la legge 104/1992", "it", None),
+    ("Mario legge 3 libri", "it", None),
+])
+def test_the_year_question(question, lang, want):
+    assert followups.year_question(question, lang) == want
+
+
+def test_the_year_question_stands_when_the_model_gives_none_and_keeps_three():
+    none = followups.Suggested((), "none: the chat model did not answer in time")
+    assert followups.with_node_questions("della legge 104", none, "it") == (
+        ["Intendevi la legge n. 104 di un altro anno?"], 1)
+    three = followups.Suggested(("a uno?", "b due?", "c tre?"), "the chat model")
+    shown, n = followups.with_node_questions("della legge 104", three, "it")
+    assert n == 1 and len(shown) == 3 and shown[1:] == ["a uno?", "b due?"]
+
+
 def test_suggest_guesses_the_answers_language_when_the_page_has_none(node, monkeypatch):
     c, _state = node
     from app import query_language

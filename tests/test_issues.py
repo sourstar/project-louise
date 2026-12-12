@@ -48,11 +48,9 @@ def _held(collection) -> dict[tuple[str, str], str]:
 
 
 def _stamp_issued(book_dir: Path, book_id: int, date: str) -> None:
+    from tests.pack.test_cutoff import redate
     rdf = book_dir / f"pg{book_id}.rdf"
-    text = rdf.read_text(encoding="utf-8")
-    rdf.write_text(text.replace("<dcterms:title>",
-                                f"<dcterms:issued>{date}</dcterms:issued>\n    <dcterms:title>", 1),
-                   encoding="utf-8")
+    rdf.write_text(redate(rdf.read_text(encoding="utf-8"), date), encoding="utf-8")
 
 
 # ---- the recorder ------------------------------------------------------------
@@ -144,13 +142,15 @@ def test_the_selection_queries_are_index_walks(tmp_path, isolated_config):
 
 def test_gutenberg_missing_rdf_and_dateless_records_are_flagged_and_a_fix_clears_them(
         tmp_path, isolated_config, corpus_dir):
+    from tests.pack.test_cutoff import undate
+    undate(corpus_dir)
     c = _collection(tmp_path, "g", "gutenberg", corpus_dir)
     (corpus_dir / "10002" / "pg10002.rdf").unlink()
     _build(c, tmp_path / "p1")
     held = _held(c)
     assert ("gutenberg:10002", "rdf-missing") in held
-    # the fixture's catalogue entries carry no dcterms:issued: the cutoff
-    # cannot place any of the three books (choice A: flagged, never silent)
+    # the catalogue entries carry no dcterms:issued (undated above): the
+    # cutoff cannot place any of the three books (choice A: flagged, never silent)
     assert {u for u, code in held if code == "cutoff-undated"} == {
         "gutenberg:10001", "gutenberg:10002", "gutenberg:10003"}
     assert "extra.issued" in held[("gutenberg:10001", "cutoff-undated")]
@@ -164,6 +164,8 @@ def test_gutenberg_missing_rdf_and_dateless_records_are_flagged_and_a_fix_clears
 
 
 def test_a_dated_build_excludes_a_dateless_record_and_says_so(tmp_path, isolated_config, corpus_dir):
+    from tests.pack.test_cutoff import undate
+    undate(corpus_dir, 10003)
     c = _collection(tmp_path, "g", "gutenberg", corpus_dir)
     _stamp_issued(corpus_dir / "10001", 10001, "2006-01-01")
     _stamp_issued(corpus_dir / "10002", 10002, "2006-01-01")
@@ -369,6 +371,9 @@ def test_the_build_writes_byte_identical_parts_with_the_mechanism_on(
         tmp_path, isolated_config, monkeypatch, plugin, fixture):
     corpus = tmp_path / "src"
     shutil.copytree(fixture, corpus)
+    if plugin == "gutenberg":
+        from tests.pack.test_cutoff import undate
+        undate(corpus)
     if plugin == "pubmed":
         # one more update file, holding a citation with no date and no title:
         # the committed fixture's citations are all consistent
@@ -420,6 +425,8 @@ def held_gutenberg(tmp_path, isolated_config, corpus_dir):
     """A Codex collection under a LOUISE_ROOT-shaped tree, built once, its
     pg10002.rdf gone: three `cutoff-undated`, one `rdf-missing`."""
     from tests.hold.test_build_and_snapshot import _collection as hold_collection, _build as hold_build
+    from tests.pack.test_cutoff import undate
+    undate(corpus_dir)
     (corpus_dir / "10002" / "pg10002.rdf").unlink()
     root = hold_collection(tmp_path)
     hold_build(root, corpus_dir, records_per_shard=2)
@@ -472,6 +479,8 @@ def test_collection_show_counts_them(held_gutenberg):
 
 def test_node_health_and_the_library_card_flag_them(tmp_path, isolated_config, corpus_dir):
     from app import health, web
+    from tests.pack.test_cutoff import undate
+    undate(corpus_dir)
     c = _collection(tmp_path, "g", "gutenberg", corpus_dir)
     _build(c, tmp_path / "p")
     reports, blocking = health.check([c], mode="running")

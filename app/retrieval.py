@@ -904,16 +904,30 @@ def _entity_facts(query: str, store) -> tuple[list, list["PinnedFact"], list[dic
     PubMed document the gene does not), the pinned facts, and what each link
     reached beyond its bound: named in the answer, never dropped in silence
     (docs/05). A fact expand reached names the link (`PinnedFact.via`)."""
-    resolved = refs.RESOLVER.resolve(query, store)
+    resolved = refs.RESOLVER.resolve_query(query, store)
     reached = [(r, link) for r in resolved
                for link in refs.RESOLVER.expand_bounded(r, store, FACTS_PER_LINK)]
+    # a law named by its number alone ("legge 104", operator 2026-12-11, A):
+    # its acts newest first, FACTS_PER_LINK at most, the rest counted as a
+    # link's are, and NOT expanded — its versions are reached once the
+    # reader names the year (Architecture's review B1)
+    yearless = refs.RESOLVER.yearless(query, store, FACTS_PER_LINK)
+    named = {e.entity_id for e in resolved}
+    bare: list = []
+    for _name, got, _total in yearless:
+        for e in got:
+            if e.entity_id not in named:
+                named.add(e.entity_id)
+                bare.append(e)
     facts = _build_pinned_facts(
-        [(e, None) for e in resolved]
+        [(e, None) for e in resolved + bare]
         + [(e, _via(r, link)) for r, link in reached for e in link.entities], store)
     withheld = [{"entity_id": r.entity_id, "table": link.table,
                  "reached": link.total, "pinned": len(link.entities)}
                 for r, link in reached if link.total > len(link.entities)]
-    return resolved, facts, withheld
+    withheld += [{"entity_id": name, "table": "atto", "reached": total, "pinned": len(got)}
+                 for name, got, total in yearless if total > len(got)]
+    return resolved + bare, facts, withheld
 
 
 def _article_facts(query: str, collections, facts, as_of, store=None,
@@ -1705,7 +1719,7 @@ def vector_candidates(con, collection, query: str, k: int) -> list[dict]:
 
 def search(con, query: str, k: int = 12, mode: str = "hybrid",
            translate: bool = True, collection=None,
-           rerank_depth: int = RERANK_TOP_N, all_languages: bool = False,
+           rerank_depth: int = RERANK_TOP_N, all_languages: bool | str = False,
            book_ids: set[int] | None = None, show_in: str | None = None,
            as_of: int | None = None, annotations=None, kind: "str | Callable[[], tuple[str, str]]" = "all") -> dict:
     """mode: hybrid | fts | dense | catalog. Single collection — unchanged
@@ -1735,7 +1749,7 @@ def search(con, query: str, k: int = 12, mode: str = "hybrid",
                                      **({"book_ids": book_ids} if book_ids is not None else {}),
                                      **({"as_of": as_of} if as_of is not None else {}),
                                      **({"kind": kind} if kind != "all" else {}))
-    timings = {"languages": plan_ms, **partial["timings"]}
+    timings = {"languages": plan_ms, **_plan_split(plan), **partial["timings"]}
     want = max(k * 4, rerank_depth)
     kind, kind_by = partial.get("kind_applied", "all"), partial.get("kind_by", "the reader")
     left_out = partial.get("left_out") or {"count": 0, "by_basis": {}}
@@ -2042,7 +2056,7 @@ def _relevance_merge_withheld(lists: list[tuple], reranked: dict[str, bool]) -> 
 
 def federated_search(collections: list, query: str, k: int = 12, mode: str = "hybrid",
                       translate: bool = True, rerank_depth: int = RERANK_TOP_N,
-                      all_languages: bool = False, book_ids_for=None,
+                      all_languages: bool | str = False, book_ids_for=None,
                       show_in: str | None = None, as_of: int | None = None,
                       annotations=None, keep_lists: bool = False,
                       kind: "str | Callable[[], tuple[str, str]]" = "all") -> dict:
@@ -2240,6 +2254,7 @@ def federated_search(collections: list, query: str, k: int = 12, mode: str = "hy
 
     timings = {
         "languages": plan_ms,
+        **_plan_split(plan),
         "catalog": max((t["catalog"] for t in timings_per_collection.values()), default=0.0),
         "fts": max((t.get("fts", 0.0) for t in timings_per_collection.values()), default=0.0),
         "dense": max((t.get("dense", 0.0) for t in timings_per_collection.values()), default=0.0),
@@ -2285,15 +2300,31 @@ def federated_search(collections: list, query: str, k: int = 12, mode: str = "hy
                            for c, hits, r in recipes}
     return result
 
+def _plan_split(plan) -> dict[str, float]:
+    """The languages step's two model calls, each its own number — only when
+    asked (a cached plan asked nothing)."""
+    reading = getattr(plan, "reading_ms", 0.0)
+    translation = getattr(plan, "translate_ms", 0.0)
+    return ({"languages_reading": reading, "languages_translation": translation}
+            if reading or translation else {})
+
+
 ANSWER_SYSTEM = (
     "You are a research assistant over a large multilingual library of "
     "public-domain books (Project Gutenberg). Answer the user's question using "
     "ONLY the numbered sources provided. Cite sources inline as [n]. Sources "
     "may be in a different language than the question: read them in their "
     "language, answer in the user's language. If the sources are insufficient, "
-    "say so plainly. Blocks marked [reference] are authoritative structured "
-    "facts, not ranked evidence — use them but do not cite them with [n]."
+    "say so plainly. Blocks headed REFERENCE FACT are authoritative structured "
+    "facts, not numbered sources: use them and name what they state in your "
+    "own sentence (an act by its title, a gene by its symbol), but never cite "
+    "them and never write the words REFERENCE FACT — no [n], no bracketed or "
+    "parenthesised tag for them; only the numbered sources are cited, as [n]."
 )
+#: the header of a pinned fact's block (2026-12-12: headed "[reference]", the
+#: model took it for a citation and wrote "[reference][1]" in Normattiva's
+#: answers, once a yearless citation pinned many acts)
+FACT_HEAD = "REFERENCE FACT:"
 
 #: A SOURCE IS A WORK OF ITS TIME (operator, 2026-11-26: "the AI summary
 #: makes no distinction between facts and fiction; it happens that a
@@ -2640,7 +2671,7 @@ def build_answer_messages(query: str, result: dict, answer_lang: str | None = No
         via = fact.get("via")
         reached = (f"\nreached from {via['from']} through {via['link']} ({via['on']})"
                    if via else "")
-        blocks.append(f"[reference] {label} — {fact['entity_id']}{reached}\n{field_lines}")
+        blocks.append(f"{FACT_HEAD} {label} — {fact['entity_id']}{reached}\n{field_lines}")
     shown_hits = result["hits"][:answer_hits_shown(result["hits"], source_chars)]
     for i, h in enumerate(shown_hits, 1):
         # numbered by position on the page, so [n] still opens hit n

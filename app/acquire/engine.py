@@ -56,9 +56,29 @@ _DISK_HEADROOM = 1.1                     # refuse unless free space clears the e
 LISTING_KEY = "acquire_listing"
 
 
+def any_match(patterns) -> Callable[[str], bool]:
+    """`lambda name: any(fnmatch.fnmatch(name, p) for p in patterns)`, as ONE
+    compiled expression: each pattern through the standard library's own
+    `fnmatch.translate` (what `fnmatch.fnmatch` compiles and caches), joined
+    as alternatives. A listing asked every file against every pattern by
+    name: 934 of the gutenberg listing thread's 4,251 GIL samples over ~800k
+    files (München's py-spy, 2026-12-11 22:49Z). `fnmatch.fnmatch` first
+    applies `os.path.normcase`, so this does too: the identity on POSIX,
+    case-folding on Windows. No pattern matches nothing, as `any(())`."""
+    pats = [os.path.normcase(p) for p in patterns]
+    if not pats:
+        return lambda name: False
+    match = re.compile("|".join(f"(?:{fnmatch.translate(p)})" for p in pats)).match
+    return lambda name: match(os.path.normcase(name)) is not None
+
+
 def _apply_filters(files: list[RemoteFile], spec_filters: tuple[str, ...],
                     profile_filter: Filter) -> list[RemoteFile]:
     positive = [p for p in spec_filters if not p.startswith("!")]
+    vetoed = any_match(p[1:] for p in spec_filters if p.startswith("!"))
+    alternative = any_match(positive)
+    includes = any_match(profile_filter.include)
+    excludes = any_match(profile_filter.exclude)
 
     def _included(rel_path: str) -> bool:
         # Negative patterns veto (ALL must miss); positive patterns are
@@ -66,14 +86,11 @@ def _apply_filters(files: list[RemoteFile], spec_filters: tuple[str, ...],
         # two positive patterns like ("*.xml.gz", "*.xml.gz.md5") mutually
         # exclusive and selected NOTHING — observed live on the first real
         # PubMed fetch (rsync sources never hit it: the mirror pre-filters).
-        for pat in spec_filters:
-            if pat.startswith("!") and fnmatch.fnmatch(rel_path, pat[1:]):
-                return False
-        if positive and not any(fnmatch.fnmatch(rel_path, p) for p in positive):
+        if vetoed(rel_path):
             return False
-        included = any(fnmatch.fnmatch(rel_path, p) for p in profile_filter.include)
-        excluded = any(fnmatch.fnmatch(rel_path, p) for p in profile_filter.exclude)
-        return included and not excluded
+        if positive and not alternative(rel_path):
+            return False
+        return includes(rel_path) and not excludes(rel_path)
 
     # deterministic order: listing order is transport-dependent (FTP returns
     # arbitrary order), and sorting keeps a data file adjacent to its
@@ -131,11 +148,11 @@ def _select_extras(all_files: list[RemoteFile], spec: AcquisitionSpec,
         flt = spec.extras.get(name)
         if flt is None:
             continue
+        includes, excludes = any_match(flt.include), any_match(flt.exclude)
         for f in all_files:
             if f.rel_path in louise_paths or f.rel_path in chosen:
                 continue
-            if any(fnmatch.fnmatch(f.rel_path, p) for p in flt.include) \
-                    and not any(fnmatch.fnmatch(f.rel_path, p) for p in flt.exclude):
+            if includes(f.rel_path) and not excludes(f.rel_path):
                 chosen[f.rel_path] = dataclasses.replace(f, extra=True)
     return sorted(chosen.values(), key=lambda f: f.rel_path)
 
@@ -1595,6 +1612,16 @@ def run_acquisition(con, collection, spec: AcquisitionSpec, profile: str,
     write (and every db.log_event) happens here, on the caller's thread.
     """
     _require_license_ack(spec, collection)
+    # A PERIOD'S CUTOFF HOLDS THE FETCH of a collection whose origin replaces
+    # a record in place (app/acquire/cutoff_hold.py): not started while the
+    # closed period's snapshot is not made (`CutoffHold`, a deferral), and a
+    # pass running at the next cutoff ends at its unit
+    from . import cutoff_hold
+    hold = cutoff_hold.check(collection)
+    callers_stop = stop
+    at_cutoff = cutoff_hold.StopAt(stop, hold.ends.timestamp()) if hold is not None else None
+    if at_cutoff is not None:
+        stop = at_cutoff
     # THE COLLECTION'S OWN [fetch] (app/acquire/fetch_settings.py): its
     # connections (never above the origin's), its rate, its retry delay — a
     # trial a refusal already ended applies without its values
@@ -1612,6 +1639,11 @@ def run_acquisition(con, collection, spec: AcquisitionSpec, profile: str,
             _trial_pass_done(collection, ended)
     if ended is not None and ended.is_set():
         result = {**result, "restart": TRIAL_ENDED_RESTART}
+    elif at_cutoff is not None and at_cutoff.passed \
+            and not (callers_stop is not None and callers_stop.is_set()):
+        # ENDED BY THE CUTOFF: asked again (app/worker.py), which is held until
+        # the period's snapshot is made, and then resumes where this one stopped
+        result = {**result, "restart": cutoff_hold.CUTOFF_RESTART}
     return result
 
 
@@ -1939,6 +1971,14 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
             raise
         except Exception as e:   # noqa: BLE001 — an optimisation of the pass, never its failure
             db.log_event(con, "warn", "acquire", f"bulk transport not prepared: {type(e).__name__}: {e}"[:400])
+            # A FAILED PREPARE ADOPTS NOTHING (Architecture's review of #1323,
+            # B5): where a held unit is current unless `prepare` names it
+            # revised, its silence is no answer — every held unit would be
+            # recorded current, a revised one stale, every check green. So
+            # every listed unit counts as revised in this pass: the pending
+            # ones are fetched, never adopted (more traffic, never a wrong record)
+            if getattr(spec.unit_fetcher, "held_is_current", False):
+                _revised_in_pass[str(collection.corpus_dir)] = frozenset(f.rel_path for f in files)
     revised_n = len(_revised_in_pass.get(str(collection.corpus_dir), ()))
     # the degraded units asked again (above) are never adopted from disk
     # (`_revised_in_pass`), and their fetcher is told (`ask_again.asked`), so
@@ -2100,7 +2140,7 @@ def _run_acquisition_claimed(con, collection, spec: AcquisitionSpec, profile: st
                 again_owed.discard(r.remote.rel_path)
                 again_asked.add(r.remote.rel_path)
                 if r.remote.rel_path in again_degraded and r.status == "fetched":
-                    marked = rage_degraded.path_of(collection.corpus_dir / r.remote.rel_path).is_file()
+                    marked = rage_degraded.is_degraded(collection.corpus_dir / r.remote.rel_path)
                     again_got["still" if marked else "whole"] += 1
                 else:
                     again_got[r.status] += 1

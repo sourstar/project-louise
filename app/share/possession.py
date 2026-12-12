@@ -305,6 +305,18 @@ def part_possession(root: Path, name: str, codex, con, slice_: str, bounds=None)
     and their possession — the same shape, the bundles listed in coverage
     rowid order as `index` lists them. Its `fileless` holds the slice's
     predecessor rows without files that meet `bounds`."""
+    return _view_of(root, name, codex, *part_rows(root, name, codex, con, slice_, bounds))
+
+
+def part_rows(root: Path, name: str, codex, con, slice_: str, bounds=None) -> tuple[list, str, tuple]:
+    """The accepted rows `part_possession` is made of, the collection's own
+    prefix, and the view's key — one indexed range query a prefix, no bundle
+    read. A caller that memoises a count per part checks the key BEFORE the
+    view is built (`covered`, `offered_by_part`): wikidata's part views
+    together are far over the read cache, so each pass built every one of
+    them again only to find its count unchanged (München's py-spy, main
+    64771df7, 2026-12-11: `_part_view` 549 of 1,956 samples, 28 % of the
+    worker's GIL, in the publish pass's `covered`)."""
     from app.share import contribute
     pre = prefixes(root, name, codex)
     own = pre[0]
@@ -321,6 +333,12 @@ def part_possession(root: Path, name: str, codex, con, slice_: str, bounds=None)
     # the same accepted rows are the same possession: a bundle directory is
     # immutable and named by its id (09 §9.7), a row accepted is read whole
     view_key = (str(Path(root) / name), slice_, tuple((r[0], r[2]) for r in rows))
+    return rows, own, view_key
+
+
+def _view_of(root: Path, name: str, codex, rows: list, own: str, view_key) -> "Possession":
+    """The part's possession for `part_rows`'s answer: from the read cache,
+    or built by one caller at a time (`_part_view`)."""
     hit = _part_views.get(view_key)
     if hit is not None:
         return hit
@@ -486,18 +504,22 @@ def covered(root: Path, name: str, codex, con, snapshot=None) -> dict[str, int]:
     parts = _parts_memo(_covered_parts, memo_key[0], snapshot.snapshot_id)
     for s in snapshot.shards:
         sid = cov.shard_id(codex, f"{s.slice}/{s.n:05d}")
-        held = part_possession(root, name, codex, con, s.slice, _key_bounds(s.first_id, s.last_id))
-        if not held:
-            out[sid] = 0            # nothing held meets the part: no record read
+        rows, own, rk = part_rows(root, name, codex, con, s.slice, _key_bounds(s.first_id, s.last_id))
+        if not rows:
+            out[sid] = 0            # no accepted row meets the part: no bundle, no record read
             continue
         # PER PART (München, 2026-12-09: every accepted bundle moved the
         # fingerprint, and the pass read all 4,009 of wikidata's uid lists
         # again, ~45 % of the worker's GIL in each of two threads): a part
-        # whose accepted rows are the ones counted before keeps its count
-        rk = getattr(held, "rows_key", None)
+        # whose accepted rows are the ones counted before keeps its count —
+        # judged on the rows alone, before its view is built (`part_rows`)
         hit = parts.get(str(s.root))
-        if rk is not None and hit is not None and hit[0] == rk:
+        if hit is not None and hit[0] == rk:
             out[sid] = hit[1]
+            continue
+        held = _view_of(root, name, codex, rows, own, rk)
+        if not held:
+            out[sid] = 0            # nothing held meets the part: no record read
             continue
         mine = covered_uids(held, part_records(root, name, snapshot, s))
         n = 0
@@ -507,8 +529,7 @@ def covered(root: Path, name: str, codex, con, snapshot=None) -> dict[str, int]:
             n += con.execute(f"SELECT COALESCE(SUM(chunks), 0) FROM documents WHERE uid IN "
                              f"({','.join('?' * len(part))})", part).fetchone()[0]
         out[sid] = min(int(s.chunks), int(n))
-        if rk is not None:
-            parts[str(s.root)] = (rk, out[sid])
+        parts[str(s.root)] = (rk, out[sid])
     # ONE ENTRY PER COLLECTION, the newest (München's py-spy of the web,
     # 2026-11-29: the p2p:<collection> threads busy all the time, the web at
     # 44-109 % CPU idle). A `clear()` here kept one entry for the whole
@@ -589,22 +610,24 @@ def offered_by_part(root: Path, name: str, codex, con, snapshot=None) -> dict[st
     out: dict[str, list[str]] = {}
     parts = _parts_memo(_offered_parts, key[0], snapshot.snapshot_id)
     for s in snapshot.shards:
-        held = part_possession(root, name, codex, con, s.slice, _key_bounds(s.first_id, s.last_id))
-        if not getattr(held, "bundles", None):
-            continue                # no bundle meets the part: no record read
+        rows, own_p, rk = part_rows(root, name, codex, con, s.slice, _key_bounds(s.first_id, s.last_id))
+        if not rows:
+            continue                # no accepted row meets the part: no bundle, no record read
         # every bundle holding one of the part's records as it is — exact for
-        # the same accepted rows; this collection's own are taken out below,
-        # as they are now
-        rk = getattr(held, "rows_key", None)
+        # the same accepted rows, judged before the view is built
+        # (`part_rows`); this collection's own are taken out below, as they
+        # are now
         hit = parts.get(str(s.root))
-        every = hit[1] if rk is not None and hit is not None and hit[0] == rk else None
+        every = hit[1] if hit is not None and hit[0] == rk else None
         if every is None:
+            held = _view_of(root, name, codex, rows, own_p, rk)
+            if not getattr(held, "bundles", None):
+                continue            # no bundle meets the part: no record read
             got: set[str] = set()
             for u, h in part_records(root, name, snapshot, s):
                 got.update((held.bundles.get(u) or {}).get(h, ()))
             every = frozenset(got)
-            if rk is not None:
-                parts[str(s.root)] = (rk, every)
+            parts[str(s.root)] = (rk, every)
         ids = every - own_ids
         if ids:
             out[cov.shard_id(codex, f"{s.slice}/{s.n:05d}")] = sorted(ids)

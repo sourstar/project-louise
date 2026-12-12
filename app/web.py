@@ -420,8 +420,9 @@ class Turn(BaseModel):
 
 class AskQueryBody(BaseModel):
     query: str
-    # the reader's "Quality / Speed" (operator, 2026-11-09): Speed translates
-    # with the chat model instead of the translation model (app/translate.py)
+    # the reader's "Quality / Speed" (operator, 2026-11-09): Speed reads no
+    # older language with its period's help; the translation model
+    # translates either way (operator, 2026-12-12)
     speed: bool = False
     # the reader's "Quick / Quality" text search (operator, 2026-11-09):
     # Quick searches only the query's language and English
@@ -434,9 +435,10 @@ class AskQueryBody(BaseModel):
     # 2026-09-18): 05 §5.4's `limit` and §5.6's depth, per request
     limit: int = Field(retrieval.DEFAULT_RESULTS, ge=1, le=retrieval.MAX_RESULTS)
     rerank_depth: int = Field(retrieval.RERANK_TOP_N, ge=1, le=retrieval.MAX_RERANK_DEPTH)
-    # the question into EVERY language held, not only the main ones — only
-    # when asked (operator, 2026-09-18)
-    all_languages: bool = False
+    # the question's LANGUAGE SCOPE (operator, 2026-12-12): "main" (the
+    # default), "extended" (every language but the very rare ones), "all"
+    # (every language held; True, as before 2026-12-12)
+    all_languages: Literal["main", "extended", "all"] | bool = False
     # "show results in" (an ISO code, or none for "their own language"): a
     # work's one hit is shown in it where one of its editions in it was
     # found (05 §5.3, amended 2026-10-09)
@@ -921,11 +923,15 @@ def ask_suggest(request: Request, body: AskSuggestBody):
     if trace is not None:
         trace.note(followups=got.as_dict(), lang=lang, answer_chars=len(body.answer))
         trace.end()
-    followups.opened(_relay_owner(request), len(got.questions))
-    if got.questions:
+    # the node's own question first where a law is named without its year
+    # (operator, 2026-12-11, A); `node` says how many are the node's
+    shown, node = followups.with_node_questions(body.question, got, lang)
+    followups.opened(_relay_owner(request), len(shown))
+    if shown:
         db.log_query(db.control(), "ask-suggested", body.question, None, 0,
-                     {"llm": got.ms, "total": got.ms}, len(got.questions), [])
-    return {**got.as_dict(), "lang": lang, "spoken": followups.spoken(got.questions, lang)}
+                     {"llm": got.ms, "total": got.ms}, len(shown), [])
+    return {**got.as_dict(), "suggestions": shown, "node": node, "lang": lang,
+            "spoken": followups.spoken(shown, lang)}
 
 
 @ask_router.post("/ask/voice")
@@ -1098,7 +1104,7 @@ def _ask_annotations() -> list[dict]:
 
 class TranslateBody(BaseModel):
     lang: str
-    speed: bool = False        # the reader's Speed: the chat model translates
+    speed: bool = False        # the reader's Speed: kept for callers; the translation model either way (2026-12-12)
     items: list[dict]          # [{"id": ..., "text": ..., "src": <its language>}]
 
 
@@ -1322,7 +1328,7 @@ def ask_translate(body: TranslateBody):
     # content for the sake of a uniform screen.
     from .rage import dispatch
     with dispatch.question():            # the results' translation is a step of the question
-        out, failed, missed = _translate_batch(lang, _translate_items(body), use_mt=not body.speed)
+        out, failed, missed = _translate_batch(lang, _translate_items(body))
     return {"lang": lang, "items": out, "failed": failed, "missed": missed}
 
 
@@ -1368,7 +1374,7 @@ def ask_translate_stream(body: TranslateBody):
                 yield line({"id": cid, "text": hit})
             else:
                 pending.append((cid, text, src))
-        if mt.available() and not body.speed:
+        if mt.available():
             # THE TRANSLATION MODEL, in the page's order and in rounds the
             # page can watch arrive: the short items in one call (titles,
             # headings — measured 1.1 s for six), the first long one alone
@@ -1473,10 +1479,28 @@ def read_document(request: Request, collection: str, book_id: int,
     highlights = [h for h in hl.split(",") if h]
     reader.footnotes(doc)               # a book's notes at their markers: a view
     _reader_plates(c, doc)
+    _reader_attribution(c, doc)
     return TEMPLATES.TemplateResponse(request, "reader.html", {
         "active": "ask", "collection": c.name, "book_id": book_id,
         "doc": doc, "highlights": highlights, "fragment": bool(fragment),
         "plugin_label": _plugin_label(c.plugin)})
+
+
+def _reader_attribution(collection, doc: dict) -> None:
+    """What the licence makes a condition, on the reader as on the hit
+    (docs/notes/collection-fields.md §1.4, D2; app/ask/pictures.py
+    `attributions`): the notice this node indexed, else the snapshot's
+    record, else the plugin's provider and licence. Nothing for a plugin
+    that declares none; never fatal."""
+    from .ask import pictures
+    plugin = pictures._plugin(collection)
+    uid = str((doc.get("header") or {}).get("uid") or "")
+    if not uid or not callable(getattr(plugin, "attribution", None)):
+        return
+    try:
+        doc["header"]["attribution"] = pictures.attributions_of(collection, [uid]).get(uid)
+    except Exception:   # noqa: BLE001 — the plugin's bare line rather than nothing
+        doc["header"]["attribution"] = pictures.attribution(plugin, None)
 
 
 def _reader_plates(collection, doc: dict) -> None:
@@ -1738,10 +1762,8 @@ def _relay_search_traced(job: relay.Job, body: AskQueryBody, trace) -> dict:
     # every model the question will meet, loaded ahead of its stage in the
     # room measured (operator, 2026-11-24; question_card.load_ahead)
     ahead = question_card.load_ahead(cols, speed=body.speed)
-    from . import reading
     try:
-        with mt.speed(body.speed), reading.quality(not body.speed):
-            result = _ask_result(body)
+        result = _ask_result(body)
     finally:
         ahead.stop()
     if trace is not None:
@@ -1761,10 +1783,8 @@ def _relay_ahead(job: relay.Job, body: AskQueryBody) -> None:
     `run`: its turn, the card free of any person, `dispatch.ahead()`). Its
     result is kept as a search's (`keep_search`) and said as one; nothing of
     the card is arranged for it (question_card: that is a person's question's)."""
-    from . import reading
-
     def work() -> dict:
-        with _logged_as("ask-ahead"), mt.speed(body.speed), reading.quality(not body.speed):
+        with _logged_as("ask-ahead"):
             return _ask_result(body)
     try:
         result = followups.run(job, work)
@@ -2064,10 +2084,13 @@ async def ask_voice_heard(request: Request):
     print(f"{time.strftime('%H:%M:%S')} [voice] heard {seconds:.1f} s, vad {vad}, stt {stt_s} s: {outcome}",
           flush=True)
     if out.addressed:
-        from . import idle_trim
+        from . import idle_trim, warmup
         idle_trim.note()                             # a question, for the web's idle clock too
         with dispatch.question():
             pass
+        # a hands-free clip is a question only once heard addressed: its
+        # translator is loaded from here, beside the page's search request
+        warmup.translator_ahead("a spoken question heard")
     answer = out.as_dict()
     if ident is not None and out.addressed and out.command in (None, "pick"):
         # compared NOW, a question's only, with what the thread embedded by
@@ -2080,16 +2103,40 @@ async def ask_voice_heard(request: Request):
     return answer
 
 
+#: what `/ask/active?starting=` names: a question being typed, or spoken into
+#: the microphone just opened
+STARTING = ("typing", "mic")
+
+
 @ask_router.post("/ask/active")
-def ask_active():
+def ask_active(starting: str | None = None):
     """THE PAGE'S ACTIVITY (operator, 2026-11-09; docs/notes/ask-card-workflow.md
     spec 6): audio playing, the microphone in use. The question stays open —
     the node's claim renewed for dispatch.QUESTION_LINGER_S — so corpus work
-    resumes only after that long with no activity at all."""
+    resumes only after that long with no activity at all.
+
+    `starting` (operator, 2026-12-12: "When a user starts typing a query, or
+    recording an audio for a query, I would like to preload MADLAD"): a
+    question is being written ("typing") or spoken ("mic"). After the claim
+    — which stands corpus work aside and frees its pins, so the load has its
+    room — the translator is loaded in the background
+    (app/warmup.py `translator_ahead`); for "mic" the speech-to-text and VAD
+    models are pinned first for the clip on its way (`transcribe.expect_clip`),
+    so that load does not take their place. Anything else is the plain ping."""
     from .rage import dispatch
     with dispatch.question():
         pass
-    return {"linger_s": dispatch.QUESTION_LINGER_S}
+    out: dict[str, object] = {"linger_s": dispatch.QUESTION_LINGER_S}
+    if starting in STARTING:
+        from . import transcribe, warmup
+        if starting == "mic":
+            try:
+                transcribe.expect_clip()
+            except Exception as e:   # noqa: BLE001 — a pin ahead costs room, never the recording
+                print(f"{time.strftime('%H:%M:%S')} [web warn:voice] microphone open: voice models not "
+                      f"pinned ahead: {type(e).__name__}: {str(e)[:200]}", flush=True)
+        out["translator"] = warmup.translator_ahead("microphone opened" if starting == "mic" else "typing")
+    return out
 
 
 @ask_router.post("/ask/relay")
@@ -2252,7 +2299,13 @@ def _ask_result(body: AskQueryBody) -> dict:
     s = condense.standalone([t.model_dump() for t in body.history], body.query)
     if s.changed:
         body = body.model_copy(update={"query": s.text})
-    return condense.mark(_ask_searched(body), s)
+    # THE READER'S SPEED, ON EVERY PATH (2026-12-12): set here, where every
+    # Ask search passes — /ask/query called this without it (München's
+    # bench). Speed is no period reading; the Quick text search is set in
+    # `_ask_searched`; the translator is the translation model in both
+    from . import reading
+    with reading.quality(not body.speed):
+        return condense.mark(_ask_searched(body), s)
 
 
 def _ask_searched(body: AskQueryBody) -> dict:
@@ -2998,12 +3051,21 @@ def _grow_view(collection) -> dict:
             "held": len(slice_scope.held_slices(collection) or ())}
 
 
-def _profile_label(collection: collections_mod.Collection) -> str:
+def _profile_label(collection: collections_mod.Collection, *,
+                   pass_profile: str | None = None, active: bool = False) -> str:
     """The card's profile: the file's, else the profiles of the slices it
     holds, by name (operator, 2026-11-02: wikipedia read "(hand-populated)"
-    while holding eleven languages); "(hand-populated)" only where the file
-    names neither."""
-    return collection.profile or ",".join(_profile_held(collection)) or "(hand-populated)"
+    while holding eleven languages); else the profile a fetch pass recorded
+    with its listing (`pass_profile`: the Louvre's `--profile full` pass,
+    2026-12-12, read "(hand-populated)" while it fetched 1,836 of 501,032 —
+    the file names the profile only once the pass completes), said as
+    running or as not finished; "(hand-populated)" only where none names one."""
+    named = collection.profile or ",".join(_profile_held(collection))
+    if named:
+        return named
+    if pass_profile:
+        return f"{pass_profile} ({'fetching' if active else 'fetch not finished'})"
+    return "(hand-populated)"
 
 
 def _profile_held(collection: collections_mod.Collection) -> list[str]:
@@ -3951,6 +4013,7 @@ def _collection_shelf(collection: collections_mod.Collection,
         "SELECT ts FROM events WHERE stage='discover' ORDER BY id DESC LIMIT 1").fetchone()
 
     fetched = None
+    listing = None
     spec = ACQUIRE_REGISTRY.get(collection.plugin)
     # RAGE's rule (app/rage/fetch_progress.py): a known total is shown, whoever fetches
     if fetch_progress.shows(collection, spec, con):
@@ -4231,7 +4294,8 @@ def _collection_shelf(collection: collections_mod.Collection,
         # what each stage counts up to: one answer for the bar, the colour
         # and the ETA, so they cannot disagree about what done means
         "stage_targets": stage_targets,
-        "profile": _profile_label(collection),
+        "profile": _profile_label(collection, pass_profile=(listing or {}).get("profile"),
+                                  active=bool(fetched and fetched.get("active"))),
         # the FULL id, never truncated: it names an embedding space uniquely,
         # and a prefix invites comparing prefixes — two spaces can share ten
         # hex chars and a truncated display would call them equal
@@ -5495,8 +5559,16 @@ def _share_refused(collection) -> str | None:
     """Why this collection is never shared, in plain words (app/share/precision.py);
     None where it may be. Never breaks the page."""
     from .share import precision
+    codex = getattr(collection, "codex", None)
+    if getattr(codex, "privacy", None) == "never-share":
+        from .hold import codex as cx
+        # a step-sister of origin-only pictures (origin-only-content.md §6, D5)
+        if cx.is_step(codex):
+            return ("described from pictures this node fetched from the origin for itself: what is made "
+                    "from them stays on this node and is never shared")
+        return "kept on this node only: never shared"
     try:
-        return precision.refusal(getattr(collection, "codex", None))
+        return precision.refusal(codex)
     except Exception:  # noqa: BLE001 — an older Codex shape: nothing stated
         return None
 
@@ -5820,7 +5892,7 @@ def _bandwidth_payload() -> dict:
     """
     payload = transfer_manager.get_manager().rates()
     worker_rates = age = None
-    seed_rows, seed_age = [], None
+    seeding_view: dict = {"collections": [], "torrents": 0, "at": None, "age_seconds": None}
     worker_stats: dict = {}
     con = None
     try:
@@ -5833,9 +5905,8 @@ def _bandwidth_payload() -> dict:
             worker_rates, age = db.read_worker_rates(con)
             # the seeding table rides the SAME cheap reader (one read-only
             # connection per poll — the test pins that): what this node
-            # serves to peers, published by the worker's seeder each beat
-            from .acquire import seeding
-            seed_rows, seed_age = seeding.read_table(con)
+            # serves to peers, summed a collection a group (`_seeding_view`)
+            seeding_view = _seeding_view(con)
             # ...and so does the per-collection stats snapshot the
             # download split below is derived from (one more row)
             worker_stats = (db.read_worker_stats(con)[0] or {})
@@ -5860,8 +5931,7 @@ def _bandwidth_payload() -> dict:
         "age_seconds": round(age, 1) if age is not None else None,
         "max_age_seconds": db.WORKER_RATES_MAX_AGE_S,
     }
-    payload["seeding"] = {"rows": seed_rows,
-                          "age_seconds": round(seed_age, 1) if seed_age is not None else None}
+    payload["seeding"] = seeding_view
     # WHAT A PERSON CAN ACT ON: one download total, one upload total, and
     # the download split BY COLLECTION (measured by the worker's fetch
     # recorder: bytes over wall time). The priority classes above stay in
@@ -5893,13 +5963,79 @@ def _bandwidth_payload() -> dict:
     return payload
 
 
+#: the seeding summary of the rows the worker last wrote: (database, its
+#: `seeding_table_at`, the summary). Summed again only when the worker
+#: wrote — every 10 s at most — not on every subscriber's 2 s poll
+_SEEDING_VIEW: list = [None, None, None]
+#: when this process last asked the worker for the table (`_ask_for_seeding`)
+_SEEDING_ASKED: list = [0.0]
+
+
+def _seeding_view(con) -> dict:
+    """The Network page's seeding groups (app/acquire/seeding.py
+    `read_summary`), from the rows the worker writes while a page asks."""
+    from .acquire import seeding
+    from . import node_state
+    key = (str(node_state.path()), seeding._float_control(con, seeding.SEEDING_AT_KEY))
+    cached = _SEEDING_VIEW
+    if key[1] is not None and cached[0] == key[0] and cached[1] == key[1]:
+        view = dict(cached[2])
+    else:
+        view = seeding.read_summary(con)
+        _SEEDING_VIEW[:] = [key[0], key[1], view]
+        view = dict(view)
+    if view.get("at") is not None:
+        view["age_seconds"] = round(max(0.0, time.time() - view["at"]), 1)
+        if view["age_seconds"] > 60.0:
+            view.update(collections=[], torrents=0)
+    return view
+
+
+def _ask_for_seeding(now: float | None = None) -> bool:
+    """A Network page is open: ask the worker to keep the seeding table
+    current (operator, 2026-12-11: "update it only when a page asks for
+    it"). At most every ASK_EVERY_S per process; the worker writes rows only
+    while an ask is fresh. True when asked now."""
+    from .acquire import seeding
+    t = time.time() if now is None else now
+    if 0 <= t - _SEEDING_ASKED[0] < seeding.ASK_EVERY_S:
+        return False
+    _SEEDING_ASKED[0] = t
+    con = None
+    try:
+        con = db.control()
+        seeding.ask(con, now=t)
+        return True
+    except sqlite3.Error:
+        return False
+    finally:
+        if con is not None:
+            con.close()
+
+
 @admin_router.get("/network/bandwidth/stream")
 def bandwidth_stream():
     def gen():
         while True:
+            _ask_for_seeding()
             yield f"data: {json.dumps(_bandwidth_payload())}\n\n"
             time.sleep(2)
     return StreamingResponse(gen(), media_type="text/event-stream")
+
+
+@admin_router.get("/network/seeding/members")
+def seeding_members(collection: str = "", limit: int = 500):
+    """One collection's torrents, most uploaded first — what the Network
+    page shows when a group is opened (the stream carries the groups only:
+    56,289 rows every 2 s were 25 MB a poll)."""
+    from .acquire import seeding
+    con = db.read_only_control()
+    if con is None:
+        return {"rows": [], "total": 0}
+    try:
+        return seeding.read_members(con, collection or None, min(max(1, limit), 5000))
+    finally:
+        con.close()
 
 
 class BandwidthOverrideBody(BaseModel):

@@ -177,7 +177,10 @@ def entries(root: Path, collections) -> list[dict[str, Any]]:
         except OSError:
             continue
         snap = seeder.current_snapshot(shard_tree)
-        shared = seeder.wants_serving(c) and snap is not None
+        # seeder.refusal, not wants_serving alone: a collection whose terms
+        # this peer has not acknowledged is withheld by the seeder (04 §4.4),
+        # so naming its members would be a lie (2026-12-11)
+        shared = seeder.refusal(c) is None and snap is not None
         if not shared:
             # what cannot be taken is not announced (operator, 2026-10-21):
             # wikipedia, held unbuilt and unshared, showed in every peer's

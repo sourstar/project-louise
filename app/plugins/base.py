@@ -356,6 +356,40 @@ class DiscoverState:       # not frozen: received/committed advance during the s
     #: read it: the interval asks again, never a re-scan each round.
     busy: str | None = None
 
+    def stopped(self) -> None:
+        """Raises `ScanStopped` once the scan's `stop` is set. A source's walk
+        that goes long between two refs (EUR-Lex's units, sorted before the
+        first; a corpus whose containers are all unchanged) calls it per
+        unit walked, since the orchestrator hears the stop only at a ref."""
+        stop = self.stop
+        if stop is not None and stop.is_set():
+            raise ScanStopped()
+
+
+def heard_stop(state) -> None:
+    """`state.stopped()` where the state has one (a test's stand-in may not):
+    the per-unit check of a walk that goes long between refs."""
+    stopped = getattr(state, "stopped", None)
+    if callable(stopped):
+        stopped()
+
+
+class ScanStopped(BaseException):
+    """The scan's stop, heard INSIDE a source's walk (`DiscoverState.stopped`,
+    cursor.Progress). discovery.sync_collection catches it as it catches a
+    stop at a ref: the batch so far is committed and the scan is
+    `interrupted`, resumed next time.
+
+    A BaseException, as asyncio.CancelledError is since Python 3.8 and for
+    the same reason: a source's `except Exception` around a container (a
+    corrupt dump, an unreadable unit) turns what it catches into an error
+    ref, and an error removes a document from every selection. A stop is not
+    the container's fault and must pass through such a handler untouched.
+
+    Written for the worker SIGKILLed at its stop (München, 2026-12-12):
+    gutenberg's, gutenberg-nemo's and eurlex5-nemo-1024's scans walked on for
+    90 s and more after SIGTERM, "0 units taken so far", no ref to hear it at."""
+
 
 class UnindexableDocument(RuntimeError):
     """The CORPUS cannot supply this document's content — no text file in

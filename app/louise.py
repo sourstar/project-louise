@@ -1321,14 +1321,21 @@ def cmd_collection_refit(a) -> int:
     name = a.collection
     params = _layer_params(a.layer_param)
     given = getattr(a, "reliability", None)
-    if bool(params) == bool(given):
+    sister = getattr(a, "reliability_of", None)
+    if sum(map(bool, (params, given, sister))) != 1:
         raise CodexError("refit: --layer-param KEY=VALUE (the encoder window, max_tokens=N and "
-                         "tokenizer=sha256:… together) or --reliability FILE (a step-sister's default "
-                         "reliability index, 09 §9.3 version 14), one of the two")
+                         "tokenizer=sha256:… together), --reliability FILE (a step-sister's default "
+                         "reliability index, 09 §9.3 version 14) or --reliability-of SISTER (the index of "
+                         "her descriptions' author, held by SISTER or by herself), one of the three")
     old = refit_mod.predecessor(root, name)
     make = None
-    if given:
-        entries = rel.load(given)
+    if given or sister:
+        if sister:
+            from app.hold import collection as col
+            of = old if sister == name else col.resolve(root, sister)[1]
+            entries = rel.of_author(of, old)
+        else:
+            entries = rel.load(given)
         make = lambda c: rel.with_index(c, entries)     # noqa: E731
         layers = old.layers
         make(old)                                       # refused in words before anything
@@ -1349,8 +1356,12 @@ def cmd_collection_refit(a) -> int:
         print(f"  from        {pl['from']}")
         print(f"  to          {pl['to']}")
         if make is not None:
+            author = rel.author_of((old.step_of or {}).get("method") or {})
+            print(f"  author      {author['id']} — model {author['model'][:23]}…, prompt {author['prompt'][:23]}…")
             for e in pl["codex"].reliability or ():
-                print(f"  index       {e['method'][:23]}… {e['stratum'] or 'all records'}: {rel.shown(e)}")
+                print(f"  index       {e['method'][:23]}… {e['stratum'] or 'all records'}: {rel.shown(e)} "
+                      f"(sample {e['sample']['id']}, scored {e['scored']}"
+                      + (f", from {sister}" if sister and sister != name else "") + ")")
             print("  affected    none: the index is in no record byte and moves no cut")
         else:
             print(f"  affected    {len(pl['changed'])} of {pl['documents']} document(s) (bound {pl['bound']}): "
@@ -3798,6 +3809,11 @@ def _is_deferral(e: BaseException) -> bool:
     if isinstance(e, TransferAborted):
         return False                                     # the stop, said as 130 elsewhere
     if isinstance(e, backoff.Deferred):
+        return True
+    from app.acquire.cutoff_hold import CutoffHold
+    if isinstance(e, CutoffHold):
+        # A PERIOD'S CUTOFF HOLDS THE FETCH until its snapshot is made
+        # (app/acquire/cutoff_hold.py): asked again later, never a defect
         return True
     from app.acquire.claim import AcquisitionBusy
     if isinstance(e, AcquisitionBusy):
@@ -7811,11 +7827,20 @@ def cmd_embedder_check(a) -> int:
     the run never answered. `collection new` gates its one new collection the
     same way (`only`).
 
-    Exit 0 when every collection passed, 1 when one failed, 2 for a rule in
-    the way, 3 when the encoder could not be asked: 03 §3.1's third outcome
-    is INCONCLUSIVE, "neither a failure nor a pass", and 07 §7.7 reserves 3
-    for exactly that. A deferral ends the call: the next collection would
-    meet the same encoder.
+    Exit 0 when every collection checked passed, 1 when one failed, 2 for a
+    rule in the way, 3 when the encoder could not be asked: 03 §3.1's third
+    outcome is INCONCLUSIVE, "neither a failure nor a pass", and 07 §7.7
+    reserves 3 for exactly that. A deferral ends the call: the next
+    collection would meet the same encoder.
+
+    A MEMBER THE WORKER HOLDS IS SKIPPED, said, and the next one measured
+    (München, 2026-12-11: the call exited 3 at the first member the worker
+    held, so a hand gate of a paused collection sorted after it never got
+    through). The worker gates what it holds itself — its settle asks every
+    held version-3 collection after a run change. The collection NAMED on
+    the command line is never skipped: held, the call exits 3 as before,
+    naming the holder (`node pause <collection>` releases it). Nothing left
+    to check: 3.
     """
     # a CANDIDATE model (`--model`, `--query-model`) is gated for the one
     # collection named: no held collection is on it yet
@@ -7824,19 +7849,43 @@ def cmd_embedder_check(a) -> int:
                                           or getattr(a, "query_model", None)))
     if isinstance(members, int):
         return members
-    worst = 0
-    for i, (name, codex, roles) in enumerate(members):
+    from app.hold import lock as lock_mod
+    named = _named_collection(a.root, a.collection)
+    worst, checked, skipped = 0, 0, []
+    for name, codex, roles in members:
         if len(members) > 1:
             print(f"== {name}" + (f" ({', '.join(roles)})" if roles else "")
-                  + ("" if i else "  — the embedder's gate"))
-        rc = _embedder_check_one(a, name, codex, served=i > 0, roles=roles)
+                  + ("" if checked else "  — the embedder's gate"))
+        try:
+            rc = _embedder_check_one(a, name, codex, served=checked > 0, roles=roles)
+        except lock_mod.Held as e:
+            if len(members) == 1 or name == named or e.holder.get("what") != lock_mod.WORKER:
+                raise
+            print(f"  skipped     the worker holds {name}: it gates it itself after a run change "
+                  f"(`node pause {name}` to gate it here)")
+            skipped.append(name)
+            continue
+        checked += 1
         worst = max(worst, rc)
         if rc == 3:
             break
+    if skipped and not checked:
+        worst = 3
     if len(members) > 1:
-        print(f"{'PASS' if worst == 0 else 'NOT ALL PASSED'}  {len(members)} collection(s) on the "
-              f"embedder, one gate of its run")
+        print(f"{'PASS' if worst == 0 else 'NOT ALL PASSED'}  "
+              + (f"{checked} of {len(members)} collection(s) on the embedder checked, one gate of its run; "
+                 f"skipped, held by the worker: {', '.join(skipped)}" if skipped else
+                 f"{len(members)} collection(s) on the embedder, one gate of its run"))
     return worst
+
+
+def _named_collection(root, arg: str) -> str | None:
+    """The held collection `arg` names, or None where it names an embedder."""
+    from app.hold import collection as col
+    try:
+        return col.resolve(Path(root) if root else _default_root(), arg)[0]
+    except Exception:       # noqa: BLE001 — an embedder's model name
+        return None
 
 
 def _embedders_of(name: str, codex) -> dict[str, str]:
@@ -9461,6 +9510,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="instead of --layer-param: a step-sister's default reliability index (a JSON list "
                         "of 09 §9.3 entries), written into her Codex at version 14 — her identity replaced "
                         "everywhere, no record or cut moved")
+    p.add_argument("--reliability-of", dest="reliability_of", default=None, metavar="SISTER",
+                   help="instead of --reliability: the index of her descriptions' AUTHOR (model and "
+                        "prompt, 09 §9.3, 2026-12-12), taken from SISTER — a step-sister whose "
+                        "descriptions the same author wrote — or from herself (re-keyed on the author); "
+                        "another author is refused: it has no index until its own campaign")
     p.add_argument("--layer-param", dest="layer_param", action="append", default=None, metavar="KEY=VALUE",
                    help="the `fixed` layer's encoder window: max_tokens=N and tokenizer=sha256:…. Repeatable")
     p.add_argument("--dry-run", dest="dry_run", action="store_true",

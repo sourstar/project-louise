@@ -150,9 +150,15 @@ class AskConfig:
     gutenberg's en, fr, fi, de (92 % of the books); measured offline,
     translating into those alone beat all nineteen (descriptive MRR 0.231
     → 0.245, R@50 0.605 → 0.630; docs/notes/one-language-per-work.md).
-    1.0 is every language with an index of its own, as before."""
+    1.0 is every language with an index of its own, as before.
+
+    `extended_share` (added 2026-12-12, operator: "extended main (exclude
+    only the very rare languages)"): the same walk to this share, the
+    reader's EXTENDED scope; 0.99 leaves out the languages that together
+    hold the last 1 % of a collection's documents."""
     latency_budget_ms: int = 8000
     translate_share: float = 0.90
+    extended_share: float = 0.99
 
 
 @dataclass(frozen=True)
@@ -850,13 +856,15 @@ def _load_one(path: Path) -> PlatformConfig:
     ask_raw = raw.get("ask", {}) or {}
     if not isinstance(ask_raw, dict):
         raise schedule_mod.ScheduleError("ask must be a table")
-    share = ask_raw.get("translate_share", AskConfig().translate_share)
-    if isinstance(share, bool) or not isinstance(share, (int, float)) or not 0 < share <= 1:
-        raise schedule_mod.ScheduleError(
-            f"ask.translate_share: a share of documents, 0 < share <= 1, got {share!r} (07 §7.8)")
+    shares = {}
+    for name in ("translate_share", "extended_share"):
+        share = ask_raw.get(name, getattr(AskConfig(), name))
+        if isinstance(share, bool) or not isinstance(share, (int, float)) or not 0 < share <= 1:
+            raise schedule_mod.ScheduleError(
+                f"ask.{name}: a share of documents, 0 < share <= 1, got {share!r} (07 §7.8)")
+        shares[name] = float(share)
     ask = AskConfig(latency_budget_ms=_positive_int(
-        ask_raw, "latency_budget_ms", AskConfig().latency_budget_ms),
-        translate_share=float(share))
+        ask_raw, "latency_budget_ms", AskConfig().latency_budget_ms), **shares)
 
     web_raw = raw.get("web", {}) or {}
     if not isinstance(web_raw, dict):

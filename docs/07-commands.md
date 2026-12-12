@@ -127,7 +127,14 @@ louise hold
                                                                        Every case keeps the new collection PAUSED from before her file exists until her gate has run
                                                                        (added 2026-11-08: legi's gate lost her writer to the worker), then resumes her, unless the operator
                                                                        had paused her; a worker already holding her writer is waited for, at most 600 s
-              refit <collection> --layer-param KEY=VALUE [--layer-param …] | --reliability FILE [--processes N] [--affected-max N] [--dry-run]
+              refit <collection> --layer-param KEY=VALUE [--layer-param …] | --reliability FILE | --reliability-of SISTER [--processes N] [--affected-max N] [--dry-run]
+                (--reliability-of, added 2026-12-12, the operator: "Use the same reliability index of the Met described";
+                 keyed on the AUTHOR the same day, 09 §9.3): the entries of her descriptions' author (model and prompt)
+                 that SISTER holds, byte for byte, re-keyed on the author where SISTER still keys them on her whole
+                 method (2026-12-08's key); SISTER may be the collection itself (her own index re-keyed, every
+                 stratum kept); from another sister only the pooled entries pass. Refused where SISTER holds no
+                 index or another author wrote her descriptions (it names the tags that differ); the dry run names
+                 the author and each entry's R, sample and date
                 (--reliability, added 2026-12-08, the operator: "Build the reliability writer yourself"): a step-sister's
                  default reliability index, a JSON list of 09 §9.3 entries, written into her Codex at version 14 —
                  the same offline pass, no document reset and no part cut again (the index is in no record byte),
@@ -2722,6 +2729,9 @@ variable, a file, a log line or a message.
              # MAIN languages: its one-language text indexes, largest first by documents, until they hold this
              # share of the collection (0 < share <= 1; 1.0 is every one of them). The others are searched by
              # the vector leg, and by text only in the query's own language (05 §5.2; amended 2026-10-10)
+             extended_share = 0.99                      # the reader's EXTENDED scope (all_languages: "extended";
+             # 05 §5.2, added 2026-12-12): the same walk to this share — every language but the very rare ones.
+             # Below translate_share it is read as translate_share
 [web]        idle_trim_s = 900                          # after this many seconds without a QUESTION (an Ask request:
              # the Ask page's routes, /api/search, /api/ask/…, /v1/chat/completions), the web gives back the heap
              # it freed, once, with glibc's malloc_trim(0); 0 never. Read at every check, so an edit needs no

@@ -65,22 +65,33 @@ def _seeder_with(n: int):
     return s
 
 
-def test_the_published_table_is_the_tables_json():
+def test_the_published_rows_are_the_table(isolated_config):
+    """`table_json` and its 25 MB value are gone (2026-12-11): the rows are
+    written to ROWS_TABLE, and `read_table` gives back what `table` says."""
     s = _seeder_with(4)
-    st = s.statuses()
-    assert json.loads(s.table_json(st)) == s.table(st)
+    con = db.control()
+    s.statuses()
+    s.publish_rows(con)
+    rows, age = seeding.read_table(con)
+    by_key = lambda r: r["info_hash"]                               # noqa: E731
+    assert sorted(rows, key=by_key) == sorted(s.table(), key=by_key) and age is not None and age < 5
 
 
-def test_a_rows_fixed_part_is_encoded_once_while_its_entry_stands(monkeypatch):
+def test_a_rows_fixed_part_is_encoded_once_while_its_entry_stands(isolated_config, monkeypatch):
     """München's py-spy, 2026-12-09: the beat's json.dumps of the whole table,
-    3.9 % of the worker's wall every 10 s."""
+    3.9 % of the worker's wall every 10 s. Now a row is looked at only when
+    its status or its entry changed, and its fixed part encoded once."""
     s = _seeder_with(3)
-    s.table_json(s.statuses())
+    con = db.control()
+    s.statuses()
+    s.publish_rows(con)
     sizes = []
     real = seeding.json.dumps
     monkeypatch.setattr(seeding.json, "dumps", lambda o, *a, **k: (sizes.append(len(o)), real(o, *a, **k))[1])
-    s.table_json(s.statuses())
+    s.statuses()
+    assert s.publish_rows(con) == 0, "no status moved: no row written"
     assert sizes == [6, 6, 6], "only the six live fields of each row"
     s._meta["ih1"] = {**s._meta["ih1"], "name": "renamed"}         # `ensure` replaces an entry
-    out = json.loads(s.table_json(s.statuses()))
-    assert [r["name"] for r in out] == ["part 0", "renamed", "part 2"]
+    s._dirty.add("ih1")
+    assert s.publish_rows(con) == 1
+    assert sorted(r["name"] for r in seeding.read_table(con)[0]) == ["part 0", "part 2", "renamed"]

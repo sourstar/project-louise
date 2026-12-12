@@ -650,6 +650,48 @@ def create(root, ref: str, *, snapshot_id: str | None = None, log=print,
     # 09 §9.4's form, and a snapshot within a period only where the chain can
     # take it: refused before a part is read (amended 2026-12-08)
     check_id(shard_dir, codex, name, snapshot_id)
+    # A PERIOD OF A RECORD-DATE ORIGIN IS FROZEN FROM A BUILD CUT AT ITS
+    # CUTOFF (06 §6.2): until 2026-12-12 the build applied none, and a Met
+    # snapshot held whatever the corpus held when it was built
+    want = rec.build_until(codex, snapshot_id)
+    from app.pack import build as pack_build
+    from app.pack import cutoff as cutoff_mod
+    cut = pack_build.staged_until(staging) or ""
+    if cut and cut != (want or ""):
+        # A BUILD CUT AT ANOTHER INSTANT left out records this snapshot holds
+        # (a within-period snapshot holds every record at the instant it is
+        # made; another period's, those before its own cutoff)
+        raise CodexError(
+            f"{name}: the staged build was cut at {cut}, and snapshot {snapshot_id} is cut "
+            f"{'at ' + want if want else 'at the instant it is made'} — `louise hold records build "
+            f"{name} --snapshot {snapshot_id}` builds to it (06 §6.2 record-date; nothing was written)")
+    if want is not None:
+        newest = pack_build.staged_newest(staging)
+        undated = pack_build.staged_undated(staging)
+        if newest is None or undated is None:
+            raise CodexError(
+                f"{name}: snapshot {snapshot_id} is cut at {want} ({cutoff_mod.rule_for(codex.plugin)}), "
+                f"and the staged build does not say how new its records are (built before "
+                f"2026-12-12) — `louise hold records build {name} --snapshot {snapshot_id}` builds to "
+                f"it (06 §6.2 record-date; nothing was written)")
+        if newest > want:
+            how = ("its origin replaces a record in place, so one dated past the cutoff is not "
+                   "the record at it: the period's snapshot is made before the fetch lands "
+                   "anything past its cutoff (app/acquire/cutoff_hold.py)"
+                   if cutoff_mod.refuses(codex.plugin) else
+                   f"`louise hold records build {name} --snapshot {snapshot_id}` leaves them out, "
+                   f"each named")
+            raise CodexError(
+                f"{name}: snapshot {snapshot_id} is cut at {want} ({cutoff_mod.rule_for(codex.plugin)}), "
+                f"but the staged build holds a record dated {newest}, after it — {how} "
+                f"(06 §6.2 record-date; nothing was written)")
+        if undated:
+            raise CodexError(
+                f"{name}: snapshot {snapshot_id} is cut at {want} ({cutoff_mod.rule_for(codex.plugin)}), "
+                f"but the staged build was made without a cutoff and kept {undated}, which has no "
+                f"cutoff date ({cutoff_mod.KEY_OF[codex.plugin]}) — a cut leaves it out, named "
+                f"`cutoff-undated`: `louise hold records build {name} --snapshot {snapshot_id}` builds "
+                f"to it (06 §6.2 record-date; nothing was written)")
 
     con = sqlite3.connect(db_path)
     con.row_factory = sqlite3.Row
@@ -1742,10 +1784,9 @@ def _relation_shards(shard_dir, shards) -> tuple[RelationShard, ...]:
         p = Path(shard_dir) / shard_mod.relations_path(s.slice, s.n)
         if not p.is_file():
             continue
-        raw = p.read_bytes()
-        out.append(RelationShard(slice=s.slice, n=s.n,
-                                 root=shard_mod.pieces_root(raw),
-                                 edges=_count_edges(p), bytes=len(raw)))
+        root, size = shard_mod.file_root(p)
+        out.append(RelationShard(slice=s.slice, n=s.n, root=root,
+                                 edges=_count_edges(p), bytes=size))
     return tuple(out)
 
 
@@ -1769,9 +1810,19 @@ def _figures_shards(shard_dir, codex, shards) -> tuple[FiguresShard, ...]:
     from pathlib import Path
     from . import shard as shard_mod, figures as figures_mod
 
-    if int(getattr(codex, "record_line", 1) or 1) != 2:
+    # every line that carries `figures` (09 §9.5: 2, and 3 — 2 with
+    # `origin_gaps`); until 2026-12-11 `!= 2`, so a line-3 collection (the
+    # Met) published snapshots listing no container and no peer could fetch
+    # a plate its records name
+    if int(getattr(codex, "record_line", 1) or 1) < 2:
         return ()
-    out = []
+    # ORIGIN-ONLY figures (04 §4.4, 09 §9.3): RAGE's line, never decided here
+    # (operator, 2026-12-11: "This must be enforced by RAGE")
+    from app.rage import origin_only as rage_origin_only
+    line = rage_origin_only.figures_line(shard_dir, codex, shards, _names_no_figures)
+    if line is not None:
+        return line
+    held = []
     for s in shards:
         p = Path(shard_dir) / shard_mod.figures_path(s.slice, s.n)
         if not p.is_file():
@@ -1785,12 +1836,26 @@ def _figures_shards(shard_dir, codex, shards) -> tuple[FiguresShard, ...]:
                 f"{shard_mod.figures_path(s.slice, s.n)} is missing. A "
                 f"container is written with its shard (09 §9.5); rebuild "
                 f"rather than publish records naming plates nothing holds")
-        raw = p.read_bytes()
-        out.append(FiguresShard(slice=s.slice, n=s.n,
-                                root=shard_mod.pieces_root(raw),
-                                figures=len(figures_mod.read_index(p)),
-                                bytes=len(raw)))
-    return tuple(out)
+        held.append((s, p))
+
+    # A CONTAINER IS NEVER READ WHOLE (2026-12-11: the Met's twelve run to
+    # 4-53 GB, 280 GB in all; `read_bytes` here killed the snapshot at its
+    # 16 GiB cap the first time it ran for a line-3 collection). Its root is
+    # `pieces_root_of`, a block at a time, its size `stat`; the index is read
+    # from the footer. The containers are hashed side by side: hashlib leaves
+    # the GIL, so threads use the cores (CLAUDE.md, "multi-threading is a must").
+    def one(sp):
+        s, p = sp
+        root, size = shard_mod.file_root(p)
+        return FiguresShard(slice=s.slice, n=s.n, root=root,
+                            figures=len(figures_mod.read_index(p)), bytes=size)
+    if len(held) <= 1:
+        return tuple(one(sp) for sp in held)
+    import os
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=min(len(held), os.cpu_count() or 4, 8),
+                            thread_name_prefix="figures-root") as pool:
+        return tuple(pool.map(one, held))
 
 
 def _names_no_figures(shard_path) -> bool:
@@ -1860,8 +1925,8 @@ def _files(shard_dir, codex, snapshot_id: str | None = None) -> dict:
     for name in required + nullable:
         p = Path(shard_dir) / name
         if p.is_file():
-            raw = p.read_bytes()
-            out[name] = {"root": shard_mod.pieces_root(raw), "bytes": len(raw)}
+            root, size = shard_mod.file_root(p)
+            out[name] = {"root": root, "bytes": size}
         elif name in nullable:
             out[name] = None            # green: no terms; unsealed: no seal
         else:

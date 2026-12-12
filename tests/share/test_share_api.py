@@ -244,6 +244,11 @@ def test_a_digest_announces_only_what_can_be_taken(node, monkeypatch):  # noqa: 
 
     assert codex.collection_id not in ids(), "not shared"
     monkeypatch.setattr(seeder, "wants_serving", lambda c: True)
+    # red, and its terms not acknowledged here: the seeder withholds it, so
+    # it is not announced either (04 §4.4; 2026-12-11)
+    assert codex.collection_id not in ids(), "shared, terms not acknowledged"
+    from app import licensing
+    monkeypatch.setattr(licensing, "state_for", lambda c, *a, **k: licensing.ACKNOWLEDGED)
     assert ids() == [codex.collection_id], "shared, with a snapshot"
     monkeypatch.setattr(seeder, "current_snapshot", lambda tree: None)
     assert codex.collection_id not in ids(), "shared, never built"

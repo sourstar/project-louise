@@ -356,9 +356,20 @@ def member_files(shard_tree: Path, paths: Iterable[str]) -> tuple[MemberFile, ..
         f = shard_tree / p
         if not f.is_file():
             raise ShardError(f"{p}: not in the SHARD at {shard_tree}")
-        b = f.read_bytes()
-        out.append(MemberFile(p, pieces_root(b), len(b)))
+        out.append(MemberFile(p, *file_root(f)))
     return tuple(out)
+
+
+def file_root(path: Path) -> tuple[str, int]:
+    """(pieces root, bytes) of a file ON DISK, never read whole: THE way
+    RAGE fingerprints a member file (operator, 2026-12-11: "This snapshot fix
+    must be integrated in RAGE"). The Met's figures containers run to 53 GB;
+    `read_bytes` + `pieces_root` killed its snapshot at a 16 GiB cap. Every
+    root of a file under a SHARD goes through here; `pieces_root(bytes)`
+    stays for bytes already in memory (tests/hold/test_file_roots_streamed.py
+    keeps it so)."""
+    p = Path(path)
+    return pieces_root_of(p), p.stat().st_size
 
 
 # --------------------------------------------------------------------------

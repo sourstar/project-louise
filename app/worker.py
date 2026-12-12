@@ -51,6 +51,7 @@ from .rage.dispatch import Level
 from .acquire import engine as acquire_engine
 from .acquire import claim as acquire_claim
 from .acquire import backoff as acquire_backoff
+from .acquire import cutoff_hold as acquire_cutoff_hold
 from .acquire.spec import DiskPreflightError, LicenseAckRequiredError
 from .acquire.spec import TransportError as AcquireTransportError
 from .acquire.specs import ACQUIRE_REGISTRY
@@ -77,7 +78,31 @@ _stop = threading.Event()
 from . import vector_index as _vector_index_stop  # noqa: E402
 _vector_index_stop.set_stop(lambda: _stop.is_set())
 
+#: THE STOP HAS A DEADLINE, counted from the first signal (invariant 2: a
+#: unit "bounded in time"). Docker gives the worker's container 120 s
+#: (`stop_grace_period`, deploy/truenas-app.yaml, deploy/docker/compose.yaml)
+#: before its SIGKILL, while the shutdown's own joins add up to 280 s and the
+#: exit's (app/process_exit.py) to 300 more: a thread that did not hear the
+#: stop was killed with no word of which (München, 2026-12-12: two stops, both
+#: exit 137, one 30 s after its own "worker stopped (signal)"; three scans
+#: walking on). STOP_BUDGET_S after the signal the deadline's thread names
+#: what still runs, dumps every stack (app/stack_dump.py) and leaves with the
+#: worker's own code (`exit_code`): what the SIGKILL did 20 s later, the reason
+#: said. Armed only by `python -m app.worker` (`arm_stop_deadline`), so a test
+#: that calls `main()` or `_handle_sigterm` is never left by os._exit.
+#: THE STANDARD, named: the container's grace (Docker's, systemd's
+#: TimeoutStopSec) is the outside bound and stays the last word; this is the
+#: inside one, faulthandler's `dump_traceback_later(exit=True)` but for its
+#: exit code 1 (app/deadman.py) and its unnamed threads (app/stack_dump.py).
+STOP_BUDGET_S = 100.0
+#: the monotonic instant of the first stop (`_handle_sigterm`): a list, set
+#: once from a signal handler without a lock
+_stop_at: list[float] = []
+
+
 def _handle_sigterm(signum, frame):
+    if not _stop_at:
+        _stop_at.append(time.monotonic())
     _stop.set()
     # Wake anything parked in a token-bucket wait. Without this the stop check
     # in the wait predicate is inert and waiters sleep out their timeout; it is
@@ -94,6 +119,41 @@ def _handle_sigterm(signum, frame):
         dispatch.stop_all()
     except Exception:
         pass
+
+def _leave_at_stop_deadline(budget_s: float = STOP_BUDGET_S,
+                            leave: Callable[[int], object] = os._exit) -> None:
+    """The deadline's thread (`STOP_BUDGET_S`): waits for the stop, then out
+    the budget from the first signal. Still here, the process outlived it: it
+    says which threads still run, dumps every stack, and leaves."""
+    _stop.wait()
+    since = _stop_at[0] if _stop_at else time.monotonic()
+    time.sleep(max(0.0, budget_s - (time.monotonic() - since)))
+    code = exit_code()
+    me = threading.current_thread()
+    alive = Counter(t.name for t in threading.enumerate() if t is not me and t.is_alive())
+    names = ", ".join(f"{n} x{k}" if k > 1 else n for n, k in sorted(alive.items()))
+    print(f"[warn:worker] stop: {budget_s:.0f} s after the signal, still running: "
+          f"{names or '(none)'}; leaving with {code}", file=sys.stderr, flush=True)
+    try:
+        from . import stack_dump
+        stack_dump.dump(sys.stderr)
+    except Exception:  # noqa: BLE001, S110 — the stacks are a help, never a condition of leaving
+        pass
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except Exception:  # noqa: BLE001, S110 — a closed pipe has nothing left to say
+            pass
+    leave(code)
+
+
+def arm_stop_deadline() -> threading.Thread:
+    """`python -m app.worker` only (`STOP_BUDGET_S`): the deadline's thread,
+    a daemon, which outlives `main` into the exit's joins."""
+    t = threading.Thread(target=_leave_at_stop_deadline, name="stop-deadline", daemon=True)
+    t.start()
+    return t
+
 
 #: `louise node stop` (07 §7.3) reaches the worker through node_state; a
 #: stop asked for is exit 0, a signal 130 (§7.7). Polled by its own thread,
@@ -502,7 +562,15 @@ def _fts_peers(con, collection, row, limit: int):
                            (config.MAX_RETRIES, config.FTS_VERSION, config.ENTITY_VERSION,
                             row["uid"], limit)).fetchall()
     start = state[2]
-    end = min(start + _REINDEX_WINDOW, state[3])
+    # THE WIDTH THE SELECTION WALKS, never the static default: the sizer
+    # narrows the selection's window to REINDEX_PROBE_TARGET_S, and peers
+    # read at the default 200k paid what the sizer had just stopped paying
+    # whenever the window's matches were too few to fill the limit —
+    # schedule-report on the live node, 2026-12-11: 102–584 ms a batch at
+    # 200k (legi_f 584.1 ms), against the selection's 0.1 s target
+    width = sizing.sizer().window(_reindex_key(con, collection), default=_REINDEX_WINDOW,
+                                  lo=_REINDEX_WINDOW_MIN, hi=_REINDEX_WINDOW_MAX)
+    end = min(start + width, state[3])
     return con.execute(_FTS_REINDEX_PEERS,
                        (start, end, config.MAX_RETRIES, config.FTS_VERSION,
                         config.ENTITY_VERSION, row["uid"], limit)).fetchall()
@@ -3098,6 +3166,19 @@ def _acquire_worker(collection, spec, profile: str, reason: str) -> None:
                          f"({e}); retrying in {CLAIM_READ_AGAIN_S:.0f} s")
         except sqlite3.OperationalError:
             pass                    # the retry is armed: the line is a courtesy
+    except acquire_cutoff_hold.CutoffHold as e:
+        # A PERIOD'S CUTOFF HOLDS THE FETCH until its snapshot is made
+        # (app/acquire/cutoff_hold.py; the snapshot keeper makes it): asked
+        # again every RETRY_S, never a failure
+        wait = max(1.0, float(e.retry_in or 0.0))
+        with _acquire_lock:
+            _claim_retries[collection.name] = time.time() + wait
+            _retry_reason[collection.name] = f"snapshot {e.period}"
+        try:
+            db.log_event(con, "info", "acquire",
+                         f"corpus fetch ({reason}) held — {e}; asked again in {wait:.0f} s"[:600])
+        except sqlite3.OperationalError:
+            pass                    # the retry is armed: the line is a courtesy
     except acquire_engine.ListingDeferred as e:
         # THE ORIGIN REFUSED THE LISTING, or it was not asked while the endpoint
         # cools down after a refusal (the engine's `_list_once`): asked again
@@ -4585,7 +4666,7 @@ def _finish_completed_acquires(cons, all_collections, last_discover,
                 continue
             db.log_event(cons[collection.name], "info", "discover",
                          "background fetch finished — scanning")
-            stats = discovery.sync_collection(cons[collection.name], collection)
+            stats = discovery.sync_collection(cons[collection.name], collection, stop=_stop)
             if stats.get("added") or stats.get("changed"):
                 db.log_event(cons[collection.name], "info", "discover",
                              f"picked up {stats.get('added', 0)} new, "
@@ -5958,8 +6039,13 @@ def _run_step(con, collection, stage, row) -> bool:
             # Nothing is wrong with this document, so nothing is written to
             # it: no error, no retry increment. The backend gate owns the
             # endpoint's health; this stage simply yields the round.
-            db.log_event(con, "warn", stage,
-                         f"{stage} deferred — encoder unreachable ({e}); "
+            # ...and where it STOOD ASIDE for a person's question, said as that
+            # wait, at info: the encoder is not away (the node, 2026-12-11)
+            from . import run_check
+            person = run_check.for_a_person(e)
+            why = "waits for a person's question" if person else "encoder unreachable"
+            db.log_event(con, "info" if person else "warn", stage,
+                         f"{stage} deferred — {why} ({e}); "
                          f"the document is untouched and will be retried")
             return False
         if platform_missing(e):
@@ -7058,13 +7144,28 @@ def _join_pipeline_threads(timeout: float = 90.0) -> None:
         _joined(thread.join, left)
 
 
+#: a join of the shutdown that waits this long says so, naming its thread
+#: (`_joined`): the stop that ran out its grace on 2026-12-12 said nothing of
+#: the three scans it was waiting for
+JOIN_SAID_S = 1.0
+
+
 def _joined(join, left) -> None:
     """One join of the shutdown, within what is left of its deadline; what it
-    raises is said, and the shutdown goes on to the next."""
+    raises is said, and the shutdown goes on to the next. A join that waited
+    JOIN_SAID_S or more says for which thread, and whether it is still running."""
+    began = time.monotonic()
     try:
         join(left())
     except Exception as e:   # noqa: BLE001 — the next join still runs
         print(f"[warn:worker] a join at shutdown raised {type(e).__name__}: {e}", flush=True)
+    took = time.monotonic() - began
+    if took >= JOIN_SAID_S:
+        owner = getattr(join, "__self__", None)
+        name = getattr(owner, "name", None) or getattr(join, "__qualname__", repr(join))
+        alive = getattr(owner, "is_alive", None)
+        still = "; still running, left to the exit" if callable(alive) and alive() else ""
+        print(f"[info:worker] stop: waited {took:.1f} s for {name}{still}", flush=True)
 
 
 def _effective_embed_mode(collection, con=None) -> str:
@@ -9472,4 +9573,5 @@ if __name__ == "__main__":
     # which reads its every line; by itself otherwise
     if not os.environ.get(log_file.WRITTEN_BY):
         log_file.tee_std("worker")
+    arm_stop_deadline()          # the stop's deadline, this process only (`STOP_BUDGET_S`)
     process_exit.run(main)

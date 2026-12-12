@@ -12,7 +12,7 @@ import pytest
 
 from app.hold import (annotations as ann, check, codex as cx, collection as col, shard as shard_mod,
                       records as rec, snapshot as sn)
-from app.hold.codex import CodexError, License
+from app.hold.codex import CodexError, License, Parser
 from app.pack import records as pack_records
 from tests.hold.conftest import KEY, NOW, PLATFORM, pubmed
 
@@ -383,7 +383,11 @@ def an_entity_target(root: Path, name: str = "wikidata"):
     """A held entity target: a green Codex whose plugin is `wikidata`, its
     records' uids `wikidata:<native_id>` (Q42 → 42, P31 → 1000000031)."""
     from app.plugins.wikidata import ids
-    target = col.create(root, pubmed(license=License("green", None), plugin="wikidata"), name=name)
+    # parser 2, as the other wikidata fixtures: a kept parser whose origin
+    # names no entity key, so the Codex needs no run (parser 4 does,
+    # origin_run.why_no_run; this fixture said pubmed's "4" until wikidata had one)
+    target = col.create(root, pubmed(license=License("green", None), plugin="wikidata",
+                                     parser=Parser("wikidata", 2)), name=name)
     d = col.shard_dir_of(root, name)
     order = (target.slicing or {}).get("order", "bytes")
     records = []

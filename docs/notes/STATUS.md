@@ -18,6 +18,14 @@ build at 12 cores, the GPU uncapped. The card's noise (operator): 0.2 sone
 idle, 3.1 sone at full load, coil whine ~0.9 sone; its fan range is being
 measured (published figures disagree).
 
+### 2026-12-12
+
+- **Wikidata parser 4: `keys` sorted by bytes** (operator: "B", collection-fields.md D1). Parser 3 wrote an
+  entity's own id first, against 09 §9.5. The re-creation is a line carry: `keys` is outside `content_hash`,
+  so no chunk or vector moves and nothing is embedded again. A build at the image's parser now stops on unsorted
+  keys (every plugin). Runbook: [wikidata-keys-sorted.md](wikidata-keys-sorted.md); it waits for the operator's
+  word and for wikidata's current update to freeze.
+
 ### 2026-12-10
 
 - **The voice engine is ours: `2e4a80fb0fc3` live since 07:00:27Z** (the operator: "Build step 2 and switch the

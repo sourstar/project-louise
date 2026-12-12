@@ -210,9 +210,24 @@ def _cutoff(collection, spec, snapshot_id: str, notes: list[str]) -> datetime | 
         notes.append(f"the dump this Codex pins, {pinned}, is before the cutoff of {snapshot_id}")
         return None
     if instant.timestamp() < time.time():
-        notes.append(f"{collection.plugin}'s origin keeps only its current state ({mode}): the fetch "
-                     f"is today's, and `hold records build {collection.name} --snapshot {snapshot_id}` "
-                     f"applies the cutoff to each record (06 §6.2)")
+        # WHAT THE BUILD DOES WITH TODAY'S FETCH, said as it is (until
+        # 2026-12-12 this said the build applied the cutoff, and no build did)
+        from app.pack import cutoff as cutoff_mod
+        build = f"`hold records build {collection.name} --snapshot {snapshot_id}`"
+        if cutoff_mod.refuses(collection.plugin):
+            notes.append(f"{collection.plugin}'s origin replaces a record in place ({mode}): the fetch is "
+                         f"today's, a record it changed after the cutoff of {snapshot_id} has lost its "
+                         f"state at the cutoff, and {build} refuses it — that snapshot is made from a "
+                         f"fetch held at its cutoff (app/acquire/cutoff_hold.py, 06 §6.2)")
+        elif collection.plugin in cutoff_mod.KEY_OF:
+            notes.append(f"{collection.plugin}'s origin keeps only its current state ({mode}): the fetch "
+                         f"is today's, and {build} leaves out each record dated after the cutoff, "
+                         f"named ({cutoff_mod.rule_for(collection.plugin)}; 06 §6.2)")
+        else:
+            notes.append(f"{collection.plugin}'s origin keeps only its current state ({mode}): the fetch "
+                         f"is today's, and no per-record date rule is written for {collection.plugin} "
+                         f"(app/pack/cutoff.py), so {build} cannot set aside a record dated after the "
+                         f"cutoff (06 §6.2)")
     return None
 
 

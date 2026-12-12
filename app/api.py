@@ -41,7 +41,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from . import auth, cancel, collections as collections_mod, query_service, web
 from . import config, db, discovery, retrieval, llm, summarize, embeddings, fts, spaces
-from . import condense, idle_trim, node_state, plain_chat, speech
+from . import citations, condense, idle_trim, node_state, plain_chat, speech
 
 STATIC = Path(__file__).parent / "static"
 
@@ -1182,7 +1182,14 @@ class SearchBody(BaseModel):
     verify: bool = False                   # blocking verify-on-use (§6 T4)
     # 05 §5.6: how many of each list the reranker orders — 50 by default
     rerank_depth: int = Field(retrieval.RERANK_TOP_N, ge=1, le=retrieval.MAX_RERANK_DEPTH)
-    all_languages: bool = False            # every language held, not only the main ones
+    # the LANGUAGE SCOPE (operator, 2026-12-12): "main" (default),
+    # "extended" (all but the very rare languages), "all"; True as "all"
+    all_languages: Literal["main", "extended", "all"] | bool = False
+    # the Ask page's Speed and Quick (operator, 2026-12-12: "Add speed and
+    # quick to /api/search too"): Speed reads no older language with its
+    # period's help; Quick searches only the query's language and English
+    speed: bool = False
+    quick: bool = False
     # the search's kind (docs/notes/fact-fiction-search.md): facts leave out
     # literary works, literature keeps them alone, all is every result; auto
     # (the default) decides from the question, and the result says which
@@ -1197,10 +1204,12 @@ CLIENT_GONE = 499
 
 
 def _search_and_log(body: SearchBody) -> dict:
-    result = _run_search(body.collections, body.query, body.k, body.mode, body.translate,
-                         **({"annotations": body.annotations} if body.annotations is not None else {}),
-                          verify=body.verify, rerank_depth=body.rerank_depth,
-                          all_languages=body.all_languages, kind=body.kind)
+    from . import language_plan, reading
+    with language_plan.quick(body.quick), reading.quality(not body.speed):
+        result = _run_search(body.collections, body.query, body.k, body.mode, body.translate,
+                             **({"annotations": body.annotations} if body.annotations is not None else {}),
+                             verify=body.verify, rerank_depth=body.rerank_depth,
+                             all_languages=body.all_languages, kind=body.kind)
     con = _log_con()   # the query log is the node's (state/node.sqlite)
     db.log_query(con, "search", body.query, body.mode, body.k, result["timings"],
                  len(result["hits"]), _source_qualified_ids(result["hits"]))
@@ -1285,7 +1294,7 @@ class ChatBody(BaseModel):
     # page's hits come from the same search
     limit: int = Field(retrieval.DEFAULT_RESULTS, ge=1, le=retrieval.MAX_RESULTS)
     rerank_depth: int = Field(retrieval.RERANK_TOP_N, ge=1, le=retrieval.MAX_RERANK_DEPTH)
-    all_languages: bool = False            # the page's own choice, so both searches match
+    all_languages: Literal["main", "extended", "all"] | bool = False   # the page's own choice, so both searches match
     # the search's kind (docs/notes/fact-fiction-search.md): facts leave out
     # literary works, literature keeps them alone, all is every result; auto
     # (the default) decides from the question, and the result says which
@@ -1753,7 +1762,8 @@ def _chat_answer(body: ChatBody, query: str, result: dict, t0: float, trace=None
     if not body.stream:
         for attempt in range(CONTEXT_RETRIES + 1):
             try:
-                text = llm.chat(prompt.messages, temperature=body.temperature)
+                # cited by its numbered sources only (app/citations.py)
+                text = citations.clean(llm.chat(prompt.messages, temperature=body.temperature))
                 break
             except llm.ContextExceeded as e:
                 smaller = _refit(body, query, result, prompt, e)
@@ -1957,6 +1967,9 @@ def answer_parts(body: ChatBody, query: str, result: dict, t0: float, *,
     why: str | None = None
     ended = None                     # the stream's end (`llm.StreamEnd`), with where its time went
     written: list[str] = []          # the answer, for its PDF link (sources asked)
+    # A BLOCK'S LABEL IS NEVER WRITTEN AS A CITATION (app/citations.py;
+    # operator, 2026-12-12: "[reference][1]", "This fix must be architectural")
+    cited = citations.Stream()
     used = prompt.used
     if reads:
         # each source read as older language, for its badge on the page
@@ -1984,6 +1997,9 @@ def answer_parts(body: ChatBody, query: str, result: dict, t0: float, *,
             if kind == "delta":
                 if first is None:
                     first = time.time() - t0
+                value = cited.feed(value)
+                if not value:
+                    continue
                 chars += len(value)
                 if body.sources:
                     written.append(value)
@@ -1999,6 +2015,12 @@ def answer_parts(body: ChatBody, query: str, result: dict, t0: float, *,
     except GeneratorExit:
         stop.set()
         raise
+    tail = cited.flush()
+    if tail:
+        chars += len(tail)
+        if body.sources:
+            written.append(tail)
+        yield ("delta", tail)
     _log_reads(con, reads)
     secs = time.time() - t0
     # WHERE THE SECONDS BEFORE ITS FIRST WORD WENT (the Bug session, 2026-11-26:

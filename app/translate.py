@@ -54,26 +54,19 @@ _lock = threading.Lock()
 _languages: tuple[float, frozenset[str]] | None = None
 
 
-#: THE READER'S SPEED CHOICE (operator, 2026-11-09, choice B: the Ask page's
-#: "Quality / Speed" switch): with Speed on, nothing here is asked — every
-#: caller falls back to the chat model already on the card (`llm.translate_query`,
-#: `llm.translate_texts`), and MADLAD is not loaded for that question (8 GB)
-_speed: contextvars.ContextVar[bool] = contextvars.ContextVar("louise_translate_speed", default=False)
-
-
+#: THE READER'S SPEED CHOICE NO LONGER SWITCHES THE TRANSLATOR (operator,
+#: 2026-12-12: "The translation model is faster than the chat model's
+#: translation thus it shall be used in both profiles"; it was the chat
+#: model under Speed since 2026-11-09, choice B). `speed` is kept a no-op
+#: for its callers; Speed is the Quick text search and no period reading.
 @contextmanager
 def speed(on: bool):
-    """The block's translations by the chat model when `on` (the reader's
-    Speed), by the translation model otherwise (Quality, the default)."""
-    token = _speed.set(bool(on))
-    try:
-        yield
-    finally:
-        _speed.reset(token)
+    """A no-op since 2026-12-12: the translation model under Speed too."""
+    yield
 
 
 def available() -> bool:
-    return bool(config.TRANSLATE_URL) and not _speed.get()
+    return bool(config.TRANSLATE_URL)
 
 
 def health_url() -> str:
@@ -111,43 +104,82 @@ def _batch_bound(request: dict) -> int:
     return min(32768, 256 + sum(2 * estimate_tokens(str(it.get("text", ""))) + 64 for it in items))
 
 
-def warm() -> None:
+def warm() -> float | None:
     """Load the translation model before a request when TRANSLATE_URL's
     runner says it is not loaded (app/model_load.py; operator, 2026-10-09:
     "Timeouts shall not include cold start"): one item, bounded by the
     model's load bound, so TIMEOUT_S — and the language list's 10 s, which a
     25 s load used to spend whole — is the request's alone. A load past its
     bound raises `model_load.LoadTimeout`; every caller here turns that into
-    its usual empty answer."""
+    its usual empty answer. Returns the seconds waited for the load, None
+    when it was loaded already (`model_load.ensure_loaded`)."""
     if not config.TRANSLATE_MODEL:
-        return
-
-    def warm_request(bound_s: float) -> None:
-        # the shape probe asks the model's tokenizer, which loads the model
-        # when cold: bounded like the request that follows it
-        if shape(bound_s) == SHAPE_T5:
-            _t5_completion("it", "OK", bound_s, dispatch.header_for(dispatch.Level.TRANSLATE), max_tokens=4,
-                           warm=True)
-        else:
-            _completion({"items": [{"text": "OK", "to": "it"}]}, bound_s,
-                        dispatch.header_for(dispatch.Level.TRANSLATE), max_tokens=16)
-
+        return None
     # a question's translator the host cannot hold is dropped AT ONCE: the untranslated query is
     # its fallback (operator, 2026-12-10, app/model_evict.py `step_goes_on_without`)
     with model_evict.step_goes_on_without():
-        model_load.ensure_loaded(config.TRANSLATE_URL, config.TRANSLATE_MODEL, warm_request,
-                                 caller="translation", max_age_s=0.0)
+        return model_load.ensure_loaded(config.TRANSLATE_URL, config.TRANSLATE_MODEL, warm_request,
+                                        caller="translation", max_age_s=0.0)
+
+
+def warm_request(bound_s: float) -> None:
+    """One minimal request (a four-token translation of "OK"), bounded by
+    `bound_s`: what loads the model when cold, and what brings a PAGED one
+    back to the card — running it touches every weight, and the driver moves
+    them back (München, 2026-12-12: 3.5 GiB VRAM / 4.2 GiB GTT before one
+    request, 6.8 / 0.9 after)."""
+    # the shape probe asks the model's tokenizer, which loads the model
+    # when cold: bounded like the request that follows it
+    if shape(bound_s) == SHAPE_T5:
+        _t5_completion("it", "OK", bound_s, dispatch.header_for(dispatch.Level.TRANSLATE), max_tokens=4,
+                       warm=True)
+    else:
+        _completion({"items": [{"text": "OK", "to": "it"}]}, bound_s,
+                    dispatch.header_for(dispatch.Level.TRANSLATE), max_tokens=16)
+
+
+#: what is being refreshed behind the questions now (`_refresh_behind`)
+_refreshing: set[str] = set()
+
+
+def _refresh_behind(name: str, fn) -> None:
+    """Run `fn` on a thread of its own unless it runs already. AN EXPIRED LIST
+    IS REFRESHED BEHIND THE QUESTION, NEVER ON ITS PATH (2026-12-12: every
+    600 s the next translation scanned the vocabulary first, ~70 /v1/detokenize
+    requests, a few seconds on a reader's search). Stale-while-revalidate
+    (RFC 5861): the question takes the list it has; the next one the new."""
+    with _lock:
+        if name in _refreshing:
+            return
+        _refreshing.add(name)
+
+    def run() -> None:
+        try:
+            fn()
+        except Exception:   # noqa: BLE001 — a failed refresh keeps the list; the next expiry asks again
+            pass
+        finally:
+            with _lock:
+                _refreshing.discard(name)
+    ctx = contextvars.copy_context()
+    threading.Thread(target=ctx.run, args=(run,), name=f"translate-{name}", daemon=True).start()
 
 
 def languages() -> frozenset[str]:
     """The target codes the server knows; empty when it cannot be asked."""
-    global _languages
     if not available():
         return frozenset()
     with _lock:
         cached = _languages
-    if cached is not None and time.monotonic() - cached[0] < _LANGUAGES_TTL_S:
+    if cached is not None:
+        if time.monotonic() - cached[0] >= _LANGUAGES_TTL_S:
+            _refresh_behind("languages", _fetch_languages)
         return cached[1]
+    return _fetch_languages()
+
+
+def _fetch_languages() -> frozenset[str]:
+    global _languages
     try:
         warm()
         if shape() == SHAPE_T5:
@@ -327,11 +359,17 @@ def shape(timeout: float = 10.0) -> str:
     (recorded on the node 2026-10-28: `[805, 38]`), while the completion
     path reads it as one token. The first switch was backed out on that
     difference: the probe said batch, and the warm's JSON prompt ran 92 s."""
-    global _shape_cache, _languages
     with _lock:
         cached = _shape_cache
-    if cached is not None and time.monotonic() - cached[0] < _SHAPE_TTL_S:
+    if cached is not None:
+        if time.monotonic() - cached[0] >= _SHAPE_TTL_S:
+            _refresh_behind("shape", lambda: _determine_shape(timeout))
         return cached[1]
+    return _determine_shape(timeout)
+
+
+def _determine_shape(timeout: float) -> str:
+    global _shape_cache, _languages
     try:
         tokens = _tokenize("<2en>", timeout)
         if tokens is None:

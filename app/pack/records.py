@@ -129,7 +129,10 @@ RECORD_KEYS_BY_LINE = {1: RECORD_KEYS, 2: RECORD_KEYS_2, 3: RECORD_KEYS_3}
 #: 09 §9.5's `why`s: "unplaced" (operator, 2026-11-28: "if there is no mark
 #: there is no mark, consider the article degraded"): a part the origin gives
 #: and its text places nowhere — an image no marker stands for
-GAP_WHYS = ("absent", "unreadable", "unplaced")
+#: 09 §9.5 `origin_gaps` `why` (with "another's: <key>"): "not-admitted" added
+#: 2026-12-11 with the spec (the Louvre's withheld pictures) and missed here
+#: until 2026-12-12, when every Louvre record holding one was skipped
+GAP_WHYS = ("absent", "unreadable", "unplaced", "not-admitted")
 GAP_ANOTHERS = "another's: "
 
 
@@ -149,7 +152,7 @@ def origin_gaps(value) -> list[dict]:
         if not isinstance(part, str) or not part or not isinstance(why, str) or not (
                 why in GAP_WHYS or (why.startswith(GAP_ANOTHERS) and len(why) > len(GAP_ANOTHERS))):
             raise ShardFormatError(f"origin_gaps: part is a name, why is absent | unreadable | unplaced | "
-                                   f"another's: <key> (09 §9.5), got {g!r}")
+                                   f"not-admitted | another's: <key> (09 §9.5), got {g!r}")
         if part in out:
             raise ShardFormatError(f"origin_gaps: {part!r} named twice (09 §9.5)")
         out[part] = why

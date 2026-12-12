@@ -47,6 +47,10 @@ def _book(root: Path, book_id: int, plate_names) -> None:
         'xmlns:dcterms="http://purl.org/dc/terms/">'
         f'<pgterms:ebook rdf:about="ebooks/{book_id}" '
         'xmlns:pgterms="http://www.gutenberg.org/2009/pgterms/">'
+        # Every real pg<N>.rdf states its release date; a gutenberg snapshot
+        # is cut on it (06 §6.2 record-date), an undated book is left out.
+        '<dcterms:issued rdf:datatype="http://www.w3.org/2001/XMLSchema#date">'
+        '2003-11-01</dcterms:issued>'
         f'<dcterms:title>Book {book_id}</dcterms:title>'
         '<dcterms:language><rdf:Description><rdf:value>en</rdf:value>'
         '</rdf:Description></dcterms:language>'

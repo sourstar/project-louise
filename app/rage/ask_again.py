@@ -161,7 +161,8 @@ def degraded_among(corpus_dir: Path, rel_paths: list[str], *,
         return set()
 
     def look(chunk: list[str]) -> list[str]:
-        return [r for r in chunk if degraded.path_of(corpus / r).is_file()]
+        # a mark naming only withheld parts is not degraded (degraded.py)
+        return [r for r in chunk if degraded.path_of(corpus / r).is_file() and degraded.is_degraded(corpus / r)]
 
     chunks = [rels[i:i + LOOK_CHUNK] for i in range(0, len(rels), LOOK_CHUNK)]
     found: set[str] = set()
