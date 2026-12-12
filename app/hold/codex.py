@@ -1612,10 +1612,12 @@ def _validate_step(codex: Codex) -> None:
         _validate_step_check(m["check"])
 
 
-#: a record path a step-sister's check reads: a §9.5 key or `extra.<key>`
-_RECORD_PATH_RE = re.compile(r"^(?:creators|date|extra\.[A-Za-z0-9_]+)$")
+#: a record path a step-sister's check reads: a §9.5 key or `extra.<key>`;
+#: `extra.<key>` may go on into its value, `.<sub>` by `.<sub>` (09 §9.3,
+#: amended 2026-12-12: the Louvre's `extra.dateCreated.startYear`)
+_RECORD_PATH_RE = re.compile(r"^(?:creators|date|extra\.[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*)$")
 #: what a check's `fields.object` may read: the record's title too (version 2 on)
-_OBJECT_PATH_RE = re.compile(r"^(?:title|extra\.[A-Za-z0-9_]+)$")
+_OBJECT_PATH_RE = re.compile(r"^(?:title|extra\.[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*)$")
 
 
 def _validate_step_check(c: Any) -> None:
@@ -1645,7 +1647,7 @@ def _validate_step_check(c: Any) -> None:
     if (not isinstance(f["makers"], list) or not f["makers"]
             or not all(isinstance(x, str) and _RECORD_PATH_RE.match(x) for x in f["makers"])):
         raise CodexError("step_of.method.check.fields.makers is a list of record paths "
-                         "(creators, date or extra.<key>)")
+                         "(creators, date or extra.<key>[.<sub>…])")
     for k in ("begin", "end", "date"):
         if f[k] is not None and not (isinstance(f[k], str) and _RECORD_PATH_RE.match(f[k])):
             raise CodexError(f"step_of.method.check.fields.{k} is a record path or null")
