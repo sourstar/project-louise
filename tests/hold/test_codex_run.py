@@ -176,7 +176,10 @@ def test_a_recreation_takes_the_run_its_predecessor_holds_and_says_so(data_dir, 
     out, err = capsys.readouterr()
     assert f"run: {RUN} — the run wikidata's records were read in (collections/wikidata.toml `snapshot`)" in err
     new = col.read(root, out.strip().splitlines()[-1])
-    assert origin_run.codex_run(new) == RUN and new.parser.version == 3
+    # the parser the image writes (wr.whole_recipe): 3 then, 4 since 2026-12-12
+    from app import collections as collections_mod
+    assert origin_run.codex_run(new) == RUN and \
+        new.parser.version == collections_mod.PLUGIN_REGISTRY["wikidata"].PARSER_VERSION
 
 
 def test_nothing_is_carried_into_or_frozen_for_a_keyed_codex_naming_no_run(data_dir, config_dir, isolated_config,
