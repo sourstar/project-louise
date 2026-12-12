@@ -62,15 +62,23 @@ one (`W/"…"`) or none: the image is fetched whole at every revision. The Met's
 image host is IIS (measured 2026-12-12: `server: Microsoft-IIS/10.0`), whose
 ETag is the file's last-write FILETIME and a change number, a time the origin
 keeps rather than a digest: new bytes the origin wrote under the same
-last-write time would be answered 304. The Louvre's sitemap reads such a
-validator as WHEN alone (a full read daily, louvre.FULL_READ_S, review B4 of
-#1323); for images the standing alternative is the same, a full fetch on a
-cadence, at the cost this ETag exists to save.
+last-write time would be answered 304. So the ETag decides only WHEN
+(Architecture, 2026-12-12, as B4 of #1323 decided for the Louvre's sitemap,
+louvre.FULL_READ_S): a tick may decide only when to look again (CLAUDE.md's
+content rule). A 304 is taken only for bytes fetched WHOLE within the last
+`ETAG_TRUST_S` (7 days, the within-snapshot cadence: app/hold/update.py
+WITHIN_EVERY on met-snapshots); past it the image is asked whole, and a 304
+never renews the term. No image is vouched for by the origin's timestamp
+alone for longer than one within-snapshot; the saving is per re-stamp within
+that week (72 % of 12-07's changed rows were re-stamps only).
 
 THE LEDGER, `.<mark>.etags.json` beside the unit (hidden, as RAGE's mark):
-`{"images": {name: {url, etag, size}}}`. An entry is sent only for the URL it
-was given for, and only while the held file has its size (a size that differs
-asks whole: a size decides WHEN, never that nothing changed). The writes are
+`{"images": {name: {url, etag, size, fetched}}}`, `fetched` the UTC epoch
+second its bytes last landed whole (a 200; a 304 leaves it). An entry is sent
+only for the URL it was given for, within `ETAG_TRUST_S` of `fetched`, and
+only while the held file has its size (a size that differs asks whole: a
+size decides WHEN, never that nothing changed); one with no `fetched`, or a
+`fetched` in the future, is no entry (asked whole once). The writes are
 ordered so that a kill anywhere never leaves an ETag naming bytes that are
 not the held file's: an entry whose file is gone or resized is dropped before
 any image lands; in a revision every image about to be replaced or removed
@@ -90,6 +98,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -121,6 +130,10 @@ class Unreadable(Exception):
 
 #: the unit's ETag ledger, beside its completion mark (module docstring)
 ETAGS_SUFFIX = ".etags.json"
+#: how long after its bytes last landed whole an image may be answered by a
+#: 304 (module docstring, "the ETag decides only WHEN"): the within-snapshot
+#: cadence, app/hold/update.py WITHIN_EVERY (branch met-snapshots)
+ETAG_TRUST_S = 7 * 24 * 3600
 #: RFC 9110 §8.8.3's strong entity-tag: an opaque-tag, no `W/`
 _STRONG = re.compile(r'"[\x21\x23-\x7e\x80-\xff]*"')
 
@@ -148,9 +161,16 @@ def strong(etag) -> str | None:
     return etag if isinstance(etag, str) and _STRONG.fullmatch(etag) else None
 
 
-def read_etags(mark: Path) -> dict[str, dict]:
-    """The ledger's entries, `{name: {url, etag, size}}`; none where it is
-    absent or unreadable (every image then asked whole)."""
+def _whole_second(v) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def read_etags(mark: Path, *, now: float | None = None) -> dict[str, dict]:
+    """The ledger's entries, `{name: {url, etag, size, fetched}}`; none where
+    it is absent or unreadable (every image then asked whole). An entry with
+    no whole-second `fetched`, or one later than `now` (default: the clock),
+    is dropped."""
+    now = time.time() if now is None else now
     try:
         doc = json.loads(etags_path(mark).read_bytes())
     except (OSError, ValueError):
@@ -158,10 +178,11 @@ def read_etags(mark: Path) -> dict[str, dict]:
     images = doc.get("images") if isinstance(doc, dict) else None
     if not isinstance(images, dict):
         return {}
-    return {str(n): {"url": e["url"], "etag": e["etag"], "size": e["size"]}
+    return {str(n): {"url": e["url"], "etag": e["etag"], "size": e["size"], "fetched": e["fetched"]}
             for n, e in images.items()
             if isinstance(e, dict) and isinstance(e.get("url"), str) and strong(e.get("etag"))
-            and isinstance(e.get("size"), int) and not isinstance(e.get("size"), bool)}
+            and _whole_second(e.get("size")) and _whole_second(e.get("fetched"))
+            and e["fetched"] <= now}
 
 
 def _write_etags(mark: Path, entries: dict[str, dict]) -> None:
@@ -182,13 +203,13 @@ def _write_etags(mark: Path, entries: dict[str, dict]) -> None:
     os.replace(tmp, path)
 
 
-def _held_etags(mark: Path) -> dict[str, dict]:
+def _held_etags(mark: Path, now: float) -> dict[str, dict]:
     """The ledger's entries whose file is held at the size recorded; any
     other is dropped from the ledger NOW, before an image lands where it
     named one (module docstring)."""
     unit = Path(mark).parent
     out = {}
-    for name, e in read_etags(mark).items():
+    for name, e in read_etags(mark, now=now).items():
         try:
             if (unit / name).stat().st_size == e["size"]:
                 out[name] = e
@@ -228,19 +249,23 @@ class Landed:
 def land(transport, mark: Path, staged: Path, images: list[tuple[str, str]], *,
          endpoint_for: Callable[[str], tuple[Endpoint, str]], revision: bool, origin: str,
          origin_modified: Callable[[], str | None], moved: int = 0, keep: frozenset[str] = frozenset(),
-         withheld: list[dict] = (), vet: Callable[[Path], str | None] | None = None) -> Landed:
+         withheld: list[dict] = (), vet: Callable[[Path], str | None] | None = None,
+         now: float | None = None) -> Landed:
     """Every image of `images` (`(url, file name)`, in order) landed beside
     `mark`, then `staged` (the unit's checked JSON) put in its place (module
     docstring). `origin` names the origin in a degraded mark's words; `keep`,
     the unit's other files a revision must not remove; `moved`, the bytes the
-    JSON already moved."""
+    JSON already moved; `now`, the clock the ledger is judged and stamped by
+    (default: the time `land` starts, so a `fetched` is never later than its
+    bytes)."""
+    now = time.time() if now is None else now
     out = Landed(moved=moved, withheld=[dict(w) for w in withheld])
     unit = mark.parent
     lacks: list[dict] = []
     # what a stopped pass already landed and dropped (`vet`), kept withheld
     # rather than fetched again; a revision judges every image anew
     before = {} if revision else {d["part"]: d for d in (degraded.read(mark) or {}).get("withheld") or []}
-    tags = _held_etags(mark)                   # the ledger, each entry naming the held file
+    tags = _held_etags(mark, now)              # the ledger, each entry naming the held file
     fresh: dict[str, dict | None] = {}         # each image landed here: its entry, None if no strong ETag
     replaced: list[str] = []                   # a revision's images staged, to replace the held ones
     for url, name in images:
@@ -253,7 +278,10 @@ def land(transport, mark: Path, staged: Path, images: list[tuple[str, str]], *,
         ep, path = endpoint_for(url)
         into = target.with_name(target.name + ".staged") if revision else target
         held = tags.get(name) if revision else None
-        etag = held["etag"] if held and held["url"] == url else None
+        # THE ETAG DECIDES ONLY WHEN: sent within ETAG_TRUST_S of the bytes'
+        # last whole landing, for the URL it was given for; else asked whole
+        etag = (held["etag"] if held and held["url"] == url and now - held["fetched"] < ETAG_TRUST_S
+                else None)
         try:
             got, stated = _ask(transport, ep, RemoteFile(rel_path=name, remote=path), into, etag)
         except TransportError as e:
@@ -284,7 +312,8 @@ def land(transport, mark: Path, staged: Path, images: list[tuple[str, str]], *,
             out.withheld.append({"part": name, "url": url, "why": why})
             continue
         if got is not None:
-            fresh[name] = {"url": url, "etag": stated, "size": got} if strong(stated) else None
+            fresh[name] = ({"url": url, "etag": stated, "size": got, "fetched": int(now)}
+                           if strong(stated) else None)
             if revision:
                 replaced.append(name)
     if lacks:

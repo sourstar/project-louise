@@ -112,10 +112,13 @@ def _identity(p: Path) -> tuple[int, int, bytes]:
 # ---- the ETag recorded, sent, and answered -----------------------------------------------------
 
 def test_a_first_fetch_records_each_images_etag(tmp_path, met):
+    t0 = int(time.time())
     mark, moved = _fetch(tmp_path)
+    t1 = time.time()
     names = _names(met)
     assert all(sent is None for _, sent, _ in met.log), "nothing held: no validator sent"
     ledger = unit_images.read_etags(mark)
+    assert all(t0 <= e.pop("fetched") <= t1 for e in ledger.values()), "the time its bytes landed whole"
     assert ledger == {name: {"url": IMAGES + path, "etag": met.images[path][1],
                              "size": len(met.images[path][0])} for path, name in names.items()}
     assert unit_images.etags_path(mark).name.startswith("."), "hidden, as RAGE's mark"
@@ -159,8 +162,9 @@ def test_a_revision_the_met_answers_200_for_replaces_the_image_and_its_etag(tmp_
     met.reset()
     _fetch(tmp_path)
     assert (mark.parent / names[path]).read_bytes() == b"a new photograph"
-    assert unit_images.read_etags(mark)[names[path]] == {"url": IMAGES + path, "etag": '"new:0"',
-                                                         "size": len(b"a new photograph")}
+    entry = unit_images.read_etags(mark)[names[path]]
+    assert entry.pop("fetched") <= time.time()
+    assert entry == {"url": IMAGES + path, "etag": '"new:0"', "size": len(b"a new photograph")}
     assert met.moved == len(b"a new photograph"), "only the changed image's bytes"
     assert [s for p, _, s in met.log if p != path] == [304] * (len(names) - 1)
     assert not any(p.name.endswith(".staged") for p in mark.parent.iterdir())
@@ -249,12 +253,12 @@ class _Conditional:
         return len(data), tag
 
 
-def _land(transport, mark: Path, images, *, revision: bool, vet=None):
+def _land(transport, mark: Path, images, *, revision: bool, vet=None, now=None):
     staged = mark.with_name(mark.name + ".staged")
     staged.write_bytes(b"{}")
     return unit_images.land(
         transport, mark, staged, images, revision=revision, origin="the origin",
-        origin_modified=lambda: None, vet=vet,
+        origin_modified=lambda: None, vet=vet, now=now,
         endpoint_for=lambda url: (Endpoint(transport=Transport.HTTPS, url="https://o"), url.split("/", 3)[3]))
 
 
@@ -312,6 +316,81 @@ def test_a_transport_without_a_conditional_get_fetches_whole_and_keeps_no_ledger
     out = _land(_Plain(), mark, [("https://o/p/x.jpg", "x.jpg")], revision=False)
     assert out.moved == 3 and (mark.parent / "x.jpg").read_bytes() == b"pic"
     assert not unit_images.etags_path(mark).exists()
+
+
+# ---- the ETag decides only WHEN: a 304 within ETAG_TRUST_S of a whole landing ------------------
+
+T0 = 1_765_000_000                                  # a fixed clock (2025-12-06)
+
+
+def _held_once(tmp_path, t: _Conditional) -> Path:
+    mark = tmp_path / "u" / "object.json"
+    mark.parent.mkdir()
+    _land(t, mark, [("https://o/p/x.jpg", "x.jpg")], revision=False, now=T0)
+    assert unit_images.read_etags(mark, now=T0)["x.jpg"]["fetched"] == T0
+    return mark
+
+
+def test_an_etag_older_than_the_bound_is_not_sent_and_its_200_starts_a_new_term(tmp_path):
+    t = _Conditional({"p/x.jpg": (b"pic", '"1"')})
+    mark = _held_once(tmp_path, t)
+    t.asked.clear()
+    _land(t, mark, [("https://o/p/x.jpg", "x.jpg")], revision=True, now=T0 + unit_images.ETAG_TRUST_S - 1)
+    assert t.asked == [("p/x.jpg", '"1"')], "within the term: asked with it"
+    later = T0 + unit_images.ETAG_TRUST_S
+    _land(t, mark, [("https://o/p/x.jpg", "x.jpg")], revision=True, now=later)
+    assert t.asked[-1] == ("p/x.jpg", None), "the term over: asked whole, no If-None-Match"
+    assert unit_images.read_etags(mark, now=later)["x.jpg"]["fetched"] == later, "its 200: a new term"
+    _land(t, mark, [("https://o/p/x.jpg", "x.jpg")], revision=True, now=later + 1)
+    assert t.asked[-1] == ("p/x.jpg", '"1"')
+
+
+def test_a_304_leaves_fetched_and_the_ledger_unchanged(tmp_path):
+    t = _Conditional({"p/x.jpg": (b"pic", '"1"')})
+    mark = _held_once(tmp_path, t)
+    ledger = unit_images.etags_path(mark).read_bytes()
+    for day in range(1, 7):
+        _land(t, mark, [("https://o/p/x.jpg", "x.jpg")], revision=True, now=T0 + day * 86400)
+        assert t.asked[-1] == ("p/x.jpg", '"1"')
+    assert unit_images.etags_path(mark).read_bytes() == ledger
+    assert unit_images.read_etags(mark, now=T0 + 6 * 86400)["x.jpg"]["fetched"] == T0
+    _land(t, mark, [("https://o/p/x.jpg", "x.jpg")], revision=True, now=T0 + 7 * 86400)
+    assert t.asked[-1] == ("p/x.jpg", None), "six 304s did not renew it"
+
+
+@pytest.mark.parametrize("fetched", ["none", T0 + 1, True, 1.5, str(T0)])
+def test_an_entry_without_a_sound_fetched_is_asked_whole(tmp_path, fetched):
+    t = _Conditional({"p/x.jpg": (b"pic", '"1"')})
+    mark = _held_once(tmp_path, t)
+    doc = json.loads(unit_images.etags_path(mark).read_bytes())
+    if fetched == "none":
+        del doc["images"]["x.jpg"]["fetched"]
+    else:
+        doc["images"]["x.jpg"]["fetched"] = fetched           # T0 + 1: in the future at T0
+    unit_images.etags_path(mark).write_text(json.dumps(doc))
+    assert unit_images.read_etags(mark, now=T0) == {}
+    _land(t, mark, [("https://o/p/x.jpg", "x.jpg")], revision=True, now=T0)
+    assert t.asked[-1] == ("p/x.jpg", None)
+    assert unit_images.read_etags(mark, now=T0)["x.jpg"]["fetched"] == T0, "recorded anew"
+
+
+def test_a_met_entry_past_the_bound_is_asked_whole_through_the_transport(tmp_path, met):
+    """The Met's unit, the real transport, the clock its own: an entry a week
+    old is not sent; its 200 records a new `fetched`."""
+    mark, _ = _fetch(tmp_path)
+    names = _names(met)
+    path = next(iter(names))
+    doc = json.loads(unit_images.etags_path(mark).read_bytes())
+    doc["images"][names[path]]["fetched"] -= unit_images.ETAG_TRUST_S
+    unit_images.etags_path(mark).write_text(json.dumps(doc))
+    _restamp(met)
+    met.reset()
+    t0 = int(time.time())
+    _fetch(tmp_path)
+    asked = {p: (sent, s) for p, sent, s in met.log}
+    assert asked[path] == (None, 200) and met.moved == len(met.images[path][0])
+    assert {s for p, (_, s) in asked.items() if p != path} == {304}
+    assert unit_images.read_etags(mark)[names[path]]["fetched"] >= t0
 
 
 # ---- a kill at any step --------------------------------------------------------------------------
@@ -451,7 +530,8 @@ def test_the_ledger_moves_neither_the_stamp_nor_the_record_nor_its_origin_hash(t
     mark = Path(before.locator)
     name = acquire_met.image_names(json.loads(mark.read_bytes()))[0][1]
     unit_images._write_etags(mark, {name: {"url": "https://images.metmuseum.org/x", "etag": '"x:0"',
-                                           "size": (mark.parent / name).stat().st_size}})
+                                           "size": (mark.parent / name).stat().st_size,
+                                           "fetched": int(time.time())}})
     ledger = unit_images.etags_path(mark)
     tmp = ledger.with_name(ledger.name + ".tmp")
     tmp.write_bytes(b'{"images": {}}')               # a write a kill left
@@ -480,7 +560,8 @@ def test_the_louvres_stamp_skips_the_ledger_too(tmp_path):
         (r,) = ls.LouvreSource().discover(DiscoverState(corpus_root=tmp_path))
         return r.mtime, r.size
     before = stamp()
-    unit_images._write_etags(mark, {"a.jpg": {"url": "https://o/a.jpg", "etag": '"1"', "size": 7}})
+    unit_images._write_etags(mark, {"a.jpg": {"url": "https://o/a.jpg", "etag": '"1"', "size": 7,
+                                              "fetched": int(time.time())}})
     later = time.time() + 100_000
     os.utime(unit_images.etags_path(mark), (later, later))
     assert stamp() == before
