@@ -26,14 +26,15 @@ from app.plugins.base import DiscoverState
 from app.plugins.wikidata import entities, ids, pack
 from app.plugins.wikidata.source import (
     EntityNotInRun,
-    WikidataSource,
     WikidataSourceV2,
+    WikidataSourceV3,
     entity_origin,
 )
 from tests.test_plugins_wikidata_source import a_dump, entity_lines
 
 RUN = "20261012"
-V3, V2 = WikidataSource(), WikidataSourceV2()
+#: parser 3 and 2, both kept (parser 4 sorts `keys`: tests/hold/test_wikidata_keys_sorted.py)
+V3, V2 = WikidataSourceV3(), WikidataSourceV2()
 
 
 @pytest.fixture(autouse=True)
@@ -71,7 +72,8 @@ def test_parser_3_names_the_entity_and_parser_2_the_ordinal(tmp_path):
     assert keyed_origin.declared(V3).built and keyed_origin.declared(V2) is None
     assert V2.origin_names_run and not V3.origin_names_run
     reg = collections_mod.PLUGIN_REGISTRY["wikidata"]
-    assert reg.PARSER_VERSION == 3 and collections_mod.plugin_at(reg, 2).PARSER_VERSION == 2
+    assert reg.PARSER_VERSION == 4 and collections_mod.plugin_at(reg, 3).PARSER_VERSION == 3 \
+        and collections_mod.plugin_at(reg, 2).PARSER_VERSION == 2
 
 
 def test_both_forms_resolve_to_the_line_discovery_names(tmp_path):

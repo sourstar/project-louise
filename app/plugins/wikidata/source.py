@@ -200,7 +200,17 @@ class WikidataSource:
     #: a line moves, so a 2 line is carried with its origin alone rewritten
     #: (`carried_origin`; app/hold/line_carry.py). Parser 2 is kept
     #: (`WikidataSourceV2`) for a Codex that names it, until it is re-created.
-    PARSER_VERSION = 3
+    #: 4 (2026-12-12, operator: "B", docs/notes/collection-fields.md D1):
+    #: `keys` SORTED BY BYTES, as 09 §9.5 says every record's are — 3 wrote
+    #: the entity's own id first, then its P31/P279 targets in statement
+    #: order. Nothing else in a line moves, and `keys` is outside
+    #: `content_hash`, so no chunk, vector or claim pin moves either: a 3 (or
+    #: 2) line is carried with its keys sorted (`carried_keys`) and its origin
+    #: carried (`carried_origin`). Parser 3 is kept (`WikidataSourceV3`).
+    PARSER_VERSION = 4
+    #: 09 §9.5: `keys` sorted by bytes (parser 4); the kept parsers write
+    #: their own order, byte for byte (invariant 3)
+    keys_sorted = True
     #: parser 2's origin named the run (the dated dump); 3's names the entity
     #: (app/hold/update.py `origin_names_run`: True on `WikidataSourceV2`)
     origin_names_run = False
@@ -297,17 +307,26 @@ class WikidataSource:
 
     def carried_origin(self, origin: str, native_id, version: int) -> str | None:
         """The `origin` this parser writes for a record parser `version` wrote:
-        from 2, the entity by its id (a pure function of the line); None for a
-        version whose lines differ otherwise."""
-        if int(version) == self.PARSER_VERSION:
+        from 3, the same; from 2, the entity by its id (a pure function of the
+        line); None for a version whose lines differ otherwise."""
+        if int(version) in (self.PARSER_VERSION, 3):
             return origin
         if int(version) != 2:
             return None
         return entity_origin(origin, native_id)
 
+    def carried_keys(self, keys: list[str], version: int) -> list[str] | None:
+        """The `keys` this parser writes for a record parser `version` wrote:
+        sorted by bytes (09 §9.5; parser 4) — 2 and 3 wrote the same keys in
+        statement order. None for a version not carried."""
+        if int(version) not in (self.PARSER_VERSION, 3, 2):
+            return None
+        return sorted_keys(keys) if self.keys_sorted else list(keys)
+
     def at_parser_version(self, version: int) -> WikidataSource | None:
-        """This plugin parsing at `version` (`collections.plugin_at`): 3 is
-        this one, 2 the dated-ordinal origin (`WikidataSourceV2`)."""
+        """This plugin parsing at `version` (`collections.plugin_at`): 4 is
+        this one, 3 the keys in statement order (`WikidataSourceV3`), 2 the
+        dated-ordinal origin as well (`WikidataSourceV2`)."""
         if int(version) == self.PARSER_VERSION:
             return self
         return {3: _V3, 2: _V2}.get(int(version))
@@ -532,6 +551,8 @@ class WikidataSource:
                     key = ids.canonical(dv["id"])
                     if key not in keys:
                         keys.append(key)
+        if self.keys_sorted:
+            keys = sorted_keys(keys)
         # EVERYTHING THE DUMP STATES (invariant 11), minus nothing: the text
         # in `sections` is derived from these and from other entities' labels
         extra = {k: v for k, v in obj.items() if v not in (None, "", [], {})}
@@ -583,13 +604,37 @@ def index_names(extra: dict) -> tuple[list[tuple[str, str]], int]:
 WikidataSource.index_names = staticmethod(index_names)
 
 
-class WikidataSourceV2(WikidataSource):
+def sorted_keys(keys: list[str]) -> list[str]:
+    """09 §9.5's order for `keys`: by their UTF-8 bytes (a str's code points
+    sort as its UTF-8 bytes do)."""
+    return sorted(keys, key=lambda k: k.encode("utf-8"))
+
+
+class WikidataSourceV3(WikidataSource):
+    """PARSER 3, KEPT for a collection whose Codex names it (invariant 3):
+    `keys` in statement order, the entity's own id first. Its lines are 4's
+    with the keys sorted (`carried_keys`, app/hold/line_carry.py). Removed
+    once no Codex names 3."""
+    PARSER_VERSION = 3
+    keys_sorted = False
+
+    def carried_origin(self, origin: str, native_id, version: int) -> str | None:
+        if int(version) == self.PARSER_VERSION:
+            return origin
+        return entity_origin(origin, native_id) if int(version) == 2 else None
+
+    def carried_keys(self, keys: list[str], version: int) -> list[str] | None:
+        return list(keys) if int(version) in (self.PARSER_VERSION, 2) else None
+
+
+class WikidataSourceV2(WikidataSourceV3):
     """PARSER 2, KEPT for a collection whose Codex names it (invariant 3).
     Its record's `origin` names the dated dump and the entity's ordinal, so a
     new run moves every line: the update by cadence refuses it
-    (`origin_names_run`) until it is re-created at 3, whose lines are these
-    with `origin` alone rewritten (`carried_origin`). It reads an entity-id
-    origin too (`local_of`, inherited). Removed once no Codex names 2."""
+    (`origin_names_run`) until it is re-created, whose lines are these
+    with `origin` rewritten (`carried_origin`) and, from 4, `keys` sorted
+    (`carried_keys`). It reads an entity-id origin too (`local_of`,
+    inherited). Removed once no Codex names 2."""
     PARSER_VERSION = 2
     origin_names_run = True
 
@@ -600,8 +645,11 @@ class WikidataSourceV2(WikidataSource):
     def carried_origin(self, origin: str, native_id, version: int) -> str | None:
         return origin if int(version) == self.PARSER_VERSION else None
 
+    def carried_keys(self, keys: list[str], version: int) -> list[str] | None:
+        return list(keys) if int(version) == self.PARSER_VERSION else None
+
 
 _V2 = WikidataSourceV2()
-_V3 = WikidataSource()
+_V3 = WikidataSourceV3()
 
 SOURCE = WikidataSource()

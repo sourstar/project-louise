@@ -30,7 +30,7 @@ def register_tokenizer() -> None:
     chunker.register(TOKENIZER, tok)
 
 
-def recipe(*, shard_records: int = 2) -> dict:
+def recipe(*, shard_records: int = 2, parser: int = 2) -> dict:
     from app import collections as collections_mod
     from app.hold import template
     from tests.hold.test_template import SPACE, VALIDATION
@@ -39,15 +39,16 @@ def recipe(*, shard_records: int = 2) -> dict:
             "space": dict(SPACE), "work": {"tokens": 40_000_000}, "origin": dict(ORIGIN),
             "validation": {**VALIDATION, "checks": [*VALIDATION["checks"], "records-vs-origin"],
                            "sample": {**VALIDATION["sample"], "records-vs-origin": {"shards": "1"}}},
-            "parser": {"id": "wikidata", "version": 2},
+            "parser": {"id": "wikidata", "version": int(parser)},
             "layers": [{"rule": "default", "chunker": {"id": "wikidata-text", "version": 1,
                                                        "params": {"max_tokens": 64, "tokenizer": TOKENIZER}}}],
             "slicing": {**template.default_slicing(source), "shard_records": int(shard_records)}}
 
 
-def live(data_dir: Path, config_dir: Path, *, name: str = "wikidata", run: str | None = None, dump=None):
-    """The live collection at parser 2 — the Codex naming no run unless
-    `run` — its file stating `snapshot`, its corpus holding the run's dump
+def live(data_dir: Path, config_dir: Path, *, name: str = "wikidata", run: str | None = None, dump=None,
+         parser: int = 2):
+    """The live collection at parser 2 (or `parser`) — the Codex naming no
+    run unless `run` — its file stating `snapshot`, its corpus holding the run's dump
     (`dump(corpus, RUN)` writes it where given: a dump of many bzip2 blocks,
     tests/hold/test_block_origin.py), scanned, built and frozen as SID.
     Returns (root, corpus, codex)."""
@@ -67,7 +68,7 @@ def live(data_dir: Path, config_dir: Path, *, name: str = "wikidata", run: str |
     # creation path's pin taken out, as it was then
     with mock.patch.object(template, "pin_dated", (lambda plugin, origin, run: origin) if run is None
                            else template.pin_dated):
-        codex = col.create_from_recipe(root, "wikidata", recipe(), platform_image=PLATFORM, embed=fake_embed,
+        codex = col.create_from_recipe(root, "wikidata", recipe(parser=parser), platform_image=PLATFORM, embed=fake_embed,
                                        embed_query=fake_query_embed, name=name, key=KEY, now=NOW, run=run)
     (Path(config_dir) / "collections").mkdir(parents=True, exist_ok=True)
     (Path(config_dir) / "collections" / f"{name}.toml").write_text(
@@ -86,12 +87,16 @@ def live(data_dir: Path, config_dir: Path, *, name: str = "wikidata", run: str |
     return root, corpus, codex
 
 
-def whole_recipe(root: Path, tmp: Path, *, name: str = "wikidata") -> Path:
+def whole_recipe(root: Path, tmp: Path, *, name: str = "wikidata", parser: int | None = None) -> Path:
     """The runbook's step-2 recipe: the live Codex with the parser and the
-    image changed (docs/notes/wikidata-entity-origin.md)."""
+    image changed (docs/notes/wikidata-entity-origin.md) — to the parser
+    this image writes unless `parser`: a carry writes the registry's
+    (parser 3 in 2026-11, 4 since 2026-12-12, keys sorted)."""
+    from app import collections as collections_mod
     from tests.hold.conftest import PLATFORM  # noqa: F401 — the image is another one
     c = json.loads((root / name / "shard" / "codex.json").read_bytes())
-    c["parser"]["version"] = 3
+    c["parser"]["version"] = int(parser if parser is not None
+                                 else collections_mod.PLUGIN_REGISTRY["wikidata"].PARSER_VERSION)
     c["toolchain"]["platform_image"] = "sha256:" + "3e" * 32
     c.pop("collection_id", None)
     p = Path(tmp) / "wikidata3.json"
