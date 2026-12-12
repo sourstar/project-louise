@@ -547,11 +547,15 @@ def plan(query: str, collections, translate: bool, every: bool = False) -> Langu
     reading = _ReadingAhead(query_core) if found is None else None
     held: set[str] = set()
     main_by: dict[str, tuple[str, ...]] = {}
+    #: the languages each collection's text indexes hold by name (Quick's
+    #: translation goes only where an index holds its language)
+    holds: dict[str, set[str]] = {}
     share = None if every else translate_share()
     collections = list(collections)
     mains = [()] * len(collections) if every else mains_of(collections, share)
     for c, m in zip(collections, mains):
         groups = fts.existing_groups(c)
+        holds.setdefault(str(c.fts_dir), set()).update(held_languages(groups))
         if every:
             held |= held_languages(groups) | held_everywhere(c)
             continue
@@ -587,9 +591,17 @@ def plan(query: str, collections, translate: bool, every: bool = False) -> Langu
     if quick_on and not only:
         # QUICK: the query's language (searched as typed) and QUICK_LANGS,
         # in every collection, and translated into those alone
-        langs = tuple(dict.fromkeys(c for c in (query_lang, *QUICK_LANGS) if c))
+        # in every collection, and translated into those alone. A QUICK_LANGS
+        # language no selected collection holds is not translated into
+        # (operator, 2026-12-12: an Italian question to Normattiva, Italian
+        # alone, waited 1-2 s for its English translation; "the useless
+        # translations shall be avoided")
+        def quick_of(have: set[str]) -> tuple[str, ...]:
+            return tuple(dict.fromkeys(l for l in (query_lang, *QUICK_LANGS)
+                                       if l and (l == query_lang or l in have)))
+        langs = quick_of(set().union(*holds.values()) if holds else set())
         held = set(langs)
-        main_by = {path: langs for path in main_by}
+        main_by = {path: quick_of(holds.get(path, set())) for path in main_by}
     main = tuple(dict.fromkeys(lang for m in main_by.values() for lang in m))
     targets = sorted(only) if only else sorted(held)
     # the query's own language is searched as typed, never translated into

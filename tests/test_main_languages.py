@@ -214,3 +214,18 @@ def test_quick_searches_only_the_query_s_language_and_english(isolated_config, m
     with language_plan.quick(True):
         ran, asked = _search(monkeypatch, c, "whale hunt", "en")
     assert asked == [] and ran == [("en", "whale hunt")], "an English question: English alone, no translation"
+
+
+def test_quick_translates_into_no_language_the_collections_do_not_hold(isolated_config, monkeypatch):
+    """Operator, 2026-12-12: an Italian question to Normattiva (Italian
+    alone) waited 1-2 s for its English translation, which no index read —
+    "the useless translations shall be avoided"."""
+    c = collections_mod.default_collection()
+    fts.index_books([("it", n, _chunks(n, text="legge quadro")) for n in range(1, 6)], c)
+    with language_plan.quick(True):
+        ran, asked = _search(monkeypatch, c, "Parlami della legge n. 104", "it")
+    assert asked == [], "no translation: English is held by no index searched"
+    assert ran == [("it", "Parlami della legge n. 104")], "the Italian index, as typed"
+    language_plan.reset()
+    ran, asked = _search(monkeypatch, c, "Parlami della legge n. 104", "it")
+    assert asked == [] and ran == [("it", "Parlami della legge n. 104")], "Quality: the same"
