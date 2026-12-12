@@ -182,22 +182,58 @@ def _sister(entries=None, fields=None, **method):
     return cx.from_dict(d)
 
 
-def test_the_author_tag_is_the_12_06_shape_and_only_model_and_prompt_move_its_key():
-    m = _step()["step_of"]["method"]
-    assert rel.author_of(m) == {"kind": "model", "id": "Qwen3.6-35B-A3B", "model": "sha256:" + "1" * 64,
-                                "prompt": "sha256:" + m["prompt"]["sha256"]}
+def test_the_author_tag_is_the_12_06_shape_and_only_model_and_prompts_move_its_key():
+    plain = _step()["step_of"]["method"]
+    assert rel.author_of(plain) == {"kind": "model", "id": "Qwen3.6-35B-A3B", "model": "sha256:" + "1" * 64,
+                                    "prompt": "sha256:" + plain["prompt"]["sha256"]}   # one prompt: its own
+    m = _step(check=_check())["step_of"]["method"]
+    assert rel.author_of(m)["prompt"] == rel.method_digest(
+        {"describe": "sha256:" + m["prompt"]["sha256"], "check": "sha256:" + m["check"]["prompt"]["sha256"]})
     key = rel.author_digest(m)
     assert key == rel.method_digest(rel.author_of(m)) != rel.method_digest(m)
     for same in ({"check": _check(fields=LOUVRE_FIELDS)}, {"decoding": dict(m["decoding"], max_tokens=1024)},
                  {"input": dict(m["input"], max_side=2048)}, {"config": "sha256:" + "4" * 64},
                  {"set": "another"}, {"model": dict(m["model"], precision="Q8_0")}):
-        assert rel.author_digest(_step(**same)["step_of"]["method"]) == key, same
+        assert rel.author_digest(_step(**{"check": _check(), **same})["step_of"]["method"]) == key, same
+    other_check = _check(prompt={"sha256": hashlib.sha256(b"Correct it.").hexdigest(), "text": "Correct it."})
     for other in ({"model": dict(m["model"], weights="sha256:" + "2" * 64)},
                   {"model": dict(m["model"], label="another-describer")},
-                  {"prompt": {"sha256": hashlib.sha256(b"Describe.").hexdigest(), "text": "Describe."}}):
-        assert rel.author_digest(_step(**other)["step_of"]["method"]) != key, other
+                  {"prompt": {"sha256": hashlib.sha256(b"Describe.").hexdigest(), "text": "Describe."}},
+                  {"check": other_check}, {"check": None}):
+        method = _step(**{"check": _check(), **other})["step_of"]["method"]
+        method = {k: v for k, v in method.items() if v is not None}
+        assert rel.author_digest(method) != key, other
     with pytest.raises(CodexError, match="author tag"):
         rel.author_of({"kind": "model", "model": {"weights": "sha256:" + "1" * 64}})
+    with pytest.raises(CodexError, match="prompts"):
+        rel.author_of({"kind": "model", "model": {"weights": "sha256:" + "1" * 64, "label": "x"}})
+
+
+def test_keys_of_reads_the_two_earlier_keys_and_of_author_re_keys_either():
+    m = _step(check=_check())["step_of"]["method"]
+    first = dict(rel.author_of(m), prompt="sha256:" + m["prompt"]["sha256"])     # 9151ab99's tag
+    assert rel.keys_of(m) == (rel.author_digest(m), rel.method_digest(first), rel.method_digest(m))
+    met = _sister(lambda legacy, author: [_entry(rel.method_digest(first), GOLDEN["units"], sample=MET_SAMPLE)])
+    cx.validate(met)
+    (e,) = rel.of_author(met, _sister(fields=LOUVRE_FIELDS))
+    assert e == dict(met.reliability[0], method=rel.author_digest(m))
+    plain = _step()["step_of"]["method"]
+    assert len(rel.keys_of(plain)) == 2, "no check: the first tag is the author's"
+
+
+def test_an_annotations_claims_author_is_model_and_prompt_or_the_whole_matcher():
+    model = {"kind": "model", "id": "gdata", "version": 3, "model": "sha256:" + "1" * 64,
+             "prompt": "sha256:" + "2" * 64, "temperature": "0"}
+    assert rel.claim_author(model) == {"kind": "model", "id": "gdata", "model": "sha256:" + "1" * 64,
+                                       "prompt": "sha256:" + "2" * 64}
+    assert rel.claim_author(dict(model, version=4)) == rel.claim_author(model), "the code is not the author"
+    matcher = {"kind": "matcher", "id": "gutenberg-same-title", "version": 2}
+    assert rel.claim_author(matcher) == matcher
+    assert rel.claim_author({"kind": "wikidata"}) is None and rel.claim_author({"kind": "human"}) is None
+    assert rel.prompts_digest({"a": "3" * 64}) == "sha256:" + "3" * 64
+    assert rel.prompts_digest({"a": "3" * 64, "b": "4" * 64}) == rel.prompts_digest({"b": "4" * 64, "a": "3" * 64})
+    with pytest.raises(CodexError, match="prompts"):
+        rel.prompts_digest({})
 
 
 def test_her_codex_validates_on_the_author_key_and_on_the_whole_method_key_written_12_08():

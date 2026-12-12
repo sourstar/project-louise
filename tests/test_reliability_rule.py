@@ -53,6 +53,13 @@ def test_every_method_the_step_sister_writer_makes_names_her_author():
                            set_id="sha256:" + "b" * 64, precision="Q4_K_M", settings=settings)
     assert rel.author_of(m) == {"kind": "model", "id": "Qwen3.6-35B-A3B", "model": "sha256:" + "1" * 64,
                                 "prompt": "sha256:" + hashlib.sha256(prompt.encode()).hexdigest()}
+    check = "Correct the description where it disagrees with the record."
+    m = step_create.method(run, config="sha256:" + "3" * 64, label="Qwen3.6-35B-A3B",
+                           set_id="sha256:" + "b" * 64, precision="Q4_K_M",
+                           settings=dict(settings, check={"prompt": check}))
+    assert rel.author_of(m)["prompt"] == rel.prompts_digest(
+        {"describe": hashlib.sha256(prompt.encode()).hexdigest(),
+         "check": hashlib.sha256(check.encode()).hexdigest()}), "every prompt the model answers"
 
 
 @pytest.mark.parametrize("change", [

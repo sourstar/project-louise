@@ -53,19 +53,28 @@ corpus: a collection holds only what its corpus states (CLAUDE.md,
   in §1). R is an author's error rate, measured by a campaign. For a
   step-sister the key is `H(canonical JSON)` of her descriptions' author tag,
   `{kind: "model", id: <the describer's label>, model: <its weights digest>,
-  prompt: "sha256:<the prompt's>"}` — step-sister-authors-amendment.md §2's
+  prompt: <the prompts' digest>}` — step-sister-authors-amendment.md §2's
   `extra.method`, today read from `step_of.method` (`reliability.author_of`).
-  For an annotations collection it is a claim's `method` (09 §9.5), already
-  an author tag. Consequences:
+  For an annotations claim it is `{kind, id, model, prompt}` of a model's
+  `method`, a matcher's whole `method` (its code is its author), and none for
+  a source's or a person's claim (`reliability.claim_author`). Consequences:
+  - The prompts are EVERY prompt the model answers while making the content:
+    a step-sister's describe prompt and her check's correction prompt;
+    gutenberg-data's seventeen. One prompt is its own sha256; several are
+    `H` over `{name: "sha256:…"}` (09 §9.3).
   - A new model (a quantisation is another weights file) or a new prompt is
     a new author, with no index until its own campaign. A better model or a
     person scores higher by its own campaign, never by a borrowed one.
-  - What the platform sets around the author — decoding, image size, the read
-    set, the attribution check — moves no key. Two step-sisters one author
+  - What the platform's CODE sets around the author — decoding, image size,
+    the read set, the check's fields and cut, a claim method's `version` —
+    moves no key (the operator's Louvre decision: her check reads other
+    fields, the index is the Met's). Two step-sisters one author
     describes hold one index (louvre-described, §9).
   - The cost: the check corrects and cuts text, so it changes what is shown
     after the author wrote it. Its effect is in no R until a campaign scores
     a sister whose check differs; that campaign arrives as a review (§6).
+  - *Read, never written*: 9151ab99's tag had the describe prompt alone;
+    6087690d's successor adds the check's prompt. `keys_of` reads both.
   - *Superseded the same day*: the key was `H` of the WHOLE `step_of.method`
     (2026-12-07 to 12-12). met-described's entry was written with it (§8). A
     Codex keyed so is read, never written again; `hold collection refit

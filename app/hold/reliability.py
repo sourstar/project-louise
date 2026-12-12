@@ -63,23 +63,47 @@ def method_digest(method: dict[str, Any]) -> str:
     return digest(canonical_json(method))
 
 
+def prompts_digest(prompts: dict[str, str]) -> str:
+    """An author tag's `prompt` (09 §9.3, amended 2026-12-12): every prompt
+    the model answers while making the content, `{name: <hex sha256 of its
+    text>}`. One prompt: `sha256:<its hex>`, the 12-06 shape. Several (a
+    step-sister's correction prompt, gutenberg-data's seventeen):
+    H over the canonical JSON of `{name: "sha256:<hex>"}`."""
+    if not prompts or not all(isinstance(h, str) and _HEX64.match(h) for h in prompts.values()):
+        raise CodexError("an author's prompts are {name: <64 hex, the sha256 of its text>}, at least one")
+    if len(prompts) == 1:
+        return f"sha256:{next(iter(prompts.values()))}"
+    return digest(canonical_json({n: f"sha256:{h}" for n, h in prompts.items()}))
+
+
+def _prompts_of(method: dict[str, Any], *, with_check: bool = True) -> dict[str, str]:
+    prompt = method.get("prompt") or {}
+    out = {"describe": prompt.get("sha256") if isinstance(prompt, dict) else None}
+    check = method.get("check")
+    if with_check and check:
+        cp = check.get("prompt") if isinstance(check, dict) else None
+        out["check"] = cp.get("sha256") if isinstance(cp, dict) else None
+    return out
+
+
 def author_of(method: dict[str, Any]) -> dict[str, Any]:
     """The AUTHOR TAG of a step-sister's descriptions, from her
     `step_of.method` (09 §9.3, amended 2026-12-12): the shape of
     step-sister-authors-amendment.md §2's `extra.method` —
     `{kind: "model", id: <the describer's label>, model: <its weights
-    digest>, prompt: "sha256:<the prompt's>"}`. The model and the prompt
-    make the author (the operator, 2026-12-07: "the model and prompt in the
-    key"); what the platform sets around them — decoding, input, the read
-    set, the attribution check — is not the author and moves no key."""
+    digest>, prompt: <prompts_digest>}`. The model and EVERY prompt it
+    answers make the author: her describe prompt and, where she has an
+    attribution check, its correction prompt (the operator, 2026-12-07:
+    "the model and prompt in the key"). What the platform's code sets around
+    them — decoding, input, the read set, the check's fields and its cut —
+    is not the author and moves no key (the operator gave louvre-described,
+    whose check reads other fields, the Met's index, 2026-12-12)."""
     model = method.get("model") or {}
-    prompt = method.get("prompt") or {}
-    if not (isinstance(model, dict) and isinstance(prompt, dict) and model.get("weights")
-            and model.get("label") and prompt.get("sha256")):
+    if not (isinstance(model, dict) and model.get("weights") and model.get("label")):
         raise CodexError("a step-sister's method names its model's label and weights and its "
                          "prompt's sha256: her author tag is made of them")
     return {"kind": "model", "id": model["label"], "model": model["weights"],
-            "prompt": f"sha256:{prompt['sha256']}"}
+            "prompt": prompts_digest(_prompts_of(method))}
 
 
 def author_digest(method: dict[str, Any]) -> str:
@@ -88,10 +112,29 @@ def author_digest(method: dict[str, Any]) -> str:
 
 
 def keys_of(method: dict[str, Any]) -> tuple[str, ...]:
-    """The keys her Codex's entries may carry: her author's, and the whole
-    method's as written 2026-12-08 — read so that met-described's first
-    entry stays valid; `refit --reliability-of` re-keys it."""
-    return author_digest(method), method_digest(method)
+    """The keys her Codex's entries may carry: her author's, and two keys
+    written before it, read so that no Codex already written is refused —
+    the tag with her describe prompt alone (9151ab99, 2026-12-12) and the
+    whole method (met-described's first entry, 2026-12-08).
+    `refit --reliability-of` re-keys either."""
+    first = dict(author_of(method), prompt=prompts_digest(_prompts_of(method, with_check=False)))
+    keys = (author_digest(method), method_digest(first), method_digest(method))
+    return tuple(dict.fromkeys(keys))
+
+
+def claim_author(method: dict[str, Any]) -> dict[str, Any] | None:
+    """An annotations claim's AUTHOR (09 §9.3, amended 2026-12-12), its
+    index key's object: a model claim's `{kind, id, model, prompt}` — its
+    `version` (the code around the model) and `temperature` are not the
+    author; a matcher's whole `{kind, id, version}` — a matcher's code IS
+    its author; None for a source's claim (`wikidata`) and a person's
+    (`human`), 1.0 by rule, no index."""
+    kind = method.get("kind")
+    if kind == "model":
+        return {k: method[k] for k in ("kind", "id", "model", "prompt")}
+    if kind == "matcher":
+        return dict(method)
+    return None
 
 
 def entry(method: dict[str, Any] | str, units: Iterable[Iterable[int]], *, sample_id: str,
