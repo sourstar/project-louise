@@ -139,6 +139,16 @@ function script(id, bodies) { jobs[id] = { bodies, served: 0 }; }
   check((await shown()).length === 0 && (await page.evaluate(() => window.followupChoices())) === 0, '6. taken off the page');
   check(await until(() => true) && deleted.slice(before).sort().join() === 'h5,h6', '6. their searches ahead cancelled', deleted);
 
+  // 5b. a fact is cited by no number (2026-12-12: "[reference][1]" in
+  // Normattiva's answers): the tag the model writes all the same never shows,
+  // even split across two deltas, and the number after it is kept
+  await ask('Parlami della legge 104', 5, [ev(1, 'delta', { text: 'La legge n. 104 [refer' }) +
+                                          ev(2, 'delta', { text: 'ence][1] tutela [reference] i disabili.' }) +
+                                          ev(3, 'end', { state: 'done', reason: '' })]);
+  check(await idle(), '5b. answered');
+  check(await until(() => document.getElementById('answer').textContent.includes('La legge n. 104 [1] tutela i disabili.')),
+        '5b. no [reference] shown, [1] kept', await page.evaluate(() => document.getElementById('answer').textContent));
+
   // 6a. the node's own question first, said so (operator, 2026-12-11, A)
   offer = { suggestions: ['Intendevi la legge n. 104 di un altro anno?', 'Chi era Cavour?'], node: 1,
             by: 'the chat model', ms: 900, lang: 'it', spoken: null };
