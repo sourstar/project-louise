@@ -314,3 +314,21 @@ def test_the_translation_model_translates_under_speed_too(isolated_config, monke
         assert mt.available()
     with mt.speed(False):
         assert mt.available()
+
+
+def test_the_plan_says_where_its_time_went(isolated_config, monkeypatch):
+    """München, 2026-12-12: "languages" was one number for the reading and
+    the translation in a row; each is now its own (`reading_ms`,
+    `translate_ms`, and the search's `languages_reading`/`_translation`)."""
+    import time as time_
+    c = collections_mod.default_collection()
+    _dominant(c)
+    monkeypatch.setattr(llm, "language_restriction",
+                        lambda q: time_.sleep(0.15) or llm.Reading([], q, "fr"))
+    monkeypatch.setattr(llm, "translate_query",
+                        lambda q, langs: time_.sleep(0.05) or {l: q for l in langs})
+    p = language_plan.plan("la baleine blanche", [c], True)
+    assert p.reading_ms >= 100 and 40 <= p.translate_ms < p.reading_ms, (p.reading_ms, p.translate_ms)
+    assert retrieval._plan_split(p) == {"languages_reading": p.reading_ms,
+                                        "languages_translation": p.translate_ms}
+    assert retrieval._plan_split(language_plan.plan("la baleine blanche", [c], False)) == {}

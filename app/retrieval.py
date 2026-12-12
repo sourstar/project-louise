@@ -1749,7 +1749,7 @@ def search(con, query: str, k: int = 12, mode: str = "hybrid",
                                      **({"book_ids": book_ids} if book_ids is not None else {}),
                                      **({"as_of": as_of} if as_of is not None else {}),
                                      **({"kind": kind} if kind != "all" else {}))
-    timings = {"languages": plan_ms, **partial["timings"]}
+    timings = {"languages": plan_ms, **_plan_split(plan), **partial["timings"]}
     want = max(k * 4, rerank_depth)
     kind, kind_by = partial.get("kind_applied", "all"), partial.get("kind_by", "the reader")
     left_out = partial.get("left_out") or {"count": 0, "by_basis": {}}
@@ -2254,6 +2254,7 @@ def federated_search(collections: list, query: str, k: int = 12, mode: str = "hy
 
     timings = {
         "languages": plan_ms,
+        **_plan_split(plan),
         "catalog": max((t["catalog"] for t in timings_per_collection.values()), default=0.0),
         "fts": max((t.get("fts", 0.0) for t in timings_per_collection.values()), default=0.0),
         "dense": max((t.get("dense", 0.0) for t in timings_per_collection.values()), default=0.0),
@@ -2298,6 +2299,15 @@ def federated_search(collections: list, query: str, k: int = 12, mode: str = "hy
                                     "rerank_model": getattr(r, "model", None), "hits": hits}
                            for c, hits, r in recipes}
     return result
+
+def _plan_split(plan) -> dict[str, float]:
+    """The languages step's two model calls, each its own number — only when
+    asked (a cached plan asked nothing)."""
+    reading = getattr(plan, "reading_ms", 0.0)
+    translation = getattr(plan, "translate_ms", 0.0)
+    return ({"languages_reading": reading, "languages_translation": translation}
+            if reading or translation else {})
+
 
 ANSWER_SYSTEM = (
     "You are a research assistant over a large multilingual library of "

@@ -155,6 +155,11 @@ class LanguagePlan:
     #: the reader's Quick text search: only the query's language and
     #: QUICK_LANGS (a restriction the query names still wins)
     quick: bool = False
+    #: WHERE THE PLAN'S TIME WENT (München, 2026-12-12: "languages" 2.6 s at
+    #: four languages, 3.3 s at ten, one number for two model calls in a row):
+    #: the wait for the chat model's reading, and the translation, in ms
+    reading_ms: float = 0.0
+    translate_ms: float = 0.0
 
     def quick_langs(self) -> tuple[str, ...]:
         return tuple(dict.fromkeys(c for c in (self.query_lang, *QUICK_LANGS) if c))
@@ -639,6 +644,7 @@ def plan(query: str, collections, translate: bool, every: bool | str = False) ->
         return hit
 
     status = "ok"
+    t_reading = time.monotonic()
     if found is None:
         found = reading.result() if reading is not None else llm.language_restriction(query_core)
         cancel.checkpoint()                # the reader may have gone meanwhile
@@ -673,13 +679,17 @@ def plan(query: str, collections, translate: bool, every: bool | str = False) ->
     # the query's own language is searched as typed, never translated into
     # (05 §5.2, amended 2026-10-10; `LanguagePlan.variants`)
     ask = [t for t in targets if t != query_lang]
+    t_translate = time.monotonic()
+    reading_ms = round((t_translate - t_reading) * 1000, 1)
     translations, by = _translations(core, ask) if ask else ({}, "")
+    translate_ms = round((time.monotonic() - t_translate) * 1000, 1)
     if ask and not translations:
         status = "unavailable"                 # not translated: the query as typed alone
     result = LanguagePlan(core=core or query_core, only=tuple(only),
                           translations=translations, status=status, by=by, every=every, scope=scope,
                           query_lang=query_lang, query_lang_by=query_lang_by,
-                          main=main, main_by=main_by, quick=bool(quick_on and not only))
+                          main=main, main_by=main_by, quick=bool(quick_on and not only),
+                          reading_ms=reading_ms, translate_ms=translate_ms)
     if status == "ok":
         with _cache_lock:
             if len(_cache) >= _CACHE_MAX:
