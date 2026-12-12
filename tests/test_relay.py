@@ -233,7 +233,7 @@ def test_speed_translates_with_the_chat_model_and_never_asks_the_translation_mod
     monkeypatch.setattr(mt, "translate", lambda items: asked.append(len(items)) or ["tradotto"] * len(items))
     monkeypatch.setattr(llm, "translate_texts", lambda texts, lang: ["chat:" + t for t in texts])
     seen = []
-    monkeypatch.setattr(web, "_ask_result", lambda body: seen.append(mt.available()) or {"hits": [], "timings": {}})
+    monkeypatch.setattr(web, "_ask_searched", lambda body: seen.append(mt.available()) or {"hits": [], "timings": {}})
     c = TestClient(app)
     for speed in (False, True):
         r = c.post("/ask/relay", json={"kind": "search", "search": {"query": "balene", "speed": speed}})

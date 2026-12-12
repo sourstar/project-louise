@@ -16,13 +16,28 @@ from tests.test_rerank_reading import HITS, RECIPE, reranker  # noqa: F401 — t
 
 def test_the_search_page_carries_the_choice(isolated_config, monkeypatch):
     seen = []
-    monkeypatch.setattr(web, "_ask_result", lambda body: seen.append(reading.quality_on()) or {"hits": [], "timings": {}})
+    monkeypatch.setattr(web, "_ask_searched", lambda body: seen.append(reading.quality_on()) or {"hits": [], "timings": {}})
     c = TestClient(api.app)
     for speed in (False, True):
         r = c.post("/ask/relay", json={"kind": "search", "search": {"query": "balene", "speed": speed}})
         job = relay.get(r.json()["id"], "guest:None")
         _wait(lambda: job.state == relay.DONE)
     assert seen == [True, False]
+
+
+def test_ask_query_carries_the_choice_too(isolated_config, monkeypatch):
+    """2026-12-12, München's bench: POST /ask/query with speed=true still
+    translated by the translation model and read the period's words — the
+    choice was set on the relay's path only."""
+    from app import translate as mt
+    monkeypatch.setattr(mt.config, "TRANSLATE_URL", "http://translate.invalid")
+    seen = []
+    monkeypatch.setattr(web, "_ask_searched", lambda body: seen.append(
+        (reading.quality_on(), mt.available())) or {"hits": [], "timings": {}})
+    c = TestClient(api.app)
+    for speed in (False, True):
+        c.post("/ask/query", json={"query": "balene", "speed": speed})
+    assert seen == [(True, True), (False, False)], "Quality: the reader and the translation model; Speed: neither"
 
 
 @pytest.fixture
