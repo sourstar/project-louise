@@ -28,8 +28,12 @@ def test_the_main_languages_are_the_largest_groups_holding_the_share():
         "the measured big4: en+fr+fi is 89 %, de takes it past 90 %"
     assert language_plan.main_of(GUTENBERG, 0.80) == ("en", "fr")
     assert language_plan.main_of(GUTENBERG, 1.0) == tuple(
-        g for g, _ in sorted(GUTENBERG.items(), key=lambda kv: -kv[1])
-        if g not in ("cjk", "other")), "1.0: every one-language group, as before"
+        x for g, _ in sorted(GUTENBERG.items(), key=lambda kv: -kv[1])
+        for x in (("ja", "ko", "zh") if g == "cjk" else () if g == "other" else (g,))), \
+        "1.0: every one-language group, and CJK's three where the cjk group is in the walk"
+    assert language_plan.main_of(GUTENBERG, 0.99) == (
+        "en", "fr", "fi", "de", "nl", "it", "es", "hu", "pt", "ja", "ko", "zh"), \
+        "extended (0.99, 2026-12-12): sv, el, da, no, ru — the very rare ones — left out"
 
 
 def test_a_mixed_group_counts_in_the_walk_and_is_never_a_main_language():
@@ -229,3 +233,84 @@ def test_quick_translates_into_no_language_the_collections_do_not_hold(isolated_
     language_plan.reset()
     ran, asked = _search(monkeypatch, c, "Parlami della legge n. 104", "it")
     assert asked == [] and ran == [("it", "Parlami della legge n. 104")], "Quality: the same"
+
+
+# ---- 2026-12-12: the language scope, CJK only where main, nothing not held ----
+
+class _Col:
+    def __init__(self, root, name, groups):
+        self.name, self.fts_dir, self.groups = name, root / name, groups
+        for g in groups:
+            (self.fts_dir / g).mkdir(parents=True, exist_ok=True)
+            (self.fts_dir / g / "meta.json").write_text("{}", encoding="utf-8")
+
+
+@pytest.fixture
+def scoped(isolated_config, tmp_path, monkeypatch):
+    counts = {"en": 900, "fr": 60, "de": 30, "sv": 4, "cjk": 5, "other": 1}
+    col = _Col(tmp_path, "g", list(counts))
+    monkeypatch.setattr(fts, "existing_groups", lambda c=None: list(counts))
+    monkeypatch.setattr(fts, "group_documents", lambda c=None: dict(counts))
+    monkeypatch.setattr(fts, "base_of", lambda c=None: c.fts_dir)
+    monkeypatch.setattr(fts, "group_languages", lambda g, c=None: {"cjk": ["zh"], "other": ["la"]}.get(g, [g]))
+    monkeypatch.setattr(language_plan, "_quiet_s", lambda: float("inf"))
+    monkeypatch.setattr(llm, "language_restriction", lambda q: llm.Reading([], q, "it"))
+    asked: list = []
+    monkeypatch.setattr(language_plan, "_translations",
+                        lambda core, ask: (asked.append(sorted(ask)) or {t: core for t in ask}, "t"))
+    language_plan.reset()
+    yield col, asked
+    language_plan.reset()
+
+
+def test_the_scopes_main_extended_and_all(scoped):
+    """Operator, 2026-12-12: "main only, extended main (exclude only the very
+    rare languages), and all languages; limit the translations anyway to the
+    languages present in the selected collections". 1000 documents: en 90 %
+    is main; to 99 % fr and de join; sv (0.4 %), cjk (0.5 %, zh alone held)
+    and other (la) only under all."""
+    col, asked = scoped
+    for scope, want in (("main", ["en"]), ("extended", ["de", "en", "fr"]),
+                        ("all", ["de", "en", "fr", "la", "sv", "zh"]), (True, ["de", "en", "fr", "la", "sv", "zh"]),
+                        (False, ["en"])):
+        language_plan.reset()
+        asked.clear()
+        p = language_plan.plan("Chi era Garibaldi?", [col], True, every=scope)
+        assert asked == [want], (scope, asked)
+        assert p.scope == language_plan.scope_of(scope)
+    assert "ja" not in asked[0] and "ko" not in asked[0], "CJK's three never: zh alone is held"
+
+
+def test_cjk_is_translated_into_only_where_it_is_main(scoped, monkeypatch):
+    col, asked = scoped
+    monkeypatch.setattr(fts, "group_documents", lambda c=None: {"en": 50, "cjk": 45, "fr": 5,
+                                                                "de": 0, "sv": 0, "other": 0})
+    language_plan.reset()
+    language_plan.plan("Chi era Garibaldi?", [col], True)
+    assert asked == [["en", "zh"]], "the cjk group in the walk: its languages held, ja and ko not"
+
+
+def test_api_search_carries_speed_quick_and_the_scope(isolated_config, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app import api, reading
+    seen = []
+    monkeypatch.setattr(api, "_run_search", lambda *a, **kw: seen.append(
+        (reading.quality_on(), language_plan._quick.get(), kw["all_languages"])) or {"hits": [], "timings": {}})
+    c = TestClient(api.app)
+    c.post("/api/search", json={"query": "q"})
+    c.post("/api/search", json={"query": "q", "speed": True, "quick": True, "all_languages": "extended"})
+    c.post("/api/search", json={"query": "q", "all_languages": True})
+    assert seen == [(True, False, False), (False, True, "extended"), (True, False, True)]
+    assert c.post("/api/search", json={"query": "q", "all_languages": "rare"}).status_code == 422
+
+
+def test_the_translation_model_translates_under_speed_too(isolated_config, monkeypatch):
+    """Operator, 2026-12-12: "The translation model is faster than the chat
+    model's translation thus it shall be used in both profiles"."""
+    from app import translate as mt
+    monkeypatch.setattr(mt.config, "TRANSLATE_URL", "http://mt")
+    with mt.speed(True):
+        assert mt.available()
+    with mt.speed(False):
+        assert mt.available()

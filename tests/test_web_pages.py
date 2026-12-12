@@ -272,7 +272,7 @@ def test_one_ask_button_a_switch_and_the_settings_out_of_the_way(client):
     assert "<span>Search only</span></label>" in form and "<span>Search + AI summary</span></label>" in form
     assert "Ask (RAG)" not in html and 'onclick="search()"' not in form
     settings = form[form.index('<details class="settings">'):form.index("</details>")]
-    for control in ('id="mode"', 'id="limit"', 'id="rerank-depth"', 'id="all-langs"'):
+    for control in ('id="mode"', 'id="limit"', 'id="rerank-depth"', 'id="lang-scope"'):
         assert control in settings, control
     assert 'id="lang"' in form and 'id="lang"' not in settings, "the results' language stays in sight"
     assert "function go(){return running(()=>howAsk()==='search'?search():ask())}" in html
@@ -1443,7 +1443,7 @@ def test_the_ask_page_sets_how_many_before_and_after_reranking(client, monkeypat
     client.post("/ask/query", json={"query": "q"})
     assert seen == {"k": 10, "rerank_depth": 50, "all_languages": False}, \
         "the defaults: the main languages only, unless asked"
-    assert 'id="all-langs" type="checkbox"' in page and "all_languages:" in page
+    assert 'id="lang-scope"' in page and 'value="extended"' in page and "all_languages:" in page
     for bad in ({"limit": 0}, {"limit": 101}, {"rerank_depth": 0}, {"rerank_depth": 500}):
         assert client.post("/ask/query", json={"query": "q", **bad}).status_code == 422
 

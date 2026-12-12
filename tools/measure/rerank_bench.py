@@ -177,11 +177,15 @@ SEED = 0
 #: never one of the search's own withheld reasons
 CAPTURED = "rerank_bench: captured before the rerank"
 #: the capture's settings a resume must share
-CAPTURE_PINNED = ("tool", "set", "format", "translate", "speed", "depth", "k", "judged_chunks", "retrieval",
-                  "code", "data_version")
+CAPTURE_PINNED = ("tool", "set", "format", "translate", "speed", "plan_v", "depth", "k", "judged_chunks",
+                  "retrieval", "code", "data_version")
+#: what the search's language plan and Speed meant: 2 since 2026-12-12 (the
+#: translation model under Speed too, Speed the Quick text search and no
+#: period reading; CJK's languages translated into only where main)
+PLAN_V = 2
 #: a pinned key's value in a file written before the key existed: a capture
-#: before `--speed` was a Quality capture
-PINNED_DEFAULTS = {"speed": False}
+#: before `--speed` was a Quality capture, one before `plan_v` the first plan
+PINNED_DEFAULTS = {"speed": False, "plan_v": 1}
 #: the arm's settings a resume must share
 ARM_PINNED = ("arm", "model", "instruction", "instructions", "form", "queries", "url", "window",
               "capture")
@@ -566,13 +570,13 @@ def capture(js: JudgedSet, out: Path, *, translate: bool = True, speed: bool = F
             stop: Callable[[], bool] = _never, say: Callable[[str], None] = print) -> dict[str, Any]:
     """Each item's candidates, once, appended to `out` as it is searched."""
     from app import retrieval
-    from app import translate as translate_mod
+    from app import language_plan, reading
     depth = depth or retrieval.RERANK_TOP_N
     search = search or live_search
     items = first_per_kind(js.items, limit)
     names = sorted({i.collection for i in js.items})
     header = {"tool": "rerank_bench capture", "set": js.name, "format": js.format, "source": js.source,
-              "translate": translate, "speed": speed, "depth": depth, "k": k,
+              "translate": translate, "speed": speed, "plan_v": PLAN_V, "depth": depth, "k": k,
               "judged_chunks": retrieval.JUDGED_CHUNKS,
               "relevant": js.relevant, "exhaustive": js.exhaustive,
               "retrieval": {"catalog_first": retrieval.CATALOG_FIRST, "rerank_fuse": retrieval.RERANK_FUSE,
@@ -599,10 +603,10 @@ def capture(js: JudgedSet, out: Path, *, translate: bool = True, speed: bool = F
                 break
             got.clear()
             t0 = time.perf_counter()
-            # THE ASK TAB'S SPEED (operator, 2026-11-10: "Rerun in speed mode"):
-            # the query translated by the chat model already on the card, MADLAD
-            # never asked — the web's own switch, `translate.speed` (app/web.py)
-            with translate_mod.speed(speed):
+            # THE ASK TAB'S SPEED (operator, 2026-11-10: "Rerun in speed mode";
+            # 2026-12-12: the translation model either way): the Quick text
+            # search and no period reading, as app/web.py sets them
+            with language_plan.quick(speed), reading.quality(not speed):
                 result = search(item.collection, item.query, k=k, translate=translate, depth=depth)
             seconds = round(time.perf_counter() - t0, 3)
             legs = _withheld(result)
@@ -1117,8 +1121,8 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--limit", type=int, help="the first N queries of every kind (the pilot)")
     c.add_argument("--no-translate", action="store_true", help="the API's search: no translations")
     c.add_argument("--speed", action="store_true",
-                   help="the Ask tab's Speed: the chat model translates the query, MADLAD is never asked "
-                        "(pinned in the file's header: a Quality file and a Speed file never mix)")
+                   help="the Ask tab's Speed: the Quick text search (the query's language and English) and no "
+                        "period reading (pinned in the file's header: a Quality file and a Speed file never mix)")
     c.add_argument("--depth", type=int, default=None, help="records captured (default RERANK_TOP_N, 50)")
     r = sub.add_parser("rerank")
     r.add_argument("capture", type=Path)

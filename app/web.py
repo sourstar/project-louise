@@ -420,8 +420,9 @@ class Turn(BaseModel):
 
 class AskQueryBody(BaseModel):
     query: str
-    # the reader's "Quality / Speed" (operator, 2026-11-09): Speed translates
-    # with the chat model instead of the translation model (app/translate.py)
+    # the reader's "Quality / Speed" (operator, 2026-11-09): Speed reads no
+    # older language with its period's help; the translation model
+    # translates either way (operator, 2026-12-12)
     speed: bool = False
     # the reader's "Quick / Quality" text search (operator, 2026-11-09):
     # Quick searches only the query's language and English
@@ -434,9 +435,10 @@ class AskQueryBody(BaseModel):
     # 2026-09-18): 05 §5.4's `limit` and §5.6's depth, per request
     limit: int = Field(retrieval.DEFAULT_RESULTS, ge=1, le=retrieval.MAX_RESULTS)
     rerank_depth: int = Field(retrieval.RERANK_TOP_N, ge=1, le=retrieval.MAX_RERANK_DEPTH)
-    # the question into EVERY language held, not only the main ones — only
-    # when asked (operator, 2026-09-18)
-    all_languages: bool = False
+    # the question's LANGUAGE SCOPE (operator, 2026-12-12): "main" (the
+    # default), "extended" (every language but the very rare ones), "all"
+    # (every language held; True, as before 2026-12-12)
+    all_languages: Literal["main", "extended", "all"] | bool = False
     # "show results in" (an ISO code, or none for "their own language"): a
     # work's one hit is shown in it where one of its editions in it was
     # found (05 §5.3, amended 2026-10-09)
@@ -1102,7 +1104,7 @@ def _ask_annotations() -> list[dict]:
 
 class TranslateBody(BaseModel):
     lang: str
-    speed: bool = False        # the reader's Speed: the chat model translates
+    speed: bool = False        # the reader's Speed: kept for callers; the translation model either way (2026-12-12)
     items: list[dict]          # [{"id": ..., "text": ..., "src": <its language>}]
 
 
@@ -1326,7 +1328,7 @@ def ask_translate(body: TranslateBody):
     # content for the sake of a uniform screen.
     from .rage import dispatch
     with dispatch.question():            # the results' translation is a step of the question
-        out, failed, missed = _translate_batch(lang, _translate_items(body), use_mt=not body.speed)
+        out, failed, missed = _translate_batch(lang, _translate_items(body))
     return {"lang": lang, "items": out, "failed": failed, "missed": missed}
 
 
@@ -1372,7 +1374,7 @@ def ask_translate_stream(body: TranslateBody):
                 yield line({"id": cid, "text": hit})
             else:
                 pending.append((cid, text, src))
-        if mt.available() and not body.speed:
+        if mt.available():
             # THE TRANSLATION MODEL, in the page's order and in rounds the
             # page can watch arrive: the short items in one call (titles,
             # headings — measured 1.1 s for six), the first long one alone
@@ -2253,10 +2255,11 @@ def _ask_result(body: AskQueryBody) -> dict:
     if s.changed:
         body = body.model_copy(update={"query": s.text})
     # THE READER'S SPEED, ON EVERY PATH (2026-12-12): set here, where every
-    # Ask search passes — /ask/query called this without it, and its Speed
-    # translated by the translation model all the same (München's bench)
+    # Ask search passes — /ask/query called this without it (München's
+    # bench). Speed is no period reading; the Quick text search is set in
+    # `_ask_searched`; the translator is the translation model in both
     from . import reading
-    with mt.speed(body.speed), reading.quality(not body.speed):
+    with reading.quality(not body.speed):
         return condense.mark(_ask_searched(body), s)
 
 

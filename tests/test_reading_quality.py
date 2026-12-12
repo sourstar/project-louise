@@ -27,8 +27,7 @@ def test_the_search_page_carries_the_choice(isolated_config, monkeypatch):
 
 def test_ask_query_carries_the_choice_too(isolated_config, monkeypatch):
     """2026-12-12, München's bench: POST /ask/query with speed=true still
-    translated by the translation model and read the period's words — the
-    choice was set on the relay's path only."""
+    read the period's words — the choice was set on the relay's path only."""
     from app import translate as mt
     monkeypatch.setattr(mt.config, "TRANSLATE_URL", "http://translate.invalid")
     seen = []
@@ -37,7 +36,8 @@ def test_ask_query_carries_the_choice_too(isolated_config, monkeypatch):
     c = TestClient(api.app)
     for speed in (False, True):
         c.post("/ask/query", json={"query": "balene", "speed": speed})
-    assert seen == [(True, True), (False, False)], "Quality: the reader and the translation model; Speed: neither"
+    assert seen == [(True, True), (False, True)], \
+        "Quality: the reader; Speed: none; the translation model in both (operator, 2026-12-12)"
 
 
 @pytest.fixture
