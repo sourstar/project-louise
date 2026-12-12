@@ -292,8 +292,13 @@ Each is fixed before the next step, once the report is approved.
     - add a writer guard that refuses an unsorted `keys` for every other
       parser, and for Wikidata's next one.
     - Nothing is re-created.
-  - **The alternative:** re-build every Wikidata record, the largest
-    collection on the node, for an order nothing reads.
+  - **The alternative:** rewrite the lines with the keys sorted. `keys` is
+    outside `content_hash` (09 §9.5: title and sections only), so no chunk,
+    vector, `records_root` or claim pin moves. It is still a parser bump and
+    a re-creation: `hold records carry` (taught to sort `keys` as well as
+    rewrite `origin`) writes the 4,009 parts again, `dev carry --rebuilt`
+    moves the vectors, and the annotations collections that target Wikidata
+    are re-created against the new collection_id.
 - **D2. The Louvre's licence attribution is shown nowhere.**
   - The terms require "Musée du Louvre" and each notice's date of last update
     (`extra.modified`). Each picture also requires its credit and the notice's
