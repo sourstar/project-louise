@@ -661,3 +661,29 @@ With Q8_0 MADLAD and the f16 reranker, three gutenberg-nemo main searches, sampl
 - the rotation goes on: MADLAD 4.9 → 2.5 GiB at each rerank stage, the chat 23.6 ↔ 19.1 GiB;
 - the card: chat 23,102 MiB, reranker 2,872, MADLAD 2,497 (it wants 4,915), the nemotron embedder 2,230, free
   1,924 of 32,656. **About 0.5 GiB is still missing.**
+
+### Why the reranker is slower at 8 bits (read in the engine, 2026-12-12)
+
+The operator, 2026-12-12: "Chat context stays, dig why reranker is slower at 8 bits".
+
+**Read in the engine's SYCL backend (llama.cpp 7c02357, `ggml-sycl.cpp` `ggml_sycl_mul_mat`,
+`ggml_sycl_op_mul_mat_sycl`; `fused-gemm.cpp` `fg_plain_ok`), not yet measured.** A reranker only runs
+prompts: each document is one forward pass of its whole pair (`parallel:1`, one pair per ubatch), tens to
+thousands of tokens wide. At that width a Q8_0 weight has no 8-bit kernel on this backend:
+- the integer kernels stop at 8 columns (MMVQ), 32 (MMQ, with XMX built in) and 80 (the XMX batch path);
+- the fused dequantize-in-GEMM kernel takes at most 64 columns, and never takes Q8_0 for a dense batch
+  (`fg_plain_ok`: "for these formats that costs more than the one dequantization of the library GEMM");
+- so every matrix goes the conversion route: the whole Q8_0 matrix is dequantized into an f16 scratch
+  buffer (`dequantize_block_sycl<QK8_0>`, two values per work-item), then the SAME f16 × f16 oneMKL GEMM
+  the f16 model runs (`GGML_SYCL_ENABLE_DNN=0`).
+
+So Q8_0 does the f16 model's work plus one full dequantization of its weights per document: 112 matrices
+(7 per layer × 16), 973 M weights, about 1.03 GB read and 1.95 GB written, about 3 GB of memory traffic.
+At the B70's 608 GB/s that is 4.9 ms per document at best (modelled). The 69 ms per rerank fits 9–14
+documents a list at 5–8 ms each. A rerank's cost in Q8_0 therefore cannot fall below f16's on this
+engine, whatever the length; only fewer forward passes (several documents in one) or an 8-bit kernel at
+this width would change it.
+
+To confirm on the card (asked of München): the 22 lists' difference against their document count and
+tokens (predicted about 5–8 ms per document and nothing per token), and one document at four lengths
+(the difference constant while f16's own time grows).
