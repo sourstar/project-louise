@@ -1581,8 +1581,12 @@ let answerSrc='';
 // the speaker's text, never the page's, and gone with the answer it follows
 let followSpoken='';
 window.answerSource=()=>answerSrc+(followSpoken?'\n\n'+followSpoken:'');
+// A FACT IS CITED BY NO NUMBER (2026-12-12: "[reference][1]" in Normattiva's
+// answers): a "[reference]" the model writes all the same is taken out,
+// a number after it kept
+function uncitedFacts(t){return t.replace(/\[reference\](?=\s*\[\d)/gi,'').replace(/[ \t]?\[reference\]/gi,'')}
 function setAnswer(text){
-  const t=String(text||''); if(t!==answerSrc)followSpoken='';
+  const t=uncitedFacts(String(text||'')); if(t!==answerSrc)followSpoken='';
   answerSrc=t; document.getElementById('answer').innerHTML=md(answerSrc);
 }
 function mdEsc(s){return s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}

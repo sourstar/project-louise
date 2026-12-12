@@ -116,7 +116,7 @@ def test_entity_facts_and_nothing_boosts(tmp_path, monkeypatch):
 
     messages = retrieval.build_answer_messages(query, after)
     content = messages[1]["content"]
-    ref_pos = content.find("[reference]")
+    ref_pos = content.find("REFERENCE FACT:")
     first_hit_pos = content.find("[1]")
     assert ref_pos != -1 and first_hit_pos != -1
     assert ref_pos < first_hit_pos
@@ -150,8 +150,24 @@ def test_a_reached_fact_names_the_link_everywhere_it_is_shown(tmp_path, monkeypa
 
     prompt = retrieval.build_answer_messages("BRCA2 widget", result)[1]["content"]
     assert "reached from hgnc:1101 through variant_to_gene" in prompt
-    gene_block = prompt[prompt.index("[reference] BRCA2"):].split("\n\n", 1)[0]
+    gene_block = prompt[prompt.index("REFERENCE FACT: BRCA2"):].split("\n\n", 1)[0]
     assert "reached from" not in gene_block, "the gene was named, not reached"
 
     card = web.TEMPLATES.env.get_template("_ask_results.html").render(result=result)
     assert card.count("reached from hgnc:1101 through variant_to_gene") == 1
+
+
+def test_a_fact_block_is_headed_so_that_no_model_takes_it_for_a_citation():
+    """2026-12-12: Normattiva's answers wrote "[reference][1]" — the fact
+    blocks were headed "[reference]", a bracketed tag the model copied as a
+    citation. Headed without brackets, and the model told to cite no fact."""
+    result = {"facts": [{"entity_id": "urn:nir:stato:legge:2003-10-31;306", "label": "LEGGE 31 ottobre 2003, n. 306",
+                         "fields": {"titolo": "Disposizioni"}}],
+              "hits": [{"chunk_id": "normattiva:1:0:1", "book_id": 1, "title": "t", "authors": "a",
+                        "lang": "it", "text": "testo"}],
+              "catalog": []}
+    msgs = retrieval.build_answer_messages("Parlami della legge 306", result)
+    text = "\n".join(m["content"] for m in msgs)
+    assert "[reference]" not in text
+    assert "REFERENCE FACT: LEGGE 31 ottobre 2003, n. 306" in text
+    assert "never cite them" in msgs[0]["content"]

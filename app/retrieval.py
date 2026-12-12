@@ -2305,9 +2305,15 @@ ANSWER_SYSTEM = (
     "ONLY the numbered sources provided. Cite sources inline as [n]. Sources "
     "may be in a different language than the question: read them in their "
     "language, answer in the user's language. If the sources are insufficient, "
-    "say so plainly. Blocks marked [reference] are authoritative structured "
-    "facts, not ranked evidence — use them but do not cite them with [n]."
+    "say so plainly. Blocks headed REFERENCE FACT are authoritative structured "
+    "facts, not numbered sources: use them and name what they state (an act by "
+    "its title, a gene by its symbol), but never cite them — no [n] and no other "
+    "bracketed tag for them; only the numbered sources are cited, as [n]."
 )
+#: the header of a pinned fact's block (2026-12-12: headed "[reference]", the
+#: model took it for a citation and wrote "[reference][1]" in Normattiva's
+#: answers, once a yearless citation pinned many acts)
+FACT_HEAD = "REFERENCE FACT:"
 
 #: A SOURCE IS A WORK OF ITS TIME (operator, 2026-11-26: "the AI summary
 #: makes no distinction between facts and fiction; it happens that a
@@ -2654,7 +2660,7 @@ def build_answer_messages(query: str, result: dict, answer_lang: str | None = No
         via = fact.get("via")
         reached = (f"\nreached from {via['from']} through {via['link']} ({via['on']})"
                    if via else "")
-        blocks.append(f"[reference] {label} — {fact['entity_id']}{reached}\n{field_lines}")
+        blocks.append(f"{FACT_HEAD} {label} — {fact['entity_id']}{reached}\n{field_lines}")
     shown_hits = result["hits"][:answer_hits_shown(result["hits"], source_chars)]
     for i, h in enumerate(shown_hits, 1):
         # numbered by position on the page, so [n] still opens hit n
