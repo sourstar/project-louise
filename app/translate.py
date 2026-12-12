@@ -115,22 +115,27 @@ def warm() -> float | None:
     when it was loaded already (`model_load.ensure_loaded`)."""
     if not config.TRANSLATE_MODEL:
         return None
-
-    def warm_request(bound_s: float) -> None:
-        # the shape probe asks the model's tokenizer, which loads the model
-        # when cold: bounded like the request that follows it
-        if shape(bound_s) == SHAPE_T5:
-            _t5_completion("it", "OK", bound_s, dispatch.header_for(dispatch.Level.TRANSLATE), max_tokens=4,
-                           warm=True)
-        else:
-            _completion({"items": [{"text": "OK", "to": "it"}]}, bound_s,
-                        dispatch.header_for(dispatch.Level.TRANSLATE), max_tokens=16)
-
     # a question's translator the host cannot hold is dropped AT ONCE: the untranslated query is
     # its fallback (operator, 2026-12-10, app/model_evict.py `step_goes_on_without`)
     with model_evict.step_goes_on_without():
         return model_load.ensure_loaded(config.TRANSLATE_URL, config.TRANSLATE_MODEL, warm_request,
                                         caller="translation", max_age_s=0.0)
+
+
+def warm_request(bound_s: float) -> None:
+    """One minimal request (a four-token translation of "OK"), bounded by
+    `bound_s`: what loads the model when cold, and what brings a PAGED one
+    back to the card — running it touches every weight, and the driver moves
+    them back (München, 2026-12-12: 3.5 GiB VRAM / 4.2 GiB GTT before one
+    request, 6.8 / 0.9 after)."""
+    # the shape probe asks the model's tokenizer, which loads the model
+    # when cold: bounded like the request that follows it
+    if shape(bound_s) == SHAPE_T5:
+        _t5_completion("it", "OK", bound_s, dispatch.header_for(dispatch.Level.TRANSLATE), max_tokens=4,
+                       warm=True)
+    else:
+        _completion({"items": [{"text": "OK", "to": "it"}]}, bound_s,
+                    dispatch.header_for(dispatch.Level.TRANSLATE), max_tokens=16)
 
 
 #: what is being refreshed behind the questions now (`_refresh_behind`)

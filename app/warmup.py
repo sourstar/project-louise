@@ -121,6 +121,10 @@ _ahead_lock = threading.Lock()
 _ahead_running = False
 
 
+#: the bound of the request that brings a loaded translator back to the card
+PAGE_IN_BOUND_S = 30.0
+
+
 def translator_ahead(why: str) -> str:
     """THE TRANSLATOR LOADED AS A PERSON STARTS A QUESTION (operator,
     2026-12-12: "When a user starts typing a query, or recording an audio for
@@ -164,9 +168,17 @@ def _translator_ahead(why: str) -> None:
     t0 = time.monotonic()
     try:
         waited = translate.warm()
-        _log(f"{config.TRANSLATE_MODEL}: " + ("no load to wait for" if waited is None
-                                               else f"ready after {time.monotonic() - t0:.1f} s")
-             + f" (ahead of a question: {why})")
+        if waited is None:
+            # LOADED IS NOT ON THE CARD (München, 2026-12-12: "no load to wait
+            # for" three times, MADLAD at 3.5 GiB VRAM / 4.2 GiB GTT, and the
+            # search paid the page-in, 1.6-2.5 s where on the card it takes
+            # ~0.3): one minimal request brings the paged weights back
+            translate.warm_request(PAGE_IN_BOUND_S)
+            _log(f"{config.TRANSLATE_MODEL}: loaded; one request brought it to the card in "
+                 f"{time.monotonic() - t0:.1f} s (ahead of a question: {why})")
+        else:
+            _log(f"{config.TRANSLATE_MODEL}: ready after {time.monotonic() - t0:.1f} s"
+                 f" (ahead of a question: {why})")
     except Exception as e:   # noqa: BLE001 — a warm ahead never fails anything; the question loads it
         _log(f"{config.TRANSLATE_MODEL}: not warmed ahead of a question ({why}): "
              f"{type(e).__name__}: {str(e)[:200]}")

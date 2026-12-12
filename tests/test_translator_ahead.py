@@ -38,6 +38,7 @@ def ahead(monkeypatch):
             raise result["waited"]
         return result["waited"]
     monkeypatch.setattr(translate, "warm", warm)
+    monkeypatch.setattr(translate, "warm_request", lambda bound: calls.append(("touch", bound)))
     monkeypatch.setattr(warmup, "_log", lambda msg: (lines.append(msg), done.set()))
     return gate, done, calls, lines, result
 
@@ -48,7 +49,7 @@ def test_one_load_at_a_time_and_its_line_says_how_long(ahead):
     assert warmup.translator_ahead("typing") == "in flight", "a second tab or tap joins the load in flight"
     gate.set()
     assert done.wait(5)
-    assert calls == [1]
+    assert calls == [1], "a load just made needs no second request"
     assert lines[0].startswith("madlad: ready after ") and lines[0].endswith("(ahead of a question: typing)")
     # once it ended, the next question's start asks again (the runner says whether it is loaded)
     _wait(lambda: not warmup._ahead_running)
@@ -56,12 +57,17 @@ def test_one_load_at_a_time_and_its_line_says_how_long(ahead):
     assert warmup.translator_ahead("microphone opened") == "started" and done.wait(5)
 
 
-def test_a_loaded_translator_says_so_and_a_failed_load_fails_nothing(ahead):
-    gate, done, _calls, lines, result = ahead
+def test_a_loaded_translator_is_brought_to_the_card_and_a_failed_load_fails_nothing(ahead):
+    """München, 2026-12-12: loaded is not on the card — MADLAD at 3.5 GiB
+    VRAM / 4.2 GiB GTT, "no load to wait for", and the search paid the
+    page-in. A loaded translator gets one minimal request, which brings its
+    weights back to the card."""
+    gate, done, calls, lines, result = ahead
     gate.set()
     result["waited"] = None
     assert warmup.translator_ahead("typing") == "started" and done.wait(5)
-    assert "no load to wait for" in lines[-1]
+    assert calls == [1, ("touch", warmup.PAGE_IN_BOUND_S)]
+    assert "loaded; one request brought it to the card in" in lines[-1]
     _wait(lambda: not warmup._ahead_running)
     done.clear()
     result["waited"] = TimeoutError("load bound")
