@@ -135,9 +135,19 @@ def of_step(name: str, label: str, her: dict[str, Any], source_name: str | None,
 
 def attribution(plugin: Any, record: dict[str, Any] | None) -> dict[str, Any] | None:
     """The hit's `attribution` from one record (or `extra_at`'s partial one),
-    where the plugin declares it; None otherwise."""
+    where the plugin declares it; None otherwise. Its `link` is kept only as
+    an http(s) URL with a host (`ask_pdf.safe_url`, the PDF's own rule):
+    whatever a corpus holds there, the page, the reader, the PDF and the API
+    never carry a `javascript:` or `file:` link — autoescaping does not stop
+    one in an href."""
     of = getattr(plugin, "attribution", None)
-    return of(record or {}) if callable(of) else None
+    if not callable(of):
+        return None
+    said = of(record or {})
+    if isinstance(said, dict) and said.get("link") is not None:
+        from app.ask_pdf import safe_url
+        said = {**said, "link": safe_url(str(said["link"]))}
+    return said
 
 
 #: the manifest rows `attributions` reads: by the primary key, one indexed

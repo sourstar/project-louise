@@ -282,3 +282,24 @@ def test_the_answers_pdf_shows_each_louvre_references_attribution(monkeypatch, t
     monkeypatch.setattr(collections_mod, "load_all", lambda **k: 1 / 0)
     assert "Mona Lisa" in ask_pdf.build_html(
         doc, base_url="https://n.example/", node="n", when=datetime(2026, 12, 12, tzinfo=timezone.utc))
+
+
+def test_a_link_that_is_not_http_is_never_carried(monkeypatch, tmp_path):
+    """München's review, 2026-12-12: autoescaping does not stop a
+    `javascript:` URL in an href."""
+    for bad in ("javascript:alert(1)", "file:///etc/passwd", "//no-scheme", "https://x y", " "):
+        rec = _record()
+        rec["extra"]["url"] = bad
+        assert pc.attribution(SRC, rec)["link"] is None, bad
+        assert pc.attributions(None, SRC, {UID: rec})[UID]["link"] is None, bad
+    ok = _record()
+    assert pc.attribution(SRC, ok)["link"] == "https://collections.louvre.fr/ark:/53355/cl010062370"
+    # nothing to render: the line keeps its provider, date and licence, no href
+    from app import web
+    rec = _record()
+    rec["extra"]["url"] = "javascript:alert(1)"
+    html = web.TEMPLATES.env.get_template("_ask_results.html").render(result={"hits": [
+        {"chunk_id": f"{UID}:0:1", "book_id": 1, "uid": UID, "title": "Mona Lisa", "lang": "fr", "text": "x",
+         "source_collection": "louvre", "attribution": pc.attribution(SRC, rec)}],
+        "catalog": [], "facts": [], "timings": {}})
+    assert "javascript:" not in html and "Musée du Louvre · last updated 2026-08-11" in html
