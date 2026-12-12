@@ -749,3 +749,15 @@ The operator: "Check if such a kernel is already available, check also vllm". Re
     - ESIMD can approach library speed, at the most work.
   - Profile the f16 path first. The benchmark should time oneMKL f16 against oneDNN f16 (deterministic)
     as well as the 8-bit calls.
+- **The benchmark (2026-12-12): `tools/measure/rerank_gemm_bench.cpp`**, the operator: "Write the
+  benchmark and send it to München".
+  - It times the reranker's 7 products a layer at 76–3,072 tokens, ten ways. The ways are today's
+    oneMKL f16, today's Q8_0 route, llama.cpp's own oneDNN call, oneDNN f16, oneDNN with s8 weights, and
+    oneDNN fully 8-bit, each with and without `set_deterministic`.
+  - It hashes every answer, so three runs show which ways reproduce themselves.
+  - Checked here on the CPU SYCL device (dpcpp 2026.1.1, oneMKL 2026.1, oneDNN 3.13.2):
+    - `--selftest` passes;
+    - every way is bit-stable within a run and on a rebuilt primitive;
+    - against the double reference: f16 3.1–3.8e-4, W8A16 1.6–2.2e-4, W8A8 with q8_1 grouping 0.8–1.0 %,
+      W8A8 with one scale a token 3.0–3.5 % (the outlier channels).
+  - On the card: München's run.
