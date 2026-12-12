@@ -805,7 +805,7 @@ The operator: "Check if such a kernel is already available, check also vllm". Re
 ### The engine change: Q8_0 through oneDNN's s8 weights (2026-12-12)
 
 The operator: "2 first then 3". `engine-520-q8-dnn` is the live `engine-520-speech-vad62` plus
-v520/engine/0055 (inner 1053), engine `sycl_f16-6ba8ed36ef84` (deploy/localai/patches/v520/README.md).
+v520/engine/0055 (inner 1053), engine `sycl_f16-276c6daa661e` (deploy/localai/patches/v520/README.md).
 - **What it does.** Under `GGML_SYCL_Q8_0_DNN=1` in a model's YAML `env`, a Q8_0 product wider than
   XMX's 80 columns goes to oneDNN's s8-weight matmul. This is the benchmark's `dnn_w8a16`,
   deterministic: Q8_0 at f16's speed, within ±3 %. It replaces dequantizing every weight to f16 at
@@ -820,7 +820,14 @@ v520/engine/0055 (inner 1053), engine `sycl_f16-6ba8ed36ef84` (deploy/localai/pa
   - Primitives are cached per shape. oneDNN keys its compiled kernel without M, N or K, so a new
     length costs only the descriptor.
   - A shape with only oneDNN's `ref`, or refused, takes the f16 route and says so in the log.
-  - No SYCL graph is recorded over it.
+  - Only a `MUL_MAT` of the weight itself. `MUL_MAT_ID`'s per-expert fallback passes copies of the
+    expert tensor that share its extra: a first draft would have reordered one expert's slice under the
+    whole tensor's flag and given every expert one expert's scales. Found reading the fallback, fixed
+    before any build left this machine.
+  - No SYCL graph is recorded over it, whatever oneDNN's version: it allocates a weight's scales and
+    builds its primitive at the weight's first product. With `GGML_SYCL_ENABLE_GRAPH=1` (LocalAI-wide
+    on the node) the f16 reranker may record graphs today; the route gives that up, so the card's
+    per-document time is the number that decides.
   - `GGML_SYCL_ENABLE_DNN=0` stays: invariant 12's Intel mode keeps oneDNN's f16 GEMMs off, and this
     route is deterministic by its own attribute.
 - **Checked here.** 1053 applies after the 80 inner patches with no fuzz; it builds with oneAPI 2025.3,

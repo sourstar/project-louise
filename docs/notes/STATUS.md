@@ -21,7 +21,7 @@ measured (published figures disagree).
 ### 2026-12-12
 
 - **The reranker's 8-bit cost, removed in the engine: staged, not live** (operator: "2 first then 3").
-  `engine-520-q8-dnn` (`sycl_f16-6ba8ed36ef84`) is the live engine plus 0055: Q8_0 products past 80 columns go
+  `engine-520-q8-dnn` (`sycl_f16-276c6daa661e`) is the live engine plus 0055: Q8_0 products past 80 columns go
   to oneDNN's s8-weight matmul, deterministic, behind `GGML_SYCL_Q8_0_DNN=1` (off by default). It waits for
   München's card qualification, and the reranker at Q8_0 (option 1) waits for that. The profile (#84) waits
   for a window: the node is in embed mode. [translator-choice.md](translator-choice.md), "The engine change".

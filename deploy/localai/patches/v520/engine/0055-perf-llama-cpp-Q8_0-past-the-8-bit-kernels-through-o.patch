@@ -20,7 +20,8 @@ along K (weights decompression), in oneDNN's deterministic mode:
   its bytes), dropped when the buffer is freed, reset or parked;
 - one primitive per shape, kept; a shape oneDNN has only a reference
   implementation for goes through the f16 GEMM, and the log says so;
-- no SYCL graph is recorded over it, as for oneDNN's other matmuls.
+- a MUL_MAT of the weight itself only, not MUL_MAT_ID's per-expert rows;
+- no SYCL graph is recorded over it.
 
 Off by default, because it changes the bytes of a model's answers: a
 model takes it through its own environment (the model config's env:).
@@ -34,16 +35,16 @@ tokens: 11.6 / 24.3 / 46.2 / 63.8 ms through oneDNN's s8 weights,
 
 Assisted-by: Claude Code
 ---
- .../1053-sycl-q8_0-onednn-s8-weights.patch    | 395 ++++++++++++++++++
- 1 file changed, 395 insertions(+)
+ .../1053-sycl-q8_0-onednn-s8-weights.patch    | 426 ++++++++++++++++++
+ 1 file changed, 426 insertions(+)
  create mode 100644 backend/cpp/llama-cpp/patches/1053-sycl-q8_0-onednn-s8-weights.patch
 
 diff --git a/backend/cpp/llama-cpp/patches/1053-sycl-q8_0-onednn-s8-weights.patch b/backend/cpp/llama-cpp/patches/1053-sycl-q8_0-onednn-s8-weights.patch
 new file mode 100644
-index 0000000..ea5bf7c
+index 0000000..dc60e8b
 --- /dev/null
 +++ b/backend/cpp/llama-cpp/patches/1053-sycl-q8_0-onednn-s8-weights.patch
-@@ -0,0 +1,395 @@
+@@ -0,0 +1,426 @@
 +ggml-sycl: Q8_0 past the 8-bit kernels - oneDNN's matmul on the s8 weights
 +
 +A Q8_0 product wider than MMVQ and the XMX batch kernel take (more than
@@ -74,9 +75,13 @@ index 0000000..ea5bf7c
 +  product and kept (4,096 at most, then the map is cleared). A shape for
 +  which oneDNN has only a reference implementation, or which it refuses,
 +  goes through the f16 route, and the log says so;
-+- mul_mat_uses_onednn() reports the route, so no SYCL graph is recorded
-+  over it, and check_graph_compatibility() reorders the weight first, as
-+  it does for MoE experts.
++- only a MUL_MAT of the weight itself: MUL_MAT_ID's per-expert rows are
++  copies of the expert tensor that share its extra, so neither its
++  reorder flag nor its scales are theirs;
++- no SYCL graph is recorded over the route, whatever oneDNN's version (it
++  makes a weight's scales and primitive at the weight's first product),
++  and check_graph_compatibility() reorders the weight first, as it does
++  for MoE experts.
 +
 +Off by default, because the route changes the bytes of a model's answers:
 +oneDNN and the f16 GEMM sum in different orders (on a B70 the bytes were
@@ -138,7 +143,7 @@ index 0000000..ea5bf7c
 +         auto q = stream(device, _stream);
 +         return stream_dnnl(q);
 +diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-+index 7f9825e..f60f192 100644
++index 7f9825e..5dc337f 100644
 +--- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 ++++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
 +@@ -192,6 +192,10 @@ int g_ggml_sycl_sparse_fa_margin = 256;
@@ -216,20 +221,22 @@ index 0000000..ea5bf7c
 + 
 +     GGML_ASSERT(mem->host == nullptr);
 +     mem->host = aligned_malloc_host(MEM_SIZE_2M, GGML_PAD(buffer->size, MEM_SIZE_2M));
-+@@ -3726,6 +3752,123 @@ catch (sycl::exception const &exc) {
++@@ -3726,6 +3752,125 @@ catch (sycl::exception const &exc) {
 + static constexpr int64_t SYCL_F32_DNNL_MIN_GEMM_FLOPS = 256 * 256 * 256;
 + #endif
 + 
 ++// GGML_SYCL_Q8_0_DNN: whether a Q8_0 product that reaches ggml_sycl_op_mul_mat_sycl() goes to oneDNN's matmul with
 ++// s8 weights. It reads the reordered layout, whose first part is the s8 matrix [N][K]: a device and a run that reorder
-++// (GGML_SYCL_ENABLE_OPT) and a weight in a weight buffer, where it has its extra; one matrix, on one device.
+++// (GGML_SYCL_ENABLE_OPT) and a weight in a weight buffer, where it has its extra; one matrix, on one device. The node
+++// is a MUL_MAT of the tensor itself: MUL_MAT_ID's per-expert rows are copies of the expert tensor that share its
+++// extra, so neither its reorder flag nor its scales are theirs.
 ++static bool ggml_sycl_q8_0_dnn_wanted(int device, const ggml_tensor * src0, const ggml_tensor * dst) {
 ++#if GGML_SYCL_DNNL && defined(GGML_SYCL_F16)
-++    return g_ggml_sycl_q8_0_dnn && src0->type == GGML_TYPE_Q8_0 && src0->extra != nullptr &&
-++           g_ggml_sycl_enable_optimize && ggml_sycl_info().devices[device].opt_feature.reorder &&
-++           !ggml_backend_buffer_is_sycl_split(src0->buffer) && ggml_is_contiguous(src0) && src0->ne[2] == 1 &&
-++           src0->ne[3] == 1 && dst->type == GGML_TYPE_F32 && ggml_prec_get_acc(dst) == GGML_PREC_UNDEFINED &&
-++           ggml_sycl_src1_f16_ok(dst);
+++    return g_ggml_sycl_q8_0_dnn && dst->op == GGML_OP_MUL_MAT && src0->type == GGML_TYPE_Q8_0 &&
+++           src0->view_src == nullptr && src0->extra != nullptr && g_ggml_sycl_enable_optimize &&
+++           ggml_sycl_info().devices[device].opt_feature.reorder && !ggml_backend_buffer_is_sycl_split(src0->buffer) &&
+++           ggml_is_contiguous(src0) && src0->ne[2] == 1 && src0->ne[3] == 1 && dst->type == GGML_TYPE_F32 &&
+++           ggml_prec_get_acc(dst) == GGML_PREC_UNDEFINED && ggml_sycl_src1_f16_ok(dst);
 ++#else
 ++    GGML_UNUSED(device);
 ++    GGML_UNUSED(src0);
@@ -340,7 +347,7 @@ index 0000000..ea5bf7c
 + inline void ggml_sycl_op_mul_mat_sycl(
 +     ggml_backend_sycl_context & ctx,
 +     const ggml_tensor *src0, const ggml_tensor *src1, ggml_tensor *dst,
-+@@ -3796,6 +3939,16 @@ inline void ggml_sycl_op_mul_mat_sycl(
++@@ -3796,6 +3941,16 @@ inline void ggml_sycl_op_mul_mat_sycl(
 +     }
 + #endif
 + 
@@ -357,7 +364,7 @@ index 0000000..ea5bf7c
 +     // dequantize inside the GEMM instead of writing the f16 weights out and reading them back; src1
 +     // goes in its own type, so there is no separate conversion pass. The A stage
 +     // decodes the weight bytes in place, so an installed persistent reorder must be
-+@@ -5568,6 +5721,16 @@ static void opt_for_reorder(ggml_backend_sycl_context * ctx, const ggml_tensor *
++@@ -5568,6 +5723,16 @@ static void opt_for_reorder(ggml_backend_sycl_context * ctx, const ggml_tensor *
 +     }
 + }
 + 
@@ -374,7 +381,7 @@ index 0000000..ea5bf7c
 + // Lazily reorder supported MoE expert weights once their fused path is used.
 + static void opt_for_reorder_id(ggml_backend_sycl_context * ctx, const ggml_tensor * src0) {
 +     if (!g_ggml_sycl_enable_optimize || !ctx->opt_feature.reorder) {
-+@@ -5721,6 +5884,10 @@ static void ggml_sycl_mul_mat(ggml_backend_sycl_context & ctx, const ggml_tensor
++@@ -5721,6 +5886,10 @@ static void ggml_sycl_mul_mat(ggml_backend_sycl_context & ctx, const ggml_tensor
 +         min_compute_capability = ggml_sycl_info().devices[ctx.device].cc;
 +     }
 + 
@@ -385,7 +392,20 @@ index 0000000..ea5bf7c
 +     // check data types and tensor shapes for custom matrix multiplication kernels:
 +     const bool use_dequantize_mul_mat_vec = ggml_sycl_mul_mat_use_dmmv(ctx, src0, src1, dst);
 + 
-+@@ -7732,7 +7899,7 @@ static bool ggml_sycl_graph_update_required(ggml_sycl_graph * graph, ggml_cgraph
++@@ -7728,11 +7897,20 @@ static bool ggml_sycl_graph_update_required(ggml_sycl_graph * graph, ggml_cgraph
++     return res;
++ }
++ 
+++// Reports if ggml_sycl_mul_mat() gives this node to GGML_SYCL_Q8_0_DNN's route. The route makes a weight's scales and
+++// its primitive at the weight's first product, which a recording must not hold, whatever oneDNN's version.
+++static bool mul_mat_uses_q8_0_dnn(int device, ggml_tensor * dst) {
+++    const ggml_tensor * src0 = dst->src[0];
+++    const ggml_tensor * src1 = dst->src[1];
+++    return ggml_sycl_q8_0_dnn_wanted(device, src0, dst) && !can_use_dequantize_mul_mat_vec(src0, src1, dst) &&
+++           !can_use_mul_mat_vec_q(device, src0, src1, dst) && !can_use_mul_mat_q(src0, src1, dst);
+++}
+++
++ // Reports if ggml_sycl_mul_mat() gives this node to oneDNN. oneDNN chains the submission on events
 + // made before recording started, which SYCL graphs do not allow.
 + static bool mul_mat_uses_onednn(int device, ggml_tensor * dst) {
 + #if GGML_SYCL_DNNL
@@ -394,7 +414,7 @@ index 0000000..ea5bf7c
 +         return false;
 +     }
 + 
-+@@ -7764,6 +7931,12 @@ static bool mul_mat_uses_onednn(int device, ggml_tensor * dst) {
++@@ -7764,6 +7942,12 @@ static bool mul_mat_uses_onednn(int device, ggml_tensor * dst) {
 +         can_use_mul_mat_q(src0, src1, dst)) {
 +         return false;
 +     }
@@ -407,11 +427,11 @@ index 0000000..ea5bf7c
 + 
 +     // the branch order below follows ggml_sycl_op_mul_mat_sycl(); graphs are single device only, so
 +     // row_diff == src0->ne[1] and src1_ncols == src1->ne[1] there
-+@@ -7866,6 +8039,11 @@ static bool check_graph_compatibility(ggml_backend_sycl_context * ctx, ggml_cgra
++@@ -7866,6 +8050,11 @@ static bool check_graph_compatibility(ggml_backend_sycl_context * ctx, ggml_cgra
 +         if (node_op == GGML_OP_MUL_MAT_ID && mul_mat_id_reorders_src0(node)) {
 +             opt_for_reorder_id(ctx, node->src[0]);
 +         }
-++        // the same for GGML_SYCL_Q8_0_DNN's first product of a weight, so mul_mat_uses_onednn() sees the layout it reads
+++        // the same for GGML_SYCL_Q8_0_DNN's first product of a weight, so the checks below see the layout it reads
 ++        if (node_op == GGML_OP_MUL_MAT && !ggml_backend_buffer_is_sycl_split(node->src[0]->buffer) &&
 ++            ggml_sycl_q8_0_dnn_wanted(ctx->device, node->src[0], node)) {
 ++            opt_for_reorder_q8_0_dnn(*ctx, node->src[0]);
@@ -419,6 +439,18 @@ index 0000000..ea5bf7c
 + 
 +         switch (node_op) {
 +             default:
++@@ -7901,6 +8090,11 @@ static bool check_graph_compatibility(ggml_backend_sycl_context * ctx, ggml_cgra
++                         __func__, ggml_op_name(node_op));
++                     return false;
++                 }
+++                if (mul_mat_uses_q8_0_dnn(ctx->device, node)) {
+++                    GGML_LOG_DEBUG("%s: disabling SYCL graphs due to %s using GGML_SYCL_Q8_0_DNN\n", __func__,
+++                                   ggml_op_name(node_op));
+++                    return false;
+++                }
++ #ifndef GGML_SYCL_GRAPH_DNNL_SUPPORTED
++                 if (mul_mat_uses_onednn(ctx->device, node)) {
++                     GGML_LOG_DEBUG("%s: disabling SYCL graphs due to %s using oneDNN\n", __func__,
 +diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
 +index 6ef483b..17333fe 100644
 +--- a/tests/test-backend-ops.cpp

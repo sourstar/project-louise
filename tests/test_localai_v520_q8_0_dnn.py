@@ -19,7 +19,7 @@ VAD62 = PATCHES / "staged" / "engine-520-speech-vad62.series"
 Q8DNN = PATCHES / "staged" / "engine-520-q8-dnn.series"
 MAIL = "v520/engine/0055-perf-llama-cpp-Q8_0-past-the-8-bit-kernels-through-o.patch"
 INNER = "backend/cpp/llama-cpp/patches/1053-sycl-q8_0-onednn-s8-weights.patch"
-NAME = "6ba8ed36ef84"
+NAME = "276c6daa661e"
 PRIVATE = ("Louise", "louise", "München", "Munchen", "Tensor", "sourstar", "VeGa", "vega", "keeper",
            "192.168.", "localai-bugs", "deploy/", "docs/notes", "Claude", "the node", "TrueNAS")
 
@@ -81,6 +81,29 @@ def test_the_switch_is_off_by_default_and_is_its_own():
     wanted = code[code.index("static bool ggml_sycl_q8_0_dnn_wanted"):code.index("static bool ggml_sycl_op_mul_mat_q8_0_dnn")]
     assert "g_ggml_sycl_enable_dnn" not in wanted
     assert "src0->type == GGML_TYPE_Q8_0" in wanted and "ggml_prec_get_acc(dst) == GGML_PREC_UNDEFINED" in wanted
+
+
+def test_only_a_mul_mat_of_the_weight_itself_takes_the_route():
+    """MUL_MAT_ID's per-expert fallback calls ggml_sycl_mul_mat with copies of the expert tensor (src0_row) that share
+    its extra, and dst_row's op is MUL_MAT_ID: such a row must neither reorder one expert's slice under the whole
+    tensor's flag nor take another expert's scales (found reading the fallback, 2026-12-12)."""
+    code = _added(_section(_inner(), "ggml/src/ggml-sycl/ggml-sycl.cpp"))
+    wanted = code[code.index("static bool ggml_sycl_q8_0_dnn_wanted"):code.index("static bool ggml_sycl_op_mul_mat_q8_0_dnn")]
+    assert "dst->op == GGML_OP_MUL_MAT" in wanted and "src0->view_src == nullptr" in wanted
+
+
+def test_no_graph_is_recorded_over_the_route_whatever_onednn_s_version():
+    """oneDNN 3.12.3 and later may be recorded (GGML_SYCL_GRAPH_DNNL_SUPPORTED skips mul_mat_uses_onednn), but the
+    route allocates a weight's scales and builds its primitive at the weight's first product."""
+    code = _added(_section(_inner(), "ggml/src/ggml-sycl/ggml-sycl.cpp"))
+    assert "static bool mul_mat_uses_q8_0_dnn(int device, ggml_tensor * dst) {" in code
+    check = ("                if (mul_mat_uses_q8_0_dnn(ctx->device, node)) {\n"
+             '                    GGML_LOG_DEBUG("%s: disabling SYCL graphs due to %s using GGML_SYCL_Q8_0_DNN\\n", __func__,')
+    assert check in code
+    inner = _inner()
+    # outside the #ifndef GGML_SYCL_GRAPH_DNNL_SUPPORTED that guards oneDNN's own check
+    at = inner.index("+                if (mul_mat_uses_q8_0_dnn(ctx->device, node)) {")
+    assert inner.index(" #ifndef GGML_SYCL_GRAPH_DNNL_SUPPORTED\n                 if (mul_mat_uses_onednn(", at) > at
 
 
 def test_the_route_reads_the_reordered_weights_with_their_scales_deterministically():
