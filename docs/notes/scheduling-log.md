@@ -4256,3 +4256,46 @@ ok, none BAD.
 - `--queries eurlex5 legi_f` printed nothing: every section skipped a
   name it could not find. The tool now refuses a name that is no
   collection, and says which held names contain it.
+
+## 2026-12-12 — the Met's snapshots by the update pass's live chain (met-snapshots)
+
+**What changed.** No round-loop stage, selection, pool or batch changed. The
+update pass (app/hold/update.py, run by the worker's `_update_keeper` and
+`_update_beat`) gains a second chain for an origin that replaces records in
+place, dates each by its last change and declares an update (the Met, the
+Louvre: `cutoff_hold.subject`):
+- **due → records → snapshot**, inside the night window as every update
+  step (`UPDATE_HOURS` 00:00–06:00, beat 300 s, re-check 3,600 s), the
+  collection paused for the locked steps, as today;
+- the target (`live_target`): the period that closed, once, else the next
+  within-period snapshot `P.NN` 7 days after the last one was made
+  (`WITHIN_EVERY`);
+- a within build whose part set equals the newest snapshot's is not made
+  ("nothing changed"); a period whose build meets a record past its cutoff
+  (`PastCutoff`) is recorded MISSED, staging cleared, and not asked again;
+- the FETCH HOLD (app/acquire/cutoff_hold.py): from a period's cutoff until
+  its snapshot is held, the fetch defers (`CutoffHold`, a deferral, retried
+  every 1,800 s), bounded at 7 days.
+
+**BEFORE.**
+- Met snapshots were made by hand; none applied a cutoff (the build kept
+  whatever the corpus held when it ran).
+- Met records build: ~13 min per 10k records, ≈ 10.9 h for ~503k (before
+  #1154/#1157, whose AFTER is still owed, #111).
+- The Met's cutoff is 00:00 America/New_York = 06:00 node time: the END of
+  the night window, so a period's build starts the next night at the
+  earliest and may need several (hence the 7-day hold bound).
+- The Met re-stamps records nightly: the CSV of 12-06 against 12-07 changed
+  2,846 rows, 2,048 (72 %) in "Metadata Date" alone. A within snapshot will
+  rarely find nothing changed.
+
+**Scenario owed with the AFTER.** Node mode and what else ran in the window;
+how many Met records the fetch landed since the last snapshot.
+
+**AFTER owed** (the first live pass after deploy, from the worker log):
+- the records and snapshot step durations (`update` lines), with how many
+  parts the build carried versus rebuilt;
+- the hold: the `CutoffHold` line's first and last time, cutoff → snapshot
+  held;
+- whether the first period was made or MISSED, and the first within
+  snapshot's "made, N records changed" or "not made" line.

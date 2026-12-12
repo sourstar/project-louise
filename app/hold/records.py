@@ -258,6 +258,31 @@ def _say(line: str) -> None:
     print(f"{time.strftime('%H:%M:%SZ', time.gmtime())} {line}", flush=True)
 
 
+def build_until(codex, snapshot_id: str | None) -> str | None:
+    """The `until` a build to snapshot `snapshot_id` cuts at (app/pack/cutoff.py
+    `until_for`), or None: no id, a snapshot within a period (its cutoff is
+    the instant it is made, 09 §9.4 amended 2026-12-08: every record held
+    then belongs), a Codex whose `cutoff_rule` is not "record-date" (dumps and
+    update files are cut by what is fetched, not per record), or a plugin
+    with no per-record rule."""
+    from app.pack import cutoff as cutoff_mod
+    from . import snapshot as sn
+    if not snapshot_id or sn.is_within(snapshot_id):
+        return None
+    if getattr(codex.origin, "cutoff_rule", None) != "record-date":
+        return None
+    cutoff = sn.cutoff_instant(snapshot_id, cadence=codex.update.cadence,
+                               day=codex.update.day, clock=codex.origin.clock)
+    return cutoff_mod.until_for(codex.plugin, cutoff)
+
+
+def cutoff_until_words(codex, until: str) -> str:
+    """The cutoff a build applies, in words, for its log line."""
+    from app.pack import cutoff as cutoff_mod
+    what = "refused" if cutoff_mod.refuses(codex.plugin) else "left out, each named"
+    return (f"a record dated after {until} ({cutoff_mod.rule_for(codex.plugin)}) is {what}")
+
+
 def build(root, ref: str, *, corpus_dir=None, snapshot_id: str | None = None,
           records_per_shard: int | None = None, log=_say, stop=None, records_from: str | None = None,
           records_from_discarded: str | None = None):
@@ -342,6 +367,23 @@ def build(root, ref: str, *, corpus_dir=None, snapshot_id: str | None = None,
             f"collection's after `records fetch` (07 §7.3); nothing was written")
 
     _claim_staging(staging, codex)
+    # THE PERIOD'S CUTOFF, APPLIED (06 §6.2 record-date; 07 §7.3 `--snapshot
+    # ID`, "the cutoff to build to"): until 2026-12-12 the id only named the
+    # build, and every record the corpus held went in, whatever its date
+    until = build_until(codex, snapshot_id)
+    if until is not None:
+        log(f"[records build] {name}: built to snapshot {snapshot_id}'s cutoff — "
+            f"{cutoff_until_words(codex, until)}")
+    from app.pack import build as _pb
+    staged_until = _pb.staged_until(staging)
+    if staged_until is not None and staged_until != (until or "") and not _frozen_into(staging):
+        # A BUILD STARTED TO ANOTHER CUTOFF decides other records: it is not
+        # resumed under this one (pack.build refuses the mix), it is planned
+        # afresh — the parts it cut were never promoted
+        log(f"[records build] {name}: the staged build was started "
+            f"{'to ' + staged_until if staged_until else 'without a cutoff'}; planning afresh "
+            f"{'to ' + until if until else 'without one'}")
+        pack_build.clean_build_state(staging)
     frozen = _frozen_into(staging)
     if frozen:
         # A FINISHED BUILD IS NOT RESUMED: its snapshot froze it, and resuming
@@ -399,9 +441,12 @@ def build(root, ref: str, *, corpus_dir=None, snapshot_id: str | None = None,
         log(f"[records build] {name}: record lines taken from its discarded snapshot "
             f"{records_from_discarded} ({len(reused.paths)} parts), cut afresh — none parsed "
             f"that it lists (RULE 1)")
+    # THE SHARD'S FIGURES CONTAINERS, carried where a part's plates are the
+    # ones its container holds, byte for byte (RULE 1; pack_build._figures_of_part)
     result = pack_build.build(
         src, staging, snapshot=snapshot_id, name=name, sign=False,
-        records_per_shard=records_per_shard, log=log, stop=stop, closed=closed, held=reused)
+        records_per_shard=records_per_shard, log=log, stop=stop, closed=closed, held=reused,
+        until=until, held_figures=shard_dir)
     if result.interrupted:
         # A stopped build promotes NOTHING: what it cut stays in staging,
         # recorded, and the next run resumes it. Promoting the finished part
@@ -423,7 +468,7 @@ def build(root, ref: str, *, corpus_dir=None, snapshot_id: str | None = None,
         log(f"[records build] {name}: stopped in the relations pass; staged, not promoted — the next run resumes")
         return _dc_replace(result, interrupted=True)
     relations_mod.promote_staged(staging, shard_dir)
-    promoted = _promote_records(staging, shard_dir)
+    promoted = _promote_records(staging, shard_dir, log=log)
     # THE SHARD'S validation.json, the Codex's own block (02 §2.6): a pure
     # function of the Codex, so the build that completes the SHARD writes it
     # — `hold snapshot create` refuses without it, and it was left to a step
@@ -613,7 +658,51 @@ def _ack_of(codex, state_dir):
 _PROMOTED = (("figures", "*.fig.zst"), ("records", "*.jsonl.zst"), ("records", "*.parquet"))
 
 
-def _promote_records(staging, shard_dir) -> int:
+def _retire_containers(staging, shard_dir, log=_say) -> int:
+    """A RE-ISSUED PART WHOSE RECORDS NAME NO PLATE ANY MORE takes its
+    container out of the SHARD (found by the carry's review, 2026-12-12; on
+    main since the containers: the build writes no container for a part
+    with no plates, so the SHARD's old one stayed at the part's path, the
+    next snapshot listed it, and the figures check failed on plates no
+    record names). Retired as a replaced version is (`keep_superseded`,
+    until the next snapshot is frozen: the delta reads it, and where the
+    origin keeps its history it stays for the snapshots that list it);
+    bytes no snapshot lists are nobody's version and go.
+
+    Judged on the staged record part itself (`_names_no_figures`, the
+    snapshot's own rule), only where staging holds no container for the
+    part and the SHARD does: a carried part's records name plates, and the
+    read stops at the first record that names one. Before any file moves,
+    so a stop in between is resumed by the same judgement. The number
+    retired."""
+    from pathlib import Path
+
+    from . import shard as shard_mod, snapshot as sn
+    src = Path(staging) / "records"
+    if not src.is_dir():
+        return 0
+    n = 0
+    for f in sorted(src.rglob("*")):
+        rel = f.relative_to(src)
+        if not f.is_file() or len(rel.parts) != 2 or not rel.parts[1].split(".")[0].isdigit() \
+                or not any(f.name.endswith(s.lstrip("*")) for k, s in _PROMOTED if k == "records"):
+            continue
+        slice_, part = rel.parts[0], int(rel.parts[1].split(".")[0])
+        held = Path(shard_dir) / shard_mod.figures_path(slice_, part)
+        if (Path(staging) / shard_mod.figures_path(slice_, part)).is_file() or not held.is_file():
+            continue
+        if not sn._names_no_figures(f):
+            continue                       # carried: the SHARD's container is the part's
+        if shard_mod.keep_superseded(held, Path(shard_dir), "", until_next_snapshot=True) is None:
+            held.unlink(missing_ok=True)
+        log(f"[records build] {slice_}/{part:05d}: its records no longer name a plate — the "
+            f"SHARD's container of the part is retired (09 §9.5: no container where no record "
+            f"names a plate)")
+        n += 1
+    return n
+
+
+def _promote_records(staging, shard_dir, log=_say) -> int:
     """Move what the build produced into the SHARD, atomically per file.
 
     Returns the RECORD shards promoted — the number the log reports — not
@@ -622,6 +711,7 @@ def _promote_records(staging, shard_dir) -> int:
     from pathlib import Path
 
     from . import shard as shard_mod
+    _retire_containers(staging, shard_dir, log=log)
     n = 0
     for kind, suffix in _PROMOTED:
         src = Path(staging) / kind

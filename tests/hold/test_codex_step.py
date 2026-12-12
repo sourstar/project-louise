@@ -409,6 +409,10 @@ def test_a_method_with_a_check_validates_and_the_check_is_inside_collection_id()
     ({"fields": {"makers": [], "begin": None, "end": None, "date": None}}, "makers"),
     ({"fields": {"makers": ["extra.a b"], "begin": None, "end": None, "date": None}}, "makers"),
     ({"fields": {"makers": ["creators"], "begin": "title", "end": None, "date": None}}, "begin"),
+    ({"fields": {"makers": ["creators.label"], "begin": None, "end": None, "date": None}}, "makers"),
+    ({"fields": {"makers": ["creators"], "begin": "extra.a..b", "end": None, "date": None}}, "begin"),
+    ({"fields": {"makers": ["creators"], "begin": None, "end": "extra.a.", "date": None}}, "end"),
+    ({"fields": {"makers": ["creators"], "begin": None, "end": None, "date": "extra.a.b c"}}, "date"),
     ({"prompt": {"sha256": hashlib.sha256(b"Rewrite.").hexdigest(), "text": "Rewrite."}}, "{record}"),
     ({"prompt": {"sha256": "0" * 64, "text": CHECK_TEXT}}, "sha256"),
     ({"extra": 1}, "check"),
@@ -416,6 +420,15 @@ def test_a_method_with_a_check_validates_and_the_check_is_inside_collection_id()
 def test_a_malformed_check_is_refused(over, words):
     with pytest.raises(CodexError, match=re.escape(words)):
         cx.validate(cx.from_dict(_step(check=_check(**over))))
+
+
+def test_a_check_may_read_a_key_inside_an_extra_value():
+    """09 §9.3, amended 2026-12-12: the Louvre's dates are items of
+    `extra.dateCreated`, read as `extra.dateCreated.startYear`."""
+    f = {"makers": ["creators", "extra.creator.label"], "begin": "extra.dateCreated.startYear",
+         "end": "extra.dateCreated.endYear", "date": "extra.displayDateCreated",
+         "object": ["extra.objectType.label"], "medium": "extra.materials.text"}
+    cx.validate(cx.from_dict(_step(check=_check(fields=f))))
 
 
 _V1 = {"makers": ["creators"], "begin": None, "end": None, "date": None}

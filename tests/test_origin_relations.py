@@ -106,7 +106,11 @@ def test_a_gutenberg_built_before_relations_gets_them_without_a_rebuild(
     root = _collection(tmp_path)
     with monkeypatch.context() as m:                      # built before this feature
         m.setattr(rel, "plugin_of", lambda codex: None)
-        _build(root, corpus_dir, records_per_shard=2, snapshot_id="2026-08")
+        # built WITHOUT a cutoff, as every build before 2026-12-12 was: a
+        # build cut at 2026-08's cutoff would not serve 2026-09, which may
+        # hold a book released in September (06 §6.2 record-date); an uncut
+        # one whose newest book predates both cutoffs serves either
+        _build(root, corpus_dir, records_per_shard=2)
         first = sn.create(root, "gutenberg", snapshot_id="2026-08", **QUIET)
     shard = root / "gutenberg" / "shard"
     assert first.relations == () and not _relations(shard)

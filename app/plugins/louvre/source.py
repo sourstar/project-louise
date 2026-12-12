@@ -71,8 +71,9 @@ from pathlib import Path
 
 from app import chunking
 from app.acquire import louvre as acquire_louvre
+from app.acquire import unit_images
 from app.backend import OriginForm, Template
-from app.plugins.met.source import MetRaw as UnitRaw, media_type_of
+from app.plugins.met.source import MetRaw as UnitRaw, MetSource, media_type_of
 from app.rage import degraded, scan
 from ..base import (PROTOCOL_VERSION, CanonicalDoc, DiscoverState, DocRef, Erasure, Figure, Issue, LicenseClass,
                     Modality, Mutability, PrivacyClass, RawDoc, UnindexableDocument)
@@ -214,6 +215,22 @@ class LouvreSource:
     modality = Modality.TEXT
     erasure = Erasure.RETRACTABLE          # an object the sitemap no longer lists
     native_id_order = "numeric"            # the ark's nine digits (native_id_of)
+    #: what a step-sister's attribution check reads of a record (app/hold/
+    #: attribution.py; the Met's template): its creators' labels; the least
+    #: start and greatest end year of every date it states (`date` holds the
+    #: first start year alone, and none before year 1: a range or an antiquity
+    #: would be checked wrongly or not at all; 09 §9.3, amended 2026-12-12);
+    #: and its own display of the date, for the correction prompt. No
+    #: `object` or `medium`: app/hold/object_check.py's vocabularies are
+    #: English subsets of the Getty AAT and the Louvre writes French
+    #: ("huile sur bois"), so they would check nothing — or a false cognate
+    attribution_fields = {"makers": ["creators"],
+                          "begin": "extra.dateCreated.startYear", "end": "extra.dateCreated.endYear",
+                          "date": "extra.displayDateCreated"}
+    #: the prompt a step-sister's describer reads each figure with (operator,
+    #: 2026-12-07: "each source supplies its own prompt"): the Met's, as the
+    #: Louvre's figures are a museum's objects as the Met's are
+    describe_prompt = MetSource.describe_prompt
     default_facets = [
         {"field": "date", "kind": "range", "separator": None, "authority": None},
         {"field": "extra.collection", "kind": "flat", "separator": None, "authority": None},
@@ -241,7 +258,7 @@ class LouvreSource:
                     found[ark] = mark
         for ark in sorted(found):
             files = [f for f in found[ark].parent.iterdir()
-                     if f.is_file() and not f.name.endswith(".staged")]
+                     if f.is_file() and unit_images.signed(found[ark], f)]
             stp = scan.of_stats([f.stat() for f in files])
             yield DocRef(source_id=self.source_id, native_id=acquire_louvre.native_id_of(ark),
                          locator=str(found[ark]),

@@ -1612,6 +1612,16 @@ def run_acquisition(con, collection, spec: AcquisitionSpec, profile: str,
     write (and every db.log_event) happens here, on the caller's thread.
     """
     _require_license_ack(spec, collection)
+    # A PERIOD'S CUTOFF HOLDS THE FETCH of a collection whose origin replaces
+    # a record in place (app/acquire/cutoff_hold.py): not started while the
+    # closed period's snapshot is not made (`CutoffHold`, a deferral), and a
+    # pass running at the next cutoff ends at its unit
+    from . import cutoff_hold
+    hold = cutoff_hold.check(collection)
+    callers_stop = stop
+    at_cutoff = cutoff_hold.StopAt(stop, hold.ends.timestamp()) if hold is not None else None
+    if at_cutoff is not None:
+        stop = at_cutoff
     # THE COLLECTION'S OWN [fetch] (app/acquire/fetch_settings.py): its
     # connections (never above the origin's), its rate, its retry delay — a
     # trial a refusal already ended applies without its values
@@ -1629,6 +1639,11 @@ def run_acquisition(con, collection, spec: AcquisitionSpec, profile: str,
             _trial_pass_done(collection, ended)
     if ended is not None and ended.is_set():
         result = {**result, "restart": TRIAL_ENDED_RESTART}
+    elif at_cutoff is not None and at_cutoff.passed \
+            and not (callers_stop is not None and callers_stop.is_set()):
+        # ENDED BY THE CUTOFF: asked again (app/worker.py), which is held until
+        # the period's snapshot is made, and then resumes where this one stopped
+        result = {**result, "restart": cutoff_hold.CUTOFF_RESTART}
     return result
 
 

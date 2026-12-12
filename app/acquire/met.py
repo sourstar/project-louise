@@ -47,7 +47,11 @@ also moves the row's "Metadata Date".
 
 A re-fetched object replaces its images in place, since the Met replaces in
 place (invariant 11, "dropped where it replaces in place"):
-- every image is fetched again, staged beside it, and replaces it;
+- every image is asked again with the ETag it was landed with
+  (app/acquire/unit_images.py, If-None-Match): a 304 keeps the held file
+  untouched, new bytes are staged beside it and replace it (2026-12-12: of the
+  2,846 rows the CSV of 12-07 changed, 2,048, 72 %, moved only their
+  "Metadata Date", and every image of each was downloaded again unchanged);
 - a file the new JSON no longer names is removed;
 - the JSON lands last, as always.
 

@@ -112,6 +112,40 @@ def test_the_joconde_names_its_creators_and_its_date():
     assert SRC.parse(_raw("cl010000780")).date is None, "a date before year 1 is no YYYY"
 
 
+def test_a_step_sisters_check_reads_every_stated_date_and_the_creators():
+    """louvre-described (operator, 2026-12-12: "make the louvre described"):
+    the Met's template — its describe prompt, and the record paths her
+    attribution check reads, every stated date's span where `date` holds the
+    first start year alone and none before year 1."""
+    import hashlib
+
+    from app.hold import attribution as at
+    from app.hold import step_create
+    from app.hold.codex import _validate_step_check
+    from app.plugins.met.source import MetSource
+    fields = step_create.attribution_fields("louvre")
+    assert fields == SRC.attribution_fields and "object" not in fields and "medium" not in fields
+    assert step_create.describe_prompt("louvre") == MetSource.describe_prompt
+    text = "The record states:\n{record}\nIt disagrees:\n{disagreements}\nRewrite it."
+    _validate_step_check({"version": at.VERSION, "fields": fields,
+                          "prompt": {"sha256": hashlib.sha256(text.encode()).hexdigest(), "text": text}})
+
+    def read(ark: str) -> at.Attribution:
+        doc = SRC.parse(_raw(ark))
+        return at.of_record({"creators": doc.creators, "date": doc.date, "extra": doc.extra}, fields)
+
+    joconde = read("cl010062370")
+    assert joconde.makers[0].startswith("Léonard de Vinci") and (joconde.begin, joconde.end) == (1503, 1519)
+    assert joconde.date.startswith("Date de création/fabrication") and "(1503 - 1519)" in joconde.date
+    assert at.disagreements('It is signed "Leonardo" and dated 1517.', joconde) == []
+    assert [d.kind for d in at.disagreements("A panel painted in 1650.", joconde)] == ["date"]
+    assert [d.kind for d in at.disagreements('It is signed "A. Rodin".', joconde)] == ["maker"]
+    antique = read("cl010000780")
+    assert (antique.begin, antique.end) == (-30, 641), "an antiquity is checked, from before year 1"
+    assert at.disagreements("A 2nd-century work.", antique) == []
+    assert (read("cl010254414").begin, read("cl010254414").end) == (500, 600)
+
+
 def test_a_new_key_is_kept_and_said():
     raw = _raw("cl010000780")
     obj = json.loads(raw.data)

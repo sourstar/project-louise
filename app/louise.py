@@ -3799,6 +3799,11 @@ def _is_deferral(e: BaseException) -> bool:
         return False                                     # the stop, said as 130 elsewhere
     if isinstance(e, backoff.Deferred):
         return True
+    from app.acquire.cutoff_hold import CutoffHold
+    if isinstance(e, CutoffHold):
+        # A PERIOD'S CUTOFF HOLDS THE FETCH until its snapshot is made
+        # (app/acquire/cutoff_hold.py): asked again later, never a defect
+        return True
     from app.acquire.claim import AcquisitionBusy
     if isinstance(e, AcquisitionBusy):
         # ANOTHER PROCESS FETCHES THIS COLLECTION NOW (the worker's pass): asked

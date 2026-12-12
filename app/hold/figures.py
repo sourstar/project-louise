@@ -25,6 +25,22 @@ whole, to a `.tmp` and renamed, exactly like its shard: the two are
 re-issued together because a plate arriving rewrites the record line and
 so moves the shard's own root.
 
+CARRIED WHERE ITS BYTES WOULD NOT CHANGE (RULE 1, 2026-12-12: a weekly
+snapshot of the Met rewrote its twelve containers, ~280 GB, and cached
+~0.86 TB of plates, to change a few hundred records). A container's bytes
+are a pure function of its plate SET and of the writer — `write_frames`
+lays out `(hash, length, zstd frame)` in hash order and the index those
+fix; no time, no path, no arrival order, no setting but `ZSTD_LEVEL`; the
+frame is pyarrow's one-shot zstd (`_codec`), deterministic for one library
+build, which the platform image pins (`records.WRITER`, `pyarrow==` in
+requirements.txt). So the container a build holds is the one it would
+write exactly when `differs` finds nothing: the same plates by their
+digests, laid out as `write_frames` lays them, and every frame the one THIS
+writer makes from its bytes (decompressed, hashed, compressed again and
+compared) — the writer is checked on the bytes themselves, never assumed
+from a label. tests/hold/test_figures_carry.py writes one plate set in two
+orders and through both writers and compares the files byte for byte.
+
 WRITTEN IN A SECOND PASS, not in the parse pool. `_record_of` runs in a
 child that has the epub open and could hand the bytes over for free, but
 it receives neither the pack directory nor the slice, and threading both
@@ -206,6 +222,20 @@ class FrameSpool:
         self._file.write(frame)
         self._at[want] = (len(data), offset, len(frame))
 
+    def add_frame(self, key: str, length: int, frame: bytes) -> None:
+        """A plate's frame taken VERBATIM, `length` its bytes' size: one a
+        container already holds and `reproduced` has proven is the frame
+        `add` writes for the same bytes (RULE 1: the SHARD's container of a
+        part re-issued with plates it already held). Spooled without
+        decompressing or compressing it again; a hash given twice is stored
+        once, as in `add`."""
+        want = bare(key)
+        if want in self._at:
+            return
+        offset = self._file.seek(0, 2)
+        self._file.write(frame)
+        self._at[want] = (int(length), offset, len(frame))
+
     def __contains__(self, key: str) -> bool:
         return bare(key) in self._at
 
@@ -253,17 +283,166 @@ def write_frames(path: Path, frames: Iterable[tuple[str, int, bytes]]) -> Contai
             offset += len(frame)
             raw_total += length
             count += 1
-        body = TAG + struct.pack("<I", count) + bytes(entries)
-        # frame_len = the whole skippable frame: 8-byte header + payload,
-        # where payload = body + this u32 + FOOTER (pack/records.py:162)
-        payload = body + struct.pack("<I", len(body) + 16) + FOOTER
-        frame = struct.pack("<II", SKIPPABLE_MAGIC, len(payload)) + payload
+        frame = _index_frame(count, bytes(entries))
         f.write(frame)
         sha.update(frame)
         stored = offset + len(frame)
     tmp.replace(path)          # atomic: a reader never sees a half container
     return ContainerInfo(path=path, figures=count, bytes=raw_total,
                          stored=stored, sha256="sha256:" + sha.hexdigest())
+
+
+def _index_frame(count: int, entries: bytes) -> bytes:
+    """The frame a container ends with: `count` entries (`ENTRY`, in hash
+    order) in a zstd skippable frame — `write_frames`'s, and what `differs`
+    holds a container's own tail against."""
+    body = TAG + struct.pack("<I", count) + entries
+    # frame_len = the whole skippable frame: 8-byte header + payload,
+    # where payload = body + this u32 + FOOTER (pack/records.py:162)
+    payload = body + struct.pack("<I", len(body) + 16) + FOOTER
+    return struct.pack("<II", SKIPPABLE_MAGIC, len(payload)) + payload
+
+
+#: the plates' bytes `reproduced` checks at once, a plate at least: each is
+#: held three times while it is (its frame, its bytes, those compressed again),
+#: as the container pass holds `PLATE_READERS` plates (app/pack/build.py)
+REPRODUCE_BUDGET = 128 << 20
+
+
+def _pread_all(fd: int, size: int, offset: int) -> bytes:
+    """`size` bytes of `fd` from `offset` (one `pread` may return fewer: Linux
+    caps a read at ~2 GiB); fewer only at the end of the file."""
+    import os
+    parts, got = [], 0
+    while got < size:
+        piece = os.pread(fd, size - got, offset + got)
+        if not piece:
+            break
+        parts.append(piece)
+        got += len(piece)
+    return parts[0] if len(parts) == 1 else b"".join(parts)
+
+
+def reproduced(path: Path, entries: Iterable[tuple[str, Entry]], *, threads: int = 1,
+               budget: int = REPRODUCE_BUDGET) -> Iterator[tuple[str, int, bytes | None]]:
+    """For each `(hash hex, Entry)` of the container at `path`, in the order
+    given: `(hash, length, frame)` where its frame is the one THIS writer
+    writes for its plate — it decompresses to `length` bytes hashing to
+    `hash`, and `_codec` compresses those bytes back to the same frame, byte
+    for byte — and `(hash, length, None)` where it is not (another writer's,
+    or damaged). The writer is judged on the bytes, never from a label.
+
+    IN THREADS (CLAUDE.md, "multi-threading is a must"): pyarrow's zstd and
+    hashlib leave the GIL (measured on this branch's sandbox, 4 cpus, 32 MB
+    incompressible plates: 298 MB/s on one thread, 693 MB/s on eight), and
+    `os.pread` reads one descriptor from every thread without a shared seek.
+    At most `threads` plates in flight and `budget` of their bytes — one at
+    least, however large."""
+    import os
+    import threading
+    from collections import deque
+    from concurrent.futures import ThreadPoolExecutor
+
+    local = threading.local()
+
+    def codec():
+        c = getattr(local, "codec", None)
+        if c is None:
+            c = local.codec = _codec()
+        return c
+
+    fd = os.open(path, os.O_RDONLY)
+
+    def one(h: str, e: Entry) -> bytes | None:
+        try:
+            frame = _pread_all(fd, e.frame_bytes, e.offset)
+            if len(frame) != e.frame_bytes:
+                return None
+            c = codec()
+            data = c.decompress(frame, decompressed_size=e.bytes, asbytes=True)
+            if len(data) != e.bytes or hashlib.sha256(data).hexdigest() != h:
+                return None
+            return frame if c.compress(data, asbytes=True) == frame else None
+        except Exception:                                    # noqa: BLE001 — a frame zstd refuses is not this writer's
+            return None
+
+    todo = iter(entries)
+    ahead: deque = deque()
+    held = 0
+    try:
+        with ThreadPoolExecutor(max_workers=max(1, int(threads)), thread_name_prefix="plate-check") as ex:
+            def submit() -> bool:
+                nonlocal held
+                nxt = next(todo, None)
+                if nxt is None:
+                    return False
+                h, e = nxt
+                ahead.append((h, e, ex.submit(one, h, e)))
+                held += e.bytes
+                return True
+            try:
+                while True:
+                    while (not ahead or (len(ahead) < max(1, int(threads)) and held < budget)) and submit():
+                        pass
+                    if not ahead:
+                        return
+                    h, e, fut = ahead.popleft()
+                    got = fut.result()
+                    held -= e.bytes
+                    yield h, e.bytes, got
+            finally:
+                for _h, _e, fut in ahead:
+                    fut.cancel()
+    finally:
+        os.close(fd)
+
+
+def differs(path: Path, plates: Iterable[str], *, threads: int = 1,
+            budget: int = REPRODUCE_BUDGET) -> str | None:
+    """Why the container at `path` is NOT, byte for byte, the one
+    `write_container` (and the build's `FrameSpool`) writes for `plates` —
+    their hashes, either form — on this platform; None when it is.
+
+    The proof, in the order of its cost: its index names exactly `plates`
+    (their digests: content, never a size or a time); its frames lie back to
+    back from offset 0 in hash order and the file ends with exactly the index
+    frame `write_frames` writes for them; and every frame is this writer's
+    for its plate (`reproduced`). Those are `write_frames`' bytes for that
+    set: the frames it would write, where it would write them, then its
+    index. Reads the whole container once; writes nothing."""
+    want = {bare(h) for h in plates}
+    try:
+        index = read_index(path)
+        size = Path(path).stat().st_size
+    except (OSError, ValueError, struct.error) as e:          # FigureError is a ValueError
+        return f"it does not read as a container ({e})"
+    if set(index) != want:
+        return (f"its plates are not the part's ({len(want - set(index))} new, "
+                f"{len(set(index) - want)} gone)")
+    order = sorted(index.items())
+    at = 0
+    table = bytearray()
+    for h, e in order:
+        if e.offset != at:
+            return "its frames are not laid out as the writer lays them"
+        table += ENTRY.pack(bytes.fromhex(h), e.offset, e.bytes)
+        at += e.frame_bytes
+    tail = _index_frame(len(order), bytes(table))
+    if size != at + len(tail):
+        return "its index is not the one the writer writes"
+    with open(path, "rb") as f:
+        f.seek(at)
+        if f.read() != tail:
+            return "its index is not the one the writer writes"
+    checked = reproduced(path, order, threads=threads, budget=budget)
+    try:
+        for h, _length, frame in checked:
+            if frame is None:
+                return (f"figure {h[:12]}… is not the frame this writer makes of its bytes "
+                        f"(another writer's, or damaged)")
+    finally:
+        checked.close()
+    return None
 
 
 def read_index(path: Path) -> dict[str, Entry]:
