@@ -67,6 +67,7 @@ from pathlib import Path
 
 from app import chunking
 from app.acquire import met as acquire_met
+from app.acquire import unit_images
 from app.rage import degraded
 from app.backend import OriginForm, Template
 from app.rage import scan
@@ -258,9 +259,11 @@ class MetSource:
         for oid in sorted(found):
             # THE UNIT'S signature, its images included: parse reads them for
             # the figures, so a replaced image must move the document's
-            # signature (tests/origin_coverage.py), not only a new JSON
+            # signature (tests/origin_coverage.py), not only a new JSON. Not
+            # the acquisition's own files (`unit_images.signed`): a staged
+            # image, the ETag ledger, which no record byte comes from
             files = [f for f in found[oid].parent.iterdir()
-                     if f.is_file() and not f.name.endswith(".staged")]
+                     if f.is_file() and unit_images.signed(found[oid], f)]
             stats = [f.stat() for f in files]
             # RAGE's stamp (app/rage/scan.py): the newest mtime and the total
             # size, a time the racy rule can judge. Until 2026-12-09 the SUM of
