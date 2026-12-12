@@ -78,10 +78,11 @@ from ..base import (PROTOCOL_VERSION, CanonicalDoc, DiscoverState, DocRef, Erasu
                     Modality, Mutability, PrivacyClass, RawDoc, UnindexableDocument)
 
 #: every key the JSON carries (probed 2026-12-11, cl010000780, cl010254414,
-#: cl010062370), except `arkId` (the native id), `title` (§9.5's own key) and
-#: `modified ` (as `modified`, below)
+#: cl010062370), except `title` (§9.5's own key) and `modified ` (as
+#: `modified`, below). `arkId` is kept as served: the native id is its number
+#: (parser 3, `acquire_louvre.native_id_of`), the ark the origin's own id
 API_KEYS = (
-    "url", "titleComplement", "denominationTitle", "displayDateCreated", "currentLocation", "room",
+    "arkId", "url", "titleComplement", "denominationTitle", "displayDateCreated", "currentLocation", "room",
     "isMuseesNationauxRecuperation", "dateCreated", "creator", "objectNumber", "collection",
     "printsDrawingsEntity", "printsDrawingsCollection", "objectType", "originalObject", "printState",
     "description", "inscriptions", "namesAndTitles", "onomastics", "dimension", "shape",
@@ -94,7 +95,7 @@ API_KEYS = (
 MODIFIED_KEYS = ("modified ", "modified")
 #: 09 §9.5: `extra`'s keys, fixed for the collection's life
 EXTRA_KEYS = API_KEYS + ("modified", "unlisted")
-_MAPPED = {"arkId", "title", *MODIFIED_KEYS}
+_MAPPED = {"title", *MODIFIED_KEYS}
 
 ISSUES = {
     "unlisted-field": "the object's JSON carries a key this parser does not list; kept in extra.unlisted",
@@ -180,7 +181,9 @@ class LouvreSource:
     #: 1 (2026-12-11): the first; no collection made from it yet.
     #: 2: the pictures admitted only for a work out of copyright (WORK_MADE_BY,
     #: CREATOR_DIED_BY; Architecture's review of #1323, B2)
-    PARSER_VERSION = 2
+    #: 3 (2026-12-12): the native id is the ark's number, numeric order, and
+    #: `arkId` is `extra.arkId` — the ark refused every row of the first build
+    PARSER_VERSION = 3
     ISSUES = ISSUES
     EXTRA_KEYS = EXTRA_KEYS
     #: the notices are Licence Ouverte 2.0 (Etalab), CGU 4.1.2; the pictures
@@ -210,7 +213,7 @@ class LouvreSource:
     origin_versions = "replaces"
     modality = Modality.TEXT
     erasure = Erasure.RETRACTABLE          # an object the sitemap no longer lists
-    native_id_order = "bytes"              # the ark name, `cl` and nine digits
+    native_id_order = "numeric"            # the ark's nine digits (native_id_of)
     default_facets = [
         {"field": "date", "kind": "range", "separator": None, "authority": None},
         {"field": "extra.collection", "kind": "flat", "separator": None, "authority": None},
@@ -240,7 +243,8 @@ class LouvreSource:
             files = [f for f in found[ark].parent.iterdir()
                      if f.is_file() and not f.name.endswith(".staged")]
             stp = scan.of_stats([f.stat() for f in files])
-            yield DocRef(source_id=self.source_id, native_id=ark, locator=str(found[ark]),
+            yield DocRef(source_id=self.source_id, native_id=acquire_louvre.native_id_of(ark),
+                         locator=str(found[ark]),
                          mtime=stp.mtime, size=stp.size)
 
     def fetch(self, ref: DocRef) -> RawDoc:
@@ -276,7 +280,11 @@ class LouvreSource:
             obj = json.loads(raw.data)
         except ValueError as e:
             raise UnindexableDocument(f"{raw.ref.native_id}: not JSON ({e})") from e
-        if not isinstance(obj, dict) or obj.get("arkId") != raw.ref.native_id:
+        try:
+            ark = acquire_louvre.ark_of_native(raw.ref.native_id)
+        except ValueError as e:
+            raise UnindexableDocument(str(e)) from e
+        if not isinstance(obj, dict) or obj.get("arkId") != ark:
             raise UnindexableDocument(f"{raw.ref.native_id}: the JSON is another object's")
         issues: list[Issue] = []
         extra = {k: obj.get(k) for k in API_KEYS}

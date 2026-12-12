@@ -166,5 +166,5 @@ def test_the_parse_reads_the_mark_alone_not_the_rule(tmp_path):
     obj["image"][0]["copyright"] = "© GrandPalaisRmn (Musée d’Orsay) / X"   # the rule tightened, not re-fetched
     mark.write_bytes(json.dumps(obj).encode())
     src = ls.LouvreSource()
-    doc = src.parse(src.fetch(DocRef(source_id="louvre", native_id=ARK, locator=str(mark), mtime=0, size=1)))
+    doc = src.parse(src.fetch(DocRef(source_id="louvre", native_id=al.native_id_of(ARK), locator=str(mark), mtime=0, size=1)))
     assert [f.seq for f in doc.figures][:2] == [0, 1] and doc.origin_gaps == []

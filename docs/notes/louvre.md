@@ -8,9 +8,13 @@ pictures, and why.*
 
 ## 1. What the collection holds
 
-One record per object the Louvre's sitemap lists, `louvre:<ark>`, parsed
+One record per object the Louvre's sitemap lists, `louvre:<n>`, parsed
 from the object's JSON notice kept whole as served (THE ORIGIN FORM, in
-app/plugins/louvre/source.py). French only. `record_line` 3, on the Met's
+app/plugins/louvre/source.py). `<n>` is the ark's nine digits as an integer
+(`cl010000780` → `10000780`; parser 3, `native_id_of`): the platform reads
+every native id as an integer, as the Met's objectID, and the ark itself is
+the record's `extra.arkId` as served. Parser 2's ark-as-id built 0 records
+from the first 713 objects (München, 2026-12-12). French only. `record_line` 3, on the Met's
 template: the unit is the notice and its admitted pictures
 (`objects/<ark[:-3]>/<ark>/object.json`, the pictures beside it), each held
 picture a figure by sha256, each other one an `origin_gaps` entry. The

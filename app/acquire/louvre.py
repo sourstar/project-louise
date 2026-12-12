@@ -136,6 +136,26 @@ def ark_of(rel_path: str) -> str | None:
     return m.group(2)
 
 
+def native_id_of(ark: str) -> str:
+    """THE RECORD'S NATIVE ID: the ark's nine digits as an integer, as the
+    Met's is its objectID. The platform reads every native id as an integer
+    (the records build, the layers, the vector table's `book_id`); the ark
+    was refused there, all 713 rows of the first demo build (München,
+    2026-12-12). A bijection: every ark admitted is `cl` and nine digits
+    (`_ARK`), and `ark_of_native` gives it back."""
+    if not _ARK.match(ark):
+        raise ValueError(f"{ark!r} is not a Louvre ark (cl and nine digits)")
+    return str(int(ark[2:]))
+
+
+def ark_of_native(native_id: str) -> str:
+    """The ark a native id names (`native_id_of`'s inverse)."""
+    n = int(native_id)
+    if not 0 <= n <= 999_999_999 or str(n) != str(native_id):
+        raise ValueError(f"{native_id!r} is not a Louvre native id")
+    return f"cl{n:09d}"
+
+
 def remote_of(ark: str) -> str:
     return f"ark:/{NAAN}/{ark}.json"
 

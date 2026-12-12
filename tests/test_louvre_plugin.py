@@ -57,7 +57,8 @@ def _raw(ark: str, root: Path | None = None):
     root = Path(tempfile.mkdtemp()) if root is None else root
     mark = _unit(root, ark)
     data = mark.read_bytes()
-    ref = DocRef(source_id="louvre", native_id=ark, locator=str(mark), mtime=0, size=len(data))
+    ref = DocRef(source_id="louvre", native_id=al.native_id_of(ark), locator=str(mark), mtime=0,
+                 size=len(data))
     return SRC.fetch(ref)
 
 
@@ -88,7 +89,7 @@ def test_every_key_is_kept_and_the_held_pictures_are_its_figures():
         doc = SRC.parse(raw)
         obj = json.loads(raw.data)
         pics = al.picture_names(obj)
-        assert doc.uid == f"louvre:{ark}" and doc.language == "fr"
+        assert doc.uid == f"louvre:{al.native_id_of(ark)}" and doc.language == "fr"
         assert [f.seq for f in doc.figures] == [i for i, p in enumerate(pics) if p.admitted]
         assert all(len(f.sha256) == 64 and f.media_type == "image/jpeg" for f in doc.figures)
         assert set(doc.extra) == set(ls.EXTRA_KEYS)
@@ -123,7 +124,7 @@ def test_a_new_key_is_kept_and_said():
 def test_another_objects_json_is_refused():
     from app.plugins.base import UnindexableDocument
     raw = _raw("cl010000780")
-    ref = DocRef(source_id="louvre", native_id="cl010000781", locator=raw.ref.locator, mtime=0, size=1)
+    ref = DocRef(source_id="louvre", native_id=al.native_id_of("cl010000781"), locator=raw.ref.locator, mtime=0, size=1)
     with pytest.raises(UnindexableDocument, match="another object"):
         SRC.parse(SimpleNamespace(ref=ref, data=raw.data, raw_hash="h", images=raw.images))
 
@@ -176,7 +177,7 @@ def test_a_picture_not_held_leaves_its_seq_free_and_is_an_origin_gap(tmp_path):
     degraded.mark(mark, why="w", lacks=[], withheld=[{"part": p.name, "url": p.url, "why": p.why}
                                                      for p in pics if not p.admitted])
     assert degraded.get(mark) is None and not degraded.is_degraded(mark), "withheld only: not degraded"
-    ref = DocRef(source_id="louvre", native_id="cl010062370", locator=str(mark), mtime=0, size=1)
+    ref = DocRef(source_id="louvre", native_id=al.native_id_of("cl010062370"), locator=str(mark), mtime=0, size=1)
     doc = SRC.parse(SRC.fetch(ref))
     assert [f.seq for f in doc.figures] == list(range(2, len(pics))), "seqs 0 and 1 kept free"
     assert doc.origin_gaps == [{"part": pics[0].name, "why": "not-admitted"},
@@ -536,7 +537,7 @@ def test_discover_finds_every_landed_unit_in_ark_order(tmp_path):
     staged.mkdir(parents=True)
     (staged / "object.json.staged").write_bytes(b"{}")              # a unit not landed yet
     refs = list(SRC.discover(DiscoverState(corpus_root=tmp_path)))
-    assert [r.native_id for r in refs] == ["cl010000780", "cl010062370"]
+    assert [r.native_id for r in refs] == ["10000780", "10062370"]
 
 
 
@@ -565,3 +566,51 @@ def test_the_recipe_with_the_default_space_is_written_at_15_with_the_mark():
     assert c.record_line == 3 and c.license.cls == "yellow" and c.plugin == "louvre"
     from app.rage import origin_only
     assert origin_only.refusal(SimpleNamespace(codex=c), "figures-all") is not None
+
+
+# ---- the records build -------------------------------------------------------
+
+def test_the_native_id_is_the_arks_number_and_its_inverse_gives_the_ark_back():
+    """The platform reads a native id as an integer (pack/build `_record_of`,
+    app/layers.py, the vector table's `book_id`): parser 3's id is the ark's
+    nine digits, as the Met's is its objectID. A bijection on every ark the
+    platform admits (`cl` and nine digits); ark order is numeric order."""
+    for ark in ("cl010000780", "cl020009666", "cl000000001", "cl999999999"):
+        nid = al.native_id_of(ark)
+        assert int(nid) >= 0 and str(int(nid)) == nid and al.ark_of_native(nid) == ark
+    arks = ["cl000000009", "cl000000010", "cl010000780", "cl020009666"]
+    assert sorted(arks, key=lambda a: int(al.native_id_of(a))) == sorted(arks)
+    for bad in ("cl01000078", "xx010000780", "10000780"):
+        with pytest.raises(ValueError):
+            al.native_id_of(bad)
+    for bad in ("010000780", "cl010000780", "-1", "1000000000"):
+        with pytest.raises(ValueError):
+            al.ark_of_native(bad)
+    assert ls.LouvreSource.native_id_order == "numeric"
+
+
+def test_a_demo_corpus_builds_one_record_per_landed_object(isolated_config, tmp_path):
+    """München, 2026-12-12: 713 landed objects built 0 records — every row's
+    `int(native_id)` refused the ark. Built here through the real records
+    build: one record per object, its native id the ark's number, its uid
+    `louvre:<number>`, the ark kept as served (`extra.arkId`), every record
+    verifiable (`origin_hash`)."""
+    from app import db, discovery
+    from app.pack import build as pack_build, records as pack_records
+    from tests.pack.test_build import _collection
+    corpus = tmp_path / "corpus"
+    arks = ["cl010000780", "cl010062370", "cl010254414"]
+    for ark in arks:
+        _unit(corpus, ark)
+    c = _collection(tmp_path, "louvre", "louvre", corpus)
+    con = db.connect(c)
+    discovery.sync_collection(con, c)
+    con.close()
+    result = pack_build.build(c, tmp_path / "pack", sign=False, log=lambda *_: None)
+    assert result.records == len(arks) and not result.interrupted
+    got = [r for p in sorted((tmp_path / "pack" / "records").rglob("*.jsonl.zst"))
+           for r in pack_records.iter_records(p)]
+    assert [r["native_id"] for r in got] == [al.native_id_of(a) for a in arks]
+    assert [r["uid"] for r in got] == [f"louvre:{al.native_id_of(a)}" for a in arks]
+    assert [r["extra"]["arkId"] for r in got] == arks
+    assert all(r["origin_hash"] for r in got)
