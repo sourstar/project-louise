@@ -684,6 +684,22 @@ documents a list at 5–8 ms each. A rerank's cost in Q8_0 therefore cannot fall
 engine, whatever the length; only fewer forward passes (several documents in one) or an 8-bit kernel at
 this width would change it.
 
-To confirm on the card (asked of München): the 22 lists' difference against their document count and
-tokens (predicted about 5–8 ms per document and nothing per token), and one document at four lengths
-(the difference constant while f16's own time grows).
+**Measured by München, 2026-12-12** (the live f16 entry and the q8 test entry; node paused, warm, one job,
+f16 and q8 alternating; raw: /root/measure/q8/rrwhy.out on the node):
+- the 22 captured lists (2–31 documents, 150–30,086 tokens), median of 3 each: f16 11,695 ms in all, Q8_0
+  12,998 (+11 %). Fit with no intercept: Δ = 4.01 ms a document + 1.65 ms per 1,000 tokens, residual sd 4.1 ms;
+- one document, 10 warm calls each:
+
+| tokens | f16 | Q8_0 | Δ |
+|---|---|---|---|
+| 76 | 13.0 ms | 13.3 ms | 0.2 ms |
+| 268 | 23.9 ms | 28.9 ms | 5.0 ms |
+| 1,036 | 67.6 ms | 72.8 ms | 5.3 ms |
+| 2,060 | 159.2 ms | 165.9 ms | 6.7 ms |
+
+The prediction holds. Above 80 tokens a document, Q8_0 pays f16's work plus a near-fixed 5–7 ms for the
+dequantization. Under 80 tokens, the XMX batch path's 8-bit kernel takes the matrix and costs nothing more.
+The +19 % of the first measurement was +11 % on the same lists here. An 8-bit reranker can match f16 on
+this engine only with a new kernel for wide batches (an 8-bit XMX GEMM, or a fused dequantize-in-GEMM that
+decodes each weight tile once for a wide N), or with several documents in one forward pass, which changes
+the batch and so the scores' last bits.
