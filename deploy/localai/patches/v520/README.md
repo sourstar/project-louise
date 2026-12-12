@@ -441,3 +441,27 @@ The rollback is `27a992072e6e` (server 0018).
   refused cleanly with `no_room_on_device` after the gate.
 - Build from a standalone clone. In a git worktree, `--version` reads `dev`, because the Dockerfile's
   `COPY ./.git` copies only the gitlink file.
+
+## Q8_0 past the 8-bit kernels through oneDNN (`engine-520-q8-dnn`, 2026-12-12)
+
+`engine-520-speech-vad62` plus `0055`. The operator: "2 first then 3" (`docs/notes/translator-choice.md`, "The engine
+change: Q8_0 through oneDNN's s8 weights"). A Q8_0 product wider than the 8-bit kernels take (more than XMX's 80
+columns) goes to oneDNN's matmul on the s8 weights, in oneDNN's deterministic mode, instead of dequantizing every weight
+to f16 at every product. It is behind `GGML_SYCL_Q8_0_DNN=1` in a model's YAML `env`, off by default: no live model's
+bytes change.
+
+| | base | patches | tree after the last |
+|---|---|---|---|
+| Q8_0 engine (`../staged/engine-520-q8-dnn.series`) | the same | P1 + 54 | `d19f8c8c` (`41946810` before 0055) |
+
+| commit | inner | what it does |
+|---|---|---|
+| `0055` | 1053 | `ggml-sycl`: under `GGML_SYCL_Q8_0_DNN=1`, a Q8_0 product that reaches `ggml_sycl_op_mul_mat_sycl` (past MMVQ and XMX) is oneDNN's matmul: src f16 `{M,K}`, weights s8 `{K,N}` read in place from the reordered layout, f16 scales per 32 along K (`set_scales` on `DNNL_ARG_WEIGHTS`, groups `{32,1}`), `fpmath f16`, `set_deterministic(true)`, f32 out. A weight is reordered at its first product. The scales are transposed once into a copy beside the weight (N·K/16 bytes), freed when the buffer is freed, reset or parked. One primitive per shape `{M,N,K,ldc}`, at most 4,096. A shape oneDNN has only `ref` for, or refuses, goes through the f16 route with a warning. `mul_mat_uses_onednn()` reports it, so no SYCL graph is recorded over it. `GGML_SYCL_ENABLE_DNN` is not read. test-backend-ops: Q8_0 at 81, 128 and 268 columns, reordered first and not, src1 over a batch of two, and 268 × a 512 × 2048 weight |
+
+Engine name `6ba8ed36ef84` (`NAME_ONLY=1`): `sycl_f16-6ba8ed36ef84`.
+
+Checked here: the 80 inner patches and 1053 apply to `7c02357` with no fuzz; `ggml-sycl` and test-backend-ops build
+with oneAPI 2025.3 (the live engine's toolchain: icpx 2025.3, oneDNN 3.9, oneMKL 2025.3), `GGML_SYCL_F16=ON`, with no
+error or new warning. The run of the new cases on the CPU SYCL device is under way (its first kernel compile).
+
+Not checked here: anything on the card. Swapping engines and any model's `env` need the operator's own word.

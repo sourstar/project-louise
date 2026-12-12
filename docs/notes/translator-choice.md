@@ -716,8 +716,8 @@ The operator: "Check if such a kernel is already available, check also vllm". Re
 - **oneDNN: yes, as a library call.** A matmul with f16 activations and s8 weights with K-grouped f16
   scales ("weights decompression"), on Intel GPUs since v3.5. vLLM's int4_gemm_w4a16.h is the same call
   for u4 (`set_scales` with `{group_size, 1}`, `fpmath_mode::f16, true`). Q8_0 is exactly s8 with one
-  f16 scale per 32 along K, and no zero point. Our engine already links oneDNN (oneAPI 2026.2,
-  `DnnlGemmWrapper`).
+  f16 scale per 32 along K, and no zero point. Our engine already links oneDNN (oneAPI 2025.3: DPC++
+  2025.3.3, oneDNN 3.9.1, read on the live engine by München; `DnnlGemmWrapper`).
   - It needs the weights laid out once: the int8 values apart from the scales, and the scales as
     [K/32][N]. The bytes and the size stay the same.
   - It computes in f16, so at best it matches f16's time; it removes the 5–7 ms a document, it is not
@@ -801,3 +801,32 @@ The operator: "Check if such a kernel is already available, check also vllm". Re
     - **A row's bytes depend on the batch size** for oneMKL and oneDNN f16 (0/7 products equal across
       M). They are the same only for the per-channel ceiling and the reordered s8 weights. One document
       per forward pass is therefore what keeps a score's bytes (`parallel:1`).
+
+### The engine change: Q8_0 through oneDNN's s8 weights (2026-12-12)
+
+The operator: "2 first then 3". `engine-520-q8-dnn` is the live `engine-520-speech-vad62` plus
+v520/engine/0055 (inner 1053), engine `sycl_f16-6ba8ed36ef84` (deploy/localai/patches/v520/README.md).
+- **What it does.** Under `GGML_SYCL_Q8_0_DNN=1` in a model's YAML `env`, a Q8_0 product wider than
+  XMX's 80 columns goes to oneDNN's s8-weight matmul. This is the benchmark's `dnn_w8a16`,
+  deterministic: Q8_0 at f16's speed, within ±3 %. It replaces dequantizing every weight to f16 at
+  every product. Off by default: no live model's bytes change.
+- **How.**
+  - The weights are read in place: the reordered layout already holds the s8 matrix.
+  - A weight is reordered at its first product. Otherwise a reranker's first wide product would take
+    another route than its later ones, and the same input could give other bytes on its first call.
+  - The scales are transposed once into a copy beside the weight. That is N·K/16 bytes: 60.8 MB for the
+    1B reranker. The pool no longer holds the f16 copy of a weight, up to 32 MB for the largest matrix.
+  - The copy is freed when the buffer is parked, reset or freed, and made again at the next product.
+  - Primitives are cached per shape. oneDNN keys its compiled kernel without M, N or K, so a new
+    length costs only the descriptor.
+  - A shape with only oneDNN's `ref`, or refused, takes the f16 route and says so in the log.
+  - No SYCL graph is recorded over it.
+  - `GGML_SYCL_ENABLE_DNN=0` stays: invariant 12's Intel mode keeps oneDNN's f16 GEMMs off, and this
+    route is deterministic by its own attribute.
+- **Checked here.** 1053 applies after the 80 inner patches with no fuzz; it builds with oneAPI 2025.3,
+  the live engine's toolchain. The CPU-device run of the new test-backend-ops cases is under way.
+- **On the card, before any use (München).** Build; test-backend-ops `MUL_MAT` Q8_0 with the switch on
+  and off. Then the reranker's Q8_0 file in a copy entry with the switch: time a document over the 22
+  lists, against f16 and against the live Q8_0 route; score bytes; reproducibility over 3 fresh loads
+  and both orders. Then park and unpark with the switch, and the log line. No live YAML changes without
+  the operator's word. Option 1 (the reranker at Q8_0 live, 0.7 GiB freed) waits for these numbers.
