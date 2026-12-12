@@ -1742,10 +1742,8 @@ def _relay_search_traced(job: relay.Job, body: AskQueryBody, trace) -> dict:
     # every model the question will meet, loaded ahead of its stage in the
     # room measured (operator, 2026-11-24; question_card.load_ahead)
     ahead = question_card.load_ahead(cols, speed=body.speed)
-    from . import reading
     try:
-        with mt.speed(body.speed), reading.quality(not body.speed):
-            result = _ask_result(body)
+        result = _ask_result(body)
     finally:
         ahead.stop()
     if trace is not None:
@@ -1765,10 +1763,8 @@ def _relay_ahead(job: relay.Job, body: AskQueryBody) -> None:
     `run`: its turn, the card free of any person, `dispatch.ahead()`). Its
     result is kept as a search's (`keep_search`) and said as one; nothing of
     the card is arranged for it (question_card: that is a person's question's)."""
-    from . import reading
-
     def work() -> dict:
-        with _logged_as("ask-ahead"), mt.speed(body.speed), reading.quality(not body.speed):
+        with _logged_as("ask-ahead"):
             return _ask_result(body)
     try:
         result = followups.run(job, work)
@@ -2256,7 +2252,12 @@ def _ask_result(body: AskQueryBody) -> dict:
     s = condense.standalone([t.model_dump() for t in body.history], body.query)
     if s.changed:
         body = body.model_copy(update={"query": s.text})
-    return condense.mark(_ask_searched(body), s)
+    # THE READER'S SPEED, ON EVERY PATH (2026-12-12): set here, where every
+    # Ask search passes — /ask/query called this without it, and its Speed
+    # translated by the translation model all the same (München's bench)
+    from . import reading
+    with mt.speed(body.speed), reading.quality(not body.speed):
+        return condense.mark(_ask_searched(body), s)
 
 
 def _ask_searched(body: AskQueryBody) -> dict:
