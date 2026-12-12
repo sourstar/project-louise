@@ -51,7 +51,10 @@ def test_the_common_engine_imports_no_origin_s_own_module():
         "__init__", "aimd", "backoff", "budget", "checksum", "fetch_settings", "claim", "engine", "mirrors", "seeding", "spec", "specs",
         "transports", "transport_https", "transport_ftp", "transport_rsync", "transport_hf_hub",
         "transport_torrent", "torrent_collection", "torrent_landed", "torrent_publish",
-        "updatefiles", "zipdelta", "file_origin", "member_origin", "unit_origin"}
+        "updatefiles", "zipdelta", "file_origin", "member_origin", "unit_origin",
+        # the fetch hold at a period's cutoff (06 §6.2 record-date): common, by
+        # the collection's cutoff rule (app/pack/cutoff.py), naming no origin
+        "cutoff_hold"}
     for rel in COMMON:
         bad = (_imports(rel) & per_origin) - set(NOT_YET_MOVED)
         assert not bad, f"{rel} imports {sorted(bad)}: declare an Inventory/UnitFetcher on the spec instead"
