@@ -425,9 +425,25 @@ class MetListing:
                 raise TransportError(f"met: {base}/{OBJECTS}: {last} after {ATTEMPTS} attempts")
         ids = got.get("objectIDs") if isinstance(got, dict) else None
         total = got.get("total") if isinstance(got, dict) else None
+        # AN ANSWER THAT CANNOT BE THE CATALOGUE IS THE ORIGIN'S EPISODE, and
+        # the pass is DEFERRED (a `ListingDeferred` is an httpx.TransportError:
+        # the worker asks again on its episode backoff), never planned on it.
+        # München, 2026-12-12 00:57:50Z: a 200 with `total` 0 and an empty
+        # `objectIDs` (503,701 at 23:15Z and again when asked after) passed
+        # the check below, total == len == 0, and the pass planned "1 listed —
+        # 0 to fetch" with 280k objects still to fetch. Empty is refused, not
+        # a drop below some fraction: a listing that omits a held object drops
+        # nothing (the engine fetches what is listed and leaves the rest), so
+        # a partial answer costs a pass's time, never data, and no threshold
+        # has a measurement behind it. THE TEMPLATE'S RULE: louvre.py says the same
+        from .transport_https import ListingDeferred
         if not isinstance(ids, list) or (isinstance(total, int) and total != len(ids)):
-            raise TransportError(f"met: the listing states {total!r} objects and gives "
-                                 f"{len(ids) if isinstance(ids, list) else 'no list'}")
+            raise ListingDeferred(f"met: the listing states {total!r} objects and gives "
+                                  f"{len(ids) if isinstance(ids, list) else 'no list'}; "
+                                  f"nothing is planned from it")
+        if not ids:
+            raise ListingDeferred(f"met: the listing gives no object (total {total!r}); "
+                                  f"the catalogue does not empty, nothing is planned from it")
         out = [RemoteFile(rel_path=CSV_PATH, remote=CSV_REMOTE)]
         for oid in sorted({int(i) for i in ids}):
             out.append(RemoteFile(rel_path=unit_path(oid), remote=f"{OBJECTS}/{oid}"))

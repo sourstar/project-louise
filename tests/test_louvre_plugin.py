@@ -299,6 +299,24 @@ def test_a_part_that_cannot_be_read_fails_the_listing(monkeypatch):
         al.objects_of(_part(("https://collections.louvre.fr/ark:/53355/cl010000780", None)))
 
 
+def test_a_sitemap_that_lists_no_object_defers_the_pass(monkeypatch):
+    """The template's rule (met.py, München 2026-12-12): a catalogue that
+    lists nothing is the origin's episode, deferred and asked again — never
+    a listing of 0 objects planned on."""
+    import contextlib
+
+    from app import worker
+    from app.acquire.transport_https import ListingDeferred
+    monkeypatch.setattr(al.budget, "acquire_bytes", lambda n: None)
+    empty = {k: _part(("https://collections.louvre.fr/", None)) for k in PARTS}
+    client = _Client(empty)
+    with pytest.raises(ListingDeferred, match="list no object") as got:
+        list(al.LouvreListing(client_factory=lambda: contextlib.nullcontext(client)).list(EP, None))
+    assert worker._origins_episode(got.value)
+    with pytest.raises(ListingDeferred, match="names no part"):
+        al.parts_of(b'<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></sitemapindex>')
+
+
 # ---- the units -----------------------------------------------------------------
 
 class _Transport:

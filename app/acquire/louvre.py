@@ -169,7 +169,8 @@ def parts_of(index: bytes) -> list[str]:
         if m.group(1) not in out:
             out.append(m.group(1))
     if not out:
-        raise TransportError("louvre: the sitemap index names no part")
+        from .transport_https import ListingDeferred     # an empty answer defers (LouvreListing.list)
+        raise ListingDeferred("louvre: the sitemap index names no part; nothing is planned from it")
     return out
 
 
@@ -298,6 +299,13 @@ class LouvreListing:
                 read += was_read
                 for ark, s in objects.items():
                     found[ark] = max(s, found.get(ark, s))
+        if not found:
+            # THE TEMPLATE'S RULE (met.py `MetListing.list`, München 2026-12-12):
+            # a catalogue that lists no object is the origin's episode — the
+            # pass is deferred and asked again, never planned on it
+            from .transport_https import ListingDeferred
+            raise ListingDeferred(f"louvre: the sitemap's {len(parts)} part(s) list no object; "
+                                  f"the catalogue does not empty, nothing is planned from it")
         now = self._clock()
         self._reports.append(f"listing: {len(found):,} objects in {len(parts)} sitemap part(s), "
                              f"{read} read, {len(parts) - read} unchanged (ETag)")

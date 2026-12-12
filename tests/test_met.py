@@ -200,6 +200,42 @@ def test_listing_never_truncates(monkeypatch):
             Endpoint(transport=Transport.HTTPS, url=acquire_met.API_URL), ACQUIRE_REGISTRY["met"], None))
 
 
+def test_a_listing_that_cannot_be_the_catalogue_defers_the_pass(monkeypatch):
+    """München, 2026-12-12 00:57:50Z: a 200 with `total` 0 and an empty
+    `objectIDs` passed `total == len(ids)`, and the pass planned "1 listed —
+    0 to fetch" with 280k objects still to fetch. An empty answer, one that
+    contradicts its own total, or one with no list is the ORIGIN'S EPISODE:
+    deferred (an httpx.TransportError, which the worker asks again on its
+    backoff), never planned on, never "failed"."""
+    import threading
+    from dataclasses import replace
+
+    import httpx
+
+    from app import worker
+    from app.acquire import engine, mirrors
+    from app.acquire.transport_https import ListingDeferred
+    from app.transfer.bucket import Priority
+    monkeypatch.setattr(acquire_met.budget, "acquire_bytes", lambda n: None)
+    ep = Endpoint(transport=Transport.HTTPS, url=acquire_met.API_URL)
+    for body in ({"total": 0, "objectIDs": []}, {"objectIDs": []},
+                 {"total": 4, "objectIDs": [1, 2]}, {"total": 0, "objectIDs": None}):
+        client = _Client([_Resp(200, body)])
+        with pytest.raises(ListingDeferred) as got:
+            list(acquire_met.MetListing(client_factory=lambda: client).list(ep, ACQUIRE_REGISTRY["met"], None))
+        assert isinstance(got.value, httpx.TransportError) and worker._origins_episode(got.value), body
+    # through the pass's own listing (a stop: the refusal rule is read): the
+    # same deferral reaches the worker, nothing is listed
+    client = _Client([_Resp(200, {"total": 0, "objectIDs": []})])
+    spec = replace(ACQUIRE_REGISTRY["met"], inventory=acquire_met.MetListing(client_factory=lambda: client))
+    try:
+        with pytest.raises(ListingDeferred, match="no object"):
+            engine._list_and_filter(spec, next(iter(spec.profiles)), endpoints=[ep], stop=threading.Event(),
+                                    priority=Priority.BACKFILL)
+    finally:
+        mirrors.reset_down_state()
+
+
 class _Transport:
     """Serves the fixture's bytes by URL path, as HttpsTransport.fetch_one would."""
 
