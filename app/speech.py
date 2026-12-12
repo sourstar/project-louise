@@ -385,6 +385,21 @@ def _arm(holder: str) -> None:
         t.start()
 
 
+def hold_ahead(url: str, models: Iterable[str | None], holder: str) -> None:
+    """THE CALL THAT IS COMING, PINNED BEFORE IT (operator, 2026-12-12: the
+    translator loaded as a person starts to speak): `holder`'s models pinned
+    now and released IDLE_S from now unless a call re-arms them — the
+    microphone is open, its clip is on its way, and a load made meanwhile
+    (the translator's, app/warmup.py `translator_ahead`) must not take the
+    card from them. Counts no call in flight: a question that starts with
+    the clip still unsent takes the pins as from any idle holder
+    (`release_idle`)."""
+    for m in models:
+        if m:
+            model_pins.hold(url, m, holder)
+    _arm(holder)
+
+
 @contextmanager
 def pinned(url: str, models: Iterable[str | None], holder: str = HOLDER) -> Iterator[None]:
     """`with pinned(url, [model], holder):` around one call of a run of them

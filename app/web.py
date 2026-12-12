@@ -2084,10 +2084,13 @@ async def ask_voice_heard(request: Request):
     print(f"{time.strftime('%H:%M:%S')} [voice] heard {seconds:.1f} s, vad {vad}, stt {stt_s} s: {outcome}",
           flush=True)
     if out.addressed:
-        from . import idle_trim
+        from . import idle_trim, warmup
         idle_trim.note()                             # a question, for the web's idle clock too
         with dispatch.question():
             pass
+        # a hands-free clip is a question only once heard addressed: its
+        # translator is loaded from here, beside the page's search request
+        warmup.translator_ahead("a spoken question heard")
     answer = out.as_dict()
     if ident is not None and out.addressed and out.command in (None, "pick"):
         # compared NOW, a question's only, with what the thread embedded by
@@ -2100,16 +2103,40 @@ async def ask_voice_heard(request: Request):
     return answer
 
 
+#: what `/ask/active?starting=` names: a question being typed, or spoken into
+#: the microphone just opened
+STARTING = ("typing", "mic")
+
+
 @ask_router.post("/ask/active")
-def ask_active():
+def ask_active(starting: str | None = None):
     """THE PAGE'S ACTIVITY (operator, 2026-11-09; docs/notes/ask-card-workflow.md
     spec 6): audio playing, the microphone in use. The question stays open —
     the node's claim renewed for dispatch.QUESTION_LINGER_S — so corpus work
-    resumes only after that long with no activity at all."""
+    resumes only after that long with no activity at all.
+
+    `starting` (operator, 2026-12-12: "When a user starts typing a query, or
+    recording an audio for a query, I would like to preload MADLAD"): a
+    question is being written ("typing") or spoken ("mic"). After the claim
+    — which stands corpus work aside and frees its pins, so the load has its
+    room — the translator is loaded in the background
+    (app/warmup.py `translator_ahead`); for "mic" the speech-to-text and VAD
+    models are pinned first for the clip on its way (`transcribe.expect_clip`),
+    so that load does not take their place. Anything else is the plain ping."""
     from .rage import dispatch
     with dispatch.question():
         pass
-    return {"linger_s": dispatch.QUESTION_LINGER_S}
+    out: dict[str, object] = {"linger_s": dispatch.QUESTION_LINGER_S}
+    if starting in STARTING:
+        from . import transcribe, warmup
+        if starting == "mic":
+            try:
+                transcribe.expect_clip()
+            except Exception as e:   # noqa: BLE001 — a pin ahead costs room, never the recording
+                print(f"{time.strftime('%H:%M:%S')} [web warn:voice] microphone open: voice models not "
+                      f"pinned ahead: {type(e).__name__}: {str(e)[:200]}", flush=True)
+        out["translator"] = warmup.translator_ahead("microphone opened" if starting == "mic" else "typing")
+    return out
 
 
 @ask_router.post("/ask/relay")
