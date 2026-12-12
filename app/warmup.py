@@ -116,6 +116,65 @@ def warm_all(why: str, only: set[str] | None = None) -> None:
             _log(f"{name}: not warmed ({why}): {type(e).__name__}: {str(e)[:200]}")
 
 
+#: one translator warm ahead of a question at a time, node-wide in this process
+_ahead_lock = threading.Lock()
+_ahead_running = False
+
+
+def translator_ahead(why: str) -> str:
+    """THE TRANSLATOR LOADED AS A PERSON STARTS A QUESTION (operator,
+    2026-12-12: "When a user starts typing a query, or recording an audio for
+    a query, I would like to preload MADLAD to be ready for the
+    translation"): `translate.warm` on a thread of its own, so its cold load
+    (6.5–12.3 s measured 2026-11-09, 23 s on 2026-10-27) runs while the
+    question is still being written or spoken, not after it is asked. The
+    page says when (`POST /ask/active?starting=typing|mic`, one a minute at
+    most); the question's own `translate.warm` joins a load in flight
+    (app/model_load.py: one warm per model at a time). Held back as every
+    preload is (`held_by_the_mode`: a paused node's card is the operator's);
+    off with the background warm (`LOUISE_WARMUP=0`). Returns what was done:
+    "started", "in flight", or why nothing was. Its line says how long the
+    load took, or that there was none to wait for (loaded already)."""
+    global _ahead_running
+    if os.getenv("LOUISE_WARMUP", "1") == "0":
+        return "off"
+    from app import config
+    if not (config.TRANSLATE_MODEL and config.TRANSLATE_URL):
+        return "no translator"
+    held = held_by_the_mode()
+    if held is not None:
+        return f"held: {held}"
+    with _ahead_lock:
+        if _ahead_running:
+            return "in flight"
+        _ahead_running = True
+    try:
+        threading.Thread(target=_translator_ahead, args=(why,), name="warmup-translator-ahead",
+                         daemon=True).start()
+    except Exception:
+        with _ahead_lock:
+            _ahead_running = False
+        raise
+    return "started"
+
+
+def _translator_ahead(why: str) -> None:
+    global _ahead_running
+    from app import config, translate
+    t0 = time.monotonic()
+    try:
+        waited = translate.warm()
+        _log(f"{config.TRANSLATE_MODEL}: " + ("no load to wait for" if waited is None
+                                               else f"ready after {time.monotonic() - t0:.1f} s")
+             + f" (ahead of a question: {why})")
+    except Exception as e:   # noqa: BLE001 — a warm ahead never fails anything; the question loads it
+        _log(f"{config.TRANSLATE_MODEL}: not warmed ahead of a question ({why}): "
+             f"{type(e).__name__}: {str(e)[:200]}")
+    finally:
+        with _ahead_lock:
+            _ahead_running = False
+
+
 def _back(up: dict[str, bool]) -> set[str]:
     """The model servers that answer now after not answering at the last
     look (`up`, updated in place): a restart, as far as one can be seen."""

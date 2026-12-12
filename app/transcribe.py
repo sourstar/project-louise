@@ -221,6 +221,22 @@ def _error(status: int, message: str, vad: str) -> Answer:
                                      ensure_ascii=False).encode(), JSON, vad)
 
 
+def expect_clip(url: str | None = None) -> list[str]:
+    """The microphone is open: the node's VAD and speech-to-text models
+    pinned for the clip on its way (`speech.hold_ahead`, HOLDER), so the
+    translator loaded meanwhile does not take their place on the card.
+    Returns the models pinned; none where the node sets none, or its
+    platform file does not load (the clip then says why, as it does now)."""
+    try:
+        node = voice.settings()
+    except voice.LOAD_ERRORS:
+        return []
+    models = [m for m in (node.vad_model, node.stt_model) if m]
+    if models:
+        speech.hold_ahead((url or voice.server()).rstrip("/"), models, HOLDER)
+    return models
+
+
 def transcribe(audio: bytes, filename: str, content_type: str, fields: list[tuple[str, str]],
                url: str | None = None, deadline_s: float | None = None,
                on_speech: Callable[[bytes], None] | None = None) -> Answer:

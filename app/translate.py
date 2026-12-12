@@ -104,16 +104,17 @@ def _batch_bound(request: dict) -> int:
     return min(32768, 256 + sum(2 * estimate_tokens(str(it.get("text", ""))) + 64 for it in items))
 
 
-def warm() -> None:
+def warm() -> float | None:
     """Load the translation model before a request when TRANSLATE_URL's
     runner says it is not loaded (app/model_load.py; operator, 2026-10-09:
     "Timeouts shall not include cold start"): one item, bounded by the
     model's load bound, so TIMEOUT_S — and the language list's 10 s, which a
     25 s load used to spend whole — is the request's alone. A load past its
     bound raises `model_load.LoadTimeout`; every caller here turns that into
-    its usual empty answer."""
+    its usual empty answer. Returns the seconds waited for the load, None
+    when it was loaded already (`model_load.ensure_loaded`)."""
     if not config.TRANSLATE_MODEL:
-        return
+        return None
 
     def warm_request(bound_s: float) -> None:
         # the shape probe asks the model's tokenizer, which loads the model
@@ -128,8 +129,8 @@ def warm() -> None:
     # a question's translator the host cannot hold is dropped AT ONCE: the untranslated query is
     # its fallback (operator, 2026-12-10, app/model_evict.py `step_goes_on_without`)
     with model_evict.step_goes_on_without():
-        model_load.ensure_loaded(config.TRANSLATE_URL, config.TRANSLATE_MODEL, warm_request,
-                                 caller="translation", max_age_s=0.0)
+        return model_load.ensure_loaded(config.TRANSLATE_URL, config.TRANSLATE_MODEL, warm_request,
+                                        caller="translation", max_age_s=0.0)
 
 
 def languages() -> frozenset[str]:

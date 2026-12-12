@@ -1743,6 +1743,15 @@ function linkCitations(){
 placeReport();
 wireHits();
 relayRestore();
+// THE TRANSLATOR LOADED AS A QUESTION IS TYPED (operator, 2026-12-12): the
+// first keystroke tells the node a question is coming, so its translator
+// (MADLAD) loads while the question is written, not after it is asked
+// (app/web.py `ask_active`, app/warmup.py `translator_ahead`) — one a minute at most
+const AHEAD_EVERY_MS=60000; let aheadAt=0;
+document.getElementById('q').addEventListener('input',e=>{
+  const now=Date.now(); if(now-aheadAt<AHEAD_EVERY_MS||!e.target.value.trim())return; aheadAt=now;
+  fetch('/ask/active?starting=typing',{method:'POST'}).catch(()=>{});
+});
 // the question box's height, where the browser has no `field-sizing: content`
 // (the CSS above): grown to its text, within its min-height and max-height
 function fitQuestion(){
