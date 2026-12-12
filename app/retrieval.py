@@ -2306,9 +2306,10 @@ ANSWER_SYSTEM = (
     "may be in a different language than the question: read them in their "
     "language, answer in the user's language. If the sources are insufficient, "
     "say so plainly. Blocks headed REFERENCE FACT are authoritative structured "
-    "facts, not numbered sources: use them and name what they state (an act by "
-    "its title, a gene by its symbol), but never cite them — no [n] and no other "
-    "bracketed tag for them; only the numbered sources are cited, as [n]."
+    "facts, not numbered sources: use them and name what they state in your "
+    "own sentence (an act by its title, a gene by its symbol), but never cite "
+    "them and never write the words REFERENCE FACT — no [n], no bracketed or "
+    "parenthesised tag for them; only the numbered sources are cited, as [n]."
 )
 #: the header of a pinned fact's block (2026-12-12: headed "[reference]", the
 #: model took it for a citation and wrote "[reference][1]" in Normattiva's

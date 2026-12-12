@@ -83,3 +83,37 @@ def test_the_streamed_answer_cites_only_numbers(monkeypatch, quiet):
     parts = list(api.answer_parts(_body(stream=True), "q", _result(), 0.0, con=object()))
     assert "".join(v for k, v in parts if k == "delta") == \
         "La legge n. 104 [1] tutela i disabili [Refer"
+
+
+# --- the header copied with the fact inside (München, live, 2026-12-12) ---------
+
+LIVE = [
+    ("… trainati e servizi di traghettamento marittimo [REFERENCE FACT: LEGGE 23 giugno 2025, n. 104].",
+     "… trainati e servizi di traghettamento marittimo (LEGGE 23 giugno 2025, n. 104)."),
+    ("… immobili pubblici oggetto di cartolarizzazione [REFERENCE FACT: LEGGE 23 aprile 2004, n. 104].",
+     "… immobili pubblici oggetto di cartolarizzazione (LEGGE 23 aprile 2004, n. 104)."),
+    ("… identificate nelle fonti strutturate (REFERENCE FACT) e nei testi normativi citati",
+     "… identificate nelle fonti strutturate e nei testi normativi citati"),
+    ("x [REFERENCE FACT: LEGGE 5 febbraio 1992, n. 104][2] y",
+     "x (LEGGE 5 febbraio 1992, n. 104) [2] y"),
+    ("La legge n. 104 [reference][1] tutela [reference] i disabili.",
+     "La legge n. 104 [1] tutela i disabili."),
+]
+
+
+@pytest.mark.parametrize("text,want", LIVE)
+def test_a_tag_keeps_what_it_names_and_drops_its_label(text, want):
+    """The act a tag names is information, kept; the label is not."""
+    assert citations.clean(text) == want
+
+
+@pytest.mark.parametrize("text,want", LIVE)
+@pytest.mark.parametrize("size", [1, 2, 3, 5, 8, 13])
+def test_the_stream_writes_what_the_whole_answer_would(text, want, size):
+    assert _streamed([text[i:i + size] for i in range(0, len(text), size)]) == want
+
+
+def test_the_prompt_forbids_the_words():
+    from app import retrieval
+    assert "never write the words REFERENCE FACT" in retrieval.ANSWER_SYSTEM
+    assert retrieval.FACT_HEAD.rstrip(":").lower() in citations.LABELS
