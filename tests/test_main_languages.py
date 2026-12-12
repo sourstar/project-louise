@@ -392,3 +392,41 @@ def test_a_restriction_with_another_core_translates_it_anew(isolated_config, mon
     p = language_plan.plan("whale hunt, German books only", [c], True)
     assert p.only == ("de",) and p.translations == {"de": "[de] whale hunt"}
     assert calls[-1] == ["de"] and len(calls) == 2, calls
+
+
+@pytest.mark.parametrize("scope", ["main", "extended", "all"])
+@pytest.mark.parametrize("ahead", [False, True])
+def test_nothing_is_translated_into_a_language_no_selected_collection_holds(
+        isolated_config, monkeypatch, scope, ahead):
+    """Operator, 2026-12-12: "Translate only into languages the selected
+    collections hold" — in every scope, through the translation model (asked
+    beside the reading) or the chat model, and a restriction naming a
+    language none holds asks for no translation at all."""
+    c = collections_mod.default_collection()
+    _dominant(c)
+    held = {"en", "de", "fr", "hu", "la"}
+    asked: list = []
+    if ahead:
+        calls = _fake_mt(monkeypatch, 0.0)
+    else:
+        calls = []
+        monkeypatch.setattr(llm, "translate_query",
+                            lambda q, langs: asked.append(sorted(langs)) or {l: q for l in langs})
+    monkeypatch.setattr(llm, "language_restriction", lambda q: llm.Reading([], q, "it"))
+    language_plan._cache.clear()
+    p = language_plan.plan("la caccia alla balena", [c], True, every=scope)
+    every_asked = {l for call in calls + asked for l in call}
+    assert every_asked and every_asked <= held, every_asked
+    assert set(p.translations) <= held
+    monkeypatch.setattr(llm, "language_restriction",
+                        lambda q: llm.Reading(["ja"], q, "it"))
+    language_plan._cache.clear()
+    before = len(calls + asked)
+    p = language_plan.plan("la caccia alla balena, in giapponese", [c], True, every=scope)
+    assert p.translations == {}, p.translations
+    # the translation asked beside the reading went to held languages only,
+    # and is dropped; no call is ever made for "ja"
+    later = [l for call in (calls + asked)[before:] for l in call]
+    assert "ja" not in later and set(later) <= held, later
+    if not ahead:
+        assert later == [], "the chat model's path asks nothing"
