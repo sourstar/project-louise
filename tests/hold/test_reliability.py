@@ -111,9 +111,7 @@ def test_an_entry_of_another_method_than_hers_is_refused():
     (lambda e: e.update(stratum={"not a field": "x"}), "stratum"),
     (lambda e: e.update(carried_from=e["method"]), "carried_from"),
     (lambda e: e.update(R="80.9"), "unknown"),
-    (lambda e: e.update(adopted=None), "adopted"),
-    (lambda e: e.update(adopted="12 Dec 2026", carried_from="sha256:" + "b" * 64), "adopted"),
-    (lambda e: e.update(adopted="2026-12-12"), "names no method"),
+    (lambda e: e.update(adopted="2026-12-12"), "unknown"),     # 2ec14ec1's key, withdrawn the same day
 ])
 def test_a_malformed_entry_is_refused(change, words):
     e = _entry()
@@ -161,67 +159,96 @@ def test_load_reads_a_list_or_one_entry(tmp_path):
 
 
 # --------------------------------------------------------------------------
-# an index ADOPTED from another step-sister (09 §9.3, amended 2026-12-12;
-# operator: "Use the same reliability index of the Met described")
+# the index is the AUTHOR's (09 §9.3, amended 2026-12-12; the operator: "the
+# reliability index is to deal with the error rate of the machine made
+# descriptions … for the same reason the author tag must be implemented as in
+# the met described")
 
 #: the Louvre's attribution fields (app/plugins/louvre/source.py), against
 #: the Met's in `_check`: the two sisters' methods differ in `check.fields`
 LOUVRE_FIELDS = {"makers": ["creators"], "begin": "extra.dateCreated.startYear",
                  "end": "extra.dateCreated.endYear", "date": "extra.displayDateCreated"}
+MET_SAMPLE = {"id": "met-campaign-1+met-campaign-2", "seed": None}
 
 
-def _sister(entries=None, fields=None):
-    d = _step(check=_check(**({"fields": fields} if fields else {})))
-    c = cx.from_dict(d)
-    if entries is None:
-        return c
-    d["version"] = cx.RELIABILITY_VERSION
-    d["reliability"] = entries(rel.method_digest(d["step_of"]["method"]))
+def _sister(entries=None, fields=None, **method):
+    """A step-sister (`_step` with a check); with `entries(legacy, author)`,
+    at 14 with the entries it returns for her two possible keys."""
+    d = _step(check=_check(**({"fields": fields} if fields else {})), **method)
+    if entries is not None:
+        m = d["step_of"]["method"]
+        d["version"] = cx.RELIABILITY_VERSION
+        d["reliability"] = sorted(entries(rel.method_digest(m), rel.author_digest(m)), key=rel.sort_key)
     return cx.from_dict(d)
 
 
-def test_an_adopted_entry_is_valid_and_absent_elsewhere_so_no_entry_written_moves():
-    e = _entry(carried_from="sha256:" + "b" * 64, adopted="2026-12-12")
-    rel.validate([e])
-    assert "adopted" not in _entry(), "an entry not adopted carries no key, never null"
-    assert rel.shown(e) == rel.shown(_entry(carried_from="sha256:" + "b" * 64))
+def test_the_author_tag_is_the_12_06_shape_and_only_model_and_prompt_move_its_key():
+    m = _step()["step_of"]["method"]
+    assert rel.author_of(m) == {"kind": "model", "id": "Qwen3.6-35B-A3B", "model": "sha256:" + "1" * 64,
+                                "prompt": "sha256:" + m["prompt"]["sha256"]}
+    key = rel.author_digest(m)
+    assert key == rel.method_digest(rel.author_of(m)) != rel.method_digest(m)
+    for same in ({"check": _check(fields=LOUVRE_FIELDS)}, {"decoding": dict(m["decoding"], max_tokens=1024)},
+                 {"input": dict(m["input"], max_side=2048)}, {"config": "sha256:" + "4" * 64},
+                 {"set": "another"}, {"model": dict(m["model"], precision="Q8_0")}):
+        assert rel.author_digest(_step(**same)["step_of"]["method"]) == key, same
+    for other in ({"model": dict(m["model"], weights="sha256:" + "2" * 64)},
+                  {"model": dict(m["model"], label="another-describer")},
+                  {"prompt": {"sha256": hashlib.sha256(b"Describe.").hexdigest(), "text": "Describe."}}):
+        assert rel.author_digest(_step(**other)["step_of"]["method"]) != key, other
+    with pytest.raises(CodexError, match="author tag"):
+        rel.author_of({"kind": "model", "model": {"weights": "sha256:" + "1" * 64}})
 
 
-def test_adopt_takes_the_sisters_counts_for_her_own_method_naming_the_sisters():
-    met = _sister(lambda m: [_entry(m, GOLDEN["units"], sample={"id": "met-campaign-1+met-campaign-2",
-                                                                "seed": None})])
-    louvre = _sister(fields=LOUVRE_FIELDS)
-    mine = rel.method_digest(louvre.step_of["method"])
-    (a,) = rel.adopt(met, louvre, "2026-12-12")
-    (m,) = met.reliability
-    assert a["method"] == mine != m["method"]
-    assert a["carried_from"] == m["method"] and a["adopted"] == "2026-12-12"
-    assert {k: a[k] for k in ("stratum", "units", "sample", "rubric", "scored")} == \
-        {k: m[k] for k in ("stratum", "units", "sample", "rubric", "scored")}
-    assert rel.r(a) == rel.r(m) and rel.shown(a) == rel.shown(m) == "R 80.9 [79.6, 82.1], 221 units"
-    new = rel.with_index(louvre, rel.adopt(met, louvre, "2026-12-12"))
-    assert new.version == 14 and new.space_id == louvre.space_id
+def test_her_codex_validates_on_the_author_key_and_on_the_whole_method_key_written_12_08():
+    cx.validate(_sister(lambda legacy, author: [_entry(author)]))
+    cx.validate(_sister(lambda legacy, author: [_entry(legacy)]))   # met-described as she is
+    with pytest.raises(CodexError, match="not a method whose claims"):
+        cx.validate(_sister(lambda legacy, author: [_entry("sha256:" + "e" * 64)]))
+
+
+def test_her_own_index_is_re_keyed_on_her_author_counts_and_strata_untouched():
+    met = _sister(lambda legacy, author: [_entry(legacy, GOLDEN["units"], sample=MET_SAMPLE),
+                                          _entry(legacy, stratum={"extra.department": "Asian Art"})])
+    author = rel.author_digest(met.step_of["method"])
+    got = rel.of_author(met, met)
+    assert [e["method"] for e in got] == [author, author]
+    assert [{k: v for k, v in e.items() if k != "method"} for e in got] == \
+        [{k: v for k, v in e.items() if k != "method"} for e in met.reliability]
+    assert [e["stratum"] for e in got] == [{"extra.department": "Asian Art"}, {}]   # 09 §9.3's order
+    assert rel.r(got[1]) == rel.r(met.reliability[1]) == Fraction(3533, 4369)
+    new = rel.with_index(met, got)
+    assert new.space_id == met.space_id and new.collection_id != met.collection_id
     assert cx.loads(new.canonical()) == new
-    assert rel.method_diff(met.step_of["method"], louvre.step_of["method"]) == ["check.fields"]
+    with pytest.raises(CodexError, match="already"):       # a second run writes nothing
+        rel.with_index(new, rel.of_author(new, new))
 
 
-def test_adopt_refuses_no_index_her_own_method_and_a_stratum_of_the_other_source():
+def test_the_louvre_takes_the_mets_pooled_entry_as_it_stands_one_author_one_index():
+    met = _sister(lambda legacy, author: [_entry(author, GOLDEN["units"], sample=MET_SAMPLE),
+                                          _entry(author, stratum={"extra.department": "Asian Art"})])
     louvre = _sister(fields=LOUVRE_FIELDS)
+    (pooled,) = [e for e in met.reliability if not e["stratum"]]
+    assert rel.of_author(met, louvre) == [pooled], "the same entry, byte for byte"
+    met_legacy = _sister(lambda legacy, author: [_entry(legacy, GOLDEN["units"], sample=MET_SAMPLE)])
+    assert rel.of_author(met_legacy, louvre) == [pooled], "re-keyed on the way: the same entry"
+    new = rel.with_index(louvre, [pooled])
+    assert new.version == 14 and new.space_id == louvre.space_id and new.reliability == (pooled,)
+
+
+def test_another_author_no_index_a_stratum_alone_and_a_non_sister_are_refused():
+    met = _sister(lambda legacy, author: [_entry(author)])
+    with pytest.raises(CodexError, match="another author: her descriptions' prompt differ"):
+        rel.of_author(met, _sister(prompt={"sha256": hashlib.sha256(b"Describe.").hexdigest(),
+                                           "text": "Describe."}))
+    m = _step()["step_of"]["method"]
+    with pytest.raises(CodexError, match="another author: her descriptions' model differ"):
+        rel.of_author(met, _sister(model=dict(m["model"], weights="sha256:" + "2" * 64)))
     with pytest.raises(CodexError, match="no reliability index"):
-        rel.adopt(_sister(), louvre, "2026-12-12")
-    same = _sister(lambda m: [_entry(m)])
-    with pytest.raises(CodexError, match="nothing is adopted"):
-        rel.adopt(same, _sister(), "2026-12-12")
-    strata = _sister(lambda m: [_entry(m, stratum={"extra.department": "Asian Art"})])
-    with pytest.raises(CodexError, match="pooled index"):
-        rel.adopt(strata, louvre, "2026-12-12")
+        rel.of_author(_sister(), _sister(fields=LOUVRE_FIELDS))
+    strata = _sister(lambda legacy, author: [_entry(author, stratum={"extra.department": "Asian Art"})])
+    with pytest.raises(CodexError, match="no pooled entry"):
+        rel.of_author(strata, _sister(fields=LOUVRE_FIELDS))
     import dataclasses
-    with pytest.raises(CodexError, match="step-sister"):
-        rel.adopt(cx.from_dict(_v14()), dataclasses.replace(louvre, step_of=None), "2026-12-12")
-
-
-def test_method_diff_names_the_paths_two_levels_deep():
-    a = {"model": {"weights": "w", "label": "x"}, "check": {"version": 3, "fields": {"date": "date"}}}
-    b = {"model": {"weights": "w", "label": "y"}, "check": {"version": 3, "fields": {"date": "d2"}}}
-    assert rel.method_diff(a, b) == ["check.fields", "model.label"]
-    assert rel.method_diff(a, a) == []
+    with pytest.raises(CodexError, match="step-sisters alone"):
+        rel.of_author(met, dataclasses.replace(_sister(), step_of=None))

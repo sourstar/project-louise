@@ -17,6 +17,11 @@ with the Gutenberg-data and Image sessions, through München.*
 - On a disagreement with a 100 % source: "B: fold it under the fact."
 - "Embed the default reliability index in the codex; anyway any peer can
   declare a different score after a review."
+- 2026-12-12: "the reliability index is to deal with the error rate of the
+  machine made descriptions and derives from a profiling campaign we did.
+  Future models or human made descriptions will have an higher reliability
+  index; for the same reason the author tag must be implemented as in the
+  met described" (§3: the key is the AUTHOR).
 
 ## 2. What R measures
 
@@ -30,9 +35,7 @@ corpus: a collection holds only what its corpus states (CLAUDE.md,
   entry) are 1.0 by rule. Nothing is stored for them.
 - A machine claim's R is its method's measured score for the claim's
   stratum. A method or stratum with no campaign reads "not measured". It
-  never borrows another method's or another stratum's R — unless the
-  operator's word ADOPTS another step-sister's index for it, entry by entry,
-  marked `adopted` and said beside the R (§3, §9; amended 2026-12-12).
+  never borrows another author's or another stratum's R.
 - The source's KIND (non-fiction, fiction, memoir) is not a number in R. It
   is a label shown beside the claim ("from a novel"), read from the
   source's own record where the record states it. A novel's claim that a
@@ -41,33 +44,37 @@ corpus: a collection holds only what its corpus states (CLAUDE.md,
 
 ## 3. The key: method and stratum
 
-- **The method** is the digest `H(canonical JSON)` of the WHOLE method
-  object the claims carry: model with its quantisation, prompt, image size,
-  decoding, max_tokens, correction rules. That is everything that can change
-  an output. For a step-sister it is `step_of.method`. For an annotations
-  collection it is a claim's `method` (09 §9.5, claim records). A new model or prompt has
-  no index until its own campaign is scored.
-- **RULE 1 carry.** A changed method whose outputs on the campaign's sample
-  are byte-identical to the scored ones takes the scored counts, saying so
+- **The method is the AUTHOR** (*amended 2026-12-12*, the operator's words
+  in §1). R is an author's error rate, measured by a campaign. For a
+  step-sister the key is `H(canonical JSON)` of her descriptions' author tag,
+  `{kind: "model", id: <the describer's label>, model: <its weights digest>,
+  prompt: "sha256:<the prompt's>"}` — step-sister-authors-amendment.md §2's
+  `extra.method`, today read from `step_of.method` (`reliability.author_of`).
+  For an annotations collection it is a claim's `method` (09 §9.5), already
+  an author tag. Consequences:
+  - A new model (a quantisation is another weights file) or a new prompt is
+    a new author, with no index until its own campaign. A better model or a
+    person scores higher by its own campaign, never by a borrowed one.
+  - What the platform sets around the author — decoding, image size, the read
+    set, the attribution check — moves no key. Two step-sisters one author
+    describes hold one index (louvre-described, §9).
+  - The cost: the check corrects and cuts text, so it changes what is shown
+    after the author wrote it. Its effect is in no R until a campaign scores
+    a sister whose check differs; that campaign arrives as a review (§6).
+  - *Superseded the same day*: the key was `H` of the WHOLE `step_of.method`
+    (2026-12-07 to 12-12). met-described's entry was written with it (§8). A
+    Codex keyed so is read, never written again; `hold collection refit
+    <name> --reliability-of <name>` re-keys it. And 2ec14ec1's `adopted`
+    key (an index adopted across methods) was withdrawn before any node ran it:
+    one author is one index, nothing to adopt.
+- **RULE 1 carry.** A new author whose outputs on the campaign's sample are
+  byte-identical to the scored ones takes the scored counts, saying so
   (`carried_from`). No new campaign is needed.
-- **Adoption** (*amended 2026-12-12*, the operator: "Use the same reliability
-  index of the Met described"). The operator's word may give a step-sister
-  another sister's pooled index (`stratum` {}) where her method's outputs are
-  NOT shown equal on the sample: her check reads other fields of another
-  source, and the sample was drawn from the other source's records. The entry
-  keeps the counts, sample, rubric and date, takes her `method`, names the
-  other's in `carried_from`, and carries `adopted: "<date>"` (09 §9.3). It
-  is not a measurement of her method or her records, and a reader says so
-  beside the R: "measured for met-described, adopted 2026-12-12". A campaign
-  of her own arrives as a review (§6), beside the default. A sister's entry
-  with a stratum is not adopted: its fields are the other source's. Written by
-  `hold collection refit <her> --reliability-of <sister>`.
-  - *Why a key and not `carried_from` alone*: `carried_from` says the outputs
-    are byte-identical, which a verifier can check; an adoption is a decision,
-    which no one can check. A reader must be able to tell the two apart.
-  - *Why not the seed*: the interval's seed keeps `method` (§5). For the Met's
-    221 units under three other method digests, the displayed interval is the
-    same, [79.6, 82.1].
+- **Another sister's index** is taken by `hold collection refit <her>
+  --reliability-of <sister>` where the two share the author: its pooled
+  entries (`stratum` {}), byte for byte. A stratum names the other source's
+  own record fields and is not taken. Another author is refused, naming the
+  tags that differ.
 
 - **The stratum** is a set of `field: value` conditions on the SOURCE
   record's own fields: language and its time frame for gutenberg-data, the
@@ -217,24 +224,22 @@ Codex, which holds the pooled entry alone):
 
 The difference, 0.2 points, lies well inside the interval.
 
-## 9. louvre-described's default (2026-12-12): ADOPTED
+Re-keyed on her author (2026-12-12, §3): `hold collection refit met-described
+--reliability-of met-described`. Counts, sample, rubric and date unchanged.
+R stays 3533/4369. The interval's seed takes `method` as its text (§5), so
+the bounds are recomputed from the new key: under twelve other keys the
+shown interval is [79.6, 82.1] every time.
+
+## 9. louvre-described's default (2026-12-12): the same author
 
 The operator, through München: "Use the same reliability index of the Met
-described".
+described"; then the operator's words in §1 (the index is the author's).
 
-- Her entry is met-described's §8 entry with her own `method`;
-  `carried_from` is sha256:0accbd10…9978 (met-described's method) and
-  `adopted` is the day of her refit. R 80.9 [79.6, 82.1], 221 units: the
-  Met's objects, not hers.
-- Her method differs from met-described's in `check.fields` at least: the
-  Louvre's makers and dates (`extra.dateCreated.*`, `extra.displayDateCreated`),
-  and no object or medium check. The refit's dry run names every path that
-  differs. The engine, config and set may differ too if the describer's run
-  changed since met-described was made.
-- What it does not measure:
-  - the French records the corrector reads against;
-  - the Louvre's photography;
-  - her check, which corrects and cuts what disagrees with the Louvre's own
-    fields.
-  A Louvre campaign scored with the same rubric would arrive as a review
-  (§6), beside this default.
+- Her descriptions are written by the Met's describer with the Met's prompt:
+  one author. Her entry is met-described's §8 entry, byte for byte, keyed on
+  that author (`hold collection refit louvre-described --reliability-of
+  met-described`). R 80.9 is the author's error rate, measured on the Met's
+  objects.
+- Her check reads the Louvre's own fields (makers, `extra.dateCreated.*`,
+  `extra.displayDateCreated`). It moves no key (§3). A Louvre campaign scored
+  with the same rubric would arrive as a review (§6), beside this default.

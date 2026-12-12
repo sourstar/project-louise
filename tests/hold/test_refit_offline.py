@@ -1372,7 +1372,7 @@ def test_refit_takes_a_reliability_file_or_layer_params_one_of_the_two(held_gb, 
     assert _refit(root, extra=("--reliability", str(f))) == 2
     assert "step-sister" in capsys.readouterr().err
     assert _tree(root) == tree
-    # an index adopted from another sister (09 §9.3 `adopted`, 2026-12-12): gutenberg is none
+    # an author's index from another sister (09 §9.3, 2026-12-12): gutenberg is no sister
     assert _refit(root, extra=("--reliability-of", "gb-editions")) == 2
     assert "step-sister" in capsys.readouterr().err
     assert _tree(root) == tree
@@ -1432,37 +1432,65 @@ def test_an_acknowledgement_in_bare_hex_is_kept_as_licensing_reads_it(held_gb, m
     assert "hold collection ack" in refit_mod._ack_kept(root, NAME)
 
 
-def test_the_dry_run_of_an_adoption_says_adopted_from_whom_and_where_the_methods_differ(
-        tmp_path, monkeypatch, capsys):
-    """`refit <her> --reliability-of <sister> --dry-run` (09 §9.3 `adopted`,
-    2026-12-12): the index line says ADOPTED, from whom, on which sample and
-    that it is not measured on her own; the methods line names the paths
-    where the two methods differ. The planner is stubbed: what is printed is
-    under test, the refit's own run is the --reliability path's."""
-    from app.hold import collection as col_mod, reliability as rel
-    from tests.hold.test_reliability import GOLDEN, LOUVRE_FIELDS, _entry, _sister
-    met = _sister(lambda m: [_entry(m, GOLDEN["units"], sample={"id": "met-campaign-1+met-campaign-2",
-                                                                "seed": None})])
-    louvre = _sister(fields=LOUVRE_FIELDS)
-    monkeypatch.setattr(refit_mod, "predecessor", lambda root, name: louvre)
-    monkeypatch.setattr(col_mod, "resolve", lambda root, name: (name, met))
+def _stub_refit(monkeypatch, her, sisters):
+    """The planner stubbed: what the command prints and the Codex its
+    `make` writes are under test; the refit's own run is --reliability's."""
+    from app.hold import collection as col_mod
+    monkeypatch.setattr(refit_mod, "predecessor", lambda root, name: her)
+    monkeypatch.setattr(col_mod, "resolve", lambda root, name: (name, sisters[name]))
     seen = {}
 
     def plan(root, name, layers, *, make, **kw):
-        new = make(louvre)
+        new = make(her)
         seen["codex"] = new
-        return {"from": louvre.collection_id, "to": new.collection_id, "codex": new, "uncut": [],
+        return {"from": her.collection_id, "to": new.collection_id, "codex": new, "uncut": [],
                 "kept_errors": [], "parts": [], "others": [], "others_to": {}, "sweep": {},
                 "effects": [], "datasets": [], "refusals": []}
     monkeypatch.setattr(refit_mod, "plan", plan)
+    return seen
+
+
+def test_the_louvre_takes_the_index_of_her_descriptions_author_from_the_met(tmp_path, monkeypatch, capsys):
+    """`refit louvre-described --reliability-of met-described --dry-run`
+    (09 §9.3, 2026-12-12): one author (model and prompt), one index — the
+    Met's entry re-keyed on the author where the Met still holds it on her
+    whole method, the counts untouched; the dry run names the author."""
+    from app.hold import reliability as rel
+    from tests.hold.test_reliability import GOLDEN, LOUVRE_FIELDS, MET_SAMPLE, _entry, _sister
+    met = _sister(lambda legacy, author: [_entry(legacy, GOLDEN["units"], sample=MET_SAMPLE)])
+    louvre = _sister(fields=LOUVRE_FIELDS)
+    seen = _stub_refit(monkeypatch, louvre, {"met-described": met})
     args = ["hold", "collection", "refit", "louvre-described", "--root", str(tmp_path),
             "--reliability-of", "met-described", "--dry-run"]
     assert louise.main(args) == 0
     out = capsys.readouterr().out
     (e,) = seen["codex"].reliability
-    assert e["adopted"] == louise._utc_now()[:10] and e["carried_from"] == met.reliability[0]["method"]
-    assert "R 80.9 [79.6, 82.1], 221 units — ADOPTED" in out
-    assert "from met-described" in out and "sample met-campaign-1+met-campaign-2" in out
-    assert "not measured on louvre-described's own" in out
-    assert "louvre-described's differs from met-described's in: check.fields" in out
-    assert rel.method_diff(met.step_of["method"], louvre.step_of["method"]) == ["check.fields"]
+    assert e == dict(met.reliability[0], method=rel.author_digest(louvre.step_of["method"]))
+    assert e["method"] == rel.author_digest(met.step_of["method"])
+    assert "author      Qwen3.6-35B-A3B — model sha256:111111111111111" in out
+    assert (f"{rel.shown(e)} (sample met-campaign-1+met-campaign-2, scored 2026-12-08, from met-described)"
+            in out)
+
+
+def test_the_met_re_keys_her_own_index_on_her_author_and_another_author_is_refused(
+        tmp_path, monkeypatch, capsys):
+    """`refit met-described --reliability-of met-described`: her own index,
+    keyed 2026-12-08 on her whole method, re-keyed on her author — no other
+    collection read. A sister whose prompt is another one is another author:
+    refused in words, exit 2."""
+    from app.hold import reliability as rel
+    from tests.hold.test_reliability import GOLDEN, MET_SAMPLE, _entry, _sister
+    met = _sister(lambda legacy, author: [_entry(legacy, GOLDEN["units"], sample=MET_SAMPLE)])
+    seen = _stub_refit(monkeypatch, met, {})            # resolve would raise KeyError: never asked
+    args = ["hold", "collection", "refit", "met-described", "--root", str(tmp_path),
+            "--reliability-of", "met-described", "--dry-run"]
+    assert louise.main(args) == 0
+    out = capsys.readouterr().out
+    (e,) = seen["codex"].reliability
+    assert e == dict(met.reliability[0], method=rel.author_digest(met.step_of["method"]))
+    assert "from met-described" not in out and "scored 2026-12-08)" in out
+    other = _sister(prompt={"sha256": hashlib.sha256(b"Describe.").hexdigest(), "text": "Describe."})
+    _stub_refit(monkeypatch, other, {"met-described": met})
+    args[3] = "another-described"
+    assert louise.main(args) == 2
+    assert "another author: her descriptions' prompt differ" in capsys.readouterr().err

@@ -7,13 +7,17 @@ One entry per (method, stratum):
      units: [[good, wrong, unsure], …], sample: {id, seed},
      rubric: {sha256, text}, scored: "YYYY-MM-DD", carried_from: "sha256:…" | null}
 
-and, in an entry the operator's word ADOPTED from another step-sister
-(amended 2026-12-12, operator: "Use the same reliability index of the Met
-described"), `adopted: "YYYY-MM-DD"` — the counts of the method
-`carried_from` names, taken for this one WITHOUT its outputs shown equal on
-the sample (the sample is the other sister's, drawn from her source, not
-this one's). ABSENT, never null, in every other entry, so no entry already
-written moves. `refit --reliability-of SISTER` writes it (`adopt`).
+`method` is the digest of the AUTHOR the counted claims carry (amended
+2026-12-12; the operator: "the reliability index is to deal with the error
+rate of the machine made descriptions and derives from a profiling campaign
+we did. Future models or human made descriptions will have an higher
+reliability index; for the same reason the author tag must be implemented as
+in the met described"; 2026-12-07: "the model and prompt in the key"). For a
+step-sister it is H of her descriptions' AUTHOR TAG (`author_of`;
+docs/notes/step-sister-authors-amendment.md §2), never of the whole method
+around it: two step-sisters whose descriptions one model writes with one
+prompt share the author, and its index. An annotations claim's `method` is
+already its author tag.
 
 The entry holds COUNTS, never R or an interval: a reader computes both, here,
 as pure functions of the entry, so every reader shows the same numbers
@@ -49,13 +53,45 @@ _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 #: a stratum field: a §9.5 key, `extra.<key>`, or `derive:<name>@<version>`
 _FIELD = re.compile(r"^(?:[a-z_][a-z0-9_]*|extra\.[A-Za-z0-9_]+|derive:[a-z0-9_-]+@\d+)$")
 KEYS = ("method", "stratum", "units", "sample", "rubric", "scored", "carried_from")
-#: present only in an ADOPTED entry (09 §9.3, amended 2026-12-12), never null
-OPTIONAL = ("adopted",)
 
 
 def method_digest(method: dict[str, Any]) -> str:
-    """`method`: H over the canonical JSON of the WHOLE method object."""
+    """H over the canonical JSON of a method object: an annotations claim's
+    `method` (its author tag), or an author tag (`author_digest`). A
+    step-sister's WHOLE `step_of.method` was the key as written 2026-12-08
+    (met-described's first entry): read, never written again (`keys_of`)."""
     return digest(canonical_json(method))
+
+
+def author_of(method: dict[str, Any]) -> dict[str, Any]:
+    """The AUTHOR TAG of a step-sister's descriptions, from her
+    `step_of.method` (09 §9.3, amended 2026-12-12): the shape of
+    step-sister-authors-amendment.md §2's `extra.method` —
+    `{kind: "model", id: <the describer's label>, model: <its weights
+    digest>, prompt: "sha256:<the prompt's>"}`. The model and the prompt
+    make the author (the operator, 2026-12-07: "the model and prompt in the
+    key"); what the platform sets around them — decoding, input, the read
+    set, the attribution check — is not the author and moves no key."""
+    model = method.get("model") or {}
+    prompt = method.get("prompt") or {}
+    if not (isinstance(model, dict) and isinstance(prompt, dict) and model.get("weights")
+            and model.get("label") and prompt.get("sha256")):
+        raise CodexError("a step-sister's method names its model's label and weights and its "
+                         "prompt's sha256: her author tag is made of them")
+    return {"kind": "model", "id": model["label"], "model": model["weights"],
+            "prompt": f"sha256:{prompt['sha256']}"}
+
+
+def author_digest(method: dict[str, Any]) -> str:
+    """A step-sister's index key: H of her author tag (`author_of`)."""
+    return method_digest(author_of(method))
+
+
+def keys_of(method: dict[str, Any]) -> tuple[str, ...]:
+    """The keys her Codex's entries may carry: her author's, and the whole
+    method's as written 2026-12-08 — read so that met-described's first
+    entry stays valid; `refit --reliability-of` re-keys it."""
+    return author_digest(method), method_digest(method)
 
 
 def entry(method: dict[str, Any] | str, units: Iterable[Iterable[int]], *, sample_id: str,
@@ -84,7 +120,7 @@ def sort_key(e: dict[str, Any]) -> tuple[bytes, bytes]:
 def validate_entry(e: Any, at: str) -> None:
     if not isinstance(e, dict):
         raise CodexError(f"{at} is an object")
-    extra = sorted(set(e) - set(KEYS) - set(OPTIONAL))
+    extra = sorted(set(e) - set(KEYS))
     missing = [k for k in KEYS if k not in e]
     if extra or missing:
         raise CodexError(f"{at} is {{{', '.join(KEYS)}}}"
@@ -120,13 +156,6 @@ def validate_entry(e: Any, at: str) -> None:
     cf = e["carried_from"]
     if cf is not None and (not isinstance(cf, str) or not _DIGEST.match(cf) or cf == e["method"]):
         raise CodexError(f"{at}.carried_from is another method's digest, sha256:<64 hex>, or null")
-    if "adopted" in e:
-        if not isinstance(e["adopted"], str) or not _DATE.match(e["adopted"]):
-            raise CodexError(f"{at}.adopted is the date the operator's word adopted the counts, "
-                             f"YYYY-MM-DD; ABSENT, never null, in an entry not adopted")
-        if cf is None:
-            raise CodexError(f"{at}.adopted names no method: an adopted entry's carried_from is the "
-                             f"method its counts were scored for")
 
 
 def validate(entries: Any, methods: Iterable[str] | None = None) -> None:
@@ -160,51 +189,43 @@ def validate(entries: Any, methods: Iterable[str] | None = None) -> None:
                                      f"which contains the other ({sorted(a)}, {sorted(b)})")
 
 
-def adopt(of, her, on: str) -> list[dict[str, Any]]:
+def of_author(of, her) -> list[dict[str, Any]]:
     """`hold collection refit <her> --reliability-of <of>` (09 §9.3, amended
-    2026-12-12; operator: "Use the same reliability index of the Met
-    described"): `of`'s default index ADOPTED for `her` method — each entry's
-    counts, sample, rubric and date unchanged, `method` hers, `carried_from`
-    the other sister's method, `adopted` the day. Not a carry:
-    her outputs on the sample are not shown equal (her check reads other
-    fields; the sample is drawn from `of`'s source, not hers), and a reader
-    says so beside the R. Refused where `of` holds no index, where her method
-    IS `of`'s (nothing to adopt: the entries are hers as they are), and where
-    an entry has a stratum: a stratum names fields of `of`'s source, not
-    hers — a pooled index ({}) alone is adopted."""
+    2026-12-12): the entries of `of`'s index that belong to HER author, keyed
+    on it — taken as they are where `of` keyed them on the author, re-keyed
+    where `of` keyed them on her whole method (2026-12-12's predecessor key,
+    written 2026-12-08). `of` may be `her`: her own index re-keyed, every
+    stratum kept. From another sister only the POOLED entries pass: a
+    stratum names that sister's own record fields. Refused where `of` holds
+    no index or where its author is another one (another model or prompt has
+    no index until its own campaign); the refusal names what differs."""
     if getattr(her, "step_of", None) is None or getattr(of, "step_of", None) is None:
-        raise CodexError("an index is adopted from one step-sister by another")
+        raise CodexError("an author's index is held by step-sisters alone")
     entries = list(getattr(of, "reliability", None) or ())
     if not entries:
         raise CodexError(f"{of.descriptive.title or of.collection_id[:23]} holds no reliability index "
-                         f"to adopt (her Codex is below version 14)")
-    mine = method_digest(her.step_of.get("method") or {})
+                         f"(her Codex is below version 14)")
+    a_of, a_her = author_of(of.step_of.get("method") or {}), author_of(her.step_of.get("method") or {})
+    if a_of != a_her:
+        diff = [k for k in sorted(set(a_of) | set(a_her)) if a_of.get(k) != a_her.get(k)]
+        raise CodexError(f"another author: her descriptions' {', '.join(diff)} differ from those the index "
+                         f"was scored on — {a_her['id']} with prompt {a_her['prompt'][:15]}… against "
+                         f"{a_of['id']} with prompt {a_of['prompt'][:15]}…; a new author has no index "
+                         f"until its own campaign")
+    mine = method_digest(a_her)
     out = []
     for e in entries:
-        if e["method"] == mine:
-            raise CodexError("her method is the other sister's own: its entries are hers as they are "
-                             "(--reliability FILE), nothing is adopted")
-        if e["stratum"]:
-            raise CodexError(f"an entry of stratum {e['stratum']} names fields of the other sister's "
-                             f"source: a pooled index ({{}}) alone is adopted")
-        # `carried_from`: the other sister's method, whose entry was adopted
-        # (a reader finds her by it; where her entry was itself carried, her
-        # Codex names the method beyond)
-        a = {**copy.deepcopy(e), "method": mine, "carried_from": e["method"], "adopted": on}
-        validate_entry(a, "reliability[0]")
-        out.append(a)
+        if e["method"] not in keys_of(of.step_of.get("method") or {}):
+            continue                       # another author's entry: not hers
+        if e["stratum"] and of is not her:
+            continue                       # the other source's own fields
+        e = {**copy.deepcopy(e), "method": mine}
+        validate_entry(e, "reliability[0]")
+        out.append(e)
+    if not out:
+        raise CodexError("no pooled entry of that index is her author's (a stratum names the other "
+                         "sister's own record fields)")
     return sorted(out, key=sort_key)
-
-
-def method_diff(a: Any, b: Any, at: str = "") -> list[str]:
-    """The paths where two method objects differ, two levels deep ("check.fields",
-    "engine"): what an adoption takes the counts across, said in the dry run."""
-    if isinstance(a, dict) and isinstance(b, dict) and at.count(".") < 1:
-        out: list[str] = []
-        for k in sorted(set(a) | set(b)):
-            out += method_diff(a.get(k), b.get(k), f"{at}.{k}" if at else k)
-        return out
-    return [] if a == b else [at or "(the whole method)"]
 
 
 def load(path) -> list[dict[str, Any]]:

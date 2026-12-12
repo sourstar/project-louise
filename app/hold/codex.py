@@ -1494,7 +1494,7 @@ def _validate_reliability(codex: Codex) -> None:
                          f"annotations collection's is not built yet)")
     from . import reliability as rel
     rel.validate(list(codex.reliability or ()),
-                 methods=(rel.method_digest(codex.step_of.get("method") or {}),))
+                 methods=rel.keys_of(codex.step_of.get("method") or {}))
 
 
 def _validate_step(codex: Codex) -> None:

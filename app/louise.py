@@ -1325,17 +1325,15 @@ def cmd_collection_refit(a) -> int:
     if sum(map(bool, (params, given, sister))) != 1:
         raise CodexError("refit: --layer-param KEY=VALUE (the encoder window, max_tokens=N and "
                          "tokenizer=sha256:… together), --reliability FILE (a step-sister's default "
-                         "reliability index, 09 §9.3 version 14) or --reliability-of SISTER (that "
-                         "sister's index adopted, on the operator's word), one of the three")
+                         "reliability index, 09 §9.3 version 14) or --reliability-of SISTER (the index of "
+                         "her descriptions' author, held by SISTER or by herself), one of the three")
     old = refit_mod.predecessor(root, name)
     make = None
-    adopted_from = None
     if given or sister:
         if sister:
             from app.hold import collection as col
-            _, adopted_from = col.resolve(root, sister)
-            on = _utc_now()[:10]                  # read once: every make() writes the one day
-            entries = rel.adopt(adopted_from, old, on)
+            of = old if sister == name else col.resolve(root, sister)[1]
+            entries = rel.of_author(of, old)
         else:
             entries = rel.load(given)
         make = lambda c: rel.with_index(c, entries)     # noqa: E731
@@ -1358,13 +1356,12 @@ def cmd_collection_refit(a) -> int:
         print(f"  from        {pl['from']}")
         print(f"  to          {pl['to']}")
         if make is not None:
+            author = rel.author_of((old.step_of or {}).get("method") or {})
+            print(f"  author      {author['id']} — model {author['model'][:23]}…, prompt {author['prompt'][:23]}…")
             for e in pl["codex"].reliability or ():
-                print(f"  index       {e['method'][:23]}… {e['stratum'] or 'all records'}: {rel.shown(e)}"
-                      + (f" — ADOPTED {e['adopted']} from {sister} ({e['carried_from'][:23]}…, sample "
-                         f"{e['sample']['id']}), not measured on {name}'s own" if e.get("adopted") else ""))
-            if adopted_from is not None:
-                diff = rel.method_diff((adopted_from.step_of or {}).get("method"), (old.step_of or {}).get("method"))
-                print(f"  methods     {name}'s differs from {sister}'s in: {', '.join(diff) or 'nothing'}")
+                print(f"  index       {e['method'][:23]}… {e['stratum'] or 'all records'}: {rel.shown(e)} "
+                      f"(sample {e['sample']['id']}, scored {e['scored']}"
+                      + (f", from {sister}" if sister and sister != name else "") + ")")
             print("  affected    none: the index is in no record byte and moves no cut")
         else:
             print(f"  affected    {len(pl['changed'])} of {pl['documents']} document(s) (bound {pl['bound']}): "
@@ -9514,10 +9511,10 @@ def build_parser() -> argparse.ArgumentParser:
                         "of 09 §9.3 entries), written into her Codex at version 14 — her identity replaced "
                         "everywhere, no record or cut moved")
     p.add_argument("--reliability-of", dest="reliability_of", default=None, metavar="SISTER",
-                   help="instead of --reliability: another step-sister's pooled default index ADOPTED for "
-                        "this one's method, on the operator's word (09 §9.3 `adopted`, 2026-12-12): her "
-                        "counts, sample and rubric, `carried_from` her method; the dry run names where the "
-                        "two methods differ")
+                   help="instead of --reliability: the index of her descriptions' AUTHOR (model and "
+                        "prompt, 09 §9.3, 2026-12-12), taken from SISTER — a step-sister whose "
+                        "descriptions the same author wrote — or from herself (re-keyed on the author); "
+                        "another author is refused: it has no index until its own campaign")
     p.add_argument("--layer-param", dest="layer_param", action="append", default=None, metavar="KEY=VALUE",
                    help="the `fixed` layer's encoder window: max_tokens=N and tokenizer=sha256:…. Repeatable")
     p.add_argument("--dry-run", dest="dry_run", action="store_true",
