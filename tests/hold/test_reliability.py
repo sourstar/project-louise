@@ -42,8 +42,24 @@ def test_the_golden_entry_gives_its_interval_with_the_real_method_digest():
     e = _entry(GOLDEN["method"], GOLDEN["units"])
     assert len(e["units"]) == 221
     assert rel.r(e) == Fraction(3533, 4369)
-    assert rel.interval(e) == (Fraction(3502, 4399), Fraction(3681, 4484))
+    assert rel.interval(e) == (Fraction(1178, 1479), Fraction(3581, 4361))
     assert rel.shown(e) == "R 80.9 [79.6, 82.1], 221 units"
+
+
+def test_the_seed_is_9_1s_one_concatenation_never_the_bytes_joined():
+    """09 §9.3's seed `H(method ‖ C(stratum) ‖ C(units))` is §9.1's H:
+    SHA-256 over the canonical JSON ARRAY of the three strings. The reader
+    joined them end to end until 2026-12-12 (gutenberg-data found it)."""
+    method = "sha256:" + "ab" * 32
+    e = {"method": method, "stratum": {"department": "Arms and Armor"},
+         "units": [[1, 2, 0], [3, 0, 1]]}
+    expected = hashlib.sha256(
+        b'["' + method.encode() + b'","{\\"department\\":\\"Arms and Armor\\"}","[[1,2,0],[3,0,1]]"]'
+    ).digest()
+    assert rel.seed_of(e) == expected
+    joined = hashlib.sha256(method.encode() + b'{"department":"Arms and Armor"}'
+                            + b"[[1,2,0],[3,0,1]]").digest()
+    assert rel.seed_of(e) != joined
 
 
 def test_the_interval_is_a_function_of_method_stratum_and_units_alone():

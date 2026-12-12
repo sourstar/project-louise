@@ -324,10 +324,14 @@ def decided(e: dict[str, Any]) -> Fraction | None:
 
 
 def seed_of(e: dict[str, Any]) -> bytes:
-    """The raw 32 bytes of H(method ‖ C(stratum) ‖ C(units)): `method` as its
-    text, `sha256:<hex>`, as it stands in the entry."""
-    return hashlib.sha256(e["method"].encode("utf-8") + canonical_json(e["stratum"])
-                          + canonical_json(e["units"])).digest()
+    """The raw 32 bytes of H(method ‖ C(stratum) ‖ C(units)), H being 09 §9.1's
+    one concatenation: SHA-256 over the canonical JSON ARRAY of the three
+    strings — `method` as its text, `sha256:<hex>`, as it stands in the entry,
+    and C(x) the canonical JSON text of x. Never the bytes joined end to end
+    (fixed 2026-12-12; gutenberg-data found it)."""
+    parts = [e["method"], canonical_json(e["stratum"]).decode("utf-8"),
+             canonical_json(e["units"]).decode("utf-8")]
+    return hashlib.sha256(canonical_json(parts)).digest()
 
 
 def interval(e: dict[str, Any]) -> tuple[Fraction, Fraction] | None:
