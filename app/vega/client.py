@@ -167,6 +167,26 @@ def as_floats(vector: list[float] | bytes) -> list[float]:
     return list(struct.unpack(f"<{len(raw) // 4}f", raw))
 
 
+def stale_connection(e: BaseException) -> bool:
+    """The pooled connection the request went out on had been closed by the
+    server while it sat idle: the request never reached it, and a GET is
+    asked again ONCE, on a fresh connection (RFC 9110 §9.2.2: an idempotent
+    request may be retried automatically; RFC 9112 §9.3.1). urllib3 does the
+    same for its stale pooled connections; httpx's `retries` covers only a
+    failed connect, so it is done here.
+
+    Seen live (2026-12-12, the Louvre's calibration, 25 min in): "VeGa is
+    unreachable: RemoteProtocolError". The receipts service is uvicorn, whose
+    idle keep-alive was its default 5 s, under the client's 120 s: a read
+    sent as the server closed the connection met its FIN. Reproduced against
+    uvicorn at gaps on the server's bound (tests/vega/test_keepalive.py)."""
+    try:
+        import httpx
+    except ImportError:                                  # the wrapper's side has none
+        return False
+    return isinstance(e, (httpx.RemoteProtocolError, httpx.ReadError, httpx.WriteError))
+
+
 #: Most ids one read asks for: the receipts service's own bound
 #: (`service.MAX_IDS`, held equal by a test). A longer batch is read in parts.
 READ_IDS = 1024
@@ -182,11 +202,15 @@ def fetch_receipts(base_url: str, ids: Sequence[str], *, timeout: float = 10.0,
     out: dict[str, dict[str, str]] = {}
     for i in range(0, len(ids), READ_IDS):
         part = list(ids[i:i + READ_IDS])
-        try:
-            r = get(f"{base_url.rstrip('/')}/vega/receipts", params={"ids": ",".join(part)},
-                    timeout=timeout)
-        except Exception as e:                         # noqa: BLE001 — any transport failure
-            raise Deferral(f"VeGa is unreachable: {type(e).__name__}") from None
+        for attempt in (1, 2):
+            try:
+                r = get(f"{base_url.rstrip('/')}/vega/receipts",
+                        params={"ids": ",".join(part)}, timeout=timeout)
+                break
+            except Exception as e:                     # noqa: BLE001 — any transport failure
+                if attempt == 1 and stale_connection(e):
+                    continue
+                raise Deferral(f"VeGa is unreachable: {type(e).__name__}") from None
         if r.status_code >= 500:
             raise Deferral(f"VeGa answered HTTP {r.status_code}")
         if r.status_code != 200:
