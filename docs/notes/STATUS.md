@@ -69,13 +69,22 @@ measured (published figures disagree).
     [wikipedia-parser7-recreation.md](wikipedia-parser7-recreation.md), sent to München. The superseded archive
     documents are removed by `tools/wikipedia_supersede.py`, whose dry run gives the deletion's size before
     `--apply`.
-  - **DECIDED (operator, the same day): "C".**
-    - The pages the archive covered are cut as the archive cut them: a paragraph per chunk, the title in
-      front (`"<title>\n<paragraph>"`). An unchanged paragraph keeps its vector by text hash, and stays
-      searchable throughout.
-    - This replaces the runbook's step 5, which would have deleted 98.55 M vectors (~355 GB, München's
-      count), held at München.
-    - First: the exact-match share (`wikipedia_reuse.py` `kept_exact_*`). The 61.8 % ignored spacing.
+  - **DECIDED (operator, the same day), replacing "C":** "Then fucking go for cdc only for the new or updated
+    articles. Keep the old embeddings as long as the updated articles are not re-embedded with cdc chunker. The
+    articles remain searchable until then; the updated version is returned." Built:
+    - An archive page the dump holds is DEGRADED for its dump twin (`tools/wikipedia_supersede.py`), its vectors
+      and index entries kept. Nothing is deleted at the re-creation.
+    - A search hit on a degraded document answers as the document in its place (`app/superseded.py`, in
+      `retrieval._search_one_collection` before the fusion). The archive's passage is kept, with its own chunk
+      id.
+    - `carry --reconcile` leaves degraded documents and their vectors alone.
+    - `--retire` removes an archive page once its twin is embedded. It is a deletion: the operator's yes with
+      its dry run's size. A twin declined by `embed_select` keeps its archive page answering.
+    - Defect fixed on the way: the records build planned degraded rows (`not in_scope` lets 3 through), against
+      06 §6.1's "out of every stage". EUR-Lex's next snapshot withdraws any record it built for one.
+    - The runbook was rewritten:
+      [wikipedia-parser7-recreation.md](wikipedia-parser7-recreation.md). The exact-match measurement is no
+      longer needed.
 
 ### 2026-12-12
 

@@ -41,6 +41,17 @@ Which articles stay in layer 1: only those unchanged since June 2024
 with no table and no infobox. Run 1 bounds them: 6.5 % unrevised, 67 %
 with an infobox.
 
+## Meanwhile: the archive answers until the twin is embedded
+
+The operator, 2026-12-13: "Keep the old embeddings as long as the updated articles are not re-embedded with cdc
+chunker. The articles remain searchable until then; the updated version is returned."
+
+- The archive record is degraded `by` its dump twin, its vectors kept (`tools/wikipedia_supersede.py`).
+- A hit on it answers as the twin (`app/superseded.py`).
+- It is removed once the twin is embedded (`--retire`).
+
+This replaces "C" (cutting archive pages the archive's way), which would have given up cdc for them.
+
 ## What this changes in the specification
 
 - **No wire-format change.** Each record has one origin, the dump.

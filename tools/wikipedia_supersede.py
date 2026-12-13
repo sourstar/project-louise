@@ -1,36 +1,48 @@
-"""Wikipedia parser 7's re-creation: remove the archive-layer documents whose
-page the collection's dump run holds, so the dump layer reads them.
+"""Wikipedia parser 7's re-creation: the archive-layer documents whose page
+the collection's dump run holds answer for their dump twin until it is
+embedded, then go.
 
 WHY THIS EXISTS. Parser 7 (operator, 2026-12-13; docs/notes/wikipedia-
 archive-refresh.md) reads every page the dump run holds from that dump, with
-its tables and every extra, and keeps in layer 1 only the archive articles
-the run no longer holds. A re-creation carries the predecessor's manifest
-(`dev carry --rebuilt`), whose layer 1 still lists every archive article:
-discovery at 7 never yields them again, but nothing removes their rows, and
-`carry --reconcile` would mark each one to embed again. This removes them,
-then scans once at parser 7, so the manifest lists what parser 7 discovers
-before `hold records build` builds from it.
+its tables and every extra, cut by cdc (layer 2); layer 1 keeps only the
+archive articles the run no longer holds. A re-creation carries the
+predecessor's manifest (`dev carry --rebuilt`), whose layer 1 still lists
+every archive article: discovery at 7 never yields them again, and nothing
+else touches their rows.
+
+THE OPERATOR'S RULE (the same day): "Keep the old embeddings as long as the
+updated articles are not re-embedded with cdc chunker. The articles remain
+searchable until then; the updated version is returned." So, two actions:
+
+  DEGRADE (the default): each superseded archive document is DEGRADED by its
+  twin, `wikipedia:<the page's dump id>` (app/db.py `degrade`, reason
+  `superseded.SERVED_WHY`): out of the records and every stage, its vectors,
+  text-index and catalogue entries KEPT. A search that reaches it answers
+  with the twin (app/superseded.py); `carry --reconcile` leaves it as it is.
+  Writes the manifest only; deletes nothing.
+
+  RETIRE (`--retire`): a degraded archive document whose twin is embedded
+  (`embed_done = 1`) goes with every trace — its text-index entries, its
+  catalogue entry, its vectors, then its manifest row and its rows in the
+  per-document tables in one BEGIN IMMEDIATE transaction (the steps of
+  tools/wikipedia_drop_twins.py). One whose twin is not embedded yet, or is
+  declined (`embed_done = -1`, the collection's `embed_select`), stays and
+  keeps answering for it. Repeatable as the twins embed; it is a deletion,
+  so `--apply` is the operator's yes with the dry run's sizes.
 
 WHAT A SUPERSEDED DOCUMENT IS. A layer-1 row (native id < 10^12,
 app/plugins/wikipedia/ids.py) whose page the language's dump run lists — the
 plugin's own rule (`WikipediaSource._superseded`, the run's multistream
-index through its lookup table). Its vectors are the archive's, of the text
-"<title>\\n<paragraph>", which no dump chunk repeats: none can carry.
+index through its lookup table). No dump chunk repeats an archive chunk's
+text ("<title>\\n<paragraph>"), so none of its vectors carries to the twin.
 
-WHAT GOES, per batch, in this order (as tools/wikipedia_drop_twins.py, whose
-steps these are): its text-index entries, its catalogue entry, its vectors,
-then its manifest row and its rows in the per-document tables in one BEGIN
-IMMEDIATE transaction. A stop leaves nothing that answers for a document
-that is gone. SIGTERM or SIGINT finishes the batch and exits 130; a re-run
-finds what is left.
-
-ONLY A COLLECTION AT PARSER 7, and only a paused one (the write lock): the
-held collection at parser 6 is refused, since there layer 1 IS its reading
-of these pages. Never runs automatically; an operator invokes it, and
-`--apply` deletes, which is the operator's yes with the dry run's sizes.
+A stop (SIGTERM, SIGINT) finishes the batch and exits 130; a re-run finds
+what is left. ONLY A COLLECTION AT PARSER 7, and only a paused one (the
+write lock): at parser 6 layer 1 IS its reading of these pages.
 
 Usage:
-  python -m tools.wikipedia_supersede --collection wikipedia.next [--batch N] [--apply] [--scan]
+  python -m tools.wikipedia_supersede --collection wikipedia.next [--apply] [--scan]
+  python -m tools.wikipedia_supersede --collection wikipedia.next --retire [--apply]
 """
 from __future__ import annotations
 
@@ -45,17 +57,25 @@ from dataclasses import dataclass
 import numpy as np
 
 from app import catalog, collections as collections_mod, db, embeddings, fts
-from app.plugins.wikipedia.ids import DUMP_BASE, decode_native_id
+from app.plugins.wikipedia.ids import DUMP_BASE, decode_native_id, native_id_of
+from app.superseded import SERVED_WHY
 from tools.wikipedia_drop_twins import WritersBusy, _busy, _held
 
 BATCH = 50_000
 WINDOW = 200_000
-#: layer-1 rows of a window of rowids: the rowid range answers it
+#: layer-1 rows in scope of a window of rowids: the rowid range answers it
+#: (`+in_scope`: the scope index would filter the rest of the corpus)
 _LAYER1 = ("SELECT rowid, uid, native_id, lang FROM documents "
-           "WHERE rowid > ? AND rowid <= ? AND CAST(native_id AS INTEGER) < ?")
-_BY_UID = ("embed_queue", "summaries", "doc_keys", "chunk_verification", "issues")
+           "WHERE rowid > ? AND rowid <= ? AND CAST(native_id AS INTEGER) < ? AND +in_scope = 1")
+#: layer-1 rows degraded for their twin, with the twin's embed mark: a rowid
+#: range, then primary-key reads
+_SERVING = ("SELECT d.rowid, d.uid, d.native_id, d.lang, t.embed_done AS twin FROM documents d "
+            "JOIN degraded g ON g.uid = d.uid JOIN documents t ON t.uid = g.by "
+            "WHERE d.rowid > ? AND d.rowid <= ? AND CAST(d.native_id AS INTEGER) < ? "
+            "AND +d.in_scope = ? AND g.why = ?")
+_BY_UID = ("embed_queue", "summaries", "doc_keys", "chunk_verification", "issues", "degraded")
 
-__all__ = ["WritersBusy", "run", "main"]
+__all__ = ["WritersBusy", "degrade", "retire", "main"]
 
 
 @dataclass(frozen=True)
@@ -64,6 +84,12 @@ class Superseded:
     uid: str
     book_id: int
     lang: str
+
+
+def twin_of(book_id: int) -> str:
+    """The uid the dump layer gives an archive document's page."""
+    lang, page, _ = decode_native_id(book_id)
+    return f"wikipedia:{native_id_of(lang, page)}"
 
 
 def layer1_vectors(col) -> np.ndarray:
@@ -89,12 +115,16 @@ def dumps_of(col) -> list:
     return [d for d in found if not pin or d.parent.name == pin]
 
 
+def _top(con) -> int:
+    return con.execute("SELECT MAX(rowid) FROM documents").fetchone()[0] or 0
+
+
 def superseded(con, col, plugin, *, window: int = WINDOW):
-    """`(superseded, kept)` per window of rowids: kept are layer-1 rows whose
-    page the run does not hold — layer 1 at parser 7."""
+    """`(superseded, kept)` per window of rowids, among layer-1 rows in
+    scope: kept are those whose page the run does not hold — layer 1 at
+    parser 7."""
     rule = plugin._superseded(dumps_of(col))
-    top = con.execute("SELECT MAX(rowid) FROM documents").fetchone()[0] or 0
-    for lo in range(0, top, window):
+    for lo in range(0, _top(con), window):
         got, kept = [], 0
         for r in con.execute(_LAYER1, (lo, lo + window, DUMP_BASE)).fetchall():
             nid = int(r["native_id"])
@@ -104,6 +134,60 @@ def superseded(con, col, plugin, *, window: int = WINDOW):
             else:
                 kept += 1
         yield got, kept
+
+
+def serving(con, *, window: int = WINDOW):
+    """`(embedded, waiting)` per window of rowids: the degraded archive
+    documents whose twin is embedded, and how many still answer for theirs."""
+    for lo in range(0, _top(con), window):
+        got, waiting = [], 0
+        for r in con.execute(_SERVING, (lo, lo + window, DUMP_BASE, db.SCOPE_DEGRADED, SERVED_WHY)).fetchall():
+            if r["twin"] == 1:
+                nid = int(r["native_id"])
+                got.append(Superseded(int(r["rowid"]), r["uid"], nid, r["lang"] or decode_native_id(nid)[0]))
+            else:
+                waiting += 1
+        yield got, waiting
+
+
+def _refuse_below_7(col, plugin) -> None:
+    if not getattr(plugin, "ARCHIVE_SUPERSEDED", False):
+        raise SystemExit(f"{col.name} parses at wikipedia parser {plugin.PARSER_VERSION}: its layer 1 is "
+                         f"its reading of these pages, and nothing is superseded (parser 7 only)")
+
+
+def degrade(con, col, plugin, *, apply: bool = False, window: int = WINDOW,
+            stop: threading.Event | None = None, log=print) -> dict:
+    """Counts: `superseded` found (and, applied, degraded for their twin),
+    `kept` (layer 1 at parser 7); `interrupted` when `stop` ended it at a
+    window boundary. Deletes nothing."""
+    _refuse_below_7(col, plugin)
+    t0 = time.monotonic()
+    log(f"{col.name}: archive-layer documents whose page the dump run holds, degraded for their "
+        f"twin, vectors kept{'' if apply else '  [DRY RUN]'}")
+    total: Counter = Counter()
+    interrupted = False
+    for got, kept in superseded(con, col, plugin, window=window):
+        total["superseded"] += len(got)
+        total["kept"] += kept
+        if apply and got:
+            now = int(time.time())
+            con.execute("BEGIN IMMEDIATE")
+            try:
+                for t in got:
+                    db.degrade(con, t.uid, twin_of(t.book_id), SERVED_WHY, at=now)
+                con.execute("COMMIT")
+            except BaseException:
+                con.execute("ROLLBACK")
+                raise
+        log(f"  {total['superseded']:,} superseded{'' if apply else ' (would be degraded)'}, "
+            f"{total['kept']:,} kept in layer 1  [{(time.monotonic() - t0) / 60:.1f} min]")
+        if stop is not None and stop.is_set():
+            interrupted = True
+            break
+    out = {"superseded": total["superseded"], "kept": total["kept"], "interrupted": interrupted}
+    log(f"{'interrupted at a window boundary; a re-run takes the rest' if interrupted else 'done'}: {out}")
+    return out
 
 
 def _remove(con, col, batch: list[Superseded], vectors: np.ndarray, *, apply: bool) -> Counter:
@@ -145,16 +229,15 @@ def _remove(con, col, batch: list[Superseded], vectors: np.ndarray, *, apply: bo
     return out
 
 
-def run(con, col, plugin, *, apply: bool = False, batch: int = BATCH, window: int = WINDOW,
-        stop: threading.Event | None = None, log=print) -> dict:
-    """Counts: `superseded` found, `removed` (or, dry, that would be),
-    `kept` (layer 1 at parser 7), the entries each index held for the
-    removed; `interrupted` when `stop` ended it at a batch boundary."""
-    if not getattr(plugin, "ARCHIVE_SUPERSEDED", False):
-        raise SystemExit(f"{col.name} parses at wikipedia parser {plugin.PARSER_VERSION}: its layer 1 is "
-                         f"its reading of these pages, and nothing is superseded (parser 7 only)")
+def retire(con, col, plugin, *, apply: bool = False, batch: int = BATCH, window: int = WINDOW,
+           stop: threading.Event | None = None, log=print) -> dict:
+    """Counts: `removed` (or, dry, that would be) — the degraded archive
+    documents whose twin is embedded — `waiting` (still answering for a twin
+    not embedded), the entries each index held for the removed;
+    `interrupted` when `stop` ended it at a batch boundary."""
+    _refuse_below_7(col, plugin)
     t0 = time.monotonic()
-    log(f"{col.name}: archive-layer documents whose page the dump run holds{'' if apply else '  [DRY RUN]'}")
+    log(f"{col.name}: degraded archive documents whose dump twin is embedded{'' if apply else '  [DRY RUN]'}")
     vectors = layer1_vectors(col)
     log(f"  vector table: {vectors.size:,} layer-1 document(s) with vectors  [{time.monotonic() - t0:.0f} s]")
     total: Counter = Counter()
@@ -163,14 +246,13 @@ def run(con, col, plugin, *, apply: bool = False, batch: int = BATCH, window: in
 
     def take(part: list[Superseded]) -> None:
         total.update(_remove(con, col, part, vectors, apply=apply))
-        log(f"  {total['superseded']:,} superseded, {total['removed']:,} "
-            f"{'removed' if apply else 'would be removed'}, {total['kept']:,} kept in layer 1; entries: "
-            f"text {total['text_entries']:,}, catalogue {total['catalogue_entries']:,}, vectors "
-            f"{total['with_vectors']:,}  [{(time.monotonic() - t0) / 60:.1f} min]")
+        log(f"  {total['removed']:,} {'removed' if apply else 'would be removed'}, {total['waiting']:,} "
+            f"waiting for their twin; entries: text {total['text_entries']:,}, catalogue "
+            f"{total['catalogue_entries']:,}, vectors {total['with_vectors']:,}  "
+            f"[{(time.monotonic() - t0) / 60:.1f} min]")
 
-    for got, kept in superseded(con, col, plugin, window=window):
-        total["superseded"] += len(got)
-        total["kept"] += kept
+    for got, waiting in serving(con, window=window):
+        total["waiting"] += waiting
         pending.extend(got)
         while len(pending) >= batch and not interrupted:
             take(pending[:batch])
@@ -184,11 +266,10 @@ def run(con, col, plugin, *, apply: bool = False, batch: int = BATCH, window: in
         fts.close_all()
         catalog.close_all()
     out = dict(total) | {"interrupted": interrupted}
-    for k in ("superseded", "removed", "kept", "text_entries", "catalogue_entries", "with_vectors"):
+    for k in ("removed", "waiting", "text_entries", "catalogue_entries", "with_vectors"):
         out.setdefault(k, 0)
     log(f"{'interrupted at a batch boundary; a re-run takes the rest' if interrupted else 'done'}: "
-        f"{out['superseded']:,} superseded, {out['removed']:,} {'removed' if apply else 'would be removed'}, "
-        f"{out['kept']:,} kept in layer 1")
+        f"{out['removed']:,} {'removed' if apply else 'would be removed'}, {out['waiting']:,} waiting")
     return out
 
 
@@ -197,9 +278,11 @@ def main(argv: list[str] | None = None) -> int:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--collection", required=True)
     ap.add_argument("--batch", type=int, default=BATCH)
-    ap.add_argument("--apply", action="store_true", help="delete; without it, count and write nothing")
+    ap.add_argument("--retire", action="store_true",
+                    help="remove the degraded archive documents whose twin is embedded (a deletion)")
+    ap.add_argument("--apply", action="store_true", help="write; without it, count and write nothing")
     ap.add_argument("--scan", action="store_true",
-                    help="after the removal, scan once at parser 7 (the pages now read from the dump)")
+                    help="after degrading, scan once at parser 7 (the pages now read from the dump)")
     args = ap.parse_args(argv)
     loaded = collections_mod.load_all(skip_unreadable=True)
     cols = loaded[0] if isinstance(loaded, tuple) else loaded
@@ -226,13 +309,16 @@ def main(argv: list[str] | None = None) -> int:
         signal.signal(sig, lambda *_: stop.set())
     try:
         con = db.connect(collection=col)
-        out = run(con, col, plugin, apply=args.apply, batch=args.batch, stop=stop)
-        if args.apply and args.scan and not out["interrupted"]:
-            from app import discovery
-            scan = discovery.sync_collection(con, col, stop=stop)
-            print(f"scan at parser {plugin.PARSER_VERSION}: {scan}")
-            if scan.get("interrupted"):
-                return 130
+        if args.retire:
+            out = retire(con, col, plugin, apply=args.apply, batch=args.batch, stop=stop)
+        else:
+            out = degrade(con, col, plugin, apply=args.apply, stop=stop)
+            if args.apply and args.scan and not out["interrupted"]:
+                from app import discovery
+                scan = discovery.sync_collection(con, col, stop=stop)
+                print(f"scan at parser {plugin.PARSER_VERSION}: {scan}")
+                if scan.get("interrupted"):
+                    return 130
     except WritersBusy as e:
         print(f"wikipedia_supersede: {e}", file=sys.stderr)
         return 3

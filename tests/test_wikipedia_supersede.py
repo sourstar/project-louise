@@ -1,6 +1,9 @@
 """tools/wikipedia_supersede.py: in a re-creation at parser 7, the archive-layer
-documents whose page the dump run holds go — text index, catalogue, vectors,
-then manifest rows — and the archive articles the run no longer holds stay."""
+documents whose page the dump run holds are DEGRADED for their dump twin,
+their vectors and index entries kept (operator, 2026-12-13: "Keep the old
+embeddings as long as the updated articles are not re-embedded with cdc
+chunker"); `--retire` removes one only once its twin is embedded; the
+archive articles the run no longer holds stay in layer 1."""
 from __future__ import annotations
 
 import threading
@@ -58,55 +61,95 @@ def _uids(con) -> set[str]:
     return {r[0] for r in con.execute("SELECT uid FROM documents")}
 
 
+def _scope(con, nid: int) -> int:
+    return con.execute("SELECT in_scope FROM documents WHERE uid=?", (_uid(nid),)).fetchone()[0]
+
+
+def _add_twins(con, embedded: dict[int, int]) -> None:
+    """The dump twins of pages 10 and 11, as a scan at 7 lists them, with
+    their embed marks."""
+    for page, done in embedded.items():
+        nid = native_id_of(EN, page)
+        con.execute("INSERT INTO documents(uid, source, native_id, path, lang, title, embed_done) "
+                    "VALUES(?,?,?,?,?,?,?)", (_uid(nid), "wikipedia", str(nid), "x", EN, f"page {page}", done))
+
+
 def test_a_dry_run_counts_and_writes_nothing(held):
     c, con = held
-    before = _uids(con)
-    out = tool.run(con, c, SOURCE, log=lambda *_: None)
-    assert (out["superseded"], out["removed"], out["kept"]) == (2, 2, 1)
-    assert (out["text_entries"], out["catalogue_entries"], out["with_vectors"]) == (2, 2, 2)
-    assert _uids(con) == before
+    out = tool.degrade(con, c, SOURCE, log=lambda *_: None)
+    assert (out["superseded"], out["kept"]) == (2, 1)
+    assert {_scope(con, n) for n in ARCHIVE} == {1}
 
 
-def test_the_superseded_go_with_every_trace_and_the_rest_stay(held):
+def test_degrading_keeps_every_vector_and_index_entry(held):
     c, con = held
-    out = tool.run(con, c, SOURCE, apply=True, log=lambda *_: None)
-    assert (out["removed"], out["interrupted"]) == (2, False)
-    keep = {_uid(KEPT), _uid(DUMP)}
-    assert _uids(con) == keep
-    assert fts.books_held("en", GONE, c) == 0 and fts.books_held("en", [KEPT, DUMP], c) == 2
-    assert set(embeddings.books_with_vectors(ARCHIVE + [DUMP], c)) == {KEPT, DUMP}
-    assert {r[0] for r in con.execute("SELECT uid FROM embed_queue")} == keep
-    assert {int(r[0]) for r in con.execute("SELECT native_id FROM chunk_hashes")} == {KEPT, DUMP}
-    again = tool.run(con, c, SOURCE, apply=True, log=lambda *_: None)
-    assert (again["superseded"], again["removed"], again["kept"]) == (0, 0, 1)
+    out = tool.degrade(con, c, SOURCE, apply=True, log=lambda *_: None)
+    assert (out["superseded"], out["interrupted"]) == (2, False)
+    assert [_scope(con, n) for n in GONE] == [db.SCOPE_DEGRADED] * 2 and _scope(con, KEPT) == 1
+    by = dict(con.execute("SELECT uid, by FROM degraded").fetchall())
+    assert by == {_uid(GONE[0]): _uid(native_id_of(EN, 10)), _uid(GONE[1]): _uid(native_id_of(EN, 11))}
+    assert set(embeddings.books_with_vectors(ARCHIVE + [DUMP], c)) == set(ARCHIVE + [DUMP])
+    assert fts.books_held("en", ARCHIVE, c) == 3
+    again = tool.degrade(con, c, SOURCE, apply=True, log=lambda *_: None)
+    assert (again["superseded"], again["kept"]) == (0, 1), "a degraded row is out of the selection"
 
 
-def test_then_a_scan_at_parser_7_lists_the_pages_the_dump_now_reads(held):
+def test_a_scan_at_parser_7_lists_the_twins_and_leaves_the_degraded_as_they_are(held):
     c, con = held
-    tool.run(con, c, SOURCE, apply=True, log=lambda *_: None)
+    tool.degrade(con, c, SOURCE, apply=True, log=lambda *_: None)
     discovery.sync_collection(con, c)
     assert {native_id_of(EN, 10), native_id_of(EN, 11)} <= {int(r[0]) for r in con.execute(
         "SELECT native_id FROM documents")}
-    assert _uid(GONE[0]) not in _uids(con), "the scan at 7 does not bring the archive's row back"
+    assert [_scope(con, n) for n in GONE] == [db.SCOPE_DEGRADED] * 2
 
 
-def test_a_stop_ends_it_at_a_batch_boundary(held):
+def test_retire_removes_only_those_whose_twin_is_embedded(held):
     c, con = held
+    tool.degrade(con, c, SOURCE, apply=True, log=lambda *_: None)
+    _add_twins(con, {10: 1, 11: 0})
+    dry = tool.retire(con, c, SOURCE, log=lambda *_: None)
+    assert (dry["removed"], dry["waiting"], dry["with_vectors"]) == (1, 1, 1)
+    assert _uid(GONE[0]) in _uids(con)
+    out = tool.retire(con, c, SOURCE, apply=True, log=lambda *_: None)
+    assert (out["removed"], out["waiting"], out["interrupted"]) == (1, 1, False)
+    assert _uid(GONE[0]) not in _uids(con) and _uid(GONE[1]) in _uids(con)
+    assert set(embeddings.books_with_vectors(ARCHIVE + [DUMP], c)) == {GONE[1], KEPT, DUMP}
+    assert fts.books_held("en", [GONE[0]], c) == 0 and fts.books_held("en", [GONE[1], KEPT], c) == 2
+    assert _uid(GONE[0]) not in {r[0] for r in con.execute("SELECT uid FROM embed_queue")}
+    assert _uid(GONE[0]) not in {r[0] for r in con.execute("SELECT uid FROM degraded")}
+    assert GONE[0] not in {int(r[0]) for r in con.execute("SELECT native_id FROM chunk_hashes")}
+
+
+def test_a_declined_twin_keeps_its_archive_document_answering(held):
+    c, con = held
+    tool.degrade(con, c, SOURCE, apply=True, log=lambda *_: None)
+    _add_twins(con, {10: -1, 11: -1})
+    out = tool.retire(con, c, SOURCE, apply=True, log=lambda *_: None)
+    assert (out["removed"], out["waiting"]) == (0, 2)
+
+
+def test_a_stop_ends_retire_at_a_batch_boundary(held):
+    c, con = held
+    tool.degrade(con, c, SOURCE, apply=True, log=lambda *_: None)
+    _add_twins(con, {10: 1, 11: 1})
     stop = threading.Event()
     stop.set()
-    out = tool.run(con, c, SOURCE, apply=True, batch=1, stop=stop, log=lambda *_: None)
+    out = tool.retire(con, c, SOURCE, apply=True, batch=1, stop=stop, log=lambda *_: None)
     assert (out["removed"], out["interrupted"]) == (1, True)
-    assert tool.run(con, c, SOURCE, apply=True, log=lambda *_: None)["removed"] == 1
+    assert tool.retire(con, c, SOURCE, apply=True, log=lambda *_: None)["removed"] == 1
 
 
 def test_a_collection_at_parser_6_is_refused(held):
     c, con = held
-    with pytest.raises(SystemExit, match="parser 6"):
-        tool.run(con, c, SOURCE.at_parser_version(6), log=lambda *_: None)
-    assert len(_uids(con)) == 4
+    for action in (tool.degrade, tool.retire):
+        with pytest.raises(SystemExit, match="parser 6"):
+            action(con, c, SOURCE.at_parser_version(6), log=lambda *_: None)
+    assert {_scope(con, n) for n in ARCHIVE} == {1}
 
 
-def test_the_window_query_is_a_rowid_range(held):
+def test_the_window_queries_are_rowid_ranges(held):
     _, con = held
-    plan = " ".join(r[-1] for r in con.execute("EXPLAIN QUERY PLAN " + tool._LAYER1, (0, 10, 10 ** 12)))
-    assert "INTEGER PRIMARY KEY" in plan and "TEMP B-TREE" not in plan, plan
+    for sql, args in ((tool._LAYER1, (0, 10, 10 ** 12)),
+                      (tool._SERVING, (0, 10, 10 ** 12, db.SCOPE_DEGRADED, "x"))):
+        plan = " ".join(r[-1] for r in con.execute("EXPLAIN QUERY PLAN " + sql, args))
+        assert "INTEGER PRIMARY KEY" in plan and "TEMP B-TREE" not in plan, plan

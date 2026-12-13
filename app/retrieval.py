@@ -39,7 +39,8 @@ from typing import Any, Callable
 
 import httpx
 from . import (cancel, catalog, collections as collections_mod, config, copy_state, db,
-               embeddings, model_evict, model_load, fts, httpc, language_plan, refs, work_dedup)
+               embeddings, model_evict, model_load, fts, httpc, language_plan, refs, superseded,
+               work_dedup)
 from . import work_kind as work_kind_mod
 # the refusal check by its own name: a test that swaps `httpc` for an httpx
 # client (tests/test_localai_backends.py) keeps it (#798, 2026-11-22)
@@ -122,8 +123,9 @@ def catalog_leg(con, query: str, limit: int = 10,
 def record_of(hit: dict) -> str:
     """The record a chunk hit belongs to: its uid, `<plugin>:<native_id>` —
     a chunk id is `<uid>:<seq>:<version>` (app/chunking.py), and a native
-    id may itself hold a colon, so the split is from the right."""
-    return str(hit["chunk_id"]).rsplit(":", 2)[0]
+    id may itself hold a colon, so the split is from the right. A hit on a
+    degraded document answers as its successor (`record`, app/superseded.py)."""
+    return str(hit.get("record") or str(hit["chunk_id"]).rsplit(":", 2)[0])
 
 
 #: 05 §5.1's leg order, for the one tie it leaves open: a record ranked
@@ -1355,6 +1357,9 @@ def _search_one_collection(con, collection, query: str, k: int, mode: str, trans
         again=(lambda: _vector_again(collection, core, limit, plan, restrict, dense_kept))
         if dense_at is not None and dense_kept.get("vector") is not None else None,
         dense_at=dense_at)
+    # a hit on a degraded document answers as the one in its place: Wikipedia's
+    # archive pages until their dump twins are embedded (app/superseded.py)
+    superseded.remap(con, lists)
     merged = fuse(lists)
     # what the reranker will read above each candidate's chunks (05 §5.6)
     if collections_mod.reranker_for(collection) is not None:
@@ -1714,6 +1719,7 @@ def vector_candidates(con, collection, query: str, k: int) -> list[dict]:
     with dispatch.interactive(dispatch.Level.QUERY):
         hits = embeddings.search_records(query, max(k, 1), collection=collection,
                                          **({"validity": window} if window else {}))
+    superseded.remap(con, [hits])
     return _merge_rrf([hits], k)[:k]
 
 
