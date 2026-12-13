@@ -388,6 +388,39 @@ def reranker_for(collection) -> RerankRecipe | None:
     return RerankRecipe(url=config.RERANK_URL) if config.RERANK_URL else None
 
 
+def reranker_used(collection, *, speed: bool | None = None) -> RerankRecipe | None:
+    """The reranker THIS request ranks `collection` with: its own
+    (`reranker_for`), or under the reader's SPEED the stand-in platform.toml
+    `[ask] speed_rerank` names for that model (operator, 2026-12-13: "use bge
+    reranker in speed mode"). `speed` None reads the request's Quality/Speed
+    choice (`reading.quality_on`, the one flag every Ask path sets).
+
+    The stand-in is asked on the SAME server and API, in its own window (the
+    class default, 2,048 of its tokens: bge's context of 2,560 holds it with
+    the query; the collection's window is counted in its own model's
+    tokens). Its calibration stays and names the model it was fitted for, so
+    a list reranked by the stand-in is merged by rank and the search says why
+    (`retrieval._relevance_merge_withheld`). Speed never adds a reranker
+    where a collection has none, and a model the table does not name keeps
+    its own."""
+    own = reranker_for(collection)
+    if own is None or not own.model:
+        return own
+    if speed is None:
+        from .reading import quality_on
+        speed = not quality_on()
+    if not speed:
+        return own
+    from . import platform_config
+    stand_in = platform_config.seen().ask.speed_stand_in(own.model)
+    if not stand_in or stand_in == own.model:
+        return own
+    url = own.url
+    if model_named_by(url) == own.model:    # a model container's URL names its model
+        url = url.replace(f"/upstream/{own.model}", f"/upstream/{stand_in}", 1)
+    return RerankRecipe(url=url, api=own.api, model=stand_in, calibration=own.calibration)
+
+
 def recipe_for(collection) -> EmbedRecipe:
     """THE way to resolve a collection's embedding recipe: its own file's
     `[encoder]` (a Codex file's carries the Codex's space — `dtype`, `ctx`

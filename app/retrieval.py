@@ -1357,7 +1357,7 @@ def _search_one_collection(con, collection, query: str, k: int, mode: str, trans
         dense_at=dense_at)
     merged = fuse(lists)
     # what the reranker will read above each candidate's chunks (05 §5.6)
-    if collections_mod.reranker_for(collection) is not None:
+    if collections_mod.reranker_used(collection) is not None:
         _attach_heads(con, collection, merged[:limit])
     # 05 §5.2: nothing boosts. The +1/60 an entity-tagged candidate used to
     # get lost on TREC Precision Medicine (80 topics, NDCG@10 0.3073 against
@@ -1582,7 +1582,7 @@ class _RerankQueues:
     def submit(self, key, item) -> None:
         from concurrent.futures import Future
         c = item[0]
-        r = collections_mod.reranker_for(c)
+        r = collections_mod.reranker_used(c)
         slot = (r.url, r.model) if r is not None else ("", getattr(c, "name", str(key)))
         done: Future = Future()
         with self._lock:
@@ -1765,7 +1765,7 @@ def search(con, query: str, k: int = 12, mode: str = "hybrid",
 
     def _rerank_and_group():
         ranked, reranked, rerank_why = _reranked(plan.core, candidates,
-                                                 collections_mod.reranker_for(collection),
+                                                 collections_mod.reranker_used(collection),
                                                  _rerank_budget_s(rerank_depth), rerank_depth,
                                                  plan.translations)
         t_works, split = time.monotonic(), {}
@@ -2134,7 +2134,7 @@ def federated_search(collections: list, query: str, k: int = 12, mode: str = "hy
         candidates = merged[: max(k * 4, rerank_depth)]
 
         (ranked, ok, why), parts = _rerank_parts(lambda: _reranked(
-            plan.core, candidates, collections_mod.reranker_for(collection), budget_s,
+            plan.core, candidates, collections_mod.reranker_used(collection), budget_s,
             rerank_depth, plan.translations))
 
         def group_works():
@@ -2219,7 +2219,7 @@ def federated_search(collections: list, query: str, k: int = 12, mode: str = "hy
                        for (c, _), (_, _, why) in zip(per_collection, ranked) if why]
     # 05 §5.6 (amended 2026-10-31): on relevance when every list's reranker
     # is calibrated and answered; by rank otherwise, and the result says why
-    recipes = [(c, hits, collections_mod.reranker_for(c))
+    recipes = [(c, hits, collections_mod.reranker_used(c))
                for (c, _), (hits, _, _) in zip(per_collection, ranked)]
     merge_withheld = _relevance_merge_withheld(recipes, reranked) if len(recipes) > 1 else []
     if len(recipes) > 1 and not merge_withheld:

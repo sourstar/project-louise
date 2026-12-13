@@ -1554,7 +1554,7 @@ def _room_made_for(collection, recipe: "collections_mod.EmbedRecipe") -> bool:
         side = _side(recipe, True)
         keep = [(model_load.server_of(u), m) for u, m in (
             (config.CHAT_URL, config.CHAT_MODEL), (config.TRANSLATE_URL, config.TRANSLATE_MODEL)) if u and m]
-        rr = collections_mod.reranker_for(collection)
+        rr = collections_mod.reranker_used(collection)      # the one this request reranks with
         if rr is not None and rr.url and rr.model:
             keep.append((model_load.server_of(rr.url), rr.model))
         return bool(model_evict.room_for_refused(side.url, side.model, protect=keep).fits)
