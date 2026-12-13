@@ -511,3 +511,28 @@ MiB on the card, 1556.00 MiB on the host" and then the host, the same text (27.2
 65536: bge-m3 all on the host ("0.00 MiB on the card, 578.00 MiB on the host", 418 and the pool's likewise), the same
 bytes as off. **Every check passes.** No startup line: this llama-server shows ggml's INFO lines only at verbosity 4, and the on-the-card lines,
 printed only with the switch on, were there. Swapping engines and any model's `env` need the operator's own word.
+
+## A full 8-bit reranker: F16 weights as s8 × s8 through oneDNN (`engine-520-w8a8`, 2026-12-13)
+
+`engine-520-q8-dnn` plus `0057` (#86). The operator: "Test a full 8bit reranker" (`docs/notes/translator-choice.md`,
+"A full 8-bit reranker"). An F16 weight's product wider than one column goes to oneDNN's s8 × s8 matmul in its
+deterministic mode instead of oneMKL's f16 GEMM. Behind `GGML_SYCL_W8A8` in a model's YAML `env`, off by default: no
+live model's bytes change.
+
+| | base | patches | tree after the last |
+|---|---|---|---|
+| W8A8 engine (`../staged/engine-520-w8a8.series`) | the same | P1 + 55 | `8b35175b` (`d777c737` before 0057) |
+
+| commit | inner | what it does |
+|---|---|---|
+| `0057` | 1055 | `ggml-sycl`: under `GGML_SYCL_W8A8=1`, an F16 weight's product that reaches `ggml_sycl_op_mul_mat_sycl` (more than one column) is oneDNN's matmul with s8 on both sides: the weight's s8 copy `{K,N}` with one f16 scale a row (`d` = max\|w\|/127 rounded to f16, `q` = round(w/d)), made from its f16 bytes at its first product and kept beside them (half the weight's f16 size), freed when the buffer is freed, reset or parked; the activations in s8 with one f32 scale a token, made at every product (`set_scales` on `DNNL_ARG_SRC`, groups `{1,K}`; on `DNNL_ARG_WEIGHTS`, mask `1<<1`); s32 sums, f32 out, `set_deterministic(true)`. `=2`: the same, tensors named `ffn_down` left in f16. A weight: an F16 tensor outside a compute buffer (its extra made only under the switch), not a view, one matrix; a `MUL_MAT` of it with f32 src1 of one matrix and no f32-precision request. One primitive per shape, at most 4,096, its own map; a shape oneDNN has only `ref` for, or refuses, goes through the f16 route with a warning. No SYCL graph is recorded over it. test-backend-ops: F16 at 2, 81 and 268 columns of 64 × 256, 268 of 512 × 2048, 76 of 256 × 8192 |
+
+Engine name `17443616ab5e` (`NAME_ONLY=1`): `sycl_f16-17443616ab5e`.
+
+Checked here: 1055 applies after the 80 inner patches and 1053 with no fuzz; `ggml-sycl` and test-backend-ops build with
+oneAPI 2025.3, `GGML_SYCL_F16=ON`, with no new warning. On the CPU SYCL device, oneDNN has only `ref_int8:any` for this
+matmul, so the route declines every shape and the f16 GEMM answers (`MUL_MAT` F16 258/258 with the switch on). With a
+local hack admitting `ref` (not in the patch), every F16 `MUL_MAT` case wider than one column, 85 shapes through the
+route: 139/139 with `=1` and with `=2`. One one-column case on a strided view (`m=129,n=1,k=1057,bs=[4,3]`) fails
+(`ERR = inf`) or crashes intermittently on that device with the switch OFF as well. The card's checks are asked of
+München. Swapping engines and any model's `env` need the operator's own word.

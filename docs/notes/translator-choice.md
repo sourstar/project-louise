@@ -974,3 +974,28 @@ split. What the rotation costs where it was measured: the chat's page-in barely 
 A2, where the chat stayed on the card: q1 7,731 against 7,581 ms, q2 6,167 against 6,104); MADLAD's page-in is paid
 by a search that translates and misses the language cache (with Q8_0, 1.04–1.12 s in a search against 0.2–0.5 s on a
 card it already holds, 2026-12-12).
+
+### A full 8-bit reranker: int8 weights AND int8 activations (2026-12-13, staged, not yet measured on the card)
+
+The operator: "Test a full 8bit reranker". Everything measured so far at 8 bits kept the activations in f16 (Q8_0
+through oneMKL, or through oneDNN's s8 weights, `engine-520-q8-dnn`). The benchmark's fastest arm was int8 on both
+sides with one scale a weight row and one a token (`dnn_w8a8_pc`): the products of one pass 8.4 / 16.8 / 29.4 / 39.9 ms
+at 268 / 1,036 / 2,060 / 3,072 tokens against 11.3 / 25.4 / 45.4 / 61.5 in f16. The products are about a third of a
+document (München's profile above), so expect roughly −10 % a document, by arithmetic, before the quality is known.
+
+- **The engine** (`engine-520-w8a8`, `sycl_f16-17443616ab5e`; deploy/localai/patches/v520/README.md): under
+  `GGML_SYCL_W8A8=1` in a model's env, an F16 weight's product wider than one column is oneDNN's s8 × s8 matmul in its
+  deterministic mode. The weight's s8 copy (one f16 scale a row) is made from the f16 GGUF's bytes at its first
+  product; the activations are quantized at every product (one f32 scale a token). `=2` leaves `ffn_down` in f16 (its
+  input after the GLU has the widest outliers). The source is the live f16 file: no new model file.
+- **It costs VRAM in this form**: the f16 bytes stay, so the copy adds ~0.9 GiB to the reranker (973 M weights).
+  This test answers speed and quality only. If it wins, the memory comes from loading the s8 weights instead of the
+  f16 (a stored per-row s8 form), a separate change.
+- **Checked here** (CPU SYCL device, oneAPI 2025.3): test-backend-ops F16 `MUL_MAT`, every case wider than one column
+  through the route (85 shapes; the CPU device's oneDNN has only its reference int8 kernel, allowed by a local hack
+  that is not in the patch): 139/139 with `=1` and with `=2`. Without the hack the route declines every shape there
+  and the f16 GEMM answers, 258/258. One one-column case on a strided view (`m=129,n=1,k=1057`) fails or crashes on
+  that device intermittently with the switch OFF as well: the device's, not the route's.
+- **On the card (asked of München):** time a document and the 22 lists against f16, Q8 and DNN; scores against f16
+  (Kendall tau, top 1, max |diff|); bytes over 3 fresh loads; VRAM; both switch values. Any score change makes it a
+  new score function: the judged set and the calibrated merge (05 §5.6) are measured again before any use.
