@@ -1257,15 +1257,31 @@ class Codex:
         gutenberg's re-pin with Qwen3's instruction would otherwise have
         re-exported and re-seeded 43 GB of bundles, and every peer fetched
         them again, for the same bytes. Computable by anyone from this Codex
-        alone; empty without a space."""
+        alone; empty without a space.
+
+        A1m (2026-12-13, docs/notes/figure-embeddings.md D7): a FIGURES side
+        (Codex version 16) makes figure vectors and no document vector — the
+        space without it has the same document vectors too, so a collection
+        re-created with figures keeps its text bundles and its peers keep
+        theirs. Each of the two removed alone, then both."""
         sid = self.space_id
         if sid is None:
             return ()
         sp = self.space
-        if sp.query.instruction is None:
-            return (sid,)
-        bare = self._space_id_of(replace(sp, query=replace(sp.query, instruction=None)))
-        return (sid,) if bare == sid else (sid, bare)
+        variants = []
+        if getattr(sp, "figures", None) is not None:
+            variants.append(replace(sp, figures=None))
+        if sp.query.instruction is not None:
+            bare_q = replace(sp, query=replace(sp.query, instruction=None))
+            variants.append(bare_q)
+            if getattr(sp, "figures", None) is not None:
+                variants.append(replace(bare_q, figures=None))
+        out = [sid]
+        for v in variants:
+            other = self._space_id_of(v)
+            if other not in out:
+                out.append(other)
+        return tuple(out)
 
     @property
     def admitted_segments(self) -> tuple[str, ...]:

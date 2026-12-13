@@ -160,3 +160,32 @@ def test_the_template_keeps_16_for_an_origin_only_plugin():
     louvre = SimpleNamespace(source_id="louvre", origin_only=("figures",))
     assert template._origin_only_version(louvre, 16) == 16
     assert template._origin_only_version(louvre, 11) == 15
+
+
+def test_a1m_the_space_without_its_figures_has_the_same_document_vectors():
+    """A1m (docs/notes/figure-embeddings.md D7): a collection re-created with
+    figures admits its old space's bundles — the figures side makes figure
+    vectors only — and with a query instruction, each removed alone and both."""
+    eleven = cx.from_dict(dict(_v11(), record_line=2))
+    sixteen = cx.from_dict(_v16())
+    assert sixteen.admitted_spaces[0] == sixteen.space_id
+    assert eleven.space_id in sixteen.admitted_spaces, "the same document vectors"
+    assert sixteen.space_id not in eleven.admitted_spaces, "never the other way: it has no figure vectors"
+    instructed = replace(sixteen, space=replace(sixteen.space, query=replace(
+        sixteen.space.query, instruction="Instruct: find the passage\nQuery: ")))
+    got = instructed.admitted_spaces
+    no_q = instructed._space_id_of(replace(instructed.space, query=replace(instructed.space.query,
+                                                                           instruction=None)))
+    assert got[0] == instructed.space_id and len(got) == 4 and len(set(got)) == 4
+    neither = instructed._space_id_of(replace(instructed.space, figures=None, query=replace(
+        instructed.space.query, instruction=None)))
+    assert got[1:] == (sixteen.space_id if sixteen.space.query.instruction is None else got[1], no_q, neither) \
+        or set(got[1:]) == {instructed._space_id_of(replace(instructed.space, figures=None)), no_q, neither}
+
+
+def test_a1m_a_carry_into_the_same_space_with_figures_finds_no_difference():
+    from app.hold import carry
+    eleven = cx.from_dict(dict(_v11(), record_line=2))
+    sixteen = cx.from_dict(_v16())
+    assert carry.space_differences(eleven, sixteen) == [], \
+        "the text function is the same: its vectors cross, then only figures are embedded"

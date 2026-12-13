@@ -233,7 +233,7 @@ class Obtained:
 
 
 def node_key(*, weights: str, set_id: str, ctx: int, instruction: str | None, role: str,
-             cut: str = "characters") -> dict[str, Any]:
+             cut: str = "characters", input: dict[str, Any] | None = None) -> dict[str, Any]:
     """What fixes the 512 inputs and the function that answers them.
 
     THE CUT IS PART OF THE INPUT (2026-11-06, wikidata's gate: worst 0.974831
@@ -246,6 +246,11 @@ def node_key(*, weights: str, set_id: str, ctx: int, instruction: str | None, ro
            "instruction": instruction or "", "role": role}
     if cut != "characters":
         key["cut"] = cut
+    if input is not None:
+        # A FIGURE'S INPUT IS ITS PREPARATION (09 §9.3 `space.figures.input`,
+        # 2026-12-13): the same figure at another `max_side` is another
+        # input. Named only for the figures role, so no text key moves
+        key["input"] = dict(input)
     return key
 
 

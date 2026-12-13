@@ -950,7 +950,14 @@ def chunks_by_id(collection, chunk_ids: list[str]) -> dict[str, str]:
     file: what a passage's neighbours cost (retrieval._attach_around; a
     record read and cut again measured 300 ms warm, 770 ms cold, on the
     live node, 2026-11-28). An id the index does not hold is absent."""
-    out: dict[str, str] = {}
+    return {c: row["text"] for c, row in chunk_rows_by_id(collection, chunk_ids).items()}
+
+
+def chunk_rows_by_id(collection, chunk_ids: list[str]) -> dict[str, dict]:
+    """`chunks_by_id` with each chunk's stored fields as a hit carries them:
+    {chunk id: {book_id, chapter, lang, text}} — the figure leg's hits, a
+    figure's placing chunk read in one lookup (retrieval._figure_leg)."""
+    out: dict[str, dict] = {}
     want = [c for c in dict.fromkeys(chunk_ids) if c]
     if not want:
         return out
@@ -962,7 +969,11 @@ def chunks_by_id(collection, chunk_ids: list[str]) -> dict[str, str]:
         searcher = idx.searcher()
         for _score, addr in searcher.search(q, len(want)).hits:
             doc = searcher.doc(addr)
-            out.setdefault(doc["chunk_id"][0], doc["body"][0])
+            out.setdefault(doc["chunk_id"][0], {
+                "book_id": int(doc["book_id"][0]),
+                "chapter": doc["chapter"][0] if doc["chapter"] else "",
+                "lang": doc["lang"][0] if doc["lang"] else None,
+                "text": doc["body"][0]})
         if len(out) == len(want):
             break
     return out

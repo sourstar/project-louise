@@ -30,6 +30,22 @@ language groups' ranks 1–3 when the query went to every group as typed
 (fused rank 113). A result's `legs` (§5.3) names `catalog` beside `text`
 and `vector`.
 
+**Figures, for a collection whose space embeds them** (*amended
+2026-12-13*, the operator: "Add the image embedding to each collection
+holding images"; docs/notes/figure-embeddings.md D6). A space with
+`figures` (09 §9.3) holds a vector per carried figure in the same space as
+its text (09 §9.6, the `figures` table), and a fourth leg answers the same
+question as the other three: the query's own vector — the vector leg's,
+never embedded twice — against the figures, each figure read as the chunk
+of its record that places it (its `[Illustration…]` marker's, else the
+record's first), one vote per record and rank as every leg, fused by RRF
+(invariant 4). It is last in the leg order, so a record another leg ranks
+as high carries that leg's chunk. Its list is restricted as the others'
+are (§5.2: the `keys` filter, a version window, the languages by the
+chunk's own). The leg is OFF until measured on the judged sets against the
+same search without it and approved by the operator (invariant 4's WEIGHTS,
+(3)); a search without it is exactly what it was.
+
 **Names, for a collection whose records have them** (*amended 2026-10-24*,
 operator: wikidata, "names only"). Its plugin gives each record's names —
 every label and alias, every language — and its popularity (wikidata: the
@@ -399,7 +415,8 @@ The fields, with their values:
 | `layer` | the layer that cut the chunk, derived from the Codex (02 §2.3) |
 | `rank` | the record's position in the list as presented |
 | `title`, `authors`, `lang` | the record's title, its authors as the record names them, and its language. `authors` was *added 2026-11-03* (operator, A): with no author, a model asked "who wrote it?" answered from its own memory; `null` where the record names none |
-| `legs` | `{text, vector, catalog}` — the record's rank in each leg that ranked it, `null` in a leg that did not |
+| `legs` | `{text, vector, catalog}` — the record's rank in each leg that ranked it, `null` in a leg that did not; `figure` beside them only where the figure leg ran (§5.1, *amended 2026-12-13*) |
+| `matched_figure` | *added 2026-12-13* (§5.1, figures): on a hit the figure leg ranked, the picture that found it, `{hash, seq, url}` — `url` this node's `/api/ask/figure` for it — whichever leg's chunk the hit carries; never on a red-class collection's hit (its figures are never served). ABSENT on any other hit |
 | `trust_level` | `unverified` · `checked` · `verified` · `flagged` (§3.6) |
 | `certification` | `{certified_by, anchor_state}` — the certifier's key and `anchored` · `stale` · `mismatch` (§3.7); `null` for an open collection |
 | `verified_on_use` | `local` · `imported` · `verified` · `failed`: this peer produced the vector; produced elsewhere and not yet re-embedded here; re-embedded and within tolerance; re-embedded and outside it. A chunk whose producer is unknown is `imported`, never `local` |

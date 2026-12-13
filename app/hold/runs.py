@@ -760,12 +760,17 @@ def recheck(codex: Codex, body: dict[str, Any], *, reference, embed,
     `items`: the space's set as its encoder is fed it (`calibration.items`);
     a pair space's travels in its member and is given, as to the gate."""
     from . import calibration as cal
+    if items is None and role == emb.FIGURES:
+        items = cal.verify_images(emb.gate_set(codex, role))
     if items is None:
         if cal.form(codex) != "text":
             raise emb.GateError("a pair space's calibration set travels in its member "
                                 "(09 §9.12); the re-check is given it, and was not")
         items = cal.verify(codex.modality, codex.space.calibration.set)
     texts = list(items)
+    if role == emb.FIGURES:
+        # the figure set's bytes, prepared as the gate prepared them
+        texts = emb.figure_items(codex, texts)
     if role == "query":
         texts = [cal.query_text(t) for t in texts]
         if codex.space.query.instruction:

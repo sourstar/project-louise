@@ -57,10 +57,10 @@ def _doc(plugin, root: Path, expression: str, *, xml_edit=None, **api):
 PIT = ns.S1016.split("/")[5]                 # 2023-04-26
 
 
-def test_the_registered_parser_is_5_and_still_carries_4_3_and_2():
-    assert SOURCE.PARSER_VERSION == 5
-    assert [SOURCE.at_parser_version(v).PARSER_VERSION for v in (5, 4, 3, 2)] == [5, 4, 3, 2]
-    assert SOURCE.at_parser_version(5) is SOURCE
+def test_the_registered_parser_is_6_and_still_carries_5_4_3_and_2():
+    assert SOURCE.PARSER_VERSION == 6
+    assert [SOURCE.at_parser_version(v).PARSER_VERSION for v in (6, 5, 4, 3, 2)] == [6, 5, 4, 3, 2]
+    assert SOURCE.at_parser_version(6) is SOURCE
 
 
 def test_parser_4_as_deployed_starts_at_the_eli_unmarked(tmp_path):

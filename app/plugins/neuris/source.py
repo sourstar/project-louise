@@ -248,6 +248,9 @@ ISSUES = {
     "expression-eli-mismatch": "the FRBRExpression the XML returns is not the expression its "
                                "path and the API name; the XML's is the record's (eli rule 2)",
     "annex-missing": "the act's attachments name a file the manifestation zip does not hold",
+    "image-missing": "parser 6: the text places an image (`<img src>`) the manifestation zip does "
+                     "not hold; neither a marker nor a figure stands for it, and the record's "
+                     "`origin_gaps` says \"absent\"",
     "start-from-eli": "parser 4: the origin states no entry into force (its test phase writes "
                       "1001-01-01 placeholders, or nothing); the version's start is the point in time "
                       "of its ELI, not its entry into force",
@@ -429,6 +432,60 @@ def article_sections(act) -> list[tuple[str, str]]:
     return out
 
 
+def _token_slots(obj, out: list) -> None:
+    """Every string of `extra` holding an image's token, as `(container,
+    key)`, in the record's own order (dicts in their insertion order): the
+    notes, the preamble, the conclusions — wherever akn.py left an image of
+    the text that is not in `sections`."""
+    items = obj.items() if isinstance(obj, dict) else enumerate(obj) if isinstance(obj, list) else ()
+    for k, v in items:
+        if isinstance(v, str):
+            if ldml.TOKEN_OPEN in v:
+                out.append((obj, k))
+        elif isinstance(v, (dict, list)):
+            _token_slots(v, out)
+
+
+def place_plates(sections: list[tuple[str, str]], extra: dict, members: dict[str, bytes],
+                 main: str) -> tuple[list[tuple[str, str]], list, list[dict]]:
+    """Parser 6: the tokens ldml.py left become RAGE's plates
+    (app/rage/figures.py `place`): the sections' first, then `extra`'s strings
+    (`_token_slots`, rewritten in place) — so the Nth marker of the record's
+    text, in that order, is `figures[N]`. An image's name is its member's: the
+    one beside the main text (`<expression>/<generated>/bild_1.jpg`), else the
+    one member of that name. Every image member is held (`held_images`), so
+    one no text places is "unplaced" (operator, 2026-11-28: "if there is no
+    mark there is no mark"). The bytes are `members`, the ones `fetch` read
+    and `origin_hash` covered (`plates.Members`), never a second read."""
+    from app.rage import figures as plates
+    labels = [ldml.strip_tokens(h) for h, _ in sections]
+    slots: list = []
+    _token_slots(extra, slots)
+    texts = list(zip(labels, (t for _, t in sections))) + [("", c[k]) for c, k in slots]
+    folder = main.rsplit("/", 1)[0] + "/" if "/" in main else ""
+    by_name: dict[str, list[str]] = {}
+    for n in members:
+        by_name.setdefault(n.rsplit("/", 1)[-1], []).append(n)
+    refs: list = []
+
+    def sentinel(m: re.Match) -> str:
+        name, _sep, caption = m.group(1).partition(ldml.TOKEN_SEP)
+        hits = by_name.get(name, [])
+        member = folder + name if folder + name in members else hits[0] if len(hits) == 1 else name
+        refs.append(plates.Ref(member, caption))
+        return plates.SENTINEL
+
+    texts = [(h, ldml.TOKEN.sub(sentinel, t) if ldml.TOKEN_OPEN in t else t) for h, t in texts]
+    held = sorted(n for n in members if plates.media_type(n).startswith("image/"))
+    if not refs and not held:
+        return texts[:len(sections)], [], []
+    got = plates.place(texts, refs, plates.Members(members), held_images=held)
+    rest = iter(got.sections[len(sections):])
+    for c, k in slots:
+        c[k] = next(rest)[1]
+    return got.sections[:len(sections)], got.figures, got.gaps
+
+
 def _is_main(name: str) -> int | None:
     m = _MAIN.search(name)
     return int(m.group(1)) if m and not name.rsplit("/", 1)[-1].startswith("anlage-") else None
@@ -491,7 +548,21 @@ class NeurisSource:
     #: amendment's signing for a later one (`provisional_start`). Parser 4
     #: (d1138fd) gave every one its ELI date, unmarked; kept for a Codex
     #: naming 4, none was made from it.
-    PARSER_VERSION = 5
+    #: 6 (2026-12-13, operator: "Add the image embedding to each collection
+    #: holding images … even the legal collections, if they hold images they
+    #: get them embedded"; docs/notes/figure-embeddings.md D7, step 8): the
+    #: zip's images become the record's FIGURES, RAGE's plates
+    #: (app/rage/figures.py): each `<img>` of the text leaves Gutenberg's
+    #: `[Illustration]` marker where it stands and one `figures` entry, the
+    #: member's bytes by SHA-256; an image the text places that the zip does
+    #: not hold is `origin_gaps` "absent" (and `image-missing`), one the zip
+    #: holds that no text places "unplaced". Parser 5 dropped both: the
+    #: images were listed in `extra.members` and nowhere else. Every record
+    #: with an image changes (its text gains the marker), so a collection on
+    #: 5 is re-created on 6 with `record_line` 3; the chunks of every article
+    #: without an image are the same text and keep their vectors. Parser 5 is
+    #: kept for the Codex naming it.
+    PARSER_VERSION = 6
     #: 06 §6.2: an expression stays listed, a manifestation is regenerated in
     #: place; an older one is not known to stay fetchable (owed from the node)
     origin_versions = "replaces"
@@ -577,13 +648,14 @@ class NeurisSource:
 
     def at_parser_version(self, version: int) -> "NeurisSource | None":
         """This plugin parsing at `version`, for a collection whose Codex
-        names it (`collections.plugin_at`): 5 is this one, 4 the parser that
+        names it (`collections.plugin_at`): 6 is this one, 5 the one without
+        figures (`NeurisSourceV5`), 4 the parser that
         started an unstated version at its ELI unmarked (`NeurisSourceV4`), 3 the
         one before the host and placeholder reading (`NeurisSourceV3`), 2 the
         one that read the members as fetched (`NeurisSourceV2`)."""
         if int(version) == int(self.PARSER_VERSION):
             return self
-        return {4: _V4, 3: _V3, 2: _V2}.get(int(version))
+        return {5: _V5, 4: _V4, 3: _V3, 2: _V2}.get(int(version))
 
     def parse(self, raw: RawDoc) -> CanonicalDoc:
         zpath = Path(raw.ref.locator)
@@ -602,9 +674,10 @@ class NeurisSource:
         mains = sorted((n for n in members if _is_main(n) is not None), key=lambda n: (_is_main(n), n))
         if not mains:
             raise UnindexableDocument(f"{zpath.name}: the zip holds no regelungstext-N.xml")
+        fig = self.PARSER_VERSION >= 6
         try:
-            main = ldml.parse_main(members[mains[0]])
-            others = [(n, ldml.parse_main(members[n])) for n in mains[1:]]
+            main = ldml.parse_main(members[mains[0]], figures=fig)
+            others = [(n, ldml.parse_main(members[n], figures=fig)) for n in mains[1:]]
             # every other XML member, by what its root IS (parser 2): an annex
             # (`anlage-regelungstext-N.xml`, a LegalDocML.de `doc`), the
             # `rechtsetzungsdokument` naming the parts (`documentCollection`),
@@ -614,7 +687,7 @@ class NeurisSource:
             # rechtsetzungsdokument every real zip carries; München's probe)
             kinds = {n: ldml.kind_of(members[n]) for n in members if n not in mains and n.endswith(".xml")}
             annex_names = sorted((n for n, k in kinds.items() if k == "doc"), key=ldml.annex_order)
-            annexes = [ldml.parse_annex(n, members[n]) for n in annex_names]
+            annexes = [ldml.parse_annex(n, members[n], figures=fig) for n in annex_names]
             collections_ = [ldml.parse_collection(n, members[n])
                             for n in sorted(n for n, k in kinds.items() if k == "collection")]
             other_xml = [{"member": n, "root": ldml.node(ldml._parse_xml(members[n]))}
@@ -765,12 +838,21 @@ class NeurisSource:
         keys = {k for k in (eli_key(eli_work),) if k}
         keys |= {f"jurabk:{a}" for a in (abbreviation, ris_abbreviation) if a}
         extra = {k: v for k, v in extra.items() if v not in (None, "", [], {})}
+        plates_placed: list = []
+        gaps: list[dict] = []
+        if fig:
+            for k in ("eli_title", "doc_title"):          # a title is no place for a plate
+                if isinstance(extra.get(k), str):
+                    extra[k] = ldml.strip_tokens(extra[k])
+            sections, plates_placed, gaps = place_plates(sections, extra, members, mains[0])
+            found.extend(Issue("image-missing", f"{g['part']} placed by the text, not in {zpath.name}")
+                         for g in gaps if g["why"] == "absent")
         unknown = sorted(set(extra) - set(EXTRA_KEYS))
         if unknown:                                   # a key outside the fixed set is a defect here
             raise UnindexableDocument(f"extra keys outside EXTRA_KEYS: {unknown}")
         return CanonicalDoc(
             uid=f"{self.source_id}:{raw.ref.native_id}",
-            title=" — ".join(x for x in (abbreviation, name or act.doc_title) if x),
+            title=" — ".join(x for x in (abbreviation, ldml.strip_tokens(name or act.doc_title)) if x),
             creators=[],
             language="de",
             date=date_document,
@@ -780,7 +862,23 @@ class NeurisSource:
             sections=sections,
             raw_hash=raw.raw_hash,
             issues=found,
+            figures=plates_placed,
+            origin_gaps=gaps,
         )
+
+    def iter_figures(self, zpath: Path, native_id: int, hrefs: dict[str, str]):
+        """`(hash, bytes)` one plate at a time, for the container pass
+        (`plugin_io.figure_items`): the manifestation zip read in place by
+        RAGE (`plates.Unit`, each member's CRC-32 checked), one open. An
+        image member is never normalized (`normalize_member`), so its bytes
+        are the origin's and its hash the record's."""
+        from app.rage import figures as plates
+        with plates.Unit({Path(zpath).name: Path(zpath)}) as unit:
+            yield from plates.iter_figures(unit, hrefs)
+
+    def read_figures(self, zpath: Path, native_id: int, hrefs: dict[str, str]) -> dict[str, bytes]:
+        """`iter_figures`, all at once, for the callers that take bytes."""
+        return dict(self.iter_figures(zpath, native_id, hrefs))
 
     def _articles(self, articles: list[dict]) -> list[dict]:
         """Each article's ids as parser 2 kept them, but from 3 without the
@@ -876,6 +974,16 @@ def modification_target(mod: dict) -> tuple[str, str | None, bool] | None:
 
 def _is_repeal(mod: dict) -> bool:
     return str(mod.get("type") or "").strip().lower() == "repeal"
+
+
+class NeurisSourceV5(NeurisSource):
+    """PARSER 5, KEPT for a collection whose Codex names it: the images listed
+    in `extra.members` only, no marker and no figure. Removed once no Codex on
+    a node names 5."""
+    PARSER_VERSION = 5
+
+
+_V5 = NeurisSourceV5()
 
 
 class NeurisSourceV4(NeurisSource):

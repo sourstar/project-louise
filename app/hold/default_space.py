@@ -72,6 +72,20 @@ SPACE: dict[str, Any] = {
 }
 
 
+#: D8 (docs/notes/figure-embeddings.md, 2026-12-13): the figures side the
+#: platform gives a space whose records carry figures — the text weights above
+#: with Nemotron-3.5-Embed's projector (the transplant measured on the B70,
+#: #93), each figure at 1,120 px on its longer side (D9), the figure reference
+#: over the platform's figure set (09 §9.12). Its engine is the node's figure
+#: load, read there as the text engine is. A space with this side is still the
+#: default: the side makes figure vectors and no document vector (A1m).
+FIGURES: dict[str, Any] = {
+    "projector": "sha256:646fcaf14105f36682717792e830f7f7bfe0b2994955914d6ebcf60294bdd723",
+    "input": {"max_side": 1120},
+    "calibration": {"set": "sha256:2922d3dd6328a7326c09c75df34c574c2120553777ba049c1acc84ba217b69fa"},
+}
+
+
 def space() -> dict[str, Any]:
     """A copy of the default space block: a caller's change never reaches
     the next collection's."""
@@ -110,13 +124,21 @@ def refuse_create(recipe: dict[str, Any], *, space_from: str | None = None) -> N
 
 
 def is_default(space_block: Any) -> bool:
-    """Is this recipe space the default one, engine and tolerance aside?"""
+    """Is this recipe space the default one, engine and tolerance aside — and
+    the platform's figures side (`FIGURES`, its engine aside), where it has one?"""
     if not isinstance(space_block, dict):
         return False
     mine = copy.deepcopy(space_block)
     mine.pop("tolerance", None)
     if isinstance(mine.get("encoder"), dict):
         mine["encoder"].pop("engine", None)
+    if "figures" in mine:
+        side = mine.pop("figures")
+        if not isinstance(side, dict):
+            return False
+        side.pop("engine", None)
+        if side != FIGURES:
+            return False
     return mine == SPACE
 
 

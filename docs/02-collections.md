@@ -843,6 +843,17 @@ anyone from the Codex alone (`admitted_spaces`). Its bundles pass T0 (03
 changes and nobody fetches them again; the carry moves `state/bundles` and
 `state/share` too and re-keys the coverage rows to the new collection
 instead of clearing them. Gutenberg's 43 GB of bundles are the case.
+*Amendment A1m (RULE 1, 2026-12-13, the operator's "Add the image embedding to
+each collection holding images", run unattended; docs/notes/figure-embeddings.md
+D7):* the space may also differ by a declared FIGURES side (`space.figures`,
+Codex version 16), and only that way. A figures side makes figure vectors
+and no document vector, so every row of the table is the target's by the
+book and stays; the target embeds its figures alone (`hold figures embed`,
+07 §7.3), its figure run gated on the figure set (03 §3.3). As for A1f, the
+share crosses with the table: a space with figures ADMITS the space it would
+be without them (and, with an instruction, without either, `admitted_spaces`),
+so its text bundles stay filed and offered and no peer fetches them again.
+gutenberg, EUR-Lex, the Met and the Louvre are the case.
 *Amendment A1k (RULE 1; proposed 2026-11-21, ADOPTED by architecture
 2026-11-23 under RULE 1, the operator told; docs/notes/legal-chunker-v4.md
 §4.3. When the shared legal space moves is the operator's decision, M1 of

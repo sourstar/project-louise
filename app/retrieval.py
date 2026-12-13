@@ -127,8 +127,20 @@ def record_of(hit: dict) -> str:
 
 
 #: 05 §5.1's leg order, for the one tie it leaves open: a record ranked
-#: equally by both legs carries the text leg's best chunk
-_LEGS = ("text", "vector", "catalog")
+#: equally by both legs carries the text leg's best chunk. The figure leg is
+#: last: a record it ties with another leg carries that leg's chunk
+_LEGS = ("text", "vector", "catalog", "figure")
+
+#: THE FIGURE LEG (docs/notes/figure-embeddings.md D6; 05 §5.1 amended
+#: 2026-12-13): the query's own vector against the collection's `figures`
+#: table, each figure hit read as the chunk of its record that places it
+#: (app/figure_vectors.py `chunk`), fused by RRF as a leg of its own — the
+#: same question as the text and vector legs (invariant 4). OFF until it is
+#: measured on the judged sets (gutenberg's 490, the Met's) against the same
+#: search without it and the operator approves it (invariant 4's WEIGHTS
+#: rule (3): a new leg reorders). A measurement turns it on for its process
+FIGURE_LEG = False
+FIGURE_SOURCE = "figure"
 
 
 def _merge_rrf(lists: list[list[dict]], depth: int | None = None, *,
@@ -201,7 +213,8 @@ def _merge_rrf(lists: list[list[dict]], depth: int | None = None, *,
             # a variant of the text leg its rank 4 sat behind seventeen
             # language groups' ranks 1–3 ("War and Peace": fused rank 113)
             leg = ("vector" if h["source"] == "dense"
-                   else "catalog" if h["source"] == CATALOG_SOURCE else "text")
+                   else "catalog" if h["source"] == CATALOG_SOURCE
+                   else "figure" if h["source"] == FIGURE_SOURCE else "text")
             key = (rank, li not in own,
                    query_lang is None or (h.get("lang") or "").lower() != query_lang)
             mine = best.setdefault(uid, {})
@@ -221,6 +234,9 @@ def _merge_rrf(lists: list[list[dict]], depth: int | None = None, *,
         top = min(ranks, key=lambda leg: (ranks[leg], _LEGS.index(leg)))
         entry = {**best[uid][top][1], "rrf": score, "sources": sorted(sources[uid]),
                  "leg_ranks": {leg: ranks[leg] for leg in _LEGS if leg in ranks}}
+        if "figure" in ranks:
+            # the picture that found the record, whichever leg's chunk it carries
+            entry["matched_figure"] = best[uid]["figure"][1]["figure"]
         entry[MATCHED] = _matched_chunks(best[uid][top][1], matched[uid])
         merged.append(entry)
     merged.sort(key=lambda m: (-m["rrf"], record_of(m)))
@@ -1105,6 +1121,46 @@ def _catalog_variant(collection, hits: list[dict], query: str, restrict: dict) -
 FTS_THREADS = max(2, min(16, os.cpu_count() or 4))
 
 
+def _figure_leg(con, collection, vector, limit: int, restrict: dict, langs) -> list[dict]:
+    """THE FIGURE LEG (FIGURE_LEG): the records whose figures are nearest the
+    query's vector, `limit` records deep (app/leg_depth.py), each hit the
+    chunk that places its figure, read from the text index in one lookup
+    (fts.chunk_rows_by_id), with `figure` — the picture that matched. The
+    restriction is a prefilter as on every leg (05 §5.2): the `keys` filter's
+    book ids in the search, a version window by the version table, the
+    languages by the chunk's own. A figure whose chunk the index does not
+    hold is left out. [] where the collection holds no figure vectors."""
+    from . import figure_vectors as fv, leg_depth
+    if fv.count(collection) == 0:
+        return []
+    book_ids = restrict.get("book_ids")
+
+    def fetch(n: int) -> list[dict]:
+        rows = fv.search(collection, vector, limit=n, book_ids=book_ids)
+        stored = fts.chunk_rows_by_id(collection, [str(r["chunk"]) for r in rows if r.get("chunk")])
+        out = []
+        for r in rows:
+            got = stored.get(str(r.get("chunk") or ""))
+            if got is None:
+                continue
+            out.append({"score": 1.0 - float(r.get("_distance", 0.0)) / 2.0,
+                        "book_id": int(r["book_id"]), "chunk_id": str(r["chunk"]),
+                        "chapter": got["chapter"], "lang": got["lang"], "text": got["text"],
+                        "source": FIGURE_SOURCE,
+                        "figure": {"hash": "sha256:" + str(r["figure"]), "seq": int(r["seq"])}})
+        return out
+    hits = leg_depth.to_records(fetch, limit, first=2 * limit)
+    if langs:
+        keep = {str(x).lower() for x in langs}
+        hits = [h for h in hits if (h.get("lang") or "").lower() in keep]
+    window = restrict.get("validity")
+    if window and hits:
+        from app import validity as validity_mod
+        allowed = validity_mod.admit(con, window, [int(h["book_id"]) for h in hits])
+        hits = [h for h in hits if int(h["book_id"]) in allowed]
+    return hits
+
+
 def _search_one_collection(con, collection, query: str, k: int, mode: str, translate: bool,
                             entity_ids: list[str], plan: LanguagePlan | None = None,
                             depth: int = 0, book_ids: set[int] | None = None,
@@ -1212,7 +1268,7 @@ def _search_one_collection(con, collection, query: str, k: int, mode: str, trans
                         asked: dict = {}
                         got = embeddings.search_records(core, limit, collection=collection,
                                                         langs=list(limited_langs(collection, plan.only)) or None,
-                                                        **({"kept": asked} if thins else {}),
+                                                        **({"kept": asked} if thins or FIGURE_LEG else {}),
                                                         **restrict)
                         dense_box["got"], dense_box["kept"] = got, asked
             except (hold_runs.RunUnvalidated, hold_runs.RunRefused) as e:
@@ -1344,6 +1400,18 @@ def _search_one_collection(con, collection, query: str, k: int, mode: str, trans
             lists.append(dense_box["got"])
             dense_kept.update(dense_box.get("kept") or {})
         timings["dense"] = dense_box.get("ms", 0.0)
+        if FIGURE_LEG and dense_kept.get("vector") is not None:
+            # the figure leg: the vector leg's own query vector, after it (D6)
+            t0f = time.time()
+            try:
+                figs = _figure_leg(con, collection, dense_kept["vector"], limit, restrict,
+                                   limited_langs(collection, plan.only))
+            except Exception as e:   # noqa: BLE001 — the other legs go on
+                figs = []
+                db.log_event(con, "warn", "figure", f"figure search failed: {e}")
+            if figs:
+                lists.append(figs)
+            timings["figure"] = round((time.time() - t0f) * 1000, 1)
 
     # the search's kind, leg by leg, before the fusion (architecture's read of
     # 2643e7d8, 2): every leg cut back to its normal depth

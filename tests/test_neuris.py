@@ -656,7 +656,7 @@ def test_the_rechtsetzungsdokument_every_real_zip_carries_is_kept_never_read_as_
     assert refs == ["regelungstext-1.xml", "anlage-regelungstext-1.xml"]
     assert len(x["annexes"]) == 1, "the annex alone is an annex"
     assert not any("rechtsetzungsdokument" in s[0] for s in doc.sections), "it carries no text to embed"
-    assert SOURCE.PARSER_VERSION == 5
+    assert SOURCE.PARSER_VERSION == 6
 
 
 def test_an_xml_member_of_a_root_not_named_here_is_kept_whole(tmp_path):

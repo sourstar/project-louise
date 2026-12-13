@@ -718,6 +718,31 @@ def _default_engine(space: dict, encoder: str, api: str, model: str) -> None:
     default_space.engine_from_run(space, stated, endpoint=f"{encoder} ({model})")
 
 
+def _figures_engine(space: dict, encoder: str, api: str, model: str) -> bool:
+    """The engine a space's FIGURES side freezes (09 §9.3 `space.figures.
+    engine`), where the recipe states none: the one the node's figure load
+    (`<model>-figures`, `embeddings.figures_side`) states for its run —
+    determined, never typed (RULE 2), as `_default_engine` reads the text
+    side's. Refused where that run loads other files than the space's text
+    weights and projector. Returns whether it wrote."""
+    fi = space.get("figures")
+    if not isinstance(fi, dict) or isinstance(fi.get("engine"), dict):
+        return False
+    from app import embeddings, run_check
+    side = embeddings.figures_side(_reference_recipe(space, encoder, model, api=api))
+    stated = run_check.stated_run(side, probe_item=run_check.PROBE)
+    want = _figures_weights(space)
+    if stated.weights != want:
+        raise CodexError(
+            f"{encoder} ({side.model}) runs weights {str(stated.weights)[:23]}…, and the space's "
+            f"figure load is {want[:23]}… (its text weights with projector "
+            f"{str(fi.get('projector'))[:23]}…): name the figure load that serves them "
+            f"(`[encoder] figures_model`), or state space.figures.engine. Nothing was asked "
+            f"or measured")
+    fi["engine"] = dict(stated.engine)
+    return True
+
+
 def create_from(root, plugin: str, recipe: dict, *, platform_image: str | None = None,
                 space_from: str | None = None, encoder: str | None = None,
                 query_encoder: str | None = None, name: str | None = None,
@@ -781,6 +806,8 @@ def create_from(root, plugin: str, recipe: dict, *, platform_image: str | None =
         # which is why it is re-measured rather than copied.
         drifted = (space.pop("envelope"), space["calibration"].pop("vectors"))
         space["calibration"].pop("query_vectors", None)     # computed here too (09 §9.12)
+        if isinstance(space.get("figures"), dict):          # and the figure reference too
+            space["figures"]["calibration"].pop("vectors", None)
         recipe["space"] = space
         recipe["layers"] = [l.to_dict() for l in source.layers]
         from app.hold import calibration as cal, shard as shard_mod
@@ -822,6 +849,10 @@ def create_from(root, plugin: str, recipe: dict, *, platform_image: str | None =
                                    embed_query=(_embed_for_recipe(recipe["space"], query_encoder,
                                                                   models[1], api=api, query=True)
                                                 if query_encoder else None),
+                                   # the figure set, by the figure load (Codex 16, 09 §9.12)
+                                   embed_figures=(_embed_figures_for_recipe(
+                                       recipe["space"], encoder, models[0], api=api)
+                                       if encoder else None),
                                    space_version=source.version if space_from else None,
                                    credits=credits, pairs=pairs, slicing_member=slicing_member,
                                    # RULE 1: a held twin's document-side reference reused
@@ -982,6 +1013,8 @@ def cmd_collection_new(a) -> int:
     if defaulted:
         # the default's engine: the one the card's run of its weights states
         _default_engine(space, a.encoder, api, model)
+    # the figures side's engine: the one the node's figure load states (D8)
+    _figures_engine(space, a.encoder, api, model)
     # THE CPU TWIN IS DETERMINED (RULE 2; operator, 2026-11-22): the encoder's
     # name with -cpu where none is given, held below to a CPU run of the
     # recipe's own weights
@@ -3027,11 +3060,26 @@ NO_ENCODER = (
     "can ever join")
 
 
-def _expected_run(space: dict, query: bool) -> tuple[str | None, str | None]:
+def _figures_weights(space: dict) -> str:
+    """The figure load's weights digest from a RECIPE's space (09 §9.3; as
+    `codex.figures_load_weights` from a Codex's): the text weights and the
+    projector, the two files the load reads."""
+    return cx.digest(cx.canonical_json({"${WEIGHTS}": (space.get("encoder") or {}).get("weights"),
+                                        cx.FIGURES_PROJECTOR: (space.get("figures") or {}).get("projector")}))
+
+
+def _expected_run(space: dict, query: bool, figures: bool = False) -> tuple[str | None, str | None]:
     """(`engine_id`, weights) the recipe says its reference is computed with
     — the query side's where it has its own encoder; a query encoder that
     names no engine runs on the document side's (09 §9.3). `engine_id` is
-    None for a space that names an image, not an engine."""
+    None for a space that names an image, not an engine. `figures`: the
+    figure reference's, `space.figures.engine` and the figure load's weights."""
+    if figures:
+        raw = (space.get("figures") or {}).get("engine")
+        engine_id = (cx.engine_from_dict(tpl._engine_from_recipe(raw, "space.figures.engine"),
+                                         "space.figures.engine").engine_id
+                     if isinstance(raw, dict) else None)
+        return engine_id, _figures_weights(space)
     enc = space.get("encoder") or {}
     q = (space.get("query") or {}).get("encoder") if query else None
     side = q if isinstance(q, dict) else enc
@@ -3043,16 +3091,18 @@ def _expected_run(space: dict, query: bool) -> tuple[str | None, str | None]:
     return engine_id, side.get("weights")
 
 
-def check_reference_runs(space: dict, recipe, runs: set, *, query: bool = False) -> None:
+def check_reference_runs(space: dict, recipe, runs: set, *, query: bool = False,
+                         figures: bool = False) -> None:
     """G5 (docs/notes/v5-migration.md): the runs that embedded a new
     reference ARE the engine and the weights the recipe writes into the Codex,
     or nothing is created. A reference computed by another engine than the
     one the Codex names is a Codex whose `space.encoder.engine` is false — the
     one field written so anyone can reproduce those vectors (02 §2.4)."""
     from app import run_check
-    want_engine, want_weights = _expected_run(space, query)
+    want_engine, want_weights = _expected_run(space, query, figures)
+    what = "figure set" if figures else "calibration set"
     if not runs or None in runs:
-        raise CodexError(f"the encoder at {recipe.url} stated no run for the calibration set "
+        raise CodexError(f"the encoder at {recipe.url} stated no run for the {what} "
                          f"(no receipt names one): nothing ties the reference to the engine "
                          f"the recipe names. Nothing was created")
     for run_id in sorted(runs):
@@ -3061,7 +3111,7 @@ def check_reference_runs(space: dict, recipe, runs: set, *, query: bool = False)
         except CodexError:
             raise
         except Exception as e:                          # noqa: BLE001
-            raise CodexError(f"the run {run_id[:23]}… that embedded the calibration set "
+            raise CodexError(f"the run {run_id[:23]}… that embedded the {what} "
                              f"could not be described: {e}. Nothing was created") from e
         got_engine = cx.engine_from_dict(stated.engine, "engine").engine_id
         bad = []
@@ -3071,7 +3121,7 @@ def check_reference_runs(space: dict, recipe, runs: set, *, query: bool = False)
             bad.append(f"weights {stated.weights[:23]}… (the recipe's are {want_weights[:23]}…)")
         if bad:
             raise CodexError(
-                f"the run {run_id[:23]}… that embedded the calibration set has "
+                f"the run {run_id[:23]}… that embedded the {what} has "
                 f"{' and '.join(bad)}. The Codex names the engine and the weights its "
                 f"reference was computed with (02 §2.4, 09 §9.3): write the recipe from "
                 f"`louise hold embedder run`, or point --encoder at the run it names. "
@@ -3090,7 +3140,68 @@ def _embed_for_recipe(space: dict, url: str | None, model: str | None = None, *,
     An unreachable encoder here is not `GateDeferred`: there is no
     collection to defer a check on. It is a plain refusal to create.
     """
-    from app import collections as collections_mod, embeddings
+    from app import embeddings
+
+    recipe = _reference_recipe(space, url, model, api=api, query=query)
+    # G5: an endpoint that states its runs — VeGa's receipts — is held to
+    # the engine and weights the recipe names, checked before the Codex exists
+    vouched = api == embeddings.VEGA
+
+    def embed(texts):
+        runs: set = set()
+        try:
+            # the calibration set is no collection's chunks: text, by design
+            out = (embeddings.embed_calibration(recipe, texts, runs=runs) if vouched
+                   else embeddings.embed_calibration(recipe, texts))
+        except Exception as e:                      # noqa: BLE001
+            raise CodexError(
+                f"the encoder at {url} could not embed the calibration "
+                f"set: {e}. Nothing was created") from e
+        if vouched:
+            check_reference_runs(space, recipe, runs, query=query)
+        return out
+
+    return embed
+
+
+def _embed_figures_for_recipe(space: dict, url: str | None, model: str | None = None, *,
+                              api: str = "openai"):
+    """The FIGURE run `create` embeds the figure set with (09 §9.12, Codex 16),
+    or None for a space that embeds no figures. The document side's recipe
+    asked as its figures side (`embeddings.figures_side`: the figure load,
+    `<model>-figures`, one figure a request), each prepared figure a
+    `vega.tag.Image`; a VeGa endpoint's runs held to `space.figures.engine`
+    and the figure load's weights (text file and projector) before the Codex
+    exists, as the text reference's are (G5). Without it a recipe with
+    `[space.figures]` could not be created at all (2026-12-13)."""
+    if not isinstance(space.get("figures"), dict):
+        return None
+    from app import embeddings
+    from app.vega import tag as vtag
+
+    side = embeddings.figures_side(_reference_recipe(space, url, model, api=api))
+    vouched = api == embeddings.VEGA
+
+    def embed_figures(prepared):
+        runs: set = set()
+        try:
+            out = embeddings.embed_figures([vtag.Image(text="", png=p.encoded) for p in prepared],
+                                           recipe=side, runs=runs)
+        except Exception as e:                      # noqa: BLE001
+            raise CodexError(f"the figure load {side.model} at {url} could not embed the figure "
+                             f"set: {e}. Nothing was created") from e
+        if vouched:
+            check_reference_runs(space, side, runs, figures=True)
+        return out
+
+    return embed_figures
+
+
+def _reference_recipe(space: dict, url: str | None, model: str | None = None, *,
+                      api: str = "openai", query: bool = False):
+    """The recipe a new reference is embedded with, from the RECIPE's space
+    block (there is no Codex yet)."""
+    from app import collections as collections_mod
 
     if not url:
         raise CodexError(NO_ENCODER)
@@ -3115,25 +3226,7 @@ def _embed_for_recipe(space: dict, url: str | None, model: str | None = None, *,
         # calibration.build_query_member, never here
         document_instruction=(None if query
                               else ((space.get("document") or {}).get("instruction") or None)))
-    # G5: an endpoint that states its runs — VeGa's receipts — is held to
-    # the engine and weights the recipe names, checked before the Codex exists
-    vouched = api == embeddings.VEGA
-
-    def embed(texts):
-        runs: set = set()
-        try:
-            # the calibration set is no collection's chunks: text, by design
-            out = (embeddings.embed_calibration(recipe, texts, runs=runs) if vouched
-                   else embeddings.embed_calibration(recipe, texts))
-        except Exception as e:                      # noqa: BLE001
-            raise CodexError(
-                f"the encoder at {url} could not embed the calibration "
-                f"set: {e}. Nothing was created") from e
-        if vouched:
-            check_reference_runs(space, recipe, runs, query=query)
-        return out
-
-    return embed
+    return recipe
 
 
 def cmd_derive(a) -> int:
@@ -7080,6 +7173,129 @@ def cmd_vectors_build(a) -> int:
     return 0
 
 
+def cmd_figures_embed(a) -> int:
+    """`hold figures embed <collection>` — the collection's carried figures,
+    embedded into its own space by the figure load (docs/notes/figure-
+    embeddings.md D2, D3; 07 §7.3 amended 2026-12-13; app/hold/figure_embed.py).
+
+    Exit 0 when it finished (including "nothing to do"), 2 when a rule stood
+    in the way — the space has no figures side, the licence, a platform that
+    would prepare other pixels, an endpoint that states no run — 3 when the
+    encoder is unreachable, 130 when a signal arrived and what was answered
+    was written."""
+    import threading
+
+    from app import copy_state, cpu_limit, embeddings, figure_vectors as fv, licensing
+    from app.collections import PLUGIN_REGISTRY
+    from app.hold import collection as col, embedder as emb, figure_embed as fe, \
+        land as landing, read_run, records as rec, runs as hold_runs, shard as shard_mod
+
+    name, codex = col.resolve(a.root, a.collection)
+    fe.rule_of(codex)                   # a space with no figures side: refused before anything
+    if not hold_runs.applies(codex):
+        raise CodexError(f"{name}: a figure is written only from an answer whose run was "
+                         f"validated (03 §3.3), and this Codex states no runs")
+    _take_write_lock(a.root, name, "hold figures embed")
+    local = rec.local_collection(a.root, name, codex)
+    # embedding a figure is a USE of it (invariant 9)
+    licensing.require_ack(local, use="this collection's figures are embedded")
+    copy_state.require_in_use(a.root, name, codex, local, use="embedding its figures")
+
+    snapshot = _latest_snapshot(a.root, name, a.snapshot)
+    if a.shard:
+        from app.hold import export as exp
+        parts = [exp._shard_of(snapshot, a.shard)]
+    elif a.slice:
+        parts = [s for s in snapshot.shards if s.slice in set(a.slice)]
+        if not parts:
+            raise CodexError(f"{name}: snapshot {snapshot.snapshot_id} has no shard in "
+                             f"{', '.join(a.slice)}")
+    else:
+        parts = sorted(snapshot.shards, key=lambda s: (s.slice, s.n))
+    d = col.shard_dir_of(Path(a.root), name)
+    renditions, _sliced = read_run._hooks(PLUGIN_REGISTRY.get(getattr(codex, "plugin", None)))
+
+    place = fe.placer(local)
+
+    def figures_for(s, held):
+        records = landing.records_for(a.root, name, snapshot, f"{s.slice}/{s.n:05d}", None)
+        return fe.figures_of(records, d / shard_mod.figures_path(s.slice, s.n),
+                             renditions=renditions, place=place, held=held)
+
+    holder = _lease_holder("hold figures embed")
+    stop = threading.Event()
+    seen: set = set()
+    recipe = None
+    embed = lambda images: []                       # noqa: E731 — a dry run asks nothing
+    before_write = None
+    if not a.dry_run:
+        try:
+            recipe = embeddings.figures_side(_recipe_for(codex, name))
+        except emb.GateDeferred as e:
+            print(f"louise: deferred: {e}", file=sys.stderr)
+            return 3
+
+        def asked(images):
+            seen.clear()
+            try:
+                return embeddings.embed_figures(images, recipe=recipe, runs=seen)
+            except Exception as e:                   # noqa: BLE001
+                raise emb.GateDeferred(f"the figure load {recipe.model} at {recipe.url} "
+                                       f"could not embed: {e}") from e
+        embed = _leasing(asked, recipe, holder=holder)
+        from app import run_check
+
+        def before_write():                          # noqa: F811
+            run_check.guard(a.root, name, codex, recipe, set(seen), role="figures",
+                            stop=stop.is_set, log=lambda m: print(m, file=sys.stderr))
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            signal.signal(sig, lambda *_a: stop.set())
+        except (ValueError, OSError):                # not the main thread
+            pass
+
+    faults = fe.read_faults(a.root, name)
+    cores = cpu_limit.current().cores           # None: no limit; 0: paused (one thread)
+    threads = (os.cpu_count() or 1) if cores is None else max(1, int(cores))
+    try:
+        out = fe.build(
+            codex, parts=parts, figures_for=figures_for, held=fv.held(local), embed=embed,
+            write=lambda rows, replace: fv.write(local, rows, dim=codex.space.dim,
+                                                 dtype=codex.space.dtype, replace=replace),
+            drop=lambda ids: fv.drop(local, ids), kept=lambda ids: fv.vectors_of(local, ids),
+            faults=faults, before_write=before_write,
+            threads=threads, stop=stop,
+            log=lambda m: print(m, file=sys.stderr), dry_run=a.dry_run)
+    except emb.GateDeferred as e:
+        print(f"louise: deferred: {e}", file=sys.stderr)
+        return 3
+    finally:
+        _release_lease(holder)
+        if not a.dry_run:
+            fe.write_faults(a.root, name, faults)
+    if not a.dry_run and (out.written or out.dropped or out.moved) and not out.interrupted:
+        print(f"  compacted   {fv.compact(local)}")
+    what = "would embed" if a.dry_run else "embedded"
+    print(f"{out.written} figure(s) {what} over {out.parts} part(s)"
+          + (f", {out.replaced} replaced" if out.replaced else ""))
+    print(f"  carried     {out.seen} figure(s) the parts name; the table holds {fv.count(local)}")
+    if out.moved:
+        print(f"  moved       {out.moved} row(s) whose record changed and figure did not: "
+              f"placed again, the vector kept")
+    if out.dropped:
+        print(f"  dropped     {out.dropped} row(s) no record names any more")
+    if out.faulted or out.skipped_faults:
+        print(f"  faults      {out.faulted} new, {out.skipped_faults} kept from before "
+              f"({fe.faults_path(a.root, name)})")
+        for line in out.faults[:10]:
+            print(f"    {line}", file=sys.stderr)
+    if out.interrupted:
+        print("  interrupted between requests; what was answered was written and a re-run "
+              "continues (07 §7.7)", file=sys.stderr)
+        return 130
+    return 0
+
+
 def _snapshot_before(root, name, snapshot_id):
     """The snapshot before `snapshot_id` in this peer's copy, or None.
 
@@ -7901,6 +8117,10 @@ def _embedders_of(name: str, codex) -> dict[str, str]:
             q = getattr(embeddings._side(recipe, True), "model", None)
             if q:
                 out["query"] = q
+        if getattr(codex.space, "figures", None) is not None:
+            # the figure load (09 §9.3 `space.figures`): the file's
+            # `figures_model`, else the encoder's name with -figures
+            out["figures"] = embeddings.figures_model_of(recipe)
     except Exception:       # noqa: BLE001 — no file, no encoder named: on no embedder,
         return {}           # and the collection is checked alone (its refusal says why)
     return out
@@ -8050,7 +8270,10 @@ def _embedder_check_runs(a, name, codex, *, served: bool = False,
     from app import run_check
     from app.hold import embedder as emb, runs as hold_runs
 
-    roles = ["document"] + (["query"] if codex.space.query.encoder is not None else [])
+    # THE FIGURES ROLE (03 §3.3, 09 §9.12; 2026-12-13): a space that embeds
+    # its records' figures gates the figure load as a run of its own
+    roles = (["document"] + (["query"] if codex.space.query.encoder is not None else [])
+             + (["figures"] if getattr(codex.space, "figures", None) is not None else []))
     if only_roles is not None:
         roles = [r for r in roles if r in only_roles]
     # THE MEMBER FIRST, before the encoder is even looked for: without it
@@ -8071,17 +8294,19 @@ def _embedder_check_runs(a, name, codex, *, served: bool = False,
         print(f"louise: deferred: {e}", file=sys.stderr)
         return 3
     worst = 0
-    from app import encoder_use
+    from app import embeddings, encoder_use
     for role in roles:
         passes: list = []
         taken = None
+        # the figure load is asked as the figures side (`embeddings.figures_side`)
+        side = embeddings.figures_side(recipe) if role == "figures" else recipe
         try:
             # leased for the whole gate: the worker's idle sweep leaves it loaded
-            with encoder_use.held(recipe, query=role == "query", collection=name,
+            with encoder_use.held(side, query=role == "query", collection=name,
                                   holder=_lease_holder("hold embedder check")):
                 if not getattr(a, "remeasure", False):
-                    taken = _space_statement(a.root, name, codex, recipe, role, serve=served)
-                body = taken or run_check.validate(a.root, name, codex, recipe, role=role,
+                    taken = _space_statement(a.root, name, codex, side, role, serve=served)
+                body = taken or run_check.validate(a.root, name, codex, side, role=role,
                                                    on_run=passes.append,
                                                    carry=not getattr(a, "remeasure", False))
         except emb.GateDeferred as e:
@@ -8175,14 +8400,17 @@ def _cpu_reference_check(root, names: list[str] | None) -> int:
         roles = [("document", codex.space.encoder.weights)]
         if codex.space.query.encoder is not None:
             roles.append(("query", codex.space.query.encoder.weights))
+        if getattr(codex.space, "figures", None) is not None:
+            roles.append(("figures", cx.figures_load_weights(codex.space)))
         try:
-            count = len(run_check.calibration_items(root, name, codex))
+            counts = {role: len(run_check.calibration_items(root, name, codex, role))
+                      for role in {r for r, _ in roles}}
         except Exception as e:   # noqa: BLE001 — said for the collection, the others still read
             rows.append({"collection": name, "space": getattr(codex, "space_id", None), "found": False,
                          "why": f"its calibration set does not read: {type(e).__name__}: {e}"})
             continue
         for role, weights in roles:
-            got = rage_reference.resolve(codex, role, weights, count)
+            got = rage_reference.resolve(codex, role, weights, counts[role])
             rows.append({"collection": name, "space": getattr(codex, "space_id", None), "role": role, "weights": weights,
                          "found": got is not None,
                          **({"path": str(got.path)} if got is not None else
@@ -8232,19 +8460,27 @@ def cmd_embedder_cpu_reference(a) -> int:
             a.model = rage_reference.twin(base.model)
         if codex.space.query.encoder is not None and not a.query_model:
             a.query_model = rage_reference.twin(base.query_model or base.model)
-        roles = ["document"] + (["query"] if a.query_model else [])
+        roles = (["document"] + (["query"] if a.query_model else [])
+                 + (["figures"] if getattr(codex.space, "figures", None) is not None else []))
         recipe = _as_candidate(base, a)
     except emb.GateDeferred as e:
         print(f"louise: deferred: {e}", file=sys.stderr)
         return 3
-    items = run_check.calibration_items(a.root, name, codex)
     for role in roles:
         query = role == "query"
+        items = run_check.calibration_items(a.root, name, codex, role)
+        if role == "figures":
+            # THE FIGURE LOAD'S CPU TWIN (2026-12-13): the figure model's name
+            # with -cpu, holding the figure load's weights (text file and
+            # projector, 09 §9.3 `figures_load_weights`)
+            recipe = embeddings.figures_side(dataclasses.replace(
+                base, figures_model=rage_reference.twin(embeddings.figures_model_of(base))))
         # THE NODE HOLDS IT ALREADY (operator, 2026-11-22: "A collection then
         # inherits the reference cpu model upon creation if already present on
         # the node"): resolved by the space's key through RAGE's API, the one
         # lookup every gate makes; no twin asked. `--again` makes it anew
         want = (codex.space.query.encoder.weights if query and codex.space.query.encoder
+                else cx.figures_load_weights(codex.space) if role == "figures"
                 else codex.space.encoder.weights)
         held = None if getattr(a, "again", False) else rage_reference.resolve(codex, role, want, len(items))
         if held is not None:
@@ -8269,7 +8505,7 @@ def cmd_embedder_cpu_reference(a) -> int:
                           f"{str(stated.weights)[:23]}…, the space's are {str(want)[:23]}…: a CPU twin "
                           f"is the same weights", file=sys.stderr)
                     return 2
-                set_id = codex.space.calibration.set
+                set_id = rage_reference.set_of(codex, role)
                 texts = emb.gate_texts(codex, role, items)
                 # ONE TEXT A REQUEST, each bounded by the space's window: the
                 # collection's `[encoder] batch` is the card's (wikidata's 16
@@ -10024,6 +10260,19 @@ def build_parser() -> argparse.ArgumentParser:
                    help="print what would be embedded and exit 0 without "
                         "writing a byte (07 §7.7)")
     p.set_defaults(fn=cmd_vectors_build)
+
+    figs = nouns.add_parser("figures", help="this collection's figures in its own space "
+                                             "(docs/notes/figure-embeddings.md)")
+    fverbs = figs.add_subparsers(dest="verb", required=True)
+    p = fverbs.add_parser("embed", help="embed the carried figures that have no vector yet "
+                                        "(the space's figure load, 09 §9.3 `space.figures`)")
+    root_arg(p); p.add_argument("collection")
+    p.add_argument("--snapshot", help="which snapshot's records (default: the latest held)")
+    p.add_argument("--shard", help="one shard, as \"<slice>/<n>\"")
+    p.add_argument("--slice", nargs="*", help="whole slices, by their value")
+    p.add_argument("--dry-run", action="store_true",
+                   help="count what would be embedded and exit 0 without asking the encoder")
+    p.set_defaults(fn=cmd_figures_embed)
 
     p = vverbs.add_parser("export",
                           help="a signed bundle of one shard's vectors (09 §9.7)")

@@ -26,7 +26,7 @@ meanwhile, and stay unused if it fails.
 | met (line 3) | yes, every image of an object | ~517k originals + ~262k small | none |
 | louvre (line 3) | yes, admitted pictures, origin-only | ~520k (demo 1,329) | none |
 | wikipedia | **no**: wikitext names Commons files (`extra.images`) | — | — |
-| neuris | inside the manifestation zips, listed in `extra.members`, not as figures | — | — |
+| neuris | parser ≤ 5: inside the manifestation zips, listed in `extra.members` only; parser 6 (step 8): `figures` where the text places an `<img>` | owed from the node | `alt`, where written |
 | legi, normattiva | no (dropped by JORF's open data; annexes not read) | — | — |
 | met-described, louvre-described | step-sisters: descriptions, **stay as they are** | — | — |
 
@@ -103,7 +103,8 @@ identical bytes; hold/carry.py's A1 extended to "differs only by a declared
 figures side", A1m — A1f is the query instruction's), then only figures embedded. Not wikipedia (no bytes held;
 Commons is a separate acquisition), not legi or normattiva (none held). NeuRIS
 holds images inside its zips without naming them: making its records carry them
-is a parser bump of its own (invariant 11 says we should anyway), done after.
+is a parser bump of its own (invariant 11 says we should anyway), done after —
+parser 6, step 8, built 2026-12-13.
 
 **D8 — the default.** `default_space.SPACE` stays byte-identical for plugins
 whose records carry no figures; for one that carries figures, `hold collection
@@ -210,3 +211,95 @@ VEGA tag form `image` (09's tag section).
   (9). Amended: 03 §3.3, 09 §9.12 (fingerprint, `role`). Not yet: the figure
   model entry and recipe (`figures_model`), `hold embedder check` and the
   worker asking the figure run, the CPU figure reference — with step 5.
+- 2026-12-13, step 5: the figure stage, `louise hold figures embed <c>`
+  (app/hold/figure_embed.py `build`, app/figure_vectors.py). Every carried
+  figure a record names (renditions once, by sha256) is read from its part's
+  figures container, prepared by `figures.input` on the parse threads (the
+  node profile's cores), embedded by the figure load and written to the
+  `figures` table beside `chunks` (`<uid>:f<seq>`, delete-then-insert on the
+  id, every 256 figures and at a stop, each batch only after
+  `run_check.guard(role="figures")`). Each row names the chunk that places it
+  (its marker's, by app/ask/figures.py's rule, else the record's first): the
+  ask leg's hit is that chunk, one text-index lookup. One read of the held
+  ids per pass: a figure held at its sha256 for the same record is not asked
+  again (nor its record cut again), a changed one replaced, one no record
+  names dropped, and one whose record changed but whose bytes did not is
+  MOVED (placed again, its vector kept: RULE 1); one that does not decode
+  goes to `state/figure-faults.json` and is skipped until its bytes change.
+  After a pass that wrote, the vector layer compacts the table and, from
+  100,000 rows, trains its IVF index again (`vector_index.compact_table`). With it: `[encoder] figures_model` (default
+  `<embed_model>-figures`, `embeddings.figures_side`); the figures role in
+  `hold embedder check` and `cpu-reference` (twin `<figures_model>-cpu`, key
+  with the figure load's weights and `figures.input`, a text key unchanged).
+  Tests: tests/hold/test_figure_embed.py (26). Amended: 07 §7.3 (the command,
+  `check`/`cpu-reference`), §7.7 (its unit), §7.8 (`figures_model`); 09 §9.6
+  (the `figures` table, a rest form; bundles do not carry figure vectors).
+  Not yet: the worker's stage (scheduling.md's checklist first; until then the
+  command runs under `deploy/supervise-pass.sh`). Needed on the node, the
+  operator's word to München: the `-figures` and `-figures-cpu` model entries
+  (the live text GGUF + projector `646fcaf1…`, the same env, `parallel:1`).
+- 2026-12-13, step 6: the figure leg (app/retrieval.py `FIGURE_LEG`,
+  `_figure_leg`; OFF). The vector leg keeps its query vector and the figure
+  leg asks the `figures` table with it (IVF where built, `vector_index.
+  query_table`), deep enough for its records (app/leg_depth.py); each hit is
+  the row's placing chunk read from the text index in one lookup
+  (`fts.chunk_rows_by_id`), restricted as every leg (book ids, version
+  window, languages), fused by RRF as a fourth leg, last in the tie order.
+  The record says the picture that found it (`matched_figure`, with its
+  figure URL; never for a red class) and `legs.figure` only where the leg
+  ran; the Ask page draws it as this node's view, linked to the file
+  (app/web.py `_attach_figures`, app/templates/_ask_results.html). With the
+  leg off a search is byte for byte what it was (tests). Tests:
+  tests/test_figure_leg.py (9), two in tests/test_ask_page_figures.py.
+  Amended: 05 §5.1, §5.3. Open: its measurement on the judged sets (needs a
+  collection with figures, step 7) and the reranker's reading of a figure
+  hit (today the placing chunk with the record's title line above it, as
+  any chunk).
+- 2026-12-13, step 7 (code part): A1m. `space_differences` never named the
+  figures side, so a carry into the same space with figures already finds
+  no difference; `Codex.admitted_spaces` now admits the space without its
+  figures (and, with a query instruction, without either), so the text
+  bundles cross with the table as A1f's did. Tests: two in
+  tests/hold/test_codex_figures.py. Amended: 02 §2.4 (A1m). The re-creations
+  themselves wait for the node: the figure model entries
+  (`<embed_model>-figures`, its `-cpu` twin) and engine 35b2f17b5952 live
+  need the operator's word in München's session.
+- 2026-12-13, step 7 (create): `create` could not make a figures space at
+  all — `create_from` passed no figure run, so `create_from_recipe` refused
+  every recipe with `[space.figures]` ("Name the figure run"). Now
+  (app/louise.py `_embed_figures_for_recipe`) the figure set is embedded by
+  the figure load (`<embed_model>-figures`, `embeddings.figures_side`) and a
+  VeGa endpoint's runs are held to `space.figures.engine` and the figure
+  load's weights (text file + projector) before anything is written, as the
+  text reference's are (G5; `check_reference_runs(figures=True)`). `new`
+  reads that engine from the node's figure load where the recipe states none
+  (`_figures_engine`, as `_default_engine` reads the text side's; refused
+  where the load runs other files), so a recipe's `[space.figures]` names
+  projector, size and set only. `--space-from` a figures space re-embeds its
+  figure reference. Tests: tests/hold/test_create_figures_run.py (6).
+- 2026-12-13, step 8: NeuRIS parser 6 (app/plugins/neuris/source.py
+  `place_plates`, ldml.py `figure_token`). Each `<akn:img>` of the act, its
+  other main texts and its annexes leaves RAGE's marker where it stands
+  (`[Illustration]`, `[Illustration: <alt>]`) and one `figures` entry: the zip
+  member its `src` names (the portal's URL, by its last segment), hashed from
+  the bytes `fetch` read and `origin_hash` covered (`plates.Members`, new in
+  app/rage/figures.py: a unit already in memory), never re-read. An image the
+  text places that the zip lacks is `origin_gaps` "absent" and an Issue
+  (`image-missing`); an image member no text places is "unplaced" (the
+  fixture's `bild_1.png` beside the placed `bild_1.jpg`; RAGE's rule, operator
+  2026-11-28). The container pass reads the plates from the zip in place
+  (`iter_figures`, `plates.Unit`); an image member is never normalized, so its
+  bytes are the origin's. Parser 5 kept (`NeurisSourceV5`) for the held
+  collection's Codex: its records and every article without an image are
+  byte-identical under 6 (test), so its re-creation on 6 carries their
+  vectors. The recipe (docs/notes/neuris-recipe.toml): `record_line = 3`,
+  "figures" in the checks, `[space.figures]` outside the shared legal block
+  (the text space stays legi's and EUR-Lex's; A1m admits it, test). D8's
+  default: `default_space.FIGURES` (projector, 1,120 px, the figure set) and
+  `is_default` accepting a space with exactly that side, its engine aside.
+  Tests: tests/test_neuris_figures.py (11), one in tests/hold/
+  test_default_space.py; the token's separator is a private-use character
+  (U+E002), not EUR-Lex's U+001E, which XML cannot carry through akn.py's
+  re-serialized tree. Owed from the node: how many real zips hold images, and
+  of which types. Not yet: `hold collection new` giving the figures side by
+  itself (D8's 06 §6.6 amendment).

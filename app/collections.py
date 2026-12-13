@@ -78,6 +78,14 @@ class EmbedRecipe:
     # side (`embeddings._side`), never the document model. None only on a
     # recipe built by hand; one read from a file always names it.
     query_model: str | None = None
+    # The file's `figures_model` (07 §7.8, amended 2026-12-13;
+    # docs/notes/figure-embeddings.md D8): the model that embeds the
+    # collection's FIGURES — the encoder's text file with the space's
+    # projector beside it (`space.figures`), on the same `url`. Optional:
+    # absent, it is the encoder's name with FIGURES_SUFFIX
+    # (`embeddings.figures_side`, RULE 2: determined, as the CPU twin's
+    # `-cpu`). Only a space that declares `figures` ever sends it.
+    figures_model: str | None = None
     # The Codex's `space.query.instruction` (02 §2.4, 09 §9.3), prepended to
     # QUERIES only, never to documents: one model whose query side expects a
     # lead-in ("query: " for DAR-legal-it, "Instruct: …\nQuery: " for
@@ -259,6 +267,16 @@ def parse_recipe(raw: Any, *, where: str) -> EmbedRecipe | None:
     _agrees(url, "embed_model", embed_model, "url", where)
     _agrees(query_url or url, "query_model", query_model,
             "query_url" if query_url else "url", where)
+    figures_model = raw.get("figures_model")
+    if figures_model is not None:
+        if not isinstance(figures_model, str) or not figures_model:
+            raise ModelKeys(f"{where}: `figures_model` names the model that embeds the "
+                            f"collection's figures (07 §7.8, amended 2026-12-13), got "
+                            f"{figures_model!r}")
+        if model_named_by(url) is not None:
+            raise ModelKeys(f"{where}: `figures_model` = {figures_model!r} and url {url} names "
+                            f"one model; the figure model is picked from the request's body, "
+                            f"on an endpoint that serves several (VeGa, 07 §7.8)")
     return EmbedRecipe(
         url=url,
         api=str(raw.get("api", "openai")),
@@ -268,6 +286,7 @@ def parse_recipe(raw: Any, *, where: str) -> EmbedRecipe | None:
         dim=int(raw["dim"]) if raw.get("dim") is not None else None,
         query_url=query_url,
         query_model=query_model,
+        figures_model=figures_model,
         concurrency=max(1, int(raw.get("concurrency", 1))),
         batch=_batch(raw, where),
         stated=frozenset(k for k in ("batch", "concurrency") if k in raw),

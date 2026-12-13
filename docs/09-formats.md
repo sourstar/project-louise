@@ -1347,6 +1347,26 @@ vectors source-hashes` adds it, 07 §7.3). A table of Lance's legacy file
 format stores a NULL of it as 16 zero bytes, which read as NULL. Labels are computed by the
 importer against the centres it holds, never read from a bundle.
 
+**The figures table** (*amended 2026-12-13*, the operator's figure
+embeddings; docs/notes/figure-embeddings.md D3). A space that declares
+`figures` (§9.3) rests its figure vectors in a second table of the same
+LanceDB, `<lance>/figures.lance`, beside `chunks` and never split by a
+table key: one row per carried figure a record names (renditions of one
+picture once), `id` = `<uid>:f<seq>`, `book_id` (int64, the record's
+native id as its chunks carry it), `seq` (int64, the figure's §9.5
+`seq`), `figure` (string, the figure's sha256 in bare hex: the bytes
+embedded), `chunk` (string, the id of the record's chunk that places the
+figure — the chunk carrying its `[Illustration…]` marker, by the rule that
+places a result's plates (05 §5.3), else the record's first chunk: what a
+hit of the figure leg reads), `vector` (the space's dim and dtype) and
+`source_hash` (as above). Its rows are written delete-then-insert on `id`,
+each from an answer of a run the gate validated for the figures role (03
+§3.3); a row whose figure is the same bytes and whose record changed is
+placed again and rewritten with the vector it holds. This
+is a REST FORM only, like the table key's split: no bundle carries a
+figure vector yet and nothing hashed, signed or moved changes; a peer
+embeds its own until bundles are amended to carry them.
+
 **The quantised types.** `i8`, `i5` and `i4` are symmetric absmax
 quantisations of a unit vector, with a per-vector scale. A vector
 tensor in one of them comes with a third tensor:

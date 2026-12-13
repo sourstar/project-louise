@@ -848,6 +848,15 @@ def gate_set(codex: Codex, role: str) -> str:
     return codex.space.calibration.set
 
 
+def figures_of(codex: Codex):
+    """`space.figures`, or GateError where the space embeds none."""
+    fi = getattr(codex.space, "figures", None)
+    if fi is None:
+        raise GateError("this space embeds no figures: it has no figure run to gate "
+                        "(09 §9.3 space.figures)")
+    return fi
+
+
 def figure_items(codex: Codex, figures: Sequence[bytes] | None = None) -> list:
     """The figure set as the gate sends it: each figure prepared by the
     space's `figures.input` (`calibration.figure_inputs`, the stage's own
