@@ -225,7 +225,11 @@ What the sources add:
 
 So we already use 3.5 as NVIDIA does, apart from one thing: our gutenberg queries are not questions. The one test left
 is a gutenberg arm whose queries are phrased as a question (a form per language around the translated query;
-`rerank_bench --instruction-form` takes a single form, so a per-language form is a small change). Not run.
+`rerank_bench --instruction-form` takes a single form, so a per-language form is a small change). The operator:
+"Try". Built as `rerank_bench --questions builtin` (8577eaeb, `QUESTION_FORMS`); München's arm N35q stopped at
+245 of 490 gutenberg queries when the operator said "Suspend the testing now" (2026-12-13). The run file
+`/root/measure/n35/q92/runs/gutenberg-speed.N35q.jsonl` resumes where it stopped; the test entry is removed;
+nothing is scored.
 
 ## bge-reranker-v2-m3 re-timed in query mode (#88, München, 2026-12-13 14:22–14:28Z)
 
