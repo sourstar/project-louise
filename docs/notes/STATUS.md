@@ -33,6 +33,17 @@ measured (published figures disagree).
   - What it costs: any question whose answer is a table, such as a list of holders, results, or figures.
   - Not known yet: how many of layer 1's articles lose a table or an infobox.
   - The operator's choice is pending: [kin-search.md §6](kin-search.md).
+  - **Sized** (München, the same day: a seeded sample of 500 English layer-1 articles against the collection's
+    20261101 dump; script and per-article JSON at /root/measure/kin/0e72efa/):
+    - The population is 6,614,232 English archive-layer articles. 2 of the 500 were not in the dump, and 3 are
+      redirects there.
+    - 67 % have an infobox, 16 % at least one table.
+    - The held text is a median 0.515 of the dump's wikitext, and 0.311 where the page has a table. The ratio
+      includes markup, so it overstates the loss.
+    - Every archive record also lacks the categories, references, coordinates, images, short description, revision
+      and date, which the dump record keeps in `extra` (wikipedia/source.py `_parse_archive` against the dump
+      parse).
+    - The other 10 languages are not sampled.
 
 ### 2026-12-12
 

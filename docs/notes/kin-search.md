@@ -466,3 +466,38 @@ rows over 10 timelines; jsonl at `/root/measure/kin/0e72efa/out/timeline.jsonl`.
 - **Not measured:** whether an answer rebuilds the ordered timeline from
   20 passages. The walk returns it as a table; the passages need the model
   to assemble it.
+
+### 6b. Timeline results, run 2 (2026-12-13, München, fb18f09)
+
+Arm A is unchanged. The walk now widens the anchor (§6a).
+
+| | A, all | A, Wikipedia's | A, Wikidata's | G, walk | A∪G | G's extra rows |
+|---|---:|---:|---:|---:|---:|---:|
+| office (43) | 0.97 | 0.60 | 0.97 | 1.00 | 1.00 | 4 |
+| city (24) | 0.90 | 0.77 | 0.80 | 1.00 | 1.00 | 2 |
+| person (6) | 1.00 | 0.50 | 1.00 | 1.00 | 1.00 | 0 |
+| all (73) | 0.96 | 0.63 | 0.93 | **1.00** | 1.00 | 6 |
+
+- **The walk now reaches every gold row, with its start year.** Delaware
+  via Q20801656, the list's P360; Germany via Q4970706, a seed-held
+  position whose P279 names Q56022.
+- **It returns more than the window:** Delaware's 77 rows are every
+  governor. 6 rows in the windows are outside the gold (acting holders,
+  second terms).
+- **The walk depends on today's hits** for the seeds in two of ten
+  queries. A product leg would need entity linking from the question to
+  the office.
+- **Times:** 13–44 s per query, search and walk. They overlapped another
+  pass, so the walk's own cost is not measured.
+
+**The reading.** For timelines, the data sister pays twice:
+- as text, inside today's search (0.93 of 0.96);
+- as structure, where a walk of its dated statements gives the complete,
+  ordered table (1.00).
+
+Wikipedia's passages alone give 0.63. They lack the tables
+(STATUS 2026-12-13).
+
+Still unmeasured is the answer itself: whether the model rebuilds the
+ordered timeline from 20 passages as well as from the walk's table. That
+is the step to run if a structured leg is to be designed.
