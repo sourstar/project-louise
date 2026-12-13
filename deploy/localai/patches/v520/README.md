@@ -471,3 +471,24 @@ On the card (München, 2026-12-13): built from 039acbb9, the name above; test-ba
 the switch off and on, `MUL_MAT_ID` q8_0 134/134 both ways, the reorder-then-wide cases 3/3; the reranker's Q8_0
 copy with the switch gives the same bytes over 3 fresh loads, 49.6 ms a document against f16's 46.7 and 1,061 MB
 less VRAM (`docs/notes/translator-choice.md`). Swapping engines and any model's `env` need the operator's own word.
+
+## The engine pages its own overflow, on the live line (`engine-520-overflow`, 2026-12-13)
+
+`engine-520-speech-vad62` plus `0056` (#85). Staged `0054` (`../staged/engine-qwen4-overflow.series`, inner 0041; the
+operator's "A", 2026-12-06; `docs/notes/qwen4.md`, "The engine's part: A that keeps paging") was card-checked on the
+Qwen4 line and never reached v5.2.0. Carried here as inner 1054, rebased onto `7c02357`: the very lines it added and
+removed, file by file. Under `GGML_SYCL_HOST_OVERFLOW=1` a buffer is a reserved range in pieces, on the card as far as
+its usable memory goes less `GGML_SYCL_HOST_OVERFLOW_MARGIN_MB` (1024), in Level Zero host physical memory
+(`ZE_PHYSICAL_MEM_FLAG_ALLOCATE_ON_HOST`) after that, so the driver never evicts another process's memory; between two
+graphs, at most once a second, host pieces go back to the card when it has room. Off by default.
+
+| | base | patches | tree after the last |
+|---|---|---|---|
+| overflow engine (`../staged/engine-520-overflow.series`) | the same | P1 + 54 | `02354e99` (`41946810` before 0056) |
+
+Engine name `793262e06443` (`NAME_ONLY=1`): `sycl_f16-793262e06443`.
+
+Checked here: 1054 applies to `7c02357` with the 80 inner patches with no fuzz, and after 1053 too, at offsets;
+`ggml-sycl` and test-backend-ops build with oneAPI 2025.3 and Level Zero 1.27's headers (the builder's loader; 1.9's
+lack `ZE_PHYSICAL_MEM_FLAG_ALLOCATE_ON_HOST`) with no new warning; the rules' own test passes, 31 cases. The card checks
+are `engine-qwen4-overflow.series`'s. Swapping engines and any model's `env` need the operator's own word.
