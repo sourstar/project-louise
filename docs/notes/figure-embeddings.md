@@ -139,10 +139,15 @@ VEGA tag form `image` (09's tag section).
 
 ## 5. Open, measured not assumed
 
-- #93: transplant against 3.5 whole (image cosine, own bytes, caption→image).
+- ~~#93: transplant against 3.5 whole~~ MEASURED 2026-12-13 (München, the B70,
+  docs/notes/nemotron-embed.md "The transplant on the card"): image cosine to 3.5
+  whole ≥ 0.9999991, own bytes, caption→image R@1 0.500 / MRR 0.611 on 42
+  illustrations under both, ~0.15 s an image (median, 1,120 px). The projector is
+  `sha256:646fcaf1…dd723` (827.7 MB), the platform's for D8.
 - Parity of our image vectors with NVIDIA's own code (transformers, CPU).
-- Time per figure at 1,120 and 560 px on the B70; the vision tower on SYCL
-  reproducing its bytes.
+- Time per figure at 560 px on the B70 (1,120: ~0.15 s median, p90 ~0.5 s);
+  the vision tower on SYCL reproduced its bytes in two passes (llama-server, not
+  yet our engine's 0060 path).
 - The figure leg's effect on the judged sets (it must not cost text queries).
 
 ## 6. Built

@@ -1377,3 +1377,37 @@ GELU projector to the text tower's 2,048.
 - **Not here:** the run on the B70 (München: the unsupported-ops warning at load, the time of one image at its own size
   and at the cap, the same bytes twice and after a restart); the vectors against NVIDIA's own code for an image (its
   template puts the image first: `passage: ` + `[IMG]` + text); LocalAI and VeGa, which take text only.
+
+**The transplant on the card** (#93; München, 2026-12-13, on the operator's word in its session; the B70 in embed mode
+beside the node's work; `tools/measure/embed_image_transplant.py` at eedd5795, 100 s). The operator: "Can we add the
+images to our embedder? A sort of transplant?", then "A. Measure". A = 3.5's text GGUF + 3.5's mmproj; B = the LIVE
+text GGUF + the same mmproj.
+- mmproj: `nemotron-3.5-embed-1b-mmproj-f16.gguf`, 827,710,592 B, sha256
+  `646fcaf14105f36682717792e830f7f7bfe0b2994955914d6ebcf60294bdd723`, 223 tensors; converted from the tree of the e35
+  text GGUF (llama.cpp `7c02357ab` + patches, `--mmproj --outtype f16`). Projector pixtral, image_size 1540,
+  preproc_image_size 1120, patch 14, spatial merge 2, projection 2048, 24 blocks, 1024 wide.
+- Servers: a SYCL f16 llama-server built from that tree on stack `7c301a7ba437` — NOT the `2e4a80fb0fc3` binaries,
+  which carry no standalone server. `--embeddings --pooling mean -np 1 -c 4096 -b 4096 -ub 4096 -ngl 999 -fa on --seed
+  0`, `GGML_SYCL_ENABLE_DNN=0`, `GGML_SYCL_FA_ONEDNN=0`. No unsupported-op warning (no CPU fallback). VRAM 4.38 GB
+  each.
+- Manifest: 42 illustrations of 27 Gutenberg books (the books' own HTML zips; caption = the figure's caption, else its
+  alt text); en 16, fr 8, de 8, es 4, nl 2, fi 2, la 1, pt 1.
+
+| A vs B, cosine | min | median | max |
+|---|---|---|---|
+| image | 0.9999991 | 0.9999998 | 0.9999999 |
+| image + caption | 0.9999907 | 0.9999994 | 0.9999998 |
+| caption (text only) | 0.9999913 | 0.9999985 | 0.9999992 |
+| caption as query | 0.9999857 | 0.9999981 | 0.9999994 |
+
+- Both gave back their own bytes in both passes.
+- Caption → its own image among the 42: R@1 0.500, R@5 0.738, MRR 0.611, the same under A and B; the same first image
+  for 42 of 42.
+- Time per image call (server log, warm): median 140 ms (A) / 146 ms (B), p90 417 / 527 ms, the first (cold) 3.9 /
+  3.1 s; a text call 10 ms. Image calls ran a median of 334 prompt tokens, max 1,238.
+
+**So the transplant works**: an image through the live text model sits where 3.5 puts it (closer than 3.5's own text
+side is to 3's), and the text vectors are the live ones by construction, which is the operator's condition for "use
+the new embedder as the default". At ~0.15 s an image, ~2.1 M figures are ~3.6 card-days at the median (the p90 is
+3×). Still open: the same on our engine's `Embedding` with `Images` (v520 0060), our vectors against NVIDIA's own code,
+and 560 px against 1,120 (docs/notes/figure-embeddings.md D9).
