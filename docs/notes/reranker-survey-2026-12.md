@@ -9,7 +9,7 @@ It was measured warm at 46.3 ms per document on the 2,048-token window (#87, tra
 
 | model | params | llama.cpp status | licence | Italian | published quality (own protocol) | published speed |
 |---|---|---|---|---|---|---|
-| nvidia/Nemotron-3.5-Rerank-1B-BF16 (2026-11-30) | 1.55B in all; text tower 1.14B: 16 layers, d 2048, 24 heads (8 KV, head 128), FFN 6144, vocab 131k | **PATCH-MEDIUM**: `Mistral3ForSequenceClassification` (custom code) is not registered. The `mistral3` graph exists upstream (YaRN + llama-4 attention scaling), but it is causal and built on the KV cache. A port needs a converter class (text tower only, `score.weight` → `cls.output`, mean pooling, RANK, not causal) plus a cache-free, non-causal graph and the `cls_out` loader line. That is the same shape as our P10 for 1b-v2 | OpenMDW-1.1. The base is Ministral-3 (Apache-2.0), so no Llama licence applies | yes, 34 text languages | ViDoRe v3.1 reranking, nDCG@10, top-50 from 4 retrievers: **58.35**. On the same table, its predecessor llama-nemotron-rerank-**vl**-1b-v2 scores 53.72 and bge-reranker-v2-m3 46.60. The paper reports no text-only benchmark and does not list the text 1b-v2 we run | none |
+| nvidia/Nemotron-3.5-Rerank-1B-BF16 (2026-11-30) | 1.55B in all; text tower 1.14B: 16 layers, d 2048, 24 heads (8 KV, head 128), FFN 6144, vocab 131k | **PATCH-SMALL** (corrected by the port, below; first read as PATCH-MEDIUM): `Mistral3ForSequenceClassification` (custom code) is not registered. Upstream's `mistral3` graph already runs bidirectional for Nemotron-3.5-Embed, KV cache and all, so the port is a converter class (text tower only, `score.weight` → `cls.output`, mean pooling, RANK), the `cls_out` loader line and one server line: v520/engine/0059 | OpenMDW-1.1. The base is Ministral-3 (Apache-2.0), so no Llama licence applies | yes, 34 text languages | ViDoRe v3.1 reranking, nDCG@10, top-50 from 4 retrievers: **58.35**. On the same table, its predecessor llama-nemotron-rerank-**vl**-1b-v2 scores 53.72 and bge-reranker-v2-m3 46.60. The paper reports no text-only benchmark and does not list the text 1b-v2 we run | none |
 | nvidia/Nemotron-3.5-Rerank-8B-BF16 | 8.4B | as above | as above | yes | the same table: 60.49 | none |
 | KaLM-Embedding/KaLM-Reranker-V1-{Nano,Small,Large}-R2 (2026-12-09) | 0.27B / 1B / 4B | **NO** upstream. It is a T5Gemma2 encoder-decoder. The vendor ships a patched llama.cpp CLI for V1-Small Q8_0 only: CUDA and CPU, one pair at a time, no server. Ours would be PATCH-LARGE | Apache-2.0 | yes (MIRACL 18 languages) | MIRACL **71.11 / 74.06 / 74.92**, BEIR 58.54 / 61.07 / 63.53 (card, r = 4). ViDoRe v3.1 (NVIDIA's table): Small-R2 52.97, Large-R2 56.23 | relative cost only (card: 8.65× → 2.75× by a coarse-to-fine cascade) |
 
@@ -33,8 +33,51 @@ against 32 × 64). At a 2,048-token window the two balance to about the same cos
 than the live model.
 
 **Input format** (`chat_template.jinja`): `query: {q}\n\npassage: {d}`, with no BOS or EOS. Every `[` and `<` in the
-text is followed by U+200C, so a document cannot form a control token. The rerank template, or the caller, must reproduce
-this, or the scores drift from NVIDIA's.
+text is followed by U+200C, so a document cannot form a control token, and the tokenizer's normalizer removes the U+200C
+again before BPE (corrected by the port: inserting it is not enough, the texts are plain text; below).
+
+## The port (#89, 2026-12-13): v520/engine/0059, inner 1057, staged as `engine-520-nemo35-rerank`
+
+On the live engine (vad62) plus one mail; engine name `sycl_f16-9af7dde4f77e`. What it adds (deploy/localai/patches/
+v520/README.md has the table):
+- **converter**: `Mistral3ForSequenceClassification` and its text config's `Ministral3ForSequenceClassification` go
+  to a subclass of upstream's Nemotron embed class. It writes pooling RANK with classifier pooling MEAN, the rerank
+  template and `tokenizer.chat_template.rerank.parse_special = false`, maps the head to `cls.output.weight` and
+  leaves the vision tower out. It refuses a checkpoint whose template or tokenizer no longer says why the texts
+  are plain (below);
+- **mistral3**: the optional `cls.output` head;
+- **server**: a rerank prompt is tokenized with control tokens parsed (as upstream does, for Qwen3-Reranker's
+  `<|im_start|>`) unless the model's `parse_special` key is false. The live 1b-v2 has no key: unchanged.
+
+**Why plain text.** The template escapes; `tokenizer.json`'s normalizer is exactly the two replacements back
+(`[\u200c` → `[`, `<\u200c` → `<`), and HF matches added tokens before normalizing. So the escape blocks control
+tokens and BPE then sees the original text. All 1,000 added tokens start with `[` or `<`, so llama.cpp's special
+parsing off is the same tokenization. The first cut inserted the U+200C and kept it. On a text with `[INST]`, `<s>` and
+`</s>` it gave 67 tokens where NVIDIA's gives 57, and a score of −0.130 against −0.007.
+
+**Checked on the CPU, here.** The reference is NVIDIA's own code (`AutoModelForSequenceClassification`,
+`trust_remote_code`, the tokenizer's chat template; transformers 5.27.1, torch 2.15 CPU, float32). It ran on a 2-layer
+random model built from the checkpoint's own config (hidden 64), with its tokenizer and template. The engine was
+llama-server built from the patched tree, on that model converted at f32. Six pairs: NeMo question vs relevant and
+unrelated text, a 688-token Italian document, `[INST]`/`<s>`/`</s>`/brackets, emoji/tab/newlines, an empty query.
+
+| engine setting | token ids | worst score difference |
+|---|---|---|
+| f32 KV cache, flash attention off | identical, 6 of 6 | 1.3e-7 |
+| f16 KV cache (the default) | identical | 9.2e-5 |
+| first cut (U+200C kept) | 57 vs 67 on the bracket pair | 0.123 |
+
+`tools/measure/nemotron_rerank_parity.py --variant 3.5` (new: NVIDIA's chat-template path) against that server:
+tau 1.0, the same top 1 on its four default queries, max |Δ| 0.0000. The engine reproduces itself exactly with one
+slot (`-np 1`). With llama-server's default four slots it did not, which is why the entries run `parallel:1`.
+
+**Staged entry**: `deploy/vega/stage/models/louise-rerank-nemotron35-1b.yaml`, a candidate that is not live. It uses
+1b-v2's live settings exactly (strict env, ctx = batch = ubatch 3,072, `parallel:1`), so the two compare on equal
+terms.
+
+**Not done here** (München, with the operator's word for the new entry): download the 3.11 GB checkpoint (bf16, the vision tower
+included), convert at f16 (the text tower's 1.14 B parameters: ~2.3 GB by count) with the patched tree, build the engine, run parity on the real weights against NVIDIA's code (`--variant 3.5`;
+its `model.py` needs transformers ≥ 5.12), then A3's `rerank_bench` against L16 (protocol below).
 
 ## bge-reranker-v2-m3 re-timed in query mode (#88, München, 2026-12-13 14:22–14:28Z)
 

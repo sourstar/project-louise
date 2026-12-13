@@ -572,3 +572,38 @@ On the card it was built (München, 478 s) but never measured: the operator stop
 unbucketed fused attention's quality run had already shown that the per-length compile wears off as lengths repeat,
 and that warm it is no faster than f16 on the reranker's lists (fa1 / f16 median list ms 0.99 after 150 lists). The
 bucket removes only the warm-up, so it is not proposed (`docs/notes/translator-choice.md`, "The reranker's choice").
+
+## Nemotron-3.5-Rerank-1B on our engine (`engine-520-nemo35-rerank`, 2026-12-13)
+
+The live engine (`engine-520-speech-vad62`) plus `0059` (#89, the operator: "arrange the import of the newer nemo
+reranker"). `nvidia/Nemotron-3.5-Rerank-1B` (`Mistral3ForSequenceClassification`, released 2026-11-30) is the
+bidirectional Ministral 3 text tower of Nemotron-3.5-Embed, which upstream already converts, with a one-logit `score`
+head on the mean of the last hidden states (`docs/notes/reranker-survey-2026-12.md`, "The port"). No live model
+changes: the live reranker (1b-v2) is a llama-embed model with no `parse_special` key, and the mistral3 head is
+optional.
+
+| | base | patches | tree after the last |
+|---|---|---|---|
+| 3.5 reranker engine (`../staged/engine-520-nemo35-rerank.series`) | the same | P1 + 53 + 0059 | `41946810` + 1057 |
+
+| commit | inner | what it does |
+|---|---|---|
+| `0059` | 1057 | conversion: `Mistral3ForSequenceClassification` (and its text config's `Ministral3ForSequenceClassification`) on a subclass of the Nemotron embed class: pooling RANK, classifier pooling MEAN, the rerank template `query: {query}\n\npassage: {document}`, `tokenizer.chat_template.rerank.parse_special = false`, `language_model.score.weight` → `cls.output.weight`, the vision tower left out; the conversion refuses a checkpoint whose chat template or tokenizer normalizer no longer says what the port reads. gguf-py: `CLS_OUT` among MISTRAL3's tensors. mistral3: the optional `cls.output` head. server: a rerank template's prompt is tokenized with control tokens parsed unless the model's `parse_special` key is false |
+
+Engine name `9af7dde4f77e` (`NAME_ONLY=1`): `sycl_f16-9af7dde4f77e`.
+
+Why `parse_special = false`: the checkpoint's chat template puts U+200C after every `[` and `<` of the query and of the
+document, so a text never matches a control token, and its tokenizer's normalizer removes the U+200C again before BPE.
+Both texts are therefore tokenized as plain text, which is what llama.cpp does with special parsing off; all 1,000
+control tokens start with `[` or `<`. Inserting the U+200C without undoing it (the first cut) gave 67 tokens where
+the checkpoint gives 57 on a text with `[INST]`, `<s>` and `</s>`, and a score of −0.130 against −0.007.
+
+Checked here: 1057 applies with `patch -p1` after the 80 inner patches (and beside 1056). On the CPU (llama-server
+built from that tree), a 2-layer random model with the checkpoint's own config, tokenizer and template, converted
+at f32, against the checkpoint's own Transformers code in float32 (transformers 5.27.1): six pairs (a 688-token
+Italian document, `[INST]`/`<s>`/`</s>` text, emoji and tabs, an empty query), token ids identical, scores within
+1.4e-7 with an f32 KV cache and flash attention off (within 9e-5 with the f16 cache). `tools/measure/
+nemotron_rerank_parity.py --variant 3.5` against that server, one slot: tau 1.0, the same top 1, and the engine
+reproducing itself exactly (with llama-server's default four slots it did not; the node's entries run `parallel:1`).
+Not done here: the real weights (a 3.11 GB checkpoint), the card. Swapping engines and any new model entry need the operator's own
+word.

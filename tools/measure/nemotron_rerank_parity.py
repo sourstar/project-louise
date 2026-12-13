@@ -1,5 +1,6 @@
 """MEASUREMENT (not product code): does our llama.cpp score
-nvidia/llama-nemotron-rerank-1b-v2 as NVIDIA's own code does, and does it give
+nvidia/llama-nemotron-rerank-1b-v2 (or, with --variant 3.5,
+nvidia/Nemotron-3.5-Rerank-1B) as NVIDIA's own code does, and does it give
 back its own scores?
 
 The reranker benchmark's arm A3 (operator, 2026-11-10: "Patch llama.cpp to
@@ -10,8 +11,11 @@ series since 2026-11-22, staged 0008 before).
 Before any of its numbers is read, this check compares, pair by pair:
 
 - the REFERENCE: the model card's own code — `AutoModelForSequenceClassification`
-  with `trust_remote_code`, float32 on the CPU, the card's prompt
-  `f"question:{q} \\n \\n passage:{p}"`, one pair at a time (no padding);
+  with `trust_remote_code`, float32 on the CPU, one pair at a time (no padding),
+  the card's prompt: for 1b-v2 `f"question:{q} \\n \\n passage:{p}"`; for 3.5
+  the tokenizer's own chat template on a "query" and a "document" message
+  (`messages_35`; it escapes "[" and "<", the tokenizer undoes it before BPE;
+  its model code needs transformers >= 5.12);
 - the ENGINE: our `/v1/rerank` (LocalAI, the patched backend, the f16 GGUF),
   asked with the same query and documents.
 
@@ -22,7 +26,7 @@ the same score to the same document (bit for bit: the strict settings).
 
     python -m tools.measure.nemotron_rerank_parity --hf /mnt/ssd5/apps/models/nemotron-rerank-1b-v2 \\
         --url http://localai:8080/v1/rerank --model louise-rerank-nemotron-1b \\
-        [--capture /data/rerank-bench/gutenberg-speed.jsonl --queries 20] [--out parity.json]
+        [--variant 3.5] [--capture /data/rerank-bench/gutenberg-speed.jsonl --queries 20] [--out parity.json]
 
 Without --capture it uses its own few multilingual pairs (the card's example,
 Italian, German, French). The PASS lines are PROPOSED here, not measured
@@ -45,6 +49,8 @@ from typing import Any, Callable, Sequence
 from tools.measure import jsonl  # noqa: E402
 
 TEMPLATE = "question:{q} \n \n passage:{p}"
+#: the rerankers this check knows, by the model card each reference follows
+VARIANTS = ("1b-v2", "3.5")
 #: the PROPOSED acceptance lines (module docstring)
 MIN_TOP1 = 1.0
 MIN_MEDIAN_TAU = 0.95
@@ -183,23 +189,36 @@ def cut(text: str, max_chars: int = MAX_CHARS) -> str:
     return text if len(text) <= max_chars else text[:max_chars]
 
 
-def reference_scorer(model_dir: str) -> Callable[[str, list[str]], list[float]]:
+def messages_35(query: str, doc: str) -> list[dict[str, Any]]:
+    """Nemotron-3.5-Rerank-1B's pair as its card asks its chat template for it."""
+    return [{"role": "query", "content": [{"type": "text", "text": query}]},
+            {"role": "document", "content": [{"type": "text", "text": doc}]}]
+
+
+def reference_scorer(model_dir: str, variant: str = "1b-v2") -> Callable[[str, list[str]], list[float]]:
     """The model card's own code, float32 on the CPU, one pair at a time."""
+    if variant not in VARIANTS:
+        raise ValueError(f"unknown variant {variant!r}: one of {VARIANTS}")
     import torch
     from transformers import AutoModelForSequenceClassification, AutoTokenizer
     torch.use_deterministic_algorithms(True)
     tok = AutoTokenizer.from_pretrained(model_dir, trust_remote_code=True)
     model = AutoModelForSequenceClassification.from_pretrained(
         model_dir, trust_remote_code=True, torch_dtype=torch.float32).eval()
-    if model.config.pad_token_id is None:
+    if variant == "1b-v2" and model.config.pad_token_id is None:
         model.config.pad_token_id = tok.eos_token_id
+
+    def encode(query: str, doc: str):
+        if variant == "3.5":
+            return tok.apply_chat_template(messages_35(query, doc), tokenize=True, add_generation_prompt=False,
+                                           return_dict=True, return_tensors="pt")
+        return tok(TEMPLATE.format(q=query, p=doc), return_tensors="pt", truncation=True, max_length=8192)
 
     def score(query: str, docs: list[str]) -> list[float]:
         out = []
         with torch.inference_mode():
             for d in docs:
-                enc = tok(TEMPLATE.format(q=query, p=d), return_tensors="pt", truncation=True,
-                          max_length=8192)
+                enc = encode(query, d)
                 out.append(float(model(**enc).logits.view(-1)[0]))
         return out
     return score
@@ -239,13 +258,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--hf", required=True, help="the HF model directory (weights + custom code)")
     ap.add_argument("--url", required=True, help="the engine's /v1/rerank, full URL")
     ap.add_argument("--model", required=True, help="the engine's model name")
+    ap.add_argument("--variant", choices=VARIANTS, default="1b-v2", help="which model card's reference")
     ap.add_argument("--capture", type=Path, help="a rerank_bench capture file to take pairs from")
     ap.add_argument("--queries", type=int, default=20)
     ap.add_argument("--per-query", type=int, default=10)
     ap.add_argument("--out", type=Path)
     a = ap.parse_args(argv)
     pairs = pairs_from_capture(a.capture, a.queries, a.per_query) if a.capture else DEFAULT_PAIRS
-    results = run(pairs, reference_scorer(a.hf), engine_scorer(a.url, a.model))
+    results = run(pairs, reference_scorer(a.hf, a.variant), engine_scorer(a.url, a.model))
     report = {"verdict": verdict(results), "queries": [r.__dict__ for r in results]}
     text = json.dumps(report, ensure_ascii=False, indent=1)
     if a.out:
