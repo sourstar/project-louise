@@ -18,6 +18,22 @@ build at 12 cores, the GPU uncapped. The card's noise (operator): 0.2 sone
 idle, 3.1 sone at full load, coil whine ~0.9 sone; its fan range is being
 measured (published figures disagree).
 
+### 2026-12-13
+
+- **FOUND: Wikipedia's archive layer holds no tables** (invariant 11; München, kin_timeline's gold step at
+  9c365d3).
+  - What was checked: the 10 list articles the timeline test checks against ("List of governors of Delaware", "List of
+    chancellors of Germany", the UN Secretary-General, the mayors of New York, Paris and Berlin…).
+  - What was found: every one is held as a layer-1 row (wikivec's June 2024 paragraphs, 2,000–14,000 characters)
+    with 0 wikitext tables, and 0–5 of each list's holders' start years.
+  - The cause: discovery skips the dump page of every article the archive covers (wikipedia-two-layers.md, step
+    2). So the node's own 2026-08 dump, which holds these pages whole, tables included, is never read for them.
+  - Why it is a defect: under the operator's 2026-11-29 rule ("We get all the source provides … we can only choose
+    the form … when there are equivalent alternatives"), the archive's prose is not equivalent to the dump's page.
+  - What it costs: any question whose answer is a table, such as a list of holders, results, or figures.
+  - Not known yet: how many of layer 1's articles lose a table or an infobox.
+  - The operator's choice is pending: [kin-search.md §6](kin-search.md).
+
 ### 2026-12-12
 
 - **Wikidata parser 4: `keys` sorted by bytes** (operator: "B", collection-fields.md D1). Parser 3 wrote an

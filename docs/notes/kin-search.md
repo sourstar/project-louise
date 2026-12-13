@@ -422,3 +422,16 @@ the held record keeps it until the next dump.
 - **A side finding:** neither list's vector leg ranked the target in its
   top 50 for a bare name. Names are found by the text and catalogue legs,
   not by the encoders.
+
+**The gold step found a Wikipedia defect (2026-12-13, München, 9c365d3).**
+- **What it found:** all 10 list articles are held as archive-layer rows:
+  wikivec's prose, 0 tables, 0–5 of each list's holders' years. The
+  Biden and Merkel articles hold 3/3 of their years.
+- **Why:** discovery skips the dump page of every article the archive
+  covers.
+- **What it means for the test:** arm A runs on a Wikipedia whose list
+  tables are not held. The gold runs with `--lists-unchecked`: rows the
+  held list cannot confirm are kept, `checked: false`, their reason
+  recorded. They were hand-written from the live list articles; the holders'
+  QIDs still resolve from the held articles.
+- **The finding and the choice it needs:** STATUS 2026-12-13.

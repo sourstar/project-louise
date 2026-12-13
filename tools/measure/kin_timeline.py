@@ -317,7 +317,12 @@ def _article_text(wp: Any, row: Any) -> str:
     return data.decode("utf-8", "replace")
 
 
-def gold(spec: list[dict], out: Path, names: list[str]) -> int:
+def gold(spec: list[dict], out: Path, names: list[str], *, lists_unchecked: bool = False) -> int:
+    """`lists_unchecked`: a row the held list article cannot confirm is kept
+    with `checked: false` and its reason, and does not fail the step — for a
+    Wikipedia whose held list articles lack their tables (2026-12-13: every
+    one of the ten is an archive-layer row, wikivec's prose, 0 tables). A
+    title or an item that does not resolve still fails."""
     from app.plugins.wikipedia import source as wps
     wp, _ = _collections(names)
     titles = sorted({g["name"] for q in spec if q["kind"] != "person" for g in q["gold"]}
@@ -354,7 +359,11 @@ def gold(spec: list[dict], out: Path, names: list[str]) -> int:
             lacks = held_check(text, g["name"], g["start"], q["kind"] == "person") if text else "the article"
             row["checked"] = lacks is None
             if lacks:
-                problems.append(f"{q['id']}: {g['name']} {g['start']}: the held {q['list']!r} lacks the {lacks}")
+                why = f"the held {q['list']!r} lacks the {lacks}"
+                if lists_unchecked:
+                    row["unchecked"] = why
+                else:
+                    problems.append(f"{q['id']}: {g['name']} {g['start']}: {why}")
             if q["kind"] != "person":
                 row["qid"] = qid(g["name"])
                 if row["qid"] is None:
@@ -421,6 +430,8 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("spec", type=Path)
     g.add_argument("out", type=Path)
     g.add_argument("--collections", default="wikipedia,wikidata")
+    g.add_argument("--lists-unchecked", action="store_true",
+                   help="keep a row the held list article cannot confirm, marked checked: false")
     c = sub.add_parser("capture")
     c.add_argument("gold", type=Path)
     c.add_argument("out", type=Path)
@@ -430,7 +441,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("capture", type=Path)
     a = ap.parse_args(argv)
     if a.verb == "gold":
-        return gold(json.loads(a.spec.read_text(encoding="utf-8")), a.out, a.collections.split(","))
+        return gold(json.loads(a.spec.read_text(encoding="utf-8")), a.out, a.collections.split(","),
+                    lists_unchecked=a.lists_unchecked)
     if a.verb == "capture":
         return capture(json.loads(a.gold.read_text(encoding="utf-8")), a.out, a.collections.split(","), k=a.k)
     print(table(kc.read_jsonl(a.capture)))

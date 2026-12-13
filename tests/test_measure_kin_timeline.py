@@ -155,3 +155,24 @@ def test_the_gold_check_says_what_the_held_list_lacks_and_the_layer_reads_off_th
     assert kt.held_check(text, "Helmut Kohl", 1982, False) == "name and year"
     assert kt.layer_of(ids.native_id_of("en", 5, archive=True)) == "archive"
     assert kt.layer_of(ids.native_id_of("en", 5)) == "dump"
+
+
+def test_gold_fails_on_an_unconfirmed_row_unless_told_the_lists_lack_their_tables(monkeypatch, tmp_path):
+    from app.plugins.wikipedia import ids, source as wps
+    rows = {t: {"uid": f"wikipedia:{i}", "native_id": ids.native_id_of("en", i, archive=True), "path": t, "title": t}
+            for i, t in enumerate(["List of governors of Delaware", "Governor of Delaware", "J. Caleb Boggs"], 1)}
+    monkeypatch.setattr(kt, "_collections", lambda names: (object(), object()))
+    monkeypatch.setattr(kt, "_held_titles", lambda wp, titles: {t: rows[t] for t in titles if t in rows})
+    monkeypatch.setattr(kt, "_article_text", lambda wp, row: "The governor of Delaware is the head of government.")
+    monkeypatch.setattr(wps, "item_of", lambda path, nid: {"Governor of Delaware": "Q100", "J. Caleb Boggs": "Q887153"}.get(path))
+    spec = [{"id": "de-gov", "kind": "office", "text": "q", "window": [1945, 1977], "list": "List of governors of Delaware",
+             "anchor_names": {"office": "Governor of Delaware"}, "gold": [{"name": "J. Caleb Boggs", "start": 1953}]}]
+    out = tmp_path / "gold.json"
+    assert kt.gold(spec, out, ["wikipedia", "wikidata"]) == 2
+    assert kt.gold(spec, out, ["wikipedia", "wikidata"], lists_unchecked=True) == 0
+    [q] = json.loads(out.read_text())
+    assert q["anchor"] == {"office": "Q100"}
+    assert q["gold"] == [{"name": "J. Caleb Boggs", "start": 1953, "checked": False, "qid": "Q887153",
+                          "unchecked": "the held 'List of governors of Delaware' lacks the name and year"}]
+    spec[0]["gold"].append({"name": "Nobody Held", "start": 1960})
+    assert kt.gold(spec, out, ["wikipedia", "wikidata"], lists_unchecked=True) == 2, "an unresolved holder still fails"
