@@ -253,6 +253,9 @@ sit in the second half; en 81, fr 48, de 38, it 21, fi 14, es 13, the rest ≤ 5
 descriptions as questions does not help. On gutenberg it is simply a weaker reranker than 1b-v2; on jurifindit it is
 better (+0.043). 1b-v2 stays.
 
+**Dropped** (operator, 2026-12-13: "Drop it"): no more work on Nemotron-3.5-Rerank. The port (#89, staged
+engine series) and `deploy/vega/stage/models/louise-rerank-nemotron35-1b.yaml` stay as written, not live.
+
 
 ## bge-reranker-v2-m3 re-timed in query mode (#88, München, 2026-12-13 14:22–14:28Z)
 
