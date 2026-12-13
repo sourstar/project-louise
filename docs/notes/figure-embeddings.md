@@ -71,10 +71,12 @@ not embedded here (a slice a node may hold or not, embed or not: invariant 11).
 **D4 — VeGa.** A third tag form, `image`: the tag carries the PNG's base64 and
 its SHA-256; the input digest is the tag's as today (the base64 excluded, its
 SHA-256 included). The wrapper checks the bytes against the SHA-256, forwards the
-prefix with the media marker in `Embeddings` and the PNG in `Images`, and issues
-the receipt as for text. LocalAI is untouched: the tag travels in the string it
-already carries. The engine's `Embedding` handler learns `Images` (a series
-patch: mtmd's tokenizer, which `Predict` already uses). Message sizes: 50 MB
+prefix in `Embeddings` and the PNG in `Images`, and issues the receipt as for
+text. LocalAI is untouched: the tag travels in the string it already carries.
+The engine's `Embedding` handler learns `Images` (series patch 0060): the
+images follow the text, each where a media marker the ENGINE places stands
+(llama.cpp's marker is random per process, so no text can carry one), as
+llama-server's `/embeddings` reads an OpenAI content array `[text, image]`. Message sizes: 50 MB
 both hops, a 1,120-px PNG a few MB.
 
 **D5 — the gate for figures.** The calibration gate runs on a figure set as on
@@ -153,3 +155,13 @@ VEGA tag form `image` (09's tag section).
   forwarded as `Images`; media beside a tag refused). Tests:
   tests/vega/test_tag_image.py, four in tests/vega/test_wrapper_grpc.py.
   Amended: 09 §9.12 (the form, its input digest), §9.18.
+- 2026-12-13, step 3: the engine's `Embedding` with `Images`, staged as
+  `v520/engine/0060` in `staged/engine-520-figures.series` (the live engine
+  plus 0060, `sycl_f16-35b2f17b5952`; tests/test_localai_v520_figures.py).
+  Built on the CPU from the live tree (llama.cpp `7c02357` + the 80 inner
+  patches): with SmolVLM-256M and its projector, three PNGs after
+  `"passage: "`, every vector byte-identical to llama-server's `/embeddings`
+  on the same build and files, and to a repeat; token ids, a pair, no
+  projector and an unreadable image refused. Not done: the card, and
+  Nemotron-3-Embed + 3.5's projector (#93's files, on the node). Swapping the
+  engine needs the operator's own word, given to München.

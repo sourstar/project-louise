@@ -607,3 +607,27 @@ nemotron_rerank_parity.py --variant 3.5` against that server, one slot: tau 1.0,
 reproducing itself exactly (with llama-server's default four slots it did not; the node's entries run `parallel:1`).
 Not done here: the real weights (a 3.11 GB checkpoint), the card. Swapping engines and any new model entry need the operator's own
 word.
+
+## Figure embeddings on our engine (`engine-520-figures`, 2026-12-13)
+
+The live engine (`engine-520-speech-vad62`) plus `0060` (#96, the operator: "Add the image embedding to each
+collection holding images", then "Run unattended"; `docs/notes/figure-embeddings.md`). The backend's `Embedding`
+took text only; a figure is embedded as an image after its space's document instruction. No live model changes: a
+request without `Images` is answered as before.
+
+| | base | patches | tree after the last |
+|---|---|---|---|
+| figure engine (`../staged/engine-520-figures.series`) | the same | P1 + 53 + 0060 | `41946810` (no inner patch) |
+
+| commit | inner | what it does |
+|---|---|---|
+| `0060` | — | `grpc-server.cpp`, `Embedding`: a request's `Images` (base64) are embedded after its text, each where a media marker stands, as llama-server's `/embeddings` reads an OpenAI content array `[text, image, …]` (`tokenize_oai_content_array`: the text parts and a marker per image joined, then `process_mtmd_prompt`), so a vector is the one that route gives for the same files and input. Refused (`INVALID_ARGUMENT`): images with token ids or a text pair, images to a model loaded without a vision projector, an image that is not base64 or that the projector cannot read |
+
+Engine name `35b2f17b5952` (`NAME_ONLY=1`): `sycl_f16-35b2f17b5952`.
+
+Checked here: the 80 inner patches apply to `7c02357` as for the live engine; `grpc-server` and `llama-server` built
+from that tree on the CPU (`GGML_NATIVE`, no new warning in `Embedding`). SmolVLM-256M-Instruct Q8_0 with its
+projector, pooling mean, three PNGs after `"passage: "`: every vector byte-identical to llama-server's `/embeddings`
+on the same build and files, and to a second request; the refusals answer as above, and the model's bytes are the
+same after them. Not done here: Nemotron-3-Embed-1B with 3.5-Embed's projector (#93's files, on the node), the card.
+Swapping engines and any new model entry need the operator's own word.

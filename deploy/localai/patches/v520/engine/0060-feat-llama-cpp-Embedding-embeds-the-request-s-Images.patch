@@ -1,0 +1,80 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 22:10:00 +0000
+Subject: [PATCH] feat(llama-cpp): Embedding embeds the request's Images
+
+Embedding took text only. A request's Images (base64) are now embedded
+after its text, each where a media marker stands, as llama-server's
+/embeddings reads an OpenAI content array [text, image, ...]
+(tokenize_oai_content_array: the text parts and one marker per image
+joined, then process_mtmd_prompt). A vector is therefore the one that
+route gives for the same model files and the same input.
+
+Refused with INVALID_ARGUMENT: images with token ids or with a text pair,
+images to a model loaded without a vision projector (mmproj), and an image
+that is not base64 or that the projector cannot read. A request without
+Images is unchanged.
+
+On the CPU, with SmolVLM-256M-Instruct (Q8_0) and its projector, pooling
+mean, three PNGs each after the text "passage: ": every vector is
+byte-identical to llama-server's /embeddings for the content array
+[text, image] of the same build and files, and to a second request; the
+four refusals answer as above, and the model answers with the same bytes
+after them.
+
+Assisted-by: Claude Code
+---
+ backend/cpp/llama-cpp/grpc-server.cpp | 37 ++++++++++++++++++++++++++-
+ 1 file changed, 36 insertions(+), 1 deletion(-)
+
+diff --git a/backend/cpp/llama-cpp/grpc-server.cpp b/backend/cpp/llama-cpp/grpc-server.cpp
+index 54755c5..7c9c2af 100644
+--- a/backend/cpp/llama-cpp/grpc-server.cpp
++++ b/backend/cpp/llama-cpp/grpc-server.cpp
+@@ -5966,7 +5966,42 @@ public:
+             }
+         }
+ 
+-        auto tokenized_prompts = tokenize_input_prompts(ctx_server.impl->vocab, ctx_server.impl->mctx, prompt, true, true LOCALAI_MTMD_INIT_OPT_ARG(ctx_server.impl->init_opt));
++        // Images (base64, the request's Images): embedded after the text, each
++        // where a media marker stands, as the server's /embeddings reads an OAI
++        // content array [text, image, ...] (tokenize_oai_content_array: the
++        // text parts and a marker per image joined, then process_mtmd_prompt),
++        // so a vector is the one that route gives for the same input. A model
++        // loaded without a vision projector refuses them, as does a request
++        // whose text is token ids or a pair.
++        std::vector<server_tokens> tokenized_prompts;
++        if (request->images_size() > 0) {
++            if (request->embeddingtokens_size() > 0 || is_pair || !prompt.is_string()) {
++                return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
++                                    "images are embedded after a text, never after token ids or a text pair");
++            }
++            if (ctx_server.impl->mctx == nullptr || !mtmd_support_vision(ctx_server.impl->mctx)) {
++                return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
++                                    "images, to a model loaded without a vision projector (mmproj)");
++            }
++            std::string with_media = prompt.get<std::string>();
++            std::vector<raw_buffer> files;
++            for (int i = 0; i < request->images_size(); i++) {
++                raw_buffer decoded = base64_decode(request->images(i));
++                if (decoded.empty()) {
++                    return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "an image is not base64");
++                }
++                files.push_back(std::move(decoded));
++                with_media += get_media_marker();
++            }
++            try {
++                tokenized_prompts.push_back(process_mtmd_prompt(ctx_server.impl->mctx, with_media, files
++                                                                LOCALAI_MTMD_INIT_OPT_ARG(ctx_server.impl->init_opt)));
++            } catch (const std::exception & e) {
++                return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, std::string("an image could not be read: ") + e.what());
++            }
++        } else {
++            tokenized_prompts = tokenize_input_prompts(ctx_server.impl->vocab, ctx_server.impl->mctx, prompt, true, true LOCALAI_MTMD_INIT_OPT_ARG(ctx_server.impl->init_opt));
++        }
+         for (const auto & tokens : tokenized_prompts) {
+             // this check is necessary for models that do not add BOS token to the input
+             if (tokens.empty()) {
+-- 
+2.43.0
+
