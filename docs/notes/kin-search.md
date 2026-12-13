@@ -397,7 +397,7 @@ INTO X (who has P39 = X), and only an index of incoming links answers it.
 That is §5's graph capability, held as an index only under
 LOUISE_CACHE_DIR.
 
-**The coarse test proposed (not run):**
+**The coarse test** (`tools/measure/kin_timeline.py`, `kin_timeline.json`; built 2026-12-13, running on the node):
 - **Queries:** about 10 timelines: 3 offices, 4 people and 3 cities.
 - **Gold:** Wikipedia's own list articles and lead sections. The gold is
   NOT taken from Wikidata, which would make the test circular.
