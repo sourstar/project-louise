@@ -1338,9 +1338,25 @@ prompt, and for each a sentence of it as the query, with `query: `.
 - The full order of the 24 is identical for 16 of 24 queries (3.5 queries on 3 passages) and for 10 of 24 (3.5 on
   3.5). The others swap passages whose scores are within ~0.004.
 
-So the text space is the same in practice: the difference is smaller than the 0.999 a run must reach to the CPU
-reference, though not within 0.99999, the bound a run must keep with itself (invariant 12). It is still a different
-`space_id`, so a 3 collection does not take 3.5 vectors.
+**On the card** (München, 2026-12-13; `tools/measure/embed_space_compare.py` at 4168aac9; engine
+`louise-sycl-f16-llama-cpp-2e4a80fb0fc3-stack-7c301a7ba437` on the B70, query mode; A = `vega-nemotron-3-embed-1b`,
+B = a twin of its entry with only the name and the model file changed). The 3.5 text GGUF, converted with the engine's
+converter: 2,289,844,352 B, sha256 `81752f5510cb17ad1a0aab08bfd1f411c95dc36fda8259b719c5e69277ac0a91`; 145 of its 146
+tensors are byte-identical to the live GGUF's, only `token_embd.weight` differs.
+
+| | card min | card median | card max | CPU min | CPU median |
+|---|---|---|---|---|---|
+| cosine 3 vs 3.5, passages | 0.9999836 | 0.9999971 | 0.9999986 | 0.9999844 | 0.9999971 |
+| cosine 3 vs 3.5, queries | 0.9999783 | 0.9999966 | 0.9999991 | 0.9999775 | 0.9999968 |
+
+- Largest score gap: 0.00194 (3.5's queries on 3's passages), 0.00190 (3.5 on 3.5).
+- Own passage first: 20 of 24 in all three cases. Top-1 as 3's: 24 of 24 both ways.
+- Full order of the 24 as 3's: 17 of 24 (3.5's queries on 3's passages), 11 of 24 (3.5 on 3.5).
+- Both models gave back their own bytes in both passes.
+
+The card agrees with the CPU to the sixth decimal. So the text space is the same in practice: the difference is smaller
+than the 0.999 a run must reach to the CPU reference, though not within 0.99999, the bound a run must keep with itself
+(invariant 12). It is still a different `space_id`, so a 3 collection does not take 3.5 vectors.
 - **For our text collections, nothing to gain**, apart from the escape (literal `[INST]` or `<s>` in a document read as
   text, not as a control token), which a template-free path does not use anyway. The gain is images, page images,
   charts and tables, which no collection embeds today. Answers legal-embedders-fr-de-eu.md item (3).

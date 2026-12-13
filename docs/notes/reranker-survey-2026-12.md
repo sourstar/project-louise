@@ -120,6 +120,32 @@ the card and in host memory. On 10 + 10 queries its quality ties with 1b-v2: bot
 and both point slightly down. Ten queries cannot show a difference of the size that matters. Only the full A3 lists
 (gutenberg 490, jurifindit 175) can decide a switch. The test entry was removed afterwards; no live YAML changed.
 
+### The full A3 lists (München, 2026-12-13; the operator chose the bench, not the switch: "Test the fucking new reranker")
+
+Query mode, the same engine (`9af7dde4f77e-stack-7c301a7ba437`), `rerank_bench` in-window, L16 = live 1b-v2, N35 = 3.5:
+
+| set | MRR@10 | nDCG@10 | R@1 | R@10 | list ms p50 / p95 | ΔMRR N35 − L16 [95 % CI], p |
+|---|---|---|---|---|---|---|
+| gutenberg 490 | 0.626 / 0.507 | 0.678 / 0.576 | 0.514 / 0.380 | 0.841 / 0.794 | 4,682 / 6,073 vs 4,367 / 5,692 | **−0.119** [−0.147, −0.091], p 0.0001 |
+| — 451 non-title queries | | | | | | −0.126, p 0.0001 |
+| — 39 title queries | | | | | | −0.033, p 0.055 |
+| jurifindit 175 | 0.677 / 0.720 | 0.623 / 0.660 | 0.646 / 0.691 | 0.743 / 0.771 | 2,452 / 4,899 vs 2,354 / 4,492 | **+0.043** [+0.012, +0.077], p 0.0067 |
+
+Speed, re-run after the bench with room on the card (the idle TTS unloaded), 1b-v2 / 3.5:
+- per document over 22 lists: 46.3 / 42.6 ms (p50 / p95 56.2 / 76.3 against 48.1 / 63.0);
+- median list 363 / 333 ms, p95 1,468 / 1,510 ms;
+- one document at 76 / 268 / 1,036 / 2,060 tokens: 10.1 / 10.2, 20.7 / 21.9, 63.3 / 60.7, 157.7 / 143.3 ms;
+- at rest on the card: 3.05 / 3.02 GB.
+
+No NaN, no errors. The test entry was removed; the engine stays installed.
+
+**Reading.** 3.5 is not a better reranker for us across the board. It loses a lot on gutenberg (−0.119 MRR, R@1 from
+0.514 to 0.380), almost all of it on the non-title queries, and gains clearly on jurifindit (+0.043). It is ~8 % faster
+per document. A switch for every collection is ruled out by gutenberg. What remains is a per-collection choice (each
+collection names its `rerank_model`): 3.5 for jurifindit alone would put a second ~3 GB reranker on the card for any
+search that spans both kinds, and needs jurifindit's calibration refitted (09 §9.3; app/retrieval.py withholds a
+calibration fitted for another rerank_model, and the merge falls back to RRF).
+
 ## bge-reranker-v2-m3 re-timed in query mode (#88, München, 2026-12-13 14:22–14:28Z)
 
 The operator chose B, then said: "Use the query mode", and in München's session: "Run now in query mode and just 10
