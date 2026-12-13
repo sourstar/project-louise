@@ -173,6 +173,14 @@ of whose collections was not searched at all.
   - louvre-described has the same describer as met-described, and its index
     is re-keyed on that describer (reliability-index.md §9).
   - It is drawn, written and captured like met.
+  - **It is no alternative yet** (München, 2026-12-13): louvre-described
+    holds NO readings on the node (0 documents in her manifest), and she is
+    in quarantine as well. Nothing can be drawn until the Louvre describer
+    has read objects (the Image / Louvre session's run). Her index is the
+    Met campaign's, carried by author, not a measurement on Louvre objects.
+- Owed on the node, recorded by München: the met capture once
+  met-described leaves quarantine, and the louvre draw and capture once
+  louvre-described holds readings and is searchable.
 
 **wiki, 17 known-item queries** (reciprocal rank at 10; won–lost–tied
 against A):
