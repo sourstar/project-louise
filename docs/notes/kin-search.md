@@ -222,12 +222,91 @@ against A):
      fused as a VOTE is dangerous.
    - The relational queries, where a graph should help, lost the most.
 
+## 4b. Results: met (run 2, 2026-12-13, München)
+
+**Setup:**
+- met-described left quarantine at 11:51Z.
+- Capture on e002e7d, node 894f582, 20 queries; file sha256 2c014c0692b5b60a….
+- Neither collection has a reranker, so R fuses the two fused lists.
+- Accuracy recorded by the capture: The Met 1.0, met-described 3533/4369 =
+  0.809.
+
+| kind | arm | R@1 | R@10 | MRR@10 | vs A |
+|---|---|---:|---:|---:|---|
+| all (20) | A, merged + one hit per entity | 0.35 | **1.00** | 0.613 | |
+| | B, legs RRF | 0.50 | 0.85 | 0.586 | 4–9–7 |
+| | **R, lists RRF over entities** | **0.70** | **1.00** | **0.809** | **8–1–11** |
+| | Ba, B at actual accuracy | 0.45 | 0.50 | 0.475 | 3–10–7 |
+| | Ra, R at actual accuracy | 0.50 | 0.50 | 0.500 | 3–10–7 |
+| catalogue (9) | A | 0.67 | 1.00 | 0.796 | |
+| | R | 0.89 | 1.00 | 0.917 | 2–1–6 |
+| | Ra | 0.89 | 0.89 | 0.889 | 2–1–6 |
+| content (11) | A | 0.09 | 1.00 | 0.464 | |
+| | R | 0.55 | 1.00 | 0.721 | 6–0–5 |
+| | Ra | 0.18 | 0.18 | 0.182 | 1–9–1 |
+
+**Accuracy 1.0 for all against the actual accuracy, on the same lists**
+(actual vs 1.0):
+
+| kind | twin | MRR@10 | R@10 | won–lost–tied | top 10 changed | target moved down |
+|---|---|---|---|---|---|---|
+| all | R → Ra | 0.809 → 0.500 | 1.00 → 0.50 | 0–10–10 | 20/20 | 10 queries, 14.6 places on average |
+| all | B → Ba | 0.586 → 0.475 | 0.85 → 0.50 | 1–8–11 | 13/20 | 11 queries, 22.5 places |
+| content | R → Ra | 0.721 → 0.182 | 1.00 → 0.18 | 0–9–2 | 11/11 | 9 queries, 14.7 places |
+| catalogue | R → Ra | 0.917 → 0.889 | 1.00 → 0.89 | 0–1–8 | 9/9 | 1 query, 14 places |
+
+**Reading:**
+
+1. **On the Met, summing the twins' votes pays (R: 8–1–11, MRR 0.613 →
+   0.809).**
+   - The content queries gain most: R@1 goes from 0.09 to 0.55.
+   - Unlike Wikipedia and Wikidata, the two collections are COMPLEMENTARY:
+     the record matches what the catalogue says, the description matches
+     what the picture shows. An object both half-match is usually the
+     right one.
+   - On wiki the item's list mostly echoed the article's, so its votes were
+     noise.
+2. **Accuracy as an RRF weight is far too strong.**
+   - A weight of 0.809 cost 14.6 places on average and halved R@10.
+   - The cause is arithmetic, not data. RRF's scores are nearly flat:
+     0.809 / (60 + 1) = 0.01326, below 1 / (60 + 15) = 0.01333. So a
+     description's FIRST place counts for less than The Met's own
+     FIFTEENTH.
+   - A 19 % doubt becomes a 14-place penalty. That is no faithful reading
+     of "81 % of its claims are right", and invariant 4 (2) asks that a
+     weight's move be shown and proportionate.
+
+## 4c. How accuracy could enter the ranking (the operator's choice)
+
+What it is: how a machine-made collection's measured accuracy moves its
+results.
+
+| | form | pros | cons |
+|---|---|---|---|
+| a | **no move**: shown beside the hit, as today ("machine reading, 81 %") | measured, nothing to calibrate; R fusion keeps its 0.809 | an inaccurate collection's hits are not held back |
+| b | **weighted RRF** (measured here) | simple | 0.81 costs about 14 places; MRR 0.809 → 0.500, R@10 1.00 → 0.50 |
+| c | **a bounded move**: accuracy only orders entities whose fused scores tie within a band, or moves a hit at most N places, shown in `moved_by` | proportionate and visible (invariant 4 (2)) | N or the band is a constant to measure and approve; little effect at 81 % |
+| d | **on a probability**: where a collection's reranker is calibrated (05 §5.6), its relevance P × accuracy, merged on that | the product has a meaning ("relevant AND described right"); it scales as accuracy should | needs a reranker and a calibration for The Met and met-described, neither of which exists; measured only after |
+
+**Recommendation: a now, d later.**
+- Now: keep R (the twins' votes summed) and show accuracy beside every
+  machine-made hit.
+- Later: once The Met and its describer have a calibrated reranker, measure
+  d. Until it is measured and approved, accuracy moves no rank
+  (invariant 4 (3)).
+- If the operator says nothing: a.
+
 ## 4a. What the numbers say about the two questions
 
-- **Kin as one entity: yes, as a FOLD, not as a fusion.** One hit per
-  entity at its best place, every member's content shown and labelled, is
-  what pays on wiki. That is the step-sister collapse extended to a key join
-  (an article and its item). The Met pair's own test is still owed.
+- **Kin as one entity: yes, and HOW depends on whether the twins are
+  complementary.**
+  - Met, where a record and its description say different things: summing
+    their votes (R) pays, MRR 0.613 → 0.809.
+  - Wiki, where an article and its item say the same things: folding (A) is
+    best, and summing costs first places.
+  - A rule that serves both still has to be found and measured. A first
+    candidate is to sum votes only from lists that are not mostly the same
+    entities (their overlap), but nothing here measures it.
 - **A graph leg: not as a vote.** The next step, if any, is the graph as a
   FILTER the reader asks for, or as facts shown beside the hit. A real
   Personalized-PageRank leg would need its own measured design, and this run
