@@ -644,6 +644,22 @@ share one reference. The query side is
 in the space the same way: its weights and its instruction, never its
 engine.
 
+**A collection's figures are in its space too** (*amended 2026-12-13*,
+operator: "Add the image embedding to each collection holding images";
+Codex version 16; docs/notes/figure-embeddings.md). Where a collection's
+records carry figures (09 §9.5, `record_line` 2 or 3) its space may embed
+them: `space.figures` names the projector file loaded beside the
+encoder's own weights and the figure's deterministic resize, and each
+figure gets one vector in the same space as the text, so a text query
+meets a figure by cosine — one collection, one space, never a second
+space for its pictures. The projector and the resize are the function's
+and inside `space_id`; the engine that computed the figure reference and
+the image calibration set are outside, as the text side's are, and a run
+that embeds figures passes the gate on the image set as a text run does
+on the text set (03 §3.3). A space without the side hashes as it always
+did. A step-sister's records carry descriptions, not figures: she embeds
+none, and her source's figures are her source's.
+
 **The default encoder** (*amended 2026-11-29*, operator: "Nemotron is
 the default embedder now", choice A; it replaces 2026-09-18's "A
 default embedder is wrong" for creation). A new collection whose recipe

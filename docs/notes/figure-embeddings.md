@@ -41,7 +41,8 @@ does not touch `PredictOptions.Images`; only `calibration/text.jsonl` exists.
 
 **D1 — the figures side of a space.** The space block gains `figures` (Codex
 version 16), beside `query`:
-`{projector: "sha256:…", engine, input: {max_side, format, resizer}}`.
+`{projector: "sha256:…", engine, input: {max_side, format, resizer},
+calibration: {set, vectors}}` (the image set and the figure reference, D5).
 A figure is embedded by the LOAD of `space.encoder`'s weights with the projector
 (09 §9.3: a second file is `${WEIGHTS:MMProj}`, so the load's digest is
 `H({"${WEIGHTS}": space.encoder.weights, "${WEIGHTS:MMProj}": projector})`),
@@ -95,7 +96,7 @@ judged sets (gutenberg 490, the Met's) against the same search without it.
 **D7 — the four collections.** gutenberg (with plates), EUR-Lex5, met, louvre:
 each re-created with the figures side, its text vectors CARRIED (RULE 1:
 identical bytes; hold/carry.py's A1 extended to "differs only by a declared
-figures side", A1f), then only figures embedded. Not wikipedia (no bytes held;
+figures side", A1m — A1f is the query instruction's), then only figures embedded. Not wikipedia (no bytes held;
 Commons is a separate acquisition), not legi or normattiva (none held). NeuRIS
 holds images inside its zips without naming them: making its records carry them
 is a parser bump of its own (invariant 11 says we should anyway), done after.
@@ -114,7 +115,7 @@ collection is embedded, and the Codex states the one chosen.
 
 ## 3. Spec amendments (written when each part lands)
 
-02 §2.4 (the figures side, A1f); 03 §3.3 (the figure gate); 05 (the figure
+02 §2.4 (the figures side, A1m); 03 §3.3 (the figure gate); 05 (the figure
 leg, its reranker text, the hit's figure); 06 §6.6 (the default with figures);
 07 (`hold figures embed`, the stage); 09 §9.3 (`space.figures`, `space_id`),
 §9.6 (the `figures` table), §9.12 (the image set, the `figures` role),
@@ -129,7 +130,7 @@ VEGA tag form `image` (09's tag section).
 5. The figure stage: prepare, embed, write the `figures` table, idempotent per
    record (delete-then-insert by `<uid>:f*`), resumable. Tests.
 6. The figure leg in ask, off by default; measured on the judged sets.
-7. carry A1f; the four re-creations and their figure runs (München, the node).
+7. carry A1m; the four re-creations and their figure runs (München, the node).
 8. NeuRIS' figures (parser bump).
 
 ## 5. Open, measured not assumed
@@ -139,3 +140,10 @@ VEGA tag form `image` (09's tag section).
 - Time per figure at 1,120 and 560 px on the B70; the vision tower on SYCL
   reproducing its bytes.
 - The figure leg's effect on the judged sets (it must not cost text queries).
+
+## 6. Built
+
+- 2026-12-13, step 1: `space.figures`, Codex 16 (app/hold/codex.py `Figures`,
+  `figures_load_weights`, `_validate_figures`; tests/hold/test_codex_figures.py).
+  Amended: 09 §9.3 (`version`, `figures`, `space_id`), §9.18; 02 §2.4. The
+  Louvre's case is covered: 16 carries `license.origin_only` where declared.

@@ -182,7 +182,8 @@ def test_an_unknown_codex_version_is_still_refused():
     # 2026-11-18, for an annotations Codex alone (tests/hold/test_codex_select.py);
     # 13 the step-sister's, with `step_of` (tests/hold/test_codex_step.py); 14 a
     # step-sister's with her reliability index (tests/hold/test_reliability.py);
-    # 15 origin-only content's (tests/hold/test_origin_only.py); 16 is unknown
+    # 15 origin-only content's (tests/hold/test_origin_only.py); 16 a space's
+    # figures side (tests/hold/test_codex_figures.py); 17 is unknown
     d["version"] = 7
     with pytest.raises(CodexError, match="missing field.*annotates"):
         cx.loads(canonical_json(d))
@@ -201,8 +202,11 @@ def test_an_unknown_codex_version_is_still_refused():
     d["version"] = 15                     # the version-11 object with the mark: this one is neither
     with pytest.raises(CodexError, match="missing field"):
         cx.loads(canonical_json(d))
-    d["version"] = 16
-    with pytest.raises(CodexError, match="unsupported Codex version 16"):
+    d["version"] = 16                     # the version-10/11 object with figures: this one is neither
+    with pytest.raises(CodexError, match="missing field"):
+        cx.loads(canonical_json(d))
+    d["version"] = 17
+    with pytest.raises(CodexError, match="unsupported Codex version 17"):
         cx.loads(canonical_json(d))
 
 

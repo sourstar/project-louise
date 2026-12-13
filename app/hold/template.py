@@ -783,6 +783,8 @@ def _origin_only_version(source, version: int) -> int:
     the version-10 or -11 object (09 §9.3); every other Codex as before."""
     if _origin_only(source) is None:
         return version
+    if version == codex_mod.FIGURES_VERSION:
+        return version          # 16 carries the mark where declared (09 §9.3)
     if version not in (codex_mod.EXACTNESS_VERSION, codex_mod.DOCUMENT_VERSION):
         raise TemplateError(f"{source.source_id}: a near-exact space is written below "
                             f"{codex_mod.EXACTNESS_VERSION}; origin-only content needs the bit-exact "
