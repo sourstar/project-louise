@@ -86,8 +86,17 @@ How to read it:
   tables included, is embedded.
 - Only 6.5 % of these articles are unchanged since June 2024.
 
-Pending:
-- The totals, to scale the sample to the whole layer of 6,614,232
-  articles.
-- The deployed bge-m3 throughput. The two together give the run's length
-  in days.
+Scaled to the whole layer (6,614,232 articles; 99 % found and not a
+redirect), from the sums over the 495 articles:
+
+| per article, mean | chars | whole layer |
+|---|---|---|
+| current prose | 3,138 | 20.5 G chars |
+| kept with its vector | 1,634 | 10.7 G chars |
+| to embed | 1,505 | 9.9 G chars |
+
+The means are about three times the medians: the long articles carry
+most of the text.
+
+Pending: the deployed bge-m3 throughput, which turns 9.9 G chars into
+days.
