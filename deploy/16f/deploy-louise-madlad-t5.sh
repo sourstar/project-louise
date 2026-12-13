@@ -262,7 +262,7 @@ test -s "$ROOT/src.new/app/embed_select.py" && grep -q 'waiting for the embed se
 grep -q 'Embed which' "$ROOT/src.new/app/templates/library.html"                                  # #204: the Library's embed-which select
 grep -q '^MEASURED_CPU_WORST: dict\[str, float\] = {' "$ROOT/src.new/app/hold/embedder.py"       # #205: the 16-bit review line
 grep -q '^RUN python -m compileall -q -j 0 app tools' "$ROOT/src.new/Dockerfile"                   # #208: the image compiles its own code
-grep -q '^def _structured_code(code)' "$ROOT/src.new/app/plugins/wikipedia/wikitext.py"           # #219 A, #222 A2: the wikitext parse (IDENTICAL on 100,000 real pages first)
+grep -q '^def _structured_code(code' "$ROOT/src.new/app/plugins/wikipedia/wikitext.py"           # #219 A, #222 A2: the wikitext parse (IDENTICAL on 100,000 real pages first)
 test -s "$ROOT/src.new/app/worker_guard.py" && grep -q "'app.worker_guard'" "$ROOT/src.new/deploy/truenas-app.yaml"   # #779: the worker run by its guard (the OOM hold)
 grep -q '^def apply(cfg: dict, want: dict' "$ROOT/src.new/deploy/16f/set_commands.py"            # the file's commands reach the live app, in the image's update
 grep -q 'HELD, not restarted' "$ROOT/src.new/deploy/supervise-pass.sh" && test -x "$ROOT/src.new/deploy/release-oom.sh"   # #779: a pass killed for memory is held

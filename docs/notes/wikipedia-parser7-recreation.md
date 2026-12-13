@@ -1,7 +1,13 @@
 # Wikipedia at parser 7: the re-creation (runbook for München, 2026-12-13)
 
-*The operator: "Update wikipedia parser and proceed", then "Re-create". Every deletion is still the operator's
-yes, with the size its dry run prints: report the dry runs of steps 5 and 10 before their `--apply` / `--yes`.*
+*The operator: "Update wikipedia parser and proceed", then "Re-create", then "Run unattended". The yes covers the
+deletions of steps 5 and 10, up to the whole archive layer of the languages whose dump run is held (the size
+presented with the choice). Run step to step without asking. Log each dry run's sizes and report them with the
+outcome. STOP and report, deleting nothing more, if:*
+- *a command refuses or names a difference other than the one expected;*
+- *step 5's dry run selects a document outside layer 1;*
+- *a check of step 8 fails;*
+- *a process is killed for memory (CLAUDE.md: not relaunched until its cause is known).*
 
 ## What changes
 
