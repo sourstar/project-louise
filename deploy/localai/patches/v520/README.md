@@ -499,9 +499,12 @@ On the card (München, 2026-12-13 09:45–10:11Z, `/root/measure/overflow520/car
 beside a busy resident in 196.2 s; the resident unloaded, "11636.00 MiB back on the card from the host, 27 pieces in
 1003.5 ms", the twin's long prompt 14.9 → 919.3 pp and 7.31 → 107.67 tg t/s, the same text; SYCL graphs made again
 after the move, same topologies; park and unpark, plain and refused, the same bytes; switch unset, the reranker's
-scores identical to 2e4a80's. **Not passed:** two 35Bs loaded at once, one died at its warm-up with SIGBUS (exit 135,
-not an OOM kill, no kernel line), all its memory on the host; it passed on 2026-12-06. The cause is being found
-before anything else (diagnostics asked: a backtrace, `/dev/shm`, the host's memory, the 12-06 package and the switch
-off under the same conditions). Margin 31000 was the weak variant of check 2 (bge fit in what was left), to repeat at
+scores identical to 2e4a80's. Two 35Bs loaded at once: one died at its warm-up with SIGBUS (exit 135). **The harness's,
+not 0054's** (its core: `__kmp_register_library_startup`, writing into `/dev/shm/__KMP_REGISTERED_LIB_1_0`): the test
+bind-mounted the host's whole `/dev/shm` into both containers for the lock file, both servers were pid 1, and libomp
+names its registration file by pid and uid, so the second server truncated the file the first was writing into. Not
+LocalAI's case (its backends share one pid namespace). Processes in different containers share the lock through ONE
+directory bind-mounted for it and named by `GGML_SYCL_HOST_OVERFLOW_LOCK`, never through the whole `/dev/shm`; check
+7 is repeated that way. Margin 31000 was the weak variant of check 2 (bge fit in what was left), to repeat at
 65536. No startup line: this llama-server shows ggml's INFO lines only at verbosity 4, and the on-the-card lines,
 printed only with the switch on, were there. Swapping engines and any model's `env` need the operator's own word.
