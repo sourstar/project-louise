@@ -391,8 +391,9 @@ def reranker_for(collection) -> RerankRecipe | None:
 def reranker_used(collection, *, speed: bool | None = None) -> RerankRecipe | None:
     """The reranker THIS request ranks `collection` with: its own
     (`reranker_for`), or under the reader's SPEED the stand-in platform.toml
-    `[ask] speed_rerank` names for that model (operator, 2026-12-13: "use bge
-    reranker in speed mode"). `speed` None reads the request's Quality/Speed
+    `[ask] speed_rerank` names for that model (added 2026-12-13; by default
+    it names none, operator 2026-12-13, B: Speed reranks as Quality does).
+    `speed` None reads the request's Quality/Speed
     choice (`reading.quality_on`, the one flag every Ask path sets).
 
     The stand-in is asked on the SAME server and API, in its own window (the
