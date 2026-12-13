@@ -220,7 +220,11 @@ a PMID — and maps them to canonical ids, species- or
 jurisdiction-qualified from the start. *Expand* follows declared links
 between reference tables (variant → gene), one hop from each resolved
 id; it never closes transitively, and a further hop is asked for
-through the traversal tool (§5.4). *Plan* decides which collections get
+through the traversal tool (§5.4). A hop is bounded too (25 facts a link,
+BRCA2 alone reaches 21,961 ClinVar variants): what a link reached beyond
+its bound is counted under `facts_withheld` (§5.4's response), and the
+page and the model are both told how many were not pinned (*amended
+2026-12-13*: it was counted and shown to no one). *Plan* decides which collections get
 the free-text query with which filters, and which reference sources
 answer by key. *Execute* runs them; *fuse* merges the ranked lists and
 places the facts; *rerank* is §5.6, and changes nothing when the node
@@ -663,6 +667,7 @@ louise_search(query, collections?, annotations?, space?, filters?, limit?,
        kind_applied, kind_by,     -- the kind the search applied, and "the reader" | "the question" | "not decided in time" | "not decided"
        left_out: {count, by_basis: {<basis>: n}},   -- facts | literature only: what it left out before the rerank, and why
        facts: [<fact, §5.3>], unresolved: [<canonical id>],
+       facts_withheld: [{entity_id, table, reached, pinned}],   -- a link (or a yearless law's acts) reaching more than its bound: shown on the page and told to the model (§5.2, amended 2026-12-13)
        withheld: [{collection_id, shards, reason}],
        legs_withheld: [{collection_id, leg, reason}],     -- leg is "vector", "catalog" or "text"; the copy IS searched, on its other legs (§5.3, amended 2026-11-23)
        translations: [...],   -- shards: a list, or "all" for a copy in quarantine (§5.3)

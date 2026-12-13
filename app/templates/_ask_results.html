@@ -97,10 +97,17 @@
 {% endif %}
 </div>
 
-{% if result.facts is defined and result.facts %}
+{% if (result.facts is defined and result.facts) or result.facts_withheld %}
 <div class="panel">
   <h2>Entity strip — pinned facts</h2>
-  {% for f in result.facts %}
+  {# WHAT A LINK'S BOUND LEFT OUT (05 §5.2 expand, at most
+     retrieval.FACTS_PER_LINK a link; `facts_withheld`): said above the
+     cards, so a strip of 25 variants never reads as all the gene has #}
+  {% for w in result.facts_withheld or [] %}
+  <div class="note facts-withheld"><span class="badge brass">{{ w.entity_id }}</span>
+    {{ w.pinned }} of {{ w.reached }} {{ w.table }} rows reached are pinned here; {{ w.reached - w.pinned }} more are not shown</div>
+  {% endfor %}
+  {% for f in result.facts or [] %}
   <div class="fact-card">
     <b>{{ f.label or f.entity_id }}</b> <span class="badge brass">{{ f.entity_id }}</span>
     <span class="badge">{{ f.kind }}</span>
