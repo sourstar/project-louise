@@ -50,6 +50,10 @@ measured (published figures disagree).
     - Open before it runs: the dump parser flattens a table it parses ("No. Governor … 61 J. Caleb Boggs 1953 1960
       62 …"), while one it cannot parse becomes a line per row, cells " | " (`_untable`). Proposed: one rendering
       for both, a new cleaning version, built before the re-read, so each article is embedded once.
+  - **Refined (operator, the same day):** "Reembed wikipedia articles tables, reembed outdated articles, reuse the
+    vectors belongings to the unchanged parts". The tables take the third form: one line per row, each cell with its
+    column name. Plan and spec amendments: [wikipedia-archive-refresh.md](wikipedia-archive-refresh.md). Its
+    measurement is `tools/measure/wikipedia_reuse.py`.
 
 ### 2026-12-12
 
