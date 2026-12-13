@@ -229,7 +229,30 @@ is a gutenberg arm whose queries are phrased as a question (a form per language 
 "Try". Built as `rerank_bench --questions builtin` (8577eaeb, `QUESTION_FORMS`); München's arm N35q stopped at
 245 of 490 gutenberg queries when the operator said "Suspend the testing now" (2026-12-13). The run file
 `/root/measure/n35/q92/runs/gutenberg-speed.N35q.jsonl` resumes where it stopped; the test entry is removed;
-nothing is scored.
+then the operator: "Score the finished questions" (München, file-only, `/root/measure/n35/q92/sc/`).
+
+**The question form does not rescue 3.5.** The 244 finished queries, paired (all descriptive: the 39 title queries
+sit in the second half; en 81, fr 48, de 38, it 21, fi 14, es 13, the rest ≤ 5 each):
+
+| arm | MRR@10 | nDCG@10 | R@1 | R@10 | ΔMRR vs 1b-v2 [95 %], p |
+|---|---|---|---|---|---|
+| fused, no reranker | 0.331 | 0.402 | 0.205 | 0.631 | −0.247 [−0.298, −0.196], 0.0001 |
+| 1b-v2 | 0.578 | 0.642 | 0.447 | 0.844 | – |
+| 3.5 | 0.450 | 0.528 | 0.307 | 0.779 | −0.128 [−0.172, −0.085], 0.0001 |
+| 3.5, queries as questions | 0.461 | 0.534 | 0.328 | 0.766 | −0.117 [−0.160, −0.075], 0.0001 |
+
+- Questions against plain 3.5: +0.011 [−0.011, +0.034], p 0.34; in no language significant (it +0.086, p 0.20; en
+  +0.006; fr +0.004; de −0.012; fi −0.039). Separation moves a little below 2k chars (AUC 0.792 → 0.830, 0.795 →
+  0.821) and not above; it stays under 1b-v2's at every length (0.911 / 0.830 under 1k) and in most languages.
+- Even the top of the interval, +0.034, closes less than a third of the gap to 1b-v2, so the second half could not
+  change the reading; the run stays suspended.
+- Forms: 1,088 calls; 21 fell back to English, all Japanese translations (`ja` has no form).
+- This half is harder for 1b-v2 (0.578 against 0.626 over all 490).
+
+**Where this leaves 3.5.** It is used as NVIDIA means it, its port matches NVIDIA's code, and phrasing the
+descriptions as questions does not help. On gutenberg it is simply a weaker reranker than 1b-v2; on jurifindit it is
+better (+0.043). 1b-v2 stays.
+
 
 ## bge-reranker-v2-m3 re-timed in query mode (#88, München, 2026-12-13 14:22–14:28Z)
 
