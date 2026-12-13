@@ -36,6 +36,45 @@ than the live model.
 text is followed by U+200C, so a document cannot form a control token. The rerank template, or the caller, must reproduce
 this, or the scores drift from NVIDIA's.
 
+## bge-reranker-v2-m3 re-timed in query mode (#88, München, 2026-12-13 14:22–14:28Z)
+
+The operator chose B, then said: "Use the query mode", and in München's session: "Run now in query mode and just 10
+queries for each Gutenberg and juryfindit".
+
+Setup:
+- The node was switched from embed/running to query, with run mode acquire-only. It was restored afterwards.
+- Engine 2e4a80. Both entries as staged.
+- The card held 29,161 MiB at the start: the 35B chat model 25.0 GB, nemotron-3-embed 4.1 GB, bge-m3 0.9 GB and
+  medcpt-query 0.5 GB, none parked. With both rerankers loaded, Nemotron took 3.34 GB and bge 1.04 GB.
+- The web and worker logs show no line about the card gate, a page-in or a model pushed off the card.
+- Raw files: `/root/measure/bge88/`.
+
+| | Nemotron 1b-v2 (L16) | bge-v2-m3 (B1) |
+|---|---|---|
+| ms per document, 22 lists (250 documents), warm, arms alternating | 86.5 | 85.5 |
+| per-document ms p50 / p95 | 104.6 / 142.0 | 98.7 / 118.9 |
+| list ms median / p95 | 686 / 2,813 | 504 / 3,199 |
+| one document at 76 / 268 / 1,036 / 2,060 tokens (median, Nemotron's tokens) | 18.9 / 38.3 / 115.8 / 288.1 | 14.6 / 35.2 / 149.6 / 460.0 |
+| gutenberg, 10 queries (every 49th row): MRR@10, nDCG@10, R@1, R@10 | 0.531, 0.596, 0.400, 0.800 | 0.314, 0.431, 0.100, 0.800 |
+| jurifindit, 10 queries (every 17th row): the same | 0.625, 0.588, 0.600, 0.700 | 0.617, 0.583, 0.600, 0.700 |
+
+Paired differences, Nemotron minus bge: gutenberg ΔMRR +0.216 [+0.040, +0.416], p 0.064; jurifindit +0.008
+[+0.000, +0.025], p 1.0. There was no NaN and no error, and bge's order agrees with Nemotron's at a median tau of 0.635.
+
+Reading:
+- **bge is no faster per document on today's engine.** It is quicker on short documents but 1.6× slower at 2,060
+  tokens, and the two balance out on the served lists.
+- Ten queries per set cannot move November's quality verdict, which was taken on all 490 and 175 queries (bge
+  0.435 / 0.608 against 0.627 / 0.677). They do not contradict it either.
+- So bge offers neither speed nor quality, and the November choice stands.
+
+**A finding of its own: in query mode the reranker runs 1.9× slower than with the card cleared.** Nemotron took 86.5 ms
+per document here against 46.3 in #87's paused run, on the same engine and lists. A single 2,060-token document took
+288 against 157 ms, so the loss is on the card, not in the host's per-request overhead. The card was at ~31 of
+32 GB. One cause fits the observations: the driver moving idle buffers to system memory when the card is nearly full
+(#79, the MADLAD page-in), which no log line names. This was not measured. Telling it apart needs the same one-document
+series with the 35B parked, the card at ~25 GB.
+
 ## What would decide
 
 The protocol is the same as A3 (reranker-survey-2026-11.md): the same captured lists (gutenberg 490, jurifindit 175),
