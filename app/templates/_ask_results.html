@@ -1,4 +1,5 @@
 {% from "_fragments/attribution.html" import attribution_line %}
+{% from "_fragments/accuracy.html" import accuracy_badge %}
 {% if result %}
 {# WITHHELD COLLECTIONS, FIRST AND UNMISSABLE. `query_service.withheld_from`
    computes this "so the answer can say it is incomplete rather than quietly
@@ -236,7 +237,7 @@
   {% if d %}
   <div class="described">
     {% if d.says %}<span class="badge plate-none" title="the record she describes is not held here, or is hidden from you">{{ d.says }}</span>
-    {% else %}<span class="described-title" dir="auto">{{ d.title }}</span> <span class="badge" title="her collection: {{ label(h.source_collection) }}">described by {{ d.by }}</span>{% if d.stale %} <span class="badge" title="read against an earlier version of the record">stale</span>{% endif %}{% endif %}
+    {% else %}<span class="described-title" dir="auto">{{ d.title }}</span> <span class="badge" title="her collection: {{ label(h.source_collection) }}">described by {{ d.by }}</span>{{ accuracy_badge(d.accuracy) }}{% if d.stale %} <span class="badge" title="read against an earlier version of the record">stale</span>{% endif %}{% endif %}
     {% if h.found_by and h.found_by|length > 1 %} <span class="badge ok" title="found by its record and by its description">found by both</span>{% endif %}
   </div>
   {% endif %}
@@ -262,7 +263,7 @@
   <div class="merged">
     {% for m in h.merged %}
     <div class="merged-one" data-cid="{{ m.chunk_id }}">
-      <span class="badge" title="{{ label(m.collection or '') }}">{% if m.described %}described by {{ m.described.by }}{% else %}the record{% endif %}</span>
+      <span class="badge" title="{{ label(m.collection or '') }}">{% if m.described %}described by {{ m.described.by }}{% else %}the record{% endif %}</span>{% if m.described %}{{ accuracy_badge(m.described.accuracy) }}{% endif %}
       <span class="snip" dir="auto">{{ m.text or '' }}</span>
     </div>
     {% endfor %}

@@ -296,6 +296,16 @@ results.
   (invariant 4 (3)).
 - If the operator says nothing: a.
 
+**Decided (operator, 2026-12-13): "Show accuracy beside the hit, measure the
+probability version later"**, so a now and d later.
+- Built: `described.accuracy` (05 §5.3), from her Codex's index, using the
+  entry the source record takes (`app/hold/reliability.py` `accuracy`). The
+  page reads "accuracy 80.9 % (79.6–82.1 %, 221 units)" beside "described
+  by …", or "accuracy not measured". It orders nothing.
+- Not built: the twins' summed vote (arm R). It stays a measured finding,
+  with no product change asked.
+- Owed: d, once The Met and met-described have a calibrated reranker.
+
 ## 4a. What the numbers say about the two questions
 
 - **Kin as one entity: yes, and HOW depends on whether the twins are
