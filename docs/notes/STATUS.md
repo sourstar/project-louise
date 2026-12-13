@@ -58,6 +58,13 @@ measured (published figures disagree).
     different chunker". An outdated archive article moves to layer 2 (dump, `cdc`), embedded whole once; no archive
     vector carries (its text is `"<title>\n<paragraph>"`); no two-origin record, no wire-format change. English: ~20.5 G
     characters (reuse run 1, 495 articles). Days pending the bge-m3 throughput; testing suspended.
+  - **BUILT: wikipedia parser 7** (operator: "Update wikipedia parser and proceed"):
+    - tables in the third form;
+    - every page the dump run holds is read from the dump; layer 1 keeps only the archive articles the run no
+      longer holds;
+    - parser 6 kept for the held collection.
+    Applied by re-creating `wikipedia` at 7. The deletion of the superseded archive vectors waits for the
+    operator's yes with its size. [wikipedia-archive-refresh.md](wikipedia-archive-refresh.md).
 
 ### 2026-12-12
 

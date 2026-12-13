@@ -98,3 +98,35 @@ Pending: the deployed bge-m3 throughput (München's
 /root/measure/kin/0e72efa/bgetp.py, suspended with the testing), which
 turns 20.5 G characters into days. The other 10 languages are not
 sampled.
+
+## Built: wikipedia parser 7 (2026-12-13)
+
+Operator: "Update wikipedia parser and proceed".
+- **Tables, third form** (`wikitext.py` `_render_rows`, `_table_text`,
+  `_untable`):
+  - Header rows name the columns; two stacked header rows give
+    "Term / Took office".
+  - `colspan` and `rowspan` are expanded on a grid; a span is capped at 50.
+  - A full-width header row inside the body ("1970s") is a line of its own.
+  - A nested table is rendered inside its cell, its rows joined " / ".
+  - HTML `<table>` is rendered the same way.
+  - A cell's citation stays in `references`.
+  - A page with no table keeps parser 6's bytes, so its chunks carry by
+    text hash (test: `test_parser_7_changes_only_pages_with_a_table`).
+- **The move** (`source.py` `_superseded`): an archive article whose page
+  the language's dump run lists is not discovered from the archive, and
+  the dump pass reads it as every other page. Layer 1 keeps only the
+  archive articles the run no longer holds. The run's own multistream
+  index answers through its lookup table (`stream_index`, derived data,
+  built once per run).
+- **Parser 6 is kept** (`WikipediaSourceV6`: `tables=False`, archive
+  first) for the held collection, whose Codex names 6. Deploying 7
+  changes nothing held.
+- Tests: `tests/test_wikipedia_parser7.py`. The parser-6 layer tests are
+  pinned to `_V6`; the identity proof compares parser 6's bytes.
+
+**What applies it:** re-creating `wikipedia` at parser 7 (RULE 1: nothing
+official was published from it). Every layer-2 chunk of a page without a
+table carries its vector by text hash. The superseded archive articles'
+vectors are dropped, which is a deletion and needs the operator's yes
+with its size.

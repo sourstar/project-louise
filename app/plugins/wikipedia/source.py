@@ -483,7 +483,27 @@ class WikipediaSource:
     #: carried with its `origin` rewritten (`carried_origin`; 02 §2.4 A1c;
     #: app/hold/line_carry.py). Parser 5 is kept (`WikipediaSourceV5`) for a
     #: collection whose Codex names it, until it is re-created.
-    PARSER_VERSION = 6
+    #: 7 since 2026-12-13 (operator: "Third form", then "Update wikipedia
+    #: parser and proceed"; docs/notes/wikipedia-archive-refresh.md). Two
+    #: changes, both in what a record holds:
+    #:   * a TABLE is written one line per row, each cell named by its column
+    #:     ("No.: 61; Governor: J. Caleb Boggs; Took office: 1953"), where 6
+    #:     ran every cell together (wikitext.py `_render_rows`); a page with
+    #:     no table has 6's bytes (tests/test_wikitext_identity.py);
+    #:   * an ARCHIVE article whose page the collection's dump run holds is
+    #:     read from that dump, as a layer-2 page (`cdc`, every extra the dump
+    #:     gives: infobox, categories, references, revision). The archive's
+    #:     June 2024 paragraphs lack all of that, and its tables (invariant 11,
+    #:     "we get all the source provides"); its vectors cannot carry, since
+    #:     an archive chunk is "<title>\n<paragraph>". Layer 1 keeps only the
+    #:     archive articles the run no longer holds (`archive_superseded`).
+    #: 6 is kept (`WikipediaSourceV6`) for a collection whose Codex names it.
+    PARSER_VERSION = 7
+    #: parser 7's tables (wikitext.parse_all `tables`); False is 6's prose
+    TABLES = True
+    #: parser 7: an archive article whose page the language's dump run holds
+    #: is read from the dump, not the archive (`_superseded`)
+    ARCHIVE_SUPERSEDED = True
     #: 06 §6.2: the origin keeps its history — every page's earlier revisions stay fetchable by revision id —
     #: so a superseded part version stays checkable and is kept (02 §2.3).
     origin_versions = "history"
@@ -594,7 +614,11 @@ class WikipediaSource:
         ready = {lang for lang, p in props_of.items() if p.is_file()}
         readers: dict[str, object] = {}
 
-        def make_ref(pending: dict, lang: str) -> DocRef:
+        superseded = self._superseded(dumps)
+
+        def make_ref(pending: dict, lang: str) -> DocRef | None:
+            if superseded(lang, pending.get("article")):
+                return None         # parser 7: read from the dump, below
             if lang not in readers:
                 readers[lang] = page_props.reader(props_of[lang])
             return self._archive_ref(pending, lang, props_of[lang], readers[lang])
@@ -755,7 +779,7 @@ class WikipediaSource:
                 if len(now) else np.zeros(len(ids), dtype=bool)
             for k in np.flatnonzero(~there):
                 pid, title = batch[int(k)]
-                if archive.covers(covered, lang, pid):
+                if self._covered_here(covered, lang, pid):
                     continue
                 yield DocRef(
                     source_id=self.source_id, native_id=str(native_id_of(lang, pid)), locator=locator,
@@ -784,9 +808,46 @@ class WikipediaSource:
                          error=(f"{prev_index.name}: the run before {run} could not be read for the "
                                 f"pages it held ({type(e).__name__}: {e}); none withdrawn")[:300])
 
+    def _superseded(self, dumps):
+        """`(lang, page id) -> bool`: parser 7's rule, True for an archive
+        article whose page the language's dump run lists — it is read from
+        that dump. The run's own multistream index answers, through its
+        lookup table (stream_index.py, derived data, built once a run). False
+        always at parser 6, and for a language with no single dump here."""
+        if not self.ARCHIVE_SUPERSEDED:
+            return lambda lang, page: False
+        from . import stream_index
+        index_of: dict[str, Path] = {}
+        twice: set[str] = set()
+        for d in dumps:
+            lang = _lang_of(d.name)
+            if lang in index_of:
+                twice.add(lang)     # an unpinned corpus: the dump pass refuses it
+            index_of[lang] = d.with_name(d.name.replace(_DUMP_SUFFIX, _INDEX_SUFFIX))
+        packs: dict[str, Path | None] = {}
+
+        def superseded(lang: str, page) -> bool:
+            if lang in twice or lang not in index_of:
+                return False
+            try:
+                page_id = int(page)
+            except (TypeError, ValueError):
+                return False
+            if lang not in packs:
+                index = index_of[lang]
+                packs[lang] = stream_index.ensure(index) if index.is_file() else None
+            pack = packs[lang]
+            return pack is not None and stream_index.lookup(pack, page_id) is not None
+        return superseded
+
+    def _covered_here(self, covered, lang: str, page_id: int) -> bool:
+        """A dump page the archive's layer reads instead (parser 6); never at
+        parser 7, where every page of a dump run is read from it."""
+        return not self.ARCHIVE_SUPERSEDED and archive.covers(covered, lang, page_id)
+
     def _flush(self, pending, end_offset, dump, sig, lang, covered, props, unit_of, look=False):
         for offset, page_id, title in pending:
-            if archive.covers(covered, lang, int(page_id)):
+            if self._covered_here(covered, lang, int(page_id)):
                 continue            # layer 1: read from the archive, not here
             locator = f"{dump}{_LOCATOR_SEP}{offset}{_LOCATOR_SEP}{end_offset}"
             yield DocRef(
@@ -866,19 +927,18 @@ class WikipediaSource:
         (02 §2.4 A1c; app/hold/line_carry.py, app/pack/build.py): from 5, the
         page form of the same pieces. None for a version whose lines differ
         otherwise — such a line is parsed."""
-        if int(version) == self.PARSER_VERSION:
-            return origin
-        if int(version) != 5:
-            return None
-        return locate.page_origin(origin, decode_native_id(int(native_id))[1])
+        # 7's lines differ from 6's in a table's section and in which layer an
+        # archive-covered page is read from: no earlier line is carried
+        return origin if int(version) == self.PARSER_VERSION else None
 
     def at_parser_version(self, version: int) -> "WikipediaSource | None":
         """This plugin parsing at `version`, for a collection whose Codex names
-        it (`collections.plugin_at`): 6 is this one, 5 the byte-range origin
+        it (`collections.plugin_at`): 7 is this one, 6 parser 6's prose and
+        layers (`WikipediaSourceV6`), 5 the byte-range origin
         (`WikipediaSourceV5`); None for any other."""
         if int(version) == self.PARSER_VERSION:
             return self
-        return {6: _V6, 5: _V5}.get(int(version))
+        return {7: _V7, 6: _V6, 5: _V5}.get(int(version))
 
     def _archive_ref(self, pending: dict, lang: str, props: Path, unit_of) -> DocRef:
         """An archive article's ref: wikivec's own id, so the archive's
@@ -1086,7 +1146,7 @@ class WikipediaSource:
             # `strip_code` removes every template and tag, and none of
             # that is wrapping, boilerplate, our corpus-add date or the
             # provider's packaging.
-            parsed = wikitext.parse_all(text)
+            parsed = wikitext.parse_all(text, tables=self.TABLES)
             sections = parsed["sections"]
         return CanonicalDoc(
             uid=f"{self.source_id}:{raw.ref.native_id}",
@@ -1170,7 +1230,26 @@ class WikipediaSource:
         )
 
 
-class WikipediaSourceV5(WikipediaSource):
+class WikipediaSourceV6(WikipediaSource):
+    """PARSER 6, KEPT for the collections whose Codex names it (invariant 3:
+    the same parser id and version give the same records): a table's cells
+    run together in the prose (`wikitext.parse_all(tables=False)`), and
+    every page the archive covers is read from the archive (layer 1),
+    never from the dump. Removed once no Codex on a node names 6."""
+    PARSER_VERSION = 6
+    TABLES = False
+    ARCHIVE_SUPERSEDED = False
+
+    def carried_origin(self, origin: str, native_id, version: int) -> str | None:
+        """From 5, the page form of the same pieces (02 §2.4 A1c)."""
+        if int(version) == self.PARSER_VERSION:
+            return origin
+        if int(version) != 5:
+            return None
+        return locate.page_origin(origin, decode_native_id(int(native_id))[1])
+
+
+class WikipediaSourceV5(WikipediaSourceV6):
     """PARSER 5, KEPT for the collections whose Codex names it (invariant 3:
     the same parser id and version give the same records). Its record's
     `origin` names the run's dated file and the stream's byte range, so a
@@ -1191,4 +1270,5 @@ class WikipediaSourceV5(WikipediaSource):
 
 
 _V5 = WikipediaSourceV5()
-_V6 = WikipediaSource()
+_V6 = WikipediaSourceV6()
+_V7 = WikipediaSource()

@@ -14,7 +14,10 @@ import pytest
 from app import chunking, collections as collections_mod, db, discovery, plugin_io
 from app.plugins.base import DiscoverState, DocRef
 from app.plugins.embedded.source import EmbeddedSource
-from app.plugins.wikipedia import SOURCE, archive
+from app.plugins.wikipedia import archive
+# PARSER 6's layers: every page the archive covers is read from the archive
+# (layer 1). Parser 7 reads it from the run's dump: tests/test_wikipedia_parser7.py
+from app.plugins.wikipedia.source import _V6 as SOURCE
 from app.plugins.wikipedia import source as wsrc
 from app.plugins.wikipedia.ids import native_id_of
 
@@ -155,8 +158,9 @@ def test_coverage_holds_when_the_cursor_skips_the_archive(corpus, tmp_path, isol
     os.utime(dump, ns=(st.st_atime_ns, st.st_mtime_ns - 10_000_000_000))
     discovery.sync_collection(con, collection)
     ids = {r[0] for r in con.execute("SELECT native_id FROM documents")}
-    assert ids == {str(native_id_of("en", 10, archive=True)),
-                   str(native_id_of("en", 11, archive=True)),
+    # a collection with no Codex parses at the registry's parser, 7: every
+    # page the run holds is read from its dump, and no archive twin is minted
+    assert ids == {str(native_id_of("en", 10)), str(native_id_of("en", 11)),
                    str(native_id_of("en", 20))}
 
 

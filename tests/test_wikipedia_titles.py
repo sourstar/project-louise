@@ -29,7 +29,10 @@ from app import db
 from app import gutenberg_editions as ge
 from app import wikipedia_titles as wt
 from app.plugins.base import DiscoverState
-from app.plugins.wikipedia import SOURCE, archive
+from app.plugins.wikipedia import archive
+# PARSER 6's layers: every page the archive covers is read from the archive
+# (layer 1). Parser 7 reads it from the run's dump: tests/test_wikipedia_parser7.py
+from app.plugins.wikipedia.source import _V6 as SOURCE
 from app.plugins.wikipedia import source as wsrc
 from app.plugins.wikipedia.ids import DUMP_BASE, native_id_of
 from tests import wikipedia_props
