@@ -92,3 +92,13 @@ def test_from_the_command_line(tmp_path, capsys):
     worst = json.loads((tmp_path / "why.json").read_text())["worst"]
     assert len(worst) == 8 and worst[0]["B"][0]["lang"] == "en" and worst[0]["A"][0]["relevant"]
     assert json.loads((tmp_path / "why.json").read_text())["queries"] == 15
+
+
+def test_the_separation_is_scale_free_and_split_by_length_and_language(tmp_path):
+    r = rw.why(_set(tmp_path), "A", "B")
+    sa, sb = r["separation"]["A"], r["separation"]["B"]
+    # mixed lists: the relevant Italian chunk (2,000 chars) against four others
+    assert sa["length"]["2k-3k"] == {"pairs": 48, "auc": 1.0}
+    assert sb["length"]["2k-3k"] == {"pairs": 48, "auc": 0.5}, "two of four English chunks above it"
+    assert sa["length"]["<1k"] == {"pairs": 3, "auc": 1.0} and sa["lang"]["it"]["pairs"] == 51
+    assert "| length 2k-3k | 48 | 1.0 | 0.5 |" in rw.markdown(r)

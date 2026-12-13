@@ -26,6 +26,12 @@ asks no model. For arm B against arm A, on per-query MRR@10:
   unfairly.
 - DISPLACED BY. Where B puts the first relevant record lower than A: of the
   records B puts above it, the share in another language than that record.
+- SEPARATION BY LENGTH AND LANGUAGE. For each arm, the within-list AUC:
+  of the pairs (relevant chunk, not-relevant chunk) of one list, the share
+  the arm scores the relevant one higher (ties half) — scale-free, so two
+  models' scores compare. Split by the relevant chunk's length in
+  characters and by its record's language. An arm whose AUC falls to 0.5
+  for long chunks no longer reads them.
 - THE WORST. The `worst` queries B lost most on, each arm's first records
   with their language, score and judgement, to be read (measuring.md §12).
 
@@ -128,6 +134,37 @@ def _top(row: dict[str, Any], order: Sequence[tuple[int, int, float | None]], re
     return out
 
 
+#: the chunk-length buckets of the separation, in characters
+SEP_LENGTHS = ((0, 1000, "<1k"), (1000, 2000, "1k-2k"), (2000, 3000, "2k-3k"), (3000, 4500, "3k-4.5k"),
+               (4500, 10 ** 9, ">=4.5k"))
+
+
+def separation(rows: dict[str, dict[str, Any]], arm: dict[str, dict[str, Any]],
+               relevant: int) -> dict[str, dict[str, Any]]:
+    """{"length": {bucket: {pairs, auc}}, "lang": {lang: {pairs, auc}}}: the
+    within-list AUC of relevant against not-relevant chunks."""
+    acc: dict[str, dict[str, list[float]]] = {"length": {}, "lang": {}}
+    for k, row in rows.items():
+        sc = arm[k]["scores"]
+        rel, other = [], []
+        for i, c in enumerate(row["candidates"]):
+            for j, ch in enumerate(c["chunks"]):
+                is_rel = ch.get("grade") is not None and ch["grade"] >= relevant
+                (rel if is_rel else other).append((sc[i][j], len(ch.get("text") or ""),
+                                                   (c.get("lang") or "und").lower()))
+        for s_rel, n, lang in rel:
+            wins = sum(1.0 if s_rel > s_o else 0.5 if s_rel == s_o else 0.0 for s_o, _n, _l in other)
+            for key, label in (("length", next(name for lo, hi, name in SEP_LENGTHS if lo <= n < hi)),
+                               ("lang", lang)):
+                cell = acc[key].setdefault(label, [0.0, 0.0])
+                cell[0] += wins
+                cell[1] += len(other)
+    order = {name: i for i, (_lo, _hi, name) in enumerate(SEP_LENGTHS)}
+    return {key: {label: {"pairs": int(v[1]), "auc": round(v[0] / v[1], 3) if v[1] else None}
+                  for label, v in sorted(d.items(), key=lambda kv: (order.get(kv[0], 99), kv[0]))}
+            for key, d in acc.items()}
+
+
 def why(capture: Path, a: str, b: str, *, runs: Path | None = None, worst: int = 0) -> dict[str, Any]:
     head = rb.header_of(capture)
     relevant = head["relevant"]
@@ -199,6 +236,7 @@ def why(capture: Path, a: str, b: str, *, runs: Path | None = None, worst: int =
         "by_cut": split(lambda k: "window cut a text" if (arms[a][k].get("cut") or arms[b][k].get("cut"))
                         else "nothing cut"),
         "scale": {x: language_scale({k: rows[k] for k in keys}, arms[x], relevant) for x in (a, b)},
+        "separation": {x: separation({k: rows[k] for k in keys}, arms[x], relevant) for x in (a, b)},
         "displaced": displaced,
     }
 
@@ -226,6 +264,14 @@ def markdown(r: dict[str, Any]) -> str:
         s = r["scale"][x]
         langs = ", ".join(f"{lang} {v['offset']:+.2f} (n {v['n']})" for lang, v in s["langs"].items())
         out.append(f"- {x}: spread {s['spread']}; {langs}")
+    sep = r.get("separation")
+    if sep:
+        out += ["", "Separation (within-list AUC, relevant against not-relevant chunks; 0.5 = no separation):", "",
+                f"| relevant chunk | pairs | AUC {a} | AUC {b} |", "|---|---|---|---|"]
+        for key, title in (("length", "length"), ("lang", "language")):
+            for label, v in sep[a][key].items():
+                w = sep[b][key].get(label, {})
+                out.append(f"| {title} {label} | {v['pairs']} | {v['auc']} | {w.get('auc')} |")
     d = r["displaced"]
     share = f"{d['other_lang'] / d['above']:.0%}" if d["above"] else "-"
     out += ["", f"Displaced by: in {d['queries']} queries {b} put the first relevant record lower; of the "
