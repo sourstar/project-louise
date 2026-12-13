@@ -233,8 +233,15 @@ def test_a_whole_pass_prunes_what_the_source_dropped_and_opens_the_gate(node, mo
     state["figs"] = figs[:2]
     out = read_run.read(node["root"], "met-described", **kw)
     assert out["removed"] == 1 and out["carried"] == 2
-    gone = step_source.reading_path(step_source.native_id("met:2", figs[2].figure_sha256))
-    assert not (corpus / gone).exists()
+    n = step_source.native_id("met:2", figs[2].figure_sha256)
+    assert not (corpus / step_source.reading_path(n)).exists()
+    # ... leaving its mark: discovery yields it as a DELETION, so it leaves
+    # her indexes (27 of met-described's stayed as "origin missing")
+    assert (corpus / step_source.gone_path(n)).exists()
+    from types import SimpleNamespace as NS
+    refs = {r.native_id: r for r in step_source.StepSource().discover(NS(corpus_root=corpus))}
+    assert refs[str(n)].deleted and refs[str(n)].error == step_source.GONE_ERROR
+    assert sum(1 for r in refs.values() if not r.error) == 2
 
 
 def test_a_deferred_pass_prunes_nothing(node, monkeypatch, tmp_path):

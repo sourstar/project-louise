@@ -130,6 +130,20 @@ def check_unique(identities) -> dict[int, tuple[str, str]]:
     return seen
 
 
+#: A PRUNED READING'S MARK (read_run.prune): `<n>.gone` where `<n>.json` was.
+#: Discovery yields it as a deletion, so the document leaves every index and
+#: her next snapshot tombstones it `withdrawn` (09 §9.4) — a reading whose
+#: file merely vanished stayed in the manifest as "origin missing" (27 of
+#: met-described's, 2026-12-09).
+GONE_SUFFIX = ".gone"
+GONE_ERROR = "withdrawn: her source's snapshot no longer holds the figure it read (pruned)"
+
+
+def gone_path(n: int) -> str:
+    """A pruned reading's mark, relative to the corpus root."""
+    return f"{READINGS}/{int(n) // 1000:04d}/{int(n)}{GONE_SUFFIX}"
+
+
 def reading_path(n: int) -> str:
     """A reading's path, relative to the corpus root."""
     return f"{READINGS}/{int(n) // 1000:04d}/{int(n)}.json"
@@ -190,16 +204,26 @@ class StepSource:
         if not root.is_dir():
             return
         found: dict[int, Path] = {}
+        gone: dict[int, Path] = {}
         for bucket in root.iterdir():
             heard_stop(state)       # the scan's stop, heard per bucket walked (DiscoverState.stopped)
             if not (bucket.is_dir() and bucket.name.isdigit()):
                 continue
             for f in bucket.iterdir():
-                stem = f.name.removesuffix(".json")
-                if f.name.endswith(".json") and stem.isdigit() and int(stem) // 1000 == int(bucket.name):
-                    found[int(stem)] = f
-        for n in sorted(found):
-            path = found[n]
+                for suffix, into in ((".json", found), (GONE_SUFFIX, gone)):
+                    stem = f.name.removesuffix(suffix)
+                    if f.name.endswith(suffix) and stem.isdigit() and int(stem) // 1000 == int(bucket.name):
+                        into[int(stem)] = f
+        for n in sorted(set(found) | set(gone)):
+            path = found.get(n)
+            if path is None:
+                # pruned (GONE_SUFFIX): a deletion — a reading written again
+                # later is its `.json`, which wins
+                mark = gone[n]
+                stp = scan.stamp(mark)
+                yield DocRef(source_id=self.source_id, native_id=str(n), locator=str(mark),
+                             mtime=stp.mtime, size=stp.size, error=GONE_ERROR, deleted=True)
+                continue
             stp = scan.stamp(path)
             yield DocRef(source_id=self.source_id, native_id=str(n), locator=str(path),
                          mtime=stp.mtime, size=stp.size)

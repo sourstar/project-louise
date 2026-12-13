@@ -538,8 +538,10 @@ def ready_to_snapshot(root: Path, name: str) -> tuple[bool, str]:
 
 def prune(corpus_root: Path, keep: set[int]) -> int:
     """Remove every reading (and its plate) whose (uid, figure) is not in the
-    source snapshot read whole: her next snapshot tombstones it, as her source
-    did (an origin that replaces in place, invariant 11). The count removed."""
+    source snapshot read whole, leaving its mark (`step_source.gone_path`):
+    discovery reads the mark as a deletion, so the document leaves her
+    indexes and her next snapshot tombstones it, as her source did (an
+    origin that replaces in place, invariant 11). The count removed."""
     from app.plugins.step import source as step_source
     root = Path(corpus_root) / step_source.READINGS
     gone = 0
@@ -548,6 +550,9 @@ def prune(corpus_root: Path, keep: set[int]) -> int:
     for f in sorted(root.glob("*/*.json")):
         stem = f.name.removesuffix(".json")
         if stem.isdigit() and int(stem) not in keep:
+            # the mark first: a stop between the two leaves both, and the
+            # reading (its `.json`) still wins in discovery until removed
+            f.with_suffix(step_source.GONE_SUFFIX).write_bytes(b"")
             f.unlink()
             f.with_suffix(".png").unlink(missing_ok=True)
             gone += 1
