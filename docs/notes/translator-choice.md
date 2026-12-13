@@ -1034,3 +1034,21 @@ speed on the served path; the judged sets (gutenberg 490, jurifindit 175) throug
 candidates, MRR@10 and R@10 with no significant loss. No collection carries a reranker calibration (STATUS,
 2026-11-11), so none is refitted. Then the EXCEPTIONS entry in tests/vega/test_engine_settings.py, the staged YAML and
 the live switch, with the operator's word in München's session.
+
+München's first checks (2026-12-13 from 12:38Z, entry `louise-rerank-nemotron-1b-fa1` = the live YAML with
+`GGML_SYCL_FA_ONEDNN` "1", live engine 2e4a80, `/root/measure/fa1/`): the same bytes over 3 fresh loads, forward and
+reversed; against f16, Kendall tau median 1.000 (min 1.000), max |d| 0.0469, the same top 1 on 22 of 22 lists; 0 NaN or
+error in 135 requests of 40 / 56 / 72. Speed fails: on the 22 lists, 169.9 ms a document against 46.3 (f16), every list
+2.9-16× slower; one document sent again and again, 9.6 / 16.7 / 55.8 / 196.5 ms at 76 / 268 / 1,036 / 2,060 tokens
+against 9.8 / 20.5 / 62.4 / 156.8. So it does not go live as measured.
+
+The cause, read in `fattn-onednn.cpp` (the same upstream): the SDPA partition is compiled per shape, keyed on the query
+length (the document's tokens) and the KV length (padded to 256 by the cache). One document again and again compiles
+once; a list of documents of new lengths compiles at each one, about 140 ms each (the excess per document is 138-147 ms
+on lists of 2, 6 and 31). The engine fix, staged as `engine-520-fa-bucket` (`sycl_f16-ff7e15f1e2d0`, v520/engine/0058,
+inner 1056): `GGML_SYCL_FA_ONEDNN_BUCKET=N` pads the query rows to a multiple of N (zero rows, zero mask rows, computed
+apart and dropped), so one compile serves every length in a bucket: N = 256 bounds the reranker's 3,072-token context
+to 12 compiles. Off by default. On the CPU SYCL device with oneDNN admitted (a local switch, not in the patch),
+test-backend-ops `FLASH_ATTN_EXT` F16 at 32 / 64 / 75 / 1,024 query rows: 48/48 with a mask and 8/8 without, unset, 64
+and 256. Asked of München: the same checks with N = 256 (and 64), and the 2,060-token loss, which the padding does not
+cure: `GGML_SYCL_FA_ONEDNN_MAX_KV` already sends KV lengths above a cap to the TILE kernel, to be measured with it.

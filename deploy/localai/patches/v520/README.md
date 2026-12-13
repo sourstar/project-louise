@@ -543,3 +543,27 @@ the same bytes over 3 fresh loads in every arm; against F16, Kendall tau median 
 18 of 22 lists with `=1`, 1.000 (min 0.800) and 21 of 22 with `=2`; VRAM +952 / +694 MiB. Faster, but it ranks
 differently (`docs/notes/translator-choice.md`, "A full 8-bit reranker"). Not proposed for use. Swapping engines and
 any model's `env` need the operator's own word.
+
+## Fused attention compiled per bucket of query lengths (`engine-520-fa-bucket`, 2026-12-13)
+
+The live engine (`engine-520-speech-vad62`) plus `0058` (#87). The operator chose f16 with fused attention
+(`GGML_SYCL_FA_ONEDNN=1`) for the reranker, "Measure first"; measured, its lists ran 3.7× slower per document, one
+oneDNN SDPA compile per document length (`docs/notes/translator-choice.md`, "The reranker's choice: f16 plus fused
+attention"). Behind `GGML_SYCL_FA_ONEDNN_BUCKET` in a model's YAML `env`, off by default: no live model's bytes change.
+
+| | base | patches | tree after the last |
+|---|---|---|---|
+| bucket engine (`../staged/engine-520-fa-bucket.series`) | the same | P1 + 53 + 0058 | `882eaf91` (`41946810` before 0058) |
+
+| commit | inner | what it does |
+|---|---|---|
+| `0058` | 1056 | `ggml-sycl`: under `GGML_SYCL_FA_ONEDNN_BUCKET=N` (N > 1), the oneDNN SDPA runs on Q padded up to a multiple of N rows: the padding's Q rows zeros (a `memset` before the f16 copy, which writes the real rows at their place in qb rows), the mask copied with q rows as the SDPA read it before and the padding's rows zeros (only when padded), the partition compiled and keyed for qb, the output permuted from qb rows with the padding's not read. The op's reservation (`ggml_sycl_fattn_get_extra`) sizes Q and the output for qb and adds the padded mask. 0 or 1: the exact length, as before |
+
+Engine name `ff7e15f1e2d0` (`NAME_ONLY=1`): `sycl_f16-ff7e15f1e2d0`.
+
+Checked here: 1056 applies after the 80 inner patches with no fuzz; `ggml-sycl` and test-backend-ops build with oneAPI
+2025.3, `GGML_SYCL_F16=ON`, with no new warning. On the CPU SYCL device oneDNN has no optimized matmul, so the fused
+path is never taken there; with a local switch admitting it (not in the patch), `FLASH_ATTN_EXT` F16, head sizes 64 /
+128 / 256, 32 / 64 / 75 / 1,024 query rows: 48/48 with a mask and 8/8 without, with the switch unset, 64 and 256. The
+cases that fall to the TILE or VEC kernel end in SIGFPE on that device whatever the switch (`nsm` = compute units / 16
+= 0 there), as before this patch. Swapping engines and any model's `env` need the operator's own word.

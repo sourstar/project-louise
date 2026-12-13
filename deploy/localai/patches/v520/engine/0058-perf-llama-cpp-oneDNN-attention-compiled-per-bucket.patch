@@ -1,0 +1,308 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 14:00:00 +0000
+Subject: [PATCH] perf(llama-cpp): oneDNN attention compiled per bucket of
+ lengths
+
+On SYCL, the oneDNN flash-attention path (GGML_SYCL_FA_ONEDNN) compiles
+one SDPA partition per shape, and the shape includes the query length. A
+prompt of a new length pays a compile before it runs. On an Arc Pro B70,
+a 1B reranker's result lists, nearly every document a new length, took
+169.9 ms per document that way against 46.3 ms through the TILE kernel;
+one document sent again and again took 55.8 ms against 62.4 ms at 1,036
+tokens.
+
+llama.cpp patch 1056 adds GGML_SYCL_FA_ONEDNN_BUCKET=N: the SDPA runs on
+the query rows padded up to a multiple of N, zero rows with zero mask
+rows that are computed apart and dropped, so one compiled partition
+serves every length in a bucket. With the KV cache padded to 256 cells,
+N = 256 bounds a 3,072-token context to 12 compiles.
+
+Off by default: the exact length, as before. A model takes it through
+its own environment (the model config's env:).
+
+Assisted-by: Claude Code
+---
+ .../patches/1056-sycl-fa-onednn-bucket.patch  | 270 ++++++++++++++++++
+ 1 file changed, 270 insertions(+)
+ create mode 100644 backend/cpp/llama-cpp/patches/1056-sycl-fa-onednn-bucket.patch
+
+diff --git a/backend/cpp/llama-cpp/patches/1056-sycl-fa-onednn-bucket.patch b/backend/cpp/llama-cpp/patches/1056-sycl-fa-onednn-bucket.patch
+new file mode 100644
+index 0000000..985312b
+--- /dev/null
++++ b/backend/cpp/llama-cpp/patches/1056-sycl-fa-onednn-bucket.patch
+@@ -0,0 +1,270 @@
++ggml-sycl: oneDNN SDPA on query rows padded to a bucket, behind GGML_SYCL_FA_ONEDNN_BUCKET
++
++The oneDNN flash-attention path compiles one SDPA partition per shape,
++and the shape includes the query length (n_tok) and the KV length. A
++prompt of a new length pays a compile before it runs. On an Arc Pro B70,
++a 1B Llama reranker's result lists, nearly every document a new length,
++took 169.9 ms per document through it against 46.3 ms through the TILE
++kernel; one document sent again and again (one compile, then the cache)
++took 55.8 ms against 62.4 ms at 1,036 tokens.
++
++With GGML_SYCL_FA_ONEDNN_BUCKET=N the SDPA runs on Q padded up to a
++multiple of N rows:
++- the padding's Q rows and mask rows are zeros. Each output row depends
++  only on its own Q and mask row, so the padding's rows are computed
++  apart and dropped;
++- with a mask, the mask is copied into a buffer of the padded row count,
++  reserved with the op's other buffers; without padding nothing is
++  copied;
++- the partition is compiled for the padded length, so one compile serves
++  every query length in a bucket. With the KV cache padded to 256 cells,
++  N = 256 bounds a 3,072-token context to 12 compiles.
++
++Off by default (0): the exact length, one compile per length, as before.
++In exact arithmetic a row's answer does not depend on the padding; in
++f16 the kernel's tiling may change with the padded length, so a model's
++bytes may change with N. For a given N they are a function of the input.
++
++The inner patch applies with patch -p1 after 1052.
++---
++diff --git a/ggml/src/ggml-sycl/common.hpp b/ggml/src/ggml-sycl/common.hpp
++index 523a1e2..ecadc11 100644
++--- a/ggml/src/ggml-sycl/common.hpp
+++++ b/ggml/src/ggml-sycl/common.hpp
++@@ -155,6 +155,7 @@ extern int g_ggml_sycl_enable_flash_attention;
++ extern int g_ggml_sycl_dev2dev_memcpy;
++ extern int g_ggml_sycl_fa_onednn;
++ extern int g_ggml_sycl_fa_onednn_max_kv;
+++extern int g_ggml_sycl_fa_onednn_bucket;
++ extern int g_ggml_sycl_enable_mkl_fa;
++ extern int g_ggml_sycl_disable_mmvf;
++ extern int g_ggml_sycl_graph_execs;
++diff --git a/ggml/src/ggml-sycl/fattn-onednn.cpp b/ggml/src/ggml-sycl/fattn-onednn.cpp
++index 9ff8f90..9c33c2a 100644
++--- a/ggml/src/ggml-sycl/fattn-onednn.cpp
+++++ b/ggml/src/ggml-sycl/fattn-onednn.cpp
++@@ -15,6 +15,11 @@
++ // set minimum query length to treat as prefill (32)
++ #define GGML_SYCL_FA_ONEDNN_MIN_Q 32
++ 
+++int64_t ggml_sycl_fattn_onednn_rows(int64_t q) {
+++    const int64_t b = g_ggml_sycl_fa_onednn_bucket;
+++    return b > 1 ? (q + b - 1) / b * b : q;
+++}
+++
++ bool ggml_sycl_fattn_onednn_binds_kv(const ggml_tensor * K, const ggml_tensor * V) {
++     if (K->type != GGML_TYPE_F16 || V->type != GGML_TYPE_F16) {
++         return false;
++@@ -133,12 +138,14 @@ bool ggml_sycl_flash_attn_ext_onednn_supported(const ggml_tensor * dst, bool use
++ using namespace dnnl;
++ using namespace dnnl::graph;
++ 
++-// strided src (f16 or f32) -> contiguous f16 [ne0,ne1,ne2,ne3] (ne0 innermost). nb* are BYTE strides.
+++// strided src (f16 or f32) -> contiguous f16 [ne0,dne1,ne2,ne3] (ne0 innermost). nb* are BYTE strides.
+++// dne1 >= ne1 is the destination's row count (0: ne1); rows ne1..dne1-1 are not written.
++ template <typename src_t>
++ static void cont_to_f16_sycl(const char * src, sycl::half * dst,
++         int64_t ne0, int64_t ne1, int64_t ne2, int64_t ne3,
++-        size_t nb1, size_t nb2, size_t nb3, dpct::queue_ptr stream) {
+++        size_t nb1, size_t nb2, size_t nb3, dpct::queue_ptr stream, int64_t dne1 = 0) {
++     const int64_t n = ne0 * ne1 * ne2 * ne3;
+++    const int64_t r = dne1 > 0 ? dne1 : ne1;
++     stream->parallel_for(sycl::range<1>(n), [=](sycl::id<1> ix) {
++         const int64_t gid = ix[0];
++         int64_t       i   = gid;
++@@ -146,13 +153,14 @@ static void cont_to_f16_sycl(const char * src, sycl::half * dst,
++         const int64_t i1 = i % ne1; i /= ne1;
++         const int64_t i2 = i % ne2; const int64_t i3 = i / ne2;
++         const src_t * p = (const src_t *) (src + i1 * nb1 + i2 * nb2 + i3 * nb3) + i0;
++-        dst[gid] = (sycl::half) (*p);
+++        dst[i0 + ne0 * (i1 + r * (i2 + ne2 * i3))] = (sycl::half) (*p);
++     });
++ }
++ 
++-// oneDNN SDPA out (f16 contiguous [mb,H,q,d]) -> ggml dst (f32 [head_dim,H,n_tok,mb], contiguous).
+++// oneDNN SDPA out (f16 contiguous [mb,H,qb,d], qb >= q rows) -> ggml dst (f32 [head_dim,H,n_tok,mb], contiguous).
+++// Rows q..qb-1 are the padding's and are not read.
++ static void permute_sdpa_out_sycl(const sycl::half * out, float * dst,
++-        int64_t mb, int64_t H, int64_t q, int64_t d, dpct::queue_ptr stream) {
+++        int64_t mb, int64_t H, int64_t q, int64_t qb, int64_t d, dpct::queue_ptr stream) {
++     const int64_t n = mb * H * q * d;
++     stream->parallel_for(sycl::range<1>(n), [=](sycl::id<1> ix) {
++         const int64_t gid = ix[0];
++@@ -160,7 +168,7 @@ static void permute_sdpa_out_sycl(const sycl::half * out, float * dst,
++         const int64_t e = i % d; i /= d;
++         const int64_t t = i % q; i /= q;
++         const int64_t h = i % H; const int64_t b = i / H;
++-        dst[e + h * d + t * d * H + b * d * H * q] = (float) out[gid];
+++        dst[e + h * d + t * d * H + b * d * H * q] = (float) out[e + d * (t + qb * (h + H * b))];
++     });
++ }
++ 
++@@ -270,14 +278,36 @@ void ggml_sycl_flash_attn_ext_onednn(ggml_backend_sycl_context & ctx, ggml_tenso
++ 
++     const ggml_sycl_fattn_extra extra = ggml_sycl_fattn_get_extra(dst);
++ 
+++    // GGML_SYCL_FA_ONEDNN_BUCKET: the SDPA runs on qb >= q rows. The padding rows of Q are zeros, their mask rows
+++    // zeros: each output row depends only on its own Q and mask row, so the padding's rows are computed apart and
+++    // dropped, and a partition compiled for qb serves every q in its bucket.
+++    const int64_t qb = ggml_sycl_fattn_onednn_rows(q);
+++
++     // Q: always f32 -- copy to dense f16.
++     std::optional<ggml_sycl_pool_alloc<sycl::half>> Qf_pool;
++     sycl::half * Qf_ptr = (sycl::half *) extra.Q_buffer_ptr;
++     if (!Qf_ptr) {
++-        Qf_pool.emplace(ctx.pool(), (size_t) H * q * d);
+++        Qf_pool.emplace(ctx.pool(), (size_t) H * qb * d);
++         Qf_ptr = Qf_pool->get();
++     }
++-    cont_to_f16_sycl<float>((const char *) Q->data, Qf_ptr, d, q, H, mb, Q->nb[1], Q->nb[2], Q->nb[3], stream);
+++    if (qb != q) {
+++        stream->memset(Qf_ptr, 0, (size_t) H * qb * d * sizeof(sycl::half));
+++    }
+++    cont_to_f16_sycl<float>((const char *) Q->data, Qf_ptr, d, q, H, mb, Q->nb[1], Q->nb[2], Q->nb[3], stream, qb);
+++
+++    // the mask the SDPA reads as dense [q][seq]: with padding, a copy with qb rows, the padding's rows zeros
+++    void * mask_ptr = mask ? mask->data : nullptr;
+++    std::optional<ggml_sycl_pool_alloc<sycl::half>> mask_pool;
+++    if (mask && qb != q) {
+++        sycl::half * mp = (sycl::half *) extra.mask_buffer_ptr;
+++        if (!mp) {
+++            mask_pool.emplace(ctx.pool(), (size_t) qb * seq);
+++            mp = mask_pool->get();
+++        }
+++        stream->memcpy(mp, mask->data, (size_t) q * seq * sizeof(sycl::half));
+++        stream->memset(mp + q * seq, 0, (size_t) (qb - q) * seq * sizeof(sycl::half));
+++        mask_ptr = mp;
+++    }
++ 
++     // K/V: bind the f16 cache in place. llama.cpp permutes it to [token][head][dim], so its head
++     // plane is strided rather than dense, which is what an explicit stride vector expresses.
++@@ -380,7 +410,7 @@ void ggml_sycl_flash_attn_ext_onednn(ggml_backend_sycl_context & ctx, ggml_tenso
++     std::optional<ggml_sycl_pool_alloc<sycl::half>> outf_pool;
++     sycl::half * outf_ptr = (sycl::half *) extra.out_buffer_ptr;
++     if (!outf_ptr) {
++-        outf_pool.emplace(ctx.pool(), (size_t) H * q * d);
+++        outf_pool.emplace(ctx.pool(), (size_t) H * qb * d);
++         outf_ptr = outf_pool->get();
++     }
++ 
++@@ -389,12 +419,12 @@ void ggml_sycl_flash_attn_ext_onednn(ggml_backend_sycl_context & ctx, ggml_tenso
++     const bool has_mask = mask != nullptr;
++     char keyb[256];
++     snprintf(keyb, sizeof(keyb), "%lld:%lld:%lld:%lld:%lld:%d:%lld:%lld:%lld:%lld:%lld:%lld",
++-             (long long) H, (long long) Hkv, (long long) q, (long long) seq, (long long) d, (int) has_mask,
+++             (long long) H, (long long) Hkv, (long long) qb, (long long) seq, (long long) d, (int) has_mask,
++              (long long) k_str[0], (long long) k_str[1], (long long) k_str[3],
++              (long long) v_str[0], (long long) v_str[1], (long long) v_str[3]);
++     auto it = ctx.sdpa_partitions.find(keyb);
++     if (it == ctx.sdpa_partitions.end()) {
++-        it = ctx.sdpa_partitions.emplace(keyb, build_sdpa(eng, (int) H, (int) Hkv, (int) q, (int) seq, (int) d, has_mask, k_str, v_str)).first;
+++        it = ctx.sdpa_partitions.emplace(keyb, build_sdpa(eng, (int) H, (int) Hkv, (int) qb, (int) seq, (int) d, has_mask, k_str, v_str)).first;
++     }
++     sdpa_partition & E = it->second;
++     if (!E.ok) {
++@@ -408,7 +438,7 @@ void ggml_sycl_flash_attn_ext_onednn(ggml_backend_sycl_context & ctx, ggml_tenso
++         if (r == E.id_k)     return K_ptr;
++         if (r == E.id_v)     return V_ptr;
++         if (r == E.id_scale) return scale_dev;
++-        if (E.has_mask && r == E.id_mask) return (void *) mask->data;
+++        if (E.has_mask && r == E.id_mask) return mask_ptr;
++         return nullptr;
++     };
++     std::vector<tensor> ti;
++@@ -419,7 +449,7 @@ void ggml_sycl_flash_attn_ext_onednn(ggml_backend_sycl_context & ctx, ggml_tenso
++     tensor to(E.out, eng, outf_ptr);
++     E.cp.execute(strm, ti, {to});
++ 
++-    permute_sdpa_out_sycl(outf_ptr, (float *) dst->data, mb, H, q, d, stream);
+++    permute_sdpa_out_sycl(outf_ptr, (float *) dst->data, mb, H, q, qb, d, stream);
++     // Single device needs no sync: the dnnl stream wraps this same in-order queue, so the SDPA
++     // serializes with the staging kernels before it and the permute/pool reuse after it. The
++     // garbage output formerly blamed on the missing sync here was the scale use-after-return
++diff --git a/ggml/src/ggml-sycl/fattn-onednn.hpp b/ggml/src/ggml-sycl/fattn-onednn.hpp
++index 4756b24..5be89e2 100644
++--- a/ggml/src/ggml-sycl/fattn-onednn.hpp
+++++ b/ggml/src/ggml-sycl/fattn-onednn.hpp
++@@ -15,6 +15,10 @@ bool ggml_sycl_flash_attn_ext_onednn_failed(int device);
++ // it. Depends only on the types and strides of K and V, so the answer holds for every call.
++ bool ggml_sycl_fattn_onednn_binds_kv(const ggml_tensor * K, const ggml_tensor * V);
++ 
+++// The Q rows the oneDNN SDPA runs on: n_tok, or n_tok rounded up to GGML_SYCL_FA_ONEDNN_BUCKET. Every compiled
+++// partition is specific to its shape, and each compile costs a JIT build, so the padding bounds how many are made.
+++int64_t ggml_sycl_fattn_onednn_rows(int64_t q);
+++
++ // Run flash attention through oneDNN's fused xmx SDPA
++ // execute the cached SDPA partition, write the f32 dst. Falls back to the TILE kernel on any failure.
++ void ggml_sycl_flash_attn_ext_onednn(ggml_backend_sycl_context & ctx, ggml_tensor * dst);
++diff --git a/ggml/src/ggml-sycl/fattn.cpp b/ggml/src/ggml-sycl/fattn.cpp
++index 5724b7e..84326d2 100644
++--- a/ggml/src/ggml-sycl/fattn.cpp
+++++ b/ggml/src/ggml-sycl/fattn.cpp
++@@ -496,11 +496,15 @@ ggml_sycl_fattn_extra ggml_sycl_fattn_get_extra(const ggml_tensor * dst) {
++     const bool V_is_K_view = V->view_src &&
++         (V->view_src == K || (V->view_src == K->view_src && V->view_offs == K->view_offs));
++ 
++-    size_t need_K = 0, need_V = 0, need_Q = 0, need_out = 0, need_scale = 0;
+++    size_t need_K = 0, need_V = 0, need_Q = 0, need_out = 0, need_scale = 0, need_mask = 0;
++     if (onednn_supported) {
++-        need_Q     = (size_t) H * q * d;
++-        need_out   = (size_t) H * q * d;
+++        const int64_t qb = ggml_sycl_fattn_onednn_rows(q);
+++        need_Q     = (size_t) H * qb * d;
+++        need_out   = (size_t) H * qb * d;
++         need_scale = 1;
+++        if (qb != q && dst->src[3]) {
+++            need_mask = (size_t) qb * K->ne[1];
+++        }
++         // an f16 cache is bound in place, so it needs no staging copy
++         if (!ggml_sycl_fattn_onednn_binds_kv(K, V)) {
++             need_K = (size_t) ggml_nelements(K);
++@@ -521,6 +525,7 @@ ggml_sycl_fattn_extra ggml_sycl_fattn_get_extra(const ggml_tensor * dst) {
++                        : ggml_sycl_fattn_reserve_halves(extra, need_V);
++     extra.scale_buffer_ptr = ggml_sycl_fattn_reserve_halves(extra, need_scale);
++     extra.out_buffer_ptr   = ggml_sycl_fattn_reserve_halves(extra, need_out);
+++    extra.mask_buffer_ptr  = ggml_sycl_fattn_reserve_halves(extra, need_mask);
++ 
++     return extra;
++ }
++diff --git a/ggml/src/ggml-sycl/fattn.hpp b/ggml/src/ggml-sycl/fattn.hpp
++index cfecf80..ca24c24 100644
++--- a/ggml/src/ggml-sycl/fattn.hpp
+++++ b/ggml/src/ggml-sycl/fattn.hpp
++@@ -29,6 +29,7 @@ struct ggml_sycl_fattn_extra {
++     uintptr_t Q_buffer_ptr     = 0;   // dense F16 copy of Q, oneDNN only
++     uintptr_t scale_buffer_ptr = 0;   // the softmax scale as an F16 scalar, oneDNN only
++     uintptr_t out_buffer_ptr   = 0;   // F16 SDPA output before conversion to F32, oneDNN only
+++    uintptr_t mask_buffer_ptr  = 0;   // the mask padded to the bucketed Q rows, oneDNN only
++     uintptr_t end              = 0;   // one past the last reserved byte; sizes the allocation
++ };
++ 
++diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
++index 7f9825e..31a193b 100644
++--- a/ggml/src/ggml-sycl/ggml-sycl.cpp
+++++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
++@@ -112,6 +112,9 @@ int g_ggml_sycl_enable_graph = 0;
++ int g_ggml_sycl_enable_dnn = 1;
++ int g_ggml_sycl_fa_onednn = 1;
++ int g_ggml_sycl_fa_onednn_max_kv = 0;
+++// GGML_SYCL_FA_ONEDNN_BUCKET=N: the oneDNN SDPA runs on Q padded up to a multiple of N rows, so a compiled
+++// partition serves every query length in its bucket. 0 (the default): the exact length, one compile per length.
+++int g_ggml_sycl_fa_onednn_bucket = 0;
++ int g_ggml_sycl_enable_mkl_fa = 1;
++ int g_ggml_sycl_disable_top_k_mask = 0;   // 1: the top-k mask is reported unsupported (a measurement)
++ int g_ggml_sycl_disable_mmvf = 0;         // 1: one-column F32/BF16 mat-vecs go to oneMKL/DMMV again (a measurement)
++@@ -474,6 +477,7 @@ static void ggml_check_sycl() try {
++         g_ggml_sycl_enable_dnn = ggml_sycl_get_env("GGML_SYCL_ENABLE_DNN", 1);
++         g_ggml_sycl_fa_onednn = ggml_sycl_get_env("GGML_SYCL_FA_ONEDNN", 1);
++         g_ggml_sycl_fa_onednn_max_kv = ggml_sycl_get_env("GGML_SYCL_FA_ONEDNN_MAX_KV", 0);
+++        g_ggml_sycl_fa_onednn_bucket = std::max(ggml_sycl_get_env("GGML_SYCL_FA_ONEDNN_BUCKET", 0), 0);
++         g_ggml_sycl_enable_mkl_fa = ggml_sycl_get_env("GGML_SYCL_ENABLE_MKL_FA", 1);
++         g_ggml_sycl_disable_top_k_mask = ggml_sycl_get_env("GGML_SYCL_DISABLE_TOP_K_MASK", 0);
++         g_ggml_sycl_disable_mmvf = ggml_sycl_get_env("GGML_SYCL_DISABLE_MMVF", 0);
++@@ -634,6 +638,7 @@ static void ggml_check_sycl() try {
++         GGML_LOG_INFO("  GGML_SYCL_FA_ONEDNN: %d\n", g_ggml_sycl_fa_onednn);
++ #endif
++         GGML_LOG_INFO("  GGML_SYCL_FA_ONEDNN_MAX_KV: %d\n", g_ggml_sycl_fa_onednn_max_kv);
+++        GGML_LOG_INFO("  GGML_SYCL_FA_ONEDNN_BUCKET: %d\n", g_ggml_sycl_fa_onednn_bucket);
++         GGML_LOG_INFO("  GGML_SYCL_ENABLE_MKL_FA: %d\n", g_ggml_sycl_enable_mkl_fa);
++         GGML_LOG_INFO("  GGML_SYCL_DISABLE_TOP_K_MASK: %d\n", g_ggml_sycl_disable_top_k_mask);
++         GGML_LOG_INFO("  GGML_SYCL_DISABLE_MMVF: %d\n", g_ggml_sycl_disable_mmvf);
+-- 
+2.43.0
+
