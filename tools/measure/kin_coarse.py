@@ -6,10 +6,12 @@ described step-sister for the testing … Keep the testing very simple; we need
 some coarse estimation before proceeding further"). The reading is in
 docs/notes/kin-search.md.
 
-Two PAIRS, each two collections whose records name one ENTITY:
+PAIRS, each two collections whose records name one ENTITY:
 
 - met:  The Met and its step-sister The Met described. A reading names the
         Met record it read (`extra.source.uid`), so both map to the Met uid.
+- louvre: the Louvre and louvre-described, the same way (the alternative
+        while met-described is in quarantine; the operator, 2026-12-13).
 - wiki: Wikipedia and Wikidata. An article names its item in its own corpus
         (`extra.wikidata`, page_props; docs/notes/wikipedia-qids.md), so an
         article and the Wikidata record map to the QID.
@@ -83,8 +85,12 @@ TOP = 10
 SEEDS = 5                  # the graph arm's seeds: Wikidata's first entities
 LIST_KEEP = 50             # records kept per collection list
 LEGS = ("text", "vector", "catalog")
-PAIRS = ("met", "wiki")
-DEFAULT_COLLECTIONS = {"met": ("met", "met-described"), "wiki": ("wikipedia", "wikidata")}
+PAIRS = ("met", "louvre", "wiki")
+#: louvre: the alternative to met while met-described is in quarantine on the
+#: node (the operator, 2026-12-13: "You can use the louvre as alternative");
+#: louvre-described is the same describer's, her index re-keyed on it
+DEFAULT_COLLECTIONS = {"met": ("met", "met-described"), "louvre": ("louvre", "louvre-described"),
+                       "wiki": ("wikipedia", "wikidata")}
 
 
 # ---------------------------------------------------------------- files
@@ -556,10 +562,10 @@ def draw(pair: str, names: list[str], out: Path, n: int, seed: str) -> None:
         raise SystemExit(f"not held here: {[x for x, c in zip(names, cs) if c is None]}")
     by_role = {role_of(c): c for c in cs}
     rnd = random.Random(seed)
-    if pair == "met":
+    if pair != "wiki":                     # a source and her step-sister
         her, met = by_role.get("step"), next((c for c in cs if role_of(c) != "step"), None)
         if her is None or met is None:
-            raise SystemExit("met needs a step-sister and her source")
+            raise SystemExit(f"{pair} needs a step-sister and her source")
         con = _ro(her)
         try:
             rows = con.execute("SELECT uid, path FROM documents WHERE error IS NULL ORDER BY uid").fetchall()
@@ -654,6 +660,7 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("out")
     c.add_argument("--pairs", default="met,wiki")
     c.add_argument("--met")
+    c.add_argument("--louvre")
     c.add_argument("--wiki")
     c.add_argument("--k", type=int, default=20)
     c.add_argument("--pilot", type=int)

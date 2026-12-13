@@ -172,3 +172,13 @@ def test_a_search_that_withheld_a_leg_is_refused(monkeypatch):
     assert "met-described" in kc.withheld(ok, [C()], ["met", "met-described"])
     assert "met" in kc.withheld({"lists": {}}, [C()])
     json.dumps(kc.DEFAULT_COLLECTIONS)
+
+
+def test_the_louvre_pair_is_scored_as_a_source_and_her_step_sister():
+    assert kc.DEFAULT_COLLECTIONS["louvre"] == ("louvre", "louvre-described")
+    lists = {"louvre": {"role": "record", "accuracy": 1.0,
+                        "hits": [{"entity": "louvre:2", "leg_ranks": {"text": 1}}]},
+             "louvre-described": {"role": "step", "accuracy": 0.8,
+                                  "hits": [{"entity": "louvre:1", "leg_ranks": {"vector": 1}}]}}
+    got = kc.arms(_row("louvre", "louvre:1", "content", final=[{"entity": "louvre:2"}], lists=lists))
+    assert {"A", "B", "R", "Ba", "Ra"} <= set(got) and "C" not in got

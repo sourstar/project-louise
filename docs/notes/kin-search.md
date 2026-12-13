@@ -168,6 +168,11 @@ of whose collections was not searched at all.
 - The accuracy arms (Ba, Ra) wait with it.
 - What it needs: met-described out of quarantine, then the met capture run
   again.
+- **The alternative** (the operator, 2026-12-13: "You can use the louvre as
+  alternative"): the `louvre` pair, the Louvre and louvre-described.
+  - louvre-described has the same describer as met-described, and its index
+    is re-keyed on that describer (reliability-index.md §9).
+  - It is drawn, written and captured like met.
 
 **wiki, 17 known-item queries** (reciprocal rank at 10; won–lost–tied
 against A):
