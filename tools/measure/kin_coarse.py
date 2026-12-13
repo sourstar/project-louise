@@ -45,6 +45,13 @@ Four verbs:
              entities, fused by RRF k=60, ties by entity bytes. No reranker.
           R  ENTITY RRF OF THE RERANKED LISTS: each collection's reranked
              order, by entity, fused by RRF.
+          Ba, Ra  B and R with each list's RRF vote weighted by its
+             collection's ACCURACY (the operator, 2026-12-13: "a reliability
+             (or in this case … "accuracy") factor, that shall be considered
+             in the final ranking"): a step-sister's measured R (02 §2.10,
+             its Codex's pooled entry for her author), 1.0 for what the
+             source states. Made only where some list is below 1 and none is
+             "not measured" — so for met, not for wiki.
           C  (wiki) R plus a GRAPH leg: seeds are the first SEEDS entities of
              Wikidata's list; an entity scores the number of seeds it links
              to or is linked from by an item-valued statement held in the
@@ -145,16 +152,40 @@ def first_each(entities: Iterable[str]) -> list[str]:
     return out
 
 
-def rrf(lists: list[list[str]], k: int = RRF_K) -> list[str]:
+def rrf(lists: list[list[str]], k: int = RRF_K, weights: list[float] | None = None) -> list[str]:
     """Reciprocal rank fusion (05 §5.1): an entity scores the sum over the
-    lists that rank it of 1 / (k + rank), rank from 1 among the list's
-    distinct entities; ties by entity bytes. Nothing is dropped: every entity
-    of every list is in the result."""
+    lists that rank it of w / (k + rank), rank from 1 among the list's
+    distinct entities, w the list's weight (1 unless given: WEIGHTED RRF, the
+    named variant Elasticsearch's and OpenSearch's RRF retrievers offer);
+    ties by entity bytes. Nothing is dropped: every entity of every list is
+    in the result, whatever its weight (invariant 4 (4))."""
+    weights = weights or [1.0] * len(lists)
     score: dict[str, float] = defaultdict(float)
-    for lst in lists:
+    for lst, w in zip(lists, weights):
         for rank, e in enumerate(first_each(lst), 1):
-            score[e] += 1.0 / (k + rank)
+            score[e] += w / (k + rank)
     return sorted(score, key=lambda e: (-score[e], e.encode("utf-8")))
+
+
+def accuracy_of(c: Any) -> float | None:
+    """The collection's ACCURACY (the operator, 2026-12-13; 02 §2.10's
+    reliability index R): a step-sister's pooled entry for her author, Σ good
+    / Σ all (app/hold/reliability.py `r`); 1.0 for a collection whose content
+    the source states (rule); None where her author has no campaign — "not
+    measured", never borrowed."""
+    from app.hold import codex as cx, reliability
+    codex = getattr(c, "codex", None)
+    if not cx.is_step(codex):
+        return 1.0
+    try:
+        keys = reliability.keys_of((codex.step_of or {}).get("method") or {})
+    except cx.CodexError:
+        return None                       # no author: no campaign can be hers
+    for e in getattr(codex, "reliability", None) or ():
+        if e.get("method") in keys and not e.get("stratum"):
+            got = reliability.r(e)
+            return float(got) if got is not None else None
+    return None
 
 
 def leg_lists(hits: list[dict]) -> list[list[str]]:
@@ -197,14 +228,22 @@ def rank_of(order: list[str], target: str) -> int | None:
     return None
 
 
-def arms(row: dict) -> dict[str, list[str]]:
-    """The four orders of one captured query (the module's docstring)."""
+def arms(row: dict, accuracy: dict[str, float] | None = None) -> dict[str, list[str]]:
+    """The orders of one captured query (the module's docstring). `accuracy`:
+    a collection's accuracy where the capture holds none (`score
+    --accuracy`). The accuracy-weighted arms Ba and Ra are made only where a
+    list's accuracy is below 1 and every list's is known."""
     lists = row["lists"]
     names = sorted(lists)
     out = {"A": first_each(h["entity"] for h in row["final"])}
-    out["B"] = rrf([lst for n in names for lst in leg_lists(lists[n]["hits"])])
+    per_leg = [(n, lst) for n in names for lst in leg_lists(lists[n]["hits"])]
+    out["B"] = rrf([lst for _, lst in per_leg])
     reranked = [first_each(h["entity"] for h in lists[n]["hits"]) for n in names]
     out["R"] = rrf(reranked)
+    acc = {n: lists[n].get("accuracy", (accuracy or {}).get(n)) for n in names}
+    if all(a is not None for a in acc.values()) and any(a < 1 for a in acc.values()):
+        out["Ba"] = rrf([lst for _, lst in per_leg], weights=[acc[n] for n, _ in per_leg])
+        out["Ra"] = rrf(reranked, weights=[acc[n] for n in names])
     if row["pair"] == "wiki":
         wd = [n for n in names if lists[n].get("role") == "wikidata"]
         seeds = first_each(h["entity"] for h in lists[wd[0]]["hits"])[:SEEDS] if wd else []
@@ -214,7 +253,10 @@ def arms(row: dict) -> dict[str, list[str]]:
     return out
 
 
-def summarise(rows: list[dict]) -> list[dict]:
+ARMS = ("A", "B", "Ba", "R", "Ra", "C")
+
+
+def summarise(rows: list[dict], accuracy: dict[str, float] | None = None) -> list[dict]:
     """Per pair and kind, per arm: n, R@1, R@10, MRR@10, and won–lost–tied
     against A on the reciprocal rank at 10."""
     groups: dict[tuple[str, str], list[dict]] = defaultdict(list)
@@ -223,8 +265,8 @@ def summarise(rows: list[dict]) -> list[dict]:
         groups[(r["pair"], "all")].append(r)
     out = []
     for (pair, kind), rs in sorted(groups.items()):
-        ranked = [{a: rank_of(o, r["target"]) for a, o in arms(r).items()} for r in rs]
-        for arm in ("A", "B", "R", "C"):
+        ranked = [{a: rank_of(o, r["target"]) for a, o in arms(r, accuracy).items()} for r in rs]
+        for arm in ARMS:
             got = [x[arm] for x in ranked if arm in x]
             if not got:
                 continue
@@ -396,7 +438,8 @@ def capture(queries: list[dict], out: Path, pairs: dict[str, list[str]], *, k: i
             uids = [retrieval.record_of(h) for h in hits]
             info = infos(c, sorted(set(uids)))
             role = role_of(c)
-            lists[name] = {"role": role, "reranked": li["reranked"], "rerank_model": li["rerank_model"],
+            lists[name] = {"role": role, "accuracy": accuracy_of(c),
+                           "reranked": li["reranked"], "rerank_model": li["rerank_model"],
                            "hits": [{"uid": u, "chunk_id": h.get("chunk_id"), "rank": i,
                                      "leg_ranks": h.get("leg_ranks") or {},
                                      "rerank_score": h.get("rerank_score"),
@@ -535,6 +578,8 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--pilot", type=int)
     s = sub.add_parser("score")
     s.add_argument("capture")
+    s.add_argument("--accuracy", action="append", default=[], metavar="NAME=FRACTION",
+                   help="a collection's accuracy where the capture holds none (e.g. met-described=3533/4369)")
     a = ap.parse_args(argv)
     if a.cmd == "draw":
         names = a.collections.split(",") if a.collections else list(DEFAULT_COLLECTIONS[a.pair])
@@ -544,7 +589,9 @@ def main(argv: list[str] | None = None) -> int:
         pairs = {p: (getattr(a, p).split(",") if getattr(a, p) else list(DEFAULT_COLLECTIONS[p]))
                  for p in a.pairs.split(",")}
         return capture(read_queries(Path(a.queries)), Path(a.out), pairs, k=a.k, pilot=a.pilot)
-    print(table(summarise(read_jsonl(Path(a.capture)))))
+    from fractions import Fraction
+    acc = {n: float(Fraction(v)) for n, v in (x.split("=", 1) for x in a.accuracy)}
+    print(table(summarise(read_jsonl(Path(a.capture)), acc)))
     return 0
 
 

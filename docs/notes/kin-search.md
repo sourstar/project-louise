@@ -58,6 +58,7 @@ number is not read as general.
 | A | today: the product's merged order, one hit per entity. For wiki this is generous to today, which never folds an article with its item. |
 | B | the six legs (text, vector, catalogue of each collection) fused by RRF over entities, with no reranker |
 | R | the two collections' reranked lists fused by RRF over entities |
+| Ba, Ra | (met) B and R with each list's vote weighted by its collection's ACCURACY (§2a) |
 | C | (wiki) R plus a coarse GRAPH leg. The seeds are Wikidata's first 5 entities. An entity scores the seeds it links to, or is linked from, by an item-valued statement. It stands in for Personalized PageRank (Haveliwala 2002; HippoRAG, Gutiérrez et al. 2024), with no graph index built. |
 
 **Metrics:** R@1, R@10 and MRR@10, and won–lost–tied against A. At about 20
@@ -69,6 +70,45 @@ claimed.
   new rerank call, and it is the next step if B or R pays.
 - The legs below each collection's own list cut (`--k`).
 
+## 2a. Accuracy in the ranking
+
+The operator, 2026-12-13: "Because of the error rate of the machine made
+description or 'data' collections filling in, it has been added a reliability
+(or in this case it would be better to call it 'accuracy') factor, that shall
+be considered in the final ranking of the results".
+
+**What is amended.** This amends "R orders nothing" (05 §5.3;
+reliability-index.md §7). R becomes a WEIGHT, so it must meet invariant 4's
+five conditions:
+
+| condition | how accuracy meets it |
+|---|---|
+| (1) a named, attributed source | the step-sister's Codex `reliability` entry for her author: counts from a profiling campaign, never a number set by hand |
+| (2) every moved result says so | in the product, `moved_by: {accuracy: <R>, by: <author>}` on each hit it moved, and by how much (not in this estimate) |
+| (3) measured and approved | this estimate first, then the judged set, then the operator's word |
+| (4) reorders, never removes | a weight scales a list's votes, and an entity with weight 0 is still listed (tested) |
+| (5) the same versions give the same order | R is a pure function of the Codex's counts |
+
+**The form.**
+- It is WEIGHTED RRF (the named variant that Elasticsearch's and OpenSearch's
+  RRF retrievers offer): a list's vote is R / (60 + rank).
+- R is the step-sister's measured value. For The Met described that is
+  3533/4369 = 0.809, the pooled entry (reliability-index.md §8).
+- What the source states, and what a person wrote, are 1.0 by rule. The Met,
+  Wikipedia and Wikidata therefore weigh 1.0, and the wiki pair has no
+  accuracy arm.
+- A collection whose author has no campaign is "not measured": it gets no
+  weighted arm and never a borrowed number.
+
+**What it does not do.**
+- It does not rank a record by its OWN reading's quality. The index is per
+  author and stratum, not per record.
+- R measures how faithfully a description reports its figure, not whether
+  the description is relevant to a query.
+
+The estimate shows whether down-weighting the descriptions costs the
+`content` queries more than it saves the `catalogue` ones.
+
 ## 3. How it is run (München, on the node)
 
 ```
@@ -79,6 +119,8 @@ python -m tools.measure.kin_coarse capture tools/measure/kin_queries.tsv OUT/kin
        --met <met>,<met described> --wiki <wikipedia>,<wikidata> --pilot 3
 #   → the pilot read (measuring.md §12), then the same line without --pilot
 python -m tools.measure.kin_coarse score OUT/kin.jsonl
+#   a capture made before the accuracy was recorded (c3a9a50) takes it from the Codex's entry:
+python -m tools.measure.kin_coarse score OUT/kin.jsonl --accuracy met=1 --accuracy met-described=3533/4369
 ```
 
 All of it is read-only, as any search is. The reranker and encoders are

@@ -84,6 +84,52 @@ def test_arms_and_summary_on_a_tiny_capture(tmp_path):
     assert "| met | content | B |" in kc.table(lines)
 
 
+def test_weighted_rrf_scales_a_lists_votes_and_drops_nothing():
+    # a's rank 1 at weight 0.5 (0.5/61) loses to b's rank 1 at weight 1 (1/61)
+    assert kc.rrf([["a"], ["b"]], weights=[0.5, 1.0]) == ["b", "a"]
+    assert kc.rrf([["a"], ["b"]], weights=[0.0, 1.0]) == ["b", "a"]   # weight 0 still lists it
+
+
+def test_the_accuracy_arms_appear_only_where_an_accuracy_is_known_and_below_one():
+    lists = {"met": {"role": "record", "accuracy": 1.0,
+                     "hits": [{"entity": "met:2", "leg_ranks": {"text": 1}},
+                              {"entity": "met:1", "leg_ranks": {"text": 2}}]},
+             "met-described": {"role": "step", "accuracy": 0.5,
+                               "hits": [{"entity": "met:1", "leg_ranks": {"text": 1}},
+                                        {"entity": "met:3", "leg_ranks": {"text": 2}}]}}
+    row = _row("met", "met:1", "content", final=[{"entity": "met:2"}], lists=lists)
+    got = kc.arms(row)
+    assert got["R"][0] == "met:1"         # two votes beat one
+    assert got["Ra"][0] == "met:1"        # 1/62 + 0.5/61 still beats 1/61
+    assert set(got["Ra"]) == set(got["R"])
+    # not measured: no accuracy arm, never a borrowed number
+    lists["met-described"]["accuracy"] = None
+    assert "Ra" not in kc.arms(row)
+    # an older capture without the field takes it from --accuracy
+    del lists["met-described"]["accuracy"], lists["met"]["accuracy"]
+    assert "Ra" not in kc.arms(row)
+    assert "Ra" in kc.arms(row, {"met": 1.0, "met-described": 0.8})
+    # wiki: what the source states is 1.0, so no accuracy arm
+    lists2 = {"wikipedia": {"role": "wikipedia", "accuracy": 1.0, "hits": []},
+              "wikidata": {"role": "wikidata", "accuracy": 1.0, "hits": []}}
+    assert "Ra" not in kc.arms(_row("wiki", "Q1", "relational", final=[], lists=lists2, links={}))
+
+
+def test_a_collection_the_source_states_is_accurate_by_rule_and_a_step_sister_reads_her_entry():
+    import types
+
+    from app.hold import reliability
+    assert kc.accuracy_of(types.SimpleNamespace(codex=types.SimpleNamespace(step_of=None))) == 1.0
+    method = {"model": {"label": "m", "weights": "sha256:" + "0" * 64}, "prompt": {"sha256": "1" * 64}}
+    key = reliability.keys_of(method)[0]
+    her = types.SimpleNamespace(codex=types.SimpleNamespace(
+        step_of={"method": method},
+        reliability=({"method": key, "stratum": {}, "units": [[3, 1, 0], [1, 0, 0]]},)))
+    assert kc.accuracy_of(her) == 0.8
+    her.codex.reliability = ()
+    assert kc.accuracy_of(her) is None
+
+
 def test_queries_read_from_the_tsv(tmp_path):
     q = tmp_path / "q.tsv"
     q.write_text("# pair\ttarget\tkind\ttext\nmet\tmet:1\tcontent\ta dog asleep by a fire\n",
